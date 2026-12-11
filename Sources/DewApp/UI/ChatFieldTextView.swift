@@ -141,6 +141,15 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
 
   func textDidChange(_ notification: Notification) { onEdit?(AgentInput.isActive) }
 
+  /// The field is off: it still takes the keyboard when clicked, so keys typed there stay in it rather than reaching the
+  /// window's own one-letter keys, but no edit lands (typing, pasting, dropping, deleting). Return and Esc keep their
+  /// own handling (`onSubmit`, `cancelOperation`).
+  var refusesText = false
+
+  override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+    refusesText ? false : super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+  }
+
   override func keyDown(with event: NSEvent) {
     let isReturn = event.keyCode == 36 || event.keyCode == 76
     let flags = event.modifierFlags.intersection([.shift, .option, .command, .control])

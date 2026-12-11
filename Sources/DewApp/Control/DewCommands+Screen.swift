@@ -31,6 +31,8 @@ extension DewCommands {
       if args.has("cursor") { throw Failure("--cursor goes with --page or --tab: a window's screenshot leaves the agent's pointer out", code: 2) }
       let window = try screenshotWindow(args)
       try refuseOverPersonsReading(window)
+      // A window showing a private page or workspace: no picture of it (`refusePrivateWindow`).
+      if let state = windowState(of: window) { try refusePrivateWindow(state) }
       try refuseManagerQuestionShown()
       // The extension popup drawn in it that was asked about (nil: none): the picture holds no other.
       var popup: String??

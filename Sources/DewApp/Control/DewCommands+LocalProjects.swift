@@ -16,6 +16,8 @@ extension DewCommands {
     var pages: [(summary: TabSummary, tab: BrowserTab, project: LocalProject, state: LocalProjectState)] = []
     for workspace in try listedWorkspaces() {
       for summary in try listedTabs(in: workspace.id) {
+        // A private page is the person's alone (`refusePrivatePage`): never listed, its errors never read.
+        if Self.holdsPrivatePages, Self.isPrivatePage(summary, app: app) { continue }
         guard let tab = app.library.tab(withID: summary.id), let (_, state) = app.localProjects.state(for: tab.url) else { continue }
         let project: LocalProject
         switch state {

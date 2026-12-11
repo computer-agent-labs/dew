@@ -24,13 +24,15 @@ extension DewCommands {
                                        width: window.frame.width, height: window.frame.height, active: window === active,
                                        key: window.isKeyWindow, visible: window.isVisible))
     }
+    let hides: (TabSummary) -> Bool = { Self.holdsPrivatePages && Self.isPrivatePage($0, app: app) }
     for state in app.allWindows {
       guard let window = delegate?.services?.windows.controller(of: state)?.window else { continue }
-      add(window, kind: "main", workspace: state.currentWorkspace?.displayTitle)
+      add(window, kind: "main", workspace: Self.shownWorkspaceName(state.currentWorkspace))
     }
     for tab in app.effects.miniWindowTabs {
       guard let window = app.effects.miniWindows.window(for: tab.id) else { continue }
-      add(window, kind: "mini-window", title: app.tab(tab.id).map { $0.overriddenTitle ?? $0.title })
+      // A private page's title is the person's alone (`refusePrivatePage`).
+      add(window, kind: "mini-window", title: app.tab(tab.id).map { hides($0) ? Self.privatePageName : $0.overriddenTitle ?? $0.title })
     }
     // Popovers, panels and sheets: what else of Dew's is on screen.
     for window in NSApp.windows where window.isVisible && window.alphaValue > 0.01 && window.frame.width > 2 && window.frame.height > 2 {
@@ -46,10 +48,12 @@ extension DewCommands {
       modal = DewUIState.Modal(name: Self.modalKind(current), tab: tab, inMiniWindow: env.modals.showingInMiniWindow)
       if current == .workspaceOverview, let sheet = WorkspaceOverviewState.shown { modal?.workspaces = Self.workspaceSheet(sheet) }
     }
-    let page = (app.activeTabID ?? app.primaryTabID).flatMap(app.tab).map(Self.uiPage)
-    let side = app.secondaryTabID.flatMap(app.tab).map(Self.uiPage)
+    // A private page is counted, never named: no id, title or address.
+    let shown: (TabSummary) -> DewUIState.Page = { hides($0) ? DewUIState.Page(id: "", title: Self.privatePageName, url: nil) : Self.uiPage($0) }
+    let page = (app.activeTabID ?? app.primaryTabID).flatMap(app.tab).map(shown)
+    let side = app.secondaryTabID.flatMap(app.tab).map(shown)
     return DewUIState(
-      appActive: NSApp.isActive, windows: windows, scale: active.backingScaleFactor, workspace: app.currentWorkspace?.displayTitle,
+      appActive: NSApp.isActive, windows: windows, scale: active.backingScaleFactor, workspace: Self.shownWorkspaceName(app.currentWorkspace),
       page: page, sidePage: side, sidebar: DewUIState.sidebar(showing: chrome.leftPanelShowing, floating: chrome.leftPanelFloating),
       topBar: chrome.topBarShowing, focusMode: chrome.focusMode,
       rightPanel: chrome.rightPanelShowing ? chrome.sideView.map(Self.panelName) ?? "showing" : nil,
@@ -83,7 +87,7 @@ extension DewCommands {
     let cards = WorkspaceOverview.workspaces(in: state.app.library).compactMap { workspace -> DewUIState.WorkspaceSheet.Card? in
       guard let frame = frames[workspace.id] else { return nil }
       let rect = topLeft(frame)
-      return DewUIState.WorkspaceSheet.Card(name: workspace.displayTitle, x: rect.minX, y: rect.minY, width: rect.width,
+      return DewUIState.WorkspaceSheet.Card(name: shownWorkspaceName(workspace) ?? "", x: rect.minX, y: rect.minY, width: rect.width,
                                             height: rect.height, current: workspace.id == state.current?.id,
                                             pages: state.rowsShown.contains(workspace.id))
     }

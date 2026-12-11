@@ -472,7 +472,10 @@ final class DewCommands {
   /// works in one (`popups`), which then reaches its browser (`browser(_:)`); it's the opener's otherwise for its thread,
   /// session and the person taking over.
   func tab(_ ref: String?, at address: URL? = nil, popups: Bool = false) throws -> TabSummary {
-    let summary = try ownCopy(of: resolvePage(ref, popups: popups), at: address)
+    let page = try resolvePage(ref, popups: popups)
+    // A private page is the person's alone (`refusePrivatePage`).
+    try refusePrivatePage(page)
+    let summary = try ownCopy(of: page, at: address)
     try touchPage(summary)
     return summary
   }
@@ -914,11 +917,19 @@ extension DewCommands {
     let open = app.allWindows
     lines.append("windows     \(open.count)")
     let workspace = app.currentWorkspace
-    lines.append("workspace   " + (workspace.map { "\($0.displayTitle) (\(Self.shortID($0.id)), \($0.tabs.count) \("page".pluralize(count: $0.tabs.count)))" } ?? "none"))
+    // A private workspace: counted, never named or numbered.
+    let hidesWorkspace = Self.holdsPrivatePages && workspace?.isPrivate == true
+    lines.append("workspace   " + (workspace.map { ws in
+      let pages = "\(ws.tabs.count) \("page".pluralize(count: ws.tabs.count))"
+      return hidesWorkspace ? "\(Self.privateWorkspaceName) (\(pages))" : "\(ws.displayTitle) (\(Self.shortID(ws.id)), \(pages))"
+    } ?? "none"))
+    // A private page is counted, never named (`refusePrivatePage`).
+    let hides: (TabSummary) -> Bool = { Self.holdsPrivatePages && Self.isPrivatePage($0, app: app) }
     let active = (app.activeTabID ?? app.primaryTabID).flatMap(app.tab)
-    lines.append("page        " + (active.map { $0.isFreshNewPage ? "New Page" : "\(Self.clip($0.overriddenTitle ?? $0.title)) — \($0.url?.absoluteString ?? "")" } ?? "none"))
+    lines.append("page        " + (active.map { hides($0) ? Self.privatePageName : $0.isFreshNewPage ? "New Page"
+      : "\(Self.clip($0.overriddenTitle ?? $0.title)) — \($0.url?.absoluteString ?? "")" } ?? "none"))
     if let side = app.secondaryTabID.flatMap(app.tab) {
-      lines.append("side page   \(Self.clip(side.overriddenTitle ?? side.title)) — \(side.url?.absoluteString ?? "New Page")")
+      lines.append("side page   " + (hides(side) ? Self.privatePageName : "\(Self.clip(side.overriddenTitle ?? side.title)) — \(side.url?.absoluteString ?? "New Page")"))
     }
     let overlays = overlayDescriptions(app)
     lines.append("open over   " + (overlays.isEmpty ? "nothing" : overlays.joined(separator: ", ")))
@@ -930,9 +941,13 @@ extension DewCommands {
     var data: [String: Any] = ["version": AppVersion.display(), "signedIn": signedIn, "requiresSignIn": app.requiresSignIn]
     data["setupShowing"] = app.onboarding != nil
     data["windows"] = open.count
-    data["workspace"] = orNull(workspace.map { ["id": $0.id.uuidString, "title": $0.displayTitle] })
-    data["activeTab"] = orNull(active.map { ["id": $0.id.uuidString, "title": $0.overriddenTitle ?? $0.title, "url": orNull($0.url?.absoluteString)] })
-    data["sideTab"] = orNull(app.secondaryTabID?.uuidString)
+    data["workspace"] = orNull(workspace.map { ws -> [String: Any] in
+      hidesWorkspace ? ["private": true] : ["id": ws.id.uuidString, "title": ws.displayTitle]
+    })
+    data["activeTab"] = orNull(active.map { page -> [String: Any] in
+      hides(page) ? ["private": true] : ["id": page.id.uuidString, "title": page.overriddenTitle ?? page.title, "url": orNull(page.url?.absoluteString)]
+    })
+    data["sideTab"] = orNull(app.secondaryTabID.flatMap(app.tab).map { side -> Any in hides(side) ? ["private": true] : side.id.uuidString })
     data["overlays"] = overlays
     data["active"] = NSApp.isActive
     data["focusedArea"] = app.focusedArea.rawValue
@@ -1057,10 +1072,11 @@ extension DewCommands {
       let controller = delegate?.services?.windows.controller(of: window)
       let frame = controller?.window?.frame ?? .zero
       let isActive = window === app.activeApp
-      rows.append(["\(i + 1)", isActive ? "*" : "", window.currentWorkspace?.displayTitle ?? "—",
+      rows.append(["\(i + 1)", isActive ? "*" : "", Self.shownWorkspaceName(window.currentWorkspace) ?? "—",
                    "\(Int(frame.width))×\(Int(frame.height))", controller?.window?.isVisible == true ? "" : "hidden"])
-      data.append(["number": i + 1, "active": isActive, "workspace": orNull(window.currentWorkspace?.id.uuidString),
-                   "title": orNull(window.currentWorkspace?.displayTitle),
+      let hidden = Self.holdsPrivatePages && window.currentWorkspace?.isPrivate == true
+      data.append(["number": i + 1, "active": isActive, "workspace": orNull(hidden ? nil : window.currentWorkspace?.id.uuidString),
+                   "title": orNull(Self.shownWorkspaceName(window.currentWorkspace)),
                    "frame": ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height]])
     }
     return Output(Self.table(rows), data: data)
@@ -1081,6 +1097,12 @@ extension DewCommands {
         if w.isSpecial { flags.append("special") }
         if w.isQuick { flags.append("quick") }
         if w.isAgents { flags.append("agents") }
+        // A private workspace: counted, its number kept (`--workspace 3` still names it), never its name or id.
+        if Self.holdsPrivatePages, w.isPrivate {
+          rows.append(["\(i + 1)", "", Self.privateWorkspaceName, "\(w.tabCount) \("page".pluralize(count: w.tabCount))", flags.joined(separator: ",")])
+          data.append(["number": i + 1, "pages": w.tabCount, "flags": flags])
+          continue
+        }
         rows.append(["\(i + 1)", Self.shortID(w.id), "\(w.icon) \(w.title)", "\(w.tabCount) \("page".pluralize(count: w.tabCount))", flags.joined(separator: ",")])
         data.append(["number": i + 1, "id": w.id.uuidString, "title": w.title, "icon": w.icon, "pages": w.tabCount, "flags": flags])
       }
@@ -1160,6 +1182,12 @@ extension DewCommands {
       var data: [[String: Any]] = []
       for (i, page) in own.enumerated() {
         guard let t = app.tab(page.id) else { continue }
+        if Self.holdsPrivatePages, Self.isPrivatePage(t, app: app) {
+          let (row, entry) = Self.privateTabRow(number: i + 1)
+          rows.append(row)
+          data.append(entry)
+          continue
+        }
         let (row, entry) = tabRow(t, number: i + 1, app: app)
         rows.append(row)
         data.append(withPopupRows(entry, over: t, rows: &rows, app: app))
@@ -1170,9 +1198,17 @@ extension DewCommands {
     var rows: [[String]] = []
     var data: [[String: Any]] = []
     for w in workspaces {
-      if workspaces.count > 1 { rows.append(["", "", "\(w.icon) \(w.title)".uppercased()]) }
+      let name = Self.holdsPrivatePages && w.isPrivate ? Self.privateWorkspaceName : "\(w.icon) \(w.title)"
+      if workspaces.count > 1 { rows.append(["", "", name.uppercased()]) }
       let numbered = w.id == app.currentWorkspaceID
       for (i, t) in try listedTabs(in: w.id).enumerated() {
+        // A private page: counted, its number kept so the others' stay as `tab` resolves them, never named.
+        if Self.holdsPrivatePages, Self.isPrivatePage(t, app: app) {
+          let (row, entry) = Self.privateTabRow(number: numbered ? i + 1 : nil)
+          rows.append(row)
+          data.append(entry)
+          continue
+        }
         let (row, entry) = tabRow(t, number: numbered ? i + 1 : nil, app: app)
         rows.append(row)
         data.append(withPopupRows(entry, over: t, rows: &rows, app: app))
