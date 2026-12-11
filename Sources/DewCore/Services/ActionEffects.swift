@@ -154,8 +154,8 @@ public protocol ActionEffects: AnyObject {
   func showWindow(on workspace: Workspace, frame: CGRect?)
   /// Open the command bar ("Lazy Search") for a fresh New Page (main or side).
   func openCommandBarForNewPage(inSide: Bool)
-  /// Pages just moved to another workspace (`BrowserActions.moveTab(…inPlace:)`): the ones whose browser is in another
-  /// cookie jar than their workspace's now open again there. Returns whether one did.
+  /// Pages just moved to another workspace, or back by an Undo (`BrowserActions.moveTab`): the ones whose browser is in
+  /// another cookie jar than their workspace's now open again there. Returns whether one did.
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool
   /// The undo stack's `changeCount` (up with every step registered and every undo), `nil` without one: a run of ⌥J / ⌥K
   /// stays one step only while it hasn't moved (`BrowserActions.movePages`).
@@ -270,6 +270,8 @@ public final class RecordingEffects: ActionEffects {
   public private(set) var hubNewChats: [Workspace] = []
   /// What `reopenInWorkspaceProfile` answers: whether a page was in another cookie jar and opened again.
   public var reopensPages = false
+  /// Per page instead, when set: whether that page's browser opens again (a loaded page in another jar, not a suspended one).
+  public var reopensPage: ((BrowserTab) -> Bool)?
   public init() {}
   public func present(toast: ActionToast) { toasts.append(toast) }
   public func hubEnteredAfterAway(_ hub: Workspace) { hubNewChats.append(hub) }
@@ -322,7 +324,7 @@ public final class RecordingEffects: ActionEffects {
   public func offerLinkRuleMove(to workspace: Workspace) { linkRuleMoveOffers.append(workspace) }
   public func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool {
     reopenRequests.append(tabs)
-    return reopensPages
+    return reopensPage.map { tabs.contains(where: $0) } ?? reopensPages
   }
   /// Runs the most recent undo (and chained ones), like `UndoStack.undo`: the top step's title, nil with none.
   @discardableResult

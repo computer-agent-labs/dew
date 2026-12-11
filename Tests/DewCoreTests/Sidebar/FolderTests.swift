@@ -2084,12 +2084,18 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertNil(cs.folderID, "and outside folders: it never rejoins the folder if it comes back")
     XCTAssertEqual(effects.toasts.count, toasts + 1, "one toast for the folder")
     XCTAssertEqual(effects.toasts.last?.title, "Folder moved to \(other.titleWithIcon())")
+    // Each page that went (with its subpages) is asked to open again in its new workspace's profile, at once.
+    let reopened = { Set(self.effects.reopenRequests.flatMap { $0 }.map { $0.title ?? "" }) }
+    XCTAssertEqual(reopened(), ["a", "a1", "b", "c"])
+    let asked = effects.reopenRequests.count
 
     XCTAssertEqual(undoOnce(), "Folder moved")
     XCTAssertTrue(effects.undoStack.isEmpty, "one Undo for it all")
     XCTAssertTrue(f.workspace === ws && other.folders.isEmpty)
     XCTAssertEqual(shown, before)
     XCTAssertEqual(shown(other), ["o"])
+    XCTAssertEqual(Set(effects.reopenRequests.dropFirst(asked).flatMap { $0 }.map { $0.title ?? "" }), ["a", "a1", "b", "c"],
+                   "and again in the old one once back")
     XCTAssertEqual(side.folderID, f.id, "the split screen page is in it again")
     XCTAssertEqual(cs.folderID, f.id, "the split-screen subpage too")
     XCTAssertTrue(f.isCollapsed)

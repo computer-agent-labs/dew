@@ -397,13 +397,32 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(effects.sideHomeShown, homes, "the window's Side panel stays as it is")
   }
 
-  func testAPlainMovesUndoStillGoesToThePage() {
-    let a = tab("a"); let b = tab("b")
+  /// A move by hand (the sidebar's Move to, a mini-window's Open in, the command bar, `dew`) opens its pages again in
+  /// the new workspace's profile at once, as a move in place does, and its Undo in the old one; it still goes to the page.
+  func testAPlainMoveOpensItsPagesAgainInTheNewProfileAndItsUndoGoesToThePage() {
+    let profile = BrowserProfile(name: "Client", color: .blue)
+    library.addProfile(profile)
+    work.profileID = profile.id
+    let a = tab("a"); let a1 = tab("a1", parent: a); let b = tab("b")
     actions.goToTab(b)
+    effects.reopensPages = true
     actions.moveTab(a, to: work)
-    XCTAssertTrue(effects.reopenRequests.isEmpty, "only a move in place opens pages again")
+    XCTAssertEqual(effects.reopenRequests.map { $0.map { $0.title ?? "" } }, [["a", "a1"]], "asked to open again at once")
+    XCTAssertEqual(effects.toasts.last?.subtitle, "Opened again in Client")
     effects.performUndo()
     XCTAssertTrue(home.primaryTab === a)
+    XCTAssertEqual(effects.reopenRequests.map { $0.map { $0.title ?? "" } }, [["a", "a1"], ["a", "a1"]],
+                   "and opens again in the profile it came from")
+    XCTAssertTrue(a1.parent === a)
+    // Several at once (a selection's Move to): each page's toast takes the last one's place, and says it when any page
+    // of the run opened again (a loaded one, before a suspended one that didn't).
+    effects.reopensPage = { $0 === a }
+    actions.moveTab(a, to: work)
+    actions.moveTab(b, to: work, stackUndo: true)
+    XCTAssertEqual(effects.toasts.last?.subtitle, "Opened again in Client")
+    effects.performUndo()
+    actions.moveTab(b, to: work)
+    XCTAssertNil(effects.toasts.last?.subtitle, "a run of its own")
   }
 
   func testAMoveInPlaceSaysWhenThePageOpenedAgainInAnotherProfile() {

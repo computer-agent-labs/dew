@@ -28,6 +28,8 @@ public final class BrowserActions {
   @ObservationIgnored public var hints = HintReporter()
   /// Externally opened pages already counted toward the Waypoints move tip (moving the same page twice counts once).
   @ObservationIgnored private var countedExternalMoves: Set<UUID> = []
+  /// Whether a page of the current run of moves (`movePage`: the first not stacked, the rest stacked on it) opened again.
+  @ObservationIgnored var reopenedInMoveRun = false
 
   /// Recently closed ("limbo") pages that can still be undone, most recent first (command bar "Recent Pages").
   @ObservationIgnored public private(set) var recentlyClosed: [BrowserTab] = [] {
@@ -1559,15 +1561,19 @@ public final class BrowserActions {
 
   /// Moves a page (and its non-side children) to another workspace; undoable.
   ///
-  /// `inPlace`: a move made where the page isn't looked at (the Workspaces sheet, `WorkspaceOverview`): the pages that
-  /// had a browser open again in their new workspace's profile when it has other cookies (as a link moved by its rule
-  /// does: left as it was, the page would stay signed in to the old profile's accounts until its next reload), a pinned
-  /// page takes its place among the workspace's pinned pages, and the undo puts the page back without going to it (the
-  /// sheet stays up over the workspace it was opened on).
+  /// The pages that had a browser open again in their new workspace's profile when it has other cookies, at once, and so
+  /// do they when the move is undone (left as they were, they'd stay signed in to the old profile's accounts until their
+  /// next reload). Returns whether one did (the toast's "Opened again in").
+  ///
+  /// `inPlace`: a move made where the page isn't looked at (the Workspaces sheet, `WorkspaceOverview`): a pinned page
+  /// takes its place among the workspace's pinned pages, and the undo puts the page back without going to it (the sheet
+  /// stays up over the workspace it was opened on).
   /// Told of each page the person moves to another workspace (`moveTab(_:to:)`, an undoable move): suggestions' signal.
   public var didMoveTab: (@MainActor (BrowserTab, Workspace) -> Void)?
 
-  public func moveTab(_ tab: BrowserTab, to target: Workspace, stackUndo: Bool = false, canUndo: Bool = true, inPlace: Bool = false) {
+  @discardableResult
+  public func moveTab(_ tab: BrowserTab, to target: Workspace, stackUndo: Bool = false, canUndo: Bool = true,
+                      inPlace: Bool = false) -> Bool {
     movePage(tab, to: target, stackUndo: stackUndo, canUndo: canUndo, inPlace: inPlace)
   }
 
@@ -1631,17 +1637,14 @@ public final class BrowserActions {
     tab.collapseChildren = false
     checkToClosePrivateWorkspace(source)
     continuation?()
-    var reopened = false
     if inPlace {
       // A pinned page shows among the workspace's pinned pages, above its line (`PinnedSection`), at once.
       FolderLayout.normalize(target)
       reorderForPinnedList(tab)
-      reopened = fx.reopenInWorkspaceProfile(moved)
-    } else if source.isAgents {
-      // Out of a thread's folder in Agents: it takes its new workspace's sign-ins at once, not at its next reload, so a
-      // page never stays in a thread's account where it was moved.
-      reopened = fx.reopenInWorkspaceProfile(moved)
     }
+    // Its new workspace's sign-ins at once, not at its next reload (out of a thread's folder in Agents too, so a page
+    // never stays in a thread's account where it was moved).
+    let reopened = fx.reopenInWorkspaceProfile(moved)
     guard canUndo else { return reopened }
     // A move the person made (a rule's isn't undoable): suggestions count a link from another app moved (c2). Not one
     // that went with its folder: that says where the folder goes, not where such links belong.
@@ -1702,6 +1705,8 @@ public final class BrowserActions {
       // The workspace the pages left doesn't show one of them any more: it shows what it showed before the move. With
       // its folder, the folder's last step does that once all its pages are back (none shown on the way).
       if !withFolder { self.restoreShown(targetShown, in: target) }
+      // Back in the profile it came from, at once, as the move took it out of it.
+      _ = self.fx.reopenInWorkspaceProfile(moved)
       guard inPlace else {
         if !withFolder { self.goToTab(tab, userInitiated: false) }
         return
@@ -1717,11 +1722,13 @@ public final class BrowserActions {
         self.setSecondary(shownSide, in: source)
         if closedSplit, self.library.currentWorkspace === source { self.fx.setSplitScreen(open: true) }
       }
-      _ = self.fx.reopenInWorkspaceProfile(moved)
     }, cleanup: nil)
     if !withFolder {
+      // Several pages moved at once each show this toast, the next one taking the last one's place: it says "Opened
+      // again" when any page of the run did.
+      reopenedInMoveRun = (stackUndo && reopenedInMoveRun) || reopened
       fx.present(toast: .init(title: "Page moved to \(target.titleWithIcon())",
-                              subtitle: reopened ? "Opened again in \(library.profile(of: target).name)" : nil,
+                              subtitle: reopenedInMoveRun ? "Opened again in \(library.profile(of: target).name)" : nil,
                               icon: "arrow.left.arrow.right", primary: primary, showsUndo: true))
     }
     return reopened

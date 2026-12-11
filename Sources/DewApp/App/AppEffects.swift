@@ -869,21 +869,15 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   @discardableResult
   private func move(_ tab: BrowserTab, toRuleWorkspace workspace: Workspace) -> (moved: Bool, reloaded: Bool) {
     guard workspace !== tab.workspace else { return (false, false) }
-    app.actions.moveTab(tab, to: workspace, canUndo: false)
+    let reopened = app.actions.moveTab(tab, to: workspace, canUndo: false)
     if tab.workspace === workspace { app.actions.placeAtNewPageEdge(tab) }
-    return (true, reopenInWorkspaceProfile([tab]))
+    return (true, reopened)
   }
 
-  /// Pages moved to another workspace: each one whose browser is in another cookie jar than its workspace's now
-  /// (`TabRuntime.reload` builds it again in the workspace's profile) opens again there.
+  /// Pages moved to another workspace: each one whose browser is in another cookie jar than its workspace's now opens
+  /// again there, its picture from the old jar dropped (`TabRuntime.pageProfilesDidChange`, as for a page's own profile).
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool {
-    var reopened = false
-    for tab in tabs {
-      guard let browser = app.runtime.browser(for: tab), !browser.profile.isSameJar(as: app.runtime.expectedProfile(for: tab)) else { continue }
-      app.runtime.reload(tab)
-      reopened = true
-    }
-    return reopened
+    !app.runtime.pageProfilesDidChange(tabs).isEmpty
   }
 
   /// An open page picked in ⌥⌘N's bar: shown in a mini-window on `screen` (the bar's), Dew brought forward with it.

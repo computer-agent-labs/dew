@@ -385,6 +385,54 @@ extension UISuites {
                  "\(app.library.linkRules.map { "\($0.text) → \($0.workspaceID)" })")
     }
 
+    s.test("air traffic: a link's mini-window: Open in a workspace on another profile opens the page again there at once and says so; Undo puts it back in the profile it came from",
+           timeout: 60, requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let site = AirTraffic(ctx: ctx, app: app)
+      let (other, profile) = try await site.ruleWorkspace(d)
+      if let front = app.currentWorkspace { ctx.onCleanup { [app] in app.actions.goToWorkspace(front) } }
+      let quick = app.actions.ensureQuick()
+      let url = try site.url("/nav/a.html", "reopen")
+      delegate.open(url)
+      let page = try await site.preview(d, url, in: quick)
+      let home = app.runtime.expectedProfile(for: page)
+      try await ctx.waitUntil("the page loaded in Junk drawer's profile", timeout: 10) {
+        app.runtime.browser(for: page)?.profile == home && page.liveState.loadState == .loaded(nil)
+      }
+      let first = try ctx.unwrap(app.runtime.browser(for: page), "the page's browser")
+      let cookie = "e2ereopen\(site.tag)"
+      _ = try await first.evaluateJavaScript("document.cookie = '\(cookie)=1; path=/'; true")
+      ctx.onCleanup { await app.engine.deleteWebsiteData(sites: [AirTraffic.site], profile: home) }
+
+      // Open in › the workspace on the other profile: a new browser there, at once, without its cookies.
+      app.effects.openInWorkspace(page, other, remember: false)
+      try await ctx.waitUntil("moved, in a new browser in the workspace's profile, loaded", timeout: 10) {
+        page.workspace === other && app.runtime.browser(for: page).map { $0 !== first && $0.profile == profile.engineProfile } == true
+          && page.liveState.loadState == .loaded(nil)
+      }
+      let moved = try ctx.unwrap(app.runtime.browser(for: page), "the page's new browser")
+      let cookies = try await moved.evaluateJavaScript("document.cookie") ?? ""
+      ctx.expect(!cookies.contains(cookie), "signed in as the new profile, not the old one", cookies)
+      let toast = try ctx.unwrap(app.toasts.toasts.last { $0.title.hasPrefix("Page moved to") }, "the move's toast")
+      ctx.expectEqual(toast.text, "Opened again in \(profile.name)", "the toast says it opened again")
+      app.toasts.update(id: toast.id) { $0.sticky = true }
+      try await ctx.waitUntil("the toast is on screen", timeout: 3) { E2EViewFrames.frame("toast.\(toast.id)", in: w) != nil }
+      await ctx.sleep(0.4)   // its slide in settles
+      _ = ctx.capture(w, "open-in-other-profile-toast")
+
+      // Its Undo: back in Junk drawer, in a new browser in the profile it came from, its cookies there.
+      try ctx.unwrap(toast.action, "the toast's Undo").perform()
+      app.toasts.dismiss(id: toast.id)
+      try await ctx.waitUntil("back in Junk drawer, in its old profile, loaded", timeout: 10) {
+        page.workspace === quick && app.runtime.browser(for: page).map { $0 !== moved && $0.profile == home } == true
+          && page.liveState.loadState == .loaded(nil)
+      }
+      let back = try await ctx.unwrap(app.runtime.browser(for: page), "the page's browser after Undo").evaluateJavaScript("document.cookie") ?? ""
+      ctx.expect(back.contains(cookie), "signed in as the old profile again", back)
+    }
+
     s.test("air traffic: a link's mini-window: Remember on, Agents still takes the page but saves no waypoint",
            timeout: 60, requires: shell) { ctx in
       let (d, _) = try await ctx.shell()

@@ -247,6 +247,8 @@ extension BrowserActions {
     fx.registerUndo(title: "Page moved", menuName: "Move Page", stack: false, scope: .pages(roots, in: [workspace]), undo: {
       for (root, membership) in before where root.workspace !== workspace { root.setMembership(membership) }
     }, cleanup: nil)
+    // Each move stacks on the folder step above: the run starts here.
+    reopenedInMoveRun = false
     for root in roots { moveTab(root, to: workspace, stackUndo: true) }
   }
 
