@@ -1807,19 +1807,31 @@ final class ExtensionSettingsTile: NSView {
     override var isFlipped: Bool { true }
 
     func show(pinned: Bool, accent: NSColor, background: NSColor, name: String) {
-      let appearance = effectiveAppearance
-      circle.frame = CGRect(x: 0, y: 0, width: 15, height: 15)
-      circle.path = CGPath(ellipseIn: CGRect(x: 0.5, y: 0.5, width: 14, height: 14), transform: nil)
-      circle.fillColor = (pinned ? accent : background).cgColor(in: appearance)
-      circle.strokeColor = pinned ? nil : NSColor.labelColor.opacity(0.18).cgColor(in: appearance)
-      if let g = SymbolImages.image(pinned ? "pin.fill" : "pin", pointSize: 7.5, weight: .bold,
-                                   color: pinned ? background : NSColor.labelColor.opacity(0.55), appearance: appearance,
-                                   scale: window?.backingScaleFactor ?? 2) {
-        g.apply(to: glyph)
-        glyph.frame = CGRect(x: (15 - g.size.width) / 2, y: (15 - g.size.height) / 2, width: g.size.width, height: g.size.height)
-      }
+      Self.paint(circle, glyph, symbol: pinned ? "pin.fill" : "pin", on: pinned, accent: accent, background: background,
+                 appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
       setAccessibilityLabel(pinned ? "Unpin \(name)" : "Pin \(name)")
       setAccessibilitySelected(pinned)
+    }
+
+    /// The badge's look in a 15 pt square at `circle`'s origin: on, the accent with `symbol` in the background colour;
+    /// off, the background with a primary 18 % edge and `symbol` at 55 %. The pin badge's, and the Theme row's check on
+    /// its chosen tile (`WorkspaceSettings.ThemeStrip`), which also gives it a `cutout` edge in the popover's colour where
+    /// it lies over a colour.
+    static func paint(_ circle: CAShapeLayer, _ glyph: CALayer, symbol: String, on: Bool, accent: NSColor, background: NSColor,
+                      cutout: CGFloat = 0, appearance: NSAppearance, scale: CGFloat) {
+      let origin = circle.frame.origin
+      circle.frame = CGRect(origin: origin, size: CGSize(width: 15, height: 15))
+      let edge = cutout > 0 ? cutout : 1
+      circle.lineWidth = edge
+      circle.path = CGPath(ellipseIn: CGRect(x: edge / 2, y: edge / 2, width: 15 - edge, height: 15 - edge), transform: nil)
+      circle.fillColor = (on ? accent : background).cgColor(in: appearance)
+      circle.strokeColor = cutout > 0 ? background.cgColor(in: appearance) : on ? nil : NSColor.labelColor.opacity(0.18).cgColor(in: appearance)
+      if let g = SymbolImages.image(symbol, pointSize: 7.5, weight: .bold, color: on ? background : NSColor.labelColor.opacity(0.55),
+                                   appearance: appearance, scale: scale) {
+        g.apply(to: glyph)
+        glyph.frame = CGRect(x: origin.x + (15 - g.size.width) / 2, y: origin.y + (15 - g.size.height) / 2,
+                             width: g.size.width, height: g.size.height)
+      }
     }
 
     override func updateTrackingAreas() {
