@@ -457,8 +457,33 @@ extension UISuites {
       try await ctx.waitUntil("its tile shows", timeout: 3) { E2EViewFrames.frame("applets.tile.0", in: w) != nil }
       _ = ctx.capture(w, "applets-own-profile")
 
-      await d.e2eSelectWorkspace(id: shared.ws)
-      try await ctx.waitUntil("the shared workspace is current", timeout: 3) { d.e2eCurrentWorkspaceID() == shared.ws }
+      // Switching between workspaces with different profiles swaps favorites in place with no slide/reorder animation.
+      let animationsWere = AnimationPolicy.app
+      AnimationPolicy.app = .enabled
+      ctx.onCleanup { AnimationPolicy.app = animationsWere }
+      @MainActor func favoritesView(_ root: NSView?) -> Favorites? {
+        guard let root else { return nil }
+        if let fav = root as? Favorites { return fav }
+        return root.subviews.lazy.compactMap { favoritesView($0) }.first
+      }
+      @MainActor func animatedFavoriteTileKeys() -> [String] {
+        guard let fav = favoritesView(w.contentView) else { return [] }
+        return fav.subviews.compactMap { ($0 as? Favorites.Tile)?.layer?.animationKeys() }.flatMap { $0 }
+          .filter { $0.hasPrefix("dew.") }
+      }
+      let sharedWorkspace = try ctx.unwrap(UUID(uuidString: shared.ws).flatMap(app.library.workspace(withID:)), "shared workspace")
+      for (label, target, expectedTab) in [("own -> shared", sharedWorkspace, sharedPage),
+                                           ("shared -> own", ownWorkspace, ownPage),
+                                           ("own -> shared again", sharedWorkspace, sharedPage)] {
+        app.actions.goToWorkspace(target)
+        try await ctx.waitUntil("\(label): target favorites laid out", timeout: 3, poll: 0.002) {
+          guard let fav = favoritesView(w.contentView) else { return false }
+          fav.superview?.layoutSubtreeIfNeeded()
+          let tiles = fav.subviews.compactMap { $0 as? Favorites.Tile }
+          return tiles.contains { $0.tab === expectedTab && !$0.frame.isEmpty }
+        }
+        ctx.expectEqual(animatedFavoriteTileKeys(), [], "\(label): switching profiles does not animate favorite tiles")
+      }
       ctx.expect(!app.library.favorites(for: app.currentWorkspace).contains(ownPage), "the own-profile applet isn't in the shared set")
       ctx.expect(app.library.favorites(for: app.currentWorkspace).contains(sharedPage), "the shared applet is")
     }

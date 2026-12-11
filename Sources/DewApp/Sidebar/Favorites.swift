@@ -27,7 +27,8 @@ final class Favorites: NSView {
   /// A page dragged that this set can take: one outline around the set (r13, 3 pt out), lit while the page is over it.
   private let dropOutline = DropOutline()
   private var wasDragging = false
-  /// The tiles' order last laid out: a change moves them on fastSnap.
+  /// The tiles' order and favorite scope last laid out: only a reorder within the same scope moves tiles on fastSnap.
+  private var lastScope: FavoriteScope?
   private var lastOrder: [UUID] = []
   /// `.e2eFrame("favorites.dropZone")`: the outline's place while a page that this set can take is dragged and it has room.
   private let dropZone = ClickThroughView()
@@ -91,6 +92,7 @@ final class Favorites: NSView {
   /// FavoritesSectionView's inputs, worked out as it uses them.
   private struct Shown: Equatable {
     var workspace: UUID?
+    var favoriteScope: FavoriteScope?
     /// The set's tiles in order (the projected order while one of them is dragged).
     var order: [UUID] = []
     var placeholder: UUID?
@@ -123,6 +125,7 @@ final class Favorites: NSView {
     shown.sidebarDragging = app.sidebar.isDragging
     guard let workspace else { return shown }
     shown.workspace = workspace.id
+    shown.favoriteScope = workspace.favoriteScope
     let set = app.library.favorites(for: workspace)
     shown.order = (app.sidebar.favoriteDrag.map { $0.projected(set) } ?? set).map(\.id)
     shown.placeholder = app.sidebar.favoriteDrag?.draggingFavorite.id
@@ -235,7 +238,12 @@ final class Favorites: NSView {
 
   func show(_ workspace: Workspace) {
     guard workspace !== self.workspace else { return }
+    let scopeChanged = workspace.favoriteScope != self.workspace?.favoriteScope
     self.workspace = workspace
+    if scopeChanged {
+      lastScope = nil
+      lastOrder = []
+    }
     hoveredTile = nil
     if reportedTile { reportHover() }
     observe()
@@ -272,7 +280,9 @@ final class Favorites: NSView {
     let dragging = shown.dragging
     let room = favorites.count < BrowserLibrary.maxFavorites
     let order = shown.order
-    let reorder = order != lastOrder && !lastOrder.isEmpty ? AnimationPolicy.app(.fastSnap) : nil
+    let sameScope = shown.favoriteScope == lastScope
+    let reorder = sameScope && order != lastOrder && !lastOrder.isEmpty ? AnimationPolicy.app(.fastSnap) : nil
+    lastScope = shown.favoriteScope
     lastOrder = order
     let numbered = shown.numbered
     let width = bounds.width
@@ -309,7 +319,8 @@ final class Favorites: NSView {
       seen.insert(tab.id)
       let placeShown = FavoriteGrid.isShown(place: index, places: places, shownColumns: shownColumns)
       tile.isHidden = !placeShown
-      if index < frames.count { LayerMotion.set(tile, frame: frames[index], animation: reorder) }
+      let isNew = tile.frame.isEmpty
+      if index < frames.count { LayerMotion.set(tile, frame: frames[index], animation: isNew ? nil : reorder) }
       tile.isPlaceholder = shown.placeholder == tab.id
       ViewAnchors.tag(tile, placeShown ? "applets.tile.\(index)" : "applets.tile.\(index).hidden")
       // A hidden tile has no badge (nor its E2E frame).

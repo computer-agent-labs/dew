@@ -287,8 +287,9 @@ final class Sidebar: NSView {
       let was = self.shown
       self.shown = self.readShown()
       // The favorites coming in for a drag (none yet), or going after it: the title and list slide, the set fades in.
-      // Not on a workspace switch (one with favorites and one with none): that lays out as before.
-      if was.showsFavorites != self.shown.showsFavorites, was.workspace == self.shown.workspace, self.window != nil {
+      // Not on a workspace or profile switch (one with favorites and one with none): that swaps in place.
+      if was.showsFavorites != self.shown.showsFavorites, was.workspace == self.shown.workspace,
+         was.favoriteScope == self.shown.favoriteScope, self.window != nil {
         if self.shown.showsFavorites, AnimationPolicy.app.enabled {
           self.favorites.alphaValue = 0
           NSAnimationContext.runAnimationGroup { $0.duration = Motion.duration(0.18); self.favorites.animator().alphaValue = 1 }
@@ -422,8 +423,9 @@ final class Sidebar: NSView {
   private struct Shown: Equatable {
     var rowOn = false
     var rowFrame = CGRect.zero
-    /// The column's workspace (a switch never slides the favorites in or out).
+    /// The column's workspace and its favorite scope (a workspace or profile switch never slides the favorites in or out).
     var workspace: UUID?
+    var favoriteScope: FavoriteScope?
     /// The favorites show, and how many there are (their grid's height).
     var showsFavorites = false
     /// Compact folder-tab above the workspace title when 0 favorites exist at rest during an eligible drag.
@@ -447,6 +449,7 @@ final class Sidebar: NSView {
     var shown = Shown(rowOn: app.workspaceRow.isOn, rowFrame: app.workspaceRow.rowFrame, pinnedSection: pinned)
     shown.fullScreen = app.isFullScreen
     shown.workspace = workspace?.id
+    shown.favoriteScope = workspace?.favoriteScope
     if let workspace, app.actions.showsFavorites(in: workspace) {
       shown.favoriteCount = app.library.favorites(for: workspace).count
       if shown.favoriteCount > 0 {

@@ -379,6 +379,7 @@ final class StripRow: NSView {
   private let lights: TrafficLights
   private let chip: StripWorkspaceChip
   private var favoriteTiles: [StripFavoriteTile] = []
+  private var placedFavoriteTiles: Set<UUID> = []
   /// The favorites' well: the folder card's carved-in glass (`CardSlice`, recipe 4), 4 pt round their tiles,
   /// concentric with them (r14 round r10).
   private let favoritesWell = CardSlice()
@@ -1065,6 +1066,7 @@ final class StripRow: NSView {
     favoritesWell.isHidden = !favorites
     for tile in favoriteTiles { tile.isHidden = !workspaces }
     if !favorites {
+      placedFavoriteTiles.removeAll()
       drag.favoritesWell = nil
       drag.favoriteTileFrames = []
       drag.favoritesWellTarget = nil
@@ -1119,10 +1121,14 @@ final class StripRow: NSView {
       let order = s.favoriteOrder.map { ids in ids.compactMap { id in favoriteTiles.first { $0.tab.id == id } } } ?? favoriteTiles
       let shownTiles = order.count == favoriteTiles.count ? order : favoriteTiles
       let moving = s.favoriteOrder != nil ? AnimationPolicy.app(.fastSnap) : layoutMotion
+      var seenFavorites: Set<UUID> = []
       for (view, place) in zip(shownTiles, places) {
-        LayerMotion.set(view, frame: place, animation: moving)
+        let isNew = !placedFavoriteTiles.contains(view.tab.id)
+        seenFavorites.insert(view.tab.id)
+        LayerMotion.set(view, frame: place, animation: isNew ? nil : moving)
         view.alphaValue = view.tab.id == s.liftedFavorite ? 0.35 : 1
       }
+      placedFavoriteTiles = seenFavorites
       drag.favoritesWell = wellRect
       drag.favoriteTileFrames = places
       let takesPage = s.dropsFavorite && s.workspace != nil
@@ -1917,11 +1923,14 @@ final class RailFavorites: NSView {
   private let outline = DropOutline()
   /// The frame last written to `dropFrames.favorites` (window, top-left), nil when none.
   private var reported: CGRect?
-  /// Last laid-out tile order, so only mid-drag order changes animate with `.fastSnap`.
+  /// Last laid-out tile order and scope, so only mid-drag order changes within the same profile animate with `.fastSnap`.
+  private var lastScope: FavoriteScope?
   private var lastOrder: [UUID] = []
+  private var placedTiles: Set<UUID> = []
 
   /// What the rail's favorites show, read in their observation.
   private struct Shown: Equatable {
+    var favoriteScope: FavoriteScope?
     var ids: [UUID] = []
     var order: [UUID] = []
     var placeholder: UUID?
@@ -1954,6 +1963,7 @@ final class RailFavorites: NSView {
   private func read() -> Shown {
     var s = Shown()
     guard let ws = app.currentWorkspace else { return s }
+    s.favoriteScope = ws.favoriteScope
     let set = app.library.favorites(for: ws)
     s.ids = set.map(\.id)
     s.order = (app.sidebar.favoriteDrag.map { $0.projected(set) } ?? set).map(\.id)
@@ -1989,6 +1999,11 @@ final class RailFavorites: NSView {
     for tile in tiles where !next.contains(where: { $0 === tile }) { tile.removeFromSuperview() }
     tiles = next
     isHidden = tiles.isEmpty && !shown.dropping
+    if old.favoriteScope != shown.favoriteScope || isHidden {
+      lastScope = nil
+      lastOrder = []
+      placedTiles.removeAll()
+    }
     needsLayout = true
     if old.ids != shown.ids || (old.dropping && tiles.isEmpty) != (shown.dropping && tiles.isEmpty) {
       invalidateIntrinsicContentSize()
@@ -2036,12 +2051,18 @@ final class RailFavorites: NSView {
     }
     let ordered = shown.order.compactMap { id in tiles.first { $0.tab.id == id } }
     let shownTiles = ordered.count == tiles.count ? ordered : tiles
-    let reorder = shown.order != lastOrder && !lastOrder.isEmpty ? AnimationPolicy.app(.fastSnap) : nil
+    let sameScope = shown.favoriteScope == lastScope
+    let reorder = sameScope && shown.order != lastOrder && !lastOrder.isEmpty ? AnimationPolicy.app(.fastSnap) : nil
+    lastScope = shown.favoriteScope
     lastOrder = shown.order
+    var seen: Set<UUID> = []
     for (tile, place) in zip(shownTiles, places) {
-      LayerMotion.set(tile, frame: place, animation: reorder)
+      let isNew = !placedTiles.contains(tile.tab.id)
+      seen.insert(tile.tab.id)
+      LayerMotion.set(tile, frame: place, animation: isNew ? nil : reorder)
       tile.alphaValue = tile.tab.id == shown.placeholder ? 0.35 : 1
     }
+    placedTiles = seen
     let cell = tiles.isEmpty && shown.dropping
     dropCell.isHidden = !cell
     if cell {
