@@ -1013,7 +1013,8 @@ extension UISuites {
       ctx.capture(w, "divider-box")
 
       // Found: the caret's hover box ran past the divider's pill and over its dashes. Like a page's caret, its box
-      // sits inside the pill (the row less its 2 pt above and below), 25 × 26 pt.
+      // sits inside the pill (the row less its inset above and below), a page action's slot: 25 pt wide, the pill less its
+      // padding above and below tall (24 pt at Default spacing).
       // At rest a divider shows no caret (as a page's and a folder's); hovered, it fades in at the row's end.
       let caretTag = "dividerRow.caret.\(reading.id.uuidString)"
       let row = try ctx.unwrap(E2EViewFrames.frame("dividerRow.\(reading.id.uuidString)", in: w), "Reading's row")
@@ -1022,10 +1023,11 @@ extension UISuites {
       try await ctx.waitUntil("the divider's caret on hover", timeout: 2) { E2EViewFrames.frame(caretTag, in: w) != nil }
       await ctx.sleep(0.4)
       let caret = try ctx.unwrap(E2EViewFrames.frame(caretTag, in: w), "Reading's caret")
-      let pill = row.insetBy(dx: 0, dy: 2)
+      let pill = row.insetBy(dx: 0, dy: RowSize.pillInset)
+      let caretHeight = RowSize.pill - 2 * RowSize.pillPadding
       ctx.expect(pill.contains(caret), "the caret's box stays inside the divider's pill", "\(caret) in \(pill)")
-      ctx.expect(abs(caret.width - Metrics.leftIconWidth) < 0.5 && abs(caret.height - 26) < 0.5,
-                 "the caret's box is a page caret's 25 × 26 pt", "\(caret.size)")
+      ctx.expect(abs(caret.width - Metrics.leftIconWidth) < 0.5 && abs(caret.height - caretHeight) < 0.5,
+                 "the caret's box is a page caret's", "\(caret.size), expected 25 × \(caretHeight)")
       // Hovered, a divider shows a folder row's ⋯ between its dashes and its caret.
       let optionsTag = "dividerRow.options.\(reading.id.uuidString)"
       try await ctx.waitUntil("the divider's ⋯ on hover", timeout: 2) { E2EViewFrames.frame(optionsTag, in: w) != nil }
@@ -1036,7 +1038,7 @@ extension UISuites {
                  "\(options) and \(caretNow)")
       ctx.expect(abs(options.width - Metrics.leftIconWidth) < 0.5, "the ⋯ keeps a page action's 25 pt", "\(options.size)")
       ctx.capture(w, "divider-caret-hovered")
-      // The folder's caret too: a page caret's 25 × 26 pt, level with the folder's icon, not the pill's full 36 pt. At
+      // The folder's caret too: a page caret's box, level with the folder's icon, not the pill's full height. At
       // rest the icon shows; hovered, the caret takes its place, as a page's favicon turns into its caret.
       let folderIcon = try ctx.unwrap(E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w), "Work's icon")
       await E2EInput.hover(to: NSPoint(x: folderIcon.midX, y: folderIcon.midY), in: w)
@@ -1044,9 +1046,9 @@ extension UISuites {
       let folderCaret = try ctx.unwrap(E2EViewFrames.frame("folderRow.caret.\(folder.id.uuidString)", in: w), "Work's caret")
       ctx.expect(abs(folderCaret.midX - folderIcon.midX) <= 0.5, "hovered, the caret sits where the folder's icon was",
                  "\(folderCaret) and \(folderIcon)")
-      ctx.expect(abs(folderCaret.width - Metrics.leftIconWidth) < 0.5 && abs(folderCaret.height - 26) < 0.5,
-                 "the folder caret's box is a page caret's 25 × 26 pt", "\(folderCaret.size)")
-      // Level to the pixel: the 17 pt icon can't sit centred in the 26 pt box at 1x, where its origin goes to a whole
+      ctx.expect(abs(folderCaret.width - Metrics.leftIconWidth) < 0.5 && abs(folderCaret.height - caretHeight) < 0.5,
+                 "the folder caret's box is a page caret's", "\(folderCaret.size), expected 25 × \(caretHeight)")
+      // Level to the pixel: the 17 pt icon can't sit centred in an even-height box at 1x, where its origin goes to a whole
       // pixel (SwiftUI's rounding, which the AppKit app's frames show), half a point off.
       let pixel = 1 / max(1, w.backingScaleFactor)
       ctx.expect(abs(folderCaret.midY - folderIcon.midY) <= pixel / 2 + 0.01, "the folder caret's box is level with its icon",
