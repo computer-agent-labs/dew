@@ -70,7 +70,10 @@ extension Commands {
                           disabled: workspace?.isBuiltIn != false, category: .workspaces, keywords: "delete remove", priority: .medium)
       }) { inv in
         guard let workspace = inv.context.currentWorkspace else { return }
-        if workspace.archivedAt != nil { inv.context.unarchiveWorkspace(workspace.id) } else { inv.context.archiveWorkspace(workspace.id) }
+        if workspace.archivedAt != nil { inv.context.unarchiveWorkspace(workspace.id); return }
+        // Its pages with unsaved changes ask first ("Leave site?"); an agent's or `dew`'s doesn't ask.
+        let context = inv.context
+        context.askBeforeClosingWorkspace(workspace.id) { context.archiveWorkspace(workspace.id) }
       },
 
       CommandDefinition(.deleteWorkspace, row: { env in
@@ -82,7 +85,9 @@ extension Commands {
                           disabled: disabled, category: .workspaces, keywords: "all remove", priority: .medium)
       }) { inv in
         guard let id = inv.context.currentWorkspaceID else { return }
-        inv.context.deleteWorkspace(id, undoable: true)
+        // Its pages with unsaved changes ask first ("Leave site?"); an agent's or `dew`'s doesn't ask.
+        let context = inv.context
+        context.askBeforeClosingWorkspace(id) { context.deleteWorkspace(id, undoable: true) }
       },
 
       CommandDefinition(.deleteAllEmptyWorkspaces, row: { env in

@@ -843,8 +843,12 @@ final class PromptCard: NSView {
       let arrangement = buttonRow(inner)
       if sideBySide { for button in buttons { button.showsKeys = arrangement.caps } }
       if arrangement.row {
-        // macOS order, all at one width: the main one on the right; of three or more, the way out on the left.
-        func rank(_ role: ActionButtonRole) -> Int { role == .mainAction ? 2 : role == .cancelAction && buttons.count > 2 ? 0 : 1 }
+        // macOS order, all at one width: the answer on the right, the main one or a danger one (design rule K3); of three or
+        // more, or beside an answer that isn't a main one, the way out on the left.
+        let hasMain = specs.contains { $0.role == .mainAction }
+        func rank(_ role: ActionButtonRole) -> Int {
+          role == .mainAction ? 2 : role == .cancelAction && (buttons.count > 2 || !hasMain) ? 0 : 1
+        }
         let ordered = zip(buttons, specs).sorted { rank($0.1.role) < rank($1.1.role) }.map(\.0)
         let n = CGFloat(buttons.count)
         let w = (inner - 8 * (n - 1)) / n
@@ -1250,14 +1254,16 @@ enum PromptCards {
         if request.personOnly, !spec.more.isEmpty { spec.morePersonOnly = AgentPresence.onlyYouAnswer }
         return spec
       }
+      // A destructive confirm's icon in the danger colour (design rule K8), where it asks for it.
+      let iconColor: NSColor? = request.iconIsDanger ? .mildDanger : nil
       if !request.items.isEmpty {
         let shown = request.shownItems
-        return PromptCard(app: app, title: request.title, icon: request.icon, iconFlipped: request.flipsIcon,
+        return PromptCard(app: app, title: request.title, iconSpec: .symbol(request.icon), iconColor: iconColor, iconFlipped: request.flipsIcon,
                               text: request.message.isEmpty ? nil : request.message, buttons: buttons,
                               content: ConfirmationItems(items: shown.items, more: shown.more), contentSpacing: 12,
-                              identifier: "modal.confirmation")
+                              buttonsShareRow: request.buttonsShareRow, identifier: "modal.confirmation")
       }
-      return PromptCard(app: app, title: request.title, iconSpec: .symbol(request.icon), iconFlipped: request.flipsIcon,
+      return PromptCard(app: app, title: request.title, iconSpec: .symbol(request.icon), iconColor: iconColor, iconFlipped: request.flipsIcon,
                             text: request.message.isEmpty ? nil : request.message, buttons: buttons,
                             buttonsShareRow: request.buttonsShareRow, identifier: "modal.confirmation")
     case .jsDialog(let request, let tabTitle):
@@ -1276,6 +1282,15 @@ enum PromptCards {
       let respond = { (accept: Bool) in
         request.respond(accept: accept, text: request.kind == .prompt ? field?.value : nil)
         dismiss()
+      }
+      // A page's "Leave site?" (a reload, a link, a typed address, Back or Forward): what leaving does, Leave or Reload
+      // in the danger colour and Stay, sharing the row (design rules K3, K8).
+      if request.kind == .beforeUnload {
+        let copy = LeaveCopy.pageDialog(isReload: request.isReload, origin: request.origin)
+        return PromptCard(app: app, title: copy.title, iconSpec: .symbol(LeaveCopy.icon), iconColor: .mildDanger, text: copy.message,
+                              buttons: [PromptCard.Button(title: copy.verb, role: .mildDanger, keys: ["return"]) { respond(true) },
+                                        PromptCard.Button(title: "Stay", role: .cancelAction) { respond(false) }],
+                              buttonsShareRow: true, identifier: "modal.jsDialog")
       }
       var buttons = [PromptCard.Button(title: "Got it!", role: .mainAction) { respond(true) }]
       if request.kind != .alert { buttons.append(PromptCard.Button(title: "Cancel", role: .cancelAction) { respond(false) }) }

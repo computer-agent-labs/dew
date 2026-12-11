@@ -554,8 +554,12 @@ final class WorkspaceOverviewState {
   func move(_ id: UUID, to targetID: UUID) {
     guard let tab = library.tab(withID: id), let target = library.workspaces.first(where: { $0.id == targetID }),
           WorkspaceOverview.verdict(moving: tab, to: target, in: library) == .allowed else { return }
-    app.actions.moveTab(tab, to: target, inPlace: true)
-    cardsChanged()
+    // It opens again there (other cookies): with unsaved changes it asks first.
+    app.actions.askBeforeMoving([tab], to: target) { [weak self] in
+      guard let self else { return }
+      self.app.actions.moveTab(tab, to: target, inPlace: true)
+      self.cardsChanged()
+    }
   }
 
   /// After a move: the search's results again, or the hover and highlight let go of a card that's gone.
@@ -572,9 +576,12 @@ final class WorkspaceOverviewState {
   /// Moves a folder, with its pages, to another workspace, where the sheet is: nothing is gone to, and its undo puts it
   /// back the same way (`BrowserActions.moveFolder(…inPlace:)`).
   func move(folder: PageFolder, to targetID: UUID) {
-    guard let target = library.workspaces.first(where: { $0.id == targetID }),
-          app.actions.moveFolder(folder, to: target, inPlace: true) else { return }
-    cardsChanged()
+    guard let target = library.workspaces.first(where: { $0.id == targetID }), app.actions.canMoveFolder(folder, to: target) else { return }
+    // Its pages that open again there (other cookies) with unsaved changes ask first.
+    app.actions.askBeforeMoving(FolderLayout.rootPages(in: folder), to: target) { [weak self] in
+      guard let self, self.app.actions.moveFolder(folder, to: target, inPlace: true) else { return }
+      self.cardsChanged()
+    }
   }
 
   /// ⌘Z with nothing typed in the search field: the app's undo (the move just made).

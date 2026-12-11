@@ -463,6 +463,8 @@ public struct PagePicture {
   var origin: URL? { get }
   var message: String { get }
   var defaultPrompt: String { get }
+  /// A `.beforeUnload` question asked for a reload of the page, rather than leaving it.
+  var isReload: Bool { get }
   /// Set by whoever shows the dialog: called when the engine ended it before it was answered (the page went to another
   /// site or closed; CEF's `OnResetDialogState`). It was answered "cancel"; the dialog is taken down.
   var onEngineCancel: (@MainActor () -> Void)? { get set }
@@ -1055,7 +1057,9 @@ public struct PageCapabilities: Sendable, Equatable {
   /// values left out by Chromium itself. Throws `PageContentUnavailable` when the engine can't.
   func pageContent() async throws -> PageContentReply
 
-  /// Closes the page (runs beforeunload unless `force`). Delegate gets `browserDidClose` afterwards.
+  /// Closes the page. Its beforeunload never asks (the app asked first or doesn't ask: Chromium patch 0087,
+  /// `askBeforeLeaving`); `force` skips waiting on its handlers where the engine can. Delegate gets `browserDidClose`
+  /// afterwards.
   func close(force: Bool)
 }
 
@@ -1066,6 +1070,25 @@ public extension BrowserHandle {
   @discardableResult func selectPasskey(credentialID: Data) -> Bool { (self as? any PasskeyAutofillHandle)?.selectPasskeyNow(credentialID) ?? false }
   /// "Use a phone or security key": the request becomes Dew's passkey card.
   @discardableResult func usePasskeyFromAnotherDevice() -> Bool { (self as? any PasskeyAutofillHandle)?.usePasskeyFromAnotherDeviceNow() ?? false }
+}
+
+/// Asking a page before Dew leaves it (Chromium patch 0087): before Dew closes the page, moves it to other cookies or
+/// ends it otherwise, the page's beforeunload handlers run without closing it, and a page that asks the person ("Leave
+/// site?") sends its `.beforeUnload` JS dialog (`isReload` false) before `done` has the answer.
+public extension BrowserHandle {
+  /// The page has a beforeunload handler, so it could ask. False when it has none, and on an engine that can't ask.
+  var mayAskBeforeLeaving: Bool { (self as? any BeforeUnloadAskingHandle)?.hasBeforeUnloadHandlerNow ?? false }
+  /// Runs the page's beforeunload handlers without closing it. `done` gets the answer once: true to leave (also when the
+  /// page went away first), false to stay. False, and no `done`, when the engine can't ask this page now.
+  @discardableResult func askBeforeLeaving(_ done: @escaping @MainActor (Bool) -> Void) -> Bool {
+    (self as? any BeforeUnloadAskingHandle)?.askBeforeUnloadNow(done) ?? false
+  }
+}
+
+/// An engine browser that can ask a page before Dew leaves it (the CEF one with patch 0087).
+@MainActor public protocol BeforeUnloadAskingHandle: AnyObject {
+  var hasBeforeUnloadHandlerNow: Bool { get }
+  func askBeforeUnloadNow(_ done: @escaping @MainActor (Bool) -> Void) -> Bool
 }
 
 /// An engine browser that can answer passkey autofill (the CEF one with patch 0067).

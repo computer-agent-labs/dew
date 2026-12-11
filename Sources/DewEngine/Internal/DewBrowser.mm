@@ -6428,6 +6428,25 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
 // Frees the hidden page in place: content drops its frames (and its renderer, once nothing else uses it) and keeps the
 // history with each entry's page state (scroll position, form fields). The page loads its current entry again once
 // shown (content's NavigationController::SetActive) or on -reloadIfDiscarded.
+- (NSInteger)beforeUnloadHandlerState {
+  if (_closed || !_cefBrowser) {
+    return -1;
+  }
+  return dew::PageHasBeforeUnload(_cefBrowser->GetIdentifier());
+}
+
+- (BOOL)askBeforeUnload:(void (^)(BOOL leave))done {
+  if (_closed || !_cefBrowser || _discarded || _isCrashed) {
+    return NO;
+  }
+  const int identifier = _cefBrowser->GetIdentifier();
+  if (!dew::AskBeforeUnload(identifier, done)) {
+    return NO;
+  }
+  Log("browser %ld: asked before leaving", (long)_handleIdentifier);
+  return YES;
+}
+
 - (BOOL)discard {
   const dew::PageDiscardExports& e = dew::PageDiscard();
   if (_closed || !_cefBrowser || !e.discard || _active || _isCrashed) {
@@ -9520,6 +9539,10 @@ static BOOL IsStatelessDevToolsMethod(NSString* method) {
                      NSData* png = [[NSData alloc] initWithBase64EncodedString:d[@"data"] ?: @"" options:0];
                      finish(png.length ? [[NSImage alloc] initWithData:png] : nil);
                    }];
+}
+
+- (BOOL)closeRequestedByApp {
+  return _closeRequestedByApp;
 }
 
 - (void)close:(BOOL)force {

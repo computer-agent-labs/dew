@@ -676,6 +676,9 @@ extension BrowserWindows: ActionEffects {
   func removeLastUndo() { activeEffects.removeLastUndo() }
 
   func present(confirmation: ConfirmationRequest) { activeEffects.present(confirmation: confirmation) }
+  func askBeforeLeaving(_ pages: [BrowserTab], _ action: LeaveAction, go: @escaping @MainActor () -> Void) {
+    activeEffects.askBeforeLeaving(pages, action, go: go)
+  }
   func dismissModal() { activeEffects.dismissModal() }
   /// The window that shows the page lets go of it (`AppEffects.unload`): a page menu's Free (unload) in a window that
   /// isn't the active one (its right-click doesn't make it key) acts there too.
@@ -776,6 +779,10 @@ extension BrowserWindows: TabRuntimeHost {
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) -> Bool {
     effects(for: tab).present(jsDialog: jsDialog, for: tab, asking: browser)
   }
+  /// The person acted in the active window: its question shows there (or over the one page that asked).
+  func ask(leaving question: LeaveQuestion) { activeEffects.ask(leaving: question) }
+  func leavesWithoutAsking(_ tab: BrowserTab) -> Bool { activeEffects.leavesWithoutAsking(tab) }
+  var isEnding: Bool { activeEffects.isEnding }
   func present(permission: any PermissionRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
     effects(for: tab).present(permission: permission, for: tab, asking: browser)
   }

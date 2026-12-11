@@ -888,6 +888,27 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
                                                            background: state.pageBackgroundIsDefault ? nil : state.pageBackgroundColor))
   }
 
+  /// The page's beforeunload handler (Chromium patch 0087), nil without one: `.leaves` lets the page go without asking,
+  /// `.asks` asks the person ("Leave site?") with a beforeunload dialog, whose answer is the ask's, `.hangs` never
+  /// answers (a page stuck in its handler).
+  public enum BeforeUnload { case leaves, asks, hangs }
+  public var beforeUnload: BeforeUnload?
+  /// The beforeunload dialogs the page sent when asked before Dew leaves it, newest last.
+  public private(set) var beforeUnloadDialogs: [MockJSDialogRequest] = []
+  /// How many times Dew asked the page before leaving it.
+  public private(set) var beforeUnloadAsks = 0
+  /// As the engine: an ask's answer comes back a moment after the person's (once the page's handlers finish), by
+  /// `finishBeforeUnload()`. Until then the page reports no handler and can't be asked again. Off: at once.
+  public var beforeUnloadAnswersLate = false
+  private var lateBeforeUnloadAnswers: [@MainActor () -> Void] = []
+  private var beforeUnloadBusy: Bool { !lateBeforeUnloadAnswers.isEmpty }
+  /// The page's handlers finish: the answers held by `beforeUnloadAnswersLate` come back.
+  public func finishBeforeUnload() {
+    let answers = lateBeforeUnloadAnswers
+    lateBeforeUnloadAnswers = []
+    for answer in answers { answer() }
+  }
+
   /// The CEF engine's handle ids change (to `-handleIdentifier`) once the Chromium browser is gone — e.g. in the close
   /// notifications of a page that called `window.close()`.
   public func simulateIdentifierDetached() { identifierDetached = true }
@@ -1216,18 +1237,57 @@ public final class MockUnresponsiveRequest: UnresponsivePageRequest {
   }
 }
 
+extension MockBrowserHandle: BeforeUnloadAskingHandle {
+  public var hasBeforeUnloadHandlerNow: Bool { beforeUnload != nil && !isClosed && !beforeUnloadBusy }
+  /// As the engine: a page that lets go answers at once; one that asks sends its dialog first, and its answer is the
+  /// ask's.
+  public func askBeforeUnloadNow(_ done: @escaping @MainActor (Bool) -> Void) -> Bool {
+    guard let beforeUnload, !isClosed, !beforeUnloadBusy else { return false }
+    beforeUnloadAsks += 1
+    switch beforeUnload {
+    case .leaves:
+      done(true)
+    case .hangs:
+      break
+    case .asks:
+      let dialog = MockJSDialogRequest(kind: .beforeUnload, origin: state.url, message: "", defaultPrompt: "")
+      dialog.onRespond = { [weak self] leave in
+        guard let self, self.beforeUnloadAnswersLate else { done(leave); return }
+        self.lateBeforeUnloadAnswers.append { done(leave) }
+      }
+      beforeUnloadDialogs.append(dialog)
+      if delegate?.browser(self, requestsJSDialog: dialog) != true { dialog.respond(accept: true, text: nil) }
+    }
+    return true
+  }
+}
+
 @MainActor
 public final class MockJSDialogRequest: JSDialogRequest {
   public let kind: JSDialogKind
   public let origin: URL?
   public let message: String
   public let defaultPrompt: String
+  public let isReload: Bool
   public private(set) var response: (accept: Bool, text: String?)?
   public var onEngineCancel: (@MainActor () -> Void)?
-  init(kind: JSDialogKind, origin: URL?, message: String, defaultPrompt: String) {
-    self.kind = kind; self.origin = origin; self.message = message; self.defaultPrompt = defaultPrompt
+  /// The page hears the answer (a beforeunload asked before leaving: its ask's answer).
+  var onRespond: (@MainActor (Bool) -> Void)?
+  init(kind: JSDialogKind, origin: URL?, message: String, defaultPrompt: String, isReload: Bool = false) {
+    self.kind = kind; self.origin = origin; self.message = message; self.defaultPrompt = defaultPrompt; self.isReload = isReload
   }
-  public func respond(accept: Bool, text: String?) { if response == nil { response = (accept, text) } }
+  public func respond(accept: Bool, text: String?) {
+    guard response == nil else { return }
+    response = (accept, text)
+    onRespond?(accept)
+  }
+  /// The engine ends the dialog unanswered (the page went to another site or closed): answered "cancel".
+  public func simulateEngineCancel() {
+    guard response == nil else { return }
+    response = (false, nil)
+    onRespond?(false)
+    onEngineCancel?()
+  }
 }
 
 @MainActor

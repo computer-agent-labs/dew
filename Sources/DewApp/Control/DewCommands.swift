@@ -659,6 +659,12 @@ final class DewCommands {
     var at = Date()
   }
 
+  /// An agent's step (`dew`'s, Dew Agent's) is about to navigate or reload this page: its "Leave site?" for it doesn't
+  /// ask (`AgentNavigations`).
+  func agentNavigates(_ summary: TabSummary) {
+    if let handle = liveBrowser(summary) { AgentNavigations.mark(handle) }
+  }
+
   func navigationMark(_ summary: TabSummary) throws -> NavigationMark {
     if summary.popup != nil { return NavigationMark(url: liveBrowser(summary)?.state.url) }
     return NavigationMark(url: try app.runtime.browser(for: browserTab(summary))?.state.url)
@@ -1370,6 +1376,7 @@ extension DewCommands {
       if script { try await requireAgentAccess(to: summary) }
       before = popupsBefore(summary)
       mark = try navigationMark(summary)
+      agentNavigates(summary)
       if summary.popup != nil {
         // Its own browser: a pop-up has no page of the sidebar to load it in.
         try await browser(summary).load(url)
@@ -1399,6 +1406,7 @@ extension DewCommands {
     let canGo = try card.map { _ in app.runtime.canGoBack(try browserTab(t)) } ?? (forward ? state.canGoForward : state.canGoBack)
     guard canGo else { throw Failure("there's nowhere to go \(forward ? "forward" : "back")") }
     let mark = try navigationMark(t)
+    agentNavigates(t)
     let opener = forward ? nil : (try? browserTab(t))?.liveState.opener
     if forward { app.goForward(t.id) } else { app.goBack(t.id) }
     // A page opened from another, with no history of its own: Back closed it and fronted its opener. That's the page now,
@@ -1419,6 +1427,7 @@ extension DewCommands {
     var t = try tab(args[option: "tab"] ?? args.positionals.first, popups: true)
     let waited = try await waitForPerson(t)
     let mark = try navigationMark(t)
+    agentNavigates(t)
     if t.popup != nil {
       try await browser(t, underErrorCard: true).reload(ignoringCache: args.has("hard"))
     } else if let card = errorCard(on: t), !card.isCertificate, !card.leaving {
@@ -1479,6 +1488,7 @@ extension DewCommands {
     let browser = try await browser(t, underErrorCard: true)
     guard forward ? browser.state.canGoForward : browser.state.canGoBack else { throw Failure("there's nowhere to go \(forward ? "forward" : "back")") }
     let mark = try navigationMark(t)
+    AgentNavigations.mark(browser)
     if forward { browser.goForward() } else { browser.goBack() }
     if args.has("wait") || args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
     let ref = page.popup?.ref ?? ""

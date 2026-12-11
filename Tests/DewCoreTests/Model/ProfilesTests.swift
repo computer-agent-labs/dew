@@ -70,9 +70,32 @@ final class ProfilesTests: XCTestCase {
     XCTAssertEqual(library.workspaces(onProfile: work.id), [a, b])
     XCTAssertEqual(library.workspaces(onProfile: BrowserProfile.personalID), [home])
     XCTAssertEqual(effects.profileChanges, [a, b], "their open pages move to the profile")
-    actions.setProfile(BrowserProfile.personalID, for: a)
+    // From its picker, its pages with unsaved changes ask first (they open again in Personal): Stay keeps it on Work.
+    Fixture.tab("https://docs.example", in: a)
+    effects.pagesAskBeforeLeaving = true
+    actions.setProfileAsking(BrowserProfile.personalID, for: a)
+    XCTAssertEqual(effects.leaveAsks.last?.action, .changeProfile(toProfile: "Personal"))
+    effects.answerLeave(false)
+    XCTAssertEqual(a.profileID, work.id, "Stay: nothing changed")
+    actions.setProfileAsking(BrowserProfile.personalID, for: a)
+    effects.answerLeave(true)
     XCTAssertNil(a.profileID, "Personal is nil")
     XCTAssertEqual(a.persistentProfile, .shared)
+  }
+
+  func testTheIncognitoSwitchAsksFirstAndStayKeepsItAsItWas() {
+    let a = Fixture.workspace("A", in: library)
+    Fixture.tab("https://docs.example", in: a)
+    effects.pagesAskBeforeLeaving = true
+    actions.setPrivateAsking(true, for: a)
+    XCTAssertEqual(effects.leaveAsks.last?.action, .incognito(on: true, toProfile: "Incognito"))
+    effects.answerLeave(false)
+    XCTAssertFalse(a.isPrivate, "Stay: nothing changed")
+    actions.setPrivateAsking(true, for: a)
+    effects.answerLeave(true)
+    XCTAssertTrue(a.isPrivate)
+    actions.setPrivateAsking(false, for: a)
+    XCTAssertEqual(effects.leaveAsks.last?.action, .incognito(on: false, toProfile: "Personal"), "back to its profile")
   }
 
   func testNewWorkspacesStartInTheDefaultProfile() {
@@ -167,7 +190,20 @@ final class ProfilesTests: XCTestCase {
     XCTAssertEqual(mail?.favoriteScope, .profile(work.id))
     XCTAssertTrue(library.activeFavorite === mail)
 
-    actions.deleteProfile(work.id)
+    // From Settings, its pages with unsaved changes ask first (they open again in Side): Stay keeps the profile.
+    library.perPageProfiles = true
+    let own = Fixture.tab("https://own.example", in: home)
+    own.profileID = work.id
+    effects.pagesAskBeforeLeaving = true
+    actions.deleteProfileAsking(work.id)
+    XCTAssertEqual(effects.leaveAsks.last?.action, .deleteProfile(name: "Work"))
+    XCTAssertTrue(effects.leaveAsks.last?.pages.contains { $0 === mail } == true, "its favorites' pages too")
+    XCTAssertTrue(effects.leaveAsks.last?.pages.contains { $0 === own } == true, "and pages set to it on their own")
+    effects.answerLeave(false)
+    XCTAssertNotNil(library.profile(withID: work.id), "Stay: nothing changed")
+    actions.deleteProfileAsking(work.id)
+    effects.answerLeave(true)
+    effects.pagesAskBeforeLeaving = false
     XCTAssertNil(library.profile(withID: work.id))
     XCTAssertEqual(a.profileID, side.id, "to the default profile")
     XCTAssertEqual(b.profileID, side.id, "archived ones too")

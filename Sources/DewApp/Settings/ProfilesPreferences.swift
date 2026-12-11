@@ -256,7 +256,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     // Over Settings, which stays on Profiles (it closed, and both buttons opened it again).
     if let sheets = PreferencesView.sheets(for: env) {
       sheets.ask("deleteProfile", SensitiveOperation(title: title, message: message, icon: .symbol("person.crop.circle.badge.xmark"), buttons: [
-        ModalButton(title: "Delete Profile", style: .mildDanger, shortcutEnabled: false) { actions.deleteProfile(id) },
+        ModalButton(title: "Delete Profile", style: .mildDanger, shortcutEnabled: false) { actions.deleteProfileAsking(id) },
         ModalButton(title: "Cancel", style: .cancelAction) {},
       ]))
       return
@@ -266,7 +266,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
       text: "\(moves)\(favorites)You'll be signed out of every site you signed in to in this profile, and its cookies and site data are deleted. This can't be undone.",
       buttons: [
         ModalButton(title: "Delete Profile", style: .mildDanger, shortcutEnabled: false) {
-          actions.deleteProfile(id)
+          actions.deleteProfileAsking(id)
           modals.present(.accountPreferences(.profiles))
         },
         ModalButton(title: "Cancel", style: .cancelAction) { modals.present(.accountPreferences(.profiles)) },
@@ -676,7 +676,7 @@ final class ProfileWorkspaceRow: NSView, ListRow {
     var items: [DewMenuItem] = app.library.profiles.map { profile in
       .button(profile.name, checked: profile.id == current.id) { [weak self] in
         guard let self else { return }
-        self.app.actions.setProfile(profile.id, for: self.workspace)
+        self.app.actions.setProfileAsking(profile.id, for: self.workspace)
       }
     }
     items += [.divider, .button("New Profile") { [weak self] in

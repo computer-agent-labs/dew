@@ -556,7 +556,7 @@ final class DownloadsModel {
 /// browser window has one; `BrowserWindows` passes each effect to the right window's.
 @MainActor
 final class AppEffects: ActionEffects, TabRuntimeHost {
-  private unowned let app: AppState
+  unowned let app: AppState
   /// The app's mini-windows (from any window).
   var miniWindows: MiniWindowRegistry { app.services.miniWindows }
 
@@ -1188,7 +1188,18 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) -> Bool {
-    guard jsDialog.kind != .beforeUnload else { return false }
+    // A page's "Leave site?" for a reload or a navigation (one Dew's own action asked for is held for its question,
+    // `TabRuntime.askBeforeLeaving`): its card over the page. A job's page leaves: its work doesn't wait on it.
+    if jsDialog.kind == .beforeUnload {
+      // Nor while Dew quits or opens another account's data (it never waits on a page then). An agent's navigation
+      // doesn't come here (`AgentNavigations`).
+      if (NSApp.delegate as? AppDelegate)?.leavesPagesWithoutAsking == true || tab.map(leavesWithoutAsking) == true {
+        jsDialog.respond(accept: true, text: nil)
+        return true
+      }
+      ask(.jsDialog(jsDialog, tabTitle: nil), for: tab, asking: browser)
+      return true
+    }
     // A job's worker's page, behind: nothing of it pops up over the person's page.
     if let tab, turnedDownForJob(tab, "dialog") { jsDialog.respond(accept: false, text: nil); return true }
     ask(.jsDialog(jsDialog, tabTitle: tab?.overriddenTitle ?? jsDialog.origin?.host()), for: tab, asking: browser)

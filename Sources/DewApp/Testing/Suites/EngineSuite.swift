@@ -1108,14 +1108,41 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "window.__result.promptResult === null", timeout: 8)
       }
 
-      s.test("dialogs: beforeunload on close(force:false)", requires: web) { ctx in
+      s.test("dialogs: a close the app asks for, forced or not, is never asked by the page's beforeunload", requires: web) { ctx in
+        // Every close Dew makes asks first (patch 0087) or doesn't ask (a Peek's, a pop-up's): Chrome's tab close runs
+        // beforeunload too, and it's answered leave at once.
+        for force in [false, true] {
+          let br = try await ctx.openBrowser(try ctx.fixture("/dialogs/"))
+          try await ctx.click("#beforeunload", in: br)
+          try await ctx.waitForJS(br.handle, "window.__result.beforeunloadArmed === true", timeout: 5)
+          br.probe.holdsDialogs = true
+          br.handle.close(force: force)
+          try await ctx.waitUntil("closed at once (force: \(force))", timeout: 8) { br.probe.closed == 1 }
+          ctx.expect(br.probe.dialogs.isEmpty, "nothing asked (force: \(force))", "\(br.probe.dialogs.map { "\($0.kind)" })")
+        }
+      }
+
+      s.test("dialogs: asked before leaving without closing (patch 0087): the page's question, its answer, the page still open",
+             requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/dialogs/"))
+        ctx.expect(!br.handle.mayAskBeforeLeaving, "no handler yet: nothing to ask")
         try await ctx.click("#beforeunload", in: br)
         try await ctx.waitForJS(br.handle, "window.__result.beforeunloadArmed === true", timeout: 5)
-        br.probe.dialogResponse = { _ in (true, nil) }
-        br.handle.close(force: false)
-        try await ctx.waitUntil("beforeUnload dialog", timeout: 8) { br.probe.dialogs.contains { $0.kind == .beforeUnload } }
-        try await ctx.waitUntil("closed after accepting", timeout: 8) { br.probe.closed == 1 }
+        guard br.handle.mayAskBeforeLeaving else { try ctx.envBlocked("an engine without patch 0087 (dew_page_has_before_unload_v1)") }
+        for leave in [false, true] {
+          br.probe.dialogResponse = { _ in (leave, nil) }
+          let asked = br.probe.dialogs.count
+          let answers = Count()
+          ctx.expect(br.handle.askBeforeLeaving { answers.n += $0 ? 10 : 1 }, "asked")
+          try await ctx.waitUntil("answered \(leave ? "Leave" : "Stay")", timeout: 8) { answers.n != 0 }
+          ctx.expectEqual(answers.n, leave ? 10 : 1, "its answer is the page's question's")
+          ctx.expectEqual(br.probe.dialogs.dropFirst(asked).map { "\($0.kind)" }, ["beforeUnload"], "the page asked once")
+          ctx.expectEqual(br.probe.closed, 0, "the page stays open either way")
+          try await ctx.waitForJS(br.handle, "document.readyState === 'complete' && window.__result.beforeunloadArmed === true", timeout: 3)
+        }
+        try await ctx.click("#disarm", in: br)
+        try await ctx.waitForJS(br.handle, "window.__result.beforeunloadArmed === false", timeout: 5)
+        try await ctx.waitUntil("no handler: nothing to ask", timeout: 3) { !br.handle.mayAskBeforeLeaving }
       }
 
       s.test("dialogs: a dialog still up when its page goes to another site, or closes, is answered cancel and taken down", requires: web) { ctx in

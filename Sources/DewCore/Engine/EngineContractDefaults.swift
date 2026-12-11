@@ -48,6 +48,10 @@ public extension BrowserHandle {
   var extensionOpener: ExtensionOpener? { nil }
 }
 
+public extension JSDialogRequest {
+  var isReload: Bool { false }
+}
+
 public extension BrowserEngineDelegate {
   func engine(_ engine: any BrowserEngine, refusesDownloadFrom browser: BrowserID) -> Bool { false }
   func engine(_ engine: any BrowserEngine, destinationFor suggestedFilename: String, mimeType: String) -> URL? { nil }

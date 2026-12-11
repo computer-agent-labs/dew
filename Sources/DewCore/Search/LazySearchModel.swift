@@ -2096,15 +2096,19 @@ extension LazySearchModel {
   /// Closes an open page from its row's ✕ (Undo: ⌘Z, as any closed page); the list then shows the pages left.
   @discardableResult public func closePage(_ option: LazySearchOption) -> Bool {
     guard let id = option.closableTabID else { return false }
-    // Pages closed one after the other from the list come back with one Undo. The first of them starts that batch: with
-    // `stackUndo` always on, it stacked onto whatever was undoable before it (a move), and Undo took that back
-    // too.
-    let count = env.context.undoChangeCount
-    env.context.closeTab(id, source: .app, stackUndo: count == undoCountAfterLastClose, userInitiated: true, canUndo: true)
-    // Only a close that registered its Undo can be stacked onto (a favorite is left, not closed).
-    let after = env.context.undoChangeCount
-    undoCountAfterLastClose = after > count ? after : nil
-    refreshSnapshot()
+    // A page with unsaved changes asks first ("Leave site?").
+    env.context.askBeforeClosing([id]) { [weak self] in
+      guard let self else { return }
+      // Pages closed one after the other from the list come back with one Undo. The first of them starts that batch: with
+      // `stackUndo` always on, it stacked onto whatever was undoable before it (a move), and Undo took that back
+      // too.
+      let count = self.env.context.undoChangeCount
+      self.env.context.closeTab(id, source: .app, stackUndo: count == self.undoCountAfterLastClose, userInitiated: true, canUndo: true)
+      // Only a close that registered its Undo can be stacked onto (a favorite is left, not closed).
+      let after = self.env.context.undoChangeCount
+      self.undoCountAfterLastClose = after > count ? after : nil
+      self.refreshSnapshot()
+    }
     return true
   }
 

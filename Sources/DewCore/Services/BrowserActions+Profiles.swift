@@ -84,6 +84,40 @@ extension BrowserActions {
     library.defaultProfileID == id ? library.personalProfile : library.defaultProfile
   }
 
+  /// `deleteProfile` from Settings, once its open pages with unsaved changes said they may be left (`askBeforeLeaving`):
+  /// its workspaces' and favorites', which open again in the profile taking over, and pages set to it on their own,
+  /// which open again in their workspace's.
+  public func deleteProfileAsking(_ id: UUID) {
+    guard id != BrowserProfile.personalID, let profile = library.profile(withID: id) else { return }
+    let ownPages = library.workspaces.flatMap(\.tabs).filter { library.ownProfileID(of: $0) == id }
+    let pages = library.workspaces(onProfile: id).flatMap(\.tabs) + library.favorites(in: .profile(id)) + ownPages
+    askBeforeLeaving(pages, .deleteProfile(name: profile.name)) { [weak self] in self?.deleteProfile(id) }
+  }
+
+  /// A workspace's Incognito switch (`editWorkspace(isPrivate:)`), once its open pages with unsaved changes, which open
+  /// again in the other cookies, said they may be left (`askBeforeLeaving`). Stay leaves it as it was.
+  public func setPrivateAsking(_ isPrivate: Bool, for ws: Workspace) {
+    guard isPrivate != ws.isPrivate, !ws.isPlayground else { editWorkspace(ws, isPrivate: isPrivate, userInitiated: false); return }
+    let cookies = isPrivate ? "Incognito" : library.profile(of: ws).name
+    askBeforeLeaving(ws.tabs, .incognito(on: isPrivate, toProfile: cookies)) { [weak self, weak ws] in
+      guard let self, let ws else { return }
+      self.editWorkspace(ws, isPrivate: isPrivate, userInitiated: false)
+    }
+  }
+
+  /// `setProfile` from a workspace's profile picker, once its open pages with unsaved changes, which open again in the
+  /// new profile (not those set to a profile of their own), said they may be left (`askBeforeLeaving`). Stay leaves the
+  /// workspace on its profile.
+  public func setProfileAsking(_ profileID: UUID?, for ws: Workspace) {
+    let target = library.profile(withID: profileID ?? BrowserProfile.personalID)
+    guard let target, target.id != library.profile(of: ws).id else { setProfile(profileID, for: ws); return }
+    let pages = ws.tabs.filter { library.ownProfileID(of: $0) == nil }
+    askBeforeLeaving(pages, .changeProfile(toProfile: target.name)) { [weak self, weak ws] in
+      guard let self, let ws else { return }
+      self.setProfile(profileID, for: ws)
+    }
+  }
+
   /// Deletes a profile (never Personal; Preferences › Profiles asks first, it can't be undone). Its workspaces, open and
   /// archived (and incognito ones, whose profile it was for later), move to `profileTakingOver(from:)`, their open pages
   /// with them, and so do its favorites, as many as that set has room for. Then its data is deleted (cookies and cache at

@@ -432,6 +432,14 @@ NS_SWIFT_UI_ACTOR
 /// Frees the hidden page in place, keeping its history and each entry's page state; it loads again once shown or on
 /// -reloadIfDiscarded. NO when the framework lacks patch 0009 or the page refuses (shown, a navigation about to commit).
 - (BOOL)discard;
+/// Whether the page has a beforeunload handler, so it could ask the person before Dew leaves it (Chromium patch 0087):
+/// 1 yes, 0 no, -1 the engine can't tell (no patch, the browser not created or closed).
+@property(nonatomic, readonly) NSInteger beforeUnloadHandlerState;
+/// Runs the page's beforeunload handlers without closing it (Chromium patch 0087). A page that asks the person sends a
+/// beforeunload JS dialog first (not a reload); `done` then runs once, on the main thread, with the answer: YES to
+/// leave, also when the page went away first. NO, and no `done`, when the engine can't ask (no patch, no live page, or
+/// its handlers already running).
+- (BOOL)askBeforeUnload:(void (^)(BOOL leave))done NS_SWIFT_NAME(askBeforeUnload(_:));
 /// While on, the page draws <select> and other popups itself instead of a native menu (Chromium patch 0011): a popup
 /// opened then shows in its screenshots and takes DevTools keys, and a click on a <select> doesn't wait in a native
 /// menu's run loop. NO when the framework lacks the patch or the browser isn't created yet.

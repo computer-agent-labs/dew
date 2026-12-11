@@ -20,7 +20,18 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now: no patch. `0026-COVERAGE.md` stays here, which code links to.
+Waiting now: `0087-ask-before-unload.patch`, a page asked before Dew leaves it. Dew closes pages without running their
+beforeunload (`CloseBrowser(force_close=true)`), and `TryCloseBrowser` closes the page once its beforeunload lets it, so
+neither can ask first and then act on every page or none. Two exports, no CEF API change:
+`dew_page_has_before_unload_v1(browser_id)` (1 when a frame has a beforeunload handler, upstream
+`WebContents::NeedToFireBeforeUnload`) and `dew_page_ask_before_unload_v1(browser_id, context, done)`, which runs the
+handlers as a close does (`DispatchBeforeUnload(false)`) but hands the answer to `done` in
+`WebContentsImpl::BeforeUnloadFiredFromRenderManager` instead of closing (no unload handlers, no close; a run the page
+drops answers leave). A page that asks the person still comes to `OnBeforeUnloadDialog`. A close that starts while
+the ask waits joins its run, and then hears the answer too; a run dropped without an answer
+(`RenderFrameHostImpl::ResetWaitingState`) ends the ask. Three `.cc` files (`web_contents_impl.cc`,
+`render_frame_host_impl.cc` and `browser_host_base.cc`, after 0057's exports), no header. Without it the app asks only for a
+page's own reload or navigation. `0026-COVERAGE.md` stays here, which code links to.
 
 On 2026-12-08: 0016's, 0019's, 0029's, 0035's and 0059's updates (comments only: Dew's own new files carry no copyright
 line) replaced their top-level patches, with the official 158 engine that holds them

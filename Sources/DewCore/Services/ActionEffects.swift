@@ -80,10 +80,13 @@ public struct ConfirmationRequest: Sendable {
   /// Its two buttons share the row equally, the main one on the right (design rule K3); off, as before, they sit at
   /// their own widths.
   public var buttonsShareRow: Bool
+  /// The icon in the danger colour, for a destructive confirm (design rule K8); off, the accent, as before.
+  public var iconIsDanger: Bool
   public init(title: String, message: String, icon: String, flipsIcon: Bool = false, items: [Item] = [], buttons: [Button],
-              personOnly: Bool = false, buttonsShareRow: Bool = false, onDismiss: (@MainActor @Sendable () -> Void)? = nil) {
+              personOnly: Bool = false, buttonsShareRow: Bool = false, iconIsDanger: Bool = false,
+              onDismiss: (@MainActor @Sendable () -> Void)? = nil) {
     self.title = title; self.message = message; self.icon = icon; self.flipsIcon = flipsIcon; self.items = items; self.buttons = buttons
-    self.personOnly = personOnly; self.buttonsShareRow = buttonsShareRow; self.onDismiss = onDismiss
+    self.personOnly = personOnly; self.buttonsShareRow = buttonsShareRow; self.iconIsDanger = iconIsDanger; self.onDismiss = onDismiss
   }
 }
 
@@ -167,6 +170,10 @@ public protocol ActionEffects: AnyObject {
   /// Takes the step on top off the undo stack, running neither its undo nor its cleanup: a keyboard move that put
   /// everything back where that step started (`BrowserActions.keyboardMove`).
   func removeLastUndo()
+  /// Before the person's action leaves `pages` (closes them, opens them again in other cookies): a page with unsaved
+  /// changes asks first, all of them in one question (`TabRuntime.askBeforeLeaving`). `go` runs at once when none would
+  /// ask, after Leave otherwise, and never after Stay.
+  func askBeforeLeaving(_ pages: [BrowserTab], _ action: LeaveAction, go: @escaping @MainActor () -> Void)
 }
 
 public extension ActionEffects {
@@ -204,6 +211,7 @@ public extension ActionEffects {
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { false }
   var undoChangeCount: Int? { nil }
   func removeLastUndo() {}
+  func askBeforeLeaving(_ pages: [BrowserTab], _ action: LeaveAction, go: @escaping @MainActor () -> Void) { go() }
 }
 
 /// `base` with `registerUndo` and `removeLastUndo` dropped (`BrowserActions.mutingUndo`: a move that is one undo step of
@@ -237,6 +245,9 @@ final class UndoMutedEffects: ActionEffects {
   func showWindow(on workspace: Workspace, frame: CGRect?) { base.showWindow(on: workspace, frame: frame) }
   func openCommandBarForNewPage(inSide: Bool) { base.openCommandBarForNewPage(inSide: inSide) }
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { base.reopenInWorkspaceProfile(tabs) }
+  func askBeforeLeaving(_ pages: [BrowserTab], _ action: LeaveAction, go: @escaping @MainActor () -> Void) {
+    base.askBeforeLeaving(pages, action, go: go)
+  }
   var undoChangeCount: Int? { base.undoChangeCount }
   func removeLastUndo() {}
 }
@@ -344,6 +355,22 @@ public final class RecordingEffects: ActionEffects {
   public func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool {
     reopenRequests.append(tabs)
     return reopensPage.map { tabs.contains(where: $0) } ?? reopensPages
+  }
+  /// Each `askBeforeLeaving`: its pages and action.
+  public private(set) var leaveAsks: [(pages: [BrowserTab], action: LeaveAction)] = []
+  /// On, an action on pages waits for `answerLeave` (a page asked); off, it goes ahead at once (none asked). With no
+  /// pages it always goes ahead, as nothing can ask.
+  public var pagesAskBeforeLeaving = false
+  private var waitingToLeave: (@MainActor () -> Void)?
+  public func askBeforeLeaving(_ pages: [BrowserTab], _ action: LeaveAction, go: @escaping @MainActor () -> Void) {
+    leaveAsks.append((pages, action))
+    if pagesAskBeforeLeaving, !pages.isEmpty { waitingToLeave = go } else { go() }
+  }
+  /// The person's answer to the waiting question: Leave runs the action, Stay drops it.
+  public func answerLeave(_ leave: Bool) {
+    let go = waitingToLeave
+    waitingToLeave = nil
+    if leave { go?() }
   }
   /// Runs the most recent undo (and chained ones), like `UndoStack.undo`: the top step's title, nil with none.
   @discardableResult

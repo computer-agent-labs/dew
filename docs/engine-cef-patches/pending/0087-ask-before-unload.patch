@@ -1,0 +1,202 @@
+diff --git a/cef/libcef/browser/browser_host_base.cc b/cef/libcef/browser/browser_host_base.cc
+--- a/cef/libcef/browser/browser_host_base.cc
++++ b/cef/libcef/browser/browser_host_base.cc
+@@ -1894,3 +1894,52 @@
+   DewSetDevToolsOwnWindow(contents, own_window != 0);
+   return 1;
+ }
++
++// Dew (patch 0087): a page asked about leaving before Dew closes it, moves it to
++// other cookies or ends it otherwise. Dew closes pages with
++// CloseBrowser(force_close=true), which skips beforeunload, and
++// TryCloseBrowser closes the page once its beforeunload lets it: Dew asks
++// first, then acts on every page or none. A page that asks the user comes to
++// the client's OnBeforeUnloadDialog (is_reload false), as for a close. The app
++// looks these up with dlsym (UI thread only).
++using DewBeforeUnloadDone = void (*)(void* context, int browser_id, bool leave);
++
++namespace content {
++// Defined in content/browser/web_contents/web_contents_impl.cc.
++bool DewAskBeforeUnload(WebContents* web_contents,
++                        base::OnceCallback<void(bool)> done);
++}  // namespace content
++
++// 1 when a frame of the page |browser_id| has a beforeunload handler, so asking
++// it could show its question; 0 when none (nothing to ask); -1 = unknown
++// browser.
++extern "C" __attribute__((visibility("default"))) int
++dew_page_has_before_unload_v1(int browser_id) {
++  content::WebContents* contents =
++      browser_id > 0 ? DewPageContents(browser_id) : nullptr;
++  if (!contents) {
++    return -1;
++  }
++  return contents->NeedToFireBeforeUnload() ? 1 : 0;
++}
++
++// Runs the page's beforeunload handlers without closing it
++// (content::DewAskBeforeUnload). |done| runs once, on the UI thread, with
++// |context|, |browser_id| and the answer: true to leave, false to stay (also
++// true when the page goes away first). False, without running |done|, for an
++// unknown browser or a page whose handlers are already running.
++extern "C" __attribute__((visibility("default"))) bool
++dew_page_ask_before_unload_v1(int browser_id,
++                              void* context,
++                              DewBeforeUnloadDone done) {
++  content::WebContents* contents =
++      browser_id > 0 ? DewPageContents(browser_id) : nullptr;
++  if (!contents || !done) {
++    return false;
++  }
++  return content::DewAskBeforeUnload(
++      contents, base::BindOnce(
++                    [](void* context, int browser_id, DewBeforeUnloadDone done,
++                       bool leave) { done(context, browser_id, leave); },
++                    context, browser_id, done));
++}
+diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/browser/renderer_host/render_frame_host_impl.cc
+--- a/content/browser/renderer_host/render_frame_host_impl.cc
++++ b/content/browser/renderer_host/render_frame_host_impl.cc
+@@ -12159,6 +12159,9 @@
+   delegate_->AccessibilityLocationChangesReceived(tree_id, changes);
+ }
+ 
++// Defined in web_contents_impl.cc (Dew, patch 0087).
++void DewBeforeUnloadWaitReset(RenderFrameHostImpl* rfh);
++
+ void RenderFrameHostImpl::ResetWaitingState() {
+   // We don't allow resetting waiting state when the RenderFrameHost is either
+   // in BackForwardCache or in pending deletion state, as we don't allow
+@@ -12176,6 +12179,8 @@
+     }
+     has_shown_beforeunload_dialog_ = false;
+     beforeunload_pending_replies_.clear();
++    // Dew (patch 0087): a run Dew asked for ends without its answer.
++    DewBeforeUnloadWaitReset(this);
+   }
+   send_before_unload_start_time_ = base::TimeTicks();
+   page_close_state_ = PageCloseState::kNotClosing;
+diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -3422,16 +3422,98 @@
+         blink::mojom::SuddenTerminationDisablerType::kBeforeUnloadHandler);
+   });
+ }
++
++namespace {
++
++// Dew: a beforeunload run for DewAskBeforeUnload, waiting for its answer.
++const char kDewBeforeUnloadAskKey[] = "dew-before-unload-ask";
++
++struct DewBeforeUnloadAsk : public base::SupportsUserData::Data {
++  explicit DewBeforeUnloadAsk(base::OnceCallback<void(bool)> callback)
++      : done(std::move(callback)) {}
++
++  // Never answered: the page went away, or a commit or a failed navigation
++  // ended the run without an answer (RenderFrameHostImpl::ResetWaitingState).
++  // Nothing on the page is left to keep, so the caller goes ahead. Never inside
++  // the WebContents' teardown. (A renderer that crashes mid-run is answered
++  // by Chromium's beforeunload timeout, leave.)
++  ~DewBeforeUnloadAsk() override {
++    if (done) {
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE, base::BindOnce(std::move(done), true));
++    }
++  }
++
++  base::OnceCallback<void(bool)> done;
++  // DewAskBeforeUnload's own dispatch is under way (it doesn't join itself).
++  bool dispatching = false;
++  // A close started while the run was waiting (WebContentsImpl::
++  // DispatchBeforeUnload) and joined it (RenderFrameHostImpl merges them): the
++  // answer goes to the close too.
++  bool joined = false;
++};
+ 
++}  // namespace
++
+ void WebContentsImpl::DispatchBeforeUnload(bool auto_cancel) {
+   OPTIONAL_TRACE_EVENT1("content", "WebContentsImpl::DispatchBeforeUnload",
+                         "auto_cancel", auto_cancel);
+   auto before_unload_type =
+       auto_cancel ? RenderFrameHostImpl::BeforeUnloadType::DISCARD
+                   : RenderFrameHostImpl::BeforeUnloadType::TAB_CLOSE;
++  // Dew: a close or a discard while a DewAskBeforeUnload run waits joins it.
++  if (auto* ask = static_cast<DewBeforeUnloadAsk*>(
++          GetUserData(kDewBeforeUnloadAskKey));
++      ask && !ask->dispatching) {
++    ask->joined = true;
++  }
+   GetPrimaryMainFrame()->DispatchBeforeUnload(before_unload_type, false);
+ }
+ 
++// Dew: runs the beforeunload handlers of |web_contents|' frames, as
++// DispatchBeforeUnload(false) does before a close, but keeps the page open
++// whatever the answer. A page that asks the user shows its beforeunload dialog
++// through the JavaScriptDialogManager, as for a close. |done| then runs once, on
++// the UI thread, with the answer: true to leave the page, false to stay. It
++// also runs (true) when the page goes away or drops the run first. Returns
++// false, and never runs |done|, while the page is already running its
++// beforeunload handlers. Navigations pending in the page are cancelled, as for
++// a close. Declared where it's used (CEF's browser_host_base.cc, patch 0087).
++bool DewAskBeforeUnload(WebContents* web_contents,
++                        base::OnceCallback<void(bool)> done) {
++  DCHECK_CURRENTLY_ON(BrowserThread::UI);
++  auto* contents = static_cast<WebContentsImpl*>(web_contents);
++  if (!contents || !done ||
++      contents->GetPrimaryMainFrame()->is_waiting_for_beforeunload_completion()) {
++    return false;
++  }
++  // An earlier run that never got its answer is replaced (and answered).
++  auto ask = std::make_unique<DewBeforeUnloadAsk>(std::move(done));
++  ask->dispatching = true;
++  contents->SetUserData(kDewBeforeUnloadAskKey, std::move(ask));
++  contents->DispatchBeforeUnload(/*auto_cancel=*/false);
++  // It may have been answered already (a dialog was up: no handlers ran).
++  if (auto* waiting = static_cast<DewBeforeUnloadAsk*>(
++          contents->GetUserData(kDewBeforeUnloadAskKey))) {
++    waiting->dispatching = false;
++  }
++  return true;
++}
++
++// Dew: |rfh| stopped waiting for its beforeunload answer without one
++// (RenderFrameHostImpl::ResetWaitingState: a commit or a failed navigation). A
++// DewAskBeforeUnload run of its page ends then (answered leave, as when the
++// page goes away), so it can't take the answer of a later close. Declared
++// where it's used (render_frame_host_impl.cc, patch 0087).
++void DewBeforeUnloadWaitReset(RenderFrameHostImpl* rfh) {
++  auto* contents =
++      static_cast<WebContentsImpl*>(WebContents::FromRenderFrameHost(rfh));
++  if (contents && contents->GetPrimaryMainFrame() == rfh &&
++      contents->GetUserData(kDewBeforeUnloadAskKey)) {
++    contents->RemoveUserData(kDewBeforeUnloadAskKey);
++  }
++}
++
+ bool WebContentsImpl::IsInnerWebContentsForGuest() {
+   return IsGuest();
+ }
+@@ -11566,6 +11648,21 @@
+     bool* proceed_to_fire_unload) {
+   OPTIONAL_TRACE_EVENT0("content",
+                         "WebContentsImpl::BeforeUnloadFiredFromRenderManager");
++  // Dew: the answer to a DewAskBeforeUnload run goes to its caller. The page
++  // stays open whatever it is: no unload handlers, no close, and the delegate
++  // and observers don't hear of it (nothing is closing), unless a close joined
++  // the run: then the close hears it too, as below.
++  if (auto* ask = static_cast<DewBeforeUnloadAsk*>(
++          GetUserData(kDewBeforeUnloadAskKey))) {
++    base::OnceCallback<void(bool)> done = std::move(ask->done);
++    const bool joined = ask->joined;
++    RemoveUserData(kDewBeforeUnloadAskKey);
++    std::move(done).Run(proceed);
++    if (!joined) {
++      *proceed_to_fire_unload = false;
++      return;
++    }
++  }
+   observers_.NotifyObservers(&WebContentsObserver::BeforeUnloadFired, proceed);
+   if (delegate_) {
+     delegate_->BeforeUnloadFired(this, proceed, proceed_to_fire_unload);

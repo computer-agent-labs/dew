@@ -200,8 +200,20 @@ extension Commands {
 }
 
 public extension CommandEnvironment {
-  /// Mark pages as done (with the "It's pinned!" alert).
+  /// Mark pages as done (with the "It's pinned!" alert). A page with unsaved changes asks first ("Leave site?"), the
+  /// selection's in one question; an agent's or `dew`'s doesn't ask (`TabRuntime.askBeforeLeaving`).
   func markDone(_ target: ModalTarget, source: ActionOrigin, showPinWarningForSelection: Bool = false) {
+    let ids: [UUID]
+    switch target {
+    case .selection(let selected): ids = selected
+    case .tab(let id): ids = [id]
+    }
+    context.askBeforeClosing(ids) { [weak self] in
+      self?.markingDone(target, source: source, showPinWarningForSelection: showPinWarningForSelection)
+    }
+  }
+
+  private func markingDone(_ target: ModalTarget, source: ActionOrigin, showPinWarningForSelection: Bool) {
     switch target {
     case .selection(let ids):
       // One Undo for the pages it closed: the first that closes starts it (a pinned page spared first isn't that one).
@@ -238,12 +250,15 @@ public extension CommandEnvironment {
                                  keyboardShortcuts: shortcuts.keycaps(for: tab.isInSideView ? .doneSideSubPages : .doneMainSubPages),
                                  style: .secondaryAction) { [weak self] in
         guard let self else { return }
-        // One Undo for them all, as `closeSubpages`.
-        let before = self.context.undoChangeCount
-        for child in children {
-          self.context.closeTab(child.id, source: source, stackUndo: self.context.undoChangeCount > before, userInitiated: true, canUndo: true)
-        }
         self.modals.dismiss()
+        // One Undo for them all, as `closeSubpages`, once any asking first said Leave.
+        self.context.askBeforeClosing(children.map(\.id)) { [weak self] in
+          guard let self else { return }
+          let before = self.context.undoChangeCount
+          for child in children {
+            self.context.closeTab(child.id, source: source, stackUndo: self.context.undoChangeCount > before, userInitiated: true, canUndo: true)
+          }
+        }
       })
     }
     modals.present(.sensitiveOperation(SensitiveOperation(title: "It's pinned", message: "Unpin it to mark it done.",
@@ -254,10 +269,14 @@ public extension CommandEnvironment {
   func closeSubpages(of tabID: UUID, source: ActionOrigin) {
     guard let tab = context.tab(tabID) else { return }
     let children = tab.childIDs.compactMap(context.tab).filter { !$0.isPendingDeletion && !$0.isPinned }
-    let before = context.undoChangeCount
-    for child in children {
-      context.closeTab(child.id, source: source, stackUndo: context.undoChangeCount > before, userInitiated: true, canUndo: true)
+    let close: @MainActor @Sendable () -> Void = { [weak self] in
+      guard let self else { return }
+      let before = self.context.undoChangeCount
+      for child in children {
+        self.context.closeTab(child.id, source: source, stackUndo: self.context.undoChangeCount > before, userInitiated: true, canUndo: true)
+      }
     }
+    context.askBeforeClosing(children.map(\.id), go: close)
   }
 
   /// The address on the clipboard, if it holds one (an address or "example.com", not plain words).

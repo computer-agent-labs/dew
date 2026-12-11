@@ -418,20 +418,29 @@ public enum TabDropResolver {
     guard tileTakesDrops(target) else { return .cancelled }
     if let folder = session.draggedFolder {
       let source = folder.workspace
-      guard actions.moveFolder(folder, to: target) else { return .cancelled }
-      source?.liveState.selection = []
+      guard actions.canMoveFolder(folder, to: target) else { return .cancelled }
+      // Its pages that open again there (other cookies) with unsaved changes ask first.
+      actions.askBeforeMoving(FolderLayout.rootPages(in: folder), to: target) { [weak actions] in
+        guard let actions, actions.moveFolder(folder, to: target) else { return }
+        source?.liveState.selection = []
+      }
       return .movedToWorkspace
     }
     guard session.draggedDivider == nil else { return .cancelled }
     guard let tab = session.draggingTab, let source = tab.workspace, source !== target, actions.canMove(tab, to: target) else {
       return .cancelled
     }
-    leavePair(session)
-    for (i, tab) in session.roots.enumerated() {
-      tab.collapseChildren = false
-      actions.moveTab(tab, to: target, stackUndo: i != 0)
+    // The pages that open again there (other cookies) with unsaved changes ask first.
+    let roots = session.roots
+    actions.askBeforeMoving(roots, to: target) { [weak actions] in
+      guard let actions else { return }
+      leavePair(session)
+      for (i, tab) in roots.enumerated() {
+        tab.collapseChildren = false
+        actions.moveTab(tab, to: target, stackUndo: i != 0)
+      }
+      source.liveState.selection = []
     }
-    source.liveState.selection = []
     return .movedToWorkspace
   }
 

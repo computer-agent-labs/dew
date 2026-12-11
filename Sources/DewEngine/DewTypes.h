@@ -302,6 +302,8 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, nullable) NSURL* origin;
 @property(nonatomic, readonly, copy) NSString* message;
 @property(nonatomic, readonly, copy) NSString* defaultPrompt;
+/// A beforeunload question asked for a reload of the page (rather than leaving it).
+@property(nonatomic, readonly) BOOL isReload;
 @property(nonatomic, readonly) BOOL hasResponded;
 /// Called (once, on the main thread) when the engine ended the dialog before it was answered: the page went to another
 /// site or closed. It was answered "cancel"; whoever shows it takes it down.

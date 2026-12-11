@@ -284,6 +284,13 @@ bool DevToolsDockedKeysSupported();
 // a pop-up window. Supported: the engine has the export. Set: false without it, or for a browser the engine doesn't know.
 bool DevToolsOwnWindowSupported();
 bool SetDevToolsOwnWindow(int browserId, bool ownWindow);
+// Chromium patch 0087 (docs/engine-cef-patches/pending/0087-ask-before-unload.patch): a page asked about leaving before
+// Dew closes it, moves it to other cookies or ends it otherwise. PageHasBeforeUnload: 1 when a frame of the page has a
+// beforeunload handler, 0 when none, -1 when the engine can't tell (no export, an unknown browser). AskBeforeUnload runs
+// the page's handlers without closing it: a page that asks the person comes to OnBeforeUnloadDialog (not a reload), and
+// `done` then runs once on the main thread, YES to leave; NO, without `done`, when the engine can't ask.
+int PageHasBeforeUnload(int browserId);
+bool AskBeforeUnload(int browserId, void (^done)(BOOL leave));
 // Chromium patch 0044 (docs/engine-cef-patches/0044-external-pump-microsecond-schedule.patch): delivers external
 // message pump delays with microsecond precision directly to DewMessagePump instead of rounding/truncating to integer ms.
 bool InstallPumpScheduleUs(void (*_Nullable fn)(int64_t delay_us));
@@ -740,6 +747,11 @@ extern BOOL DewInternalBrowsersUseAlloy;
 @class DewChromeExtensionPrompt;
 
 @interface DewBrowser ()
+// The app closed (or is closing) this browser with -close:, forced or not. Chrome still runs the page's beforeunload on
+// that close (its tab close, as ⌘W in Chrome): the app asked before (Chromium patch 0087) or never asks for it (a Peek's
+// or a pop-up's close, quitting, an account switch, a job's page, an agent), so its dialog is answered "leave" at once
+// (`OnBeforeUnloadDialog`). Only a close the page starts itself (`window.close()`) can still ask.
+@property(nonatomic, readonly) BOOL closeRequestedByApp;
 // Set by DewEngineCore as it adopts the browser (`noteFedCmPopupURL:opener:`).
 @property(nonatomic, readwrite, weak, nullable) DewBrowser* unparentedOpener;
 // Set by DewEngineCore as it delivers a browser Chromium made during an import's install window: the
@@ -1041,6 +1053,7 @@ void DewEndAllChromeExtensionPrompts(void);
                       origin:(NSURL* _Nullable)origin
                      message:(NSString*)message
                defaultPrompt:(NSString*)defaultPrompt
+                    isReload:(BOOL)isReload
                     callback:(CefRefPtr<CefJSDialogCallback>)callback;
 - (void)cancelFromEngine;
 - (void)dismissFromEngine;

@@ -1111,13 +1111,16 @@ enum ListModals {
     let movesPrivate = target.tabIDs.first.flatMap { env.context.tab($0)?.isPrivate } ?? (env.context.currentWorkspace?.isPrivate ?? false)
     let move = { (workspaceID: UUID) in
       let ids = target.tabIDs
-      // The batch starts at its first step that registers an Undo (a pinned page spared first doesn't).
-      let before = env.context.undoChangeCount
-      for tabID in ids {
-        if let parentID = env.context.tab(tabID)?.parentID, ids.contains(parentID) { continue }
-        env.context.moveTab(tabID, toWorkspace: workspaceID, stackUndo: env.context.undoChangeCount > before)
+      // The pages that open again there (other cookies) with unsaved changes ask first.
+      env.context.askBeforeMoving(ids, toWorkspace: workspaceID) {
+        // The batch starts at its first step that registers an Undo (a pinned page spared first doesn't).
+        let before = env.context.undoChangeCount
+        for tabID in ids {
+          if let parentID = env.context.tab(tabID)?.parentID, ids.contains(parentID) { continue }
+          env.context.moveTab(tabID, toWorkspace: workspaceID, stackUndo: env.context.undoChangeCount > before)
+        }
+        env.context.selectedTabIDs = []
       }
-      env.context.selectedTabIDs = []
     }
     // One of the tour's practice pages is among them: those stay in the Playground, so there's nowhere to offer. Not
     // Agents (`Workspace.isMoveTarget`), nor the one every page is already in (a mixed selection can go to any of theirs).

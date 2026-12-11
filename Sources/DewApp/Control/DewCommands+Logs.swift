@@ -197,6 +197,7 @@ extension DewCommands {
 
   func reloadUnderWatch(_ summary: TabSummary) async throws {
     let mark = try navigationMark(summary)
+    agentNavigates(summary)
     try app.reload(summary.id, ignoringCache: false, byPerson: false)
     _ = try await waitForLoad(summary, timeout: 30, since: mark)
   }

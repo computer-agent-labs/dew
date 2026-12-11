@@ -943,3 +943,10 @@ extension CEFBrowserHandle: PasskeyAutofillHandle {
   func selectPasskeyNow(_ credentialID: Data) -> Bool { core.selectPasskey(credentialID.base64URLEncoded) }
   func usePasskeyFromAnotherDeviceNow() -> Bool { core.usePasskeyFromAnotherDevice() }
 }
+
+extension CEFBrowserHandle: BeforeUnloadAskingHandle {
+  var hasBeforeUnloadHandlerNow: Bool { core.beforeUnloadHandlerState == 1 }
+  func askBeforeUnloadNow(_ done: @escaping @MainActor (Bool) -> Void) -> Bool {
+    core.askBeforeUnload { leave in MainActor.assumeIsolated { done(leave) } }
+  }
+}

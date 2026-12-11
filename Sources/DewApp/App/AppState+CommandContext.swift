@@ -281,6 +281,19 @@ extension AppState: CommandContext {
     actions.toggleTabInSideView(tab, roundTrip: true, stackUndo: stackUndo)
   }
 
+  func askBeforeClosing(_ tabIDs: [UUID], go: @escaping @MainActor () -> Void) {
+    actions.askBeforeLeaving(tabIDs.compactMap(findTab).flatMap(actions.pagesClosing(with:)), .close, go: go)
+  }
+
+  func askBeforeClosingWorkspace(_ workspaceID: UUID, go: @escaping @MainActor () -> Void) {
+    actions.askBeforeLeaving(library.workspace(withID: workspaceID)?.tabs ?? [], .close, go: go)
+  }
+
+  func askBeforeMoving(_ tabIDs: [UUID], toWorkspace workspaceID: UUID, go: @escaping @MainActor () -> Void) {
+    guard let ws = library.workspace(withID: workspaceID) else { go(); return }
+    actions.askBeforeMoving(tabIDs.compactMap(findTab), to: ws, go: go)
+  }
+
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool) {
     guard let tab = findTab(tabID) else { return }
     // Mark as done on a favorite leaves it (back to the workspace's page); it stays pinned and loaded.

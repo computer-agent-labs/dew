@@ -320,8 +320,11 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     needsLayout = true
   }
 
+  /// Its pages with unsaved changes ask first: the switch shows the change once they may be left (Stay keeps it).
   @objc private func toggleIncognito() {
-    app.actions.editWorkspace(workspace, isPrivate: incognito.state == .on, userInitiated: false)
+    let on = incognito.state == .on
+    incognito.state = shown.isPrivate ? .on : .off
+    app.actions.setPrivateAsking(on, for: workspace)
   }
 
   private func openProfiles() {
@@ -333,7 +336,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     var items: [DewMenuItem] = app.library.profiles.map { profile in
       .button(profile.name, checked: profile.id == current.id) { [weak self] in
         guard let self else { return }
-        self.app.actions.setProfile(profile.id, for: self.workspace)
+        self.app.actions.setProfileAsking(profile.id, for: self.workspace)
       }
     }
     items += [.divider, .button("New Profile") { [weak self] in
@@ -375,7 +378,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   private func mainAction() {
     if showDelete {
       workspace.liveState.editingAttribute = nil
-      app.actions.deleteWorkspace(workspace)
+      // Its pages with unsaved changes ask first ("Leave site?").
+      app.actions.askBeforeLeaving(workspace.tabs, .close) { [app, workspace] in app.actions.deleteWorkspace(workspace) }
       return
     }
     var icon: String?

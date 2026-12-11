@@ -423,6 +423,44 @@ final class WorkspaceOverviewTests: XCTestCase {
     effects.performUndo()
     actions.moveTab(b, to: work)
     XCTAssertNil(effects.toasts.last?.subtitle, "a run of its own")
+    // Pages with unsaved changes ask before they open again in other cookies (`askBeforeMoving`): the pages that change
+    // cookies, subpages too; Stay leaves them where they are. Its Undo asks the same way, back in their old cookies.
+    effects.performUndo()
+    effects.pagesAskBeforeLeaving = true
+    actions.askBeforeMoving([a, b], to: work) { self.actions.moveTab(a, to: self.work) }
+    XCTAssertEqual(effects.leaveAsks.last?.pages.map { $0.title ?? "" }, ["a", "a1", "b"])
+    XCTAssertEqual(effects.leaveAsks.last?.action, .move(toProfile: "Client"))
+    effects.answerLeave(false)
+    XCTAssertTrue(a.workspace === home, "Stay: nothing moved")
+    actions.askBeforeMoving([a], to: work) { self.actions.moveTab(a, to: self.work) }
+    effects.answerLeave(true)
+    XCTAssertTrue(a.workspace === work)
+    effects.performUndo()
+    XCTAssertTrue(a.workspace === work, "its Undo asks first")
+    XCTAssertEqual(effects.leaveAsks.last?.action, .move(toProfile: "Personal"))
+    effects.answerLeave(true)
+    XCTAssertTrue(a.workspace === home)
+    work.profileID = nil
+    var went = false
+    actions.askBeforeMoving([a], to: work) { went = true }
+    XCTAssertEqual(effects.leaveAsks.last?.pages.count, 0)
+    XCTAssertTrue(went, "the same cookies: nothing opens again, nothing asks")
+
+    // Two incognito workspaces on different profiles keep different private stores: a move between them asks. On the
+    // same profile they share one: nothing asks.
+    let hat = Fixture.workspace("Hat", in: library), cap = Fixture.workspace("Cap", in: library)
+    hat.isPrivate = true
+    cap.isPrivate = true
+    cap.profileID = profile.id
+    let secret = tab("secret", in: hat)
+    actions.askBeforeMoving([secret], to: cap) {}
+    XCTAssertEqual(effects.leaveAsks.last?.pages.map { $0.title ?? "" }, ["secret"], "another profile's private store")
+    effects.answerLeave(false)
+    cap.profileID = nil
+    went = false
+    actions.askBeforeMoving([secret], to: cap) { went = true }
+    XCTAssertEqual(effects.leaveAsks.last?.pages.count, 0)
+    XCTAssertTrue(went, "the same private store")
   }
 
   func testAMoveInPlaceSaysWhenThePageOpenedAgainInAnotherProfile() {

@@ -2146,6 +2146,10 @@ final class UISuites: E2ESuiteProvider {
       addMiniWindowPromptTests(s)
       addPageCardsTests(s)
 
+      // MARK: A page with unsaved changes asks before it's left (UILeavePageTests.swift, patch 0087)
+      addLeavePageTests(s)
+      addLeavePagePeekTests(s)
+
       // MARK: Mini-window: extensions see its page as the active tab (UIMiniWindowExtensionTests.swift)
       addMiniWindowExtensionTests(s)
 

@@ -159,6 +159,58 @@ bool SetDevToolsOwnWindow(int browserId, bool ownWindow) {
   return fn && browserId > 0 && fn(browserId, ownWindow ? 1 : 0) == 1;
 }
 
+namespace {
+
+using BeforeUnloadDoneFn = void (*)(void* context, int browserId, bool leave);
+
+struct BeforeUnloadExports {
+  int (*has)(int) = nullptr;
+  bool (*ask)(int, void*, BeforeUnloadDoneFn) = nullptr;
+};
+
+const BeforeUnloadExports& BeforeUnload() {
+  static const BeforeUnloadExports exports = [] {
+    BeforeUnloadExports e;
+    void* handle = FrameworkHandle();
+    if (!handle) {
+      return e;
+    }
+    e.has = (int (*)(int))dew::EngineExport(handle, "page_has_before_unload_v1");
+    e.ask = (bool (*)(int, void*, BeforeUnloadDoneFn))dew::EngineExport(handle, "page_ask_before_unload_v1");
+    if (!e.has || !e.ask) {
+      e = BeforeUnloadExports();
+    }
+    return e;
+  }();
+  return exports;
+}
+
+// The engine's answer (UI thread, which is the main thread): the block the ask kept.
+void BeforeUnloadAnswered(void* context, int, bool leave) {
+  void (^done)(BOOL) = (__bridge_transfer void (^)(BOOL))context;
+  done(leave);
+}
+
+}  // namespace
+
+int PageHasBeforeUnload(int browserId) {
+  const BeforeUnloadExports& e = BeforeUnload();
+  return e.has && browserId > 0 ? e.has(browserId) : -1;
+}
+
+bool AskBeforeUnload(int browserId, void (^done)(BOOL leave)) {
+  const BeforeUnloadExports& e = BeforeUnload();
+  if (!e.ask || browserId <= 0 || !done) {
+    return false;
+  }
+  void* context = (__bridge_retained void*)[done copy];
+  if (e.ask(browserId, context, BeforeUnloadAnswered)) {
+    return true;
+  }
+  (void)(__bridge_transfer id)context;  // not asked: nothing will answer
+  return false;
+}
+
 bool AutoplaySitePolicyExported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();
@@ -926,12 +978,14 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
                       origin:(NSURL*)origin
                      message:(NSString*)message
                defaultPrompt:(NSString*)defaultPrompt
+                    isReload:(BOOL)isReload
                     callback:(CefRefPtr<CefJSDialogCallback>)callback {
   if ((self = [super init])) {
     _kind = kind;
     _origin = origin;
     _message = [message copy] ?: @"";
     _defaultPrompt = [defaultPrompt copy] ?: @"";
+    _isReload = isReload;
     _callback = callback;
   }
   return self;

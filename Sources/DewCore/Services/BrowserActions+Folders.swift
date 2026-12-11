@@ -218,6 +218,15 @@ extension BrowserActions {
   /// in the order they show. Split screen and shared pages come to Main; favorites stay.
   public func move(_ pages: [BrowserTab], into folder: PageFolder, divider: PageDivider? = nil) {
     guard let workspace = folder.workspace else { return }
+    // Pages from another workspace that open again here ask first (`askBeforeMoving`).
+    askBeforeMoving(pages.filter { $0.workspace !== workspace }, to: workspace) { [weak self, weak folder] in
+      guard let self, let folder else { return }
+      self.moving(pages, into: folder, divider: divider)
+    }
+  }
+
+  private func moving(_ pages: [BrowserTab], into folder: PageFolder, divider: PageDivider?) {
+    guard let workspace = folder.workspace else { return }
     bringOver(pages, to: workspace)
     // Pages that change thread in Agents take its sign-ins (`BrowserLibrary.agentPageRefiled`, after the move).
     let roots = rootsToMove(pages, in: workspace).filter { mayFile($0, into: folder) }

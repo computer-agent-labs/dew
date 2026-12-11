@@ -1038,6 +1038,7 @@ bool Client::OnJSDialog(CefRefPtr<CefBrowser> browser,
                                                             origin:ToURL(origin_url)
                                                            message:ToNS(message_text)
                                                      defaultPrompt:ToNS(default_prompt_text)
+                                                          isReload:NO
                                                           callback:callback];
   return [b onJSDialog:req];
 }
@@ -1047,11 +1048,18 @@ bool Client::OnBeforeUnloadDialog(CefRefPtr<CefBrowser> browser,
                                   bool is_reload,
                                   CefRefPtr<CefJSDialogCallback> callback) {
   DewBrowser* b = Resolve(browser);
+  // A page the app is closing, forced or not (a Peek's, a pop-up's): Chrome's tab close runs its beforeunload too, but
+  // the app asked first or doesn't ask.
+  if (b && b.closeRequestedByApp) {
+    callback->Continue(true, CefString());
+    return true;
+  }
   if (b) {
     DewJSDialogRequest* req = [[DewJSDialogRequest alloc] initWithKind:DewJSDialogKindBeforeUnload
                                                               origin:b.url
                                                              message:ToNS(message_text)
                                                        defaultPrompt:@""
+                                                            isReload:is_reload
                                                             callback:callback];
     if ([b onJSDialog:req]) {
       return true;

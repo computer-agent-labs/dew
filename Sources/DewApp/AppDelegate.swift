@@ -48,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// The sign-in card's first-launch intro, while it plays.
   var signInIntro: SignInIntro?
   private var isTerminating = false
+  /// Quitting or opening another account's data: a page's "Leave site?" doesn't hold it up (no question is asked).
+  var leavesPagesWithoutAsking: Bool { isTerminating || isSwitchingAccountData }
   /// A reopen came while quitting: the app opens again once this process has gone.
   private var reopensAfterQuit = false
   /// Automatic updates (published builds only), kept across account switches.
@@ -2621,7 +2623,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   @objc func newWorkspace(_ sender: Any?) { appState?.actions.createWorkspace(title: "", icon: "", editTitle: true) }
   @objc func closePage(_ sender: Any?) {
     guard let app = appState, let tab = app.focusedTab else { return }
-    app.actions.removeTab(tab)
+    // A page with unsaved changes asks first ("Leave site?").
+    app.actions.askBeforeLeaving(app.actions.pagesClosing(with: tab), .close) { [weak app] in app?.actions.removeTab(tab) }
   }
   @objc func reloadPage(_ sender: Any?) {
     guard let app = appState, let tab = app.focusedTab else { return }

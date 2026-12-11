@@ -105,6 +105,14 @@ public protocol CommandContext: AnyObject {
   func sendPagesAcross(_ tabIDs: [UUID], toSide: Bool)
   /// Mark as done. `stackUndo` merges with the previous undo step (multi-select).
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool)
+  /// Before Done closes these pages (with the subpages that go with them): a page with unsaved changes asks first, all in
+  /// one question (`BrowserActions.askBeforeLeaving`). `go` runs at once when none would ask, after Leave otherwise,
+  /// never after Stay.
+  func askBeforeClosing(_ tabIDs: [UUID], go: @escaping @MainActor () -> Void)
+  /// The same before a workspace is archived or deleted: every page in it.
+  func askBeforeClosingWorkspace(_ workspaceID: UUID, go: @escaping @MainActor () -> Void)
+  /// The same before pages move to another workspace: those that open again there, in other cookies.
+  func askBeforeMoving(_ tabIDs: [UUID], toWorkspace workspaceID: UUID, go: @escaping @MainActor () -> Void)
   /// An unused New Page is given up (Esc on its command bar): it goes as one left for another page does, without an
   /// Undo, back to what was shown before it.
   func discardNewPage(_ tabID: UUID)
@@ -534,6 +542,12 @@ public extension CommandContext {
   func goToWorkspace(_ workspaceID: UUID, opensNewPage: Bool) { goToWorkspace(workspaceID) }
   func goToNextWorkspace(opensNewPage: Bool) { goToNextWorkspace() }
   func goToPreviousWorkspace(opensNewPage: Bool) { goToPreviousWorkspace() }
+  func askBeforeClosing(_ tabIDs: [UUID], go: @escaping @MainActor () -> Void) { go() }
+  func askBeforeClosingWorkspace(_ workspaceID: UUID, go: @escaping @MainActor () -> Void) { go() }
+  func askBeforeMoving(_ tabIDs: [UUID], toWorkspace workspaceID: UUID, go: @escaping @MainActor () -> Void) { go() }
+}
+
+public extension CommandContext {
   func toggleTabInSideView(_ tabID: UUID) { toggleTabInSideView(tabID, stackUndo: false) }
   /// One step for them all: the first that moves starts it.
   func sendPagesAcross(_ tabIDs: [UUID], toSide: Bool) {

@@ -129,6 +129,7 @@ final class CEFJSDialogRequest: JSDialogRequest {
   var origin: URL? { core.origin }
   var message: String { core.message }
   var defaultPrompt: String { core.defaultPrompt }
+  var isReload: Bool { core.isReload }
   var onEngineCancel: (@MainActor () -> Void)? {
     didSet { core.onEngineCancel = onEngineCancel.map { cancel in { cancel() } } }
   }

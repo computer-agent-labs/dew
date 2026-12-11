@@ -307,7 +307,10 @@ enum TabRowMenu {
       $0 !== workspace && !$0.isPlayground && $0.isMoveTarget && app.actions.canMove(tab, to: $0)
     }
     items.append(.menu("Move to", systemImage: "arrow.left.arrow.right", enabled: !roots.contains(where: \.isPlaygroundPractice), targets.map { target in
-      .button(target.titleWithIcon()) { for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: target, stackUndo: i != 0) } }
+      .button(target.titleWithIcon()) {
+        // The pages that open again there (other cookies) with unsaved changes ask first.
+        app.actions.askBeforeMoving(roots, to: target) { for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: target, stackUndo: i != 0) } }
+      }
     } + [.divider, .button("Create new workspace") {
       // Private pages go to a new private workspace; the others to one named for its pages, then by Dew Agent (never a
       // throwaway quick workspace).
@@ -393,13 +396,19 @@ enum WorkspaceMenu {
       .button("Clean up", enabled: workspace.tabs.contains(where: PinnedSection.closedByClear)) { app.actions.confirmClearWorkspace(workspace) },
     ]
     if workspace.closesWhenEmpty {
-      items.append(.button("Delete", enabled: !workspace.isBuiltIn) { app.actions.deleteWorkspace(workspace) })
+      items.append(.button("Delete", enabled: !workspace.isBuiltIn) {
+        app.actions.askBeforeLeaving(workspace.tabs, .close) { app.actions.deleteWorkspace(workspace) }
+      })
     } else {
-      items.append(.button("Archive", enabled: !workspace.isBuiltIn) { app.actions.archiveWorkspace(workspace) })
+      items.append(.button("Archive", enabled: !workspace.isBuiltIn) {
+        app.actions.askBeforeLeaving(workspace.tabs, .close) { app.actions.archiveWorkspace(workspace) }
+      })
       // Under Archive: deleting outright, with Undo in its toast, in the danger colour (a destructive item). Not for a
       // built-in one (the tour's Playground): a coloured item doesn't dim when disabled.
       if !workspace.isBuiltIn {
-        items.append(.button("Delete", role: .destructive) { app.actions.deleteWorkspace(workspace) })
+        items.append(.button("Delete", role: .destructive) {
+          app.actions.askBeforeLeaving(workspace.tabs, .close) { app.actions.deleteWorkspace(workspace) }
+        })
       }
     }
     items += [
@@ -438,7 +447,9 @@ enum FolderMenu {
       if !workspace.isAgents {
         let targets = app.actions.folderMoveTargets(folder)
         items.append(.menu("Move to", systemImage: "arrow.left.arrow.right", enabled: app.actions.canMoveFolderOut(folder), targets.map { target in
-          .button(target.titleWithIcon()) { app.actions.moveFolder(folder, to: target) }
+          .button(target.titleWithIcon()) {
+            app.actions.askBeforeMoving(FolderLayout.rootPages(in: folder), to: target) { app.actions.moveFolder(folder, to: target) }
+          }
         } + [.divider, .button("Create new workspace") { app.actions.moveFolderToNewWorkspace(folder) }]))
       }
     }

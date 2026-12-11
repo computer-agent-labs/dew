@@ -79,6 +79,13 @@ public protocol TabRuntimeHost: AnyObject {
   /// (after showing the window's pages at once) or when its side pane, still opening, does; not at all if another page is
   /// gone to first, the page goes, or the pane's open is called off.
   func reopenPeek(over source: BrowserTab, _ reopen: @escaping @MainActor () -> Void)
+  /// Pages that asked before Dew leaves them (`TabRuntime.askBeforeLeaving`): the one question, to show and answer.
+  func ask(leaving question: LeaveQuestion)
+  /// `tab` never asks before it's left: a job's page, whose work must not wait on a question nobody is there to answer.
+  func leavesWithoutAsking(_ tab: BrowserTab) -> Bool
+  /// Dew is quitting or opening another account's data: a question the engine takes down then (its pages closing) drops
+  /// its action rather than running it.
+  var isEnding: Bool { get }
 }
 
 public extension TabRuntimeHost {
@@ -113,6 +120,10 @@ public extension TabRuntimeHost {
   func pageQuestionsEnded(of tab: BrowserTab) {}
   func flushDisplayedTabsImmediately() {}
   func reopenPeek(over source: BrowserTab, _ reopen: @escaping @MainActor () -> Void) { reopen() }
+  /// Nobody to ask: the pages stay.
+  func ask(leaving question: LeaveQuestion) { question.answer(leave: false) }
+  func leavesWithoutAsking(_ tab: BrowserTab) -> Bool { false }
+  var isEnding: Bool { false }
 }
 
 /// Binds model tabs to engine browsers: lazy creation, visibility/activation, state mirroring
@@ -129,6 +140,8 @@ public final class TabRuntime {
     self.library.pagePreferencesArray
   }
   public weak var host: (any TabRuntimeHost)?
+  /// Pages asked before Dew leaves them, for actions running now (`askBeforeLeaving`).
+  let pagesAsked = LeavingPages()
   /// Set once the app's quit starts: a page Chromium brings forward as it closes it (Picture in Picture's "back to
   /// tab", `window.focus`) no longer goes to that page, so the current workspace stays the one at the quit.
   public var quitting = false {
@@ -5521,6 +5534,10 @@ public final class TabRuntime {
     }
     func browserBecameResponsive(_ browser: any BrowserHandle) { runtime?.becameResponsive(browser) }
     func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool {
+      // Asked before Dew leaves the page: held for its action's one question.
+      if runtime?.pagesAsked.claim(request, from: browser) == true { return true }
+      // An agent's navigation of this page: it goes ahead, as an agent's actions don't ask.
+      if request.kind == .beforeUnload, AgentNavigations.take(browser) { request.respond(accept: true, text: nil); return true }
       if runtime?.asksWhileLoadedAhead(browser) == true { request.respond(accept: false, text: nil); return true }
       return runtime?.host?.present(jsDialog: request, for: runtime?.askingTab(for: browser), asking: browser) ?? false
     }

@@ -923,7 +923,42 @@ public final class BrowserActions {
     return copy
   }
 
+  /// Before the person moves `pages` (with their subpages) to `target`: those that open again there, in other cookies
+  /// (`movesToOtherCookies`), and have unsaved changes ask first (`askBeforeLeaving`). `go` runs at once when none would
+  /// ask, after Move otherwise, never after Stay.
+  public func askBeforeMoving(_ pages: [BrowserTab], to target: Workspace, go: @escaping @MainActor () -> Void) {
+    let reopening = pages.flatMap { [$0] + $0.childTabs }.filter { movesToOtherCookies($0, to: target) }
+    let cookies = target.isPrivate ? (target.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Incognito") : library.profile(of: target).name
+    askBeforeLeaving(reopening, .move(toProfile: cookies), go: go)
+  }
+
+  /// Moving `tab` to `target` opens it again there (`ActionEffects.reopenInWorkspaceProfile`): it lands in another cookie
+  /// jar, by the rule the runtime reopens pages with (`Workspace.profileKind(for:)`, `ProfileKind.isSameJar`). Its own
+  /// profile goes with it only where `target` takes page profiles (not an incognito workspace).
+  func movesToOtherCookies(_ tab: BrowserTab, to target: Workspace) -> Bool {
+    guard let source = tab.workspace, source !== target, !tab.isFavorite else { return false }
+    let own = BrowserLibrary.takesPageProfiles(target) ? library.ownProfileID(of: tab) : nil
+    let after = own.map(BrowserProfile.engineProfile(for:)) ?? target.profileKind(forPage: tab.id)
+    return !source.profileKind(for: tab).isSameJar(as: after)
+  }
+
   // MARK: - Remove ("Mark as done") + undo
+
+  /// Before the person's action leaves `pages`: a page with unsaved changes asks first, all in one question
+  /// (`ActionEffects.askBeforeLeaving`). `go` runs at once when none would ask, after Leave otherwise, never after Stay.
+  public func askBeforeLeaving(_ pages: [BrowserTab], _ action: LeaveAction, go: @escaping @MainActor () -> Void) {
+    fx.askBeforeLeaving(pages, action, go: go)
+  }
+
+  /// The pages Done on `tab` closes (`removingTab`): the page and its unpinned subpages in its list. A favorite or a
+  /// pinned page isn't closed by Done: none.
+  public func pagesClosing(with tab: BrowserTab) -> [BrowserTab] {
+    guard let workspace = tab.workspace, !tab.isFavorite, !tab.pinned else { return [] }
+    let children = TabRemovalUseCase.orderedChildren(of: tab, in: workspace).filter {
+      $0.displayInSideView == tab.displayInSideView && !$0.pinned
+    }
+    return [tab] + children
+  }
 
   /// True when it registered an Undo step (a batch stacks onto the one before only once it has one of its own).
   /// `donePinned`: a pinned page goes as any page does, without "It's pinned" (a ✓ or a menu's Mark as done); its
@@ -1763,8 +1798,7 @@ public final class BrowserActions {
       }
     }
     // The page and its subpages, back by their neighbours in the source; both workspaces (it may restore the source).
-    fx.registerUndo(title: "Page moved", menuName: "Move Page", stack: stackUndo, scope: .pages([tab] + children, in: [source, target]),
-                    undo: { [weak self] in
+    let undoMove: @MainActor () -> Void = { [weak self] in
       guard let self else { return }
       // Moved out of the tour's Playground, which was put away since: the page stays where it is, and the Playground
       // doesn't come back.
@@ -1827,6 +1861,11 @@ public final class BrowserActions {
         self.setSecondary(shownSide, in: source)
         if closedSplit, self.library.currentWorkspace === source { self.fx.setSplitScreen(open: true) }
       }
+    }
+    fx.registerUndo(title: "Page moved", menuName: "Move Page", stack: stackUndo, scope: .pages([tab] + children, in: [source, target]),
+                    undo: { [weak self] in
+      // Back in its old workspace's cookies, a page with unsaved changes asks first: the Undo's pages in one question.
+      self?.askBeforeMoving(moved.filter { $0.workspace === target }, to: source, go: undoMove)
     }, cleanup: nil)
     if !withFolder {
       // Several pages moved at once each show this toast, the next one taking the last one's place: it says "Opened

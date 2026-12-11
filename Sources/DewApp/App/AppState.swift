@@ -1490,6 +1490,13 @@ final class AppState {
   /// brings them back pinned), and Tips hear of one pointer Done however many pages it took (none when nothing
   /// went).
   func markDoneByPointer(_ tabs: [BrowserTab]) {
+    // A page with unsaved changes asks first ("Leave site?"), all of them in one question.
+    actions.askBeforeLeaving(tabs.flatMap { [$0] + actions.pagesClosing(with: $0) }, .close) { [weak self] in
+      self?.markingDoneByPointer(tabs)
+    }
+  }
+
+  private func markingDoneByPointer(_ tabs: [BrowserTab]) {
     var done = false
     let before = undoChangeCount
     for tab in tabs {
