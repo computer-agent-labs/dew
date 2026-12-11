@@ -35,13 +35,17 @@ extension UISuites {
       // take the engine seconds to close. As their engine windows go, Chromium hands the keys back to the page the double-
       // click's first click showed, which the focus pass gave them to before the second click (23 Nov: in long runs
       // the 30 pages of "30 pages loading at once" closed 0.05-0.4 s into the rename). They finish closing first: no engine
-      // page open beyond those the app has, and the engine's windows settled past their 1 s straggler close.
+      // page closing, and the engine's windows settled past their 1 s straggler close. The engine can keep pages the app
+      // holds outside its tabs for the rest of the launch (a feature's hidden page, kept to be reused), so it isn't that
+      // the engine has no page beyond the tabs' (then 1.2 s still is enough), or else that nothing has changed for 3 s: a
+      // close in progress changes the count well within that.
       let closing = RenameCloses.pagesClosing(ctx, app)
       var last: (windows: Set<ObjectIdentifier>, closing: Int)?, since = Date()
       let settled = await ctx.poll(timeout: 30, interval: 0.05) {
         let now = (windows: RenameCloses.engineWindows(), closing: RenameCloses.pagesClosing(ctx, app))
         if last.map({ $0.windows != now.windows || $0.closing != now.closing }) ?? true { last = now; since = Date() }
-        return now.closing <= 0 && Date().timeIntervalSince(since) >= 1.2
+        let still = Date().timeIntervalSince(since)
+        return still >= (now.closing <= 0 ? 1.2 : 3)
       }
       try ctx.require(settled, "earlier tests' pages have finished closing in the engine", RenameCloses.describe(ctx, app))
       ctx.log("pages of earlier tests still closing in the engine when the wait began: \(max(0, closing))")
