@@ -610,6 +610,24 @@ static void InstallGhostWindowHooks(Class cls) {
       };
     });
   }
+  // A ghost goes wherever its host window is, a window in macOS full screen included, and never has a Space of its own.
+  // Chrome gives the windows it makes itself (an extension's chrome.windows.create, a page's tab) full-screen-primary
+  // behaviour as it creates them (their first size limits): with that, a Chrome window shown while Dew's window was in
+  // full screen went into full screen itself, on a new Space, and macOS switched to it (alpha 0: an empty Space), away
+  // from the window showing its card. Not managed either: out of Mission Control. Chrome writes the behaviour again
+  // later, and this keeps each write a ghost's: a new parent or none (managed, not transient), a window level
+  // (managed), and leaving existing full-screen Spaces (primary, not auxiliary).
+  Hook(cls, @selector(setCollectionBehavior:), ^id(IMP orig) {
+    return ^(NSWindow* self, NSWindowCollectionBehavior behavior) {
+      if (IsGhost(self)) {
+        behavior = (behavior & ~(NSWindowCollectionBehaviorManaged | NSWindowCollectionBehaviorFullScreenPrimary |
+                                 NSWindowCollectionBehaviorFullScreenNone)) |
+                   NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle |
+                   NSWindowCollectionBehaviorFullScreenAuxiliary;
+      }
+      ((void (*)(id, SEL, NSWindowCollectionBehavior))orig)(self, @selector(setCollectionBehavior:), behavior);
+    };
+  });
   // HTML fullscreen must be presented by Dew UI, never by fullscreening the invisible ghost.
   // Emulate the AppKit transition so Chromium's fullscreen state machine completes without the window changing.
   Hook(cls, @selector(toggleFullScreen:), ^id(IMP orig) {
@@ -2814,9 +2832,9 @@ static NSString* DewSiteOfURL(NSURL* url) {
   w.backgroundColor = NSColor.clearColor;
   w.excludedFromWindowsMenu = YES;
   w.animationBehavior = NSWindowAnimationBehaviorNone;
-  w.collectionBehavior = (w.collectionBehavior & ~(NSWindowCollectionBehaviorManaged)) |
-                         NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle |
-                         NSWindowCollectionBehaviorFullScreenAuxiliary;
+  // The hook on setCollectionBehavior: (InstallGhostWindowHooks) turns this into a ghost's behaviour, now and whenever
+  // Chromium sets it again.
+  w.collectionBehavior = w.collectionBehavior;
   w.hidesOnDeactivate = NO;
   // Never saved for window restoration (Dew restores its pages itself): each move of the page (every frame of a sidebar,
   // focus-mode or split-screen motion) had AppKit encode the ghost's state, two blocking WindowServer calls each time.

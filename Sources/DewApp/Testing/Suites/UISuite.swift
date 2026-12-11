@@ -2296,6 +2296,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: ⌃⌘F pressed again while the window leaves full screen (UIWindowFullScreenTests.swift)
       addWindowFullScreenTests(s)
 
+      // MARK: An extension's popup and windows in a full-screen window (UIExtensionFullScreenTests.swift)
+      addExtensionFullScreenTests(s)
+
       // MARK: The stoplights' size, gap and place (UIStoplightsTests.swift)
       addStoplightsTests(s)
 
