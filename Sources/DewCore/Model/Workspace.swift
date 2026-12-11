@@ -524,6 +524,10 @@ public final class WorkspaceLiveState {
   /// The loose side page Side showed last (`BrowserActions.setSecondary`): what it goes back to from another page's
   /// attached one (`letGoOfAttached`). Not kept.
   @ObservationIgnored public weak var lastLooseSide: BrowserTab?
+  /// The main and side page last unloaded by hand from their pane (`BrowserActions.unloadByHand`), while it shows no
+  /// page since: ↓ / ↑ step from their place in the list, not from its ends. Not kept.
+  @ObservationIgnored public weak var unloadedMain: BrowserTab?
+  @ObservationIgnored public weak var unloadedSide: BrowserTab?
   /// Agents only: its Archived section is open (it's folded at the bottom of the hub's sidebar until clicked). Not
   /// kept.
   public var archivedThreadsOpen = false

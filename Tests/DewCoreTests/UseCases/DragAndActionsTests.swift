@@ -1442,12 +1442,12 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(library.currentWorkspace === ws)
   }
 
-  func testAnUnusedNewPageWithNoPageBeforeItLeavesTheListsOrder() {
-    let a = tab("a"); tab("b")
+  func testAnUnusedNewPageWithNoPageBeforeItShowsNoPageAgain() {
+    tab("a"); tab("b")
     XCTAssertNil(ws.primaryTab)
     let fresh = actions.newPage(openCommandBar: false)!
     actions.removeTab(fresh, userInitiated: false, canUndo: false)
-    XCTAssertTrue(ws.primaryTab === a, "no page was shown yet: the next in the list, as before")
+    XCTAssertNil(ws.primaryTab, "no page was shown: none again, nothing loads")
   }
 
   func testAnUnusedNewPageInAnEmptyWorkspaceLeavesItEmpty() {

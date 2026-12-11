@@ -220,6 +220,21 @@ final class MultipleWindowsTests: XCTestCase {
     XCTAssertTrue(otherAgain.isSmallWindow)
     XCTAssertFalse(otherAgain.showLeftPanel, "the other window's is its own")
   }
+
+  /// Free (unload) by hand on another window's pair (its menu acts without making that window active): the main page and
+  /// its attached Side page both leave their panes there, so that window shows neither and makes neither again.
+  func testUnloadingAPairShownInAnotherWindowLetsGoOfBoth() {
+    let main = Fixture.tab("https://example.com/main", in: b)
+    let side = Fixture.tab("https://example.com/side", in: b)
+    side.displayInSideView = true
+    XCTAssertTrue(actions.attach(side, to: main))
+    b.primaryTab = main
+    b.secondaryTab = side
+    actions.unloadByHand([main])
+    XCTAssertNil(b.primaryTab)
+    XCTAssertNil(b.secondaryTab, "Side let go of the pair's page in that window too")
+    XCTAssertTrue(effects.unloaded.contains { $0 === main } && effects.unloaded.contains { $0 === side })
+  }
 }
 
 /// Which workspace is current when the split screen opens or closes.

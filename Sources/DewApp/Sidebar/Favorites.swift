@@ -535,7 +535,7 @@ final class Favorites: NSView {
         items.append(.button("Remove from Favorites", systemImage: "star.slash") { [app, tab, workspace] in app.actions.unfavorite(tab, otherwise: workspace) })
       }
       items.append(.button("Reload", systemImage: "arrow.clockwise", enabled: tab.liveState.hasBrowser) { [app, tab] in app.runtime.reload(tab) })
-      items.append(.button("Free (unload)", systemImage: "bolt.fill", enabled: tab.liveState.hasBrowser) { [app, tab] in app.effects.unload(tab) })
+      items.append(.button("Free (unload)", systemImage: "bolt.fill", enabled: tab.liveState.hasBrowser) { [app, tab] in app.actions.unloadByHand([tab]) })
       items.append(.divider)
       items.append(.button("Copy Link", systemImage: "link", enabled: tab.url != nil) { [tab] in
         guard let url = tab.url else { return }

@@ -593,6 +593,11 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func dismissModal() { app.modals.dismiss() }
   func unload(_ tab: BrowserTab) {
     miniWindows.close(tabID: tab.id)
+    // Taken from its pane just before (Free (unload) by hand, `BrowserActions.unloadByHand`): the pane lets go of it
+    // first, or the window's visibility pass, seeing it still displayed, would make its browser again.
+    if !tab.liveState.pendingDeletion, app.displayedPrimaryTab === tab || app.displayedSecondaryTab === tab, !app.panesWouldShow(tab) {
+      app.refreshDisplayedTabs(immediately: true)
+    }
     if tab.liveState.pendingDeletion {
       PageCards.pageClosed(tab, app: app)
       app.autoCollapseAskDewIfNeeded()

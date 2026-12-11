@@ -185,6 +185,8 @@ public final class BrowserActions {
     let previous = workspace.primaryTab
     guard previous !== tab else { return }
     workspace.primaryTab = tab
+    // (A New Page keeps it: given up unused, the pane shows no page again, and ↓ / ↑ still go on from there.)
+    if let tab, !tab.isFreshNewPage { workspace.liveState.unloadedMain = nil }
     if followsPair { followPair(from: previous, to: tab, in: workspace) }
     voluntaryChange = true
     // A blank New Page isn't a page used yet: showing it leaves a ⌥[ walk as it is (Esc, and ⌥] goes forward again).
@@ -199,6 +201,7 @@ public final class BrowserActions {
     let previous = workspace.secondaryTab
     guard previous !== tab else { return }
     workspace.secondaryTab = tab
+    if let tab, !tab.isFreshNewPage { workspace.liveState.unloadedSide = nil }
     voluntaryChange = true
     if let tab, tab.displayInSideView, workspace.attachedMain(of: tab) == nil { workspace.liveState.lastLooseSide = tab }
     if let tab { noteAccessed(tab, settlesWalk: !tab.isFreshNewPage) }
@@ -452,6 +455,12 @@ public final class BrowserActions {
     return main
   }
 
+  /// Where ↓ / ↑ step from: the pane's page, or with none, the page last unloaded from it by hand (`unloadByHand`), so
+  /// they go on from its place. Neither: the list's ends.
+  private func steppingSource(in workspace: Workspace, primary: Bool) -> BrowserTab? {
+    primary ? workspace.primaryTab ?? workspace.liveState.unloadedMain : workspace.secondaryTab ?? workspace.liveState.unloadedSide
+  }
+
   /// ↓ / j. Wraps; skips collapsed children.
   public func goToNextTab(in workspace: Workspace? = nil, primary: Bool = true, userInitiated: Bool = true) {
     guard let workspace = workspace ?? library.currentWorkspace else { return }
@@ -459,7 +468,7 @@ public final class BrowserActions {
     if workspace.isAgents, userInitiated { return stepThroughHub(workspace, forward: true) }
     let tabList = navigationList(workspace, primary: primary)
     guard !tabList.isEmpty else { return }
-    let sourceTab = primary ? workspace.primaryTab : workspace.secondaryTab
+    let sourceTab = steppingSource(in: workspace, primary: primary)
     var newIndex: Int
     if let tab = sourceTab, let oldIndex = tabList.firstIndex(of: tab) {
       newIndex = (oldIndex + 1) % tabList.count
@@ -481,7 +490,7 @@ public final class BrowserActions {
     if workspace.isAgents, userInitiated { return stepThroughHub(workspace, forward: false) }
     let tabList = navigationList(workspace, primary: primary)
     guard !tabList.isEmpty else { return }
-    let sourceTab = primary ? workspace.primaryTab : workspace.secondaryTab
+    let sourceTab = steppingSource(in: workspace, primary: primary)
     var newIndex: Int
     if let tab = sourceTab, let oldIndex = tabList.firstIndex(of: tab) {
       newIndex = (oldIndex - 1 + tabList.count) % tabList.count
@@ -663,6 +672,8 @@ public final class BrowserActions {
          before.view != .home, workspace === library.currentWorkspace { panelBefore = before }
       workspace.liveState.beforePair = nil
       if workspace.liveState.focusedOn == .secondary { workspace.liveState.focusedOn = .primary }
+    } else if unusedNewPage, tab.liveState.paneShowedNothingBefore {
+      // Its pane showed no page before it: it shows none again (below), and nothing loads in its place.
     } else if unusedNewPage, let before = pageBefore(tab, in: workspace) {
       if primary { setPrimary(before, in: workspace) } else { setSecondary(before, in: workspace) }
     } else if voluntaryChange || unusedNewPage || (workspace.isQuick && action == .remove) || action == .move(follows: false)
@@ -724,6 +735,7 @@ public final class BrowserActions {
     guard shown !== newPage || favorite != nil else { return }
     if shown !== newPage {
       newPage.liveState.shownBeforeNewPage = shown
+      newPage.liveState.paneShowedNothingBefore = shown == nil
       newPage.liveState.focusBeforeNewPage = workspace.liveState.focusedOn
       // The right panel is the window's: only the workspace it shows can say what the Side New Page takes it from.
       newPage.liveState.panelBeforeNewPage = inSide && workspace === library.currentWorkspace ? fx.rightPanelShown : nil
@@ -1908,12 +1920,9 @@ public final class BrowserActions {
     let landsOnNewPage = switched && userInitiated && opensNewPage && !inOtherWindow
       && preferences.workspaceSwitchLanding == .newPage
       && !workspace.isBuiltIn
-    if landsOnNewPage {
-      if workspace.primaryTab == nil && workspace.secondaryTab == nil, let first = workspace.primaryTabs.first {
-        workspace.primaryTab = first
-      }
-      _ = newPage(inSide: false, in: workspace, openCommandBar: false)
-    }
+    // A workspace with no page selected (its pages unloaded by hand, or none yet) keeps none: its New Page's Esc goes back
+    // to no page, and nothing loads by itself.
+    if landsOnNewPage { _ = newPage(inSide: false, in: workspace, openCommandBar: false) }
     switchWorkspace(to: workspace)
     voluntaryChange = userInitiated
     // The person's own switch (a tile, a key, a swipe), not one that follows a page or a closed workspace.
@@ -1921,9 +1930,6 @@ public final class BrowserActions {
       if workspace.isQuick { hints.signal(.quickOpened) }
       if workspace.isAgents { hints.signal(.agentsHubOpened) }
       hints.signal(.workspaceSwitched)
-    }
-    if workspace.primaryTab == nil && workspace.secondaryTab == nil, let first = workspace.primaryTabs.first {
-      setPrimary(first, in: workspace)
     }
     workspace.showBadge = false
     // Ask Dew and other non-split panels stay open across workspace switches; when staying on an empty-Side workspace,

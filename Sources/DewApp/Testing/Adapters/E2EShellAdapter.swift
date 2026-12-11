@@ -90,6 +90,11 @@ final class E2EShellAdapter: E2EShellDriving {
   func e2eSelectWorkspace(id: String) async {
     guard let app, let ws = workspace(id) else { return }
     app.actions.goToWorkspace(ws)
+    // A spec's workspace is made with its pages and none selected (`E2EContext.workspace`): selecting it shows its first
+    // page, as specs expect. The app's own switch shows no page there (a workspace whose pages were unloaded by hand).
+    if ws.primaryTab == nil, ws.secondaryTab == nil, app.activeFavorite == nil, let first = ws.primaryTabs.first {
+      app.actions.setPrimary(first, in: ws)
+    }
     await settle(0.1)
   }
 

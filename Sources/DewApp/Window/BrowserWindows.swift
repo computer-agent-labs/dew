@@ -677,7 +677,9 @@ extension BrowserWindows: ActionEffects {
 
   func present(confirmation: ConfirmationRequest) { activeEffects.present(confirmation: confirmation) }
   func dismissModal() { activeEffects.dismissModal() }
-  func unload(_ tab: BrowserTab) { activeEffects.unload(tab) }
+  /// The window that shows the page lets go of it (`AppEffects.unload`): a page menu's Free (unload) in a window that
+  /// isn't the active one (its right-click doesn't make it key) acts there too.
+  func unload(_ tab: BrowserTab) { effects(for: tab).unload(tab) }
   func workspaceProfileDidChange(_ workspace: Workspace) {
     // Another window showing it closes a favorite of its old profile's set.
     validateWindows()

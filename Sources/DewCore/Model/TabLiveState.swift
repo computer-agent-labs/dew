@@ -253,6 +253,9 @@ public final class TabLiveState {
   /// unused New Page away while it's shown, goes back there, not to the next page of the list
   /// (`BrowserActions.goToSubsequentTabAfterRemoving`).
   public weak var shownBeforeNewPage: BrowserTab?
+  /// Its pane showed no page when this New Page took it (its page unloaded by hand, or none yet): left unused, the pane
+  /// goes back to showing none (Main the empty workspace's background, Side its home), never to a page that would load.
+  @ObservationIgnored public var paneShowedNothingBefore = false
   /// Where Q was pressed, for the New Page it opened in Quick (`BrowserActions.openQuick`): Esc on it goes back there,
   /// its workspace (and window) and the favorite open over it. Only that page has one, and only while it's unused: a New
   /// Page made in Quick any other way has none.

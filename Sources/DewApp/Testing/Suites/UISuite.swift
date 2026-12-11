@@ -2037,6 +2037,8 @@ final class UISuites: E2ESuiteProvider {
       addEmptyWorkspaceTests(s)
       // An empty workspace's New Page button turns into its New Page (UIEmptyWorkspaceNewPageTests.swift)
       addEmptyWorkspaceNewPageTests(s)
+      // Free (unload) on the shown page leaves no page shown, and nothing loads (UIUnloadByHandTests.swift)
+      addUnloadByHandTests(s)
       // Shelves: a click on empty space keeps a shelf's name (UIShelfNameTests.swift)
       addShelfNameTests(s)
       // MARK: Quick, the one inbox Q goes to (UIQuickWorkspaceTests.swift)
