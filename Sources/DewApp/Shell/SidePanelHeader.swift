@@ -73,6 +73,12 @@ final class DewAgentBackButton: NSView {
     return NSSize(width: g.width + 3 + ls.width - 4, height: max(ls.height, g.height))
   }
 
+  /// The middle of its words' capitals from its top, as laid out: a title beside it centres on the same line.
+  var capitalsMiddle: CGFloat {
+    let baseline = (fittingSize.height - label.intrinsicContentSize.height) / 2 + label.firstBaselineOffsetFromTop
+    return baseline - (label.font?.capHeight ?? 0) / 2
+  }
+
   // Its chevron is drawn for the appearance in `layout()`: a light/dark switch draws it again.
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
