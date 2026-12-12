@@ -15,6 +15,9 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
+      // It sizes a mini-window in code, which keeps that size for new ones: the size they took is put back.
+      let keptSize = app.defaults.string(forKey: MiniWindowRegistry.sizeKey)
+      ctx.onCleanup { app.defaults.set(keptSize, forKey: MiniWindowRegistry.sizeKey) }
       let t = try await ctx.workspace(d, "Leftover", tree: [("stay", []), ("popped", []), ("done", [])])
       let (stay, popped, done) = (t["stay"], t["popped"], t["done"])
       try await ctx.clickRow(d, w, stay)
