@@ -286,6 +286,10 @@ extension UISuites {
         let ask = try ctx.unwrap(button("dewAgent"), "Ask Dew in the header")
         let toggle = try ctx.unwrap(button("sidebarToggle"), "sidebar toggle")
         let page = try ctx.unwrap(button("splitScreen"), "Side Page button")
+        if app.sidebarPlacement == .right {
+          ctx.expect(page.maxX <= toggle.minX && toggle.maxX <= ask.minX,
+                     "Side Page precedes the toggle and Ask Dew in both docked and floating headers")
+        }
         ctx.expect(abs(ask.midY - toggle.midY) <= 1 && abs(ask.midY - page.midY) <= 1,
                    "Ask Dew joins the action row when the pages have their own navigation")
       }

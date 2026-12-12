@@ -992,7 +992,7 @@ final class TopBar: NSView {
   }
 
   /// Give up surplus spacing before folding a label. Keep a full plate gap beside both actions.
-  private static func actionGap(_ width: CGFloat) -> CGFloat {
+  static func actionGap(_ width: CGFloat) -> CGFloat {
     let fraction = min(1, max(0, (width - 280) / (Metrics.sidebarDefaultWidth - 280)))
     return topBarButtonGap + ((leftRowGap - topBarButtonGap) * fraction).rounded()
   }
@@ -1007,11 +1007,26 @@ final class TopBar: NSView {
     return (room >= pair + minimum ? pair : plate) + 2 * Self.actionGap(width) - Self.leftRowGap
   }
 
-  /// Docked, the toggle follows the page controls, just before Ask Dew or the stoplights.
-  /// Floating, the page controls are outside the panel and the toggle starts its header.
+  static func placePageActions(_ actions: ButtonCluster, start: CGFloat, end: CGFloat, width: CGFloat, rowTop: CGFloat,
+                               visible: Bool, put: (NSView, CGRect) -> Void) {
+    let room = max(0, end - start)
+    // Keep Side Page visible when the other actions no longer fit.
+    let pageOnly = !actions.state.editing && actions.state.items.contains(.builtIn(.splitScreen))
+      && room < 2 * Metrics.topBarButtonMaxWidth + Self.topBarButtonGap
+    actions.showsOverflow = !pageOnly && width >= Self.wholeRowWidth
+    let fitted = pageOnly ? actions.show(ButtonFold(shown: [.builtIn(.splitScreen)], folded: [])) : actions.fit(room: room)
+    actions.isHidden = !visible || fitted <= 0 || fitted > room
+    if !actions.isHidden {
+      let x = actions.hasLeadingSidePage ? start : end - fitted
+      put(actions, CGRect(x: x, y: rowTop, width: end - x, height: Metrics.topBarRowHeight))
+      actions.layoutSubtreeIfNeeded()
+    }
+  }
+
+  /// When the header holds page controls, the toggle follows them. Otherwise it starts the floating panel.
   static func placeRightSidebarHeader(toggle: TopBarButton, row: ButtonCluster, probe: NSView, minX: CGFloat, width: CGFloat,
                                       rowTop: CGFloat, trailingEdge: CGFloat? = nil,
-                                      reserveBeforeRow: CGFloat = 0, dockedGap: CGFloat? = nil, put: (NSView, CGRect) -> Void) {
+                                      reserveBeforeRow: CGFloat = 0, actionGap: CGFloat? = nil, put: (NSView, CGRect) -> Void) {
     let rowHeight = Metrics.topBarRowHeight
     let toggleSize = buttonSize(toggle)
     let start = minX + rightToggleInset
@@ -1033,7 +1048,7 @@ final class TopBar: NSView {
         row.layoutSubtreeIfNeeded()
       }
     }
-    let toggleX = dockedGap.map { gap in
+    let toggleX = actionGap.map { gap in
       max(start, (showsRow ? row.frame.minX - gap : rightEdge) - toggleSize.width)
     } ?? start
     put(toggle, CGRect(x: toggleX, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
@@ -1294,9 +1309,9 @@ final class TopBar: NSView {
       let reserve = actionReserve(width: width, room: rightEdge - colMinX - Self.rightToggleInset
         - Self.buttonSize(sidebarToggle).width - Self.leftRowGap)
       Self.placeRightSidebarHeader(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: colMinX, width: width,
-                                   rowTop: rowTop, trailingEdge: rightEdge, reserveBeforeRow: reserve, dockedGap: actionGap, put: put)
+                                   rowTop: rowTop, trailingEdge: rightEdge, reserveBeforeRow: reserve, actionGap: actionGap, put: put)
     }
-    rightCluster.sidePageLeads = onRight && !geometry.sidebarPanelShown && !heldUnderPanel
+    rightCluster.sidePageLeads = onRight && (panel != nil || (!geometry.sidebarPanelShown && !heldUnderPanel))
     if let panel {
       configureRightButtons(shown: s, showsMain: showsMain, ink: nil, look: nil, motion: nil)
       DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil,
@@ -1311,18 +1326,7 @@ final class TopBar: NSView {
       let start = onRight ? bounds.width - width + Self.rightToggleInset : sidebarToggle.frame.maxX + actionGap
       let end = onRight ? sidebarToggle.frame.minX - Self.topBarButtonGap
         : (sidebarRow.isHidden ? width - Metrics.appMargin : sidebarRow.frame.minX - actionGap)
-      let room = max(0, end - start)
-      // Keep Side Page visible when the other actions no longer fit.
-      let pageOnly = !rightCluster.state.editing && rightCluster.state.items.contains(.builtIn(.splitScreen))
-        && room < 2 * Metrics.topBarButtonMaxWidth + Self.topBarButtonGap
-      rightCluster.showsOverflow = !pageOnly && width >= Self.wholeRowWidth
-      let fitted = pageOnly ? rightCluster.show(ButtonFold(shown: [.builtIn(.splitScreen)], folded: [])) : rightCluster.fit(room: room)
-      rightCluster.isHidden = !showsMain || fitted <= 0 || fitted > room
-      if !rightCluster.isHidden {
-        let x = rightCluster.hasLeadingSidePage ? start : end - fitted
-        put(rightCluster, CGRect(x: x, y: rowTop, width: end - x, height: rowHeight))
-        rightCluster.layoutSubtreeIfNeeded()
-      }
+      Self.placePageActions(rightCluster, start: start, end: end, width: width, rowTop: rowTop, visible: showsMain, put: put)
     }
     sidebarFade.show(sidebarSegment, geometry.showsTopBarSidebarSegment && rightColumnWidth != nil && !heldUnderPanel,
                      animation: buttonsSlideHome ? nil : motion)
