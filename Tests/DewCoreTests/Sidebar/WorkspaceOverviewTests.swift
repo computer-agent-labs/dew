@@ -84,6 +84,38 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(card(work)?.pageCount, 0)
   }
 
+  func testArchivedChatsAndTheirPagesStayOutOfOverviewAndFolderChoicesUntilRestored() throws {
+    let old = AgentThread(title: "Old", sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .hub)
+    let chat = try XCTUnwrap(actions.openAgentThread(old))
+    let hub = try XCTUnwrap(chat.workspace)
+    let folder = try XCTUnwrap(actions.promoteAgentThread(old.id))
+    let page = tab("Receipt", in: hub)
+    page.setMembership(FolderMembership(folderID: folder.id))
+    let child = tab("Invoice", in: hub, parent: page)
+    let side = tab("Ticket", in: hub)
+    side.displayInSideView = true
+    side.setMembership(FolderMembership(folderID: folder.id))
+    let solo = AgentThread(title: "Solo", sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .hub)
+    let soloChat = try XCTUnwrap(actions.openAgentThread(solo))
+    let reply = tab("Reply", in: hub, parent: soloChat)
+    let active = AgentThread(title: "Active", sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .hub)
+    let current = try XCTUnwrap(actions.openAgentThread(active))
+    let target = try XCTUnwrap(actions.promoteAgentThread(active.id))
+
+    actions.archiveAgentThreads([old.id, solo.id])
+    hub.liveState.archivedThreadsOpen = true
+    XCTAssertEqual(WorkspaceOverview.header(for: hub, current: home).pageCount, 1)
+    XCTAssertEqual(card(hub)?.pages, [current])
+    XCTAssertEqual(card(hub)?.rows.compactMap(\.folderID), [target.id, target.id])
+    XCTAssertNil(card(hub, query: "Invoice"))
+    XCTAssertFalse(WorkspaceOverview.lists(side))
+    XCTAssertEqual(FolderLayout.shownFolders(of: hub), [target])
+
+    actions.unarchiveAgentThreads([old.id, solo.id])
+    XCTAssertEqual(Set(try XCTUnwrap(card(hub)).pages.map(\.id)), Set([chat, page, child, side, soloChat, reply, current].map(\.id)))
+    XCTAssertTrue(FolderLayout.shownFolders(of: hub).contains(folder))
+  }
+
   func testFreshNewPagesAndPagesBeingClosedAreLeftOut() {
     let a = tab("a")
     home.addToTabs(BrowserTab(url: URL(string: BrowserTab.newPageURLPrefix)!))

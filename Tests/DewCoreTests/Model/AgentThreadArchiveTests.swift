@@ -1,7 +1,7 @@
 import XCTest
 @testable import DewCore
 
-/// Agents' archive and lifecycle: the 7-day sweep on an
+/// Agents' archive and lifecycle: the automatic sweep on an
 /// injected clock, never for a thread that works or needs the person; archive by hand stops the work first and keeps the
 /// transcript and pages; Unarchive; Delete; a source workspace that goes forgets its panel pointer; each account's
 /// threads are its own.
@@ -49,28 +49,27 @@ final class AgentThreadArchiveTests: XCTestCase {
 
   // MARK: The sweep
 
-  /// 6 days 23 hours untouched: kept. 7 days 1 hour: archived, with a toast and Undo; Undo brings it back, and its time
-  /// starts over, so the next sweep leaves it.
-  func testSweepArchivesOnlyPastSevenDays() throws {
+  /// Idle for a day, then archived with Undo. Undo starts its time over.
+  func testSweepArchivesOnlyPastOneDay() throws {
     let (thread, _) = try kept()
-    at(6 * day + 23 * 3600)
-    XCTAssertEqual(actions.sweepAgentThreads(announce: true), [], "6d23h: not yet")
+    at(day)
+    XCTAssertEqual(actions.sweepAgentThreads(announce: true), [], "at the deadline: not yet")
     XCTAssertNil(library.agentThread(thread.id)?.archivedAt)
     XCTAssertTrue(fx.toasts.isEmpty, "nothing said")
 
-    at(7 * day + 3600)
-    XCTAssertEqual(actions.sweepAgentThreads(announce: true), [thread.id], "7d01h: archived")
+    at(day + 1)
+    XCTAssertEqual(actions.sweepAgentThreads(announce: true), [thread.id])
     let archived = try XCTUnwrap(library.agentThread(thread.id))
-    XCTAssertEqual(archived.archivedAt, t0.addingTimeInterval(7 * day + 3600), "on the sweep's clock")
+    XCTAssertEqual(archived.archivedAt, t0.addingTimeInterval(day + 1), "on the sweep's clock")
     XCTAssertEqual(archived.hubSection, .archived)
     XCTAssertEqual(fx.toasts.last?.title, "Chat archived")
-    XCTAssertEqual(fx.toasts.last?.subtitle, "Untouched for 7 days")
+    XCTAssertEqual(fx.toasts.last?.subtitle, "Untouched for 24 hours")
     XCTAssertEqual(fx.toasts.last?.showsUndo, true, "with Undo")
 
     fx.performUndo()
     let back = try XCTUnwrap(library.agentThread(thread.id))
     XCTAssertNil(back.archivedAt, "Undo: back in Chats")
-    XCTAssertEqual(back.usedAt, t0.addingTimeInterval(7 * day + 3600), "its time starts over")
+    XCTAssertEqual(back.usedAt, t0.addingTimeInterval(day + 1), "its time starts over")
     XCTAssertEqual(actions.sweepAgentThreads(announce: true), [], "not archived again by the next sweep")
   }
 
@@ -102,27 +101,27 @@ final class AgentThreadArchiveTests: XCTestCase {
     let (read, _) = try kept("Read")
     let (inPanel, _) = try kept("Used in a panel")
     let (left, _) = try kept("Left")
-    at(3 * day)
+    at(day / 2)
     actions.openAgentThreadChat(used.id)
-    XCTAssertEqual(library.agentThread(used.id)?.usedAt, t0.addingTimeInterval(3 * day), "opening it is a use, on the clock")
-    library.updateAgentThread(read.id) { $0.readAt = self.t0.addingTimeInterval(3 * self.day) }
+    XCTAssertEqual(library.agentThread(used.id)?.usedAt, t0.addingTimeInterval(day / 2), "opening it is a use, on the clock")
+    library.updateAgentThread(read.id) { $0.readAt = self.t0.addingTimeInterval(self.day / 2) }
     // Used in a panel (`noteAgentThreadUse`): its deadline
     // moves with it.
-    XCTAssertEqual(library.agentThread(inPanel.id)?.archiveDeadline, t0.addingTimeInterval(7 * day))
+    XCTAssertEqual(library.agentThread(inPanel.id)?.archiveDeadline, t0.addingTimeInterval(day))
     actions.noteAgentThreadUse(inPanel.id)
-    XCTAssertEqual(library.agentThread(inPanel.id)?.archiveDeadline, t0.addingTimeInterval(10 * day), "seven days from its use")
-    at(8 * day)
+    XCTAssertEqual(library.agentThread(inPanel.id)?.archiveDeadline, t0.addingTimeInterval(day + day / 2), "a day from its use")
+    at(day + 1)
     XCTAssertEqual(actions.sweepAgentThreads(announce: false), [left.id])
   }
 
-  /// The next sweep: a second past the earliest deadline, at most 7 days on (a thread working now has none yet).
+  /// The next sweep: a second past the earliest deadline, at most a day on (a thread working now has none yet).
   func testNextSweepIsTheEarliestDeadline() throws {
     let (thread, _) = try kept()
-    XCTAssertEqual(thread.archiveDeadline, t0.addingTimeInterval(7 * day))
-    XCTAssertEqual(actions.nextAgentSweep(after: t0.addingTimeInterval(day)), t0.addingTimeInterval(7 * day + 1))
+    XCTAssertEqual(thread.archiveDeadline, t0.addingTimeInterval(day))
+    XCTAssertEqual(actions.nextAgentSweep(after: t0.addingTimeInterval(day / 2)), t0.addingTimeInterval(day + 1))
     library.updateAgentThread(thread.id) { $0.state = .working; $0.runID = UUID() }
     XCTAssertNil(library.agentThread(thread.id)?.archiveDeadline, "working: no deadline")
-    XCTAssertEqual(actions.nextAgentSweep(after: t0.addingTimeInterval(day)), t0.addingTimeInterval(8 * day), "7 days on")
+    XCTAssertEqual(actions.nextAgentSweep(after: t0.addingTimeInterval(day / 2)), t0.addingTimeInterval(day + day / 2), "a day on")
   }
 
   // MARK: By hand
