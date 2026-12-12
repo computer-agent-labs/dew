@@ -114,13 +114,15 @@ public final class ShortcutStore {
     if isDisabled(shortcut) { return "Single-key shortcuts are off" }
     if id == .searchFromAnyApp, let problem = Self.systemWideProblem(shortcut, glyphs: glyphs(for: shortcut)) { return "Inside Dew only. \(problem)" }
     guard let id, isOffOverPages(shortcut, for: id) else { return nil }
-    let control = settings.settings.overrideModifier == .control
+    let overrideKey = settings.settings.activeOverrideModifier
+    let control = overrideKey == .control
     // The override key held makes it Dew's there; said only where macOS leaves that key to the app. With fn, for ↑ and ↓
     // only (Page Up / Down, which Dew reads as the arrows): fn with ← or → is Home or End, and macOS keeps fn with letters
     // (fn-A the Dock, fn-F full screen, fn-Q a Quick Note). With Control, not for Space or a plain arrow: macOS keeps
     // ⌃Space (the previous input source), ⌃↑ (Mission Control), ⌃↓ (the app's windows) and ⌃← / ⌃→ (Spaces).
     let arrow = [ShortcutKey.upArrow, .downArrow, .leftArrow, .rightArrow].contains(shortcut.key)
-    let holds = control ? !(shortcut.modifiers.isEmpty && (arrow || shortcut.key == .space))
+    // No override key: nothing to hold.
+    let holds = overrideKey == .none ? false : control ? !(shortcut.modifiers.isEmpty && (arrow || shortcut.key == .space))
       : shortcut.key == .upArrow || shortcut.key == .downArrow
     let hold = holds ? " Hold \(control ? "Control" : "fn") to use it there." : ""
     return "Off while a page has the keyboard (When shortcuts clash: Always the website).\(hold)"
@@ -333,7 +335,7 @@ public final class ShortcutStore {
   /// takes there (`peekMapping` leaves them out), compared as they're dispatched. `.peek` keeps both Peek-only commands
   /// and every command `.miniWindowPeek` lets through, so it alone is checked.
   private func appCommandsTaken(by shortcut: Shortcut) -> [CommandID] {
-    let overrideFlag = settings.settings.overrideModifier.flag
+    let overrideFlag = settings.settings.activeOverrideModifier.flag
     return overPeekEntries.entries
       .filter { entry in entry.shortcuts.contains { Self.dispatchesAlike($0, shortcut, overrideFlag: overrideFlag) } }
       .map(\.id)
@@ -356,7 +358,7 @@ public final class ShortcutStore {
   /// tier matches (`KeyEventPipeline.reservedCommand`), so ⌘T kept on New Page would beat Close Peek put on ⌘T. Kept per
   /// mapping revision and override key (it changes how arrows and Page Up / Down match).
   public func peekMapping(inMiniWindow: Bool) -> ShortcutMapping {
-    let overrideFlag = settings.settings.overrideModifier.flag
+    let overrideFlag = settings.settings.activeOverrideModifier.flag
     if let cached = peekMappings, cached.revision == revision, cached.overrideFlag == overrideFlag {
       return inMiniWindow ? cached.miniWindow : cached.main
     }

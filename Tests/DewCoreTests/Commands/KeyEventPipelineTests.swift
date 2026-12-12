@@ -546,6 +546,46 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(pipeline.handleKeyDown(down("d", .control), snapshot: typingInPage), .consume)
   }
 
+  /// With None as the override key, holding fn (the Globe key) or Control gives Dew nothing: no override mode (no peek, no
+  /// dim) and the key goes to the page being typed in.
+  func testNoOverrideKeyGivesDewNothing() {
+    env.settings.settings.overrideModifier = .none
+    context.chrome.focusMode = true
+    defer { context.chrome.focusMode = false; flags([]) }
+    for held in [NSEvent.ModifierFlags.function, .control] {
+      flags(held)
+      XCTAssertFalse(env.keyboard.overrideMode, "\(held.rawValue): not the override key")
+      XCTAssertFalse(env.overrideGivesDewTheKeys, "\(held.rawValue): nothing to peek or dim")
+      flags([])
+    }
+    flags(.function)
+    XCTAssertEqual(pipeline.handleKeyDown(down("d", .function), snapshot: typingInPage), .passThrough, "fn D is the page's")
+    XCTAssertEqual(closedTabs(), 0)
+  }
+
+  /// Classic with single-key shortcuts off has no override key, whatever is chosen; with single keys on, the one chosen is.
+  func testClassicWithoutSingleKeysHasNoOverrideKey() {
+    env.setMappingMode(.classic)
+    defer { env.setMappingMode(.modern); env.settings.settings.enableSingleKeyShortcuts = true; flags([]) }
+    for chosen in [OverrideModifier.function, .control] {
+      env.settings.settings.overrideModifier = chosen
+      env.settings.settings.enableSingleKeyShortcuts = false
+      flags(chosen.flag == .function ? .function : .control)
+      XCTAssertFalse(env.keyboard.overrideMode, "\(chosen), single keys off: no override key")
+      flags([])
+      env.settings.settings.enableSingleKeyShortcuts = true
+      flags(chosen.flag == .function ? .function : .control)
+      XCTAssertTrue(env.keyboard.overrideMode, "\(chosen), single keys on: it's the override key")
+      flags([])
+    }
+    // A page keeps ⇧⌘K under "Always the website": the toast offers no key to hold.
+    env.settings.settings.overrideModifier = .function
+    classicAlwaysTheWebsite()
+    let toast = toastAfterKeptTwice("k", commandShift, page)
+    XCTAssertEqual(toast?.title, "\(site(0)) is using ⇧⌘K")
+    XCTAssertNil(toast?.shortcutText, "no override key: no Hold chip")
+  }
+
   // MARK: Layer-behind (pre vs post dispatch)
 
   func testLayerBehindShortcutWaitsForThePage() {
@@ -1145,6 +1185,19 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertNil(env.keyboard.recording)
   }
 
+  /// macOS sets fn on every arrow, Page Up and Page Down press: a recorded one never keeps it, whatever the override key
+  /// (Classic without single-key shortcuts has none), so it still runs under another style or on another Mac.
+  func testRecordingAnArrowLeavesOutFn() {
+    env.setMappingMode(.classic)
+    XCTAssertFalse(env.settings.settings.enableSingleKeyShortcuts, "Classic starts without single keys: no override key")
+    env.keyboard.recording = (.renameMainPage, nil)
+    XCTAssertEqual(pipeline.handleKeyDown(arrowDown(KeyCode.leftArrow, [.command, .option, .control]), snapshot: page), .consume)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .renameMainPage), [Shortcut(.leftArrow, [.command, .option, .control])])
+    env.setMappingMode(.modern)
+    XCTAssertEqual(pipeline.handleKeyDown(arrowDown(KeyCode.leftArrow, [.command, .option, .control]), snapshot: appChrome), .consume)
+    XCTAssertEqual(env.modals.modal, .renameTab(tabID: context.primaryTabID!), "it runs in Modern too")
+  }
+
   func testEscapeCancelsRecording() {
     env.keyboard.recording = (.renameMainPage, nil)
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}"), snapshot: page), .consume)
@@ -1496,6 +1549,14 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsite, "switching to Classic")
   }
 
+  /// Classic under "Always the website" with single-key shortcuts on: it has an override key (without them it has none,
+  /// `CommandSettings.activeOverrideModifier`).
+  private func classicAlwaysTheWebsiteWithAnOverrideKey() {
+    classicAlwaysTheWebsite()
+    env.settings.settings.enableSingleKeyShortcuts = true
+    env.shortcuts.rebuild()
+  }
+
   func testClassicRoutesKeysAsChromeDoes() {
     classicAlwaysTheWebsite()
     XCTAssertEqual(press("w", .command, typingInPage).down, .consume, "⌘W reserved, also while typing")
@@ -1610,7 +1671,7 @@ final class KeyEventPipelineTests: XCTestCase {
   }
 
   func testAKeptShortcutNamesTheSite() throws {
-    classicAlwaysTheWebsite()
+    classicAlwaysTheWebsiteWithAnOverrideKey()
     context.tabs[0].overriddenTitle = nil
     pressKeptTwice("k", commandShift, page)
     let toast = try XCTUnwrap(context.toasts.last)
@@ -1727,7 +1788,7 @@ final class KeyEventPipelineTests: XCTestCase {
 
   /// "Always the website": ⌘, ⌥ and ⌃ shortcuts. Holding fn puts Dew first, so the toast shows "Hold fn".
   func testHoldChipUnderAlwaysTheWebsite() throws {
-    classicAlwaysTheWebsite()
+    classicAlwaysTheWebsiteWithAnOverrideKey()
     let control = try XCTUnwrap(env.shortcuts.mapping(for: .app).pairs.first {
       $0.shortcut.modifiers == .control && $0.shortcut.key.character.isLetter && !$0.shortcut.reserved
         && !env.isLayerBehind($0.id) && !$0.shortcut.layerBehind
@@ -1754,7 +1815,7 @@ final class KeyEventPipelineTests: XCTestCase {
   /// website") and a single J first, and both toasts offer it ("Hold ⌃"). The events are macOS's: ⌃ makes a control
   /// character of the letter.
   func testControlAsTheOverrideKeyRunsHJKLToo() throws {
-    classicAlwaysTheWebsite()
+    classicAlwaysTheWebsiteWithAnOverrideKey()
     env.settings.settings.overrideModifier = .control
     let commandK = try XCTUnwrap(env.shortcuts.mapping(for: .app).pairs.first { $0.shortcut == Shortcut("k", [.command, .shift]) },
                                  "⇧⌘K is one of Dew's shortcuts")
@@ -1903,7 +1964,7 @@ final class KeyEventPipelineTests: XCTestCase {
 
   /// A Peek: ⌥O (to a mini-window) is Dew's first with fn held; ⌘F (find, layer-behind) stays the page's first.
   func testHoldChipInAPeekOnlyWhereItWorks() {
-    classicAlwaysTheWebsite()
+    classicAlwaysTheWebsiteWithAnOverrideKey()
     context.popupModalTabID = UUID()
     context.popupModalIsPeek = true
     context.popupModalURL = URL(string: "https://docs.google.com/document/d/1")
@@ -2020,6 +2081,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(closedTabs(), 1)
     context.primaryTabID = context.tabs[0].id
     env.settings.settings.overrideModifier = .control
+    env.settings.settings.enableSingleKeyShortcuts = true  // without them Classic has no override key
     flags(.control)
     XCTAssertTrue(env.keyboard.overrideMode)
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: .control), snapshot: typingInPage), .consume)

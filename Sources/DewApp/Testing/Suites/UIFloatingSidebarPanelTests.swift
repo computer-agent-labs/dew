@@ -213,6 +213,61 @@ extension UISuites {
       }
     }
 
+    // The override key is fn by default, also the Globe key macOS switches the input source with. A tap of it (0.12 s, as
+    // a Globe press to switch the input source) gives Dew the keys at once but never peeks the sidebar or dims the page
+    // (sampled every 10 ms through the tap and 0.4 s after it); held, it peeks and dims once past the reveal delay. A page
+    // has the keyboard (the snapshot says so: in a background run no window is key).
+    s.test("floating sidebar: in focus mode a tap of the override key never peeks it, a hold does after the delay",
+           requires: [.shellDriver]) { ctx in
+      _ = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let layout = app.layout
+      let (floating, shown) = (layout.leftPanelFloatingEnabled, layout.showLeftPanel)
+      let snapshot = env.focusSnapshotProvider
+      env.focusSnapshotProvider = { KeyboardFocusSnapshot(window: .main, responder: .webContent(.primary)) }
+      defer {
+        env.setOverrideMode(false)
+        env.focusSnapshotProvider = snapshot
+        if app.focus.focusMode { app.setFocusMode(false) }
+        app.setLeftPanel(showing: shown, floating: floating)
+      }
+      @MainActor func dimmed() -> Bool { OverrideDim.dimmed(.main, env: env, focus: app.focus) }
+      app.setFocusMode(true)
+      try await ctx.waitUntil("focus mode hides the sidebar", timeout: 3) { app.focus.focusMode && !layout.showLeftPanel }
+
+      var (peeked, dims, samples) = (0, 0, 0)
+      @MainActor func sample(for seconds: TimeInterval) async {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+          samples += 1
+          if layout.showLeftPanel { peeked += 1 }
+          if dimmed() { dims += 1 }
+          await ctx.sleep(0.01)
+        }
+      }
+      env.setOverrideMode(true)
+      ctx.expect(env.overrideGivesDewTheKeys, "tapped: Dew has the keys at once")
+      await sample(for: 0.12)
+      env.setOverrideMode(false)
+      await sample(for: 0.4)
+      ctx.log("tap: \(samples) samples")
+      ctx.expect(samples > 20, "sampled through the tap and after", "\(samples)")
+      ctx.expectEqual(peeked, 0, "a tap never peeks the sidebar")
+      ctx.expectEqual(dims, 0, "a tap never dims the page")
+
+      let pressed = Date()
+      env.setOverrideMode(true)
+      try await ctx.waitUntil("held, it peeks", timeout: 2) { layout.showLeftPanel }
+      let after = Date().timeIntervalSince(pressed)
+      ctx.log(String(format: "held: peeked after %.2f s", after))
+      ctx.expect(after >= 0.25, "held: not before the delay", String(format: "%.2f s", after))
+      try await ctx.waitUntil("held: the page dims with the peek", timeout: 1) { dimmed() }
+      env.setOverrideMode(false)
+      try await ctx.waitUntil("let go, it hides again", timeout: 2) { !layout.showLeftPanel }
+      ctx.expect(!dimmed(), "let go, no dim")
+    }
+
     // The hidden sidebar stays mounted past the window's edge, so a popover anchored in it (Workspace
     // Settings, asked for by a workspace created from the command bar) would open out there. It waits for the sidebar.
     s.test("floating sidebar: Workspace Settings asked for while it's hidden opens once it shows, beside it",

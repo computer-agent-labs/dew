@@ -145,7 +145,7 @@ extension UIAnchors {
     "search-from-any-app": SettingPlace("Search from anywhere", .shortcuts),
     "same-key-for-focus-mode": SettingPlace("One shortcut enters and leaves Focus mode", .shortcuts),
     "shortcut-conflicts": SettingPlace("When shortcuts clash", .shortcuts),
-    "override-modifier": SettingPlace("Use Control as the override key", .shortcuts),
+    "override-modifier": SettingPlace("Override key", .shortcuts, shownWhen: "unless Classic shortcuts have single keys off"),
     "expert-mode": SettingPlace("Expert Mode", nil),
     "unload-unused-pages": SettingPlace("Unload unused pages", .advanced),
     "unload-after": SettingPlace("Unload after", .advanced, shownWhen: "with Unload unused pages on"),

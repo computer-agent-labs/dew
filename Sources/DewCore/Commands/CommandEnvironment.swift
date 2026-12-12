@@ -413,7 +413,8 @@ public final class CommandEnvironment {
 
   public var currentShortcutMode: ShortcutMode { shortcutMode() }
 
-  public var overrideFlag: ShortcutModifiers { settings.settings.overrideModifier.flag }
+  /// The override key's flag (`CommandSettings.activeOverrideModifier`); empty when no key is the override key.
+  public var overrideFlag: ShortcutModifiers { settings.settings.activeOverrideModifier.flag }
 
   // MARK: Override key
 

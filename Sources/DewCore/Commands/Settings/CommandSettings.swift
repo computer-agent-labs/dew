@@ -10,6 +10,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   /// "When shortcuts clash". Switching the shortcut style moves it to that style's default
   /// (`defaultShortcutPreference(for:)`), also when it was picked by hand; a pick stays until the next switch.
   public var shortcutPreference: ShortcutModePreference = .preferWebsiteInFocusMode
+  /// The key chosen in Settings › Shortcuts. What holding it does goes by `activeOverrideModifier`.
   public var overrideModifier: OverrideModifier = .function
   /// Old name kept: `true` = quit protection OFF.
   public var blockAccidentalQuitProtection = false
@@ -47,6 +48,14 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   public var keysSavedSinceAnywhere: Set<String> = []
 
   public init() {}
+
+  /// Whether this style has an override key to choose: not Classic with single-key shortcuts off (every Dew shortcut
+  /// there has ⌘ or another modifier, as in Chrome, so nothing needs a key held to reach Dew). Settings shows the
+  /// choice only then.
+  public var hasOverrideKey: Bool { shortcutMappingMode == .modern || enableSingleKeyShortcuts }
+
+  /// The override key in effect: the one chosen where the style has one (`hasOverrideKey`), else none.
+  public var activeOverrideModifier: OverrideModifier { hasOverrideKey ? overrideModifier : .none }
 
   /// What goes with the account (live sync): everything but this Mac's own, which
   /// `accountSettings` puts back to the defaults: the override key (it depends on the keyboard plugged in), the day of
