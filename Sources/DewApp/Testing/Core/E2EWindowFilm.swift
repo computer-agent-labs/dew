@@ -39,12 +39,14 @@ final class E2EWindowFilm: @unchecked Sendable {
   /// itself, at its backing scale, as a capture takes it: what a background run films, its window on a desktop that
   /// isn't shown (the screen there shows the desktop picture). `part`, with `alone`: only that part of the window (its
   /// coordinates, from the bottom left), which films far faster than the whole window, for motion that needs every frame.
+  /// `region` (screen coordinates), not alone: that part of the screen instead of the window's frame as it is now, for a
+  /// window that grows past where it starts.
   @MainActor init?(window: NSWindow, directory: URL, fps: Double = 15, seconds: TimeInterval = 400, alone: Bool = false,
-                   part: NSRect? = nil) {
+                   part: NSRect? = nil, region screenRect: NSRect? = nil) {
     guard Self.createImage != nil, window.windowNumber > 0, let primary = NSScreen.screens.first,
           (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil else { return nil }
     self.directory = directory
-    let onScreen = window.frame
+    let onScreen = alone ? window.frame : screenRect ?? window.frame
     let part = alone ? part : nil
     size = part?.size ?? onScreen.size
     origin = part?.origin ?? .zero

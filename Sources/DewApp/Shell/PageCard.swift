@@ -102,6 +102,10 @@ final class PageCard: NSView {
   /// Dew's own page (`DewPageView`: dew://unpacked-extensions, dew://acknowledgements), over New Page's backdrop, and
   /// which one it is.
   private var dewPageView: (any DewPageView)?
+  /// Its clip, the card's size (`placeDewPage`), there while it is.
+  private var dewPageClip: DewPageClip?
+  /// Fits it to the card once the window's growth is over (`placeDewPage`).
+  private var dewPageSettle: Timer?
   private var dewPageShown: DewPage?
   /// The shown agent page's identity (`ShellExtras.agentPage`): another one is made in its place.
   private var dewPageAgentID: String?
@@ -751,8 +755,9 @@ final class PageCard: NSView {
     ]
     for case let (view?, frame, animation) in moving { LayerMotion.set(view, frame: frame, animation: animation) }
     // Dew's own page keeps its size and is cut back behind a Peek (`peekCutBack`: a clip, on the Peek's spring).
-    if let dewPageView {
-      LayerMotion.set(dewPageView, frame: inside, animation: motion)
+    if let dewPageView, let dewPageClip {
+      LayerMotion.set(dewPageClip, frame: inside, animation: motion)
+      placeDewPage(dewPageView, in: inside.size, animation: motion)
       dewPageView.setTopInset(bandHeight, animation: motion)
       dewPageView.cut(inset: peekInset, radius: contentRadius, animation: peekMotion)
     }
@@ -1293,7 +1298,7 @@ final class PageCard: NSView {
     if wanted, newPage == nil {
       let view = NewPage(app: app)
       // Under Dew's own page when one shows (the backdrop is under it).
-      addSubview(view, positioned: .below, relativeTo: dewPageView ?? cover)
+      addSubview(view, positioned: .below, relativeTo: dewPageClip ?? cover)
       newPage = view
       view.place(CGRect(origin: .zero, size: bounds.size), cornerRadius: contentRadius, animation: nil)
     } else if !wanted, let view = newPage {
@@ -1364,21 +1369,62 @@ final class PageCard: NSView {
     if dewPageShown != page || made == nil || otherGame || otherAgent {
       dewPageView?.removeFromSuperview()
       dewPageView = nil
+      dewPageClip?.removeFromSuperview()
+      dewPageClip = nil
+      dewPageSettle?.invalidate()
+      dewPageSettle = nil
       dewPageShown = nil
       dewPageAgentID = nil
     }
     guard let made else { return }
     let view = dewPageView ?? {
       let view = made()
-      addSubview(view, positioned: .below, relativeTo: cover)
+      let clip = DewPageClip()
+      clip.frame = bounds
+      addSubview(clip, positioned: .below, relativeTo: cover)
+      clip.addSubview(view)
+      dewPageClip = clip
       dewPageView = view
       dewPageShown = page
       dewPageAgentID = agent?.identity
       return view
     }()
-    view.frame = CGRect(origin: .zero, size: bounds.size)
+    dewPageClip?.frame = bounds
+    placeDewPage(view, in: bounds.size, animation: nil)
     view.setTopInset(bandHeight, animation: nil)
     view.cut(inset: peekInset, radius: contentRadius, animation: nil)
+  }
+
+  /// Dew's own page at the card's size (`size`). While the window grows to its frame (the card giving way to the browser),
+  /// at the size it ends at, as a web page is (`MainWindow.growthPageSize`): never laid out at the narrower width of a
+  /// side panel opened with the hand-off, and not resized at each step. Clipped to the card meanwhile
+  /// (`dewPageClip`), and fitted to it once the growth is over.
+  private func placeDewPage(_ view: any DewPageView, in size: CGSize, animation: Animation?) {
+    dewPageSettle?.invalidate()
+    dewPageSettle = nil
+    let grown = (window as? MainWindow)?.growthPageSize(size, held: view.frame.size, drawsAtOnce: true)
+    let holds = grown.map { abs($0.width - size.width) > 0.01 || abs($0.height - size.height) > 0.01 } ?? false
+    if let clip = dewPageClip {
+      // Clipped only while it's held past the card's edge: its own cut rounds it otherwise.
+      clip.layer?.masksToBounds = holds
+      clip.layer?.cornerRadius = holds ? contentRadius : 0
+      clip.layer?.cornerCurve = WindowCorners.layerCurve
+    }
+    guard holds, let grown else {
+      LayerMotion.set(view, frame: CGRect(origin: .zero, size: size), animation: animation)
+      return
+    }
+    let frame = CGRect(origin: .zero, size: grown)
+    if view.frame != frame { view.frame = frame }
+    // The growth's last step can end a fraction off the frame it grew to (or the growth cut short): fitted once it's over.
+    let timer = Timer(timeInterval: 0.6, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, let view = self.dewPageView else { return }
+        self.placeDewPage(view, in: self.bounds.size, animation: nil)
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    dewPageSettle = timer
   }
 
   /// BrowserHostView's `updateBrowser`, for a change of the page or its state (outside layout): reads it, then shows it.
@@ -1838,6 +1884,25 @@ final class FindBarClip: NSView {
     super.init(frame: frame)
     wantsLayer = true
     layer?.masksToBounds = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
+}
+
+/// Dew's own page's clip (`PageCard.dewPageClip`), the card's size: a page held past the card's edge while the window
+/// grows shows only inside it. It takes no clicks of its own: what the page doesn't take goes on to what's under it.
+@MainActor
+private final class DewPageClip: NSView {
+  init() {
+    super.init(frame: .zero)
+    wantsLayer = true
   }
 
   @available(*, unavailable)

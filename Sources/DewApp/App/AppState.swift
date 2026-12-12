@@ -127,6 +127,12 @@ final class AppState {
       Task { @MainActor in body() }
     }
   }
+  /// Setup's hand-off: the card gives way now (`MainWindowController.cardGivesWayNow`).
+  func welcomeCardGoesNow() {
+    services.windows?.controller(of: self)?.cardGivesWayNow()
+  }
+  /// The width the window is growing to as the welcome card gives way, nil when it isn't growing.
+  var welcomeCardGrowthWidth: CGFloat? { services.windows?.controller(of: self)?.growthTargetWidth }
   /// Hook for the command bar: open "Lazy Search", optionally editing a tab's URL.
   var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)? {
     get { services.openCommandBar }
