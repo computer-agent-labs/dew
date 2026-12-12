@@ -106,13 +106,14 @@ extension DewAPIClient {
   /// account's takes long (about 48 s for 12,754 records): past 15 s the server answers 200 and sends a space every 15 s
   /// until the JSON (CloudFront cuts an origin silent for 60 s), or `{"error": …}` if it failed after all. Five minutes
   /// between bytes covers both.
-  public func restoreLiveVersion(id: String, token: String) async throws -> LiveRestoreResult {
-    struct Body: Encodable { let id: String }
+  public func restoreLiveVersion(id: String, keyID: String? = nil, token: String) async throws -> LiveRestoreResult {
+    /// `keyId`: the key this Mac holds; an encrypted account's versions aren't restored by a Mac naming another key.
+    struct Body: Encodable { let id: String; let keyId: String? }
     struct Failure: Decodable {
       struct Detail: Decodable { let code: String; let message: String }
       let error: Detail
     }
-    var r = try json("POST", "/v1/sync/versions/restore", token: token, body: Body(id: id))
+    var r = try json("POST", "/v1/sync/versions/restore", token: token, body: Body(id: id, keyId: keyID))
     r.setValue("1", forHTTPHeaderField: Self.sealingHeader)
     r.timeoutInterval = 300
     let data = try await send(r)
@@ -213,7 +214,18 @@ public enum VersionHistory {
 
 // MARK: - Restoring
 
+/// Restore a previous version, on an encrypted account from a Mac without its key: refused.
+public struct LiveRestoreNeedsKey: LocalizedError, Equatable {
+  public init() {}
+  public static let reason = "Let this Mac in to your encrypted sync first."
+  public var errorDescription: String? { Self.reason }
+}
+
 extension LiveSyncService {
+  /// Restore a previous version can't be used here: the account is encrypted (or its epoch waits for its key) and this
+  /// Mac doesn't have its key. An account that isn't encrypted restores as before.
+  public var restoreNeedsKey: Bool { !hasHistoryKey && (accountKeyID != nil || state.historyKeys.serverSealed) }
+
   /// Restores version `id` (`POST /v1/sync/versions/restore`): the server writes it back for every Mac. Then this Mac
   /// adds the version's pages, folders and dividers back to its own private copies of workspaces that were normal then
   /// (`addBack`), removes the "always open in" rules of workspaces the restore deleted (as when the person deletes one),
@@ -221,7 +233,11 @@ extension LiveSyncService {
   @discardableResult
   public func restoreVersion(_ id: String) async throws -> LiveRestoreResult {
     guard isActive, account.ownsOpenData, let token = account.token else { throw DewAPIError.notSignedIn }
-    let result = try await api.restoreLiveVersion(id: id, token: token)
+    // On an encrypted account, only a Mac with its key restores: one nobody has let in can't rewind every Mac's sidebar
+    // (it couldn't read what it put back). It names no key, so this check is what stops it; the server refuses a Mac
+    // naming another key.
+    guard !restoreNeedsKey else { throw LiveRestoreNeedsKey() }
+    let result = try await api.restoreLiveVersion(id: id, keyID: heldKeyID, token: token)
     addBack(result.addBack)
     for workspace in result.removed.compactMap(UUID.init(uuidString:)) { _ = library.removeLinkRules(forWorkspace: workspace) }
     await syncNow()

@@ -18,9 +18,12 @@ enum VersionHistorySettings {
 
   /// The row, under "Sync now"; unavailable while Workspaces & Pages doesn't sync on this Mac.
   static func row(sync: SyncService, env: CommandEnvironment, app: AppState) -> Settings.Row {
-    Settings.Row(title: "Restore a previous version", subtitle: "Your sidebar and Shelves, up to 7 days back.",
-                     control: .link(value: nil, id: "sync.versions") { open(sync: sync, env: env, app: app, reload: true) },
-                     unavailable: !sync.autoSync.contains(.session))
+    // On an encrypted account, only a Mac with its key restores (`LiveSyncService.restoreNeedsKey`): the row says why.
+    let needsKey = sync.live?.restoreNeedsKey == true
+    return Settings.Row(title: "Restore a previous version",
+                        subtitle: needsKey ? LiveRestoreNeedsKey.reason : "Your sidebar and Shelves, up to 7 days back.",
+                        control: .link(value: nil, id: "sync.versions") { open(sync: sync, env: env, app: app, reload: true) },
+                        unavailable: !sync.autoSync.contains(.session) || needsKey)
   }
 
   private static func open(sync: SyncService, env: CommandEnvironment, app: AppState, reload: Bool) {

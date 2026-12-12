@@ -202,6 +202,8 @@ public final class LiveSyncService: LiveSyncTap {
   /// This Mac's copy of the account's key.
   @ObservationIgnored private var historyKey: SyncKey? { didSet { hasHistoryKey = historyKey != nil; noteConfirmed() } }
   public private(set) var hasHistoryKey = false
+  /// The key this Mac holds, by its fingerprint (a restore names it: `restoreVersion`).
+  var heldKeyID: String? { historyKey?.id }
   /// The key the account's history is sealed with (`synckey/account`'s `keyId`, kept in the state); nil: readable.
   public private(set) var accountKeyID: String?
   /// When the account's current recovery code was made, once the server has it under the account's key; nil: none
