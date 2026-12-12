@@ -677,8 +677,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         ExtensionSettingsTile.PinBadge.paint(circle, glyph, symbol: "checkmark", on: true, accent: colours.accent,
-                                             onAccent: colours.onAccent, background: colours.background, cutout: 1.5,
-                                             appearance: effectiveAppearance,
+                                             background: colours.background, cutout: 1.5, appearance: effectiveAppearance,
                                              scale: window?.backingScaleFactor ?? 2)
         CATransaction.commit()
       }

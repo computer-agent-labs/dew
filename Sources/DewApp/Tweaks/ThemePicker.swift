@@ -700,6 +700,8 @@ final class ThemePickerContent: NSView {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       var x: CGFloat = 2
+      // No icon (the scope row names it): the last one drawn mustn't show under the words.
+      iconLayer.isHidden = icon == nil
       if let icon {
         let key = "\(icon)|\(appearance.name.rawValue)|\(scale)"
         if drawn?.key != key, let image = WorkspaceIconImage.draw(icon, loaded: WorkspaceIconImage.loadedImage(icon), color: nil, fontSize: 15,
