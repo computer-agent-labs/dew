@@ -181,8 +181,12 @@ final class StripPillDropChoices: NSView {
         let left = ((bounds.width - iconSize - spacing - text.width) / 2).rounded()
         label.frame = CGRect(x: left + iconSize + spacing, y: ((bounds.height - text.height) / 2).rounded(),
                              width: text.width, height: text.height)
-        let inkCenter = label.frame.minY + label.firstBaselineOffsetFromTop - (label.font?.xHeight ?? 0) / 2
-        iconBox = CGRect(x: left, y: inkCenter - iconSize / 2, width: iconSize, height: iconSize)
+        // The symbol's ink on the middle of the label's capitals (design rule S6: "Folder", "Subpage"): its box goes as far
+        // off that line as its ink sits off the box's middle.
+        let capitals = label.frame.minY + label.firstBaselineOffsetFromTop - (label.font?.capHeight ?? 0) / 2
+        let ink = SymbolImages.image(symbolName, pointSize: iconSize, weight: .medium, color: .labelColor, appearance: effectiveAppearance,
+                                     scale: window?.backingScaleFactor ?? 2).map { WorkspaceRowTitle.inkMiddle($0) - $0.size.height / 2 } ?? 0
+        iconBox = CGRect(x: left, y: capitals - ink - iconSize / 2, width: iconSize, height: iconSize)
       }
       StripPillSymbols.show(symbolName, size: iconSize, weight: .medium, color: label.textColor ?? .labelColor,
                             in: iconBox, layer: symbol, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)

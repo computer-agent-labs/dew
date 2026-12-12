@@ -332,7 +332,7 @@ final class SplitHome: NSView {
   }
 
   /// The top of a name's line set so the middle of its lowercase letters (half its x-height over its baseline) is on
-  /// `midY` (design rule S6).
+  /// `midY`. What sits beside the words (an icon, keys) goes on their capitals' middle, `capitalsRise` above it.
   static func textTop(_ label: NSTextField, midY: CGFloat) -> CGFloat {
     let font = label.font ?? DewType.font(13)
     // The label's own baseline (its cell's), at its own size: a baseline worked out from the font's ascender sat a point
@@ -340,6 +340,14 @@ final class SplitHome: NSView {
     let size = label.intrinsicContentSize
     if label.frame.size != size { label.setFrameSize(size) }
     return midY + font.xHeight / 2 - label.firstBaselineOffsetFromTop
+  }
+
+  /// How far the middle of a name's capitals sits above the middle of its lowercase letters (half the cap height less half
+  /// the x-height): an icon or keys beside words placed by `textTop` go up by this, onto the capitals' middle (design rule
+  /// S6: the rows' and New Side Page's names start with a capital).
+  static func capitalsRise(_ label: NSTextField) -> CGFloat {
+    let font = label.font ?? DewType.font(13)
+    return (font.capHeight - font.xHeight) / 2
   }
 
 
@@ -353,6 +361,10 @@ final class SplitHome: NSView {
     // New Side Page: the rows' grid on the raised key.
     newSide.frame = CGRect(x: x0, y: y, width: column, height: Self.rowHeight)
     let mid = Self.rowHeight / 2
+    // The words' capitals' middle, where the plus and the keys go: up from `mid` (a larger y: the button's content is not
+    // flipped).
+    let rise = Self.capitalsRise(newTitle)
+    let capitals = mid + (newSide.content.isFlipped ? -rise : rise)
     let ts = newTitle.intrinsicContentSize
     // Its words' and keys' room: from the rows' title edge to its end's room.
     let room = max(0, column - Self.endRoom - Self.textX)
@@ -364,7 +376,7 @@ final class SplitHome: NSView {
       plus.bounds = CGRect(origin: .zero, size: image.size)
       let ink = SymbolImages.inkMiddle("plus", pointSize: Self.iconSize, weight: .semibold, of: image)
       plus.position = CGPoint(x: Self.iconX + Self.iconBox / 2 + image.size.width / 2 - ink.x,
-                              y: Pixel.round(mid + image.size.height / 2 - ink.y, scale: scale))
+                              y: Pixel.round(capitals + image.size.height / 2 - ink.y, scale: scale))
     }
     for cap in newCaps { cap.removeFromSuperlayer() }
     newCaps = []
@@ -374,15 +386,15 @@ final class SplitHome: NSView {
     if let host = newSide.content.layer, let drawn = Keycap.textLine(ShortcutModifiers.menuOrdered(newKeys), size: Self.keysSize / 0.72,
                                                                       ink: ExtensionsManager.quietInk, appearance: appearance, scale: scale),
        words + Self.keysGap + drawn.layout.width <= room {
-      // The line's lowercase middle on the words' (design rule S6), not its box's middle: the box's middle sat 1.75 pt
-      // above "space".
+      // The line's own lowercase middle on the words' capitals' middle (design rule S6), not its box's middle: the box's
+      // middle sat 1.75 pt above "space".
       // text-size: the keys' line is a keycap's glyphs, which stay their size.
       let font = NSFont.systemFont(ofSize: Self.keysSize, weight: .semibold)
       let rounded = NSFont(descriptor: font.fontDescriptor.withDesign(.rounded) ?? font.fontDescriptor, size: Self.keysSize) ?? font // text-size: keycap glyphs
       let low = drawn.layout.height / 2 + rounded.descender - rounded.xHeight / 2
       // Up by that much: the button's content is not flipped, so up is a larger y there.
       let up = newSide.content.isFlipped ? -low : low
-      Keycap.place([drawn], in: &newCaps, parent: host, x: Self.textX + words + Self.keysGap, midY: mid + up, scale: scale)
+      Keycap.place([drawn], in: &newCaps, parent: host, x: Self.textX + words + Self.keysGap, midY: capitals + up, scale: scale)
     }
     CATransaction.commit()
     newTitle.frame = CGRect(x: Self.textX - 2, y: Pixel.round(Self.textY(newTitle, midY: mid, height: Self.rowHeight, flipped: newSide.content.isFlipped), scale: scale),
@@ -510,6 +522,9 @@ final class SplitHome: NSView {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       let mid = bounds.height / 2
+      // The icon and the keys on the name's capitals' middle (design rule S6), `capitalsRise` above `mid`; the name stays.
+      let rise = SplitHome.capitalsRise(title)
+      let capitals = mid + (content.isFlipped ? -rise : rise)
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       if let chosenIcon,
@@ -518,7 +533,7 @@ final class SplitHome: NSView {
         drawn.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
         glyph.position = CGPoint(x: Pixel.round(SplitHome.iconX + SplitHome.iconBox / 2, scale: scale),
-                                 y: Pixel.round(mid, scale: scale))
+                                 y: Pixel.round(capitals, scale: scale))
       } else if let image = SymbolImages.image(icon, pointSize: SplitHome.iconSize, weight: .regular, color: .labelColor, appearance: appearance, scale: scale) {
         image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)
@@ -526,7 +541,7 @@ final class SplitHome: NSView {
         let ink = image.isPicture ? CGPoint(x: image.size.width / 2, y: image.size.height / 2)
           : SymbolImages.inkMiddle(icon, pointSize: SplitHome.iconSize, weight: .regular, of: image)
         glyph.position = CGPoint(x: Pixel.round(SplitHome.iconX + SplitHome.iconBox / 2 + image.size.width / 2 - ink.x, scale: scale),
-                                 y: Pixel.round(mid + image.size.height / 2 - ink.y, scale: scale))
+                                 y: Pixel.round(capitals + image.size.height / 2 - ink.y, scale: scale))
       }
       for cap in caps { cap.removeFromSuperlayer() }
       caps = []
@@ -545,7 +560,7 @@ final class SplitHome: NSView {
         }
         let width = drawn.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, drawn.count - 1)) * 5
         if SplitHome.textX + ts.width - 4 + 14 + width <= end {
-          _ = Keycap.place(drawn, in: &caps, parent: host, x: end - width, midY: mid - HintGlassKey.travel / 2, scale: scale, spacing: 5)
+          _ = Keycap.place(drawn, in: &caps, parent: host, x: end - width, midY: capitals - HintGlassKey.travel / 2, scale: scale, spacing: 5)
           end -= width + 14
         }
       }

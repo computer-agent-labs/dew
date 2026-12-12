@@ -84,10 +84,11 @@ final class WorkspaceRowTitle: NSView {
   /// The incognito hat's picture's key, and how far down it its ink's middle sits (points).
   private var drawnHat: (appearance: NSAppearance.Name, scale: CGFloat, inkMid: CGFloat)?
 
-  /// A name label's middle line in its superview (flipped): half the lowercase height above its baseline, where the eye
-  /// reads the middle of a name (design rule S6).
+  /// A name label's middle line in its superview (flipped): the middle of its capitals, half the cap height above its
+  /// baseline (design rule S6: a name most often starts with a capital, so the row's icon, hat and chevron stay on its
+  /// capitals whatever the name).
   static func middleLine(of label: NSTextField) -> CGFloat {
-    label.frame.minY + label.firstBaselineOffsetFromTop - nameFont.xHeight / 2
+    label.frame.minY + label.firstBaselineOffsetFromTop - nameFont.capHeight / 2
   }
 
   /// The top of an icon's box (flipped) that puts the middle of `drawn`'s ink (`inkMid` down its frame) on `line`.

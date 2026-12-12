@@ -3277,8 +3277,8 @@ final class IncognitoTag: NSView {
 /// Incognito tag's place and its measure (21 pt tall, r5, 7 pt in), drawn as the top bar's quiet chips are (the branch
 /// chip, the title's hover): the primary at 6 % (10 % under the pointer), a 6 pt dot in the profile's own colour
 /// (design rule X15) and its name (11.5 pt medium, at most 110 pt, cut at its end) 5 pt apart, in the primary at 75 %
-/// (all of it under the pointer). The dot sits on the name's middle (half its x-height up from the baseline,
-/// design rule S6). A click, a VoiceOver press or "show menu" lists the page menu's Profile choices under it; held, it
+/// (all of it under the pointer). The dot sits on the middle of the name's capitals (half the cap height up from the
+/// baseline, design rule S6). A click, a VoiceOver press or "show menu" lists the page menu's Profile choices under it; held, it
 /// presses in to 95 %.
 @MainActor
 final class PageProfileTag: NSView {
@@ -3391,8 +3391,9 @@ final class PageProfileTag: NSView {
     label.frame = PixelSnap.snap(CGRect(x: 7 + Self.dot + 5 - 2, y: (bounds.height - ls.height) / 2,
                                         width: Self.nameWidth(shown.name) + 4, height: ls.height), in: self)
     let scale = window?.backingScaleFactor ?? 2
-    // Design rule S6: the dot's middle on the name's (half its x-height above the baseline), on whole pixels.
-    let middle = label.frame.minY + label.firstBaselineOffsetFromTop - Self.font.xHeight / 2
+    // Design rule S6: the dot's middle on the middle of the name's capitals (half the cap height above the baseline; a
+    // profile's name most often starts with one), on whole pixels.
+    let middle = label.frame.minY + label.firstBaselineOffsetFromTop - Self.font.capHeight / 2
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.1 : 0.06).cgColor(in: appearance)

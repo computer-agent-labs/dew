@@ -32,8 +32,8 @@ extension UISuites {
       let button = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's workspaces button")
       let titleTextBefore = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.titleText", in: w), "the workspace title text at rest")
       let iconBoxBefore = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.icon", in: w), "the workspace icon at rest")
-      // Design rule S6: one line through the middle of the name's lowercase letters cuts through the
-      // middle of the icon's ink, and of the chevron's in its place. Measured on the window's own picture: by their
+      // Design rule S6: one line through the middle of the name's capitals cuts through the middle of the icon's ink, and
+      // of the chevron's in its place (a name most often starts with a capital, so the row keeps to its capitals). Measured on the window's own picture: by their
       // boxes the icon sat 2.75 pt high and the chevron 3 pt.
       // `area`: where only its ink is (window points, up).
       @MainActor func onNamesLine(_ area: NSRect, _ what: String) throws {
@@ -46,12 +46,12 @@ extension UISuites {
         let markRows = try ctx.unwrap(Self.inkRows(picture, area: top(area), scale: scale, background: background),
                                       "\(what)'s ink")
         let nameRows = try ctx.unwrap(Self.inkRows(picture, area: text, scale: scale, background: background), "the name's ink")
-        // The name's middle line: half its font's lowercase height above its baseline, the bottom of its ink (the test
+        // The name's middle line: half its font's cap height above its baseline, the bottom of its ink (the test
         // workspaces' names have no descenders).
         let markMiddle = Self.middle(of: markRows)
-        let nameMiddle = (nameRows.max() ?? 0) + 0.5 / scale - WorkspaceRowTitle.nameFont.xHeight / 2
+        let nameMiddle = (nameRows.max() ?? 0) + 0.5 / scale - WorkspaceRowTitle.nameFont.capHeight / 2
         ctx.expect(abs(markMiddle - nameMiddle) <= 1, "one line cuts through the middle of \(what) and the name",
-                   "\(what)'s ink middle \(markMiddle) pt, the name's lowercase middle \(nameMiddle) pt (from the window's top)")
+                   "\(what)'s ink middle \(markMiddle) pt, the name's capitals' middle \(nameMiddle) pt (from the window's top)")
       }
       // The icon's slot less its sides: the glyph's middle, never the unread dot past its corner.
       try onNamesLine(iconBoxBefore.insetBy(dx: 5, dy: 0), "the icon")

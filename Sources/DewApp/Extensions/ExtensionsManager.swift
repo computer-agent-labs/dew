@@ -1296,7 +1296,8 @@ final class ExtensionsManager: NSView {
       guard fits, x + width <= bounds.width else { return }
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      _ = Keycap.place(drawn, in: &caps, parent: host, x: x, midY: mid, scale: scale, spacing: 4)
+      // The keys' face on the title's capitals' middle (design rule S6), `capitalsRise` above its lowercase middle.
+      _ = Keycap.place(drawn, in: &caps, parent: host, x: x, midY: mid - SplitHome.capitalsRise(label), scale: scale, spacing: 4)
       CATransaction.commit()
     }
   }
