@@ -956,7 +956,8 @@ extension UISuites {
       //    keyboard stays (it was a question over the Peek for a moment, as it went in the window's list).
       await E2EInput.click(at: try await ctx.windowPoint(for: "body", handle: p), in: w)
       try await PeekQuestionKeys.waitForKeyboard(ctx, w, p, "1: the Peek's page")
-      let box = ModalPresenter.Modal.agentPermission(AgentQuestion(agent: UISuites.lookAgent("Codex", "e2e-peek-keys"), site: "github.com"))
+      let agent = AgentIdentity(name: "Codex", key: "e2e-peek-keys", kind: .app, session: UISuites.thisProcess())
+      let box = ModalPresenter.Modal.agentPermission(AgentQuestion(agent: agent, site: "github.com"))
       app.modals.present(box)
       ctx.expect(app.modals.isInCorner(box), "1: the agent's box is in the corner")
       ctx.expect(PeekQuestionKeys.holds(w, p), "1: the Peek's page keeps the keyboard as the agent's box comes up")
