@@ -60,6 +60,8 @@
 // Main frame → browser [ticket, query, status, client width, content width, scale, width-query change, observing, CSS width].
 // Query 0 stops the ticket (browser), or asks for a recheck or reports pagehide (renderer, distinguished by observing).
 #define DEW_MSG_PAGE_WIDTH_FIT "dew.pageWidthFit"
+// Browser → main frame [seq] → browser [seq, rendered]: acknowledges a rendered frame after a divider resize.
+#define DEW_MSG_RESIZE_ACK "dew.resizeAck"
 
 /// Measures a decoded top strip (8-bit RGBA, `width` × `height`, rows top to bottom, in sRGB) for the toolbar band,
 /// leaving out `gutterLeft` / `gutterRight` device pixels (a classic scrollbar); `scale` = device pixels per point. Nil

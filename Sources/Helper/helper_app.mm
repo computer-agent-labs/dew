@@ -74,6 +74,7 @@ constexpr char kMsgPasswordDispatch[] = "dew.pwDispatch";
 constexpr char kMsgAutofillDispatch[] = "dew.afDispatch";
 constexpr char kMsgFieldRetire[] = "dew.fieldRetire";
 constexpr char kMsgPageWidthFit[] = "dew.pageWidthFit";
+constexpr char kMsgResizeAck[] = "dew.resizeAck";
 // Developer mode's "Run this page without Dew" [site]: the site (registrable domain) whose documents get nothing of
 // Dew's in this page, "" when off (`RunsWithoutDew`). Sent at frame creation and attach, and when it changes.
 constexpr char kMsgNoDew[] = "dew.nodew";
@@ -5461,6 +5462,11 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       if (is_main && !kNoColorObserver) {
         boot_flags |= kBootColorDefer;
       }
+    } else if (is_main && !kNoColorObserver && url.rfind("chrome-extension://", 0) == 0 &&
+               !(it != browsers_.end() && it->second.popup_target_tab > 0)) {
+      // Full-tab extension pages (password vaults, dashboards) report their canvas colour so growing the page shows
+      // their own background instead of white. Hosted toolbar popups (`popup_target_tab > 0`) stay out.
+      boot_flags |= kBootColorDefer;
     }
     if (is_main) {
       boot_flags |= kBootContentObserver;
@@ -5952,6 +5958,62 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       reply->GetArgumentList()->SetInt(0, message->GetArgumentList()->GetInt(0));
       reply->GetArgumentList()->SetInt(1, static_cast<int>(getpid()));
       frame->SendProcessMessage(PID_BROWSER, reply);
+      return true;
+    }
+    if (name == kMsgResizeAck && frame) {
+      const int seq = message->GetArgumentList()->GetInt(0);
+      bool scheduled = false;
+      if (frame->IsValid() && frame->IsMain() && !RunsWithoutDewAtLoadStart(browser, frame)) {
+        CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+        if (ctx && ctx->IsValid() && ctx->Enter()) {
+          CefRefPtr<CefV8Value> global = ctx->GetGlobal();
+          CefRefPtr<CefV8Value> raf = global ? global->GetValue("requestAnimationFrame") : nullptr;
+          if (raf && raf->IsFunction()) {
+            // One animation frame plus a zero-delay macrotask: the rAF runs right before Blink's synchronous
+            // style/layout/paint/commit pass for the resized viewport, and setTimeout(0) fires immediately after that
+            // BeginMainFrame commits to the compositor (avoiding an extra 16.7 ms vsync wait on 60 Hz displays while
+            // still naturally waiting out slow layouts on heavy pages).
+            CefRefPtr<PrintHoldNative> step1 = new PrintHoldNative([seq](const CefV8ValueList&) -> CefRefPtr<CefV8Value> {
+              CefRefPtr<CefV8Context> cur = CefV8Context::GetCurrentContext();
+              CefRefPtr<CefV8Value> win = cur ? cur->GetGlobal() : nullptr;
+              CefRefPtr<CefV8Value> set_timeout = win ? win->GetValue("setTimeout") : nullptr;
+              if (set_timeout && set_timeout->IsFunction()) {
+                CefRefPtr<PrintHoldNative> step2 = new PrintHoldNative([seq](const CefV8ValueList&) -> CefRefPtr<CefV8Value> {
+                  CefRefPtr<CefV8Context> cur2 = CefV8Context::GetCurrentContext();
+                  CefRefPtr<CefFrame> f2 = cur2 ? cur2->GetFrame() : nullptr;
+                  if (f2 && f2->IsValid()) {
+                    CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgResizeAck);
+                    reply->GetArgumentList()->SetInt(0, seq);
+                    reply->GetArgumentList()->SetBool(1, true);
+                    f2->SendProcessMessage(PID_BROWSER, reply);
+                  }
+                  return nullptr;
+                });
+                if (set_timeout->ExecuteFunction(
+                        win, {CefV8Value::CreateFunction("dewResizeAck2", step2), CefV8Value::CreateInt(0)})) {
+                  return nullptr;
+                }
+              }
+              CefRefPtr<CefFrame> f1 = cur ? cur->GetFrame() : nullptr;
+              if (f1 && f1->IsValid()) {
+                CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgResizeAck);
+                reply->GetArgumentList()->SetInt(0, seq);
+                reply->GetArgumentList()->SetBool(1, true);
+                f1->SendProcessMessage(PID_BROWSER, reply);
+              }
+              return nullptr;
+            });
+            scheduled = raf->ExecuteFunction(global, {CefV8Value::CreateFunction("dewResizeAck1", step1)}) != nullptr;
+          }
+          ctx->Exit();
+        }
+      }
+      if (!scheduled) {
+        CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgResizeAck);
+        reply->GetArgumentList()->SetInt(0, seq);
+        reply->GetArgumentList()->SetBool(1, false);
+        frame->SendProcessMessage(PID_BROWSER, reply);
+      }
       return true;
     }
     if (name == kMsgProcess && frame) {

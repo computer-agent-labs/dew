@@ -293,6 +293,20 @@ NS_SWIFT_UI_ACTOR
 /// for accessibility and pop-up anchors, for the slide's length. Never while VoiceOver or Switch Control runs.
 + (void)setGhostMovesHeld:(BOOL)held forWindow:(NSWindow*)window;
 
+/// Live divider resizing (sidebar and Side Page dividers) for a browser host view: while active, `DewBrowser`
+/// synchronizes Chromium resizes to rendered frames with exact geometry (holding position-only ghost-window moves and
+/// surface captures meanwhile) and invokes `onReady` when the next exact shrink or flush can run. Ending flushes exact
+/// geometry at once. Returns YES when `view` is a `DewBrowser` host view.
++ (BOOL)setDividerResizeActive:(BOOL)active
+                   forHostView:(NSView*)view
+                       onReady:(nullable void (^)(void))onReady
+    NS_SWIFT_NAME(setDividerResize(_:for:onReady:));
+
+/// Whether `view`'s `DewBrowser` can accept a divider-resize shrink now (no Chromium resize in flight and cadence
+/// elapsed); YES for non-`DewBrowser` views. When NO, records a pending update so `onReady` runs once ready.
++ (BOOL)canApplyDividerResizeForHostView:(NSView*)view
+    NS_SWIFT_NAME(canApplyDividerResize(for:));
+
 /// Visible pages render at full rate; hidden ones report document.hidden and are throttled.
 - (void)setVisible:(BOOL)visible;
 /// Makes this the profile's current browser (Chrome last-active browser; extension active tab).

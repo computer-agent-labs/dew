@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 import QuartzCore
 
 // The page cards' AppKit and Core Animation views (the cards themselves are PageCard): the engine page's clip
@@ -530,6 +531,15 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   static let systemLiveResizeSettleInterval: TimeInterval = 0.065
   /// How far ahead of the window the page grows during a live resize (points).
   static let liveResizeSlack: CGFloat = 120
+  /// Fallback cadence and settle delay for divider drags on non-Chromium views (e.g. WebKit / test stubs).
+  static let dividerFallbackResizeInterval: TimeInterval = 1.0 / 60.0
+  static let dividerFallbackSettleInterval: TimeInterval = 0.05
+  /// Maximum clipped overhang (points) while shrinking during a divider drag before forcing an exact fit, so
+  /// right-aligned page controls stay visible and release never snaps by a large jump.
+  static let dividerMaxOverhang: CGFloat = 10
+  /// Page currently registered for frame-synchronized divider resizing (`DewBrowser.setDividerResizeActive`).
+  private weak var dividerResizePage: NSView?
+  private var dividerResizeManaged = false
   /// `DEW_PANE_ATTACH_OLD=1` (read once at launch): a page from elsewhere joins the container first and is framed after,
   /// as before (the engine then syncs its page at window entry with the frame it brought). Kill switch for `show`.
   static let attachesBeforeFraming = ProcessInfo.processInfo.environment["DEW_PANE_ATTACH_OLD"] == "1"
@@ -567,8 +577,12 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
         NotificationCenter.default.post(name: Self.attachmentDidChange, object: self)
       }
     }
-    for sub in subviews where sub !== browserView { sub.removeFromSuperview() }
+    for sub in subviews where sub !== browserView {
+      if dividerResizePage === sub { endDividerResize(place: false) }
+      sub.removeFromSuperview()
+    }
     guard let browserView else {
+      endDividerResize(place: false)
       liveTop = nil
       attachedMidMotion = false
       dropKeptSize()
@@ -674,6 +688,24 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     cutBackMask.set(inset, cornerRadius: cornerRadius, on: layer)
   }
 
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow !== window { endDividerResize(place: false) }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  private func endDividerResize(place: Bool = true) {
+    if let active = dividerResizePage {
+      dividerResizePage = nil
+      if dividerResizeManaged {
+        dividerResizeManaged = false
+        _ = DewBrowser.setDividerResize(false, for: active, onReady: nil)
+      }
+    } else {
+      dividerResizeManaged = false
+    }
+    if place { placePage() }
+  }
+
   override func viewWillStartLiveResize() {
     super.viewWillStartLiveResize()
     pointerLiveResize = isPointerLiveResizeNow()
@@ -737,7 +769,8 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     // page resize, several per sidebar toggle).
     let atTarget = targetSize.map { abs($0.width - bounds.width) < 0.5 && abs($0.height - bounds.height) < 0.5 } ?? true
     let main = window as? MainWindow
-    let divider = main?.isResizingDivider == true
+    let divider = !inLiveResize && main?.isResizingDivider == true
+    if !divider, dividerResizePage != nil { endDividerResize(place: false) }
     let live = inLiveResize || divider
     let wobble = !settled && holdsThroughAnimation && !live && targetSize != nil && atTarget
     let exact = pageSize(in: bounds.size)
@@ -750,11 +783,9 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       // takes the size it ends at from the first step, and only the clip moves. Resized at each step, it held the window's
       // frames until it had drawn at every size.
       size = grown
-    } else if !settled, live {
-      if divider { main?.onDividerRelease(self) { $0.placePage() } }
+    } else if !settled, inLiveResize {
       let held = heldSize ?? current
-      // Divider drags only change width. Extra height would move bottom-anchored controls out of sight.
-      let ahead = CGSize(width: fit.width + Self.liveResizeSlack, height: fit.height + (inLiveResize ? Self.liveResizeSlack : 0))
+      let ahead = CGSize(width: fit.width + Self.liveResizeSlack, height: fit.height + Self.liveResizeSlack)
       let recent = ProcessInfo.processInfo.systemUptime - lastResize < Self.liveResizeInterval
       if fit.width > held.width || fit.height > held.height {
         // The window outgrew it (the card would show a strip it doesn't cover): at once, ahead of the window both ways.
@@ -764,6 +795,31 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       } else {
         // Well past the shrinking window: it follows, still ahead of it (a step back needs no resize).
         size = ahead
+      }
+    } else if !settled, divider {
+      main?.onDividerRelease(self) { $0.endDividerResize() }
+      if dividerResizePage !== page {
+        endDividerResize(place: false)
+        dividerResizePage = page
+        dividerResizeManaged = DewBrowser.setDividerResize(true, for: page) { [weak self] in
+          MainActor.assumeIsolated { self?.placePage() }
+        }
+      }
+      let held = heldSize ?? current
+      if fit.width > held.width || fit.height > held.height {
+        // Growing: use exact container geometry so the opaque host view covers the card with zero gap and no 120 pt
+        // overshoot clipping; DewBrowser synchronizes Chromium resizes to rendered frames.
+        size = fit
+      } else if fit.width < held.width || fit.height < held.height {
+        // Shrinking: clip the wider page while Chromium finishes the in-flight frame, then refit exact when ready
+        // (or immediately if the clip would exceed `dividerMaxOverhang` so trailing controls never disappear).
+        let overhangExceeded = held.width - fit.width >= Self.dividerMaxOverhang || held.height - fit.height >= Self.dividerMaxOverhang
+        let ready = overhangExceeded || (dividerResizeManaged
+          ? DewBrowser.canApplyDividerResize(for: page)
+          : ProcessInfo.processInfo.systemUptime - lastResize >= Self.dividerFallbackResizeInterval)
+        size = ready ? fit : held
+      } else {
+        size = held
       }
     } else if !settled, (!atTarget && holdsThroughAnimation) || topMoving {
       let end = targetSize.map { pageSize(in: $0) } ?? fit
@@ -808,14 +864,25 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       heldSize = nil
       settleTimer?.invalidate()
       settleTimer = nil
+    } else if divider, dividerResizeManaged {
+      // DewBrowser calls `onReady` once the in-flight rendered frame and cooldown complete, and `onDividerRelease`
+      // flushes immediately on release (no 0.6 s pause snap).
+      heldSize = size
+      settleTimer?.invalidate()
+      settleTimer = nil
     } else {
       heldSize = size
       // An animation's last frame can stop short of the layout's size (rounding) and a live resize can pause: the page
       // fits once its container has stood still (0.4 s for shell animations, 0.6 s for a pointer drag live resize or
       // sign-in window growth, 0.065 s for a system-animated window tile whose `viewDidEndLiveResize` lags ~350 ms).
       settleTimer?.invalidate()
-      let longLiveResize = divider || pointerLiveResize || main?.growthContentSize != nil
-      let delay = Self.settleDelay(inLiveResize: live, usesLongLiveResizeSettle: longLiveResize)
+      let delay: TimeInterval
+      if divider {
+        delay = Self.dividerFallbackSettleInterval
+      } else {
+        let longLiveResize = pointerLiveResize || main?.growthContentSize != nil
+        delay = Self.settleDelay(inLiveResize: inLiveResize, usesLongLiveResizeSettle: longLiveResize)
+      }
       let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
         MainActor.assumeIsolated { self?.placePage(settled: true) }
       }
@@ -877,6 +944,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
 
   func hideAll() {
     let hadShown = hasShownView
+    endDividerResize(place: false)
     for sub in subviews { sub.removeFromSuperview() }
     dropKeptSize()
     // No page to move: a page attached later starts from the probe, not from this one's motion.

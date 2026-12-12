@@ -79,6 +79,13 @@ static const bool kKeySearchOnHide = getenv("DEW_ENGINE_KEY_SEARCH_ON_HIDE") != 
 // under it) inside the layout that changed the page's frame, as before, instead of after that pass's commit
 // (`-[DewHostView resizeSubviewsWithOldSize:]`).
 static const bool kPageResizeInLayout = getenv("DEW_PAGE_RESIZE_IN_LAYOUT") != nullptr;
+// Live divider resize (sidebar and Side Page dividers): exact Chromium geometry synchronized to rendered frames
+// (`DEW_MSG_RESIZE_ACK`), with a 60 Hz ceiling and adaptive breathing room when a heavy page renders slowly.
+static constexpr double kDividerResizeMinInterval = 0.016;
+static constexpr double kDividerResizeAckTimeout = 0.12;
+static constexpr double kDividerResizeMaxCooldown = 0.045;
+static constexpr double kDividerResizeSlowThreshold = 0.025;
+static NSInteger g_activeDividerResizes = 0;
 
 static NSTimeInterval DewUptime() {
   return NSProcessInfo.processInfo.systemUptime;
@@ -698,7 +705,7 @@ BOOL DewIsGhostWindow(NSWindow* window) {
 }
 
 BOOL DewAnyHostWindowHoldingGhostMoves(void) {
-  if (GhostMovesHeldWindows().anyObject != nil) {
+  if (g_activeDividerResizes > 0 || GhostMovesHeldWindows().anyObject != nil) {
     return YES;
   }
   for (NSWindow* w in NSApp.windows) {
@@ -949,11 +956,13 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 
 @interface DewHostView : NSView
 @property(nonatomic, weak) DewBrowser* owner;
+- (void)captureWindowHorizontalBounds;
 @end
 
 @interface DewBrowser (HostView)
 - (void)hostViewGeometryChanged;
 - (NSView*)containerHeldFromLayout;
+- (BOOL)isDividerResizeActive;
 - (void)hostViewWindowChanged;
 - (void)hostViewVisibilityChanged;
 - (void)ghostContentChanged;
@@ -962,6 +971,20 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 @implementation DewHostView {
   NSMutableArray<NSView*>* _observedAncestors;
   __weak NSView* _maskHeld;  // the container whose mask keeps its top-left (`containerHeldFromLayout`), if any
+  BOOL _hasLastWindowX;
+  CGFloat _lastWindowMinX;
+  CGFloat _lastWindowMaxX;
+}
+
+- (void)captureWindowHorizontalBounds {
+  if (!self.window) {
+    _hasLastWindowX = NO;
+    return;
+  }
+  const NSRect inWin = [self convertRect:self.bounds toView:nil];
+  _lastWindowMinX = NSMinX(inWin);
+  _lastWindowMaxX = NSMaxX(inWin);
+  _hasLastWindowX = YES;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -997,11 +1020,23 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
     _maskHeld.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;  // as the container is made
     _maskHeld = nil;
   }
-  if (held && _maskHeld != held) {
-    held.autoresizingMask = NSViewMinYMargin;  // this view isn't flipped: a flexible bottom margin keeps its top
-    _maskHeld = held;
+  if (held) {
+    NSAutoresizingMaskOptions mask = NSViewMinYMargin;  // this view isn't flipped: a flexible bottom margin keeps its top
+    if ([self.owner isDividerResizeActive] && self.window && _hasLastWindowX && fabs(self.bounds.size.width - oldSize.width) >= 0.01) {
+      const NSRect inWin = [self convertRect:self.bounds toView:nil];
+      // Left-edge divider move (left sidebar or Side Page split handle): the right edge stays fixed on screen, so
+      // keep the held container pinned to the right edge until Chromium commits the new width.
+      if (fabs(NSMaxX(inWin) - _lastWindowMaxX) < 0.5 && fabs(NSMinX(inWin) - _lastWindowMinX) >= 0.5) {
+        mask = NSViewMinXMargin | NSViewMinYMargin;
+      }
+    }
+    if (_maskHeld != held || held.autoresizingMask != mask) {
+      held.autoresizingMask = mask;
+      _maskHeld = held;
+    }
   }
   [super resizeSubviewsWithOldSize:oldSize];
+  if ([self.owner isDividerResizeActive]) { [self captureWindowHorizontalBounds]; }
 }
 
 - (void)setFrameOrigin:(NSPoint)newOrigin {
@@ -1552,6 +1587,16 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   BOOL _ghostMoveHeld;  // syncGeometry kept the ghost's place while its window's shell slides (`setGhostMovesHeld`)
   BOOL _ghostDetachScheduled;
   BOOL _chromeActivateScheduled;  // the ghost is ordered out after this pass's commit (`scheduleGhostDetach`)
+  cef_color_t _appliedGhostBg;
+  NSSize _lastSyncedHostSize;
+  BOOL _dividerResizeActive;
+  BOOL _dividerResizeInFlight;
+  BOOL _dividerResizePending;
+  int _dividerResizeSeq;
+  NSTimeInterval _dividerResizeSentAt;
+  NSTimeInterval _dividerResizeNextAllowed;
+  dispatch_source_t _dividerResizeTimer;
+  void (^_dividerResizeReady)(void);
   // A Chrome-created window as Chrome laid it out, before Dew sized it (`syncGeometry`): its content area when it was
   // claimed or Chrome resized it, and its web contents' size when first seen there. Zero until known.
   NSSize _chromeContentSize;
@@ -1657,6 +1702,14 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
     dispatch_source_cancel(_topDirtyTimer);
     _topDirtyTimer = nil;
   }
+  if (_dividerResizeTimer) {
+    dispatch_source_cancel(_dividerResizeTimer);
+    _dividerResizeTimer = nil;
+  }
+  if (_dividerResizeActive) {
+    _dividerResizeActive = NO;
+    g_activeDividerResizes = MAX(0, g_activeDividerResizes - 1);
+  }
   for (auto& it : _devToolsTimers) {
     dispatch_source_cancel(it.second);
   }
@@ -1700,21 +1753,72 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   return _engine;
 }
 
-/// What shows behind Chromium's content where it hasn't drawn yet: a page made larger (the sidebar hiding, focus mode
-/// on) is resized at once, and the strip it grows by shows the host until Chromium paints it, a frame or two later on
-/// a busy page. That strip takes the page's canvas as it last reported it (its root's background, else body's, over the
-/// default canvas: what its edge shows), not the browser's default (white: a white flash on a dark page). A new
-/// document keeps the last page's until it reports its own; one that reports none (about:blank, chrome://, extension
-/// pages) has the default from shortly after it has loaded (`onLoadEndMainFrame`).
-- (void)updateHostBackground {
-  NSColor* base = NSColor.whiteColor;  // the page base, `dew::PageBaseColor`
-  NSColor* canvas = [_canvasColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-  CGColorRef color = (canvas.alphaComponent >= 1 ? canvas : base).CGColor;
-  CALayer* layer = _hostView.layer;
-  if (!layer || (layer.backgroundColor && CGColorEqualToColor(layer.backgroundColor, color))) {
-    return;
+static cef_color_t CefColorFromSRGB(NSColor* color) {
+  NSColor* srgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  if (!srgb) {
+    return dew::PageBaseColor();
   }
-  layer.backgroundColor = color;  // a view's own layer: no implicit animation
+  const uint8_t r = (uint8_t)llround(MAX(0.0, MIN(1.0, srgb.redComponent)) * 255.0);
+  const uint8_t g = (uint8_t)llround(MAX(0.0, MIN(1.0, srgb.greenComponent)) * 255.0);
+  const uint8_t b = (uint8_t)llround(MAX(0.0, MIN(1.0, srgb.blueComponent)) * 255.0);
+  return CefColorSetARGB(255, r, g, b);
+}
+
+- (nullable NSColor*)sampledTrailingEdgeColor {
+  if (!_topEdgeSampled || _topEdgeProvisional || !_topEdge || _topEdge.ends.length < 6 * sizeof(float)) {
+    return nil;
+  }
+  const float* ends = (const float*)_topEdge.ends.bytes;
+  const CGFloat r = MAX(0.0, MIN(1.0, (CGFloat)ends[3]));
+  const CGFloat g = MAX(0.0, MIN(1.0, (CGFloat)ends[4]));
+  const CGFloat b = MAX(0.0, MIN(1.0, (CGFloat)ends[5]));
+  return [NSColor colorWithSRGBRed:r green:g blue:b alpha:1.0];
+}
+
+- (NSColor*)resolvedHostBackgroundColor {
+  NSColor* base = [NSColor.whiteColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.whiteColor;
+  NSColor* canvas = [_canvasColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  if (canvas && canvas.alphaComponent >= 1) {
+    // Dark SPAs with transparent html/body and no color-scheme: dark report the light default canvas (white) even
+    // though the painted page edge is dark. When a fresh top-edge capture matches the current DOM signature, use the
+    // painted trailing edge colour so growing the card never flashes white.
+    const BOOL lightDefault =
+        _pageBackgroundDefault && canvas.redComponent > 0.95 && canvas.greenComponent > 0.95 && canvas.blueComponent > 0.95;
+    if (lightDefault && _acceptedSignature.length > 0 && [_acceptedSignature isEqualToString:_topSignature ?: @""]) {
+      if (NSColor* edge = [self sampledTrailingEdgeColor]) {
+        return edge;
+      }
+    }
+    return canvas;
+  }
+  if (NSColor* edge = [self sampledTrailingEdgeColor]) {
+    return edge;
+  }
+  return base;
+}
+
+/// What shows behind Chromium's content where it hasn't drawn yet: a page made larger (the sidebar hiding, focus mode
+/// on, divider grow) is resized at once, and any strip Chromium hasn't painted yet shows the host and compositor root
+/// background. Both take the page's resolved canvas/edge colour, never the white base on a dark page. A new document
+/// keeps the last page's until it reports its own; one that reports none (about:blank, chrome://) falls back to the
+/// default shortly after it has loaded (`onLoadEndMainFrame`).
+- (void)updateHostBackground {
+  NSColor* resolved = [self resolvedHostBackgroundColor];
+  CGColorRef color = resolved.CGColor;
+  CALayer* layer = _hostView.layer;
+  if (layer && !(layer.backgroundColor && CGColorEqualToColor(layer.backgroundColor, color))) {
+    layer.backgroundColor = color;  // a view's own layer: no implicit animation
+  }
+  const cef_color_t cefBg = CefColorFromSRGB(resolved);
+  if (cefBg != _appliedGhostBg) {
+    _appliedGhostBg = cefBg;
+    if (_ghostWindow) {
+      _ghostWindow->SetBackgroundColor(cefBg);
+    }
+    if (_browserView) {
+      _browserView->SetBackgroundColor(cefBg);
+    }
+  }
 }
 // A stand-in reports the address it stands in for (`DewBlockedPages.h`), here and in the other addresses below.
 - (NSURL*)url {
@@ -2785,7 +2889,8 @@ static NSString* DewSiteOfURL(NSURL* url) {
     return;
   }
   [self configureGhostNSWindow:w];
-  cef_color_t bg = dew::PageBaseColor();
+  cef_color_t bg = CefColorFromSRGB([self resolvedHostBackgroundColor]);
+  _appliedGhostBg = bg;
   window->SetBackgroundColor(bg);
   if (_browserView) {
     _browserView->SetBackgroundColor(bg);
@@ -3264,6 +3369,206 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
   }
 }
 
++ (BOOL)setDividerResizeActive:(BOOL)active forHostView:(NSView*)view onReady:(nullable void (^)(void))onReady {
+  if (![view isKindOfClass:DewHostView.class]) {
+    return NO;
+  }
+  DewBrowser* owner = ((DewHostView*)view).owner;
+  if (!owner) {
+    return NO;
+  }
+  [owner setDividerResizeActive:active onReady:onReady];
+  return YES;
+}
+
++ (BOOL)canApplyDividerResizeForHostView:(NSView*)view {
+  if (![view isKindOfClass:DewHostView.class]) {
+    return YES;
+  }
+  DewBrowser* owner = ((DewHostView*)view).owner;
+  return owner ? [owner canApplyDividerResize] : YES;
+}
+
+- (void)cancelDividerResizeTimer {
+  if (_dividerResizeTimer) {
+    dispatch_source_cancel(_dividerResizeTimer);
+    _dividerResizeTimer = nil;
+  }
+}
+
+- (BOOL)hostViewSizeDiffersFromLastSync {
+  const NSSize size = _hostView.bounds.size;
+  if (!(size.width >= 1 && size.height >= 1)) {
+    return NO;
+  }
+  return fabs(size.width - _lastSyncedHostSize.width) >= 0.01 || fabs(size.height - _lastSyncedHostSize.height) >= 0.01;
+}
+
+- (BOOL)dividerResizeGated {
+  if (!_dividerResizeActive || kPageResizeInLayout || _autoResize || _foreignWindow) {
+    return NO;
+  }
+  return _dividerResizeInFlight || DewUptime() < _dividerResizeNextAllowed;
+}
+
+- (void)armDividerResizeTimerForDelay:(NSTimeInterval)delay isTimeout:(BOOL)isTimeout {
+  if (!isTimeout && _dividerResizeTimer) {
+    return;
+  }
+  [self cancelDividerResizeTimer];
+  const int seq = _dividerResizeSeq;
+  dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+  const uint64_t ns = (uint64_t)MAX(1.0, delay * (double)NSEC_PER_SEC);
+  dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)ns), DISPATCH_TIME_FOREVER, 2 * NSEC_PER_MSEC);
+  __weak DewBrowser* weakSelf = self;
+  dispatch_source_set_event_handler(timer, ^{
+    DewBrowser* s = weakSelf;
+    if (!s || s->_dividerResizeTimer != timer) {
+      return;
+    }
+    [s cancelDividerResizeTimer];
+    if (!s->_dividerResizeActive || s->_dividerResizeSeq != seq) {
+      return;
+    }
+    if (isTimeout) {
+      [s completeDividerResizeFrameWaitRendered:NO];
+    } else {
+      [s flushPendingDividerResize];
+    }
+  });
+  _dividerResizeTimer = timer;
+  dispatch_resume(timer);
+}
+
+- (void)armDividerResizeCooldownIfNeeded {
+  if (!_dividerResizeActive || _dividerResizeInFlight) {
+    return;
+  }
+  const NSTimeInterval delay = MAX(0.0, _dividerResizeNextAllowed - DewUptime());
+  [self armDividerResizeTimerForDelay:delay isTimeout:NO];
+}
+
+- (void)setDividerResizeActive:(BOOL)active onReady:(nullable void (^)(void))onReady {
+  if (active) {
+    _dividerResizeReady = [onReady copy];
+    if (_dividerResizeActive) {
+      return;
+    }
+    DewPumpNoteActivity();
+    _dividerResizeActive = YES;
+    ++g_activeDividerResizes;
+    _dividerResizeInFlight = NO;
+    _dividerResizePending = NO;
+    _dividerResizeNextAllowed = 0;
+    [_hostView captureWindowHorizontalBounds];
+    return;
+  }
+  if (!_dividerResizeActive) {
+    _dividerResizeReady = nil;
+    return;
+  }
+  DewPumpNoteActivity();
+  _dividerResizeActive = NO;
+  g_activeDividerResizes = MAX(0, g_activeDividerResizes - 1);
+  _dividerResizeInFlight = NO;
+  _dividerResizePending = NO;
+  _dividerResizeNextAllowed = 0;
+  _dividerResizeReady = nil;
+  ++_dividerResizeSeq;
+  [self cancelDividerResizeTimer];
+  if (!_closed) {
+    if (_ghostMoveHeld || [self hostViewSizeDiffersFromLastSync]) {
+      [self syncGeometry];
+    }
+    [self topEdgeGeometryChanged];
+    if (_pageWidthFitVisible && self.supportsPageWidthFit &&
+        [self.delegate respondsToSelector:@selector(browserPageWidthFitMotionEnded:)]) {
+      [self.delegate browserPageWidthFitMotionEnded:self];
+    }
+    if (_topSampleWanted) {
+      [self pumpTopSample];
+    } else {
+      [self pumpThumbnailIfNeeded];
+    }
+  }
+}
+
+- (BOOL)isDividerResizeActive {
+  return _dividerResizeActive;
+}
+
+- (BOOL)canApplyDividerResize {
+  if (![self dividerResizeGated]) {
+    return YES;
+  }
+  _dividerResizePending = YES;
+  [self armDividerResizeCooldownIfNeeded];
+  return NO;
+}
+
+- (void)beginDividerResizeFrameWait {
+  if (!_dividerResizeActive || kPageResizeInLayout || _autoResize || _foreignWindow) {
+    return;
+  }
+  [self cancelDividerResizeTimer];
+  _dividerResizePending = NO;
+  _dividerResizeSentAt = DewUptime();
+  _dividerResizeNextAllowed = _dividerResizeSentAt + kDividerResizeMinInterval;
+  const int seq = ++_dividerResizeSeq;
+  CefRefPtr<CefFrame> main = (_active && _ghostVisible && !_closed && !_discarded && _cefBrowser)
+                                 ? _cefBrowser->GetMainFrame()
+                                 : nullptr;
+  if (main && main->IsValid()) {
+    _dividerResizeInFlight = YES;
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_RESIZE_ACK);
+    msg->GetArgumentList()->SetInt(0, seq);
+    main->SendProcessMessage(PID_RENDERER, msg);
+    [self armDividerResizeTimerForDelay:kDividerResizeAckTimeout isTimeout:YES];
+  } else {
+    _dividerResizeInFlight = NO;
+  }
+}
+
+- (void)completeDividerResizeFrameWaitRendered:(BOOL)rendered {
+  if (!_dividerResizeActive || !_dividerResizeInFlight) {
+    return;
+  }
+  [self cancelDividerResizeTimer];
+  _dividerResizeInFlight = NO;
+  const NSTimeInterval now = DewUptime();
+  const NSTimeInterval elapsed = MAX(0.0, now - _dividerResizeSentAt);
+  if (!rendered) {
+    _dividerResizeNextAllowed = MAX(_dividerResizeNextAllowed, _dividerResizeSentAt + 0.05);
+  } else if (elapsed > kDividerResizeMinInterval) {
+    const NSTimeInterval cooldown = MIN(kDividerResizeMaxCooldown, MAX(0.0, elapsed - kDividerResizeSlowThreshold));
+    _dividerResizeNextAllowed = now + cooldown;
+  } else {
+    _dividerResizeNextAllowed = MAX(_dividerResizeNextAllowed, _dividerResizeSentAt + kDividerResizeMinInterval);
+  }
+  if (_dividerResizePending || [self hostViewSizeDiffersFromLastSync]) {
+    if (now >= _dividerResizeNextAllowed) {
+      [self flushPendingDividerResize];
+    } else {
+      [self armDividerResizeTimerForDelay:_dividerResizeNextAllowed - now isTimeout:NO];
+    }
+  }
+}
+
+- (void)flushPendingDividerResize {
+  if (!_dividerResizeActive || _dividerResizeInFlight) {
+    return;
+  }
+  [self cancelDividerResizeTimer];
+  _dividerResizePending = NO;
+  void (^ready)(void) = _dividerResizeReady;
+  if (ready) {
+    ready();
+  }
+  if (_dividerResizeActive && !_dividerResizeInFlight && !_geometrySyncScheduled && [self hostViewSizeDiffersFromLastSync]) {
+    [self syncGeometry];
+  }
+}
+
 - (void)syncGeometry {
   [self applyDetachedSizeIfDue];
   if (!_ghostNSWindow || _closed) {
@@ -3305,11 +3610,17 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
                              frameInScreen.size.height + _insets.top + _insets.bottom);
   NSRect containerFrame = NSMakeRect(-_insets.left, -_insets.bottom, size.width + _insets.left + _insets.right,
                                      size.height + _insets.top + _insets.bottom);
+  if (_dividerResizeActive && [self dividerResizeGated] && !NSEqualSizes(frameInScreen.size, _lastGhostFrame.size)) {
+    _dividerResizePending = YES;
+    [self armDividerResizeCooldownIfNeeded];
+    return;
+  }
   const BOOL containerFrameChanged = !NSEqualRects(_container.frame, containerFrame);
   if (containerFrameChanged) {
     _container.frame = containerFrame;
   }
   if (NSEqualRects(frameInScreen, _lastGhostFrame) && NSEqualRects(_ghostNSWindow.frame, frameInScreen)) {
+    _lastSyncedHostSize = size;
     [self scheduleContentFill];
     [self scheduleForeignLayoutRecheck];
     return;
@@ -3317,10 +3628,12 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
   // The window's shell is sliding and only the position changed: the ghost stays until the slide ends. Input methods
   // still get fresh coordinates (their caret rect comes from the view, not the ghost). Not while VoiceOver or Switch
   // Control runs: the page's bounds macOS accessibility reads follow the ghost (below), and they read them mid-slide.
-  if (host && [GhostMovesHeldWindows() containsObject:host] && NSEqualSizes(frameInScreen.size, _lastGhostFrame.size) &&
+  if (host && ([GhostMovesHeldWindows() containsObject:host] || _dividerResizeActive) &&
+      NSEqualSizes(frameInScreen.size, _lastGhostFrame.size) &&
       NSEqualRects(_ghostNSWindow.frame, [_ghostNSWindow frameRectForContentRect:_lastGhostFrame]) &&
       !NSWorkspace.sharedWorkspace.voiceOverEnabled && !NSWorkspace.sharedWorkspace.switchControlEnabled) {
     _ghostMoveHeld = YES;
+    _lastSyncedHostSize = size;
     [[self renderWidgetView].inputContext invalidateCharacterCoordinates];
     [self scheduleContentFill];
     return;
@@ -3340,6 +3653,8 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
   }
   const bool viewportChanged = !NSEqualSizes(_lastGhostFrame.size, frameInScreen.size);
   _lastGhostFrame = frameInScreen;
+  _lastSyncedHostSize = size;
+  if (_dividerResizeActive) { [_hostView captureWindowHorizontalBounds]; }
   const BOOL ghostFrameAlreadyMatches = NSEqualRects(_ghostNSWindow.frame, windowFrame);
   _ghostSizedByDew = YES;
   if (!ghostFrameAlreadyMatches) {
@@ -3348,6 +3663,9 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
     _settingGhostFrame = NO;
   }
   [self enforceContentFill];
+  if (_dividerResizeActive && viewportChanged) {
+    [self beginDividerResizeFrameWait];
+  }
   if (!ghostFrameAlreadyMatches || containerFrameChanged) {
     // Moving an ancestor (sidebar / split-pane layout) leaves the render widget's own frame unchanged. Chromium
     // does not observe ancestor layout, so its cached GetViewBounds() — used by macOS accessibility — otherwise keeps
@@ -3375,6 +3693,19 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
 // coordinates stay current); the compositor container too, unless it follows the host at once (not
 // `containerHeldFromLayout`, or the kill switch DEW_PAGE_RESIZE_IN_LAYOUT=1).
 - (void)hostViewGeometryChanged {
+  if (_dividerResizeActive && !kPageResizeInLayout && !_autoResize && !_foreignWindow) {
+    if (![self hostViewSizeDiffersFromLastSync]) {
+      if (!NSWorkspace.sharedWorkspace.voiceOverEnabled && !NSWorkspace.sharedWorkspace.switchControlEnabled) {
+        _ghostMoveHeld = YES;
+        [[self renderWidgetView].inputContext invalidateCharacterCoordinates];
+        return;
+      }
+    } else if ([self dividerResizeGated]) {
+      _dividerResizePending = YES;
+      [self armDividerResizeCooldownIfNeeded];
+      return;
+    }
+  }
   if (![self containerHeldFromLayout]) {
     [self syncContainerFrame];
   }
@@ -3627,6 +3958,9 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
       [self syncGeometry];
     }
   } else {
+    if (_dividerResizeActive) {
+      [self setDividerResizeActive:NO onReady:nil];
+    }
     if (_detachedSize.width > 0) {
       [self scheduleDetachedSize];
     }
@@ -4352,6 +4686,15 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     dispatch_source_cancel(_topDirtyTimer);
     _topDirtyTimer = nil;
   }
+  if (_dividerResizeActive) {
+    _dividerResizeActive = NO;
+    g_activeDividerResizes = MAX(0, g_activeDividerResizes - 1);
+  }
+  _dividerResizeInFlight = NO;
+  _dividerResizePending = NO;
+  _dividerResizeReady = nil;
+  ++_dividerResizeSeq;
+  [self cancelDividerResizeTimer];
   for (auto& it : _devToolsTimers) {
     dispatch_source_cancel(it.second);
   }
@@ -5490,7 +5833,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
 
 - (BOOL)pageWidthFitGeometryInMotion {
   NSWindow* window = _hostView.window;
-  return _hostView.inLiveResize || (window && [GhostMovesHeldWindows() containsObject:window]);
+  return _dividerResizeActive || _hostView.inLiveResize || (window && [GhostMovesHeldWindows() containsObject:window]);
 }
 
 - (void)clearPageWidthFitReply {
@@ -6017,6 +6360,9 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   ++_activityGeneration;
   // The new document's first report binds it (DEW_MSG_COLORS).
   _colorDocument = nil;
+  if (_dividerResizeInFlight) {
+    [self completeDividerResizeFrameWaitRendered:NO];
+  }
   // The previous document's colours go before anyone hears of the new one (the top bar's band holds on what it shows).
   _scrollbarGutter = 0;
   if (_themeColor || _pageTopColor || _pageBackgroundColor || _topEdge || _topEdgeSampled || _underBarColor || _underBarTop) {
@@ -6308,6 +6654,9 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   _mainRendererPID = 0;
   _mainRendererFrame.clear();
   _cefHangCallback = nullptr;
+  if (_dividerResizeInFlight) {
+    [self completeDividerResizeFrameWaitRendered:NO];
+  }
   __weak DewBrowser* weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
     DewBrowser* s = weakSelf;
@@ -7011,6 +7360,11 @@ static NSColor* ParseCSSColor(NSString* s) {
         }
       }
     }
+  } else if (name == DEW_MSG_RESIZE_ACK) {
+    if (args && args->GetSize() >= 1 && args->GetInt(0) == _dividerResizeSeq) {
+      const BOOL rendered = args->GetSize() > 1 ? args->GetBool(1) : YES;
+      [self completeDividerResizeFrameWaitRendered:rendered];
+    }
   } else if (name == DEW_MSG_PAGE_WIDTH_FIT) {
     CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
     if (!args || args->GetSize() != 9 || ![self pageWidthFitFrameIsCurrent:main] || !frame || !frame->IsValid() ||
@@ -7551,7 +7905,8 @@ static NSColor* ParseCSSColor(NSString* s) {
   }
   // The window's shell is sliding (focus mode, the sidebar, split screen, the side panel) or in a live window resize:
   // defer surface copies until motion/resize settles (NSWindowDidEndLiveResizeNotification / +setGhostMovesHeld:forWindow:).
-  if (_hostView.window && ([GhostMovesHeldWindows() containsObject:_hostView.window] || _hostView.window.inLiveResize)) {
+  if (_dividerResizeActive ||
+      (_hostView.window && ([GhostMovesHeldWindows() containsObject:_hostView.window] || _hostView.window.inLiveResize))) {
     ++_topSampleMotionHolds;  // counts pumps held, not captures: one slide can count several
     return;
   }
@@ -7938,7 +8293,8 @@ static void DewSurfaceCopyTrampoline(void* rawCtx,
       _hasProtectedVideo || !dew::CopySurfaceRegionSupported()) {
     return;
   }
-  if (_hostView.window && ([GhostMovesHeldWindows() containsObject:_hostView.window] || _hostView.window.inLiveResize)) {
+  if (_dividerResizeActive ||
+      (_hostView.window && ([GhostMovesHeldWindows() containsObject:_hostView.window] || _hostView.window.inLiveResize))) {
     return;
   }
   if (_thumbnailInFlight && _thumbnailInFlightGeneration == generation) {
@@ -8108,6 +8464,7 @@ static void DewSurfaceCopyTrampoline(void* rawCtx,
       _topEdge = edge;
       changed = shownChanged = YES;
     }
+    [self updateHostBackground];
     if (pageURL != _topEdgePageURL && ![pageURL isEqual:_topEdgePageURL]) {
       _topEdgePageURL = pageURL;
       changed = shownChanged = YES;
