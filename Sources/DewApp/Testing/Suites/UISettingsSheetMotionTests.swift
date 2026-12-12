@@ -193,6 +193,24 @@ extension UISuites {
       }
       ctx.log("still ms: \(stills.map { String(format: "%.1f", $0) })")
       ctx.metric("settings_sheet.still", samples: stills)
+
+      // Stills for people (a shots run): Settings under the question at rest, light then dark, the question opened in
+      // each (the frost is a still of Settings as it opened).
+      if E2EShots.enabled {
+        let saved = app.preferences.colorScheme
+        defer { app.colorScheme = saved }
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.colorScheme = scheme
+          await ctx.sleep(1.2)
+          prefs.ask("e2e.sheetMotion", operation)
+          try await ctx.waitUntil("the question is up", timeout: 2) { PreferencesView.sheets(for: env)?.shownSheet != nil }
+          await ctx.sleep(1)
+          ctx.capture(w, "settled-sheet-\(scheme.rawValue)")
+          env.modals.clickOut(keyboardShortcut: true)
+          try await ctx.waitUntil("the question is gone", timeout: 2) { PreferencesView.sheets(for: env)?.shownSheet == nil }
+          await ctx.sleep(0.5)
+        }
+      }
     }
 
     // A quick second Esc or Return while a question over Settings goes: the question is out of the window as its close
