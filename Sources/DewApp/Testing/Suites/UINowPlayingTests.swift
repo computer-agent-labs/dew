@@ -1159,32 +1159,39 @@ extension UISuites {
       func backToTab(_ f: NSRect) -> NSPoint { NSPoint(x: f.maxX - 40, y: f.maxY - 17) }
       func closeButton(_ f: NSRect) -> NSPoint { NSPoint(x: f.maxX - 17, y: f.maxY - 17) }
       let me = ProcessInfo.processInfo.processIdentifier
-      /// One look at the screen: whether a normal window of Dew's lies above `other`'s front window, and which apps have
-      /// the front and the menu bar.
-      @MainActor func look(_ other: Int32, at: Int) -> FloatPressLook {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        func pid(_ w: [String: Any]) -> Int32? { w[kCGWindowOwnerPID as String] as? Int32 }
-        func normal(_ w: [String: Any]) -> Bool { (w[kCGWindowLayer as String] as? Int) == 0 }
-        let theirs = list.firstIndex { pid($0) == other && normal($0) } ?? list.count
-        let above = list[..<theirs].contains { pid($0) == me && normal($0) }
-        return FloatPressLook(dewAbove: above, front: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                    menu: NSWorkspace.shared.menuBarOwningApplication?.processIdentifier, at: at)
+      /// One look at the screen: which apps have the front and the menu bar, timed (ms since `start`) as soon as they're
+      /// read; then, with `windows`, whether a normal window of Dew's lies above `other`'s front window (the window
+      /// server's list, which can take tens of milliseconds, so it never counts in the look's time).
+      @MainActor func look(_ other: Int32, since start: TimeInterval, windows: Bool) -> FloatPressLook {
+        let asked = ProcessInfo.processInfo.systemUptime
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let menu = NSWorkspace.shared.menuBarOwningApplication?.processIdentifier
+        let read = ProcessInfo.processInfo.systemUptime
+        var above = false
+        if windows {
+          let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+          func pid(_ w: [String: Any]) -> Int32? { w[kCGWindowOwnerPID as String] as? Int32 }
+          func normal(_ w: [String: Any]) -> Bool { (w[kCGWindowLayer as String] as? Int) == 0 }
+          let theirs = list.firstIndex { pid($0) == other && normal($0) } ?? list.count
+          above = list[..<theirs].contains { pid($0) == me && normal($0) }
+        }
+        return FloatPressLook(dewAbove: above, front: front, menu: menu, at: (read - start) * 1000, took: (read - asked) * 1000)
       }
       /// Presses the float's control from `other` (in front), looking every 5 ms from just before the press until a
-      /// second after it.
-      @MainActor func pressWatching(_ control: (NSRect) -> NSPoint, from other: Int32) async -> [FloatPressLook] {
+      /// second after it (`windows`: with the window server's list too).
+      @MainActor func pressWatching(_ control: (NSRect) -> NSPoint, from other: Int32, windows: Bool = true) async -> [FloatPressLook] {
         await FloatMouse.move(to: control(float()))
         await ctx.sleep(0.6)
         let point = control(float())
         await FloatMouse.move(to: point)
         let start = ProcessInfo.processInfo.systemUptime
-        var looks = [look(other, at: 0)]
+        var looks = [look(other, since: start, windows: windows)]
         FloatMouse.post(.leftMouseDown, point)
         var released = false
         while ProcessInfo.processInfo.systemUptime - start < 1.1 {
           let t = ProcessInfo.processInfo.systemUptime - start
           if !released, t >= 0.08 { FloatMouse.post(.leftMouseUp, point); released = true }
-          looks.append(look(other, at: Int(t * 1000)))
+          looks.append(look(other, since: start, windows: windows))
           try? await Task.sleep(nanoseconds: 5_000_000)
         }
         return looks
@@ -1206,10 +1213,10 @@ extension UISuites {
       for (name, control, pauses) in [("minimize", minimizeButton as (NSRect) -> NSPoint, false), ("close", closeButton, true)] {
         let cover = try await outOfSightFloat(name)
         let looks = await pressWatching(control, from: cover.pid)
-        let above = looks.filter(\.dewAbove).map(\.at)
+        let above = looks.filter(\.dewAbove).map { Int($0.at) }
         ctx.expect(above.isEmpty, "\(name) from another app: no window of Dew's comes above that app's",
                    "above it at \(above.prefix(8)) ms of \(looks.count) looks")
-        let gave = looks.filter { $0.front != cover.pid }.map(\.at)
+        let gave = looks.filter { $0.front != cover.pid }.map { Int($0.at) }
         ctx.log("\(name): the other app not in front at \(gave.prefix(8)) ms of \(looks.count) looks (Dew active through the click on the float)")
         await closed("\(name) closes the float")
         ctx.expect(!NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == cover.pid,
@@ -1259,25 +1266,32 @@ extension UISuites {
         finder.activate()
         try await ctx.waitUntil("Finder in front", timeout: 5) { !NSApp.isActive && NSWorkspace.shared.frontmostApplication == finder }
         await ctx.sleep(0.5)
-        let looks = await pressWatching(minimizeButton, from: finder.processIdentifier)
+        // Only the menu bar and the front here (no window list), so the looks come every few milliseconds.
+        let looks = await pressWatching(minimizeButton, from: finder.processIdentifier, windows: false)
         // The click on the float makes Dew the active app for the press itself (as any click on a window of its own
         // does), and the menu bar can follow for a moment as the button comes up: from just after the release it's
         // Finder's, and stays.
-        let ours = looks.filter { $0.menu == me }.map(\.at)
-        // Each look where Dew has it counts until the next look: in all, and the longest stretch.
-        var held = 0, longest = 0, stretch = 0
-        for (look, next) in zip(looks, looks.dropFirst()) {
+        let ours = looks.filter { $0.menu == me }.map { Int($0.at) }
+        // A stretch of looks where Dew has it lasts at most from its first look to the next look where it doesn't (or to
+        // the last look): in all, and the longest.
+        var held = 0.0, longest = 0.0, from: Double?
+        for (index, look) in looks.enumerated() {
           if look.menu == me {
-            held += next.at - look.at
-            stretch += next.at - look.at
-            longest = max(longest, stretch)
-          } else {
-            stretch = 0
+            if from == nil { from = look.at }
+          } else if let begun = from {
+            held += look.at - begun
+            longest = max(longest, look.at - begun)
+            from = nil
+          }
+          if index == looks.count - 1, let begun = from {
+            held += look.at - begun
+            longest = max(longest, look.at - begun)
           }
         }
-        ctx.log("minimize from Finder: the menu bar Dew's at \(ours) ms of \(looks.count) looks, \(held) ms in all, longest \(longest) ms (released at 80 ms)")
+        let slowest = looks.map(\.took).max() ?? 0
+        ctx.log("minimize from Finder: the menu bar Dew's at \(ours) ms of \(looks.count) looks, at most \(Int(held)) ms in all, longest \(Int(longest)) ms (released at 80 ms; the slowest read \(String(format: "%.1f", slowest)) ms)")
         ctx.expect(held <= 16, "minimize from Finder: Dew has the menu bar no more than a frame in all",
-                   "\(held) ms in all, longest \(longest) ms, at \(ours.prefix(12)) ms")
+                   "at most \(Int(held)) ms in all, longest \(Int(longest)) ms, at \(ours.prefix(12)) ms")
         let after = ours.filter { $0 > 80 + 30 }
         ctx.expect(after.isEmpty, "minimize from Finder: the menu bar is Finder's from just after the release on",
                    "Dew's at \(after.prefix(8)) ms of \(looks.count) looks")
@@ -1416,7 +1430,9 @@ private struct FloatPressLook {
   var dewAbove: Bool
   var front: Int32?
   var menu: Int32?
-  var at: Int
+  /// When the front and the menu bar were read, ms after the press began, and how long that read took.
+  var at: Double
+  var took: Double
 }
 
 /// Whether Dew's event monitor saw a key.

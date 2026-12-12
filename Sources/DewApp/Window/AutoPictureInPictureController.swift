@@ -327,9 +327,18 @@ final class AutoPictureInPictureController {
       rule.closedByPerson(id, address: AutoPictureInPicture.address(of: runtime.anyTab(withID: id)?.url))
     }
     queueRefresh()
-    guard NSApp.isActive, activeThroughFloat, closeInBack == nil, let other = previousApp, !other.isTerminated else {
-      return false
+    // A second press while the first one's close waits (the click made Dew active again): the float closes with the
+    // first, a close after a minimize pausing it, and the front goes back again. Closed now, Dew active, a browser window
+    // would come forward.
+    if let pending = closeInBack {
+      if pause { closeInBack = (pending.serial, close) }
+      if NSApp.isActive, let other = previousApp, !other.isTerminated {
+        NSApp.yieldActivation(to: other)
+        _ = other.activate()
+      }
+      return true
     }
+    guard NSApp.isActive, activeThroughFloat, let other = previousApp, !other.isTerminated else { return false }
     NSApp.yieldActivation(to: other)
     guard other.activate() else { return false }
     closeSerial &+= 1
@@ -337,7 +346,9 @@ final class AutoPictureInPictureController {
     closeInBack = (serial, close)
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: Self.closeWait)
-      guard let self, let pending = self.closeInBack, pending.serial == serial else { return }
+      // The controller gone (it closes what waits as it stops): the float closes all the same.
+      guard let self else { close(); return }
+      guard let pending = self.closeInBack, pending.serial == serial else { return }
       self.closeInBack = nil
       pending.close()
     }
