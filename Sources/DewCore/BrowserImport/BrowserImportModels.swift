@@ -76,8 +76,8 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     }
   }
 
-  /// Another edition of `base`'s own app (Chrome Canary, Opera GX): its Keychain item is `base`'s, and without its own
-  /// app's icon it shows Dew's copy of `base`'s. Chromium, Whale and the Firefox forks are browsers of their own.
+  /// Another edition of `base`'s own app (Chrome Canary, Opera GX): its Keychain item is `base`'s. Chromium, Whale and the
+  /// Firefox forks are browsers of their own.
   public var isChannel: Bool {
     switch self {
     case .chromeBeta, .chromeDev, .chromeCanary, .edgeBeta, .edgeDev, .edgeCanary, .braveBeta, .braveNightly, .operaGX,

@@ -389,8 +389,8 @@ enum SetupSnapshots {
   }
 
   /// A Mac with channels and forks too (`SetupFixtureHome.addMoreBrowsers`), light, every browser shown: setup's import
-  /// step (`setupmorebrowsers`) or the import window's list (`importmorebrowsers`), the scenario's own capture. Dew's
-  /// copies of the icons, so the shot doesn't depend on what the Mac has installed.
+  /// step (`setupmorebrowsers`) or the import window's list (`importmorebrowsers`), the scenario's own capture. Without
+  /// the apps' icons (Dew's copy, else the SF Symbol), so the shot doesn't depend on what the Mac has installed.
   static func runMoreBrowsers(app: AppState, window: NSWindow, inSetup: Bool) async {
     guard let importer = (NSApp.delegate as? AppDelegate)?.importer else { return }
     let scheme = app.preferences.colorScheme, usesAppIcons = importer.usesAppIcons

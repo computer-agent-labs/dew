@@ -260,7 +260,8 @@ final class ImportSystem {
 
   /// Installed browsers' app URLs (icons are put in the image cache once, outside view updates).
   @ObservationIgnored private var appURLs: [ImportBrowser: URL] = [:]
-  /// Browsers shown with Dew's own copy of their icon (not installed, or snapshots), by the key it's cached under.
+  /// Browsers shown with Dew's own copy of their icon (Chrome and SigmaOS, without their app, or in snapshots), by the key
+  /// it's cached under.
   @ObservationIgnored private var bundledIconKeys: [ImportBrowser: URL] = [:]
   @ObservationIgnored private var appIconsLoaded = false
 
@@ -277,8 +278,9 @@ final class ImportSystem {
   }
 
   /// Resolves the installed browsers' app icons (Launch Services) into the command image cache, and Dew's own copies
-  /// (`Browser icons` in the asset catalogue, from each browser's app icon) for the others. Snapshots (`usesAppIcons`
-  /// off) use the copies only.
+  /// (`Browser icons` in the asset catalogue) where there is one. Only two browsers show without their app: Chrome (Import
+  /// your passwords' Chrome tab) and SigmaOS (listed from its data or its account), so only they have one. Snapshots
+  /// (`usesAppIcons` off) use the copies, and the others' SF Symbol.
   func loadAppIcons() {
     appIconsLoaded = true
     for browser in ImportBrowser.allCases {
@@ -303,10 +305,9 @@ final class ImportSystem {
     }
   }
 
-  /// Dew's own copy of the browser's icon: a channel's is its browser's (Chrome's for Chrome Canary).
+  /// Dew's own copy of the browser's icon (Chrome's and SigmaOS's).
   static func bundledIcon(_ browser: ImportBrowser) -> NSImage? {
-    let name = (browser.isChannel ? browser.base : browser).rawValue
-    guard let image = NSImage(named: "browser-\(name)") else { return nil }
+    guard let image = NSImage(named: "browser-\(browser.rawValue)") else { return nil }
     image.size = NSSize(width: 64, height: 64)
     return image
   }
