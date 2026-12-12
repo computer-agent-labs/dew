@@ -446,8 +446,26 @@ final class OnboardingSystem {
 
   private func followKeyWait() {
     guard model.isShort, !model.completed else { return }
-    if waitsForKey { model.keyWaitStarted() } else { model.keyWaitEnded() }
+    if waitsForKey {
+      model.keyWaitStarted()
+    } else {
+      model.keyWaitEnded()
+      if joinUsesCode { joinUsesCode = false }
+    }
   }
+
+  /// The wait's step shows the recovery code's field in place of the numbers (its "Use recovery code"; "Use your other
+  /// Mac" goes back). The right code lets this Mac in, so the step moves on as it does after Allow.
+  var joinUsesCode = false
+
+  /// The code typed on the wait's step and its answer: the recovery code page's own model, so its words and checks are
+  /// the page's.
+  var joinCode: RecoveryCodePageModel? {
+    if joinCodeModel == nil, let app { joinCodeModel = RecoveryCodePageModel(app: app) }
+    return joinCodeModel
+  }
+
+  @ObservationIgnored private var joinCodeModel: RecoveryCodePageModel?
 
   /// Skip for now, on the wait's step: setup goes on, and Workspaces & Pages sync goes off on this Mac, which then keeps
   /// its own data. Its request goes with it (`LiveSyncService` takes it back as it stops), so the other Mac's card goes

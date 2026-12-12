@@ -347,6 +347,13 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
         let account = try ctx.unwrap(sync.currentAccountID, "the account")
         ctx.onCleanup { app.defaults.removeObject(forKey: AppServices.joinPageOpenedKey(account)) }
         let key = try ctx.unwrap(try live.keyStore?.load(account: account.uuidString), "the key")
+        // Its recovery code, kept on the server, for the step's code path (6).
+        let recovery = RecoveryCode.generate()
+        ctx.expect(await live.keepRecoveryCode(recovery), "a recovery code made")
+        try await ctx.waitUntil("the recovery code kept", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          return live.recoveryMade != nil
+        }
         live.keyStore?.delete(account: account.uuidString)
         sync.setAutoSync([], showNotification: false)
 
@@ -379,7 +386,7 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
           await live.syncNow()
           return try await asked() != nil
         }
-        _ = try await ctx.visibleControl("setup.joinSync.digits", in: w, "the digits' place")
+        _ = try await ctx.visibleControl("setup.joinSync.box", in: w, "the digits' place")
         ctx.expectEqual(first.model.page, .joinSync, "it stays while it waits")
         await shoot("encrypted-join-setup-step")
 
@@ -457,6 +464,47 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
         ctx.expectEqual(second.model.path, [.defaultBrowser, .welcome], "the step left the path")
         ctx.expect(sync.autoSync.contains(.session), "sync stays on")
         await shoot("encrypted-join-setup-let-in")
+        try await click("setup.primary", "Let's go")
+        try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+
+        // 6. Another, with the recovery code: its field in the digits' place; a wrong code says so and the step stays;
+        // the line's Use it instead goes back; the right code moves the step on, as Allow does.
+        live.keyStore?.delete(account: account.uuidString)
+        sync.setAutoSync([], showNotification: false)
+        LiveKeyRequests.forgetCounts(in: app.defaults)
+        let third = try await shortSetup()
+        try await ctx.waitUntil("asked", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          return try await asked() != nil
+        }
+        try await click("setup.joinSync.useCode", "Use recovery code")
+        _ = try await ctx.visibleControl("setup.joinSync.useMac", in: w, "Use it instead, in its place")
+        ctx.expect(third.joinUsesCode, "the code's field shows")
+        await shoot("encrypted-join-setup-code")
+        let entry = try ctx.unwrap(third.joinCode, "the code's model")
+        entry.entry = RecoveryCode.generate().display
+        try await ctx.waitUntil("Use code takes a whole code", timeout: 3) { E2EViewFrames.frame("setup.joinSync.primary", in: w) != nil && entry.canUse }
+        try await click("setup.joinSync.primary", "Use code")
+        _ = try await ctx.visibleControl("setup.joinSync.codeError", in: w, "the wrong code's line")
+        ctx.expectEqual(entry.entryError, RecoveryCodePageModel.wrongCode, "the page's words")
+        ctx.expectEqual(third.model.page, .joinSync, "a wrong code: the step stays")
+        ctx.expect(live.needsHistoryKey, "still waiting")
+        await shoot("encrypted-join-setup-code-wrong")
+        try await click("setup.joinSync.useMac", "Use it instead")
+        _ = try await ctx.visibleControl("setup.joinSync.useCode", in: w, "back to the numbers")
+        ctx.expect(!third.joinUsesCode, "the digits again")
+        try await click("setup.joinSync.useCode", "Use recovery code")
+        entry.entry = recovery.display
+        try await ctx.waitUntil("Use code takes it", timeout: 3) { entry.canUse }
+        try await click("setup.joinSync.primary", "Use code")
+        _ = try await ctx.visibleControl("setup.page.welcome", in: w, "the right code: on to the welcome by itself")
+        ctx.expectEqual(try live.keyStore?.load(account: account.uuidString), key, "the account's key, kept")
+        ctx.expectEqual(third.model.path, [.defaultBrowser, .welcome], "the step left the path")
+        try await ctx.waitUntil("its request went", timeout: 15, poll: 0.3) {
+          await live.syncNow()
+          return try await row(me)?["deleted"].bool == true
+        }
+        await shoot("encrypted-join-setup-code-let-in")
         try await click("setup.primary", "Let's go")
         try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
       }

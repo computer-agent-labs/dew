@@ -85,11 +85,18 @@ final class SyncColumn: SetupPageColumn {
 /// to do on the other Mac, then the digits both show once it answers (its place while it hasn't), the two Macs syncing
 /// on the right. It moves on by itself once the key comes (`OnboardingModel.keyWaitEnded`). Its main action waits
 /// (Waiting for your other Mac, at 55 %) or asks again; Skip for now turns sync off on this Mac and goes on
-/// (`OnboardingSystem.skipKeyWait`).
+/// (`OnboardingSystem.skipKeyWait`). A line under the box, "Lost your other Mac? Use recovery code", puts the code's field
+/// in the digits' place (the recovery code page's words and checks), its main action Use code; the line then reads
+/// "Have your other Mac? Use it instead", which goes back to the digits. While the field shows, the window is kept out of other apps' screen captures, as on the page.
 @MainActor
-final class SyncJoinColumn: SetupPageColumn {
+final class SyncJoinColumn: SetupPageColumn, NSTextFieldDelegate {
   static let title = "Sync this Mac"
   static let skip = "Skip for now"
+  /// The line under the box: its plain words, then the link's.
+  static let lostMac = "Lost your other Mac?"
+  static let useCode = "Use recovery code"
+  static let haveMac = "Have your other Mac?"
+  static let useMac = "Use it instead"
 
   /// The words under the title: that the data is encrypted, then the page's line (where to look on the other Mac, then
   /// what to check there).
@@ -100,24 +107,58 @@ final class SyncJoinColumn: SetupPageColumn {
     }
   }
 
-  private let digitsBox = SetupSelectableCard(selected: false, cornerRadius: 12)
+  private let box = SetupSelectableCard(selected: false, cornerRadius: 12)
   private let digits = SetupText.line(KeyAskText.noDigits, size: 20, weight: .medium, design: .monospaced, color: .secondaryLabelColor)
+  private let field = NSTextField()
+  private let failure = SetupText.wrapping("", size: 12.5, color: .alert)
+  private let codeLead = SetupText.line(SyncJoinColumn.lostMac, size: 13, color: .secondaryLabelColor)
+  private let codeWords = SetupText.line(SyncJoinColumn.useCode, size: 13, weight: .semibold, color: SetupColors.accent)
+  private let codeLink: SetupHostButton
+  private let macLead = SetupText.line(SyncJoinColumn.haveMac, size: 13, color: .secondaryLabelColor)
+  private let macWords = SetupText.line(SyncJoinColumn.useMac, size: 13, weight: .semibold, color: SetupColors.accent)
+  private let macLink: SetupHostButton
+  private var shownCode: Bool?
 
   init(app: AppState, system: OnboardingSystem) {
-    let primary = SetupPrimaryButton(title: KeyAskText.waitingStatus, disabled: true, id: "setup.joinSync.primary") { [weak app] in
-      app?.askAgainForKey()
-    }
+    let primary = SetupPrimaryButton(title: KeyAskText.waitingStatus, disabled: true, id: "setup.joinSync.primary") {}
     let skip = SetupSecondaryButton(title: Self.skip, id: "setup.joinSync.skip") { [weak system] in system?.skipKeyWait() }
+    codeLink = Self.link(codeWords, id: "setup.joinSync.useCode", label: Self.useCode) { [weak system] in system?.joinUsesCode = true }
+    macLink = Self.link(macWords, id: "setup.joinSync.useMac", label: "Use your other Mac") { [weak system] in system?.joinUsesCode = false }
     super.init(app: app, system: system, title: Self.title, subtitle: "", primary: primary, secondary: skip)
     digits.alignment = .center
-    digitsBox.addSubview(digits)
-    ViewAnchors.tag(digitsBox, "setup.joinSync.digits")
-    let box = digitsBox, digits = self.digits
-    let stack = SetupStack(parts: [box]) { width in
+    field.placeholderString = RecoveryCodePageModel.entryPlaceholder
+    field.isBordered = false
+    field.drawsBackground = false
+    field.focusRingType = .none
+    DewType.track(field, 15, design: .monospaced)
+    field.delegate = self
+    box.addSubview(digits)
+    box.addSubview(field)
+    ViewAnchors.tag(box, "setup.joinSync.box")
+    ViewAnchors.tag(failure, "setup.joinSync.codeError")
+    let box = self.box, digits = self.digits, field = self.field, failure = self.failure
+    let lines = [(codeLead, codeWords, codeLink), (macLead, macWords, macLink)]
+    let stack = SetupStack(parts: [box, failure, codeLead, codeLink, macLead, macLink]) { width in
       let h = DewType.height(56)
       let size = SetupText.size(digits)
       SetupText.place(digits, x: 0, y: (h - size.height) / 2, width: width)
-      return ([(box, CGRect(x: 0, y: 0, width: width, height: h))], h)
+      let fieldH = ceil(field.intrinsicContentSize.height)
+      field.frame = CGRect(x: 14, y: (h - fieldH) / 2, width: width - 28, height: fieldH)
+      var out: [(NSView, CGRect)] = [(box, CGRect(x: 0, y: 0, width: width, height: h))]
+      var total = h
+      if !failure.isHidden {
+        let fh = SetupText.height(failure, width: width)
+        out.append((failure, CGRect(x: -2, y: h + 10, width: width + 4, height: fh)))
+        total += 10 + fh
+      }
+      // The line, 12 under: its plain words, then the link's a space after them.
+      for (lead, words, link) in lines where !link.isHidden {
+        let ls = SetupText.size(lead), ws = SetupText.size(words)
+        out.append((lead, CGRect(x: -2, y: total + 12, width: ls.width + 4, height: ls.height)))
+        out.append((link, CGRect(x: ls.width + 4 - 2, y: total + 12, width: ws.width + 4, height: ws.height)))
+        total += 12 + ls.height
+      }
+      return (out, total)
     }
     setContent(stack, animation: nil)
     start()
@@ -131,27 +172,117 @@ final class SyncJoinColumn: SetupPageColumn {
   override func readState() {
     super.readState()
     _ = ask
+    _ = system.joinUsesCode
+    if let code = system.joinCode {
+      _ = code.entry
+      _ = code.entryError
+      _ = code.using
+    }
   }
 
   override func refresh(animation: Animation?) {
     super.refresh(animation: animation)
+    let usesCode = system.joinUsesCode
+    codeLink.isHidden = usesCode
+    codeLead.isHidden = usesCode
+    macLink.isHidden = !usesCode
+    macLead.isHidden = !usesCode
+    if usesCode, let code = system.joinCode {
+      titleView.update(title: Self.title, subtitle: RecoveryCodePageModel.entryLine)
+      digits.isHidden = true
+      field.isHidden = false
+      box.isHidden = false
+      if field.stringValue != code.entry { field.stringValue = code.entry }
+      failure.stringValue = code.entryError ?? ""
+      failure.isHidden = code.entryError == nil
+      primary.update(title: RecoveryCodePageModel.useCode, progress: nil, action: { [weak self] in self?.use() }, animation: animation)
+      primary.disabled = !code.canUse
+    } else {
+      showDigits(animation: animation)
+    }
+    content.needsLayout = true
+    needsLayout = true
+    if shownCode != usesCode {
+      let first = shownCode == nil
+      shownCode = usesCode
+      setSharing(hidden: usesCode && !AppDelegate.isAutomatedRun)
+      if usesCode, !first { window?.makeFirstResponder(field) }
+    }
+  }
+
+  private func showDigits(animation: Animation?) {
     let ask = self.ask
     titleView.update(title: Self.title, subtitle: Self.line(ask))
     // The digits once a Mac answered, their place while it waits (or before it asked); none after.
     var shown: String?
     var waiting = false
-    switch ask {
-    case .none: break
-    case .waiting(let d): shown = d.map(SyncJoin.display); waiting = true
-    default: break
-    }
-    digitsBox.isHidden = !(waiting || ask == .none)
+    if case .waiting(let d) = ask { shown = d.map(SyncJoin.display); waiting = true }
+    field.isHidden = true
+    failure.isHidden = true
+    digits.isHidden = false
+    box.isHidden = !(waiting || ask == .none)
     digits.stringValue = shown ?? KeyAskText.noDigits
     digits.textColor = shown == nil ? .secondaryLabelColor : .labelColor
     digits.setAccessibilityLabel(shown.map { "Numbers: \($0)" } ?? "No numbers yet")
     let asks = KeyAskText.canAskAgain(ask)
-    primary.update(title: asks || ask == .limited ? KeyAskText.askTitle(ask) : KeyAskText.waitingStatus, progress: nil, animation: animation)
+    primary.update(title: asks || ask == .limited ? KeyAskText.askTitle(ask) : KeyAskText.waitingStatus, progress: nil,
+                   action: { [weak app] in app?.askAgainForKey() }, animation: animation)
     primary.disabled = !asks
+  }
+
+  private func use() {
+    guard let code = system.joinCode, code.canUse else { return }
+    Task { await code.use() }
+  }
+
+  /// The line's link: its words in the accent, dimmed while pressed (the quiet press), one press per click.
+  private static func link(_ words: NSTextField, id: String, label: String, action: @escaping () -> Void) -> SetupHostButton {
+    // Design exception C2, K1 (X21): a link in the accent inside the line's words, not a quiet button; no setup step
+    // had one.
+    let button = SetupHostButton(press: .quiet, child: words, action: action)
+    button.guardsRepeatClick = true
+    button.setAccessibilityLabel(label)
+    ViewAnchors.tag(button, id)
+    return button
+  }
+
+  // MARK: The code's field
+
+  func controlTextDidChange(_ note: Notification) {
+    system.joinCode?.entry = field.stringValue
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+    use()
+    return true
+  }
+
+  private var previousSharing: NSWindow.SharingType?
+  private weak var sharingWindow: NSWindow?
+
+  private func setSharing(hidden: Bool) {
+    if hidden, let window {
+      if previousSharing == nil {
+        previousSharing = window.sharingType
+        sharingWindow = window
+      }
+      window.sharingType = .none
+    } else if let previous = previousSharing {
+      sharingWindow?.sharingType = previous
+      previousSharing = nil
+      sharingWindow = nil
+    }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil, system.joinUsesCode { setSharing(hidden: !AppDelegate.isAutomatedRun) }
+  }
+
+  override func removeFromSuperview() {
+    setSharing(hidden: false)
+    super.removeFromSuperview()
   }
 }
 
