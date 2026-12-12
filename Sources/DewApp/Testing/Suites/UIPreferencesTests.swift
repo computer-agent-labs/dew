@@ -462,6 +462,76 @@ extension UISuites {
       }
     }
 
+    // Settings › Passwords & AutoFill's three lists (Passwords, Addresses, Cards), each with one item, light: their cards
+    // sit the same way under their toolbars (a search field or Cards' caption, and a 32 pt +), with the same top, frame,
+    // corner and bottom, and their headers and rows the same distance into the card, so switching tabs moves nothing but
+    // the words.
+    s.test("settings: the three AutoFill lists lay out their cards alike", requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let content = try ctx.unwrap(w.contentView, "the window's content")
+      let passwords = try ctx.unwrap(app.passwords, "passwords")
+      let autofill = try ctx.unwrap(passwords.autofill, "autofill")
+      try ctx.require(PasswordsSystem.usesTestStore, "the test's own password store")
+      if let extensions = app.commandSystem?.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+        extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+      }
+      let scheme = app.colorScheme
+      app.colorScheme = .light
+      ctx.onCleanup { app.colorScheme = scheme }
+      try passwords.controller.store.save(host: "lists-alike.example", username: "jane@example.com", password: "e2e-lists-alike", label: "")
+      passwords.controller.storeDidChange()
+      let address = SavedAddress(label: "Home", fullName: "Jane Appleseed", street: "12 Main St", city: "Springfield", region: "IL",
+                                 postcode: "62704", country: "US")
+      _ = autofill.save(address)
+      let card = SavedCard(number: "4242424242424242", nickname: "Everyday", expMonth: 4, expYear: 2028)
+      _ = autofill.save(card, secret: CardSecret(number: "4242424242424242", nameOnCard: "Jane Appleseed"))
+      ctx.onCleanup {
+        while env.modals.modal != nil { env.modals.dismiss() }
+        try? passwords.controller.store.delete(host: "lists-alike.example", username: "jane@example.com")
+        passwords.controller.storeDidChange()
+        autofill.delete(address)
+        autofill.delete(card)
+      }
+      @MainActor func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+      var looks: [(String, AutofillListLook)] = []
+      ctx.onCleanup { env.autofillSection = .passwords }
+      for section in AutofillSection.allCases {
+        while env.modals.modal != nil { env.modals.dismiss() }
+        // Passwords and Cards share one unlock: open, so each shows its list rather than its lock.
+        let unlocked = await passwords.unlockManager(reason: "e2e")
+        try ctx.require(unlocked, "the lists unlocked")
+        env.autofillSection = section
+        env.modals.present(.accountPreferences(.passwordManager))
+        try await ctx.waitUntil("Settings shown", timeout: 5) { E2EViewFrames.frame("preferences.close", in: w) != nil }
+        await ctx.sleep(1.2)
+        let page = try ctx.unwrap(descendants(of: content).first { $0 is PasswordsPage }, "the Passwords page")
+        let manager = try ctx.unwrap(descendants(of: page).first { $0 is PasswordManager || $0 is AddressManager || $0 is CardManager },
+                                     "the \(section.title) list")
+        let all = descendants(of: manager).filter { !$0.isHiddenOrHasHiddenAncestor }
+        // Window coordinates: y up.
+        func frame(_ v: NSView) -> NSRect { v.convert(v.bounds, to: nil) }
+        // The card: the view clipping the list to its rounded corners.
+        let cardView = try ctx.unwrap(all.first { $0 is PasswordsFlipped && !($0 is PasswordsHeaderBack) && ($0.layer?.masksToBounds ?? false) },
+                                      "its card")
+        let header = try ctx.unwrap(all.first { ($0 as? NSTextField)?.stringValue.hasPrefix("Saved ") ?? false }, "its header")
+        let row = try ctx.unwrap(all.first { $0 is CredentialRow || $0 is AddressRow }, "its row")
+        let (m, c) = (frame(manager), frame(cardView))
+        let look = AutofillListLook(top: m.maxY - c.maxY, left: c.minX - m.minX, width: c.width, bottom: c.minY - m.minY,
+                        radius: cardView.layer?.cornerRadius ?? 0, header: frame(header).minX - c.minX, row: frame(row).minX - c.minX)
+        ctx.log("\(section.title): top \(look.top), card x \(look.left) w \(look.width), bottom \(look.bottom), r \(look.radius), "
+                + "header \(look.header) in, row \(look.row) in")
+        looks.append((section.title, look))
+        ctx.capture(w, "autofill-lists-alike-\(section.title.lowercased())-light")
+      }
+      if let (firstName, first) = looks.first {
+        for (name, look) in looks.dropFirst() {
+          ctx.expect(look.matches(first), "\(name)'s card lies as \(firstName)'s does (\(look) vs \(first))")
+        }
+      }
+    }
+
     // Settings › Passwords & AutoFill: the password manager picker and the tabs over the chosen list, which ends 10 pt
     // above the page's bottom. In Settings' own 560 pt page as before; in the 234 pt a 380 pt window leaves it, the list
     // keeps room for its toolbar, header and two logins and the page scrolls to its end (it had no room left). Then in
@@ -1593,5 +1663,16 @@ extension UISuites {
   @MainActor
   static func renderedDewLogo() -> NSImage? {
     SetupLogo.image().map { NSImage(cgImage: $0, size: NSSize(width: 32, height: 32)) }
+  }
+}
+
+/// Where a Settings › Passwords & AutoFill list's card sits (points): its top under the list's top (the toolbar), its left
+/// edge and width in the list, its bottom over the list's bottom, its corner, and its header's and first row's left edges
+/// in it.
+private struct AutofillListLook {
+  var top, left, width, bottom, radius, header, row: CGFloat
+  func matches(_ o: AutofillListLook) -> Bool {
+    let a = [top, left, width, bottom, radius, header, row], b = [o.top, o.left, o.width, o.bottom, o.radius, o.header, o.row]
+    return zip(a, b).allSatisfy { abs($0 - $1) < 0.5 }
   }
 }
