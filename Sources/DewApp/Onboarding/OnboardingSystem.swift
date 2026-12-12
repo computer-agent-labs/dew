@@ -424,7 +424,7 @@ final class OnboardingSystem {
 
   // MARK: The encrypted account's key
 
-  /// The short setup follows whether this Mac waits for its encrypted account's key (`LiveSyncService.needsHistoryKey`,
+  /// The short setup follows whether this Mac waits for its encrypted account's key (`LiveSyncService.waitsForKey`,
   /// while live sync runs): the wait's step joins the path, and leaves it (moving on from it) once the wait is over.
   private func watchKeyWait() {
     keyWaitWatch = StateObservation(read: { [weak self] in
@@ -438,10 +438,11 @@ final class OnboardingSystem {
 
   @ObservationIgnored private var keyWaitWatch: StateObservation?
 
-  /// This Mac waits for the key: live sync runs, and the account is sealed with a key this Mac doesn't have.
+  /// This Mac waits for the key: live sync runs, and it asked the account's other Macs for the key it doesn't have (not
+  /// while the first download is still finding out: iCloud Keychain's copy may come at its end).
   private var waitsForKey: Bool {
     guard let live = app?.liveSync else { return false }
-    return live.isActive && live.needsHistoryKey
+    return live.isActive && live.waitsForKey
   }
 
   private func followKeyWait() {

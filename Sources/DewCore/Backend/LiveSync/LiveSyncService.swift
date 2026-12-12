@@ -220,6 +220,10 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// The account's history is sealed and this Mac can't read it yet: its own visits wait, the other Macs' aren't shown.
   public var needsHistoryKey: Bool { accountKeyID != nil && !hasHistoryKey }
+  /// This Mac is waiting for the key: it needs it and has asked the account's other Macs (or found it can't yet: the
+  /// hour's asks used). Not while a join's first download is still under way, though the key's record came early in it:
+  /// iCloud Keychain's copy is looked for at its end, and the ask goes only if that has none.
+  public var waitsForKey: Bool { needsHistoryKey && keyRequests.hasAsked }
   /// The server switched encrypted sync on for this account (`seal` in its answers; account by
   /// account): this Mac makes the account's key when it has none, as with `sealsHistory`.
   @ObservationIgnored public private(set) var serverSeals = false { didSet { noteEncryption() } }

@@ -131,6 +131,7 @@ final class LiveSyncKeyRequestTests: XCTestCase {
     try await rounds(b, n: 1)
     XCTAssertTrue(b.live.needsHistoryKey)
     XCTAssertEqual(b.live.keyRequests.ask, .waiting(digits: nil), "B asked by itself")
+    XCTAssertTrue(b.live.waitsForKey, "and waits for the key")
     let request = try XCTUnwrap(server.row(SyncJoin.collection, "mac-b"))
     XCTAssertEqual(request.fields["name"] as? String, SyncJoin.modelName, "named by its model")
     XCTAssertNotNil(request.fields["commit"] as? String)

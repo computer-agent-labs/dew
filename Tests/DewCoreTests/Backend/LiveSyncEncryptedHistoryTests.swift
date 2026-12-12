@@ -1166,7 +1166,27 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     try await rounds(a)
     let key = try XCTUnwrap(a.live.accountKeyID)
     XCTAssertEqual(cloud.load(account)?.id, key, "written once confirmed")
+    // A's work after it sealed: rows after the key's.
+    let later = Fixture.workspace("A's later", in: a.library)
+    for n in 0..<4 { Fixture.tab("https://example.com/\(n)", title: "Page \(n)", in: later) }
+    try await rounds(a)
+    // B's join downloads a row a page: the key's record comes before the rest, and iCloud Keychain is looked at only
+    // once they're all in. Meanwhile B needs the key but isn't waiting for it (its setup shows no wait's step).
+    @MainActor final class Seen { var needed = false, waited = false }
+    let seen = Seen()
+    server.pullPageLimit = 1
+    let mac = b!
+    server.beforePull = {
+      await Task { @MainActor in
+        if mac.live.needsHistoryKey { seen.needed = true }
+        if mac.live.waitsForKey { seen.waited = true }
+      }.value
+    }
     try await b.start()
+    server.beforePull = nil
+    server.pullPageLimit = nil
+    XCTAssertTrue(seen.needed, "the key's record came before the download's end")
+    XCTAssertFalse(seen.waited, "never waiting for the key: iCloud Keychain had it")
     XCTAssertFalse(b.live.needsHistoryKey, "B took it in its first sync, as its join found the account sealed")
     XCTAssertNil(server.row(SyncJoin.collection, "mac-b"), "without asking the other Macs (no card, no notification there)")
     try await rounds(b)
