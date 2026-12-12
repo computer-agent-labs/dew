@@ -303,6 +303,24 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertEqual(clock.frame(rippleTime: 30 + timing.signStart + clock.settledAt - hold + 0.01), .settled)
   }
 
+  func testJumpStopsAtWelcomeAndGetStartedPlaysTheEnding() {
+    for start in [0.0, timing.holdAt - 1, timing.holdAt + 0.1] {
+      var clock = FirstLaunchIntroClock(timing: timing)
+      XCTAssertTrue(clock.jumpToWelcome(at: start))
+      let frame = clock.frame(rippleTime: start)
+      XCTAssertTrue(frame.holding)
+      XCTAssertEqual(frame.rippleTime, timing.holdAt)
+      XCTAssertEqual(frame.welcome, 1, accuracy: 1e-9)
+      XCTAssertGreaterThanOrEqual(frame.writeTime, timing.welcome)
+      XCTAssertFalse(clock.jumpToWelcome(at: start + 1))
+      XCTAssertTrue(clock.frame(rippleTime: start + 40).holding)
+      XCTAssertTrue(clock.resume(at: start + 40))
+      XCTAssertFalse(clock.jumpToWelcome(at: start + 40.1))
+      XCTAssertEqual(clock.storyTime(start + 41), timing.holdAt + 1, accuracy: 1e-9)
+      XCTAssertEqual(clock.frame(rippleTime: start + 60), .settled)
+    }
+  }
+
   func testSkipGoesStraightToTheEnd() {
     var clock = FirstLaunchIntroClock(timing: timing)
     XCTAssertFalse(clock.frame(rippleTime: 3).isFinished)

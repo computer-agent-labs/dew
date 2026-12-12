@@ -30,6 +30,15 @@ import DewCore
 final class TitlePill: NSView {
   private let app: AppState
   let side: Bool
+  let sidebarNavigation = FlippedSegment()
+  var navigationAbove = false {
+    didSet {
+      guard oldValue != navigationAbove else { return }
+      needsLayout = true
+    }
+  }
+  var inSidebar = false { didSet { if inSidebar != oldValue { refresh() } } }
+
   var tab: BrowserTab? {
     didSet {
       guard tab !== oldValue else { return }
@@ -737,7 +746,7 @@ final class TitlePill: NSView {
     }
     s.pageWidthFitFactor = live.pageWidthFitFactor
     s.accent = side ? app.palette.accentAlt : app.palette.accent
-    s.showsURL = app.preferences.showURLInTitleBar
+    s.showsURL = inSidebar || app.preferences.showURLInTitleBar || (!side && app.preferences.addressBarInSidebar)
     // `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated
     // a docked sidebar.
     if showsWorkspace, !side, miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true), let ws = tab.workspace {
@@ -1029,6 +1038,7 @@ final class TitlePill: NSView {
       return (nil, .folded)
     }
     let variants = ButtonFold.variants(s.foldable)
+    if inSidebar { return (variants.last, .folded) }
     var steps = ProjectFold.pillSteps(variants: variants.count, project: s.project != nil)
     if !showsOwnButtons, let decided = projectFold { steps = (0..<max(1, variants.count)).map { (variant: $0, project: decided) } }
     if cap == .icon {
@@ -1271,9 +1281,10 @@ final class TitlePill: NSView {
     let hasReloadInBar = s.titleBarItems.contains(.builtIn(.reload))
     let reloadDefaultLeading = Self.isReloadLeading(s.titleBarItems)
     var maxInlinePins = ExtensionPillLayout.maxPlaces
-    var showBack = s.hasBackForward
-    var showForward = s.hasBackForward
-    var showLeadingReload = reloadDefaultLeading && !s.editing
+    let separate = navigationAbove && inSidebar
+    var showBack = s.hasBackForward && !separate
+    var showForward = s.hasBackForward && !separate
+    var showLeadingReload = reloadDefaultLeading && !s.editing && !separate
     var suppressTrailingReload = false
     var suppressCopyLink = false
     var hideAddress = false
@@ -1423,11 +1434,24 @@ final class TitlePill: NSView {
     /// where the title's zone starts, a plate's gap after it.
     var leftControlsEnd: CGFloat?
     let navY = (height - Metrics.topBarButtonHeight) / 2
+    // Reuse the same controls above the address, including press-and-hold history and Stop while loading.
+    let navHost: NSView = separate ? sidebarNavigation : self
+    let pitch = sidebarNavigation.bounds.width / 3
+    var navX: CGFloat = 0
+    func placeAbove(_ button: NSView) {
+      button.frame = CGRect(x: navX, y: (sidebarNavigation.bounds.height - Metrics.topBarButtonHeight) / 2,
+                            width: pitch, height: Metrics.topBarButtonHeight)
+      navX += pitch
+    }
     var anyNav = false
     for (button, shownNow, enabled) in [(back, showBack, s.canBack), (forward, showForward, s.canForward)] {
       button.ink = ink
       button.isEnabled = enabled
-      if shownNow {
+      if button.superview !== navHost { navHost.addSubview(button) }
+      if separate && s.hasBackForward {
+        placeAbove(button)
+        if !button.isShown { button.appear(animation: nil) }
+      } else if shownNow {
         if anyNav { left += gap }
         let frame = CGRect(x: left, y: navY, width: plate, height: Metrics.topBarButtonHeight)
         if !button.isShown {
@@ -1442,7 +1466,15 @@ final class TitlePill: NSView {
         button.disappear(animation: nil)
       }
     }
-    if showLeadingReload {
+    let reloadAbove = separate && reloadDefaultLeading
+    let reloadHost: NSView = reloadAbove ? sidebarNavigation : self
+    if reload.superview !== reloadHost { reloadHost.addSubview(reload) }
+    if reloadAbove {
+      reload.ink = nil
+      reload.accent = s.accent
+      placeAbove(reload)
+      reload.show(true, animation: nil)
+    } else if showLeadingReload {
       if anyNav { left += gap }
       reload.ink = ink
       reload.accent = s.accent
@@ -1516,7 +1548,7 @@ final class TitlePill: NSView {
     if !wanted.contains(.project), !project.isHidden { fadeProject(in: false) }
     if !wanted.contains(.extensions), let cluster = extensionCluster, !cluster.isHidden { cluster.isHidden = true }
     for (key, button) in fixed {
-      if key == .reload && showLeadingReload { continue }
+      if key == .reload && (showLeadingReload || reloadAbove) { continue }
       button.ink = ink
       button.accent = s.accent
       if !wanted.contains(key) { button.show(false, animation: button.frame.isEmpty ? nil : layoutMotion) }
@@ -1756,7 +1788,8 @@ final class TitlePill: NSView {
     let maxX = max(left, right - focusRoom - trailingPad - groupWidth)
     let plateStart = leftControlsEnd.map { $0 + gap } ?? 0
     let plateEnd = plateButtons?.maxX ?? (hasRightButtons ? right - gap : bounds.width)
-    let x = min(maxX, max(left, (plateStart + plateEnd) / 2 - groupWidth / 2))
+    let leading = left + (inSidebar && left == 0 ? 10 : 0)
+    let x = min(maxX, s.showsURL ? leading : max(left, (plateStart + plateEnd) / 2 - groupWidth / 2))
     Self.setHidden(titleGroup, hideAddress || groupWidth <= 0)
     let snappedGroup = PixelSnap.snap(CGRect(x: x, y: 0, width: groupWidth, height: height), in: self)
     put(titleGroup, snappedGroup)
@@ -2434,6 +2467,9 @@ final class TitlePill: NSView {
     var parts: [NSAttributedString] = []
     if hovering, let scheme = comps.scheme { parts.append(NSAttributedString(string: "\(scheme)://", attributes: [.font: regular, .foregroundColor: ink(0.45)])) }
     parts.append(NSAttributedString(string: AddressHost.text(comps), attributes: [.font: medium, .foregroundColor: ink(0.8)]))
+    if inSidebar, !hovering, comps.host != nil {
+      return (parts[0], parts[0].size().width)
+    }
     // Decoded, each on one line (`AddressHost.oneLine`): `%0A` in a query drawn as a line break stacked the address in lines.
     if !comps.path.isEmpty && comps.path != "/" {
       parts.append(NSAttributedString(string: AddressHost.oneLine(comps.path), attributes: [.font: regular, .foregroundColor: ink(0.6)]))

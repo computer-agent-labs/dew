@@ -26,8 +26,7 @@ public enum FirstLaunchIntro {
     return reduceMotion || !canDrawRipple() ? .fade : .ripple
   }
 
-  /// A press, which goes nowhere while it plays (it can't be skipped, as the glass intro can't): a click (any button) or a
-  /// key. Moving the pointer, scrolling or a modifier alone pass.
+  /// The intro intercepts presses. Moving the pointer, scrolling or a modifier alone pass.
   public static func isPress(_ event: NSEvent.EventType) -> Bool {
     switch event {
     case .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown: return true
@@ -458,12 +457,24 @@ public enum IntroNameMask: Equatable, Sendable {
 }
 
 /// The card's side of the one clock: the glass intro's (seconds since its first frame on screen) gives each frame, and a
-/// click or a key skips it to the end.
+/// click or Escape can advance to the welcome without losing the ending.
 public struct FirstLaunchIntroClock: Sendable {
   public let timing: IntroTiming
   /// Sign-in time when the card is at rest (`IntroTiming.settled`).
   public let settledAt: Double
   public private(set) var skipped = false
+  private var lead: Double = 0
+
+  /// Advance both the glass and the writing, then wait for a separate Get started press.
+  @discardableResult
+  public mutating func jumpToWelcome(at tr: Double) -> Bool {
+    guard !skipped, timing.holdAt >= 0, resumedAt == nil, lead == 0 else { return false }
+    let ready = max(timing.holdAt, timing.signStart + timing.welcome + timing.welcomeDur)
+    guard tr < ready else { return false }
+    lead = ready - tr
+    return true
+  }
+
   /// When Get started was pressed (the glass's clock), with a welcome that waits (`IntroTiming.holdAt`).
   public private(set) var resumedAt: Double?
 
@@ -479,7 +490,7 @@ public struct FirstLaunchIntroClock: Sendable {
     let story = storyTime(tr)
     let t = story - timing.signStart
     guard !skipped, t < settledAt else { return .settled }
-    return IntroFrame(rippleTime: story, signTime: t, writeTime: tr - timing.signStart, welcome: welcome(at: tr),
+    return IntroFrame(rippleTime: story, signTime: t, writeTime: tr + lead - timing.signStart, welcome: welcome(at: tr),
                       holding: holding(at: tr), glass: timing.glass(at: story), frost: timing.frost(at: story),
                       ink: timing.ink(at: story), sheet: timing.sheet(at: story), showsRipple: story < timing.rippleEnd,
                       isFinished: false)
@@ -487,19 +498,20 @@ public struct FirstLaunchIntroClock: Sendable {
 
   /// The story's time at the glass's `tr`: held at `holdAt` until Get started, then on from there.
   public func storyTime(_ tr: Double) -> Double {
+    let tr = tr + lead
     let hold = timing.holdAt
     guard hold >= 0, tr > hold else { return tr }
     guard let resumedAt else { return hold }
-    return hold + max(0, tr - max(resumedAt, hold))
+    return hold + max(0, tr - max(resumedAt + lead, hold))
   }
 
   /// Waiting for Get started at `tr`.
-  public func holding(at tr: Double) -> Bool { timing.holdAt >= 0 && !skipped && resumedAt == nil && tr >= timing.holdAt }
+  public func holding(at tr: Double) -> Bool { timing.holdAt >= 0 && !skipped && resumedAt == nil && tr + lead >= timing.holdAt }
 
   /// How much of the welcome's button shows at `tr`: in once the words are written, gone fast once pressed.
   public func welcome(at tr: Double) -> Double {
     guard timing.holdAt >= 0, !skipped else { return 0 }
-    let shown = IntroEase.easeOutCubic(IntroEase.progress(tr - timing.signStart, timing.welcome, timing.welcomeDur))
+    let shown = IntroEase.easeOutCubic(IntroEase.progress(tr + lead - timing.signStart, timing.welcome, timing.welcomeDur))
     guard let resumedAt else { return shown }
     return shown * (1 - IntroEase.easeOutCubic(IntroEase.progress(tr, resumedAt, timing.welcomeOut)))
   }

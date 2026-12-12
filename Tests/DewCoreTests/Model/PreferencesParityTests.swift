@@ -145,7 +145,7 @@ final class PreferencesParityTests: XCTestCase {
       .localProjectsKeepServers: K.localProjectsKeepServers,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
       .developerMode: K.developerMode, .continueAgentsAfterRestarts: K.continueAgentsAfterRestarts,
-      .autoCollapseAskDew: K.autoCollapseAskDew,
+      .autoCollapseAskDew: K.autoCollapseAskDew, .addressBarInSidebar: K.addressBarInSidebar,
       .fillCardsAndAddresses: K.fillCardsAndAddresses,
       .agentsFullAccess: K.agentsFullAccess,
     ]

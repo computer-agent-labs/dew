@@ -28,6 +28,7 @@ final class TopBar: NSView {
   private let sidebarRow: ButtonCluster
   /// The left segment's buttons, the toggle and the row (`topbar.sidebarRow`): where drops land in the sidebar's row.
   private let sidebarProbe = AnchorHost()
+  weak var addressSidebar: Sidebar? { didSet { updateRows() } }
   private let mainPill: TitlePill
   /// Split screen: the side page's back / forward and title pill, before the right-hand buttons over the side card.
   /// Built lazily on first split screen so single-pane windows don't pay for a second 2,000-line title pill at launch.
@@ -257,7 +258,7 @@ final class TopBar: NSView {
       },
       ToolTip(on: splitScreen, app: app) { [weak app] in
         guard let app else { return [] }
-        return [DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") side page", shortcut: app.keycaps(.toggleRightPanel))]
+        return [DewToolTip(BarButtons.panelTitle(app), shortcut: app.keycaps(.toggleRightPanel))]
       },
     ]
     // The left segment's two (the toggle and its Ask Dew) first.
@@ -539,6 +540,9 @@ final class TopBar: NSView {
     /// The page's row's least width beside the right-hand buttons (`TopBarMainSegment`'s `MainRowMinimum`, without its
     /// card inset and spacing): the main pill's (`TitlePill.minimumWidth`).
     var mainPillMinimum: CGFloat = 0
+    var addressInSidebar = false
+    var toggleTitle = ""
+    var panelOpen = false
     /// The sidebar's saved width (the row's room on the band, `TopBarLeftSegment.bandRoom`).
     var savedSidebarWidth: CGFloat = 0
     /// The person's icon for the sidebar button (`BarButtons.chosen`).
@@ -601,6 +605,9 @@ final class TopBar: NSView {
   /// What the strip shows, read (and so observed by `observation`).
   private func readShown() -> Shown {
     var s = Shown()
+    s.toggleTitle = Self.sidebarToggleTitle(app)
+    s.addressInSidebar = app.preferences.addressBarInSidebar && !app.layout.sidebarPlacement.isHorizontal
+      && app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled && !app.focus.focusMode && !app.buttonEditing.isEditing
     s.fullScreen = app.isFullScreen
     s.focusMode = app.focus.focusMode
     s.alwaysShowTopBar = !app.preferences.enableAutoHideTopBar
@@ -631,7 +638,8 @@ final class TopBar: NSView {
     }
     s.savedSidebarWidth = app.layout.savedLeftPanelWidth
     s.toggleIcon = BarButtons.chosen(.sidebarToggle, app: app)
-    s.toggleSymbol = app.layout.sidebarPlacement.toggleSymbol
+    s.toggleSymbol = BarButtons.sidebarSymbol(app)
+    s.panelOpen = app.rightPanel.showing
     return s
   }
 
@@ -728,6 +736,23 @@ final class TopBar: NSView {
     // `TopBarMainSegment(tab:)`'s `if let tab`: no page (an empty workspace, after a switch or a swipe chain), no row; the
     // pill kept drawing the last page's title and buttons (a swipe-chain run).
     let mainTab = split ? shown.mainPaneTab.tab : shown.focusedTab.tab
+    // Move the same control so editing, site details and extension popovers keep their real anchors.
+    let move = shown.addressInSidebar && (!split || (shown.dewAgentActive && shown.sideTab.tab == nil)) && mainTab != nil && addressSidebar != nil
+    if move != mainPill.inSidebar {
+      if move, let sidebar = addressSidebar {
+        sidebar.addSubview(mainPill)
+        sidebar.addressBar = mainPill
+        mainPill.rowClip = nil
+        mainPill.ink = nil
+        Self.look(mainPill, nil)
+      } else {
+        mainPill.layer?.backgroundColor = nil
+        mainPill.layer?.cornerRadius = 0
+        addressSidebar?.addressBar = nil
+        mainSegment.addSubview(mainPill, positioned: .below, relativeTo: rightCluster)
+      }
+      mainPill.inSidebar = move
+    }
     if mainPill.tab !== mainTab { mainPill.tab = mainTab }
     let sideTab = split ? shown.sideTab.tab : nil
     if let sideTab {
@@ -832,13 +857,11 @@ final class TopBar: NSView {
     return end
   }
 
-  /// The sidebar toggle's tooltip (`TopBarLeftSegment.sidebarToggleTitle`): "left panel", or "sidebar" with it on the right.
+  /// The same action name on either side of the window.
   static func sidebarToggleTitle(_ app: AppState) -> String {
     let layout = app.layout
-    // "sidebar" anywhere but on the left (`TopBarLeftSegment.sidebarToggleTitle`).
-    let name = layout.sidebarPlacement == .left ? "left panel" : "sidebar"
-    if layout.showLeftPanel { return !app.focus.focusMode && layout.leftPanelFloatingEnabled ? "Lock \(name)" : "Hide \(name)" }
-    return "Show \(name)"
+    guard layout.showLeftPanel else { return "Show sidebar" }
+    return !app.focus.focusMode && layout.leftPanelFloatingEnabled ? "Pin sidebar" : "Collapse sidebar"
   }
 
   /// The sidebar toggle's right-click menu (`TopBarLeftSegment.toggle`'s `.contextMenu`): Sidebar Position, its choices,
@@ -847,7 +870,10 @@ final class TopBar: NSView {
     let shown = app.layout.sidebarPlacementShown
     return Menus.menu([.menu("Sidebar Position", SidebarPlacement.allCases.map { placement in
       .button(placement.title, checked: placement == shown) { [weak app] in app?.sidebarPlacement = placement }
-    })])
+    }), .button("Address bar in sidebar", checked: app.preferences.addressBarInSidebar) { [weak app] in
+      guard let app else { return }
+      app.setBoolPreference(.addressBarInSidebar, !app.preferences.addressBarInSidebar)
+    }])
   }
 
   /// The right sidebar's header (docked column and floating panel): sidebar toggle at its left (`minX + rightToggleInset`,
@@ -1014,6 +1040,7 @@ final class TopBar: NSView {
     let home: ButtonsHome = !onRight ? .left : inline ? .inline : .sidebar
     let buttonsSlideHome = buttonsHome == .inline && home == .sidebar
     if home != buttonsHome { fadeSidebarButtons(motion) { moveSidebarButtons(to: home) } }
+    sidebarToggle.setAccessibilityLabel(s.toggleTitle)
     sidebarToggle.symbol = s.toggleSymbol
     sidebarToggle.chosen = s.toggleIcon
     let showsLeft = geometry.showsTopBarLeftSegment && !(onRight && s.fullScreen)
@@ -1108,6 +1135,22 @@ final class TopBar: NSView {
       Self.placeRightSidebarHeader(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: colMinX, width: width,
                                    rowTop: rowTop, put: put)
     }
+    // The navigation controls keep their history menus, loading state and keyboard actions in either column.
+    let edge = onRight ? bounds.width : leftWidth
+    let start = sidebarToggle.frame.maxX + 2
+    let end = sidebarRow.isHidden ? edge - Metrics.appMargin : sidebarRow.frame.minX - 2
+    let nav = mainPill.sidebarNavigation
+    let room = min(114, end - start)
+    if mainPill.inSidebar, let host = sidebarToggle.superview, room >= 78, !sidebarToggle.isHidden,
+       buttonsHome != .inline {
+      if nav.superview !== host { host.addSubview(nav) }
+      if nav.frame.width != room { mainPill.needsLayout = true }
+      nav.frame = CGRect(x: start, y: rowTop, width: room, height: rowHeight)
+      mainPill.navigationAbove = true
+    } else {
+      mainPill.navigationAbove = false
+      nav.removeFromSuperview()
+    }
     sidebarFade.show(sidebarSegment, geometry.showsTopBarSidebarSegment && rightColumnWidth != nil && !heldUnderPanel,
                      animation: buttonsSlideHome ? nil : motion)
     // The page's row and the right-hand buttons: wiped from the top as they come and go (`TopBarWipe`). Leaving, they keep
@@ -1168,7 +1211,8 @@ final class TopBar: NSView {
     let rewording = s.rewording
     DewAgentButton.show(dewAgent, active: s.dewAgentActive, rewording: rewording, ink: rightInk, appearance: rightLook ?? effectiveAppearance,
                          pulse: false)
-    splitScreen.symbol = BarButtons.sidePageSymbol
+    splitScreen.symbol = BarButtons.panelSymbol(s.panelOpen)
+    splitScreen.setAccessibilityLabel(BarButtons.panelTitle(app))
     splitScreen.isEnabled = s.hasWorkspace
     for button in [splitScreen, dewAgent, focusMode, downloads] { button.ink = rightInk }
     rightCluster.ink = rightInk
@@ -1412,6 +1456,10 @@ final class TopBar: NSView {
           put(sidePill, pillFrame)
         }
       }
+    }
+    if mainPill.inSidebar {
+      mainPill.isHidden = false
+      return
     }
     mainPill.isHidden = !showsMain || mainPill.tab == nil
     if showsMain {
@@ -1735,13 +1783,23 @@ enum DewAgentButton {
     let button = TopBarButton(symbol: DewMark.symbol, identifier: "topbar.dewAgent")
     if raised { button.makeKey(title: "Ask Dew", app: app) }
     button.setAccessibilityLabel("Ask Dew")
-    button.action = { [weak app] in app?.commandSystem?.env.run(.toggleAssistant) }
+    button.action = { [weak app] in
+      guard let app else { return }
+      if app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant {
+        app.toggleSplitScreen()
+      } else {
+        app.commandSystem?.env.run(.toggleAssistant)
+      }
+    }
     return button
   }
 
   static func toolTip(on button: TopBarButton, app: AppState) -> ToolTip {
     ToolTip(on: button, app: app) { [weak app, weak button] in
       guard let app else { return [] }
+      if app.rightPanel.showing && app.rightPanel.sideViewType == .assistant {
+        return [DewToolTip("Close Chat")]
+      }
       // On its key the words already say "Ask Dew": the tooltip invites a question instead (`TopBarDewAgentButton`).
       if button?.keyTitle != nil { return [DewToolTip("Questions? Just ask Dew", shortcut: app.keycaps(.toggleAssistant))] }
       // Its click opens the chat and nothing else, so it names only that (no "Reword page/selection" line).
@@ -1752,6 +1810,9 @@ enum DewAgentButton {
   /// Its look on its band (`ink`, in `appearance`): lit while the chat shows or a reword runs; `pulse` false leaves the
   /// pulse to the caller (the top bar sets it after its layout).
   static func show(_ button: TopBarButton, active: Bool, rewording: Bool, ink: ToolbarInk?, appearance: NSAppearance, pulse: Bool = true) {
+    let title = active ? "Close Chat" : "Ask Dew"
+    button.updateKeyTitle(title)
+    button.setAccessibilityLabel(title)
     let lit = active || rewording
     button.symbol = DewMark.symbol
     button.tint = lit ? Ink.accent(BrandColor.fig.nsColor, on: ink, appearance: appearance) : nil

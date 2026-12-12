@@ -16,6 +16,8 @@ import DewCore
 /// note. The page column lists the current workspace.
 @MainActor
 final class Sidebar: NSView {
+  weak var addressBar: TitlePill? { didSet { needsLayout = true } }
+
   /// Its controls are in the accessibility tree only while it shows (`place`).
   private var accessibilityShown = false
   override func isAccessibilityElement() -> Bool { false }
@@ -1273,7 +1275,14 @@ final class Sidebar: NSView {
     LayerMotion.set(workspaceColumn, frame: CGRect(x: tilesX, y: c.minY + 1, width: Metrics.workspaceTilePitch + 6,
                                                        height: c.height - 1), animation: layoutMotion)
     // (1 pt down, and `rowTopExtra` more with the workspace row on.)
-    let top = c.minY + 1 + (row ? Self.rowTopExtra : 0)
+    var top = c.minY + 1 + (row ? Self.rowTopExtra : 0)
+    if let addressBar {
+      addressBar.wantsLayer = true
+      addressBar.layer?.cornerRadius = 9
+      addressBar.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.055).cgColor
+      addressBar.frame = CGRect(x: left, y: top, width: columnWidth, height: Metrics.topBarRowHeight + 6)
+      top += addressBar.frame.height + 8
+    }
     var y: CGFloat = top
     // The workspace row on: the column's views are in the swipe view, which is the column above the player card
     // (`WorkspaceSwipeCarousel` around `TabColumnView`); their frames are from its corner. The row over it at its frame.

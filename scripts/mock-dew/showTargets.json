@@ -110,6 +110,12 @@
       "place" : "Settings › Appearance › Look"
     },
     {
+      "description" : "Address bar in sidebar, in Settings › Appearance.",
+      "id" : "settings.address-bar-in-sidebar",
+      "name" : "Address bar in sidebar",
+      "place" : "Settings › Appearance › Look"
+    },
+    {
       "description" : "Sidebar spacing, in Settings › Appearance.",
       "id" : "settings.sidebar-spacing",
       "name" : "Sidebar spacing",

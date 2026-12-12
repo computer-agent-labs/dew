@@ -142,6 +142,8 @@ public enum DewSettings {
                keywords: "sidebar side bar left right move page list tabs vertical position layout",
                get: { $0.context.sidebarPlacement.rawValue },
                set: { env, value in env.context.sidebarPlacement = SidebarPlacement(rawValue: value) ?? .left }),
+    .bool("address-bar-in-sidebar", section: "Appearance", title: "Address bar in sidebar", .addressBarInSidebar,
+          keywords: "move url bar address website search location sidebar left right side tabs"),
     // This Mac's only, as the sidebar's side and text size: screens differ.
     DewSetting("sidebar-spacing", section: "Appearance", title: "Sidebar spacing",
                kind: .choice(SidebarSpacing.allCases.map(\.rawValue)),
@@ -629,7 +631,7 @@ public enum DewSettings {
   /// only shapes how Tidy sorts, within Tidy's own rules. Site Search's keywords take cards too: a keyword only
   /// searches when the person types it, and the card shows the address it would search.
   public static let helpCardKeys: Set<String> = [
-    "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "sidebar-spacing", "text-size", "url-in-title-bar",
+    "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "address-bar-in-sidebar", "sidebar-spacing", "text-size", "url-in-title-bar",
     "reduce-hints", "tips", "page-previews", "suggestions", "pinned-pages-first", "downloads-folder", "nightly-updates",
     "preview-links", "peek-favorite-links", "peek-pinned-page-links", "link-preview", "new-page-position", "workspace-switch-landing", "fit-wide-pages", "auto-picture-in-picture", "remember-side-page-per-workspace",
     "search-engine", "translation-language",

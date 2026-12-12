@@ -38,6 +38,8 @@ public final class Preferences {
   /// Settings › Advanced › Performance: preload top Lazy Search website matches in Dew's hidden spare browser while
   /// typing (default on; always off in private browsing).
   public var preloadTopSites: Bool { didSet { defaults.set(preloadTopSites, forKey: Keys.preloadTopSites) } }
+  /// Put the address under the navigation controls when a sidebar is docked.
+  public var addressBarInSidebar: Bool { didSet { defaults.set(addressBarInSidebar, forKey: Keys.addressBarInSidebar) } }
   /// Title bar shows the URL instead of the page title.
   public var showURLInTitleBar: Bool { didSet { defaults.set(showURLInTitleBar, forKey: Keys.showURLInTitleBar) } }
   /// "Always show top bar" unchecked.
@@ -433,6 +435,7 @@ public final class Preferences {
     pageUnloadDelay = (defaults.object(forKey: Keys.pageUnloadDelay) as? Int).map(PageUnloadDelay.init(nearest:)) ?? .standardOnThisMac
     askBeforeKeepingLoaded = defaults.object(forKey: Keys.askBeforeKeepingLoaded) as? Bool ?? true
     preloadTopSites = defaults.object(forKey: Keys.preloadTopSites) as? Bool ?? true
+    addressBarInSidebar = defaults.bool(forKey: Keys.addressBarInSidebar)
     showURLInTitleBar = defaults.object(forKey: Keys.showURLInTitleBar) as? Bool ?? false
     enableAutoHideTopBar = defaults.object(forKey: Keys.enableAutoHideTopBar) as? Bool ?? false
     reduceHints = defaults.object(forKey: Keys.reduceHints) as? Bool ?? false
@@ -513,6 +516,7 @@ public final class Preferences {
     case .pagePreviews: return pagePreviews
     case .missionControlOverlay: return missionControlOverlay
     case .orderedPinnedTabList: return orderedPinnedTabList
+    case .addressBarInSidebar: return addressBarInSidebar
     case .showUrlInTitleBar: return showURLInTitleBar
     case .enableNudges: return enableNudges
     case .onlyColorLoadedTabIcons: return onlyColorLoadedTabIcons
@@ -552,6 +556,7 @@ public final class Preferences {
     case .pagePreviews: pagePreviews = value
     case .missionControlOverlay: missionControlOverlay = value
     case .orderedPinnedTabList: orderedPinnedTabList = value
+    case .addressBarInSidebar: addressBarInSidebar = value
     case .showUrlInTitleBar: showURLInTitleBar = value
     case .enableNudges: enableNudges = value
     case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
@@ -611,6 +616,7 @@ public final class Preferences {
     public static let enableAutomaticPageSuspension = "enableAutomaticPageSuspension"
     /// "Unload after"'s seconds (`PageUnloadDelay`).
     public static let pageUnloadDelay = "pageUnloadDelay"
+    public static let addressBarInSidebar = "addressBarInSidebar"
     public static let showURLInTitleBar = "showUrlInTitleBar"
     public static let enableAutoHideTopBar = "enableAutoHideTopbar"
     public static let reduceHints = "reduceHints"

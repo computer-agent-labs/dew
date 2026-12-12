@@ -176,7 +176,7 @@ final class PanelHeader: NSView {
           rewording: app.mainPaneTab?.liveState.isDewAgentRewording == true,
           dewAgentInSidebar: app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar,
           toggleIcon: BarButtons.chosen(.sidebarToggle, app: app),
-          toggleSymbol: app.layout.sidebarPlacement.toggleSymbol)
+          toggleSymbol: BarButtons.sidebarSymbol(app))
   }
 
   /// Tips point at its Ask Dew while it shows and the row has it.

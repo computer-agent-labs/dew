@@ -1341,12 +1341,16 @@ final class SignInIntro: NSObject {
   fileprivate var cardWindow: NSWindow { window }
   fileprivate var glassForCapture: GlassIntro? { glass }
 
-  /// A click or a key while it plays goes nowhere: it can't be skipped, as the glass intro can't. ⌘
-  /// shortcuts still work (⌘Q quits). While the welcome waits, Get started is the one thing that takes a press.
+  /// Click or Escape advances to Welcome. The press must not also activate Get started.
   private func intercept(_ event: NSEvent) -> Bool {
     guard !isFinished, capture == nil, FirstLaunchIntro.isPress(event.type) else { return false }
     if event.type == .keyDown, event.modifierFlags.contains(.command) { return false }
     if event.type == .keyDown { watch?.key() }
+    let click = event.type == .leftMouseDown
+    let escape = event.type == .keyDown && event.keyCode == 53
+    if (click || escape), model.reveal.frame.welcome <= 0.5, clock.jumpToWelcome(at: max(0, lastClock)) {
+      return true
+    }
     // Waiting at the welcome: Get started takes its click (nothing else on the card takes one yet: not its hidden
     // stoplights, nor a drag of its title bar off the glass), and Return, Enter or Space press it.
     if model.reveal.frame.holding {

@@ -1128,6 +1128,10 @@ enum GeneralPreferences {
           Settings.Row(title: "Theme", custom: { width in (theme, theme.height(width: width)) }, customIsLive: true),
           Settings.Row(title: "App icon", custom: { width in (appIcon, appIcon.height(width: width)) }, customIsLive: true),
           Settings.Row(title: "Sidebar position", custom: { width in (sidebar, sidebar.height(width: width)) }, customIsLive: true),
+          Settings.Row(title: "Address bar in sidebar", subtitle: "When the left or right sidebar is open.",
+                       control: .toggle(id: "addressBarInSidebar", disabled: false, disabledValue: false,
+                                        get: { ctx.boolPreference(.addressBarInSidebar) },
+                                        set: { ctx.setBoolPreference(.addressBarInSidebar, $0) })),
           Settings.Row(title: "Sidebar spacing", custom: { width in (sidebarSpacing, sidebarSpacing.height(width: width)) }, customIsLive: true),
         ]),
         Settings.Group(title: Self.windowGroup, footer: nil, rows: [

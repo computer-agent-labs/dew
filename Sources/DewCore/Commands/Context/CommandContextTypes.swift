@@ -444,6 +444,7 @@ public enum AppPreference: String, Sendable, CaseIterable {
   /// Settings › AI › Dew Agent "Auto-collapse Ask Dew": closes the Ask Dew panel when switching pages, creating a new
   /// page or changing workspace. Off by default.
   case autoCollapseAskDew
+  case addressBarInSidebar
   /// Settings › AI "Full access" (`OutsideAgentAccess`): never changed through `dew`.
   case agentsFullAccess
   /// Settings › General "Suggestions" (`Suggestions`): Dew offers a change when the person repeats something.

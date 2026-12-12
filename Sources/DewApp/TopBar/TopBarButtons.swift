@@ -6,6 +6,21 @@ import DewCore
 /// drifts from what the bar always did; anywhere else, and from a "…" list, it runs its command (`BuiltIn.command`).
 @MainActor
 enum BarButtons {
+  static func panelSymbol(_ open: Bool) -> String { open ? "panel.side.open" : "panel.side.closed" }
+
+  static func sidebarSymbol(_ app: AppState) -> String {
+    let side = app.layout.sidebarPlacement
+    guard !side.isHorizontal else { return side.toggleSymbol }
+    let collapsing = app.layout.showLeftPanel && (!app.layout.leftPanelFloatingEnabled || app.focus.focusMode)
+    let edge = side == .right ? "right" : "left"
+    return "panel.\(edge)." + (collapsing ? "open" : "closed")
+  }
+
+  static func panelTitle(_ app: AppState) -> String {
+    if !app.rightPanel.showing { return "Open right panel" }
+    return app.rightPanel.sideViewType == .assistant ? "Close Chat" : "Close right panel"
+  }
+
   /// Whether a built-in's rule lets it show now, in either bar: downloads while there are some. Ask Dew always shows,
   /// AI off too: pressed then, it opens Settings › AI to turn it on.
   static func applies(_ b: ButtonLayout.BuiltIn, app: AppState) -> Bool {
@@ -128,7 +143,7 @@ enum BarButtons {
     case .focusMode:
       return DewToolTip("\(app.focus.focusMode ? "Leave" : "Enter") focus mode",
                         shortcut: app.focus.focusMode ? app.keycaps(Shortcut(.escape, .command)) : app.keycaps(.focusMode))
-    case .splitScreen: return DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") side page", shortcut: app.keycaps(.toggleRightPanel))
+    case .splitScreen: return DewToolTip(panelTitle(app), shortcut: app.keycaps(.toggleRightPanel))
     case .downloads:
       let showing = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
       return DewToolTip(showing ? "Hide downloads" : "Show downloads")

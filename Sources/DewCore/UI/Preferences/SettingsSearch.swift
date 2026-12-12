@@ -88,6 +88,7 @@ public enum SettingsSearch {
     "theme": Extra(group: "Look", keywords: "appearance colours colors light dark mode night personal"),
     "app-icon": Extra(group: "Look", subtitle: "Shown in the Dock while Dew is open.", keywords: "dock"),
     "animations": Extra(group: appearanceWindowGroup, subtitle: animationsLine, keywords: "motion reduce speed snappy"),
+    "address-bar-in-sidebar": Extra(group: "Look", keywords: "move url bar website left right side"),
     "sidebar-position": Extra(group: "Look", keywords: "left right side"),
     "sidebar-spacing": Extra(group: "Look", subtitle: sidebarSpacingLine,
                              keywords: "compact spacious density height rows vertical"),

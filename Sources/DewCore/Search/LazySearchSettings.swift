@@ -23,6 +23,7 @@ public enum LazySearchSettings {
     "theme": "dark mode light mode color colour scheme appearance magic custom night",
     "animations": "motion animate animation",
     "always-show-top-bar": "toolbar top bar hide auto",
+    "address-bar-in-sidebar": "move address url bar website sidebar left right",
     "url-in-title-bar": "address url title bar",
     "reduce-hints": "hint hints",
     "tips": "nudge nudges tip",

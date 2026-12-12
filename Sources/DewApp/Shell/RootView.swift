@@ -180,6 +180,7 @@ final class RootView: NSView {
     addSubview(splitHandle)
     addSubview(sidebar)
     // A panel docked in place hands its header over to the top bar's left segment as it lands.
+    topBar.addressSidebar = sidebar
     sidebar.onDockedInPlace = { [weak topBar] in topBar?.releaseHeldSegment() }
     addSubview(sidebarDivider)
     addSubview(buttonEditor)

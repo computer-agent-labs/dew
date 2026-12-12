@@ -15,6 +15,62 @@ extension UISuites {
   func addSidebarBottomTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
+    s.test("sidebar address: the real address moves with a docked column and returns on collapse", requires: [.fixtures, .shellDriver, .foreground, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let layout = E2ESidebarLayout(app.layout)
+      let side = app.sidebarPlacement
+      let old = app.preferences.addressBarInSidebar
+      let look = app.colorScheme
+      let showURL = app.preferences.showURLInTitleBar
+      ctx.onCleanup {
+        E2ECommandDriver.system?.env.modals.dismiss()
+        app.setBoolPreference(.addressBarInSidebar, old)
+        app.setBoolPreference(.showUrlInTitleBar, showURL)
+        app.colorScheme = look
+        app.sidebarPlacement = side
+        layout.restore(app.layout)
+      }
+      let t = try await ctx.workspace(d, "Address", tree: [("Example", [])], urls: [try ctx.fixture("/nav/b.html")])
+      try await ctx.env.ensureForeground(w)
+      try await ctx.clickRow(d, w, t["Example"])
+      _ = try await ctx.readyBrowser(d, w, t["Example"])
+      app.setLeftPanel(showing: true, floating: false)
+      app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth
+      @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
+      app.setBoolPreference(.showUrlInTitleBar, true)
+      app.sidebarPlacement = .right
+      try await ctx.waitUntil("right sidebar", timeout: 5) { (frame("sidebar")?.midX ?? 0) > w.frame.width / 2 }
+      await ctx.sleep(0.5)
+      ctx.capture(w, "sidebar-address-before")
+      app.setBoolPreference(.addressBarInSidebar, true)
+      for position in [SidebarPlacement.left, .right] {
+        app.sidebarPlacement = position
+        try await ctx.waitUntil("address is inside the sidebar", timeout: 5) {
+          guard let area = frame("topbar.titleArea"), let column = frame("sidebar") else { return false }
+          guard let back = frame("topbar.back"), back.midY > area.maxY else { return false }
+          return area.width > 32 && column.contains(area) && (column.midX > w.frame.width / 2) == (position == .right)
+        }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "sidebar-address-\(position.rawValue)")
+      }
+      for mode in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = mode
+        await ctx.sleep(0.6)
+        ctx.capture(w, "sidebar-address-\(mode.rawValue)")
+      }
+      let area = try ctx.unwrap(frame("topbar.titleArea"), "editor")
+      await E2EInput.click(at: CGPoint(x: area.midX, y: area.midY), in: w)
+      try await ctx.waitUntil("click edits the address", timeout: 3) { c.e2eIsCommandBarOpen }
+      E2ECommandDriver.system?.env.modals.dismiss()
+      app.setLeftPanel(showing: false, floating: true)
+      try await ctx.waitUntil("bar returns to the top", timeout: 5) {
+        guard let bar = frame("topbar.titleBar") else { return false }
+        return bar.width > Metrics.sidebarDefaultWidth && bar.minY > area.minY
+      }
+    }
+
     // Clicks, and Esc only with the app in front (else what Esc runs): it runs in background mode too
     // (`E2EVirtualPointer`).
     s.test("sidebar bottom: no footer; over the sidebar the top bar has no ⌘ or clean-up, and New Page's Lazy Search has a Commands row that opens every command; ⌘K opens the Command Line on the cheat sheet and feedback",

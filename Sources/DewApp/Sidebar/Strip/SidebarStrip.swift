@@ -521,6 +521,7 @@ final class StripRow: NSView {
     var favorites: [UUID] = []
     var placement: SidebarPlacement = .top
     var wellColors = CardSlice.CardColors()
+    var panelOpen = false
     var dewAgentActive = false
     var rewording = false
     var dewAgentInRow = true
@@ -940,6 +941,7 @@ final class StripRow: NSView {
     s.favorites = app.currentWorkspace.map { app.library.favorites(for: $0).map(\.id) } ?? []
     s.placement = app.layout.sidebarPlacement
     s.wellColors = CardSlice.CardColors(app.palette)
+    s.panelOpen = app.rightPanel.showing
     s.dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
     s.rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
     s.dewAgentInRow = app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar
@@ -1277,6 +1279,8 @@ final class StripRow: NSView {
       // with a workspace, downloads' progress in the accent.
       focusMode.symbol = s.focusMode ? "target" : "circle.circle"
       focusMode.setAccessibilityLabel(s.focusMode ? "Leave focus mode" : "Enter focus mode")
+      splitScreen.symbol = BarButtons.panelSymbol(s.panelOpen)
+      splitScreen.setAccessibilityLabel(BarButtons.panelTitle(app))
       splitScreen.isEnabled = s.hasWorkspace
       if s.hasDownloads {
         downloads.symbol = s.downloadsGlobe ? "globe" : "arrow.down.circle"

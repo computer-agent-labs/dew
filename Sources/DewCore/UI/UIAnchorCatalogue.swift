@@ -120,6 +120,7 @@ extension UIAnchors {
     "animations": SettingPlace("Animations", .appearance),
     "always-show-top-bar": SettingPlace("Always show the top bar", .appearance),
     "sidebar-position": SettingPlace("Sidebar position", .appearance),
+    "address-bar-in-sidebar": SettingPlace("Address bar in sidebar", .appearance),
     "sidebar-spacing": SettingPlace("Sidebar spacing", .appearance),
     "text-size": SettingPlace("Text size", .appearance),
     "url-in-title-bar": SettingPlace("Website name in the top bar", .appearance),
