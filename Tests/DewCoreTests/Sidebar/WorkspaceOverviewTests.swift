@@ -247,6 +247,27 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(effects.reopenRequests.count, 2, "and opens again in the profile it came from")
   }
 
+  func testAMovesUndoLeavesAPageMarkedDoneSinceWithNoUndoOfItsOwn() {
+    let a = tab("a"); let b = tab("b")
+    actions.goToTab(b)
+    actions.moveTab(a, to: work, inPlace: true)
+    actions.removeTab(a, userInitiated: false, canUndo: false)
+    XCTAssertTrue(a.liveState.pendingDeletion)
+    effects.performUndo()
+    XCTAssertFalse(home.tabs.contains(a), "not back in its old workspace, flagged for deletion")
+    XCTAssertEqual(home.tabs.map { $0.title ?? "" }, ["b"])
+    XCTAssertTrue(home.primaryTab === b)
+
+    // A subpage that moved with its page and was marked done since stays gone; its page comes back without it.
+    let c = tab("c"); let sub = tab("sub", parent: c)
+    actions.moveTab(c, to: work, inPlace: true)
+    actions.removeTab(sub, userInitiated: false, canUndo: false)
+    XCTAssertTrue(sub.liveState.pendingDeletion)
+    effects.performUndo()
+    XCTAssertEqual(home.tabs.map { $0.title ?? "" }, ["b", "c"], "the page back, the subpage marked done since stays gone")
+    XCTAssertFalse(home.tabs.contains(sub))
+  }
+
   func testTheShownPageMovedInPlaceIsNotFollowedAndItsUndoPutsThePanesRight() {
     let a = tab("a"); let b = tab("b")
     actions.goToTab(a)

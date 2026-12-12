@@ -1800,18 +1800,22 @@ public final class BrowserActions {
     // The page and its subpages, back by their neighbours in the source; both workspaces (it may restore the source).
     let undoMove: @MainActor () -> Void = { [weak self] in
       guard let self else { return }
+      // Marked done since with no Undo step of its own (closed by Dew, not the person): it stays gone, rather than coming
+      // back flagged for deletion with no browser.
+      if tab.liveState.pendingDeletion { return }
       // Moved out of the tour's Playground, which was put away since: the page stays where it is, and the Playground
       // doesn't come back.
       if source.isPlayground, !self.library.contains(source) { return }
       // Not back across the private browsing boundary: a workspace it or a subpage is in turned private or normal since.
-      guard self.canRestore([tab] + children.filter { moved.contains($0) }, into: source) else {
+      // Subpages that went with it come back too, but not one marked done since: like the page, it stays gone.
+      let movedChildren = children.filter { moved.contains($0) && !$0.liveState.pendingDeletion }
+      guard self.canRestore([tab] + movedChildren, into: source) else {
         return self.refuseUndoAcrossBoundary(into: source)
       }
       if !self.library.contains(source) { self.restoreDeletedWorkspace(source, at: self.library.regularVisibleWorkspaces.count) }
       // Back by its neighbours, not its old index (the source may have changed meanwhile without an Undo step of its
       // own), under its parent again only while that's still a page of its own there, in its section, and the page has
       // no subpages with it (subpages nest one level).
-      let movedChildren = children.filter { moved.contains($0) }
       if let parent, parent.workspace === source, !parent.liveState.pendingDeletion, parent.parent == nil,
          parent.displayInSideView == tab.displayInSideView, movedChildren.isEmpty {
         tab.parent = parent
@@ -1824,6 +1828,7 @@ public final class BrowserActions {
       var last = tab
       for child in children {
         if moved.contains(child) {
+          if child.liveState.pendingDeletion { continue }
           target.removeFromTabs(child)
         } else if child.displayInSideView || child.workspace !== source || child.parent != nil
                     || child.liveState.pendingDeletion || !child.childTabs.isEmpty {
