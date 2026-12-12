@@ -1027,7 +1027,10 @@ public final class LiveSyncService: LiveSyncTap {
 
   private var hasSendableChanges: Bool {
     guard let ledger else { return false }
-    return syncsCookies ? ledger.state.hasPending : ledger.state.pending.keys.contains { !$0.hasPrefix(LiveSyncRecords.cookies + "/") }
+    let state = ledger.state
+    // With Cookies off, a cookie set goes up only as the migration's reseal (the server's own set, sealed).
+    return syncsCookies ? state.hasPending
+      : state.pending.keys.contains { !$0.hasPrefix(LiveSyncRecords.cookies + "/") || LiveSyncEngine.resealsOnly($0, state) }
   }
 
   private func observe(_ read: @escaping @MainActor () -> Void, as setting: String) {
@@ -2132,8 +2135,10 @@ public final class LiveSyncService: LiveSyncTap {
       }
       // This Mac's own sets coming back aren't written (`LiveCookies.apply`), except a refused wipe's and a fresh join's
       // (`cookieRestores`).
+      // A set this Mac sent again sealed before writing it here (the migration, with Cookies off) isn't one of its own.
+      let resealed = ledger.state.historyKeys.resealedCookies
       let ownSets = Set(cookiePlan.upserts.keys.filter {
-        !cookieRestores.contains($0.string) && ledger.state.base[$0.string]?.device == config.deviceID
+        !cookieRestores.contains($0.string) && !resealed.contains($0.string) && ledger.state.base[$0.string]?.device == config.deviceID
       })
       if !ownSets.isEmpty {
         Logger(subsystem: "com.dewbrowser.macos", category: "live-sync")
@@ -2149,6 +2154,7 @@ public final class LiveSyncService: LiveSyncTap {
         for key in stored.keys { result.declined[key] = [LiveCookies.field] }
         let planned = Set(cookiePlan.upserts.keys).union(cookiePlan.deletes)
         ledger.mutate { state -> Set<String> in
+          state.historyKeys.resealedCookies.subtract(planned.filter { !failed.contains($0) }.map(\.string))
           LiveSyncEngine.applied(result, planned: planned, local: stored, state: &state)
           return Set(stored.keys.map(\.string))
         }
@@ -2503,7 +2509,12 @@ public final class LiveSyncService: LiveSyncTap {
     guard state.pending[k]?.delete == nil else { return }
     var pending = state.pending[k] ?? LiveSyncState.Pending()
     pending.create = true
-    if k.hasPrefix(LiveSyncRecords.cookies + "/"), pending.base == nil { pending.base = base.times[LiveCookies.field] ?? 0 }
+    if k.hasPrefix(LiveSyncRecords.cookies + "/") {
+      if pending.base == nil { pending.base = base.times[LiveCookies.field] ?? 0 }
+      // Not written here yet (Cookies off): once it goes up, the server's row names this Mac, but the set is still to be
+      // written here when cookie sync applies it.
+      if state.unapplied.contains(k) { state.historyKeys.resealedCookies.insert(k) }
+    }
     // Just after the server's time when that's later (another Mac's clock ahead of this one's): this Mac's engine keeps a
     // pending value only over an older one, and the server takes the sealed value whatever the times.
     for (field, value) in base.fields where pending.fields[field] == nil {
@@ -2740,7 +2751,13 @@ public final class LiveSyncService: LiveSyncTap {
       }
       if !resealed.isEmpty { return true }
     }
-    let sealedPending = ledger.state.pending.keys.contains(where: Self.isSealedCollection)
+    // With Cookies off, a cookie set this Mac holds for the switch (its own change, made while it was on) doesn't keep
+    // `migrated` back: it goes up sealed once Cookies is on again, and the server's readable copy of that site's set, if
+    // it has one, goes with the scrub. The migration's reseals go up with Cookies off too (`resealsOnly`).
+    let state = ledger.state
+    let sealedPending = state.pending.keys.contains {
+      Self.isSealedCollection($0) && (syncsCookies || !$0.hasPrefix(LiveSyncRecords.cookies + "/") || LiveSyncEngine.resealsOnly($0, state))
+    }
     if let historyKey, keys.keyID == historyKey.id, keys.migrated == nil, !visitsPending, !sealedPending, ledger.state.historyKeys.cameReadable.isEmpty,
        !ledger.state.historyKeys.resealDue,
        !keys.unsent.contains("account") {

@@ -158,12 +158,16 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
     /// join waiting for it starts over), once. Kept across a relaunch, noted before the key is kept, and cleared only
     /// once the download is in, so a quit or a failed download in between doesn't leave the account's rows missing here.
     public var repullDue = false
+    /// Cookie sets this Mac sent again sealed (the migration) before it wrote them here: Cookies off, or not applied yet.
+    /// The server's row names this Mac then, but the set isn't one it read from its own cookies, so it's still written
+    /// here when cookie sync applies it (`LiveSyncService`'s own sets aren't). Each goes once written.
+    public var resealedCookies: Set<String> = []
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
       case keyID, made, migrated, recoveryWrapped, recoveryKeyID, recoveryMade, unsent, serverKeyID, making, wantsKey, cameReadable, serverRecoveryWrapped, resealDue,
-           serverSealed, kept, repullDue
+           serverSealed, kept, repullDue, resealedCookies
     }
 
     public init(from decoder: Decoder) throws {
@@ -184,6 +188,7 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
       serverSealed = try c.decodeIfPresent(Bool.self, forKey: .serverSealed) ?? false
       kept = try c.decodeIfPresent(String.self, forKey: .kept)
       repullDue = try c.decodeIfPresent(Bool.self, forKey: .repullDue) ?? false
+      resealedCookies = try c.decodeIfPresent(Set<String>.self, forKey: .resealedCookies) ?? []
     }
   }
   /// What the model showed of an `unapplied` record before its row came (the server's earlier fields with this Mac's
@@ -439,10 +444,20 @@ public enum LiveSyncEngine {
     }
   }
 
+  /// A record pending only to go up again sealed (encrypted sync's migration, `LiveSyncService.reseal`): every field it
+  /// sends is the server's own value, marked for the reseal. It carries nothing of this Mac's, so a cookie set goes up so
+  /// even with cookie sync off here (`changes`' `includeCookies`).
+  public static func resealsOnly(_ k: String, _ state: LiveSyncState) -> Bool {
+    guard let pending = state.pending[k], pending.delete == nil, !pending.fields.isEmpty, let base = state.base[k], !base.isDeleted,
+          let resealing = pending.resealing else { return false }
+    return pending.fields.allSatisfy { field, mine in resealing.contains(field) && base.fields[field] == mine.value }
+  }
+
   /// The pending changes as a push sends them (at most `limit`, deletes and records in the order they're applied).
   /// Shelves' rows go parents first and their deletes deepest first (`bookmarkRank`): a push cut in several never shows
   /// another Mac a page before its folder, nor a deleted folder whose pages are still there.
-  /// `skipping`: pending keys left out before the limit (writes this Mac may not send now).
+  /// `skipping`: pending keys left out before the limit (writes this Mac may not send now). `includeCookies` false (cookie
+  /// sync off here): cookie sets wait, but for a reseal's (`resealsOnly`).
   public static func changes(_ state: LiveSyncState, limit: Int = 500, includeCookies: Bool = true, skipping: Set<String> = []) -> [LiveChange] {
     let order = Dictionary(uniqueKeysWithValues: LiveSyncRecords.collections.enumerated().map { ($1, $0) })
     let rank = bookmarkRank(state)
@@ -453,7 +468,8 @@ public enum LiveSyncEngine {
     var first: [Place] = []
     first.reserveCapacity(min(limit, state.pending.count))
     for k in state.pending.keys {
-      guard limit > 0, !skipping.contains(k), let key = LiveRecordKey(string: k), includeCookies || key.collection != LiveSyncRecords.cookies else { continue }
+      guard limit > 0, !skipping.contains(k), let key = LiveRecordKey(string: k),
+            includeCookies || key.collection != LiveSyncRecords.cookies || resealsOnly(k, state) else { continue }
       // A collection under its name before: at format 0 in its place now (a favorite under `applet` is the live record);
       // at format 1 last, so a move's create under the name now goes before its delete under the name before.
       let earlier = state.wireFormat >= 1 ? nil : order[LiveSyncNames.current(key).collection]

@@ -768,6 +768,39 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertNotNil(server.row(LiveSyncRecords.syncKey, "account")?.fields["migrated"], "then migrated")
   }
 
+  /// Turned on from a Mac with Cookies off (Workspaces & Pages on): the account's cookie sets go up again sealed all the
+  /// same, as the server has them (nothing of this Mac's), and a set of its own held for the switch doesn't keep
+  /// `migrated` back. Once Cookies is on there, the sets it sent again are written like any other Mac's, and its own goes.
+  func testTurningOnFromAMacWithCookiesOffSealsTheAccountsCookieSetsAndFinishes() async throws {
+    a.configureLive = { [keysA] live in live.keyStore = keysA; live.sealsHistory = false }
+    try await a.start()
+    a.cookieStore.set("theme", "dark", domain: ".news.example")
+    await a.live.checkCookies()
+    a.sync.setAutoSync([.session], showNotification: false)
+    b.cookieStore.set("sid", "signed-in", domain: ".shop.example")
+    try await b.start()
+    await b.live.checkCookies()
+    try await rounds(b, 1)
+    XCTAssertEqual(server.rows(LiveSyncRecords.cookies).map(\.id), ["personal/shop.example"], "B's set, readable")
+
+    a.live.sealsHistory = true
+    try await rounds(a, 5)
+    XCTAssertNotNil(server.row(LiveSyncRecords.syncKey, "account")?.fields["migrated"], "migrated, with Cookies off")
+    XCTAssertEqual(server.readableSealedValues(), [], "nothing readable left")
+    let sets = server.rows(LiveSyncRecords.cookies)
+    XCTAssertEqual(sets.count, 1, "B's set again; A's own waits for its switch: \(sets.map(\.id))")
+    XCTAssertTrue(sets.allSatisfy { $0.id.hasPrefix("s/") && self.isSealed($0.fields[LiveCookies.field]) })
+    XCTAssertNil(a.cookieStore.value("sid"), "nothing written here with Cookies off")
+
+    a.sync.setAutoSync([.session, .cookies], showNotification: false)
+    try await rounds(a, 2)
+    await a.live.checkCookies()
+    try await rounds(a, 2)
+    XCTAssertEqual(a.cookieStore.value("sid"), "signed-in", "B's set is written here, though A sent it again")
+    XCTAssertEqual(server.rows(LiveSyncRecords.cookies).count, 2, "and A's own went up")
+    XCTAssertEqual(server.readableSealedValues(), [])
+  }
+
   func testReadableRowsInTheAnswerThatConfirmsTheKeyGoUpSealedBeforeTheScrub() async throws {
     // Another Mac's workspace, sent readable just before A's key reaches the server: it comes back in the very answer
     // that confirms A's key.
