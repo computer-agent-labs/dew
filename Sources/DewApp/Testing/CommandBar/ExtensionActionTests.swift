@@ -113,7 +113,7 @@ extension CommandTrackSuites {
         ctx.expect(abs(badge.maxX - (button.midX + 8.5 + 5)) <= 0.5, "badge \"\(text)\" ends 5 pt past the icon's right edge", frames)
         ctx.expect(badge.height >= 10.5 && badge.minY >= button.minY - 0.5, "badge \"\(text)\" inside the button's bottom edge", frames)
         let textWidth = (text as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold)]).width
-        ctx.expect(badge.width >= min(button.width - 0.5, max(12, textWidth + 4)), "badge \"\(text)\" as wide as its text, up to the cap", frames)
+        ctx.expect(badge.width >= min(ExtensionBadge.maxWidth - 0.5, max(12, textWidth + 4)), "badge \"\(text)\" as wide as its text, up to the cap", frames)
         ctx.expect(badge.width <= button.width + 0.5 && badge.minX >= button.minX - 0.5,
                    "badge \"\(text)\" no wider than its button, not over the next icon", frames)
       }

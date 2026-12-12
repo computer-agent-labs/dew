@@ -581,8 +581,8 @@ extension ExtensionIconButton: AXCustomContentProvider {
 }
 
 /// An extension's badge (chrome.action.setBadgeText) drawn like Chrome's: at most four characters, 8.5 pt semibold,
-/// monospaced digits, 2.5 pt in, at least 12 × 11 pt and at most the button's width (24 pt: wider text shrinks, to 60
-/// %, rather than covering the next icon or losing characters), r3.5, in the extension's colours (drawn opaque), else a
+/// monospaced digits, 2.5 pt in, at least 12 × 11 pt and at most as wide as the button from its left edge to the badge's
+/// right end (27 pt: wider text shrinks, to 60 %, rather than covering the next icon or losing characters), r3.5, in the extension's colours (drawn opaque), else a
 /// neutral one with the most contrasting text. The text is drawn here, centred by its own width and line height: an
 /// `NSTextField` label set it 1.5-2 pt right of the middle (its cell's insets), which showed once the badge was no
 /// longer cut off.
@@ -607,8 +607,9 @@ final class ExtensionBadge: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-  /// The pinned button's width (`ExtensionActionBadge.maxWidth`).
-  static let maxWidth: CGFloat = ExtensionIconButton.width
+  /// The room from the pinned button's left edge to the badge's right end, 5 pt past the centred 16 pt icon's, so a full
+  /// badge, growing leftward, stays inside its button.
+  static let maxWidth: CGFloat = ExtensionIconButton.width / 2 + 8 + 5
   private static let fontSize: CGFloat = 8.5
 
   private static func width(_ text: String, _ font: NSFont) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
@@ -645,7 +646,7 @@ final class ExtensionBadge: NSView {
     return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
   }
 
-  /// `.frame(minWidth: 12, maxWidth: 24, minHeight: 11).fixedSize()` round the text and its 2.5 pt either side: as wide
+  /// `.frame(minWidth: 12, maxWidth: 27, minHeight: 11).fixedSize()` round the text and its 2.5 pt either side: as wide
   /// as the text at full size, capped (the text then shrinks into it).
   override var fittingSize: NSSize {
     // text-size: the top-bar badge's own size, as above.
