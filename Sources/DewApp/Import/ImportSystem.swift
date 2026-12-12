@@ -303,9 +303,10 @@ final class ImportSystem {
     }
   }
 
-  /// Dew's own copy of the browser's icon.
+  /// Dew's own copy of the browser's icon: a channel's is its browser's (Chrome's for Chrome Canary).
   static func bundledIcon(_ browser: ImportBrowser) -> NSImage? {
-    guard let image = NSImage(named: "browser-\(browser.rawValue)") else { return nil }
+    let name = (browser.isChannel ? browser.base : browser).rawValue
+    guard let image = NSImage(named: "browser-\(name)") else { return nil }
     image.size = NSSize(width: 64, height: 64)
     return image
   }

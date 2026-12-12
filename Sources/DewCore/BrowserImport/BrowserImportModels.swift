@@ -1,10 +1,14 @@
 import Foundation
 
 /// A browser Dew can import from. Declaration order is the grid order:
-/// the browsers people switch from most first, then the other Chromium ones. SigmaOS last: Setup lists it by its own
-/// rule (`SetupImport.sources`).
+/// the browsers people switch from most first, then the other Chromium ones, then the channels and forks that read like
+/// one of those (`base`). SigmaOS last: Setup lists it by its own rule (`SetupImport.sources`).
 public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable, Hashable {
   case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, helium, aside, ardia, sidekick
+  case chromeBeta = "chrome-beta", chromeDev = "chrome-dev", chromeCanary = "chrome-canary", chromium
+  case edgeBeta = "edge-beta", edgeDev = "edge-dev", edgeCanary = "edge-canary"
+  case braveBeta = "brave-beta", braveNightly = "brave-nightly", operaGX = "opera-gx", vivaldiSnapshot = "vivaldi-snapshot", whale
+  case librewolf, waterfox, floorp
   /// SigmaOS on this Mac: its Core Data store in its sandbox container, read by `SigmaOSStoreReader` and
   /// merged by `SigmaOSImportService` (not `BrowserImporter`), its cookies by `SigmaOSCookieImporter`, its saved passwords
   /// by the passwords helper behind Touch ID (`ImportPermission.touchID`).
@@ -38,8 +42,48 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .aside: return "Aside"
     case .ardia: return "Ardia"
     case .sidekick: return "Sidekick"
+    case .chromeBeta: return "Chrome Beta"
+    case .chromeDev: return "Chrome Dev"
+    case .chromeCanary: return "Chrome Canary"
+    case .chromium: return "Chromium"
+    case .edgeBeta: return "Edge Beta"
+    case .edgeDev: return "Edge Dev"
+    case .edgeCanary: return "Edge Canary"
+    case .braveBeta: return "Brave Beta"
+    case .braveNightly: return "Brave Nightly"
+    case .operaGX: return "Opera GX"
+    case .vivaldiSnapshot: return "Vivaldi Snapshot"
+    case .whale: return "Whale"
+    case .librewolf: return "LibreWolf"
+    case .waterfox: return "Waterfox"
+    case .floorp: return "Floorp"
     case .sigmaOS: return "SigmaOS"
     case .sigmaOSAccount: return "SigmaOS account"
+    }
+  }
+
+  /// The browser this one reads like: a channel or fork keeps the same files, in a folder of its own. It brings the same
+  /// kinds with the same permissions, and a channel (`isChannel`) shares its Keychain item. Itself for the others.
+  public var base: ImportBrowser {
+    switch self {
+    case .chromeBeta, .chromeDev, .chromeCanary, .chromium, .whale: return .chrome
+    case .edgeBeta, .edgeDev, .edgeCanary: return .edge
+    case .braveBeta, .braveNightly: return .brave
+    case .operaGX: return .opera
+    case .vivaldiSnapshot: return .vivaldi
+    case .librewolf, .waterfox, .floorp: return .firefox
+    default: return self
+    }
+  }
+
+  /// Another edition of `base`'s own app (Chrome Canary, Opera GX): its Keychain item is `base`'s, and without its own
+  /// app's icon it shows Dew's copy of `base`'s. Chromium, Whale and the Firefox forks are browsers of their own.
+  public var isChannel: Bool {
+    switch self {
+    case .chromeBeta, .chromeDev, .chromeCanary, .edgeBeta, .edgeDev, .edgeCanary, .braveBeta, .braveNightly, .operaGX,
+         .vivaldiSnapshot:
+      return true
+    default: return false
     }
   }
 
@@ -49,6 +93,9 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .chrome: return "Google Chrome"
     case .brave: return "Brave Browser"
     case .edge: return "Microsoft Edge"
+    case .chromeBeta, .chromeDev, .chromeCanary, .edgeBeta, .edgeDev, .edgeCanary, .braveBeta, .braveNightly:
+      // "Google Chrome Canary", "Microsoft Edge Beta", "Brave Browser Nightly".
+      return base.appName + displayName.dropFirst(base.displayName.count)
     default: return displayName
     }
   }
@@ -59,7 +106,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .firefox, .zen: return .firefox
     case .orion: return .orion
     case .sigmaOS, .sigmaOSAccount: return .sigmaOS
-    default: return .chromium
+    default: return base == self ? .chromium : base.family
     }
   }
 
@@ -83,14 +130,21 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .ardia: return "sun.horizon.fill"
     case .edge: return "e.circle.fill"
     case .firefox: return "f.circle.fill"
+    case .chromeBeta, .chromeDev, .chromeCanary, .chromium, .edgeBeta, .edgeDev, .edgeCanary, .braveBeta, .braveNightly, .operaGX,
+         .vivaldiSnapshot:
+      return base.iconFallback
+    case .whale: return "w.circle.fill"
+    case .librewolf: return "l.circle.fill"
+    case .waterfox: return "drop.circle.fill"
+    case .floorp: return "f.circle"
     case .sigmaOS, .sigmaOSAccount: return "sum"
     }
   }
 
-  /// Bundle identifiers of the app channels Dew actually reads (its icon, installed check, and default-browser pick).
-  /// Chromium channels like Chrome Beta/Canary, Brave Beta/Nightly, Edge Beta/Dev and Orion RC store their profiles and
-  /// Safe Storage keys in separate folders/Keychain items, so only the supported stable channels are listed. Firefox
-  /// Developer Edition/Nightly and Zen Twilight share the same `profiles.ini` folder and need no Keychain key.
+  /// Bundle identifiers of the apps whose data this case reads (its icon, installed check, and default-browser pick).
+  /// A Chromium channel (Chrome Beta, Brave Nightly, Edge Canary) keeps its profiles in a folder of its own, so it's a
+  /// case of its own. Firefox Developer Edition/Nightly and Zen Twilight share their browser's `profiles.ini` folder,
+  /// so they're that browser. Orion RC stays out.
   public var bundleIdentifiers: [String] {
     switch self {
     case .safari: return ["com.apple.Safari"]
@@ -111,6 +165,22 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     // Its nightly is a Sparkle channel of the same app, not an app of its own.
     case .ardia: return ["com.ardia.browser"]
     case .edge: return ["com.microsoft.edgemac"]
+    case .chromeBeta: return ["com.google.Chrome.beta"]
+    case .chromeDev: return ["com.google.Chrome.dev"]
+    case .chromeCanary: return ["com.google.Chrome.canary"]
+    // ungoogled-chromium is the same app with its own id since late 2026, the same folder.
+    case .chromium: return ["org.chromium.Chromium", "io.ungoogled-software.ungoogled-chromium"]
+    case .edgeBeta: return ["com.microsoft.edgemac.Beta"]
+    case .edgeDev: return ["com.microsoft.edgemac.Dev"]
+    case .edgeCanary: return ["com.microsoft.edgemac.Canary"]
+    case .braveBeta: return ["com.brave.Browser.beta"]
+    case .braveNightly: return ["com.brave.Browser.nightly"]
+    case .operaGX: return ["com.operasoftware.OperaGX"]
+    case .vivaldiSnapshot: return ["com.vivaldi.Vivaldi.snapshot"]
+    case .whale: return ["com.naver.Whale"]
+    case .librewolf: return ["net.librewolf.librewolf", "io.gitlab.librewolf-community.librewolf"]
+    case .waterfox: return ["net.waterfox.waterfox", "org.waterfoxproject.waterfox"]
+    case .floorp: return ["app.floorp.Floorp"]
     case .sigmaOS: return [SigmaOSStoreLocator.releaseBundleID, SigmaOSStoreLocator.debugBundleID]
     // No app: it shows SigmaOS's icon (`ImportSystem.icon`).
     case .sigmaOSAccount: return []
@@ -144,6 +214,23 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     // after its bundle id, the engine's profiles in `Chromium` inside it (`Default`, `Profile <id>`).
     case .ardia: return "Library/Application Support/com.ardia.browser/Chromium"
     case .edge: return "Library/Application Support/Microsoft Edge"
+    case .chromeBeta: return "Library/Application Support/Google/Chrome Beta"
+    case .chromeDev: return "Library/Application Support/Google/Chrome Dev"
+    case .chromeCanary: return "Library/Application Support/Google/Chrome Canary"
+    case .chromium: return "Library/Application Support/Chromium"
+    case .edgeBeta: return "Library/Application Support/Microsoft Edge Beta"
+    case .edgeDev: return "Library/Application Support/Microsoft Edge Dev"
+    case .edgeCanary: return "Library/Application Support/Microsoft Edge Canary"
+    case .braveBeta: return "Library/Application Support/BraveSoftware/Brave-Browser-Beta"
+    case .braveNightly: return "Library/Application Support/BraveSoftware/Brave-Browser-Nightly"
+    // Chrome's layout (`Local State`, `Default`), not Opera's one profile in the folder itself.
+    case .operaGX: return "Library/Application Support/com.operasoftware.OperaGX"
+    case .vivaldiSnapshot: return "Library/Application Support/Vivaldi Snapshot"
+    case .whale: return "Library/Application Support/Naver/Whale"
+    // Each keeps its own `profiles.ini` there, as Firefox does.
+    case .librewolf: return "Library/Application Support/librewolf"
+    case .waterfox: return "Library/Application Support/Waterfox"
+    case .floorp: return "Library/Application Support/Floorp"
     // The release build's container `Data` folder; the debug build's when only that one is there
     // (`BrowserImportLocator.dataDirectory`, `SigmaOSStoreLocator.dataDirectoryToRead`).
     case .sigmaOS: return "Library/Containers/\(SigmaOSStoreLocator.releaseBundleID)/Data"
@@ -154,10 +241,12 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
 
   /// Keychain generic-password service holding the key that encrypts cookies and passwords (Chromium family). The old
   /// importer used "Edge Safe Storage", which doesn't exist. Nil for ChatGPT Atlas: it keeps its
-  /// key in OpenAI's own Keychain access group, which no other app can read.
+  /// key in OpenAI's own Keychain access group, which no other app can read. A channel uses its browser's item: Chromium
+  /// names it by the build's branding, never by its channel.
   public var safeStorageService: String? {
+    if isChannel { return base.safeStorageService }
     switch self {
-    case .safari, .firefox, .zen, .orion, .atlas, .sigmaOS, .sigmaOSAccount: return nil
+    case .safari, .firefox, .zen, .orion, .atlas, .sigmaOS, .sigmaOSAccount, .librewolf, .waterfox, .floorp: return nil
     case .edge: return "Microsoft Edge Safe Storage"
     // Helium (ungoogled Chromium) names its item differently (account "Helium").
     case .helium: return "Helium Storage Key"
@@ -167,6 +256,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
 
   /// What can be imported, in the order the options list them.
   public var supportedTypes: [ImportDataType] {
+    if base != self { return base.supportedTypes }
     switch self {
     case .arc: return [.session, .history, .cookies, .passwords, .extensions]
     // Atlas's cookies and passwords are encrypted with a key only OpenAI's apps can read.

@@ -528,8 +528,8 @@ struct BrowserImportFixtureHome {
 
   // MARK: Firefox
 
-  func makeFirefox() throws {
-    let root = "Library/Application Support/Firefox"
+  /// `root`: another Firefox's folder (LibreWolf's, Waterfox's), the same files.
+  func makeFirefox(root: String = "Library/Application Support/Firefox") throws {
     try write(Data("""
       [Install4F96D1932A9F858E]
       Default=Profiles/abc.default-release

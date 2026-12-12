@@ -108,26 +108,72 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(ImportBrowser.ardia.safeStorageService, "Ardia Safe Storage", "Ardia's engine patch (account \"Ardia\")")
     XCTAssertNil(ImportBrowser.safari.safeStorageService)
     XCTAssertNil(ImportBrowser.firefox.safeStorageService)
+    // A channel keys its browser's item (Chromium names it by branding, never by channel); Chromium and Whale their own.
+    let channels: [(ImportBrowser, String?)] = [
+      (.chromeBeta, "Chrome Safe Storage"), (.chromeCanary, "Chrome Safe Storage"), (.braveNightly, "Brave Safe Storage"),
+      (.operaGX, "Opera Safe Storage"), (.edgeBeta, "Microsoft Edge Safe Storage"), (.edgeCanary, "Microsoft Edge Safe Storage"),
+      (.vivaldiSnapshot, "Vivaldi Safe Storage"), (.chromium, "Chromium Safe Storage"), (.whale, "Whale Safe Storage"),
+      (.librewolf, nil), (.waterfox, nil), (.floorp, nil),
+    ]
+    for (browser, service) in channels {
+      XCTAssertEqual(browser.safeStorageService, service, "\(browser)")
+    }
   }
 
-  /// Only channels whose data folder and Keychain item Dew actually reads match `forBundleIdentifier`: Chrome/Brave/Edge/
-  /// Orion separate beta/canary/nightly/RC channels stay out, while Firefox and Zen share `profiles.ini` across theirs.
-  func testBundleIdentifiersMatchOnlySupportedChannels() {
-    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.google.Chrome"), .chrome)
-    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.google.Chrome.beta"))
-    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.google.Chrome.dev"))
-    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.google.Chrome.canary"))
-    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.brave.Browser"), .brave)
-    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.brave.Browser.beta"))
-    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.brave.Browser.nightly"))
-    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.microsoft.edgemac"), .edge)
-    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.microsoft.edgemac.Beta"))
-    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.microsoft.edgemac.Dev"))
-    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.kagi.kagimacOS"), .orion)
-    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.kagi.kagimacOS.RC"))
-    XCTAssertEqual(ImportBrowser.forBundleIdentifier("org.mozilla.firefoxdeveloperedition"), .firefox)
-    XCTAssertEqual(ImportBrowser.forBundleIdentifier("org.mozilla.nightly"), .firefox)
-    XCTAssertEqual(ImportBrowser.forBundleIdentifier("app.zen-browser.zen.twilight"), .zen)
+  /// Each app is the case whose folder it keeps its data in (its row, its icon, the default browser's pick): a Chromium
+  /// channel keeps a folder of its own, so it's a case of its own; Firefox's and Zen's channels share their
+  /// `profiles.ini`, so they're Firefox and Zen. Orion RC stays out.
+  func testBundleIdentifiersMatchTheCaseWhoseDataTheyKeep() {
+    let ids: [(String, ImportBrowser?)] = [
+      ("com.google.Chrome", .chrome), ("com.google.Chrome.beta", .chromeBeta), ("com.google.Chrome.dev", .chromeDev),
+      ("com.google.Chrome.canary", .chromeCanary), ("org.chromium.Chromium", .chromium),
+      ("io.ungoogled-software.ungoogled-chromium", .chromium),
+      ("com.brave.Browser", .brave), ("com.brave.Browser.beta", .braveBeta), ("com.brave.Browser.nightly", .braveNightly),
+      ("com.microsoft.edgemac", .edge), ("com.microsoft.edgemac.Beta", .edgeBeta), ("com.microsoft.edgemac.Dev", .edgeDev),
+      ("com.microsoft.edgemac.Canary", .edgeCanary), ("com.operasoftware.Opera", .opera), ("com.operasoftware.OperaGX", .operaGX),
+      ("com.vivaldi.Vivaldi.snapshot", .vivaldiSnapshot), ("com.naver.Whale", .whale),
+      ("com.kagi.kagimacOS", .orion), ("com.kagi.kagimacOS.RC", nil),
+      ("org.mozilla.firefoxdeveloperedition", .firefox), ("org.mozilla.nightly", .firefox), ("app.zen-browser.zen.twilight", .zen),
+      ("net.librewolf.librewolf", .librewolf), ("io.gitlab.librewolf-community.librewolf", .librewolf),
+      ("net.waterfox.waterfox", .waterfox), ("app.floorp.Floorp", .floorp),
+    ]
+    for (id, browser) in ids { XCTAssertEqual(ImportBrowser.forBundleIdentifier(id), browser, id) }
+  }
+
+  /// A channel or fork reads like the browser it's based on, from its own folder: Chrome's profiles (Opera GX's too,
+  /// `Local State` and `Default`), its kinds, its windows named after the channel, not its browser.
+  func testChannelsAndChromiumForksReadLikeChromeFromTheirOwnFolder() throws {
+    let browsers: [ImportBrowser] = [.chromeBeta, .chromeDev, .chromeCanary, .chromium, .edgeBeta, .edgeDev, .edgeCanary, .braveBeta,
+                                     .braveNightly, .operaGX, .vivaldiSnapshot, .whale]
+    for browser in browsers {
+      XCTAssertEqual(browser.family, .chromium, "\(browser)")
+      XCTAssertEqual(browser.supportedTypes, browser.base.supportedTypes, "\(browser)")
+      XCTAssertFalse(fixture.locator.hasData(for: browser), "\(browser): nothing yet")
+      try fixture.makeChrome(root: browser.dataDirectoryPath)
+      XCTAssertTrue(fixture.locator.hasData(for: browser), "\(browser)")
+      let profiles = fixture.locator.profiles(for: browser)
+      XCTAssertEqual(profiles.first?.isDefault, true, "\(browser)")
+      XCTAssertEqual(Set(profiles.map(\.directory.lastPathComponent)), ["Default", "Profile 1"], "\(browser)")
+      try assertChromiumCookies(browser: browser)
+      let payload = importer().read(browser: browser, profile: nil, types: [.history, .bookmarks, .session], now: now)
+      XCTAssertEqual(payload.succeeded, [.history, .bookmarks, .session], "\(browser): \(payload.failures)")
+      XCTAssertEqual(payload.session.first?.title, "\(browser.displayName) window 1")
+    }
+  }
+
+  /// LibreWolf, Waterfox and Floorp keep a Firefox's `profiles.ini` in their own folder: read like Firefox's, no Keychain.
+  func testFirefoxForksReadLikeFirefoxFromTheirOwnFolder() throws {
+    for browser: ImportBrowser in [.librewolf, .waterfox, .floorp] {
+      XCTAssertEqual(browser.family, .firefox, "\(browser)")
+      XCTAssertEqual(browser.supportedTypes, ImportBrowser.firefox.supportedTypes, "\(browser)")
+      XCTAssertEqual(browser.permissions(for: [.cookies, .history]), [], "\(browser)")
+      try fixture.makeFirefox(root: browser.dataDirectoryPath)
+      XCTAssertEqual(fixture.locator.profiles(for: browser).first?.name, "default-release", "\(browser)")
+      let payload = importer().read(browser: browser, profile: nil, types: [.history, .bookmarks, .cookies], now: now)
+      XCTAssertEqual(payload.succeeded, [.history, .bookmarks, .cookies], "\(browser): \(payload.failures)")
+      XCTAssertFalse(payload.history.isEmpty, "\(browser)")
+    }
+    XCTAssertTrue(fixture.locator.profiles(for: .firefox).isEmpty, "Firefox's own folder isn't theirs")
   }
 
   func testEdgeCookiesFromItsOwnDirectory() throws {
@@ -304,8 +350,10 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(workspace.tabs.map(\.displayInSideView), [false, false, false, false, false, true], "the split view's second page goes to the side")
     XCTAssertEqual(workspace.tabs.map(\.folderIsUnnamed), [false, false, false, true, false, false], "Group 1 is for Dew Agent to name")
     // Opera's unnamed groups are its automatic Tab Islands: no folder; a named island is one.
-    let opera = try XCTUnwrap(BrowserImporter.windowWorkspaces(browser: .opera, chromeWindows: windows).first)
-    XCTAssertEqual(opera.tabs.map(\.folders), [[], ["Research"], ["Research"], [], [], []])
+    for browser: ImportBrowser in [.opera, .operaGX] {
+      let opera = try XCTUnwrap(BrowserImporter.windowWorkspaces(browser: browser, chromeWindows: windows).first)
+      XCTAssertEqual(opera.tabs.map(\.folders), [[], ["Research"], ["Research"], [], [], []], "\(browser)")
+    }
   }
 
   /// Firefox 160's session: tab groups in `window.groups` (one unnamed) with `tab.groupId`, a split view by

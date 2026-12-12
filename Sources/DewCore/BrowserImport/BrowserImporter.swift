@@ -296,7 +296,7 @@ public struct BrowserImporter: Sendable {
   }
 
   /// Chromium windows: as above, and a tab group becomes a folder of its name, the second page of a split view the
-  /// side page beside the first. A window with a title (`titles`, Safari's named Tab Groups) keeps it. Opera makes
+  /// side page beside the first. A window with a title (`titles`, Safari's named Tab Groups) keeps it. Opera (GX too) makes
   /// unnamed groups by itself (Tab Islands, for pages opened from one another): those leave their pages loose.
   static func windowWorkspaces(browser: ImportBrowser, chromeWindows windows: [[ChromeSessionParser.Tab]],
                                titles: [String?] = []) -> [ImportedSessionWorkspace] {
@@ -307,7 +307,7 @@ public struct BrowserImporter: Sendable {
       let tabs = window.compactMap { tab -> ImportedSessionTab? in
         guard isImportableURL(tab.url), let url = URL(string: tab.url) else { return nil }
         let side = tab.split.map { !splitsSeen.insert($0).inserted } ?? false
-        let folder = browser == .opera && !tab.groupIsNamed ? nil : tab.group
+        let folder = browser.base == .opera && !tab.groupIsNamed ? nil : tab.group
         return ImportedSessionTab(url: url, title: tab.title.isEmpty ? nil : tab.title, pinned: tab.pinned,
                                   folders: folder.map { [$0] } ?? [], displayInSideView: side,
                                   folderIsUnnamed: folder != nil && !tab.groupIsNamed)

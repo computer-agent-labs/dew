@@ -153,6 +153,10 @@ final class TagShelvesTests: XCTestCase {
     XCTAssertEqual(titles(library, "Work"), ["Filed"])
     // SigmaOS is a source, but no import tagged pages with its name: a "SigmaOS" tag is a person's own, kept whole.
     XCTAssertNil(TagShelves.importBrowser(taggedAs: "sigmaos"))
+    // Nor a channel's or fork's: none of them tagged pages, so a "Chromium" or "Waterfox" tag is a person's own too.
+    XCTAssertEqual(TagShelves.importBrowser(taggedAs: "chrome"), .chrome)
+    XCTAssertNil(TagShelves.importBrowser(taggedAs: "Chromium"))
+    XCTAssertNil(TagShelves.importBrowser(taggedAs: "waterfox"))
   }
 
   /// An older import tagged a page in Bar › Work › Projects "Work" and "Projects"; a re-import since
