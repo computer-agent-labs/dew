@@ -541,6 +541,13 @@ final class ButtonCluster: NSView {
   /// The "…" shows for `fold`: something folded, or the project (`overflowProject`).
   private func hasMore(_ fold: ButtonFold) -> Bool { !fold.folded.isEmpty || overflowProject != nil }
 
+  /// On the right, exchange the trailing Side Page with the sidebar toggle. Keep custom ordering
+  /// and the editor's drop targets intact when Side Page is elsewhere or folded away.
+  var sidePageLeads = false { didSet { if sidePageLeads != oldValue { needsLayout = true } } }
+  var hasLeadingSidePage: Bool {
+    sidePageLeads && !state.editing && fitted?.fold.shown.last == .builtIn(.splitScreen) && folded.isEmpty
+  }
+
   /// The "…" goes just before this one when it shows (`SidebarRowFold`: a right sidebar's row beside the side page puts
   /// it before Lazy Search); at the end otherwise.
   var overflowBefore: ButtonLayout.Item? { didSet { if overflowBefore != oldValue { needsLayout = true } } }
@@ -1043,7 +1050,14 @@ final class ButtonCluster: NSView {
     if self.place == .topBar {
       let groups = BarButtons.groups(fold.shown)
       let scale = window?.backingScaleFactor ?? 2
-      for (g, group) in groups.enumerated() {
+      // The sidebar can be much wider than the buttons. Keep the middle controls beside the toggle,
+      // leaving the spare space after Side Page. The divider after Downloads stays in its original gap.
+      let leading = hasLeadingSidePage
+      if leading {
+        lay(.builtIn(.splitScreen))
+        x += max(0, bounds.width - sized.total) + gap
+      }
+      for (g, group) in groups.dropLast(leading ? 1 : 0).enumerated() {
         if g > 0 { x += gap }
         for item in group {
           lay(item)

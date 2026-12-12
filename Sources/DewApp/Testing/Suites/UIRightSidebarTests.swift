@@ -4,7 +4,7 @@
 import AppKit
 import DewCore
 
-/// The docked right sidebar holds the window controls at its outer edge and the toggle at its inner edge.
+/// The docked right sidebar holds the window controls at its outer edge and Side Page at its inner edge.
 /// A side page opens between the main page and the sidebar. A floating sidebar overlays the page from the right.
 extension UISuites {
   func addRightSidebarTests(_ s: E2ESuite) {
@@ -57,20 +57,20 @@ extension UISuites {
               !layer.isHidden else { return nil }
         return cluster.convert(layer.frame, to: nil)
       }
-      @MainActor func expectDownloadsDividerCentred(_ label: String) {
-        guard let dl = button("downloads"), let split = button("splitScreen") else {
-          ctx.expect(false, "\(label): downloads and splitScreen frames found for divider check")
+      @MainActor func expectDownloadsDividerCentred(_ label: String, before next: String = "splitScreen") {
+        guard let dl = button("downloads"), let following = button(next) else {
+          ctx.expect(false, "\(label): downloads and \(next) frames found for divider check")
           return
         }
         guard let div = downloadsDividerRect() else {
           ctx.expect(false, "\(label): Downloads separator layer is present and visible")
           return
         }
-        let gapCenter = (dl.maxX + split.minX) / 2
+        let gapCenter = (dl.maxX + following.minX) / 2
         ctx.expect(abs(div.width - 1) <= 0.5, "\(label): Downloads separator is 1 pt wide", NSStringFromRect(div))
-        ctx.expect(abs(div.midX - gapCenter) <= 0.5, "\(label): Downloads separator is centred in the 8 pt gap",
-                   String(format: "div midX %.1f vs gap centre %.1f (dl.maxX %.1f, split.minX %.1f)",
-                          div.midX, gapCenter, dl.maxX, split.minX))
+        ctx.expect(abs(div.midX - gapCenter) <= 0.5, "\(label): Downloads separator is centred in the gap",
+                   String(format: "div midX %.1f vs gap centre %.1f (dl.maxX %.1f, next.minX %.1f)",
+                          div.midX, gapCenter, dl.maxX, following.minX))
       }
       @MainActor func findHandle(_ view: NSView) -> SplitHandle? {
         if let handle = view as? SplitHandle { return handle }
@@ -91,10 +91,10 @@ extension UISuites {
         }
       }
       @MainActor func checkRightOrder(_ label: String, docked: Bool) {
-        let names = ["sidebarToggle", "focusMode", "downloads", "splitScreen", "dewAgent"]
+        let names = ["splitScreen", "focusMode", "downloads", "sidebarToggle", "dewAgent"]
         let frames = names.compactMap { name in button(name).map { (name, $0) } }
         let order = frames.sorted { $0.1.minX < $1.1.minX }.map { $0.0 }
-        ctx.expectEqual(order, names, "\(label): toggle, page controls, then Ask Dew")
+        ctx.expectEqual(order, names, "\(label): Side Page, Focus, Downloads, sidebar toggle, then Ask Dew")
         if let ask = button("dewAgent"), let light = button("trafficLights.close") {
           ctx.expect(ask.minX > content.bounds.midX, "\(label): Ask Dew is on the right")
           if docked {
@@ -106,7 +106,7 @@ extension UISuites {
         } else {
           ctx.expect(false, "\(label): Ask Dew and stoplights are both present")
         }
-        checkEvenSpacing(["focusMode", "downloads", "splitScreen"], label: label)
+        checkEvenSpacing(["focusMode", "downloads", "sidebarToggle"], label: label)
         ctx.expectEqual(symbol("splitScreen"), "panel.side.closed", "\(label): plus opens a side page")
         ctx.expectEqual(symbol("sidebarToggle"), docked ? "panel.right.open" : "panel.right.closed", "\(label): arrow follows sidebar state")
       }
@@ -140,15 +140,25 @@ extension UISuites {
       }
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c-right-placement-docked")
       checkRightOrder("right docked", docked: true)
-      expectDownloadsDividerCentred("right docked")
+      expectDownloadsDividerCentred("right docked", before: "sidebarToggle")
       ctx.expect(!handleShows(), "the closed Side Page handle leaves the right sidebar's divider free")
 
-      // In the band the toggle stays before the page controls, then Ask Dew at the far right.
+      app.layout.leftPanelWidth = Metrics.sidebarMinWidth
+      try await ctx.waitUntil("Side Page and the toggle both fit in the narrowest right sidebar", timeout: 3) {
+        guard let column = E2EViewFrames.frame("sidebar", in: w), let page = button("splitScreen"),
+              let toggle = button("sidebarToggle"), let ask = button("dewAgent") else { return false }
+        return abs(column.width - Metrics.sidebarMinWidth) < 0.5 && column.minX <= page.minX
+          && page.maxX < toggle.minX && toggle.maxX < ask.minX
+      }
+      app.layout.leftPanelWidth = Metrics.sidebarMaxWidth
+      try await ctx.waitUntil("page controls return at full width", timeout: 3) { button("downloads") != nil }
+
+      // The same order holds when the controls move onto the page band.
       app.setLeftPanel(showing: false, floating: true)
       await ctx.sleep(0.6)
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c-right-placement-hidden")
       checkRightOrder("right hidden", docked: false)
-      expectDownloadsDividerCentred("right hidden")
+      expectDownloadsDividerCentred("right hidden", before: "sidebarToggle")
       let hiddenCard = try ctx.unwrap(mainCard(), "page card with right sidebar hidden")
 
       // Floating right sidebar panel revealed by real right-edge hover: page buttons stay visible to the left of the

@@ -70,8 +70,8 @@ final class TopBar: NSView {
   private var panelWasShown = false
   /// The left segment's width as last laid out (its controls stay put while it leaves).
   private var laidLeftWidth: CGFloat = 0
-  /// A docked right sidebar keeps its toggle at its left and Ask Dew's row at its right end on the frame
-  /// (`topbar.dragStrip.sidebar`, 2026-12-07). Hidden, both sit inline at the right end of the page band.
+  /// On the right, the page controls precede the sidebar toggle and Ask Dew. When the column is hidden
+  /// the same controls sit inline at the right end of the page band.
   private let sidebarSegment = FlippedSegment()
   private let sidebarChrome = TopBarChromeNSView()
   private let sidebarFade = OpacityTransition()
@@ -989,23 +989,21 @@ final class TopBar: NSView {
     return (room >= pair + minimum ? pair : plate) + 2 * Self.actionGap(width) - Self.leftRowGap
   }
 
-  /// The right sidebar's header (docked column and floating panel): sidebar toggle at its left (`minX + rightToggleInset`),
-  /// Ask Dew's row ending at `trailingEdge` (before the stoplights on the right, or `minX + width - Metrics.appMargin` in full screen).
+  /// Docked, the toggle follows the page controls, just before Ask Dew or the stoplights.
+  /// Floating, the page controls are outside the panel and the toggle starts its header.
   static func placeRightSidebarHeader(toggle: TopBarButton, row: ButtonCluster, probe: NSView, minX: CGFloat, width: CGFloat,
                                       rowTop: CGFloat, trailingEdge: CGFloat? = nil,
-                                      reserveBeforeRow: CGFloat = 0, put: (NSView, CGRect) -> Void) {
+                                      reserveBeforeRow: CGFloat = 0, dockedGap: CGFloat? = nil, put: (NSView, CGRect) -> Void) {
     let rowHeight = Metrics.topBarRowHeight
     let toggleSize = buttonSize(toggle)
-    let toggleX = minX + rightToggleInset
-    put(toggle, CGRect(x: toggleX, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
-    let toggleEnd = toggleX + toggleSize.width
-    var end = toggleEnd
+    let start = minX + rightToggleInset
+    let rightEdge = trailingEdge ?? (minX + width - Metrics.appMargin)
+    let toggleEnd = start + toggleSize.width
     let showsRow = !row.state.items.isEmpty || row.state.editing
     let wasOverflow = row.showsOverflow
     row.showsOverflow = width >= wholeRowWidth
     row.isHidden = !showsRow
     if showsRow {
-      let rightEdge = trailingEdge ?? (minX + width - Metrics.appMargin)
       let room = max(0, rightEdge - toggleEnd - leftRowGap - reserveBeforeRow)
       let rowWidth = row.fit(room: max(0, room))
       let rowX = max(toggleEnd + leftRowGap, rightEdge - rowWidth)
@@ -1016,9 +1014,13 @@ final class TopBar: NSView {
         row.needsLayout = true
         row.layoutSubtreeIfNeeded()
       }
-      end = rowX + rowWidth
     }
-    probe.frame = CGRect(x: toggleX, y: rowTop, width: max(0, end - toggleX), height: rowHeight)
+    let toggleX = dockedGap.map { gap in
+      max(start, (showsRow ? row.frame.minX - gap : rightEdge) - toggleSize.width)
+    } ?? start
+    put(toggle, CGRect(x: toggleX, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
+    let end = showsRow ? row.frame.maxX : toggleX + toggleSize.width
+    probe.frame = CGRect(x: toggleX, y: rowTop, width: end - toggleX, height: rowHeight)
   }
 
   /// Hidden right sidebar's inline buttons on the page band: Ask Dew's row at the far right (`maxX`), with the sidebar
@@ -1246,7 +1248,8 @@ final class TopBar: NSView {
     // A cut left by a wipe that outlasted the arrival that turned it back goes once nothing moves it.
     leftSegment.settle()
     mainSegment.settle()
-    // A docked right sidebar puts the toggle at its left, controls left of Ask Dew, and stoplights at the outer top-right corner.
+    // The docked right sidebar keeps its stoplights at the outer top-right corner.
+    let actionGap = Self.actionGap(geometry.input.sidebarWidth) - ((Self.topBarButtonGap - 2) * crowded).rounded()
     sidebarSegment.frame = bounds
     if buttonsHome == .sidebar, let width = rightColumnWidth {
       let colMinX = bounds.width - width
@@ -1272,26 +1275,27 @@ final class TopBar: NSView {
       let reserve = actionReserve(width: width, room: rightEdge - colMinX - Self.rightToggleInset
         - Self.buttonSize(sidebarToggle).width - Self.leftRowGap)
       Self.placeRightSidebarHeader(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: colMinX, width: width,
-                                   rowTop: rowTop, trailingEdge: rightEdge, reserveBeforeRow: reserve, put: put)
+                                   rowTop: rowTop, trailingEdge: rightEdge, reserveBeforeRow: reserve, dockedGap: actionGap, put: put)
     }
+    rightCluster.sidePageLeads = onRight && !geometry.sidebarPanelShown && !heldUnderPanel
     if clusterHome != .inline {
       configureRightButtons(shown: s, showsMain: showsMain, ink: nil, look: nil, motion: layoutMotion)
       rightCluster.editable = true
       let width = geometry.input.sidebarWidth
       rightCluster.layoutMotion = layoutMotion
-      let rightEdge = s.fullScreen ? bounds.width - Metrics.appMargin : lights.frame.minX - rightLightsGap
-      let edge = onRight ? rightEdge : width - Metrics.appMargin
-      let gap = Self.actionGap(width) - ((Self.topBarButtonGap - 2) * crowded).rounded()
-      let end = sidebarRow.isHidden ? edge : sidebarRow.frame.minX - gap
-      let room = max(0, end - sidebarToggle.frame.maxX - gap)
-      // Keep plus/minus next to Ask Dew when the other actions no longer fit.
+      let start = onRight ? bounds.width - width + Self.rightToggleInset : sidebarToggle.frame.maxX + actionGap
+      let end = onRight ? sidebarToggle.frame.minX - min(actionGap, Self.topBarButtonGap)
+        : (sidebarRow.isHidden ? width - Metrics.appMargin : sidebarRow.frame.minX - actionGap)
+      let room = max(0, end - start)
+      // Keep Side Page visible when the other actions no longer fit.
       let pageOnly = !rightCluster.state.editing && rightCluster.state.items.contains(.builtIn(.splitScreen))
         && room < 2 * Metrics.topBarButtonMaxWidth + Self.topBarButtonGap
       rightCluster.showsOverflow = !pageOnly && width >= Self.wholeRowWidth
       let fitted = pageOnly ? rightCluster.show(ButtonFold(shown: [.builtIn(.splitScreen)], folded: [])) : rightCluster.fit(room: room)
       rightCluster.isHidden = !showsMain || fitted <= 0 || fitted > room
       if !rightCluster.isHidden {
-        put(rightCluster, CGRect(x: end - fitted, y: rowTop, width: fitted, height: rowHeight))
+        let x = rightCluster.hasLeadingSidePage ? start : end - fitted
+        put(rightCluster, CGRect(x: x, y: rowTop, width: end - x, height: rowHeight))
         rightCluster.layoutSubtreeIfNeeded()
       }
     }
@@ -1327,8 +1331,7 @@ final class TopBar: NSView {
     let sideInk = t.sideInk
     let sideLook = t.sideScheme?.appearance
     let split = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
-    // Before a docked right column, Focus and Side Page live in `sidebarSegment` left of Ask Dew; before a revealed
-    // floating right panel they stay to its left; collapsed on the right they sit between the sidebar toggle and Ask Dew.
+    // When the right sidebar floats, the page controls stay to the left of its panel.
     let floatingRightPanelMinX = onRight && geometry.sidebarPanelShown
       ? geometry.sidebarPanel.map { $0.minX - geometry.topBar.minX } : nil
     let inlineEnd = bounds.width - Self.edgeInset
@@ -1353,7 +1356,6 @@ final class TopBar: NSView {
       configureRightButtons(shown: s, showsMain: showsMain, ink: rightInk, look: rightLook, motion: layoutMotion)
     }
     inlineCovered = false
-    let inlineClusterBeforeAsk = buttonsHome == .inline && floatingRightPanelMinX == nil && showsMain && !heldUnderPanel && !inStrip
     if buttonsHome == .inline {
       sidebarToggle.isHidden = !showsMain
       inlineCovered = geometry.sidebarPanelShown || heldUnderPanel
@@ -1365,26 +1367,7 @@ final class TopBar: NSView {
       DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: inlineInk,
                           appearance: inlineLook ?? effectiveAppearance)
       sidebarRow.layoutMotion = layoutMotion
-      if inlineClusterBeforeAsk {
-        let showsRow = !sidebarRow.state.items.isEmpty || sidebarRow.state.editing
-        let wasOverflow = sidebarRow.showsOverflow
-        sidebarRow.showsOverflow = true
-        sidebarRow.isHidden = !showsRow
-        if showsRow {
-          let rowWidth = sidebarRow.fit(room: Self.bandRoom(savedWidth: s.savedSidebarWidth, fullScreen: s.fullScreen))
-          let rowX = inlineEnd - rowWidth
-          let nextFrame = CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight)
-          let sizeChanged = abs(sidebarRow.frame.width - nextFrame.width) > 0.5 || abs(sidebarRow.frame.height - nextFrame.height) > 0.5
-          put(sidebarRow, nextFrame)
-          if sizeChanged || sidebarRow.needsLayout || sidebarRow.layoutMotion != nil || wasOverflow != sidebarRow.showsOverflow {
-            sidebarRow.needsLayout = true
-            sidebarRow.layoutSubtreeIfNeeded()
-          }
-          end = rowX - Self.leftRowGap
-        } else {
-          end = inlineEnd
-        }
-      } else if showsMain, !heldUnderPanel {
+      if showsMain, !heldUnderPanel {
         let toggleX = Self.placeRightSidebarInline(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, maxX: inlineEnd,
                                                    bandRoom: Self.bandRoom(savedWidth: s.savedSidebarWidth, fullScreen: s.fullScreen),
                                                    rowTop: rowTop, put: put)
@@ -1413,10 +1396,9 @@ final class TopBar: NSView {
     let moveMainOverflowToSide = showsMain && split && mainPill.tab != nil && splitMainUsable + 0.5 < plate
     var splitSideStandalonePuzzle = showsMain && split && hasInstalledExt && (splitSideTab == nil || floatingCoversSide || (splitSideBandWidth < 2 * plate + Self.groupGap + Self.cardInset))
     let emptyWorkspacePuzzle = showsMain && !split && mainPill.tab == nil && hasInstalledExt && s.workspaceID != nil
-    let inlineToggleReserve: CGFloat = inlineClusterBeforeAsk ? Self.buttonSize(sidebarToggle).width + Self.topBarButtonGap : 0
     func reservedWidth(standalonePuzzle: Bool) -> CGFloat {
       let slots = (standalonePuzzle ? 1 : 0) + (moveMainOverflowToSide ? 1 : 0)
-      return (slots > 0 ? CGFloat(slots) * plate + CGFloat(slots - 1) * plateGap + Self.groupGap : 0) + inlineToggleReserve
+      return slots > 0 ? CGFloat(slots) * plate + CGFloat(slots - 1) * plateGap + Self.groupGap : 0
     }
     func clusterRoom(reserved: CGFloat) -> CGFloat {
       if split && !floatingCoversSide {
@@ -1435,7 +1417,7 @@ final class TopBar: NSView {
       let start = showsLeft ? leftWidth : 0
       let emptyPuzzleW: CGFloat = emptyWorkspacePuzzle ? (plate + Self.groupGap) : 0
       let minimum = mainPill.tab == nil ? emptyPuzzleW : (sidebarVisible ? Self.cardInset : 0) + Self.groupGap + s.mainPillMinimum + (split ? reserved : 0)
-      return end - start - minimum - (split ? 0 : inlineToggleReserve)
+      return end - start - minimum
     }
     // A docked strip on screen has them (`stripHoldsTopBarButtons`), or a docked right sidebar holds them beside Ask Dew.
     let noTrailingCluster = inStrip || clusterInSidebar
@@ -1450,7 +1432,7 @@ final class TopBar: NSView {
       // slot before `rightCluster` (refitting `rightCluster` in docked split, while `mainEnd`/`rowEnd` below clamp Main
       // clear of the standalone slot when a floating right panel narrows Side).
       if showsMain && split && !inStrip && hasInstalledExt && splitSideTab != nil && !splitSideStandalonePuzzle {
-        let sideAfterCluster = end - clusterWidth - inlineToggleReserve - (moveMainOverflowToSide ? plate + Self.groupGap : 0)
+        let sideAfterCluster = end - clusterWidth - (moveMainOverflowToSide ? plate + Self.groupGap : 0)
         if sideAfterCluster - Self.groupGap - splitSideStart + 0.5 < plate {
           splitSideStandalonePuzzle = true
           clusterWidth = rightCluster.fit(room: max(0, clusterRoom(reserved: reservedWidth(standalonePuzzle: true))))
@@ -1466,13 +1448,6 @@ final class TopBar: NSView {
           rightCluster.needsLayout = true
           rightCluster.layoutSubtreeIfNeeded()
         }
-      }
-      if inlineClusterBeforeAsk {
-        let toggleSize = Self.buttonSize(sidebarToggle)
-        let toggleX = right - (clusterWidth > 0 ? Self.topBarButtonGap : 0) - toggleSize.width
-        put(sidebarToggle, CGRect(x: toggleX, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
-        sidebarProbe.frame = CGRect(x: toggleX, y: rowTop, width: max(0, inlineEnd - toggleX), height: rowHeight)
-        right = toggleX
       }
     }
     if let panelMinX = floatingRightPanelMinX, showsMain, !noTrailingCluster, clusterWidth > 0 {
