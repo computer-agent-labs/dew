@@ -255,6 +255,17 @@ extension UISuites {
       ctx.expectEqual(app.undoStack.actions.map(\.title), ["Page moved"], "the move is all that is left to undo")
       env.run(.undoLastAction, keyboardShortcut: true)
       try await ctx.waitUntil("Undo takes the move back", timeout: 3) { b.workspace === home }
+
+      // A move whose page Dew closed since has nothing to put back: the same Undo passes over it and brings back the page
+      // marked as done before it.
+      app.actions.removeTab(a)
+      app.actions.moveTab(b, to: quick, inPlace: true)
+      app.actions.removeTab(b, userInitiated: false, canUndo: false)
+      try ctx.require(a.liveState.pendingDeletion && b.liveState.pendingDeletion, "a is marked as done, then b moved and closed by Dew")
+      env.run(.undoLastAction, keyboardShortcut: true)
+      try await ctx.waitUntil("one Undo brings a back", timeout: 3) { !a.liveState.pendingDeletion && home.tabs.contains(a) }
+      ctx.expect(b.liveState.pendingDeletion && !home.tabs.contains(b), "b stays gone", "b came back")
+      ctx.expect(app.undoStack.actions.isEmpty, "the one Undo took both steps", app.undoStack.actions.map(\.title).joined(separator: ", "))
     }
   }
 

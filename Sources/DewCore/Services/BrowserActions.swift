@@ -74,11 +74,14 @@ public final class BrowserActions {
   /// tour run never resurrect practice pages into a surviving regular workspace.
   @ObservationIgnored internal var practiceSweepGeneration = 0
   /// How many Undo steps found nothing to show and did nothing: a close's whose page is back already (picked from Recent
-  /// Pages since), a closed window's whose workspace is in front already or gone (`registerWindowClosed`). Undo
-  /// (`undoPassingOver`) and Reopen closed page pass over them to the step before. `closeUndosRun`: how many
-  /// closes' Undos did their work or refused it (Reopen closed page stops there).
+  /// Pages since), a closed window's whose workspace is in front already or gone (`registerWindowClosed`), a move's whose
+  /// page Dew marked done since or whose tour Playground was put away (`moveTab`). Undo (`undoPassingOver`) and Reopen
+  /// closed page pass over them to the step before. `closeUndosRun`: how many closes', moves' and folder moves' Undos did
+  /// their work or refused it (Undo and Reopen closed page stop there, whatever else in their batch was passed over).
   @ObservationIgnored public private(set) var undosPassedOver = 0
   @ObservationIgnored public private(set) var closeUndosRun = 0
+  /// An Undo step that did its work outside this file (a moved folder put back, `moveFolder`): the press ends with it.
+  func noteUndoRan() { closeUndosRun += 1 }
   public static let recentlyClosedLimit = 50
   /// The undo steps Reopen closed page looks for: a page (or a folder with its pages) marked as done, and a
   /// Peek closed (`TabRuntime`), which is a page the person just closed too.
@@ -1797,15 +1800,17 @@ public final class BrowserActions {
         hints.signal(.externalPageMovedToWorkspace)
       }
     }
+    // Nothing left to put back: the page marked done since with no Undo step of its own (closed by Dew, not the person),
+    // which stays gone rather than coming back flagged for deletion with no browser; or moved out of the tour's
+    // Playground, put away since, which doesn't come back (the page stays where it is).
+    let moveUndoIsDead: @MainActor () -> Bool = { [weak self] in
+      tab.liveState.pendingDeletion || (source.isPlayground && self?.library.contains(source) == false)
+    }
     // The page and its subpages, back by their neighbours in the source; both workspaces (it may restore the source).
     let undoMove: @MainActor () -> Void = { [weak self] in
       guard let self else { return }
-      // Marked done since with no Undo step of its own (closed by Dew, not the person): it stays gone, rather than coming
-      // back flagged for deletion with no browser.
-      if tab.liveState.pendingDeletion { return }
-      // Moved out of the tour's Playground, which was put away since: the page stays where it is, and the Playground
-      // doesn't come back.
-      if source.isPlayground, !self.library.contains(source) { return }
+      // Gone so while its question waited (the step itself passes over these, `moveUndoIsDead`).
+      if moveUndoIsDead() { return }
       // Not back across the private browsing boundary: a workspace it or a subpage is in turned private or normal since.
       // Subpages that went with it come back too, but not one marked done since: like the page, it stays gone.
       let movedChildren = children.filter { moved.contains($0) && !$0.liveState.pendingDeletion }
@@ -1869,8 +1874,13 @@ public final class BrowserActions {
     }
     fx.registerUndo(title: "Page moved", menuName: "Move Page", stack: stackUndo, scope: .pages([tab] + children, in: [source, target]),
                     undo: { [weak self] in
+      guard let self else { return }
+      // With nothing to put back, the step is passed over: the same Undo takes back the step before (`undoPassingOver`).
+      // (Edit ▸ Undo names the move, as it did when the step was made.)
+      if moveUndoIsDead() { self.undosPassedOver += 1; return }
+      self.closeUndosRun += 1
       // Back in its old workspace's cookies, a page with unsaved changes asks first: the Undo's pages in one question.
-      self?.askBeforeMoving(moved.filter { $0.workspace === target }, to: source, go: undoMove)
+      self.askBeforeMoving(moved.filter { $0.workspace === target }, to: source, go: undoMove)
     }, cleanup: nil)
     if !withFolder {
       // Several pages moved at once each show this toast, the next one taking the last one's place: it says "Opened

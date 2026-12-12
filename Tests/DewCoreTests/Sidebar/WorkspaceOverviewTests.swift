@@ -248,25 +248,59 @@ final class WorkspaceOverviewTests: XCTestCase {
   }
 
   func testAMovesUndoLeavesAPageMarkedDoneSinceWithNoUndoOfItsOwn() {
-    let a = tab("a"); let b = tab("b")
+    let a = tab("a"); let b = tab("b"); let x = tab("x")
     actions.goToTab(b)
+    _ = actions.removeTab(x)
     actions.moveTab(a, to: work, inPlace: true)
     actions.removeTab(a, userInitiated: false, canUndo: false)
-    XCTAssertTrue(a.liveState.pendingDeletion)
-    effects.performUndo()
+    XCTAssertTrue(a.liveState.pendingDeletion, "a marked done by Dew")
+    // The move has nothing left to put back: it's passed over, and the same press takes back the step before.
+    XCTAssertEqual(undo(), ["Page moved", "Marked as done"])
     XCTAssertFalse(home.tabs.contains(a), "not back in its old workspace, flagged for deletion")
-    XCTAssertEqual(home.tabs.map { $0.title ?? "" }, ["b"])
-    XCTAssertTrue(home.primaryTab === b)
+    XCTAssertEqual(home.tabs.map { $0.title ?? "" }, ["b", "x"], "the page closed before the move is back")
+    XCTAssertTrue(home.primaryTab === x, "and shown, as a close's Undo goes to its page")
 
-    // A subpage that moved with its page and was marked done since stays gone; its page comes back without it.
+    // A subpage that moved with its page and was marked done since stays gone; its page comes back without it, and that
+    // press ends there.
+    let y = tab("y")
+    _ = actions.removeTab(y)
     let c = tab("c"); let sub = tab("sub", parent: c)
     actions.moveTab(c, to: work, inPlace: true)
     actions.removeTab(sub, userInitiated: false, canUndo: false)
-    XCTAssertTrue(sub.liveState.pendingDeletion)
-    effects.performUndo()
-    XCTAssertEqual(home.tabs.map { $0.title ?? "" }, ["b", "c"], "the page back, the subpage marked done since stays gone")
+    XCTAssertTrue(sub.liveState.pendingDeletion, "sub marked done by Dew")
+    XCTAssertEqual(undo(), ["Page moved"])
+    XCTAssertEqual(home.tabs.map { $0.title ?? "" }, ["b", "x", "c"], "the page back, the subpage marked done since stays gone")
     XCTAssertFalse(home.tabs.contains(sub))
+    XCTAssertTrue(y.liveState.pendingDeletion, "the close before the move waits for the next press")
+
+    XCTAssertEqual(undo(), ["Marked as done"])
+    XCTAssertFalse(y.liveState.pendingDeletion)
+
+    // A folder moved whose pages Dew closed since: the folder itself goes back, and that press ends there.
+    let z = tab("z")
+    _ = actions.removeTab(z)
+    let f1 = tab("f1")
+    guard case .folder(let folder) = actions.group([f1]) else { return XCTFail("a folder made") }
+    XCTAssertTrue(actions.moveFolder(folder, to: work))
+    actions.removeTab(f1, userInitiated: false, canUndo: false)
+    XCTAssertTrue(f1.liveState.pendingDeletion, "f1 marked done by Dew")
+    XCTAssertEqual(undo(), ["Folder moved"])
+    XCTAssertTrue(folder.workspace === home, "the folder back in its workspace")
+    XCTAssertTrue(z.liveState.pendingDeletion, "the close before the move waits for the next press")
+    while !actions.undoPassingOver({ effects.performUndo() }).isEmpty {}
+
+    // Only steps with nothing to put back: the press passes over them all and ends with the stack, nothing else changing.
+    let d = tab("d")
+    actions.moveTab(d, to: work, inPlace: true)
+    actions.removeTab(d, userInitiated: false, canUndo: false)
+    let before = home.tabs.map { $0.title ?? "" }
+    XCTAssertEqual(undo(), ["Page moved"])
+    XCTAssertEqual(undo(), [], "nothing left")
+    XCTAssertEqual(home.tabs.map { $0.title ?? "" }, before)
+    XCTAssertFalse(home.tabs.contains(d))
   }
+
+  private func undo() -> [String] { actions.undoPassingOver { effects.performUndo() } }
 
   func testTheShownPageMovedInPlaceIsNotFollowedAndItsUndoPutsThePanesRight() {
     let a = tab("a"); let b = tab("b")

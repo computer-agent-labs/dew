@@ -535,6 +535,8 @@ extension BrowserActions {
       // Moved out of the tour's Playground, which was put away since: it stays where it is (its pages do too). An
       // incognito workspace that closed once empty comes back with its pages' steps, right after this one.
       if source.isPlayground, !self.library.contains(source) { return }
+      // The folder goes back, so the press ends here even when Dew closed all its pages since (their steps pass over).
+      self.noteUndoRan()
       folder.undoWorkspaceMembershipChange(in: source, restoring: previousMembership, ifCurrent: movedMembership) {
         if folder.workspace !== source {
           folder.workspace?.removeFolder(folder)
