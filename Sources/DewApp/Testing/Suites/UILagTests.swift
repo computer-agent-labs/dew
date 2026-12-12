@@ -806,8 +806,9 @@ extension UISuites {
         let content = frames.compactMap { E2EScreenSampler.mean(of: $0.image, part: body, of: rect, at: $0.time) }
         let white = (controls + content).filter { min($0.r, $0.g, $0.b) > 190 }.count
         let missing = controls.filter { $0.g - max($0.r, $0.b) < 50 }.count
-        ctx.log("Divider paint \(dx) steps \(probe.cardSteps), resizes \(probe.resizes), frames \(controls.count), white \(white), missing controls \(missing)")
-        ctx.expect(probe.cardSteps > 1 && controls.count > 5, "sampled a moving page")
+        ctx.log("Divider paint \(dx) steps \(probe.cardSteps), resizes \(probe.resizes), frames \(controls.count), white \(white), missing controls \(missing), overhang \(probe.widestOverhang)")
+        ctx.expect(probe.cardSteps > 1 && controls.count > 5 && content.count == controls.count, "sampled a moving page")
+        ctx.expect(probe.widestOverhang <= 12, "no large jump in page width on release")
         ctx.expect(white == 0, "no white flash while resizing")
         ctx.expect(missing == 0, "fixed controls follow the visible right edge")
       }
@@ -849,8 +850,10 @@ extension UISuites {
         ctx.expect(tail < 60, "the pages stop changing with the pointer (no spring after the last step)", String(format: "%.0f ms", tail))
         ctx.expect(mainProbe.worstGap <= 0.5 && sideProbe.worstGap <= 0.5, "both pages cover their cards on every frame")
         ctx.expect(mainProbe.cardSteps > 1 && sideProbe.cardSteps > 1, "both cards follow the pointer while dragging")
-        ctx.expect(mainProbe.resizes <= 3 && sideProbe.resizes <= 3, "an 80 pt drag fits within one live resize reserve",
-                   "\(mainProbe.resizes) / \(sideProbe.resizes) resizes")
+        ctx.expect(mainProbe.widestOverhang <= 12 && sideProbe.widestOverhang <= 12, "neither page crops its trailing controls",
+                   "\(mainProbe.widestOverhang) / \(sideProbe.widestOverhang) pt")
+        ctx.expect(mainProbe.resizes <= mainProbe.cardSteps + 1 && sideProbe.resizes <= sideProbe.cardSteps + 1,
+                   "at most one resize per card step and one final fit")
         ctx.expect((w as? MainWindow)?.isResizingDivider == false, "release ends live divider resizing")
         ctx.expect(LagPage.fits(main.view) && LagPage.fits(side), "settled, both pages are their cards' size", "\(LagPage.describe(main.view)); \(LagPage.describe(side))")
         mainProbe.reset(); sideProbe.reset()
@@ -1003,6 +1006,8 @@ extension UISuites {
   private(set) var cardSteps = 0
   /// Passes in which the page stuck out past its card's right or bottom edge (clipped: hidden, not blank).
   private(set) var overhangs = 0
+  /// A width held beyond the visible area hides controls pinned to the right until release.
+  private(set) var widestOverhang: CGFloat = 0
   private var lastSize: CGSize?
   private var lastCard: CGRect?
   private var observer: CFRunLoopObserver?
@@ -1044,7 +1049,7 @@ extension UISuites {
     setAt = now
   }
 
-  func reset() { samples = 0; resizes = 0; worstGap = 0; lastChange = 0; shortestShrinkGap = nil; setAt = nil; setSize = page.frame.size; cardSteps = 0; overhangs = 0 }
+  func reset() { samples = 0; resizes = 0; worstGap = 0; lastChange = 0; shortestShrinkGap = nil; setAt = nil; setSize = page.frame.size; cardSteps = 0; overhangs = 0; widestOverhang = 0 }
 
   private func sample() {
     guard let container = page.superview else { return }
@@ -1056,6 +1061,7 @@ extension UISuites {
     if let lastCard, lastCard != card { cardSteps += 1 }
     lastCard = card
     worstGap = max(worstGap, container.bounds.width - page.frame.maxX, container.bounds.height - page.frame.maxY)
+    widestOverhang = max(widestOverhang, page.frame.maxX - container.bounds.width)
     if page.frame.maxX > container.bounds.width + 1 || page.frame.maxY > container.bounds.height + 1 { overhangs += 1 }
   }
 }
