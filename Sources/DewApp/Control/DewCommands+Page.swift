@@ -65,8 +65,12 @@ extension DewCommands {
         + '[role=button], [role=link], [role=checkbox], [role=radio], [role=tab], [role=menuitem], [role=option], '
         + '[role=switch], [role=combobox], [role=textbox], [role=searchbox], [onclick], [tabindex]:not([tabindex="-1"])';
       const out = [], chosen = new Set(), active = deepActive();
-      for (const el of document.querySelectorAll(selector)) {
+      for (const el of document.querySelectorAll(selector + ', ' + CALENDAR_SELECTOR)) {
         if (el.tagName === 'INPUT' && el.type === 'hidden') continue;
+        // A calendar's cell (`calendarRole`), as the snapshot lists it: one that only matched as a cell, and isn't one, isn't listed.
+        const calendar = CONTROL_ROLES.has(roleOf(el)) ? '' : calendarRole(el);
+        // A grid cell that isn't a calendar's control (disabled, holding its own control) isn't one here either.
+        if (!calendar && (roleOf(el) === 'gridcell' || !el.matches(selector))) continue;
         let r = el.getBoundingClientRect();
         const style = getComputedStyle(el);
         if (checkable(el) && unseen(el, style, r)) {
@@ -90,11 +94,11 @@ extension DewCommands {
           if (nested) continue;
         }
         chosen.add(el);
-        const role = roleOf(el) || 'clickable';
+        const role = listedRole(el);
         // Past this call's range of numbers (`DewRefBook`): not listed, as it couldn't be used.
         const ref = refOf(el);
         if (ref === undefined) continue;
-        const item = { ref, role, name: nameOf(el, role), x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2),
+        const item = { ref, role, name: nameOf(el, calendar ? roleOf(el) : role), x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2),
                        width: Math.round(r.width), height: Math.round(r.height), onScreen };
         if (el.tagName === 'A' && el.href) item.href = el.href;
         const value = valueOf(el, role);
@@ -102,6 +106,7 @@ extension DewCommands {
         const options = optionsOf(el, role);
         if (options) { item.options = options.opts.map(o => o.t); if (options.more) item.moreOptions = options.more; }
         const states = statesOf(el, active);
+        if (calendar) calendarStates(el, states);
         if (states.length) item.states = states;
         if (states.includes('disabled')) item.disabled = true;
         if (states.includes('checked')) item.checked = true;
@@ -976,42 +981,6 @@ extension DewCommands {
     }
   }
 
-  func type(_ args: DewArguments) async throws -> Output {
-    guard let text = args.rest(from: 0) else { throw Failure("usage: dew type <text> [--into <@n | css>]", code: 2) }
-    let output = Output("typed \(text.count) characters" + (args.has("submit") ? " and pressed Return" : ""), data: ["typed": text.count])
-    return try await pageInput(args) { [self] browser, page, progress in
-      if let into = args[option: "into"] {
-        let point = try await point(of: into, in: browser, page: page)
-        await showTarget(.type, at: point, in: browser, page: page)
-        let base: [String: any Sendable] = ["x": point.x, "y": point.y, "button": "left", "clickCount": 1]
-        if into.hasPrefix("@"), let n = Int(into.dropFirst()) {
-          // A ref is checked last, right before its press (the checks `send` makes come first): still there, reached
-          // at its point, and reading as it did when it was given, so a field the page reused isn't typed into.
-          try await refuseExtensionFrame(atX: point.x, y: point.y, in: browser)
-          try await startSettleWatch(progress)
-          try await checkRefReading(n, at: point, page: page, browser: browser)
-          try Task.checkCancellation()
-          try refuseUnderErrorCard(browser)
-          progress.started = true
-          try refuseMovedPage(browser)
-          _ = try await browser.devToolsMethod("Input.dispatchMouseEvent", params: base.merging(["type": "mousePressed"]) { $1 })
-        } else {
-          try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mousePressed"]) { $1 }, progress: progress)
-        }
-        try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mouseReleased"]) { $1 }, progress: progress)
-      } else {
-        await showTarget(.type, focus: true, in: browser, page: page)
-      }
-      if !args.has("submit") { progress.output = output }
-      try await send(browser, "Input.insertText", ["text": text], progress: progress)
-      if args.has("submit") {
-        progress.output = output
-        try await sendKey(DewKeys.parse("return")!, to: browser, progress: progress)
-      }
-      return output
-    }
-  }
-
   func key(_ args: DewArguments) async throws -> Output {
     guard let text = args.rest(from: 0) else { throw Failure("usage: dew key <keys> (enter, escape, tab, cmd+a, down)", code: 2) }
     // Several keys in one go: "down down enter".
@@ -1047,26 +1016,26 @@ extension DewCommands {
     if m.contains(.control) { modifiers |= 2 }
     if m.contains(.command) { modifiers |= 4 }
     if m.contains(.shift) { modifiers |= 8 }
-    var key: String, code: String, keyCode: Int, text: String?
+    var key: String, code: String, keyCode: Int, nativeKeyCode: Int, text: String?
     if let entry = named[shortcut.key] {
       (key, code, keyCode, text) = entry
+      nativeKeyCode = keyCode
     } else {
-      let character = String(shortcut.key.character)
-      key = m.contains(.shift) ? character.uppercased() : character
-      let upper = character.uppercased()
-      if let scalar = upper.unicodeScalars.first, upper.count == 1, ("A"..."Z").contains(upper) {
-        code = "Key\(upper)"; keyCode = Int(scalar.value)
-      } else if let digit = Int(character) {
-        code = "Digit\(digit)"; keyCode = 48 + digit
+      // A character: the US key that types it (`DewTyping.stroke`), Shift turning "1" into "!" as on the keyboard. Never
+      // the character's own code: "." as 46 is Delete to the page, "-" as 45 Insert, "(" as 40 the down arrow.
+      let character = m.contains(.shift) ? DewTyping.shifted(shortcut.key.character) : shortcut.key.character
+      if let stroke = DewTyping.stroke(for: character) {
+        (key, code, keyCode, nativeKeyCode) = (stroke.key, stroke.code, stroke.windowsVirtualKeyCode, stroke.nativeVirtualKeyCode)
+        if stroke.shift { modifiers |= 8 }
       } else {
-        code = ""; keyCode = Int(character.unicodeScalars.first?.value ?? 0)
+        (key, code, keyCode, nativeKeyCode) = (String(character), "", 0, 0)
       }
       text = key
     }
     // ⌘ / ⌃ combinations type nothing.
     if m.contains(.command) || m.contains(.control) { text = nil }
     var down: [String: any Sendable] = ["type": text == nil ? "rawKeyDown" : "keyDown", "modifiers": modifiers, "key": key, "code": code,
-                                        "windowsVirtualKeyCode": keyCode, "nativeVirtualKeyCode": keyCode]
+                                        "windowsVirtualKeyCode": keyCode, "nativeVirtualKeyCode": nativeKeyCode]
     if let text { down["text"] = text; down["unmodifiedText"] = text }
     if m == .command, let command = ["a": "selectAll", "c": "copy", "x": "cut", "v": "paste", "z": "undo"][String(shortcut.key.character)] {
       down["commands"] = [command]
@@ -1075,7 +1044,7 @@ extension DewCommands {
     }
     try await send(browser, "Input.dispatchKeyEvent", down, progress: progress)
     try await send(browser, "Input.dispatchKeyEvent", ["type": "keyUp", "modifiers": modifiers, "key": key, "code": code,
-                                                       "windowsVirtualKeyCode": keyCode, "nativeVirtualKeyCode": keyCode], progress: progress)
+                                                       "windowsVirtualKeyCode": keyCode, "nativeVirtualKeyCode": nativeKeyCode], progress: progress)
   }
 
   func scroll(_ args: DewArguments) async throws -> Output {

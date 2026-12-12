@@ -195,6 +195,9 @@ public enum DewAgentGuide {
       command says `new page`, look again (`\(reread)`), and split a `dew batch` at a step that \
       changes the page, then read again. A ref that no longer reads as it did is refused, with nothing done. After \
       connecting to a Dew that started again, look again.
+      - `dew type` types at the caret, keeping what's there: clear a filled-in field first (`dew key cmd+a`, then type). \
+      It says whether the field took the text (accepted, unchanged, modified by the page, unverified). A date or time \
+      field takes its value as `2026-11-29` or `14:30`, never through its picker; a calendar's days have refs to click.
       4. Wait: \(wait)
       5. Check: `dew text`, `dew tab` (title and URL), or a screenshot.
       \(yourPages)
@@ -261,7 +264,7 @@ public enum DewAgentGuide {
       Each tool is a command of the Dew browser, the person's own (their sign-ins are there; don't buy, send, post or \
       delete what they didn't ask for). The loop: open (args: [url], wait: true) → \(features.reader) (elements numbers \
       what can be clicked or typed into: @3) → click (args: ["@3"], wait: true when it loads a page) or type (args: \
-      [text], into: "@2") → text or screenshot to check. Refs count up across pages and never restart at @1: use the \
+      [text], into: "@2"; it types at the caret and says whether the field took it; a date field takes 2026-11-29) → text or screenshot to check. Refs count up across pages and never restart at @1: use the \
       numbers printed beside the controls (firstRef in json is the lowest shown); when an answer says new page \
       (newDocument), look again before using a number, and split a batch at a step that changes the page. \(features.sessions ? "You work in your own chat in Dew's Agents, apart from the person's pages: open opens pages there, never switching the person's window (go on one of your pages takes the person to it: only when they asked to see it), and page tools work on your page in front unless given tab (a number from tabs, or an id from open with json: true). Until you have a page, reading tools read the person's page in front. " : "Page tools work on the active page unless given tab (a number from tabs, or an id from open with json: true). ")\
       \(features.inPlace ? "The person's pages are theirs to change: a tool that would change one (click, type, key, press, select, scroll, js, navigate, reload) acts on a copy of it in your chat (same address and sign-ins) and says so with the copy's id; the person's page's id still reads theirs, so use the copy's id (or no tab) from then on, and look again before using @numbers. back and forward on their page are refused until you have a copy. in_place: true acts on the person's page itself: only when they asked you to work in that page, or the work needs what only it has (a half-filled form, a checkout step). " : "")\

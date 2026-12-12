@@ -141,7 +141,7 @@ extension DewCommands {
 
   /// What a ref's node reads as now, the way the snapshot listed it (`roleOf(el) || 'clickable'`, `nameOf`): JS, `el`
   /// the node. Never a value: a name comes from labels and text, with masked text as ••••.
-  static let readingOf = "({ role: roleOf(el) || 'clickable', name: nameOf(el, roleOf(el)) })"
+  static let readingOf = "({ role: listedRole(el), name: nameOf(el, roleOf(el)) })"
 
   /// A card number in a field the page doesn't mark with `autocomplete`: by the field's name or id (card / cc number,
   /// credit card), or by its value (13 to 19 digits that pass the Luhn check). Shared by the snapshot's and `dew picked`'s
@@ -231,6 +231,31 @@ extension DewCommands {
       }
       if (el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)) return 'textbox';
       return '';
+    };
+    // A calendar's own controls, which pages draw as table cells with no role a control has: a grid cell that shows it
+    // takes input (it can take focus, says whether it's picked, or shows a pointer), and bootstrap-datepicker's days,
+    // months, years, arrows and title switch in its popup (it gives them no role, and a pointer only on hover). Never one
+    // that's off (disabled, inert), or one holding a control of its own, which is listed instead. Its role: `gridcell`, or
+    // `button` for an arrow or the switch; '' when it isn't one. A plain or positioned table stays text.
+    const CALENDAR_CELLS = 'td.day, th.prev, th.next, th.datepicker-switch, span.month, span.year, span.decade, span.century';
+    const CALENDAR_SELECTOR = '[role=gridcell], ' + CALENDAR_CELLS.split(', ').map(c => '.datepicker ' + c).join(', ');
+    const calendarRole = (el, style) => {
+      const gridcell = roleOf(el) === 'gridcell';
+      const bootstrap = !gridcell && !!el.closest && el.matches(CALENDAR_CELLS) && !!el.closest('.datepicker');
+      if (!gridcell && !bootstrap) return '';
+      if (el.matches('.disabled, :disabled') || el.getAttribute('aria-disabled') === 'true' || el.closest('[inert], [aria-disabled="true"]')) return '';
+      if (el.querySelector('a[href], button, input, select, textarea, [role=button], [role=link], [contenteditable=""], [contenteditable="true"], [tabindex]:not([tabindex="-1"])')) return '';
+      if (gridcell && !el.hasAttribute('tabindex') && !el.hasAttribute('aria-selected') && (style || styleOf(el)).cursor !== 'pointer') return '';
+      return bootstrap && el.tagName === 'TH' ? 'button' : 'gridcell';
+    };
+    // The role a control is listed with (the snapshot's, `dew elements`'): a calendar cell's, else its own, else clickable.
+    const listedRole = (el, style) => { const role = roleOf(el); return (CONTROL_ROLES.has(role) ? '' : calendarRole(el, style)) || role || 'clickable'; };
+    // What a calendar cell shows beyond its number: picked, today, or a day of the month before or after.
+    const calendarStates = (el, states) => {
+      if (el.classList.contains('active') && !states.includes('selected')) states.push('selected');
+      if (el.classList.contains('today')) states.push('today');
+      if (el.tagName === 'TD' && (el.classList.contains('old') || el.classList.contains('new'))) states.push('other month');
+      return states;
     };
     // Controls that say what they hold when they're inside a label naming something else.
     const EMBEDDED = 'select, textarea, input, [role=listbox], [role=combobox], [role=textbox], [role=searchbox], [role=slider], [role=spinbutton]';
@@ -353,6 +378,14 @@ extension DewCommands {
     const landsOn = (hit, el) => {
       if (!hit) return false;
       if (composedContains(el, hit) || hit.control === el) return true;
+      // Inside `el` when it's a frame Dew can see into (an editor's frame): the press reaches it. Not a frame held by `el`:
+      // what lands in the frame stays in the frame's document.
+      for (let w = hit.ownerDocument.defaultView, i = 0; w && w !== el.ownerDocument.defaultView && i < 20; i++) {
+        const fe = w.frameElement;
+        if (!fe) break;
+        if (fe === el) return true;
+        w = fe.ownerDocument.defaultView;
+      }
       const label = hit.closest ? hit.closest('label') : null;
       if (!label || label.control !== el) return false;
       const other = hit.closest('a[href], button, input, select, textarea, [role=button], [role=link]');
@@ -662,16 +695,18 @@ extension DewCommands {
           return;
         }
         const role = roleOf(el);
-        const generic = !role && tag !== 'LABEL' && tag !== 'BODY' && tag !== 'HTML' &&
+        const calendar = CONTROL_ROLES.has(role) ? '' : calendarRole(el, style);
+        const generic = !role && !calendar && tag !== 'LABEL' && tag !== 'BODY' && tag !== 'HTML' &&
           (el.hasAttribute('onclick') || (el.tabIndex >= 0 && el.hasAttribute('tabindex')) || (pointer && !c.pointer));
-        const control = !(tag === 'INPUT' && el.type === 'hidden') && (CONTROL_ROLES.has(role) || generic);
+        const control = !(tag === 'INPUT' && el.type === 'hidden') && (CONTROL_ROLES.has(role) || generic || !!calendar);
         const next = { depth: c.depth, clip: c.clip, ox: c.ox, oy: c.oy, mode: c.mode, textShows: shows, pointer, masked: maskedStyle(style) };
         if (control) {
           // Listed already by its label (a checkbox after it that a click at its own box doesn't reach): not twice.
           if (shows && !listed.has(el)) {
             flush();
             if (el.ownerDocument === document) topControls++;
-            const item = { k: 'c', d: c.depth, ref: refOf(el), role: role || 'clickable', name: nameOf(el, role), st: statesOf(el, active) };
+            const item = { k: 'c', d: c.depth, ref: refOf(el), role: calendar || role || 'clickable', name: nameOf(el, role), st: statesOf(el, active) };
+            if (calendar) calendarStates(el, item.st);
             const value = valueOf(el, role);
             if (value !== undefined) item.value = value;
             const options = optionsOf(el, role);
