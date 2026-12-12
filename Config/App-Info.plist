@@ -19,6 +19,8 @@
 	<key>LSEnvironment</key><dict><key>MallocNanoZone</key><string>0</string></dict>
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>NSPrincipalClass</key><string>DewApplication</string>
+	<!-- The Dock tile while Dew is closed: the picked app icon (Sources/DewDockTile). -->
+	<key>NSDockTilePlugIn</key><string>DewDockTile.docktileplugin</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 	<!-- AppleScript (Sources/DewApp/Resources/Dew.sdef). -->
 	<key>NSAppleScriptEnabled</key><true/>

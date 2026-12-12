@@ -696,8 +696,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
       }
       // The Mac's pick of Dew's icon: the in-app logo now (it can be in the first picture: the sign-in and setup cards), the
-      // Dock's after the first frame.
-      if firstLaunch { AppIconController.shared.start(defaults: machineDefaults) { later.service("services.dockIcon", $0) } }
+      // Dock's and Finder's after the first frame. A test run, and a launch on a profile of its own, leave the app's
+      // bundle as it is (`writesBundleIcon`).
+      if firstLaunch {
+        AppIconController.shared.writesBundleIcon = options.e2eSuite == nil && options.userDataDirectory == nil
+        AppIconController.shared.start(defaults: machineDefaults) { later.service("services.dockIcon", $0) }
+      }
       LaunchMarks.mark("appIcon.started")
       // "Dew is here" on Dew's windows in Mission Control (grouping off), with this account data's windows, while its
       // switch in Settings is on (off by default).

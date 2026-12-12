@@ -276,6 +276,9 @@ targets:
       # The `dew` command line tool, copied to Contents/Helpers by scripts/embed-cef.sh.
       - target: DewCLI
         embed: false
+      # The Dock tile plug-in, copied to Contents/PlugIns by scripts/embed-cef.sh.
+      - target: DewDockTile
+        embed: false
     settings:
       base:
         PRODUCT_NAME: $(DEW_APP_NAME)
@@ -295,6 +298,17 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: "$(DEW_APP_ICON_FOR_BUILD_$(CURRENT_PROJECT_VERSION):default=AppIcon)"
         LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/../Frameworks"]
         VALIDATE_PRODUCT: NO
+    # A build over an app that put the picked icon on its own bundle for Finder (`AppIconController`, `Icon\r` and the
+    # bundle's Finder info) would fail to sign: codesign takes no Finder info on a bundle. The picture goes first; the
+    # app puts it back at its next launch.
+    preBuildScripts:
+      - name: Clear the app's Finder icon
+        basedOnDependencyAnalysis: false
+        script: |
+          app="$TARGET_BUILD_DIR/$WRAPPER_NAME"
+          [ -d "$app" ] || exit 0
+          rm -f "$app/$(printf 'Icon\r')"
+          xattr -d com.apple.FinderInfo "$app" 2>/dev/null || true
     # DewAppVariant = appkit: older release tooling signs a build only when its Info.plist carries this mark; nothing
     # else reads it. It goes once that tooling no longer runs. Run after the Info.plist is written and before the app is
     # signed, so the signature covers it.
@@ -346,6 +360,23 @@ targets:
         SWIFT_INCLUDE_PATHS: $(inherited) $(CONFIGURATION_TEMP_DIR)/Dew.build/Objects-normal/$(CURRENT_ARCH)
         LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@loader_path/../../../../MacOS", "@loader_path/../../../../Frameworks"]
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION) $(DEW_E2E_CONDITION) DEW_HARNESS_BUNDLE
+
+  # Dew's Dock tile while Dew is closed (Sources/DewDockTile): the Dock loads it from Contents/PlugIns (the app's
+  # NSDockTilePlugIn) into a helper process of its own, so it's AppKit and Foundation only, none of the app's code.
+  # scripts/embed-cef.sh copies it in and signs it before the app; packaging signs it as the app's other nested code.
+  DewDockTile:
+    type: bundle
+    platform: macOS
+    sources:
+      - path: Sources/DewDockTile
+    settings:
+      base:
+        PRODUCT_NAME: DewDockTile
+        PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.docktile
+        WRAPPER_EXTENSION: docktileplugin
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSPrincipalClass: DewDockTilePlugIn
+        SKIP_INSTALL: YES
 
   Dew Helper:
     templates: [CEFHelper]
@@ -453,7 +484,7 @@ targets:
 
 aggregateTargets:
   Dew Package:
-    targets: [Dew, DewHarness]
+    targets: [Dew, DewHarness, DewDockTile]
     buildScripts:
       # Dew's Acknowledgements page (dew://acknowledgements): the licences of what ships, read at every build from the
       # CEF it links, the resolved Swift packages and Licenses (scripts/generate-acknowledgements.py). Before
@@ -483,6 +514,7 @@ schemes:
         Dew Package: all
         Dew: all
         DewHarness: all
+        DewDockTile: all
         DewCoreTests: [test]
         DewEngineTests: [test]
     run:

@@ -202,6 +202,12 @@ else
   rm -rf "$HARNESS"
   rmdir "${HARNESS:h}" 2>/dev/null || true
 fi
+# The Dock tile plug-in (project.yml's DewDockTile), in Contents/PlugIns where the app's NSDockTilePlugIn names it. Every
+# build has it. Signed before the app, whose signature covers it.
+DOCK_TILE="$APP/Contents/PlugIns/DewDockTile.docktileplugin"
+mkdir -p "${DOCK_TILE:h}"
+rsync -a --delete "$PRODUCTS/DewDockTile.docktileplugin/" "$DOCK_TILE/"
+codesign --force --sign "$IDENTITY" --timestamp=none "$DOCK_TILE" >/dev/null
 if [[ -f "$APP/Contents/MacOS/Dew.debug.dylib" ]]; then
   codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/MacOS/Dew.debug.dylib" >/dev/null
 fi

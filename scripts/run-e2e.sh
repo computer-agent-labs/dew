@@ -161,6 +161,10 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
     sidebar-stuck-relaunch)
       PHASES=("sidebar-stuck-relaunch-seed:1" "sidebar-stuck-relaunch-1:0" "sidebar-stuck-relaunch-2:0" "sidebar-stuck-relaunch-3:0") ;;
     webkit-store-relaunch) PHASES=("webkit-store-write:1" "webkit-store-delete:0") ;;   # WebKitStoreRelaunchE2ESuites
+    app-icon-relaunch) PHASES=("app-icon-pick:1" "app-icon-kept:0") ;;   # AppIconE2ESuites
+    app-icon-relaunch-accounts)   # the same with account data, as for its users
+      PHASES=("app-icon-pick:1" "app-icon-kept:0")
+      PHASE_EXTRA=(app-icon-pick "--account-data" app-icon-kept "--account-data") ;;
     media-merge-relaunch)   # MediaMergeRelaunchE2ESuites: the engine notes camera / microphone origins with an account open
       PHASES=("media-merge-seed:1" "media-merge-verify:0")
       PHASE_EXTRA=(media-merge-seed "--account-data" media-merge-verify "--account-data") ;;

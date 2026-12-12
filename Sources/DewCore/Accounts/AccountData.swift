@@ -932,14 +932,17 @@ public enum MachineSettings {
   public static let permissionResumeKey = "permissionGuide.resume"
   /// The Dock icon picked in Settings › App icon (`AppIconController`): the Mac's, whoever is signed in.
   public static let appIconKey = "appIcon"
+  /// The picture Dew put on its own bundle for Finder and Spotlight (`AppIconBundleIcon`): the Mac's, as the bundle is.
+  public static let appIconOnBundleKey = "appIconOnBundle"
 
   /// The sign-in, the device id, the first-launch intro, what's new, crash records and the crash note, a pending browser
-  /// import, the permission guide's relaunch note, the app icon, whether WebKit stores were made (`RoutingEngine`), the
-  /// quiet after a Not now to turning on AI agents (`AgentSwitchGate`),
+  /// import, the permission guide's relaunch note, the app icon and the one on Dew's bundle, whether WebKit stores were
+  /// made (`RoutingEngine`), the quiet after a Not now to turning on AI agents (`AgentSwitchGate`),
   /// analytics' own (`AnalyticsClient.Keys`), and the system's and Sparkle's. Every key read from the Mac's settings is
   /// one of these, or the move deletes it from where it's read (`AccountDataTests`).
   public static func isMachineKey(_ key: String) -> Bool {
     let exact: Set<String> = [deviceIDKey, FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey, permissionResumeKey, appIconKey,
+                              appIconOnBundleKey,
                               NightlyUpdates.key, NightlyUpdates.chosenKey, RoutingEngine.storesUsedKey,
                               AgentSwitchGate.quietUntilKey, AgentSwitchGate.declinedBeforeKey]
     let prefixes = [DewAccount.defaultsPrefix, "crashReports.", "crashNote.", "browserImport.", "analytics.", "SU", "NS", "Apple", "com.apple."]

@@ -599,8 +599,9 @@ final class AccountDataTests: XCTestCase {
       CrashReports.lastRunKey, CrashReports.previousRunSummaryKey, CrashNote.pendingKey, CrashNote.actedOnKey,
       // The permission guide's relaunch note, and a browser import waiting on one (`ImportSystem`).
       MachineSettings.permissionResumeKey, "browserImport.pending",
-      // Settings › App icon, and Nightly updates (the app's feed, read before any account is open).
-      MachineSettings.appIconKey, NightlyUpdates.key, NightlyUpdates.chosenKey,
+      // Settings › App icon and the picture on Dew's bundle, and Nightly updates (the app's feed, read before any account
+      // is open).
+      MachineSettings.appIconKey, MachineSettings.appIconOnBundleKey, NightlyUpdates.key, NightlyUpdates.chosenKey,
       // Whether WebKit stores were made (`RoutingEngine`, the engine's data calls reach WebKit when they were).
       RoutingEngine.storesUsedKey,
       // The quiet after a Not now to turning on AI agents, and its step (`AgentSwitchGate`).
