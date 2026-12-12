@@ -528,9 +528,12 @@ final class WorkspaceSwipeView: NSView {
   /// A preview `k` columns from the current one (the swipe's pitch, `WorkspaceSwipeState.pitch`, is the column's width + 8).
   private func place(_ preview: WorkspaceColumnPreview, at k: Int) {
     guard let slot = preview.superview as? Slot else { return }
-    slot.frame = strip.bounds
+    // A deferred preview still pays for all its rows if its AppKit frame follows the divider.
+    // Keep its old frame too, parked far enough away that even the wider neighbour stays offscreen.
+    let held = (window as? MainWindow)?.isResizingDivider == true && swipe?.isActive != true && cover == nil
+    slot.frame = held ? CGRect(origin: .zero, size: preview.size) : strip.bounds
     preview.frame = slot.bounds
-    slot.offset = CGFloat(k) * (bounds.width + 8)
+    slot.offset = CGFloat(k) * (max(bounds.width, slot.bounds.width) + 8)
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {

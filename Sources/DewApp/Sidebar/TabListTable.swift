@@ -480,6 +480,8 @@ final class TabListContainerView: NSView {
   override func resizeSubviews(withOldSize oldSize: NSSize) {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("tabList.containerResize", launchTally) }
+    let width = tableWidth
+    if oldSize.height == bounds.height, width == main.frame.width, width != bounds.width { return }
     place()
     onResize?()
   }
@@ -508,13 +510,26 @@ final class TabListContainerView: NSView {
     part.scroll.scrollWheel(with: event)
   }
 
+  // The container clips the tables. Reflow their rows only when the drag outgrows them,
+  // then use the exact width on release, even when the last drag event matched mouse-up.
+  private var tableWidth: CGFloat {
+    let width = bounds.width
+    guard let mainWindow = window as? MainWindow, mainWindow.isResizingDivider, width != main.frame.width else { return width }
+    mainWindow.onDividerRelease(self) { list in
+      list.place()
+      list.onResize?()
+    }
+    return width > main.frame.width ? max(width, Metrics.sidebarMaxWidth) : main.frame.width
+  }
+
   private func place() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     let split = sideTop.map { min(max(0, $0), bounds.height) }
-    main.frame = NSRect(x: 0, y: 0, width: bounds.width, height: split ?? bounds.height)
-    side.frame = NSRect(x: 0, y: split ?? bounds.height, width: bounds.width, height: split.map { bounds.height - $0 } ?? 0)
+    let width = tableWidth
+    main.frame = NSRect(x: 0, y: 0, width: width, height: split ?? bounds.height)
+    side.frame = NSRect(x: 0, y: split ?? bounds.height, width: width, height: split.map { bounds.height - $0 } ?? 0)
     side.scroll.isHidden = split == nil
     place(main)
     place(side)

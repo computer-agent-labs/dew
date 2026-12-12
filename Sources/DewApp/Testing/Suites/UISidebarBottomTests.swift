@@ -84,6 +84,8 @@ extension UISuites {
         let direction: CGFloat = position == .right ? 1 : -1
         let from = NSPoint(x: divider.midX + direction * 2, y: divider.midY)
         let to = NSPoint(x: from.x + direction * 120, y: from.y)
+        let list = try ctx.unwrap(app.dragController.tabList?.container, "page list")
+        var tableWidths = Set<CGFloat>()
         let probe = PageFrameProbe(page: browser.view)
         probe.start()
         let regions = MainWindow.dragRegionRebuilds
@@ -92,11 +94,14 @@ extension UISuites {
         let hoverTime = SidebarCellCounters.hoverMs
         var widths: [CGFloat] = []
         await E2EInput.drag(from: from, to: to, in: w, duration: 0.8, hz: 240, holdAtEnd: 0, easing: .linear) { _, _ in
+          if app.sidebar.liveResizeWidth != nil { tableWidths.insert(list.main.scroll.frame.width) }
           if let width = app.sidebar.liveResizeWidth, widths.last != width { widths.append(width) }
         }
         let rebuilt = MainWindow.dragRegionRebuilds - regions
         ctx.log("Drag \(position.rawValue) root layouts \(SidebarCellCounters.rootLayouts - layouts), layout ms \(SidebarCellCounters.rootLayoutMs - layoutTime), hover ms \(SidebarCellCounters.hoverMs - hoverTime)")
         let released = ProcessInfo.processInfo.systemUptime
+        ctx.expect(tableWidths.count == 1, "narrowing the sidebar clips its list without reflowing rows")
+        ctx.expect(list.main.scroll.frame.width == list.bounds.width, "the rows fit the list on release")
         await ctx.sleep(0.7)
         probe.stop()
         ctx.log("Sidebar \(position.rawValue) card steps \(probe.cardSteps), page resizes \(probe.resizes), drag region rebuilds \(rebuilt)")
@@ -145,10 +150,12 @@ extension UISuites {
         (frame("topbar.titleArea")?.midX ?? w.frame.width) < w.frame.width / 2
       }
       let area = try ctx.unwrap(frame("topbar.titleArea"), "editor")
-      await E2EInput.hover(to: CGPoint(x: area.midX, y: area.midY), in: w)
+      ctx.expect(area.height >= Metrics.topBarHeight - Metrics.appMargin, "the entire sidebar address is clickable")
+      let nearTop = CGPoint(x: area.midX, y: area.maxY - 4)
+      await E2EInput.hover(to: nearTop, in: w)
       _ = try await ctx.visibleControl("topbar.button.link", in: w, "Copy appears on hover")
       ctx.capture(w, "sidebar-address-hover")
-      await E2EInput.click(at: CGPoint(x: area.midX, y: area.midY), in: w)
+      await E2EInput.click(at: nearTop, in: w)
       try await ctx.waitUntil("click edits the address", timeout: 3) { c.e2eIsCommandBarOpen }
       E2ECommandDriver.system?.env.modals.dismiss()
       app.setLeftPanel(showing: false, floating: true)

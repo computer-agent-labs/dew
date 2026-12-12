@@ -1794,7 +1794,7 @@ final class TitlePill: NSView {
     let maxX = max(left, right - focusRoom - trailingPad - groupWidth)
     let plateStart = leftControlsEnd.map { $0 + gap } ?? 0
     let plateEnd = plateButtons?.maxX ?? (hasRightButtons ? right - gap : bounds.width)
-    let leading = left + (inSidebar && left == 0 ? 10 : 0)
+    let leading = left + (inSidebar && left == 0 ? Metrics.appMargin + Metrics.topBarPlateGap : 0)
     let x = min(maxX, s.showsURL ? leading : max(left, (plateStart + plateEnd) / 2 - groupWidth / 2))
     Self.setHidden(titleGroup, hideAddress || groupWidth <= 0)
     let snappedGroup = PixelSnap.snap(CGRect(x: x, y: 0, width: groupWidth, height: height), in: self)
@@ -1834,11 +1834,13 @@ final class TitlePill: NSView {
     } else {
       let zoneMinX = leftControlsEnd.map { $0 + gap } ?? 0
       let zoneMaxX = hasRightButtons ? right - gap : bounds.width
-      let plateY = (height - Metrics.topBarButtonHeight) / 2
-      let wide = CGRect(x: zoneMinX, y: plateY, width: max(0, zoneMaxX - zoneMinX), height: Metrics.topBarButtonHeight)
+      // In the sidebar the entire address field is a target, including its top and bottom padding.
+      let plateHeight = inSidebar ? height : Metrics.topBarButtonHeight
+      let plateY = (height - plateHeight) / 2
+      let wide = CGRect(x: zoneMinX, y: plateY, width: max(0, zoneMaxX - zoneMinX), height: plateHeight)
       zones.center = wide
       if let plateButtons {
-        zones.right = CGRect(x: zoneMaxX, y: plateY, width: max(0, plateButtons.maxX - zoneMaxX), height: Metrics.topBarButtonHeight)
+        zones.right = CGRect(x: zoneMaxX, y: plateY, width: max(0, plateButtons.maxX - zoneMaxX), height: plateHeight)
         plateRect = wide.union(zones.right)
       } else {
         zones.right = .zero
@@ -1957,7 +1959,8 @@ final class TitlePill: NSView {
     if hoverFill.isHidden != !showsHoverPlate { hoverFill.isHidden = !showsHoverPlate }
     if showsHoverPlate {
       hoverFill.frame = plateRect
-      hoverFill.path = Shapes.continuous(CGRect(origin: .zero, size: plateRect.size), radius: Metrics.topBarButtonCornerRadius)
+      hoverFill.path = Shapes.continuous(CGRect(origin: .zero, size: plateRect.size),
+                                         radius: inSidebar ? Metrics.appCornerRadius : Metrics.topBarButtonCornerRadius)
       let hoverOpacity: CGFloat = ink?.strong == true ? 0.09 : 0.06
       let pressOpacity: CGFloat = ink?.strong == true ? 0.14 : 0.10
       let fill: CGFloat = hoverZone == .center || hoverZone == .right ? (pressingTitle ? pressOpacity : hoverOpacity) : 0
