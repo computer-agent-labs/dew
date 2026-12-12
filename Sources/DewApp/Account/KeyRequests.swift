@@ -123,10 +123,13 @@ enum KeyRequestNotification {
   /// the notification centre). Read by E2E.
   @MainActor private(set) static var posted: [String: Date] = [:]
   static let anHour = 3
-  /// Whether macOS may be asked to let Dew notify, when it never was: not on dev and test launches
-  /// (`BackendWiring`). Asked, as an agent's question asks: the request is the person's own other device, and with Dew
-  /// in the background, while they're at that device, the notification is all that reaches them.
+  /// Whether macOS may be asked to let Dew notify, when it never was, and the Dock icon bounce when it can't: not on dev
+  /// and test launches (`BackendWiring`). Asked, as an agent's question asks: the request is the person's own other
+  /// device, and with Dew in the background, while they're at that device, this is all that reaches them.
   @MainActor static var mayAskMacOS = false
+  /// The Dock bounce each request drew, by asking device (`LiveKeyRequests.bouncesDock`): cancelled when its request
+  /// ends or is answered first.
+  @MainActor private static var bounces: [String: Int] = [:]
 
   /// `stillOpen`: asked again when macOS answers about notifications (the request may be settled by then).
   @MainActor static func post(_ approval: LiveKeyRequests.Approval, stillOpen: @escaping @MainActor @Sendable () -> Bool) {
@@ -140,15 +143,21 @@ enum KeyRequestNotification {
     let mayAsk = mayAskMacOS
     Task { @MainActor in
       let center = UNUserNotificationCenter.current()
+      let notifies: Bool
       if mayAsk {
         // Asks macOS the first time only; after that it answers with the person's choice, at once.
-        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+        notifies = (try? await center.requestAuthorization(options: [.alert, .sound])) == true
       } else {
         let status = await center.notificationSettings().authorizationStatus
-        guard status == .authorized || status == .provisional else { return }
+        notifies = status == .authorized || status == .provisional
+      }
+      // No notification can show it: Dew's Dock icon bounces once instead (not on dev and test launches).
+      if mayAsk, LiveKeyRequests.bouncesDock(inFront: NSApp.isActive, notifies: notifies, stillOpen: stillOpen(),
+                                             alreadyBounced: bounces[approval.id] != nil) {
+        bounces[approval.id] = NSApp.requestUserAttention(.informationalRequest)
       }
       // Answered, refused or run out meanwhile: nothing to post.
-      guard stillOpen() else { return }
+      guard notifies, stillOpen() else { return }
       let content = UNMutableNotificationContent()
       content.title = title
       content.body = "Open Dew to allow it or not."
@@ -158,6 +167,12 @@ enum KeyRequestNotification {
 
   @MainActor static func remove(except shown: [LiveKeyRequests.Approval]) {
     guard Bundle.main.bundleIdentifier != nil else { return }
+    // A bounce for a request that ended, or was answered on another Mac, stops.
+    let open = Set(shown.filter { $0.answeredOn == nil }.map(\.id))
+    for (id, request) in bounces where !open.contains(id) {
+      NSApp.cancelUserAttentionRequest(request)
+      bounces[id] = nil
+    }
     let keep = Set(shown.map { identifier($0.id) })
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { delivered in

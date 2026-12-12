@@ -217,8 +217,6 @@ public final class LiveSyncService: LiveSyncTap {
   /// A recovery code can be made: this Mac has the account's key and the server has confirmed it's the account's
   /// (`sealsRecords`, kept observable for the page and the nudge).
   public private(set) var canMakeRecoveryCode = false
-  /// The key just came: the account's sealed visits are downloaded again, now readable.
-  @ObservationIgnored private var repullForKey = false
 
   /// The account's history is sealed and this Mac can't read it yet: its own visits wait, the other Macs' aren't shown.
   public var needsHistoryKey: Bool { accountKeyID != nil && !hasHistoryKey }
@@ -312,6 +310,8 @@ public final class LiveSyncService: LiveSyncTap {
     keyRequests.reset()
     // Its hour's answers and requests are counted in the profile's settings, across launches.
     keyRequests.defaults = sync?.defaults
+    // Requests this Mac answered before it relaunched can't be finished here any more: they go.
+    keyRequests.dropAnswersFromBefore()
     Task { [weak self] in
       guard let self else { return }
       var loaded = (state: LiveSyncState(), fresh: true)
@@ -1253,19 +1253,19 @@ public final class LiveSyncService: LiveSyncTap {
 
   private func exchange(token: String, same: () -> Bool) async throws {
     guard let ledger else { return }
-    if joinRestartDue {
-      joinRestartDue = false
-      if ledger.state.joining {
-        ledger.mutate { state -> Set<String> in
-          state.epoch = nil
-          return []
-        }
-        writeState()
+    // The key came while a join waited for it (`repullDue`): the join starts over, so every record comes in readable and
+    // the question counts the account's session. At the start of an exchange: clearing the epoch in the middle of one
+    // would read as another Mac's Reset account there, which lets the key go. The new join's state starts without it.
+    if ledger.state.joining, ledger.state.historyKeys.repullDue {
+      ledger.mutate { state -> Set<String> in
+        state.epoch = nil
+        return []
       }
+      writeState()
     }
     if ledger.state.epoch == nil {
       // The first sync for this account here (or after a reset): the server's records first, page by page.
-      // A join started again for the key (`restartJoinForKey`) is still the same join: fresh if the first one was.
+      // A join started again for the key (`repullDue`) is still the same join: fresh if the first one was.
       let fresh = ledger.state.joining ? ledger.state.joinedFresh : ledger.state.base.isEmpty
       var state = LiveSyncState()
       let first = try await api.pullRecords(after: 0, limit: 1, sealing: true, token: token)
@@ -1305,7 +1305,7 @@ public final class LiveSyncService: LiveSyncTap {
       if ledger.state.joining {
         // The join just found the account sealed (its pull named the key): iCloud Keychain's copy first, read now rather
         // than at the next sync, so a Mac it reaches never asks the other Macs (a card and a notification there for
-        // nothing). Taken, the join starts over with the key (`restartJoinForKey`).
+        // nothing). Taken, the join starts over with the key (`repullDue`).
         if needsHistoryKey { await takeICloudKeyIfThere() }
         guard same() else { return }
         // A sealed account's join waits for the key (`finishJoin`): meanwhile this Mac still asks the account's other
@@ -1413,10 +1413,14 @@ public final class LiveSyncService: LiveSyncTap {
     // Years of history go up over several syncs, one after the other; so does a first upload of 20,000 bookmarks, or a
     // 20,000-page delete, without leaving what's behind it (the workspaces' changes) for the next poll.
     if visitsPending || (pushes == 40 && hasSendableChanges) { schedulePush(urgent: true) }
-    if repullForKey {
-      repullForKey = false
+    if ledger.state.historyKeys.repullDue, !ledger.state.joining {
       try await redownload(token: token, same: same)
       guard same() else { return }
+      // Done only now: a download that failed half-way is tried again at the next sync.
+      ledger.mutate { state -> Set<String> in
+        state.historyKeys.repullDue = false
+        return []
+      }
       // What this Mac has and the server doesn't (a field the scrub emptied, its own changes held without the key)
       // goes up, sealed.
       noteEverything()
@@ -1427,6 +1431,8 @@ public final class LiveSyncService: LiveSyncTap {
       ringable(pulled.doorbell, token: token)
     }
     // Without the account's key, this Mac asks the account's other Macs for it by itself, at most once an hour (then Ask).
+    // iCloud Keychain's copy first, as a join does: this sync may be the one that found the account sealed.
+    if needsHistoryKey, !keyRequests.hasAsked, !ledger.state.joining { await takeICloudKeyIfThere() }
     if needsHistoryKey, !keyRequests.hasAsked, !ledger.state.joining { keyRequests.startAsking(byItself: true) }
     keyRequests.tick(account: accountID?.uuidString ?? "", key: sealsRecords ? historyKey : nil)
     // What it queued (an answer, a reveal, a delete) goes in another pass now: the other device is waiting on it.
@@ -1637,10 +1643,15 @@ public final class LiveSyncService: LiveSyncTap {
     ringable(doorbell, token: token)
     // A sealed account this Mac can't open yet: its sidebar isn't here, so the question would
     // count nothing and the join would combine without asking. The join waits for the key (nothing of this Mac's goes
-    // up), and starts again once it has it (`restartJoinForKey`).
-    // The key came during this very download (`restartJoinForKey`): rows it couldn't open earlier aren't here yet, so
+    // up), and starts again once it has it (`repullDue`).
+    // The key came during this very download (`repullDue`): rows it couldn't open earlier aren't here yet, so
     // the join waits for its restart rather than finishing on part of the account.
-    guard !needsHistoryKey, !joinRestartDue else { return }
+    guard !needsHistoryKey, !ledger.state.historyKeys.repullDue else { return }
+    // A sealed account's epoch with no key yet (just after another Mac's Reset account, whose Mac sends it again or a new
+    // one): a new Mac's join waits for it too. Joined, it would find the account keyless and make a key of its own
+    // (the server's switch says to), and the Mac that reset would lose its own to it.
+    let keylessEpoch = ledger.state.historyKeys.serverSealed && accountKeyID == nil && !ledger.state.historyKeys.wantsKey
+    guard !(keylessEpoch && ledger.state.afterReset == nil) else { return }
     var choice = LiveJoinChoice.combine
     var asking: LiveJoinQuestion?
     if asksJoin != nil, let found = self.question(for: ledger.state, evenIfEmpty: true) {
@@ -1732,20 +1743,6 @@ public final class LiveSyncService: LiveSyncTap {
       if library.currentWorkspace === ws { library.currentWorkspace = library.regularVisibleWorkspaces.first }
     }
   }
-
-  /// The key came while a join waited for it (`finishJoin`): the join starts over, so every record comes in readable and
-  /// the question counts the account's session. False when no join waited.
-  /// The restart waits for the next exchange (`joinRestartDue`): clearing the epoch in the middle of one would read as
-  /// another Mac's Reset account there, which lets the key go.
-  private func restartJoinForKey() -> Bool {
-    guard let ledger, ledger.state.joining else { return false }
-    joinRestartDue = true
-    runAgain = true
-    return true
-  }
-
-  /// A join that waited for the key starts over at the next exchange (`restartJoinForKey`).
-  @ObservationIgnored private var joinRestartDue = false
 
   // MARK: Joining with a session of this Mac's own
 
@@ -1930,6 +1927,9 @@ public final class LiveSyncService: LiveSyncTap {
       // Another pass downloads what's sealed, now readable, and deletes the request.
       runAgain = true
     }
+    // The visits that came readable (from before the account was sealed), told apart before `openIn` gives sealed ones
+    // their own ids back.
+    let readableVisitIDs = Set(rows.filter { $0.collection == LiveSyncRecords.visit && !SyncKey.isOpaqueID($0.id) }.map { Self.canonicalID($0.id) })
     let rows = rows.filter { $0.collection != SyncJoin.collection }.compactMap(openIn).map(Self.canonical).map(keepingScrubbed)
     if !cameReadable.isEmpty {
       let came = cameReadable
@@ -1940,20 +1940,14 @@ public final class LiveSyncService: LiveSyncTap {
       }
     }
     if rows.contains(where: { !$0.device.isEmpty && $0.device != config.deviceID }) { onAnotherMac?() }
-    // A join waiting for the account's key shows nothing of the account's until it's let in: the other Macs' visits
-    // wait too, as the rest of their rows do (`finishJoin`). Without this, what's still readable on the server from
-    // before the account was sealed (until the first Mac has sealed it again and the scrub empties the rest) went
-    // straight into this Mac's history. They come again when the join starts over with the key.
-    let waitsForKey = ledger.state.joining && historyKey == nil
-      && (accountKeyID != nil || ledger.state.historyKeys.serverSealed)
-    let visits = waitsForKey ? []
-      : rows.filter { $0.collection == LiveSyncRecords.visit && !$0.deleted && $0.device != config.deviceID }
+    let visits = rows.filter { $0.collection == LiveSyncRecords.visit && !$0.deleted && $0.device != config.deviceID }
     let clears = rows.filter { $0.collection == LiveSyncRecords.historyClear && !$0.deleted && $0.device != config.deviceID }
     let kept = rows.filter { $0.collection != LiveSyncRecords.visit && $0.collection != LiveSyncRecords.syncKey }
     if let history {
       let inserted = try await history.insertSyncedVisits(visits.compactMap(Self.visit))
-      // Another Mac's visits that came readable while this Mac seals: sent again, sealed.
-      let readableVisits = visits.filter { !SyncKey.isOpaqueID($0.id) }.map(\.id)
+      // Another Mac's visits that came readable while this Mac seals: sent again, sealed. Only those: one that came
+      // sealed is the other Mac's as it is (sent again, every visit a new Mac downloads would go back up).
+      let readableVisits = visits.filter { readableVisitIDs.contains($0.id) }.map(\.id)
       if holdsAccountKey, !readableVisits.isEmpty {
         try await history.markUnsynced(readableVisits)
         visitsPending = true
@@ -2189,6 +2183,12 @@ public final class LiveSyncService: LiveSyncTap {
 
   // MARK: Sealing at the API's edge
 
+  /// This Mac's join waits for the account's key: the account is sealed (or its epoch waits for a key) and this Mac
+  /// has none.
+  private var joinWaitsForKey: Bool {
+    ledger?.state.joining == true && historyKey == nil && (accountKeyID != nil || ledger?.state.historyKeys.serverSealed == true)
+  }
+
   /// The account's records are sealed, this Mac has the key, and the server has confirmed it's the account's.
   private var sealsRecords: Bool {
     guard let historyKey else { return false }
@@ -2307,6 +2307,12 @@ public final class LiveSyncService: LiveSyncTap {
     guard let sealed = LiveSyncRecords.sealedFields[row.collection] else { return row }
     // An account that isn't sealed has only readable values, whatever they look like (a title "e1.…" is a title).
     guard accountKeyID != nil || ledger?.state.historyKeys.serverSealed == true else { return row }
+    // A join waiting for the key takes nothing of a sealed collection: not what's sealed (it can't be opened), and not
+    // what's still readable on the server from before the account was sealed (until the first Mac has sealed it again
+    // and the scrub empties the rest), which would otherwise be kept on this Mac (its history, its saved copy of the
+    // account's rows) before anyone let it in, and stay if nobody does. It all comes when the join starts over with the
+    // key. (A Mac that joined while the account was readable already has its data, and still takes it.)
+    if joinWaitsForKey { return nil }
     let opaque = SyncKey.isOpaqueID(row.id)
     guard opaque || row.fields.contains(where: { sealed.contains($0.key) && SyncKey.isSealed($0.value) }) else {
       // Readable, in an account this Mac holds the key to: sent again sealed (visits through their own list).
@@ -2386,14 +2392,15 @@ public final class LiveSyncService: LiveSyncTap {
   /// is downloaded again for the account's key (whose row this Mac may have taken before), and then the code.
   private func lostKeyRace() {
     guard let ledger, let accountID else { return }
-    keyStore?.delete(account: accountID.uuidString)
+    // Set aside, not deleted: if the server named the other key by mistake, this one isn't lost.
+    if let historyKey { setAside(historyKey, account: accountID) }
     historyKey = nil
     ledger.mutate { state -> Set<String> in
       state.historyKeys = LiveSyncState.HistoryKeys()
+      state.historyKeys.repullDue = true
       return []
     }
     mirrorKeys()
-    repullForKey = true
   }
 
   // MARK: The account's key
@@ -2568,7 +2575,10 @@ public final class LiveSyncService: LiveSyncTap {
     }
     // Not while this Mac's own Reset account is on its way (`resetHere`, until the new epoch is seen): a key made in the
     // old epoch would go with it.
-    if makesKey || unpublished || republish, keys.keyID == nil, historyKey == nil || unpublished || republish,
+    // In a sealed account's epoch that waits for its key (after another Mac's Reset account), only the Mac that reset
+    // makes it (`wantsKey`): the switch alone doesn't, so no other Mac's key gets in first.
+    let mayMake = makesKey && (keys.wantsKey || !keys.serverSealed)
+    if mayMake || unpublished || republish, keys.keyID == nil, historyKey == nil || unpublished || republish,
        ledger.state.afterReset == nil, !ledger.state.resetHere, let keyStore {
       let key: SyncKey
       if unpublished || republish, let historyKey {
@@ -2707,8 +2717,15 @@ public final class LiveSyncService: LiveSyncTap {
   /// records downloaded again, now readable, and this Mac's own visits sent up sealed.
   /// `method`: how it came, for `sync_key_joined` (icloud, allow or code).
   private func adoptKey(_ key: SyncKey, method: String) async {
-    guard let accountID else { return }
+    guard let accountID, let ledger else { return }
     Analytics.capture(.syncKeyJoined(method: method))
+    // Everything is downloaded again with it (a join waiting for it starts over): noted, and written, before the key is
+    // kept, so a quit in between still downloads the rows that went by unopened.
+    ledger.mutate { state -> Set<String> in
+      state.historyKeys.repullDue = true
+      return []
+    }
+    saveNow()
     do {
       try keyStore?.save(key, account: accountID.uuidString)
     } catch {
@@ -2716,7 +2733,7 @@ public final class LiveSyncService: LiveSyncTap {
       FlightJournal.shared.note(.syncError, note: "keychain save")
     }
     historyKey = key
-    if !restartJoinForKey() { repullForKey = true }
+    runAgain = true
     visitsPending = true
     try? await history?.markAllUnsynced()
   }

@@ -202,6 +202,69 @@ final class LiveSyncKeyRequestTests: XCTestCase {
     await mac.session.waitForWrites()
   }
 
+  // MARK: One device's requests, on their own
+
+  /// Another device's request bounces the Dock icon once, only when nothing else reaches the person: Dew in the
+  /// background, no notification allowed, the request still open.
+  func testTheDockBouncesOnlyWhenNothingElseReachesThePerson() {
+    XCTAssertTrue(LiveKeyRequests.bouncesDock(inFront: false, notifies: false, stillOpen: true, alreadyBounced: false))
+    XCTAssertFalse(LiveKeyRequests.bouncesDock(inFront: true, notifies: false, stillOpen: true, alreadyBounced: false), "its card shows")
+    XCTAssertFalse(LiveKeyRequests.bouncesDock(inFront: false, notifies: true, stillOpen: true, alreadyBounced: false), "the notification shows")
+    XCTAssertFalse(LiveKeyRequests.bouncesDock(inFront: false, notifies: false, stillOpen: false, alreadyBounced: false), "answered or gone")
+    XCTAssertFalse(LiveKeyRequests.bouncesDock(inFront: false, notifies: false, stillOpen: true, alreadyBounced: true), "once a request")
+  }
+
+  /// Past the hour's 5 requests the page offers no Ask; once the hour has gone by it does again.
+  func testTooManyRequestsOffersAskAgainOnceTheHourHasGone() {
+    var now = Date(timeIntervalSince1970: 1_793_000_000)
+    let requests = LiveKeyRequests(device: "mac-b")
+    requests.now = { now }
+    for _ in 0..<LiveKeyRequests.asksAnHour { requests.startAsking() }
+    XCTAssertFalse(requests.startAsking())
+    XCTAssertEqual(requests.ask, .limited)
+    now += 3_601
+    requests.tick(account: account, key: nil)
+    XCTAssertEqual(requests.ask, .notAsked, "Ask is offered again")
+  }
+
+  /// The key came another way (iCloud Keychain, the code) before the request went up: it never goes.
+  func testARequestNotSentYetDoesntGoOnceTheKeyCame() {
+    let requests = LiveKeyRequests(device: "mac-b")
+    requests.startAsking()
+    requests.stopAsking()
+    XCTAssertFalse(requests.outbox.contains { $0.create == true }, "\(requests.outbox)")
+  }
+
+  /// Ask again while the last request's delete is on its way: that delete coming down doesn't end the new request.
+  func testTheLastRequestsDeleteDoesntEndTheNextOne() {
+    let requests = LiveKeyRequests(device: "mac-b")
+    requests.startAsking()
+    requests.sent(requests.outbox, rejected: [])
+    requests.stopAsking()
+    requests.startAsking()
+    let gone = LiveRow(collection: SyncJoin.collection, id: "mac-b", seq: 3, device: "mac-b", deleted: true, deletedAt: 1)
+    _ = requests.take([gone], account: account, key: nil, keyID: "k")
+    XCTAssertEqual(requests.ask, .waiting(digits: nil), "still asking")
+    XCTAssertTrue(requests.outbox.contains { $0.create == true }, "and the new request still goes")
+  }
+
+  /// A answers (Show numbers) and both show the digits, then A relaunches: its one-off key is gone, so it can't
+  /// Allow. The request goes, and B says nobody answered (with Ask again) instead of showing digits nobody can allow for
+  /// the rest of the 15 minutes.
+  func testAnAnswerAMacLostInARelaunchEndsTheRequest() async throws {
+    try await a.start()
+    try await rounds(a)
+    try await b.start()
+    try await toDigits()
+    XCTAssertNotNil(a.live.keyRequests.approvals.first?.digits)
+    try await a.relaunch()
+    try await rounds(a, n: 2)
+    XCTAssertTrue(a.live.keyRequests.approvals.isEmpty, "no card about itself on A")
+    XCTAssertNotNil(server.row(SyncJoin.collection, "mac-b")?.deletedAt, "the request went")
+    try await rounds(b, n: 1)
+    XCTAssertEqual(b.live.keyRequests.ask, .unanswered, "B can ask again")
+  }
+
   /// B asked; A shows the numbers; B reveals; A has the digits.
   private func toDigits() async throws {
     try await rounds(b, a, n: 1)

@@ -154,12 +154,16 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
     /// new one): on the Mac that reset, sent again into the new epoch with its recovery wrap; on the
     /// others, kept until the new epoch's `synckey/account` says whether it's still the account's (`mirrorKeys`).
     public var kept: String?
+    /// The key came to this Mac after the account's sealed rows went by unopened: everything is downloaded again (a
+    /// join waiting for it starts over), once. Kept across a relaunch, noted before the key is kept, and cleared only
+    /// once the download is in, so a quit or a failed download in between doesn't leave the account's rows missing here.
+    public var repullDue = false
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
       case keyID, made, migrated, recoveryWrapped, recoveryKeyID, recoveryMade, unsent, serverKeyID, making, wantsKey, cameReadable, serverRecoveryWrapped, resealDue,
-           serverSealed, kept
+           serverSealed, kept, repullDue
     }
 
     public init(from decoder: Decoder) throws {
@@ -179,6 +183,7 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
       resealDue = try c.decodeIfPresent(Bool.self, forKey: .resealDue) ?? false
       serverSealed = try c.decodeIfPresent(Bool.self, forKey: .serverSealed) ?? false
       kept = try c.decodeIfPresent(String.self, forKey: .kept)
+      repullDue = try c.decodeIfPresent(Bool.self, forKey: .repullDue) ?? false
     }
   }
   /// What the model showed of an `unapplied` record before its row came (the server's earlier fields with this Mac's

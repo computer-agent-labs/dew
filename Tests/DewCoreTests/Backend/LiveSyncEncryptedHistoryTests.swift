@@ -286,6 +286,12 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertTrue(cookies.allSatisfy { $0.id.hasPrefix("s/") && self.isSealed($0.fields[LiveCookies.field]) }, "\(cookies.map(\.id))")
 
     // B joins without the key: nothing of A's sealed shows, and nothing of B's goes up readable.
+    let visitsFromB = OSAllocatedUnfairLock(initialState: Set<String>())
+    server.beforePushChanges = { device, changes in
+      guard device == "mac-b" else { return }
+      let ids = changes.filter { $0["collection"] as? String == LiveSyncRecords.visit }.compactMap { $0["id"] as? String }
+      visitsFromB.withLock { $0.formUnion(ids) }
+    }
     Fixture.workspace("B's own", in: b.library)
     try await visit(b, "https://b.example/read", "Read on B")
     try await b.start()
@@ -315,6 +321,7 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertEqual(b.cookieStore.value("sid"), "signed-in", "and A's cookies")
     let readOnA = try await urls(b, "https://a.example/read")
     XCTAssertEqual(readOnA, 1, "and A's visit")
+    XCTAssertEqual(visitsFromB.withLock { $0.count }, 1, "B sends its own visit, not A's (which came sealed) back")
     XCTAssertEqual(server.rows(LiveSyncRecords.workspace).count, 2, "B's workspace went up")
     XCTAssertTrue(server.rows(LiveSyncRecords.workspace).allSatisfy { self.isSealed($0.fields["title"]) }, "sealed")
     try await rounds(a, 1)
@@ -353,6 +360,83 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     let readOnA = try await urls(b, "https://a.example/read")
     XCTAssertEqual(readOnA, 0, "A's visit isn't in B's history before B is let in")
     XCTAssertNil(b.workspace("Bank stuff"))
+    XCTAssertNil(b.live.state.base["\(LiveSyncRecords.workspace)/\(w.id.uuidString)"], "nor kept in B's copy of the account's rows")
+  }
+
+  /// On an encrypted account, Restore a previous version is off on a Mac without the key: it can't rewind every Mac's
+  /// sidebar (it couldn't read what it put back). The Mac with the key restores, naming its key to the server.
+  func testRestoreIsOffOnAMacWithoutTheKey() async throws {
+    Fixture.workspace("A's", in: a.library)
+    try await a.start()
+    try await rounds(a)
+    try await b.start()
+    try await rounds(b)
+    XCTAssertTrue(b.live.needsHistoryKey)
+    XCTAssertTrue(b.live.restoreNeedsKey)
+    do {
+      try await b.live.restoreVersion("any")
+      XCTFail("refused")
+    } catch {
+      XCTAssertEqual(error as? LiveRestoreNeedsKey, LiveRestoreNeedsKey())
+    }
+    XCTAssertFalse(server.requests.contains("/v1/sync/versions/restore"), "nothing asked of the server")
+    XCTAssertFalse(a.live.restoreNeedsKey, "A has the key")
+  }
+
+  /// B joined while the account was readable; A sealed it since, and what A made after went by B unopened. B is let in
+  /// (the code), but the download that would bring all of it again fails half-way. The next sync tries it again, so A's
+  /// sealed workspace comes, rather than never.
+  func testADownloadForTheKeyThatFailsIsTriedAgain() async throws {
+    a.configureLive = { [keysA] live in live.keyStore = keysA; live.sealsHistory = false }
+    Fixture.workspace("Before sealing", in: a.library)
+    try await a.start()
+    try await rounds(a)
+    try await b.start()
+    try await rounds(b)
+    XCTAssertNotNil(b.workspace("Before sealing"))
+    a.live.sealsHistory = true
+    try await rounds(a)
+    Fixture.workspace("Sealed later", in: a.library)
+    try await rounds(a)
+    try await rounds(b)
+    XCTAssertTrue(b.live.needsHistoryKey)
+    XCTAssertNil(b.workspace("Sealed later"))
+    let code = RecoveryCode.generate()
+    _ = await a.live.keepRecoveryCode(code)
+    try await rounds(a)
+    try await rounds(b, 1)
+    server.pullsBeforeFailing = 0
+    let done = await b.live.useRecoveryCode(code.text)
+    XCTAssertEqual(done, .done)
+    server.pullsBeforeFailing = nil
+    try await rounds(b)
+    XCTAssertNotNil(b.workspace("Sealed later"), "A's sealed workspace came once the download went through")
+  }
+
+  /// Just after A's Reset account (the key kept), before A has sent the key into the new epoch, a new Mac signs in to
+  /// the account, switched on for encrypted sync. It doesn't make a key of its own: its join waits for A's, and A's
+  /// key (with its recovery code and version history) stays the account's.
+  func testANewMacJoiningJustAfterAResetWaitsForTheKeyRatherThanMakingOne() async throws {
+    server.sealsAccount = true
+    Fixture.workspace("A's", in: a.library)
+    try await a.start()
+    try await rounds(a)
+    let key = try XCTUnwrap(a.live.accountKeyID)
+    // A's Reset account goes through; its pushes after it don't (it went offline).
+    try await a.live.resetAccount(newKey: false)
+    server.beforePushChanges = { device, _ in if device == "mac-a" { throw URLError(.networkConnectionLost) } }
+    try await rounds(a, 1)
+    XCTAssertNil(server.row(LiveSyncRecords.syncKey, "account"), "the new epoch has no key yet")
+    try await b.start()
+    try await rounds(b)
+    XCTAssertNil(server.row(LiveSyncRecords.syncKey, "account"), "B made no key")
+    XCTAssertNil(try keysB.load(account: account))
+    server.beforePushChanges = nil
+    try await rounds(a)
+    XCTAssertEqual(server.row(LiveSyncRecords.syncKey, "account")?.fields["keyId"] as? String, key, "A's key is the account's")
+    XCTAssertEqual(try keysA.load(account: account)?.id, key)
+    try await rounds(b, 1)
+    XCTAssertTrue(b.live.needsHistoryKey, "B asks for it")
   }
 
   // MARK: Favorites and pinned pages (sync format 1)
@@ -1388,7 +1472,10 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertTrue(server.rows(LiveSyncRecords.workspace).isEmpty, "B's workspace waits")
     XCTAssertTrue(server.rows(LiveSyncRecords.visit).isEmpty, "and its history")
     XCTAssertNotNil(b.workspace("B's own"), "and is kept")
-    XCTAssertNotNil(b.live.state.pending[LiveRecordKey(LiveSyncRecords.workspace, w.id.uuidString).string], "held, not dropped")
+    // Its join waits for the epoch's key (it makes none of its own): what's B's goes up, sealed, once there is one.
+    XCTAssertTrue(b.live.state.joining, "the join waits for the key")
+    XCTAssertNil(server.row(LiveSyncRecords.syncKey, "account"), "and B made none")
+    XCTAssertNotNil(b.library.workspace(withID: w.id), "B's workspace isn't dropped")
   }
 }
 

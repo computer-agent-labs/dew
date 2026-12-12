@@ -378,7 +378,9 @@ export function createSyncRoutes(ctx) {
     const l = live(user);
     const refused = formatRefusal(user, b.format);
     if (refused) return refused;
-    if ((Number(b.format) || 0) > (l.format || 0)) l.format = Number(b.format);
+    // Not with join requests alone, as live.ts: an older Mac must still be able to let the asking Mac in.
+    const joinOnly = Array.isArray(b.changes) && b.changes.length > 0 && b.changes.every((c) => c && c.collection === 'keyjoin');
+    if (!joinOnly && (Number(b.format) || 0) > (l.format || 0)) l.format = Number(b.format);
     if (b.epoch !== undefined && b.epoch !== null && b.epoch !== l.epoch) return {status: 409, body: {error: {code: 'epoch_changed', message: 'The synced data was reset. Sync starts over.', epoch: l.epoch}}};
     if (!Array.isArray(b.changes) || b.changes.length > 500) return {status: 400, body: {error: {code: 'bad_request', message: '`changes` must be a list of at most 500.'}}};
     l.pushes += 1;

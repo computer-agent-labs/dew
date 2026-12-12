@@ -81,6 +81,14 @@ public final class LiveKeyRequests {
     return open.first { $0.answeredOn == nil } ?? open.first
   }
 
+  /// Whether another device's request bounces Dew's Dock icon (once, `.informationalRequest`: it stops when Dew comes
+  /// forward): Dew is in the background, the request still waits for an answer, no notification can show it (macOS's
+  /// permission is off, or was never given), and it hasn't drawn attention yet. In front, its card shows; with
+  /// notifications on, the notification does.
+  public nonisolated static func bouncesDock(inFront: Bool, notifies: Bool, stillOpen: Bool, alreadyBounced: Bool) -> Bool {
+    !inFront && !notifies && stillOpen && !alreadyBounced
+  }
+
   /// How many answers this Mac gives in an hour, across every request; how often it asks for the key.
   public nonisolated static let answersAnHour = 5
   public nonisolated static let asksAnHour = 5
@@ -88,9 +96,12 @@ public final class LiveKeyRequests {
   public nonisolated static let ownAsksAnHour = 1
   /// Forgets this device's counts of answers and requests (tests only: each E2E starts from none).
   public nonisolated static func forgetCounts(in defaults: UserDefaults) {
-    for key in [answersKey, asksKey, ownAsksKey] { defaults.removeObject(forKey: key) }
+    for key in [answersKey, asksKey, ownAsksKey, answeredRequestsKey] { defaults.removeObject(forKey: key) }
   }
   nonisolated static let answersKey = "sync.keyRequests.answered"
+  /// The requests this Mac answered (Show numbers) and when, by asking device: kept across launches, so a request this
+  /// Mac can't finish after a relaunch goes (`dropAnswersFromBefore`).
+  nonisolated static let answeredRequestsKey = "sync.keyRequests.answeredRequests"
   nonisolated static let asksKey = "sync.keyRequests.asked"
   nonisolated static let ownAsksKey = "sync.keyRequests.askedByItself"
 
@@ -189,11 +200,33 @@ public final class LiveKeyRequests {
     queueDelete(device)
   }
 
+  /// Requests this Mac answered before this launch (or before live sync last started) whose 15 minutes aren't up: its
+  /// one-off keys went, so it can't show their digits or Allow. They go, so the asking device says nobody answered and can
+  /// ask again, rather than both waiting it out. (A delete of one that's done, or that its device made again, changes
+  /// nothing.) Call once the defaults are set.
+  public func dropAnswersFromBefore() {
+    guard let defaults, let answered = defaults.dictionary(forKey: Self.answeredRequestsKey) as? [String: Double] else { return }
+    defaults.removeObject(forKey: Self.answeredRequestsKey)
+    let since = nowMS - (SyncJoin.lifetime + 60) * 1000
+    for (id, at) in answered where at > since && answers[id] == nil { queueDelete(id) }
+  }
+
+  private func noteAnswered(_ id: String) {
+    guard let defaults else { return }
+    var answered = defaults.dictionary(forKey: Self.answeredRequestsKey) as? [String: Double] ?? [:]
+    let since = nowMS - (SyncJoin.lifetime + 60) * 1000
+    answered = answered.filter { $0.value > since }
+    answered[id] = nowMS
+    defaults.set(answered, forKey: Self.answeredRequestsKey)
+  }
+
   /// Whether this Mac has asked since it found it needs the key (it asks once by itself; then Ask again).
   public var hasAsked: Bool { asker != nil || ask != .none }
 
   /// The key came another way (the recovery code): the request goes.
   public func stopAsking() {
+    // A request not sent yet doesn't go at all (it would ask the other Macs for a key this Mac has).
+    outbox.removeAll { $0.id == device && $0.create == true }
     if asker != nil, rows[device]?.deleted == false { queueDelete(device) }
     asker = nil
     ask = .none
@@ -212,6 +245,7 @@ public final class LiveKeyRequests {
       return false
     }
     note(Self.answersKey)
+    noteAnswered(id)
     wanted.insert(commit)
     let answerer = SyncJoin.Answerer()
     answers[id] = (commit, answerer)
@@ -267,6 +301,9 @@ public final class LiveKeyRequests {
 
   private func takeOwn(account: String, keyID: String?) -> SyncKey? {
     guard let asker, let row = rows[device] else { return nil }
+    // A new request still waiting to go up (Ask again) replaces the last one whole: the last one's delete coming down
+    // meanwhile isn't this one's end.
+    if row.deleted, outbox.contains(where: { $0.id == device && $0.create == true }) { return nil }
     if row.deleted {
       // Gone before it was done: it ran out, or another Mac took it away after Don't allow.
       if case .waiting = ask { ask = .unanswered }
@@ -319,6 +356,14 @@ public final class LiveKeyRequests {
         shown.append(Approval(id: id, commit: commit, name: name, stage: stage))
         continue
       }
+      // Answered by this Mac before a relaunch: its one-off key went with it, so it can't show the digits or Allow. The
+      // request goes, so the asking device says nobody answered and can ask again, rather than both waiting it out.
+      if row.fields["by"]?.string == device, answers[id]?.commit != commit {
+        answers[id] = nil
+        settled.insert(commit)
+        queueDelete(id)
+        continue
+      }
       guard row.fields["by"]?.string == device, let mine = answers[id], mine.commit == commit, mine.answerer.answer == answer,
             wanted.contains(commit) else {
         shown.append(Approval(id: id, commit: commit, name: name, stage: .elsewhere(row.fields["byName"]?.string ?? "another Mac")))
@@ -349,6 +394,8 @@ public final class LiveKeyRequests {
   public func tick(account: String, key: SyncKey?) {
     lastAccount = account
     lastKey = key
+    // Past the hour's 5: once the hour has gone by, Ask is offered again.
+    if ask == .limited, recent(Self.asksKey).count < Self.asksAnHour { ask = .notAsked }
     showOthers(account: account, key: key)
   }
 
