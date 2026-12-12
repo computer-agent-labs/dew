@@ -2658,10 +2658,11 @@ public struct MaxGlassContrastLook: Equatable {
 /// a titlebar backdrop with a filter of its own, and the window buttons, are left alone; `keeptitlebar` keeps it (the A/B).
 @MainActor
 public final class MaxGlassTitlebarBackdrop {
-  /// A window's owners asking for it off, and the layers turned off for them.
+  /// A window's owners asking for it off, and the layers / background frame materials suppressed for them.
   private final class Record {
     let owners = NSHashTable<MaxGlassTitlebarBackdrop>.weakObjects()
     let disabled = NSHashTable<CALayer>.weakObjects()
+    let hiddenFrameMaterials = NSHashTable<NSView>.weakObjects()
   }
   private static let records = NSMapTable<NSWindow, Record>.weakToStrongObjects()
   /// The windows this owner asks it off in (`nonisolated(unsafe)`: `deinit` reads it; otherwise only the main thread).
@@ -2692,16 +2693,30 @@ public final class MaxGlassTitlebarBackdrop {
     (records.object(forKey: window)?.owners.allObjects.isEmpty == false) && !MaxGlass.tests.contains("keeptitlebar")
   }
 
+  /// Re-applies the window's suppression state after a direct `window.isOpaque` change outside `update`.
+  public static func reapply(in window: NSWindow) {
+    guard let record = records.object(forKey: window) else { return }
+    apply(record, in: window)
+  }
+
   private static func apply(_ record: Record, in window: NSWindow) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
+    let restoreFrameMaterials = {
+      for view in record.hiddenFrameMaterials.allObjects { view.isHidden = false }
+      record.hiddenFrameMaterials.removeAllObjects()
+    }
     if record.owners.allObjects.isEmpty || MaxGlass.tests.contains("keeptitlebar") {
       for backdrop in record.disabled.allObjects { backdrop.setValue(true, forKey: "enabled") }
       record.disabled.removeAllObjects()
+      restoreFrameMaterials()
       return
     }
-    guard let frameView = window.contentView?.superview else { return }
+    guard let contentView = window.contentView, let frameView = contentView.superview else {
+      restoreFrameMaterials()
+      return
+    }
     for view in titlebarViews(in: frameView) {
       guard let layer = view.layer else { continue }
       for backdrop in ownBackdrops(of: layer, view: view) where (backdrop.filters ?? []).isEmpty
@@ -2709,6 +2724,29 @@ public final class MaxGlassTitlebarBackdrop {
         backdrop.setValue(false, forKey: "enabled")
         record.disabled.add(backdrop)
       }
+    }
+    // When the window's content lies opaque over the desktop picture, hide AppKit's full-window background material
+    // subview in NSThemeFrame (behind contentView) so WindowServer does not keep compositing its chameleon layer.
+    if window.isOpaque {
+      var belowContent: [NSView] = []
+      var belowIDs: Set<ObjectIdentifier> = []
+      for subview in frameView.subviews {
+        if subview === contentView { break }
+        if subview is NSVisualEffectView {
+          belowContent.append(subview)
+          belowIDs.insert(ObjectIdentifier(subview))
+        }
+      }
+      for view in record.hiddenFrameMaterials.allObjects where !belowIDs.contains(ObjectIdentifier(view)) {
+        view.isHidden = false
+        record.hiddenFrameMaterials.remove(view)
+      }
+      for subview in belowContent where !subview.isHidden {
+        subview.isHidden = true
+        record.hiddenFrameMaterials.add(subview)
+      }
+    } else {
+      restoreFrameMaterials()
     }
   }
 

@@ -548,6 +548,8 @@ final class WorkspaceActions: NSView {
       chip.cornerCurve = .continuous
       layer?.addSublayer(chip)
       if kind == .clear {
+        // AppKit's static text backing layer extends past the chip's trailing edge and would otherwise overlap the page card.
+        layer?.masksToBounds = true
         DewType.track(label, 12, weight: .medium)
         // The button's name ("Clear"), no text of its own.
         label.setAccessibilityElement(false)

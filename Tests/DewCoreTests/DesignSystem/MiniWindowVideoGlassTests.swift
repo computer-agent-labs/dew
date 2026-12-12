@@ -345,6 +345,56 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     XCTAssertFalse(MaxGlassTitlebarBackdrop.isSuppressed(in: window))
   }
 
+  /// AppKit's background material in the window frame (behind contentView) is hidden while the window lies opaque and
+  /// restored if it turns see-through, moves above contentView, or suppression ends.
+  func testOpaqueWindowHidesAndRestoresFrameMaterial() throws {
+    let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 400, height: 300),
+                          styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.titlebarAppearsTransparent = true
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    defer { window.close() }
+    let content = NSView(frame: window.contentLayoutRect)
+    content.wantsLayer = true
+    window.contentView = content
+    let frameView = try XCTUnwrap(content.superview, "the window frame view")
+    let frameMaterial = NSVisualEffectView(frame: frameView.bounds)
+    frameView.addSubview(frameMaterial, positioned: .below, relativeTo: content)
+    let controller = MaxGlassTitlebarBackdrop()
+
+    controller.update(in: window, suppress: true)
+    XCTAssertFalse(frameMaterial.isHidden, "see-through window keeps its background frame material")
+
+    window.isOpaque = true
+    controller.update(in: window, suppress: true)
+    XCTAssertTrue(frameMaterial.isHidden, "opaque window hides the covered background frame material")
+
+    // Reconcile if a previously hidden material is later moved above contentView.
+    frameView.addSubview(frameMaterial, positioned: .above, relativeTo: content)
+    controller.update(in: window, suppress: true)
+    XCTAssertFalse(frameMaterial.isHidden, "material moved above contentView is restored")
+
+    // Back below contentView: hidden again, then restored via reapply on a direct opacity flip.
+    frameView.addSubview(frameMaterial, positioned: .below, relativeTo: content)
+    controller.update(in: window, suppress: true)
+    XCTAssertTrue(frameMaterial.isHidden)
+    window.isOpaque = false
+    MaxGlassTitlebarBackdrop.reapply(in: window)
+    XCTAssertFalse(frameMaterial.isHidden, "turning see-through restores the frame material even while suppressed")
+
+    // Two owners on one window: stays hidden while either owner still suppresses.
+    let second = MaxGlassTitlebarBackdrop()
+    window.isOpaque = true
+    controller.update(in: window, suppress: true)
+    second.update(in: window, suppress: true)
+    XCTAssertTrue(frameMaterial.isHidden)
+    controller.update(in: window, suppress: false)
+    XCTAssertTrue(frameMaterial.isHidden, "stays hidden while a second owner still suppresses")
+    second.update(in: window, suppress: false)
+    XCTAssertFalse(frameMaterial.isHidden, "clearing the last owner restores the frame material")
+  }
+
   /// A mini-window counts our other glass in it (a question's, a toast's) and stays live while any shows.
   func testOurGlassInAWindowIsCountedWhileShownOutsideTheFrame() throws {
     try XCTSkipUnless(MaxGlassRecipe.isSupported, "this macOS has no backdrop layer")

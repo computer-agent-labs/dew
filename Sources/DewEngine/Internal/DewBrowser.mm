@@ -990,6 +990,7 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
     self.wantsLayer = YES;
+    self.layer.opaque = YES;
     self.layer.masksToBounds = YES;
     _observedAncestors = [NSMutableArray array];
   }

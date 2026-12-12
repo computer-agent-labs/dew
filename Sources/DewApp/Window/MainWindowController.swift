@@ -601,6 +601,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     if window.isEarlySplash, window.isOpaque {
       window.isOpaque = false
       window.backgroundColor = .clear
+      MaxGlassTitlebarBackdrop.reapply(in: window)
     }
     signInCard = SignInCard(frame: movingTo ?? window.frame, fullScreen: fullScreen)
     // A growth cut short by the card: the page fits the card's frame, not the one the window was growing to.

@@ -842,6 +842,9 @@ NSString* WebOrigin(NSString* address) {
     return;
   }
   dew::QuitMark("engine.shutdownStart");
+  // Dispatch browser closes immediately instead of waiting a full drain slice first; keep finalization async so
+  // callers (including a second shutdown request) never block synchronously in CefShutdown before returning.
+  (void)[self shutdownStepQuiescent];
   // Same steps as -shutdown, but Chromium is pumped by the normal run loop (terminateLater / async callers).
   const double deadline = NowMs() + 6000;
   __weak DewEngineCore* weakSelf = self;
@@ -854,16 +857,18 @@ NSString* WebOrigin(NSString* address) {
       return;
     }
     // Under NSTerminateLater AppKit runs NSModalPanelRunLoopMode; Chromium closes widgets with
-    // -performSelector:afterDelay: (default mode), so pump the default mode too or ghosts never close.
-    PumpDrain(0.015);
-    if ([s shutdownStepQuiescent] || NowMs() > deadline) {
+    // -performSelector:afterDelay: (default mode), so pump the default mode too and stop as soon as quiescent.
+    const BOOL ready = [s shutdownStepQuiescent] || NowMs() > deadline || PumpDrainUntil(0.015, ^bool {
+      return [s shutdownStepQuiescent] || NowMs() > deadline;
+    });
+    if (ready || NowMs() > deadline) {
       dew::QuitMark("engine.closingDone");
       [s shutdownFinish];
       completion();
       poll = nil;
       return;
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_MSEC), dispatch_get_main_queue(), poll);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_MSEC), dispatch_get_main_queue(), poll);
   };
   poll = pollBlock;
   dispatch_async(dispatch_get_main_queue(), poll);

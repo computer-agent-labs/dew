@@ -609,8 +609,17 @@ bool PumpDrainUntil(double seconds, bool (^done)(void)) {
         NoteTurnEnd(start, turnEnd, immediate_at_start);
       }
     }
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
-    // After the run-loop pass: Chromium closes windows with -performSelector:afterDelay: (default mode).
+    // Drain due default-mode sources (Chromium closes windows with -performSelector:afterDelay:) without sleeping first,
+    // so a quit condition that just became true exits immediately.
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true);
+    if (done && done()) {
+      return true;
+    }
+    const double remaining = end - CFAbsoluteTimeGetCurrent();
+    if (remaining <= 0) {
+      break;
+    }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, remaining < 0.002 ? remaining : 0.002, true);
     if (done && done()) {
       return true;
     }
