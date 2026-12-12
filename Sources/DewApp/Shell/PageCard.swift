@@ -246,6 +246,7 @@ final class PageCard: NSView {
     weak var tab: BrowserTab?
     var isNativePage = true
     var dewPage: DewPage?
+    var backdrop: NewPage.Backdrop?
     /// Find the Raccoon's page: which game it is (`RaccoonGamePage.Identity`: its page, and whether it's private).
     var raccoon: RaccoonGamePage.Identity?
     var incognito = false
@@ -562,11 +563,12 @@ final class PageCard: NSView {
     p.incognito = app.palette.incognito
     p.titleBar = app.palette.titleBar
     p.extensions = app.commandSystem?.extensions
-    if pane == .main, liveTab === app.displayedPrimaryTab { p.hubLiveChat = AppExtras.shell?.hubLiveChat(app) }
+    if pane == .main { p.hubLiveChat = AppExtras.shell?.hubLiveChat(app, over: p.tab?.id) }
+    p.backdrop = NewPage.backdrop(for: p.tab, incognito: p.incognito, liveChat: p.hubLiveChat != nil)
     guard let tab = liveTab else { return p }
     p.isNativePage = tab.isNativePage
     p.dewPage = tab.dewPage
-    if tab.dewPage == .findTheRaccoon { p.raccoon = .init(tab: tab.id, isPrivate: app.runtime.isPrivate(tab)) }
+    if p.dewPage == .findTheRaccoon { p.raccoon = .init(tab: tab.id, isPrivate: app.runtime.isPrivate(tab)) }
     let live = tab.liveState
     p.isFinding = live.isFinding
     p.miniWindow = live.miniWindowID != nil
@@ -602,7 +604,7 @@ final class PageCard: NSView {
   /// `WasShown` with `_hostView.window != nil` in the exact same turn and commits in Frame N.
   private func attachPrimaryImmediately(_ tab: BrowserTab) {
     guard pane == .main, !holdsChange(), let root = superview, window != nil,
-          !isHiddenOrHasHiddenAncestor, AppExtras.shell?.hubLiveChat(app) == nil,
+          !isHiddenOrHasHiddenAncestor, AppExtras.shell?.hubLiveChat(app, over: app.displayedPrimaryTab?.id) == nil,
           shrinkHold == nil, !contentInClip.isEmpty, peekInset == 0,
           let placed = lastPlacedGeometryInput,
           placed == ShellGeometry.Input(app: app, size: root.bounds.size),
@@ -772,35 +774,38 @@ final class PageCard: NSView {
 
   /// PaneContent's `PresentationCover`: shown at once while a swipe chain holds the page, in the landed page's colour (its
   /// background without one); it goes on a 0.12 s fade when the chain settles, at once for a click or key or with Reduce Motion.
-  /// A chain landing on a New Page shows New Page's own backdrop in it (`coverBackdrop`): in the palette's background it
-  /// turned a New Page a flat beige until the chain settled.
+  /// The landed pane's own backdrop, plain or frosted, goes over that colour when it has one.
   private func updateCover() {
     let background = coverInputs.background
     let color = coverInputs.hold.map { hold -> NSColor in
       hold.cover?.nsColor ?? background.flatMap { NSColor(cgColor: $0.cgColor(in: effectiveAppearance)) } ?? .windowBackgroundColor
     }
     // Chosen as the cover comes or changes, kept as it fades.
-    if let hold = coverInputs.hold { showCoverBackdrop(pane == .main ? hold.newPageMain : hold.newPageSide) }
+    if let hold = coverInputs.hold { showCoverBackdrop(pane == .main ? hold.mainBackdrop : hold.sideBackdrop) }
     cover.update(color: color, fade: coverInputs.fades && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
   }
 
-  /// New Page's backdrop in the cover while the chain lands on a New Page: the backdrop's own picture or gradient (the same
-  /// in every workspace), not its palette's flat colour. Made on the first such landing of a chain and dropped once the
-  /// cover is out of sight (`dropCoverBackdrop`), so nothing of it is drawn or kept between chains (a gradient is drawn
-  /// again from the shared cache); placed only while it shows. It writes nothing to the palette (`NewPage(standIn:)`),
-  /// which waits for the chain to settle as the page does.
+  /// One stand-in per chain. The picture can turn frosted or plain on successive landings without
+  /// ever hiding the cover. Keep the last landing through the fade, then drop it with the cover.
   private var coverBackdrop: NewPage?
 
-  private func showCoverBackdrop(_ shown: Bool) {
-    if shown, coverBackdrop == nil {
+  private func showCoverBackdrop(_ kind: NewPage.Backdrop?) {
+    guard let kind else {
+      coverBackdrop?.isHidden = true
+      return
+    }
+    let view = coverBackdrop ?? {
       let view = NewPage(app: app, standIn: true)
       view.isHidden = true
       cover.addSubview(view)
       coverBackdrop = view
-    }
-    guard let view = coverBackdrop, view.isHidden == shown else { return }
-    view.isHidden = !shown
-    if shown { placeCoverBackdrop(animation: nil) }
+      return view
+    }()
+    let frosted = kind == .frosted
+    guard view.isHidden || view.frosted != frosted else { return }
+    view.frosted = frosted
+    view.isHidden = false
+    placeCoverBackdrop(animation: nil)
   }
 
   /// Where the card's own New Page lies (`showNewPage`, `place`), so the stand-in's picture or gradient lines up with it.
@@ -914,7 +919,7 @@ final class PageCard: NSView {
     r.add(app.palette.incognito)
     // The hub's middle: a setup started there over a chat with words draws its own chat here (read here, so the card
     // updates when it comes or goes). Read before the page: the hub may show none.
-    if pane == .main { r.add(AppExtras.shell?.hubLiveChat(app)) }
+    if pane == .main { r.add(AppExtras.shell?.hubLiveChat(app, over: app.displayedPrimaryTab?.id)) }
     guard let tab = liveTab else { return r }
     r.add(tab.isNewPage)
     r.add(tab.dewPage)
@@ -1274,7 +1279,7 @@ final class PageCard: NSView {
   /// PaneContent's `page` for a new page (or none): the backdrop, or in incognito its own new page, with the New Page's own
   /// search on a New Page.
   private func showNewPage(_ shown: Bool, dewPage: Bool = false) {
-    let wanted = shown && (dewPage || !page.incognito)
+    let wanted = shown && page.backdrop != nil
     if shown, !dewPage, page.incognito {
       let view = incognitoPage ?? {
         let view = IncognitoNewPage(app: app)
@@ -1300,10 +1305,7 @@ final class PageCard: NSView {
       view.removeFromSuperview()
       newPage = nil
     }
-    // A chat's words on frosted glass, not on the picture's dots (`NewPageBackgroundView(frosted:)`): a Dew Agent chat's
-    // tab, and a setup's live chat over the hub's page.
-    // Agents at work too (`dew://agents/live`): the hub's wall on the chats' frosted glass.
-    newPage?.frosted = page.dewPage?.isFrosted == true || page.hubLiveChat != nil || NativePages.isLive(page.tab?.url)
+    newPage?.frosted = page.backdrop == .frosted
     // The New Page's own search: an ordinary New Page only (not Dew's own pages or a hub's live chat); incognito's is
     // `IncognitoNewPage`'s, above.
     let searchTab = wanted && !dewPage && page.dewPage == nil && page.hubLiveChat == nil && page.tab?.isNewPage == true ? page.tab : nil
@@ -1414,7 +1416,7 @@ final class PageCard: NSView {
       // (`NewPage.appeared`, in the root's layout, after the flush), they waited for another turn: a second screen
       // update in Magic. The same writes as `appeared` makes, so it finds them made and writes nothing
       // more. Not for an incognito New Page (`IncognitoNewPage` writes none), as `showNewPage` decides.
-      if newPage == nil, Self.showsNewPage(incoming), !isHiddenOrHasHiddenAncestor {
+      if newPage == nil, incoming.backdrop != nil, !isHiddenOrHasHiddenAncestor {
         if NewPage.writePalette(app) { paletteAhead = true }
       }
       if InputLog.isOn { InputLog.note("card main defer \(incoming.tab?.id.uuidString.prefix(8) ?? "nil") to the root's layout") }
@@ -1423,19 +1425,13 @@ final class PageCard: NSView {
     applyPage(animated: animated)
   }
 
-  /// `applyPage` shows New Page's backdrop (`NewPage`) for these inputs: a New Page or one of Dew's own pages, or no
-  /// page; in incognito only under Dew's own page (an incognito New Page is `IncognitoNewPage`).
-  private static func showsNewPage(_ page: PageInputs) -> Bool {
-    (page.tab == nil || page.isNativePage) && (page.dewPage != nil || !page.incognito) && page.dewPage != .findTheRaccoon
-  }
-
   /// Writes the New Page wallpaper palette ahead of `RootView.catchUpForCommandBar()`'s first update flush when
   /// this card is about to show a New Page backdrop, so every palette observer updates in flush #1 instead of forcing a
   /// second full-window flush and layout pass. Reverted automatically in `showNewPage` if no backdrop appears.
   func prepareNewPagePaletteAhead() {
     guard newPage == nil, !paletteAhead, !isHiddenOrHasHiddenAncestor, awaitsPage else { return }
     let incoming = readPageInputs()
-    guard Self.showsNewPage(incoming) else { return }
+    guard incoming.backdrop != nil else { return }
     if NewPage.writePalette(app) { paletteAhead = true }
   }
 

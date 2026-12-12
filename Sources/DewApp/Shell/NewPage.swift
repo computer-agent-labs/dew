@@ -120,6 +120,18 @@ private final class NewPageGradientCache: @unchecked Sendable {
 
 @MainActor
 final class NewPage: NSView {
+  /// The surface behind a pane, shared by the page card and a swipe landing that hasn't shown its page yet.
+  enum Backdrop { case plain, frosted }
+
+  static func backdrop(for tab: BrowserTab?, incognito: Bool, liveChat: Bool = false) -> Backdrop? {
+    if liveChat { return .frosted }
+    if let page = tab?.dewPage {
+      guard page != .findTheRaccoon else { return nil }
+      return page.isFrosted || NativePages.isLive(tab?.url) ? .frosted : .plain
+    }
+    return !incognito && (tab?.isNewPage ?? true) ? .plain : nil
+  }
+
   private let app: AppState
   /// The gradient: SwiftUI's `Canvas` fill through RenderBox (`SwiftUIGradient`, byte for byte, its dither tile
   /// anchored at this layer's origin as at a Canvas's), or a picture Core Graphics draws when RenderBox can't be
@@ -154,7 +166,7 @@ final class NewPage: NSView {
       needsLayout = true
       // A view reused for a page of the other kind (`NewPageBackgroundView`'s `onChange(of: frosted)`): counted again by
       // kind, and its colours reported again.
-      if shown, countedFrosted != frosted {
+      if !standIn, shown, countedFrosted != frosted {
         countedFrosted = frosted
         app.palette.backdropChangedKind(frosted: frosted)
         report(NewPageLook.look(app.palette))
@@ -468,7 +480,7 @@ final class NewPage: NSView {
     guard frosted else { return }
     needsLayout = true
     // The veil's appearance, for the palette's frosted colour (`NewPageBackgroundView`'s `onChange(of: colorScheme)`).
-    if shown { app.palette.frostVeilDark = ColorMath.isDark(effectiveAppearance) }
+    if !standIn, shown { app.palette.frostVeilDark = ColorMath.isDark(effectiveAppearance) }
   }
 
   /// The window's colour space, the frost's blur is mixed in (`frostedPicture`); sRGB before it has a window.

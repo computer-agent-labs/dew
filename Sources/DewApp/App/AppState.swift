@@ -539,10 +539,9 @@ final class AppState {
     var cover: RGBA?
     /// The side the panes' colour is read from, as it was when the hold began (the panes still show that workspace).
     var focusedSecondary: Bool
-    /// The landed workspace's main and side panes show a plain New Page (not a private one): the cover shows New Page's
-    /// own backdrop there, the same in every workspace (`PageCard.coverBackdrop`), not a flat colour.
-    var newPageMain = false
-    var newPageSide = false
+    /// The landed panes' backdrops, independent of the pages still displayed under the cover.
+    var mainBackdrop: NewPage.Backdrop?
+    var sideBackdrop: NewPage.Backdrop?
     /// The pages of every workspace landed on meanwhile (their questions go once the chain moves on).
     var landed: Set<UUID> = []
   }
@@ -569,7 +568,7 @@ final class AppState {
     nextTurnRefreshPending = false
     var hold = PresentationHold(generation: holdGeneration, cover: holdCover(),
                                 focusedSecondary: currentWorkspace?.liveState.focusedOn == .secondary)
-    (hold.newPageMain, hold.newPageSide) = holdNewPages()
+    (hold.mainBackdrop, hold.sideBackdrop) = holdBackdrops()
     presentationHold = hold
   }
 
@@ -594,7 +593,7 @@ final class AppState {
     services.needsYou.holdQuestions(ofPages: left)
     hold.landed.formUnion(here)
     hold.cover = holdCover()
-    (hold.newPageMain, hold.newPageSide) = holdNewPages()
+    (hold.mainBackdrop, hold.sideBackdrop) = holdBackdrops()
     if hold != presentationHold { presentationHold = hold }
   }
 
@@ -624,11 +623,13 @@ final class AppState {
     return live.pageTopColor ?? live.themeColor ?? live.pageBackgroundColor
   }
 
-  /// Whether the landed workspace's main and side panes show a plain New Page: an empty workspace's main pane, or a New
-  /// Page tab; never in a private workspace (its New Page is the incognito one).
-  private func holdNewPages() -> (main: Bool, side: Bool) {
-    guard let ws = currentWorkspace, !ws.isPrivate else { return (false, false) }
-    return (ws.primaryTab.map(\.isNewPage) ?? true, ws.secondaryTab?.isNewPage == true)
+  /// The cover never borrows artwork from a private workspace. The side only has a landing if it has a page.
+  private func holdBackdrops() -> (NewPage.Backdrop?, NewPage.Backdrop?) {
+    guard let ws = currentWorkspace, !ws.isPrivate else { return (nil, nil) }
+    let main = mainPaneTab
+    let live = ws.isAgents && AppExtras.shell?.hubLiveChat(self, over: main?.id) != nil
+    return (NewPage.backdrop(for: main, incognito: false, liveChat: live),
+            ws.secondaryTab.flatMap { NewPage.backdrop(for: $0, incognito: false) })
   }
 
   // MARK: Displayed tabs (debounced) + engine visibility

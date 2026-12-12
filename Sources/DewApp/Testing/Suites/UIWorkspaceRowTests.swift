@@ -901,6 +901,7 @@ extension UISuites {
         ctx.expect(zip(now.corners, before.corners).allSatisfy(near) && near(now.middle, before.middle),
                    "a direct switch to a New Page, \(when): rounded, in its colour (\(now.corners), \(now.middle))")
       }
+      try await checkSwipeBackdrops(ctx, app: app, window: w, card: card, empty: spaces[1], other: spaces[0])
     }
 
     // The threshold switch ("Swipe between pages" off, Reduce Motion): the fluid swipe has its own spec below.
@@ -1940,6 +1941,97 @@ extension UISuites {
       try await ctx.waitUntil("the row closes", timeout: 4) { !row.isVisible }
     }
   }
+}
+
+/// The cover follows each landing while the panes stay on the original workspace. Compare the wallpaper
+/// along the card's edges, away from the chat and its controls, with the real pages after release.
+@MainActor private func checkSwipeBackdrops(_ ctx: E2EContext, app: AppState, window: NSWindow, card: PageCard,
+                                            empty: Workspace, other: Workspace) async throws {
+  let scheme = app.colorScheme
+  let scene = NewPageLook.pinnedScene
+  let frame = window.frame
+  defer {
+    app.releasePresentation(fade: false)
+    app.actions.goToWorkspace(empty)
+    NewPageLook.pinnedScene = scene
+    app.colorScheme = scheme
+    window.setFrame(frame, display: true)
+  }
+  if E2EShots.enabled, let retina = NSScreen.screens.first(where: { $0.backingScaleFactor == 2 }) {
+    window.setFrameOrigin(retina.visibleFrame.origin)
+    try await ctx.waitUntil("on the Retina screen", timeout: 3) { window.backingScaleFactor == 2 }
+  }
+  let destination = app.library.workspaces.first(where: \.isAgents) ?? other
+  if destination === other {
+    let tab = try ctx.unwrap(app.actions.createTab(in: other, url: DewPage.agentThreadURL(UUID())), "native page")
+    app.actions.setPrimary(tab, in: other)
+  }
+  NewPageLook.pinnedScene = "D1-clouds"
+  typealias Pixel = WindowServerCapture.Pixel
+  @MainActor func sample(_ name: String) async throws -> [Pixel] {
+    await ctx.sleep(0.3)
+    let image = try ctx.unwrap(E2EShots.enabled ? ctx.capture(window, name) : E2ECapture.windowImage(window), "window image")
+    ctx.log("\(name) at \(CGFloat(image.width) / window.frame.width)×")
+    var pixels: [Pixel] = []
+    for x in [CGFloat(36), card.bounds.width - 36] {
+      for y in 2...8 {
+        let point = NSPoint(x: x, y: card.bounds.height * CGFloat(y) / 10)
+        pixels.append(try ctx.unwrap(E2ECapture.pixel(in: card, at: point, image: image), "backdrop"))
+      }
+    }
+    return pixels
+  }
+  func same(_ a: Pixel, _ b: Pixel) -> Bool {
+    abs(a.r - b.r) <= 6 && abs(a.g - b.g) <= 6 && abs(a.b - b.b) <= 6
+  }
+  @MainActor func land(_ workspace: Workspace) {
+    app.swipeLanding()
+    app.actions.goToWorkspace(workspace)
+    app.swipeLanded()
+  }
+  let looks: [ColorSchemeSetting] = E2EShots.enabled ? [.light, .dark, .magic] : [.dark]
+  for look in looks {
+    app.actions.goToWorkspace(empty)
+    try await ctx.waitUntil("empty workspace", timeout: 3) { app.displayedPrimaryTab == nil }
+    app.colorScheme = .system
+    app.colorScheme = look
+    let plain = try await sample("plain-\(look)")
+    let background = app.palette.background
+    app.holdPresentation()
+    land(destination)
+    try ctx.require(destination.primaryTab?.dewPage == .agentThread, "a chat on the landed workspace")
+    let held = try await sample("held-\(look)")
+    ctx.expect(held.contains { !same($0, held[0]) }, "the chat cover has a picture (\(look))")
+    ctx.expect(app.palette.background == background, "the cover leaves the held window's palette alone")
+    land(empty)
+    let back = try await sample("return-\(look)")
+    ctx.expect(zip(plain, back).allSatisfy(same), "returning restores the sharp picture (\(look))")
+    land(destination)
+    let again = try await sample("again-\(look)")
+    ctx.expect(app.presentationHold != nil && app.displayedPrimaryTab == nil, "the intermediate page never shows")
+    app.releasePresentation(fade: true)
+    try await ctx.waitUntil("chat shown", timeout: 3) { app.displayedPrimaryTab === destination.primaryTab }
+    let settled = try await sample("settled-\(look)")
+    ctx.expect(zip(plain, settled).contains { !same($0, $1) }, "the settled chat frosts the plain wallpaper")
+    for picture in [held, again] {
+      let matches = zip(picture, settled).filter(same).count
+      ctx.log("\(look) held and settled backdrop: \(matches)/\(settled.count) samples match")
+      ctx.expect(matches >= settled.count - 2, "the cover matches the chat's frost (\(look))")
+    }
+  }
+  // Leaving a frosted page for a private workspace hides the picture. Cancelling back reveals the real page at once.
+  let incognito = app.actions.createPrivateWorkspace(goTo: false)
+  app.holdPresentation()
+  land(empty)
+  _ = try await sample("plain-over-chat")
+  land(incognito)
+  let covered = try await sample("private-cover")
+  ctx.expect(app.presentationHold != nil && covered.allSatisfy { same($0, covered[0]) }, "no wallpaper on a private cover")
+  land(destination)
+  app.releasePresentation(fade: false)
+  _ = try await sample("cancelled")
+  ctx.expect(card.subviews.compactMap { $0 as? PresentationCoverView }.allSatisfy(\.isHidden),
+             "an immediate reveal leaves no cover over the chat")
 }
 
 /// A tagged view in whichever visible window holds it (popovers are windows of their own), and that window.

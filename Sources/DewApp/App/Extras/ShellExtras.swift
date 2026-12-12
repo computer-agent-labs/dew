@@ -20,7 +20,7 @@ protocol ShellExtras: AnyObject {
   /// Dew Agent's question while its chat is closed, beside its marker on the page or the card's edge.
   func agentNotice(app: AppState, question: AgentPresence.Question, dense: Bool, look: MarkerLook) -> (any AgentQuestionNoticeView)?
   /// The hub's middle: a setup started there over a chat with words draws its own chat (that chat's id) for now.
-  func hubLiveChat(_ app: AppState) -> UUID?
+  func hubLiveChat(_ app: AppState, over tabID: UUID?) -> UUID?
   /// The Agents hub's page for `tab` (an agent thread's chat, Agents at work, `dew://agents`), or `liveChat`'s chat over
   /// whatever the page is; nil for every other page.
   func agentPage(app: AppState, tab: BrowserTab?, page: DewPage?, liveChat: UUID?) -> AgentPageMaker?
