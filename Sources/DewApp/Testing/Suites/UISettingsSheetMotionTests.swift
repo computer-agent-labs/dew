@@ -68,7 +68,8 @@ extension UISuites {
         }
         let still = contents as! CGImage
         let shown = frost.value(forKeyPath: "filters.blur.inputRadius") as? CGFloat ?? 0
-        @MainActor func sharpnessNow(_ change: () -> Void) async throws -> Double {
+        // `shot`: the frame measured is kept too (`settled-blur-<shot>.png`), to compare the radii by eye.
+        @MainActor func sharpnessNow(shot: String? = nil, _ change: () -> Void) async throws -> Double {
           CATransaction.begin()
           CATransaction.setDisableActions(true)
           change()
@@ -78,6 +79,9 @@ extension UISuites {
           await ctx.sleep(0.35)
           let frames = await stream.stop()
           let last = try ctx.unwrap(frames.last { $0.contentScale == 1 } ?? frames.last, "a frame of the settled blur")
+          if let shot, let png = E2ECapture.pngData(last.image) {
+            ctx.attach(png, name: "settled-blur-\(shot).png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+          }
           return Self.sharpness(try ctx.unwrap(E2EScreenSampler.crop(last.image, part: beside, of: shotRect), "beside the card"))
         }
         let sigma = Double(SettingsSheetMetrics.blurRadius * w.backingScaleFactor)
@@ -85,11 +89,11 @@ extension UISuites {
         let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let ci = CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
         let blurred = ci.createCGImage(CIImage(cgImage: still).applyingGaussianBlur(sigma: sigma).cropped(to: extent), from: extent)
-        let reference = try await sharpnessNow { frost.filters = nil; frost.contents = blurred }
+        let reference = try await sharpnessNow(shot: "core-image") { frost.filters = nil; frost.contents = blurred }
         var line = String(format: "settled blur: Core Image %.3f; shipped (%.2f pt) ", reference, shown)
         var shipped = 0.0
         for radius in [shown, 3.5, 4, 4.5, 7] as [CGFloat] {
-          let sharp = try await sharpnessNow {
+          let sharp = try await sharpnessNow(shot: String(format: "%.1fpt", radius)) {
             frost.contents = still
             frost.filters = filters
             frost.setValue(radius, forKeyPath: "filters.blur.inputRadius")
