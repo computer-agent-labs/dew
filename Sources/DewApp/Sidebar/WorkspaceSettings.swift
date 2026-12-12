@@ -608,8 +608,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   /// one carries the Extensions tiles' pinned badge with a check, at the same corner (design rule G6: no ring). A click
   /// saves at once (`AppState.setWorkspaceTheme`): the window behind the popover is the preview. A colour keeps the
   /// workspace's strength and grain, or the app's Personal ones when it has none (`WorkspaceTheme.seed`).
-  // Design exception K6: colours are picked by sight, one click each, with the window behind as the preview; a menu
-  // hides them and closes on each pick (2026-12-10).
+  // Design exception K6: colours are picked by sight, one click opening each in the picker with the window behind as
+  // the preview; a menu hides them and closes on each pick (2026-12-10).
   final class ThemeStrip: NSView {
     static let height: CGFloat = PinnedExtensionsSection.tile.height
     /// The row's three colours, about a third of the hue circle apart and calm; the picker has the rest.
@@ -768,6 +768,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   /// App has "App" (11 pt medium) in the middle; ••• three 5 pt dots 3 pt apart, in three of the picker's hues at full
   /// colour, or in the colours' readable ink. Which one is chosen, the strip's badge shows. The Extensions
   /// tile's keyboard stop: with Full Keyboard Access, while drawn, an r8 focus ring, Space or Return.
+  // Design exception C10: the colour tiles and the dots are full colour with no edge, under 3:1 on a tinted popover;
+  // darkened to 3:1 or edged in grey they looked murky. Their tooltips and VoiceOver name each one (2026-12-12).
   final class ThemeTile: StandardButton {
     enum Kind {
       case app
