@@ -119,7 +119,7 @@ enum BarButtons {
   }
 
   /// The glyph a built-in shows away from its own place, as it is now: focus mode's target while on, reload's stop while
-  /// loading, a close glyph while the chat is open.
+  /// loading, the full-colour mark while chat is open.
   static func liveIcon(_ b: ButtonLayout.BuiltIn, app: AppState) -> IconSpec {
     let icon = ownLiveIcon(b, app: app)
     // The person's icon (`ChosenGlyph`): drawn as the person's own commands' are here.
@@ -277,7 +277,7 @@ extension ButtonLayout.BuiltIn {
     case .downloads: return ["arrow.down.circle"]
     case .copyLink: return ["link"]
     // A custom Ask icon must still give way to Close Chat.
-    case .dewAgent: return [DewMark.symbol]
+    case .dewAgent: return [DewMark.monochrome]
     default: return []
     }
   }

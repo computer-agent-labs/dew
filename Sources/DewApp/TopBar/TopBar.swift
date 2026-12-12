@@ -1925,15 +1925,15 @@ extension ShellGeometry.Input {
 }
 
 /// Ask Dew (TopBarView.swift's `TopBarDewAgentButton`), in the sidebar's row by default ("Ask Dew" on a raised key,
-/// `make(raised:)`) or in the top bar. Compact keys use the Dew mark, slashed to close.
+/// `make(raised:)`) or in the top bar. Compact keys use the Dew mark, in colour while chat is open.
 /// VoiceOver always names the available action. It stays with Ask Dew off in Settings › AI: pressed, it opens Settings there
 /// (`AppState.dewAgentChatAction`).
 @MainActor
 enum DewAgentButton {
   static let ask = "Ask Dew"
   static let close = "Close Chat"
-  static let askSymbol = DewMark.symbol
-  static let closeSymbol = DewMark.slashed
+  static let askSymbol = DewMark.monochrome
+  static let closeSymbol = DewMark.symbol
 
   /// `raised`: in the sidebar's row, "Ask Dew" on its raised key (`TopBarDewAgentButton(raised: true)`).
   static func make(app: AppState, raised: Bool = false) -> TopBarButton {

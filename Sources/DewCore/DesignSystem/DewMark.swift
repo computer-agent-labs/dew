@@ -13,9 +13,9 @@ public enum DewMark {
   /// `IconGlyph` draws it filling its box; as a custom one (`.custom`) at a glyph's size. As an image's fallback it shows
   /// once the image is known to be missing (`CommandImageCache.foundNothing`); before that, the quiet `FaviconPlaceholder`.
   public static let symbol = "dew.mark"
-  /// Close Chat uses the same artwork, crossed out like a system slash symbol.
-  public static let slashed = "dew.mark.slash"
-  public static func drawsMark(_ name: String) -> Bool { name == symbol || name == slashed }
+  /// The closed chat button keeps the mark in gray until the chat opens.
+  public static let monochrome = "dew.mark.monochrome"
+  public static func drawsMark(_ name: String) -> Bool { name == symbol || name == monochrome }
   /// The mark's side for a glyph set at `pointSize`: a little over the font's size, as a symbol fills it.
   public static func side(forPointSize pointSize: CGFloat) -> CGFloat { (pointSize * 1.15).rounded() }
   /// Up to this size (points) the small picture, made for a 15-18 pt row, is drawn; above it the big one.
