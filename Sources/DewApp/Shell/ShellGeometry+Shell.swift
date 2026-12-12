@@ -12,10 +12,12 @@ extension AppState {
 
   var pageToolbarVisible: Bool { sidebarPageBars ?? layout.currentShowTopBar }
 
-  var showsSidebarAddress: Bool {
-    preferences.addressBarInSidebar && !layout.sidebarPlacement.isHorizontal
-      && layout.showLeftPanel && !layout.leftPanelFloatingEnabled && !focus.focusMode && !buttonEditing.isEditing
+  // Customizing temporarily moves the field, but collapsing still enters Focus.
+  var sidebarCollapseEntersFocus: Bool {
+    sidebarAddressSelected && layout.showLeftPanel && !layout.leftPanelFloatingEnabled && !focus.focusMode && !layout.isSmallWindow
   }
+
+  var showsSidebarAddress: Bool { sidebarCollapseEntersFocus && !buttonEditing.isEditing }
 }
 
 extension ShellGeometry.Input {

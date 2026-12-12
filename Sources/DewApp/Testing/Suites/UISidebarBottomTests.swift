@@ -200,15 +200,22 @@ extension UISuites {
         !app.focus.focusMode && app.showsSidebarAddress && frame("topbar.titleArea") != nil
       }
       let savedWidth = app.layout.savedLeftPanelWidth
-      for drag in [false, true] {
+      ctx.onCleanup { app.buttonEditing.done() }
+      for gesture in ["double click", "drag", "drag while customizing"] {
+        let editing = gesture == "drag while customizing"
+        if editing { app.customizeButtons() }
         let grip = try await ctx.visibleControl("sidebar.divider", in: w, "sidebar divider")
         let from = CGPoint(x: grip.midX - 2, y: grip.midY)
-        if drag {
+        if gesture != "double click" {
           await E2EInput.drag(from: from, to: CGPoint(x: 120, y: from.y), in: w, duration: 0.35)
         } else {
           await E2EInput.click(at: from, in: w, clickCount: 2)
         }
         await E2EInput.hover(to: CGPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
+        if editing {
+          ctx.expect(app.buttonEditing.isEditing && app.focus.focusMode, "dragging closed enters Focus even while customizing")
+          app.buttonEditing.done()
+        }
         try await ctx.waitUntil("divider collapse enters Focus and hides the bar", timeout: 5) {
           app.focus.focusMode && !app.layout.showLeftPanel && !app.chrome.topBarShowing && app.sidebar.liveResizeWidth == nil
         }
