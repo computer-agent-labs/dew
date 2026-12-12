@@ -109,10 +109,12 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   init(app: AppState, workspace: Workspace) {
     self.app = app
     self.workspace = workspace
-    newTitle = workspace.title ?? ""
-    // The typed name starts as the workspace's title (didSet doesn't run in init; the parameter, as self can't be read
-    // before super.init).
-    workspace.liveState.typedTitle = workspace.title ?? ""
+    // The typed name starts as the workspace's title, or as the name typed before its colours' picker took the naming
+    // over (`WorkspaceLiveState.resumeNaming`). Set on the workspace too: didSet doesn't run in init.
+    let resumedTitle = workspace.liveState.takeResumedTitle()
+    let startTitle = resumedTitle ?? workspace.title ?? ""
+    newTitle = startTitle
+    workspace.liveState.typedTitle = startTitle
     // title3 (15 pt), at the person's Text size.
     field = SidebarNSTextField(fieldSize: 15, weight: .medium, autoFocus: workspace.liveState.editingAttribute == .title,
                                accent: app.palette.accent)
@@ -139,6 +141,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     // `focusOnDemand` (without autoFocus): focus only from a click in the field or Tab, not because the popover opening
     // picked its first field (that selected the name on every open).
     field.focusOnDemand = workspace.liveState.editingAttribute != .title
+    // Back from the picker: the caret after the name typed so far, to go on typing it.
+    field.focusesAtEnd = resumedTitle != nil
     field.drawsBackground = false
     field.isBezeled = false
     field.isBordered = false
@@ -165,12 +169,12 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     themeValue.lineBreakMode = .byTruncatingTail
     for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognitoBox,
                  themeLabel, themeHelp, themeValue, themeStrip] as [NSView] { addSubview(view) }
-    // 🎨: the settings close as any close does (a typed name kept, `popoverClosed`), then the picker opens for it.
+    // More colours: the settings close, then the picker opens for it. A new workspace being named hands the naming to the
+    // picker, and they come back when it's put away (`AppState.openWorkspaceThemePicker(fromSettingsOf:)`); any other
+    // closes as any close does (a typed name kept, `popoverClosed`).
     themeStrip.openPicker = { [weak self] in
-      guard let self, WorkspaceTheme.allows(self.workspace) else { return }
-      let id = self.workspace.id
-      self.workspace.liveState.editingAttribute = nil
-      self.app.showWorkspaceThemePicker(id)
+      guard let self else { return }
+      self.app.openWorkspaceThemePicker(fromSettingsOf: self.workspace)
     }
     ViewAnchors.tag(themeLabel, "workspaceSettings.theme")
     profileButton.action = { [weak self] in self?.openProfiles() }
@@ -489,6 +493,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   /// too.
   func popoverClosed(replaced: Bool = false) {
     if replaced || app.library.workspace(withID: workspace.id) == nil { ViewAnchors.untag(field) }
+    // Handed to the colours' picker while being named: the name isn't given yet; the settings come back with it.
+    guard workspace.liveState.namingHandoff == nil else { return }
     let title = newTitle.trimmingCharacters(in: .whitespaces)
     if !title.isEmpty, title != workspace.title { app.actions.editWorkspace(workspace, title: title, icon: workspace.icon ?? "") }
   }
@@ -815,7 +821,14 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     func show(selected: Bool, fills: [RGBA] = [], tip: String, spoken: String? = nil) {
       self.fills = fills
       tipText = tip
-      if case .more = kind { setAccessibilityLabel(spoken ?? tip) } else { setAccessibilityValue(NSNumber(value: selected)) }
+      switch kind {
+      case .more: setAccessibilityLabel(spoken ?? tip)
+      case .app:
+        // It names the app's theme as it is now ("App theme, Magic"), as its tooltip does.
+        setAccessibilityLabel(tip)
+        setAccessibilityValue(NSNumber(value: selected))
+      case .colour: setAccessibilityValue(NSNumber(value: selected))
+      }
       if fills.isEmpty {
         color = NSColor.labelColor.opacity(0.06)
         hoveredColor = NSColor.labelColor.opacity(0.1)

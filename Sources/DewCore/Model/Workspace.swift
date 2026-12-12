@@ -578,6 +578,56 @@ public final class WorkspaceLiveState {
   /// The name being typed in its settings popover, not saved yet: a click outside them reads it
   /// (`WorkspaceSettingsPopover.closedByClickOutside`).
   public var typedTitle = ""
+  /// Its settings, closed while it was being named for the first time so its colours' picker could open (Workspace
+  /// settings' More colours, `handOffNaming`): what they come back with when the picker is put away (`resumeNaming`).
+  @ObservationIgnored public private(set) var namingHandoff: NamingHandoff?
+  /// The name typed before the picker took over, for the settings opening again (`takeResumedTitle`).
+  @ObservationIgnored private var resumedTitle: String?
+  public struct NamingHandoff: Equatable, Sendable {
+    public let typedTitle: String
+    public let editing: EditingAttribute
+    public let untouchedSinceCreated: CreatedLook?
+  }
+
+  /// Closes its settings for its colours' picker while it's being named for the first time (`awaitsFirstName`),
+  /// keeping that naming: the typed name isn't saved, and it stays as new as it was (`untouchedSinceCreated`), so
+  /// nothing reads the close as a name given or a click outside. False: not being named for the first time; nothing
+  /// changed.
+  @discardableResult
+  public func handOffNaming() -> Bool {
+    guard let editing = editingAttribute, awaitsFirstName else { return false }
+    namingHandoff = NamingHandoff(typedTitle: typedTitle, editing: editing, untouchedSinceCreated: untouchedSinceCreated)
+    editingAttribute = nil
+    return true
+  }
+
+  /// The picker put away: its settings open again as they were handed off, the typed name in the field
+  /// (`takeResumedTitle`), its first name still to come (`awaitsFirstName`) and a click outside still cancelling it if
+  /// nothing was put in it. False: nothing handed off.
+  @discardableResult
+  public func resumeNaming() -> Bool {
+    guard let handoff = namingHandoff else { return false }
+    namingHandoff = nil
+    resumedTitle = handoff.typedTitle
+    typedTitle = handoff.typedTitle
+    editingAttribute = handoff.editing
+    untouchedSinceCreated = handoff.untouchedSinceCreated
+    awaitsFirstName = true
+    return true
+  }
+
+  /// The hand-off ended without its settings coming back (the workspace no longer the window's): it's returned for the
+  /// typed name to be kept, as closing the settings keeps it.
+  public func dropNamingHandoff() -> NamingHandoff? {
+    defer { namingHandoff = nil }
+    return namingHandoff
+  }
+
+  /// The name the settings start with after `resumeNaming`, once; nil otherwise (they start with its title).
+  public func takeResumedTitle() -> String? {
+    defer { resumedTitle = nil }
+    return resumedTitle
+  }
   /// The settings a new workspace's popover can change besides its name.
   public struct CreatedLook: Equatable, Sendable {
     public let icon: String?

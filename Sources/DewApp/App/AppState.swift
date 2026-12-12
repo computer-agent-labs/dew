@@ -280,10 +280,14 @@ final class AppState {
       themePickerWorkspaceID = nil
       workspaceThemeDraft = nil
       updatePalette()
+      endNamingHandoff()
     }
   }
   /// The workspace whose own colours (`Workspace.theme`) the picker edits (`showWorkspaceThemePicker`); nil: the app's.
   var themePickerWorkspaceID: UUID?
+  /// A new workspace whose settings handed their naming to the picker (`openWorkspaceThemePicker(fromSettingsOf:)`):
+  /// they open again when it's put away (`endNamingHandoff`).
+  @ObservationIgnored var namingHandoffWorkspaceID: UUID?
   /// What a workspace's picker shows for a workspace with no colours yet, before its first edit: the app's Personal
   /// colours (`WorkspaceTheme.seed`). The window previews them; nothing is saved, so Esc or a click away leaves the
   /// workspace on the app's theme.

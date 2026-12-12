@@ -956,6 +956,34 @@ extension AppState: CommandContext {
     updatePalette()
   }
 
+  /// Workspace settings' More colours: the settings close and the workspace's picker opens. A new workspace being named
+  /// hands its naming to the picker (`WorkspaceLiveState.handOffNaming`): the typed name isn't saved yet, and the
+  /// settings come back when the picker is put away (`endNamingHandoff`). Any other closes as settings do.
+  func openWorkspaceThemePicker(fromSettingsOf ws: Workspace) {
+    guard WorkspaceTheme.allows(ws) else { return }
+    if ws.liveState.handOffNaming() {
+      namingHandoffWorkspaceID = ws.id
+    } else {
+      ws.liveState.editingAttribute = nil
+    }
+    showWorkspaceThemePicker(ws.id)
+  }
+
+  /// The picker put away after a new workspace's settings handed it their naming: they open again with the typed name
+  /// in the field and the workspace as new as it was (Return names it and finishes making it; a click outside cancels
+  /// it if nothing was put in it), while it's still this window's workspace. Otherwise the typed name is kept as its
+  /// name, as closing the settings keeps it.
+  func endNamingHandoff() {
+    guard let id = namingHandoffWorkspaceID else { return }
+    namingHandoffWorkspaceID = nil
+    guard let ws = library.workspace(withID: id) else { return }
+    let kept = library.workspaces.contains(ws)
+    if kept, ws === currentWorkspace, ws.liveState.resumeNaming() { return }
+    guard let handoff = ws.liveState.dropNamingHandoff(), kept else { return }
+    let typed = handoff.typedTitle.trimmingCharacters(in: .whitespaces)
+    if !typed.isEmpty, typed != ws.title { actions.editWorkspace(ws, title: typed, icon: ws.icon ?? "") }
+  }
+
   /// Saves a workspace's own colours (nil: back on the app's theme), with the app's light or dark
   /// (`WorkspaceTheme.saved`), or the light or dark they already had (a later build's). Refused for Dew's own workspaces,
   /// incognito and archived ones, checked as it saves: a drag's last step may land after the workspace went incognito.

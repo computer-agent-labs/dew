@@ -2068,6 +2068,40 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(named.count, 1, "its settings closed unnamed: a name given later doesn't")
   }
 
+  /// A new workspace's settings handing its naming to its colours' picker keep it: nothing is named while the picker is
+  /// open, and they come back with the typed name, still new (a click outside cancels it as before) and still waiting
+  /// for the first name that finishes making it. Only a first naming hands off.
+  func testANewWorkspacesNamingHandedToItsColoursPickerComesBackAsItWas() {
+    var named: [Workspace] = []
+    actions.onNamedAfterCreating = { named.append($0) }
+    let fresh = actions.createUntitledWorkspace()
+    fresh.liveState.typedTitle = "Tri"
+    XCTAssertTrue(fresh.liveState.handOffNaming())
+    XCTAssertNil(fresh.liveState.editingAttribute, "its settings close for the picker")
+    XCTAssertTrue(fresh.title?.isEmpty != false, "the typed name isn't given yet")
+    XCTAssertTrue(named.isEmpty)
+
+    XCTAssertTrue(fresh.liveState.resumeNaming(), "the picker put away")
+    XCTAssertEqual(fresh.liveState.editingAttribute, .title, "its settings open again on the name")
+    XCTAssertEqual(fresh.liveState.takeResumedTitle(), "Tri", "with the typed name")
+    XCTAssertNil(fresh.liveState.takeResumedTitle(), "once: a later showing starts from its title")
+    XCTAssertEqual(fresh.liveState.untouchedSinceCreated, .init(fresh), "still as new: a click outside cancels it")
+    XCTAssertFalse(fresh.liveState.resumeNaming(), "nothing more to resume")
+    actions.editWorkspace(fresh, title: "Trip")
+    XCTAssertEqual(named.map(\.id), [fresh.id], "its first name still finishes making it")
+
+    let other = actions.createUntitledWorkspace()
+    other.liveState.typedTitle = "Lat"
+    XCTAssertTrue(other.liveState.handOffNaming())
+    XCTAssertEqual(other.liveState.dropNamingHandoff()?.typedTitle, "Lat", "ended away from it: the typed name to keep")
+    XCTAssertFalse(other.liveState.resumeNaming())
+
+    XCTAssertFalse(fresh.liveState.handOffNaming(), "a named workspace's settings just close")
+    fresh.liveState.editingAttribute = .settings
+    XCTAssertFalse(fresh.liveState.handOffNaming())
+    XCTAssertEqual(fresh.liveState.editingAttribute, .settings, "nothing changed")
+  }
+
   func testCommandClickSelectionAddsActiveTabFirst() {
     let a = tab("a"); let b = tab("b"); tab("b1", parent: b)
     actions.goToTab(a)

@@ -9,6 +9,8 @@ final class SidebarNSTextField: NSTextField {
   var accent: NSColor
   var focusOnDemand = false
   var endsOnClickAway = false
+  /// autoFocus puts the caret after the words instead of selecting them (a name being typed, shown again).
+  var focusesAtEnd = false
   private weak var lastWindow: NSWindow?
   private var clickAwayMonitor: Any?
 
@@ -93,7 +95,8 @@ final class SidebarNSTextField: NSTextField {
       MainActor.assumeIsolated {
         guard let self, let window = self.window else { return }
         window.makeFirstResponder(self)
-        self.currentEditor()?.selectedRange = NSRange(location: 0, length: (self.stringValue as NSString).length)
+        let length = (self.stringValue as NSString).length
+        self.currentEditor()?.selectedRange = self.focusesAtEnd ? NSRange(location: length, length: 0) : NSRange(location: 0, length: length)
       }
     }
   }
