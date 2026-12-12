@@ -8,10 +8,11 @@ import ImageIO
 ///
 /// The sidebar list drives it from its hover samples (`TabListController.reconcileHover`), which already follow the real
 /// pointer through scrolling, rows changing, the sidebar sliding and windows covering it. The pinned pages' tiles drive
-/// one of their own (`Favorites`): a tile's card comes out level with the tile, as a row's does. It goes when the pointer leaves
-/// the page rows or goes onto a row's button (whose tooltip has that place), on a click, a key or a scroll (and that row
-/// gets no card again until the pointer has left it), when a modal, a folder's peek or a drag comes, when Dew isn't the
-/// app in front, when its window moves, and by itself after ten seconds.
+/// one of their own (`Favorites`): a tile's card comes out level with the tile, as a row's does. An unloaded page's
+/// card has its title and address and no picture (`cardPicture`). It goes when the pointer leaves the page rows or goes
+/// onto a row's button (whose tooltip has that place), on a click, a key or a scroll (and that row gets no card again
+/// until the pointer has left it), when a modal, a folder's peek or a drag comes, when Dew isn't the app in front, when
+/// its window moves, and by itself after ten seconds.
 @MainActor
 final class PageHoverCardController {
   unowned let app: AppState
@@ -32,6 +33,8 @@ final class PageHoverCardController {
   private var showTask: Task<Void, Never>?
   private var closeTask: Task<Void, Never>?
   private var lifeTask: Task<Void, Never>?
+  /// Whether the shown card's page (and a pair's side page) is loaded: its picture goes when it's unloaded.
+  private var loadedObservation: StateObservation?
   private var window: PageHoverCardWindow?
   /// The card's view in its window (`makeCardContent`).
   private var content: NSView?
@@ -165,10 +168,10 @@ final class PageHoverCardController {
     closeTask?.cancel()
     shownTab = tab
     pill = pendingPill
-    let picture = Self.picture(of: tab, app: app)
+    let picture = Self.cardPicture(of: tab, app: app)
     // A pair's row: the two pages side by side, as they open.
     let side = Self.pairedSide(of: tab)
-    let sidePicture = side.flatMap { Self.picture(of: $0, app: app) }
+    let sidePicture = side.flatMap { Self.cardPicture(of: $0, app: app) }
     let cornerRadius = PageHoverCardMetrics.cornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
     let info = PageHoverCardInfo(tab: tab, app: app, picture: picture, side: side, sidePicture: sidePicture)
     // Measured as it will be drawn, so it goes straight to its place (the view reports later changes, `resized`).
@@ -194,6 +197,28 @@ final class PageHoverCardController {
     watch(parent)
     place(glide: moving)
     startMonitor()
+    // Unloaded while it shows (by Dew, a command or the agent): its picture goes, the card stays (its view re-reads
+    // `cardPicture` and lays out without it). Loaded while it shows (loaded ahead): its picture comes, decoded now, or
+    // its slot would stay the page's background.
+    loadedObservation?.cancel()
+    loadedObservation = StateObservation(value: { [weak tab, weak side] in [tab?.isLoaded, side?.isLoaded] },
+                                         changed: { [weak self, weak tab, weak side] _ in
+      guard let self, let tab, self.shownTab === tab else { return }
+      if !tab.isLoaded {
+        self.model.image = nil
+      } else if self.model.image == nil, let picture = Self.cardPicture(of: tab, app: self.app) {
+        self.loadPicture(picture, of: tab)
+      }
+      if let side, self.model.side === side {
+        if !side.isLoaded {
+          self.model.sideImage = nil
+        } else if self.model.sideImage == nil, let picture = Self.cardPicture(of: side, app: self.app) {
+          self.loadPicture(picture, of: side, pairedWith: tab)
+        }
+      }
+      self.window?.showsPicture = Self.cardPicture(of: tab, app: self.app) != nil
+        || side.flatMap { Self.cardPicture(of: $0, app: self.app) } != nil
+    })
     lifeTask?.cancel()
     lifeTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(PageHoverCardTiming.lifetime))
@@ -204,6 +229,7 @@ final class PageHoverCardController {
 
   private func makeWindow() -> PageHoverCardWindow {
     let window = PageHoverCardWindow()
+    window.model = model
     let content = makeCardContent { [weak self] size in self?.resized(size) }
     window.contentView = content
     self.window = window
@@ -293,6 +319,8 @@ final class PageHoverCardController {
     showTask?.cancel()
     closeTask?.cancel()
     lifeTask?.cancel()
+    loadedObservation?.cancel()
+    loadedObservation = nil
     stopMonitor()
     guard shownTab != nil || window?.parent != nil else { return }
     shownTab = nil
@@ -368,6 +396,14 @@ final class PageHoverCardController {
     return picture
   }
 
+  /// The picture `tab`'s card shows (`picture(of:)`): none while it's unloaded (`BrowserTab.isLoaded`: not made yet,
+  /// restored at launch and not shown since, freed by hand or by Dew), so its card is its title and address, and a
+  /// pair's unloaded page shows its icon beside the other's picture. A page loading for the first time is loaded. The
+  /// screen share picker still shows an unloaded page's kept picture.
+  static func cardPicture(of tab: BrowserTab, app: AppState) -> ComebackPicture? {
+    tab.isLoaded ? picture(of: tab, app: app) : nil
+  }
+
   /// The side page a main page's row shows beside it (`Workspace.attachedSide`): its card shows both.
   static func pairedSide(of tab: BrowserTab) -> BrowserTab? {
     guard !tab.displayInSideView, let workspace = tab.workspace, !workspace.isAgents else { return nil }
@@ -376,8 +412,8 @@ final class PageHoverCardController {
 
   /// Starts decoding the picture just before the card shows, so it's there with the card (a pair's two).
   private func prefetchPicture(of tab: BrowserTab) {
-    if let picture = Self.picture(of: tab, app: app), pictures.cached(picture, of: tab.id) == nil { loadPicture(picture, of: tab) }
-    if let side = Self.pairedSide(of: tab), let picture = Self.picture(of: side, app: app), pictures.cached(picture, of: side.id) == nil {
+    if let picture = Self.cardPicture(of: tab, app: app), pictures.cached(picture, of: tab.id) == nil { loadPicture(picture, of: tab) }
+    if let side = Self.pairedSide(of: tab), let picture = Self.cardPicture(of: side, app: app), pictures.cached(picture, of: side.id) == nil {
       loadPicture(picture, of: side, pairedWith: tab)
     }
   }
@@ -390,7 +426,7 @@ final class PageHoverCardController {
     Task { @MainActor [weak self, weak tab] in
       guard let self, let image = await self.pictures.load(picture, of: id, scale: scale) else { return }
       // Still this page's card (or its pair's), and still that picture.
-      guard self.shownTab?.id == cardID, let tab, Self.picture(of: tab, app: self.app)?.takenAt == picture.takenAt else { return }
+      guard self.shownTab?.id == cardID, let tab, Self.cardPicture(of: tab, app: self.app)?.takenAt == picture.takenAt else { return }
       let isSide = main != nil
       guard isSide ? (self.model.side === tab && self.model.sideImage == nil) : self.model.image == nil else { return }
       let set = { if isSide { self.model.sideImage = image } else { self.model.image = image } }
@@ -415,6 +451,8 @@ final class PageHoverCardWindow: NSPanel {
   var sideTabID: UUID?
   var layout: PageHoverCardLayout?
   var showsPicture = false
+  /// What it shows, its decoded pictures included.
+  weak var model: PageHoverCardModel?
 
   init() {
     super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)

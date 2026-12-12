@@ -100,8 +100,8 @@ final class PageHoverCardView: NSView {
 
   /// The card's facts (`PageHoverCardBubble`): a pair's row's card has its side page's too.
   private static func info(_ tab: BrowserTab, side: BrowserTab?, app: AppState) -> PageHoverCardInfo {
-    PageHoverCardInfo(tab: tab, app: app, picture: PageHoverCardController.picture(of: tab, app: app), side: side,
-                      sidePicture: side.flatMap { PageHoverCardController.picture(of: $0, app: app) })
+    PageHoverCardInfo(tab: tab, app: app, picture: PageHoverCardController.cardPicture(of: tab, app: app), side: side,
+                      sidePicture: side.flatMap { PageHoverCardController.cardPicture(of: $0, app: app) })
   }
 
   /// `motion`: the animation the change was made under (`fadeCardContent`'s fade), nil for none.

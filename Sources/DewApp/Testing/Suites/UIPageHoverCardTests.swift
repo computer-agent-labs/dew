@@ -7,11 +7,11 @@ import DewCore
 /// A page's preview card beside the sidebar (`PageHoverCardController`): rest the pointer on a page's row and its card
 /// comes out past the sidebar's edge, halfway down the row, with the picture Dew kept of the page on top and its whole
 /// title under it. The
-/// page on screen has none. It moves to the next row, keeps out of the way of a row's buttons, goes on a click and stays
-/// away, and never takes a picture itself.
+/// page on screen has none; an unloaded page's is its title and address, with no picture. It moves to the next row,
+/// keeps out of the way of a row's buttons, goes on a click and stays away, and never takes a picture itself.
 extension UISuites {
   func addPageHoverCardTests(_ s: E2ESuite) {
-    s.test("page previews: resting on a row brings its card past the sidebar, halfway down the row, with its picture; it moves to the next row; none for the page on screen; a row's button, a click and leaving take it away; none when turned off",
+    s.test("page previews: resting on a row brings its card past the sidebar, halfway down the row, with its picture; it moves to the next row; none for the page on screen; no picture for an unloaded page, nor once its page unloads; a row's button, a click and leaving take it away; none when turned off",
            requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -146,7 +146,8 @@ extension UISuites {
       await ctx.sleep(1.2)
       ctx.expect(card() == nil, "the page on screen has no card", card().map { "\($0.tabID == pageC.id ? "c's" : "another") card" })
 
-      // A page never shown has no picture yet: its card is just its text.
+      // A page never shown has no picture yet (and isn't loaded, as a page restored at launch isn't until it's shown):
+      // its card is just its text.
       let pageN = try ctx.unwrap(page(try ctx.unwrap(t["n"], "row n")), "page n")
       if app.runtime.comebacks.pictures.picture(for: pageN.id) == nil {
         try await away("never shown")
@@ -184,6 +185,45 @@ extension UISuites {
       await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
       try await ctx.waitUntil("leaving the rows takes it away", timeout: 1) { card() == nil }
 
+      // Unloading its page while its card is up (not a click or a key: as Dew or a command would): the card stays and
+      // its picture goes. The unloaded page's card has none after, though Dew still keeps one of the page. (Page a: the
+      // click above showed b.) Expectations, not waits, so a run on an older build still takes its capture.
+      try await away("unloading")
+      row = try await rest(on: a)
+      try await ctx.waitUntil("a's card shows once more, with its picture", timeout: 3) {
+        card()?.tabID == pageA.id && card()?.showsPicture == true
+      }
+      await ctx.sleep(0.3)
+      let tall = try ctx.unwrap(card()?.layout, "a's layout").card.height
+      app.actions.unloadByHand([pageA])
+      try await ctx.waitUntil("a is unloaded", timeout: 3) { !pageA.isLoaded }
+      for _ in 0..<20 where card()?.showsPicture != false { await ctx.sleep(0.05) }
+      await ctx.sleep(0.3)
+      ctx.expect(card()?.tabID == pageA.id, "its card stays as its page unloads")
+      ctx.expect(card()?.showsPicture == false, "its picture goes")
+      ctx.expect((card()?.layout?.card.height ?? tall) < tall, "the card is just its text now",
+                 "\(String(describing: card()?.layout?.card)) from \(tall)")
+      try await away("unloaded")
+      row = try await rest(on: a)
+      try await ctx.waitUntil("the unloaded page's row has its card", timeout: 3) { card()?.tabID == pageA.id }
+      await ctx.sleep(0.3)
+      ctx.expect(card()?.showsPicture == false, "an unloaded page's card has no picture",
+                 "picture kept: \(app.runtime.comebacks.pictures.picture(for: pageA.id) != nil)")
+      ctx.expect((card()?.layout?.card.height ?? .infinity) < 100, "just its title and address",
+                 "\(String(describing: card()?.layout?.card))")
+      save("unloaded", around: row)
+      // Loaded while its card is up (as a page loaded ahead is): its picture comes in, decoded, not an empty slot.
+      _ = app.runtime.ensureBrowser(for: pageA, startsHidden: true, stampsAccess: false)
+      try await ctx.waitUntil("a is loaded again", timeout: 5) { pageA.isLoaded }
+      for _ in 0..<40 where card()?.model?.image == nil { await ctx.sleep(0.05) }
+      await ctx.sleep(0.3)
+      ctx.expect(card()?.tabID == pageA.id, "its card stays as its page loads")
+      ctx.expect(card()?.showsPicture == true, "its picture comes")
+      ctx.expect(card()?.model?.image != nil, "decoded, not an empty slot")
+      ctx.expect((card()?.layout?.card.height ?? 0) > PageHoverCardMetrics.maxPictureHeight * 0.5, "tall enough for its picture",
+                 "\(String(describing: card()?.layout?.card))")
+      save("loaded-under-card", around: row)
+
       // The page on screen gets no card, so a title its row cuts off still shows whole in its tooltip (pinned: no
       // "double-click to rename" hint in its place).
       try await ctx.clickRow(d, w, a)
@@ -205,7 +245,7 @@ extension UISuites {
     }
 
     // Pinned pages get the same preview card as page rows.
-    s.test("page previews: resting on a pinned page's tile brings its card past the sidebar, level with the tile, with the picture Dew kept of it and no title tooltip; leaving takes it away; none while it's on screen",
+    s.test("page previews: resting on a pinned page's tile brings its card past the sidebar, level with the tile, with the picture Dew kept of it and no title tooltip; leaving takes it away; no picture while it's unloaded; none while it's on screen",
            requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -280,6 +320,15 @@ extension UISuites {
       // Leaving takes it away.
       await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
       try await ctx.waitUntil("leaving the tile takes it away", timeout: 1) { card() == nil }
+
+      // Unloaded: its card, without the picture.
+      app.actions.unloadByHand([page])
+      try await ctx.waitUntil("the pinned page is unloaded", timeout: 3) { !page.isLoaded }
+      try await away()
+      frame = try ctx.unwrap(tile(), "the tile")
+      await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
+      try await ctx.waitUntil("the unloaded pinned page's card shows", timeout: 3) { card()?.tabID == page.id }
+      ctx.expect(card()?.showsPicture == false, "an unloaded pinned page's card has no picture")
 
       // On screen (open): no card; its tooltip says its title instead.
       await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
