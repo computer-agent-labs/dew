@@ -41,6 +41,10 @@ public struct WorkspaceSwipeRecognizer: Equatable, Sendable {
   private var pathY: CGFloat = 0
   private var netX: CGFloat = 0
 
+  /// True from the first finger packet until lift, including while the axis is still undecided.
+  public var isTrackingFingers: Bool { state != .idle && state != .draining }
+  private var sideways: Bool { state == .horizontal || state == .committed || state == .draining }
+
   /// Lock and hand over (`Output.lock`) instead of switching at 44 pt: the fluid, Spaces-like swipe
   /// (`WorkspaceSwipeTracker`). Off: the threshold switch (the system's "Swipe between pages" off, Reduce Motion).
   public var nativeTracking = false
@@ -55,13 +59,16 @@ public struct WorkspaceSwipeRecognizer: Equatable, Sendable {
   }
 
   public mutating func feed(dx: CGFloat, dy: CGFloat, phase: GesturePhase, momentum: MomentumPhase, precise: Bool) -> Output {
-    // Momentum after the fingers lifted: eaten after a sideways gesture, else left alone.
-    if momentum != .none {
-      let eat = state == .horizontal || state == .committed || state == .draining
-      if momentum == .ended { reset() }
+    // Momentum beginning implies a lift even without a separate finger end. A trailing end alone can belong to
+    // the previous gesture, so only let it clear a gesture already draining. A finger phase takes precedence.
+    if phase == .none, momentum != .none {
+      let eat = sideways
+      if momentum == .began { state = eat ? .draining : .idle }
+      if momentum == .ended, state == .draining { reset() }
       return eat ? .consume : .passThrough
     }
-    guard precise else { return .passThrough }
+    // A terminal packet can have no precise delta. It still ends a gesture, but can't start one.
+    guard precise || phase == .ended || phase == .cancelled else { return .passThrough }
     switch phase {
     case .mayBegin:
       return .passThrough
@@ -77,8 +84,7 @@ public struct WorkspaceSwipeRecognizer: Equatable, Sendable {
         return state == .draining ? .consume : .passThrough
       }
     case .ended, .cancelled:
-      let wasSideways = state == .horizontal || state == .committed
-      if wasSideways {
+      if sideways {
         // Its momentum still to come is eaten.
         state = .draining
         return .consume

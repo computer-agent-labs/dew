@@ -201,7 +201,7 @@ final class WorkspaceSwipeRecognizerTests: XCTestCase {
   }
 }
 
-/// With AppKit tracking the swipe, the recognizer only locks the axis and hands the gesture over, once.
+/// With fluid swipes on, the recognizer only locks the axis and hands the gesture over, once.
 final class WorkspaceSwipeLockTests: XCTestCase {
   func testASidewaysGestureLocksOnceThenIsEaten() {
     var r = WorkspaceSwipeRecognizer(nativeTracking: true)
@@ -210,6 +210,30 @@ final class WorkspaceSwipeLockTests: XCTestCase {
     XCTAssertEqual(outs.filter { $0 == .lock }.count, 1, "one hand-over")
     XCTAssertFalse(outs.contains { if case .commit = $0 { return true }; return false }, "no threshold switch of its own")
     XCTAssertFalse(outs.dropFirst().contains(.passThrough))
+  }
+
+  func testOldMomentumCannotEndTheNewGesture() {
+    for first: CGFloat in [0, 90] {
+      var r = WorkspaceSwipeRecognizer(nativeTracking: true)
+      _ = r.feed(dx: first, dy: 0, phase: .began, momentum: .none, precise: true)
+      _ = r.feed(dx: 0, dy: 0, phase: .none, momentum: .ended, precise: true)
+      XCTAssertEqual(r.feed(dx: 15, dy: 0, phase: .changed, momentum: .none, precise: true), first == 0 ? .lock : .consume)
+      XCTAssertEqual(r.feed(dx: 0, dy: 0, phase: .ended, momentum: .none, precise: true), .consume)
+    }
+  }
+
+  func testAnInterruptionEndsTrackingAndDrainsWithoutAnotherSwitch() {
+    typealias R = WorkspaceSwipeRecognizer
+    let ends: [(R.GesturePhase, R.MomentumPhase)] = [(.cancelled, .none), (.ended, .none), (.none, .began)]
+    for (phase, momentum) in ends {
+      var r = R(nativeTracking: true)
+      XCTAssertEqual(r.feed(dx: -90, dy: 0, phase: .began, momentum: .none, precise: true), .lock)
+      XCTAssertEqual(r.feed(dx: 0, dy: 0, phase: phase, momentum: momentum, precise: false), .consume)
+      XCTAssertFalse(r.isTrackingFingers)
+      XCTAssertEqual(r.feed(dx: 90, dy: 0, phase: .none, momentum: .changed, precise: true), .consume)
+      XCTAssertEqual(r.feed(dx: 90, dy: 0, phase: .began, momentum: .ended, precise: true), .lock)
+      XCTAssertTrue(r.isTrackingFingers)
+    }
   }
 
   func testAVerticalScrollNeverLocks() {

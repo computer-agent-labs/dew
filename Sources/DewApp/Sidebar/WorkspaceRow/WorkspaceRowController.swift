@@ -344,7 +344,7 @@ final class WorkspaceRowController {
       if !state.suppressions.subtracting([.unavailable]).isSubset(of: before) {
         // Suppressed now: a pending page-drag dwell or ⌘ hold doesn't fire afterwards; a swipe ends.
         app.commandHold.blockCommandUntilRelease()
-        if swipeSession != nil || swipe.isActive { abandonSwipe() }
+        cancelSwipe()
         app.releasePresentation(fade: false)
         dragDwell?.cancel(); dragDwell = nil
       }
@@ -576,7 +576,10 @@ final class WorkspaceRowController {
       pointerPressed = true
       // A page sliding in after a swipe lands before the click is handled; a swipe still "in progress" is over.
       view?.finishListSlide()
-      if swipeSession != nil || swipe.isActive { supersedeSwipe() }
+      if swipeSession != nil || swipe.isActive {
+        recognizer.reset()
+        supersedeSwipe()
+      }
       // A click needs the real page under it now (a swipe chain held the panes); one on the cover itself only shows it.
       if app.presentationHold != nil {
         // From the frame view, as the click goes: the command and toast layers sit beside the content view there.
@@ -881,7 +884,10 @@ final class WorkspaceRowController {
     }
     let ended = event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled)
       || event.phase == [] && event.momentumPhase == []
-    defer { if ended { scrollRoute = .idle } }
+    defer {
+      // A late momentum end must not strand a newer sidebar swipe without its moves or lift.
+      if ended, scrollRoute != .sidebar || !recognizer.isTrackingFingers { scrollRoute = .idle }
+    }
     switch scrollRoute {
     case .idle, .other:
       return false
@@ -908,7 +914,7 @@ final class WorkspaceRowController {
         let time = Self.time(of: event)
         if tracker?.phase == .settling { catchSwipe(fingersAt: time) }
         if tracker?.phase == .following {
-          followFingers(event)
+          moveSwipe(by: event.scrollingDeltaX, at: time)
         } else {
           if swipe.isActive { supersedeSwipe() }
           beginSwipe(at: time, delta: event.scrollingDeltaX)
@@ -960,10 +966,12 @@ final class WorkspaceRowController {
   /// A packet of the gesture that holds the swipe: the column follows the fingers; their lift starts the spring.
   /// Momentum after the lift moves nothing (the recognizer eats it).
   private func followFingers(_ event: NSEvent) {
-    guard tracker?.phase == .following, event.momentumPhase.isEmpty else { return }
+    guard tracker?.phase == .following else { return }
     let time = Self.time(of: event)
-    if event.scrollingDeltaX != 0 { moveSwipe(by: event.scrollingDeltaX, at: time) }
-    if !event.phase.intersection([.ended, .cancelled]).isEmpty {
+    if event.momentumPhase.isEmpty, event.hasPreciseScrollingDeltas, event.scrollingDeltaX != 0 {
+      moveSwipe(by: event.scrollingDeltaX, at: time)
+    }
+    if !recognizer.isTrackingFingers {
       tracker?.lift(at: time)
       startSwipeLink()
     }
@@ -1111,7 +1119,7 @@ final class WorkspaceRowController {
 
   private func lostFocus() {
     if stripDrop != nil, state.isVisible { dismiss() }
-    if swipeSession != nil || swipe.isActive { abandonSwipe() }
+    cancelSwipe()
     app.releasePresentation(fade: false)
   }
 
@@ -1161,6 +1169,14 @@ final class WorkspaceRowController {
     return landable(landing < 0 ? swipeIDs.next : swipeIDs.previous)
   }
 
+  /// A suppression or loss of focus interrupts the fingers too. Finishing or discarding a preview alone
+  /// must leave the recognizer intact: the next gesture can already have locked sideways.
+  private func cancelSwipe() {
+    guard swipeSession != nil || swipe.isActive else { return }
+    recognizer.reset()
+    abandonSwipe()
+  }
+
   /// A click while a swipe is still on screen, or a gesture on the sidebar during a hand-over: a settling swipe lands
   /// now and a hand-over in progress finishes now (the switch happens once, and the real column takes over at once, or
   /// the landed preview stands in for it until its list shows the new workspace); anything else is abandoned.
@@ -1191,7 +1207,6 @@ final class WorkspaceRowController {
     lastSupersedeListed = listed
     lastSupersedeCovered = swipe.view?.isCovered
     workspaceRowLog.debug("swipe superseded: live list ready=\(listed)")
-    recognizer.reset()
     swipe.end()
     titleSettled()
     if !listed { uncoverWhenListed(target.id) }
@@ -1216,7 +1231,6 @@ final class WorkspaceRowController {
     tracker = nil
     swipeSession = nil
     handoffToken = nil
-    recognizer.reset()
     swipe.end()
     titleSettled()
   }
@@ -1277,10 +1291,10 @@ final class WorkspaceRowController {
   }
 
   private static func phase(_ p: NSEvent.Phase) -> WorkspaceSwipeRecognizer.GesturePhase {
-    if p.contains(.began) { return .began }
-    if p.contains(.changed) || p.contains(.stationary) { return .changed }
     if p.contains(.ended) { return .ended }
     if p.contains(.cancelled) { return .cancelled }
+    if p.contains(.began) { return .began }
+    if p.contains(.changed) || p.contains(.stationary) { return .changed }
     if p.contains(.mayBegin) { return .mayBegin }
     return .none
   }

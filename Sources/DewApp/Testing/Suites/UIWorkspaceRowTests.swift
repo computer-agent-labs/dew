@@ -689,6 +689,9 @@ extension UISuites {
       guard indices == Array(indices[0]..<(indices[0] + 4)) else { try ctx.skip("fixture workspaces aren't side by side") }
       let pages = try spaces.map { try ctx.unwrap($0.tabs.first, "page of \($0.id)") }
       await d.e2eSelectWorkspace(id: trees[0].ws)
+      // A switch preserves an empty selection. Give each destination its page while offscreen so the chain
+      // can show the last one without creating browsers for those it passes through.
+      for i in spaces.indices.dropFirst() { app.actions.setPrimary(pages[i], in: spaces[i]) }
       try await ctx.waitUntil("first workspace shown", timeout: 5) { app.displayedPrimaryTab === pages[0] }
       _ = try await ctx.readyBrowser(d, w, try ctx.unwrap(pages[0].id.uuidString, "page"))
       await ctx.sleep(1)
@@ -1052,6 +1055,96 @@ extension UISuites {
       try await ctx.waitUntil("the sidebar swipe lands on its own", timeout: 3) { !row.swipe.isActive }
       ctx.expect(index() == 2, "the sidebar flick landed where it was going (\(String(describing: index())))")
       ctx.expect(app.library.workspaceSwitchCount == switches + 1, "one switch, the flick's")
+    }
+
+    s.test("workspace row: a new swipe keeps its moves and lift across momentum and preview handoff",
+           requires: shell.union([.foreground])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      try workspaceRowOn(ctx, app)
+      guard WorkspaceRowController.fluidSwipes else { try ctx.skip("the fluid swipe is off here") }
+      let a = try await ctx.workspace(d, "Projects", tree: [("Plans", []), ("Notes", [])])
+      let b = try await ctx.workspace(d, "Reading", tree: [("Library", []), ("Articles", [])])
+      if E2EShots.enabled, let retina = NSScreen.screens.first(where: { $0.backingScaleFactor == 2 }) {
+        let original = w.frame
+        ctx.onCleanup { w.setFrame(original, display: true) }
+        w.setFrameOrigin(retina.visibleFrame.origin)
+        try await ctx.waitUntil("on the Retina screen", timeout: 3) { w.backingScaleFactor == 2 }
+      }
+      let sidebar = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the sidebar")
+      let point = NSPoint(x: sidebar.midX, y: sidebar.minY + sidebar.height * 0.25)
+      let scheme = app.preferences.colorScheme
+      defer {
+        if E2EShots.enabled {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+        }
+      }
+      let looks: [(String, ColorSchemeSetting?)] = E2EShots.enabled ? [("light", .light), ("dark", .dark)] : [("current", nil)]
+      for (look, color) in looks {
+        if let color {
+          app.preferences.colorScheme = color
+          app.updatePalette()
+        }
+        await d.e2eSelectWorkspace(id: a.ws)
+        await ctx.sleep(0.4)
+        let pitch = row.swipe.pitch
+        // Quartz: fingers begin, move and end with 1, 2 and 4. Momentum begins and ends with 1 and 3.
+        @MainActor func packet(_ distance: CGFloat, phase: UInt = 0, momentum: Int64? = nil) {
+          E2EInput.scroll(dx: distance * pitch, dy: 0, at: point, in: w, phase: NSEvent.Phase(rawValue: phase), momentum: momentum)
+        }
+        packet(-0.65, phase: 1)
+        packet(0, phase: 4)
+        packet(-0.1, momentum: 1)
+        try await ctx.waitUntil("the first swipe landed", timeout: 3) {
+          !row.swipe.isActive && app.currentWorkspace?.id.uuidString == b.ws
+        }
+        let switches = app.library.workspaceSwitchCount
+        packet(0.3, phase: 1)
+        packet(0, momentum: 3)
+        await ctx.sleep(0.45)
+        ctx.expect(abs(row.swipe.offset - 0.3 * pitch) < 1, "old momentum leaves the new fingers where they are")
+        if E2EShots.enabled { ctx.capture(w, "swipe-held-\(look)") }
+        packet(0.35, phase: 2)
+        packet(0, phase: 4)
+        try await ctx.waitUntil("the reversal lands", timeout: 3) { !row.swipe.isActive && row.swipe.view?.isCovered == false }
+        if E2EShots.enabled { ctx.capture(w, "swipe-lifted-\(look)") }
+        ctx.expect(app.currentWorkspace?.id.uuidString == a.ws && app.library.workspaceSwitchCount == switches + 1,
+                   "the reversal follows the fingers and lands once")
+        packet(-0.65, phase: 1)
+        packet(0.8, momentum: 1)
+        packet(0, momentum: 3)
+        try await ctx.waitUntil("the next swipe lands", timeout: 3) {
+          !row.swipe.isActive && app.currentWorkspace?.id.uuidString == b.ws
+        }
+        ctx.expect(app.library.workspaceSwitchCount == switches + 2 && app.presentationHold == nil,
+                   "momentum without a separate lift settles the next swipe without moving it")
+
+        // Start during the preview handoff, both with its target still selected and after another switch.
+        let reading = try ctx.unwrap(app.currentWorkspace, "Reading")
+        for switched in [false, true] {
+          let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe back")
+          row.debugSwipe(token, amount: 1, complete: true)
+          try ctx.require(row.swipe.handoff != nil && app.currentWorkspace?.id.uuidString == a.ws, "handoff in progress")
+          if switched { app.actions.goToWorkspace(reading) }
+          let count = app.library.workspaceSwitchCount
+          let direction: CGFloat = switched ? 1 : -1
+          let name = switched ? "abandoned" : "handoff"
+          // Deliver the first packet synchronously, before the handoff task can finish.
+          E2EInput.scroll(dx: direction * 0.3 * pitch, dy: 0, at: point, in: w, phase: NSEvent.Phase(rawValue: 1), via: .send)
+          try ctx.require(row.swipe.handoff == nil && abs(row.swipe.offset - direction * 0.3 * pitch) < 1,
+                          "the first packet interrupts the preview (\(name))")
+          packet(direction * 0.35, phase: 2)
+          packet(0, phase: 4)
+          let landed = await ctx.poll(timeout: 3) { !row.swipe.isActive && row.swipe.view?.isCovered == false }
+          ctx.log("\(look) \(name): offset \(row.swipe.offset / pitch), active \(row.swipe.isActive)")
+          if E2EShots.enabled { ctx.capture(w, "swipe-\(name)-\(look)") }
+          try ctx.require(landed && app.currentWorkspace?.id.uuidString == (switched ? a.ws : b.ws)
+                          && app.library.workspaceSwitchCount == count + 1 && app.presentationHold == nil,
+                          "the rest of the swipe and its lift still reach the column (\(name))")
+        }
+      }
     }
 
     // The fluid swipe: a sidebar swipe still sliding is caught where it is, not landed at once.
