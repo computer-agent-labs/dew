@@ -2002,10 +2002,8 @@ extension UISuites {
   }
   // Watch an actual control over a page header opposite to the wallpaper. The page stays
   // displayed, with its original tint ready for a reversal, while the cover changes.
-  @MainActor func sideButton(in view: NSView) -> TopBarButton? {
-    if let button = view as? TopBarButton, button.symbol == BarButtons.sidePageSymbol, !button.isHiddenOrHasHiddenAncestor { return button }
-    for subview in view.subviews { if let found = sideButton(in: subview) { return found } }
-    return nil
+  @MainActor func sideButton() throws -> TopBarButton {
+    try ctx.unwrap(E2EViewFrames.tagged("topbar.splitScreen", in: window)?.view.superview as? TopBarButton, "side page button")
   }
   let source = try ctx.unwrap(web.workspace, "web workspace")
   let original = web.liveState.toolbarAppearance
@@ -2021,7 +2019,7 @@ extension UISuites {
     web.liveState.toolbarAppearance = .solid(header)
     let pageInk = PaneToolbarTint(tab: web, palette: app.palette).ink
     _ = try await sample("header-\(look)")
-    let button = try ctx.unwrap(sideButton(in: try ctx.unwrap(window.contentView, "content")), "side page button")
+    let button = try sideButton()
     try ctx.require(button.ink == pageInk && pageInk?.isDark != wallpaper.ink?.isDark, "opposite page and wallpaper ink")
     let heldBackground = app.palette.background
     app.holdPresentation()
@@ -2097,7 +2095,7 @@ extension UISuites {
   _ = try await sample("downloads-over-side-chat")
   try ctx.require(panel.showing && panel.sideViewType == .downloadManager && app.presentationHold?.sideBackdrop == .frosted,
                   "Downloads stays over the side chat")
-  let control = try ctx.unwrap(sideButton(in: try ctx.unwrap(window.contentView, "content")), "side page button")
+  let control = try sideButton()
   ctx.expect(control.ink == PaneToolbarTint.frame(app.palette).ink, "controls over Downloads keep the frame's ink")
 }
 
