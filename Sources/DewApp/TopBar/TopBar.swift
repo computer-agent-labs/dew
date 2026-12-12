@@ -1426,7 +1426,11 @@ final class TopBar: NSView {
     let splitSideStart = sideMinX + Self.cardInset
     let splitSideBandWidth = max(0, end - mainMaxX)
     let moveMainOverflowToSide = showsMain && split && mainPill.tab != nil && splitMainUsable + 0.5 < plate
-    var splitSideStandalonePuzzle = showsMain && split && hasInstalledExt && (splitSideTab == nil || floatingCoversSide || (splitSideBandWidth < 2 * plate + Self.groupGap + Self.cardInset))
+    // A right panel showing no page (the Extensions manager, Downloads, Ask Dew) leaves the page's pill the only one: it
+    // keeps the pinned extensions, as it does with no panel open.
+    let mainHostsSplitExt = showsMain && split && splitSideTab == nil && mainPill.tab != nil
+    var splitSideStandalonePuzzle = showsMain && split && hasInstalledExt && !mainHostsSplitExt
+      && (splitSideTab == nil || floatingCoversSide || (splitSideBandWidth < 2 * plate + Self.groupGap + Self.cardInset))
     let emptyWorkspacePuzzle = showsMain && !split && mainPill.tab == nil && hasInstalledExt && s.workspaceID != nil
     func reservedWidth(standalonePuzzle: Bool) -> CGFloat {
       let slots = (standalonePuzzle ? 1 : 0) + (moveMainOverflowToSide ? 1 : 0)
@@ -1568,7 +1572,7 @@ final class TopBar: NSView {
     let titleArriving = extensionTitle.map { showsMain && split && !$0.fade.isShown($0.view) } ?? false
     if let title = extensionTitle { title.fade.show(title.view, showsMain && split, animation: layoutMotion) }
     // Hand off workspace extensions cleanly (`false` before `true` so anchors never overlap).
-    let mainHostsExt = showsMain && !split && mainPill.tab != nil
+    let mainHostsExt = (showsMain && !split && mainPill.tab != nil) || mainHostsSplitExt
     let sideHostsExt = showsMain && split && sideTab != nil && focusedAddress == nil && !splitSideStandalonePuzzle
     if !mainHostsExt { mainPill.hostsExtensions = false }
     if !sideHostsExt { sidePill?.hostsExtensions = false }
