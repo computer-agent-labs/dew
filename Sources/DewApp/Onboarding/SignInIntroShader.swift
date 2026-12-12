@@ -978,27 +978,22 @@ static inline float dewBeadsLive(float2 p, float t, float px, float wipe, thread
 }
 #endif
 
-fragment float4 signInOutsideFrag(VOut in [[stage_in]],
-                                  constant FrameUniforms& U [[buffer(2)]],
-                                  texture2d<half> winWallLUT [[texture(0)]],
-                                  texture2d<half> winGlassLUT [[texture(1)]]
+// MARK: Wall light and glass shading, written once for both tiers and every region
+// These helpers are always_inline so each region compiles them as if written out in place: optimized on their own
+// first, fast math reorders their arithmetic differently and moves pixels.
+
+// The wall outside the glass: the light spilling from the pane's edge, and the window's patch of light with its grain
+// and the pane's shadow on it. The outside region (`Outside`) casts the shadow only near the pane; the bevel (signed
+// distance d) takes the patch as the glass's light, less its ambient, where it's over the glass. A template flag, so
+// each region compiles only its own case.
+template <bool Outside>
+static inline __attribute__((always_inline)) float3 wallLight(float2 q, float2 pl, float d, float dScaled,
+                               constant FrameUniforms& U, texture2d<half> winWallLUT, texture2d<half> winGlassLUT,
 #ifndef DEW_APPLE_TIER
-                                  , texture2d<half> grainTex [[texture(5)]],
-                                  texture2d<half> ditherTex [[texture(7)]]
+                               texture2d<half> grainTex,
 #endif
-                                  ) {
+                               float2 pos) {
   constexpr sampler lin(filter::linear, address::clamp_to_edge);
-  if (U.screenAlpha.x <= 0.0f) return float4(0.0f);
-
-#ifdef DEW_APPLE_TIER
-  float2 q = float2(in.pos.x - 0.5f * U.glintB.z, 0.5f * U.sunPos.w - in.pos.y) / U.sunPos.w;
-  float2 pl = (q - U.paneGeom.xy) / U.paneState.x;
-#else
-  float2 q = in.q;
-  float2 pl = (q - U.paneGeom.xy) * U.paneState.y;
-#endif
-  float dScaled = max(sdRoundRect(pl, U.paneGeom.zw, U.paneState.w), 0.0f) * U.paneState.x;
-
   float3 outside = 0.0f;
   if (U.spillDawn.y > 0.0f && dScaled < 0.32f) {
     float2 inset = U.paneGeom.zw - (U.paneState.w + 0.01f);
@@ -1007,9 +1002,11 @@ fragment float4 signInOutsideFrag(VOut in [[stage_in]],
     outside += edgeLight * (U.spillDawn.y * exp(-dScaled / P_spillWidth));
   }
   if (U.screenAlpha.y > 0.0f) {
-    float3 wl = U.winA.x > 0.0f ? float3(winWallLUT.sample(lin, q * U.spans.xy + 0.5f).rgb) : float3(0.0f);
+    float3 wl = U.winA.x > 0.0f ? ((!Outside && d <= 0.0f && U.glintB.w > 0.0f)
+                 ? (float3(winGlassLUT.sample(lin, q * U.spans.xy + 0.5f).rgb) - float3(P_winAmbientR, P_winAmbientG, P_winAmbientB))
+                 : float3(winWallLUT.sample(lin, q * U.spans.xy + 0.5f).rgb)) : float3(0.0f);
     if (any(wl > 1e-4f)) {
-      if (U.paneState.z > 0.0f && dScaled < 0.042f) {
+      if (U.paneState.z > 0.0f && (!Outside || dScaled < 0.042f)) {
         float2 sp = (q - U.paneGeom.xy - float2(P_winShadowOffX, P_winShadowOffY)) * U.paneState.y;
         float sd = sdRoundRect(sp, U.paneGeom.zw, U.paneState.w) * U.paneState.x;
         if (sd < P_winShadowSoft) {
@@ -1020,17 +1017,177 @@ fragment float4 signInOutsideFrag(VOut in [[stage_in]],
 #ifdef DEW_APPLE_TIER
       float grain = 1.0f + P_winGrain * (valueNoise(q * 700.0f) + 0.5f * valueNoise(q * 1500.0f + 4.1f) - 0.75f);
 #else
-      float grain = 1.0f + P_winGrain * (float(grainTex.read(uint2(in.pos.xy)).r) * 1.5f - 0.75f);
+      float grain = 1.0f + P_winGrain * (float(grainTex.read(uint2(pos)).r) * 1.5f - 0.75f);
 #endif
       outside += (wl * (P_winDeskAdd * grain) + float3(P_winWallR, P_winWallG, P_winWallB)) * U.screenAlpha.y;
     } else {
       outside += float3(P_winWallR, P_winWallG, P_winWallB) * U.screenAlpha.y;
     }
   }
+  return outside;
+}
+
+// What the dew does where it sits: its cover, the slope its lens bends the light by, and `focus` (its sparkle is
+// focus² × cover). Apple GPUs grow it live in float; other GPUs read the pre-baked dew in half.
+#ifdef DEW_APPLE_TIER
+typedef float DewValue;
+#else
+typedef half DewValue;
+#endif
+
+struct GlassDew {
+  DewValue cover;
+  float2 lens;
+  float focus;
+};
+
+static inline __attribute__((always_inline)) GlassDew glassDew(float2 dp, float wiped, constant FrameUniforms& U
+#ifndef DEW_APPLE_TIER
+                                , texture2d<half> dewTex0, texture2d<half> dewTex1
+#endif
+                                ) {
+  GlassDew d;
+  d.cover = 0.0f;
+  d.lens = 0.0f;
+  d.focus = 0.0f;
+#ifdef DEW_APPLE_TIER
+  float2 nDew = 0.0f, wDew = 0.0f;
+  d.cover = dewBeadsLive(dp, U.sunPos.z, 1.0f / (U.sunPos.w * U.paneState.x), wiped, nDew, wDew);
+  d.lens = nDew * d.cover;
+  d.focus = 1.0f - dot(wDew, wDew);
+#else
+  constexpr sampler nr(filter::nearest, address::clamp_to_edge);
+  float2 duv = dp * U.dewUV.xy + U.dewUV.zw;
+  half4 dd = dewTex0.sample(nr, duv);
+  if (dd.z >= 0.0h) {
+    float grow = ease((U.sunPos.z - P_dewStart - float(dd.z) * P_dewSpread) / P_dewGrow);
+    if (grow > 0.0f) {
+      float2 v = float2(dd.xy) / mix(0.25f, 1.0f, grow);
+      float r2 = dot(v, v);
+      if (r2 < 1.0f) {
+        half2 ab = dewTex1.sample(nr, duv).rg * 4.0h;
+        half present = saturate(ab.x - ab.y * half(wiped));
+        if (present > 0.0h) {
+          d.cover = half(smoothstep(1.0f, 1.0f - P_dewEdge, sqrt(r2)) * grow) * present;
+          d.focus = 1.0f - r2;
+          d.lens = v * (d.focus * P_dewSteep * float(d.cover));
+        }
+      }
+    }
+  }
+#endif
+  return d;
+}
+
+// The glass at q (pane point pl), given its slope and the ripple's gradient g and laplacian lap: the light through it
+// (bent by the slope and the dew's lens, split by dispersion), haze, the dew's sparkle, the window's catch glow (by
+// `catchGlow × catchIn`), the sun's glint and the front reflection. T is the precision it adds up in: half inside the
+// pane off Apple GPUs, float everywhere else. `Edge` (the bevel, at signed distance d): light bent past the pane's
+// edge, and light at a point outside it, comes off the wall. `here` is the unbent light at q, which the bevel's rim and
+// prism light with.
+template <typename T, bool Edge>
+static inline __attribute__((always_inline)) vec<T, 3> shadeGlass(float2 q, float2 pl, float2 g, float lap, float2 slope, T catchGlow, float catchIn,
+                                   float d, constant FrameUniforms& U,
+                                   texture2d<half> winWallLUT, texture2d<half> winGlassLUT,
+#ifndef DEW_APPLE_TIER
+                                   texture2d<half> dewTex0, texture2d<half> dewTex1,
+#endif
+                                   thread vec<T, 3>& here) {
+  constexpr sampler lin(filter::linear, address::clamp_to_edge);
+  T dew = 0.0f;
+  float2 dnDew = 0.0f;
+  T dewSparkle = 0.0f;
+  float wiped = U.rippleA.x > 0.0f ? smoothstep(U.rippleA.y, U.rippleA.y - P_dewWipeSoft, length(pl)) : 0.0f;
+  if (U.sunPos.z > P_dewStart && wiped < 1.0f) {
+#ifdef DEW_APPLE_TIER
+    GlassDew gd = glassDew(pl + g * P_dewShake, wiped, U);
+#else
+    GlassDew gd = glassDew(pl + g * P_dewShake, wiped, U, dewTex0, dewTex1);
+#endif
+    dew = T(gd.cover);
+    dnDew = gd.lens;
+    dewSparkle = T(gd.focus * gd.focus) * dew;
+  }
+
+  T clear = max(T(P_dewClear) * dew, T(P_dewWipeClear * wiped));
+  float2 off = slope * P_refract - dnDew * P_dewLens;
+  float3 amb = float3(P_winAmbientR, P_winAmbientG, P_winAmbientB);
+  float2 qBase = q * U.spans.xy + 0.5f;
+  float2 oUv = off * U.spans.xy;
+  vec<T, 3> through;
+  if (Edge && U.glintB.w > 0.0f) {
+    float2 qR = q + off * (1.0f - P_dispersion);
+    float2 qG = q + off;
+    float2 qB = q + off * (1.0f + P_dispersion);
+    bool inR = sdRoundRect((qR - U.paneGeom.xy) * U.paneState.y, U.paneGeom.zw, U.paneState.w) <= 0.0f;
+    bool inG = sdRoundRect((qG - U.paneGeom.xy) * U.paneState.y, U.paneGeom.zw, U.paneState.w) <= 0.0f;
+    bool inB = sdRoundRect((qB - U.paneGeom.xy) * U.paneState.y, U.paneGeom.zw, U.paneState.w) <= 0.0f;
+    through.r = T(inR ? float(winGlassLUT.sample(lin, qBase + oUv * (1.0f - P_dispersion)).r)
+                      : (float(winWallLUT.sample(lin, qBase + oUv * (1.0f - P_dispersion)).r) + amb.r));
+    through.g = T(inG ? float(winGlassLUT.sample(lin, qBase + oUv).g)
+                      : (float(winWallLUT.sample(lin, qBase + oUv).g) + amb.g));
+    through.b = T(inB ? float(winGlassLUT.sample(lin, qBase + oUv * (1.0f + P_dispersion)).b)
+                      : (float(winWallLUT.sample(lin, qBase + oUv * (1.0f + P_dispersion)).b) + amb.b));
+  } else {
+    through = vec<T, 3>(winGlassLUT.sample(lin, qBase + oUv * (1.0f - P_dispersion)).r,
+                        winGlassLUT.sample(lin, qBase + oUv).g,
+                        winGlassLUT.sample(lin, qBase + oUv * (1.0f + P_dispersion)).b);
+  }
+  here = (!Edge || d <= 0.0f || U.glintB.w <= 0.0f) ? vec<T, 3>(winGlassLUT.sample(lin, qBase).rgb)
+                                                    : vec<T, 3>(float3(winWallLUT.sample(lin, qBase).rgb) + amb);
+  through *= T(clamp(1.0f - P_caustic * lap, 0.25f, 3.0f));
+  vec<T, 3> glass = through * vec<T, 3>(P_glassTintR, P_glassTintG, P_glassTintB) * mix(T(P_transmit), T(P_dewTransmit), clear)
+                    + vec<T, 3>(P_glassBaseR, P_glassBaseG, P_glassBaseB);
+
+  vec<T, 3> hereWeight = vec<T, 3>(P_hazeTintR, P_hazeTintG, P_hazeTintB) * (T(P_haze) * (T(1.0f) - clear))
+                         + T(P_dewSparkle) * dewSparkle
+                         + vec<T, 3>(P_winCatchColR, P_winCatchColG, P_winCatchColB)
+                           * (T(P_winCatchGlow * U.spillDawn.w) * catchGlow * T(catchIn));
+  glass += here * hereWeight;
+
+  if (U.spillDawn.z > 0.0f) {
+    float2 s = slope + dnDew * P_dewGlintTilt;
+    float proj = dot(s, U.glintB.xy);
+    if (proj < 0.0f) {
+      float s2 = dot(s, s);
+      if (s2 < (-2.0f * P_glintTilt * proj + P_glintTilt * P_glintTilt * proj * proj)) {
+        float ndh = (1.0f - P_glintTilt * proj) * rsqrt(s2 + 1.0f) * U.glintA.z;
+        float gl = pow(ndh, P_glintPower);
+        float sunNear = exp(-length(U.sunPos.xy - q) / P_glintReach);
+        glass += vec<T, 3>(U.sunCol.rgb) * T(P_glint * (gl - U.glintA.w) * (sunNear + P_glintFloor) * U.spillDawn.z);
+      }
+    }
+  }
+
+  float top = smoothstep(P_topBoxLow, P_topBoxHigh, q.y - slope.y * P_reflDistort);
+  glass += vec<T, 3>(P_reflColorR, P_reflColorG, P_reflColorB) * T(P_topBox * top);
+  return glass;
+}
+
+fragment float4 signInOutsideFrag(VOut in [[stage_in]],
+                                  constant FrameUniforms& U [[buffer(2)]],
+                                  texture2d<half> winWallLUT [[texture(0)]],
+                                  texture2d<half> winGlassLUT [[texture(1)]]
+#ifndef DEW_APPLE_TIER
+                                  , texture2d<half> grainTex [[texture(5)]],
+                                  texture2d<half> ditherTex [[texture(7)]]
+#endif
+                                  ) {
+  if (U.screenAlpha.x <= 0.0f) return float4(0.0f);
 
 #ifdef DEW_APPLE_TIER
+  float2 q = float2(in.pos.x - 0.5f * U.glintB.z, 0.5f * U.sunPos.w - in.pos.y) / U.sunPos.w;
+  float2 pl = (q - U.paneGeom.xy) / U.paneState.x;
+#else
+  float2 q = in.q;
+  float2 pl = (q - U.paneGeom.xy) * U.paneState.y;
+#endif
+  float dScaled = max(sdRoundRect(pl, U.paneGeom.zw, U.paneState.w), 0.0f) * U.paneState.x;
+#ifdef DEW_APPLE_TIER
+  float3 outside = wallLight<true>(q, pl, 0.0f, dScaled, U, winWallLUT, winGlassLUT, in.pos.xy);
   float dither = sampleDither(in.pos.xy, U.sunCol.w);
 #else
+  float3 outside = wallLight<true>(q, pl, 0.0f, dScaled, U, winWallLUT, winGlassLUT, grainTex, in.pos.xy);
   float dither = sampleDither(ditherTex, in.pos.xy, U.sunCol.w);
 #endif
   float3 c = pow(toneMapF(outside * P_exposure), float3(1.0f / 2.2f)) + dither;
@@ -1039,6 +1196,7 @@ fragment float4 signInOutsideFrag(VOut in [[stage_in]],
 
 fragment float4 signInInteriorFrag(VOut in [[stage_in]],
                                    constant FrameUniforms& U [[buffer(2)]],
+                                   texture2d<half> winWallLUT [[texture(0)]],
                                    texture2d<half> winGlassLUT [[texture(1)]]
 #ifndef DEW_APPLE_TIER
                                    , texture2d<half> waveTex [[texture(2)]],
@@ -1048,7 +1206,6 @@ fragment float4 signInInteriorFrag(VOut in [[stage_in]],
                                    texture2d<half> ditherTex [[texture(7)]]
 #endif
                                    ) {
-  constexpr sampler lin(filter::linear, address::clamp_to_edge);
   if (U.screenAlpha.x <= 0.0f) return float4(0.0f);
 
 #ifdef DEW_APPLE_TIER
@@ -1063,57 +1220,11 @@ fragment float4 signInInteriorFrag(VOut in [[stage_in]],
   rippleFieldLive(pl, U, g, lap);
   float2 slope = g + glassWavinessLive(pl);
   float catchGlow = exp(-length(pl - float2(-U.paneGeom.z, U.paneGeom.w)) / P_winCatchGlowReach);
-
-  float dew = 0.0f;
-  float2 dnDew = 0.0f;
-  float dewSparkle = 0.0f;
-  float wiped = U.rippleA.x > 0.0f ? smoothstep(U.rippleA.y, U.rippleA.y - P_dewWipeSoft, length(pl)) : 0.0f;
-  if (U.sunPos.z > P_dewStart && wiped < 1.0f) {
-    float2 dp = pl + g * P_dewShake;
-    float2 nDew = 0.0f, wDew = 0.0f;
-    dew = dewBeadsLive(dp, U.sunPos.z, 1.0f / (U.sunPos.w * U.paneState.x), wiped, nDew, wDew);
-    dnDew = nDew * dew;
-    float focus = 1.0f - dot(wDew, wDew);
-    dewSparkle = focus * focus * dew;
-  }
-
-  float clear = max(P_dewClear * dew, P_dewWipeClear * wiped);
-  float2 off = slope * P_refract - dnDew * P_dewLens;
-  float2 qBase = q * U.spans.xy + 0.5f;
-  float2 oUv = off * U.spans.xy;
-  float3 through = float3(winGlassLUT.sample(lin, qBase + oUv * (1.0f - P_dispersion)).r,
-                          winGlassLUT.sample(lin, qBase + oUv).g,
-                          winGlassLUT.sample(lin, qBase + oUv * (1.0f + P_dispersion)).b);
-  float3 here = float3(winGlassLUT.sample(lin, qBase).rgb);
-  through *= clamp(1.0f - P_caustic * lap, 0.25f, 3.0f);
-  float3 glass = through * float3(P_glassTintR, P_glassTintG, P_glassTintB) * mix(P_transmit, P_dewTransmit, clear)
-                 + float3(P_glassBaseR, P_glassBaseG, P_glassBaseB);
-
-  float3 hereWeight = float3(P_hazeTintR, P_hazeTintG, P_hazeTintB) * (P_haze * (1.0f - clear))
-                      + P_dewSparkle * dewSparkle
-                      + float3(P_winCatchColR, P_winCatchColG, P_winCatchColB) * (P_winCatchGlow * U.spillDawn.w * catchGlow);
-  glass += here * hereWeight;
-
-  if (U.spillDawn.z > 0.0f) {
-    float2 s = slope + dnDew * P_dewGlintTilt;
-    float proj = dot(s, U.glintB.xy);
-    if (proj < 0.0f) {
-      float s2 = dot(s, s);
-      if (s2 < (-2.0f * P_glintTilt * proj + P_glintTilt * P_glintTilt * proj * proj)) {
-        float ndh = (1.0f - P_glintTilt * proj) * rsqrt(s2 + 1.0f) * U.glintA.z;
-        float gl = pow(ndh, P_glintPower);
-        float sunNear = exp(-length(U.sunPos.xy - q) / P_glintReach);
-        glass += U.sunCol.rgb * (P_glint * (gl - U.glintA.w) * (sunNear + P_glintFloor) * U.spillDawn.z);
-      }
-    }
-  }
-
-  float top = smoothstep(P_topBoxLow, P_topBoxHigh, q.y - slope.y * P_reflDistort);
-  glass += float3(P_reflColorR, P_reflColorG, P_reflColorB) * (P_topBox * top);
-
-  float3 insideCol = glass * U.paneState.z;
+  float3 here;
+  float3 insideCol = shadeGlass<float, false>(q, pl, g, lap, slope, catchGlow, 1.0f, 0.0f, U,
+                                       winWallLUT, winGlassLUT, here) * U.paneState.z;
 #else
-  constexpr sampler nr(filter::nearest, address::clamp_to_edge);
+  constexpr sampler lin(filter::linear, address::clamp_to_edge);
   float dither = sampleDither(ditherTex, in.pos.xy, U.sunCol.w);
   if (U.paneState.z <= 0.0f) {
     return float4(saturate(float3(dither)) * U.screenAlpha.x, U.spillDawn.x * U.screenAlpha.x);
@@ -1130,70 +1241,9 @@ fragment float4 signInInteriorFrag(VOut in [[stage_in]],
   }
   half3 wSample = waveTex.sample(lin, puv).rgb;
   float2 slope = g + float2(wSample.rg);
-  half catchGlow = wSample.b;
-
-  half dew = 0.0h;
-  float2 dnDew = 0.0f;
-  half dewSparkle = 0.0h;
-  float wiped = U.rippleA.x > 0.0f ? smoothstep(U.rippleA.y, U.rippleA.y - P_dewWipeSoft, length(pl)) : 0.0f;
-  if (U.sunPos.z > P_dewStart && wiped < 1.0f) {
-    float2 dp = pl + g * P_dewShake;
-    float2 duv = dp * U.dewUV.xy + U.dewUV.zw;
-    half4 dd = dewTex0.sample(nr, duv);
-    if (dd.z >= 0.0h) {
-      float grow = ease((U.sunPos.z - P_dewStart - float(dd.z) * P_dewSpread) / P_dewGrow);
-      if (grow > 0.0f) {
-        float2 v = float2(dd.xy) / mix(0.25f, 1.0f, grow);
-        float r2 = dot(v, v);
-        if (r2 < 1.0f) {
-          half2 ab = dewTex1.sample(nr, duv).rg * 4.0h;
-          half present = saturate(ab.x - ab.y * half(wiped));
-          if (present > 0.0h) {
-            dew = half(smoothstep(1.0f, 1.0f - P_dewEdge, sqrt(r2)) * grow) * present;
-            float focus = 1.0f - r2;
-            dnDew = v * (focus * P_dewSteep * float(dew));
-            dewSparkle = half(focus * focus) * dew;
-          }
-        }
-      }
-    }
-  }
-
-  half clear = max(half(P_dewClear) * dew, half(P_dewWipeClear * wiped));
-  float2 off = slope * P_refract - dnDew * P_dewLens;
-  float2 qBase = q * U.spans.xy + 0.5f;
-  float2 oUv = off * U.spans.xy;
-  half3 through = half3(winGlassLUT.sample(lin, qBase + oUv * (1.0f - P_dispersion)).r,
-                        winGlassLUT.sample(lin, qBase + oUv).g,
-                        winGlassLUT.sample(lin, qBase + oUv * (1.0f + P_dispersion)).b);
-  half3 here = winGlassLUT.sample(lin, qBase).rgb;
-  through *= half(clamp(1.0f - P_caustic * lap, 0.25f, 3.0f));
-  half3 glass = through * half3(P_glassTintR, P_glassTintG, P_glassTintB) * mix(half(P_transmit), half(P_dewTransmit), clear)
-                + half3(P_glassBaseR, P_glassBaseG, P_glassBaseB);
-
-  half3 hereWeight = half3(P_hazeTintR, P_hazeTintG, P_hazeTintB) * (half(P_haze) * (1.0h - clear))
-                     + half(P_dewSparkle) * dewSparkle
-                     + half3(P_winCatchColR, P_winCatchColG, P_winCatchColB) * (half(P_winCatchGlow * U.spillDawn.w) * catchGlow);
-  glass += here * hereWeight;
-
-  if (U.spillDawn.z > 0.0f) {
-    float2 s = slope + dnDew * P_dewGlintTilt;
-    float proj = dot(s, U.glintB.xy);
-    if (proj < 0.0f) {
-      float s2 = dot(s, s);
-      if (s2 < (-2.0f * P_glintTilt * proj + P_glintTilt * P_glintTilt * proj * proj)) {
-        float ndh = (1.0f - P_glintTilt * proj) * rsqrt(s2 + 1.0f) * U.glintA.z;
-        float gl = pow(ndh, P_glintPower);
-        float sunNear = exp(-length(U.sunPos.xy - q) / P_glintReach);
-        glass += half3(U.sunCol.rgb) * half(P_glint * (gl - U.glintA.w) * (sunNear + P_glintFloor) * U.spillDawn.z);
-      }
-    }
-  }
-
-  float top = smoothstep(P_topBoxLow, P_topBoxHigh, q.y - slope.y * P_reflDistort);
-  glass += half3(P_reflColorR, P_reflColorG, P_reflColorB) * half(P_topBox * top);
-
-  float3 insideCol = float3(glass) * U.paneState.z;
+  half3 here;
+  float3 insideCol = float3(shadeGlass<half, false>(q, pl, g, lap, slope, wSample.b, 1.0f, 0.0f, U,
+                                             winWallLUT, winGlassLUT, dewTex0, dewTex1, here)) * U.paneState.z;
 #endif
   float3 c = pow(toneMapF(insideCol * P_exposure), float3(1.0f / 2.2f)) + dither;
   return float4(saturate(c) * U.screenAlpha.x, U.spillDawn.x * U.screenAlpha.x);
@@ -1212,16 +1262,13 @@ fragment float4 signInBevelFrag(VOut in [[stage_in]],
                                 texture2d<half> ditherTex [[texture(7)]]
 #endif
                                 ) {
-  constexpr sampler lin(filter::linear, address::clamp_to_edge);
-#ifndef DEW_APPLE_TIER
-  constexpr sampler nr(filter::nearest, address::clamp_to_edge);
-#endif
   if (U.screenAlpha.x <= 0.0f) return float4(0.0f);
 
 #ifdef DEW_APPLE_TIER
   float2 q = float2(in.pos.x - 0.5f * U.glintB.z, 0.5f * U.sunPos.w - in.pos.y) / U.sunPos.w;
   float2 pl = (q - U.paneGeom.xy) / U.paneState.x;
 #else
+  constexpr sampler lin(filter::linear, address::clamp_to_edge);
   float2 q = in.q;
   float2 pl = (q - U.paneGeom.xy) * U.paneState.y;
 #endif
@@ -1232,35 +1279,11 @@ fragment float4 signInBevelFrag(VOut in [[stage_in]],
   float3 outside = 0.0f;
   if (!hidden) {
     float dScaled = max(d, 0.0f) * U.paneState.x;
-    if (U.spillDawn.y > 0.0f && dScaled < 0.32f) {
-      float2 inset = U.paneGeom.zw - (U.paneState.w + 0.01f);
-      float2 edge = clamp(pl, -inset, inset) * U.paneState.x + U.paneGeom.xy;
-      float3 edgeLight = float3(winGlassLUT.sample(lin, edge * U.spans.xy + 0.5f).rgb);
-      outside += edgeLight * (U.spillDawn.y * exp(-dScaled / P_spillWidth));
-    }
-    if (U.screenAlpha.y > 0.0f) {
-      float3 wl = U.winA.x > 0.0f ? ((d <= 0.0f && U.glintB.w > 0.0f)
-                   ? (float3(winGlassLUT.sample(lin, q * U.spans.xy + 0.5f).rgb) - float3(P_winAmbientR, P_winAmbientG, P_winAmbientB))
-                   : float3(winWallLUT.sample(lin, q * U.spans.xy + 0.5f).rgb)) : float3(0.0f);
-      if (any(wl > 1e-4f)) {
-        if (U.paneState.z > 0.0f) {
-          float2 sp = (q - U.paneGeom.xy - float2(P_winShadowOffX, P_winShadowOffY)) * U.paneState.y;
-          float sd = sdRoundRect(sp, U.paneGeom.zw, U.paneState.w) * U.paneState.x;
-          if (sd < P_winShadowSoft) {
-            wl *= mix(float3(1.0f), float3(P_winShadowColR, P_winShadowColG, P_winShadowColB),
-                      U.paneState.z * smoothstep(P_winShadowSoft, -P_winShadowSoft, sd));
-          }
-        }
 #ifdef DEW_APPLE_TIER
-        float grain = 1.0f + P_winGrain * (valueNoise(q * 700.0f) + 0.5f * valueNoise(q * 1500.0f + 4.1f) - 0.75f);
+    outside = wallLight<false>(q, pl, d, dScaled, U, winWallLUT, winGlassLUT, in.pos.xy);
 #else
-        float grain = 1.0f + P_winGrain * (float(grainTex.read(uint2(in.pos.xy)).r) * 1.5f - 0.75f);
+    outside = wallLight<false>(q, pl, d, dScaled, U, winWallLUT, winGlassLUT, grainTex, in.pos.xy);
 #endif
-        outside += (wl * (P_winDeskAdd * grain) + float3(P_winWallR, P_winWallG, P_winWallB)) * U.screenAlpha.y;
-      } else {
-        outside += float3(P_winWallR, P_winWallG, P_winWallB) * U.screenAlpha.y;
-      }
-    }
   }
 
 #ifdef DEW_APPLE_TIER
@@ -1302,94 +1325,15 @@ fragment float4 signInBevelFrag(VOut in [[stage_in]],
   float2 outward = (dIn > -0.045f) ? sdRoundRectGrad(pl, U.paneGeom.zw, U.paneState.w) : float2(0.0f);
   float bt = saturate(1.0f + dIn / P_bevelWidth);
   float2 slope = g - outward * (P_bevelSlope * bt * bt) + waveSlope;
-
-  float dew = 0.0f;
-  float2 dnDew = 0.0f;
-  float dewSparkle = 0.0f;
-  float wiped = U.rippleA.x > 0.0f ? smoothstep(U.rippleA.y, U.rippleA.y - P_dewWipeSoft, length(pl)) : 0.0f;
-  if (U.sunPos.z > P_dewStart && wiped < 1.0f) {
-    float2 dp = pl + g * P_dewShake;
-#ifdef DEW_APPLE_TIER
-    float2 nDew = 0.0f, wDew = 0.0f;
-    dew = dewBeadsLive(dp, U.sunPos.z, 1.0f / (U.sunPos.w * U.paneState.x), wiped, nDew, wDew);
-    dnDew = nDew * dew;
-    float focus = 1.0f - dot(wDew, wDew);
-    dewSparkle = focus * focus * dew;
-#else
-    float2 duv = dp * U.dewUV.xy + U.dewUV.zw;
-    half4 dd = dewTex0.sample(nr, duv);
-    if (dd.z >= 0.0h) {
-      float grow = ease((U.sunPos.z - P_dewStart - float(dd.z) * P_dewSpread) / P_dewGrow);
-      if (grow > 0.0f) {
-        float2 v = float2(dd.xy) / mix(0.25f, 1.0f, grow);
-        float r2 = dot(v, v);
-        if (r2 < 1.0f) {
-          half2 ab = dewTex1.sample(nr, duv).rg * 4.0h;
-          half present = saturate(ab.x - ab.y * half(wiped));
-          if (present > 0.0h) {
-            dew = float(half(smoothstep(1.0f, 1.0f - P_dewEdge, sqrt(r2)) * grow) * present);
-            float focus = 1.0f - r2;
-            dnDew = v * (focus * P_dewSteep * dew);
-            dewSparkle = focus * focus * dew;
-          }
-        }
-      }
-    }
-#endif
-  }
-
-  float clear = max(P_dewClear * dew, P_dewWipeClear * wiped);
-  float2 off = slope * P_refract - dnDew * P_dewLens;
-  float3 amb = float3(P_winAmbientR, P_winAmbientG, P_winAmbientB);
-  float2 qBase = q * U.spans.xy + 0.5f;
-  float2 oUv = off * U.spans.xy;
-  float3 through;
-  if (U.glintB.w > 0.0f) {
-    float2 qR = q + off * (1.0f - P_dispersion);
-    float2 qG = q + off;
-    float2 qB = q + off * (1.0f + P_dispersion);
-    bool inR = sdRoundRect((qR - U.paneGeom.xy) * U.paneState.y, U.paneGeom.zw, U.paneState.w) <= 0.0f;
-    bool inG = sdRoundRect((qG - U.paneGeom.xy) * U.paneState.y, U.paneGeom.zw, U.paneState.w) <= 0.0f;
-    bool inB = sdRoundRect((qB - U.paneGeom.xy) * U.paneState.y, U.paneGeom.zw, U.paneState.w) <= 0.0f;
-    through.r = inR ? float(winGlassLUT.sample(lin, qBase + oUv * (1.0f - P_dispersion)).r)
-                    : (float(winWallLUT.sample(lin, qBase + oUv * (1.0f - P_dispersion)).r) + amb.r);
-    through.g = inG ? float(winGlassLUT.sample(lin, qBase + oUv).g)
-                    : (float(winWallLUT.sample(lin, qBase + oUv).g) + amb.g);
-    through.b = inB ? float(winGlassLUT.sample(lin, qBase + oUv * (1.0f + P_dispersion)).b)
-                    : (float(winWallLUT.sample(lin, qBase + oUv * (1.0f + P_dispersion)).b) + amb.b);
-  } else {
-    through = float3(winGlassLUT.sample(lin, qBase + oUv * (1.0f - P_dispersion)).r,
-                     winGlassLUT.sample(lin, qBase + oUv).g,
-                     winGlassLUT.sample(lin, qBase + oUv * (1.0f + P_dispersion)).b);
-  }
-  float3 here = (d <= 0.0f || U.glintB.w <= 0.0f) ? float3(winGlassLUT.sample(lin, qBase).rgb)
-                                                  : (float3(winWallLUT.sample(lin, qBase).rgb) + amb);
-  through *= clamp(1.0f - P_caustic * lap, 0.25f, 3.0f);
-  float3 glass = through * float3(P_glassTintR, P_glassTintG, P_glassTintB) * mix(P_transmit, P_dewTransmit, clear)
-                 + float3(P_glassBaseR, P_glassBaseG, P_glassBaseB);
-
   float inside = smoothstep(0.0f, 0.003f, -dIn);
-  float3 hereWeight = float3(P_hazeTintR, P_hazeTintG, P_hazeTintB) * (P_haze * (1.0f - clear))
-                      + P_dewSparkle * dewSparkle
-                      + float3(P_winCatchColR, P_winCatchColG, P_winCatchColB) * (P_winCatchGlow * U.spillDawn.w * catchGlow * inside);
-  glass += here * hereWeight;
 
-  if (U.spillDawn.z > 0.0f) {
-    float2 s = slope + dnDew * P_dewGlintTilt;
-    float proj = dot(s, U.glintB.xy);
-    if (proj < 0.0f) {
-      float s2 = dot(s, s);
-      if (s2 < (-2.0f * P_glintTilt * proj + P_glintTilt * P_glintTilt * proj * proj)) {
-        float ndh = (1.0f - P_glintTilt * proj) * rsqrt(s2 + 1.0f) * U.glintA.z;
-        float gl = pow(ndh, P_glintPower);
-        float sunNear = exp(-length(U.sunPos.xy - q) / P_glintReach);
-        glass += U.sunCol.rgb * (P_glint * (gl - U.glintA.w) * (sunNear + P_glintFloor) * U.spillDawn.z);
-      }
-    }
-  }
-
-  float top = smoothstep(P_topBoxLow, P_topBoxHigh, q.y - slope.y * P_reflDistort);
-  glass += float3(P_reflColorR, P_reflColorG, P_reflColorB) * (P_topBox * top);
+  float3 here;
+#ifdef DEW_APPLE_TIER
+  float3 glass = shadeGlass<float, true>(q, pl, g, lap, slope, catchGlow, inside, d, U, winWallLUT, winGlassLUT, here);
+#else
+  float3 glass = shadeGlass<float, true>(q, pl, g, lap, slope, catchGlow, inside, d, U, winWallLUT, winGlassLUT,
+                                   dewTex0, dewTex1, here);
+#endif
 
   if (dIn > -0.045f) {
     float2 corner = float2(-U.paneGeom.z, U.paneGeom.w);
