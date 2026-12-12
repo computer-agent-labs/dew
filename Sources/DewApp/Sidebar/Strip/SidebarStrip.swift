@@ -592,7 +592,7 @@ final class StripRow: NSView {
       }
     }
     focusMode.action = { [weak app] in app.map { TopBar.toggleFocusMode($0) } }
-    splitScreen.action = { [weak app] in app?.toggleSplitScreen() }
+    splitScreen.action = { [weak app] in app?.toggleSidePage() }
     downloads.action = { [weak app] in app?.toggleSideView(.downloadManager) }
     downloads.progressFrameID = "topbar.downloads.progress"
     // Found (E2E frames, Tips) only while the strip shows, or holds the title row's buttons: the title row's own are out
@@ -941,8 +941,8 @@ final class StripRow: NSView {
     s.favorites = app.currentWorkspace.map { app.library.favorites(for: $0).map(\.id) } ?? []
     s.placement = app.layout.sidebarPlacement
     s.wellColors = CardSlice.CardColors(app.palette)
-    s.panelOpen = app.rightPanel.showing
-    s.dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
+    s.panelOpen = BarButtons.sidePageOpen(app)
+    s.dewAgentActive = app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant
     s.rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
     s.dewAgentInRow = app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar
     s.focusMode = app.focus.focusMode

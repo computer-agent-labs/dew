@@ -474,12 +474,13 @@ final class SidebarPlacementPickerRow: NSView, ListRow {
 /// sets `sidebarSpacing` (every window, this Mac's only). The cards are `preferences.sidebarSpacing.<spacing>`, selected
 /// when picked; a pick made elsewhere (`dew settings sidebar-spacing`, Dew Agent) shows while it's open.
 @MainActor
-final class SidebarSpacingPickerRow: NSView, ListRow {
+final class SidebarChoiceRow: NSView, ListRow {
+  enum Kind { case spacing, address }
   private let app: AppState
   private let context: any CommandContext
-  private let text = SettingsRowText(title: "Sidebar spacing", subtitle: nil)
-  private var tiles: [(spacing: SidebarSpacing, tile: SettingsChoiceTile, picture: SidebarSpacingPicture)] = []
-  /// The palette, theme and spacing picked, while in a window.
+  private let kind: Kind
+  private let text: SettingsRowText
+  private var tiles: [(tile: SettingsChoiceTile, update: (Shown) -> Void)] = []
   private var observation: StateObservation?
 
   private struct Shown: Equatable {
@@ -487,24 +488,55 @@ final class SidebarSpacingPickerRow: NSView, ListRow {
     var look: ColorSchemeSetting
     var custom: CustomTheme
     var spacing: SidebarSpacing
+    var address = false
+    var right = false
   }
 
-  init(app: AppState, context: any CommandContext) {
+  init(app: AppState, context: any CommandContext, kind: Kind) {
     self.app = app
     self.context = context
+    self.kind = kind
+    text = SettingsRowText(title: kind == .address ? "Address bar" : "Sidebar spacing", subtitle: nil)
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(text)
-    for spacing in SidebarSpacing.allCases {
-      let picture = SidebarSpacingPicture(spacing: spacing)
-      let tile = SettingsChoiceTile(app: app, picture: picture, pictureHeight: ThemePickerRow.pictureHeight,
-                                    title: spacing.title, detail: Self.detail(spacing)) { [weak self] in self?.pick(spacing) }
-      tile.setAccessibilityLabel("\(spacing.title) sidebar spacing")
-      tile.setAccessibilityIdentifier("preferences.sidebarSpacing.\(spacing.rawValue)")
-      ViewAnchors.tag(tile, "preferences.sidebarSpacing.\(spacing.rawValue)")
-      addSubview(tile)
-      tiles.append((spacing, tile, picture))
+    switch kind {
+    case .spacing:
+      for spacing in SidebarSpacing.allCases {
+        let picture = SidebarSpacingPicture(spacing: spacing)
+        let tile = SettingsChoiceTile(app: app, picture: picture, pictureHeight: ThemePickerRow.pictureHeight,
+                                      title: spacing.title, detail: Self.detail(spacing)) { [weak self] in self?.context.sidebarSpacing = spacing }
+        tile.setAccessibilityLabel("\(spacing.title) sidebar spacing")
+        add(tile, id: "preferences.sidebarSpacing.\(spacing.rawValue)") { shown in
+          tile.on = spacing == shown.spacing
+          picture.show(look: shown.look, custom: shown.custom, accent: shown.colors.accent)
+        }
+      }
+    case .address:
+      for sidebar in [false, true] {
+        let picture = AddressBarPicture(frame: .zero)
+        let title = sidebar ? "Sidebar" : "Top bar"
+        let tile = SettingsChoiceTile(app: app, picture: picture, pictureHeight: ThemePickerRow.pictureHeight,
+                                      title: title, detail: sidebar ? "Above tabs" : "Above page") { [weak self] in
+          self?.context.setBoolPreference(.addressBarInSidebar, sidebar)
+        }
+        tile.setAccessibilityLabel("Address in the \(title.lowercased())")
+        add(tile, id: sidebar ? "preferences.addressBar.sidebar" : "preferences.addressBar.top") { shown in
+          tile.on = sidebar == shown.address
+          picture.sidebar = sidebar
+          picture.right = shown.right
+          picture.accent = shown.colors.accent
+          picture.needsDisplay = true
+        }
+      }
     }
+  }
+
+  private func add(_ tile: SettingsChoiceTile, id: String, update: @escaping (Shown) -> Void) {
+    tile.setAccessibilityIdentifier(id)
+    ViewAnchors.tag(tile, id)
+    addSubview(tile)
+    tiles.append((tile, update))
   }
 
   @available(*, unavailable)
@@ -517,10 +549,6 @@ final class SidebarSpacingPickerRow: NSView, ListRow {
     case .default: return "More rows"
     case .spacious: return "Extra room"
     }
-  }
-
-  private func pick(_ spacing: SidebarSpacing) {
-    context.sidebarSpacing = spacing
   }
 
   private func cardLayout(for width: CGFloat) -> (columns: Int, tileWidth: CGFloat, gap: CGFloat) {
@@ -590,14 +618,43 @@ final class SidebarSpacingPickerRow: NSView, ListRow {
     Shown(colors: SettingsChoiceColors(app: app),
           look: context.themeLockedByIncognito ? .dark : context.colorScheme,
           custom: app.palette.customTheme,
-          spacing: context.sidebarSpacing)
+          spacing: context.sidebarSpacing, address: context.boolPreference(.addressBarInSidebar), right: context.sidebarPlacement == .right)
   }
 
   private func apply(_ shown: Shown) {
     for entry in tiles {
-      entry.tile.on = entry.spacing == shown.spacing
       entry.tile.colors = shown.colors
-      entry.picture.show(look: shown.look, custom: shown.custom, accent: shown.colors.accent)
+      entry.update(shown)
+    }
+  }
+}
+
+/// Draw both placements at the same scale, with the address highlighted on the chosen side.
+@MainActor
+private final class AddressBarPicture: NSView {
+  var sidebar = false
+  var right = false
+  var accent = NSColor.controlAccentColor
+  override var isFlipped: Bool { true }
+
+  override func draw(_ dirtyRect: NSRect) {
+    guard let cg = NSGraphicsContext.current?.cgContext else { return }
+    func fill(_ rect: CGRect, _ color: NSColor, _ radius: CGFloat) {
+      cg.setFillColor(color.cgColor)
+      cg.addPath(Shapes.continuous(rect, radius: radius))
+      cg.fillPath()
+    }
+    let column = floor(bounds.width * 0.39)
+    let x = right ? bounds.width - column : 0
+    let page = CGRect(x: right ? 4 : column, y: 4, width: max(0, bounds.width - column - 4), height: bounds.height - 8)
+    fill(bounds, .quaternaryLabelColor, 6)
+    fill(page, .textBackgroundColor, 4)
+    let address = CGRect(x: sidebar ? x + 4 : page.minX + 4, y: 8, width: (sidebar ? column : page.width) - 8, height: 8)
+    fill(address, accent, 3)
+    for i in 0..<3 {
+      let y = CGFloat(i) * 9 + (sidebar ? 22 : 10)
+      fill(CGRect(x: x + 5, y: y, width: 4, height: 4), .tertiaryLabelColor, 2)
+      fill(CGRect(x: x + 12, y: y + 1, width: max(3, column - (i == 1 ? 21 : 17)), height: 2), .tertiaryLabelColor, 1)
     }
   }
 }
@@ -1203,7 +1260,7 @@ final class AppIconPicture: NSView {
   }
 }
 
-/// A Sidebar spacing card's picture (`SidebarSpacingPickerRow`): a close-up of the Dew sidebar beside the peeking page
+/// A Sidebar spacing card's picture (`SidebarChoiceRow`): a close-up of the Dew sidebar beside the peeking page
 /// card in the active theme, with four compact rows for Default and three taller, roomier rows for Spacious. Keeps the
 /// same favicon and title-bar size in both so the difference reads immediately as row height and breathing room rather
 /// than text size. Matches `SettingsLookPicture`'s window frame (continuous corner, 1 pt edge, soft drop shadow).

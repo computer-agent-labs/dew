@@ -128,6 +128,7 @@ final class PanelHeader: NSView {
     for tip in toolTips { tip.showWhen = { [weak self] in !(self?.isHiddenWhenOut ?? true) } }
     shown = readShown()
     sidebarToggle.symbol = shown.toggleSymbol
+    chrome.offersAlwaysShowTopBar = shown.offersAlwaysShowTopBar
     chrome.alwaysShowTopBar = shown.alwaysShowTopBar
     sidebarToggle.chosen = shown.toggleIcon
     tagDewAgent()
@@ -138,6 +139,7 @@ final class PanelHeader: NSView {
       let wasDewAgent = (self.shown.dewAgentActive, self.shown.rewording)
       self.shown = self.readShown()
       self.sidebarToggle.symbol = self.shown.toggleSymbol
+      self.chrome.offersAlwaysShowTopBar = self.shown.offersAlwaysShowTopBar
       self.chrome.alwaysShowTopBar = self.shown.alwaysShowTopBar
       self.sidebarToggle.chosen = self.shown.toggleIcon
       self.tagDewAgent()
@@ -159,6 +161,7 @@ final class PanelHeader: NSView {
   private struct Shown: Equatable {
     var fullScreen = false
     var alwaysShowTopBar = true
+    var offersAlwaysShowTopBar = true
     var dewAgentActive = false
     var rewording = false
     var dewAgentInSidebar = true
@@ -172,6 +175,7 @@ final class PanelHeader: NSView {
 
   private func readShown() -> Shown {
     Shown(fullScreen: app.isFullScreen, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar,
+          offersAlwaysShowTopBar: !app.sidebarAddressSelected,
           dewAgentActive: app.rightPanel.showing && app.rightPanel.sideViewType == .assistant,
           rewording: app.mainPaneTab?.liveState.isDewAgentRewording == true,
           dewAgentInSidebar: app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar,

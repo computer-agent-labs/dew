@@ -1277,6 +1277,9 @@ final class Sidebar: NSView {
     // (1 pt down, and `rowTopExtra` more with the workspace row on.)
     var top = c.minY + 1 + (row ? Self.rowTopExtra : 0)
     if let addressBar {
+      let nav = addressBar.sidebarNavigation
+      nav.frame = CGRect(x: left, y: top, width: columnWidth, height: Metrics.topBarRowHeight)
+      top = nav.frame.maxY + Metrics.topBarPlateGap
       addressBar.wantsLayer = true
       addressBar.layer?.cornerRadius = Metrics.appCornerRadius
       addressBar.frame = CGRect(x: left, y: top, width: columnWidth, height: Metrics.topBarRowHeight + 6)

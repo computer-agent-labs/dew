@@ -16,9 +16,12 @@ enum BarButtons {
     return "panel.\(edge)." + (collapsing ? "open" : "closed")
   }
 
+  static func sidePageOpen(_ app: AppState) -> Bool {
+    app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .sideWebView
+  }
+
   static func panelTitle(_ app: AppState) -> String {
-    if !app.rightPanel.showing { return "Open side page" }
-    return app.rightPanel.sideViewType == .assistant ? "Close Chat" : "Close side page"
+    sidePageOpen(app) ? "Close side page" : "Open side page"
   }
 
   /// Whether a built-in's rule lets it show now, in either bar: downloads while there are some. Ask Dew always shows,
@@ -103,6 +106,7 @@ enum BarButtons {
 
   /// Runs a button away from its own place, or from a "…" list: its command, as the command bar runs it.
   static func run(_ item: ButtonLayout.Item, app: AppState) {
+    if item == .builtIn(.splitScreen) { app.toggleSidePage(); return }
     guard let command = item.command else { return }
     app.commandSystem?.env.run(command)
   }
@@ -127,7 +131,7 @@ enum BarButtons {
   private static func ownLiveIcon(_ b: ButtonLayout.BuiltIn, app: AppState) -> IconSpec {
     switch b {
     case .focusMode: return .symbol(app.focus.focusMode ? "target" : "circle.circle")
-    case .splitScreen: return .symbol(sidePageSymbol)
+    case .splitScreen: return .symbol(panelSymbol(sidePageOpen(app)))
     case .dewAgent: return .custom(DewMark.symbol)
     case .reload: return .symbol((app.mainPaneTab ?? app.focusedTab)?.liveState.displaysLoading == true ? "xmark" : "arrow.clockwise")
     default: return b.icon

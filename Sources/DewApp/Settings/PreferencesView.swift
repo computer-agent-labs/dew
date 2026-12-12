@@ -1112,7 +1112,8 @@ enum GeneralPreferences {
     let appIcon = AppIconPickerRow(app: app, choices: AppIconController.shared.choices)
     // Every window's, this Mac's only (`SidebarPlacement`, `SidebarSpacing`): Theme's cards.
     let sidebar = SidebarPlacementPickerRow(app: app, context: ctx)
-    let sidebarSpacing = SidebarSpacingPickerRow(app: app, context: ctx)
+    let address = SidebarChoiceRow(app: app, context: ctx, kind: .address)
+    let sidebarSpacing = SidebarChoiceRow(app: app, context: ctx, kind: .spacing)
     let sizes = TextSize.allCases
     let built = SettingsPage(app: app, id: "appearance") {
       // First, on a card of its own: it shows as the page opens (Look's picture rows would push it below the fold),
@@ -1128,17 +1129,16 @@ enum GeneralPreferences {
           Settings.Row(title: "Theme", custom: { width in (theme, theme.height(width: width)) }, customIsLive: true),
           Settings.Row(title: "App icon", custom: { width in (appIcon, appIcon.height(width: width)) }, customIsLive: true),
           Settings.Row(title: "Sidebar position", custom: { width in (sidebar, sidebar.height(width: width)) }, customIsLive: true),
-          Settings.Row(title: "Address bar in sidebar", subtitle: "When the left or right sidebar is open.",
-                       control: .toggle(id: "addressBarInSidebar", disabled: false, disabledValue: false,
-                                        get: { ctx.boolPreference(.addressBarInSidebar) },
-                                        set: { ctx.setBoolPreference(.addressBarInSidebar, $0) })),
+        ] + (ctx.sidebarPlacement.isHorizontal ? [] : [
+          Settings.Row(title: "Address bar", custom: { width in (address, address.height(width: width)) }, customIsLive: true),
+        ]) + [
           Settings.Row(title: "Sidebar spacing", custom: { width in (sidebarSpacing, sidebarSpacing.height(width: width)) }, customIsLive: true),
         ]),
         Settings.Group(title: Self.windowGroup, footer: nil, rows: [
           Settings.Row(title: "Animations", subtitle: Self.animationsLine,
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.enableAnimations) },
                                             set: { ctx.setBoolPreference(.enableAnimations, $0) })),
-        ] + (ctx.sidebarPlacement.topBarHidesWithSidebar ? [] : [
+        ] + (ctx.sidebarPlacement.topBarHidesWithSidebar || ctx.sidebarAddressSelected ? [] : [
           // Not with the sidebar at the top, where the top bar goes with the sidebar (`SidebarPlacement.topBarHidesWithSidebar`).
           Settings.Row(title: "Always show the top bar", subtitle: "When off, hover the top of the window to show it.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !ctx.boolPreference(.enableAutoHideTopbar) },
@@ -1151,10 +1151,11 @@ enum GeneralPreferences {
                        control: .toggle(id: nil, disabled: false, disabledValue: false,
                                         get: { ctx.chrome.leftPanelShowing && !ctx.chrome.leftPanelFloating },
                                         set: { ctx.setLeftPanel(showing: $0, floating: !$0) })),
-        ] : []) + [
+        ] : []) + (ctx.sidebarAddressSelected ? [] : [
           Settings.Row(title: "Website name in the top bar", subtitle: "Hover it to see the full address.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.showUrlInTitleBar) },
                                             set: { ctx.setBoolPreference(.showUrlInTitleBar, $0) })),
+        ]) + [
           // "Dew is here" on each window in Mission Control (`MissionControlOverlays`), this Mac's only.
           Settings.Row(title: "Label windows in Mission Control", subtitle: Self.missionControlLine,
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.missionControlOverlay) },

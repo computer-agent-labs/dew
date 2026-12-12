@@ -31,12 +31,6 @@ final class TitlePill: NSView {
   private let app: AppState
   let side: Bool
   let sidebarNavigation = FlippedSegment()
-  var navigationAbove = false {
-    didSet {
-      guard oldValue != navigationAbove else { return }
-      needsLayout = true
-    }
-  }
   var inSidebar = false { didSet { if inSidebar != oldValue { refresh() } } }
 
   var tab: BrowserTab? {
@@ -746,7 +740,7 @@ final class TitlePill: NSView {
     }
     s.pageWidthFitFactor = live.pageWidthFitFactor
     s.accent = side ? app.palette.accentAlt : app.palette.accent
-    s.showsURL = inSidebar || app.preferences.showURLInTitleBar || (!side && app.preferences.addressBarInSidebar)
+    s.showsURL = inSidebar || app.preferences.showURLInTitleBar || (!side && !miniWindow && app.sidebarAddressSelected)
     // `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated
     // a docked sidebar.
     if showsWorkspace, !side, miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true), let ws = tab.workspace {
@@ -948,6 +942,7 @@ final class TitlePill: NSView {
                             suppressExtensions: Bool = false, forceOverflow: Bool = false,
                             suppressOverflow: Bool = false, suppressSituational: Bool = false,
                             suppressTrailingReload: Bool = false, suppressCopyLink: Bool = false) -> [PillButton] {
+    if inSidebar { return hovering && s.url != nil ? [.copyLink] : [] }
     var situational: [PillButton] = []
     if !suppressSituational {
       if s.project != nil, project != .folded { situational.append(.project) }
@@ -1017,6 +1012,7 @@ final class TitlePill: NSView {
                           suppressOverflow: Bool = false, suppressSituational: Bool = false,
                           suppressTrailingReload: Bool = false, suppressCopyLink: Bool = false,
                           ignoreProjectCap: Bool = false) -> (fold: ButtonFold?, project: ProjectFold) {
+    if inSidebar { return (nil, .folded) }
     let extPlaces: Int? = s.extensionWorkspace != nil
       ? app.extensions?.pillLayout(in: s.extensionWorkspace!, maxInline: maxInlinePins).places : nil
     let focusRoom: CGFloat = s.focusSymbol != nil ? 24 : 0
@@ -1038,7 +1034,6 @@ final class TitlePill: NSView {
       return (nil, .folded)
     }
     let variants = ButtonFold.variants(s.foldable)
-    if inSidebar { return (variants.last, .folded) }
     var steps = ProjectFold.pillSteps(variants: variants.count, project: s.project != nil)
     if !showsOwnButtons, let decided = projectFold { steps = (0..<max(1, variants.count)).map { (variant: $0, project: decided) } }
     if cap == .icon {
@@ -1282,7 +1277,7 @@ final class TitlePill: NSView {
     let hasReloadInBar = s.titleBarItems.contains(.builtIn(.reload))
     let reloadDefaultLeading = Self.isReloadLeading(s.titleBarItems)
     var maxInlinePins = ExtensionPillLayout.maxPlaces
-    let separate = navigationAbove && inSidebar
+    let separate = inSidebar
     var showBack = s.hasBackForward && !separate
     var showForward = s.hasBackForward && !separate
     var showLeadingReload = reloadDefaultLeading && !s.editing && !separate
@@ -1340,7 +1335,7 @@ final class TitlePill: NSView {
     let navFoldFloor = max(32, min(64, actualTitleW))
 
     // Step 2: fold pinned extensions newest-first (3 -> 2 -> 1 -> 0) before shrinking title below pinTitleFloor.
-    while maxInlinePins > 0 && !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
+    while !separate && maxInlinePins > 0 && !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
                                          trailReloadOff: false, forceMore: false, hideAddr: false, hideSit: false,
                                          minTitle: pinTitleFloor).fits {
       maxInlinePins -= 1
@@ -1350,7 +1345,7 @@ final class TitlePill: NSView {
     // situational -> identity badges). Keeping identity badges through address/Back folding preserves Incognito and
     // profile context, while folding Side Copy Link + address before Back keeps Back clickable on narrow Side bands.
     let tabKey = s.tabID?.uuidString ?? ""
-    if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
+    if !separate && !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
                  trailReloadOff: false, forceMore: false, hideAddr: false, hideSit: false,
                  minTitle: navFoldFloor).fits {
       if showForward {
@@ -1437,12 +1432,11 @@ final class TitlePill: NSView {
     let navY = (height - Metrics.topBarButtonHeight) / 2
     // Reuse the same controls above the address, including press-and-hold history and Stop while loading.
     let navHost: NSView = separate ? sidebarNavigation : self
-    let pitch = sidebarNavigation.bounds.width / 3
     var navX: CGFloat = 0
     func placeAbove(_ button: NSView) {
       button.frame = CGRect(x: navX, y: (sidebarNavigation.bounds.height - Metrics.topBarButtonHeight) / 2,
-                            width: pitch, height: Metrics.topBarButtonHeight)
-      navX += pitch
+                            width: plate, height: Metrics.topBarButtonHeight)
+      navX += plate + gap
     }
     var anyNav = false
     for (button, shownNow, enabled) in [(back, showBack, s.canBack), (forward, showForward, s.canForward)] {
@@ -1467,7 +1461,7 @@ final class TitlePill: NSView {
         button.disappear(animation: nil)
       }
     }
-    let reloadAbove = separate && reloadDefaultLeading
+    let reloadAbove = separate && hasReloadInBar
     let reloadHost: NSView = reloadAbove ? sidebarNavigation : self
     if reload.superview !== reloadHost { reloadHost.addSubview(reload) }
     if reloadAbove {
@@ -1524,6 +1518,17 @@ final class TitlePill: NSView {
     zones.right = .zero
     if let cluster = extensionCluster {
       cluster.ink = ink
+      if cluster.superview !== navHost { navHost.addSubview(cluster) }
+      if separate, let workspace = s.extensionWorkspace, let extensions = app.extensions {
+        let room = max(0, sidebarNavigation.bounds.width - navX)
+        func pinWidth(_ pins: Int) -> CGFloat {
+          ExtensionPillCluster.width(places: extensions.pillLayout(in: workspace, maxInline: pins).places)
+        }
+        while maxInlinePins > 0 && pinWidth(maxInlinePins) > room { maxInlinePins -= 1 }
+        let width = pinWidth(maxInlinePins)
+        cluster.isHidden = width <= 0 || width > room
+        cluster.frame = CGRect(x: sidebarNavigation.bounds.width - width, y: 0, width: width, height: Metrics.topBarRowHeight)
+      }
       cluster.maxInlinePins = maxInlinePins
     }
     let step = chosenStep(s, width: bounds.width, maxInlinePins: maxInlinePins, showBack: showBack, showForward: showForward,
@@ -1547,7 +1552,7 @@ final class TitlePill: NSView {
                                                    .widthFit: widthFit]
     let wanted = Set(buttons)
     if !wanted.contains(.project), !project.isHidden { fadeProject(in: false) }
-    if !wanted.contains(.extensions), let cluster = extensionCluster, !cluster.isHidden { cluster.isHidden = true }
+    if !separate, !wanted.contains(.extensions), let cluster = extensionCluster, !cluster.isHidden { cluster.isHidden = true }
     for (key, button) in fixed {
       if key == .reload && (showLeadingReload || reloadAbove) { continue }
       button.ink = ink
@@ -2328,6 +2333,7 @@ final class TitlePill: NSView {
         self?.showSitePreferences()
       },
       .divider,
+    ] + (app.sidebarAddressSelected ? [] : [
       // Always show top bar: not with the sidebar at the top, where the bar goes with it (`topBarHidesWithSidebar`).
       .menu("Preferences", (app.layout.sidebarPlacement.topBarHidesWithSidebar ? [] as [DewMenuItem] : [
         .button("Always show top bar", checked: !app.preferences.enableAutoHideTopBar) { [weak app] in
@@ -2338,7 +2344,7 @@ final class TitlePill: NSView {
       ]) + [
         .button("Show website address", checked: app.preferences.showURLInTitleBar) { [weak app] in app?.preferences.showURLInTitleBar.toggle() },
       ]),
-    ] + (showsOwnButtons ? [.divider, .button("Customize Buttons") { [weak app] in app?.customizeButtons() }] : []))
+    ]) + (showsOwnButtons ? [.divider, .button("Customize Buttons") { [weak app] in app?.customizeButtons() }] : []))
   }
 
   /// `commands.sitePreferencesPopover(host:isSideTab:privateProfile:pageProfile:pageURL:tabID:)`: the site's settings with

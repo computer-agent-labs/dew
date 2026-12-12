@@ -142,7 +142,7 @@ public enum DewSettings {
                keywords: "sidebar side bar left right move page list tabs vertical position layout",
                get: { $0.context.sidebarPlacement.rawValue },
                set: { env, value in env.context.sidebarPlacement = SidebarPlacement(rawValue: value) ?? .left }),
-    .bool("address-bar-in-sidebar", section: "Appearance", title: "Address bar in sidebar", .addressBarInSidebar,
+    .bool("address-bar-in-sidebar", section: "Appearance", title: "Address bar", .addressBarInSidebar,
           keywords: "move url bar address website search location sidebar left right side tabs"),
     // This Mac's only, as the sidebar's side and text size: screens differ.
     DewSetting("sidebar-spacing", section: "Appearance", title: "Sidebar spacing",
@@ -749,6 +749,9 @@ public enum DewSettings {
   public static func unavailableReason(_ key: String, env: CommandEnvironment) -> String? {
     if key == "sign-in-prompts", !env.context.showsSignInPrompts { return "this version of Dew doesn't have it yet." }
     if key == "nightly-updates", env.context.nightlyUpdatesDefaults == nil { return nightlyUnavailable }
+    if (key == "always-show-top-bar" || key == "url-in-title-bar"), env.context.sidebarAddressSelected {
+      return "the address bar is in the sidebar."
+    }
     if key == "always-show-top-bar", env.context.sidebarPlacement.topBarHidesWithSidebar {
       return "with the sidebar at the top, the top bar shows and hides with the sidebar."
     }
@@ -768,6 +771,7 @@ public enum DewSettings {
     (key == "classic-sidebar" && !env.context.showsClassicSidebar) || (key == "developer-mode" && !env.context.showsDeveloperMode)
       || (key == "sign-in-prompts" && !env.context.showsSignInPrompts)
       || (key == "nightly-updates" && env.context.nightlyUpdatesDefaults == nil)
+      || ((key == "always-show-top-bar" || key == "url-in-title-bar") && env.context.sidebarAddressSelected)
       || (key == "always-show-top-bar" && env.context.sidebarPlacement.topBarHidesWithSidebar)
   }
 

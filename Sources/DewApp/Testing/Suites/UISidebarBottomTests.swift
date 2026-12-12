@@ -46,15 +46,25 @@ extension UISuites {
       try await ctx.waitUntil("right sidebar", timeout: 5) { (frame("sidebar")?.midX ?? 0) > w.frame.width / 2 }
       await ctx.sleep(0.5)
       ctx.capture(w, "sidebar-address-before")
-      app.setBoolPreference(.addressBarInSidebar, true)
+      let env = try ctx.unwrap(app.commandSystem?.env, "commands")
+      env.modals.present(.accountPreferences(.appearance))
+      let choice = try await ctx.visibleControl("preferences.addressBar.sidebar", in: w, "Sidebar card", scrollingIn: "preferences.appearance.list")
+      await E2EInput.click(at: CGPoint(x: choice.midX, y: choice.midY), in: w)
+      try await ctx.waitUntil("selected sidebar card", timeout: 4) { app.preferences.addressBarInSidebar }
+      await ctx.sleep(0.4)
+      ctx.capture(w, "sidebar-address-settings")
+      env.modals.dismiss()
       for position in [SidebarPlacement.left, .right] {
         app.sidebarPlacement = position
         try await ctx.waitUntil("address is inside the sidebar", timeout: 5) {
           guard let area = frame("topbar.titleArea"), let column = frame("sidebar") else { return false }
-          let navOK = position == .right || (frame("topbar.back").map { $0.midY > area.maxY } ?? false)
+          guard let back = frame("topbar.back"), let toggle = frame("topbar.sidebarToggle") else { return false }
+          let navOK = back.minY >= area.maxY && back.maxY <= toggle.minY
           return navOK && area.width > 32 && column.contains(area) && (column.midX > w.frame.width / 2) == (position == .right)
         }
         await ctx.sleep(0.4)
+        let geometry = ShellGeometry(.shell(of: app, windowSize: w.frame.size))
+        ctx.expect(!geometry.showsTopBarMainSegment && !geometry.input.topBarDocked, "the page has no top bar")
         if position == .right {
           let toggle = try ctx.unwrap(frame("topbar.sidebarToggle"), "right toggle")
           let focus = try ctx.unwrap(frame("topbar.focusMode"), "focus in right sidebar")
@@ -70,6 +80,10 @@ extension UISuites {
       for width in [360, 260, 225, 180] {
         app.layout.leftPanelWidth = CGFloat(width)
         await ctx.sleep(0.35)
+        let nav = try ctx.unwrap(frame("topbar.back"), "back at \(width)")
+        let title = try ctx.unwrap(frame("topbar.titleArea"), "address at \(width)")
+        let toggle = try ctx.unwrap(frame("topbar.sidebarToggle"), "toggle at \(width)")
+        ctx.expect(nav.minY >= title.maxY && nav.maxY <= toggle.minY, "navigation has its own row at \(width)")
         ctx.capture(w, "sidebar-right-w\(width)")
       }
       app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth

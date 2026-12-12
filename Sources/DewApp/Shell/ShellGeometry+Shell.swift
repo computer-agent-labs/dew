@@ -2,6 +2,13 @@ import AppKit
 import DewCore
 
 // Out of RootView.swift, so `dew ui state` (DewCommands+UIState.swift) uses it too.
+extension AppState {
+  var showsSidebarAddress: Bool {
+    preferences.addressBarInSidebar && !layout.sidebarPlacement.isHorizontal
+      && layout.showLeftPanel && !layout.leftPanelFloatingEnabled && !focus.focusMode && !buttonEditing.isEditing
+  }
+}
+
 extension ShellGeometry.Input {
   /// The shell's geometry inputs for a window of this size (the command layer's: `CommandLayerRoot`); the same as the
   /// root's (`shell(of:windowSize:)`).
@@ -10,15 +17,20 @@ extension ShellGeometry.Input {
   /// What `RootView` lays the shell out with in a window `windowSize` big; `dew ui state` reads its frames from the
   /// same (`DewUIState.Layout`).
   @MainActor
-  static func shell(of app: AppState, windowSize: CGSize) -> ShellGeometry.Input {
-    ShellGeometry.Input(
+  static func shell(of app: AppState, windowSize: CGSize, hasNotch: Bool? = nil) -> ShellGeometry.Input {
+    var input = ShellGeometry.Input(
       layout: app.layout,
       windowSize: windowSize,
       sidebarWidth: app.sidebar.liveResizeWidth,
       rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
       rightPanelOverlay: app.rightPanel.showHover,
       edgeToEdge: app.isFullScreen && app.focus.focusMode,
-      hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0,
+      hasNotch: hasNotch ?? ((NSScreen.main?.safeAreaInsets.top ?? 0) > 0),
       stripRail: !app.workspaceRow.isOn)
+    if app.showsSidebarAddress {
+      input.topBarVisible = false
+      input.topBarDocked = false
+    }
+    return input
   }
 }

@@ -931,15 +931,7 @@ final class RootView: NSView {
     var showsStandInDesktop: Bool
 
     @MainActor init(_ app: AppState) {
-      input = ShellGeometry.Input(
-        layout: app.layout,
-        windowSize: .zero,
-        sidebarWidth: app.sidebar.liveResizeWidth,
-        rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
-        rightPanelOverlay: app.rightPanel.showHover,
-        edgeToEdge: app.isFullScreen && app.focus.focusMode,
-        hasNotch: false,
-        stripRail: !app.workspaceRow.isOn)
+      input = .shell(of: app, windowSize: .zero, hasNotch: false)
       topBarShiftWithNotch = app.layout.shiftTopBarAmount(hasNotch: true)
       sideShowsPage = PaneToolbarTint.sideShowsPage(app)
       sideViewType = app.rightPanel.sideViewType

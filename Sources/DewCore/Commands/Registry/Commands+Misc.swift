@@ -328,7 +328,7 @@ extension Commands {
 
       // Not with the sidebar at the top, where the top bar goes with the sidebar (`SidebarPlacement.topBarHidesWithSidebar`).
       CommandDefinition(.autoHideTopbar, row: { env in
-        env.context.sidebarPlacement.topBarHidesWithSidebar ? nil : CommandRow(title: "Always show top bar", subtitle: env.context.boolPreference(.enableAutoHideTopbar) ? "Off" : "On",
+        env.context.sidebarPlacement.topBarHidesWithSidebar || env.context.sidebarAddressSelected ? nil : CommandRow(title: "Always show top bar", subtitle: env.context.boolPreference(.enableAutoHideTopbar) ? "Off" : "On",
                    icon: .symbol("menubar.arrow.up.rectangle"), category: .settingsPrivacy,
                    keywords: "settings preferences topbar top bar hide remove auto hide", priority: .low)
       }) { inv in inv.context.setBoolPreference(.enableAutoHideTopbar, !inv.context.boolPreference(.enableAutoHideTopbar)) },

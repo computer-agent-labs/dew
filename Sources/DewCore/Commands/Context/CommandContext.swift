@@ -540,6 +540,11 @@ public enum BackendAction: String, Sendable {
 }
 
 public extension CommandContext {
+  var sidebarAddressSelected: Bool {
+    !sidebarPlacement.isHorizontal && boolPreference(.addressBarInSidebar)
+  }
+
+
   func goToWorkspace(_ workspaceID: UUID, opensNewPage: Bool) { goToWorkspace(workspaceID) }
   func goToNextWorkspace(opensNewPage: Bool) { goToNextWorkspace() }
   func goToPreviousWorkspace(opensNewPage: Bool) { goToPreviousWorkspace() }

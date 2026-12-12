@@ -587,6 +587,12 @@ extension AppState: CommandContext {
     refreshDisplayedTabs()
   }
 
+  /// The plus/minus button always targets a side page. The panel shortcut can still restore any panel.
+  func toggleSidePage() {
+    rightPanel.toggleSideView(.sideWebView)
+    refreshDisplayedTabs()
+  }
+
   func toggleSideView(_ kind: SideViewKind) {
     let type: SideViewType
     switch kind {
