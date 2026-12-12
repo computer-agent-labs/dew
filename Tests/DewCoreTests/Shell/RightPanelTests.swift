@@ -178,6 +178,74 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertEqual(panel.width, 420, "reopens at the saved width")
   }
 
+  /// A side view's ✕: the panel closes still showing the view (nothing swaps while it slides out), the side home is
+  /// saved at once, and the next open, by any way, or a relaunch shows the home. A plain close keeps the view.
+  func testCloseToHomeOpensNextOnTheSideHome() {
+    for reopen in ["toggle", "showing", "split handle", "relaunch"] {
+      let panel = makePanel(windowWidth: 1440, sideViewType: .downloadManager)
+      panel.width = 420
+      panel.closeToHome()
+      XCTAssertFalse(panel.isShowingOrOpening, reopen)
+      XCTAssertEqual(panel.sideViewType, .downloadManager, "\(reopen): still shown as it slides out")
+      XCTAssertEqual(testDefaults.string(forKey: "sideViewType"), SideViewType.home.rawValue, "\(reopen): saved at once")
+      panel.closeAnimationDidComplete()
+      let opened: RightPanelState
+      switch reopen {
+      case "toggle": panel.toggleShowing(); opened = panel
+      case "showing": panel.showing = true; opened = panel
+      case "split handle": panel.dragDivider(to: 420); panel.endDividerDrag(); opened = panel
+      default: opened = RightPanelState(defaults: testDefaults, scheduler: scheduler, windowWidth: { 1440 })
+      }
+      XCTAssertEqual(opened.sideViewType, .home, reopen)
+    }
+    let plain = makePanel(windowWidth: 1440, sideViewType: .downloadManager)
+    plain.width = 420
+    plain.showing = false
+    plain.showing = true
+    XCTAssertEqual(plain.sideViewType, .downloadManager, "another close keeps the view")
+  }
+
+  /// After a ✕, a view chosen while shut (a toolbar button, a command) is what opens, and is saved; a reopen mid-slide
+  /// opens on the home; a ✕ on a shut panel opens next on the home too, with nothing swapped meanwhile. What's kept to give back while it's shut (an extension's
+  /// side panel's return, a move's undo through `viewOnNextOpen`) is the home, not the view it slid out with.
+  func testCloseToHomeGivesWayToAChosenView() {
+    let panel = makePanel(windowWidth: 1440, sideViewType: .extensions)
+    panel.width = 420
+    panel.closeToHome()
+    XCTAssertEqual(panel.viewOnNextOpen, .home, "what a move's undo keeps and puts back")
+    panel.showExtensionSidePanel("ext")
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertEqual(panel.extensionSidePanelReturn?.sideViewType, .home, "an extension's side panel gives back the home")
+    XCTAssertEqual(testDefaults.string(forKey: "sideViewType"), SideViewType.home.rawValue, "saved while it shows")
+    panel.hideExtensionSidePanel()
+    XCTAssertFalse(panel.isShowingOrOpening)
+    panel.showing = true
+    XCTAssertEqual(panel.sideViewType, .home, "the extension's panel gone, the next open")
+
+    panel.sideViewType = .extensions
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    panel.closeToHome()
+    panel.toggleSideView(.downloadManager)
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertTrue(panel.showing)
+    XCTAssertEqual(panel.sideViewType, .downloadManager)
+    XCTAssertEqual(testDefaults.string(forKey: "sideViewType"), SideViewType.downloadManager.rawValue)
+
+    panel.closeToHome()
+    panel.toggleSideView(.downloadManager)
+    XCTAssertEqual(panel.sideViewType, .downloadManager, "the same view chosen again opens on it")
+
+    panel.closeToHome()
+    panel.showing = true
+    XCTAssertEqual(panel.sideViewType, .home, "reopened before the close's slide ended")
+
+    panel.showing = false
+    panel.sideViewType = .extensions
+    panel.closeToHome()
+    XCTAssertEqual(panel.sideViewType, .extensions, "already shut (a second click as it slides out): nothing swaps")
+    XCTAssertEqual(panel.viewOnNextOpen, .home, "already shut: it opens next on the home")
+  }
+
   func testClosingNotesWhenItClosed() {
     let panel = makePanel(windowWidth: 1440)
     panel.width = 420

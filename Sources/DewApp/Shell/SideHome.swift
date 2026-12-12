@@ -573,9 +573,10 @@ final class SplitHome: NSView {
   }
 }
 
-/// The downloads side view, in the right panel's own look (Ask Dew's list, `SidePanelHeader`): its header (‹, Back to
-/// the side home, "Downloads" centred in the panel's title font, Clear all on the right in Back's quiet style), then a
-/// tile per download, newest first, 15 pt in and 6 pt apart as the Extensions panel's tiles, or the empty state.
+/// The downloads side view, in the right panel's own look (Ask Dew's list, `SidePanelHeader`): its header (✕, closing
+/// the panel to open next on the side home, where Ask Dew has its ✕; "Downloads" centred in the panel's title font;
+/// Clear all on the right in Back's quiet style), then a tile per download, newest first, 15 pt in and 6 pt apart as the
+/// Extensions panel's tiles, or the empty state.
 ///
 /// A row is on the Extensions panel's tile (`ExtensionManagerTile.fill`, r8): the file's icon (32 pt), its name (13
 /// medium, struck through when cancelled, two lines at most) and one line under it: when it started, how much has come
@@ -588,7 +589,7 @@ final class SplitHome: NSView {
 @MainActor
 final class DownloadsSide: NSView {
   private let app: AppState
-  private let back = DewAgentBackButton(chevronOnly: true)
+  private let close = DewCloseButton(identifier: "sideView.downloads.close")
   private let title = Label(labelWithString: "Downloads")
   private let clear = BasicButton(title: "Clear all", size: 13)
   private let scroll = NSScrollView()
@@ -652,10 +653,7 @@ final class DownloadsSide: NSView {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
-    back.action = { [weak self] in self?.goBack() }
-    back.setTip(app, "Back")
-    back.setAccessibilityIdentifier("sideView.downloads.back")
-    ViewAnchors.tag(back, "sideView.downloads.back")
+    close.action = { [weak app] in app?.closeSideViewToHome() }
     // Design exception T1: the right panel's title, 17 pt bold, shared with Ask Dew and Extensions; the three move to the
     // ladder together
     SidePanelHeader.trackTitle(title)
@@ -670,7 +668,7 @@ final class DownloadsSide: NSView {
     scroll.autohidesScrollers = true
     scroll.documentView = list
     _ = hover
-    for view in [back, title, clear, scroll, empty] as [NSView] { addSubview(view) }
+    for view in [close, title, clear, scroll, empty] as [NSView] { addSubview(view) }
     take()
     observation = StateObservation(value: { [weak self] in self?.reads() ?? Reads() }, changed: { [weak self] _ in
       self?.take()
@@ -711,18 +709,20 @@ final class DownloadsSide: NSView {
     needsLayout = true
   }
 
-  private func goBack() { app.rightPanel.sideViewType = .home }
   private func clearAll() { app.downloads.clearInactive() }
 
   override func layout() {
     super.layout()
     let scale = window?.backingScaleFactor ?? 2
-    // Ask Dew's list's header (`SidePanelHeader.headerRows`): 1 pt in, Back's chevron 15 pt in, the title 15 pt down; the
-    // tiles 10 pt under the header. Its rows are as tall as with the list's icon buttons, so the title doesn't move when the
-    // panel goes from one to the other. The chevron's ink and Clear all's capitals sit on the middle of the title's
-    // capitals (`SidePanelHeader.centreLine`); Clear all mirrors Back at the end; the title is centred on the panel.
+    // Ask Dew's list's header (`SidePanelHeader.headerRows`): 1 pt in, the ✕ where Ask Dew's is
+    // (`SidePanelHeader.chatCloseFrame`), the title 15 pt down; the tiles 10 pt under the header. Its rows are as tall as
+    // with the list's icon buttons, so the title doesn't move when the panel goes from one to the other. The ✕ and Clear
+    // all's capitals sit on the middle of the title's capitals (`SidePanelHeader.centreLine`); Clear all mirrors the ✕'s
+    // 15 pt at the end; the title is centred on the panel.
+    // Design exception K25: the ✕ on the left, as Ask Dew's (`chatCloseFrame`); Clear all keeps the right. Esc doesn't
+    // close the panel from here yet (it didn't go back before either).
     let inner = bounds.insetBy(dx: 1, dy: 1)
-    let bs = back.fittingSize
+    let bs = NSSize(width: DewCloseButton.side, height: DewCloseButton.side)
     let cs = clear.fittingSize
     let font = SidePanelHeader.titleFont
     let line = ceil((font.ascender - font.descender + font.leading) * scale) / scale
@@ -731,8 +731,7 @@ final class DownloadsSide: NSView {
     let head = SidePanelHeader.headerRows(titleTop: 15, titleLine: titleLine, back: bs.height, icons: SidePanelHeader.listIconsHeight)
     let headerHeight = head.height
     let centreLine = SidePanelHeader.centreLine(of: title, titleTop: inner.minY + head.titleTop)
-    back.frame = CGRect(x: inner.minX + 15 - back.chevronInset, y: SidePanelHeader.top(middle: back.visualMiddle, on: centreLine, scale: scale),
-                        width: bs.width, height: bs.height)
+    close.frame = SidePanelHeader.chatCloseFrame(in: inner, on: centreLine, scale: scale)
     // Only while there's something to clear (a running download stays).
     clear.isHidden = !entries.contains { !$0.shown.isActive }
     clear.frame = CGRect(x: inner.maxX - 15 - cs.width, y: SidePanelHeader.top(middle: clear.capitalsMiddle ?? cs.height / 2, on: centreLine, scale: scale),

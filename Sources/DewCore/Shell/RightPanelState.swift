@@ -127,6 +127,8 @@ public final class RightPanelState {
   /// side view's share of the window (`fitToWindow()`).
   public var sideViewType: SideViewType {
     didSet {
+      // Anything chosen while a close's way home waits (Downloads straight from the toolbar, say) is what opens instead.
+      homeOnNextOpen = false
       if !changingExtensionSidePanel, case .modal(.extensionSidePanel(let id)) = oldValue, sideViewType != oldValue {
         extensionSidePanelLeft(id)
       }
@@ -148,6 +150,7 @@ public final class RightPanelState {
   /// What's saved for `sideViewType` (an extension popup as `.extensions`, an extension's side panel as what it took
   /// the panel from).
   private var persistedSideViewType: SideViewType {
+    if homeOnNextOpen { return .home }
     if case .modal(.extensionPopup) = sideViewType { return .extensions }
     if let saved = extensionSidePanelReturn { return saved.sideViewType }
     return sideViewType
@@ -360,7 +363,7 @@ public final class RightPanelState {
     changingExtensionSidePanel = true
     defer { changingExtensionSidePanel = false }
     if extensionSidePanelReturn == nil {
-      extensionSidePanelReturn = (sideViewType, isShowingOrOpening)
+      extensionSidePanelReturn = (viewOnNextOpen, isShowingOrOpening)
     }
     sideViewType = .modal(.extensionSidePanel(extensionID: extensionID))
     if !isShowingOrOpening { setShowing(true) }
@@ -447,6 +450,7 @@ public final class RightPanelState {
       // Opened by its width (the split handle dragged open) on Ask Dew: an entry, once.
       // Not the scheduled second step of `showing = true` (that one counted already), nor a resize of an open panel.
       let opens = !showing && pendingOpen == nil
+      if opens, clampedWidth(newValue) > 0 { takeHomeOnOpen() }
       applyWidth(newValue, updatesContent: true)
       if opens, showing, sideViewType == .assistant { noteAssistantEntry() }
     }
@@ -555,6 +559,31 @@ public final class RightPanelState {
     }
   }
 
+  /// A side view's ✕ (Downloads, Extensions): the panel closes as any close does, still showing that view while it
+  /// slides out, and opens next on the side home, a relaunch's too. The home is saved at once; the view changes to it
+  /// as the panel next opens, however it opens (a toggle, a shortcut, the split handle), so nothing swaps while it
+  /// slides. Choosing a view meanwhile (a toolbar button, a command) opens on that view instead. Already shut (a second
+  /// click as it slides out): the same, so the home still doesn't swap in mid-slide.
+  public func closeToHome() {
+    setShowing(false)
+    homeOnNextOpen = true
+    store.set(persistedSideViewType.rawValue, DefaultsKey.sideViewType)
+  }
+
+  /// A close by its ✕ waits to show the side home on the next open (`closeToHome`). Cleared by any change of view.
+  @ObservationIgnored private var homeOnNextOpen = false
+
+  /// The view to keep or give back for the panel: what it shows while open; while shut, what it opens on next (the side
+  /// home after a ✕, though `sideViewType` keeps the view it slid out with). Read this, not `sideViewType`, to save the
+  /// panel and put it back later (an extension's side panel's return, a move's undo).
+  public var viewOnNextOpen: SideViewType { homeOnNextOpen ? .home : sideViewType }
+
+  /// Opening: a close by a ✕ goes home first (`closeToHome`), before anything reads the view to open on.
+  private func takeHomeOnOpen() {
+    guard homeOnNextOpen else { return }
+    sideViewType = .home
+  }
+
   /// Re-fits an open panel to the window: the width the user chose (`savedWidth`), capped at the window's share for the
   /// side view (`maxWidth`) and never below `minWidth`, so resizing never closes it. Call once the window's width is known
   /// at launch (the saved width is restored as is) and on every resize: a panel opened in a wide window would otherwise
@@ -580,6 +609,7 @@ public final class RightPanelState {
   }
 
   private func setShowing(_ newValue: Bool) {
+    if newValue, !isShowingOrOpening { takeHomeOnOpen() }
     if !newValue, case .modal(.extensionPopup) = sideViewType, showing {
       sideViewType = .extensions
     }

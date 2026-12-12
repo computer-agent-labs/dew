@@ -9,7 +9,7 @@ import DewCore
 extension UISuites {
   func addDownloadsPanelTests(_ s: E2ESuite) {
     s.test("downloads panel: Clear all shows once a download is done and leaves a running one; a finished PDF's row opens it in Dew; "
-           + "Back goes to the side home", timeout: 60, requires: [.shellDriver]) { ctx in
+           + "its ✕, and Extensions', close the panel, which opens next on the side home", timeout: 60, requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let panel = app.rightPanel
@@ -100,15 +100,54 @@ extension UISuites {
         try await ctx.waitUntil("Clear all gone", timeout: 3) { E2EViewFrames.frame("sideView.downloads.clearAll", in: w) == nil }
       }
 
-      try await ctx.step("Back goes to the side home") {
-        let back = try await ctx.visibleControl("sideView.downloads.back", in: w, "Back")
-        await E2EInput.click(at: NSPoint(x: back.midX, y: back.midY), in: w)
-        try await ctx.waitUntil("the side home", timeout: 3) { panel.sideViewType == .home }
+      /// A click on a side view's ✕ closes the panel showing that view all the way out (sampled each frame: no side home
+      /// swapped in while it slides), and the panel's own toggle opens it next on the side home.
+      @MainActor func closesToHome(_ anchor: String, _ name: String, shows: @escaping @MainActor () -> Bool) async throws {
+        try await ctx.waitUntil("\(name) shown", timeout: 5) { panel.showing && shows() }
+        await ctx.sleep(0.4)
+        let close = try await ctx.visibleControl(anchor, in: w, "\(name)'s ✕")
+        await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: w)
+        try await ctx.waitUntil("the panel closing", timeout: 3) { !panel.isShowingOrOpening }
+        let home = { UIScenarios.views(of: SplitHome.self, in: w.contentView).contains { !$0.isHiddenOrHasHiddenAncestor } }
+        var frames = 0
+        let start = CACurrentMediaTime()
+        while shows(), CACurrentMediaTime() - start < 2 {
+          ctx.expect(!home(), "\(name): no side home while the panel slides out (frame \(frames))")
+          frames += 1
+          await ctx.sleep(1.0 / 120)
+        }
+        ctx.log("\(name): shown for \(frames) samples as the panel slid out")
+        ctx.expect(!shows(), "\(name): gone once the panel closed")
+        panel.toggleShowing()
+        try await ctx.waitUntil("\(name): the panel opens next on the side home", timeout: 3) {
+          panel.showing && panel.sideViewType == .home && home()
+        }
+      }
+
+      try await ctx.step("Downloads' ✕ closes the panel, which opens next on the side home") {
+        panel.sideViewType = .downloadManager
+        panel.showing = true
+        try await closesToHome("sideView.downloads.close", "Downloads") {
+          panel.sideViewType == .downloadManager
+            && UIScenarios.views(of: DownloadsSide.self, in: w.contentView).contains { !$0.isHiddenOrHasHiddenAncestor }
+        }
+      }
+
+      try await ctx.step("Extensions' ✕ does the same; Extensions opened straight from its command still shows Extensions") {
+        panel.showing = false
+        app.toggleSideView(.extensions)
+        try await closesToHome("extensions.close", "Extensions") {
+          panel.sideViewType == .extensions
+            && UIScenarios.views(of: ExtensionsManager.self, in: w.contentView).contains { !$0.isHiddenOrHasHiddenAncestor }
+        }
+        panel.showing = false
+        app.toggleSideView(.extensions)
+        try await ctx.waitUntil("Extensions, straight from its command", timeout: 3) { panel.showing && panel.sideViewType == .extensions }
       }
 
       // Last: in a 2x run it moves the window to the host's Retina screen.
-      try await ctx.step("Back centred on the title in the right panel's headers (Downloads, Extensions, Ask Dew without Dew Agent) "
-                         + "at 200, 300 and 420 pt") {
+      try await ctx.step("the ✕ (Downloads, Extensions) and Back (Ask Dew without Dew Agent) centred on the title in the right panel's "
+                         + "headers at 200, 300 and 420 pt") {
         // A finished one again, so Downloads shows Clear all on Back's line.
         app.downloads.start(text)
         try await Self.checkBackCentred(ctx, app: app, in: w)
@@ -118,8 +157,10 @@ extension UISuites {
 }
 
 extension UISuites {
-  /// Back (‹, or "‹ Back") beside the title in each right panel header that has one: its middle (the chevron's ink, or its
-  /// words' capitals) on the middle of the title's capitals, and Clear all's and "+"'s on the same line, at the
+  /// The ✕ (Downloads, Extensions, Ask Dew; `SidePanelHeader.chatCloseFrame`) or Back (‹, or "‹ Back") beside the title in
+  /// each right panel header: its middle (the ✕'s box, the chevron's ink, or Back's words' capitals) on the middle of the
+  /// title's capitals, the ✕s of all three at one place in from the panel's edge, and Clear all's and "+"'s on the same
+  /// line, at the
   /// panel's least, usual and a wide width (Downloads stops at its 22 % of the window); each header captured in light and
   /// dark (`back-centred-<panel>-<width>-<look>`, its panel's frame in the window logged for cropping). Ask Dew's plain
   /// panel (`AskDewPanel`, a build without Dew Agent) stands in Extensions' place for its turn. In a 2x run the window
@@ -135,11 +176,12 @@ extension UISuites {
       app.updatePalette()
       panel.width = wasWidth
     }
-    /// The shown header's Back, its title (the label beside it reading `title`) and the controls on the title's line
-    /// (Downloads' Clear all, Extensions' "+"), in the window: each one's middle, up from the window's bottom.
+    /// The shown header's ✕ or Back, its title (the label beside it reading `title`) and the controls on the title's
+    /// line (Downloads' Clear all, Extensions' "+"), in the window: each one's middle, up from the window's bottom.
     func centres(_ title: String) -> BackCentres? {
-      let backs = UIScenarios.views(of: DewAgentBackButton.self, in: w.contentView).filter { !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width > 0 }
-      for back in backs {
+      let backs: [(NSView, CGFloat)] = UIScenarios.views(of: DewAgentBackButton.self, in: w.contentView).map { ($0, $0.visualMiddle) }
+        + UIScenarios.views(of: DewCloseButton.self, in: w.contentView).map { ($0, DewCloseButton.side / 2) }
+      for (back, backMiddle) in backs where !back.isHiddenOrHasHiddenAncestor && back.bounds.width > 0 {
         guard let host = back.superview,
               let label = host.subviews.compactMap({ $0 as? NSTextField }).first(where: { $0.stringValue == title && !$0.isHidden })
         else { continue }
@@ -151,13 +193,15 @@ extension UISuites {
           if let words = view as? BasicButton, let middle = words.capitalsMiddle { others.append(("Clear all", line(words, middle))) }
           if let glyph = view as? ModalGlyphButton, glyph.symbol == "plus" { others.append(("+", line(glyph, glyph.inkMiddle))) }
         }
-        return BackCentres(back: line(back, back.visualMiddle), title: line(label, titleMiddle), others: others,
+        return BackCentres(back: line(back, backMiddle), title: line(label, titleMiddle), others: others,
                        panel: host.convert(host.bounds, to: nil), titleFrame: label.convert(label.bounds, to: nil), backView: back)
       }
       return nil
     }
     // Light and dark with a capture each in a shots run (`E2EShots`); otherwise the look the run has, no capture.
     let looks: [(String, ColorSchemeSetting?)] = E2EShots.enabled ? [("light", .light), ("dark", .dark)] : [("as is", nil)]
+    /// Each header's ✕, in from its panel's leading edge, at the width being checked.
+    var closeInsets: [String: CGFloat] = [:]
     func check(_ name: String, _ title: String, width: CGFloat) async throws {
       for (look, scheme) in looks {
         if let scheme {
@@ -179,10 +223,14 @@ extension UISuites {
         for (a, b) in zip(row, row.dropFirst()) where !(a is NSTextField) && !(b is NSTextField) {
           ctx.expect(b.frame.minX - a.frame.maxX >= 8, "\(name): \(type(of: a)) and \(type(of: b)) apart at \(Int(width))", "\(a.frame) / \(b.frame)")
         }
-        if found.backView.chevronOnly {
+        let closes = found.backView is DewCloseButton
+        ctx.expect(closes, "\(name): a ✕ at the title's start")
+        closeInsets[name] = found.backView.convert(found.backView.bounds, to: nil).minX - found.panel.minX
+        if closes || (found.backView as? DewAgentBackButton)?.chevronOnly == true {
           ctx.expect(found.backView.bounds.height >= SidePanelHeader.listIconsHeight && found.backView.bounds.width >= SidePanelHeader.listIconsHeight,
-                     "\(name): Back's target no smaller than the header's icon buttons", "\(found.backView.bounds.size)")
-          ctx.expect(found.backView.accessibilityLabel() == "Back", "\(name): Back is \"Back\" to VoiceOver")
+                     "\(name): its target no smaller than the header's icon buttons", "\(found.backView.bounds.size)")
+          let label = closes ? "Close" : "Back"
+          ctx.expect(found.backView.accessibilityLabel() == label, "\(name): \"\(label)\" to VoiceOver")
         }
         ctx.log("back-centred-\(name)-\(Int(width))-\(look): panel \(found.panel), Back's line \(found.back), the title's \(found.title), "
                 + "others \(found.others.map { "\($0.0) \($0.1)" }), title frame \(found.titleFrame), Back frame "
@@ -215,6 +263,8 @@ extension UISuites {
         extensions.isHidden = false
       }
       try await check("askdew", "Ask Dew", width: width)
+      ctx.expect(Set(closeInsets.values).count == 1, "the ✕ at one place in every header at \(Int(width))", "\(closeInsets)")
+      closeInsets = [:]
     }
   }
 }
@@ -227,7 +277,7 @@ private struct BackCentres {
   var others: [(String, CGFloat)]
   var panel: NSRect
   var titleFrame: NSRect
-  var backView: DewAgentBackButton
+  var backView: NSView
 }
 
 /// A download the test sets itself (no page, no engine).

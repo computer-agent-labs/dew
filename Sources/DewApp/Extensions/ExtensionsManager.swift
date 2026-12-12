@@ -102,7 +102,7 @@ final class ExtensionsManager: NSView {
     NotificationCenter.default.addObserver(self, selector: #selector(scrollerStyleChanged),
                                            name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
     for view in [header, nudge, scroll] as [NSView] { addSubview(view) }
-    header.back = { [weak system] in system?.context.toggleSideView(.extensions) }
+    header.close = { [weak app] in app?.closeSideViewToHome() }
     header.webStore = { [weak system] in system?.openWebStore() }
     header.loadUnpacked = { [weak system] in system?.loadUnpacked() }
     header.info = { [weak self] in
@@ -274,12 +274,12 @@ final class ExtensionsManager: NSView {
 
   // MARK: Header
 
-  /// Downloads' and Ask Dew's header (`SidePanelHeader.headerRows`): ‹, Back (`DewAgentBackButton`, the chevron alone) 15 pt in; on the
-  /// right Ask Dew's "+" (15 pt medium, "Add extensions"), a menu of the Chrome Web Store and, under a divider, Load
-  /// unpacked; the title (the panel title's font, one line) centred on the panel, 15 pt down, and 6 pt after it
+  /// Downloads' and Ask Dew's header (`SidePanelHeader.headerRows`): their ✕ (`DewCloseButton` at
+  /// `SidePanelHeader.chatCloseFrame`; this one closes the panel to open next on the side home); on the right Ask Dew's "+" (15 pt medium, "Add
+  /// extensions"), a menu of the Chrome Web Store and, under a divider, Load unpacked; the title (the panel title's font, one line) centred on the panel, 15 pt down, and 6 pt after it
   /// Ask Dew's ⓘ toggle (15 pt; the information blue filled while open or hovered, else secondary at 70 %).
   final class Header: NSView {
-    var back: (() -> Void)?
+    var close: (() -> Void)?
     var webStore: (() -> Void)?
     var info: (() -> Void)?
     var loadUnpacked: (() -> Void)?
@@ -287,7 +287,7 @@ final class ExtensionsManager: NSView {
     /// The animation the next ⓘ change happens under (a click on it springs; a hover doesn't).
     var infoAnimation: Animation?
     private let app: AppState
-    private let backButton = DewAgentBackButton(chevronOnly: true)
+    private let closeButton = DewCloseButton(identifier: "extensions.close")
     private let plus = ModalGlyphButton(symbol: "plus", pointSize: 15, weight: .medium, color: .labelColor)
     // Design exception T1: the right panel's title, 17 pt bold, shared with Ask Dew and Downloads; one line, as theirs.
     private let title = Label(labelWithString: "Extensions")
@@ -301,9 +301,7 @@ final class ExtensionsManager: NSView {
       SidePanelHeader.trackTitle(title)
       title.textColor = .labelColor
       title.lineBreakMode = .byTruncatingTail
-      backButton.action = { [weak self] in self?.back?() }
-      backButton.setTip(app, "Back")
-      ViewAnchors.tag(backButton, "extensions.back")
+      closeButton.action = { [weak self] in self?.close?() }
       plus.setTip(app, "Add extensions")
       plus.action = { [weak self] in self?.openAdd() }
       plus.opensMenu { [weak self] in self?.addItems ?? [] }
@@ -312,7 +310,7 @@ final class ExtensionsManager: NSView {
       infoButton.setTip(app, "About extensions")
       infoButton.action = { [weak self] in self?.info?() }
       ViewAnchors.tag(infoButton, "extensions.info.toggle")
-      for view in [backButton, plus, title, infoButton] as [NSView] { addSubview(view) }
+      for view in [closeButton, plus, title, infoButton] as [NSView] { addSubview(view) }
     }
 
     @available(*, unavailable)
@@ -333,10 +331,10 @@ final class ExtensionsManager: NSView {
       Menus.menu(addItems).popUp(positioning: nil, at: CGPoint(x: 0, y: plus.bounds.maxY + 2), in: plus)
     }
 
-    /// The title's room: the panel less Back's and "+"'s sides (the wider, mirrored) and their 8 pt gaps, and the ⓘ and
+    /// The title's room: the panel less the ✕'s and "+"'s sides (the wider, mirrored) and their 8 pt gaps, and the ⓘ and
     /// its 6 pt on both sides: the title is centred on the panel with the ⓘ after it, so the ⓘ keeps its 8 pt from "+".
     private func titleRoom(_ width: CGFloat) -> CGFloat {
-      let side = max(backButton.fittingSize.width, plus.glyphSize.width)
+      let side = max(DewCloseButton.side, plus.glyphSize.width)
       return max(0, width - 2 - 2 * (15 + side + 8) - 2 * (6 + infoButton.glyphSize.width))
     }
 
@@ -345,7 +343,7 @@ final class ExtensionsManager: NSView {
       let font = SidePanelHeader.titleFont
       let line = ceil((font.ascender - font.descender + font.leading) * scale) / scale
       let titleLine = max(ceil(title.intrinsicContentSize.height), line)
-      let head = SidePanelHeader.headerRows(titleTop: 15, titleLine: titleLine, back: backButton.fittingSize.height,
+      let head = SidePanelHeader.headerRows(titleTop: 15, titleLine: titleLine, back: DewCloseButton.side,
                                              icons: SidePanelHeader.listIconsHeight)
       return (head.height, head.buttonsTop, head.titleTop, titleLine)
     }
@@ -382,14 +380,14 @@ final class ExtensionsManager: NSView {
     override func layout() {
       super.layout()
       let scale = window?.backingScaleFactor ?? 2
-      // Downloads' header (`DownloadsSide.layout`): 1 pt in, Back's chevron 15 pt in, "+" mirroring it, the ink of both on
-      // the middle of the title's capitals (`SidePanelHeader.centreLine`).
+      // Downloads' header (`DownloadsSide.layout`): 1 pt in, the ✕ where Ask Dew's is (`SidePanelHeader.chatCloseFrame`),
+      // "+" 15 pt in at the end, both on the middle of the title's capitals (`SidePanelHeader.centreLine`).
+      // Design exception K25: the ✕ on the left, as Ask Dew's (`chatCloseFrame`); "+" keeps the right. Esc doesn't close
+      // the panel from here yet (it didn't go back before either).
       let inner = bounds.insetBy(dx: 1, dy: 1)
       let head = rows(bounds.width)
-      let b = backButton.fittingSize
       let centreLine = SidePanelHeader.centreLine(of: title, titleTop: inner.minY + head.titleTop)
-      backButton.frame = CGRect(x: inner.minX + 15 - backButton.chevronInset,
-                                y: SidePanelHeader.top(middle: backButton.visualMiddle, on: centreLine, scale: scale), width: b.width, height: b.height)
+      closeButton.frame = SidePanelHeader.chatCloseFrame(in: inner, on: centreLine, scale: scale)
       let p = plus.glyphSize
       plus.frame = CGRect(x: inner.maxX - 15 - p.width, y: SidePanelHeader.top(middle: plus.inkMiddle, on: centreLine, scale: scale), width: p.width,
                           height: p.height)

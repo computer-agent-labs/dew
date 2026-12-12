@@ -662,10 +662,11 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// Out while it's opening too (`showing` reads its width, which comes a step later). An extension's own view (its
   /// popup or side panel docked there) isn't one to put back: it goes when the panel is taken, so there is nothing to
-  /// say for it (`nil`).
+  /// say for it (`nil`). Shut, its view is the one it opens on next (`viewOnNextOpen`: the side home after a ✕), so an
+  /// undo puts that back.
   var rightPanelShown: RightPanelShown? {
     guard !app.rightPanel.sideViewType.isModal else { return nil }
-    return RightPanelShown(showing: app.rightPanel.isShowingOrOpening, view: app.rightPanel.sideViewType)
+    return RightPanelShown(showing: app.rightPanel.isShowingOrOpening, view: app.rightPanel.viewOnNextOpen)
   }
 
   var isRightPanelHoverPreview: Bool { app.rightPanel.showHover }

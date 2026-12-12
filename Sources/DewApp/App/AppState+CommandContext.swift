@@ -614,6 +614,13 @@ extension AppState: CommandContext {
     if kind == .cheatSheet, rightPanel.isShowingOrOpening, rightPanel.sideViewType == .cheatSheet { actions.hints.signal(.cheatSheetOpened) }
   }
 
+  /// A side view's ✕ (Downloads, Extensions): the panel closes and opens next on the side home
+  /// (`RightPanelState.closeToHome`), as `toggleSideView` closes it (not in an animated transaction).
+  func closeSideViewToHome() {
+    rightPanel.closeToHome()
+    refreshDisplayedTabs()
+  }
+
   func setFocusMode(_ on: Bool) {
     withFocusModeToggle { _ = focus.setFocusMode(on) }
   }
