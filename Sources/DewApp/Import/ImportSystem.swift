@@ -1262,7 +1262,7 @@ final class ImportSystem {
   }
 
   /// The import's result toast, replacing the last one (a toast whose id is still on screen would be dropped).
-  private func showResultToast(_ toast: ToastRequest) {
+  func showResultToast(_ toast: ToastRequest) {
     if let id = toast.id { context.dismissToast(id: id) }
     context.showToast(toast)
   }
@@ -1482,6 +1482,13 @@ final class ImportFlow {
   /// A kind unticked isn't read, so its file neither asks nor keeps the others out (`ImportSystem.scan`).
   var refusedFiles: [ImportDataType: String] = [:]
   @ObservationIgnored var activationObserver: (any NSObjectProtocol)?
+
+  /// A file picked on the sheet's Bookmarks file row being read (`ImportSystem.importBookmarksFile`), and why the last
+  /// one brought nothing in, on the line under the row.
+  var readingBookmarksFile = false
+  /// The Bookmarks file row's open panel while it's up (`ImportSystem.chooseBookmarksFile`): a second click brings it forward.
+  @ObservationIgnored weak var bookmarksFilePanel: NSOpenPanel?
+  var bookmarksFileProblem: ImportSystem.BookmarksFileProblem?
 
   /// One preset type (e.g. "Import bookmarks") imports as soon as a browser is picked.
   var singleImport: Bool { presetTypes?.count == 1 }

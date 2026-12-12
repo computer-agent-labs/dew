@@ -1544,6 +1544,198 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.sigmaos.sigmaos.macos"), .sigmaOS, "SigmaOS as the default: its row comes first")
     XCTAssertNil(ImportBrowser.forBundleIdentifier("com.example.not-a-browser"))
   }
+
+  // MARK: Bookmarks file
+
+  /// Chrome's export: the bar is its own folder, marked; its other and mobile bookmarks are loose at the top. Folders
+  /// nested three deep keep their order and titles, entities decoded, dates in seconds.
+  @MainActor
+  func testBookmarksFileFromChromeKeepsTheBarAndNestedFolders() throws {
+    let file = """
+    <!DOCTYPE NETSCAPE-Bookmark-file-1>
+    <!-- This is an automatically generated file.
+         It will be read and overwritten.
+         DO NOT EDIT! -->
+    <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+    <TITLE>Bookmarks</TITLE>
+    <H1>Bookmarks</H1>
+    <DL><p>
+        <DT><H3 ADD_DATE="1700000000" LAST_MODIFIED="1700000001" PERSONAL_TOOLBAR_FOLDER="true">Bookmarks bar</H3>
+        <DL><p>
+            <DT><A HREF="https://mail.example.com/" ADD_DATE="1700000100" ICON="data:image/png;base64,iVBORw0KGgo=">Mail</A>
+            <DT><H3 ADD_DATE="1700000000" LAST_MODIFIED="0">Work</H3>
+            <DL><p>
+                <DT><A HREF="https://tracker.example.com/?a=1&amp;b=2" ADD_DATE="1700000200">Q&amp;A &#39;tracker&#39;</A>
+                <DT><H3 ADD_DATE="1700000000">Docs</H3>
+                <DL><p>
+                    <DT><H3 ADD_DATE="1700000000">Specs</H3>
+                    <DL><p>
+                        <DT><A HREF="https://spec.example.com/" ADD_DATE="1700000300">Spec</A>
+                    </DL><p>
+                </DL><p>
+            </DL><p>
+        </DL><p>
+        <DT><A HREF="https://news.example.com/" ADD_DATE="1700000400">News</A>
+        <DT><H3 ADD_DATE="1700000000">Recipes</H3>
+        <DL><p>
+            <DT><A HREF="https://bread.example.com/" ADD_DATE="1700000500">Bread</A>
+        </DL><p>
+    </DL><p>
+    """
+    let bookmarks = try BookmarksHTMLReader.read(Data(file.utf8))
+    XCTAssertEqual(bookmarks.bar, [
+      .bookmark(title: "Mail", url: "https://mail.example.com/", added: Date(timeIntervalSince1970: 1_700_000_100)),
+      .folder(title: "Work", children: [
+        .bookmark(title: "Q&A 'tracker'", url: "https://tracker.example.com/?a=1&b=2", added: Date(timeIntervalSince1970: 1_700_000_200)),
+        .folder(title: "Docs", children: [
+          .folder(title: "Specs", children: [.bookmark(title: "Spec", url: "https://spec.example.com/", added: Date(timeIntervalSince1970: 1_700_000_300))]),
+        ]),
+      ]),
+    ])
+    XCTAssertEqual(bookmarks.other, [
+      .bookmark(title: "News", url: "https://news.example.com/", added: Date(timeIntervalSince1970: 1_700_000_400)),
+      .folder(title: "Recipes", children: [.bookmark(title: "Bread", url: "https://bread.example.com/", added: Date(timeIntervalSince1970: 1_700_000_500))]),
+    ])
+    XCTAssertTrue(bookmarks.readingList.isEmpty)
+
+    // On Shelves as a browser's: the bar's loose pages and each folder a shelf, the nested folders kept.
+    let library = BrowserLibrary()
+    let counts = BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
+      .shelveBookmarks(bookmarks, source: "file", now: now)
+    XCTAssertEqual(counts.pages, 5)
+    XCTAssertEqual(library.shelves.map(\.title), ["Bar", "Work", "Recipes", "Other"])
+    XCTAssertEqual(library.shelfSections(library.shelves[1].id).map(\.path), [[], ["Docs", "Specs"]])
+  }
+
+  /// Firefox's export: its menu at the top, the toolbar and other bookmarks marked; separators, descriptions and
+  /// lowercase tags read past.
+  func testBookmarksFileFromFirefoxSortsTheToolbarAndOtherBookmarks() throws {
+    let file = """
+    <!DOCTYPE NETSCAPE-Bookmark-file-1>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; img-src data: *; object-src 'none'"></meta>
+    <title>Bookmarks</title>
+    <h1>Bookmarks Menu</h1>
+    <dl><p>
+        <dt><a href="https://menu.example.com/" add_date="1700000000" last_modified="1700000000">Menu page</a>
+        <dd>A description that isn't a title
+        <hr>
+        <dt><h3 add_date="1700000000" last_modified="1700000000" personal_toolbar_folder="true">Bookmarks Toolbar</h3>
+        <dl><p>
+            <dt><a href="https://bar.example.com/" add_date="1700000000">Bar page</a>
+        </dl><p>
+        <dt><h3 add_date="1700000000" last_modified="1700000000" unfiled_bookmarks_folder="true">Other Bookmarks</h3>
+        <dl><p>
+            <dt><a href="https://other.example.com/" add_date="1700000000">Other page</a>
+            <dt><h3>Travel</h3>
+            <dl><p>
+                <dt><a href="https://trains.example.com/" add_date="1700000000">Trains</a>
+            </dl><p>
+        </dl><p>
+    </dl>
+    """
+    let bookmarks = try BookmarksHTMLReader.read(Data(file.utf8))
+    let date = Date(timeIntervalSince1970: 1_700_000_000)
+    XCTAssertEqual(bookmarks.bar, [.bookmark(title: "Bar page", url: "https://bar.example.com/", added: date)])
+    XCTAssertEqual(bookmarks.other, [
+      .bookmark(title: "Menu page", url: "https://menu.example.com/", added: date),
+      .bookmark(title: "Other page", url: "https://other.example.com/", added: date),
+      .folder(title: "Travel", children: [.bookmark(title: "Trains", url: "https://trains.example.com/", added: date)]),
+    ])
+  }
+
+  /// Safari's export: a folder per bookmarks folder (Favorites among them), and its Reading List to read later.
+  func testBookmarksFileFromSafariSendsTheReadingListToUnsorted() throws {
+    let file = """
+    <!DOCTYPE NETSCAPE-Bookmark-file-1>
+    <HTML>
+    <META charset="UTF-8">
+    <Title>Bookmarks</Title>
+    <H1>Bookmarks</H1>
+    <DT><H3 FOLDED>Favorites</H3>
+    <DL><p>
+    <DT><A HREF="https://apple.example.com/">Apple</A>
+    </DL><p>
+    <DT><H3 FOLDED id="com.apple.ReadingList">Reading List</H3>
+    <DL><p>
+    <DT><A HREF="https://read.example.com/">Read later</A>
+    </DL><p>
+    </HTML>
+    """
+    let bookmarks = try BookmarksHTMLReader.read(Data(file.utf8))
+    XCTAssertEqual(bookmarks.other, [.folder(title: "Favorites", children: [.bookmark(title: "Apple", url: "https://apple.example.com/")])])
+    XCTAssertEqual(bookmarks.readingList, [.bookmark(title: "Read later", url: "https://read.example.com/")])
+  }
+
+  /// An empty file, or a bookmarks file with no bookmarks, reads as none; a file that isn't a bookmarks file is turned
+  /// down, whatever's in it (a saved page's definition list too). One without the doctype still reads when its list is
+  /// written as exports write it.
+  func testBookmarksFileEmptyOrNotABookmarksFile() throws {
+    for empty in ["", "  \n", "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n</DL><p>\n"] {
+      XCTAssertEqual(try BookmarksHTMLReader.read(Data(empty.utf8)).count, 0, "\(empty.debugDescription) has none")
+    }
+    let notBookmarks: [(String, Data)] = [
+      ("JSON", Data(#"{"roots": {"bookmark_bar": {"children": []}}}"#.utf8)),
+      ("plain text", Data("https://example.com/\nhttps://example.org/\n".utf8)),
+      ("a web page with links", Data(#"<html><body><a href="https://example.com/">Example</a></body></html>"#.utf8)),
+      ("a saved page with a definition list and links", Data("""
+        <html><body><nav><a href="https://example.com/">Home</a> <a href="https://example.com/about">About</a></nav>
+        <dl><dt>Term</dt><dd>What it means, with <a href="https://example.com/term">a link</a>.</dd>
+        <dt>Another</dt><dd>More words.</dd></dl>
+        <footer><a href="https://example.com/privacy">Privacy</a></footer></body></html>
+        """.utf8)),
+      ("a CSV of passwords", Data("url,username,password\nhttps://example.com,me,secret\n".utf8)),
+      ("binary", Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0xFF, 0xFE])),
+    ]
+    for (name, data) in notBookmarks {
+      XCTAssertThrowsError(try BookmarksHTMLReader.read(data), name) { XCTAssertEqual($0 as? BookmarksHTMLReader.ReadError, .notABookmarksFile, name) }
+    }
+    let undeclared = "<DL><p>\n<DT><A HREF=\"https://kept.example.com/\">Kept</A>\n</DL><p>\n"
+    XCTAssertEqual(try BookmarksHTMLReader.read(Data(undeclared.utf8)).other, [.bookmark(title: "Kept", url: "https://kept.example.com/")])
+  }
+
+  /// Folders nested past what's read give their pages to the deepest folder kept: nothing is lost and nothing recurses
+  /// without end. A tag left unclosed loses nothing after it, an impossible date is dropped, and a file in Windows
+  /// Latin 1 still reads.
+  func testBookmarksFileDeepNestingAndLatin1() throws {
+    let depth = 200
+    var file = "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n"
+    for level in 0..<depth { file += "<DT><H3>Level \(level)</H3>\n<DL><p>\n" }
+    file += "<DT><A HREF=\"https://deep.example.com/\">Deep</A>\n"
+    file += String(repeating: "</DL><p>\n", count: depth + 1)
+    let bookmarks = try BookmarksHTMLReader.read(Data(file.utf8))
+    let pages = bookmarks.other.flatMap { $0.flattened() }
+    XCTAssertEqual(pages.map(\.bookmark.url), ["https://deep.example.com/"])
+    XCTAssertEqual(pages.first?.folders.count, BookmarksHTMLReader.maxDepth)
+
+    // A title left unclosed ends at the next tag: the folder and pages after it aren't swallowed.
+    let unclosed = """
+    <!DOCTYPE NETSCAPE-Bookmark-file-1>
+    <DL><p>
+    <DT><A HREF="https://one.example.com/">One
+    <DT><H3>Folder
+    <DL><p>
+    <DT><A HREF="https://two.example.com/">Two</A>
+    </DL><p>
+    <DT><A HREF="https://three.example.com/">Three</A>
+    </DL><p>
+    """
+    XCTAssertEqual(try BookmarksHTMLReader.read(Data(unclosed.utf8)).other, [
+      .bookmark(title: "One", url: "https://one.example.com/"),
+      .folder(title: "Folder", children: [.bookmark(title: "Two", url: "https://two.example.com/")]),
+      .bookmark(title: "Three", url: "https://three.example.com/"),
+    ])
+    // A date that can't be real (not finite, past what a date holds, before 1990, in the future) is none, so exporting
+    // Shelves again can write every date.
+    for value in ["inf", "1e30", "nan", "315532800", "\(Date().timeIntervalSince1970 + 30 * 86_400)"] {
+      let file = "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n<DT><A HREF=\"https://when.example.com/\" ADD_DATE=\"\(value)\">When</A>\n</DL>\n"
+      XCTAssertEqual(try BookmarksHTMLReader.read(Data(file.utf8)).other, [.bookmark(title: "When", url: "https://when.example.com/")], value)
+    }
+
+    let latin1 = "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n<DT><A HREF=\"https://cafe.example.com/\">Caf\u{e9}</A>\n</DL>\n"
+    XCTAssertEqual(try BookmarksHTMLReader.read(try XCTUnwrap(latin1.data(using: .windowsCP1252))).other,
+                   [.bookmark(title: "Caf\u{e9}", url: "https://cafe.example.com/")])
+  }
 }
 
 /// Collects importer events (they're reported on the reading thread).

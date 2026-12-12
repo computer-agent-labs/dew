@@ -2692,6 +2692,105 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      s.test("import: Import bookmarks' Bookmarks file row opens a file panel, a bookmarks file goes on Shelves and closes the sheet, a file that isn't one says so under the row",
+             timeout: 90, requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-bookmarks-file-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let originalLocator = importer.locator
+        importer.locator = BrowserImportLocator(homeDirectory: folder)
+        ctx.onCleanup {
+          for panel in NSApp.windows.compactMap({ $0 as? NSOpenPanel }) { panel.cancel(nil) }
+          importer.dismiss()
+          importer.locator = originalLocator
+          try? FileManager.default.removeItem(at: folder)
+        }
+        @MainActor func show(_ types: [ImportDataType]?) async throws -> ImportFlow {
+          importer.dismiss()
+          importer.presentImport(types: types)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          flow.browsers = [ImportBrowserOption(browser: .safari, isInstalled: true, hasData: true, isDefault: false)]
+          try await ctx.waitUntil("the file row", timeout: 5) { E2EViewFrames.frame("import.row.bookmarksFile", in: w) != nil }
+          await ctx.sleep(0.4)
+          return flow
+        }
+        let shelf = "E2E file shelf \(UUID().uuidString.prefix(6))"
+        let good = folder.appendingPathComponent("bookmarks.html")
+        try """
+        <!DOCTYPE NETSCAPE-Bookmark-file-1>
+        <TITLE>Bookmarks</TITLE>
+        <H1>Bookmarks</H1>
+        <DL><p>
+            <DT><H3>\(shelf)</H3>
+            <DL><p>
+                <DT><A HREF="https://example.com/e2e-file-1" ADD_DATE="1700000000">First</A>
+                <DT><H3>Inner</H3>
+                <DL><p>
+                    <DT><A HREF="https://example.com/e2e-file-2" ADD_DATE="1700000000">Second</A>
+                </DL><p>
+            </DL><p>
+        </DL><p>
+        """.write(to: good, atomically: true, encoding: .utf8)
+        let bad = folder.appendingPathComponent("not-bookmarks.html")
+        try "<html><body><a href=\"https://example.com/\">A link</a></body></html>".write(to: bad, atomically: true, encoding: .utf8)
+
+        try await ctx.step("the row shows in Import bookmarks, and opens a file panel") {
+            _ = try await show([.bookmarks])
+            let row = try await ctx.visibleControl("import.row.bookmarksFile", in: w, "Bookmarks file row")
+            await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
+            try await ctx.waitUntil("the file panel", timeout: 10) { NSApp.windows.contains { $0 is NSOpenPanel && $0.isVisible } }
+            for panel in NSApp.windows.compactMap({ $0 as? NSOpenPanel }) { panel.cancel(nil) }
+            try await ctx.waitUntil("the panel closed", timeout: 5) { !NSApp.windows.contains { $0 is NSOpenPanel && $0.isVisible } }
+            ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "canceling the panel keeps the sheet")
+        }
+
+        for (types, name): ([ImportDataType]?, String) in [(nil, "Import from Browser"), ([.history], "Import history")] {
+          try await ctx.step("no row in \(name)") {
+            importer.dismiss()
+            importer.presentImport(types: types)
+            try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+            try await ctx.waitUntil("the list", timeout: 5) { E2EViewFrames.frame("import.list", in: w) != nil || E2EViewFrames.frame("import.empty", in: w) != nil }
+            await ctx.sleep(0.6)
+            ctx.expect(E2EViewFrames.frame("import.row.bookmarksFile", in: w) == nil, "no Bookmarks file row in \(name)")
+          }
+        }
+
+        try await ctx.step("a file that isn't a bookmarks file: one line under the row, the sheet stays, nothing added") {
+          let flow = try await show([.bookmarks])
+          let rows = app.library.shelfItems.count
+          await importer.importBookmarksFile(at: bad, flow: flow)
+          try await ctx.waitUntil("the line under the row", timeout: 5) { E2EViewFrames.visibleFrame("import.file.problem", in: w) != nil }
+          ctx.expectEqual(flow.bookmarksFileProblem, .notABookmarksFile, "the problem")
+          ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "the sheet stays")
+          ctx.expectEqual(app.library.shelfItems.count, rows, "nothing on Shelves")
+          if let line = E2EViewFrames.frame("import.file.problem", in: w), let row = E2EViewFrames.frame("import.row.bookmarksFile", in: w) {
+            ctx.expect(line.maxY <= row.minY, "the line is under the row (window coordinates grow upward)")
+          }
+          ctx.capture(w, "import-file-not-bookmarks")
+        }
+
+        try await ctx.step("a bookmarks file: its folder a shelf with the nested one kept, the sheet closes, a toast says how many") {
+          let flow = try await show([.bookmarks])
+          await importer.importBookmarksFile(at: good, flow: flow)
+          try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
+          let made = try ctx.unwrap(app.library.shelves.first { $0.title == shelf }, "the shelf")
+          ctx.expectEqual(app.library.shelfSections(made.id).map(\.path), [[], ["Inner"]], "the nested folder kept")
+          ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Imported from the bookmarks file" }, "the result toast")
+          ctx.capture(w, "import-file-done")
+          // The same file again adds nothing new.
+          let again = try await show([.bookmarks])
+          await importer.importBookmarksFile(at: good, flow: again)
+          try await ctx.waitUntil("closed again", timeout: 5) { system.env.modals.modal == nil }
+          ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Nothing new from the bookmarks file" }, "nothing new the second time")
+          ctx.expectEqual(app.library.shelves.filter { $0.title == shelf }.count, 1, "one shelf")
+          if let id = app.library.shelves.first(where: { $0.title == shelf })?.id { _ = app.library.removeShelfItems([id]) }
+        }
+      }
+
       s.test("import: with every browser found More browsers expands into a bounded scrollable list (smaller in a short window); when it fits it doesn't scroll",
              timeout: 90, requires: [.shellDriver, .commandDriver]) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()

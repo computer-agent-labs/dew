@@ -285,7 +285,9 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
         return .init(browser: option.browser, title: option.browser.displayName, detail: SetupImport.detail(option), hasData: option.hasData,
                      icon: image.map { ObjectIdentifier($0) }, image: image)
       }
-      return .chooser(.init(sources: sources, showsAll: showsAllBrowsers, picked: flow.browser))
+      let file = importer.offersBookmarksFile(flow)
+        ? ImportBody.FileRow(reading: flow.readingBookmarksFile, problem: flow.bookmarksFileProblem?.message) : nil
+      return .chooser(.init(sources: sources, showsAll: showsAllBrowsers, picked: flow.browser, file: file))
     case .profiles:
       return .profiles(.init(rows: flow.profiles.map { .init(id: $0.id, name: $0.name) }, on: flow.profiles.map { flow.isIncluded($0) }))
     case .confirm, .importing, .finished:
@@ -523,6 +525,8 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
       continueToken = nil
       importer.chooseBrowser(browser, in: flow)
       refresh(motion: nil)
+    case .chooseFile:
+      importer.chooseBookmarksFile(flow)
     case .moreBrowsers:
       showsAllBrowsers = true
       // `withAppAnimation(.easeInOut(duration: 0.22)) { showsAllBrowsers = true }`.
@@ -757,14 +761,21 @@ enum ImportBody: Equatable {
     var image: NSImage?
   }
 
+  /// The Bookmarks file row under the browsers: a file being read, or why the last one brought nothing in.
+  struct FileRow: Equatable {
+    var reading: Bool
+    var problem: String?
+  }
+
   struct Chooser: Equatable {
     var sources: [Source]
     var showsAll: Bool
     var picked: ImportBrowser?
+    var file: FileRow?
 
     /// The rows it has: the same rows with a new pick, a browser's late count or its icon change in place, keeping the
     /// list's scroll and the row with the focus; More browsers (or another set of browsers) makes new ones.
-    var shape: [String] { sources.map(\.browser.rawValue) + [showsAll ? "all" : "some"] }
+    var shape: [String] { sources.map(\.browser.rawValue) + [showsAll ? "all" : "some", file == nil ? "" : "file"] }
   }
 
   struct ProfileRow: Equatable {
@@ -826,7 +837,7 @@ enum ImportBody: Equatable {
 
   /// What a click in the body asks the flow for.
   enum Event {
-    case choose(ImportBrowser), moreBrowsers, toggleProfile(String), toggleItem(Set<ImportDataType>), reviewFolders, run(Run)
+    case choose(ImportBrowser), chooseFile, moreBrowsers, toggleProfile(String), toggleItem(Set<ImportDataType>), reviewFolders, run(Run)
   }
 }
 
@@ -905,8 +916,11 @@ final class ImportStageView: SetupBox, SetupLeavable {
 
 /// The browsers (`chooserContent`): the rows (`SetupChoiceRow`: the icon at 32 pt, what it has, a radio; at 60 % with
 /// nothing to bring), 10 pt apart and 1 pt in, in a list as tall as they are, giving way in a short sheet (at least 58
-/// pt). With more than five, four and a "More browsers" row (the next three icons fanned) that opens them all. Nothing
-/// found: a well that says so.
+/// pt). With more than five, four and a "More browsers" row (the next three icons fanned) that opens them all (three
+/// with the file row, so the five rows still fit). Nothing found: a well that says so. Last, in Import bookmarks only,
+/// the Bookmarks file row (`ImportSystem.chooseBookmarksFile`), a chevron where the
+/// radio is, since it opens a file panel rather than picking; why a file brought nothing in goes on one line under it
+/// (design rule K27).
 @MainActor
 final class ImportChooserPart: SetupBox {
   /// Rows shown before "More browsers".
@@ -919,26 +933,45 @@ final class ImportChooserPart: SetupBox {
   private let stack = VStack()
   private var rowCount = 0
   private var rows: [ImportBrowser: (button: SetupHostButton, row: SetupChoiceRow, radio: SetupRadio, icon: SetupAppIcon)] = [:]
+  /// The Bookmarks file row (in the list, or under the empty well) and its line.
+  private var fileRow: (button: SetupHostButton, row: SetupChoiceRow)?
+  private let fileProblem = SetupText.wrapping("", size: 13, color: .alert)
+
+  /// What the file row says under its title.
+  static func fileDetail(_ file: ImportBody.FileRow) -> String {
+    file.reading ? "Reading the file…" : "Exported from any browser"
+  }
 
   init(state: ImportBody.Chooser, send: @escaping (ImportBody.Event) -> Void) {
     self.state = state
     self.send = send
     super.init(frame: .zero)
+    fileProblem.isHidden = true
+    addSubview(fileProblem)
+    ViewAnchors.tag(fileProblem, "import.file.problem")
     let total = state.sources.count
     if total == 0 {
       let view = ImportEmpty()
       addSubview(view)
       empty = view
+      if let file = state.file {
+        let button = makeFileRow(file)
+        addSubview(button)
+      }
+      update(state)
       return
     }
     var views: [ListRow] = []
-    let expanded = state.showsAll || total <= Self.shownBeforeMore + 1
+    // The file row takes a browser's place, so the collapsed list stays five rows high and shows them all.
+    let shown = state.file == nil ? Self.shownBeforeMore : Self.shownBeforeMore - 1
+    let expanded = state.showsAll || total <= shown + 1
     if expanded {
       views = state.sources.map { row($0) }
     } else {
-      views = state.sources.prefix(Self.shownBeforeMore).map { row($0) }
-      views.append(moreRow(Array(state.sources.dropFirst(Self.shownBeforeMore))))
+      views = state.sources.prefix(shown).map { row($0) }
+      views.append(moreRow(Array(state.sources.dropFirst(shown))))
     }
+    if let file = state.file { views.append(makeFileRow(file)) }
     rowCount = views.count
     stack.inset = NSEdgeInsets(top: 1, left: 1, bottom: 1, right: 1)
     for (k, view) in views.enumerated() { stack.add(view, spacing: k == 0 ? 0 : 10) }
@@ -947,14 +980,15 @@ final class ImportChooserPart: SetupBox {
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.hasHorizontalScroller = false
-    // `.scrollIndicators(total > 5 ? .visible : .automatic)` once it shows every browser.
-    scroll.autohidesScrollers = !(expanded && total > Self.shownBeforeMore + 1)
+    // `.scrollIndicators(rows > 5 ? .visible : .automatic)` once it shows every browser (the file row counts).
+    scroll.autohidesScrollers = !(expanded && rowCount > Self.shownBeforeMore + 1)
     scroll.borderType = .noBorder
     scroll.horizontalScrollElasticity = .none
     scroll.documentView = stack
     addSubview(scroll)
     ViewAnchors.tag(scroll, "import.list")
     list = scroll
+    update(state)
   }
 
   @available(*, unavailable)
@@ -969,8 +1003,30 @@ final class ImportChooserPart: SetupBox {
       if source.icon != state.sources.first(where: { $0.browser == source.browser })?.icon { parts.icon.image = source.image }
       parts.button.setAccessibilityLabel("\(source.title), \(source.detail)")
     }
+    if let file = new.file, let parts = fileRow {
+      let detail = Self.fileDetail(file)
+      parts.row.detail = detail
+      parts.row.alphaValue = file.reading ? 0.6 : 1
+      parts.button.setAccessibilityLabel("Bookmarks file, \(detail)")
+      let problem = file.problem ?? ""
+      if fileProblem.stringValue != problem || fileProblem.isHidden != problem.isEmpty {
+        fileProblem.stringValue = problem
+        fileProblem.isHidden = problem.isEmpty
+        needsLayout = true
+      }
+    }
     state = new
     select(new.picked)
+  }
+
+  private func makeFileRow(_ file: ImportBody.FileRow) -> SetupHostButton {
+    let content = SetupChoiceRow(title: "Bookmarks file", detail: Self.fileDetail(file),
+                                 leading: SetupAppIcon(image: nil, size: 32, fallback: "doc.text"),
+                                 trailing: SetupSymbol("chevron.right", pointSize: 11, weight: .semibold, color: .textSecondary, frameWidth: 18))
+    let button = SetupHostButton(press: .signIn, child: content) { [weak self] in self?.send(.chooseFile) }
+    ViewAnchors.tag(button, "import.row.bookmarksFile")
+    fileRow = (button, content)
+    return button
   }
 
   /// The pick changed: the radios and rings change in place.
@@ -1023,16 +1079,30 @@ final class ImportChooserPart: SetupBox {
   override func layout() {
     super.layout()
     let w = bounds.width
+    // The file row's line, under the list (or the file row): its room comes off the list's.
+    let problemHeight = fileProblem.isHidden ? 0 : SetupText.height(fileProblem, width: max(0, w - 2))
+    let problemRoom = fileProblem.isHidden ? 0 : 8 + problemHeight
+    var bottom: CGFloat = 0
     if let empty {
-      empty.frame = CGRect(x: 0, y: 0, width: w, height: empty.height(width: w))
+      let eh = empty.height(width: w)
+      empty.frame = CGRect(x: 0, y: 0, width: w, height: eh)
+      bottom = eh
+      if let button = fileRow?.button {
+        button.frame = CGRect(x: 1, y: eh + 10, width: w - 2, height: 56)
+        bottom = eh + 10 + 56
+      }
+    } else if let list {
+      // `.frame(minHeight: min(content, 58), maxHeight: content)`: as tall as its rows, giving way to the room left.
+      let content = CGFloat(rowCount) * 56 + CGFloat(max(0, rowCount - 1)) * 10 + 2
+      let h = min(content, max(min(content, 58), bounds.height - problemRoom))
+      list.frame = CGRect(x: 0, y: 0, width: w, height: h)
+      let dw = list.contentSize.width
+      stack.frame = CGRect(x: 0, y: 0, width: dw, height: stack.height(width: dw))
+      bottom = h
     }
-    guard let list else { return }
-    // `.frame(minHeight: min(content, 58), maxHeight: content)`: as tall as its rows, giving way to the room left.
-    let content = CGFloat(rowCount) * 56 + CGFloat(max(0, rowCount - 1)) * 10 + 2
-    let h = min(content, max(min(content, 58), bounds.height))
-    list.frame = CGRect(x: 0, y: 0, width: w, height: h)
-    let dw = list.contentSize.width
-    stack.frame = CGRect(x: 0, y: 0, width: dw, height: stack.height(width: dw))
+    if !fileProblem.isHidden {
+      SetupText.place(fileProblem, x: 1, y: bottom + 8, width: max(0, w - 2), height: problemHeight)
+    }
   }
 }
 

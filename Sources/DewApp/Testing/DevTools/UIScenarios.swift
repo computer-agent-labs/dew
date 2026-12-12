@@ -457,7 +457,7 @@ enum UIScenarios {
       stripfolder, stripallpages, fullscreenmenubar,
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
-      peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importmorebrowsers, setupmorebrowsers, importoptions, importoptionsdark, importoptionschrome, importempty, importpasswords, importpasswordsdark,
+      peek, wshud, sitesettings, importfile, importfilemany, importfileproblem, importfilenone, importsheet, importsheetmany, importsheetshort, importmorebrowsers, setupmorebrowsers, importoptions, importoptionsdark, importoptionschrome, importempty, importpasswords, importpasswordsdark,
       importpasswordschrome, importpasswordschromedark, importpasswordssigmaos, importpasswordssigmaosdark, importpasswordssigmaoszero, renamemodal, listmodal, lockedurl,
       guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
       guideindew, guiderelaunch, guideclosed, guidedark, signin, signindark, dewmark, dewmarkdark, dewmarkoverview, dewmarkoverviewdark, dewmarklive, dewmarkloading, dewmarksearch, dewmarksearchdark,
@@ -1963,6 +1963,31 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(400))
       case .sitesettings:
         app.commandSystem?.env.modals.present(.preferencesList())
+      case .importfile, .importfilemany, .importfileproblem, .importfilenone:
+        // Import bookmarks with Safari the only browser (`importfilemany`: six, folded under More browsers;
+        // `importfilenone`: none), and the Bookmarks file row under them; `importfileproblem`: after a file that isn't a
+        // bookmarks file, its line under the row. Light, an empty home.
+        guard let importer = app.commandSystem?.importer else { break }
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("dew-ui-import-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        UIScenarios.importLocatorBefore = importer.locator
+        UIScenarios.importHome = home
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.presentImport(types: [.bookmarks])
+        guard let flow = importer.currentFlow else { break }
+        let browsers: [ImportBrowser] = switch self {
+        case .importfilenone: []
+        case .importfilemany: [.chrome, .dia, .brave, .firefox, .edge, .safari]
+        default: [.safari]
+        }
+        flow.browsers = browsers.map {
+          ImportBrowserOption(browser: $0, isInstalled: true, hasData: true, isDefault: false, permission: $0 == .safari ? .fullDiskAccess : nil, summary: nil)
+        }
+        flow.browser = flow.browsers.first?.browser
+        if self == .importfileproblem { flow.bookmarksFileProblem = .notABookmarksFile }
+        try? await Task.sleep(for: .milliseconds(800))
       case .importsheet, .importsheetmany, .importsheetshort:
         // The browser picker with tiles of every text length (none, one line, two), as on a Mac with many browsers. An
         // empty home, so the picker's own scan finds nothing to write over these summaries. `importsheetmany`: every
@@ -3106,7 +3131,7 @@ enum UIScenarios {
         UIScenarios.importLocatorBefore = nil
         if let home = UIScenarios.importHome { try? FileManager.default.removeItem(at: home) }
         UIScenarios.importHome = nil
-      case .importoptions, .importoptionsdark, .importoptionschrome, .importempty:
+      case .importoptions, .importoptionsdark, .importoptionschrome, .importempty, .importfile, .importfilemany, .importfileproblem, .importfilenone:
         guard let importer = app.commandSystem?.importer else { break }
         importer.dismiss()
         if let locator = UIScenarios.importLocatorBefore { importer.locator = locator }
