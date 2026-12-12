@@ -281,7 +281,14 @@ extension UISuites {
       let controls = ["topbar.dewAgent", "topbar.sidebarToggle", "topbar.splitScreen",
                       "extension.overflow.\(ids.ws)", "extension.pinned.\(ids.ws).\(pin.id)"]
       await ctx.sleep(0.5)
-      let before = try controls.map { try ctx.unwrap(E2EViewFrames.frame($0, in: w), $0) }
+      let askBefore = try ctx.unwrap(button("dewAgent"), "Ask Dew before splitting")
+      @MainActor func checkSplitHeader() throws {
+        let ask = try ctx.unwrap(button("dewAgent"), "Ask Dew in the header")
+        let toggle = try ctx.unwrap(button("sidebarToggle"), "sidebar toggle")
+        let page = try ctx.unwrap(button("splitScreen"), "Side Page button")
+        ctx.expect(abs(ask.midY - toggle.midY) <= 1 && abs(ask.midY - page.midY) <= 1,
+                   "Ask Dew joins the action row when the pages have their own navigation")
+      }
       ctx.capture(w, "sidebar-before-split")
       let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
                                                        displayInSideView: true), "side page")
@@ -313,10 +320,15 @@ extension UISuites {
             && button("title.\(main.id)") != nil && button("title.\(side.id)") != nil
         }
         await ctx.sleep(0.3)
-        for (id, original) in zip(controls, before) {
-          let current = try ctx.unwrap(E2EViewFrames.frame(id, in: w), id)
-          ctx.expect(abs(original.midX - current.midX) <= 1 && abs(original.midY - current.midY) <= 1,
-                     "\(id) stays in place when splitting and focusing", "\(original) → \(current)")
+        try checkSplitHeader()
+        let ask = try ctx.unwrap(button("dewAgent"), "Ask Dew beside the stoplights")
+        let light = try ctx.unwrap(button("trafficLights.close"), "right stoplight")
+        ctx.expect(ask.midY > askBefore.midY && abs(light.minX - ask.maxX - 12) <= 1,
+                   "Ask Dew moves up beside the stoplights")
+        for id in controls.suffix(2) {
+          let icon = try ctx.unwrap(E2EViewFrames.frame(id, in: w), id)
+          ctx.expect(E2EViewFrames.frame("sidebar.address.titleBar", in: w)?.contains(icon) == true,
+                     "the extension stays in the sidebar address")
         }
         ctx.capture(w, target === main ? "sidebar-dual-main" : "sidebar-dual-side")
       }
@@ -348,6 +360,7 @@ extension UISuites {
           }
         }
         await ctx.sleep(0.4)
+        try checkSplitHeader()
         ctx.capture(w, "split-focus-shown-\(placement.rawValue)")
         app.setFocusMode(false)
         await ctx.sleep(0.5)

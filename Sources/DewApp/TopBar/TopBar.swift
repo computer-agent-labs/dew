@@ -334,7 +334,7 @@ final class TopBar: NSView {
 
   /// The sidebar's buttons on the left, over the docked right column, or on the exposed right-hand page band.
   private var sidebarButtonsLive: Bool {
-    if panelHost != nil { return geometry?.sidebarPanelShown == true }
+    if panelHost != nil { return mainPill.sidebarAgent != nil && geometry?.sidebarPanelShown == true }
     switch buttonsHome {
     case .left: return leftSegment.isLive
     case .sidebar: return sidebarFade.isShown(sidebarSegment)
@@ -826,6 +826,7 @@ final class TopBar: NSView {
     let move = shown.addressInSidebar && !mirror && mainTab != nil && addressSidebar != nil
     if move != mainPill.inSidebar {
       if move, let sidebar = addressSidebar {
+        sidebar.addSubview(mainPill.sidebarNavigation)
         sidebar.addSubview(mainPill)
         sidebar.addressBar = mainPill
         mainPill.rowClip = nil
@@ -834,24 +835,14 @@ final class TopBar: NSView {
       } else {
         mainPill.layer?.backgroundColor = nil
         mainPill.layer?.cornerRadius = 0
+        mainPill.sidebarNavigation.removeFromSuperview()
         addressSidebar?.addressBar = nil
         mainSegment.insertControl(mainPill, positioned: .above, relativeTo: rightChrome)
       }
       mainPill.inSidebar = move
     }
     // Keep the original key, tooltip, shortcut and hint anchor. Leave custom header buttons in their own row.
-    let besideNavigation = (move || mirror) && shown.dewAgentInSidebar
-    // The same row keeps Ask Dew still. Only Back, Forward and Reload leave it for the page bars.
-    let navigation = mainPill.sidebarNavigation
-    if let sidebar = addressSidebar, move || besideNavigation {
-      if navigation.superview !== sidebar {
-        sidebar.addSubview(navigation)
-        sidebar.navigationOwner = mainPill
-      }
-    } else if navigation.superview != nil {
-      navigation.removeFromSuperview()
-      addressSidebar?.navigationOwner = nil
-    }
+    let besideNavigation = move && shown.dewAgentInSidebar
     if besideNavigation != (mainPill.sidebarAgent != nil) {
       if besideNavigation {
         sidebarRow.leavesOut = [.builtIn(.dewAgent)]
