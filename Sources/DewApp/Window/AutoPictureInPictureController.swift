@@ -242,6 +242,7 @@ final class AutoPictureInPictureController {
       if let personMonitor { NSEvent.removeMonitor(personMonitor) }
       personMonitor = nil
       guard activeThroughFloat else { return }
+      // Pointer action: none — observes a return to the window without handling the click.
       personMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
         let number = event.windowNumber
         MainActor.assumeIsolated {

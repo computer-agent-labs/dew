@@ -111,11 +111,10 @@ extension UISuites {
                           ("close2", { env.modals.clickOut(keyboardShortcut: true) })] as [(String, () -> Void)] {
         let (frames, t0, held) = try await record(what, act)
         let kept = frames.filter { $0.contentScale == 1 }
-        struct Row { let ms: Double; let sharp: Double; let card: Double }
-        let rows: [Row] = kept.compactMap { f in
+        let rows: [SheetSample] = kept.compactMap { f in
           guard let b = E2EScreenSampler.crop(f.image, part: beside, of: shotRect),
                 let m = E2EScreenSampler.mean(of: f.image, part: middle, of: shotRect, at: f.time) else { return nil }
-          return Row(ms: (f.time - t0) * 1000, sharp: Self.sharpness(b), card: (m.r + m.g + m.b) / 3)
+          return SheetSample(ms: (f.time - t0) * 1000, sharp: Self.sharpness(b), card: (m.r + m.g + m.b) / 3)
         }
         let before = rows.last { $0.ms < 0 }
         let first = rows.first { r in
@@ -247,3 +246,5 @@ extension UISuites {
     return Double(sum) / Double((wd - 1) * ht)
   }
 }
+
+private struct SheetSample { let ms: Double; let sharp: Double; let card: Double }
