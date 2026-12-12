@@ -38,6 +38,11 @@ public protocol TabRuntimeHost: AnyObject {
   func movePopup(_ popup: any BrowserHandle, to source: BrowserTab)
   /// The mini-window showing `tab` comes forward (an extension bringing forward its window sent there).
   func bringMiniWindowForward(of tab: BrowserTab)
+  /// The engine asked to bring `tab` forward while it has a floating video or Document Picture-in-Picture window
+  /// (`ActivationReason.pictureInPictureReturn`: its back to tab, and also the page's `window.focus()` or an extension's
+  /// `tabs.update` meanwhile): the window showing it comes forward, out of the Dock if it was minimised, and Dew with it
+  /// (`TabRuntime.activationRequested`).
+  func bringPageForward(_ tab: BrowserTab)
   /// The page in the mini-window in focus, if any (the key one; behind another app, the one that was key last): an
   /// extension's popup window then shows over it (`TabRuntime.unparented`).
   func pageInFocusedMiniWindow() -> BrowserTab?
@@ -99,6 +104,7 @@ public extension TabRuntimeHost {
   func popupInFront() -> (any BrowserHandle)? { nil }
   func movePopup(_ popup: any BrowserHandle, to source: BrowserTab) {}
   func bringMiniWindowForward(of tab: BrowserTab) {}
+  func bringPageForward(_ tab: BrowserTab) {}
   func pageInFocusedMiniWindow() -> BrowserTab? { nil }
   func pageInFocusedWindow() -> BrowserTab? { nil }
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) -> Bool { false }
@@ -4846,6 +4852,10 @@ public final class TabRuntime {
     }
     actions.goToTab(tab, userInitiated: false)
     host?.flushDisplayedTabsImmediately()
+    // Back to tab (or any request to bring the page forward while it floats: the engine labels them alike): the page's
+    // window comes forward too. Chromium leaves Dew's activation to Dew, and the click on the float brings forward only a
+    // window on screen on this desktop as the float goes: a minimised one stayed in the Dock.
+    if reason == .pictureInPictureReturn { host?.bringPageForward(tab) }
   }
 
   /// An extension asked to bring its popup window forward (`chrome.windows.update(id, {focused: true})`; Chromium

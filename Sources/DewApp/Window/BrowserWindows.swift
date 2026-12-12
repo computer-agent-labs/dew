@@ -779,6 +779,28 @@ extension BrowserWindows: TabRuntimeHost {
     for entry in entries { entry.app.effects.bringMiniWindowForward(of: tab) }
   }
 
+  /// Back to tab on a floating video, or another request to bring its page forward while it floats
+  /// (`TabRuntimeHost.bringPageForward`): the window showing `tab` (already switched to it)
+  /// comes forward with Dew, as a click in it would bring it: out of the Dock if it was minimised. A page in a mini-window
+  /// brings that forward. Not while Dew keeps itself from activating (dev instances, background runs, `dew` commands). On
+  /// another desktop, macOS goes there or not as its Desktop & Dock setting says.
+  func bringPageForward(_ tab: BrowserTab) {
+    guard !AppActivation.suppressed else { return }
+    let minis = services.miniWindows
+    if minis.isOpen(tab) {
+      // Once (`bringMiniWindowForward(of:)` asks it of every window's effects, each call ending the one before).
+      minis.bringForward(tabID: tab.id)
+      if let window = minis.window(for: tab.id) { services.autoPictureInPicture?.cameBackByBackToTab(in: window) }
+      return
+    }
+    let shown = entries.first(where: { $0.app.activeFavorite === tab })?.app ?? tab.workspace.flatMap(window(showing:))
+    guard let window = (shown ?? active)?.window else { return }
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    window.makeKeyAndOrderFront(nil)
+    if !NSApp.isActive { AppActivation.activate() }
+    services.autoPictureInPicture?.cameBackByBackToTab(in: window)
+  }
+
   /// The key mini-window's popup (whichever window it came from), else the active window's.
   func pageWithPopupShown() -> BrowserTab? {
     let keyMini = entries.first { $0.app.miniWindowTabID != nil }?.app.effects

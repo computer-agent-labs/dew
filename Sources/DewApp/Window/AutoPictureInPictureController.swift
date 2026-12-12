@@ -268,8 +268,8 @@ final class AutoPictureInPictureController {
 
   /// Dew is the active app only through a click on a floating video (Chromium's float takes the keyboard): its play,
   /// pause and other buttons, a drag. That isn't coming back to the page: the float stays, the page still out of sight.
-  /// Ends when the person clicks or types in another of Dew's windows (`personMonitor`), comes back by ⌘-Tab, the Dock or
-  /// a link, or Dew goes to the back. Not when one of Dew's windows takes the keyboard by itself: AppKit's own activation
+  /// Ends when the person clicks or types in another of Dew's windows (`personMonitor`), comes back by ⌘-Tab, the Dock, a
+  /// link or the float's back to tab (`cameBackByBackToTab`), or Dew goes to the back. Not when one of Dew's windows takes the keyboard by itself: AppKit's own activation
   /// gives it back to the browser window a moment after the click, while the button is still on the float.
   private var activeThroughFloat = false {
     didSet {
@@ -353,6 +353,16 @@ final class AutoPictureInPictureController {
       pending.close()
     }
     return true
+  }
+
+  /// Back to tab on a float brought `window` forward with its page (`BrowserWindows.bringPageForward`): the person is
+  /// back, though the click that made Dew active was on the float. The click is forgotten too, so an activation it still
+  /// has coming (Dew made active just now) isn't read as one through the float.
+  func cameBackByBackToTab(in window: NSWindow) {
+    guard !stopped else { return }
+    lastInputActivation = nil
+    activation = nil
+    cameBack(front: window.windowNumber)
   }
 
   /// The person is in Dew: it's the active app, and not only through a click on a floating video.

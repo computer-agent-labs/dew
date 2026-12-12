@@ -973,18 +973,13 @@ extension UISuites {
         ctx.expect(toggled, "\(what): play / pause on the float reaches the page", "paused \(before) -> \(after)")
         stillAway(what)
       }
-      /// `forward`: Dew comes to the front too. For a float from leaving the page it doesn't always from another app (the
-      /// page is shown, Dew sometimes stays behind that app): the same without Automatic Picture in Picture, so only told.
-      @MainActor func backToTabWorks(_ what: String, forward expected: Bool = true) async {
+      /// Back to tab shows the page and brings Dew forward with its window (`BrowserWindows.bringPageForward`).
+      @MainActor func backToTabWorks(_ what: String) async {
         await press(backToTab, "\(what) back to tab")
         await closed("\(what): back to tab closes the float")
         ctx.expect(await ctx.poll(timeout: 3, interval: 0.05) { p.d.e2eActiveTabID() == p.id }, "\(what): back to tab shows the page")
         let forward = await ctx.poll(timeout: 3, interval: 0.05) { NSApp.isActive && p.w.isKeyWindow }
-        if expected {
-          ctx.expect(forward, "\(what): back to tab brings Dew's window forward", "active \(NSApp.isActive), window key \(p.w.isKeyWindow)")
-        } else {
-          ctx.log("\(what): back to tab, Dew \(forward ? "came" : "didn't come") to the front")
-        }
+        ctx.expect(forward, "\(what): back to tab brings Dew's window forward", "active \(NSApp.isActive), window key \(p.w.isKeyWindow)")
       }
       @MainActor func closeWorks(_ what: String) async {
         await press(closeButton, "\(what) close")
@@ -1085,7 +1080,7 @@ extension UISuites {
       await backToTabWorks("out of sight")
       try await done(cover)
       cover = try await leftPageFloat("left page, back to tab")
-      await backToTabWorks("left page", forward: false)
+      await backToTabWorks("left page")
       try await done(cover)
       cover = try await leftPageFloat("left page, play / pause")
       await playPause("left page, pause")
@@ -1324,6 +1319,154 @@ extension UISuites {
       } else {
         ctx.log("no Finder: the menu bar case is left out")
       }
+    }
+
+    // Back to tab on a float, pressed from another app: the page's window comes forward with Dew, from the screen or from
+    // the Dock (the window minimised; also by ⌘M with Automatic Picture in Picture floating the video, which then doesn't
+    // float again as the window comes back). Dew brings it itself (`BrowserWindows.bringPageForward`): Chromium leaves Dew's
+    // activation to Dew, and the click on the float raises only a window on screen on this desktop as the float goes, so a
+    // minimised one stayed in the Dock, the other app's window in front. macOS's own reading of who's in front is taken
+    // off Dew's main thread (`FrontSampler`), the window order every millisecond on a thread of its own (`WindowOrderSampler`).
+    s.test("auto picture in picture: back to tab pressed from another app brings the page's window forward with Dew, from the screen or out of the Dock",
+           timeout: 240, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      let pips = AutoPictureInPictureScene(ctx, p.app)
+      // The page's own float, but in the automatic case: nothing floats on its own meanwhile (the scene puts the controller
+      // back after).
+      let controller = try ctx.unwrap(p.app.services.autoPictureInPicture, "the Automatic Picture in Picture controller")
+      controller.isArmed = false
+      ctx.onCleanup {
+        if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() }
+        if p.w.isMiniaturized { p.w.deminiaturize(nil) }
+      }
+      try await p.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      @MainActor func paused() async -> Bool { (try? await ctx.js(p.browser, "document.getElementById('a').paused")) == .bool(true) }
+      @MainActor func float() -> NSRect { pips.windows().first?.frame ?? .zero }
+      @MainActor func floatUp() -> Bool { p.tab.liveState.isInPictureInPicture && !pips.windows().isEmpty }
+      @MainActor func backToDew() async throws {
+        if p.w.isMiniaturized { p.w.deminiaturize(nil) }
+        NSApp.activate(ignoringOtherApps: true)
+        p.w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("Dew in front again", timeout: 5) { NSApp.isActive && NSApp.keyWindow === p.w && !p.w.isMiniaturized }
+        if p.d.e2eActiveTabID() != p.id { try await p.back() }
+        if await paused() { try await p.play() }
+      }
+      // The float's back to tab (Chromium 158), at its top right.
+      func backToTab(_ f: NSRect) -> NSPoint { NSPoint(x: f.maxX - 40, y: f.maxY - 17) }
+      /// The pointer onto back to tab, then onto it again where it is now (the float's controls come up under the pointer:
+      /// a press before they're up isn't taken as the button's), then the click.
+      @MainActor func press() async {
+        await FloatMouse.move(to: backToTab(float()))
+        await ctx.sleep(0.6)
+        let point = backToTab(float())
+        await FloatMouse.move(to: point)
+        FloatMouse.post(.leftMouseDown, point)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        FloatMouse.post(.leftMouseUp, point)
+      }
+      let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
+
+      /// The page's own float, the page off screen (another page shown, or its window minimised), `finderInFront` or another
+      /// app's window in front; then back to tab, watched from just before the press.
+      /// `automatic`: Automatic Picture in Picture on (as by default), the window minimised by ⌘M, which floats the video by
+      /// itself, rather than the page's own float.
+      @MainActor func backToTabCase(_ what: String, minimised: Bool, finderInFront: Bool, automatic: Bool = false) async throws {
+        try await backToDew()
+        if automatic {
+          controller.isArmed = true
+          p.w.performMiniaturize(nil)
+          try await ctx.waitUntil("\(what): the window minimised", timeout: 5) { p.w.isMiniaturized }
+          try await ctx.waitUntil("\(what): minimising floats the video by itself", timeout: 6) { floatUp() }
+          await ctx.sleep(0.6)
+        } else {
+          p.browser.togglePictureInPicture()
+          try await ctx.waitUntil("\(what): the page's own float", timeout: 6) { floatUp() }
+          await ctx.sleep(0.6)
+          if minimised {
+            p.w.miniaturize(nil)
+            try await ctx.waitUntil("\(what): the window minimised", timeout: 5) { p.w.isMiniaturized }
+          } else {
+            try await p.leave()
+          }
+        }
+        var cover: CoverWindow?
+        let other: Int32
+        if finderInFront, let finder {
+          NSApp.yieldActivation(to: finder)
+          finder.activate()
+          try await ctx.waitUntil("\(what): Finder in front", timeout: 5) { !NSApp.isActive && NSWorkspace.shared.frontmostApplication == finder }
+          other = finder.processIdentifier
+        } else {
+          let window = try await CoverWindow(ctx, NSRect(x: p.w.frame.minX, y: p.w.frame.minY, width: 200, height: 150))
+          cover = window
+          other = window.pid
+        }
+        // Settled, so the press meets a Dew that isn't busy.
+        await ctx.sleep(1.0)
+        try ctx.require(floatUp() && !NSApp.isActive, "\(what): floating, another app in front, before the press")
+
+        let front = FrontSampler()
+        let order = WindowOrderSampler()
+        order.start()
+        await press()
+        var shown = await ctx.poll(timeout: 2, interval: 0.05) { p.d.e2eActiveTabID() == p.id && !floatUp() }
+        // A press Chromium didn't take as back to tab (Dew's main thread busy as the button went down: the float stays up
+        // with the keyboard) is a glitch of its own: pressed once more.
+        if !shown, floatUp() {
+          ctx.log("\(what): the press wasn't taken as back to tab (the float stays up): pressed again")
+          await press()
+          shown = await ctx.poll(timeout: 2, interval: 0.05) { p.d.e2eActiveTabID() == p.id && !floatUp() }
+        }
+        let forward = await ctx.poll(timeout: 3, interval: 0.05) {
+          NSApp.isActive && p.w.isKeyWindow && !p.w.isMiniaturized && p.w.isOnActiveSpace
+        }
+        await ctx.sleep(0.4)
+        let looks = front.stop()
+        let orders = order.stop()
+        cover?.close()
+        ctx.expect(shown, "\(what): back to tab shows the page, the float gone")
+        ctx.expect(forward, "\(what): the page's window comes forward with the keyboard, Dew active",
+                   "active \(NSApp.isActive), window key \(p.w.isKeyWindow), minimised \(p.w.isMiniaturized), on this desktop \(p.w.isOnActiveSpace)")
+        // A look whose reads failed says nothing: these checks mean something only with the calls there and nearly every
+        // read answered.
+        let answered = looks.filter(\.read)
+        ctx.expect(FrontSampler.hasCalls && answered.count * 10 >= looks.count * 9 && looks.count >= 100,
+                   "\(what): who's in front was read through the press",
+                   FrontSampler.hasCalls ? "\(answered.count) of \(looks.count) looks answered" : "no _CPSGetFrontProcess, CPSGetKeyFocusProcess or _CPSEqualProcess on this macOS")
+        ctx.expect(answered.last?.dewFront == true && answered.last?.dewKeyFocus == true,
+                   "\(what): macOS has Dew in front with the key focus after", answered.last.map { "front \($0.dewFront), key focus \($0.dewKeyFocus)" } ?? "no look")
+        // The order after (the sampler keeps each change, from its first read): the page's window above every window of
+        // the other app's.
+        let last = orders.last?.windows ?? []
+        let mine = last.firstIndex { $0.number == p.w.windowNumber }
+        let theirs = last.firstIndex { $0.pid == other }
+        ctx.expect(mine != nil && (theirs == nil || mine! < theirs!), "\(what): the page's window lies above the other app's windows",
+                   orders.isEmpty ? "the window order was never read" : "window \(mine.map(String.init) ?? "not shown"), the other app's first \(theirs.map(String.init) ?? "none") of \(last.count)")
+        if automatic {
+          // The window coming out of the Dock, the page back in sight: Dew doesn't float it again (it would a second after
+          // leaving), watched past that second.
+          var again = false
+          let since = Date()
+          while Date().timeIntervalSince(since) < 2.5 {
+            if floatUp() { again = true; break }
+            await ctx.sleep(0.05)
+          }
+          ctx.expect(!again, "\(what): the video doesn't float again as its window comes back", "floated again after \(Int(Date().timeIntervalSince(since) * 1000)) ms")
+          controller.isArmed = false
+        }
+        if floatUp() { p.browser.exitPictureInPicture() }
+        try await ctx.waitUntil("\(what): the float gone before the next case", timeout: 5) { !floatUp() }
+      }
+
+      try await backToTabCase("on screen, another app in front", minimised: false, finderInFront: false)
+      try await backToTabCase("minimised, another app in front", minimised: true, finderInFront: false)
+      if finder != nil {
+        try await backToTabCase("minimised, Finder in front", minimised: true, finderInFront: true)
+      } else {
+        ctx.log("no Finder: its case is left out")
+      }
+      try await backToTabCase("floated by ⌘M, another app in front", minimised: true, finderInFront: false, automatic: true)
     }
 
     s.test("auto picture in picture: Settings › Pages & Links has its switch, on by default", requires: [.shellDriver]) { ctx in
