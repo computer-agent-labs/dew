@@ -390,7 +390,7 @@ public struct AppDatabase: Sendable {
       guard try !db.columns(in: "agentThread").contains(where: { $0.name == "titleSource" }) else { return }
       try db.alter(table: "agentThread") { t in t.add(column: "titleSource", .text) }
     }
-    // When the person last used a thread (`AgentThread.usedAt`): the 7-day sweep counts it, so a thread brought back
+    // When the person last used a thread (`AgentThread.usedAt`): the automatic sweep counts it, so a thread brought back
     // from Archived isn't archived again after a relaunch.
     m.registerMigration("v20-agent-thread-used-at", foreignKeyChecks: .immediate) { db in
       guard try !db.columns(in: "agentThread").contains(where: { $0.name == "usedAt" }) else { return }

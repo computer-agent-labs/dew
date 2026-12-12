@@ -278,11 +278,11 @@ public enum FolderLayout {
 
   /// `workspace`'s Main pages as they show.
   public static func entries(of workspace: Workspace, excluding excluded: (BrowserTab) -> Bool = { _ in false },
-                             away: Away = .empty) -> [Entry] {
+                             away: Away = .empty, excludingFolders: Set<UUID> = []) -> [Entry] {
     #if DEBUG
     walks += 1
     #endif
-    let folders = workspace.folders
+    let folders = excludingFolders.isEmpty ? workspace.folders : workspace.folders.filter { !excludingFolders.contains($0.id) }
     if folders.isEmpty {
       return entries(workspace.tabs.filter { isMain($0) && !excluded($0) }, folders: folders, away: away,
                      membership: { _ in nil })
@@ -322,9 +322,10 @@ public enum FolderLayout {
     return out
   }
 
-  /// `workspace`'s folders as they show, top to bottom.
+  /// Folders in display order for Move to Folder. Expanding Archived doesn't make those folders destinations.
   public static func shownFolders(of workspace: Workspace) -> [PageFolder] {
-    entries(of: workspace).compactMap(\.folder)
+    let archive = AgentHub.Archive(in: workspace)
+    return entries(of: workspace, excluding: archive.contains, excludingFolders: archive.folders).compactMap(\.folder)
   }
 
   /// The folder's items as they show, top to bottom.

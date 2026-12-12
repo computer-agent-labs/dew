@@ -549,7 +549,7 @@ final class AppServices {
     openFlightRecorder()
     later("services.flightRecorder") { [weak self] in self?.startFlightRecorder() }
     later("services.memoryWatch") { [weak self] in self?.startMemoryPressureWatch() }
-    // Agents' 7-day sweep: after the first picture (so its toast has a window), whenever Dew
+    // Agents' automatic sweep: after the first picture (so its toast has a window), whenever Dew
     // comes to the front, and at the next deadline.
     later("services.agentSweep") { [weak self] in
       // Older builds' empty New chats go first, once a launch.
@@ -728,7 +728,7 @@ final class AppServices {
     database.close()
   }
 
-  /// Agents' threads untouched for over 7 days archive (`BrowserActions.sweepAgentThreads`, on its
+  /// Agents' threads untouched for over 24 hours archive (`BrowserActions.sweepAgentThreads`, on its
   /// injected clock), with a toast and Undo while Dew is in front; then the next sweep waits for the next deadline
   /// (`nextAgentSweep`), at least a minute away. Run at launch, on activation, and by its own timer.
   func sweepAgentThreads() {

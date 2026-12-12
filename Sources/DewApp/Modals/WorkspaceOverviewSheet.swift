@@ -1347,7 +1347,7 @@ extension WorkspaceOverviewSheet {
         model = nil
         lastRead = (nil, state.verdict(for: ws), false, false, nil)
         _ = ws.displayTitle
-        frameCount = ws.tabs.filter { WorkspaceOverview.lists($0) }.count
+        frameCount = WorkspaceOverview.header(for: ws, current: state.current).pageCount
         return
       }
       let library = app.library

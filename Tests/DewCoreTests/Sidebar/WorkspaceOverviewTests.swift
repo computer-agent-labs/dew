@@ -104,11 +104,14 @@ final class WorkspaceOverviewTests: XCTestCase {
 
     actions.archiveAgentThreads([old.id, solo.id])
     hub.liveState.archivedThreadsOpen = true
+    // A page can be shown beside its archived chat without bringing the chat back.
+    side.displayInSideView = true
     XCTAssertEqual(WorkspaceOverview.header(for: hub, current: home).pageCount, 1)
     XCTAssertEqual(card(hub)?.pages, [current])
-    XCTAssertEqual(card(hub)?.rows.compactMap(\.folderID), [target.id, target.id])
+    XCTAssertFalse(try XCTUnwrap(card(hub)).rows.contains { $0.folderID == folder.id })
     XCTAssertNil(card(hub, query: "Invoice"))
     XCTAssertFalse(WorkspaceOverview.lists(side))
+    XCTAssertEqual(WorkspaceOverview.verdict(moving: page, to: home, in: library), .unavailable)
     XCTAssertEqual(FolderLayout.shownFolders(of: hub), [target])
 
     actions.unarchiveAgentThreads([old.id, solo.id])

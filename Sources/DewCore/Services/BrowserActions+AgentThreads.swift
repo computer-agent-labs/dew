@@ -134,7 +134,7 @@ extension BrowserActions {
   /// A thread's chat put in the hub's middle without going there (the hub opening on New chat: the switch that follows
   /// shows it, `goToWorkspace`); as `openAgentThreadChat` places it, another thread's page beside it going back to its
   /// folder (a window showing the hub closes the split screen it emptied; a switch into it does, `goToWorkspace`). Its use
-  /// is now: a New chat used again isn't due for the 7-day sweep while it's shown.
+  /// is now: a New chat used again isn't due for the automatic sweep while it's shown.
   public func placeAgentThreadChat(_ id: UUID) {
     guard let thread = library.agentThread(id), let chat = thread.tabID.flatMap(library.tab(withID:)),
           let hub = chat.workspace, hub.isAgents else { return }
@@ -177,7 +177,7 @@ extension BrowserActions {
   }
 
   /// The person used thread `id` (its chat opened in the hub, or used in a panel: opened, focused, typed in, sent from,
-  /// scrolled, a card answered): its 7-day time starts over, on the archive's
+  /// scrolled, a card answered): its idle time starts over, on the archive's
   /// clock, which counts from the person's last use. Callers check it's the person's act.
   public func noteAgentThreadUse(_ id: UUID) {
     let now = agentClock()
@@ -234,7 +234,7 @@ extension BrowserActions {
 
   // MARK: Archive and delete
 
-  /// Archives threads: by hand (a row's menu in the hub or the panel's list) or by the 7-day
+  /// Archives threads: by hand (a row's menu in the hub or the panel's list) or by the automatic
   /// sweep (`sweepAgentThreads`). Their pending work stops or is refused first (`onAgentThreadsStopping`: a run stopped, a
   /// card answered as refused), so an archived thread is never working or waiting. Then each goes to Archived with its
   /// folder: its transcript and pages are kept, its pages unloaded, not closed; the hub's panes move off it
@@ -271,7 +271,7 @@ extension BrowserActions {
     }
     guard announce else { return }
     let title = threads.count == 1 ? "Chat archived" : "\(threads.count) chats archived"
-    let subtitle: String? = automatically ? "Untouched for 7 days" : threads.count == 1 ? threads[0].displayTitle : nil
+    let subtitle: String? = automatically ? "Untouched for 24 hours" : threads.count == 1 ? threads[0].displayTitle : nil
     // Unknown: unarchiving threads reaches their pages and folders in Agents.
     fx.registerUndo(title: title, menuName: threads.count == 1 ? "Archive Chat" : "Archive Chats", stack: false, scope: .unknown, undo: { [weak self] in self?.unarchiveAgentThreads(archiving) }, cleanup: nil)
     fx.present(toast: .init(title: title, subtitle: subtitle, icon: "archivebox.fill", showsUndo: true))
@@ -310,8 +310,8 @@ extension BrowserActions {
     }
   }
 
-  /// The 7-day sweep, on `agentClock`: at launch, when Dew comes to the front, and at the next
-  /// deadline (`nextAgentSweep`). Threads whose last use or transcript activity is over 7 days old archive; working and
+  /// The automatic sweep, on `agentClock`: at launch, when Dew comes to the front, and at the next
+  /// deadline (`nextAgentSweep`). Threads whose last use or transcript activity is over 24 hours old archive; working and
   /// needs-you ones never (`AgentThread.isDueForArchive`). `announce` (Dew in front): its toast with Undo. The ids archived.
   @discardableResult
   public func sweepAgentThreads(announce: Bool) -> [UUID] {
@@ -321,9 +321,8 @@ extension BrowserActions {
     return due
   }
 
-  /// When the next sweep is due after `now`: the earliest deadline of a thread in Chats (a second past it: "over 7
-  /// days"), and at the latest 7 days on. A thread working or waiting now has no deadline yet; it's touched when it stops,
-  /// so its deadline is more than 7 days away, and the sweep at `now + 7 days` looks again.
+  /// A second past the earliest idle deadline. Check again within one archive interval even if all
+  /// threads are working or waiting now, since they get a fresh deadline when they stop.
   public func nextAgentSweep(after now: Date) -> Date {
     let latest = now.addingTimeInterval(AgentThread.autoArchiveAge)
     let soonest = library.agentThreads.compactMap(\.archiveDeadline).map { $0.addingTimeInterval(1) }.filter { $0 > now }.min()

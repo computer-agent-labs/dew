@@ -84,7 +84,7 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   /// When the person last read it (the unread dot).
   public var readAt: Date?
   /// When the person last used it: opened its chat (a click, its keys, a notification), or brought it back from
-  /// Archived. With its transcript's activity, what the 7-day sweep measures; saved (`v20-agent-thread-used-at`), so a
+  /// Archived. With its transcript's activity, what the automatic sweep measures; saved (`v20-agent-thread-used-at`), so a
   /// thread brought back isn't archived again by the next sweep.
   public var usedAt: Date?
   public var archivedAt: Date?
@@ -208,7 +208,7 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   // MARK: Archive
 
   /// Chats untouched this long archive themselves, never one that needs the person.
-  public static let autoArchiveAge: TimeInterval = 7 * 24 * 60 * 60
+  public static let autoArchiveAge: TimeInterval = 24 * 60 * 60
 
   /// The last time the person or its transcript touched it: its last message or activity, the person's last use or read,
   /// its start.
@@ -217,8 +217,8 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   /// The sweep archives it at `now`: kept in Chats, idle (never while it works or needs the person, nor with a run or a
   /// card left on it), and untouched for over `autoArchiveAge`.
   public func isDueForArchive(now: Date) -> Bool {
-    archivedAt == nil && state == .idle && runID == nil && pendingRequest == nil
-      && now.timeIntervalSince(lastTouchedAt) > Self.autoArchiveAge
+    guard let archiveDeadline else { return false }
+    return now > archiveDeadline
   }
 
   /// When the sweep would archive it if nothing touches it before: nil while it's archived or not idle (a thread that

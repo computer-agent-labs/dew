@@ -55,7 +55,7 @@ extension SidebarRowsBuilder {
       rows.append(.init(kind: .hubHeader(.working, count: hub.working.count)))
       hub.working.forEach(add)
     }
-    // Shown once any thread is archived (by hand or by the 7-day sweep), folded until opened; open, its threads'
+    // Shown once any thread is archived (by hand or by the automatic sweep), folded until opened; open, its threads'
     // chats and folders, their pages reachable.
     if !hub.archived.isEmpty {
       rows.append(.init(kind: .hubHeader(.archived, count: hub.archived.count)))
@@ -76,6 +76,28 @@ public enum AgentHub {
   /// `tab` is a web page in the hub (an agent's: Dew Agent's or an outside agent's), not a chat or another of Dew's pages.
   public static func isAgentPage(_ tab: BrowserTab) -> Bool {
     tab.workspace?.isAgents == true && !tab.isNativePage
+  }
+
+  /// Archived chats keep their tabs and folders for restore. Index them once per list, so checking every
+  /// page (including subpages and Side) doesn't walk the thread history for each one.
+  @MainActor
+  struct Archive {
+    private var chats: Set<UUID> = []
+    private(set) var folders: Set<UUID> = []
+
+    init(in workspace: Workspace) {
+      guard workspace.isAgents, let library = workspace.library else { return }
+      for thread in library.agentThreads where thread.archivedAt != nil {
+        if let chat = thread.tabID { chats.insert(chat) }
+        if let folder = thread.folderID { folders.insert(folder) }
+      }
+    }
+
+    func contains(_ page: BrowserTab) -> Bool {
+      guard !chats.isEmpty || !folders.isEmpty else { return false }
+      let root = page.parent ?? page
+      return chats.contains(root.id) || root.folderID.map(folders.contains) == true
+    }
   }
 
   /// The threads with their chat's tab in `workspace` (the hub), newest first (`AgentThread.latestAt`, then id).

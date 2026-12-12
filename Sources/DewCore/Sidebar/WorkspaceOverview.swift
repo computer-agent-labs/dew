@@ -18,8 +18,12 @@ public enum WorkspaceOverview {
     library.workspaces
   }
 
-  /// A page the sheet counts and lists: open (not done and waiting for its undo), and not a New Page with nothing on it.
+  /// Recheck a single row on selection. Whole cards share one archive lookup across all their pages.
   public static func lists(_ tab: BrowserTab) -> Bool {
+    isOpen(tab) && tab.workspace?.library?.agentThread(owning: tab)?.archivedAt == nil
+  }
+
+  private static func isOpen(_ tab: BrowserTab) -> Bool {
     !tab.liveState.pendingDeletion && !tab.isFreshNewPage
   }
 
@@ -79,8 +83,9 @@ public enum WorkspaceOverview {
   /// `workspace`'s card without its rows: its name, how many pages, whether they're kept back. What a card in view shows
   /// before its pages are drawn (building every card's rows is what made the sheet slow to open on a big profile).
   public static func header(for workspace: Workspace, current: Workspace?) -> Card {
-    Card(workspace: workspace, isCurrent: workspace === current, hidesPages: hidesPages(of: workspace, current: current),
-         pageCount: workspace.tabs.filter(lists).count, rows: [])
+    let archive = AgentHub.Archive(in: workspace)
+    return Card(workspace: workspace, isCurrent: workspace === current, hidesPages: hidesPages(of: workspace, current: current),
+                pageCount: workspace.tabs.filter { isOpen($0) && !archive.contains($0) }.count, rows: [])
   }
 
   /// How many cards `card(for:)` has built since launch (the Workspaces sheet's speed test reads it).
@@ -90,7 +95,9 @@ public enum WorkspaceOverview {
   public static func card(for workspace: Workspace, current: Workspace?, query: String = "") -> Card? {
     cardsBuilt += 1
     let query = Query(query)
-    let listed = workspace.tabs.filter(lists)
+    let archive = AgentHub.Archive(in: workspace)
+    func excluded(_ tab: BrowserTab) -> Bool { !isOpen(tab) || archive.contains(tab) }
+    let listed = workspace.tabs.filter { !excluded($0) }
     let isCurrent = workspace === current
     if hidesPages(of: workspace, current: current) {
       guard query.isEmpty || query.matches(workspace.displayTitle) else { return nil }
@@ -100,7 +107,7 @@ public enum WorkspaceOverview {
     let filter = !query.isEmpty && !query.matches(workspace.displayTitle)
     var rows: [Row] = []
 
-    for entry in FolderLayout.entries(of: workspace, excluding: { !lists($0) }) {
+    for entry in FolderLayout.entries(of: workspace, excluding: excluded, excludingFolders: archive.folders) {
       switch entry {
       case .page(let family):
         rows += pageRows(family.tabs, section: .main, folder: nil, query: query, filter: filter)
@@ -207,7 +214,7 @@ public enum WorkspaceOverview {
 
   /// A page that can be dragged, or moved from its menu: open in a workspace.
   public static func canMove(_ tab: BrowserTab) -> Bool {
-    tab.workspace != nil && !tab.isFavorite && !tab.liveState.pendingDeletion
+    tab.workspace != nil && !tab.isFavorite && lists(tab)
   }
 
   /// Whether `tab` may be moved to `target`, looked up again when the page is dropped: the page or the workspace may
