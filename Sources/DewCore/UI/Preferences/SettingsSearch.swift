@@ -281,6 +281,9 @@ public enum SettingsSearch {
     // Auto mode's sheet, whose row is searched).
     "Keep mail", "Keep chat", "Keep banking", "Keep health", "Add", "Find", "Each website", "Other links open in", "Sync",
     "Steps you asked for in the chat", "Payments, sign-ups and closing an account", "Your files, commands and agents",
+    // Part of the searchable Password manager group. Only Dew Keychain shows this row, and only while Touch ID
+    // is unavailable. Closing or opening the lid can remove the target while Settings is open.
+    "Ask for your Mac password",
     // Inside a sheet, not a Settings row: the version list's spinner while it loads (AppKit's rows need a title).
     "",
   ]
