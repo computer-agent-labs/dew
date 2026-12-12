@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Refs fixture</title>
+<style>body { font: 16px system-ui; margin: 24px } button, select { display: block; margin: 8px 0; font: inherit }</style>
+</head>
+<body>
+<!-- `ui/dew cli: refs …`: what refs say, which page changed, and what's refused. Clicks and picks are counted in the page
+     (window.__clicked, window.__picked). ?hold=1 keeps the page out of the back-forward cache (a Web Lock held, an
+     unload handler; static files are no-store too), so going back to it makes a new document. -->
+<h1>Refs fixture</h1>
+<button id="keep" onclick="(window.__clicked = window.__clicked || []).push('keep')">Keep</button>
+<button id="row" onclick="(window.__clicked = window.__clicked || []).push(this.textContent)">Add to cart</button>
+<button id="late" onclick="setTimeout(() => { location.href = '/bfcache?color=305080'; }, 1000)">Leave later</button>
+<button id="route" onclick="history.pushState({}, '', '#/next'); document.getElementById('routed').textContent = 'Next route'">Route</button>
+<p id="routed">First route</p>
+<label id="size-label"><span id="size-name">Size</span> <select id="size" onchange="(window.__picked = window.__picked || []).push(this.value)"><option>Small</option><option>Large</option></select></label>
+<script>
+  addEventListener('pageshow', e => { window.__persisted = e.persisted; });
+  if (new URLSearchParams(location.search).has('hold')) {
+    if (navigator.locks) navigator.locks.request('dew-refs-hold-' + Math.random(), () => new Promise(() => {}));
+    addEventListener('unload', () => {});
+  }
+  window.__ready = true;
+</script>
+</body>
+</html>

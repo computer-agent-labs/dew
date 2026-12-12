@@ -48,28 +48,100 @@ extension DewCommands {
 
   // MARK: Refs
 
-  /// The document's refs, made on first use. Numbers go on from `start`, the highest the page has given (`DewRefBook`):
-  /// checked on every use, not just the first, because a document back from the back-forward cache still has its own
-  /// registry and would otherwise give out numbers another document had meanwhile. Each node keeps its number for as long
-  /// as the document lives; `spans` are the numbers this document gave, so a ref can be told apart from another's.
-  static func refRegistry(start: Int) -> String {
-    #"""
-    const R = self.__dew || (self.__dew = { doc: Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
-      next: \#(start), spans: [], refs: new Map(), nodes: new WeakMap() });
-    if (R.next < \#(start)) R.next = \#(start);
-    const refOf = el => {
-      let n = R.nodes.get(el);
-      if (n === undefined) {
-        n = R.next++;
-        const last = R.spans[R.spans.length - 1];
-        if (last && last[1] === n) last[1] = n + 1; else R.spans.push([n, n + 1]);
-        R.nodes.set(el, n);
-        R.refs.set(n, new WeakRef(el));
-      }
-      return n;
-    };
-    """#
+  /// The document's refs (`DewRefRegistry`): numbers from `start`, none at or past `ceiling` (`DewRefBook.reserve`).
+  static func refRegistry(start: Int, ceiling: Int) -> String { DewRefRegistry.script(start: start, ceiling: ceiling) }
+
+  /// The key `refReadings` keeps a document's readings by: the page, the caller, its run (a Dew Agent chat's, or a known
+  /// agent's own process, which lasts across its `dew` calls: two sessions of one agent don't share), and the document.
+  /// Anything else (a terminal, a script, a test run) is one caller by its key, as `snapshotKey` has it.
+  static func readingsKey(_ page: UUID, document: String) -> String {
+    let run = caller?.run ?? (caller?.kind == .agent ? caller.flatMap(DewCaller.run) : nil) ?? ""
+    return page.uuidString + "|" + (caller?.key ?? "") + "|" + run + "|" + document
   }
+
+  /// Readings a command's answer gives (`Output.readings`): what each ref read as when listed, for a later check that
+  /// the node still reads as that, and each ref's row as the answer has it (`marks`).
+  struct Readings {
+    var key: String
+    var refs: [Int: DewRefReading]
+    /// Where each ref's row is in the whole answer as it's written, in characters: as text, counted where the command
+    /// wrote it (`textBase`, the text they're counted in); as JSON, found in the final answer (`placingRows`) from
+    /// `records` (each ref's record as compact JSON), in `order` with the answer's other readings.
+    var rows: [Int: Range<Int>] = [:]
+    var textBase = ""
+    var records: [(ref: Int, text: String)] = []
+    var order = 0
+  }
+
+  /// Text rows counted as `text` is built line by line from `lines` after `prefix` (a ref's line, or nil), so the count
+  /// is the string's own (a line ending in `\r` joins the next newline into one character). Nil when the result isn't
+  /// `text`: no rows, so a cut answer gives none.
+  static func textRows(_ lines: [(String, Int?)], after prefix: String, in text: String) -> [Int: Range<Int>] {
+    guard prefix + lines.map(\.0).joined(separator: "\n") == text else { return [:] }
+    var rows: [Int: Range<Int>] = [:]
+    for ((_, ref), range) in zip(lines, DewRefReadings.lineRanges(lines.map(\.0), from: prefix.count)) { if let ref { rows[ref] = range } }
+    return rows
+  }
+
+  /// Finds the JSON rows of `output`'s readings in its final data (after anything added to it), all in one pass in the
+  /// answer's order, so a ref in two picks has a row in each.
+  static func placingRows(_ output: inout Output) {
+    guard answersInJSON, output.readings.contains(where: { !$0.records.isEmpty }) else {
+      // Text: rows hold while the text still starts with what they were counted in (notes are only added after it).
+      for i in output.readings.indices where !output.text.hasPrefix(output.readings[i].textBase) { output.readings[i].rows = [:] }
+      return
+    }
+    let order = output.readings.indices.sorted { output.readings[$0].order < output.readings[$1].order }
+    let flat = order.flatMap { i in output.readings[i].records.map { (i, $0.ref, $0.text) } }
+    for i in output.readings.indices { output.readings[i].rows = [:] }
+    for (item, range) in zip(flat, DewRefReadings.places(of: flat.map(\.2), in: compactJSON(output.data))) {
+      if let range { output.readings[item.0].rows[item.1] = range }
+    }
+  }
+
+  /// What went of an answer: nil for all of it, else the characters a cut sent.
+  typealias Sent = Range<Int>?
+
+  static func giving(_ readings: [Int: DewRefReading], page: UUID, document: String, rows: [Int: Range<Int>] = [:]) -> Readings {
+    Readings(key: readingsKey(page, document: document), refs: readings, rows: rows)
+  }
+
+  /// Keeps an answer's readings once it has gone (`perform`; a batch's step once the batch has cut it): all of them
+  /// when it went whole; when a cut (`--max-chars`, `--offset`, a batch's cap) left part of it out, those whose rows went
+  /// whole (`DewRefReadings.given`). A snapshot's are already only the rows it kept (it cuts its own text by rows, never
+  /// by a window). A command that failed or was given up on gives none.
+  func deliver(_ readings: [Readings], _ sent: Sent) {
+    guard !readings.isEmpty else { return }
+    if let hold = Self.heldReadings {
+      hold.readings += readings
+      hold.sent = sent
+      return
+    }
+    if let app = try? app {
+      refReadings.forget { UUID(uuidString: String($0.prefix(36))).flatMap { app.tab($0) } == nil }
+    }
+    for reading in readings {
+      let given = DewRefReadings.given(Set(reading.refs.keys), rows: reading.rows, window: sent)
+      refReadings.delivered(reading.refs.filter { given.contains($0.key) }, key: reading.key)
+    }
+  }
+
+  /// A batch's step: its readings wait for the batch's own cut of its answer (`DewCommands+Batch`).
+  @MainActor final class ReadingsHold {
+    var readings: [Readings] = []
+    /// What went of the step's own answer (`Sent`: nil for all of it); nil here: the step gave no readings.
+    var sent: Sent?
+  }
+  @TaskLocal static var heldReadings: ReadingsHold?
+
+  /// The roles and names of snapshot items with refs.
+  static func readings(_ items: [DewSnapshot.Item]) -> [Int: DewRefReading] {
+    Dictionary(items.compactMap { item in item.ref.map { ($0, DewRefReading(role: item.role, name: item.name)) } }, uniquingKeysWith: { _, last in last })
+  }
+
+  /// What a ref's node reads as now, the way the snapshot listed it (`roleOf(el) || 'clickable'`, `nameOf`): JS, `el`
+  /// the node. Never a value: a name comes from labels and text, with masked text as ••••.
+  static let readingOf = "({ role: roleOf(el) || 'clickable', name: nameOf(el, roleOf(el)) })"
 
   /// A card number in a field the page doesn't mark with `autocomplete`: by the field's name or id (card / cc number,
   /// credit card), or by its value (13 to 19 digits that pass the Luhn check). Shared by the snapshot's and `dew picked`'s
@@ -451,11 +523,11 @@ extension DewCommands {
   /// them. One walk over the DOM, flat tree (open shadow roots, slots) and frames Dew can see into, reading each element's
   /// computed style and box once; hidden text (`display:none`, `visibility:hidden`, transparent, zero-size or clipped
   /// away, off the page) is left out. `prev`: refs whose fate `--diff` asks about.
-  static func snapshotScript(start: Int, all: Bool, previous: [Int]) -> String {
+  static func snapshotScript(start: Int, ceiling: Int, all: Bool, previous: [Int]) -> String {
     #"""
     ((all, prev) => {
       const t0 = performance.now();
-      \#(refRegistry(start: start))
+      \#(refRegistry(start: start, ceiling: ceiling))
       \#(pageHelpers)
       const items = [], vw = innerWidth, vh = innerHeight, active = deepActive();
       let visited = 0, texts = 0, topControls = 0;
@@ -713,12 +785,15 @@ extension DewCommands {
       const R = self.__dew;
       if (!R) return { doc: null };
       \#(pageHelpers)
+      \#(DewRefRegistry.liveSpans)
       const out = { doc: R.doc, next: R.next, owned: R.spans.some(s => n >= s[0] && n < s[1]) };
+      // Not this document's, or gone: what it has instead.
+      if (!out.owned) { out.live = liveSpans(); return out; }
       const ref = R.refs.get(n), el = ref && ref.deref();
-      if (!el) return out;
+      if (!el) { out.live = liveSpans(); return out; }
       out.label = labelOf(el);
       let off = el.isConnected ? frameOffset(el) : null;
-      if (!off) return out;
+      if (!off) { out.live = liveSpans(); return out; }
       out.connected = true;
       const r0 = el.getBoundingClientRect();
       const shown = el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : true;
@@ -748,46 +823,107 @@ extension DewCommands {
     """#
   }
 
-  /// Runs a page call that gives out refs (`snapshot`, `elements`) with the number to start from, and notes where it
-  /// stopped, one at a time across the app: two at once on different pages would both start from the same number. One
-  /// whose page doesn't answer isn't waited on past `refsWait`: the next starts `refsSkip` further on, past anything it
-  /// could give.
-  func givingRefs(_ call: @escaping @MainActor (_ start: Int) async throws -> Any?) async throws -> Any? {
-    while let busy = refsBeingGiven {
-      guard await within(Self.refsWait, { await busy.value; return true }) != nil else {
-        refBook.saw(next: refBook.nextStart + Self.refsSkip)
-        break
-      }
-      if refsBeingGiven == busy { refsBeingGiven = nil }
+  /// Runs a page call that gives out refs (`snapshot`, `elements`, a pick) with its range of numbers (`DewRefAllocator`).
+  func givingRefs(_ call: @escaping @MainActor (_ start: Int, _ ceiling: Int) async throws -> Any?) async throws -> Any? {
+    do {
+      return try await Self.refs.giving(call)
+    } catch let failed as DewRefAllocator.SaveFailed {
+      throw Failure(failed.description)
     }
-    let start = refBook.nextStart
-    let answer = AnswerBox()
-    // Noted inside the call, so whoever waits on it reads the new count.
-    let work = Task { @MainActor [self] in
-      answer.value = try await call(start)
-      if let next = ((answer.value as? [String: Any])?["next"] as? NSNumber)?.intValue { refBook.saw(next: next) }
-    }
-    let mine = Task { @MainActor in _ = try? await work.value }
-    refsBeingGiven = mine
-    defer { if refsBeingGiven == mine { refsBeingGiven = nil } }
-    try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
-    return answer.value
   }
-
-  @MainActor final class AnswerBox { var value: Any? }
-
-  static let refsWait: Double = 3
-  static let refsSkip = 100_000
 
   /// Where ref `@n` is, checked: refused when it's stale (another document, gone, hidden) or covered (`DewRefCheck`).
   func refPoint(_ n: Int, page: TabSummary, browser: any BrowserHandle) async throws -> (x: Double, y: Double, label: String) {
+    let found = try await refTarget(n, page: page, browser: browser)
+    return (found.x, found.y, found.label)
+  }
+
+  /// `refPoint`, and the document that owns the ref (for `refReadings`).
+  func refTarget(_ n: Int, page: TabSummary, browser: any BrowserHandle) async throws -> (x: Double, y: Double, label: String, document: String) {
     let answer = try await evaluateInDewWorld(browser, Self.refLookupScript(n)) as? [String: Any] ?? [:]
     let facts = DewRefCheck.Facts(json: answer)
-    if facts.document != nil { refBook.saw(next: facts.next) }
-    switch DewRefCheck.verdict(ref: n, facts: facts, book: refBook) {
-    case .target(let x, let y, let label): return (x, y, label)
+    if facts.document != nil { Self.refs.saw(next: facts.next) }
+    switch DewRefCheck.verdict(ref: n, facts: facts, book: refBook, tab: Self.shortID(page.id)) {
+    case .target(let x, let y, let label): return (x, y, label, facts.document ?? "")
     case .refused(let message): throw Failure(message)
     }
+  }
+
+  /// Refuses ref `@n`, just before a press at `point`, when its node went, the press wouldn't reach it, or it no longer
+  /// reads as it did when it was given to this caller (`DewRefReadings`): the page reused it for something else.
+  func checkRefReading(_ n: Int, at point: (x: Double, y: Double, label: String), page: TabSummary, browser: any BrowserHandle) async throws {
+    let script = """
+      (() => {
+        const R = self.__dew, w = R && R.refs.get(\(n)), el = w && w.deref();
+        if (!el || !el.isConnected) return { gone: true };
+        \(Self.pageHelpers)
+        const hit = deepHit(\(point.x), \(point.y));
+        if (!landsOn(hit, el)) return { cover: describe(hit) };
+        return { doc: R.doc, reading: \(Self.readingOf) };
+      })()
+      """
+    let answer = try await evaluateInDewWorld(browser, script) as? [String: Any] ?? [:]
+    let look = DewRefCheck.again(tab: Self.shortID(page.id))
+    if answer["gone"] as? Bool == true {
+      _ = try await refTarget(n, page: page, browser: browser)
+      throw Failure("stale ref: @\(n) went from the page before it was pressed, so nothing was sent (\(look))")
+    }
+    if let cover = answer["cover"] as? String { throw Failure("@\(n) is covered by \(cover) now, so nothing was sent (\(look))") }
+    guard let document = answer["doc"] as? String, let reading = answer["reading"] as? [String: Any] else {
+      throw Failure("Dew couldn't check @\(n) on the page, so nothing was sent (\(look))")
+    }
+    let now = DewRefReading(role: reading["role"] as? String ?? "", name: reading["name"] as? String ?? "")
+    if let refusal = refReadings.check(n, key: Self.readingsKey(page.id, document: document), now: now, tab: Self.shortID(page.id), nothing: "nothing was pressed") {
+      throw Failure(refusal)
+    }
+  }
+
+  // MARK: Document changes
+
+  /// The tab's top-level document as Dew's world knows it (`DewRefRegistry.lookScript`: its id, made if it has none),
+  /// or nil when the page can't say within a second. `since`: whether it came back from the back-forward cache after
+  /// then. Reads nothing of the page, only what Dew keeps in its own world, so it isn't held to the page's site
+  /// (`refuseMovedPage`): a click that took the page to another site still says the page changed.
+  func documentLook(_ browser: any BrowserHandle, since: Date? = nil) async -> DewDocumentChange.Look? {
+    let script = DewRefRegistry.lookScript(sinceMs: since.map { $0.timeIntervalSince1970 * 1000 })
+    let look = await within(1) { [self] () -> DewDocumentChange.Look? in
+      let context = try await dewWorld(browser)
+      try refuseUnderErrorCard(browser)
+      let answer = Self.object(try await browser.devToolsMethod("Runtime.evaluate", params: [
+        "expression": script, "contextId": context, "returnByValue": true,
+      ]))
+      return DewDocumentChange.Look(json: (answer["result"] as? [String: Any])?["value"])
+    }
+    return look ?? nil
+  }
+
+  /// A document look before a command that may change the page, and when it was taken (a back-forward restore after it
+  /// counts). `doc` nil: no document yet (a page not loaded), so whatever loads is new. Nil: the look failed, so a change
+  /// can't be told.
+  func documentBefore(_ summary: TabSummary) async -> (doc: String?, at: Date)? {
+    let at = Date().addingTimeInterval(-0.05)
+    guard let browser = try? app.runtime.browser(for: browserTab(summary)) else { return (nil, at) }
+    guard let look = await documentLook(browser) else { return nil }
+    return (look.doc, at)
+  }
+
+  /// `output` with a line saying the tab's top-level document changed since `before` (`DewDocumentChange`), and the
+  /// tab to read again; as data, `newDocument` or `restoredDocument` and `tab`.
+  func notingDocumentChange(_ output: Output, _ summary: TabSummary, since before: (doc: String?, at: Date)?) async -> Output {
+    guard let before, let browser = try? app.runtime.browser(for: browserTab(summary)) else { return output }
+    return Self.noting(DewDocumentChange.between(before.doc, await documentLook(browser, since: before.at)), tab: summary.id, output)
+  }
+
+  static func noting(_ change: DewDocumentChange?, tab: UUID, _ output: Output) -> Output {
+    guard let change else { return output }
+    var output = output
+    output.text += "\n" + change.line(tab: shortID(tab))
+    if var data = output.data as? [String: Any] {
+      data[change.rawValue] = true
+      data["tab"] = tab.uuidString
+      output.data = data
+    }
+    return output
   }
 
   // MARK: Snapshot
@@ -811,8 +947,8 @@ extension DewCommands {
     let asked = previous.map { $0.items.compactMap(\.ref) } ?? []
     // The pop-ups open over the page are said after it: they're pages of their own (`--tab popup-<id>`).
     return notingOpenPopups(try await answering(page) { [self] in
-      let answer = try await givingRefs { [self] start in
-        try await evaluateInDewWorld(browser, Self.snapshotScript(start: start, all: args.has("all"), previous: asked))
+      let answer = try await givingRefs { [self] start, ceiling in
+        try await evaluateInDewWorld(browser, Self.snapshotScript(start: start, ceiling: ceiling, all: args.has("all"), previous: asked))
       }
       guard let json = answer as? [String: Any], let scripted = DewSnapshot(json: json) else { throw Failure("the page has no document yet") }
       let snapshot = await fillingEngineFrames(scripted, page.id, browser)
@@ -823,20 +959,28 @@ extension DewCommands {
       }
       lastSnapshots[Self.snapshotKey(page)] = snapshot
       if args.has("diff") {
-        let (text, diff) = snapshot.diffText(against: previous, maxChars: maxChars)
+        let (text, diff, shown) = snapshot.diffText(against: previous, maxChars: maxChars)
         if let diff {
-          var data = snapshot.data(kept: [], dropped: 0)
+          // What it gives: the JSON has the whole diff, the text the lines that fit.
+          let given = Self.answersInJSON ? DewSnapshot.shownInDiff(diff, lines: .max) : shown
+          var data = snapshot.data(kept: given, dropped: 0)
           data["items"] = nil
           data["diff"] = DewSnapshot.data(diff)
-          return Output(text, data: data)
+          var output = Output(text, data: data)
+          output.readings = [Self.giving(Self.readings(given), page: page.id, document: snapshot.document)]
+          return output
         }
         let full = snapshot.text(maxChars: maxChars)
         var data = snapshot.data(kept: full.kept, dropped: full.dropped)
         data["diff"] = NSNull()
-        return Output(text, data: data)
+        var output = Output(text, data: data)
+        output.readings = [Self.giving(Self.readings(full.kept), page: page.id, document: snapshot.document)]
+        return output
       }
       let full = snapshot.text(maxChars: maxChars)
-      return Output(full.text, data: snapshot.data(kept: full.kept, dropped: full.dropped))
+      var output = Output(full.text, data: snapshot.data(kept: full.kept, dropped: full.dropped))
+      output.readings = [Self.giving(Self.readings(full.kept), page: page.id, document: snapshot.document)]
+      return output
     }, on: page)
   }
 
