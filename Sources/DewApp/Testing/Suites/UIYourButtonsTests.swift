@@ -50,6 +50,9 @@ extension UISuites {
       try await ctx.clickSettledRow(d, w, ids["a"])
       try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
 
+      // The engine's list of extensions read, so the title pill has its extensions before the bars are read at rest
+      // (read later, the puzzle arrives mid-test and moves Copy link).
+      try await ctx.waitUntil("the extensions listed", timeout: 10) { app.extensions?.model.isInstalledListCurrent != false }
       // Default: Dew's own buttons.
       try await ctx.waitUntil("the standard top-bar buttons", timeout: 3) {
         shown("topbar.focusMode") && shown("topbar.dewAgent") && shown("topbar.splitScreen") && shown("topbar.button.link")
