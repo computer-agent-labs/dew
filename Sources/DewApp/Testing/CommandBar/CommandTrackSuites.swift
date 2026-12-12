@@ -1979,10 +1979,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
               model.isPinned(probe.id, in: workspace) == pinned && pinnedIconShown() == pinned
             }
             if pinned, let icon = E2EViewFrames.frame(pinnedIconID, in: w) {
-              // In the main page's title pill, before Copy link.
+              // In the main page's title pill, after Copy link (the title's plate ends with it; the pins follow it).
               let pill = E2EViewFrames.frame("topbar.titleBar", in: w), link = E2EViewFrames.frame("topbar.button.link", in: w)
-              ctx.expect((pill.map { $0.contains(NSPoint(x: icon.midX, y: icon.midY)) } ?? false) && (link.map { icon.maxX <= $0.minX + 0.5 } ?? true),
-                         "pinned icon sits in the title pill before Copy link", "icon \(icon) pill \(String(describing: pill)) link \(String(describing: link))")
+              ctx.expect((pill.map { $0.contains(NSPoint(x: icon.midX, y: icon.midY)) } ?? false) && (link.map { icon.minX >= $0.maxX - 0.5 } ?? true),
+                         "pinned icon sits in the title pill after Copy link", "icon \(icon) pill \(String(describing: pill)) link \(String(describing: link))")
+              ctx.capture(w, "extensions-manager-pinned")
             }
           }
           await ctx.sleep(0.4)
@@ -2197,18 +2198,21 @@ final class CommandTrackSuites: E2ESuiteProvider {
           }
         }
 
-        try await ctx.step("not pinned: opened (as P or the launcher do), its icon shows in the title pill only while open") {
+        try await ctx.step("not pinned: opened (as P or the launcher do), it hangs from the puzzle and no icon of its own shows") {
           model.setPinned(probe.id, in: workspace, pinned: false)
           try await ctx.waitUntil("unpinned: no icon in the title pill", timeout: 5) { !pinnedIconShown() }
           extensions.togglePopup(probe.id)
-          try await ctx.waitUntil("the open popover's icon shows, the popover hangs from it", timeout: 10) {
-            extensions.popup?.handle != nil && pinnedIconShown() && popoverHangsFromIcon()
+          // Opening it shifts nothing in the bar: an unpinned popup anchors to the trailing puzzle.
+          try await ctx.waitUntil("the popover opens, hanging from the puzzle, with no icon of its own", timeout: 10) {
+            guard extensions.popup?.handle != nil, !pinnedIconShown(), let card = E2EViewFrames.frame("extension.popover", in: w),
+                  let puzzle = E2EViewFrames.frame("extension.overflow.\(workspace.uuidString)", in: w) else { return false }
+            return card.maxY <= puzzle.minY && puzzle.minY - card.maxY < 24 && card.minX <= puzzle.midX && puzzle.midX <= card.maxX
           }
-          ctx.expect(!model.isPinned(probe.id, in: workspace), "showing the icon didn't pin it")
+          ctx.expect(!model.isPinned(probe.id, in: workspace), "opening it didn't pin it")
           await ctx.sleep(0.4)
           ctx.capture(w, "extensions-popover-unpinned")
           if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { extensions.closePopup(refocusPage: true) }
-          try await ctx.waitUntil("Esc closes the popover, the icon goes", timeout: 5) { extensions.popup == nil && !pinnedIconShown() }
+          try await ctx.waitUntil("Esc closes the popover, still no icon", timeout: 5) { extensions.popup == nil && !pinnedIconShown() }
           ctx.expect(!model.isPinned(probe.id, in: workspace), "still not pinned")
         }
       }
