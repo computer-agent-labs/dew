@@ -2377,6 +2377,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func startCommandLineControl(services: AppServices) {
     let commands = DewCommands(appDelegate: self)
     dewCommands = commands
+    // Ref numbers go on from the last launch's (`DewRefBook`): a ref an agent kept from before a restart is never another
+    // node's now.
+    DewCommands.refs.use(DewRefAllocator.fileStore(options.resolvedUserDataDirectory.appendingPathComponent(DewCommands.refMarkFile)))
     let table = LiveProcessTable()
     let grantsSeal = DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: AgentGrantStore.sealName.token),
                                           purpose: AgentGrantStore.sealName.purpose)

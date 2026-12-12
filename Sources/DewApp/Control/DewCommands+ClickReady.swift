@@ -120,7 +120,7 @@ extension DewCommands {
       progress.answerBy = Date().addingTimeInterval(Self.pageAnswersWithin)
       // Discarded once the command has given up (a late answer acts on nothing).
       try Task.checkCancellation()
-      if let next = (answer["next"] as? NSNumber)?.intValue { refBook.saw(next: next) }
+      if let next = (answer["next"] as? NSNumber)?.intValue { Self.refs.saw(next: next) }
       first = false
       let name = answer["name"] as? String ?? target
       if answer["ok"] as? Bool == true, let x = (answer["x"] as? NSNumber)?.doubleValue, let y = (answer["y"] as? NSNumber)?.doubleValue,
@@ -137,7 +137,7 @@ extension DewCommands {
         if let ref, final == "ref" || final == "navigated" {
           // `DewRefCheck` says why (another document, gone); a ref that checks out now was replaced meanwhile.
           _ = try await refPoint(ref, page: page, browser: browser)
-          throw Failure("stale ref: \(target) changed while waiting, so nothing was pressed (\(DewRefCheck.again))")
+          throw Failure("stale ref: \(target) changed while waiting, so nothing was pressed (\(DewRefCheck.again(tab: Self.shortID(page.id))))")
         }
         switch final {
         case "missing": throw Failure("nothing on the page matches \(target)")
@@ -170,11 +170,26 @@ extension DewCommands {
     return Failure(text, code: stillLoading ? 6 : 1)
   }
 
+  /// `pressCheck`'s answer when the page gave no reading of a ref's node: nothing is pressed.
+  static let unreadRef = "unread ref"
+
   /// The last look before a press (after the pointer has moved, which can open a menu or draw a cover): the held node is
   /// still there, not disabled, still what Dew Agent's gate judged, and a press at the point lands on it. Nil: press.
-  func pressCheck(_ ready: ReadyTarget, in browser: any BrowserHandle) async throws -> String? {
-    let answer = try await evaluateInDewWorld(browser, Self.pressCheckScript(key: ready.key, x: ready.x, y: ready.y, expect: Self.clickExpectation)) as? String
-    return answer
+  /// `ref`: the target was `@ref`, which must still read as it did when it was given (`DewRefReadings`), else this throws
+  /// saying `nothing` (what wasn't pressed).
+  func pressCheck(_ ready: ReadyTarget, ref: Int?, page: TabSummary, nothing: String, in browser: any BrowserHandle) async throws -> String? {
+    let answer = try await evaluateInDewWorld(browser, Self.pressCheckScript(key: ready.key, x: ready.x, y: ready.y, expect: Self.clickExpectation))
+      as? [String: Any]
+    if let why = answer?["why"] as? String { return why }
+    if let ref {
+      guard let document = answer?["doc"] as? String, let reading = answer?["reading"] as? [String: Any] else { return Self.unreadRef }
+      let now = DewRefReading(role: reading["role"] as? String ?? "", name: reading["name"] as? String ?? "")
+      if let refusal = refReadings.check(ref, key: Self.readingsKey(page.id, document: document), now: now, tab: Self.shortID(page.id),
+                                         nothing: nothing) {
+        throw Failure(refusal)
+      }
+    }
+    return nil
   }
 
   /// Notes what a click might change, just before it presses (in Dew's world: a field's value never leaves it).
@@ -337,7 +352,8 @@ extension DewCommands {
     """#
   }
 
-  /// The last look before a press: nil (press), or why not.
+  /// The last look before a press: `{why}` (why not), or `{doc, reading}`: what the held node reads as now, the way the
+  /// snapshot lists it (`readingOf`), in the document that has it.
   static func pressCheckScript(key: String, x: Double, y: Double, expect: ClickExpectation?) -> String {
     let expectJS = expect.map { "{ print: \(jsString($0.print)) }" } ?? "null"
     return #"""
@@ -346,13 +362,14 @@ extension DewCommands {
       \#(gateFacts)
       \#(readyHelpers)
       const P = self.__dewClick && self.__dewClick[key];
-      if (!P || !P.el.isConnected || !frameOffset(P.el)) return 'it went from the page';
-      if (switchedOff(P.el)) return 'it was disabled';
-      if (expect && JSON.stringify(gateFacts(P.el)) !== expect.print) return 'it changed into something else';
+      if (!P || !P.el.isConnected || !frameOffset(P.el)) return { why: 'it went from the page' };
+      if (switchedOff(P.el)) return { why: 'it was disabled' };
+      if (expect && JSON.stringify(gateFacts(P.el)) !== expect.print) return { why: 'it changed into something else' };
       const hit = deepHit(x, y);
       const { el } = reach(P.el);
-      if (!landsOn(hit, el)) return 'covered by ' + describe(hit);
-      return null;
+      if (!landsOn(hit, el)) return { why: 'covered by ' + describe(hit) };
+      const held = P.el;
+      return { doc: self.__dew ? self.__dew.doc : null, reading: ((el) => \#(readingOf))(held) };
     })(\#(jsString(key)), \#(x), \#(y), \#(expectJS))
     """#
   }

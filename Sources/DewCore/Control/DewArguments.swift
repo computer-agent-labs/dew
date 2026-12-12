@@ -20,7 +20,7 @@ public struct DewArguments: Sendable, Equatable {
                                                   "follow", "har", "jsonl", "failed", "bodies", "reload", "stop", "pick", "keep", "site",
                                                   "markdown", "all-text", "project", "force", "yes", "dry-run", "replace", "mcp", "no-mcp",
                                                   "go", "no-window", "reply", "close", "cursor",
-                                                  "arrow", "clear", "ui", "in-place"]
+                                                  "arrow", "clear", "ui", "in-place", "keys", "paste"]
 
   public enum ParseError: Error, Equatable, CustomStringConvertible {
     case missingValue(String)

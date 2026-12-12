@@ -116,6 +116,8 @@ public enum DewAgentGuide {
   /// The Claude Code / Codex skill.
   public static func skill(_ catalogue: DewCatalogue) -> String {
     let features = Features(catalogue.commands)
+    // What reads a page's refs again: the snapshot where this Dew has it.
+    let reread = features.snapshot ? "dew snapshot --tab <id>" : "dew elements --tab <id>"
     let look = features.snapshot
       ? "`dew snapshot` shows the page for an agent (`dew snapshot --help` says how); `dew elements` numbers the links, buttons and fields on screen (`@1`, `@2`…), and `--all` takes in those off screen."
       : "`dew elements` numbers the links, buttons and fields on screen (`@1`, `@2`…); `--all` takes in those off screen."
@@ -188,7 +190,14 @@ public enum DewAgentGuide {
       1. Open: \(open)
       2. Look: \(look) `dew text` gives the page's text.
       3. Act by number: `dew click @3`, `dew type "hello" --into @2`, `dew type "query" --into @2 --submit`, \
-      `dew key enter`. The numbers are from the last look: after the page changes, look again.
+      `dew key enter`. Use the numbers printed beside the controls (the look's header says which are shown, `refs @52-@65 \
+      shown`): refs count up across pages and never start again at `@1`. The numbers are from the last look: when a \
+      command says `new page`, look again (`\(reread)`), and split a `dew batch` at a step that \
+      changes the page, then read again. A ref that no longer reads as it did is refused, with nothing done. After \
+      connecting to a Dew that started again, look again.
+      - `dew type` types at the caret, keeping what's there: clear a filled-in field first (`dew key cmd+a`, then type). \
+      It says whether the field took the text (accepted, unchanged, modified by the page, unverified). A date or time \
+      field takes its value as `2026-11-29` or `14:30`, never through its picker; a calendar's days have refs to click.
       4. Wait: \(wait)
       5. Check: `dew text`, `dew tab` (title and URL), or a screenshot.
       \(yourPages)
@@ -240,7 +249,8 @@ public enum DewAgentGuide {
 
       Use the `dew` command to drive the Dew browser (the person's own, running in the background; their sign-ins are \
       there).\(copies) The loop: `dew open <url> --wait`, \(look) `dew click @3 --wait`, `dew type "text" --into @2 --submit`, then check with `dew text` or \
-      `dew screenshot` (prints a PNG's path). Put `--wait` on the action that loads a page. `dew help` lists every \
+      `dew screenshot` (prints a PNG's path). Put `--wait` on the action that loads a page. Refs count up across pages and \
+      never restart at `@1`: use the numbers printed beside the controls, and look again when a command says `new page`. `dew help` lists every \
       command and `dew <command> --help` explains one. Exit statuses: \(exitStatuses(catalogue)). `dew connect` gives \
       each agent on this Mac Dew's skill.
 
@@ -254,7 +264,9 @@ public enum DewAgentGuide {
       Each tool is a command of the Dew browser, the person's own (their sign-ins are there; don't buy, send, post or \
       delete what they didn't ask for). The loop: open (args: [url], wait: true) → \(features.reader) (elements numbers \
       what can be clicked or typed into: @3) → click (args: ["@3"], wait: true when it loads a page) or type (args: \
-      [text], into: "@2") → text or screenshot to check. \(features.sessions ? "You work in your own chat in Dew's Agents, apart from the person's pages: open opens pages there, never switching the person's window (go on one of your pages takes the person to it: only when they asked to see it), and page tools work on your page in front unless given tab (a number from tabs, or an id from open with json: true). Until you have a page, reading tools read the person's page in front. " : "Page tools work on the active page unless given tab (a number from tabs, or an id from open with json: true). ")\
+      [text], into: "@2"; it types at the caret and says whether the field took it; a date field takes 2026-11-29) → text or screenshot to check. Refs count up across pages and never restart at @1: use the \
+      numbers printed beside the controls (firstRef in json is the lowest shown); when an answer says new page \
+      (newDocument), look again before using a number, and split a batch at a step that changes the page. \(features.sessions ? "You work in your own chat in Dew's Agents, apart from the person's pages: open opens pages there, never switching the person's window (go on one of your pages takes the person to it: only when they asked to see it), and page tools work on your page in front unless given tab (a number from tabs, or an id from open with json: true). Until you have a page, reading tools read the person's page in front. " : "Page tools work on the active page unless given tab (a number from tabs, or an id from open with json: true). ")\
       \(features.inPlace ? "The person's pages are theirs to change: a tool that would change one (click, type, key, press, select, scroll, js, navigate, reload) acts on a copy of it in your chat (same address and sign-ins) and says so with the copy's id; the person's page's id still reads theirs, so use the copy's id (or no tab) from then on, and look again before using @numbers. back and forward on their page are refused until you have a copy. in_place: true acts on the person's page itself: only when they asked you to work in that page, or the work needs what only it has (a half-filled form, a checkout step). " : "")\
       A page with an alert open does nothing until dialog answers it. \
       \(features.askPrompts ? "A page's permission (the camera, notifications…) only the person allows: dialog with args [\"ask\"] and the asking page's tab puts it to them, [\"deny\"] turns it down. " : "")\
