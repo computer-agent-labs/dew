@@ -1278,8 +1278,7 @@ final class Sidebar: NSView {
     var top = c.minY + 1 + (row ? Self.rowTopExtra : 0)
     if let addressBar {
       addressBar.wantsLayer = true
-      addressBar.layer?.cornerRadius = 9
-      addressBar.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.055).cgColor
+      addressBar.layer?.cornerRadius = Metrics.appCornerRadius
       addressBar.frame = CGRect(x: left, y: top, width: columnWidth, height: Metrics.topBarRowHeight + 6)
       top += addressBar.frame.height + 8
     }

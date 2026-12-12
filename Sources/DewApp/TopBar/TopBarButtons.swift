@@ -17,8 +17,8 @@ enum BarButtons {
   }
 
   static func panelTitle(_ app: AppState) -> String {
-    if !app.rightPanel.showing { return "Open right panel" }
-    return app.rightPanel.sideViewType == .assistant ? "Close Chat" : "Close right panel"
+    if !app.rightPanel.showing { return "Open side page" }
+    return app.rightPanel.sideViewType == .assistant ? "Close Chat" : "Close side page"
   }
 
   /// Whether a built-in's rule lets it show now, in either bar: downloads while there are some. Ask Dew always shows,

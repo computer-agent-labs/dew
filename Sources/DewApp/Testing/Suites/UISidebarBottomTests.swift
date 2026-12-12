@@ -69,6 +69,9 @@ extension UISuites {
         guard let bar = frame("topbar.titleBar") else { return false }
         return bar.width > Metrics.sidebarDefaultWidth && bar.minY > area.minY
       }
+      let returned = try await ctx.visibleControl("topbar.titleArea", in: w, "top bar address")
+      await E2EInput.click(at: CGPoint(x: returned.midX, y: returned.midY), in: w)
+      try await ctx.waitUntil("the restored top bar still edits the address", timeout: 3) { c.e2eIsCommandBarOpen }
     }
 
     // Clicks, and Esc only with the app in front (else what Esc runs): it runs in background mode too

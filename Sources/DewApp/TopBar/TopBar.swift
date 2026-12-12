@@ -690,7 +690,7 @@ final class TopBar: NSView {
     let pill = TitlePill(app: app, side: true)
     pill.onMinimumWidthChange = { [weak self] in self?.needsLayout = true }
     pill.isHidden = true
-    mainSegment.addSubview(pill, positioned: .above, relativeTo: mainPill)
+    mainSegment.insertControl(pill, positioned: .below, relativeTo: rightCluster)
     sidePill = pill
     return pill
   }
@@ -749,7 +749,7 @@ final class TopBar: NSView {
         mainPill.layer?.backgroundColor = nil
         mainPill.layer?.cornerRadius = 0
         addressSidebar?.addressBar = nil
-        mainSegment.addSubview(mainPill, positioned: .below, relativeTo: rightCluster)
+        mainSegment.insertControl(mainPill, positioned: .below, relativeTo: (sidePill as NSView?) ?? rightCluster)
       }
       mainPill.inSidebar = move
     }
@@ -819,7 +819,7 @@ final class TopBar: NSView {
   /// isn't being customized). Narrower than `wholeRowWidth`, what has no room hides, with no "…". Returns where the
   /// buttons end (the segment grows past `width` to keep them, `AtLeastWidthLayout`).
   static func placeSidebarRow(toggle: TopBarButton?, row: ButtonCluster, probe: NSView, x: CGFloat, rowTop: CGFloat,
-                              width: CGFloat?, bandRoom: CGFloat, put: (NSView, CGRect) -> Void) -> CGFloat {
+                              width: CGFloat?, bandRoom: CGFloat, navigation: Bool = false, put: (NSView, CGRect) -> Void) -> CGFloat {
     let rowHeight = Metrics.topBarRowHeight
     var end = x
     if let toggle {
@@ -835,7 +835,7 @@ final class TopBar: NSView {
       let rowX: CGFloat, rowWidth: CGFloat
       if let width {
         let room = width - Metrics.appMargin - end - leftRowGap
-        rowWidth = row.fit(room: max(0, room))
+        rowWidth = row.fit(room: sidebarButtonRoom(room, navigation: navigation))
         rowX = max(end + leftRowGap, width - Metrics.appMargin - rowWidth)
       } else {
         rowWidth = row.fit(room: bandRoom)
@@ -876,11 +876,18 @@ final class TopBar: NSView {
     }])
   }
 
+  /// Keep a slot for each navigation button before deciding whether the other buttons need to fold.
+  private static let navigationMinimum: CGFloat = 3 * 26
+  private static func sidebarButtonRoom(_ room: CGFloat, navigation: Bool) -> CGFloat {
+    let reserve = navigationMinimum + 4 - leftRowGap
+    return navigation && room >= reserve + Metrics.topBarButtonMaxWidth ? room - reserve : max(0, room)
+  }
+
   /// The right sidebar's header (docked column and floating panel): sidebar toggle at its left (`minX + rightToggleInset`,
   /// keeping the same 43 pt pitch from Side Page across the card/sidebar boundary) and Ask Dew's row at its right end
   /// (`minX + width - Metrics.appMargin`; 2026-12-07).
   static func placeRightSidebarHeader(toggle: TopBarButton, row: ButtonCluster, probe: NSView, minX: CGFloat, width: CGFloat,
-                                      rowTop: CGFloat, put: (NSView, CGRect) -> Void) {
+                                      rowTop: CGFloat, navigation: Bool = false, put: (NSView, CGRect) -> Void) {
     let rowHeight = Metrics.topBarRowHeight
     let toggleSize = buttonSize(toggle)
     let toggleX = minX + rightToggleInset
@@ -894,7 +901,7 @@ final class TopBar: NSView {
     if showsRow {
       let rightEdge = minX + width - Metrics.appMargin
       let room = rightEdge - toggleEnd - leftRowGap
-      let rowWidth = row.fit(room: max(0, room))
+      let rowWidth = row.fit(room: sidebarButtonRoom(room, navigation: navigation))
       let rowX = max(toggleEnd + leftRowGap, rightEdge - rowWidth)
       let nextFrame = CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight)
       let sizeChanged = abs(row.frame.width - nextFrame.width) > 0.5 || abs(row.frame.height - nextFrame.height) > 0.5
@@ -1087,7 +1094,8 @@ final class TopBar: NSView {
       sidebarRow.layoutMotion = layoutMotion
       rowEnd = Self.placeSidebarRow(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, x: x,
                                     rowTop: rowTop, width: geometry.topBarLeftSegmentWidth,
-                                    bandRoom: Self.bandRoom(savedWidth: s.savedSidebarWidth, fullScreen: s.fullScreen), put: put)
+                                    bandRoom: Self.bandRoom(savedWidth: s.savedSidebarWidth, fullScreen: s.fullScreen),
+                                    navigation: mainPill.inSidebar, put: put)
     }
 
     // Hidden sidebar: Ask Dew's pill right edge + 5 pt plate gap + 10.5 pt `<` inset = 16 pt exact visual group gap.
@@ -1133,15 +1141,15 @@ final class TopBar: NSView {
                           appearance: effectiveAppearance)
       sidebarRow.layoutMotion = layoutMotion
       Self.placeRightSidebarHeader(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: colMinX, width: width,
-                                   rowTop: rowTop, put: put)
+                                   rowTop: rowTop, navigation: mainPill.inSidebar, put: put)
     }
     // The navigation controls keep their history menus, loading state and keyboard actions in either column.
     let edge = onRight ? bounds.width : leftWidth
     let start = sidebarToggle.frame.maxX + 2
-    let end = sidebarRow.isHidden ? edge - Metrics.appMargin : sidebarRow.frame.minX - 2
+    let navEnd = sidebarRow.isHidden ? edge - Metrics.appMargin : sidebarRow.frame.minX - 2
     let nav = mainPill.sidebarNavigation
-    let room = min(114, end - start)
-    if mainPill.inSidebar, let host = sidebarToggle.superview, room >= 78, !sidebarToggle.isHidden,
+    let room = min(114, navEnd - start)
+    if mainPill.inSidebar, let host = sidebarToggle.superview, room >= Self.navigationMinimum, !sidebarToggle.isHidden,
        buttonsHome != .inline {
       if nav.superview !== host { host.addSubview(nav) }
       if nav.frame.width != room { mainPill.needsLayout = true }
@@ -1797,7 +1805,7 @@ enum DewAgentButton {
   static func toolTip(on button: TopBarButton, app: AppState) -> ToolTip {
     ToolTip(on: button, app: app) { [weak app, weak button] in
       guard let app else { return [] }
-      if app.rightPanel.showing && app.rightPanel.sideViewType == .assistant {
+      if app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant {
         return [DewToolTip("Close Chat")]
       }
       // On its key the words already say "Ask Dew": the tooltip invites a question instead (`TopBarDewAgentButton`).

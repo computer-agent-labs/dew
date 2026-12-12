@@ -1269,6 +1269,7 @@ final class TitlePill: NSView {
   override func layout() {
     super.layout()
     layoutRowClip()
+    if inSidebar { layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor }
     let s = shown
     guard s.tabID != nil else { return }
     let height = bounds.height
