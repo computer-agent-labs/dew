@@ -246,6 +246,9 @@ final class DewRecoveryCodeSuites: E2ESuiteProvider {
         try await ctx.waitUntil("its code saved", timeout: 30) { live.recoveryMade != nil }
         let accountID = try ctx.unwrap(sync.currentAccountID, "the account")
         ctx.onCleanup { app.defaults.removeObject(forKey: AppServices.joinPageOpenedKey(accountID)) }
+        // Two Not nows on the old key's card: they don't keep the new key's away.
+        app.recoveryNudgeNotNow()
+        app.recoveryNudgeNotNow()
 
         // 1. Settings › Account: Reset account.
         modals.present(.accountPreferences(.account))
@@ -272,7 +275,7 @@ final class DewRecoveryCodeSuites: E2ESuiteProvider {
           return live.accountKeyID != oldKey && live.hasHistoryKey && live.canMakeRecoveryCode
         }
         ctx.expect(live.recoveryMade == nil, "no code for the new key yet")
-        // 4. The nudge for the new key's code, and Settings' row.
+        // 4. The nudge for the new key's code (the old key's Not nows don't count for it), and Settings' row.
         _ = try await ctx.visibleControl("sidebar.recoveryNudge", in: w, "the nudge for the new key's code")
         await shoot("4-nudge")
         modals.present(.accountPreferences(.account))

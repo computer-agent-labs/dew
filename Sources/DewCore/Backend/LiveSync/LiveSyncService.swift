@@ -2586,11 +2586,12 @@ public final class LiveSyncService: LiveSyncTap {
   // MARK: iCloud Keychain's copy
 
   /// The account's key into iCloud Keychain, written (where missing) or replacing another key's, only once this launch
-  /// made it (or sent it again) or this launch's server answers confirmed it: a copy that isn't the account's heals.
+  /// made it (or sent it again) and the server has it, or this launch's server answers confirmed it (a sync caught up in
+  /// the account's epoch, or the server taking a Reset account's new key): a copy that isn't the account's heals.
   /// Never from saved state alone: a relaunched Mac whose account was deleted elsewhere (its copy deleted, the server
   /// refusing it) doesn't write its key back. Done once per key a launch.
-  private func copyKeyToICloudIfDue() {
-    guard sealsRecords, let key = historyKey, iCloudCopy != key.id, let accountID, let keyStore,
+  private func copyKeyToICloudIfDue(resetTook: Bool = false) {
+    guard sealsRecords || resetTook, let key = historyKey, iCloudCopy != key.id, let accountID, let keyStore,
           keyMadeHere == key.id || keyConfirmedThisLaunch == key.id else { return }
     do {
       let there = try keyStore.loadSynced(account: accountID.uuidString)
@@ -2955,6 +2956,12 @@ public final class LiveSyncService: LiveSyncTap {
       }
       resettingAccount(done: false)
       throw error
+    }
+    // The server took the new key with the reset: iCloud Keychain's copy goes now, not at this Mac's next sync, so the
+    // other Macs on the Apple Account get in even if this one never syncs again.
+    if let made {
+      keyConfirmedThisLaunch = made.id
+      copyKeyToICloudIfDue(resetTook: true)
     }
   }
 

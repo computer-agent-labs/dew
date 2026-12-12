@@ -1590,6 +1590,55 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertEqual(server.readableSealedValues(), [])
   }
 
+  /// A Reset account with a new key writes it to iCloud Keychain as soon as the server takes it, not at that Mac's next
+  /// sync: another Mac on the Apple Account gets in even if it never syncs again.
+  func testANewKeysResetGoesToICloudKeychainAtOnce() async throws {
+    let cloud = MemoryICloudKeychain()
+    withICloud(cloud)
+    try await a.start()
+    try await rounds(a)
+    try await b.start()
+    try await rounds(b)
+    let old = try XCTUnwrap(a.live.accountKeyID)
+    XCTAssertEqual(cloud.load(account)?.id, old)
+
+    try await a.live.resetAccount(newKey: true)
+    // A doesn't sync again.
+    let new = try XCTUnwrap(keysA.load(account: account))
+    XCTAssertNotEqual(new.id, old)
+    XCTAssertEqual(cloud.load(account)?.id, new.id, "in iCloud Keychain with the reset")
+
+    Fixture.workspace("B's after", in: b.library)
+    try await rounds(b)
+    XCTAssertFalse(b.live.needsHistoryKey, "B took it, with no Allow and no code")
+    XCTAssertEqual(try keysB.load(account: account)?.id, new.id)
+    XCTAssertTrue(server.rows(LiveSyncRecords.workspace).contains { self.isSealed($0.fields["title"]) }, "B's changes went up, sealed")
+  }
+
+  /// The recovery code card's Not nows count for the key: two for the old key don't keep the card away from a new one
+  /// (Reset account with a new key), which has no code yet. Not nows counted for the account by an earlier version count
+  /// for the key it has.
+  func testTheRecoveryCodeCardsNotNowsCountPerKey() async throws {
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: "nudge-\(UUID().uuidString)"))
+    try await a.start()
+    try await rounds(a)
+    let accountID = try XCTUnwrap(a.live.syncedAccountID)
+    XCTAssertTrue(RecoveryCodeNudge.shows(live: a.live, defaults: defaults))
+    RecoveryCodeNudge.notNow(live: a.live, defaults: defaults)
+    RecoveryCodeNudge.notNow(live: a.live, defaults: defaults)
+    XCTAssertFalse(RecoveryCodeNudge.shows(live: a.live, defaults: defaults), "never after two")
+
+    try await a.live.resetAccount(newKey: true)
+    try await rounds(a)
+    XCTAssertTrue(a.live.canMakeRecoveryCode)
+    XCTAssertTrue(RecoveryCodeNudge.shows(live: a.live, defaults: defaults), "the new key's card")
+
+    // An earlier version's two Not nows, counted for the account: they count for its key.
+    defaults.set(2, forKey: "sync.recoveryNudge.dismissals.\(accountID.uuidString)")
+    defaults.set(Date().timeIntervalSince1970, forKey: "sync.recoveryNudge.lastDismissed.\(accountID.uuidString)")
+    XCTAssertFalse(RecoveryCodeNudge.shows(live: a.live, defaults: defaults), "carried over to the key")
+  }
+
   /// A Reset account with a new key that never reached the server (offline, or Dew quit while it was on its way) changes
   /// nothing: the old key is this Mac's again, at once or once the account is seen to still name it.
   func testANewKeysResetThatNeverReachedTheServerLeavesTheOldKey() async throws {
