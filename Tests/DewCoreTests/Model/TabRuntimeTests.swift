@@ -1301,6 +1301,7 @@ final class TabRuntimeTests: XCTestCase {
 
   /// What agents reach as pages of their own (`dew tabs`, `--tab popup-<id>`): a page's Peek, then its pop-ups, each with
   /// its opener; by its browser's id; none once closed; kept as a page, its browser is that page's, which its ref then finds.
+  /// A question the app asks for a browser by its id (`asker`, Dew's passkey store's Touch ID card) goes over the same page.
   func testAgentsReachAPagesPeekAndPopupUntilClosedOrKept() async throws {
     let source = pinnedTab("https://roadmap.test")
     mock(source).simulateWindowOpen(url: URL(string: "https://accounts.test")!, disposition: .newPopup,
@@ -1315,6 +1316,11 @@ final class TabRuntimeTests: XCTestCase {
     let peek = try XCTUnwrap(listed.first), popup = try XCTUnwrap(listed.last)
     XCTAssertTrue(runtime.agentPopup(popup.id)?.handle === popup.handle)
     XCTAssertNil(runtime.tab(forBrowser: popup.id), "a pop-up is no page")
+    XCTAssertTrue(runtime.asker(forBrowser: mock(source).id)?.tab === source, "the page asks for itself")
+    for opened in [peek, popup] {
+      let asker = try XCTUnwrap(runtime.asker(forBrowser: opened.id), "isPeek \(opened.isPeek)")
+      XCTAssertTrue(asker.tab === source && asker.browser === opened.handle, "isPeek \(opened.isPeek): over its page, asking itself")
+    }
     XCTAssertTrue(popup.openedVia.isEmpty, "the page's own pop-up: nothing between")
     // A pop-up the Peek's page opens acts for the Peek too: its chain has the Peek.
     (peek.handle as! MockBrowserHandle).simulateWindowOpen(url: URL(string: "https://pay.test")!, disposition: .newPopup,
@@ -1327,9 +1333,22 @@ final class TabRuntimeTests: XCTestCase {
     let kept = try XCTUnwrap(runtime.adoptPopup(peek.handle, inSide: false, asChildOf: source))
     XCTAssertNil(runtime.agentPopup(peek.id), "kept: not a pop-up any more")
     XCTAssertTrue(runtime.tab(forBrowser: peek.id) === kept, "its browser is the page it became")
+    XCTAssertTrue(runtime.asker(forBrowser: peek.id)?.tab === kept, "kept: it asks for itself")
     (popup.handle as! MockBrowserHandle).simulateWindowClose()
     XCTAssertNil(runtime.agentPopup(popup.id), "closed")
+    XCTAssertNil(runtime.asker(forBrowser: popup.id), "closed: no one asks")
     XCTAssertTrue(runtime.agentPopups(of: source).isEmpty)
+    // A link's Peek is registered before Chromium makes its browser, under its handle's id from then; the engine asks by
+    // the browser's own id.
+    let wiki = pinnedTab("https://wiki.test")
+    mock(wiki).simulateWindowOpen(url: URL(string: "https://docs.test")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let linkPeek = try XCTUnwrap(runtime.popupHandle(for: wiki) as? MockBrowserHandle)
+    let registered = linkPeek.id
+    linkPeek.simulateIdentifierDetached()
+    XCTAssertNotEqual(linkPeek.id, registered)
+    let late = try XCTUnwrap(runtime.asker(forBrowser: linkPeek.id), "by the browser's own id")
+    XCTAssertTrue(late.tab === wiki && late.browser === linkPeek, "over its page, asking itself")
   }
 
   func testAPeekSentToTheSideIsNoLongerAPeekAndClosingItselfDismissesIt() async throws {

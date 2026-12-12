@@ -121,11 +121,13 @@ extension UISuites {
     // Touch ID in Dew's passkey card (docs/passkeys-dew-store.md, "UI"). First step: Dew's save card and the sign-in
     // card for one of Dew's passkeys show the glyph instead of Save / Continue; a touch is that yes, approved for this
     // request alone (`PasskeyPreApprovals`): the store's question for it takes the touch once, any other question gets
-    // the sheet. A pick among several of Dew's passkeys asks in the card when the store's question comes. Stand-ins for
+    // the sheet. A pick among several of Dew's passkeys asks in the card when the store's question comes. A sign-in no
+    // card showed (a pick in the field's list, a request naming a passkey) asks in Dew's card of its own over its page;
+    // a page Dew doesn't show, or no Touch ID, gets the sheet. Stand-ins for
     // Chromium's request and the store's question (any engine); E2E has no sensor, so the scripted authenticator answers
     // each wait (`ScriptedTouchIDAuthenticator`) and stands in for the store's sheet (`ScriptedPasskeySheet`).
-    s.test("prompts: Dew's passkey card asks for Touch ID in itself: on the first step, a touch approves its own request once; a pick, Use password, a failed touch, Cancel (stand-ins)",
-           timeout: 150, requires: [.shellDriver, .fixtures]) { ctx in
+    s.test("prompts: Dew's passkey card asks for Touch ID in itself: on the first step, a touch approves its own request once; a pick, Use password, a failed touch, Cancel, and a sign-in no card showed (stand-ins)",
+           timeout: 210, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
@@ -347,6 +349,83 @@ extension UISuites {
         ctx.expect(passwords.passkeyCards.approvals.isEmpty, "nothing approved")
         sheet.holds = false
       }
+
+      // A sign-in no card of Chromium's showed (a pick in the list under the field, a request naming a passkey on this
+      // Mac): the store's question comes from the page's own browser and asks in Dew's card over the page, not with the
+      // sheet. A question from a browser Dew shows no page for (4242 above) still gets the sheet.
+      let asking = try ctx.unwrap(app.runtime.browser(forTabID: tabID)?.id, "the page's browser")
+      @MainActor func storeQuestionWaits() async throws -> Int {
+        try await ctx.waitUntil("the card over the page", timeout: 3) { shown("modal.passkey.step.selectPriorityMechanism") }
+        try await ctx.waitUntil("the glyph waits", timeout: 5) { touchID.current?.isWaiting == true }
+        ctx.expect(shown("modal.passkey.touchID") && shown("modal.passkey.usePassword"), "the glyph and Use password")
+        ctx.expect(!shown("modal.passkey.button.Continue") && !shown("modal.passkey.button.Other Ways"),
+                   "no Continue (the touch is it) and no other way")
+        ctx.expect(shown("modal.passkey.button.Cancel"), "Cancel")
+        return touchID.started
+      }
+
+      try await ctx.step("a pick in the field's list: Dew's card asks over the page, a touch signs in with no sheet") {
+        let sheets = touchID.sheetReasons.count
+        passwords.controller.setPasskeyRequest(tabID: tabID, passkeys: [
+          .init(credentialID: Data([1]), rpID: site, userName: octocat, displayName: "The Octocat"),
+        ], otherDevice: true)
+        let b = try await ctx.readyBrowser(d, w, tree["p"])
+        try await clickInPage(ctx, b, w, "document.getElementById('username')")
+        try await ctx.waitUntil("the list shows the passkey", timeout: 5) { passwords.controller.suggestions[tabID]?.visible == true }
+        await ctx.sleep(0.4)
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "passkey-store-question-list", always: true)
+        // The pick: the list goes, Chromium hands the request to the store, which asks.
+        passwords.controller.endPasskeyRequest(tabID: tabID)
+        passwords.controller.hide(tabID: tabID)
+        let asked = store(nil, create: false, from: asking)
+        _ = try await storeQuestionWaits()
+        await ctx.sleep(0.5)
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "passkey-store-question-card", always: true)
+        touchID.touch(recognised: true)
+        let ok = await asked.value
+        ctx.expect(ok, "the touch is the sign-in's yes (UV)")
+        ctx.expectEqual(touchID.sheetReasons.count, sheets, "no sheet")
+        passwords.passkeyCards.answered(rpID: site, browser: asking, status: .ok)
+        try await ctx.waitUntil("Signed in", timeout: 3) { shown("modal.passkey.done") }
+        try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
+      }
+
+      try await ctx.step("the store's card: Use password's sheet answers; Cancel and the store giving up answer no; no Touch ID asks with the sheet and no card") {
+        let sheets = touchID.sheetReasons.count
+        let password = store(nil, create: false, from: asking)
+        _ = try await storeQuestionWaits()
+        try await press("modal.passkey.usePassword")
+        let viaSheet = await password.value
+        ctx.expect(viaSheet, "the sheet's yes")
+        ctx.expectEqual(touchID.sheetReasons.last, "sign in to localhost as \(octocat)", "the sheet asked with the store's words")
+        ctx.expectEqual(touchID.sheetReasons.count, sheets + 1, "once")
+        passwords.passkeyCards.answered(rpID: site, browser: asking, status: .ok)
+        try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
+
+        // Several of Dew's passkeys could answer (no account): the same card.
+        let canceled = store(nil, create: false, account: nil, from: asking)
+        _ = try await storeQuestionWaits()
+        let wait = try ctx.unwrap(touchID.current, "the wait")
+        try await press("modal.passkey.button.Cancel")
+        let no = await canceled.value
+        ctx.expect(!no, "Cancel is no")
+        try await ctx.waitUntil("the wait ended and the card went", timeout: 5) { !wait.isWaiting && app.cards.top == nil }
+
+        let abandoned = store(nil, create: false, from: asking)
+        _ = try await storeQuestionWaits()
+        abandoned.cancel()
+        let gaveUp = await abandoned.value
+        ctx.expect(!gaveUp, "the store stopped waiting: no")
+        try await ctx.waitUntil("the card goes with it", timeout: 5) { app.cards.top == nil && !PasskeyModal.holdsAny }
+        ctx.expectEqual(touchID.sheetReasons.count, sheets + 1, "no sheet for either")
+
+        touchID.available = false
+        let noTouchID = await store(nil, create: false, from: asking).value
+        ctx.expect(noTouchID, "the sheet's yes")
+        ctx.expectEqual(touchID.sheetReasons.count, sheets + 2, "the sheet asked")
+        ctx.expect(app.cards.top == nil, "no card")
+        touchID.available = true
+      }
     }
 
     s.test("prompts: Dew's own passkey store: a site creates a passkey, signs in from the card and the field's list, and checks each (patch 0067)",
@@ -520,9 +599,10 @@ extension UISuites {
 
     // The same with Chromium's own request (patch 0067): the glyph on Dew's save card, a touch, then Chromium closes its
     // dialog and the store takes the touch for that request: saved with UV, and the card goes; signing in, Use password
-    // asks with the store's sheet: signed in with UV.
-    s.test("prompts: Dew's passkey card asks for Touch ID in itself with Chromium's request; a touch saves and Use password signs in, both verified (patch 0067)",
-           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+    // asks with the store's sheet: signed in with UV. A pick in the list under the field has no card of Chromium's: the
+    // store's question finds the page by the engine's own browser id and asks in Dew's card over it; a touch signs in.
+    s.test("prompts: Dew's passkey card asks for Touch ID in itself with Chromium's request; a touch saves, Use password signs in, and a pick in the field's list asks in Dew's card, all verified (patch 0067)",
+           timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       if DewEngineBootstrap.diagnostics(ctx.engine)["passkeyStore"] as? Bool != true {
         try ctx.envBlocked("this engine has no Chromium patch 0067 (Dew's own passkey store)")
       }
@@ -547,6 +627,7 @@ extension UISuites {
       let tree = try await ctx.workspace(d, "Passkey Touch ID engine", tree: [("p", [])], urls: [try ctx.unwrap(page.url, "localhost URL")])
       try await ctx.clickRow(d, w, tree["p"])
       let b = try await ctx.readyBrowser(d, w, tree["p"])
+      let tabID = try ctx.unwrap(app.activeTabID, "the page's tab")
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
       @MainActor func press(_ id: String) async throws {
         let f = try await ctx.visibleControl(id, in: w, id)
@@ -584,6 +665,28 @@ extension UISuites {
         let r = try await ctx.waitForJS(b, "window.__result.get", timeout: 15)
         ctx.expect(r["ok"].bool == true && r["uv"].bool == true, "signed in, verified", r.brief())
         ctx.expectEqual(touchID.sheetReasons, ["sign in to localhost as octocat@example.com"], "the sheet asked once")
+        try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
+      }
+
+      try await ctx.step("a pick in the field's list: Dew's card over the page waits for Touch ID; a touch signs in with UV, no sheet") {
+        let before = touchID.started, sheets = touchID.sheetReasons.count
+        _ = try await ctx.js(b, "(document.getElementById('conditional').click(), true)", userGesture: true)
+        try await ctx.waitUntil("the page's autofill request reaches Dew", timeout: 10) {
+          passwords.controller.passkeyRequests[tabID]?.passkeys.count == 1
+        }
+        try await clickInPage(ctx, b, w, "document.getElementById('username')")
+        try await ctx.waitUntil("the list shows the passkey", timeout: 5) {
+          passwords.controller.suggestions[tabID]?.visible == true && passwords.controller.suggestions[tabID]?.passkeys.count == 1
+        }
+        passwords.controller.selectRow(tabID: tabID, index: 0)
+        try await ctx.waitUntil("Dew's card for the store's question", timeout: 10) { shown("modal.passkey.step.selectPriorityMechanism") }
+        try await ctx.waitUntil("a Touch ID wait in the card", timeout: 10) { touchID.started > before && touchID.current?.isWaiting == true }
+        ctx.expect(touchID.sheetReasons.count == sheets, "no sheet while the card asks", "\(touchID.sheetReasons)")
+        touchID.touch(recognised: true)
+        let r = try await ctx.waitForJS(b, "window.__result.conditional", timeout: 15)
+        ctx.expect(r["ok"].bool == true && r["uv"].bool == true && r["sameCredential"].bool == true && r["verified"].bool == true,
+                   "signed in from the list, verified", r.brief())
+        ctx.expectEqual(touchID.sheetReasons.count, sheets, "still no sheet")
         try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
       }
     }

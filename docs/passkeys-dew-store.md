@@ -73,9 +73,9 @@ passkey autofill in the page.
 - **Touch ID** (`LocalPasskeyVerifier`, LAContext `.deviceOwnerAuthentication`: Touch ID, an Apple Watch or the Mac's
   password) before every create and sign-in: "Dew wants to save a passkey for github.com" / "…sign in to github.com",
   "…sign in to github.com as octocat" when one passkey answers (the site's account name as plain words on one line,
-  `PasskeyService.sheetName`). A sign-in whose request names a passkey on this Mac skips Chromium's steps (Chromium
-  leaves the confirmation to the authenticator's Touch ID), so this sheet is its one prompt; an empty allow list shows
-  Dew's account card first. A Mac that can't verify the person goes on with UV 0 where the site allows it and refuses
+  `PasskeyService.sheetName`). Where Touch ID can answer in Dew's view, Dew's passkey card asks instead (below, UI):
+  this sheet is then only its Use Password and what happens when Touch ID gives up, and the way on a Mac where Touch ID
+  can't answer there. A Mac that can't verify the person goes on with UV 0 where the site allows it and refuses
   where it requires UV. Only E2E runs answer without asking (`AllowingPasskeyVerifier`); a copy with another bundle id
   keeps the in-memory store but asks as a release build does.
 
@@ -109,7 +109,8 @@ use. No per-item biometric access control either: that makes items this-device-o
   Saved in Dew. You sign in with Touch ID." (+ "It stays in Dew after you close this workspace." in a private one).
   Save, Other Ways, Cancel. Then Touch ID, then "Passkey saved". Where Touch ID can answer in Dew's view, the card's
   first step has a Touch ID strip instead of Save ("octocat · Saved in Dew."; the strip: the system's glyph, "Save with
-  Touch ID", Use Password; then Cancel and Other Ways): the touch is the Save, kept for that request alone until the
+  Touch ID", Use Password, which goes under the words ("Or use password") when they don't both fit; then Cancel and
+  Other Ways): the touch is the Save, kept for that request alone until the
   store takes it; the sign-in card for one of Dew's passkeys does the same for Continue ("As octocat.", "Sign in with
   Touch ID"), and a pick among several asks in the card (the pre-approval: `PasskeyPreApprovals`, one use, that page,
   site, kind and account, 5 s). A create the site doesn't steer to a phone or a security key (its attachment or hints) starts here, never on a phone's QR code: with the store on, 0067 turns off
@@ -118,12 +119,22 @@ use. No per-item biometric access control either: that makes items this-device-o
   lists Dew first, then a phone and a security key.
 - **Sign in (modal):** Dew's passkeys are the card's rows, first (subtitle "Dew"), under "Sign in to github.com / Choose a
   passkey, or another way."; one passkey: "As octocat? Dew asks for Touch ID." with Continue.
+- **Sign in with no card of Chromium's:** a request that names a passkey on this Mac (the site sends `allowCredentials`,
+  usually after a username) skips Chromium's steps (Chromium leaves the confirmation to the authenticator's Touch ID),
+  and so does a pick in Dew's list under the field. Where Touch ID can answer in Dew's view, the store's question then
+  shows as Dew's card of its own over the asking page (`StorePasskeyQuestion`, found by 0067's `browserId`: the page,
+  or the Peek or pop-up it shows over): the one-passkey sign-in card ("Sign in to github.com", "As octocat.", or "With
+  one of your passkeys in Dew." when several could answer), its Touch ID strip the Continue, Cancel the only other way.
+  A touch signs in ("Signed in"); Use Password asks with the sheet; Cancel, Esc and leaving the page are no, as the
+  sheet's Cancel was; the page giving up takes the card down. With no Touch ID in Dew's view, or a page Dew doesn't
+  show, the sheet asks as before. A Dew Agent job's page that no window shows is turned down instead, as Chromium's
+  cards are there, and Dew Agent asks the person to sign in on that page.
 - **Excluded / Touch ID canceled:** "Already saved in Dew" / "Not signed in · Touch ID was canceled." (the steps
   Chromium shares with security keys, told apart by the store's last answer to that page,
   `PasskeyService.recentStatus`).
 - **Autofill:** Dew's list under the sign-in field (`FieldSuggestions`): the
   page's passkeys first ("octocat · Passkey for github.com"), then "Use a phone or security key", then the logins. A
-  pick: Touch ID, and the page signs in. Only Dew's and Apple Passwords' passkeys are listed. Known limit: a password
+  pick: Touch ID in Dew's card (above), and the page signs in. Only Dew's and Apple Passwords' passkeys are listed. Known limit: a password
   manager extension that answers passkeys itself (1Password, Bitwarden) replaces the page's `navigator.credentials`,
   so it takes the site's request, autofill and button alike, before Chromium (and Dew's store) sees it.
 - **Settings › Passwords:** a "Passkeys" section under the logins (same search; read once per change and at each

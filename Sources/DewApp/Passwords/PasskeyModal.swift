@@ -24,6 +24,9 @@ enum PasskeyModalView {
 ///   its Save / Continue, and the store's question for that request takes the approval once instead of asking again.
 /// - A pick of one of Dew's passkeys among several: the card stays up when Chromium hands the request to Dew's store,
 ///   as its Touch ID step, and the store's question for this page and site is asked there (`CardPasskeyVerifier`).
+/// - A sign-in no card of Chromium's showed (a pick in the list under a field, a request naming a passkey on this Mac):
+///   the store's own question (`StorePasskeyQuestion`) shows as the one-passkey sign-in card, Cancel its only other
+///   way, and its touch answers the store.
 /// Either way the card holds itself past Chromium's close, then says "Passkey saved" / "Signed in" for a moment when the
 /// store answered the page.
 @MainActor
@@ -115,7 +118,9 @@ final class PasskeyModal: SizedModal {
       return PasskeyCard(icon: step.icon, title: step.title, text: step.text,
                          buttons: step.approved ? [] : [PasskeyCard.Button("Cancel", .cancel, .cancel)])
     }
-    let base = PasskeyCard.card(for: state, succeeded: succeeded, dew: PasskeyService.recentStatus(for: state.rpID, browser: request.browser))
+    var base = PasskeyCard.card(for: state, succeeded: succeeded, dew: PasskeyService.recentStatus(for: state.rpID, browser: request.browser))
+    // The store's own question has no other way: Chromium already sent the request to the store.
+    if request is StorePasskeyQuestion { base.buttons.removeAll { $0.action == .startOver } }
     guard let first = firstStep else { return base }
     // The touch is the card's Save / Continue; its other ways and Cancel stay.
     return PasskeyCard(icon: base.icon, title: base.title, text: first.text, buttons: base.buttons.filter { $0.action != first.action })
@@ -172,6 +177,11 @@ final class PasskeyModal: SizedModal {
     case .selectPriorityMechanism where !state.isCreate:
       guard let i = state.priorityMechanism, state.mechanisms.indices.contains(i), state.mechanisms[i].isDewPasskey else { return nil }
       let account = Self.account(state.mechanisms[i])
+      if let question = request as? StorePasskeyQuestion {
+        // The store's words for macOS's sheet (the account as plain words); several passkeys: no account.
+        return FirstStep(text: account.isEmpty ? "With one of your passkeys in Dew." : "As \(PasskeyCard.literal(account)).",
+                         action: .priorityConfirm, isCreate: false, account: account, reason: question.reason)
+      }
       guard !account.isEmpty else { return nil }
       return FirstStep(text: "As \(PasskeyCard.literal(account)).", action: .priorityConfirm, isCreate: false,
                        account: account, reason: "sign in to \(site) as \(account)")
@@ -201,7 +211,13 @@ final class PasskeyModal: SizedModal {
         self.onDismiss()
         return
       }
-      passwords.passkeyCards.approve(self, rpID: self.state.rpID, browser: browser, isCreate: first.isCreate, account: first.account)
+      if let question = self.request as? StorePasskeyQuestion {
+        // The store's own question: the touch is its answer, and the store's answer to this page is this card's.
+        question.verifiedInCard = true
+        passwords.passkeyCards.answering(self, rpID: self.state.rpID, browser: browser)
+      } else {
+        passwords.passkeyCards.approve(self, rpID: self.state.rpID, browser: browser, isCreate: first.isCreate, account: first.account)
+      }
       let shown = self.card
       self.enter(TouchStep(icon: shown.icon, title: shown.title, text: first.text, isCreate: first.isCreate, from: self.state.step,
                            approved: true))
@@ -560,7 +576,7 @@ final class PasskeyModal: SizedModal {
 
     /// The content's own part's height (`content(_:)`) at a width.
     private func partHeight(width: CGFloat) -> CGFloat {
-      if let touch { return touch.height }
+      if let touch { return touch.height(width: width) }
       switch shown {
       case .none: return 0
       case .qr(_, let securityKey): return qrSide(width) + (securityKey ? 12 + keyLineHeight : 0)
@@ -590,8 +606,9 @@ final class PasskeyModal: SizedModal {
       let w = bounds.width
       var y: CGFloat = 0
       if let touch {
-        touch.frame = CGRect(x: 0, y: 0, width: w, height: touch.height)
-        y = touch.height
+        let h = touch.height(width: w)
+        touch.frame = CGRect(x: 0, y: 0, width: w, height: h)
+        y = h
       }
       // The Touch ID step's part stands in for the step's content.
       switch touch == nil ? shown : .none {

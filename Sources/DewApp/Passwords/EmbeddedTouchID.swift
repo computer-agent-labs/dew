@@ -287,7 +287,8 @@ final class TouchIDWait {
 /// Touch ID inside one of Dew's sign-in cards (Dew's passkey card, Dew Agent's sign-in card), as the card's yes: a strip
 /// carved into the card (`AgentInsetCardWell`, design rule G5), the system's glyph (32 pt) at its leading edge, then
 /// what the touch does ("Save with Touch ID") and the password way: a quiet "Use Password" at the strip's trailing end,
-/// or under the words in a narrow card ("Or use password"). `ask` answers true for a recognised finger; the password
+/// or under the words in a narrow card ("Or use password"), and in a card whose strip is too narrow for the words and
+/// "Use Password" side by side, so the words are never cut short. `ask` answers true for a recognised finger; the password
 /// way, or Touch ID giving up or unavailable, asks with the system's sheet at once (Touch ID, Apple Watch or the Mac's
 /// password) and answers with it; `cancel` answers false; `release` answers nil (the question goes on, asked
 /// elsewhere). Waits only as `TouchIDWait` lets it (Dew in front, the card's window uncovered).
@@ -295,17 +296,28 @@ final class TouchIDWait {
 final class TouchIDCardPart: NSView, CornerPart {
   /// The password way at the strip's trailing end, or under the words (a narrow card).
   enum PasswordPlacement { case trailing, below }
-  private let placement: PasswordPlacement
+  /// The card's choice: `.trailing` goes under the words at a width where both don't fit (`placement(width:)`).
+  private let preferred: PasswordPlacement
+  /// The placement shown now (its link is the one in the strip).
+  private var placement: PasswordPlacement
   /// The part came into a window (true) or left it (false).
   var onShown: ((Bool) -> Void)?
   private let well: AgentInsetCardWell
   private let label = Label(labelWithString: "")
-  private let link: ModalTextButton
+  /// The password way: `trailingLink` at the strip's end, `belowLink` under the words; only the placement's own shows.
+  private let trailingLink: ModalTextButton
+  private let belowLink: ModalTextButton
+  /// `belowLink`'s words and font, for lining its ink up under the title's.
+  private let belowWords: String
+  private let belowFont: NSFont
+  private var link: ModalTextButton { placement == .below ? belowLink : trailingLink }
+  private let id: String
   /// What the touch does ("Save with Touch ID").
   var title: String {
     get { label.stringValue }
     set {
       label.stringValue = newValue
+      showPlacement(placement(width: bounds.width))
       needsLayout = true
     }
   }
@@ -340,11 +352,19 @@ final class TouchIDCardPart: NSView, CornerPart {
   /// The system's sheet went up (true) or came down (false): what else the card offers waits meanwhile.
   var onSheet: ((Bool) -> Void)?
 
-  /// `id`: the card's anchor; the part is `<id>.touchID`, its password way `<id>.usePassword`.
-  init(app: AppState, id: String, title: String, password: String = "Use Password", placement: PasswordPlacement = .trailing) {
+  /// `id`: the card's anchor; the part is `<id>.touchID`, its password way `<id>.usePassword`. `password`: the
+  /// trailing way's words ("Use Password"); under the words it reads "Or use password" (`below`), as in a narrow card.
+  init(app: AppState, id: String, title: String, password: String = "Use Password", below: String = "Or use password",
+       placement: PasswordPlacement = .trailing) {
+    self.id = id
+    preferred = placement
     self.placement = placement
     well = AgentInsetCardWell(app: app)
-    link = ModalTextButton(title: password, symbol: nil, spacing: 0, font: DewType.font(placement == .below ? 12 : 13))
+    trailingLink = ModalTextButton(title: password, symbol: nil, spacing: 0, font: DewType.font(13))
+    let font = DewType.font(12)
+    belowWords = below
+    belowFont = font
+    belowLink = ModalTextButton(title: below, symbol: nil, spacing: 0, font: font)
     super.init(frame: .zero)
     addSubview(well)
     DewType.track(label, 13, weight: .semibold)
@@ -352,10 +372,14 @@ final class TouchIDCardPart: NSView, CornerPart {
     label.lineBreakMode = .byTruncatingTail
     label.stringValue = title
     addSubview(label)
-    link.action = { [weak self] in self?.askWithSheet() }
-    link.setAccessibilityIdentifier("\(id).usePassword")
+    for way in [trailingLink, belowLink] {
+      way.action = { [weak self] in self?.askWithSheet() }
+      way.setAccessibilityIdentifier("\(id).usePassword")
+      addSubview(way)
+    }
+    trailingLink.isHidden = placement == .below
+    belowLink.isHidden = placement != .below
     ViewAnchors.tag(link, "\(id).usePassword")
-    addSubview(link)
     ViewAnchors.tag(self, "\(id).touchID")
     showLink()
     showGlyph()
@@ -367,12 +391,43 @@ final class TouchIDCardPart: NSView, CornerPart {
   override var isFlipped: Bool { true }
 
   /// 10 pt above and below the glyph, or the words beside it when they're taller.
-  var height: CGFloat {
-    let words = ceil(label.intrinsicContentSize.height) + (placement == .below ? 2 + link.fittingSize.height : 0)
+  var height: CGFloat { height(placement) }
+  func height(width: CGFloat) -> CGFloat { height(placement(width: width)) }
+  private func height(_ placement: PasswordPlacement) -> CGFloat {
+    let words = ceil(label.intrinsicContentSize.height) + (placement == .below ? 2 + belowLink.fittingSize.height : 0)
     return 20 + max(TouchIDGlyph.size(for: .small), words)
   }
-  func height(width: CGFloat) -> CGFloat { height }
+
+  /// Where the password way goes at `width`: the card's choice, or under the words when the words and the trailing way
+  /// don't both fit beside the glyph.
+  func placement(width: CGFloat) -> PasswordPlacement {
+    guard preferred == .trailing, width > 0 else { return preferred }
+    let needed = 12 + TouchIDGlyph.size(for: .small) + 10 + ceil(label.intrinsicContentSize.width) + 8
+      + trailingLink.fittingSize.width + 12
+    return width >= needed ? .trailing : .below
+  }
+
+  /// Shows `placement`'s password way (its link takes the anchor).
+  private func showPlacement(_ new: PasswordPlacement) {
+    guard new != placement else { return }
+    ViewAnchors.untag(link, id: "\(id).usePassword")
+    placement = new
+    trailingLink.isHidden = new == .below
+    belowLink.isHidden = new != .below
+    ViewAnchors.tag(link, "\(id).usePassword")
+    showLink()
+  }
   override var fittingSize: NSSize { NSSize(width: 240, height: height) }
+
+  /// How far in from where `text`'s words start its first letter's ink begins in `font` (the glyph's left side
+  /// bearing): 0 without one.
+  private static func inkInset(_ text: String, _ font: NSFont?) -> CGFloat {
+    guard let font, let first = text.first else { return 0 }
+    var units = Array(String(first).utf16)
+    var glyphs = [CGGlyph](repeating: 0, count: units.count)
+    guard CTFontGetGlyphsForCharacters(font, &units, &glyphs, units.count) else { return 0 }
+    return CTFontGetBoundingRectsForGlyphs(font, .horizontal, glyphs, nil, 1).minX
+  }
   /// A touch is being waited for or the sheet asks: the card's question is open.
   var isAsking: Bool { continuation != nil }
   var isWaiting: Bool { wait.isWaiting }
@@ -446,7 +501,7 @@ final class TouchIDCardPart: NSView, CornerPart {
 
   /// The password way: full ink while the card asks, dimmed outside an ask or while the sheet shows.
   private func showLink() {
-    link.alphaValue = continuation != nil && !sheetShows ? 1 : 0.5
+    for way in [trailingLink, belowLink] { way.alphaValue = continuation != nil && !sheetShows ? 1 : 0.5 }
   }
 
   private func showGlyph() {
@@ -481,6 +536,7 @@ final class TouchIDCardPart: NSView, CornerPart {
 
   override func layout() {
     super.layout()
+    showPlacement(placement(width: bounds.width))
     well.frame = bounds
     let g = TouchIDGlyph.size(for: .small)
     shown?.frame = CGRect(x: 12, y: ((bounds.height - g) / 2).rounded(), width: g, height: g)
@@ -495,10 +551,12 @@ final class TouchIDCardPart: NSView, CornerPart {
       let stack = t + 2 + l.height
       let top = ((bounds.height - stack) / 2).rounded()
       label.frame = CGRect(x: x, y: top, width: max(0, bounds.width - 12 - x), height: t)
-      // One leading edge for the two lines, on their ink (design rule S5): the title's text sits 2 pt inside its label
-      // (its cell's inset) and the link's at its own edge (`ModalTextButton` takes its label's inset back), and the
-      // link's round first letter at 12 pt starts 1 pt further in than the title's 13 pt semibold one.
-      let lx = x + 1
+      // One leading edge for the two lines, on their ink (design rule S5): the title's words start 2 pt inside its
+      // label (its cell's inset) and the link's at its own edge (`ModalTextButton` takes its label's inset back); each
+      // first letter's ink then starts its side bearing further in, as its font draws it ("S" and "A" at 13 pt
+      // semibold, "O" at 12 pt), so the link moves by the difference, to the nearest pixel.
+      let scale = window?.backingScaleFactor ?? 2
+      let lx = ((x + 2 + Self.inkInset(label.stringValue, label.font) - Self.inkInset(belowWords, belowFont)) * scale).rounded() / scale
       link.frame = CGRect(x: lx, y: top + t + 2, width: min(l.width, max(0, bounds.width - 12 - lx)), height: l.height)
     }
   }

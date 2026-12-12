@@ -16,6 +16,10 @@ extension PasswordsSystem {
     let service = PasskeyService(authenticator: PasskeyAuthenticator(store: passkeyStore), verifier: verifier)
     service.onSaved = { [weak self] _ in self?.passkeysDidChange() }
     service.onAnswer = { [weak self] rpID, browser, status in self?.passkeyCards.answered(rpID: rpID, browser: browser, status: status) }
+    passkeyCards.canAskInCard = { [weak self] in
+      guard let self else { return false }
+      return self.passkeyStoreActive && self.authenticator.canUseEmbeddedTouchID
+    }
     return service
   }
 
@@ -103,9 +107,11 @@ struct LocalPasskeyVerifier: PasskeyVerifying {
 
 /// Dew's passkey card asks for Touch ID itself (`PasskeyModal`), on a Mac where Touch ID can answer in Dew's view: its
 /// first step's touch, kept for that one request (`PasskeyPreApprovals`), is the yes the store's question for it takes;
-/// after a pick among several of Dew's passkeys, the store's question for that page and site is asked in the card. Any
-/// other question (a sign-in that skips the card, a pick in the list under a field, no Touch ID, nothing matching) asks
-/// with `sheet`. A touch in the card is the person verified, as the sheet's yes is (UV).
+/// after a pick among several of Dew's passkeys, the store's question for that page and site is asked in the card. A
+/// sign-in no card of Chromium's showed (a pick in the list under a field, or a request naming a passkey on this Mac,
+/// which Chromium hands the store with no step) gets Dew's card of its own over the asking page (`StorePasskeyQuestion`).
+/// Anything else (no Touch ID in Dew's view, a page Dew doesn't show, a create no card asked for) asks with `sheet`,
+/// macOS's own. A touch in the card is the person verified, as the sheet's yes is (UV).
 struct CardPasskeyVerifier: PasskeyVerifying {
   let sheet: any PasskeyVerifying
   let cards: PasskeyCardHandOffs
@@ -119,7 +125,10 @@ struct CardPasskeyVerifier: PasskeyVerifying {
       card.approvalTaken()
       return true
     }
-    guard let card = cards.take(verification) else { return await sheet.verify(verification) }
+    guard let card = cards.take(verification) else {
+      if let asked = await cards.askInOwnCard(verification, sheet: sheet) { return asked }
+      return await sheet.verify(verification)
+    }
     // A request canceled during Touch ID (the page gave up, or Chromium canceled it) takes the card down with it.
     return await withTaskCancellationHandler {
       await card.askInCard(verification, sheet: sheet)
@@ -148,6 +157,34 @@ final class PasskeyCardHandOffs {
   private final class Weak { weak var card: PasskeyModal?; init(_ card: PasskeyModal) { self.card = card } }
   /// How long after the yes the store's question may come.
   static let window: TimeInterval = 15
+  /// Touch ID can answer in Dew's view now, with Dew's store answering pages: a sign-in no card showed asks in a card of
+  /// its own.
+  var canAskInCard: () -> Bool = { false }
+  /// Shows Dew's passkey card for the store's own question over the page whose engine browser is the id (its page, or
+  /// the Peek or pop-up it's in); false when no page Dew shows has it (the sheet asks instead).
+  var presentQuestion: (StorePasskeyQuestion, BrowserID) -> Bool = { _, _ in false }
+
+  /// A sign-in no card showed, asked in Dew's card of its own over its page (`StorePasskeyQuestion`): the card's touch,
+  /// or the sheet from its Use Password, answers. nil when it can't ask there (no Touch ID in Dew's view, a create, a
+  /// page Dew doesn't show): the caller asks with the sheet. A question the store stopped waiting for (the page gave
+  /// up, or Chromium canceled it) takes the card down.
+  func askInOwnCard(_ verification: PasskeyVerification, sheet: any PasskeyVerifying) async -> Bool? {
+    guard !verification.isCreate, let browser = verification.browser, canAskInCard() else { return nil }
+    let question = StorePasskeyQuestion(verification, sheet: sheet)
+    guard presentQuestion(question, browser) else { return nil }
+    return await withTaskCancellationHandler {
+      await question.answer()
+    } onCancel: {
+      Task { @MainActor in question.close() }
+    }
+  }
+
+  /// The card's own question (`StorePasskeyQuestion`) was answered yes in it: the store's answer to that page is the
+  /// card's ("Signed in").
+  func answering(_ card: PasskeyModal, rpID: String, browser: BrowserID) {
+    remove(card)
+    entries.append(Entry(card: card, rpID: rpID.lowercased(), browser: browser, isCreate: false, at: Date(), asked: true))
+  }
 
   /// The card's first step was touched for this page's create or sign-in with `account`.
   func approve(_ card: PasskeyModal, rpID: String, browser: BrowserID, isCreate: Bool, account: String) {
@@ -197,6 +234,88 @@ final class PasskeyCardHandOffs {
     }
     let card = entries.remove(at: index).card
     card?.storeAnswered(ok: status == .ok)
+  }
+}
+
+/// The store's question about a sign-in no card of Chromium's showed, as a request of Dew's passkey card (`PasskeyModal`):
+/// the one-passkey sign-in step ("Sign in to github.com", "As octocat."), its Touch ID strip the Continue, Cancel the
+/// only other way (Chromium already sent the request to the store; another way would need the site to ask again). The
+/// card's touch, or the sheet from its Use Password, answers yes; Cancel, Esc and the card going answer no. A Continue
+/// with no touch (Touch ID went away as the card showed) asks with `sheet` first: the card never says yes unverified.
+@MainActor
+final class StorePasskeyQuestion: PasskeyRequest {
+  let state: PasskeyState
+  var onChange: (@MainActor () -> Void)?
+  var onClose: (@MainActor (_ succeeded: Bool) -> Void)?
+  private(set) var isClosed = false
+  var didSucceed: Bool { false }
+  let browser: BrowserID?
+  /// macOS's words for the sheet ("sign in to github.com as octocat").
+  let reason: String
+  /// The card's touch (or its sheet's yes) verified the person: its Continue answers yes.
+  var verifiedInCard = false
+  private let sheet: any PasskeyVerifying
+  private var answered: Bool?
+  private var waiting: CheckedContinuation<Bool, Never>?
+  private var sheetTask: Task<Void, Never>?
+
+  init(_ verification: PasskeyVerification, sheet: any PasskeyVerifying) {
+    browser = verification.browser
+    reason = verification.reason
+    self.sheet = sheet
+    // The one passkey's account, or no name when several of Dew's passkeys could answer.
+    state = PasskeyState(step: .selectPriorityMechanism, rpID: verification.rpID,
+                         mechanisms: [.init(kind: .credential, name: verification.account ?? "", source: "dew")], priorityMechanism: 0)
+  }
+
+  /// The person's answer (or no, once closed).
+  func answer() async -> Bool {
+    if let answered { return answered }
+    return await withCheckedContinuation { waiting = $0 }
+  }
+
+  @discardableResult
+  func perform(_ action: PasskeyAction) -> Bool {
+    guard !isClosed else { return false }
+    switch action {
+    case .priorityConfirm:
+      if verifiedInCard {
+        finish(true)
+      } else if sheetTask == nil {
+        sheetTask = Task { @MainActor [weak self] in
+          guard let self else { return }
+          let ok = await self.sheet.verify(reason: self.reason)
+          guard !Task.isCancelled else { return }
+          self.finish(ok)
+          // The card goes with the sheet's answer: the store says how it went in a card of Chromium's, as after the sheet.
+          self.onClose?(false)
+        }
+      }
+      return true
+    case .cancel:
+      finish(false)
+      return true
+    default:
+      return false
+    }
+  }
+
+  func enterPIN(_ pin: String) -> Bool { false }
+
+  /// The store stopped waiting (the page gave up, or Chromium canceled the request): no, and the card goes.
+  func close() {
+    guard answered == nil else { return }
+    finish(false)
+    onClose?(false)
+  }
+
+  private func finish(_ ok: Bool) {
+    guard answered == nil else { return }
+    answered = ok
+    isClosed = true
+    sheetTask?.cancel()
+    waiting?.resume(returning: ok)
+    waiting = nil
   }
 }
 

@@ -2197,6 +2197,18 @@ public final class TabRuntime {
     browsers.first { $0.value.id == id }.flatMap { findTab($0.key) }
   }
 
+  /// Who asks with engine browser `id`, for a question the app asks for it (Dew's passkey store's Touch ID card): the
+  /// page whose browser it is, or the Peek or pop-up's own page it shows over, and that browser. nil for a browser Dew
+  /// shows no page for, or a page loaded ahead (it asks nothing until shown).
+  public func asker(forBrowser id: BrowserID) -> (tab: BrowserTab, browser: any BrowserHandle)? {
+    // A link's Peek is registered before Chromium makes its browser, under its handle's id from then (`agentPopup`).
+    guard let browser = browsers.values.first(where: { $0.id == id }) ?? popupHandles[id]
+            ?? popupHandles.values.first(where: { $0.id == id }),
+          !asksWhileLoadedAhead(browser),
+          let tab = askingTab(for: browser) else { return nil }
+    return (tab, browser)
+  }
+
   private func candidate(for tab: BrowserTab) -> SuspensionPolicy.Candidate {
     SuspensionPolicy.Candidate(id: tab.id, lastAccessed: lastUsed(tab), isVisible: visibleTabIDs.contains(tab.id),
                                leftAt: leftAt[tab.id], isPlayingAudio: tab.liveState.isPlayingAudio, inMiniWindow: tab.liveState.miniWindowID != nil,

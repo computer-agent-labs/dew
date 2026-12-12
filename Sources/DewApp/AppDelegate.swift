@@ -1752,6 +1752,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let engine = app.engine
     // Dew's own passkeys answer sites' WebAuthn (Chromium patch 0067); a page's autofill passkeys go to Dew's list.
     passwords.installPasskeyStore(engine: engine)
+    // A sign-in no card of Chromium's showed asks for Touch ID in Dew's passkey card over its page, as Chromium's cards
+    // show (`present(passkey:for:asking:)`).
+    passwords.passkeyCards.presentQuestion = { [weak app] question, id in
+      guard let app, let asker = app.runtime.asker(forBrowser: id), let host = app.runtime.host else { return false }
+      host.present(passkey: question, for: asker.tab, asking: asker.browser)
+      return true
+    }
     app.runtime.onPasskeyAutofill = { [weak passwords] tabID, passkeys, otherDevice in
       passwords?.passkeyAutofill(tabID: tabID, passkeys: passkeys, otherDevice: otherDevice)
     }
