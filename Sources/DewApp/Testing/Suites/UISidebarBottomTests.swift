@@ -219,9 +219,16 @@ extension UISuites {
       }
       let wide = w.frame
       ctx.onCleanup { w.setFrame(wide, display: true) }
+      env.run(.toggleLeftPanel)
+      try await ctx.waitUntil("in Focus before narrowing", timeout: 5) { app.focus.focusMode && !app.chrome.topBarShowing }
       w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 900, height: wide.height), display: true)
+      try await ctx.waitUntil("the narrow window keeps Focus", timeout: 5) { app.layout.isSmallWindow && app.focus.focusMode }
+      app.setTopBarShowing(true)
+      let leave = try await ctx.visibleControl("topbar.focusMode", in: w, "leave Focus in a narrow window")
+      await E2EInput.click(at: CGPoint(x: leave.midX, y: leave.midY), in: w)
+      await E2EInput.hover(to: CGPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
       try await ctx.waitUntil("a narrow window restores docked navigation when the sidebar floats", timeout: 5) {
-        app.layout.isSmallWindow && app.chrome.topBarShowing && frame("topbar.back") != nil
+        app.layout.isSmallWindow && !app.focus.focusMode && app.chrome.topBarShowing && frame("topbar.back") != nil
           && ShellGeometry.Input.shell(of: app, windowSize: w.frame.size).topBarDocked
       }
       app.setBoolPreference(.enableAutoHideTopbar, true)

@@ -128,6 +128,11 @@ extension UISuites {
       }
       ctx.expectEqual(BarButtons.liveIcon(.splitScreen, app: app), .symbol("panel.side.closed"),
                       "clearing chosen icon restores the split icon")
+      for open in [false, true] {
+        let glyph = IconGlyph.draw(.symbol(BarButtons.panelSymbol(open)), .init(fontSize: 16, size: 0, height: 0),
+                                   cache: nil, offline: true, appearance: w.effectiveAppearance, scale: w.backingScaleFactor)
+        ctx.expect(glyph?.frame.size == TopBarButton.panelSize, "a moved Side Page button draws the same panel glyph")
+      }
 
       app.sidebarPlacement = .right
       try await ctx.waitUntil("the right sidebar is docked", timeout: 3) {

@@ -150,6 +150,13 @@ enum IconGlyph {
     // The Dew mark as a symbol (a page's fallback icon): filling its box.
     if DewMark.drawsMark(name) { return dewMark(style, monochrome: name == DewMark.monochrome, appearance: appearance, scale: scale) }
     let box = CGSize(width: style.size, height: style.height)
+    // Moved Side Page buttons use the same drawn glyph in the title bar and sidebar rows.
+    if name == BarButtons.panelSymbol(false) || name == BarButtons.panelSymbol(true) {
+      let size = TopBarButton.panelSize
+      guard let image = TopBarButton.panelImage(name, ink: style.color ?? .labelColor, appearance: appearance, scale: scale) else { return nil }
+      return Drawn(image: image, frame: CGRect(x: (box.width - size.width) / 2, y: (box.height - size.height) / 2,
+                                               width: size.width, height: size.height), scale: scale)
+    }
     switch IconTextKind.classify(name) {
     case .emoji(let emoji):
       // text-size: an icon at the caller's size (its symbols too): callers grow it with `DewType.icon`.

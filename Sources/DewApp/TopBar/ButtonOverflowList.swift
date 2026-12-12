@@ -460,7 +460,9 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
       } else {
         // A side page's list: each read as run on that page (`BarButtons.onSidePage`).
         let onSide = page != nil ? item.command.map { BarButtons.onSidePage($0, env: env) } : nil
-        let row = ButtonListRow(icon: info.icon, title: info.title, shortcut: onSide?.shortcut ?? info.shortcut)
+        let panel = item == .builtIn(.splitScreen) ? BarButtons.toolTip(.splitScreen, app: app) : nil
+        let row = ButtonListRow(icon: panel == nil ? info.icon : BarButtons.liveIcon(.splitScreen, app: app),
+                                title: panel?.title ?? info.title, shortcut: panel?.shortcut ?? onSide?.shortcut ?? info.shortcut)
         row.followPalette { [weak app] in app?.palette }
         row.disabled = onSide?.disabled ?? BarButtons.isDisabled(item, env: env)
         row.setAccessibilityIdentifier("buttonOverflow.\(item.token)")

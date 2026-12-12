@@ -382,9 +382,7 @@ final class TopBarButton: NSView {
     // In the band's ink or its tint, as a built-in's symbol below: the person's own buttons look like Dew's beside them
     // (since 2026-12-01; in the primary from 2026-11-19 they read darker and heavier).
     // Design exception I1: the person's own icon, an emoji among them: theirs, as a workspace's icon is.
-    // A Side Page button moved by Customize Buttons carries the panel glyph in its icon.
-    let panel: String? = if case .symbol(let name)? = drawnIcon, name.hasPrefix("panel.side.") { name } else { nil }
-    if panel == nil, let icon = drawnIcon, let drawn = IconGlyph.draw(icon, .init(color: ink, fontSize: Metrics.topBarSymbolSize, size: box, height: box,
+    if let icon = drawnIcon, let drawn = IconGlyph.draw(icon, .init(color: ink, fontSize: Metrics.topBarSymbolSize, size: box, height: box,
                                                            imageCornerRadius: 3),
                                                 cache: nil, offline: true, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.removeAnimation(forKey: "dew.contents")
@@ -396,7 +394,6 @@ final class TopBarButton: NSView {
       return
     }
     showsDrawnSymbol = false
-    let drawnSymbol = panel ?? self.drawnSymbol
     if drawnSymbol.hasPrefix("panel.") {
       let scale = window?.backingScaleFactor ?? 2
       glyph.contents = Self.panelImage(drawnSymbol, ink: ink, appearance: effectiveAppearance, scale: scale)

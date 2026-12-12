@@ -28,7 +28,8 @@ enum BarButtons {
   /// AI off too: pressed then, it opens Settings › AI to turn it on.
   static func applies(_ b: ButtonLayout.BuiltIn, app: AppState) -> Bool {
     switch b {
-    case .focusMode: return !app.sidebarAddressSelected
+    // In a narrow window the sidebar floats and its toggle cannot leave Focus.
+    case .focusMode: return !app.sidebarAddressSelected || app.layout.isSmallWindow
     case .downloads: return app.downloads.hasDownloads
     // The sidebar's bottom row is there with the workspace row; Dew's own workspaces while they are.
     // The recent workspace's too, disabled while there's none to go back to.

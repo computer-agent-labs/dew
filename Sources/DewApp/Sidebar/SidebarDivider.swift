@@ -344,8 +344,12 @@ final class SidebarDivider: NSView {
     paint(animation: .interactiveSpring())
     fade(animation: .interactiveSpring())
     // Only spring back from a rubber-banded edge. A normal release should stop at the pointer.
-    if width == 0, !app.focus.focusMode, app.toggleSidebarFocusIfNeeded() {
-      app.sidebar.liveResizeWidth = nil
+    if width == 0, app.showsSidebarAddress {
+      // Drop the drag width in the same transaction as the hide, so the saved width never flashes.
+      withFocusModeToggle {
+        app.sidebar.liveResizeWidth = nil
+        _ = app.focus.setFocusMode(true)
+      }
     } else if proposed < Metrics.sidebarMinWidth || proposed > Metrics.sidebarMaxWidth {
       withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
         app.sidebar.liveResizeWidth = nil
