@@ -197,6 +197,12 @@ public final class AccountScopedEngine: BrowserEngine {
     wrapped.setPictureInPictureCorners(radius: radius, continuous: continuous)
   }
 
+  @discardableResult
+  public func setPictureInPictureCloseHandler(_ handler: PictureInPictureCloseHandler?) -> Bool {
+    guard !refuse() else { return false }
+    return wrapped.setPictureInPictureCloseHandler(handler)
+  }
+
   public func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {
     wrapped.setPageWindowMovesHeld(held, in: window)
   }

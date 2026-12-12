@@ -92,6 +92,7 @@ public extension BrowserEngine {
   func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool { false }
   func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {}
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) {}
+  func setPictureInPictureCloseHandler(_ handler: PictureInPictureCloseHandler?) -> Bool { false }
   func setProtectedPlaybackWatch(_ on: Bool) {}
   func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {}
   var canDiscardPages: Bool { false }

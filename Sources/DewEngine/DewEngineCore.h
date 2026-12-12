@@ -192,6 +192,10 @@ NS_SWIFT_UI_ACTOR
 + (NSString*)webStoreLabelScript;
 /// Corners of Chrome's video Picture-in-Picture window, for the ones opened afterwards (default 10 pt, continuous).
 + (void)setPictureInPictureCornerRadius:(CGFloat)radius continuous:(BOOL)continuous;
+/// The video Picture-in-Picture window's own minimize and close ask `handler` first (Chromium patch 0094): it gets whether
+/// the video pauses (close) and a block that closes the window, and answers whether it took the close (then it calls the
+/// block, once). Back to tab isn't asked. NO: the engine has no such hook, and the window closes as before. nil removes it.
++ (BOOL)setPictureInPictureCloseHandler:(BOOL (^_Nullable)(BOOL pause, dispatch_block_t close))handler;
 /// The app's activation rules (AppActivation). `mayActivate`: whether Dew may make itself the active app now; while it
 /// says no, or Dew isn't the active app, Chromium's windows never activate the app themselves. `activate`: brings
 /// Dew forward for the engine (a second launch on the profile), through those rules. Before both are set: Chromium's

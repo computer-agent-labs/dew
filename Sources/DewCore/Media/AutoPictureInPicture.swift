@@ -18,6 +18,10 @@ import Foundation
 /// Coming back closes only a window Dew opened (`opened`), never one the person opened: one opened in Dew when the page is
 /// in sight again, one opened out of sight when the person is back with it (`back`: Dew in front, the page shown in a
 /// window that can be seen), so another app's window moving off doesn't close it.
+///
+/// A float the person closes by its own minimize or close (`closedByPerson`, wherever they were) holds the page back: its
+/// video doesn't float again on its own until the person comes back to the page (`back`, after they were away from it)
+/// or the page goes to another address. After that, leaving it floats it again. Back to tab sets nothing.
 public struct AutoPictureInPicture: Equatable, Sendable {
   /// What a page is doing when its float is due.
   public struct Page: Equatable, Sendable {
@@ -39,13 +43,15 @@ public struct AutoPictureInPicture: Equatable, Sendable {
     public var isInPictureInPicture: Bool
     /// When its media last started playing: of several due at once, the last started floats.
     public var startedAt: Date?
+    /// Where the page is (`AutoPictureInPicture.address(of:)`): a page held back floats again once it's elsewhere.
+    public var address: String?
 
     public init(id: UUID, isPlaying: Bool, hasVideo: Bool, isMuted: Bool = false, isExcluded: Bool = false,
                 usesCameraOrMicrophone: Bool = false, isFullscreen: Bool = false, isInPictureInPicture: Bool = false,
-                startedAt: Date? = nil) {
+                startedAt: Date? = nil, address: String? = nil) {
       self.id = id; self.isPlaying = isPlaying; self.hasVideo = hasVideo; self.isMuted = isMuted; self.isExcluded = isExcluded
       self.usesCameraOrMicrophone = usesCameraOrMicrophone; self.isFullscreen = isFullscreen
-      self.isInPictureInPicture = isInPictureInPicture; self.startedAt = startedAt
+      self.isInPictureInPicture = isInPictureInPicture; self.startedAt = startedAt; self.address = address
     }
 
     /// May float. The page's script checks the rest: the video it takes is the one heard, playing, drawn at least
@@ -87,6 +93,13 @@ public struct AutoPictureInPicture: Equatable, Sendable {
   private var seen: Set<UUID> = []
   /// The person is with them (`back`) at the last change.
   private var with: Set<UUID> = []
+  /// Pages held back by the person closing their float (see the type): the page's address then, and whether the person
+  /// has been away from the page since (a close while with it holds the page until they leave and come back).
+  private var heldBack: [UUID: Hold] = [:]
+  private struct Hold: Equatable, Sendable {
+    var address: String?
+    var away: Bool
+  }
 
   public init() {}
 
@@ -99,6 +112,13 @@ public struct AutoPictureInPicture: Equatable, Sendable {
     for id in now.subtracting(seen) {
       due[id] = nil
       if asking.contains(id) == false { leaves[id] = nil }
+    }
+    for (id, hold) in heldBack {
+      if !back.contains(id) {
+        heldBack[id]?.away = true
+      } else if hold.away {
+        heldBack[id] = nil
+      }
     }
     for (id, leave) in opened where leave == .page ? now.contains(id) : back.contains(id) {
       opened[id] = nil
@@ -121,7 +141,30 @@ public struct AutoPictureInPicture: Equatable, Sendable {
   /// of sight, `qualifies`, nothing floating anywhere). The player card comes with these.
   public func floatsComing(anyPictureInPicture: Bool, page: (UUID) -> Page?) -> Set<UUID> {
     guard !anyPictureInPicture else { return asking }
-    return asking.union(due.keys.filter { !seen.contains($0) && page($0)?.qualifies == true })
+    return asking.union(due.keys.filter { id in
+      guard !seen.contains(id), let page = page(id), page.qualifies else { return false }
+      return !isHeldBack(page)
+    })
+  }
+
+  /// The person closed the page's float by its own minimize or close: it holds the page back (see the type) while the
+  /// page stays at `address`.
+  public mutating func closedByPerson(_ id: UUID, address: String?) {
+    heldBack[id] = Hold(address: address, away: !with.contains(id))
+  }
+
+  /// The page is held back now: closed by the person, still at the address it had then.
+  public func isHeldBack(_ page: Page) -> Bool {
+    guard let hold = heldBack[page.id] else { return false }
+    return hold.address == page.address
+  }
+
+  /// Where a page is, for the hold: its URL without the fragment (a jump within the page isn't another address).
+  public static func address(of url: URL?) -> String? {
+    guard let url else { return nil }
+    guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+    parts.fragment = nil
+    return parts.string ?? url.absoluteString
   }
 
   /// The floats due by `date`, given what each page does now (nil: the page is gone). At most one: only while nothing
@@ -130,8 +173,14 @@ public struct AutoPictureInPicture: Equatable, Sendable {
     let ready = due.filter { $0.value <= date }.map(\.key)
     guard !ready.isEmpty else { return [] }
     for id in ready { due[id] = nil }
+    let pages = ready.compactMap(page)
+    // A page held back that's gone, or at another address now: its hold ends.
+    for id in ready where heldBack[id] != nil {
+      if let page = pages.first(where: { $0.id == id }), isHeldBack(page) { continue }
+      heldBack[id] = nil
+    }
     guard enabled, !anyPictureInPicture, asking.isEmpty else { return [] }
-    let pick = ready.compactMap(page).filter { $0.qualifies && !seen.contains($0.id) }
+    let pick = pages.filter { $0.qualifies && !seen.contains($0.id) && !isHeldBack($0) }
       .max { ($0.startedAt ?? .distantPast, $0.id.uuidString) < ($1.startedAt ?? .distantPast, $1.id.uuidString) }
     guard let pick else { return [] }
     asking.insert(pick.id)

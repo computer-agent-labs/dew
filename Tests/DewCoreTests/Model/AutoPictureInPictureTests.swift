@@ -186,6 +186,71 @@ final class AutoPictureInPictureTests: XCTestCase {
     XCTAssertEqual(auto.opened, [:])
   }
 
+  // MARK: A float the person closes holds the page back
+
+  /// `id` floated out of sight, then the person closed its float by its own minimize or close, at `address`.
+  private func closedByPerson(_ id: UUID, at address: String) -> AutoPictureInPicture {
+    var auto = shown(id)
+    _ = auto.update(seen: [], back: [], left: [id: .sight], at: t0)
+    XCTAssertEqual(auto.takeDue(at: at(1), enabled: true, anyPictureInPicture: false) { _ in self.video(id, at: address) },
+                   [.enter(id)])
+    XCTAssertEqual(auto.answered(id, entered: true), [])
+    auto.closedByPerson(id, address: AutoPictureInPicture.address(of: URL(string: address)))
+    auto.ended(id)
+    return auto
+  }
+
+  /// A video playing at `address`, as the app reads a page's address.
+  private func video(_ id: UUID, at address: String) -> AutoPictureInPicture.Page {
+    var page = video(id)
+    page.address = AutoPictureInPicture.address(of: URL(string: address))
+    return page
+  }
+
+  /// Floats now: `id` out of sight again, its float due.
+  private func floatsAgain(_ auto: inout AutoPictureInPicture, _ id: UUID, at address: String, from start: TimeInterval) -> [AutoPictureInPicture.Action] {
+    _ = auto.update(seen: [], back: [], left: [id: .sight], at: at(start))
+    return auto.takeDue(at: at(start + AutoPictureInPicture.sightDelay), enabled: true, anyPictureInPicture: false) { _ in
+      self.video(id, at: address)
+    }
+  }
+
+  func testAFloatThePersonClosedDoesntFloatAgainUntilTheyComeBackToThePage() {
+    let id = UUID(), address = "https://video.test/watch"
+    var auto = closedByPerson(id, at: address)
+    // The other app's window moves off and back over the video, the person still in that app.
+    _ = auto.update(seen: [id], back: [], left: [:], at: at(3))
+    _ = auto.update(seen: [], back: [], left: [id: .sight], at: at(4))
+    XCTAssertEqual(auto.floatsComing(anyPictureInPicture: false) { _ in self.video(id, at: address) }, [],
+                   "held back: no float coming, so no player card for it")
+    XCTAssertEqual(auto.takeDue(at: at(5), enabled: true, anyPictureInPicture: false) { _ in self.video(id, at: address) }, [],
+                   "held back: it doesn't float on its own")
+    // The person comes back to the page in Dew, then leaves it: it floats as usual.
+    _ = auto.update(seen: [id], back: [id], left: [:], at: at(6))
+    XCTAssertEqual(floatsAgain(&auto, id, at: address, from: 7), [.enter(id)], "back with it once: the hold ended")
+  }
+
+  func testTheHoldEndsWhenThePageGoesToAnotherAddress() {
+    let id = UUID(), address = "https://video.test/watch?v=1"
+    var auto = closedByPerson(id, at: address)
+    _ = auto.update(seen: [id], back: [], left: [:], at: at(3))
+    XCTAssertEqual(floatsAgain(&auto, id, at: "https://video.test/watch?v=1#t=30", from: 4), [],
+                   "a jump within the page is the same address")
+    _ = auto.update(seen: [id], back: [], left: [:], at: at(6))
+    XCTAssertEqual(floatsAgain(&auto, id, at: "https://video.test/watch?v=2", from: 7), [.enter(id)], "another address")
+  }
+
+  /// Closed while the person is with the page (their own float, Dew in front): held until they leave and come back.
+  func testAFloatClosedWithThePageInSightHoldsItUntilTheyLeaveAndComeBack() {
+    let id = UUID(), address = "https://video.test/watch"
+    var auto = shown(id)
+    auto.closedByPerson(id, address: AutoPictureInPicture.address(of: URL(string: address)))
+    _ = auto.update(seen: [id], back: [id], left: [:], at: at(1))
+    XCTAssertEqual(floatsAgain(&auto, id, at: address, from: 2), [], "still the same visit: held back")
+    _ = auto.update(seen: [id], back: [id], left: [:], at: at(5))
+    XCTAssertEqual(floatsAgain(&auto, id, at: address, from: 6), [.enter(id)], "left and came back: the hold ended")
+  }
+
   func testCoveredFraction() {
     let video = CGRect(x: 0, y: 0, width: 100, height: 100)
     let cases: [(String, [CGRect], Double)] = [

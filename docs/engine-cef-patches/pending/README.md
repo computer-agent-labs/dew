@@ -31,7 +31,16 @@ drops answers leave). A page that asks the person still comes to `OnBeforeUnload
 the ask waits joins its run, and then hears the answer too; a run dropped without an answer
 (`RenderFrameHostImpl::ResetWaitingState`) ends the ask. Three `.cc` files (`web_contents_impl.cc`,
 `render_frame_host_impl.cc` and `browser_host_base.cc`, after 0057's exports), no header. Without it the app asks only for a
-page's own reload or navigation. `0026-COVERAGE.md` stays here, which code links to.
+page's own reload or navigation.
+
+Waiting now: `0094-pip-close-asks-embedder.patch`, the floating video window's own minimize and close ask the app before
+the window closes. `PictureInPictureWindowManager::ExitPictureInPictureViaWindowUi` asks a hook first for
+`kCloseWindowOnly` and `kCloseWindowAndPauseVideo` (back to tab isn't asked); a hook that takes the close calls proceed
+later. The app gives the front back to the app the person was in first, so no browser window comes forward as the float
+goes. Two exports: `dew_set_pip_window_ui_exit_hook_v1(hook)` and `dew_pip_window_ui_exit_proceed_v1(pause_video)`. One
+`.cc` file, no header. Without it the float closes at once, as before.
+
+`0026-COVERAGE.md` stays here, which code links to.
 
 On 2026-12-08: 0016's, 0019's, 0029's, 0035's and 0059's updates (comments only: Dew's own new files carry no copyright
 line) replaced their top-level patches, with the official 158 engine that holds them

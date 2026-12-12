@@ -1689,6 +1689,10 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   func installPasskeyStore(_ store: (any PasskeyStoreHost)?)
 }
 
+/// Asked before the Picture-in-Picture window's own minimize or close closes it (`BrowserEngine.setPictureInPictureCloseHandler`):
+/// `pause` is true for close, and the answer says whether the handler took the close and will call `close`.
+public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ close: @escaping @MainActor () -> Void) -> Bool
+
 @MainActor public protocol BrowserEngine: AnyObject {
   var delegate: (any BrowserEngineDelegate)? { get set }
   var extensions: any ExtensionsController { get }
@@ -1807,6 +1811,12 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// Corners of the engine's own video Picture-in-Picture window (the app matches its pages' corners). Applies to PiP
   /// windows opened afterwards.
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool)
+  /// The engine's video Picture-in-Picture window asks `handler` before its own minimize or close closes it: `handler`
+  /// gets whether the video pauses (close) and a `close` that closes the window, and answers whether it took the close
+  /// (then it calls `close`, once; Chromium patch 0094). Back to tab isn't asked. False: the engine has no such hook,
+  /// and the window closes at once as before. Nil removes the handler.
+  @discardableResult
+  func setPictureInPictureCloseHandler(_ handler: PictureInPictureCloseHandler?) -> Bool
   /// Protected playback's failure watch in Chromium's pages (WebKit routing's funnel):
   /// off, the media observer installs none of its EME hooks. Pages made from then on get it. Default: nothing.
   func setProtectedPlaybackWatch(_ on: Bool)

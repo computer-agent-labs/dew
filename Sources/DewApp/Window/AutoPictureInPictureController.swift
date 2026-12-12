@@ -19,6 +19,10 @@ import Observation
 /// back to the page, so the float stays; a click or key of the person's in another of Dew's windows is
 /// (`activeThroughFloat`). A float Dew closes waits for the mouse button to be up, so a press or drag on it ends first.
 ///
+/// The float's own minimize and close, pressed from another app, keep that app in front (`floatClosing`, Chromium patch
+/// 0094): the front goes back to it before the float closes, so no browser window comes forward over it. Either one, from
+/// anywhere, holds the page back from floating again on its own (`AutoPictureInPicture.closedByPerson`).
+///
 /// Coverage is read 0.5 s after Dew goes to the back (once the other app's windows have come forward; at the switch
 /// itself they usually aren't yet), when a window's occlusion changes, the desktop does or another app comes forward,
 /// hides, shows or quits, and once a second while it could matter (`coverageCheckNeeded`: Dew in the background, a video
@@ -88,6 +92,16 @@ final class AutoPictureInPictureController {
   var isArmed = !TestLaunch.isE2E() || ProcessInfo.processInfo.environment["DEW_E2E_AUTO_PIP"] == "1"
   /// Counts the watches on the floating pages: only the latest asks again.
   private var watchSerial = 0
+  /// The app the person was in last, other than Dew: a float closed from there gives it the front back.
+  private var previousApp: NSRunningApplication?
+  /// A float's close waiting for Dew to go to the back (`floatClosing`), and which one.
+  private var closeInBack: (serial: Int, close: @MainActor () -> Void)?
+  private var closeSerial = 0
+  /// The engine's float asks before its own minimize or close closes it (`floatClosing`); without it, those close at
+  /// once and hold nothing back.
+  private(set) var asksBeforeClose = false
+  /// The longest a float's close waits for Dew to go to the back: past it, the float closes all the same.
+  private static let closeWait: Duration = .milliseconds(250)
 
   /// A main window or a page's mini-window, held weakly.
   @MainActor private struct Place {
@@ -131,6 +145,16 @@ final class AutoPictureInPictureController {
     observe(center, NSApplication.didBecomeActiveNotification) { $0.cameToTheFront() }
     let workspace = NSWorkspace.shared.notificationCenter
     observe(workspace, NSWorkspace.activeSpaceDidChangeNotification) { $0.lookAgain() }
+    observers.append(workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil,
+                                           queue: .main) { [weak self] note in
+      let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+      MainActor.assumeIsolated {
+        if let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier { self?.previousApp = app }
+      }
+    })
+    asksBeforeClose = services.engine.setPictureInPictureCloseHandler { [weak self] pause, close in
+      self?.floatClosing(pause: pause, close: close) ?? false
+    }
     // Another app came forward, hid, showed or quit (Dew in the back): its windows may cover the video now, or not.
     for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didHideApplicationNotification,
                  NSWorkspace.didUnhideApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
@@ -158,6 +182,13 @@ final class AutoPictureInPictureController {
   /// Quitting or switching accounts: nothing more floats, and nothing Dew opened is followed.
   func stop() {
     stopped = true
+    services.engine.setPictureInPictureCloseHandler(nil)
+    asksBeforeClose = false
+    if let pending = closeInBack {
+      closeInBack = nil
+      pending.close()
+    }
+    previousApp = nil
     wake?.cancel()
     wake = nil
     coverageWatch.watch([])
@@ -202,6 +233,10 @@ final class AutoPictureInPictureController {
   /// Another app came forward: a look now (a window no longer seen at all), and one with the windows on screen once that
   /// app's are up.
   private func wentToTheBack() {
+    if let pending = closeInBack {
+      closeInBack = nil
+      pending.close()
+    }
     activeThroughFloat = false
     frontOnly = nil
     videoPlaces = [:]
@@ -278,6 +313,35 @@ final class AutoPictureInPictureController {
     rule.opened.contains { id, leave in
       leave == .sight && shownIn[id]?.window.map { $0.windowNumber != front } == true
     }
+  }
+
+  /// The floating video's own minimize or close (`pause`), asked before Chromium closes it: its page is held back from
+  /// floating again on its own. With Dew active only through a click on the float, the front goes back to the app the
+  /// person was in, and the float closes once Dew is in the back (`wentToTheBack`, or after `closeWait`): closed while
+  /// Dew is still the active app, macOS brings a browser window forward over that app, and gives it the keyboard.
+  /// Otherwise (Dew in front at the click, that app gone) it closes now, as before.
+  private func floatClosing(pause: Bool, close: @escaping @MainActor () -> Void) -> Bool {
+    guard !stopped else { return false }
+    let runtime = services.runtime
+    for id in runtime.pictureInPictureTabIDs {
+      rule.closedByPerson(id, address: AutoPictureInPicture.address(of: runtime.anyTab(withID: id)?.url))
+    }
+    queueRefresh()
+    guard NSApp.isActive, activeThroughFloat, closeInBack == nil, let other = previousApp, !other.isTerminated else {
+      return false
+    }
+    NSApp.yieldActivation(to: other)
+    guard other.activate() else { return false }
+    closeSerial &+= 1
+    let serial = closeSerial
+    closeInBack = (serial, close)
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: Self.closeWait)
+      guard let self, let pending = self.closeInBack, pending.serial == serial else { return }
+      self.closeInBack = nil
+      pending.close()
+    }
+    return true
   }
 
   /// The person is in Dew: it's the active app, and not only through a click on a floating video.
@@ -705,7 +769,7 @@ final class AutoPictureInPictureController {
       isExcluded: tab.isPrivatePage || runtime.isPrivate(tab) || tab.workspace?.isAgents == true,
       usesCameraOrMicrophone: browser.usesCameraOrMicrophoneNow,
       isFullscreen: live.isFullscreen || live.inFullscreenWindow, isInPictureInPicture: live.isInPictureInPicture,
-      startedAt: live.mediaStartedAt)
+      startedAt: live.mediaStartedAt, address: AutoPictureInPicture.address(of: tab.url))
   }
 
   private func carryOut(_ actions: [AutoPictureInPicture.Action]) {

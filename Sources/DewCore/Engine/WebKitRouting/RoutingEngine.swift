@@ -200,6 +200,11 @@ public final class RoutingEngine: BrowserEngine {
   }
   public func setProtectedPlaybackWatch(_ on: Bool) { primary.setProtectedPlaybackWatch(on) }
   public func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) { primary.setPictureInPictureCorners(radius: radius, continuous: continuous) }
+  // The system's Picture in Picture (WebKit pages) has no such hook: only Chromium's window asks.
+  @discardableResult
+  public func setPictureInPictureCloseHandler(_ handler: PictureInPictureCloseHandler?) -> Bool {
+    primary.setPictureInPictureCloseHandler(handler)
+  }
   public func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) { primary.setPageWindowMovesHeld(held, in: window) }
   public func startMessagePump() { primary.startMessagePump() }
   public func pumpLaunchWork() { primary.pumpLaunchWork() }

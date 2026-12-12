@@ -1111,6 +1111,182 @@ extension UISuites {
       cover.close()
     }
 
+    // The float's own minimize and close, pressed from another app: that app keeps the front, and no window of Dew's comes
+    // forward over it, watched from before the press, every few milliseconds (a browser window brought forward and put back
+    // shows for tens of milliseconds). The page then doesn't float again on its own until the person has come back to it.
+    // Needs the engine's float to ask before it closes (Chromium patch 0094).
+    s.test("auto picture in picture: the float's minimize and close pressed from another app keep that app in front with no window of Dew's coming forward, the video playing on or paused; back to tab is as before; a minimised video doesn't float again while its page stays out of sight, and floats again once the person has come back and left",
+           timeout: 300, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      let pips = AutoPictureInPictureScene(ctx, p.app)
+      guard p.app.services.autoPictureInPicture.asksBeforeClose else {
+        try ctx.skip("the engine's Picture-in-Picture window doesn't ask before it closes (Chromium patch 0094)")
+      }
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      try await p.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      @MainActor func paused() async -> Bool { (try? await ctx.js(p.browser, "document.getElementById('a').paused")) == .bool(true) }
+      @MainActor func float() -> NSRect { pips.windows().first?.frame ?? .zero }
+      @MainActor func floating(_ what: String) async throws {
+        try await ctx.waitUntil(what, timeout: 6) { p.tab.liveState.isInPictureInPicture && pips.windows().first != nil }
+        await ctx.sleep(0.6)
+      }
+      @MainActor func closed(_ what: String) async {
+        let gone = await ctx.poll(timeout: 5, interval: 0.05) { !p.tab.liveState.isInPictureInPicture && pips.windows().isEmpty }
+        ctx.expect(gone, what, "in Picture in Picture \(p.tab.liveState.isInPictureInPicture), float windows \(pips.windows().count)")
+      }
+      @MainActor func backToDew() async throws {
+        NSApp.activate(ignoringOtherApps: true)
+        p.w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("Dew in front again", timeout: 5) { NSApp.isActive && NSApp.keyWindow === p.w }
+      }
+      /// A float from another app's window over the video (or the whole browser window).
+      @MainActor func outOfSightFloat(_ what: String, whole: Bool = true) async throws -> CoverWindow {
+        try await backToDew()
+        if await paused() { try await p.play() }
+        let video = try await pips.videoOnScreen(p.browser, id: "a")
+        let cover = try await CoverWindow(ctx, whole ? p.w.frame.insetBy(dx: -20, dy: -20) : video.insetBy(dx: -20, dy: -20))
+        try await floating("\(what): covered, it floats")
+        return cover
+      }
+      @MainActor func done(_ cover: CoverWindow) async throws {
+        cover.close()
+        if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() }
+        try await ctx.waitUntil("the float gone before the next case", timeout: 5) { !p.tab.liveState.isInPictureInPicture && pips.windows().isEmpty }
+      }
+      // The float's controls (Chromium 158), at its top right: minimize, back to tab, close.
+      func minimizeButton(_ f: NSRect) -> NSPoint { NSPoint(x: f.maxX - 64, y: f.maxY - 17) }
+      func backToTab(_ f: NSRect) -> NSPoint { NSPoint(x: f.maxX - 40, y: f.maxY - 17) }
+      func closeButton(_ f: NSRect) -> NSPoint { NSPoint(x: f.maxX - 17, y: f.maxY - 17) }
+      let me = ProcessInfo.processInfo.processIdentifier
+      /// One look at the screen: whether a normal window of Dew's lies above `other`'s front window, and which apps have
+      /// the front and the menu bar.
+      @MainActor func look(_ other: Int32, at: Int) -> FloatPressLook {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        func pid(_ w: [String: Any]) -> Int32? { w[kCGWindowOwnerPID as String] as? Int32 }
+        func normal(_ w: [String: Any]) -> Bool { (w[kCGWindowLayer as String] as? Int) == 0 }
+        let theirs = list.firstIndex { pid($0) == other && normal($0) } ?? list.count
+        let above = list[..<theirs].contains { pid($0) == me && normal($0) }
+        return FloatPressLook(dewAbove: above, front: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                    menu: NSWorkspace.shared.menuBarOwningApplication?.processIdentifier, at: at)
+      }
+      /// Presses the float's control from `other` (in front), looking every 5 ms from just before the press until a
+      /// second after it.
+      @MainActor func pressWatching(_ control: (NSRect) -> NSPoint, from other: Int32) async -> [FloatPressLook] {
+        await FloatMouse.move(to: control(float()))
+        await ctx.sleep(0.6)
+        let point = control(float())
+        await FloatMouse.move(to: point)
+        let start = ProcessInfo.processInfo.systemUptime
+        var looks = [look(other, at: 0)]
+        FloatMouse.post(.leftMouseDown, point)
+        var released = false
+        while ProcessInfo.processInfo.systemUptime - start < 1.1 {
+          let t = ProcessInfo.processInfo.systemUptime - start
+          if !released, t >= 0.08 { FloatMouse.post(.leftMouseUp, point); released = true }
+          looks.append(look(other, at: Int(t * 1000)))
+          try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        return looks
+      }
+      /// A key typed now: whether Dew or its page gets it.
+      @MainActor func keyReachesDew() async -> Bool {
+        _ = try? await ctx.js(p.browser, "(() => { window.__keys = 0; document.addEventListener('keydown', () => window.__keys++, true); return true; })()")
+        let box = KeySeen()
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { box.got = true; return $0 }
+        let source = CGEventSource(stateID: .hidSystemState)
+        CGEvent(keyboardEventSource: source, virtualKey: 40, keyDown: true)?.post(tap: .cghidEventTap)
+        CGEvent(keyboardEventSource: source, virtualKey: 40, keyDown: false)?.post(tap: .cghidEventTap)
+        await ctx.sleep(0.4)
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        let pageKeys = try? await ctx.js(p.browser, "window.__keys")
+        return box.got || pageKeys != .number(0)
+      }
+
+      for (name, control, pauses) in [("minimize", minimizeButton as (NSRect) -> NSPoint, false), ("close", closeButton, true)] {
+        let cover = try await outOfSightFloat(name)
+        let looks = await pressWatching(control, from: cover.pid)
+        let above = looks.filter(\.dewAbove).map(\.at)
+        ctx.expect(above.isEmpty, "\(name) from another app: no window of Dew's comes above that app's",
+                   "above it at \(above.prefix(8)) ms of \(looks.count) looks")
+        let gave = looks.filter { $0.front != cover.pid }.map(\.at)
+        ctx.log("\(name): the other app not in front at \(gave.prefix(8)) ms of \(looks.count) looks (Dew active through the click on the float)")
+        await closed("\(name) closes the float")
+        ctx.expect(!NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == cover.pid,
+                   "\(name): the other app keeps the front", "Dew active \(NSApp.isActive)")
+        ctx.expect(!(await keyReachesDew()), "\(name): a key typed after goes to the other app, not to Dew")
+        let state = await ctx.poll(timeout: 3, interval: 0.1) { await paused() == pauses }
+        ctx.expect(state, pauses ? "close pauses the video" : "minimize: the video plays on in its page")
+        if name == "minimize" {
+          // The page comes in sight with another app still in front (that window goes, a small one stays in front), then
+          // is covered again: without the hold it would float a second later.
+          let small = try await CoverWindow(ctx, NSRect(x: p.w.frame.maxX + 20, y: p.w.frame.minY, width: 120, height: 90))
+          cover.close()
+          await ctx.sleep(1.0)
+          let again = try await CoverWindow(ctx, p.w.frame.insetBy(dx: -20, dy: -20))
+          let refloated = await ctx.poll(timeout: 3, interval: 0.1) { p.tab.liveState.isInPictureInPicture }
+          ctx.expect(!refloated, "minimised: it doesn't float again on its own while its page stays out of sight")
+          // The person comes back to the page, then leaves it: it floats again.
+          again.close()
+          small.close()
+          try await backToDew()
+          await ctx.sleep(0.8)
+          let next = try await CoverWindow(ctx, p.w.frame.insetBy(dx: -20, dy: -20))
+          try await floating("back with the page and away again: it floats again")
+          try await done(next)
+        } else {
+          try await done(cover)
+        }
+      }
+
+      // Back to tab is as before: the page's window comes forward with the keyboard.
+      let cover = try await outOfSightFloat("back to tab")
+      await FloatMouse.move(to: backToTab(float()))
+      await ctx.sleep(0.6)
+      await FloatMouse.click(at: backToTab(float()))
+      await closed("back to tab closes the float")
+      ctx.expect(await ctx.poll(timeout: 3, interval: 0.05) { p.d.e2eActiveTabID() == p.id }, "back to tab shows the page")
+      ctx.expect(await ctx.poll(timeout: 3, interval: 0.05) { NSApp.isActive && p.w.isKeyWindow }, "back to tab brings Dew's window forward")
+      try await done(cover)
+
+      // Finder in front, which has a menu bar of its own: minimize leaves it Finder's.
+      if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
+        try await backToDew()
+        if await paused() { try await p.play() }
+        p.browser.togglePictureInPicture()
+        try await floating("the person's own float")
+        NSApp.yieldActivation(to: finder)
+        finder.activate()
+        try await ctx.waitUntil("Finder in front", timeout: 5) { !NSApp.isActive && NSWorkspace.shared.frontmostApplication == finder }
+        await ctx.sleep(0.5)
+        let looks = await pressWatching(minimizeButton, from: finder.processIdentifier)
+        // The click on the float makes Dew the active app for the press itself (as any click on a window of its own
+        // does), and the menu bar can follow for a moment as the button comes up: from just after the release it's
+        // Finder's, and stays.
+        let ours = looks.filter { $0.menu == me }.map(\.at)
+        // Each look where Dew has it counts until the next look: in all, and the longest stretch.
+        var held = 0, longest = 0, stretch = 0
+        for (look, next) in zip(looks, looks.dropFirst()) {
+          if look.menu == me {
+            held += next.at - look.at
+            stretch += next.at - look.at
+            longest = max(longest, stretch)
+          } else {
+            stretch = 0
+          }
+        }
+        ctx.log("minimize from Finder: the menu bar Dew's at \(ours) ms of \(looks.count) looks, \(held) ms in all, longest \(longest) ms (released at 80 ms)")
+        ctx.expect(held <= 16, "minimize from Finder: Dew has the menu bar no more than a frame in all",
+                   "\(held) ms in all, longest \(longest) ms, at \(ours.prefix(12)) ms")
+        let after = ours.filter { $0 > 80 + 30 }
+        ctx.expect(after.isEmpty, "minimize from Finder: the menu bar is Finder's from just after the release on",
+                   "Dew's at \(after.prefix(8)) ms of \(looks.count) looks")
+        await closed("minimize from Finder closes the float")
+      } else {
+        ctx.log("no Finder: the menu bar case is left out")
+      }
+    }
+
     s.test("auto picture in picture: Settings › Pages & Links has its switch, on by default", requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -1235,11 +1411,26 @@ struct AutoPictureInPictureScene {
   }
 }
 
+/// One look at the screen around a press on the float (the minimize and close spec), `at` ms after the press.
+private struct FloatPressLook {
+  var dewAbove: Bool
+  var front: Int32?
+  var menu: Int32?
+  var at: Int
+}
+
+/// Whether Dew's event monitor saw a key.
+private final class KeySeen: @unchecked Sendable {
+  var got = false
+}
+
 /// A plain window of another app over `rect` (AppKit's screen points), brought in front: `osascript` running a script
 /// that makes one window and puts its app in front, as switching to another app does. Closed with the test.
 @MainActor
 final class CoverWindow {
   private let process = Process()
+  /// The other app's process.
+  var pid: Int32 { process.processIdentifier }
   private let control = FileManager.default.temporaryDirectory.appending(path: "cover-window-\(UUID().uuidString).txt")
 
   init(_ ctx: E2EContext, _ rect: NSRect) async throws {

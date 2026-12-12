@@ -393,6 +393,15 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     DewEngineCore.setPictureInPictureCornerRadius(radius, continuous: continuous)
   }
 
+  @discardableResult
+  func setPictureInPictureCloseHandler(_ handler: PictureInPictureCloseHandler?) -> Bool {
+    guard let handler else { return DewEngineCore.setPictureInPictureCloseHandler(nil) }
+    // Chromium asks on the UI thread, which is the main thread.
+    return DewEngineCore.setPictureInPictureCloseHandler { pause, close in
+      MainActor.assumeIsolated { handler(pause) { close() } }
+    }
+  }
+
   func setProtectedPlaybackWatch(_ on: Bool) { core.protectedPlaybackWatch = on }
 
   func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {

@@ -353,6 +353,28 @@ void InstallPictureInPictureCorners() {
   });
 }
 
+// Chromium patch 0094: the floating video window's own minimize and close ask the app first
+// (`setPictureInPictureCloseHandler:`). The handler takes the close or leaves it to Chromium; one that takes it closes
+// the window later through the patch's proceed, once (a second call does nothing).
+BOOL (^g_pipCloseHandler)(BOOL, dispatch_block_t) = nil;
+
+bool PictureInPictureCloseAsked(bool pause) {
+  BOOL (^handler)(BOOL, dispatch_block_t) = g_pipCloseHandler;
+  if (!handler) {
+    return false;
+  }
+  static auto proceed = (bool (*)(bool))EngineExport("pip_window_ui_exit_proceed_v1");
+  __block bool done = false;
+  dispatch_block_t close = ^{
+    if (done || !proceed) {
+      return;
+    }
+    done = true;
+    proceed(pause);
+  };
+  return handler(pause, close);
+}
+
 // macOS's "Fill code … From Messages" bubble sat a sidebar's width left of the code field, and ~9 pt off with the
 // sidebar closed (2026-10-15). AppKit's -[NSAutoFillHeuristicController
 // _showOneTimeCodeAutoFillIfNecessaryForTextInputContext:view:selectedTextRect:] turns the caret's screen rect into one
@@ -1465,6 +1487,17 @@ void DewActivateApp(void) {
 + (void)setPictureInPictureCornerRadius:(CGFloat)radius continuous:(BOOL)continuous {
   dew::g_pipCornerRadius = radius;
   dew::g_pipCornersContinuous = continuous;
+}
+
++ (BOOL)setPictureInPictureCloseHandler:(BOOL (^)(BOOL, dispatch_block_t))handler {
+  static auto set = (void (*)(bool (*)(bool)))dew::EngineExport("set_pip_window_ui_exit_hook_v1");
+  static void* proceed = dew::EngineExport("pip_window_ui_exit_proceed_v1");
+  if (!set || !proceed) {
+    return NO;
+  }
+  dew::g_pipCloseHandler = [handler copy];
+  set(handler ? &dew::PictureInPictureCloseAsked : nullptr);
+  return YES;
 }
 
 + (void)setLogSizeLimitForTesting:(NSInteger)bytes {

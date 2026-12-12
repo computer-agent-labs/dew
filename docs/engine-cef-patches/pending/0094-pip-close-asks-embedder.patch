@@ -1,0 +1,52 @@
+diff --git a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc b/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
+--- a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
++++ b/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
+@@ -236,10 +236,48 @@ PictureInPictureWindowManager::EnterPictureInPictureWithContent(
+   return content::PictureInPictureResult::kSuccess;
+ }
+ 
++// Dew: the floating video window's own minimize and close ask the embedder
++// first. A hook that takes the close (it answers true) closes the window later
++// with dew_pip_window_ui_exit_proceed_v1, after giving the front back to the app
++// the person was in, so no browser window comes forward as the float goes.
++// Back to tab isn't asked. With no hook, or one that declines, nothing changes.
++// Both run on the UI thread.
++namespace {
++using DewPipWindowUiExitHook = bool (*)(bool pause_video);
++DewPipWindowUiExitHook g_dew_pip_window_ui_exit_hook = nullptr;
++bool g_dew_pip_window_ui_exit_proceeding = false;
++}  // namespace
++
++extern "C" __attribute__((visibility("default"))) void
++dew_set_pip_window_ui_exit_hook_v1(DewPipWindowUiExitHook hook) {
++  g_dew_pip_window_ui_exit_hook = hook;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_pip_window_ui_exit_proceed_v1(bool pause_video) {
++  g_dew_pip_window_ui_exit_proceeding = true;
++  const bool closed =
++      PictureInPictureWindowManager::GetInstance()
++          ->ExitPictureInPictureViaWindowUi(
++              pause_video ? PictureInPictureWindowManager::UiBehavior::
++                                kCloseWindowAndPauseVideo
++                          : PictureInPictureWindowManager::UiBehavior::
++                                kCloseWindowOnly);
++  g_dew_pip_window_ui_exit_proceeding = false;
++  return closed;
++}
++
+ bool PictureInPictureWindowManager::ExitPictureInPictureViaWindowUi(
+     UiBehavior behavior) {
+   if (!pip_window_controller_) {
+     return false;
+   }
+ 
++  if (g_dew_pip_window_ui_exit_hook && !g_dew_pip_window_ui_exit_proceeding &&
++      behavior != UiBehavior::kCloseWindowAndFocusOpener &&
++      g_dew_pip_window_ui_exit_hook(behavior ==
++                                    UiBehavior::kCloseWindowAndPauseVideo)) {
++    return true;
++  }
++
+ #if !BUILDFLAG(IS_ANDROID)
