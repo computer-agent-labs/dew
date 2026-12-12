@@ -50,7 +50,8 @@ final class AgentQuestion: AgentAsk {
   let kind: AgentGrant.Kind
   /// What the person knows it as: a workspace's name for `.workspace` (`site` is its id).
   let title: String?
-  /// Dew Agent's step it holds up (`DewAgentEngine.currentCall`), for the chat's card: its row says "You replied instead".
+  /// Dew Agent's step it holds up (`CommandLineExtras.currentDewAgentCall`), for the chat's card: its row says
+  /// "You replied instead".
   var callID: String?
 
   init(agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, title: String? = nil, threadID: UUID? = nil) {
@@ -144,7 +145,7 @@ final class AgentPermissions {
   @ObservationIgnored var withdraw: (AgentAsk) -> Void = { _ in }
   /// Turns on Settings › AI "Allow agents" (the person allowed it from the question).
   @ObservationIgnored var turnOn: () -> Void = {}
-  /// Whether a thread is there to ask in, kept and not archived (`AgentThreadAsks.thread`): an ask for one that has gone
+  /// Whether a thread is there to ask in, kept and not archived: an ask for one that has gone
   /// is over before it opens, never a dialog in the front window instead.
   @ObservationIgnored var threadIsKept: (UUID) -> Bool = { _ in true }
   /// Whether to bounce the Dock and post a notification when Dew is in the background: the real app only, never a dev copy
@@ -236,7 +237,7 @@ final class AgentPermissions {
 
   /// Whether `agent` may read and act on `site` (or use its tools): what the person said before, or asks now and waits.
   /// `notice` tells the tool what it's waiting for. `asksPerson` false: only what they said before; where that's nothing,
-  /// closed with no question (Dew Agent's own read after a step, `DewAgentAutomaticRead`).
+  /// closed with no question (Dew Agent's own read after a step, `CommandLineExtras.automaticRead`).
   func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, title: String? = nil,
               thread: UUID? = nil, asksPerson: Bool = true, notice: (String) -> Void) async -> Outcome {
     // Off (a test run that lets agents in): a password manager's pages still ask.
@@ -275,7 +276,7 @@ final class AgentPermissions {
     settleCovered()
   }
 
-  /// Dew Agent's answer given on a files card that asked this question too (`DewAgentToolbox.ensureSite`, one card per site):
+  /// Dew Agent's answer given on a files card that asked this question too (one card per site):
   /// kept as the box's would be, with no command waiting yet (so "once" is for the next one).
   func answerWithoutQuestion(_ answer: AgentAnswer, for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control,
                              everySite: Bool = false) {
@@ -410,7 +411,7 @@ final class AgentPermissions {
   }
 
   /// Shows a question, with a Dock bounce and a notification when Dew is in the background. One in a thread's chat
-  /// gets its notification from `present` (`AgentThreadAsks`): also while Dew is in front with the chat out of sight.
+  /// gets its notification from `present`: also while Dew is in front with the chat out of sight.
   private func show(_ ask: AgentAsk, title: String) {
     present(ask)
     if drawsAttention && !NSApp.isActive {
@@ -506,7 +507,7 @@ final class AgentPermissions {
 enum AgentPermissionNotification {
   static func identifier(_ question: AgentAsk) -> String { "dew.agent-permission.\(question.id.uuidString)" }
 
-  /// `thread`: the ask is in that chat in Agents (`AgentThreadAsks`), and the click opens it there
+  /// `thread`: the ask is in that chat in Agents, and the click opens it there
   /// (`AgentNotifications.outsideThreadKey`), as an outside agent's other asks do.
   @MainActor static func post(for question: AgentAsk, title: String, thread: UUID? = nil) {
     guard Bundle.main.bundleIdentifier != nil else { return }

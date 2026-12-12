@@ -3,7 +3,7 @@ import Foundation
 /// A language offered for translation: name, search keywords, flag.
 public struct TranslationLanguage: Hashable, Sendable {
   public let name: String
-  /// Its language code as the page-language detector reports it (`DewAgentLanguageDetection.code(for:)`: "nb" for
+  /// Its language code as the page-language detector reports it ("nb" for
   /// Norwegian, "zh" for both Chinese entries); nil only for a name typed in that isn't on the list.
   public let code: String?
   public let keywords: String

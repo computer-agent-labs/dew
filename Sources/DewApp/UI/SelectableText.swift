@@ -62,7 +62,7 @@ final class SelectableText: NSTextView, NSTextViewDelegate {
   /// Off: it scrolls what holds it to show itself only while it has the keyboard (the person moving the selection by
   /// keys) or VoiceOver is on. Laid out partly out of sight, a text view scrolls its scroll view to show its start, so a
   /// list that makes its rows as they come near and keeps what the person reads in place itself turns it off for its
-  /// rows (`OutsideThreadView`). On everywhere else.
+  /// rows (an outside agent's thread). On everywhere else.
   var scrollsIntoView = true
 
   /// Set while its own size is being set. Resized, a text view scrolls what holds it to show itself (with its top cut

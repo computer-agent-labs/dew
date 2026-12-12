@@ -110,7 +110,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
       touch()
     }
   }
-  /// Counts the lock's changes (not saved): a lock is the same one while it hasn't changed (`DewAgentPinNaming`).
+  /// Counts the lock's changes (not saved): a lock is the same one while it hasn't changed.
   @ObservationIgnored public private(set) var pinChanges = 0
   public var pinnedURL: URL? {
     didSet {

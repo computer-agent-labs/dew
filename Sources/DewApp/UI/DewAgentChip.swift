@@ -195,7 +195,7 @@ final class DewAgentChip: NSView {
     glass.isHidden = on
     glass.frame = bounds
     // `.overlay(RoundedRectangle(7).stroke(…, lineWidth: 1))`: the line on the chip's edge, half outside it, as the card
-    // plate's (DewAgentCardSurface); a layer border lay inside (macOS 27 at 2x: a pixel in on each side).
+    // plate's; a layer border lay inside (macOS 27 at 2x: a pixel in on each side).
     clipsToBounds = false
     layer?.masksToBounds = false
     outline.frame = bounds
@@ -334,7 +334,7 @@ final class DewAgentChip: NSView {
     if newWindow == nil { stopOverhang() }
   }
 
-  /// Between chips in a row (`DewAgentPictureRow`): the room a chip's ✕ hangs into.
+  /// Between chips in a row: the room a chip's ✕ hangs into.
   static let pictureGap: CGFloat = 10
 
   /// Whether `windowPoint` is on the ✕ while it shows (it hangs past the chip's edge).

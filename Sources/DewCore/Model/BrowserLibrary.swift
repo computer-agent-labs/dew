@@ -101,7 +101,7 @@ public final class BrowserLibrary {
   /// new profile when its browser is in another cookie jar (`ActionEffects.reopenInWorkspaceProfile`).
   @ObservationIgnored public var onAgentPagesRefiled: (@MainActor ([BrowserTab]) -> Void)?
   /// Threads archived or deleted here (`removeAgentThread`, `archivedAt` set): every panel showing one goes back to its
-  /// list and no workspace resumes it (`DewAgentChatController.agentThreadsLeft`): by hand,
+  /// list and no workspace resumes it: by hand,
   /// by the 7-day sweep or deleted (`BrowserActions.archiveAgentThreads`, `deleteAgentThread`).
   @ObservationIgnored public var onAgentThreadsLeft: (@MainActor ([UUID]) -> Void)?
   /// Something lives in a thread's chat in memory that its saved thread doesn't show yet: words, a run, or a setup in it

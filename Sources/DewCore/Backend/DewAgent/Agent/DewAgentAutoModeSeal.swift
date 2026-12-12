@@ -11,7 +11,7 @@ import Foundation
 /// (`AgentGrantStore`), with a token of their own.
 public struct DewAgentAutoModeSeal: Sendable {
   let store: any DewTokenStore
-  /// What the seal is on: auto mode's, or Dew Agent coordinating the person's agents (`DewAgentHubSettings.coordinate`),
+  /// What the seal is on: auto mode's, or Dew Agent coordinating the person's agents,
   /// each with its own token, so one's digest never stands for the other's.
   let purpose: String
 
@@ -22,7 +22,7 @@ public struct DewAgentAutoModeSeal: Sendable {
     public let purpose: String
     /// Auto mode's (`DewAgentSettings.autoMode`).
     public static let autoMode = Name(token: "dew-agent-auto-mode", purpose: "dewAgentAutoMode")
-    /// Dew Agent coordinating the person's agents (`DewAgentHubSettings.coordinate`).
+    /// Dew Agent coordinating the person's agents.
     public static let agentHub = Name(token: "dew-agent-hub-coordinate", purpose: "dewAgentHubCoordinate")
     /// Auto mode allowing sign-ins (`DewAgentSignInSettings.autoAllow`).
     public static let signIns = Name(token: "dew-agent-auto-sign-ins", purpose: "dewAgentAutoSignIns")

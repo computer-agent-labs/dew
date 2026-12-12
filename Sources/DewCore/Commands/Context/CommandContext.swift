@@ -164,7 +164,7 @@ public protocol CommandContext: AnyObject {
   func showDevTools(_ tabID: UUID)
   /// Chrome's ⌥⌘J: DevTools opens on its Console (an open one comes forward as it is, as in Chrome).
   func showDevToolsConsole(_ tabID: UUID)
-  /// "Send to agent": picking mode over the page (the app's `AgentPicker`).
+  /// "Send to agent": picking mode over the page (the app's agent picker).
   func startAgentPick(_ tabID: UUID)
   func printPage(_ tabID: UUID)
   /// Runs a keyboard-focus script (`PageFocusScripts`) in the tab's page: every frame, or its main frame alone.
@@ -378,7 +378,7 @@ public protocol CommandContext: AnyObject {
   @discardableResult func openShelf(_ shelfID: String) -> Bool
   /// Export bookmarks (`ShelfExport`): a save panel, then the file written off the main actor and a toast with its count.
   func exportShelves()
-  /// "Hide something on this page": hiding mode over the tab's page (the app's `AgentPicker`, `.hide`).
+  /// "Hide something on this page": hiding mode over the tab's page (the app's agent picker, hiding).
   func startHidePick(_ tabID: UUID)
   /// An AI command (`CommandTweakStep.ask`): its prompt sent to Dew Agent with the page (`tabID`'s), placeholders filled.
   func runAICommand(_ prompt: String, tabID: UUID?)
@@ -663,7 +663,7 @@ public extension CommandContext {
   /// of Main; its name ready to type.
   func newFolder() {}
   var canMakeNewFolder: Bool { true }
-  /// Tidy: the workspace's loose pages put in order with Dew's plan (`TidyTabs`), with one Undo.
+  /// Tidy: the workspace's loose pages put in order with Dew's plan, with one Undo.
   func tidyWorkspace(_ workspaceID: UUID) {}
   func openRecoveryCodePage() {}
   /// Without the app's model (previews, tests): the pages that aren't pinned.

@@ -2,9 +2,8 @@ import AppKit
 import DewCore
 
 /// `CommandContext` hooks for features that use Dew's server (they replace the protocol's "needs the backend"
-/// defaults). Account actions are here; cloud sync is in `AppState+Sync.swift`, Dew Agent in
-/// `AppState+DewAgentChat.swift` (chat panel, explain, voice), `AppState+DewAgentReport.swift` (summaries) and
-/// `AppState+DewAgentRewrite.swift` (rewording and translating pages in place).
+/// defaults). Account actions are here; cloud sync is in `AppState+Sync.swift`. Dew Agent's hooks (chat
+/// panel, explain, voice, summaries, rewording and translating pages in place) are the private side's.
 extension AppState {
   /// The signed-in account's setup on this Mac (`DewAccount.SetupRoute`): never finished anywhere
   /// (or finished with nothing synced), the whole setup; finished on another Mac with a synced library, the short one.
@@ -104,8 +103,8 @@ extension AppState {
   var dewAgentRunningChatCount: Int { library.dewAgentRunningThreadCount }
 
   /// With "Continue agents after restarts" on, what a restart or a quit does to the agents working now, as far as known
-  /// before it, by the same rule the next launch reads: Dew Agent's chats as `DewAgentChatController.atRestart`
-  /// says, coding agents' runs as `AgentRuns.atRestart`. Nil with the setting off.
+  /// before it, by the same rule the next launch reads, for Dew Agent's chats and coding agents' runs alike. Nil
+  /// with the setting off.
   var agentsAtRestart: AgentsAtRestart? {
     guard services.preferences.continueAgentsAfterRestarts else { return nil }
     var agents = AgentsAtRestart()

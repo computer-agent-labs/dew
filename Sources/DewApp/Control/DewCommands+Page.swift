@@ -422,7 +422,7 @@ extension DewCommands {
   /// the smallest match: a wrapper holds its children's text too, and clicking the middle of one would click whatever is
   /// there. One that isn't disabled comes before one that is (a shop's second, greyed-out Add to cart). An option of a
   /// drop-down list isn't shown until its list opens, so one comes before a part match. A pick's `text=` target is
-  /// checked with the same rule (`AgentPickScripts`).
+  /// checked with the same rule (the agents' picker's script).
   static func textFinder(_ want: String) -> String {
     """
     (() => {

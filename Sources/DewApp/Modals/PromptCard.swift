@@ -1236,7 +1236,7 @@ final class PromptCard: NSView {
 
 /// The page questions on `PromptCard` (Content/Modals/PromptModalViews.swift's `PromptModalView`, and
 /// PageDialogModalViews.swift's): a confirmation, a page's alert / confirm / prompt, a permission and a camera,
-/// microphone or screen request, and Set up with Dew's preview (`SetupPreviewSheet`). The rest (sign-in, external apps,
+/// microphone or screen request, and Set up with Dew's preview (`ModalsExtras.setupPreview`). The rest (sign-in, external apps,
 /// certificates, devices, files, What's new, agents' questions) are not built yet: a placeholder card says so and closes.
 @MainActor
 enum PromptCards {

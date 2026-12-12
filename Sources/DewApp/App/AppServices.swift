@@ -56,7 +56,7 @@ final class AppServices {
   @ObservationIgnored var passwords: PasswordsSystem?
   /// Dew's backend: account, cloud sync, Dew Agent (installed by `AppDelegate.installBackend`).
   @ObservationIgnored var backend: DewBackend?
-  /// The Mac woke: runs paused for credits check whether they're back (`DewCreditWait.nudge`).
+  /// The Mac woke: runs paused for credits check whether they're back.
   @ObservationIgnored private var creditWakeObserver: (any NSObjectProtocol)?
   /// The `dew` command line tool's socket (`AppDelegate.startCommandLineControl`).
   @ObservationIgnored var commandLine: DewControlServer?
@@ -247,7 +247,7 @@ final class AppServices {
     try? SigmaOSImportService.moveEarlierMarks(in: database, appState: initialAppState)
     LaunchMarks.mark("services.rowsTidied")
     // A Dew Agent run Dew didn't save on its way out (a crash, a force quit): back from its run journal as a quit would have
-    // saved it (`DewAgentRunJournal`). A journal that can't be read never stops a launch.
+    // saved it (`DewExtras.core`'s `libraryRead`). A journal that can't be read never stops a launch.
     do { try DewExtras.core?.libraryRead(library, in: database) } catch { NSLog("Dew: run journals not read: %@", String(describing: error)) }
     // ⌥ held while Dew opened: it starts with every tweak off, the way out of one that breaks things.
     library.tweaksHeldThisLaunch = Self.openedWithOption

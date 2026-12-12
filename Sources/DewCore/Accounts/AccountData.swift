@@ -67,7 +67,7 @@ public struct AccountDataFolders: Sendable {
   ///   whose engine may be too old for it. Swept aside, an older Dew would never see it and open upgraded stores.
   /// - The analytics waiting to be sent (`AnalyticsClient.queueFileName`): read after this sweep, so swept aside, what a
   ///   launch left unsent never went.
-  /// - No project's chat folders (`AgentNoProject.folderName`): the coding agents' runs are the Mac's, and their saved
+  /// - No project's chat folders ("Agent Chats"): the coding agents' runs are the Mac's, and their saved
   ///   folders must stay where Continue looks for them.
   public static let machineItems: Set<String> = Set<String>([directoryName, leftOverDirectoryName, ProfileLock.fileName, tokenFileName,
                                                  settingsFileName, ".DS_Store", AgentGrantStore.fileName,
@@ -75,7 +75,7 @@ public struct AccountDataFolders: Sendable {
                                                  AnalyticsClient.queueFileName, DewAgentGuide.skillCopyFolder,
                                                  DewAgentGuide.agentBackupsFolder] + agentItemNames)
     .union(AgentGrantStore.sealFileNames)
-  /// Dew's own build's agent items in the root (`OutsidePromptPresses.fileName`, `AgentNoProject.folderName`), by name:
+  /// Dew's own build's agent items in the root, by name:
   /// a build without them still leaves them where they are, the Mac's, for Dew's own build to find again.
   public static let agentItemNames = ["outside-prompt-presses.json", "Agent Chats"]
   /// What a build from before accounts had their own (published until 2026-11-02) writes in the root: its database,

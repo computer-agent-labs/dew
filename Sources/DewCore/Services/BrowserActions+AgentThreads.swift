@@ -177,7 +177,7 @@ extension BrowserActions {
   }
 
   /// The person used thread `id` (its chat opened in the hub, or used in a panel: opened, focused, typed in, sent from,
-  /// scrolled, a card answered; `DewAgentChatController.notePanelUse`): its 7-day time starts over, on the archive's
+  /// scrolled, a card answered): its 7-day time starts over, on the archive's
   /// clock, which counts from the person's last use. Callers check it's the person's act.
   public func noteAgentThreadUse(_ id: UUID) {
     let now = agentClock()
@@ -436,7 +436,7 @@ extension BrowserActions {
     }
   }
 
-  /// Dew Agent's name for a thread (`DewAgentChatController.nameThread`), asked when its rename revision was `revision`: taken
+  /// Dew Agent's name for a thread, asked when its rename revision was `revision`: taken
   /// only while the thread's words are still the question's and the person hasn't renamed it since, whatever it's
   /// called now (renamed away and back counts). Whether it was taken.
   @discardableResult

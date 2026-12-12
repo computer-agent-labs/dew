@@ -865,7 +865,7 @@ public struct PageCapabilities: Sendable, Equatable {
   var delegate: (any BrowserHandleDelegate)? { get set }
   var state: BrowserState { get }
   /// `state`'s `url`, `documentURL` and `pendingNavigationURL` alone, for what reads them very often (every message a
-  /// `dew cdp` client gets from a page, `ScopedCDPHost.isInScope`).
+  /// `dew cdp` client gets from a page).
   var addresses: BrowserAddresses { get }
 
   func load(_ url: URL)

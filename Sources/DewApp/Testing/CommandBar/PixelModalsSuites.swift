@@ -58,7 +58,7 @@ final class PixelModals {
   var env: CommandEnvironment { bar.system.env }
   /// The look being captured ("light", "dark").
   private(set) var look = "light"
-  /// Organize's sheet, captured among the sheets in a build with Dew Agent (`PixelModalsOrganizeParts`).
+  /// Organize's sheet, captured among the sheets in a build with Dew Agent.
   static var organizeSheets: (@MainActor (PixelModals) async throws -> Void)?
   private var manifest: [(file: String, name: String)] = []
   /// The fixed pages of "Pixel Two" (unloaded: never shown), by name.
@@ -344,17 +344,17 @@ final class PixelModals {
 
   // MARK: B. Lazy Search (Space over a page): chips, key caps, Ask, agents, an app's scope
 
-  /// Agents' own marks (`AgentLogo`) on Lazy Search's agent rows and an agent's scope chip: Cursor, OpenCode and a T3 Code
+  /// Agents' own marks on Lazy Search's agent rows and an agent's scope chip: Cursor, OpenCode and a T3 Code
   /// thread's session beside Claude Code, and an unsigned app named Cursor that borrows nothing.
   func agentLogos() async throws {
     let tab = pages["roadmap"]
     let agents = [
       LazySearchAgent(id: "l1", name: "Cursor", status: "working on a page", tabID: tab, isAsking: false, logo: "agent-cursor"),
       LazySearchAgent(id: "l2", name: "OpenCode", status: "asks: Which branch should I use?", tabID: tab, isAsking: true, allowsReply: true, logo: "agent-opencode"),
-      // An app that calls itself Cursor, unsigned: no agent's mark (its key is the app's, `AgentLogo.mark(forCallerKey:)`).
+      // An app that calls itself Cursor, unsigned: no agent's mark (its key is the app's).
       LazySearchAgent(id: "l3", name: "Cursor", status: "active 2 minutes ago", tabID: nil, isAsking: false, isWorking: false),
       LazySearchAgent(id: "l4", name: "Claude Code", status: "working on a page", tabID: tab, isAsking: false, logo: "agent-claude"),
-      // A thread started in T3 Code from the hub: its session's confirmed T3 thread (`AgentLogo.mark(forSession:)`).
+      // A thread started in T3 Code from the hub: its session's confirmed T3 thread.
       LazySearchAgent(id: "l5", name: "Add dark mode to Settings · T3 Code", status: "active 2 minutes ago", tabID: nil, isAsking: false,
                       isWorking: false, logo: "agent-t3code"),
     ]

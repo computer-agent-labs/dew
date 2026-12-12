@@ -2158,7 +2158,7 @@ extension OnboardingSystem {
 }
 
 /// Connect agents' page in setup's tests: the agents it shows as found (fixed, for its captures) and whether it has
-/// looked. Set by the agents' tests' provider (`SetupFlowAgentParts`); nil in a build without the page.
+/// looked. Set by the agents' tests' provider; nil in a build without the page.
 @MainActor
 enum SetupFlowAgents {
   static var fixAgents: (@MainActor (OnboardingSystem) -> Void)?

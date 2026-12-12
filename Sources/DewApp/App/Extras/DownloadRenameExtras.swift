@@ -5,7 +5,7 @@ extension AppExtras {
   static var downloadRename: (any DownloadRenameExtras)? { object as? any DownloadRenameExtras }
 }
 
-/// Settings › AI › "Rename downloads" (`DownloadTidier` in `Private/`): Dew Agent gives a finished download a clear name,
+/// Settings › AI › "Rename downloads": Dew Agent gives a finished download a clear name,
 /// with Undo (`AppEffects.showTidied`). Without it a download keeps the name it came with.
 @MainActor
 protocol DownloadRenameExtras: AnyObject {

@@ -235,7 +235,7 @@ final class HintSystem {
   /// the quit is dropped, not left in Dew Agent's panel.
   private(set) var tourGaveUpAtLaunch = false
   /// The welcome card's tour runs, with its Sort with Dew step still to come or up: onboarding's setup kept across a
-  /// quit is that step's (`DewAgentSetupService.restoreKept`).
+  /// quit is that step's.
   var setupStepAhead: Bool {
     isEnabled && !stopped && !tourSilenced && engine.ledger.tour.isActive && dewAgentSetupWanted && engine.ledger.tour.step != .finale
   }
@@ -1381,7 +1381,7 @@ final class HintSystem {
   /// Setup finished (`OnboardingSystem.finish`). `tour`: a new account's first time (a returning account gets none),
   /// and only with Tips on.
   /// `dewAgentSetup`: the welcome card's Set Up with Dew tick was kept: onboarding starts the setup out of sight
-  /// (`DewAgentSetupService.start(inBackground:)`), and the tour's `dewAgentSetup` step shows its plan.
+  /// (`AppExtras.hints`' `backgroundSetup`), and the tour's `dewAgentSetup` step shows its plan.
   /// Returns whether the tour runs.
   @discardableResult
   func setupFinished(cohort: TourCohort, tour: Bool, dewAgentSetup: Bool = false) -> Bool {
@@ -1513,7 +1513,7 @@ final class HintSystem {
     send(.tourFinish)
   }
 
-  /// Called by `DewAgentChatController.showPanel` when the person themselves opens the Dew Agent panel from closed.
+  /// Called by Dew Agent's chat when the person themselves opens the Dew Agent panel from closed.
   func userOpenedDewAgent(in app: AppState) {
     guard let run = tour, run.step == .askDew, run.prepared, run.result == nil, !tourSilenced,
           run.app === app, !tourOpenedDewAgent, !run.dewAgentWasOpenAtPrepare else { return }
@@ -1576,7 +1576,7 @@ final class HintSystem {
   /// Onboarding's setup wasn't done at its step, and the person chose to see it later: the last card says where it is.
   @ObservationIgnored private var setupShownLater = false
 
-  /// Onboarding's setup, run out of sight while this launch's tour goes on (`DewAgentSetupService.start(inBackground:)`).
+  /// Onboarding's setup, run out of sight while this launch's tour goes on (`AppExtras.hints`' `backgroundSetup`).
   /// Nil when none ran this launch (a quit loses it): the Sort with Dew step asks for one instead.
   private var backgroundSetup: TourBackgroundSetup? { services.flatMap { AppExtras.hints?.backgroundSetup($0) } }
 
@@ -1926,7 +1926,7 @@ final class HintSystem {
     return !run.dewAgentSetupRunning
   }
 
-  /// Dew Agent's Set Up with Dew bubble (`DewAgentSuggestionBubbles`), picked in the tour's window while its Set Up with
+  /// Dew Agent's Set Up with Dew bubble, picked in the tour's window while its Set Up with
   /// Dew Agent step is up: that step's way on, as the card's Go ahead was. False otherwise: it starts as the command does.
   func tourDewAgentSetupPicked(in app: AppState) -> Bool {
     guard let run = tour, run.step == .dewAgentSetup, run.prepared, run.app === app, backgroundSetup == nil else { return false }
@@ -2005,7 +2005,7 @@ final class HintSystem {
     return backend.ai.isOn(.chat)
   }
 
-  /// Unified Ask Dew availability check (matching `AppState+DewAgentChat.swift` page/workspace privacy checks and panel
+  /// Unified Ask Dew availability check (matching Dew Agent's chat's page/workspace privacy checks and panel
   /// open state) used across opening card, finale, `tourSkipped`, and `askDew`.
   func askDewAvailability(in app: AppState?) -> AskDewAvailability {
     guard dewAgentAvailable, let app else { return .unavailable }

@@ -211,7 +211,7 @@ public struct LazySearchAgent: Sendable, Equatable {
   public var isStopped: Bool
   /// Its question takes a written reply (else only Done / Can't).
   public var allowsReply = false
-  /// Its own logo (a tile in `AgentLogo`), by who it is (`AgentLogo.mark(forCallerKey:)`), never by `name`: that's a
+  /// Its own logo (an agent's mark), by who it is (its caller key), never by `name`: that's a
   /// session's title or a name an app or agent gives itself. Nil: a plain symbol.
   public var logo: String?
   public init(id: String, name: String, status: String, tabID: UUID?, isAsking: Bool, isWorking: Bool = true, isStopped: Bool = false,

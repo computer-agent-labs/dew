@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// What an agent thread's icon is drawn from (`AgentThreadIcon`), for a view's observation to compare: its rows' and its
+/// What an agent thread's icon is drawn from, for a view's observation to compare: its rows' and its
 /// tab's. The picture is the private side's (`SidebarExtras.threadIcon`).
 struct AgentThreadIconLook: Equatable {
   var outside = false

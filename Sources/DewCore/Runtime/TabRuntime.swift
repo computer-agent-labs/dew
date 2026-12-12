@@ -399,7 +399,7 @@ public final class TabRuntime {
     shownVideoTabIDs = shown
     NotificationCenter.default.post(name: Self.shownVideoDidChange, object: self)
   }
-  /// Chained hook notified whenever the visible tabs set updates (used e.g. by DewAgentRewriteController to defer
+  /// Chained hook notified whenever the visible tabs set updates (used e.g. by Dew Agent's page rewording to defer
   /// page-language detection until a background tab is actually shown).
   public var onVisibleTabsChanged: (@MainActor ([BrowserTab]) -> Void)?
   /// Shown pages' last pictures, and a freed page's comeback with its own (`PageComebacks`).
@@ -4747,7 +4747,7 @@ public final class TabRuntime {
       return .cancel
     }
     // A pop-up's or Peek's own navigations, every one (a sign-in window that opens blank and goes on): judged as its
-    // opener's page, which a step in it, or the step that opened it, watches (`DewAgentCommandHandling.guardedPage`).
+    // opener's page, which a step in it, or the step that opened it, watches (`agentAllowsNavigation` below).
     if let extras = DewExtras.core, extras.agentWatchesNavigation, request.isMainFrame || request.isRedirect, tab(for: browser) == nil,
        let opener = popups[registeredID(of: browser)], !extras.agentAllowsNavigation(opener, opener: nil, to: request.url) {
       return .cancel

@@ -2,7 +2,7 @@ import Foundation
 
 /// How page tweaks know an element by role and name: one function for the page script that
 /// finds what a tweak acts on (`PageTweakScript`) and for Hide This, which names what the person pointed at
-/// (`AgentPicker`), so the name a tweak is kept with is the name it finds things by. Close to the accessibility tree, not
+/// with the picker, so the name a tweak is kept with is the name it finds things by. Close to the accessibility tree, not
 /// the same: a section is known by its own heading (not one nested in a section inside it), names are the elements' text
 /// read from the DOM (no layout forced, unlike `innerText`; hidden parts, scripts, styles and SVG titles left out, block
 /// children apart), and a name is at most `PageTweakCheck.maxName` characters, cut the same way on both sides.

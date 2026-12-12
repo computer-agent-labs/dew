@@ -33,7 +33,7 @@ final class ModalPresenter {
     case agentSwitch(AgentSwitchQuestion)
     /// "Codex wants to send example.com a file" (`AgentPermissions.askToGiveFiles`): only the person answers it.
     case agentFiles(AgentFileQuestion)
-    /// Set Up with Dew's preview ("Your new setup", `SetupPreviewSheet`), opened from its card's Open: Apply, Edit in
+    /// Set Up with Dew's preview ("Your new setup", `ModalsExtras.setupPreview`), opened from its card's Open: Apply, Edit in
     /// chat or Not now. Closed without one, the card in the chat still waits.
     case setupPreview(any SetupPreviewModal)
 
@@ -1293,7 +1293,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// The app's needs-you list (`NeedsYou`).
   var needsYou: NeedsYou { app.services.needsYou }
 
-  /// A running job's worker's page that no window shows (`DewAgentChatController.isUnseenJobPage`): what it asks is
+  /// A running job's worker's page that no window shows: what it asks is
   /// turned down instead of popping up over the person's page, and the worker that opened it is told what (`what`).
   /// Not the kinds `NeedsYou` holds for the person (`present(permission:)` and co. ask it first).
   func turnedDownForJob(_ tab: BrowserTab, _ what: String, personSignsIn: Bool = false) -> Bool {

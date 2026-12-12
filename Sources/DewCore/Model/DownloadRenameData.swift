@@ -1,7 +1,7 @@
 import Foundation
 
 /// What a download is named from, taken when it starts (the page may move on before it finishes): the downloads list
-/// keeps it with the file, and Rename downloads names the file from it (`DewAgentTidyDownloads.Source`, in `Private/`).
+/// keeps it with the file, and Rename downloads names the file from it.
 public struct DownloadSource: Equatable, Sendable {
   public var originalName: String
   public var pageTitle: String?
@@ -20,7 +20,7 @@ public struct DownloadSource: Equatable, Sendable {
   }
 }
 
-/// A download Dew gave a clear name, and the name it had (`DownloadTidier.Rename`, in `Private/`): the downloads row's
+/// A download Dew gave a clear name, and the name it had: the downloads row's
 /// "Renamed from" and its Undo.
 public struct DownloadRename: Equatable, Sendable {
   public var original: URL

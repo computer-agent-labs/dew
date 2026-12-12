@@ -3,7 +3,7 @@ import Foundation
 
 /// Which process serves a local port, its folder and the command that started it. Read as
 /// the person, with no entitlement: `lsof` for the listener, `proc_pidinfo` for its folder and parent, `KERN_PROCARGS2`
-/// for its arguments (never its environment). The same approach as `LocalServer`, kept apart under its own names.
+/// for its arguments (never its environment).
 public struct ServingProcess: Equatable, Sendable {
   public var pid: pid_t
   /// When it started (µs since 1970): a pid used again by another process is another server.

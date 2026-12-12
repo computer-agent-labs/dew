@@ -145,7 +145,7 @@ final class PageCard: NSView {
   private var agentCursor: (any PageOverlay)?
   /// What agents point out (`AgentPointOverlay`), under the pointer.
   private var agentPoint: (any PageOverlay)?
-  /// "Send to Agent"'s picking over the page view (`AgentPickOverlay`): under the slow and stuck pages' cards and the find
+  /// "Send to Agent"'s picking over the page view: under the slow and stuck pages' cards and the find
   /// bar, so their buttons still take clicks.
   private var agentPick: (any PageOverlay)?
   /// The page's suggestion lists (PaneCards' `pageOverlays`): logins, then addresses and cards, over the page view.
@@ -1132,7 +1132,7 @@ final class PageCard: NSView {
     extensionMarkers?.place(card: cardInRoot, band: bandHeight)
   }
 
-  /// The page's `AgentPickOverlay` (one per page), over the page view's frame: under the slow page, the trouble cover
+  /// The page's picking overlay (one per page), over the page view's frame: under the slow page, the trouble cover
   /// and Dew Agent's overlays.
   private func showAgentPick(_ tab: BrowserTab, frame: CGRect) {
     guard page.hasAgentPick else {

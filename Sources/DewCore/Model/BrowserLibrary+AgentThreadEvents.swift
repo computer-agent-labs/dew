@@ -12,7 +12,7 @@ extension BrowserLibrary {
   }
 
   /// Another Mac's agent asks the person (`dew ask-human`) in `thread` and still waits (the thread's synced request is
-  /// this one), with no answer sent from here yet: the ask's row (`OutsideThreadView`'s card, and a needs-you card while
+  /// this one), with no answer sent from here yet: the ask's row (its card in the thread, and a needs-you card while
   /// its chat isn't on screen). Answered here, it goes to that Mac, where the first answer wins.
   public func remoteOpenAsk(_ thread: AgentThread) -> AgentThreadEvent? {
     guard thread.isRemote, thread.archivedAt == nil, let pending = thread.pendingRequest?.id else { return nil }

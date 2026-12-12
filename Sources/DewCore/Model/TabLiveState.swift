@@ -89,7 +89,7 @@ public final class TabLiveState {
     set { setLoadState(newValue) }
   }
   /// When the page's main content came in (`BrowserState.mainContentLoadedAt`: its document reached DOMContentLoaded);
-  /// nil until then. Dew Agent reads a page once it's in (`DewAgentPageReadiness`); `loadState` is unchanged by it.
+  /// nil until then. Dew Agent reads a page once it's in; `loadState` is unchanged by it.
   public var mainContentLoadedAt: Date? { didSet { if oldValue != mainContentLoadedAt { updateLoadDisplay() } } }
   /// A main-frame navigation started and nothing has committed yet, since then (`BrowserState.navigationPendingSince`).
   /// After `SlowPage.threshold` the page says it's still waiting (`slowPage`).
@@ -103,7 +103,7 @@ public final class TabLiveState {
   /// Stored and written only when it changes, as `displayedLoadProgress`.
   public private(set) var displaysLoading = false
   /// Stored and written only when it changes (`updateLoadDisplay`): readers that only care about a load error
-  /// (`PaneToolbarTint`, `PaneContent`, `PageHoverCardController`, `AgentPicker`) don't re-render on every iframe
+  /// (`PaneToolbarTint`, `PaneContent`, `PageHoverCardController`, the agent picker) don't re-render on every iframe
   /// loading <-> loaded flip.
   public private(set) var loadError: LoadError?
   /// `loadState == .notLoaded`, stored and written only when it changes (`updateLoadDisplay`): sidebar rows and
@@ -220,7 +220,7 @@ public final class TabLiveState {
   public var openingFromExternalLink = false
   /// It opened as a link from another app, and stays so (suggestions count where the person moves such pages, c2).
   public var cameFromOtherApp = false
-  /// A page Dew opened for itself for a moment (T3 Code's approval page, `T3ApprovalWindow`): never synced to the
+  /// A page Dew opened for itself for a moment (T3 Code's approval page): never synced to the
   /// person's other Macs and never in History; Dew removes it once it's done with it.
   @ObservationIgnored public var isDewsOwn = false
   /// Original URL of a tab pre-created (or pre-warmed) before `MainWindowController` during a cold external-link

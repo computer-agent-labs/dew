@@ -4,8 +4,8 @@ import Observation
 /// Settings › AI › Auto mode's Configure sheet › "Let auto mode decide sites": the same setting a chat's site card
 /// sets, so it can be set here too. Off unless
 /// the person turns it on, there or with "Let auto mode decide sites from now on" in a site card's Allow ⌄ menu
-/// (`DewAgentChat.letAutoModeDecideSites`). With it on, in a chat in auto mode, a site card goes to auto mode first
-/// (`DewAgentToolbox.siteAnswer`), never a chat that holds what the person read (`DewAgentFileAccess.siteAskKind`).
+/// (`AutoMode.sitesItem`). With it on, in a chat in auto mode, a site card goes to auto mode first, never in a chat
+/// that holds what the person read.
 ///
 /// Per Mac, as auto mode and its sign-ins are, sealed as they are (`DewAgentAutoModeSeal`, its own token): an "on" written
 /// outside Dew (`defaults write`, an agent's shell) reads as off. The seal is checked once (`installSeal`, at the

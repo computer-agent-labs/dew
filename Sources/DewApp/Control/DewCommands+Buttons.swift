@@ -7,7 +7,7 @@ import DewCore
 /// moves or resets them as Customize Buttons does, or sets a command's icon
 /// (`CommandIcons`: every button and row for it follows) or puts Dew's back: the same synced layout
 /// (`Preferences.buttonLayout`), held to its rules (`ButtonLayout.applying`), each change with a toast and its Undo (⌘Z).
-/// Dew Agent's change, after its card (`buttonsAllowedOnCard`, `DewAgentAppService`), has its Undo in the chat.
+/// Dew Agent's change, after its card (`buttonsAllowedOnCard`), has its Undo in the chat.
 extension DewCommands {
   /// Set while Dew Agent makes the change the person allowed on its card: the chat's step carries its Undo.
   @TaskLocal static var buttonsAllowedOnCard = false

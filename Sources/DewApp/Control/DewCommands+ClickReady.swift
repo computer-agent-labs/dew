@@ -56,17 +56,17 @@ extension DewCommands {
     };
     """#
 
-  /// What Dew Agent's gate judged for this click (`DewAgentClickExpectation`): the click presses only what's still that.
+  /// What Dew Agent's gate judged for this click: the click presses only what's still that.
   struct ClickExpectation: Sendable {
     var print: String
     var pin: String
     var sameNode: Bool
   }
 
-  /// Set around a click Dew Agent's gate judged (`DewAgentAppCommands.run`).
+  /// Set around a click Dew Agent's gate judged.
   @TaskLocal static var clickExpectation: ClickExpectation?
 
-  /// What a click did, for Dew Agent's step (`DewAgentClickOutcome`): filled by `click` while it runs.
+  /// What a click did, for Dew Agent's step: filled by `click` while it runs.
   final class ClickReport: @unchecked Sendable {
     var pressed = 0
     var picked = false

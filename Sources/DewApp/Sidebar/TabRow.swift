@@ -166,7 +166,7 @@ final class TabRow: NSView {
   private var lastPill: CGRect?
   /// The title struck through: ✓ hovered, the parent's ✓ hovered, or Clean up hovered.
   private let strike = Strikethrough()
-  /// A thread's chat in Agents: its ✋ or unread dot at the title's end (`AgentThreadMark`), made the first time it shows.
+  /// A thread's chat in Agents: its ✋ or unread dot at the title's end (`ThreadRowMark`), made the first time it shows.
   private var threadMark: (any ThreadRowMark)?
   // MARK: The press (`pressed`, `press(_:)`)
   private var pressed = false
@@ -1659,7 +1659,7 @@ final class TabRow: NSView {
         threadAgentName = thread?.agentName
         archivedThread = thread?.archivedAt != nil
         hubChat = AgentHub.chatRow(tab)
-        // An agent thread's icon carries its own state (`AgentThreadIcon`: gray at rest, the accent working or waiting).
+        // An agent thread's icon carries its own state (gray at rest, the accent working or waiting).
         faviconActive = true
       }
       // The switch first (one flag every row reads, which flips rarely): only with it on does a row read its page's profile.
@@ -2229,7 +2229,7 @@ final class TabRow: NSView {
     let threadDim: CGFloat = shown.archivedThread ? 0.6 : 1
     if title.alphaValue != threadDim { title.alphaValue = threadDim }
     // A thread's chat in Agents: ✋ or its unread dot on the row's trailing edge, where the title's room
-    // ends (`AgentThreadMark.trailingInset`: the pill's 5 pt and the title's 7 pt). Made the first time a thread's row
+    // ends (the pill's 5 pt and the title's 7 pt). Made the first time a thread's row
     // shows.
     let showsMark = shown.isThread && !shown.renaming && !dragged
     if showsMark, threadMark == nil, let mark = AppExtras.sidebar?.threadMark(app: app) {

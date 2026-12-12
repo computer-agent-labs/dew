@@ -18,19 +18,19 @@ public enum AISettingsSheets {
   /// Manage on Let agents control Dew: the dew command, the agents found, the MCP server.
   public static let connectedAgents = "connectedAgents"
 
-  /// Auto mode's sheet. What it may answer is `DewAgentReviewTag.reviewable` (DewAgentActionGate, DewAgentToolbox), what always
-  /// asks the gate's floors (`DewAgentReviewTag.floor`) and its refusals (`DewAgentActionGate.secretsRefusal`). A switch for
+  /// Auto mode's sheet. What it may answer is the steps Dew Agent's gate reviews, what always asks its floors and
+  /// its refusals. A switch for
   /// another kind of step auto mode may answer (sites, sign-ins) goes in its first group, under the text.
   public enum AutoMode {
     public static let subtitle = "Dew Agent asks only when it can't tell you meant it."
     public static let allowsGroup = "What auto mode can allow"
     public static let allowsSubtitle = "Sending and posting, forms Dew Agent filled in, creating and deleting, downloads, choosing files, "
       + "searches on other sites, and opening an address nobody gave."
-    /// The switch for site cards (`DewAgentSiteSettings.autoDecide`, `DewAgentToolbox.siteAnswer`), sealed and the person's,
+    /// The switch for site cards (`DewAgentSiteSettings.autoDecide`), sealed and the person's,
     /// as sign-ins' is. A site card's Allow ⌄ menu turns it on too (`sitesItem`).
     public static let sitesTitle = "Let auto mode decide sites"
     public static let sitesSubtitle = "Chooses sites from what you asked. Payments and the rest below still ask."
-    /// The item in a site card's Allow ⌄ menu that turns the switch on (`DewAgentChat.letAutoModeDecideSites`).
+    /// The item in a site card's Allow ⌄ menu that turns the switch on.
     public static let sitesItem = "Let auto mode decide sites from now on"
     /// What another agent's click on the switch or the item hears (`AgentInput.refused`).
     public static let sitesRefusal = "Only you can let auto mode decide sites."
@@ -38,7 +38,7 @@ public enum AISettingsSheets {
     public static let asksGroup = "Always asks you"
     public static let asksSubtitle = "Also moving money, anything on a page that takes a payment, changing how you sign in, "
       + "and any step Dew can't check."
-    /// The asks outside a page (DewAgentToolbox+Files, +Commands, DewAgentHubTools): created as floors, the person's.
+    /// The asks outside a page (files, commands, messaging agents): created as floors, the person's.
     public static let localSubtitle = "Opening folders or secret files, running commands, and messaging your agents unless coordination is on."
     public static let asksFooter = "Dew Agent never types passwords, one-time codes or card details. You fill those in, or Dew fills a login you allowed."
   }
@@ -49,7 +49,7 @@ public enum AISettingsSheets {
     public static let sheetSubtitle = "Folders Dew Agent can always read. A folder you give for one chat stays with that chat."
     public static let empty = "Dew Agent can't see any folders yet."
 
-    /// "No folders yet.", "1 folder", "3 folders · 1 not found" (one whose bookmark leads nowhere now, `DewAgentFolderStore.missing`).
+    /// "No folders yet.", "1 folder", "3 folders · 1 not found" (one whose bookmark leads nowhere now).
     public static func summary(count: Int, missing: Int) -> String {
       guard count > 0 else { return "No folders yet." }
       let folders = count == 1 ? "1 folder" : "\(count) folders"

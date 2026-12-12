@@ -1,8 +1,8 @@
 import AppKit
 import DewCore
 
-/// How a file the person gave Dew Agent looks (`DewAgentFiles`), in its chip over the field (`DewAgentChip`'s file form) and in its
-/// question's bubble (`DewAgentFileLine`): a PDF's first page, else its kind's symbol in the secondary colour on a plate of
+/// How a file the person gave Dew Agent looks, in its chip over the field (`DewAgentChip`'s file form) and in its
+/// question's bubble (`PersonBubbleLine`): a PDF's first page, else its kind's symbol in the secondary colour on a plate of
 /// primary 6 %.
 @MainActor
 enum DewAgentFileLook {

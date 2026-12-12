@@ -662,7 +662,7 @@ import DewCore
 
 extension PopoverGlassProbe {
   /// The agents panel's popover as `AgentStatusItem` makes it; set by the agents' tests' provider
-  /// (`UIAgentSuiteParts`), nil in a build without agents.
+  /// in a build with agents, nil without.
   static var agentsPopover: (@MainActor () -> DewPopover)?
 
   /// The stand-in spot over the page: shows `state.kind`'s popover with its own content and the call its site makes.

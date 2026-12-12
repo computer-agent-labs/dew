@@ -717,7 +717,7 @@ final class PixelSettings {
 
   /// A sheet of Settings shot whole over its page: its slug, its id, its page's list (the scroll), how it's made.
   typealias Sheet = (slug: String, id: String, list: String?, make: () -> SettingsSheet?)
-  /// Settings › AI's sheets, from the AI settings' tests' provider (`PixelSettingsAIParts`); none in a build without AI.
+  /// Settings › AI's sheets, from the AI settings' tests' provider; none in a build without AI.
   static var aiSheets: (@MainActor (PixelSettings, DewBackend) async -> [Sheet])?
 
   static let looks = [Look(name: "light", scheme: .light), Look(name: "dark", scheme: .dark)]

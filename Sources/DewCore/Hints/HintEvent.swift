@@ -248,12 +248,12 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   /// The exact control a tour step asks for, circled: the ✓ on the practice page's row, and the tile of the workspace
   /// the person goes back to.
   case practiceDoneButton, homeWorkspaceTile
-  /// Dew Agent's Set Up with Dew bubble (`DewAgentSuggestionBubbles`): the tour's Set Up with Dew step points at it.
+  /// Dew Agent's Set Up with Dew bubble: the tour's Set Up with Dew step points at it.
   case dewAgentSetupPrompt
   /// The + (New chat) in the header of Dew Agent's panel on a chat: Set Up with Dew's card rings it while that chat has
   /// something in it, so its prompts (Set Up's among them) come back in a new one.
   case dewAgentNewChat
-  /// The setup's plan in its Dew Agent chat, by its Open and Apply (`SetupChatCard`): the tour's Sort with Dew step rings
+  /// The setup's plan in its Dew Agent chat, by its Open and Apply: the tour's Sort with Dew step rings
   /// them once onboarding's setup has its plan.
   case dewAgentSetupPlan
   /// The top bar's sidebar button: a tour step in the sidebar rings it while the sidebar is closed, to ask for it back.

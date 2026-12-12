@@ -131,7 +131,7 @@ extension DewCommands {
       throw Failure("Your password manager is open in this window. Try again after it's closed.", code: Self.unansweredCode)
     }
     // Waiting for the person's answer: their clicks meanwhile are theirs (`AgentInput.outside`).
-    // Dew Agent's own read after a step (`DewAgentAutomaticRead`) never asks: what the person said before, or nothing.
+    // Dew Agent's own read after a step (`automaticRead` below) never asks: what the person said before, or nothing.
     let automatic = AgentPermissions.isDewAgent(caller) && AppExtras.commandLine?.automaticRead == true
     let outcome = await AgentInput.outside({ await permissions.access(for: caller, site: site, kind: kind, thread: thread, asksPerson: !automatic,
                                                                       notice: { notice($0) }) })

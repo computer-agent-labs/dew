@@ -488,7 +488,7 @@ final class SidebarCreateMenu: NSView {
       }
     }
 
-    /// The page row in Agents: it starts a chat there (`DewAgentChatController.newHubChat`).
+    /// The page row in Agents: it starts a chat there.
     @MainActor func isNewChat(in app: AppState) -> Bool { self == .page && app.currentWorkspace?.isAgents == true }
 
     /// Mirrors the commands' own checks (`CommandEnvironment.run` doesn't look at a row's disabled flag). Agents' folders

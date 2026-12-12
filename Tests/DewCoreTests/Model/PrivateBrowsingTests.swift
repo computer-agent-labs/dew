@@ -478,7 +478,7 @@ final class PrivateBrowsingTests: XCTestCase {
     return browser
   }
 
-  /// A workspace turning incognito is said once, pages or none: its Dew Agent chat's run stops (`DewAgentChatController`).
+  /// A workspace turning incognito is said once, pages or none: its Dew Agent chat's run stops.
   func testTurningIncognitoSaysWhichWorkspace() {
     @MainActor final class Turned { var workspaces: [UUID] = [] }
     let turned = Turned()

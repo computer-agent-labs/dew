@@ -644,7 +644,7 @@ public enum DewSettings {
 
   /// The Settings window's rows with no setting here, so neither Dew Agent nor `dew settings` can change them, and why, by
   /// their anchor in Settings' search (`SettingsSearch.entries`). A row added to Settings is a setting here or on this
-  /// list (`DewAgentHelpTests`): Dew Agent must not miss a switch because nobody added it.
+  /// list (a test checks it): Dew Agent must not miss a switch because nobody added it.
   public static let notInCatalogue: [String: String] = [
     // Done another way.
     "preferences.find.default-browser": "macOS asks the person; the Set as default browser command asks it",

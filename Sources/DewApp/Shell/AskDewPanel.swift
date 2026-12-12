@@ -10,7 +10,7 @@ final class AskDewTranscript {
 
 /// Ask Dew in a build without Dew Agent (`ShellExtras.askDewPanel` nil): the right panel's ‹ (Back) and title, the person's
 /// messages and the chat's field. Return puts what's written in the person's bubble; nothing is asked and no answer or
-/// error comes. Laid out as Dew Agent's panel (`DewAgentChatPanel`), from its canonical parts: the right panel's header
+/// error comes. Laid out as Dew Agent's panel, from its canonical parts: the right panel's header
 /// (`SidePanelHeader`), the person's bubbles 15 pt from the sides (`DewAgentPersonBubble`, design rule A2) and the
 /// chat's field in its box (`ChatFieldBox`, design rules A1, A4).
 @MainActor

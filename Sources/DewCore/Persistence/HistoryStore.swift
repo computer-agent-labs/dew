@@ -109,7 +109,7 @@ public actor HistoryStore {
   }
 
   /// Whether a page on `host` (with or without `www.`, over http or https, on any port) was visited before `date`: Dew Agent's
-  /// site card draws a favicon only for a site the person knew before the chat (`DewAgentSiteCard.showsIcon`). A look-alike
+  /// site card draws a favicon only for a site the person knew before the chat. A look-alike
   /// (`githubb.com`, `github.com.evil.io`, `github.com:x@evil.io`) isn't the host.
   public func visitedHost(_ host: String, before date: Date) throws -> Bool {
     let key = host.lowercased()

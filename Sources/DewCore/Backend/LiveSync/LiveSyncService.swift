@@ -81,7 +81,7 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored public var onRemoteDewAgentQuestion: (@MainActor (AgentThread, AgentThreadEvent, @escaping @MainActor () -> Bool) async
     -> AgentDeliveryResult)?
   /// A reply typed on another Mac to one of this Mac's outside agents' threads: on the same one path as a reply typed
-  /// here: a run Dew started (`AgentRun.send`), else the thread's bound conversation (T3
+  /// here: a run Dew started, else the thread's bound conversation (T3
   /// Code), else `pull` (`BrowserLibrary.deliverRemoteReply`). What became of it; `.sending` while a run still has it
   /// unconfirmed (its run says the rest). Its third argument is live sync's check, called right before it goes. Without
   /// it (tests), the reply is pull.

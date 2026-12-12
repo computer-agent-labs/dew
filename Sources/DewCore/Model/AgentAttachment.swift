@@ -1,12 +1,12 @@
 import Foundation
 
 /// A picture or file the person sent with a message in an outside agent's thread in the hub: what the agent is given,
-/// Dew's copy of it (`path`, in the thread's folder of `AgentAttachmentStore`), and what the thread shows of it (its
+/// Dew's copy of it (`path`, in the thread's folder under `root`), and what the thread shows of it (its
 /// name, kind, size and thumbnail). Kept with the reply (`AgentThreadEvent.attachments`) on this Mac only: another Mac
 /// sees the reply's words.
 public struct AgentAttachment: Codable, Equatable, Sendable, Identifiable {
   public enum Kind: String, Codable, Sendable {
-    /// A picture, as the field made it ready (a JPEG at most `DewAgentPictures.maxSide` on its long side).
+    /// A picture, as the field made it ready (a JPEG at most `DewMCPServer.imageMaxSide` on its long side).
     case picture
     case pdf
     /// A file read as text: plain text, Markdown, CSV, JSON, code; RTF and Word, whose text is beside them (`textPath`).
@@ -41,7 +41,7 @@ public struct AgentAttachment: Codable, Equatable, Sendable, Identifiable {
   private var storedTextPath: String?
   /// What the thread shows of it: a picture's or a PDF's first page, a small JPEG.
   public var thumbnail: Data?
-  /// A file's kind as Dew Agent's field read it (`DewAgentFile.Kind`'s raw value): its symbol in the thread. Nil for a
+  /// A file's kind as Dew Agent's field read it (its kind's raw value): its symbol in the thread. Nil for a
   /// picture.
   public var fileKindName: String?
 
@@ -56,7 +56,7 @@ public struct AgentAttachment: Codable, Equatable, Sendable, Identifiable {
 
   // MARK: Kept relative to the copies' folder
 
-  /// The copies' folder (`AgentAttachmentStore`'s root), set once at launch; nil in tests (paths are kept as given).
+  /// The copies' folder, set once at launch; nil in tests (paths are kept as given).
   public static var root: String? {
     get { rootBox.lock.withLock { rootBox.value } }
     set { rootBox.lock.withLock { rootBox.value = newValue.map { $0.hasSuffix("/") ? $0 : $0 + "/" } } }

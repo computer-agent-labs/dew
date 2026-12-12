@@ -597,7 +597,7 @@ public struct BrowserImportSummary: Sendable, Equatable {
   public var cookies = 0
   public var passwords = 0
   public var extensions: [ImportedExtension] = []
-  /// Folders made from tab groups without a name of their own ("Group N"), for Dew Agent to name (`DewAgentNaming.folder`).
+  /// Folders made from tab groups without a name of their own ("Group N"), for Dew Agent to name.
   public var unnamedFolders: [UUID] = []
   public var succeeded: Set<ImportDataType> = []
   public var failures: [ImportDataType: BrowserImportError] = [:]

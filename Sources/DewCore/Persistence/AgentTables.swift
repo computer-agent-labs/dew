@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// Dew Agent's own tables in the library database: a run's journal, and the records of runs cut by a quit or a crash
-/// with the steps they had written (`Private/`'s `DewAgentRunJournal` and `DewAgentContinuationStore`, this Mac's,
+/// with the steps they had written (this Mac's,
 /// never synced). Their schema stays here, with the migrations that made them, so every build's database has the same
 /// shape and a chat's rows go with it (`deleteAgentThread`).
 public enum AgentTables {

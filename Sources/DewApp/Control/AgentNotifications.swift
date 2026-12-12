@@ -32,7 +32,7 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate, @unc
 
   /// A Dew Agent question's notification: the thread whose chat asks (`AgentThread.id`).
   static let dewAgentChatKey = "dewAgentChat"
-  /// An outside agent's prompt's: its thread in the hub (`OutsideThreadLinks.show`).
+  /// An outside agent's prompt's: its thread in the hub.
   static let outsideThreadKey = "outsideThread"
   /// A running job's page's question held for the person (`NeedsYou`).
   nonisolated static let heldAskKey = "dewHeldAsk"

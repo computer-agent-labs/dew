@@ -145,7 +145,7 @@ final class ShortcutPresetTests: XCTestCase {
     XCTAssertTrue(dia.contains("[3] Dia 1.21.0 release notes (a dated release note"), dia)
     XCTAssertTrue(dia.split(separator: "\n").filter { $0.hasPrefix("- ") }.allSatisfy { $0.hasSuffix("]") }, dia)
 
-    // Dew Agent's lookup by a browser's name is the private repository's (`DewAgentShortcutLookupTests`).
+    // Dew Agent's lookup by a browser's name is tested on the private side.
   }
 
   /// Applied and undone: every key, the style, single keys and "When shortcuts clash" as they were.

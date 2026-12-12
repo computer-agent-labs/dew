@@ -17,7 +17,7 @@ final class LoopbackSignIn<Answer: Sendable> {
   private let couldNotStart: String
   private let timedOut: String
   /// The browser's page once the answer came, and once it stopped (Apple's and Google's by default; T3 Code's own words
-  /// for its connection, `T3Connection`).
+  /// for its connection).
   private let pages: (finishing: String, stopped: String)?
   private var listener: NWListener?
   private var completion: Completion?

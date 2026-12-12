@@ -13,7 +13,7 @@ final class DewCaller {
   var sessionID: UUID?
   /// The session's name, for `label`.
   var sessionTitle: String?
-  /// The session's whole record (`AgentSessionRecord`, the private side's `session`).
+  /// The session's whole record (the private side's `session`).
   var sessionRecord: (any Sendable)?
   /// The colour of the caller's marker, pointer and questions: its session's (`AgentSessionDetails`), else the app's
   /// accent.
@@ -23,7 +23,7 @@ final class DewCaller {
   /// The session `DEW_SESSION` in the caller's environment names (not a `--session` argument): the only one a person
   /// hands over this way.
   var handedSession: UUID?
-  /// `DEW_SESSION` as the caller's environment has it, unresolved (`AgentSessionBook.carryOn` records it).
+  /// `DEW_SESSION` as the caller's environment has it, unresolved.
   var environmentSession: String?
   /// The hub session's thread this command is counted as running in (`DewCommands.run(as:)`, `ensureAutomaticSession`).
   var countedIn: UUID?

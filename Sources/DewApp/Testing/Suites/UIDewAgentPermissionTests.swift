@@ -18,7 +18,7 @@ private struct RanWithOutput: Sendable { var status: Int32; var stderr: String; 
 /// site, and Remove in Settings each do what they say, and `dew` can't answer its own question. A site's tools (`dew
 /// tools`) are asked about on their own.
 extension UISuites {
-  /// The short ids of agent `key`'s live sessions, set by the agents' tests' provider (`UIAgentSuiteParts`); nil in a
+  /// The short ids of agent `key`'s live sessions, set by the agents' tests' provider; nil in a
   /// build without agents' sessions.
   @MainActor static var agentSessions: (@MainActor (String) -> [String])?
 

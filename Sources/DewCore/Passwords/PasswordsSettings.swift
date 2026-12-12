@@ -9,7 +9,7 @@ public struct PasswordsSettings: Codable, Equatable, Sendable {
   /// "Ask": Dew Agent may sign in with it once the person allows it in the chat.
   public var dewAgentNever: Set<String> = []
   /// Logins Dew Agent may always use on their own site ("Always allow on github.com"), with no card:
-  /// given on the card with Touch ID, or here. Only on the person's own pages (`DewAgentToolbox.runSignIn`).
+  /// given on the card with Touch ID, or here. Only on the person's own pages.
   public var dewAgentAlways: Set<String> = []
   /// Logins kept in Dew Keychain for Dew Agent while another password manager is the default (the person signed in with
   /// one after Dew Agent handed the sign-in over, and said Keep): with that manager, Dew Agent uses these and no other.

@@ -127,8 +127,8 @@ extension BrowserLibrary {
   }
 
   /// Another Mac's reply to an outside agent's thread with nowhere to push it: `pull`, so `dew replies`
-  /// hands it over. A run Dew started or a bound conversation takes it first (`LiveSyncService.onRemoteOutsideReply`:
-  /// the app's `OutsideThreadLinks.deliverRemote`).
+  /// hands it over. A run Dew started or a bound conversation takes it first
+  /// (`LiveSyncService.onRemoteOutsideReply`).
   public func deliverRemoteReply(_ event: AgentThreadEvent) {
     updateAgentThreadEvent(event.id) {
       $0.delivery = .pull

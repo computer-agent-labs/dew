@@ -72,7 +72,7 @@ public enum ScopedCDPPolicy {
   /// agents point out is (`dew point`). A client running code there could move any agent's boxes, so it can't name the
   /// world (`pageCommand`) or one of its contexts (`reachesDewsWorld`).
   public static let dewWorld = "dew"
-  /// Dew Agent's Tidy Downloads reads the clicked link's text in a world of its own (`DewAgentTidyDownloads.readClickedText`).
+  /// Dew Agent's Tidy Downloads reads the clicked link's text in a world of its own.
   public static let tidyWorld = "dew-tidy"
 
   /// Whether a world by this name is Dew's: "dew" and any "dew-…".
@@ -273,14 +273,14 @@ public enum ScopedCDPPolicy {
 
   /// The local files a command hands the page, as the client names them: `DOM.setFileInputFiles`'s `files`. Empty for
   /// every other command and a cleared file input (`files: []`). The router asks the person before these go
-  /// (`ScopedCDPHost.allowFiles`). A drag with files (`Input.dispatchDragEvent`'s `data.files`) is refused instead
+  /// through. A drag with files (`Input.dispatchDragEvent`'s `data.files`) is refused instead
   /// (`pageCommand`): where a drop lands (the page, or a frame of another site under the point) can't be told beforehand.
   public static func files(_ method: String, params: [String: Any]) -> [String] {
     guard method == "DOM.setFileInputFiles" else { return [] }
     return (params["files"] as? [Any] ?? []).map { ($0 as? String) ?? "\($0)" }
   }
 
-  /// Whether the router checks a command before it goes, after any wait for the person (`ScopedCDPRouter.check`): one
+  /// Whether the router checks a command before it goes, after any wait for the person: one
   /// that hands the page files (the person is asked), or goes to a history entry (its URL is checked as `Page.navigate`'s).
   public static func needsCheck(_ method: String, params: [String: Any]) -> Bool {
     method == "Page.navigateToHistoryEntry" || !files(method, params: params).isEmpty || checksInput(method, params: params) != nil
@@ -340,9 +340,9 @@ public enum ScopedCDPPolicy {
   }
 
   /// Whether a page is the client's to see this moment: what it shows (`url`), the document it has committed, and where a
-  /// navigation that's started is going. Nothing from a page out of view reaches the client (`ScopedCDPRouter.upstream`).
+  /// navigation that's started is going. Nothing from a page out of view reaches the client.
   /// What keeps the client's own scripts (`Page.addScriptToEvaluateOnNewDocument`) out of a file or an engine page is
-  /// the detach as such a navigation starts (`ScopedCDPRouter.pageLeaving`), not this. A `javascript:` address never
+  /// the router's detach as such a navigation starts, not this. A `javascript:` address never
   /// commits nor ends as a navigation does, so it doesn't count as one.
   public static func showsWebPage(url: URL?, document: URL?, pending: URL?, opened: Set<String> = []) -> Bool {
     guard showsWebPage(url, opened: opened), showsWebPage(document, opened: opened) else { return false }

@@ -157,7 +157,7 @@ public final class RightPanelState {
 
   /// Times the panel was entered on Ask Dew: opened on it, or switched to it while open. What the panel opens on is
   /// checked on entry only; a chat already on screen never times out. Each entry is decided again
-  /// (`DewAgentChatController.panelView(in:)`); one window's never moves another's.
+  /// by Dew Agent's chat; one window's never moves another's.
   public private(set) var assistantEntry = 0
   /// What quick access shows in this window now (`AgentPanelView`): transient, never saved. One chosen
   /// while the panel is closed (`entry` nil) is what its next entry opens on.
@@ -166,11 +166,11 @@ public final class RightPanelState {
   /// they opened it (Ask Dew, the split handle, a side view given back); another agent's input, a card's automatic
   /// opening (`openingAutomatically`) and a relaunch's restored panel don't.
   @ObservationIgnored public private(set) var assistantEntryOrigin: AssistantEntryOrigin = .restore
-  /// The entry whose decision and use were handled (`DewAgentChatController.handleEntry`): each is handled once.
+  /// The entry whose decision and use were handled: each is handled once.
   @ObservationIgnored public var assistantEntryHandled = 0
   @ObservationIgnored private var automaticEntry = false
   /// Each entry, as it's made (`noteAssistantEntry`): Ask Dew decides it and counts it as the person's use when theirs
-  /// (`DewAgentChatController.handleEntry`) without waiting for the panel to draw.
+  /// without waiting for the panel to draw.
   @ObservationIgnored public var onAssistantEntry: (@MainActor () -> Void)?
 
   /// Opens or switches the panel for Dew itself (a card's fallback): its entry isn't the person's.
@@ -180,12 +180,12 @@ public final class RightPanelState {
     body()
   }
 
-  /// The thread this window's list field starts (a chat nothing was asked in yet, `DewAgentChatController.draftThreads`):
+  /// The thread this window's list field starts (a chat nothing was asked in yet):
   /// its first question makes it a thread and the panel shows it.
   @ObservationIgnored public var agentPanelDraft: UUID?
 
   /// A new entry on Ask Dew: the panel opened on it or switched to it (here), or its window's workspace switched while
-  /// it's open (`DewAgentChatController.workspaceEntered`). A view chosen while the panel was closed is this entry's.
+  /// it's open. A view chosen while the panel was closed is this entry's.
   public func noteAssistantEntry() {
     assistantEntryOrigin = automaticEntry ? .automatic : AgentInput.isActive ? .agent : .person
     assistantEntry += 1
@@ -524,7 +524,7 @@ public final class RightPanelState {
   public var isShowingOrOpening: Bool { showing || opening }
 
   /// When the panel last closed (or an open was called off): its content still draws while the card shrinks, so what
-  /// it showed is held a moment longer (`DewAgentChatController.quotesReading`). Stamped again once the main thread is
+  /// it showed is held a moment longer. Stamped again once the main thread is
   /// free: after a stall, the card only starts shrinking then, so the hold counts from when it's drawn.
   @ObservationIgnored public private(set) var closedAt: Date?
 

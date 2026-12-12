@@ -137,9 +137,9 @@ public final class DewAccount {
   /// when its billing provider doesn't answer): `onBillingMissing` asks `GET /v1/billing` instead. Not kept between
   /// launches: it comes with the launch's check-in.
   public private(set) var billing: DewBilling?
-  /// A check-in came without `billing` while it was on (`DewBillingStore.refresh` settles it).
+  /// A check-in came without `billing` while it was on (a refresh settles it).
   @ObservationIgnored public var onBillingMissing: (@MainActor () -> Void)?
-  /// The plan and credits were heard again (a check-in with them, a purchase, a 402): `DewCreditWait` looks whether
+  /// The plan and credits were heard again (a check-in with them, a purchase, a 402): paused runs look whether
   /// credits are back.
   @ObservationIgnored public var onBillingChanged: (@MainActor () -> Void)?
   /// The last check-in came without `billing` (the server couldn't read it): what's here may be old.

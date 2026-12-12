@@ -106,7 +106,7 @@ final class AgentThreadArchiveTests: XCTestCase {
     actions.openAgentThreadChat(used.id)
     XCTAssertEqual(library.agentThread(used.id)?.usedAt, t0.addingTimeInterval(3 * day), "opening it is a use, on the clock")
     library.updateAgentThread(read.id) { $0.readAt = self.t0.addingTimeInterval(3 * self.day) }
-    // Used in a panel (`DewAgentChatController.notePanelUse` records it here): its deadline
+    // Used in a panel (`noteAgentThreadUse`): its deadline
     // moves with it.
     XCTAssertEqual(library.agentThread(inPanel.id)?.archiveDeadline, t0.addingTimeInterval(7 * day))
     actions.noteAgentThreadUse(inPanel.id)

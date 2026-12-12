@@ -3,7 +3,7 @@ import Foundation
 /// One agent conversation in the Agents workspace (the hub): Dew Agent
 /// today, outside agents through `dew` later. Kept in the library (`BrowserLibrary.agentThreads`), one `agentThread` row
 /// each, written in the same batches as its tab in the hub. Its chat draws in that tab
-/// (`dew://agent-thread/<id>`, `DewPage.agentThread`), and its id is the chat's (`DewAgentChat.id`), so the tab's
+/// (`dew://agent-thread/<id>`, `DewPage.agentThread`), and its id is the chat's, so the tab's
 /// address finds it again after a relaunch.
 ///
 /// Where it was started (workspace, profile, surface) never changes: what it may read and act on is that workspace's.
@@ -75,7 +75,7 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   /// source is checked (`BrowserLibrary.agentThreadSyncs`).
   public var sourceIsPrivate: Bool?
   /// Another Mac's thread, shown here from the account's records: it runs there, so nothing here runs,
-  /// settles or answers it; its middle is drawn from its events (`OutsideThreadView`). This Mac's own, never synced.
+  /// settles or answers it; its middle is drawn from its events. This Mac's own, never synced.
   public var isRemote = false
   public let createdAt: Date
   /// The last answer or message in it, and the last thing that happened in it at all.
@@ -92,7 +92,7 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   /// The run under way, if any.
   public var runID: UUID?
   public var pendingRequest: PendingRequest?
-  /// The chat as the person saw it (`DewAgentChat.Snapshot`, JSON): restored when its tab or panel draws it again.
+  /// The chat as the person saw it (JSON): restored when its tab or panel draws it again.
   public var transcript: String?
   /// Whose `title` is: the question's words until Dew Agent names it, Dew Agent's, or the person's (a person's rename always
   /// wins). Saved, so a restored thread the person named is never named again. Nil: a thread named before this was kept

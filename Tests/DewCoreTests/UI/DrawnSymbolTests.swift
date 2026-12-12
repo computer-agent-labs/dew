@@ -153,7 +153,7 @@ final class DrawnSymbolTests: XCTestCase {
     XCTAssertNil(DrawnSymbolCatalog.outline(library.drawnSymbols[0].id, weight: 0))
   }
 
-  /// A draft nobody used for a day goes; a drawing job keeps only its finished draft (`DewAgentDrawIconTests`).
+  /// A draft nobody used for a day goes; a drawing job keeps only its finished draft.
   func testOldDraftsGo() {
     let old = DrawnSymbol(name: "Old", svg: ring, createdAt: Date(timeIntervalSince1970: 1_000))
     DrawnSymbolCatalog.addDraft(old, now: Date(timeIntervalSince1970: 1_000))

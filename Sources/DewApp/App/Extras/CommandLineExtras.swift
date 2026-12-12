@@ -37,7 +37,7 @@ protocol CommandLineExtras: AnyObject {
   func agentRun(_ caller: DewCaller) -> String?
   /// Dew Agent's step a site's question holds up (`AgentQuestion.callID`).
   var currentDewAgentCall: String? { get }
-  /// Dew Agent's own read of a page after a step is running (`DewAgentAutomaticRead`): it never asks the person.
+  /// Dew Agent's own read of a page after a step is running: it never asks the person.
   var automaticRead: Bool { get }
   /// What Dew Agent hears when Dew's question about a site didn't allow its step; nil when it did.
   func dewAgentRefusal(_ outcome: AgentPermissions.Outcome, wants: String, site: String) -> DewCommands.Failure?

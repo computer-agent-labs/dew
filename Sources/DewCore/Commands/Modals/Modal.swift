@@ -347,7 +347,7 @@ public enum Modal: Equatable {
   /// (`BrowserActions.linkRuleGroups(movableTo:)`).
   case moveLinkRules(workspaceID: UUID)
   /// Organize, Tidy in Quick: Dew Agent's proposals for Quick's pages (done, a folder, a workspace, a new workspace), to tick
-  /// and apply (`TidyTabs.proposals(for:)`).
+  /// and apply.
   case organizeQuick
   /// Help's send sheet: a problem or an idea, and what goes with it.
   case report(ReportRequest)

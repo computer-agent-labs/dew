@@ -60,7 +60,7 @@ protocol AppChatExtras: AnyObject {
   func organize(_ workspace: Workspace, in app: AppState)
 }
 
-/// Set Up with Dew's preview sheet's model (`ModalPresenter.Modal.setupPreview`; `SetupPreviewModel` in `Private/`).
+/// Set Up with Dew's preview sheet's model (`ModalPresenter.Modal.setupPreview`).
 @MainActor
 protocol SetupPreviewModal: AnyObject {
   var id: UUID { get }

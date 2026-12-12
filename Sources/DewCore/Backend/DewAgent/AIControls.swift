@@ -13,13 +13,13 @@ public enum AIFeature: String, CaseIterable, Sendable {
   /// Asking Dew out loud: the recording is sent to be transcribed.
   case voice
   /// Use your files: Dew Agent reads files in folders the person chose. Its requests are a chat's once the chat has read a
-  /// file (`DewAgentFileAccess.feature`), so turning it off stops such a chat. Off until the person turns it on, this
+  /// file, so turning it off stops such a chat. Off until the person turns it on, this
   /// Mac's own (not synced: the folders are this Mac's) and not in `dew settings`, so no agent can turn it on for
   /// Dew Agent.
   case files
   /// Your agents: Dew Agent sees the person's other agents running on this Mac (Claude Code, Codex, OpenCode, OpenClaw,
   /// Hermes), reads their conversations and messages them, each send on a card. A chat's requests are its once the chat
-  /// has read an agent (`DewAgentFileAccess.feature`). Off until the person turns it on, this Mac's own and not in `dew
+  /// has read an agent. Off until the person turns it on, this Mac's own and not in `dew
   /// settings`, as Use your files: no agent can turn it on for Dew Agent.
   case agents
   /// Magic Previews: hold ⌘ over a link (the linked page's text).
@@ -218,7 +218,7 @@ public final class AIControls {
   public func isSwitchedOn(_ feature: AIFeature) -> Bool { switches[feature] ?? feature.defaultOn }
 
   /// Its own switch is off and is all that keeps it off: turning that on makes it on ("AI" and the feature it works
-  /// through are on). What Dew Agent's turn-on card offers (`DewAgentFeatureOffers`).
+  /// through are on). What Dew Agent's turn-on card offers.
   public func canTurnOn(_ feature: AIFeature) -> Bool {
     enabled && !isSwitchedOn(feature) && feature.requires.map(isSwitchedOn) != false
   }

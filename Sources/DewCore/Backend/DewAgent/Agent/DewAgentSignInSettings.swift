@@ -1,7 +1,7 @@
 import Foundation
 
 /// Settings › AI › Auto mode's Configure sheet › "Let auto mode allow sign-ins": off unless the person turns it on.
-/// With it on, auto mode may answer a sign-in card, strictly on the person's own words (`DewAgentAutoReview.decideSignIn`),
+/// With it on, auto mode may answer a sign-in card, strictly on the person's own words,
 /// and Touch ID is skipped for that sign-in. Per Mac, as auto mode is: a trust setting doesn't switch on from another
 /// device. Only the person turns it on, so its "on" is sealed as auto mode's is (`DewAgentAutoModeSeal`, its own token):
 /// an "on" written outside Dew (`defaults write`, an agent's shell) reads as off. The seal is checked once

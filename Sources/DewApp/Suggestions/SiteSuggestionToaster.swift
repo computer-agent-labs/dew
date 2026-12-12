@@ -68,7 +68,7 @@ final class SiteSuggestionToaster {
   }
 
   /// Something open over the window: a modal, a popover, a menu being tracked, the find bar, or the person's own Send to
-  /// Agent picker (`AgentPicker`).
+  /// Agent picker (`AppExtras.appChat`'s `isPicking`).
   static func somethingOpen(over window: NSWindow, app: AppState, tab: BrowserTab) -> Bool {
     if app.commandSystem?.env.modals.modal != nil || tab.liveState.isFinding || AppExtras.appChat?.isPicking(in: app) == true { return true }
     if RunLoop.current.currentMode == .eventTracking { return true }

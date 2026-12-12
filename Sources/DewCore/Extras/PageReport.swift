@@ -1,7 +1,7 @@
 import Foundation
 
 /// A Dew Agent report shown over a page ("Summarize page"): what Dew's own code reads of one, kept with its tab and
-/// saved with it (`SessionStore`). The report itself is the private repository's (`DewAgentReport`, made through
+/// saved with it (`SessionStore`). The report itself is the private repository's (made through
 /// `DewExtras.core`); a public build has none, so no page has a report.
 @MainActor
 public protocol PageReport: AnyObject {

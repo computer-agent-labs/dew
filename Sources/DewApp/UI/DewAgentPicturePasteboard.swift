@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import UniformTypeIdentifiers
 
-/// What a paste or a drop holds as pictures for Dew Agent's field (`DewAgentPictures`), in the order tried: picture files (from
+/// What a paste or a drop holds as pictures for Dew Agent's field, in the order tried: picture files (from
 /// Finder, a photo app), files promised as pictures (a picture dragged out of an app that writes it when dropped), else
 /// picture data (a page's or a screenshot's "Copy image", a picture dragged from Safari). Picture data beside a link (a
 /// picture dragged from a page carries its address as text) is the picture; beside words or rich text (a document's
@@ -15,7 +15,7 @@ enum DewAgentPicturePasteboard {
   /// One picture to read.
   enum Source: Sendable {
     case file(URL)
-    /// A file that isn't a picture (`DewAgentFiles`): read as a PDF or as text, or refused with why.
+    /// A file that isn't a picture: read as a PDF or as text, or refused with why.
     case document(URL)
     /// Item `index`'s data of `type` on the pasteboard `name`, while it still holds what it did (`changeCount`): an app
     /// may give it only when asked, and a big picture takes it a while.
@@ -81,7 +81,7 @@ enum DewAgentPicturePasteboard {
   /// Whether it holds a picture the field would take, without reading any. A drag works it out once, when it comes in
   /// (`DropLook`).
   static func hasPictures(_ pasteboard: NSPasteboard) -> Bool {
-    // Files of any kind: a picture is taken as one, any other as a file (`DewAgentFiles`), or refused with why.
+    // Files of any kind: a picture is taken as one, any other as a file, or refused with why.
     if !fileURLs(pasteboard).isEmpty { return true }
     if !promises(pasteboard).isEmpty { return true }
     return pasteboard.availableType(from: pictureTypes) != nil && !hasWords(pasteboard)

@@ -88,7 +88,7 @@ extension DewCommands {
     """#
 
   /// Text drawn masked, as dots: `masked(el)` and `textOf(el, limit)`, innerText with masked runs as ••••. Shared by the
-  /// page scripts below and `dew picked`'s (`AgentPickScripts`), so a secret shown as dots is one everywhere.
+  /// page scripts below and `dew picked`'s, so a secret shown as dots is one everywhere.
   static let maskedText = #"""
     // Text drawn masked, as dots (-webkit-text-security, inherited: a PIN field, an account number shown as ••••): what
     // it says never leaves the page, as a value, a name or text.

@@ -13,7 +13,7 @@ enum E2EDew {
   static var app: AppState? { (NSApp.delegate as? AppDelegate)?.appState }
 
   /// Stops what Dew Agent's chat is doing in `app` (an answer on its way); set by the agents' tests' provider
-  /// (`UIAgentSuiteParts`), nil in a build without Dew Agent.
+  /// in a build with Dew Agent, nil without.
   static var stopDewAgent: (@MainActor (AppState) -> Void)?
   /// Opens (true) or closes Ask Dew's panel in `app`, as its own button does; set as `stopDewAgent` is.
   static var showAskDew: (@MainActor (AppState, Bool) -> Void)?

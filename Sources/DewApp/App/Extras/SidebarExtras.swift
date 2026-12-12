@@ -17,7 +17,7 @@ protocol SidebarExtras: AnyObject {
   func isHubRow(_ view: NSView) -> Bool
   /// An agent thread's icon (`AgentThreadIconLook`), at `size` points, square.
   func threadIcon(_ look: AgentThreadIconLook, size: CGFloat, accent: NSColor, appearance: NSAppearance, scale: CGFloat) -> CGImage?
-  /// A thread's row's ✋ or unread dot at its title's end (`AgentThreadMark`).
+  /// A thread's row's ✋ or unread dot at its title's end (`ThreadRowMark`).
   func threadMark(app: AppState) -> (any ThreadRowMark)?
   /// The hub's New chat, from the sidebar's + in Agents.
   func newHubChat(in app: AppState)

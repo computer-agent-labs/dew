@@ -71,7 +71,7 @@ class ChatFieldBox: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// Leaving the window, the field gives up the keyboard (`DewAgentChatTextView.dismantleNSView`).
+  /// Leaving the window, the field gives up the keyboard.
   override func viewWillMove(toWindow newWindow: NSWindow?) {
     if newWindow == nil, let window, window.firstResponder === field { window.makeFirstResponder(nil) }
     super.viewWillMove(toWindow: newWindow)

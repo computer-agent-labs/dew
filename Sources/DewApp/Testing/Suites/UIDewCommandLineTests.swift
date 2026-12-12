@@ -10,7 +10,7 @@ import DewCore
 /// reads a long page in parts.
 extension UISuites {
   /// The agents' picker's script for what a pick at a point hands the agent (its scale), from the agents' tests'
-  /// provider (`UIDewCommandLineAgentParts`); nil in a build without it.
+  /// provider; nil in a build without it.
   @MainActor static var agentPickScript: (@MainActor (CGPoint, Double) -> String)?
   /// Dew Agent's click gate on a page (`dew` as a chat's step runs it), given the test's commands, the page's browser and
   /// id, and its `js`, `put` and `clicks`; set as `agentPickScript` is.

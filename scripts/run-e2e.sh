@@ -73,7 +73,7 @@
 #                   or a write-up): Dew's own reads of key window, main window and app-active say yes (app:
 #                   --e2e-screenshots-appear-active). Never for tests that check focus or activity (refused with
 #                   --foreground-tests only). It also takes the stills --shots takes
-#   --shots         take the pictures for people (light and dark stills: DewAgentE2E.captureBothAppearances),
+#   --shots         take the pictures for people (light and dark stills of the same screen),
 #                   which a routine run skips with their theme flips and waits (app: --e2e-shots); --screen-capture
 #                   takes them too
 #   --foreground-tests only|skip  only the tests that require .foreground, or only the others (app: --e2e-foreground;
@@ -186,7 +186,7 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
                    engine-guard-refuse "--engine-data-guard") ;;
     dew-agent-crash) PHASES=("dew-agent-crash-write:1" "dew-agent-crash-verify:0"); PHASE_KILL=(dew-agent-crash-write 1) ;;
     dew-agent-restart) PHASES=("dew-agent-restart-write:1" "dew-agent-restart-verify:0"); PHASE_KILL=(dew-agent-restart-write 1) ;;
-    setup-kept)   # SetupKeptRelaunchE2ESuites, with Tips on
+    setup-kept)   # Set Up with Dew's plan kept across a relaunch, with Tips on
       PHASES=("setup-kept-ready:1" "setup-kept-restore:0" "setup-kept-at-step:0" "setup-kept-fresh:0" "setup-kept-stopped:0")
       PHASE_EXTRA=(setup-kept-ready "--hints" setup-kept-restore "--hints" setup-kept-at-step "--hints" setup-kept-fresh "--hints"
                    setup-kept-stopped "--hints") ;;

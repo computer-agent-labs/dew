@@ -811,7 +811,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       later.add("commandLine") { [weak self, weak services] in
         if let services { self?.startCommandLineControl(services: services) }
         LaunchMarks.mark("after.commandLineStarted")
-        // Coding agents' runs a restart cut off carry on by themselves where they may (`AgentRuns.carryOnAfterRestart`).
+        // Coding agents' runs a restart cut off carry on by themselves where they may (`AppExtras.commandLineStart`).
         if let self { AppExtras.commandLineStart?.commandLineStartedAfterShow(self) }
       }
       // After the passwords' and Dew Agent' load hooks, which it chains. A page that started or finished loading before it
@@ -2380,7 +2380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// Asks the person before an agent reads or acts on a site through `dew` (`AgentPermissions`).
   private(set) var agentPermissions: AgentPermissions?
-  /// The app's `dew` commands, which the socket and Dew's tools share (`DewAgentAppCommands`).
+  /// The app's `dew` commands, which the socket and Dew's tools share.
   private(set) var dewCommands: DewCommands?
 
   /// The `dew` command line tool's socket (`DewControlServer`), while Settings › AI allows it.
@@ -2427,7 +2427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return
       }
-      // Dew Agent's: in its chat while that's on screen, else the box (`DewAgentChatController.placeAccess`).
+      // Dew Agent's: in its chat while that's on screen, else the box (`AppExtras.commandLineStart`'s `placeAsk`).
       if let app = self?.appState, let permissions,
          AppExtras.commandLineStart?.placeAsk(question, permissions: permissions, app: app,
                                               showBox: { showBox(question) }, hideBox: { hideBox(question) }) == true {

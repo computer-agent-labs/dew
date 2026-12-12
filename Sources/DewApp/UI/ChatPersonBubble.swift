@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// The chat's measures (`DewAgentPersonBubble`'s and `DewAgentInputBox`'s statics).
+/// The chat's measures (`DewAgentPersonBubble`'s and the input box's statics).
 enum DewAgentChatMetrics {
   /// From the chat's sides to its text and bubbles: as far as the field's box is from them.
   static let sideInset: CGFloat = 15
@@ -52,9 +52,9 @@ extension DewAgentPersonBubble {
 /// done about it (`accessory`: Reply in) sit in a row under the bubble, 4 pt down, 6 pt apart, centred on each other and
 /// ending on the bubble's edge, as a messaging app's "Delivered"; then the Copy hangs 4 pt before that row, centred on it,
 /// without setting its height. What the person gave with the words sits over them, inside the bubble, in the order they
-/// added it (`PersonBubbleAttachment`, made from Dew Agent's `DewAgentAttachments` on the private side): pictures side by
+/// added it (`PersonBubbleAttachment`, made from Dew Agent's attachments on the private side): pictures side by
 /// side in a row (56 pt tiles, smaller when the bubble's room is less, 6 pt apart, radius 8, filled), a file a line
-/// (`PersonBubbleLine`, Dew Agent's `DewAgentFileLine`); lines 6 pt apart, a row of pictures 8 pt from what's next to it,
+/// (`PersonBubbleLine`); lines 6 pt apart, a row of pictures 8 pt from what's next to it,
 /// and 8 pt over the words.
 @MainActor
 final class DewAgentPersonBubble: NSView, ListRow {
@@ -75,7 +75,7 @@ final class DewAgentPersonBubble: NSView, ListRow {
   private let byAgent: Bool
   private let copy: TabActionIconButton?
   private var copyTip: ToolTip?
-  /// Edit, before Copy under the person's last question while it can be taken back (`DewAgentChatController.beginEdit`).
+  /// Edit, before Copy under the person's last question while it can be taken back.
   private let edit: TabActionIconButton?
   private var editTip: ToolTip?
   /// Copy's frame name: a UI scenario shows the buttons of the bubble with this one as if hovered (`scenarioHovered`).

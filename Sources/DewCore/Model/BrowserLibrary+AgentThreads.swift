@@ -154,7 +154,7 @@ extension BrowserLibrary {
     }
   }
 
-  /// The launch's recovery couldn't write (`DewAgentRunJournal.recover`): the threads it settled get their run, state and
+  /// The launch's recovery couldn't write: the threads it settled get their run, state and
   /// request back as they were saved, so the next launch finds them and their journals again.
   /// Nothing runs them meanwhile.
   public func unsettleInterruptedAgentThreads() {

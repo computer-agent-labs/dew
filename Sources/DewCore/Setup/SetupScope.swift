@@ -358,7 +358,7 @@ public struct SetupScope {
 
   /// What each of its ids stands for, by things' own ids (workspaces', folders', pages', favorites', bookmarks'; a group by
   /// its workspace, site and pages; a favorite set by its scope). Two scopes with the same table name everything the same
-  /// way, so a plan made on one means the same on the other (`SetupKept`: a plan kept across a quit).
+  /// way, so a plan made on one means the same on the other (as a plan kept across a quit needs).
   @MainActor public var names: [String: String] {
     var out: [String: String] = [:]
     for w in workspaces { out[w.id] = w.workspace.id.uuidString }

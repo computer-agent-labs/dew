@@ -320,7 +320,7 @@ public final class Preferences {
   }
   /// "Continue agents after restarts" (default on; this Mac's and this account's, never synced): an agent cut off by an
   /// update, a quit or a crash carries on by itself when Dew opens again: Settings ›
-  /// AI, read by the launch pass (`DewAgentChatController.carryOnAfterRestart`).
+  /// AI, read by the launch pass.
   public var continueAgentsAfterRestarts: Bool {
     didSet { defaults.set(continueAgentsAfterRestarts, forKey: Keys.continueAgentsAfterRestarts) }
   }

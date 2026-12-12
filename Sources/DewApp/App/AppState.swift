@@ -346,7 +346,7 @@ final class AppState {
     rightPanel.temporaryWidthDropped = { [weak self] in self?.sideCardFitDropped() }
     // An entry on Ask Dew is decided, and counted as the person's use when it's theirs, once the panel is open or
     // opening (the turn after: an open's width step comes after its entry), not only when the panel next draws
-    // (`DewAgentChatPanel`'s hooks), which a window that isn't drawing may not do for a while. Each entry is handled once.
+    // (Dew Agent's panel's hooks), which a window that isn't drawing may not do for a while. Each entry is handled once.
     rightPanel.onAssistantEntry = { [weak self] in
       self?.noteAskDewEntered()
       Task { @MainActor [weak self] in
@@ -691,7 +691,7 @@ final class AppState {
       self.pageActivatedSinceRefresh = nil
       let peekClosed = self.closePeekIfWindowMovedOn(left: left, primaryChanged: primaryChanged, activated: activated)
       // A thread's chat a pane stops drawing: a quoted passage in it holds a screenshot off a moment longer, as the
-      // panel's does when it closes (`DewAgentChatController.quotesReading`).
+      // panel's does when it closes (`CommandLineExtras.quotesReading(in:)`).
       let keptThreads = Set([primary, secondary].compactMap { DewPage.agentThreadID($0?.url) })
       let leftThreads = Set([self.displayedPrimaryTab, self.displayedSecondaryTab].compactMap { DewPage.agentThreadID($0?.url) })
         .subtracting(keptThreads)

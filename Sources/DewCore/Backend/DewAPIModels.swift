@@ -146,7 +146,7 @@ public struct DewDumpProperties: Codable, Sendable, Equatable {
 public struct DewAgentUsage: Codable, Sendable, Equatable {
   public var requests: Int
   public var used: Double
-  /// How many pages Set Up with Dew can still place today (`SetupCost`); nil from a server that doesn't say.
+  /// How many pages Set Up with Dew can still place today; nil from a server that doesn't say.
   public var setupPages: Int?
   /// How many it could place with a whole day's budget: past this a library is too big for any day.
   public var setupPagesDay: Int?

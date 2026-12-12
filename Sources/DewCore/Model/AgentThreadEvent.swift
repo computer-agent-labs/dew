@@ -2,7 +2,7 @@ import Foundation
 
 /// One thing that happened in an outside agent's thread in the hub: an update the agent posted (`dew say`), a page
 /// step, a question it asked the person (`dew ask-human`) and its answer, a prompt it waits on, and the person's
-/// replies with how each was delivered. What the thread's middle draws (`OutsideThreadView`), what `dew replies` hands
+/// replies with how each was delivered. What the thread's middle draws, what `dew replies` hands
 /// the agent (each reply once: `claimedAt`), and one synced record each. Kept in the library
 /// (`BrowserLibrary.agentThreadEvents`), one `agentThreadEvent` row each.
 public struct AgentThreadEvent: Identifiable, Equatable, Sendable {
