@@ -2497,7 +2497,8 @@ final class TitlePill: NSView {
     var parts: [NSAttributedString] = []
     if hovering, let scheme = comps.scheme { parts.append(NSAttributedString(string: "\(scheme)://", attributes: [.font: regular, .foregroundColor: ink(0.45)])) }
     parts.append(NSAttributedString(string: AddressHost.text(comps), attributes: [.font: medium, .foregroundColor: ink(0.8)]))
-    if inSidebar, !hovering, comps.host != nil {
+    // Two pages can share a host. Keep the path visible when switching between them.
+    if inSidebar, !mirrorsFocus, !hovering, comps.host != nil {
       return (parts[0], parts[0].size().width)
     }
     // Decoded, each on one line (`AddressHost.oneLine`): `%0A` in a query drawn as a line break stacked the address in lines.

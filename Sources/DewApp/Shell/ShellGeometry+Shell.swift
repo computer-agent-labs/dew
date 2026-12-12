@@ -29,7 +29,8 @@ extension ShellGeometry.Input {
       stripRail: !app.workspaceRow.isOn)
     if app.showsSidebarAddress {
       // Only a visible web split gets its own bars. A chat or an empty panel needs no duplicate navigation.
-      let pageBars = app.splitScreenShowsSideTab && ShellGeometry(input).sideCard != nil
+      // RootView samples state before it has a window size, so visibility must come from the pane state.
+      let pageBars = app.splitScreenShowsSideTab
       input.topBarVisible = pageBars
       input.topBarDocked = pageBars
     }
