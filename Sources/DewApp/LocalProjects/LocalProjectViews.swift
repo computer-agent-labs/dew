@@ -1072,8 +1072,9 @@ final class CardLinkButton: NSView {
   /// The first click into a window that isn't key (or with Dew behind) presses it.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let words = Label(labelWithString: "")
-  /// A `Label`'s symbol before the words (Copy for an agent's).
+  /// A `Label`'s symbol before the words (Copy for an agent's), and its name.
   private var icon: NSImageView?
+  private let symbol: String?
   private let action: () -> Void
   /// Monospaced (a file and line).
   var mono = false { didSet { DewType.track(words, 11.5, design: mono ? .monospaced : .default) } }
@@ -1083,6 +1084,7 @@ final class CardLinkButton: NSView {
   var tip: ToolTip?
   init(title: String, symbol: String? = nil, color: NSColor = .linkColor, action: @escaping () -> Void) {
     self.action = action
+    self.symbol = symbol
     super.init(frame: .zero)
     words.stringValue = title
     DewType.track(words, 11.5)
@@ -1110,8 +1112,21 @@ final class CardLinkButton: NSView {
   override func layout() {
     super.layout()
     let room = icon == nil ? 0 : Self.iconRoom
-    icon?.frame = CGRect(x: 0, y: (bounds.height - 15) / 2, width: 15, height: 15)
     words.frame = CGRect(x: room, y: 0, width: max(0, bounds.width - room), height: bounds.height)
+    guard let icon else { return }
+    let side: CGFloat = 15
+    icon.frame = CGRect(x: 0, y: (bounds.height - side) / 2, width: side, height: side)
+    // Its ink's middle on the middle of the words' capitals, half the cap height above their baseline (design rule S6),
+    // where centring its box on the button put it more than a point low: the words draw at the top of their frame. The
+    // box shrinks a taller picture to fit and centres it, so the ink's middle is found in the picture as it's shown.
+    guard let symbol, let picture = icon.image, picture.size.height > 0, let font = words.font,
+          let ink = SymbolImages.inkMiddle(symbol, pointSize: 11.5, inPictureOfHeight: picture.size.height,
+                                           appearance: effectiveAppearance) else { return }
+    let fit = min(1, side / max(1, picture.size.width), side / picture.size.height)
+    let inkInBox = (side - picture.size.height * fit) / 2 + ink * fit
+    let capitals = bounds.height - words.frame.maxY + words.firstBaselineOffsetFromTop - font.capHeight / 2  // from the top
+    let top = Pixel.round(capitals - inkInBox, scale: window?.backingScaleFactor ?? 2)
+    icon.frame = CGRect(x: 0, y: bounds.height - top - side, width: side, height: side)
   }
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { action() } }

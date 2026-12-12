@@ -67,6 +67,23 @@ enum SymbolImages {
     return middle
   }
 
+  private static var inkAboveBottom: [InkKey: CGFloat] = [:]
+
+  /// How far down AppKit's own picture of `name` at `pointSize` and `weight` (`height` points tall) the middle of its ink
+  /// sits, in points, for a view that shows that picture and places it by its ink, as beside words (design rule S6):
+  /// `inkMiddle` counted from the bottom, where both pictures start, since the measured bitmap rounds up to whole pixels
+  /// at the top. Measured once per symbol and size from a bitmap that isn't kept: only the number is. Nil for an unknown
+  /// symbol.
+  static func inkMiddle(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, inPictureOfHeight height: CGFloat,
+                        appearance: NSAppearance) -> CGFloat? {
+    let key = InkKey(name: name, pointSize: pointSize, weight: weight.rawValue, scale: 2)
+    if let known = inkAboveBottom[key] { return height - known }
+    guard let rendered = render(name, pointSize: pointSize, weight: weight, color: .labelColor, appearance: appearance, scale: 2) else { return nil }
+    let above = rendered.size.height - inkMiddle(name, pointSize: pointSize, weight: weight, of: rendered).y
+    inkAboveBottom[key] = above
+    return height - above
+  }
+
   private static var spoken: [String: (isSymbol: Bool, name: String?)] = [:]
 
   /// Dew's upright classic extensions puzzle symbol (C1-smooth vector outline matched to the top bar's 1.4 pt stroke).

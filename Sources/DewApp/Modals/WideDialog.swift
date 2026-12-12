@@ -478,16 +478,21 @@ final class LinkButton: NSButton {
       imagePosition = .imageLeading
       imageHugsTitle = true
     }
-    // Its words, and its symbol at the icon size beside them (`DewType.icon`), so it stays on their middle
-    // (design rule S6).
+    // Its words, and its symbol at the icon size beside them (`DewType.icon`), its ink on their capitals' middle
+    // (design rule S6, `LinkButtonCell`).
     let words = { [weak self] in
       guard let self else { return }
       let color = !self.neutral ? NSColor.linkColor : self.hovering ? NSColor.labelColor : Settings.secondaryText
       self.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: color, .font: DewType.font(12)])
       if symbol != nil { self.contentTintColor = color }
       if let symbol {
-        self.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-          .withSymbolConfiguration(.init(pointSize: DewType.icon(11), weight: .regular))
+        let size = DewType.icon(11)
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+          .withSymbolConfiguration(.init(pointSize: size, weight: .regular))
+        self.image = image
+        (self.cell as? LinkButtonCell)?.inkMiddle = image.flatMap {
+          SymbolImages.inkMiddle(symbol, pointSize: size, inPictureOfHeight: $0.size.height, appearance: self.effectiveAppearance)
+        }
       }
       self.invalidateIntrinsicContentSize()
     }
@@ -503,6 +508,11 @@ final class LinkButton: NSButton {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  override class var cellClass: AnyClass? {
+    get { LinkButtonCell.self }
+    set {}
+  }
 
   @objc private func fire() { run() }
 
@@ -526,5 +536,27 @@ final class LinkButton: NSButton {
       alphaValue = isEnabled ? 1 : 0.5
       if isEnabled != oldValue { Pointer.refresh(self) }
     }
+  }
+}
+
+/// `LinkButton`'s cell: its symbol drawn with the middle of its ink on the middle of the title's capitals, half the cap
+/// height above the title's baseline (design rule S6), where AppKit would centre its picture's box on the title's box,
+/// about half a point lower. The title stays where AppKit puts it.
+private final class LinkButtonCell: NSButtonCell {
+  /// How far down the symbol's picture the middle of its ink sits (points); nil: AppKit's own place.
+  var inkMiddle: CGFloat?
+
+  override func drawImage(_ image: NSImage, withFrame frame: NSRect, in controlView: NSView) {
+    guard let ink = inkMiddle, let button = controlView as? NSButton, button.attributedTitle.length > 0,
+          let font = button.attributedTitle.attribute(.font, at: 0, effectiveRange: nil) as? NSFont else {
+      super.drawImage(image, withFrame: frame, in: controlView)
+      return
+    }
+    // From the button's top (it's flipped): the capitals' middle, where the ink's middle goes.
+    let capitals = button.firstBaselineOffsetFromTop - font.capHeight / 2
+    let top = Pixel.round(capitals - ink * frame.height / max(1, image.size.height), scale: controlView.window?.backingScaleFactor ?? 2)
+    var placed = frame
+    placed.origin.y = controlView.isFlipped ? top : controlView.bounds.height - top - frame.height
+    super.drawImage(image, withFrame: placed, in: controlView)
   }
 }
