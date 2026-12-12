@@ -901,7 +901,7 @@ extension UISuites {
         ctx.expect(zip(now.corners, before.corners).allSatisfy(near) && near(now.middle, before.middle),
                    "a direct switch to a New Page, \(when): rounded, in its colour (\(now.corners), \(now.middle))")
       }
-      try await checkSwipeBackdrops(ctx, app: app, window: w, card: card, empty: spaces[1], other: spaces[0])
+      try await checkSwipeBackdrops(ctx, app: app, window: w, card: card, empty: spaces[1], other: spaces[0], web: red)
     }
 
     // The threshold switch ("Swipe between pages" off, Reduce Motion): the fluid swipe has its own spec below.
@@ -1949,7 +1949,7 @@ extension UISuites {
 /// The cover follows each landing while the panes stay on the original workspace. Compare the wallpaper
 /// along the card's edges, away from the chat and its controls, with the real pages after release.
 @MainActor private func checkSwipeBackdrops(_ ctx: E2EContext, app: AppState, window: NSWindow, card: PageCard,
-                                            empty: Workspace, other: Workspace) async throws {
+                                            empty: Workspace, other: Workspace, web: BrowserTab) async throws {
   let scheme = app.colorScheme
   let scene = NewPageLook.pinnedScene
   let frame = window.frame
@@ -2000,13 +2000,47 @@ extension UISuites {
     app.actions.goToWorkspace(workspace)
     app.swipeLanded()
   }
+  // Watch an actual control over a page header opposite to the wallpaper. The page stays
+  // displayed, with its original tint ready for a reversal, while the cover changes.
+  @MainActor func sideButton(in view: NSView) -> TopBarButton? {
+    if let button = view as? TopBarButton, button.symbol == BarButtons.sidePageSymbol, !button.isHiddenOrHasHiddenAncestor { return button }
+    for subview in view.subviews { if let found = sideButton(in: subview) { return found } }
+    return nil
+  }
+  let source = try ctx.unwrap(web.workspace, "web workspace")
+  let original = web.liveState.toolbarAppearance
+  defer { web.liveState.toolbarAppearance = original }
   let looks: [ColorSchemeSetting] = E2EShots.enabled ? [.light, .dark, .magic] : [.dark]
   for look in looks {
-    app.actions.goToWorkspace(empty)
-    try await ctx.waitUntil("empty workspace", timeout: 3) { app.displayedPrimaryTab == nil }
+    app.actions.goToWorkspace(source)
+    try await ctx.waitUntil("web page displayed", timeout: 3) { app.displayedPrimaryTab === web }
     app.colorScheme = .system
     app.colorScheme = look
+    let wallpaper = PaneToolbarTint(tab: nil, palette: app.palette)
+    let header = try ctx.unwrap(RGBA(hex: wallpaper.colorScheme == .light ? "101010" : "FAFAFA"), "header")
+    web.liveState.toolbarAppearance = .solid(header)
+    let pageInk = PaneToolbarTint(tab: web, palette: app.palette).ink
+    _ = try await sample("header-\(look)")
+    let button = try ctx.unwrap(sideButton(in: try ctx.unwrap(window.contentView, "content")), "side page button")
+    try ctx.require(button.ink == pageInk && pageInk?.isDark != wallpaper.ink?.isDark, "opposite page and wallpaper ink")
+    let heldBackground = app.palette.background
+    app.holdPresentation()
+    land(empty)
+    _ = try await sample("header-to-empty-\(look)")
+    ctx.expect(button.ink == wallpaper.ink, "controls match the plain wallpaper over a web page (\(look))")
+    land(destination)
+    _ = try await sample("header-to-chat-\(look)")
+    ctx.expect(button.ink?.isDark == ColorMath.isDark(window.effectiveAppearance),
+               "controls follow the frost's veil over a web page (\(look))")
+    ctx.expect(app.displayedPrimaryTab === web && app.palette.background == heldBackground, "the original page and palette stay held")
+    land(source)
+    _ = try await sample("header-return-\(look)")
+    ctx.expect(button.ink == pageInk, "returning restores the web page's controls")
+    land(empty)
+    app.releasePresentation(fade: true)
+    try await ctx.waitUntil("empty workspace", timeout: 3) { app.displayedPrimaryTab == nil }
     let plain = try await sample("plain-\(look)")
+    ctx.expect(button.ink == wallpaper.ink, "the controls keep their ink through release")
     let background = app.palette.background
     app.holdPresentation()
     land(destination)

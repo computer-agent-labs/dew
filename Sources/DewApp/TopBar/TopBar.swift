@@ -635,15 +635,18 @@ final class TopBar: NSView {
   private var mainTintMemo: TintMemo?
   private var sideTintMemo: TintMemo?
 
-  /// The bands' tints, read (and so observed by `tintObservation`). Equal to `PaneToolbarTint.main` / `.side`.
+  /// The controls follow the visible surface in each pane. A swipe's wallpaper covers the displayed
+  /// page's band, so bypass its memo without replacing the tint we need on a reversal.
   private func readTints() -> Tints {
     let palette = app.palette
     let band = LaunchMeasure.split == "band"
-    let main = Self.tint(page: band ? nil : app.displayedPrimaryTab, palette: palette, memo: &mainTintMemo) {
+    let hold = band ? nil : app.presentationHold
+    let main = Self.tint(page: band ? nil : app.displayedPrimaryTab, backdrop: hold?.mainBackdrop,
+                         palette: palette, memo: &mainTintMemo) {
       PaneToolbarTint.main(app, palette: palette)
     }
     let sidePage = !band && PaneToolbarTint.sideShowsPage(app) ? app.displayedSecondaryTab : nil
-    let side = Self.tint(page: sidePage, palette: palette, memo: &sideTintMemo) {
+    let side = Self.tint(page: sidePage, backdrop: hold?.sideBackdrop, palette: palette, memo: &sideTintMemo) {
       PaneToolbarTint.side(app, palette: palette)
     }
     return Tints(mainInk: main.ink, mainScheme: main.colorScheme, sideInk: side.ink, sideScheme: side.colorScheme)
@@ -654,7 +657,9 @@ final class TopBar: NSView {
   /// from that look alone, so the same look makes the same tint, and its `ToolbarInk` (9 samples along a gradient) isn't
   /// worked out again at each load start and end. It reads what `PaneToolbarTint(tab:palette:)` reads to get there, so the
   /// observation is told of the same changes. Every other band (or `page` nil: none, or the frame's) is built each time.
-  private static func tint(page: BrowserTab?, palette: Palette, memo: inout TintMemo?, build: () -> PaneToolbarTint) -> PaneToolbarTint {
+  private static func tint(page: BrowserTab?, backdrop: NewPage.Backdrop?, palette: Palette, memo: inout TintMemo?,
+                           build: () -> PaneToolbarTint) -> PaneToolbarTint {
+    if let backdrop { return PaneToolbarTint(backdrop: palette, frosted: backdrop == .frosted) }
     guard !palette.incognito, let page, !page.isNativePage else { return build() }
     let live = page.liveState
     guard live.miniWindowID == nil, live.loadError == nil, let appearance = live.toolbarAppearance else { return build() }

@@ -48,14 +48,24 @@ struct PaneToolbarTint: Equatable {
       }
     }
     if tab?.isNativePage ?? true {
-      let look = NewPageLook.look(palette)
-      self.init(color: .clear, colorScheme: look.prefersLightScheme ? .light : .dark)
-      // Inked against what is under the band: the gradient's top edge, or the picture's dots there (`topBand`).
-      ink = ToolbarInk(backgrounds: look.topBand, isDark: !look.prefersLightScheme)
-      overBackdrop = true
+      self.init(backdrop: palette)
       return
     }
     self.init(color: palette.titleBar, colorScheme: palette.titleBarColorScheme ?? palette.preferredColorScheme, palette: palette)
+  }
+
+  /// Inked against what is under the band: the gradient's top edge, or the picture's dots there (`topBand`).
+  @MainActor init(backdrop palette: Palette, frosted: Bool = false) {
+    let look = NewPageLook.look(palette)
+    // The held page can give the window the opposite appearance to the picture in Magic.
+    // In that case the frost's veil changes which ink reads on the picture.
+    let pictureIsDark = !look.prefersLightScheme
+    let dark = frosted ? palette.resolvedColorScheme == .dark : pictureIsDark
+    let band = dark != pictureIsDark
+      ? look.topBand.map { NewPageBackdrop.Frost.veiled($0, dark: dark) } : look.topBand
+    self.init(color: .clear, colorScheme: dark ? .dark : .light)
+    ink = ToolbarInk(backgrounds: band, isDark: dark)
+    overBackdrop = true
   }
 
   init(color: NSColor, colorScheme: ColorScheme?) {
