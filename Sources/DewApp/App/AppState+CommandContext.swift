@@ -172,7 +172,7 @@ extension AppState: CommandContext {
   var chrome: ChromeState {
     var chrome = ChromeState(leftPanelShowing: layout.showLeftPanel, leftPanelFloating: layout.leftPanelFloatingEnabled,
                              rightPanelShowing: rightPanel.isShowingOrOpening, sideView: sideViewKind,
-                             topBarShowing: layout.currentShowTopBar && !showsSidebarAddress, focusMode: focus.focusMode, isSmallWindow: layout.isSmallWindow)
+                             topBarShowing: pageToolbarVisible, focusMode: focus.focusMode, isSmallWindow: layout.isSmallWindow)
     chrome.splitScreenShowing = rightPanel.isShowingOrOpening && rightPanel.sideViewType == .sideWebView
     return chrome
   }

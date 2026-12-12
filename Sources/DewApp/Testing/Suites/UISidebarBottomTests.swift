@@ -15,11 +15,12 @@ extension UISuites {
   func addSidebarBottomTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
-    s.test("sidebar address: the real address moves with a docked column and returns on collapse", requires: [.fixtures, .shellDriver, .foreground, .realEngine]) { ctx in
+    s.test("sidebar address: the address stays inset and a collapse enters Focus mode", requires: [.fixtures, .shellDriver, .foreground, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let layout = E2ESidebarLayout(app.layout)
+      let oldFocus = app.focus.focusMode
       let side = app.sidebarPlacement
       let old = app.preferences.addressBarInSidebar
       let oldAutoHide = app.preferences.enableAutoHideTopBar
@@ -32,6 +33,7 @@ extension UISuites {
         app.setBoolPreference(.showUrlInTitleBar, showURL)
         app.colorScheme = look
         app.sidebarPlacement = side
+        app.setFocusMode(oldFocus)
         layout.restore(app.layout)
       }
       let t = try await ctx.workspace(d, "Address", tree: [("Example", [])], urls: [try ctx.fixture("/nav/b.html")])
@@ -54,6 +56,12 @@ extension UISuites {
       await ctx.sleep(0.4)
       ctx.capture(w, "sidebar-address-settings")
       env.modals.dismiss()
+      let model = try ctx.unwrap(app.extensions?.model, "extensions")
+      let wsID = try ctx.unwrap(UUID(uuidString: t.ws), "workspace")
+      let pin = try await ctx.probeExtension()
+      try await ctx.waitUntil("extension installed", timeout: 10) { model.installed.contains { $0.id == pin.id } }
+      model.setPinned(pin.id, in: wsID, pinned: true)
+      ctx.onCleanup { model.setPinned(pin.id, in: wsID, pinned: false) }
       for position in [SidebarPlacement.left, .right] {
         app.sidebarPlacement = position
         try await ctx.waitUntil("address is inside the sidebar", timeout: 5) {
@@ -67,11 +75,11 @@ extension UISuites {
         ctx.expect(!geometry.showsTopBarMainSegment && !geometry.input.topBarDocked, "the page has no top bar")
         if position == .right {
           let toggle = try ctx.unwrap(frame("topbar.sidebarToggle"), "right toggle")
-          let focus = try ctx.unwrap(frame("topbar.focusMode"), "focus in right sidebar")
+          ctx.expect(frame("topbar.focusMode") == nil, "collapse replaces the Focus button")
           let split = try ctx.unwrap(frame("topbar.splitScreen"), "side page in right sidebar")
           let ask = try ctx.unwrap(frame("topbar.dewAgent"), "Ask Dew in right sidebar")
           let closeLight = try ctx.unwrap(frame("topbar.trafficLights.close"), "stoplight in right sidebar")
-          ctx.expect(toggle.maxX < focus.minX && focus.maxX < split.minX && split.maxX < closeLight.minX,
+          ctx.expect(toggle.maxX < split.minX && split.maxX < closeLight.minX,
                      "the page actions stay between the toggle and the stoplights")
           let reload = try ctx.unwrap(frame("topbar.button.arrow.clockwise"), "reload")
           ctx.expect(abs(ask.midY - reload.midY) <= 1 && ask.minX > reload.maxX, "Ask Dew follows navigation on its own row")
@@ -162,14 +170,31 @@ extension UISuites {
       let nearTop = CGPoint(x: area.midX, y: area.maxY - 4)
       await E2EInput.hover(to: nearTop, in: w)
       _ = try await ctx.visibleControl("topbar.button.link", in: w, "Copy appears on hover")
+      try await ctx.waitUntil("the pinned extension is in the field", timeout: 4) { frame("extension.pinned.\(t.ws).\(pin.id)") != nil }
+      let puzzle = try ctx.unwrap(frame("extension.overflow.\(t.ws)"), "extension menu")
+      let group = try ctx.unwrap(frame("topbar.title.\(t["Example"])"), "favicon and URL")
+      // Compare icon centres. The puzzle's hit target includes padding, the favicon's does not.
+      let leading = group.minX + 7.5 - field.minX
+      let trailing = field.maxX - puzzle.midX
+      ctx.expect(leading >= 17 && abs(leading - trailing) < 1, "long URLs keep both icons equally inset", "\(leading) vs \(trailing)")
       ctx.capture(w, "sidebar-address-hover")
       await E2EInput.click(at: nearTop, in: w)
       try await ctx.waitUntil("click edits the address", timeout: 3) { c.e2eIsCommandBarOpen }
       E2ECommandDriver.system?.env.modals.dismiss()
-      app.setLeftPanel(showing: false, floating: true)
-      try await ctx.waitUntil("bar returns to the top", timeout: 5) {
-        guard let bar = frame("topbar.titleBar") else { return false }
-        return bar.width > Metrics.sidebarDefaultWidth && bar.minY > area.minY
+      let toggle = try await ctx.visibleControl("topbar.sidebarToggle", in: w, "collapse sidebar")
+      await E2EInput.click(at: CGPoint(x: toggle.midX, y: toggle.midY), in: w)
+      await E2EInput.hover(to: CGPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
+      try await ctx.waitUntil("collapse enters Focus without replacing the address above the page", timeout: 5) {
+        app.focus.focusMode && !app.layout.showLeftPanel && !app.chrome.topBarShowing && frame("topbar.titleArea") == nil
+      }
+      ctx.capture(w, "sidebar-collapsed")
+      env.run(.toggleLeftPanel)
+      try await ctx.waitUntil("toggle restores the docked address", timeout: 5) {
+        !app.focus.focusMode && app.showsSidebarAddress && frame("topbar.titleArea") != nil
+      }
+      app.setBoolPreference(.addressBarInSidebar, false)
+      try await ctx.waitUntil("choosing the top bar restores it and Focus", timeout: 5) {
+        (frame("topbar.titleBar")?.width ?? 0) > Metrics.sidebarDefaultWidth && frame("topbar.focusMode") != nil
       }
       let returned = try await ctx.visibleControl("topbar.titleArea", in: w, "top bar address")
       await E2EInput.click(at: CGPoint(x: returned.midX, y: returned.midY), in: w)

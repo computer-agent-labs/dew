@@ -11,7 +11,7 @@ enum BarButtons {
   static func sidebarSymbol(_ app: AppState) -> String {
     let side = app.layout.sidebarPlacement
     guard !side.isHorizontal else { return side.toggleSymbol }
-    let collapsing = app.layout.showLeftPanel && (!app.layout.leftPanelFloatingEnabled || app.focus.focusMode)
+    let collapsing = app.layout.showLeftPanel && (!app.layout.leftPanelFloatingEnabled || (app.focus.focusMode && !app.sidebarAddressSelected))
     let edge = side == .right ? "right" : "left"
     return "panel.\(edge)." + (collapsing ? "open" : "closed")
   }
@@ -28,6 +28,7 @@ enum BarButtons {
   /// AI off too: pressed then, it opens Settings › AI to turn it on.
   static func applies(_ b: ButtonLayout.BuiltIn, app: AppState) -> Bool {
     switch b {
+    case .focusMode: return !app.sidebarAddressSelected
     case .downloads: return app.downloads.hasDownloads
     // The sidebar's bottom row is there with the workspace row; Dew's own workspaces while they are.
     // The recent workspace's too, disabled while there's none to go back to.

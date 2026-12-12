@@ -3,6 +3,17 @@ import DewCore
 
 // Out of RootView.swift, so `dew ui state` (DewCommands+UIState.swift) uses it too.
 extension AppState {
+  /// A hidden sidebar never creates a docked page toolbar. Focus still allows an explicit top-edge peek.
+  var sidebarPageBars: Bool? {
+    guard preferences.addressBarInSidebar, !layout.sidebarPlacement.isHorizontal, !buttonEditing.isEditing else { return nil }
+    return splitScreenShowsSideTab
+  }
+
+  var pageToolbarVisible: Bool {
+    guard let pageBars = sidebarPageBars else { return layout.currentShowTopBar }
+    return pageBars || (!showsSidebarAddress && layout.showTopBar)
+  }
+
   var showsSidebarAddress: Bool {
     preferences.addressBarInSidebar && !layout.sidebarPlacement.isHorizontal
       && layout.showLeftPanel && !layout.leftPanelFloatingEnabled && !focus.focusMode && !buttonEditing.isEditing
@@ -27,11 +38,10 @@ extension ShellGeometry.Input {
       edgeToEdge: app.isFullScreen && app.focus.focusMode,
       hasNotch: hasNotch ?? ((NSScreen.main?.safeAreaInsets.top ?? 0) > 0),
       stripRail: !app.workspaceRow.isOn)
-    if app.showsSidebarAddress {
+    if let pageBars = app.sidebarPageBars {
       // Only a visible web split gets its own bars. A chat or an empty panel needs no duplicate navigation.
       // RootView samples state before it has a window size, so visibility must come from the pane state.
-      let pageBars = app.splitScreenShowsSideTab
-      input.topBarVisible = pageBars
+      input.topBarVisible = app.pageToolbarVisible
       input.topBarDocked = pageBars
     }
     return input

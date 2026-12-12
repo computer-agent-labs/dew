@@ -540,6 +540,23 @@ public enum BackendAction: String, Sendable {
 }
 
 public extension CommandContext {
+  /// With the address in a docked sidebar, its collapse button doubles as Focus.
+  /// A second press, including from a sidebar revealed on hover, restores the dock.
+  func toggleSidebarFocusIfNeeded() -> Bool {
+    guard sidebarAddressSelected else { return false }
+    let state = chrome
+    guard !state.isSmallWindow else { return false }
+    if state.focusMode {
+      setFocusMode(false)
+      if chrome.leftPanelFloating { setLeftPanel(showing: true, floating: false) }
+    } else if state.leftPanelShowing && !state.leftPanelFloating {
+      setFocusMode(true)
+    } else {
+      return false
+    }
+    return true
+  }
+
   var sidebarAddressSelected: Bool {
     !sidebarPlacement.isHorizontal && boolPreference(.addressBarInSidebar)
   }

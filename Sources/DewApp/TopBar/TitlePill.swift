@@ -1434,7 +1434,10 @@ final class TitlePill: NSView {
     }
     extraOverflowRows = foldedNavExtras
 
-    var left: CGFloat = 0
+    // Reserve the inset before truncating a URL. The trailing icon sits inside a wider hit target.
+    let addressInset: CGFloat = separate ? Metrics.appMargin + gap : 0
+    let buttonInset: CGFloat = separate ? addressInset - (plate - 15) / 2 : 0
+    var left = addressInset
     /// The right edge of the last left-hand control (back, forward, reload, Summarize, the Incognito and profile tags):
     /// where the title's zone starts, a plate's gap after it.
     var leftControlsEnd: CGFloat?
@@ -1533,13 +1536,13 @@ final class TitlePill: NSView {
       agent.frame = CGRect(x: navRoom - width, y: (sidebarNavigation.bounds.height - Metrics.topBarButtonHeight) / 2,
                            width: width, height: Metrics.topBarButtonHeight)
     }
-    var right = bounds.width
+    var right = bounds.width - buttonInset
     zones.right = .zero
     if let cluster = extensionCluster {
       cluster.ink = ink
       if separate {
         // Reserve Copy even before hover, so the pinned extensions never shuffle under the pointer.
-        let room = max(0, bounds.width - plate - 2 * gap - navFoldFloor)
+        let room = max(0, right - left - plate - 2 * gap - navFoldFloor)
         while maxInlinePins > 0 && ExtensionPillCluster.width(places: extPlaces(pins: maxInlinePins)) > room {
           maxInlinePins -= 1
         }
@@ -1799,7 +1802,7 @@ final class TitlePill: NSView {
       onMinimumWidthChange?()
     }
     let focusRoom: CGFloat = (s.focusSymbol != nil && !hideAddress) ? 24 : 0
-    let trailingPad: CGFloat = right < bounds.width ? 8 : 0
+    let trailingPad: CGFloat = hasRightButtons ? 8 : addressInset - buttonInset
     let room = hideAddress ? 0 : max(0, right - left - focusRoom - trailingPad)
     let groupWidth = min(natural, room)
     let crumbLeast = s.crumb.map { Breadcrumb.fixedWidth(icon: $0.icon) + Self.ellipsisWidth + 5 } ?? 0
@@ -1809,8 +1812,7 @@ final class TitlePill: NSView {
     let maxX = max(left, right - focusRoom - trailingPad - groupWidth)
     let plateStart = leftControlsEnd.map { $0 + gap } ?? 0
     let plateEnd = plateButtons?.maxX ?? (hasRightButtons ? right - gap : bounds.width)
-    let leading = left + (inSidebar && left == 0 ? Metrics.appMargin + Metrics.topBarPlateGap : 0)
-    let x = min(maxX, s.showsURL ? leading : max(left, (plateStart + plateEnd) / 2 - groupWidth / 2))
+    let x = min(maxX, s.showsURL ? left : max(left, (plateStart + plateEnd) / 2 - groupWidth / 2))
     Self.setHidden(titleGroup, hideAddress || groupWidth <= 0)
     let snappedGroup = PixelSnap.snap(CGRect(x: x, y: 0, width: groupWidth, height: height), in: self)
     put(titleGroup, snappedGroup)

@@ -516,6 +516,7 @@ extension Commands {
       }) { inv in
         let chrome = inv.context.chrome
         guard chrome.walkthroughComplete else { return }
+        if inv.context.toggleSidebarFocusIfNeeded() { return }
         if chrome.isSmallWindow {
           let nextShowing = !chrome.leftPanelShowing
           inv.context.setLeftPanel(showing: nextShowing, floating: chrome.leftPanelFloating)

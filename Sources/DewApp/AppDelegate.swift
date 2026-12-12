@@ -2644,7 +2644,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
   @objc func toggleSidebar(_ sender: Any?) {
     guard let app = appState else { return }
-    withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+    if !app.toggleSidebarFocusIfNeeded() { withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) } }
   }
   @objc func toggleSplitScreen(_ sender: Any?) {
     appState?.toggleSplitScreen()

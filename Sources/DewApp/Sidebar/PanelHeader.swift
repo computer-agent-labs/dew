@@ -109,7 +109,7 @@ final class PanelHeader: NSView {
     sidebarToggle.action = { [weak app] in
       guard let app else { return }
       let wasShowing = app.layout.showLeftPanel
-      withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+      if !app.toggleSidebarFocusIfNeeded() { withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) } }
       // Tips learn the sidebar was hidden by hand (TopBarView's `.signal(.sidebarHidden)`), not by focus mode.
       if wasShowing && !app.layout.showLeftPanel && !app.focus.focusMode {
         app.actions.hints.signal(.sidebarHidden)

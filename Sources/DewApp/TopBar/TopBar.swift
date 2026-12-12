@@ -204,7 +204,7 @@ final class TopBar: NSView {
     sidebarToggle.action = { [weak app] in
       guard let app else { return }
       let wasShowing = app.layout.showLeftPanel
-      withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+      if !app.toggleSidebarFocusIfNeeded() { withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) } }
       // Tips learn the sidebar was hidden by hand (TopBarView's `.signal(.sidebarHidden)`), not by focus mode.
       if wasShowing && !app.layout.showLeftPanel && !app.focus.focusMode {
         app.actions.hints.signal(.sidebarHidden)
@@ -958,7 +958,7 @@ final class TopBar: NSView {
   static func sidebarToggleTitle(_ app: AppState) -> String {
     let layout = app.layout
     guard layout.showLeftPanel else { return "Show sidebar" }
-    return !app.focus.focusMode && layout.leftPanelFloatingEnabled ? "Pin sidebar" : "Collapse sidebar"
+    return (!app.focus.focusMode || app.sidebarAddressSelected) && layout.leftPanelFloatingEnabled ? "Pin sidebar" : "Collapse sidebar"
   }
 
   /// The sidebar toggle's right-click menu (`TopBarLeftSegment.toggle`'s `.contextMenu`): Sidebar Position, its choices,
