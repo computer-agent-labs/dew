@@ -2104,6 +2104,17 @@ final class KeyEventPipelineTests: XCTestCase {
       XCTAssertEqual(press("l", .command, field).down, .consume, "\(mode): ⌘L")
       XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(mode): ⌘L: the New Page's field is its address field")
       XCTAssertEqual(model.fieldFocusRequests, 1, "\(mode): its text selected")
+      // ⌃Tab and ⌃⇧Tab step through Recent Pages from its field, empty or not, as from a page's field being typed in.
+      let emptyOwnField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: true))
+      for snapshot in [field, emptyOwnField] {
+        for flags: NSEvent.ModifierFlags in [.control, [.control, .shift]] {
+          XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: flags), snapshot: snapshot),
+                         .consume, "\(mode) \(flags)")
+          XCTAssertTrue(env.recentPages.isOpen, "\(mode) \(flags): the recent pages switcher")
+          env.recentPages.cancel()
+          XCTAssertTrue(env.openEmbeddedNewPageSearch(inSide: false), "\(mode): its own search back")
+        }
+      }
       // ⌘↓ / ⌘↑ (and Classic's ⌃1…⌃9) switch workspaces from an empty New Page field only when workspace-switch New Page is on.
       let stepMods: NSEvent.ModifierFlags = mode == .modern ? .command : [.command, .control]
       let emptyFieldForStep = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: true))

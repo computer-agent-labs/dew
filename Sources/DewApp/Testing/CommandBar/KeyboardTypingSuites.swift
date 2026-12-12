@@ -640,6 +640,22 @@ extension CommandTrackSuites {
         try await ctx.waitUntil("back on the page", timeout: 3) { d.e2eActiveTabID() == tabID }
       }
 
+      // The New Page's own search is its page's field: ⌃Tab and ⌃⇧Tab leave it for another page, as from a page's field.
+      try await ctx.step("⌃Tab / ⌃⇧Tab from a New Page's own search field: another page") {
+        for modifiers: NSEvent.ModifierFlags in [.control, [.control, .shift]] {
+          await E2EInput.press("t", modifiers: .command, in: w)
+          try await ctx.waitUntil("\(modifiers): the New Page's own search has the keyboard", timeout: 3) {
+            system.env.isEmbeddedNewPageSearch(system.env.modals.modal)
+              && (w.firstResponder as? NSTextView).map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+          }
+          let newPage = d.e2eActiveTabID()
+          await E2EInput.press(.tab, modifiers: modifiers, in: w)
+          try await ctx.waitUntil("\(modifiers): on another page", timeout: 3) { d.e2eActiveTabID() != newPage }
+          await d.e2eSelectTab(id: tabID)
+          try await ctx.waitUntil("back on the page", timeout: 3) { d.e2eActiveTabID() == tabID }
+        }
+      }
+
       try await ctx.step("⌘W while typing: the page is done, although it keeps ⌘W for itself") {
         try await ctx.focusField("field", in: b, window: w)
         await E2EInput.press("w", modifiers: .command, in: w)

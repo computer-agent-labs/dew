@@ -333,6 +333,19 @@ public final class KeyEventPipeline {
       }
     }
 
+    // 9a'+. The New Page's own field, empty or not: the keys without ⌘ that run before a page's field being typed in
+    // (step 13) run before it too, in both styles: ⌃Tab and ⌃⇧Tab (Recent Pages), Classic's ⌃PgDn and ⌃PgUp. Its search
+    // is a modal, where step 13 runs none. Its ⌘ keys are 9a''s. A floating bar's field keeps them all.
+    if case .textField(true, _) = snapshot.responder, !flags.contains(.command),
+       case .lazySearch(let request)? = env.modals.modal, env.isEmbeddedNewPageSearch(env.modals.modal),
+       let id = reservedCommand(event, keys: keys, snapshot: snapshot, state: .app) {
+      let pane: FocusArea = request.modifiers?.contains(.side) == true ? .secondary : .primary
+      if !(event.isARepeat && DefaultShortcuts.chromeUnrepeated.contains(id)) {
+        env.run(id, keyboardShortcut: true, eventCharacters: event.characters, isRepeat: event.isARepeat, inPane: pane)
+      }
+      return consumed(event)
+    }
+
     // 9a''. A Lazy Search bar's field: Lazy Search's own keys with ⌘ (⌘J in both styles) close the plain bar,
     // and make any other (history, commands, the Side Page's, a page's address) the plain one: a native field's keys go
     // on to the menus, and no menu item has them. Only keys with ⌘: Space and / type in the field. Not ⌥⌘N's bar over
@@ -712,9 +725,11 @@ public final class KeyEventPipeline {
     return consumed(event)
   }
 
-  /// The reserved shortcut's command `event` runs before the page (step 13), if any, without running it.
-  func reservedCommand(_ event: KeyEvent, keys: ShortcutKeyCharacters, snapshot: KeyboardFocusSnapshot) -> CommandID? {
-    guard let state = env.strictMappingState(snapshot, overPageTyping: true) else { return nil }
+  /// The reserved shortcut's command `event` runs before the page (step 13), if any, without running it. `state`: the
+  /// mapping to look in when it isn't the snapshot's (the New Page's own field, whose search is a modal: step 9a'+).
+  func reservedCommand(_ event: KeyEvent, keys: ShortcutKeyCharacters, snapshot: KeyboardFocusSnapshot,
+                       state: ShortcutMappingState? = nil) -> CommandID? {
+    guard let state = state ?? env.strictMappingState(snapshot, overPageTyping: true) else { return nil }
     let flags = event.relevantModifiers
     let overrideFlag = env.overrideFlag
     let tiers = matchTiers(event, keys: keys)
