@@ -757,6 +757,62 @@ extension UISuites {
       ctx.expect(behind, "behind the SVG page is its colour")
     }
 
+    // Check rendered pixels too. A view that covers the card can still show a white strip or crop a
+    // right-aligned control until mouse-up. The right edge stays fixed while the left sidebar moves.
+    s.test("lag: divider keeps the page painted and its trailing controls visible", timeout: 90,
+           requires: shell.union([.foreground, .realEngine, .captures])) { ctx in
+      guard E2EWindowStream.isAvailable else { try ctx.skip("window capture unavailable") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let placement = app.sidebarPlacement
+      let oldWidth = app.layout.savedLeftPanelWidth
+      let restore = LagLayout.dock(app)
+      defer {
+        app.sidebarPlacement = placement
+        app.layout.leftPanelWidth = oldWidth
+        restore()
+      }
+      app.sidebarPlacement = .left
+      app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth
+      let (page, web) = try await LagPage.painted(ctx, d, w, "Divider paint", "rgb(32, 36, 40)")
+      _ = try await ctx.js(web, """
+        (() => {
+          const edge = document.createElement('div')
+          edge.style.cssText = 'position:fixed;right:0;top:0;bottom:0;width:36px;background:rgb(0,210,80)'
+          document.body.appendChild(edge)
+          return true
+        })()
+        """)
+      await ctx.sleep(0.3)
+      let container = try ctx.unwrap(page.superview, "card")
+      let card = container.convert(container.bounds, to: nil)
+      let rect = NSRect(origin: .zero, size: w.frame.size)
+      let edge = NSRect(x: card.maxX - 20, y: card.midY - 30, width: 6, height: 60)
+      let body = edge.offsetBy(dx: -45, dy: 0)
+      for dx: CGFloat in [-120, 120] {
+        let handle = try ctx.unwrap(E2EViewFrames.frame("sidebar.divider", in: w), "divider")
+        let from = CGPoint(x: handle.midX - 2, y: handle.midY)
+        let stream = try await E2EWindowStream.start(w, maxFrames: 100)
+        ctx.onCleanup { _ = await stream.stop() }
+        try await ctx.waitUntil("screen sampling started", timeout: 3) { stream.frameCount > 0 }
+        let probe = PageFrameProbe(page: page)
+        probe.start()
+        let start = ProcessInfo.processInfo.systemUptime
+        await E2EInput.drag(from: from, to: CGPoint(x: from.x + dx, y: from.y), in: w, duration: 0.8, hz: 240, holdAtEnd: 0, easing: .linear)
+        await ctx.sleep(0.18)
+        probe.stop()
+        let frames = await stream.stop().filter { $0.contentScale == 1 && $0.time >= start }
+        let controls = frames.compactMap { E2EScreenSampler.mean(of: $0.image, part: edge, of: rect, at: $0.time) }
+        let content = frames.compactMap { E2EScreenSampler.mean(of: $0.image, part: body, of: rect, at: $0.time) }
+        let white = (controls + content).filter { min($0.r, $0.g, $0.b) > 190 }.count
+        let missing = controls.filter { $0.g - max($0.r, $0.b) < 50 }.count
+        ctx.log("Divider paint \(dx) steps \(probe.cardSteps), resizes \(probe.resizes), frames \(controls.count), white \(white), missing controls \(missing)")
+        ctx.expect(probe.cardSteps > 1 && controls.count > 5, "sampled a moving page")
+        ctx.expect(white == 0, "no white flash while resizing")
+        ctx.expect(missing == 0, "fixed controls follow the visible right edge")
+      }
+    }
+
     s.test("lag: the split divider follows the pointer: both pages stay covered and fit on release", timeout: 180,
            requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
