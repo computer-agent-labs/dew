@@ -17,7 +17,7 @@ enum BarButtons {
   }
 
   static func sidePageOpen(_ app: AppState) -> Bool {
-    app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .sideWebView
+    app.rightPanel.isShowingOrOpening && (app.rightPanel.sideViewType == .sideWebView || app.rightPanel.sideViewType == .home)
   }
 
   static func panelTitle(_ app: AppState) -> String {

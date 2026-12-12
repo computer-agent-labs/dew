@@ -478,7 +478,6 @@ final class SidebarChoiceRow: NSView, ListRow {
   enum Kind { case spacing, address }
   private let app: AppState
   private let context: any CommandContext
-  private let kind: Kind
   private let text: SettingsRowText
   private var tiles: [(tile: SettingsChoiceTile, update: (Shown) -> Void)] = []
   private var observation: StateObservation?
@@ -495,7 +494,6 @@ final class SidebarChoiceRow: NSView, ListRow {
   init(app: AppState, context: any CommandContext, kind: Kind) {
     self.app = app
     self.context = context
-    self.kind = kind
     text = SettingsRowText(title: kind == .address ? "Address bar" : "Sidebar spacing", subtitle: nil)
     super.init(frame: .zero)
     wantsLayer = true

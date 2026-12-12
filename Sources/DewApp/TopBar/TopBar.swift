@@ -793,7 +793,8 @@ final class TopBar: NSView {
     let split = self.split
     // `TopBarMainSegment(tab:)`'s `if let tab`: no page (an empty workspace, after a switch or a swipe chain), no row; the
     // pill kept drawing the last page's title and buttons (a swipe-chain run).
-    let mainTab = split && !shown.addressInSidebar ? shown.mainPaneTab.tab : shown.focusedTab.tab
+    let followsFocus = !split || (shown.addressInSidebar && shown.splitShowsSide)
+    let mainTab = followsFocus ? shown.focusedTab.tab : shown.mainPaneTab.tab
     // Move the same control so editing, site details and extension popovers keep their real anchors.
     let move = shown.addressInSidebar && mainTab != nil && addressSidebar != nil
     if move != mainPill.inSidebar {
@@ -1101,8 +1102,7 @@ final class TopBar: NSView {
     let leftArriving = geometry.showsTopBarLeftSegment && !leftSegment.isShown
     let mainArriving = geometry.showsTopBarMainSegment && !mainSegment.isShown
 
-    // On the right, the stoplights stay alone on the top left; the sidebar's header puts the toggle at its left and
-    // Ask Dew's row at its right end (docked, floating, or inline when hidden; 2026-12-07).
+    // A docked right sidebar also hosts the stoplights. When collapsed, the controls return to the page band.
     let onRight = geometry.input.sidebarOnRight
     let rightColumnWidth = geometry.topBarSidebarSegmentWidth
     let inline = onRight && (rightColumnWidth == nil || heldUnderPanel)
@@ -1124,6 +1124,12 @@ final class TopBar: NSView {
     let showsMain = !s.peek
     let dockClusterInRightSidebar = buttonsHome == .sidebar && rightColumnWidth != nil && !inStrip
     let dockLeft = sidebarVisible && s.addressInSidebar && !inStrip
+    // Ease the margins down as room runs out. Crossing a single breakpoint made the lights jump under the pointer.
+    let spare = max(0, geometry.input.sidebarWidth - Metrics.sidebarMinWidth)
+    let crowded = (dockLeft || dockClusterInRightSidebar) ? max(0, 1 - spare / 60) : 0
+    let lightsInset = Self.stoplightsInset - ((Self.stoplightsInset - 12) * crowded).rounded()
+    let lightsGap = Self.lightsGap - ((Self.lightsGap - Metrics.appMargin) * crowded).rounded()
+    let rightLightsGap = 12 - ((12 - Metrics.appMargin) * crowded).rounded()
     moveRightCluster(to: dockClusterInRightSidebar ? .sidebar : dockLeft ? .left : .inline)
     moveLights(toRightSidebar: dockLightsInRightSidebar)
     switch buttonsHome {
@@ -1143,12 +1149,12 @@ final class TopBar: NSView {
       Self.look(lights, mainLook)
       rowEnd = x + size.width + 5
     } else if showsLeft {
-      var x = s.fullScreen ? Self.edgeInset : sidebarVisible ? Self.stoplightsInset : Self.cardStoplightsInset
+      var x = s.fullScreen ? Self.edgeInset : sidebarVisible ? lightsInset : Self.cardStoplightsInset
       lights.isHidden = s.fullScreen || geometry.topBarStoplightsInStrip
       if !s.fullScreen {
         let size = lights.intrinsicContentSize
         put(lights, CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
-        x = lights.frame.maxX + Self.lightsGap
+        x = lights.frame.maxX + lightsGap
       }
       let segmentInk = sidebarVisible ? nil : mainInk
       let segmentLook = sidebarVisible ? nil : mainLook
@@ -1215,10 +1221,10 @@ final class TopBar: NSView {
       var rightEdge = colMinX + width - Metrics.appMargin
       if !s.fullScreen {
         let lightsSize = lights.intrinsicContentSize
-        let lightsX = bounds.width - Self.stoplightsInset - lightsSize.width
+        let lightsX = bounds.width - lightsInset - lightsSize.width
         put(lights, CGRect(x: lightsX, y: rowTop + (rowHeight - lightsSize.height) / 2, width: lightsSize.width, height: lightsSize.height))
         Self.look(lights, nil)
-        rightEdge = lightsX - 12
+        rightEdge = lightsX - rightLightsGap
       }
       let reserve = actionReserve(width: width, room: rightEdge - colMinX - Self.rightToggleInset
         - Self.buttonSize(sidebarToggle).width - Self.leftRowGap)
@@ -1229,13 +1235,18 @@ final class TopBar: NSView {
       configureRightButtons(shown: s, showsMain: showsMain, ink: nil, look: nil, motion: layoutMotion)
       rightCluster.editable = true
       let width = geometry.input.sidebarWidth
-      rightCluster.showsOverflow = width >= Self.wholeRowWidth
       rightCluster.layoutMotion = layoutMotion
-      let edge = onRight ? (s.fullScreen ? bounds.width - Metrics.appMargin : lights.frame.minX - 12) : width - Metrics.appMargin
-      let end = sidebarRow.isHidden ? edge : sidebarRow.frame.minX - Self.leftRowGap
-      let room = max(0, end - sidebarToggle.frame.maxX - Self.leftRowGap)
-      let fitted = showsMain ? rightCluster.fit(room: room) : 0
-      rightCluster.isHidden = fitted <= 0 || fitted > room
+      let rightEdge = s.fullScreen ? bounds.width - Metrics.appMargin : lights.frame.minX - rightLightsGap
+      let edge = onRight ? rightEdge : width - Metrics.appMargin
+      let gap = Self.leftRowGap - ((Self.leftRowGap - 2) * crowded).rounded()
+      let end = sidebarRow.isHidden ? edge : sidebarRow.frame.minX - gap
+      let room = max(0, end - sidebarToggle.frame.maxX - gap)
+      // Keep plus/minus next to Ask Dew when the other actions no longer fit.
+      let pageOnly = !rightCluster.state.editing && rightCluster.state.items.contains(.builtIn(.splitScreen))
+        && room < 2 * Metrics.topBarButtonMaxWidth + Self.topBarButtonGap
+      rightCluster.showsOverflow = !pageOnly && width >= Self.wholeRowWidth
+      let fitted = pageOnly ? rightCluster.show(ButtonFold(shown: [.builtIn(.splitScreen)], folded: [])) : rightCluster.fit(room: room)
+      rightCluster.isHidden = !showsMain || fitted <= 0 || fitted > room
       if !rightCluster.isHidden {
         put(rightCluster, CGRect(x: end - fitted, y: rowTop, width: fitted, height: rowHeight))
         rightCluster.layoutSubtreeIfNeeded()

@@ -176,7 +176,7 @@ final class PanelHeader: NSView {
   private func readShown() -> Shown {
     Shown(fullScreen: app.isFullScreen, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar,
           offersAlwaysShowTopBar: !app.sidebarAddressSelected,
-          dewAgentActive: app.rightPanel.showing && app.rightPanel.sideViewType == .assistant,
+          dewAgentActive: app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant,
           rewording: app.mainPaneTab?.liveState.isDewAgentRewording == true,
           dewAgentInSidebar: app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar,
           toggleIcon: BarButtons.chosen(.sidebarToggle, app: app),

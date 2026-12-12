@@ -6,8 +6,8 @@ import DewCore
 /// column's own gap to the page card (dragging left widens it), less the rows it leaves to the split screen's handle
 /// (`sidebarResizeGap`). 50 ms of hover shows a pill under the pointer (easing in over 0.2 s, out over
 /// 0.1 s as the pointer leaves); dragging turns it accent and keeps it under the pointer. Dragging resizes the sidebar
-/// live (rubber-banded past its widest); letting go keeps the width on a 0.5-damped interactive spring, from where it was
-/// let go (the live width is cleared in the same spring); a double click shows or hides the sidebar (fastSnap). The
+/// live on display refreshes. Letting go keeps that width, with a spring only for collapse or overshoot.
+/// Double-clicking the divider shows or hides the sidebar (fastSnap). The
 /// frame-resize pointer over it (none in hidden-desktop tests).
 ///
 /// The pill: 6 × 44 pt with round ends (`RoundedRectangle(cornerRadius: 3)`, continuous) and a soft shadow (black at 18 %,
@@ -107,41 +107,41 @@ final class SidebarDivider: NSView {
   /// the sidebar's colour (light grey on any dark theme).
   private var fills: (accent: NSColor, hover: NSColor) = (.clear, .clear)
   private var fillWatch: StateObservation?
-  /// Caps live sidebar resize writes to ~120 Hz so high-polling mice don't force multiple full-window layouts per frame.
-  private var lastLiveResizeApply: CFTimeInterval = 0
+  /// Keep only the newest pointer sample for each refresh of this window's display.
+  private var resizeLink: CADisplayLink?
   private var pendingLiveResizeWidth: CGFloat?
-  private var liveResizeFlush: DispatchWorkItem?
 
   private func readFills() {
     fills = (app.palette.accent, NSColor.dynamic(light: NSColor.black.opacity(0.3), dark: app.palette.background.highlighted(.extreme)))
   }
 
+  private func aligned(_ width: CGFloat) -> CGFloat {
+    let scale = window?.backingScaleFactor ?? 1
+    return (width * scale).rounded() / scale
+  }
+
   private func scheduleLiveResizeWidth(_ width: CGFloat) {
-    let now = CACurrentMediaTime()
-    let minInterval: CFTimeInterval = 1.0 / 120.0
-    if now - lastLiveResizeApply >= minInterval {
-      liveResizeFlush?.cancel()
-      liveResizeFlush = nil
-      pendingLiveResizeWidth = nil
-      lastLiveResizeApply = now
-      app.sidebar.liveResizeWidth = width
-      return
+    pendingLiveResizeWidth = aligned(width)
+    if resizeLink == nil {
+      let link = displayLink(target: self, selector: #selector(applyDragFrame))
+      link.add(to: .main, forMode: .common)
+      resizeLink = link
+      applyDragFrame()
     }
-    pendingLiveResizeWidth = width
-    guard liveResizeFlush == nil else { return }
-    let remaining = max(0.001, minInterval - (now - lastLiveResizeApply))
-    let work = DispatchWorkItem { [weak self] in
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        self.liveResizeFlush = nil
-        guard let width = self.pendingLiveResizeWidth, self.dragStart != nil else { return }
-        self.pendingLiveResizeWidth = nil
-        self.lastLiveResizeApply = CACurrentMediaTime()
-        self.app.sidebar.liveResizeWidth = width
-      }
-    }
-    liveResizeFlush = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
+  }
+
+  @objc private func applyDragFrame() {
+    guard let width = pendingLiveResizeWidth else { return }
+    pendingLiveResizeWidth = nil
+    placePill()
+    if width != app.sidebar.liveResizeWidth { app.sidebar.liveResizeWidth = width }
+  }
+
+  private func endDrag() {
+    resizeLink?.invalidate()
+    resizeLink = nil
+    pendingLiveResizeWidth = nil
+    dragStart = nil
   }
 
   @available(*, unavailable)
@@ -235,6 +235,10 @@ final class SidebarDivider: NSView {
     if window != nil {
       updateTrackingAreas()
     } else {
+      if dragStart != nil {
+        endDrag()
+        app.sidebar.liveResizeWidth = nil
+      }
       hoverIntent.reset()
       setShowPill(false, animation: nil)
     }
@@ -326,24 +330,19 @@ final class SidebarDivider: NSView {
     guard let start = dragStart else { return }
     // While dragging the pill stays under the pointer (no hover comes during a drag).
     pointerY = localY(event)
-    placePill()
     scheduleLiveResizeWidth(LayoutState.rubberBandedWidth(start.width + widening(event.locationInWindow.x - start.x)))
   }
 
   // Pointer action: sidebar-resize
   override func mouseUp(with event: NSEvent) {
     guard let start = dragStart else { return }
-    dragStart = nil
-    liveResizeFlush?.cancel()
-    liveResizeFlush = nil
-    let pendingWidth = pendingLiveResizeWidth
-    pendingLiveResizeWidth = nil
-    // Let go off the hit area (past the widest, the rubber band leaves the pointer behind): the hover has ended there,
-    // so the pill goes with the drag's end. Shift by the queued drag width (not mouseUp's X) if a throttled drag hasn't
-    // laid out the divider's frame yet.
+    // The release is authoritative, including a last move between two display refreshes.
+    let proposed = start.width + widening(event.locationInWindow.x - start.x)
+    let width = proposed < Metrics.sidebarMinWidth ? 0 : min(Metrics.sidebarMaxWidth, aligned(proposed))
+    endDrag()
     var local = convert(event.locationInWindow, from: nil)
-    if let pendingWidth {
-      local.x += (onRight ? 1 : -1) * (pendingWidth - (app.sidebar.liveResizeWidth ?? start.width))
+    if width > 0 {
+      local.x += (onRight ? 1 : -1) * (width - (app.sidebar.liveResizeWidth ?? start.width))
     }
     if !ModalHoverGate.covers(self, at: event.locationInWindow),
        hitRects().contains(where: { $0.contains(local) }) {
@@ -358,12 +357,15 @@ final class SidebarDivider: NSView {
     }
     paint(animation: .interactiveSpring())
     fade(animation: .interactiveSpring())
-    let width = min(Metrics.sidebarMaxWidth, start.width + widening(event.locationInWindow.x - start.x))
-    // Both in the spring's transaction: the app's shell takes one curve per turn (`StateObservation`), and the live
-    // width let go of is where the spring starts.
-    withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
-      app.sidebar.liveResizeWidth = nil
+    // Only spring back from a rubber-banded edge. A normal release should stop at the pointer.
+    if proposed < Metrics.sidebarMinWidth || proposed > Metrics.sidebarMaxWidth {
+      withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
+        app.sidebar.liveResizeWidth = nil
+        app.layout.leftPanelWidth = width
+      }
+    } else {
       app.layout.leftPanelWidth = width
+      app.sidebar.liveResizeWidth = nil
     }
   }
 }

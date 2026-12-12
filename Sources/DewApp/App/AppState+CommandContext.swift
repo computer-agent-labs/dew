@@ -172,7 +172,7 @@ extension AppState: CommandContext {
   var chrome: ChromeState {
     var chrome = ChromeState(leftPanelShowing: layout.showLeftPanel, leftPanelFloating: layout.leftPanelFloatingEnabled,
                              rightPanelShowing: rightPanel.isShowingOrOpening, sideView: sideViewKind,
-                             topBarShowing: layout.currentShowTopBar, focusMode: focus.focusMode, isSmallWindow: layout.isSmallWindow)
+                             topBarShowing: layout.currentShowTopBar && !showsSidebarAddress, focusMode: focus.focusMode, isSmallWindow: layout.isSmallWindow)
     chrome.splitScreenShowing = rightPanel.isShowingOrOpening && rightPanel.sideViewType == .sideWebView
     return chrome
   }
@@ -589,7 +589,11 @@ extension AppState: CommandContext {
 
   /// The plus/minus button always targets a side page. The panel shortcut can still restore any panel.
   func toggleSidePage() {
-    rightPanel.toggleSideView(.sideWebView)
+    if rightPanel.isShowingOrOpening && rightPanel.sideViewType == .home {
+      rightPanel.showing = false
+    } else {
+      rightPanel.toggleSideView(.sideWebView)
+    }
     refreshDisplayedTabs()
   }
 

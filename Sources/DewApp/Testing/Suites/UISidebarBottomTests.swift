@@ -91,6 +91,7 @@ extension UISuites {
         let reversals = zip(widths, widths.dropFirst()).filter { $0 < $1 }.count
         let fractional = widths.filter { abs($0 * w.backingScaleFactor - ($0 * w.backingScaleFactor).rounded()) > 0.001 }.count
         ctx.log("Resize \(position.rawValue) distinct widths \(widths.count), off pixel grid \(fractional), reversals \(reversals)")
+        ctx.expect(fractional == 0, "the dragging edge stays on display pixels")
         ctx.expect(widths.count > 1 && reversals == 0, "drag moves continuously in the requested direction")
         try await ctx.waitUntil("release keeps the pointer's final width", timeout: 3) {
           app.sidebar.liveResizeWidth == nil && abs(app.layout.savedLeftPanelWidth - (Metrics.sidebarDefaultWidth - 120)) <= 1
@@ -104,6 +105,9 @@ extension UISuites {
         let title = try ctx.unwrap(frame("topbar.titleArea"), "address at \(width)")
         let toggle = try ctx.unwrap(frame("topbar.sidebarToggle"), "toggle at \(width)")
         ctx.expect(nav.minY >= title.maxY && nav.maxY <= toggle.minY, "navigation has its own row at \(width)")
+        let page = try ctx.unwrap(frame("topbar.splitScreen"), "Side Page at \(width)")
+        let chat = try ctx.unwrap(frame("topbar.dewAgent"), "Ask Dew at \(width)")
+        ctx.expect(toggle.maxX <= page.minX && page.maxX <= chat.minX, "page and chat stay separate at \(width)")
         ctx.capture(w, "sidebar-right-w\(width)")
       }
       app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth
@@ -118,6 +122,11 @@ extension UISuites {
         app.colorScheme = mode
         await ctx.sleep(0.6)
         ctx.capture(w, "sidebar-address-\(mode.rawValue)")
+      }
+      // The top-right corner can be covered by macOS notifications.
+      app.sidebarPlacement = .left
+      try await ctx.waitUntil("left address for hover", timeout: 4) {
+        (frame("topbar.titleArea")?.midX ?? w.frame.width) < w.frame.width / 2
       }
       let area = try ctx.unwrap(frame("topbar.titleArea"), "editor")
       await E2EInput.hover(to: CGPoint(x: area.midX, y: area.midY), in: w)
