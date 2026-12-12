@@ -677,7 +677,7 @@ final class TopBar: NSView {
     s.peek = ModalLayerPeek.peekShown(app)
     s.dewAgentActive = app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant
     s.rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
-    s.dewAgentInSidebar = app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar
+    s.dewAgentInSidebar = app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar && BarButtons.applies(.dewAgent, app: app)
     s.hasWorkspace = app.currentWorkspace != nil
     s.workspaceID = app.currentWorkspace?.id
     s.hasInstalledExtensions = TitlePill.hasExtensionPuzzle(app)

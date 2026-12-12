@@ -632,6 +632,7 @@ final class BasicButton: NSView {
   private let glyph = StillLayer()
   private let label = Label(labelWithString: "")
   private var symbol: String?
+  private var workspace: (glyph: SpecialWorkspaceGlyph, drawing: SpringGlyph, hover: HoverIntent)?
   private let pointSize: CGFloat
   private let weight: NSFont.Weight
   private var color: NSColor
@@ -647,6 +648,27 @@ final class BasicButton: NSView {
     self.color = color
     super.init(frame: .zero)
     commonInit()
+  }
+
+  init(workspaceGlyph: SpecialWorkspaceGlyph, side: CGFloat) {
+    pointSize = side
+    weight = .regular
+    color = .labelColor
+    super.init(frame: .zero)
+    commonInit()
+    let drawing = SpringGlyph(), hover = HoverIntent()
+    workspace = (workspaceGlyph, drawing, hover)
+    layer?.addSublayer(drawing.layer)
+    hover.onChange = { [weak self] _ in self?.needsLayout = true }
+    onHover = { hover.setHovering($0) }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      workspace?.hover.reset()
+      workspace?.drawing.stop()
+    }
   }
 
   /// Words at `size` that follow Text size live (`DewType.track`).
@@ -713,6 +735,7 @@ final class BasicButton: NSView {
   }
 
   override var fittingSize: NSSize {
+    if workspace != nil { return NSSize(width: pointSize, height: pointSize) }
     if symbol != nil { return rendered?.size ?? .zero }
     let s = label.intrinsicContentSize
     return NSSize(width: s.width - 4, height: s.height)
@@ -721,6 +744,7 @@ final class BasicButton: NSView {
   /// The middle of the symbol's ink, down from the top of its `fittingSize` frame (points): what a glyph beside a line of
   /// text is centred by (rule: an icon beside text sits on the text's centre line). Nil for a title.
   var inkMiddle: CGFloat? {
+    if workspace != nil { return pointSize / 2 }
     guard let symbol, let r = rendered else { return nil }
     let key = "\(symbol)|\(pointSize)|\(weight.rawValue)|\(r.scale)"
     if let known = Self.inkMiddles[key] { return known }
@@ -757,7 +781,10 @@ final class BasicButton: NSView {
 
   override func layout() {
     super.layout()
-    if let r = rendered {
+    if let workspace {
+      workspace.drawing.show(workspace.glyph, open: workspace.hover.isActive && hovering, frame: bounds, color: color,
+                             appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2, host: self)
+    } else if let r = rendered {
       glyph.contents = r.image
       glyph.contentsScale = r.scale
       glyph.frame = CGRect(x: (bounds.width - r.size.width) / 2, y: (bounds.height - r.size.height) / 2, width: r.size.width, height: r.size.height)

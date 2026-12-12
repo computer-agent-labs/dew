@@ -24,13 +24,14 @@ enum BarButtons {
     sidePageOpen(app) ? "Close side page" : "Open side page"
   }
 
-  /// Whether a built-in's rule lets it show now, in either bar: downloads while there are some. Ask Dew always shows,
-  /// AI off too: pressed then, it opens Settings › AI to turn it on.
+  /// Whether a built-in's rule lets it show now, in either bar: downloads while there are some. Agents already has its
+  /// chat in the centre. Elsewhere Ask Dew also shows with AI off, to open Settings › AI.
   static func applies(_ b: ButtonLayout.BuiltIn, app: AppState) -> Bool {
     switch b {
     // In a narrow window the sidebar floats and its toggle cannot leave Focus.
     case .focusMode: return !app.sidebarAddressSelected || app.layout.isSmallWindow
     case .downloads: return app.downloads.hasDownloads
+    case .dewAgent: return app.currentWorkspace?.isAgents != true
     // The sidebar's bottom row is there with the workspace row; Dew's own workspaces while they are.
     // The recent workspace's too, disabled while there's none to go back to.
     case .allWorkspaces, .create, .recentWorkspace: return app.workspaceRow.isOn

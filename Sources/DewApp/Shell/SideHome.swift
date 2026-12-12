@@ -289,6 +289,7 @@ final class SplitHome: NSView {
     reads.add(app.keycaps(.lazySearchInSide))
     reads.add(app.keycaps(.newPageInSide))
     reads.add(app.currentWorkspace?.primaryTab != nil)
+    reads.add(BarButtons.applies(.dewAgent, app: app))
     reads.add(app.preferences.buttonLayout.icons[.sendToSideView])
     return reads
   }
@@ -297,6 +298,7 @@ final class SplitHome: NSView {
     colors = PaletteColors(app.palette)
     newKeys = Self.newSideKeys(app)
     canSend = app.currentWorkspace?.primaryTab != nil
+    rows.first?.isHidden = !BarButtons.applies(.dewAgent, app: app)
     for row in rows { row.take(colors: colors) }
     // Nothing to send without a main page: disabled, at half, as its command bar row is (design rule K2).
     if let send = rows.last {
@@ -402,7 +404,7 @@ final class SplitHome: NSView {
     newSide.setAccessibilityLabel(newKeys.isEmpty ? "New Side Page" : "New Side Page, \(Keycap.spokenKeys(newKeys))")
     y += Self.rowHeight + Self.buttonGap
     // The list, a hairline before its last row (an action; the others open a side view).
-    for (i, row) in rows.enumerated() {
+    for (i, row) in rows.enumerated() where !row.isHidden {
       if i == rows.count - 1 {
         y += 5 - Self.rowGap
         let line = 1 / scale
