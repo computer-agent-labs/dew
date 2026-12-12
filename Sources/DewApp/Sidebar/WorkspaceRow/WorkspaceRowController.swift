@@ -898,7 +898,8 @@ final class WorkspaceRowController {
     case .sidebar:
       if began { recognizer.nativeTracking = Self.nativeSwipes }
       let output = recognizer.feed(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, phase: Self.phase(event.phase),
-                                   momentum: Self.momentum(event.momentumPhase), precise: event.hasPreciseScrollingDeltas)
+                                   momentum: Self.momentum(event.momentumPhase), precise: event.hasPreciseScrollingDeltas,
+                                   at: Self.time(of: event))
       switch output {
       case .passThrough:
         return false
@@ -913,8 +914,10 @@ final class WorkspaceRowController {
         // came to rest as it was caught) finishes now, so it can't end the new swipe under the fingers.
         let time = Self.time(of: event)
         if tracker?.phase == .settling { catchSwipe(fingersAt: time) }
-        if tracker?.phase == .following {
-          moveSwipe(by: event.scrollingDeltaX, at: time)
+        if var caught = tracker, caught.phase == .following {
+          caught.moveAtCatch(recognizer, delta: event.scrollingDeltaX, pitch: swipe.pitch, at: time)
+          tracker = caught
+          swipe.offset = caught.position * swipe.pitch
         } else {
           if swipe.isActive { supersedeSwipe() }
           beginSwipe(at: time, delta: event.scrollingDeltaX)
@@ -1063,7 +1066,7 @@ final class WorkspaceRowController {
   fileprivate func springTick(at frame: CFTimeInterval) {
     guard var t = tracker, t.phase == .settling else { return stopSwipeLink() }
     lastSpringFrame = frame
-    let rested = t.step(to: frame)
+    let rested = t.step(to: frame, pending: scrollRoute == .sidebar ? recognizer : nil)
     tracker = t
     swipe.offset = t.position * swipe.pitch
     if rested { finishTracker() }

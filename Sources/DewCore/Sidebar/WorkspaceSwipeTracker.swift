@@ -63,6 +63,8 @@ public struct WorkspaceSwipeTracker: Equatable, Sendable {
   private var chain: Int = 0
   private var samples: [Sample] = []
   private var springTime: TimeInterval = 0
+  private var lastFrame: TimeInterval = 0
+  private var brakeRemaining: TimeInterval = 0
   private var springOffset: CGFloat = 0
   private var springRate: CGFloat = 0
 
@@ -134,6 +136,8 @@ public struct WorkspaceSwipeTracker: Equatable, Sendable {
     phase = .settling
     speed = v
     springTime = time
+    lastFrame = time
+    brakeRemaining = Self.restBeforeLift
     springOffset = position - target
     springRate = v
   }
@@ -162,8 +166,16 @@ public struct WorkspaceSwipeTracker: Equatable, Sendable {
   // (as AppKit's swipe tracker steps frame by frame).
   /// Moves the spring on to `time`. True once it has come to rest on its target (the position is then exactly it).
   @discardableResult
-  public mutating func step(to time: TimeInterval) -> Bool {
+  public mutating func step(to time: TimeInterval, pending: WorkspaceSwipeRecognizer? = nil) -> Bool {
     guard phase == .settling else { return false }
+    // Hold the last frame for at most one rest interval while the axis is undecided. No switch or
+    // handoff until lock. A stray packet, a turn vertical or even a lost lift leaves the spring running.
+    if brakeRemaining > 0, pending?.brakes(target - position) == true {
+      let delay = min(brakeRemaining, max(0, time - lastFrame))
+      springTime += delay
+      brakeRemaining -= delay
+    }
+    lastFrame = time
     let t = CGFloat(max(0, time - springTime))
     let w = stiffness
     // Critically damped: x(t) = (x0 + (v0 + w x0) t) e^(−w t), its speed (v0 − w (v0 + w x0) t) e^(−w t).
@@ -192,6 +204,20 @@ public struct WorkspaceSwipeTracker: Equatable, Sendable {
     if phase == .idle { return 0 }
     follow(at: fingersAt ?? time)
     return heading
+  }
+
+  /// Apply the lock packet after catching and rebasing. A reversal includes the distance before
+  /// lock. The first movement has no known duration, so measure velocity from its end, on the
+  /// packet clock. Charging all those points to the next packet would turn a slow drag into a flick.
+  public mutating func moveAtCatch(_ gesture: WorkspaceSwipeRecognizer, delta: CGFloat, pitch: CGFloat, at time: TimeInterval) {
+    guard phase == .following else { return }
+    guard gesture.netX * (target - position) < 0, let first = gesture.firstMoveTime else {
+      move(by: delta / pitch, at: time)
+      return
+    }
+    move(by: gesture.firstX / pitch, at: first)
+    follow(at: first)
+    move(by: (gesture.netX - gesture.firstX) / pitch, at: time)
   }
 
   /// A caught swipe that was going to a neighbour switches to it now: the column's place is measured from the new

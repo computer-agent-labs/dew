@@ -758,7 +758,7 @@ final class PageCard: NSView {
       dewPageView.setTopInset(bandHeight, animation: motion)
       dewPageView.cut(inset: peekInset, radius: contentRadius, animation: peekMotion)
     }
-    // The cover: from the band's edge down, in the card's corners.
+    // The color and click target start below the band. The wallpaper fills the entire card.
     let coverFrame = CGRect(x: 0, y: bandHeight, width: inside.width, height: max(0, inside.height - bandHeight))
     LayerMotion.set(cover, frame: coverFrame, animation: motion)
     placeCoverCorners()
@@ -790,8 +790,10 @@ final class PageCard: NSView {
   private var coverBackdrop: NewPage?
 
   private func showCoverBackdrop(_ kind: NewPage.Backdrop?) {
+    // The band is just the old page's fill and divider. The controls stay above the card.
+    if band.isHidden != (kind != nil) { band.isHidden = kind != nil }
     guard let kind else {
-      coverBackdrop?.isHidden = true
+      if let view = coverBackdrop, !view.isHidden { view.isHidden = true }
       return
     }
     let view = coverBackdrop ?? {
@@ -817,6 +819,7 @@ final class PageCard: NSView {
 
   /// The cover is out of sight (its fade ended): the stand-in goes with its picture or gradient.
   private func dropCoverBackdrop() {
+    band.isHidden = false
     coverBackdrop?.removeFromSuperview()
     coverBackdrop = nil
   }
@@ -837,8 +840,8 @@ final class PageCard: NSView {
     if layer.cornerRadius != radius { layer.cornerRadius = radius }
     if layer.cornerCurve != WindowCorners.layerCurve { layer.cornerCurve = WindowCorners.layerCurve }
     if layer.maskedCorners != corners { layer.maskedCorners = corners }
-    // New Page's backdrop in it (`coverBackdrop`) in the same corners.
-    if !layer.masksToBounds { layer.masksToBounds = true }
+    // Only the cover's own fill takes these corners. Its wallpaper clips to the whole card itself.
+    if layer.masksToBounds { layer.masksToBounds = false }
     CATransaction.commit()
   }
 

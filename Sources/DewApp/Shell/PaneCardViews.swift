@@ -1019,6 +1019,8 @@ final class PresentationCoverView: NSView {
 
   override init(frame: NSRect) {
     super.init(frame: frame)
+    // The same wallpaper continues up behind the toolbar and fades with this cover.
+    clipsToBounds = false
     wantsLayer = true
     layer?.opacity = 0
     isHidden = true
@@ -1029,7 +1031,7 @@ final class PresentationCoverView: NSView {
 
   /// Takes the clicks over the page only while it covers it, as itself (New Page's backdrop in it included).
   override func hitTest(_ point: NSPoint) -> NSView? {
-    guard blocking, super.hitTest(point) != nil else { return nil }
+    guard blocking, frame.contains(point), super.hitTest(point) != nil else { return nil }
     return self
   }
 

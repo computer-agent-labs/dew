@@ -39,7 +39,15 @@ public struct WorkspaceSwipeRecognizer: Equatable, Sendable {
   private(set) var state: State = .idle
   private var pathX: CGFloat = 0
   private var pathY: CGFloat = 0
-  private var netX: CGFloat = 0
+  private(set) var netX: CGFloat = 0
+  private(set) var firstX: CGFloat = 0
+  private(set) var firstMoveTime: TimeInterval?
+
+  /// Brake only while a clear opposing movement is still deciding its axis. The usual 8 pt still
+  /// decide whether to catch. A 3 pt packet can precede that decision by two display frames.
+  func brakes(_ direction: CGFloat) -> Bool {
+    nativeTracking && state == .pending && netX * direction < 0 && abs(netX) >= 3 && abs(netX) > 3 * pathY
+  }
 
   /// True from the first finger packet until lift, including while the axis is still undecided.
   public var isTrackingFingers: Bool { state != .idle && state != .draining }
@@ -56,9 +64,12 @@ public struct WorkspaceSwipeRecognizer: Equatable, Sendable {
     pathX = 0
     pathY = 0
     netX = 0
+    firstX = 0
+    firstMoveTime = nil
   }
 
-  public mutating func feed(dx: CGFloat, dy: CGFloat, phase: GesturePhase, momentum: MomentumPhase, precise: Bool) -> Output {
+  public mutating func feed(dx: CGFloat, dy: CGFloat, phase: GesturePhase, momentum: MomentumPhase,
+                            precise: Bool, at time: TimeInterval? = nil) -> Output {
     // Momentum beginning implies a lift even without a separate finger end. A trailing end alone can belong to
     // the previous gesture, so only let it clear a gesture already draining. A finger phase takes precedence.
     if phase == .none, momentum != .none {
@@ -92,6 +103,10 @@ public struct WorkspaceSwipeRecognizer: Equatable, Sendable {
       let out: Output = state == .pending && abs(dx) > abs(dy) ? .consume : .passThrough
       reset()
       return out
+    }
+    if nativeTracking, state == .pending, firstMoveTime == nil, dx != 0 {
+      firstX = dx
+      firstMoveTime = time
     }
     pathX += abs(dx)
     pathY += abs(dy)

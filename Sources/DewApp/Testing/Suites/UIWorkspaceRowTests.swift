@@ -1182,7 +1182,9 @@ extension UISuites {
       // It catches once it's sideways (its first packet past the recognizer's slop), not on the fingers' touch.
       E2EInput.scroll(dx: 0, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 1))
       await ctx.sleep(0.016)
-      E2EInput.scroll(dx: 12, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 2))
+      for _ in 0..<3 {
+        E2EInput.scroll(dx: 3, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 2), via: .send)
+      }
       await ctx.sleep(0.04)
       let caught = try ctx.unwrap(row.debugLastCatch, "the gesture caught the settling swipe")
       ctx.log("caught at \(caught.before / row.swipe.pitch) of a workspace, going \(caught.heading); then \(caught.after / row.swipe.pitch) from \(String(describing: index()))")
@@ -1190,6 +1192,7 @@ extension UISuites {
       ctx.expect(abs(caught.after - row.swipe.pitch - caught.before) < 1,
                  "caught where it was: the column didn't move on screen (\(caught.before) → \(caught.after - row.swipe.pitch))")
       ctx.expect(row.swipe.isActive, "still on screen, following the fingers")
+      ctx.expect(abs(row.swipe.offset - caught.after - 9) < 1, "the reversal includes the two packets before lock")
       // The column's neighbours are the new workspace's: the one it came from waits on its left (the AppKit app placed
       // the old workspace's neighbours there).
       ctx.expect(row.swipe.view?.debugPreviewID(at: -1) == list[0].id,
@@ -1968,7 +1971,7 @@ extension UISuites {
   }
   NewPageLook.pinnedScene = "D1-clouds"
   typealias Pixel = WindowServerCapture.Pixel
-  @MainActor func sample(_ name: String) async throws -> [Pixel] {
+  @MainActor func sample(_ name: String) async throws -> (page: [Pixel], toolbar: [Pixel]) {
     await ctx.sleep(0.3)
     let image = try ctx.unwrap(E2EShots.enabled ? ctx.capture(window, name) : E2ECapture.windowImage(window), "window image")
     ctx.log("\(name) at \(CGFloat(image.width) / window.frame.width)×")
@@ -1979,7 +1982,15 @@ extension UISuites {
         pixels.append(try ctx.unwrap(E2ECapture.pixel(in: card, at: point, image: image), "backdrop"))
       }
     }
-    return pixels
+    var toolbar: [Pixel] = []
+    if let band = card.subviews.compactMap({ $0 as? ToolbarBandFillView }).first, band.frame.height > 0 {
+      // Under the toolbar, in the open stretches between its buttons and the title.
+      for fraction: CGFloat in [0.20, 0.26, 0.32, 0.68, 0.72] {
+        let point = NSPoint(x: fraction * card.bounds.width, y: band.frame.midY)
+        toolbar.append(try ctx.unwrap(E2ECapture.pixel(in: card, at: point, image: image), "toolbar background"))
+      }
+    }
+    return (pixels, toolbar)
   }
   func same(_ a: Pixel, _ b: Pixel) -> Bool {
     abs(a.r - b.r) <= 6 && abs(a.g - b.g) <= 6 && abs(a.b - b.b) <= 6
@@ -2001,35 +2012,40 @@ extension UISuites {
     land(destination)
     try ctx.require(destination.primaryTab?.dewPage == .agentThread, "a chat on the landed workspace")
     let held = try await sample("held-\(look)")
-    ctx.expect(held.contains { !same($0, held[0]) }, "the chat cover has a picture (\(look))")
+    ctx.expect(held.page.contains { !same($0, held.page[0]) }, "the chat cover has a picture (\(look))")
     ctx.expect(app.palette.background == background, "the cover leaves the held window's palette alone")
     land(empty)
     let back = try await sample("return-\(look)")
-    ctx.expect(zip(plain, back).allSatisfy(same), "returning restores the sharp picture (\(look))")
+    ctx.expect(zip(plain.page, back.page).allSatisfy(same) && zip(plain.toolbar, back.toolbar).allSatisfy(same),
+               "returning restores the sharp picture (\(look))")
     land(destination)
     let again = try await sample("again-\(look)")
     ctx.expect(app.presentationHold != nil && app.displayedPrimaryTab == nil, "the intermediate page never shows")
     app.releasePresentation(fade: true)
     try await ctx.waitUntil("chat shown", timeout: 3) { app.displayedPrimaryTab === destination.primaryTab }
     let settled = try await sample("settled-\(look)")
-    ctx.expect(zip(plain, settled).contains { !same($0, $1) }, "the settled chat frosts the plain wallpaper")
+    ctx.expect(zip(plain.page, settled.page).contains { !same($0, $1) }, "the settled chat frosts the plain wallpaper")
     for picture in [held, again] {
-      let matches = zip(picture, settled).filter(same).count
-      ctx.log("\(look) held and settled backdrop: \(matches)/\(settled.count) samples match")
-      ctx.expect(matches >= settled.count - 2, "the cover matches the chat's frost (\(look))")
+      let toolbar = zip(picture.toolbar, settled.toolbar).filter(same).count
+      ctx.log("\(look) held and settled toolbar: \(toolbar)/5 samples match")
+      ctx.expect(toolbar == 5, "the chat's frost continues behind the toolbar (\(look))")
+      let matches = zip(picture.page, settled.page).filter(same).count
+      ctx.log("\(look) held and settled backdrop: \(matches)/\(settled.page.count) samples match")
+      ctx.expect(matches >= settled.page.count - 2, "the cover matches the chat's frost (\(look))")
     }
   }
   // Leaving a frosted page for a private workspace hides the picture. Cancelling back reveals the real page at once.
   let incognito = app.actions.createPrivateWorkspace(goTo: false)
   app.holdPresentation()
   land(empty)
-  _ = try await sample("plain-over-chat")
+  let sharp = try await sample("plain-over-chat")
   land(incognito)
   let covered = try await sample("private-cover")
-  ctx.expect(app.presentationHold != nil && covered.allSatisfy { same($0, covered[0]) }, "no wallpaper on a private cover")
+  ctx.expect(app.presentationHold != nil && covered.page.allSatisfy { same($0, covered.page[0]) }, "no wallpaper on a private cover")
   land(destination)
   app.releasePresentation(fade: false)
-  _ = try await sample("cancelled")
+  let cancelled = try await sample("cancelled")
+  ctx.expect(!zip(sharp.toolbar, cancelled.toolbar).allSatisfy(same), "cancelling back to the chat restores frost behind the toolbar")
   ctx.expect(card.subviews.compactMap { $0 as? PresentationCoverView }.allSatisfy(\.isHidden),
              "an immediate reveal leaves no cover over the chat")
 }

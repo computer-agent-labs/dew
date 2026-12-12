@@ -109,6 +109,71 @@ final class WorkspaceSwipeTrackerTests: XCTestCase {
     XCTAssertEqual(t.lift(at: flick), 1, "flicked back, it lands where it began")
   }
 
+  func testSmallOpposingPacketsReverseAsFarAsOneLargePacket() {
+    let frame = 1.0 / 60
+    let pitch: CGFloat = 300
+    for sign: CGFloat in [-1, 1] {
+      for packets: [CGFloat] in [[3, 3, 3], [9, 0, 0], [1, 2, 6]] {
+        var t = T(hasPrevious: true, hasNext: true, response: 0.3)
+        t.follow(at: 0)
+        for i in 1...8 { t.move(by: sign * 0.05, at: Double(i) * frame) }
+        t.lift(at: 8 * frame)
+        var r = WorkspaceSwipeRecognizer(nativeTracking: true)
+        var touched: CGFloat = 0
+        for (i, points) in packets.enumerated() {
+          let time = Double(9 + i) * frame
+          t.step(to: time, pending: r)
+          if i == 0 { touched = t.position }
+          let dx = -sign * points
+          let output = r.feed(dx: dx, dy: 0, phase: i == 0 ? .began : .changed, momentum: .none, precise: true, at: time)
+          if output == .lock {
+            let heading = t.catchIt(at: time, fingersAt: time)
+            t.rebase(onto: heading, hasPrevious: true, hasNext: true, at: time)
+            t.moveAtCatch(r, delta: dx, pitch: pitch, at: time)
+          } else if output == .consume {
+            t.move(by: dx / pitch, at: time)
+          }
+        }
+        if packets[0] >= 3 {
+          XCTAssertEqual(t.position + sign, touched - sign * 9 / pitch, accuracy: 0.0001, "\(packets)")
+        }
+        let speed = t.fingerSpeed(at: 11 * frame)
+        XCTAssertEqual(speed, -sign * (9 - packets[0]) / pitch / CGFloat(2 * frame), accuracy: 0.0001)
+        _ = r.feed(dx: 0, dy: 0, phase: .ended, momentum: .none, precise: true, at: 12 * frame)
+        XCTAssertEqual(t.lift(at: 12 * frame), -sign, "reverse with \(packets)")
+      }
+    }
+  }
+
+  func testOnlyAClearReversalCanBrakeAndItCannotStopTheSpringOnItsOwn() {
+    var spring = T(hasPrevious: true, hasNext: true, response: 0.3)
+    spring.follow(at: 0)
+    let end = drag(&spring, -0.4, steps: 8, from: 0)
+    spring.lift(at: end)
+    spring.step(to: end + 0.01)
+    for (dx, dy) in [(0, 0), (2, 0), (-3, 0), (3, 2), (0, 12), (3, 0)] {
+      var r = WorkspaceSwipeRecognizer(nativeTracking: true)
+      var t = spring
+      let result = r.feed(dx: CGFloat(dx), dy: CGFloat(dy), phase: .began, momentum: .none, precise: true, at: end + 0.01)
+      XCTAssertNotEqual(result, .lock)
+      t.step(to: end + 0.03, pending: r)
+      if dx == 3 && dy == 0 {
+        XCTAssertEqual(t.position, spring.position, accuracy: 0.0001)
+        var vertical = t
+        var turn = r
+        XCTAssertEqual(turn.feed(dx: 0, dy: 12, phase: .changed, momentum: .none, precise: true), .passThrough)
+        vertical.step(to: end + 0.04, pending: turn)
+        XCTAssertLessThan(vertical.position, t.position)
+      } else {
+        XCTAssertLessThan(t.position, spring.position)
+      }
+      // No more packets at all: a tentative catch never takes ownership or waits forever for a lift.
+      for i in 4...100 where t.phase == .settling { t.step(to: end + Double(i) / 100, pending: r) }
+      XCTAssertEqual(t.phase, .idle)
+      XCTAssertEqual(t.position, -1)
+    }
+  }
+
   /// Quick swipes keep going: caught past halfway, the swipe switches and is measured from the new workspace, so the
   /// next flick goes one further.
   func testAQuickSecondFlickChainsOneFurther() {
