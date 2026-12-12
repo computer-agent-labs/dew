@@ -158,6 +158,14 @@ final class AutofillSuites: E2ESuiteProvider {
           try await ctx.waitUntil("the address's card", timeout: 5) { E2EViewFrames.frame("autofill.address.detail", in: w) != nil }
           await ctx.sleep(0.8)
           ctx.capture(w, "autofill-settings-address-detail")
+          // Outside delete mode the fields scroll under where "This can't be undone." shows: it takes none of their clicks.
+          let content = try ctx.unwrap(w.contentView, "the window's content")
+          @MainActor func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+          let warning = try ctx.unwrap(descendants(of: content).first { ($0 as? NSTextField)?.stringValue == "This can't be undone." },
+                                       "the delete warning")
+          let spot = warning.convert(NSPoint(x: warning.bounds.midX, y: warning.bounds.midY), to: nil)
+          let hit = content.hitTest(content.superview?.convert(spot, from: nil) ?? spot)
+          ctx.expect(hit !== warning, "outside delete mode the warning takes no click (\(hit.map { String(describing: type(of: $0)) } ?? "nothing"))")
           system.env.modals.dismiss()
           system.env.autofillSection = .passwords
           try await ctx.waitUntil("Settings closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }

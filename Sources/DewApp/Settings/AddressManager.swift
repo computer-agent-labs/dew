@@ -211,14 +211,17 @@ final class AddressManager: NSView {
       newGlyph.frame = CGRect(x: (32 - g.size.width) / 2, y: (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
     search.frame = CGRect(x: 0, y: (bar - fs.height) / 2, width: max(0, newButton.frame.minX - 6), height: fs.height)
-    card.frame = CGRect(x: 0, y: bar + 6, width: bounds.width, height: max(0, bounds.height - bar - 6))
+    // 10 pt under the toolbar, as on the passwords' list.
+    card.frame = CGRect(x: 0, y: bar + 10, width: bounds.width, height: max(0, bounds.height - bar - 10))
     cardGlass.frame = card.frame
     layoutCard()
   }
 
   private func layoutCard(animation: Animation? = nil) {
     let appearance = effectiveAppearance
-    let inner = card.bounds.insetBy(dx: 10, dy: 0)
+    // Its rows (r6) 4 pt in from the card's r10, so their corners are concentric (design rule R3); their words, and the
+    // header's, 14 pt in, as on the passwords' list and the tab strip above.
+    let inner = card.bounds.insetBy(dx: 4, dy: 0)
     // At most 460 pt and 62 % of the card, so the list keeps room in Settings' 671 pt page.
     let detailSize = min(460, floor(inner.width * 0.62))
     let detailWidth: CGFloat = detail == nil ? 0 : detailSize + 10
@@ -618,18 +621,23 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
     if editing, original != nil, let first = buttons.first { first.frame.origin.x = inner.minX }
     warning.textColor = NSColor.secondaryLabelColor.opacity(0.7)
     warning.alphaValue = deleteIntention ? 1 : 0
+    // Hidden, not only clear, outside delete mode: the fields scroll under it then, and a clear label still takes clicks.
+    warning.isHidden = !deleteIntention
     let ws = warning.intrinsicContentSize
     let footerTop = inner.maxY - bh - 3 - ws.height
     warning.frame = CGRect(x: inner.minX - 2, y: footerTop, width: ws.width, height: ws.height)
+    // The fields end over the buttons, or over the warning while it shows (after Delete), so the room it keeps while
+    // hidden goes to the fields.
+    let fieldsEnd = deleteIntention ? footerTop : inner.maxY - bh
     statusLabel.isHidden = status == nil
     statusLabel.stringValue = status ?? ""
     statusLabel.textColor = .mildDanger
     let ss = statusLabel.intrinsicContentSize
     let statusHeight = status == nil ? 0 : ss.height + 10
-    statusLabel.frame = CGRect(x: inner.minX - 2, y: footerTop - 10 - ss.height, width: min(ss.width, inner.width + 4), height: ss.height)
+    statusLabel.frame = CGRect(x: inner.minX - 2, y: fieldsEnd - 10 - ss.height, width: min(ss.width, inner.width + 4), height: ss.height)
     // The fields scroll between the header (32 pt and 4) and the status.
     let top = inner.minY + 32 + 4 + 10
-    scroll.frame = CGRect(x: inner.minX, y: top, width: inner.width, height: max(0, footerTop - 10 - statusHeight - top))
+    scroll.frame = CGRect(x: inner.minX, y: top, width: inner.width, height: max(0, fieldsEnd - 10 - statusHeight - top))
     var y: CGFloat = 0
     let w = inner.width
     for line in lines {

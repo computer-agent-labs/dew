@@ -696,15 +696,8 @@ final class PasswordManager: NSView {
       return
     }
     let gone = view.frame.offsetBy(dx: card.bounds.width - view.frame.minX, dy: 0)
-    // The card keeps its height while the closing card slides out (it clips what it holds), then fits its list again.
-    closing = view
     CATransaction.begin()
-    CATransaction.setCompletionBlock { [weak self] in
-      view.removeFromSuperview()
-      guard let self, self.closing === view else { return }
-      self.closing = nil
-      self.layoutCard()
-    }
+    CATransaction.setCompletionBlock { view.removeFromSuperview() }
     LayerMotion.set(view, frame: gone, animation: animation)
     LayerMotion.set(layer, "opacity", to: 0, animation: animation)
     CATransaction.commit()
@@ -737,22 +730,6 @@ final class PasswordManager: NSView {
     layoutCard()
   }
 
-  /// The card's height with nothing to scroll at `width`: the header, then the rows 3 pt apart (or the empty line), then
-  /// the passkeys' header and rows, 10 pt under them.
-  private func contentHeight(width: CGFloat) -> CGFloat {
-    let w = width - Self.listInset * 2
-    var y = 10 + header.intrinsicContentSize.height + 20 + 3
-    if !empty.isHidden {
-      y += empty.sizeThatFits(NSSize(width: w - 20 + 4, height: .greatestFiniteMagnitude)).height + 20 + 3
-    }
-    for r in rows { y += r.height + 3 }
-    if !passkeyRows.isEmpty {
-      y += 10 + passkeyHeader.intrinsicContentSize.height + 20 + 3
-      for r in passkeyRows { y += r.height + 3 }
-    }
-    return ceil(y + 10)
-  }
-
   /// The list's inset in the card: its rows (r6) 4 pt in from the card's r10, so their corners are concentric; their
   /// words, and the header's, 14 pt in, on the cards' row words above.
   private static let listInset: CGFloat = 4
@@ -760,17 +737,10 @@ final class PasswordManager: NSView {
   /// The toolbar's height as last laid out: the card starts 10 pt under it.
   private var barHeight: CGFloat = 32
 
-  /// A login's or passkey's card sliding out (`close(animated:)`): the card stays as tall as the room until it's gone.
-  private var closing: NSView?
-
   private func layoutCard(animation: Animation? = nil) {
     let appearance = effectiveAppearance
-    // As tall as what it holds (its header and rows, or the empty line, then any passkeys), down to the room there is
-    // (then its rows scroll); the whole room while a login's or a passkey's card is open beside the list. Laid out with
-    // every change of either.
-    let room = max(0, bounds.height - barHeight - 10)
-    let height = openCard == nil && closing == nil ? min(room, contentHeight(width: bounds.width)) : room
-    card.frame = CGRect(x: 0, y: barHeight + 10, width: bounds.width, height: height)
+    // The whole room under the toolbar, as the addresses' and cards' lists have it (its rows scroll in it).
+    card.frame = CGRect(x: 0, y: barHeight + 10, width: bounds.width, height: max(0, bounds.height - barHeight - 10))
     cardGlass.frame = card.frame
     let inner = card.bounds.insetBy(dx: Self.listInset, dy: 0)
     // At most 460 pt and 62 % of the card, so the list keeps room in Settings' 671 pt page.
