@@ -764,8 +764,8 @@ final class RootView: NSView {
       mainPaneDropTarget.place(geo.mainCard, cornerRadius: geo.cornerRadius)
       sidePaneDropTarget.place(shown ? geo.sideCard : nil, cornerRadius: geo.cornerRadius)
     }
-    // The Side Page handle shares the right sidebar's edge when closed. Hide it in this placement (2026-12-07).
-    splitHandle.isHidden = geo.input.sidebarOnRight
+    // A closed split shares the right sidebar's drag edge. Once open it has its own gutter.
+    splitHandle.isHidden = geo.input.sidebarOnRight && !shown
     if !splitHandle.isHidden {
       step("splitHandle") { splitHandle.place(handle: geo.handle, gutterWidth: ShellGeometry.handleColumn, motion: motion) }
     }

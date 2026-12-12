@@ -938,13 +938,20 @@ final class TopBar: NSView {
     }])
   }
 
+  /// Give up surplus spacing before folding a label. Keep a full plate gap beside both actions.
+  private static func actionGap(_ width: CGFloat) -> CGFloat {
+    let fraction = min(1, max(0, (width - 280) / (Metrics.sidebarDefaultWidth - 280)))
+    return topBarButtonGap + ((leftRowGap - topBarButtonGap) * fraction).rounded()
+  }
+
   /// Make Ask Dew compact before folding the two page controls.
   private func actionReserve(width: CGFloat, room: CGFloat) -> CGFloat {
     guard width >= Self.wholeRowWidth, !rightCluster.state.items.isEmpty else { return 0 }
     let plate = Metrics.topBarButtonMaxWidth
     let pair = 2 * plate + Self.topBarButtonGap
     let minimum = sidebarRow.state.items.isEmpty ? 0 : plate + Self.leftRowGap
-    return (room >= pair + minimum ? pair : plate) + Self.leftRowGap
+    // Both header helpers already deducted leftRowGap once for the toggle.
+    return (room >= pair + minimum ? pair : plate) + 2 * Self.actionGap(width) - Self.leftRowGap
   }
 
   /// The right sidebar's header (docked column and floating panel): sidebar toggle at its left (`minX + rightToggleInset`),
@@ -1239,7 +1246,7 @@ final class TopBar: NSView {
       rightCluster.layoutMotion = layoutMotion
       let rightEdge = s.fullScreen ? bounds.width - Metrics.appMargin : lights.frame.minX - rightLightsGap
       let edge = onRight ? rightEdge : width - Metrics.appMargin
-      let gap = Self.leftRowGap - ((Self.leftRowGap - 2) * crowded).rounded()
+      let gap = Self.actionGap(width) - ((Self.topBarButtonGap - 2) * crowded).rounded()
       let end = sidebarRow.isHidden ? edge : sidebarRow.frame.minX - gap
       let room = max(0, end - sidebarToggle.frame.maxX - gap)
       // Keep plus/minus next to Ask Dew when the other actions no longer fit.
@@ -1883,15 +1890,20 @@ extension ShellGeometry.Input {
 }
 
 /// Ask Dew (TopBarView.swift's `TopBarDewAgentButton`), in the sidebar's row by default ("Ask Dew" on a raised key,
-/// `make(raised:)`) or in the top bar's buttons: the Dew mark or the person's icon for it, tinted while the chat shows or the page is being reworded (then it pulses); its tooltips;
-/// "Ask Dew" to VoiceOver. It stays with Ask Dew off in Settings › AI: pressed, it opens Settings there
+/// `make(raised:)`) or in the top bar. Compact keys use a speech bubble to ask and a cross to close.
+/// VoiceOver always names the available action. It stays with Ask Dew off in Settings › AI: pressed, it opens Settings there
 /// (`AppState.dewAgentChatAction`).
 @MainActor
 enum DewAgentButton {
+  private static let ask = "Ask Dew"
+  private static let close = "Close Chat"
+  static let askSymbol = "text.bubble"
+  static let closeSymbol = NSImage(systemSymbolName: "xmark.bubble", accessibilityDescription: nil) == nil ? "xmark" : "xmark.bubble"
+
   /// `raised`: in the sidebar's row, "Ask Dew" on its raised key (`TopBarDewAgentButton(raised: true)`).
   static func make(app: AppState, raised: Bool = false) -> TopBarButton {
-    let button = TopBarButton(symbol: DewMark.symbol, identifier: "topbar.dewAgent")
-    if raised { button.makeKey(title: "Ask Dew", app: app) }
+    let button = TopBarButton(symbol: askSymbol, identifier: "topbar.dewAgent")
+    if raised { button.makeKey(title: ask, alternate: close, app: app) }
     button.setAccessibilityLabel("Ask Dew")
     button.action = { [weak app] in
       guard let app else { return }
@@ -1911,7 +1923,7 @@ enum DewAgentButton {
         return [DewToolTip("Close Chat")]
       }
       // On its key the words already say "Ask Dew": the tooltip invites a question instead (`TopBarDewAgentButton`).
-      if button?.keyTitle != nil { return [DewToolTip("Questions? Just ask Dew", shortcut: app.keycaps(.toggleAssistant))] }
+      if let button, button.keyTitle != nil, !button.keyCompact { return [DewToolTip("Questions? Just ask Dew", shortcut: app.keycaps(.toggleAssistant))] }
       // Its click opens the chat and nothing else, so it names only that (no "Reword page/selection" line).
       return [DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant))]
     }
@@ -1920,11 +1932,11 @@ enum DewAgentButton {
   /// Its look on its band (`ink`, in `appearance`): lit while the chat shows or a reword runs; `pulse` false leaves the
   /// pulse to the caller (the top bar sets it after its layout).
   static func show(_ button: TopBarButton, active: Bool, rewording: Bool, ink: ToolbarInk?, appearance: NSAppearance, pulse: Bool = true) {
-    let title = active ? "Close Chat" : "Ask Dew"
+    let title = active ? close : ask
+    button.symbol = active ? closeSymbol : askSymbol
     button.updateKeyTitle(title)
     button.setAccessibilityLabel(title)
     let lit = active || rewording
-    button.symbol = DewMark.symbol
     button.tint = lit ? Ink.accent(BrandColor.fig.nsColor, on: ink, appearance: appearance) : nil
     button.ink = ink
     if pulse { button.pulsing = rewording }

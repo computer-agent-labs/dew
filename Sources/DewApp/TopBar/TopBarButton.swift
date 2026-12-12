@@ -97,6 +97,7 @@ final class TopBarButton: NSView {
   /// The key's glass (`EmbossedCardBackground(stepsUp: false, raisedKey: true)`): what Tips ring.
   private var keyFace: EmbossedCard?
   private var keyLabel: KeyLabel?
+  private var keyTitles = (primary: "", alternate: "")
   /// Pressed on its key: flat (`!pressed`) until the release.
   private var keyPressed = false { didSet { if keyPressed != oldValue { updateKeyFace() } } }
   /// What Tips point at: the key, or the button.
@@ -108,9 +109,10 @@ final class TopBarButton: NSView {
   /// key's foot and the page rows' light (no side, no shadow: design rule X13), the face half the foot lower so its lit
   /// part sits on the row's middle; no 1.2× hover (a light wash instead); pressed, flat.
   // A raised key on a button (design rule G14), for Ask Dew.
-  func makeKey(title: String, app: AppState) {
+  func makeKey(title: String, alternate: String, app: AppState) {
     guard keyTitle == nil else { return }
     keyTitle = title
+    keyTitles = (title, alternate)
     layer?.masksToBounds = false
     let face = EmbossedCard(app: app)
     face.cornerRadius = Metrics.dewAgentKeyCornerRadius
@@ -136,17 +138,19 @@ final class TopBarButton: NSView {
     guard let keyLabel, keyTitle != title else { return }
     keyTitle = title
     keyLabel.stringValue = title
-    invalidateIntrinsicContentSize()
-    superview?.needsLayout = true
     needsLayout = true
   }
 
   /// Its width on its key showing its glyph (`compact`) or its words, whichever it shows now (what the row fits from).
   func keyWidth(compact: Bool) -> CGFloat {
-    // The words' own width, as a SwiftUI `Text` takes it (a label's intrinsic width adds its cell's few points).
-    let words = keyLabel.map { ($0.stringValue as NSString).size(withAttributes: [.font: $0.font ?? DewType.font(13, weight: .medium)]).width } ?? 0
-    let inner = compact ? glyphSize.width : words
-    return inner + 2 * (compact ? Metrics.dewAgentKeyGlyphInset : Metrics.dewAgentKeyWordsInset)
+    // Fit both actions before the first click. Changing the title or symbol must never change the fold.
+    if compact { return Metrics.topBarButtonMaxWidth + Metrics.topBarPlateGap }
+    let font = keyLabel?.font ?? DewType.font(13, weight: .medium)
+    func measured(_ title: String, inset: CGFloat) -> CGFloat {
+      (title as NSString).size(withAttributes: [.font: font]).width + 2 * inset
+    }
+    return ceil(max(measured(keyTitles.primary, inset: Metrics.dewAgentKeyWordsInset),
+                    measured(keyTitles.alternate, inset: Metrics.dewAgentKeyGlyphInset)))
   }
 
   private func updateKeyFace() {

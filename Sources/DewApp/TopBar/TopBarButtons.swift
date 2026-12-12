@@ -118,7 +118,7 @@ enum BarButtons {
   }
 
   /// The glyph a built-in shows away from its own place, as it is now: focus mode's target while on, reload's stop while
-  /// loading; Ask Dew's the Dew mark.
+  /// loading, a close glyph while the chat is open.
   static func liveIcon(_ b: ButtonLayout.BuiltIn, app: AppState) -> IconSpec {
     let icon = ownLiveIcon(b, app: app)
     // The person's icon (`ChosenGlyph`): drawn as the person's own commands' are here.
@@ -132,7 +132,9 @@ enum BarButtons {
     switch b {
     case .focusMode: return .symbol(app.focus.focusMode ? "target" : "circle.circle")
     case .splitScreen: return .symbol(panelSymbol(sidePageOpen(app)))
-    case .dewAgent: return .custom(DewMark.symbol)
+    case .dewAgent:
+      let open = app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant
+      return .symbol(open ? DewAgentButton.closeSymbol : DewAgentButton.askSymbol)
     case .reload: return .symbol((app.mainPaneTab ?? app.focusedTab)?.liveState.displaysLoading == true ? "xmark" : "arrow.clockwise")
     default: return b.icon
     }
@@ -151,6 +153,9 @@ enum BarButtons {
     case .downloads:
       let showing = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
       return DewToolTip(showing ? "Hide downloads" : "Show downloads")
+    case .dewAgent:
+      if app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant { return DewToolTip("Close Chat") }
+      return DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant))
     case .reload:
       let loading = (app.mainPaneTab ?? app.focusedTab)?.liveState.displaysLoading == true
       return DewToolTip(loading ? "Stop loading" : "Reload page", shortcut: app.keycaps(.reloadPage))
@@ -270,8 +275,8 @@ extension ButtonLayout.BuiltIn {
     case .reload: return ["arrow.clockwise"]
     case .downloads: return ["arrow.down.circle"]
     case .copyLink: return ["link"]
-    // Its one glyph, so lit too (its chat showing, a reword running), which only tints it (`DewAgentButton.show`).
-    case .dewAgent: return [DewMark.symbol]
+    // A custom Ask icon must still give way to Close Chat.
+    case .dewAgent: return ["text.bubble"]
     default: return []
     }
   }

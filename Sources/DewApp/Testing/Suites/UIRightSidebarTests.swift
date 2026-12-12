@@ -145,7 +145,7 @@ extension UISuites {
       let hiddenCard = try ctx.unwrap(mainCard(), "page card with right sidebar hidden")
 
       // Floating right sidebar panel revealed by real right-edge hover: page buttons stay visible to the left of the
-      // panel at 43 pt pitch with the toggle, Ask Dew sits at panel right, the page card does not move, and moving onto
+      // panel, Ask Dew sits before the stoplights, the page card does not move, and moving onto
       // the exposed Side Page button keeps the panel revealed so a click after a pause hits it (2026-12-07).
       for _ in 0..<3 where !app.layout.showLeftPanel {
         await E2EInput.hover(to: NSPoint(x: content.bounds.width - 0.5, y: content.bounds.midY), in: w)
@@ -163,8 +163,10 @@ extension UISuites {
          let split = button("splitScreen") {
         ctx.expect(split.maxX < panel.minX, "right floating: page buttons sit clear to the left of the floating panel",
                    "split \(NSStringFromRect(split)), panel \(NSStringFromRect(panel))")
-        ctx.expect(toggle.minX >= panel.minX - 1 && toggle.maxX < ask.minX && abs(panel.maxX - ask.maxX - Metrics.appMargin) <= 1.0,
-                   "right floating: toggle at panel left, Ask Dew at panel right",
+        let lightsWidth = 3 * Metrics.stoplightSize + 2 * Metrics.stoplightSpacing
+        let lightsStart = panel.maxX - TopBar.stoplightsInset - lightsWidth
+        ctx.expect(abs(toggle.minX - panel.minX - TopBar.rightToggleInset) <= 1 && toggle.maxX < ask.minX && abs(lightsStart - ask.maxX - 12) <= 1,
+                   "right floating: toggle at panel left, Ask Dew before the stoplights",
                    "panel \(NSStringFromRect(panel)), toggle \(NSStringFromRect(toggle)), ask \(NSStringFromRect(ask))")
         let names = ["focusMode", "downloads", "splitScreen", "sidebarToggle", "dewAgent"]
         let frames = names.compactMap { name in button(name).map { (name, $0) } }
@@ -225,7 +227,7 @@ extension UISuites {
         ctx.expect(false, "right floating: panel, splitScreen, toggle, and Ask Dew frames found")
       }
 
-      // Open Side Page on the right: no Side Page grip between the pages.
+      // The right sidebar and open Side Page have separate resize edges.
       app.setLeftPanel(showing: true, floating: false)
       let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
                                                        displayInSideView: true), "side page")
@@ -233,7 +235,16 @@ extension UISuites {
         guard let browser = d.e2eBrowser(tabID: side.id.uuidString) else { return false }
         return app.rightPanel.showing && browser.view.window === w && !browser.state.isLoading && browser.state.url != nil
       }
-      ctx.expect(!handleShows(), "the right placement has no handle between the open pages")
+      try await ctx.waitUntil("the open split has its own handle", timeout: 4) { handleShows() }
+      await ctx.sleep(0.55)
+      let grip = handle.convert(handle.bounds, to: nil)
+      let sidebarWidth = app.layout.savedLeftPanelWidth
+      let splitWidth = app.rightPanel.width
+      let from = NSPoint(x: grip.midX, y: grip.midY)
+      await E2EInput.drag(from: from, to: NSPoint(x: from.x - 60, y: from.y), in: w, duration: 0.4)
+      ctx.expect(app.rightPanel.width > splitWidth + 40 && app.layout.savedLeftPanelWidth == sidebarWidth,
+                 "dragging between pages resizes the split alone")
+      ctx.capture(w, "sidebar-split-right")
 
       app.sidebarPlacement = .left
       app.setLeftPanel(showing: true, floating: false)

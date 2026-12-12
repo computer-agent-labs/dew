@@ -351,7 +351,7 @@ public struct ShellGeometry: Equatable, Sendable {
     handle = CGRect(x: handleX, y: midY - 20, width: 4, height: 40)
 
     // The docked column's resize edge: 8 pt across its inner edge on the left; on the right, inside the column's own
-    // gap to the card, so it covers none of the page (its scrollbar). The right placement has no Side Page handle.
+    // gap to the card, so it covers none of the page (its scrollbar). A closed split leaves this edge to the sidebar.
     if dockedSidebarShown {
       let top = topBar.maxY
       let edge = onRight

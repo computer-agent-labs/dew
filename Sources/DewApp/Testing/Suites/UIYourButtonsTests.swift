@@ -1637,9 +1637,9 @@ extension UISuites {
       // Lazy Search's row for the command shows it too.
       try await lazySearchRow(.symbol("flame.fill"), "command-icons-lazy-search")
 
-      // Ask Dew: the person's icon, at rest and lit (its chat showing, a reword running); lit only tints it.
+      // A custom Ask Dew icon yields to the close action for an open chat.
       ctx.expectEqual(await dew("buttons", "icon", "Ask", "Dew", "bubble.left").status, 0, "an icon for Ask Dew")
-      let chosen = BarButtons.chosen(.dewAgent, app: app).spec(for: DewMark.symbol)
+      let chosen = BarButtons.chosen(.dewAgent, app: app).spec(for: DewAgentButton.askSymbol)
       ctx.expect(chosen != nil && BarButtons.liveIcon(.dewAgent, app: app) == chosen, "at rest: the chosen icon")
       if app.preferences.buttonLayout.place(of: .dewAgent) != .topBar {
         let refused = app.preferences.buttonLayout.place(.builtIn(.dewAgent), in: .topBar)
@@ -1652,8 +1652,8 @@ extension UISuites {
       try await ctx.waitUntil("Ask Dew lit", timeout: 4) {
         app.rightPanel.showing && app.rightPanel.sideViewType == .assistant && button("topbar.dewAgent")?.tint != nil
       }
-      ctx.expect(BarButtons.liveIcon(.dewAgent, app: app) == chosen, "lit: still the chosen icon")
-      ctx.expectEqual(button("topbar.dewAgent")?.chosen.icon, .symbol("bubble.left"), "its button draws the chosen icon, tinted")
+      ctx.expect(BarButtons.liveIcon(.dewAgent, app: app) == .symbol(DewAgentButton.closeSymbol), "open chat offers Close Chat")
+      ctx.expectEqual(button("topbar.dewAgent")?.chosen.icon, .symbol("bubble.left"), "keeps the chosen icon for when the chat closes")
       await ctx.sleep(1.2)
       ctx.capture(w, "ask-dew-lit-chosen-icon")
       env.run(.toggleRightPanel)
