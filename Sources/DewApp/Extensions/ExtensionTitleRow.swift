@@ -1714,7 +1714,8 @@ final class ExtensionSettingsTile: NSView {
     LayerMotion.replace(plate, "backgroundColor", to: NSColor.labelColor.opacity(hovered ? 0.1 : 0.06).cgColor(in: appearance),
                             animation: hoverChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
     icon.frame = CGRect(x: (tile.width - 18) / 2, y: (tile.height - 18) / 2, width: 18, height: 18)
-    pin.show(pinned: look.pinned, accent: look.colors.accent, background: look.colors.background, name: info.name)
+    pin.show(pinned: look.pinned, accent: look.colors.accent, onAccent: look.colors.onAccent, background: look.colors.background,
+             name: info.name)
     pin.frame = CGRect(x: tile.maxX - 15 + 5, y: tile.maxY - 15 + 5, width: 15, height: 15)
   }
 
@@ -1806,19 +1807,19 @@ final class ExtensionSettingsTile: NSView {
 
     override var isFlipped: Bool { true }
 
-    func show(pinned: Bool, accent: NSColor, background: NSColor, name: String) {
-      Self.paint(circle, glyph, symbol: pinned ? "pin.fill" : "pin", on: pinned, accent: accent, background: background,
-                 appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+    func show(pinned: Bool, accent: NSColor, onAccent: NSColor, background: NSColor, name: String) {
+      Self.paint(circle, glyph, symbol: pinned ? "pin.fill" : "pin", on: pinned, accent: accent, onAccent: onAccent,
+                 background: background, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
       setAccessibilityLabel(pinned ? "Unpin \(name)" : "Pin \(name)")
       setAccessibilitySelected(pinned)
     }
 
-    /// The badge's look in a 15 pt square at `circle`'s origin: on, the accent with `symbol` in the background colour;
+    /// The badge's look in a 15 pt square at `circle`'s origin: on, the accent with `symbol` in its ink (`onAccent`);
     /// off, the background with a primary 18 % edge and `symbol` at 55 %. The pin badge's, and the Theme row's check on
     /// its chosen tile (`WorkspaceSettings.ThemeStrip`), which also gives it a `cutout` edge in the popover's colour where
     /// it lies over a colour.
-    static func paint(_ circle: CAShapeLayer, _ glyph: CALayer, symbol: String, on: Bool, accent: NSColor, background: NSColor,
-                      cutout: CGFloat = 0, appearance: NSAppearance, scale: CGFloat) {
+    static func paint(_ circle: CAShapeLayer, _ glyph: CALayer, symbol: String, on: Bool, accent: NSColor, onAccent: NSColor,
+                      background: NSColor, cutout: CGFloat = 0, appearance: NSAppearance, scale: CGFloat) {
       let origin = circle.frame.origin
       circle.frame = CGRect(origin: origin, size: CGSize(width: 15, height: 15))
       let edge = cutout > 0 ? cutout : 1
@@ -1826,7 +1827,9 @@ final class ExtensionSettingsTile: NSView {
       circle.path = CGPath(ellipseIn: CGRect(x: edge / 2, y: edge / 2, width: 15 - edge, height: 15 - edge), transform: nil)
       circle.fillColor = (on ? accent : background).cgColor(in: appearance)
       circle.strokeColor = cutout > 0 ? background.cgColor(in: appearance) : on ? nil : NSColor.labelColor.opacity(0.18).cgColor(in: appearance)
-      if let g = SymbolImages.image(symbol, pointSize: 7.5, weight: .bold, color: on ? background : NSColor.labelColor.opacity(0.55),
+      // On the accent, the theme's ink for an accent fill (`PaletteColors.onAccent`, a main button's words), never the
+      // popover's tinted background.
+      if let g = SymbolImages.image(symbol, pointSize: 7.5, weight: .bold, color: on ? onAccent : NSColor.labelColor.opacity(0.55),
                                    appearance: appearance, scale: scale) {
         g.apply(to: glyph)
         glyph.frame = CGRect(x: origin.x + (15 - g.size.width) / 2, y: origin.y + (15 - g.size.height) / 2,

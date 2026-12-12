@@ -338,7 +338,9 @@ final class ThemePickerIncognitoMessage: NSView {
 ///
 /// For one workspace's own colours (`AppState.themePickerWorkspaceID`), the workspace's header (`WorkspaceHeader`: its
 /// icon and name, "Follow app") takes ◐ ☀️ 🌙's row, as a workspace keeps the app's light or dark (`WorkspaceTheme`),
-/// and it saves to that workspace (`AppState.setWorkspaceTheme`). On the Personal theme, over a workspace that can have
+/// and it saves to that workspace (`AppState.setWorkspaceTheme`). New colours for it (a swatch picked in Workspace
+/// settings, or any for a workspace with none yet) are a draft the window previews, kept only by Cancel and Save's Save
+/// under the picker, 52 pt more (`AppState.workspaceThemeDraft`). On the Personal theme, over a workspace that can have
 /// colours of its own, a row above picks which it edits (`ScopeSwitch`: "All workspaces", the default, or that
 /// workspace), 40 pt more.
 @MainActor
@@ -357,6 +359,13 @@ final class ThemePickerContent: NSView {
   private let presets: Presets
   private let wave: IntensityWave
   private let knob: GrainKnob
+  /// Cancel and Save under the picker while a workspace's new colours are picked (`drafting`): Save keeps them; Cancel,
+  /// as Esc or a click away, leaves the workspace as it was. Side by side at one width, Save the filled main and
+  /// trailing (design rule K3).
+  private let cancelButton: PromptCard.ActionButton
+  private let saveButton: PromptCard.ActionButton
+  /// Cancel and Save show, as the last refresh found.
+  private var showsFooter = false
   private var observation: StateObservation?
   /// The theme as the picker last read it (or last set it): its parts read this through `theme()`, so their layout reads
   /// no `@Observable` preferences.
@@ -382,20 +391,29 @@ final class ThemePickerContent: NSView {
       self.app = app
     }
 
-    private func save(_ value: CustomTheme, to target: UUID?) {
+    /// `drafting`: the workspace's new colours, not saved yet (`AppState.workspaceThemeDraft`) when the edit was made:
+    /// it changes the draft, never the workspace, even landing after the draft is gone.
+    private func save(_ value: CustomTheme, to target: UUID?, drafting: Bool) {
       guard let app else { return }
-      if let target { app.setWorkspaceTheme(value, for: target) } else { app.customTheme = value }
+      if let target {
+        if drafting { app.setWorkspaceThemeDraft(value, for: target) } else { app.setWorkspaceTheme(value, for: target) }
+      } else {
+        app.customTheme = value
+      }
     }
+
+    /// Whether an edit now is to a draft.
+    private var drafting: Bool { target != nil && app?.workspaceThemeDraft != nil }
 
     /// A drag's step: shown at once, saved now or at the next frame (the newest step wins).
     func step(_ next: CustomTheme) {
       theme = next
-      let target = self.target
+      let target = self.target, drafting = self.drafting
       guard !ThemePickerContent.writeEveryEvent else {
-        save(next, to: target)
+        save(next, to: target, drafting: drafting)
         return
       }
-      writes.submit(next) { [weak self] value in self?.save(value, to: target) }
+      writes.submit(next) { [weak self] value in self?.save(value, to: target, drafting: drafting) }
     }
 
     /// The drag let go (or the picker was put away mid-drag): its last step is saved now.
@@ -405,7 +423,7 @@ final class ThemePickerContent: NSView {
     func change(_ next: CustomTheme) {
       theme = next
       writes.cancel()
-      save(next, to: target)
+      save(next, to: target, drafting: drafting)
     }
 
     /// "Use app theme": a step still waiting is dropped (saved after, it would put the colours back), and the workspace
@@ -417,12 +435,17 @@ final class ThemePickerContent: NSView {
     }
   }
 
-  /// The theme as the app has it for the picker's target: the app's Personal colours; a workspace's own, or what its
-  /// picker shows before the first edit (`AppState.workspaceThemeDraft`).
+  /// The theme as the app has it for the picker's target: the app's Personal colours; a workspace's new colours not
+  /// saved yet (`AppState.workspaceThemeDraft`), else its own.
   private static func saved(_ app: AppState) -> CustomTheme {
     guard let id = app.themePickerWorkspaceID else { return app.preferences.customTheme }
-    if let theme = app.library.workspace(withID: id)?.theme { return theme }
-    return app.workspaceThemeDraft ?? WorkspaceTheme.seed(from: app.preferences.customTheme)
+    if let draft = app.workspaceThemeDraft { return draft }
+    return app.library.workspace(withID: id)?.theme ?? WorkspaceTheme.seed(from: app.preferences.customTheme)
+  }
+
+  /// A workspace's new colours are being picked: Cancel and Save show under the picker (`footer`).
+  private static func drafting(_ app: AppState) -> Bool {
+    app.themePickerWorkspaceID != nil && app.workspaceThemeDraft != nil
   }
 
   static let writeEveryEvent = ProcessInfo.processInfo.environment["DEW_THEME_WRITE_EVERY_EVENT"] == "1"
@@ -431,8 +454,10 @@ final class ThemePickerContent: NSView {
   static let canvasSize = CGSize(width: 272, height: 272)
   /// 12 + 28 (◐ ☀️ 🌙) + 12 + 272 (canvas) + 12 + 30 (presets) + 12 + 62 (wave and knob) + 12.
   static let size = CGSize(width: width, height: 12 + 28 + 12 + 272 + 12 + 30 + 12 + GrainKnob.size + 12)
-  /// Its size now: `size`, and 40 pt more with the scope row.
-  var size: CGSize { CGSize(width: Self.width, height: Self.size.height + (showsScope ? 28 + 12 : 0)) }
+  /// Its size now: `size`, 40 pt more with the scope row, and 52 more with Cancel and Save.
+  var size: CGSize {
+    CGSize(width: Self.width, height: Self.size.height + (showsScope ? 28 + 12 : 0) + (showsFooter ? PromptCard.ActionButton.height + 12 : 0))
+  }
 
   /// The scope row shows: the app is on Personal (where "All workspaces" is the default colours) and the window's
   /// workspace can have colours of its own.
@@ -468,10 +493,22 @@ final class ThemePickerContent: NSView {
     presets = Presets(app: app, theme: theme, set: change)
     wave = IntensityWave(app: app, theme: theme, set: step, ended: ended)
     knob = GrainKnob(app: app, theme: theme, set: step, ended: ended)
+    cancelButton = PromptCard.ActionButton(app: app, raised: true, spec: PromptCard.Button(
+      title: "Cancel", role: .cancelAction, testID: "themePicker.cancel", shortcutEnabled: false) { [weak app] in
+        withAppAnimation(.fastSnap) { app?.showsThemePicker = false }
+      })
+    saveButton = PromptCard.ActionButton(app: app, raised: true, spec: PromptCard.Button(
+      title: "Save", role: .mainAction, testID: "themePicker.save", shortcutEnabled: false) { [weak app] in
+        // A drag's step still waiting is part of what's saved.
+        shown.endDrag()
+        withAppAnimation(.fastSnap) { app?.saveWorkspaceThemeDraft() }
+      })
     super.init(frame: .zero)
     wantsLayer = true
     canvas.presetPage = { [weak self] page in self?.presets.page = page }
-    for view in [scope, appearanceSwitch, header, canvas, presets, wave, knob] as [NSView] { addSubview(view) }
+    for view in [scope, appearanceSwitch, header, canvas, presets, wave, knob, cancelButton, saveButton] as [NSView] { addSubview(view) }
+    cancelButton.isHidden = true
+    saveButton.isHidden = true
     // `.accessibilityElement(children: .contain)`.
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
@@ -499,12 +536,14 @@ final class ThemePickerContent: NSView {
     var hasOwn = false
     var scope = false
     var current: String?
+    var drafting = false
 
     init() {}
 
     @MainActor init(_ app: AppState) {
       id = app.themePickerWorkspaceID
       theme = ThemePickerContent.saved(app)
+      drafting = ThemePickerContent.drafting(app)
       scope = ThemePickerContent.showsScope(app)
       current = app.currentWorkspace?.displayTitle
       if let id, let ws = app.library.workspace(withID: id) {
@@ -553,11 +592,15 @@ final class ThemePickerContent: NSView {
     let scoped = self.scoped && Self.showsScope(app)
     scope.isHidden = !scoped
     scope.show(workspace: app.currentWorkspace?.displayTitle ?? "", editsWorkspace: workspace != nil)
+    let drafting = Self.drafting(app)
     // With the scope row naming it, the header says what it shows instead of naming it again.
-    header.show(workspace, named: !scoped)
+    header.show(workspace, named: !scoped, drafting: drafting)
+    cancelButton.isHidden = !drafting
+    saveButton.isHidden = !drafting
     for view in [scope, appearanceSwitch, header, canvas, presets, wave, knob] as [NSView] { view.needsLayout = true }
-    if scoped != showsScope {
+    if scoped != showsScope || drafting != showsFooter {
       showsScope = scoped
+      showsFooter = drafting
       needsLayout = true
       sizeChanged?()
     }
@@ -593,6 +636,12 @@ final class ThemePickerContent: NSView {
     let waveWidth = inner - 14 - GrainKnob.size
     wave.frame = CGRect(x: 14, y: y, width: waveWidth, height: GrainKnob.size)
     knob.frame = CGRect(x: 14 + waveWidth + 14, y: y, width: GrainKnob.size, height: GrainKnob.size)
+    y += GrainKnob.size + 12
+    if showsFooter {
+      let width = ((inner - 8) / 2).rounded(.down)
+      cancelButton.frame = CGRect(x: 14, y: y, width: width, height: PromptCard.ActionButton.height)
+      saveButton.frame = CGRect(x: 14 + inner - width, y: y, width: width, height: PromptCard.ActionButton.height)
+    }
   }
 
   static func haptic() {
@@ -635,12 +684,14 @@ final class ThemePickerContent: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// The workspace it's for (nil in the app's picker, where it's hidden); `named`: it names it (no scope row above).
-    @MainActor func show(_ workspace: Workspace?, named: Bool) {
+    /// The workspace it's for (nil in the app's picker, where it's hidden); `named`: it names it (no scope row above);
+    /// `drafting`: new colours, not saved yet (Cancel and Save below, no "Follow app").
+    @MainActor func show(_ workspace: Workspace?, named: Bool, drafting: Bool) {
       icon = named ? workspace?.workspaceIcon : nil
-      title.stringValue = named ? workspace?.displayTitle ?? "" : workspace?.theme == nil ? "Same as All workspaces" : "Its own colours"
+      title.stringValue = named ? workspace?.displayTitle ?? ""
+        : drafting ? "New colours" : workspace?.theme == nil ? "Same as All workspaces" : "Its own colours"
       title.textColor = named ? .labelColor : .secondaryLabelColor
-      reset.isHidden = workspace?.theme == nil
+      reset.isHidden = workspace?.theme == nil || drafting
       needsLayout = true
     }
 

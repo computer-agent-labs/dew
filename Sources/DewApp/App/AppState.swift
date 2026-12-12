@@ -288,9 +288,9 @@ final class AppState {
   /// A new workspace whose settings handed their naming to the picker (`openWorkspaceThemePicker(fromSettingsOf:)`):
   /// they open again when it's put away (`endNamingHandoff`).
   @ObservationIgnored var namingHandoffWorkspaceID: UUID?
-  /// What a workspace's picker shows for a workspace with no colours yet, before its first edit: the app's Personal
-  /// colours (`WorkspaceTheme.seed`). The window previews them; nothing is saved, so Esc or a click away leaves the
-  /// workspace on the app's theme.
+  /// New colours a workspace's picker shows and edits before they're saved: a swatch picked in Workspace settings, or the
+  /// app's Personal colours (`WorkspaceTheme.seed`) for a workspace with none yet. The window previews them; only the
+  /// picker's Save keeps them (`saveWorkspaceThemeDraft`), so Cancel, Esc or a click away leaves the workspace as it was.
   var workspaceThemeDraft: CustomTheme?
   @ObservationIgnored var windowWidth: CGFloat = 1200
 

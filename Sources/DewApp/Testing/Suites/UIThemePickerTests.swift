@@ -69,6 +69,65 @@ extension UISuites {
       ctx.capture(w, "theme-picker-4-closed")
     }
 
+    // Workspace settings' Theme row: a swatch opens the workspace's picker on it, previewed on the window and not saved;
+    // Cancel leaves the workspace as it was, Save keeps the colours. A new workspace being named hands its naming to the
+    // picker: its settings come back with the typed name, still to be named.
+    s.test("theme picker: a workspace's swatch opens it unsaved; Cancel leaves the workspace, Save keeps it; a new workspace's typed name comes back",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ws = try ctx.unwrap(app.currentWorkspace, "current workspace")
+      let previousScheme = app.preferences.colorScheme
+      let previousTheme = ws.theme
+      var made: Workspace?
+      ctx.onCleanup {
+        app.showsThemePicker = false
+        for each in app.library.workspaces { each.liveState.editingAttribute = nil }
+        if let made, app.library.workspaces.contains(made) { app.actions.deleteWorkspace(made, undoable: false, userInitiated: false) }
+        app.actions.goToWorkspace(ws)
+        app.setWorkspaceTheme(previousTheme, for: ws.id)
+        app.colorScheme = previousScheme
+      }
+      @MainActor func click(_ id: String, _ what: String) async throws {
+        let frame = try await ctx.visibleControl(id, in: w, what)
+        SyntheticInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
+      }
+      app.colorScheme = .magic
+      app.setWorkspaceTheme(nil, for: ws.id)
+      let sage = WorkspaceTheme.seed(from: app.preferences.customTheme).taking(CustomTheme.colourPresets[3])
+
+      ws.liveState.editingAttribute = .settings
+      app.openWorkspaceThemePicker(fromSettingsOf: ws, draft: sage)
+      try await ctx.waitUntil("Save shows under the picker", timeout: 3) { E2EViewFrames.frame("themePicker.save", in: w) != nil }
+      ctx.expect(ws.theme == nil, "a swatch isn't saved yet", "\(String(describing: ws.theme))")
+      ctx.expect(app.shownWorkspaceTheme?.uses(CustomTheme.colourPresets[3]) == true, "the window previews it")
+      try await click("themePicker.cancel", "Cancel")
+      try await ctx.waitUntil("Cancel puts the picker away", timeout: 3) { !app.showsThemePicker }
+      ctx.expect(ws.theme == nil, "Cancel leaves the workspace on the app's theme", "\(String(describing: ws.theme))")
+
+      ws.liveState.editingAttribute = .settings
+      app.openWorkspaceThemePicker(fromSettingsOf: ws, draft: sage)
+      try await click("themePicker.save", "Save")
+      try await ctx.waitUntil("Save puts the picker away", timeout: 3) { !app.showsThemePicker }
+      ctx.expect(ws.theme?.uses(CustomTheme.colourPresets[3]) == true, "Save keeps Sage", "\(String(describing: ws.theme))")
+
+      let fresh = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
+      made = fresh
+      try await ctx.waitUntil("the new workspace is current", timeout: 3) { app.currentWorkspace === fresh }
+      fresh.liveState.typedTitle = "Trip"
+      app.openWorkspaceThemePicker(fromSettingsOf: fresh, draft: WorkspaceTheme.seed(from: app.preferences.customTheme)
+        .taking(CustomTheme.colourPresets[0]))
+      try await ctx.waitUntil("Save shows under the picker", timeout: 3) { E2EViewFrames.frame("themePicker.save", in: w) != nil }
+      ctx.expect(fresh.liveState.editingAttribute == nil, "its settings close for the picker")
+      ctx.expect(fresh.title?.isEmpty != false, "the typed name isn't given yet", "\(String(describing: fresh.title))")
+      try await click("themePicker.save", "Save")
+      try await ctx.waitUntil("its settings come back", timeout: 3) { fresh.liveState.editingAttribute != nil }
+      ctx.expectEqual(fresh.liveState.typedTitle, "Trip", "with the typed name")
+      ctx.expect(fresh.title?.isEmpty != false, "still to be named")
+      ctx.expect(fresh.liveState.awaitsFirstName, "its first name still finishes making it")
+      ctx.expect(fresh.theme?.uses(CustomTheme.colourPresets[0]) == true, "Blush saved", "\(String(describing: fresh.theme))")
+    }
+
     // Incognito's window keeps its own dark look, so in an incognito workspace the picker shows a message
     // in place of its controls, and nothing there changes the theme: Edit theme (which elsewhere switches to Custom),
     // Change color scheme, a write from the picker's binding, `dew settings`. Back in a regular workspace, it's the picker.

@@ -344,6 +344,7 @@ enum UIScenarios {
       wsthemeplain, wsthemeplaindark, wsthemewindow, wsthemewindowdark, wsthemerow, wsthemerowdark, wsthemerowplain,
       wsthemepicker, wsthemepickerdark, wsthemefirst, wsthemesearch, wsthemeprefs, wsthemelight, wsthemepersonal, wsthemepersonalall,
       wsthemenew, wsthemenewpicked, wsthemecolours, wsthemecoloursdark, wsthemerowsage, wsthemerowsagedark, wsthemepersonalnone,
+      wsthemepickerswatch, wsthemepickerswatchdark, wsthemenewreturn,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
@@ -1215,14 +1216,16 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(500))
       case .wsthemeplain, .wsthemeplaindark, .wsthemewindow, .wsthemewindowdark, .wsthemerow, .wsthemerowdark, .wsthemerowplain,
            .wsthemepicker, .wsthemepickerdark, .wsthemefirst, .wsthemesearch, .wsthemeprefs, .wsthemelight, .wsthemepersonal,
-           .wsthemepersonalall, .wsthemenew, .wsthemenewpicked, .wsthemerowsage, .wsthemerowsagedark, .wsthemepersonalnone:
+           .wsthemepersonalall, .wsthemenew, .wsthemenewpicked, .wsthemerowsage, .wsthemerowsagedark, .wsthemepersonalnone,
+           .wsthemepickerswatch, .wsthemepickerswatchdark, .wsthemenewreturn:
         // A workspace's own colours (`Workspace.theme`), the app on Magic (Light for `wsthemelight`, Personal's Mandarin
         // for `wsthemepersonal…`): the window with none (`plain`) and with Dusk's two colours, its settings' Theme row
         // (with colours, or none), its picker (with colours, or opened on none: the app's Personal colours previewed;
         // on Personal with the scope row, on the workspace or on All workspaces), Lazy Search's command, Settings ›
         // Look's line, and a new workspace's popover (as made, and with Lilac picked); the row with Sage, one of its own
         // three, and the picker on Personal with no colours of its own. On a light Mac, or a dark one.
-        if [.wsthemeplaindark, .wsthemewindowdark, .wsthemerowdark, .wsthemepickerdark, .wsthemerowsagedark].contains(self) {
+        if [.wsthemeplaindark, .wsthemewindowdark, .wsthemerowdark, .wsthemepickerdark, .wsthemerowsagedark,
+            .wsthemepickerswatchdark].contains(self) {
           NSApp.appearance = NSAppearance(named: .darkAqua)
           try? await Task.sleep(for: .milliseconds(300))
         }
@@ -1230,7 +1233,7 @@ enum UIScenarios {
         app.preferences.colorScheme = self == .wsthemelight ? .light : personal ? .custom : .magic
         app.preferences.customTheme = CustomTheme.default
         if let ws, ![.wsthemeplain, .wsthemeplaindark, .wsthemerowplain, .wsthemefirst, .wsthemenew, .wsthemenewpicked,
-                     .wsthemepersonalnone].contains(self) {
+                     .wsthemepersonalnone, .wsthemepickerswatch, .wsthemepickerswatchdark, .wsthemenewreturn].contains(self) {
           let sage = [.wsthemerowsage, .wsthemerowsagedark].contains(self)
           app.setWorkspaceTheme(CustomTheme.default.taking(sage ? CustomTheme.colourPresets[3] : CustomTheme.gradientPresets[4]), for: ws.id)
         }
@@ -1241,6 +1244,25 @@ enum UIScenarios {
         case .wsthemepicker, .wsthemepickerdark, .wsthemefirst, .wsthemepersonal, .wsthemepersonalnone:
           if let ws { app.showWorkspaceThemePicker(ws.id) }
         case .wsthemepersonalall: app.showThemePicker()
+        case .wsthemepickerswatch, .wsthemepickerswatchdark:
+          // Sage clicked in its settings' Theme row: the picker opens on Sage, not saved yet, Cancel and Save under it.
+          if let ws {
+            ws.liveState.editingAttribute = .settings
+            try? await Task.sleep(for: .milliseconds(500))
+            let sage = WorkspaceTheme.seed(from: app.preferences.customTheme).taking(CustomTheme.colourPresets[3])
+            app.openWorkspaceThemePicker(fromSettingsOf: ws, draft: sage)
+          }
+        case .wsthemenewreturn:
+          // A new workspace's name typed ("Trip"), Sage clicked in its Theme row and saved in the picker: its settings come
+          // back with the typed name, Sage chosen.
+          let made = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
+          try? await Task.sleep(for: .milliseconds(500))
+          made.liveState.typedTitle = "Trip"
+          try? await Task.sleep(for: .milliseconds(300))
+          let sage = WorkspaceTheme.seed(from: app.preferences.customTheme).taking(CustomTheme.colourPresets[3])
+          app.openWorkspaceThemePicker(fromSettingsOf: made, draft: sage)
+          try? await Task.sleep(for: .milliseconds(800))
+          app.saveWorkspaceThemeDraft()
         case .wsthemenew, .wsthemenewpicked:
           let made = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
           try? await Task.sleep(for: .milliseconds(500))
@@ -2652,11 +2674,12 @@ enum UIScenarios {
         app.updatePalette()
       case .wsthemeplain, .wsthemeplaindark, .wsthemewindow, .wsthemewindowdark, .wsthemerow, .wsthemerowdark, .wsthemerowplain,
            .wsthemepicker, .wsthemepickerdark, .wsthemefirst, .wsthemesearch, .wsthemeprefs, .wsthemelight, .wsthemepersonal,
-           .wsthemepersonalall, .wsthemenew, .wsthemenewpicked, .wsthemerowsage, .wsthemerowsagedark, .wsthemepersonalnone:
+           .wsthemepersonalall, .wsthemenew, .wsthemenewpicked, .wsthemerowsage, .wsthemerowsagedark, .wsthemepersonalnone,
+           .wsthemepickerswatch, .wsthemepickerswatchdark, .wsthemenewreturn:
         app.commandSystem?.env.modals.dismiss()
         app.showsThemePicker = false
         for ws in app.library.workspaces { ws.liveState.editingAttribute = nil }
-        if [.wsthemenew, .wsthemenewpicked].contains(self), let made = app.currentWorkspace, made.title?.isEmpty != false {
+        if [.wsthemenew, .wsthemenewpicked, .wsthemenewreturn].contains(self), let made = app.currentWorkspace, made.title?.isEmpty != false {
           app.actions.deleteWorkspace(made, undoable: false, userInitiated: false)
         }
         if let id = app.currentWorkspace?.id { app.setWorkspaceTheme(nil, for: id) }

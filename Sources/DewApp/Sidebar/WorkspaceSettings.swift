@@ -677,7 +677,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         ExtensionSettingsTile.PinBadge.paint(circle, glyph, symbol: "checkmark", on: true, accent: colours.accent,
-                                             background: colours.background, cutout: 1.5, appearance: effectiveAppearance,
+                                             onAccent: colours.onAccent, background: colours.background, cutout: 1.5,
+                                             appearance: effectiveAppearance,
                                              scale: window?.backingScaleFactor ?? 2)
         CATransaction.commit()
       }
@@ -705,10 +706,11 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       }
       for (tile, preset) in zip(colourTiles, Self.quickColours) {
         tile.setAccessibilityIdentifier("workspaceSettings.theme.\(preset.name)")
+        // The picker opens on the swatch, previewed on the window and saved only by its Save.
         tile.action = { [weak self] in
           guard let self else { return }
           let base = self.workspace.theme ?? WorkspaceTheme.seed(from: self.app.preferences.customTheme)
-          self.app.setWorkspaceTheme(base.taking(preset), for: self.workspace.id)
+          self.app.openWorkspaceThemePicker(fromSettingsOf: self.workspace, draft: base.taking(preset))
         }
       }
       moreTile.setAccessibilityIdentifier("workspaceSettings.theme.picker")
@@ -763,9 +765,9 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
 
   /// One of the Theme row's tiles (`ThemeStrip`): `StandardButton`'s hover and 0.97 press on an r8 continuous plate (the
   /// Extensions tile's: primary 6 %, 10 % hovered), or on its colours (hard-edged bands, never a blend: design rule C1)
-  /// under a light veil while hovered, with a neutral edge where the colour alone doesn't reach 3:1 on the popover (C10).
-  /// App has "App" (11 pt medium) in the middle; ••• three 5 pt dots 3 pt apart, in three of the picker's colours made to
-  /// reach 3:1 on the plate, or in the colours' readable ink. Which one is chosen, the strip's badge shows. The Extensions
+  /// under a light veil while hovered, with no edge: a grey one made the colours murky.
+  /// App has "App" (11 pt medium) in the middle; ••• three 5 pt dots 3 pt apart, in three of the picker's hues at full
+  /// colour, or in the colours' readable ink. Which one is chosen, the strip's badge shows. The Extensions
   /// tile's keyboard stop: with Full Keyboard Access, while drawn, an r8 focus ring, Space or Return.
   final class ThemeTile: StandardButton {
     enum Kind {
@@ -868,15 +870,6 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       veil.frame = CGRect(origin: .zero, size: size)
       // Hovered, a step lighter, as `StandardButton`'s own colour goes.
       veil.backgroundColor = NSColor.white.withAlphaComponent(0.2).cgColor
-      // The colour's own edge where it doesn't reach 3:1 against the popover: a grey that does, the same chosen or not.
-      let popover = app.palette.background.rgba(for: appearance)
-      if !fills.isEmpty, fills.contains(where: { $0.contrastRatio(with: popover) < 3 }),
-         let edge = RGBA(r: 0.5, g: 0.5, b: 0.5).adjustedForContrast(over: [popover], minimum: 3) {
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor.theme(edge).cgColor(in: appearance)
-      } else {
-        layer?.borderWidth = 0
-      }
       switch kind {
       case .app:
         let ls = label.intrinsicContentSize
@@ -885,15 +878,16 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       case .colour:
         break
       case .more:
-        // On its colours: whichever of near-black and white reads best over every band. On the plate: the picker's
-        // colours, each made to reach 3:1 on the plate over the popover.
-        let plate = LabelInk.primary(dark: appearance.isDark).composited(over: popover, opacity: 0.06)
+        // On its colours: whichever of near-black and white reads best over every band. On the plate: three of the
+        // picker's hues at full colour (HSLuv saturation 100), never darkened toward the plate's contrast, which turned
+        // them brown and grey on a tinted popover.
         let inks = [RGBA(r: 0.1, g: 0.1, b: 0.1), RGBA(r: 1, g: 1, b: 1)]
         let ink = inks.max { $0.minimumContrast(over: fills) < $1.minimumContrast(over: fills) } ?? inks[0]
         let x0 = ((size.width - (3 * 5 + 2 * 3)) / 2).rounded(), y = ((size.height - 5) / 2).rounded()
         for (k, dot) in dots.enumerated() {
-          let colour = CustomTheme.swatch(ThemeStrip.moreColours[k].theme.main)
-          let shown = fills.isEmpty ? colour.adjustedForContrast(over: [plate], minimum: Contrast.icon) ?? colour : ink
+          let hue = ThemeStrip.moreColours[k].theme.main.hue
+          let colour = RGBA(hsluv: HSLuvColor(hue: hue, saturation: 100, lightness: appearance.isDark ? 70 : 58))
+          let shown = fills.isEmpty ? colour : ink
           dot.backgroundColor = NSColor.theme(shown).cgColor(in: appearance)
           dot.frame = CGRect(x: x0 + CGFloat(k) * 8, y: y, width: 5, height: 5)
         }
