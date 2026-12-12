@@ -323,6 +323,38 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertEqual(readOnB, 1)
   }
 
+  /// What synced readable before the account was sealed stays readable on the server until the first Mac has sealed it
+  /// again and the scrub empties the rest. A new Mac whose join waits for the key shows none of it meanwhile, its
+  /// history included, until it's let in (Allow, the code, iCloud Keychain).
+  func testANewMacWaitingForTheKeyTakesNothingLeftReadableFromBeforeTheAccountWasSealed() async throws {
+    a.configureLive = { [keysA] live in live.keyStore = keysA; live.sealsHistory = false }
+    let w = Fixture.workspace("Bank stuff", in: a.library)
+    Fixture.tab("https://bank.example/login", title: "Bank", in: w)
+    try await a.start()
+    try await visit(a, "https://a.example/read", "Read on A")
+    try await rounds(a)
+    XCTAssertTrue(server.rows(LiveSyncRecords.visit).contains { !$0.id.hasPrefix("s/") }, "A's visit went up readable")
+    // A turns sealing on: its key goes up, and its pushes sealing what it has don't get through (it quit, or went
+    // offline), so the readable copies stay.
+    server.beforePushChanges = { device, changes in
+      if device == "mac-a", changes.contains(where: { LiveSyncRecords.sealedFields[$0["collection"] as? String ?? ""] != nil }) {
+        throw URLError(.networkConnectionLost)
+      }
+    }
+    a.live.sealsHistory = true
+    try await rounds(a, 2)
+    XCTAssertNotNil(server.row(LiveSyncRecords.syncKey, "account"), "the account is sealed")
+    XCTAssertTrue(server.rows(LiveSyncRecords.visit).contains { !$0.id.hasPrefix("s/") }, "a visit is still readable on the server")
+    XCTAssertFalse(isSealed(server.row(LiveSyncRecords.workspace, w.id.uuidString)?.fields["title"]), "and the workspace's name")
+
+    try await b.start()
+    try await rounds(b)
+    XCTAssertTrue(b.live.needsHistoryKey)
+    let readOnA = try await urls(b, "https://a.example/read")
+    XCTAssertEqual(readOnA, 0, "A's visit isn't in B's history before B is let in")
+    XCTAssertNil(b.workspace("Bank stuff"))
+  }
+
   // MARK: Favorites and pinned pages (sync format 1)
 
   /// A favorite and a pinned page on A.

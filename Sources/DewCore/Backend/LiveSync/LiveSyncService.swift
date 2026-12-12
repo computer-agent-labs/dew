@@ -1938,7 +1938,14 @@ public final class LiveSyncService: LiveSyncTap {
       }
     }
     if rows.contains(where: { !$0.device.isEmpty && $0.device != config.deviceID }) { onAnotherMac?() }
-    let visits = rows.filter { $0.collection == LiveSyncRecords.visit && !$0.deleted && $0.device != config.deviceID }
+    // A join waiting for the account's key shows nothing of the account's until it's let in: the other Macs' visits
+    // wait too, as the rest of their rows do (`finishJoin`). Without this, what's still readable on the server from
+    // before the account was sealed (until the first Mac has sealed it again and the scrub empties the rest) went
+    // straight into this Mac's history. They come again when the join starts over with the key.
+    let waitsForKey = ledger.state.joining && historyKey == nil
+      && (accountKeyID != nil || ledger.state.historyKeys.serverSealed)
+    let visits = waitsForKey ? []
+      : rows.filter { $0.collection == LiveSyncRecords.visit && !$0.deleted && $0.device != config.deviceID }
     let clears = rows.filter { $0.collection == LiveSyncRecords.historyClear && !$0.deleted && $0.device != config.deviceID }
     let kept = rows.filter { $0.collection != LiveSyncRecords.visit && $0.collection != LiveSyncRecords.syncKey }
     if let history {
