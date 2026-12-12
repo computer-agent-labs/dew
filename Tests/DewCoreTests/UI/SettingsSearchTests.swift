@@ -16,7 +16,8 @@ final class SettingsSearchTests: XCTestCase {
       ("page", "Page features"),
       ("page pre", "Page previews"),
       ("animatoins", "Animations"),
-      ("Ad", "Ad blocker"),
+      ("Ad", "Address bar in sidebar"),
+      ("Ad b", "Ad blocker"),
       ("cookies", "Third-party cookies"),
       ("ÄNIMATIONS", "Animations"),
       ("profiles", "Profiles"),
@@ -72,7 +73,8 @@ final class SettingsSearchTests: XCTestCase {
   /// The results that change a setting right there: the switches whose page row is a plain switch on
   /// the same value, and the two menus whose names the page takes from their own type. Any other entry is a chevron.
   func testOnlyPlainSwitchesAndTwoMenusAreLive() {
-    let switches: Set<String> = ["Animations", "Always show the top bar", "Website name in the top bar", "Tips and shortcut hints",
+    let switches: Set<String> = ["Animations", "Always show the top bar", "Website name in the top bar", "Address bar in sidebar",
+                                 "Tips and shortcut hints",
                                  "Show a link's address on hover", "Peek links from favorites", "Peek links from pinned pages",
                                  "Unload unused pages", "Fade icons of unloaded pages", "Nightly updates",
                                  "Fit pages that are slightly too wide", "Automatic Picture in Picture", "Remember Side Page per workspace", "Page previews", "Suggestions", "Ask before quitting",

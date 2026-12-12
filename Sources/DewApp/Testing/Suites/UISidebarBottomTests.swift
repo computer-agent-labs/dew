@@ -53,6 +53,14 @@ extension UISuites {
           return area.width > 32 && column.contains(area) && (column.midX > w.frame.width / 2) == (position == .right)
         }
         await ctx.sleep(0.4)
+        if position == .right {
+          let toggle = try ctx.unwrap(frame("topbar.sidebarToggle"), "right toggle")
+          let focus = try ctx.unwrap(frame("topbar.focusMode"), "focus in right sidebar")
+          let split = try ctx.unwrap(frame("topbar.splitScreen"), "side page in right sidebar")
+          let ask = try ctx.unwrap(frame("topbar.dewAgent"), "Ask Dew in right sidebar")
+          ctx.expect(toggle.maxX < focus.minX && focus.maxX < split.minX && split.maxX < ask.minX,
+                     "Focus and Side Page sit left of Ask Dew in the right sidebar")
+        }
         ctx.capture(w, "sidebar-address-\(position.rawValue)")
       }
       for mode in [ColorSchemeSetting.light, .dark] {
