@@ -65,7 +65,7 @@ public struct ButtonLayout: Hashable, Sendable {
     case downloads, splitScreen
     /// Back and forward, at the title bar's left (never moved: the others are at its right).
     case backForward
-    /// Shown while the pointer is over the title bar (in the top bar, always).
+    /// Shown at rest, in either bar.
     case reload
     case copyLink
     /// Shows and hides the sidebar, at the sidebar row's left (never moved or hidden: the sidebar could be lost).

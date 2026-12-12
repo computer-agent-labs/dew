@@ -418,7 +418,7 @@ final class ButtonEditing {
 
 // MARK: - Shown when needed
 
-/// A button in its place that its rule hides now (`BarButtons.applies`, the title bar's reload and back / forward, one of
+/// A button in its place that its rule hides now (`BarButtons.applies`, the title bar's back / forward, one of
 /// the person's own commands that can't run here): while customizing the bars show what they show at rest, and the panel
 /// lists these with when they show and where they are.
 struct WhenNeededButton: Identifiable, Hashable {
@@ -456,8 +456,6 @@ struct WhenNeededButton: Identifiable, Hashable {
                                     askDewOn: app.backend?.ai.isOn(.chat) != false) ?? "when it can run here"
     case .builtIn(let b):
       switch (b, place) {
-      case (.reload, .titleBar):
-        return "while the pointer is on the title bar"
       case (.backForward, _):
         guard let tab = app.mainPaneTab else { return nil }
         return app.runtime.canGoBack(tab) || tab.liveState.canGoForward ? nil : "once the page has history"

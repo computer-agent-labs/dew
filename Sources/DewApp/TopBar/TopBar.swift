@@ -176,7 +176,7 @@ final class TopBar: NSView {
     sidebarRow.tipsShowWhen = { [weak self] in self?.sidebarButtonsLive ?? false }
     // A card narrower than its row cuts the row off (`.frame(minWidth: 0, maxWidth: .infinity).clipped()`) rather than
     // drawing past it, over the stoplights or the right-hand buttons: each pill lays out at least its minimum wide and is
-    // cut at its row's edge (`rowClip`, set in layout). Its minimum changing (reload on hover) lays the row out again.
+    // cut at its row's edge (`rowClip`, set in layout). Its minimum changing (back coming in) lays the row out again.
     mainPill.onMinimumWidthChange = { [weak self] in self?.needsLayout = true }
     leftSegment.isHidden = true
     mainSegment.isHidden = true

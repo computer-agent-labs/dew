@@ -122,11 +122,11 @@ final class TitlePill: NSView {
   /// The mini-window's Done hovered: the title struck through (primary at 70 %).
   var strikethrough = false { didSet { if strikethrough != oldValue { needsLayout = true } } }
   private let strike = Strikethrough()
-  /// The pointer has dwelled on the pill (reload shows, URL expands).
+  /// The pointer has dwelled on the pill (the URL expands).
   private var hoveringPill = false { didSet { if hoveringPill != oldValue { minimumMayHaveChanged() } } }
   /// TitlePill's `hoveringTitle`: which of its zones has the pointer once hover settles.
   private var hoverZone: HoverZone?
-  /// Short hover-intent wait so sweeping up to the menu bar or across the top bar doesn't flash reload / shift the URL.
+  /// Short hover-intent wait so sweeping up to the menu bar or across the top bar doesn't flash the title's hover fill.
   private let pillHoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
   /// Whether the pointer is currently over the clickable title/URL zone (for hover-reset E2E tests).
   var isTitleHovered: Bool { hoverZone == .center }
@@ -210,7 +210,7 @@ final class TitlePill: NSView {
   private var laidFold: ButtonFold?
   private var laidProject: ProjectFold = .whole
   /// The right-hand buttons were laid out once: a button coming in after that fades in on `.transition(.opacity)` under
-  /// the layout's curve even on its first arrival (reload on the pill's first hover); only the pill's own first layout
+  /// the layout's curve even on its first arrival (a page's own button coming in); only the pill's own first layout
   /// puts them at once (a new pill's buttons are there with it).
   private var laidButtons = false
   private var overflowPopover: DewPopover?
@@ -888,8 +888,8 @@ final class TitlePill: NSView {
   }
 
   /// The title bar's buttons the main pill may fold, in the layout's order (`TitlePill.foldable`): copy link, the
-  /// person's own while they run, the top bar's built-ins moved here while they apply. Not reload: it shows only while the
-  /// pointer is on the title bar, taking its room from the title then, so nothing folds or comes back as it comes and goes.
+  /// person's own while they run, the top bar's built-ins moved here while they apply. Not reload, which keeps its place
+  /// beside back and forward (or where it was moved to) and gives way by its own steps.
   static func foldable(_ app: AppState) -> [ButtonLayout.Item] {
     ButtonLayout.spacedOut(app.preferences.buttonLayout.titleBar.filter { item in
       switch item {
@@ -965,7 +965,7 @@ final class TitlePill: NSView {
     for item in s.titleBarItems where shownSet?.contains(item) != false || item == .builtIn(.reload) || (!showsOwnButtons && item == .builtIn(.copyLink)) {
       switch item {
       case .builtIn(.reload):
-        if !reloadLeading, !s.editing, !suppressTrailingReload { b.append(.reload) }
+        if !reloadLeading, !suppressTrailingReload { b.append(.reload) }
       case .builtIn(.copyLink):
         b += situational
         situational = []
@@ -1214,7 +1214,7 @@ final class TitlePill: NSView {
   /// Nil: not cut (a mini-window's pill).
   var rowClip: CGRect? { didSet { if rowClip != oldValue { needsLayout = true } } }
   private let rowClipMask = CALayer()
-  /// The top bar lays the row out again when `minimumWidth` changes (a hover bringing reload, back coming in).
+  /// The top bar lays the row out again when `minimumWidth` changes (back coming in, a page's own button showing).
   var onMinimumWidthChange: (() -> Void)?
   private var reportedMinimum: CGFloat?
 
@@ -1289,7 +1289,8 @@ final class TitlePill: NSView {
     let separate = inSidebar
     var showBack = s.hasBackForward && !separate
     var showForward = s.hasBackForward && !separate
-    var showLeadingReload = reloadDefaultLeading && !s.editing && !separate
+    // Shown at rest, so while customizing too: the bars keep the layout they have at rest.
+    var showLeadingReload = reloadDefaultLeading && !separate
     var suppressTrailingReload = false
     var suppressCopyLink = false
     var hideAddress = false
@@ -2190,7 +2191,7 @@ final class TitlePill: NSView {
 
   /// A hover change (`hoveringTitle`, `hoveringButtons`) lays the title out on the slow smooth curve while the address
   /// is shown, else on the fast snap: the scheme coming in re-centres the address slowly; the title's 80 → 100 %
-  /// quickly; reload comes and goes on the same curve, the pointer coming onto the pill over a button included.
+  /// quickly, the pointer coming onto the pill over a button included.
   private func hoverLaidOut() {
     let previous = layoutMotion
     layoutMotion = AnimationPolicy.app(shown.showsURL ? .slowSmooth : .fastSnap)

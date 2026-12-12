@@ -57,7 +57,7 @@ extension UISuites {
       ctx.capture(w, "buttons-default")
 
       // "Customize Buttons" from the command bar: a − on every button, the panel under the top bar. Nothing in the bars
-      // moves; downloads (none yet) and reload (the pointer isn't on the title bar) are listed under Shown when needed.
+      // moves, reload included (it shows at rest); downloads (none yet) is listed under Shown when needed.
       await ctx.sleep(0.3)
       let rest = YourButtonsLayout.controls(in: w)
       env.run(.editButtons)
@@ -67,7 +67,7 @@ extension UISuites {
       }
       await ctx.sleep(0.4)
       YourButtonsLayout.expectSame(rest, in: w, ctx, "the bars")
-      ctx.expect(shown("buttonEditor.whenNeeded.downloads") && shown("buttonEditor.whenNeeded.reload"), "downloads and reload under Shown when needed",
+      ctx.expect(shown("buttonEditor.whenNeeded.downloads") && !shown("buttonEditor.whenNeeded.reload"), "downloads under Shown when needed, not reload",
                  "\(E2EViewFrames.ids(prefix: "buttonEditor.whenNeeded.", in: w))")
       ctx.expect(!shown("topbar.downloads") && !shown("buttonEditor.remove.topBar.downloads"), "downloads isn't in the top bar")
       do {
