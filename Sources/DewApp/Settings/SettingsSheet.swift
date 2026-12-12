@@ -76,10 +76,9 @@ protocol SettingsSheetSideColumn: AnyObject {
 enum SettingsSheetMetrics {
   static let panelWidth: CGFloat = 744
   static let panelHeight: CGFloat = 456
+  /// Settings' blur behind a sheet, live (Core Animation's gaussian filter) and in a still (Core Image's, on a Mac
+  /// without the filter): the same radius looks the same in both, at 1x and at 2x (`ui/settings sheet motion*`).
   static let blurRadius: CGFloat = 7
-  /// Core Animation's gaussian blur radius that looks as Core Image's `blurRadius` does (its radius blurs further:
-  /// measured against it on the 2x screen, `ui/settings sheet motion*`).
-  static let liveBlurRadius: CGFloat = 4
   static let dimOpacity: CGFloat = 0.12
 }
 
@@ -298,10 +297,10 @@ final class SettingsSheetLayer: NSView {
     AnimationPolicy.app(.linear(duration: length * (end - start)).delay(length * start))
   }
 
-  /// Where the cross-fades run, as fractions of `motion`, while the blur is under about a point and a half. Opening: the
-  /// still fades in over Settings' views as its blur goes to 0.9 pt, then the views fade out under it. Closing: the views
-  /// fade in under the still as its blur eases from 1.4 to 0.7 pt, then the still fades off them by 0.2 pt, before its
-  /// heavier words would show sharp.
+  /// Where the cross-fades run, as fractions of `motion`, while the blur is under about two and a half points. Opening:
+  /// the still fades in over Settings' views as its blur goes to 1.6 pt, then the views fade out under it. Closing: the
+  /// views fade in under the still as its blur eases from 2.6 to 1.2 pt, then the still fades off them by 0.3 pt, before
+  /// its heavier words would show sharp.
   private static let stillIn = (0.0, 0.15)
   private static let viewsOut = (0.15, 0.3)
   private static let viewsIn = (0.45, 0.65)
@@ -311,7 +310,7 @@ final class SettingsSheetLayer: NSView {
   init(sheet: SettingsSheet, sheetView: NSView, settingsStill: CGImage?, scale: CGFloat, tap: @escaping () -> Void) {
     self.sheet = sheet
     self.sheetView = sheetView
-    let blur = MaxGlass.blurFilter(named: "blur", radius: SettingsSheetMetrics.liveBlurRadius)
+    let blur = MaxGlass.blurFilter(named: "blur", radius: SettingsSheetMetrics.blurRadius)
     blursLive = blur != nil
     super.init(frame: .zero)
     wantsLayer = true
@@ -466,7 +465,7 @@ final class SettingsSheetLayer: NSView {
     let motion = Self.motion
     CATransaction.begin()
     if blursLive {
-      LayerMotion.replace(frost, Self.radiusKey, to: shown ? SettingsSheetMetrics.liveBlurRadius : 0, animation: motion)
+      LayerMotion.replace(frost, Self.radiusKey, to: shown ? SettingsSheetMetrics.blurRadius : 0, animation: motion)
       // In over Settings' views at the start (`open(over:)`); a close takes it off at the end (`handBack`).
       if shown { LayerMotion.set(frost, "opacity", to: 1, animation: Self.part(Self.stillIn.0, Self.stillIn.1)) }
     } else {
