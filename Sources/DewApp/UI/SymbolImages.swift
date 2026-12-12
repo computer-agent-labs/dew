@@ -260,7 +260,7 @@ enum SymbolImages {
     // Dew Agent's icon: the picked app icon's mark in its own colours, never tinted (`DewMark.drawsMark`).
     if DewMark.drawsMark(name) {
       let side = DewMark.side(forPointSize: pointSize)
-      guard let mark = DewMarkImage.image(points: side, appearance: appearance, scale: scale) else { return nil }
+      guard let mark = DewMarkImage.image(points: side, slashed: name == DewMark.slashed, appearance: appearance, scale: scale) else { return nil }
       return Rendered(image: mark, size: CGSize(width: side, height: side), scale: scale, isPicture: true)
     }
     let key = key(name, pointSize: pointSize, weight: weight, color: color, appearance: appearance, scale: scale)

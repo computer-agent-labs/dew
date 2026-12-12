@@ -276,7 +276,7 @@ extension ButtonLayout.BuiltIn {
     case .downloads: return ["arrow.down.circle"]
     case .copyLink: return ["link"]
     // A custom Ask icon must still give way to Close Chat.
-    case .dewAgent: return ["text.bubble"]
+    case .dewAgent: return [DewMark.symbol]
     default: return []
     }
   }

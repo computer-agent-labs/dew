@@ -1897,8 +1897,8 @@ extension ShellGeometry.Input {
 enum DewAgentButton {
   private static let ask = "Ask Dew"
   private static let close = "Close Chat"
-  static let askSymbol = "text.bubble"
-  static let closeSymbol = NSImage(systemSymbolName: "xmark.bubble", accessibilityDescription: nil) == nil ? "xmark" : "xmark.bubble"
+  static let askSymbol = DewMark.symbol
+  static let closeSymbol = DewMark.slashed
 
   /// `raised`: in the sidebar's row, "Ask Dew" on its raised key (`TopBarDewAgentButton(raised: true)`).
   static func make(app: AppState, raised: Bool = false) -> TopBarButton {
