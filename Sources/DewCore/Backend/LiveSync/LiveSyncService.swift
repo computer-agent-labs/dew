@@ -1301,6 +1301,11 @@ public final class LiveSyncService: LiveSyncTap {
       try await finishJoin(token: token, same: same)
       guard same() else { return }
       if ledger.state.joining {
+        // The join just found the account sealed (its pull named the key): iCloud Keychain's copy first, read now rather
+        // than at the next sync, so a Mac it reaches never asks the other Macs (a card and a notification there for
+        // nothing). Taken, the join starts over with the key (`restartJoinForKey`).
+        if needsHistoryKey { await takeICloudKeyIfThere() }
+        guard same() else { return }
         // A sealed account's join waits for the key (`finishJoin`): meanwhile this Mac still asks the account's other
         // Macs for it, and hears their answers. Once the key is here (a code, iCloud Keychain's copy) while the join
         // waits on its question, the request's delete still goes up, so the other Macs' cards go.
@@ -1624,6 +1629,10 @@ public final class LiveSyncService: LiveSyncTap {
     guard let ledger else { return }
     let doorbell = try await pullPages(after: ledger.state.cursor, token: token, same: same).doorbell
     guard same() else { return }
+    // The account's rows are all here: from now on what the other Macs send rings, whether the join finishes now or
+    // waits (for the key, its question, or another Mac's session after a Reset account). A Mac waiting for the key hears
+    // the answer to its request, and the key, as they're sent, not at the next poll.
+    ringable(doorbell, token: token)
     // A sealed account this Mac can't open yet: its sidebar isn't here, so the question would
     // count nothing and the join would combine without asking. The join waits for the key (nothing of this Mac's goes
     // up), and starts again once it has it (`restartJoinForKey`).
@@ -1705,7 +1714,6 @@ public final class LiveSyncService: LiveSyncTap {
       library.currentWorkspace = shown.first { !$0.isPrivate } ?? shown.first
     }
     noteEverything()
-    ringable(doorbell, token: token)
   }
 
   /// A new Mac's untouched "Home" (its first launch's: only a New Page).
@@ -2889,7 +2897,9 @@ public final class LiveSyncService: LiveSyncTap {
     bell.start()
   }
 
-  /// Without the doorbell, or with changes that couldn't go up (offline), sync every `pollInterval`.
+  /// Without the doorbell, or with changes that couldn't go up (offline), sync every `pollInterval`. A Mac waiting for
+  /// the account's key also looks in iCloud Keychain then (a read on this Mac, no request): its copy can come at any
+  /// time, and nothing rings for it. Found, a sync takes everything in, readable.
   private func startPolling() {
     pollTask?.cancel()
     let interval = pollInterval
@@ -2897,7 +2907,11 @@ public final class LiveSyncService: LiveSyncTap {
       while !Task.isCancelled {
         do { try await Task.sleep(for: interval) } catch { return }
         guard let self, self.isActive else { return }
-        if !self.isDoorbellConnected || self.hasSendableChanges || self.lastError != nil { await self.syncNow() }
+        let waited = self.needsHistoryKey
+        if waited, !self.running { await self.takeICloudKeyIfThere() }
+        if !self.isDoorbellConnected || self.hasSendableChanges || self.lastError != nil || (waited && !self.needsHistoryKey) {
+          await self.syncNow()
+        }
       }
     }
   }

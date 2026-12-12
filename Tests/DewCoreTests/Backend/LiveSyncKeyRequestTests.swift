@@ -163,6 +163,45 @@ final class LiveSyncKeyRequestTests: XCTestCase {
     XCTAssertTrue(a.live.keyRequests.approvals.isEmpty)
   }
 
+  /// A new Mac waiting for the key listens on the doorbell: the other Mac's answer and its Allow reach it as they're
+  /// sent, with no poll (it polls only every 30 seconds, so each step of the exchange waited up to that long).
+  func testANewMacWaitingForTheKeyHearsTheOtherMacOnTheDoorbell() async throws {
+    let bells = FakeDoorbells()
+    ConvexDoorbell.factoryForTests = bells
+    defer { ConvexDoorbell.factoryForTests = nil }
+    server.rings = true
+    b.configureLive = { [keysB] live in live.keyStore = keysB; live.usesDoorbell = true }
+    let w = Fixture.workspace("Bank stuff", in: a.library)
+    Fixture.tab("https://bank.example/login", title: "Bank", in: w)
+    try await a.start()
+    try await rounds(a)
+    try await b.start()
+    XCTAssertTrue(b.live.needsHistoryKey)
+    XCTAssertEqual(b.live.keyRequests.ask, .waiting(digits: nil), "B asked by itself")
+    XCTAssertEqual(bells.listening, 1, "B listens while it waits for the key")
+
+    try await rounds(a, n: 1)
+    await a.live.showKeyRequestNumbers("mac-b")
+    try await heard(b, bells)
+    XCTAssertNotNil(server.row(SyncJoin.collection, "mac-b")?.fields["pub"], "B saw the answer and revealed its key")
+    guard case .waiting(let onB?) = b.live.keyRequests.ask else { return XCTFail("B shows digits: \(b.live.keyRequests.ask)") }
+    try await rounds(a, n: 1)
+    XCTAssertEqual(a.live.keyRequests.approvals.first?.digits, onB)
+
+    await a.live.allowKeyRequest("mac-b")
+    try await heard(b, bells)
+    XCTAssertFalse(b.live.needsHistoryKey, "B took the key as it came")
+    XCTAssertEqual(b.workspace("Bank stuff")?.tabs.first?.url?.absoluteString, "https://bank.example/login", "A's workspace on B")
+  }
+
+  /// The doorbell rings, as after another Mac's push: `mac` syncs by itself, and the test waits for that sync to end.
+  private func heard(_ mac: LiveMac, _ bells: FakeDoorbells) async throws {
+    bells.ring(server)
+    for _ in 0..<100 where !mac.live.isSyncing { await Task.yield() }
+    try await mac.settle()
+    await mac.session.waitForWrites()
+  }
+
   /// B asked; A shows the numbers; B reveals; A has the digits.
   private func toDigits() async throws {
     try await rounds(b, a, n: 1)
@@ -335,7 +374,11 @@ final class LiveSyncKeyRequestTests: XCTestCase {
     try await b.relaunch()
     try await rounds(b, n: 2)
     XCTAssertEqual(b.live.keyRequests.ask, .notAsked, "after a relaunch too")
-    XCTAssertEqual(server.row(SyncJoin.collection, "mac-b")?.fields["commit"] as? String, first, "no new request by itself")
+    // No new request by itself, and the one it made can't finish any more (its one-off keys went): it goes, so the
+    // other Macs don't show a card whose Show numbers would wait on it for the rest of its 15 minutes.
+    XCTAssertNotNil(server.row(SyncJoin.collection, "mac-b")?.deletedAt, "the request it can't finish went")
+    try await rounds(a, n: 1)
+    XCTAssertTrue(a.live.keyRequests.approvals.isEmpty, "and A's card with it")
     await b.live.askAgainForKey()
     XCTAssertNotEqual(server.row(SyncJoin.collection, "mac-b")?.fields["commit"] as? String, first, "Ask makes one")
   }

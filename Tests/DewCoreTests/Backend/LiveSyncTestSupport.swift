@@ -89,6 +89,15 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   var epoch: Int { lock.withLock { _epoch } }
   /// Pushes received.
   var pushes: Int { lock.withLock { _pushes } }
+  /// Pulls name a doorbell (`live.ts`'s `doorbell`), as a deployment that takes WebSockets: the Macs subscribe (with
+  /// `FakeDoorbells` as Convex's client) rather than poll.
+  var rings: Bool {
+    get { lock.withLock { _rings } }
+    set { lock.withLock { _rings = newValue } }
+  }
+  private var _rings = false
+  /// The account's sync row as the doorbell's query answers it.
+  var ring: ConvexDoorbell.Ring { lock.withLock { ConvexDoorbell.Ring(epoch: _epoch, seq: seq, format: _accountFormat) } }
   /// Every request fails as if the Mac were offline.
   var offline: Bool {
     get { lock.withLock { _offline } }
@@ -319,7 +328,12 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
       let after = Int(q.first { $0.name == "after" }?.value ?? "0") ?? 0
       let limit = min(Int(q.first { $0.name == "limit" }?.value ?? "500") ?? 500, pullPageLimit ?? .max)
       if let beforePull { try await beforePull() }
-      return json(lock.withLock { page(after: after, limit: limit) })
+      return json(lock.withLock { () -> [String: Any] in
+        var out = page(after: after, limit: limit)
+        // As live.ts's pull, on a deployment that takes WebSockets.
+        if _rings { out["doorbell"] = ["url": "https://doorbell.test", "query": "live:doorbell"] }
+        return out
+      })
     case ("POST", "/v1/sync/records"):
       let lost = lock.withLock { () -> Bool in
         defer { _losesNextPushAnswer = false }
@@ -626,6 +640,34 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
 
   func lines(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<String, any Error>) {
     throw DewAPIError.transport("not used")
+  }
+}
+
+/// Convex's client for the doorbell (`ConvexDoorbell`), in memory: each Mac's subscription, rung by the test as Convex
+/// would after a push changed the account's sync row.
+@MainActor
+final class FakeDoorbells: ConvexDoorbellDriverFactory, @unchecked Sendable {
+  final class Driver: ConvexDoorbellDriver {
+    var onRing: (@MainActor (ConvexDoorbell.Ring) -> Void)?
+    func connect(deploymentURL: String, onSocketConnectedChange: @escaping @MainActor (Bool) -> Void) { onSocketConnectedChange(true) }
+    func subscribe(query: String, token: String, onRing: @escaping @MainActor (ConvexDoorbell.Ring) -> Void,
+                   onFailure: @escaping @MainActor (ConvexDoorbell.Failure) -> Void) { self.onRing = onRing }
+    func stop() { onRing = nil }
+  }
+
+  private(set) var drivers: [Driver] = []
+  /// The subscriptions still listening.
+  var listening: Int { drivers.filter { $0.onRing != nil }.count }
+
+  func makeDriver() -> any ConvexDoorbellDriver {
+    let driver = Driver()
+    drivers.append(driver)
+    return driver
+  }
+
+  /// Every subscription hears the server's sync row, as after a push.
+  func ring(_ server: FakeLiveServer) {
+    for driver in drivers { driver.onRing?(server.ring) }
   }
 }
 

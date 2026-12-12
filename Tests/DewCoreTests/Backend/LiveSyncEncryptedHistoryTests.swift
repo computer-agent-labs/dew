@@ -1051,6 +1051,8 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     let key = try XCTUnwrap(a.live.accountKeyID)
     XCTAssertEqual(cloud.load(account)?.id, key, "written once confirmed")
     try await b.start()
+    XCTAssertFalse(b.live.needsHistoryKey, "B took it in its first sync, as its join found the account sealed")
+    XCTAssertNil(server.row(SyncJoin.collection, "mac-b"), "without asking the other Macs (no card, no notification there)")
     try await rounds(b)
     XCTAssertFalse(b.live.needsHistoryKey, "B took it")
     XCTAssertEqual(try keysB.load(account: account)?.id, key, "kept as B's own")

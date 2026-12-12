@@ -153,12 +153,16 @@ public final class LiveKeyRequests {
   @discardableResult
   public func startAsking(byItself: Bool = false) -> Bool {
     if byItself, recent(Self.ownAsksKey).count >= Self.ownAsksAnHour {
-      if asker == nil { ask = .notAsked }
+      if asker == nil {
+        ask = .notAsked
+        dropUnfinishable()
+      }
       return false
     }
     guard recent(Self.asksKey).count < Self.asksAnHour else {
       asker = nil
       ask = .limited
+      dropUnfinishable()
       return false
     }
     note(Self.asksKey)
@@ -174,6 +178,15 @@ public final class LiveKeyRequests {
                              set: ["name": [.string(name), .number(at)], "commit": [.string(asker.commit), .number(at)], "made": [.number(at), .number(at)]],
                              create: true))
     return true
+  }
+
+  /// A request of this Mac's may still be open that it can never finish: one made before a relaunch or a reset, or
+  /// before Ask ran into the hour's limit (its one-off keys are in memory only). It goes, so the other Macs' cards go too
+  /// rather than wait on it for the rest of its 15 minutes, their Show numbers answering nothing. A delete of a request
+  /// that isn't open changes nothing on the server.
+  private func dropUnfinishable() {
+    guard asker == nil else { return }
+    queueDelete(device)
   }
 
   /// Whether this Mac has asked since it found it needs the key (it asks once by itself; then Ask again).

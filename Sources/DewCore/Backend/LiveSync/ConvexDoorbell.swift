@@ -74,6 +74,8 @@ public final class ConvexDoorbell {
   }
 
   private static var cachedFactory: (any ConvexDoorbellDriverFactory)?
+  /// Convex's client in memory (unit tests): every doorbell made meanwhile subscribes through it.
+  static var factoryForTests: (any ConvexDoorbellDriverFactory)?
   private static var attemptedLoad = false
 
   public init(deployment: URL, query: String, token: String) {
@@ -139,6 +141,7 @@ public final class ConvexDoorbell {
 
   /// Lazily loads `DewSync.framework` from `Dew.app/Contents/Frameworks` (or alongside `DewCore.framework` under xctest).
   static func loadDriverFactory() -> (any ConvexDoorbellDriverFactory)? {
+    if let factoryForTests { return factoryForTests }
     if let cachedFactory { return cachedFactory }
     if attemptedLoad { return nil }
     attemptedLoad = true
