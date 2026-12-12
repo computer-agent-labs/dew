@@ -26,6 +26,10 @@ final class DewCommands {
     var data: Any
     /// An answer that isn't a failure but has its own exit status (`dew ask-human`'s Can't).
     var code: Int32 = 0
+    /// What refs it gives read as (`DewRefReadings`), by `readingsKey`, and each ref's row as the answer has it
+    /// (`marks`: its line, or its record as compact JSON): kept once the answer has gone, for the refs whose rows went
+    /// whole (`deliver`).
+    var readings: [Readings] = []
     init(_ text: String, data: Any? = nil) { self.text = text; self.data = data ?? ["message": text] }
   }
 
@@ -219,7 +223,14 @@ final class DewCommands {
     }
   }
 
+  /// The command answers as JSON (`--json`): what it gives is its data, not its text (`dew snapshot --diff`'s readings).
+  @TaskLocal static var answersInJSON = false
+
   private func perform(_ command: Command, name: String, args: DewArguments, request: DewRequest) async -> DewResponse {
+    await Self.$answersInJSON.withValue(request.json) { await performing(command, name: name, args: args, request: request) }
+  }
+
+  private func performing(_ command: Command, name: String, args: DewArguments, request: DewRequest) async -> DewResponse {
     do {
       if command.name == "batch" { return await batch(request, args) }
       // Checked before the command runs: a bad --max-chars mustn't come after a click has gone.
@@ -230,10 +241,16 @@ final class DewCommands {
         data["copied"] = copied
         output.data = data
       }
+      // Where its refs' rows are in the answer as it goes (`deliver`).
+      Self.placingRows(&output)
       if let window, !Self.commandsThatCutTheirOwnText.contains(command.name) {
-        return try windowed(output, window, json: request.json, command: name)
+        let response = try windowed(output, window, json: request.json, command: name)
+        deliver(output.readings, Self.sent(response, output, window: window, json: request.json))
+        return response
       }
-      return DewResponse(exitCode: output.code, stdout: request.json ? Self.json(output.data) : output.text)
+      let response = DewResponse(exitCode: output.code, stdout: request.json ? Self.json(output.data) : output.text)
+      deliver(output.readings, nil)
+      return response
     } catch {
       return response(to: error, name: name, usage: command.usage, json: request.json)
     }
@@ -256,11 +273,15 @@ final class DewCommands {
   /// By page id, or a pop-up's ref (`TabSummary.Popup.ref`).
   var awakePages: [String: Task<Void, Never>] = [:]
 
-  /// The refs given so far, in every page (`DewRefBook`): one count for the app, so a ref from one page is stale in any
-  /// other. And each page's last `dew snapshot` for `--diff`, by the page's id.
-  var refBook = DewRefBook()
-  /// The page call giving out refs now (`givingRefs`), which the next waits for.
-  var refsBeingGiven: Task<Void, Never>?
+  /// The refs given so far, in every page (`DewRefBook`): one count for the app (every `DewCommands`, an account switch's
+  /// too), so a ref from one page is stale in any other, saved so a restart doesn't give a number again (`AppDelegate`
+  /// gives it its store).
+  static let refs = DewRefAllocator()
+  var refBook: DewRefBook { Self.refs.book }
+  /// Where the saved ref mark lives, in the profile's data folder (every account's).
+  static let refMarkFile = "dew-ref-mark"
+  /// What each ref read as when a command gave it, per caller, page and document (`DewRefReadings`, `readingsKey`).
+  var refReadings = DewRefReadings()
   /// Each page's last snapshot, per agent and run (`--diff`'s baseline: what that agent saw, not another's later look).
   var lastSnapshots: [String: DewSnapshot] = [:]
   /// Per agent and per run (each Dew Agent chat is a run of its own, `AgentIdentity.dewAgent(chat:)`): one chat's look doesn't
@@ -347,6 +368,25 @@ final class DewCommands {
   /// `--max-chars` / `--offset` (`DewOutputWindow`), for every command. Text: that part of what it prints, and a note on
   /// stderr when there's more. JSON: the part, where it is, and what's left, as data; a command's data that isn't text
   /// is cut from its JSON (compact), so the parts joined are that JSON.
+  /// What a windowed answer (`windowed`) sent of `output`: nil for all of it, else the characters of the whole answer it
+  /// holds (`DewOutputWindow.cut` sends a plain slice from its offset). As JSON the cut says where; as text it's cut again.
+  static func sent(_ response: DewResponse, _ output: Output, window: DewOutputWindow, json: Bool) -> Sent {
+    let cut: (offset: Int, total: Int, more: Int)?
+    if json {
+      let object = (try? JSONSerialization.jsonObject(with: Data(response.stdout.utf8))) as? [String: Any]
+      cut = object.flatMap { o in
+        guard let offset = (o["offset"] as? NSNumber)?.intValue, let total = (o["total"] as? NSNumber)?.intValue,
+              let more = (o["more"] as? NSNumber)?.intValue else { return nil }
+        return (offset, total, more)
+      }
+    } else {
+      cut = (try? window.cut(output.text)).map { ($0.offset, $0.total, $0.more) }
+    }
+    // Unknown: nothing counts as sent.
+    guard let cut else { return 0..<0 }
+    return cut.offset == 0 && cut.more == 0 ? nil : cut.offset..<(cut.total - cut.more)
+  }
+
   func windowed(_ output: Output, _ window: DewOutputWindow, json: Bool, command: String) throws -> DewResponse {
     guard json else {
       let cut = try window.cut(output.text)
@@ -1311,8 +1351,9 @@ extension DewCommands {
     if hubSession { noteSessionStep("Opened \(Self.clip(AgentSite.shownAddress(url), 80))") }
     try touchPage(summary)
     if args.has("wait") || args.has("settled") { summary = try await waitForLoad(summary, timeout: timeout(args), since: NavigationMark(url: nil, at: asked)) }
-    return try await settleAfter(args, summary, began: asked, Output("opened \(Self.shortID(id)) \(url.absoluteString)",
-                                                       data: ["id": id.uuidString, "url": summary.url?.absoluteString ?? url.absoluteString]))
+    // A new page: refs from any other are stale in it.
+    return Self.noting(.new, tab: id, try await settleAfter(args, summary, began: asked, Output("opened \(Self.shortID(id)) \(url.absoluteString)",
+                                                       data: ["id": id.uuidString, "url": summary.url?.absoluteString ?? url.absoluteString])))
   }
 
   func go(_ args: DewArguments) async throws -> Output {
@@ -1338,9 +1379,12 @@ extension DewCommands {
     if HiddenFromAgents.hides(url) || HiddenFromAgents.hides(URL(string: text)) { throw Failure(HiddenFromAgents.refusal("dew can't open \(url.absoluteString)"), code: HiddenFromAgents.code) }
     var summary: TabSummary
     // What was over the page before (a javascript: address can open a pop-up, said after as a click's is).
-    var before: PopupsBefore?
+    var popups: PopupsBefore?
     var mark = NavigationMark(url: nil)
     var waited: TimeInterval?
+    // The document before: one that changed by the end is said (`notingDocumentChange`); a new page always is.
+    var before: (doc: String?, at: Date)?
+    var opened = false
     // An agent without a session navigating "the page": a page of its own, in its automatic session, not the person's.
     if args[option: "tab"] == nil { try ensureAutomaticSession() }
     let session = sessionWorkspace
@@ -1360,6 +1404,7 @@ extension DewCommands {
       if session != nil { showInSession(id) }
       try touchPage(created)
       summary = created
+      opened = true
     } else {
       // An agent naming one of the person's pages: a page of its own at the address, in its chat in Agents (`ownCopy`). A
       // javascript: address runs in a copy of the page that's there.
@@ -1374,8 +1419,10 @@ extension DewCommands {
       // A javascript: address runs in the page that's there (after the wait: the person may have taken it elsewhere). As
       // on a page, nothing else about a navigation is asked: what reads or acts on the page it lands on asks then.
       if script { try await requireAgentAccess(to: summary) }
-      before = popupsBefore(summary)
+      popups = popupsBefore(summary)
       mark = try navigationMark(summary)
+      opened = summary.popup == nil && DewCaller.current?.copied?.opensAtItsAddress == true
+      if !opened { before = await documentBefore(summary) }
       agentNavigates(summary)
       if summary.popup != nil {
         // Its own browser: a pop-up has no page of the sidebar to load it in.
@@ -1388,8 +1435,9 @@ extension DewCommands {
     let output = Self.noting(waited: waited, try await settleAfter(args, summary, began: began,
                                                                    Output("\(summary.popup?.ref ?? Self.shortID(summary.id)) → \(url.absoluteString)",
                                                                           data: ["id": summary.popup?.ref ?? summary.id.uuidString, "url": url.absoluteString])))
-    guard let before else { return output }
-    return await notingOpenedPopups(output, on: summary, before: before)
+    let changed = opened ? Self.noting(.new, tab: summary.id, output) : await notingDocumentChange(output, summary, since: before)
+    guard let popups else { return changed }
+    return await notingOpenedPopups(changed, on: summary, before: popups)
   }
 
   func history(_ args: DewArguments, forward: Bool) async throws -> Output {
@@ -1408,6 +1456,7 @@ extension DewCommands {
     let mark = try navigationMark(t)
     agentNavigates(t)
     let opener = forward ? nil : (try? browserTab(t))?.liveState.opener
+    let before = await documentBefore(t)
     if forward { app.goForward(t.id) } else { app.goBack(t.id) }
     // A page opened from another, with no history of its own: Back closed it and fronted its opener. That's the page now,
     // the one waited on and named (the closed one has nothing to wait for).
@@ -1418,7 +1467,8 @@ extension DewCommands {
       return Self.noting(waited: waited, try await settleAfter(args, front, began: began, output))
     }
     if args.has("wait") || args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
-    return Self.noting(waited: waited, try await settleAfter(args, t, began: began, Output(forward ? "went forward" : "went back", data: ["id": t.id.uuidString])))
+    let output = try await settleAfter(args, t, began: began, Output(forward ? "went forward" : "went back", data: ["id": t.id.uuidString]))
+    return Self.noting(waited: waited, await notingDocumentChange(output, t, since: before))
   }
 
   func reload(_ args: DewArguments) async throws -> Output {
@@ -1427,6 +1477,7 @@ extension DewCommands {
     var t = try tab(args[option: "tab"] ?? args.positionals.first, popups: true)
     let waited = try await waitForPerson(t)
     let mark = try navigationMark(t)
+    let before = await documentBefore(t)
     agentNavigates(t)
     if t.popup != nil {
       try await browser(t, underErrorCard: true).reload(ignoringCache: args.has("hard"))
@@ -1438,7 +1489,8 @@ extension DewCommands {
       try app.reload(t.id, ignoringCache: args.has("hard"), byPerson: false)
     }
     if args.has("wait") || args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
-    return Self.noting(waited: waited, try await settleAfter(args, t, began: began, Output("reloaded \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString])))
+    let output = try await settleAfter(args, t, began: began, Output("reloaded \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString]))
+    return Self.noting(waited: waited, await notingDocumentChange(output, t, since: before))
   }
 
   func close(_ args: DewArguments) async throws -> Output {

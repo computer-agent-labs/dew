@@ -55,11 +55,11 @@ extension DewCommands {
   /// What can be clicked or typed into (on screen, or everywhere with `all`), with the refs `dew snapshot` gives them:
   /// the same registry in Dew's world (`refRegistry`), so `@3` is one thing whichever listed it. A few cheap queries, not
   /// the snapshot's walk.
-  static func elementsScript(start: Int, all: Bool) -> String {
+  static func elementsScript(start: Int, ceiling: Int, all: Bool) -> String {
     #"""
     ((all) => {
       const t0 = performance.now();
-      \#(refRegistry(start: start))
+      \#(refRegistry(start: start, ceiling: ceiling))
       \#(pageHelpers)
       const selector = 'a[href], button, input, textarea, select, summary, [contenteditable=""], [contenteditable="true"], '
         + '[role=button], [role=link], [role=checkbox], [role=radio], [role=tab], [role=menuitem], [role=option], '
@@ -91,7 +91,10 @@ extension DewCommands {
         }
         chosen.add(el);
         const role = roleOf(el) || 'clickable';
-        const item = { ref: refOf(el), role, name: nameOf(el, role), x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2),
+        // Past this call's range of numbers (`DewRefBook`): not listed, as it couldn't be used.
+        const ref = refOf(el);
+        if (ref === undefined) continue;
+        const item = { ref, role, name: nameOf(el, role), x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2),
                        width: Math.round(r.width), height: Math.round(r.height), onScreen };
         if (el.tagName === 'A' && el.href) item.href = el.href;
         const value = valueOf(el, role);
@@ -121,14 +124,20 @@ extension DewCommands {
     try await requireAgentAccess(to: page)
     let browser = try await browser(page)
     return try await answering(page) { [self] in
-      let answer = try await givingRefs { [self] start in try await evaluateInDewWorld(browser, Self.elementsScript(start: start, all: args.has("all"))) }
-      return try listElements(answer)
+      let answer = try await givingRefs { [self] start, ceiling in
+        try await evaluateInDewWorld(browser, Self.elementsScript(start: start, ceiling: ceiling, all: args.has("all")))
+      }
+      return try listElements(answer, page: page)
     }
   }
 
-  private func listElements(_ answer: Any?) throws -> Output {
+  private func listElements(_ answer: Any?, page: TabSummary) throws -> Output {
     guard let result = answer as? [String: Any],
           let elements = result["elements"] as? [[String: Any]] else { throw Failure("the page has no document yet") }
+    let refs = elements.compactMap { ($0["ref"] as? NSNumber)?.intValue }
+    let given = Dictionary(elements.compactMap { e in
+      (e["ref"] as? NSNumber).map { ($0.intValue, DewRefReading(role: e["role"] as? String ?? "", name: e["name"] as? String ?? "")) }
+    }, uniquingKeysWith: { _, last in last })
     var rows: [[String]] = []
     for e in elements {
       var detail = (e["href"] as? String).map { Self.clip($0, 50) } ?? ""
@@ -141,11 +150,35 @@ extension DewCommands {
       if e["onScreen"] as? Bool == false { flags.append("off screen") }
       rows.append(["@\(e["ref"] ?? "")", "\(e["role"] ?? "")", Self.clip("\(e["name"] ?? "")", 50), detail, flags.joined(separator: ",")])
     }
+    // The refs listed (`refs @52-@65 shown`): refs count up across pages, so the numbers to use are these.
+    let range = refs.min().map { low in DewSnapshot.rangeText(low...(refs.max() ?? low)) }
     let header = "\(result["title"] as? String ?? "") — \(result["url"] as? String ?? "")\n"
-      + "scrolled \(result["scrollY"] ?? 0) of \(result["scrollHeight"] ?? 0)px; viewport \((result["viewport"] as? [Int])?.map(String.init).joined(separator: "×") ?? "")\n"
+      + "scrolled \(result["scrollY"] ?? 0) of \(result["scrollHeight"] ?? 0)px; viewport \((result["viewport"] as? [Int])?.map(String.init).joined(separator: "×") ?? "")"
+      + (range.map { "; " + $0 } ?? "") + "\n"
     var data = result
     data["untrusted"] = "names and values are the page's own words"
-    return Output(header + (rows.isEmpty ? "nothing to click on screen (dew elements --all, dew scroll)" : Self.table(rows)), data: data)
+    // As the snapshot's: the lowest ref listed, and the highest the document has given.
+    data["firstRef"] = refs.min() as Any? ?? NSNull()
+    if let next = (result["next"] as? NSNumber)?.intValue { data["lastRef"] = next - 1 }
+    let table = Self.table(rows)
+    var output = Output(header + (rows.isEmpty ? "nothing to click on screen (dew elements --all, dew scroll)" : table), data: data)
+    if let document = result["doc"] as? String {
+      // Each ref's row where the answer has it: its line of the table, or its record (`DewRefReadings.given`).
+      // As text, counted line by line after the header (never searched for: a page's title could copy a row); as JSON,
+      // each record found in the final answer (a page's words are escaped there).
+      var reading = Self.giving(given, page: page.id, document: document)
+      if Self.answersInJSON {
+        reading.records = elements.compactMap { e in (e["ref"] as? NSNumber).map { ($0.intValue, Self.compactJSON(e)) } }
+      } else if !rows.isEmpty {
+        let lines = table.components(separatedBy: "\n").enumerated().map { index, line in
+          (line, index < elements.count ? (elements[index]["ref"] as? NSNumber)?.intValue : nil)
+        }
+        reading.rows = Self.textRows(lines, after: header, in: output.text)
+        reading.textBase = output.text
+      }
+      output.readings = [reading]
+    }
+    return output
   }
 
   // MARK: Input
@@ -496,6 +529,8 @@ extension DewCommands {
     if pageOnScreen(browser) { (progress.popupsInPage, progress.popupsTakenNow) = holdPopupsInPage(page, browser) }
     defer { if progress.popupsInPage { endPopupHold(page) } }
     return try await answering(page, input: progress) { [self] in
+      // The document before anything is sent: one that changes meanwhile is said (`notingDocumentChange`).
+      let before = await documentBefore(page)
       try await wake(page, browser)
       // The page has the setting before any input: it travels on the same channel as this.
       if progress.popupsTakenNow { _ = try await evaluate(browser, "1") }
@@ -519,10 +554,10 @@ extension DewCommands {
       }
       try await wait()
       if let watch = progress.watch {
-        let output = try await settled(output, watch, args, began: began)
-        return await notingNoEffect(output, watch, progress)
+        let settledOutput = try await settled(output, watch, args, began: began)
+        output = await notingNoEffect(settledOutput, watch, progress)
       }
-      return output
+      return await notingDocumentChange(output, page, since: before)
     }
   }
 
@@ -592,18 +627,18 @@ extension DewCommands {
       if let ready { await noteBeforePress(ready, in: browser) }
       let pagesBefore = (try? app)?.tabs.count
       for click in 1...count {
-        if let ready, let why = try await pressCheck(ready, in: browser) {
+        // A password manager's menu can open under the pointer as it arrives (a field's hover): checked at the press,
+        // before the last look at the target (which comes right before the press).
+        try await refuseExtensionFrame(atX: point.x, y: point.y, in: browser)
+        let nothing = click == 1 ? "nothing was pressed" : "completed \(click - 1) of \(count) clicks; the rest were not pressed"
+        if let ready, let why = try await pressCheck(ready, ref: target.hasPrefix("@") ? Int(target.dropFirst()) : nil, page: page,
+                                                     nothing: nothing, in: browser) {
+          if why == Self.unreadRef { throw Failure("Dew couldn't read \(target) to check it, so \(nothing) (\(DewRefCheck.again(tab: Self.shortID(page.id))))") }
           throw Failure(click == 1 ? "\(point.label) changed as the pointer reached it (\(why)). Nothing was pressed."
                                    : "Completed \(click - 1) of \(count) clicks on \(point.label). The second was not pressed (\(why)).")
         }
-        // A password manager's menu can open under the pointer as it arrives (a field's hover): checked at the press. An
-        // extension's frame that asked the person: the target is checked again after (they may have done anything).
-        if try await refuseExtensionFrame(atX: point.x, y: point.y, in: browser), let ready, let why = try await pressCheck(ready, in: browser) {
-          throw Failure(click == 1 ? "\(point.label) changed while Dew asked the person (\(why)). Nothing was pressed."
-                                   : "Completed \(click - 1) of \(count) clicks on \(point.label). The next was not pressed (\(why)).")
-        }
-        // Counted as it goes, with nothing awaited between here and the event: a page that opens an alert on mousedown
-        // holds this call until it's answered, and the press has reached it by then.
+        // Counted as it goes, with nothing awaited between the last check and the event: a page that opens an alert on
+        // mousedown holds this call until it's answered, and the press has reached it by then.
         try Task.checkCancellation()
         progress.presses += 1
         report?.pressed += 1
@@ -654,7 +689,19 @@ extension DewCommands {
     var find: String
     var at: (x: Double, y: Double, label: String)?
     let pointed = target.hasPrefix("@") || DewArguments.coordinates(target) != .none
-    if pointed {
+    // A ref's own node, held through the pick (not what's at its point when the pick runs), and what it read as when it
+    // was given (`DewRefReadings`): checked after the page's focus handlers, right before the list changes.
+    var expectRead = "null"
+    var refKey: (ref: Int, key: String)?
+    if target.hasPrefix("@"), let n = Int(target.dropFirst()), n > 0 {
+      let found = try await refTarget(n, page: page, browser: browser)
+      at = (found.x, found.y, found.label)
+      refKey = (n, Self.readingsKey(page.id, document: found.document))
+      find = "(() => { const R = self.__dew; if (!R || !R.spans.some(s => \(n) >= s[0] && \(n) < s[1])) return null; const w = R.refs.get(\(n)); const node = w && w.deref(); return node && node.isConnected ? node : null; })()"
+      if let was = refReadings.reading(n, key: refKey!.key) {
+        expectRead = "{ role: \(Self.jsString(was.role)), name: \(Self.jsString(was.name)), ref: \(n) }"
+      }
+    } else if pointed {
       let point = try await point(of: target, in: browser, page: page)
       find = "deepHit(\(point.x), \(point.y))"
       at = point
@@ -693,7 +740,7 @@ extension DewCommands {
         \(Self.pageHelpers)
         \(Self.gateFacts)
         const el = \(find);
-        const want = \(want), held = \(held), expect = \(expectJS);
+        const want = \(want), held = \(held), expect = \(expectJS), expectRead = \(expectRead);
         if (!el) return want === null && !held ? null : { error: held ? 'gone' : 'missing' };
         const option = el.closest('option');
         const select = option ? option.closest('select') : el.closest('select');
@@ -731,6 +778,12 @@ extension DewCommands {
         if (select.matches(':disabled') || pick.matches(':disabled') || select.closest('[inert]') || pick.closest('[inert]')) return { error: 'disabled', label: pick.text.trim() };
         if (pick.hidden || getComputedStyle(pick).display === 'none') return { error: 'hidden', label: pick.text.trim() };
         if (expect && JSON.stringify(gateFacts(el)) !== expect.print) return { error: 'changed' };
+        // A ref: still its node, and still reads as it was given (the role, and the name but for white space).
+        if (expectRead) {
+          const now = \(Self.readingOf), same = a => String(a).replace(/\\s+/g, ' ').trim();
+          if (!el.isConnected || el.closest('select') !== select && el !== select) return { error: 'gone' };
+          if (same(now.role) !== same(expectRead.role) || same(now.name) !== same(expectRead.name)) return { error: 'reads', role: now.role, name: now.name };
+        }
         const changed = !pick.selected;
         if (changed) {
           pick.selected = true;
@@ -757,6 +810,12 @@ extension DewCommands {
     progress.started = true
     if option == nil, result["error"] == nil { await show() }
     switch result["error"] as? String {
+    case "reads":
+      let now = DewRefReading(role: result["role"] as? String ?? "", name: result["name"] as? String ?? "")
+      if let refKey, let refusal = refReadings.check(refKey.ref, key: refKey.key, now: now, tab: Self.shortID(page.id), nothing: "nothing was picked") {
+        throw Failure(refusal)
+      }
+      throw Failure("\(target) changed while waiting, so nothing was picked")
     case "missing": throw Failure("nothing on the page matches \(target)")
     case "gone": throw Failure("\(target) went from the page before it was picked, so nothing was picked")
     case "changed": throw Failure("\(target) changed while waiting, so nothing was picked")
@@ -925,7 +984,20 @@ extension DewCommands {
         let point = try await point(of: into, in: browser, page: page)
         await showTarget(.type, at: point, in: browser, page: page)
         let base: [String: any Sendable] = ["x": point.x, "y": point.y, "button": "left", "clickCount": 1]
-        try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mousePressed"]) { $1 }, progress: progress)
+        if into.hasPrefix("@"), let n = Int(into.dropFirst()) {
+          // A ref is checked last, right before its press (the checks `send` makes come first): still there, reached
+          // at its point, and reading as it did when it was given, so a field the page reused isn't typed into.
+          try await refuseExtensionFrame(atX: point.x, y: point.y, in: browser)
+          try await startSettleWatch(progress)
+          try await checkRefReading(n, at: point, page: page, browser: browser)
+          try Task.checkCancellation()
+          try refuseUnderErrorCard(browser)
+          progress.started = true
+          try refuseMovedPage(browser)
+          _ = try await browser.devToolsMethod("Input.dispatchMouseEvent", params: base.merging(["type": "mousePressed"]) { $1 })
+        } else {
+          try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mousePressed"]) { $1 }, progress: progress)
+        }
         try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mouseReleased"]) { $1 }, progress: progress)
       } else {
         await showTarget(.type, focus: true, in: browser, page: page)
