@@ -35,10 +35,7 @@ final class AskDewPanel: NSView {
     composer = ChatFieldBox(app: app)
     super.init(frame: .zero)
     wantsLayer = true
-    close.action = { [weak app] in
-      app?.rightPanel.showing = false
-      app?.refreshDisplayedTabs()
-    }
+    close.action = { [weak app] in app?.closeSideViewToHome() }
     // Design exception T1: the right panel's title, 17 pt bold, shared with Downloads and Extensions; the three move to
     // the ladder together
     SidePanelHeader.trackTitle(title)

@@ -9,7 +9,7 @@ import DewCore
 extension UISuites {
   func addDownloadsPanelTests(_ s: E2ESuite) {
     s.test("downloads panel: Clear all shows once a download is done and leaves a running one; a finished PDF's row opens it in Dew; "
-           + "its ✕, and Extensions', close the panel, which opens next on the side home", timeout: 60, requires: [.shellDriver]) { ctx in
+           + "its ✕, and Extensions' and Ask Dew's, close the panel, which opens next on the side home", timeout: 60, requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let panel = app.rightPanel
@@ -145,8 +145,27 @@ extension UISuites {
         try await ctx.waitUntil("Extensions, straight from its command", timeout: 3) { panel.showing && panel.sideViewType == .extensions }
       }
 
+      try await ctx.step("Ask Dew's ✕ does the same; Ask Dew opened straight from its command still shows Ask Dew") {
+        panel.showing = false
+        app.toggleSideView(.assistant)
+        // Dew Agent's chat header, or Ask Dew's own panel in a build without Dew Agent.
+        var anchor = ""
+        try await ctx.waitUntil("Ask Dew's ✕ on screen", timeout: 5) {
+          anchor = ["dewAgent.chat.close", "askDew.close"].first { E2EViewFrames.frame($0, in: w) != nil } ?? ""
+          return !anchor.isEmpty
+        }
+        let close = anchor
+        try await closesToHome(close, "Ask Dew") {
+          panel.sideViewType == .assistant && E2EViewFrames.taggedView(close, in: w)?.isHiddenOrHasHiddenAncestor == false
+        }
+        panel.showing = false
+        app.toggleSideView(.assistant)
+        try await ctx.waitUntil("Ask Dew, straight from its command", timeout: 3) { panel.showing && panel.sideViewType == .assistant }
+        panel.showing = false
+      }
+
       // Last: in a 2x run it moves the window to the host's Retina screen.
-      try await ctx.step("the ✕ (Downloads, Extensions) and Back (Ask Dew without Dew Agent) centred on the title in the right panel's "
+      try await ctx.step("the ✕ (Downloads, Extensions, Ask Dew without Dew Agent) centred on the title in the right panel's "
                          + "headers at 200, 300 and 420 pt") {
         // A finished one again, so Downloads shows Clear all on Back's line.
         app.downloads.start(text)
@@ -179,8 +198,7 @@ extension UISuites {
     /// The shown header's ✕ or Back, its title (the label beside it reading `title`) and the controls on the title's
     /// line (Downloads' Clear all, Extensions' "+"), in the window: each one's middle, up from the window's bottom.
     func centres(_ title: String) -> BackCentres? {
-      let backs: [(NSView, CGFloat)] = UIScenarios.views(of: DewAgentBackButton.self, in: w.contentView).map { ($0, $0.visualMiddle) }
-        + UIScenarios.views(of: DewCloseButton.self, in: w.contentView).map { ($0, DewCloseButton.side / 2) }
+      let backs: [(NSView, CGFloat)] = UIScenarios.views(of: DewCloseButton.self, in: w.contentView).map { ($0, DewCloseButton.side / 2) }
       for (back, backMiddle) in backs where !back.isHiddenOrHasHiddenAncestor && back.bounds.width > 0 {
         guard let host = back.superview,
               let label = host.subviews.compactMap({ $0 as? NSTextField }).first(where: { $0.stringValue == title && !$0.isHidden })
@@ -226,11 +244,10 @@ extension UISuites {
         let closes = found.backView is DewCloseButton
         ctx.expect(closes, "\(name): a ✕ at the title's start")
         closeInsets[name] = found.backView.convert(found.backView.bounds, to: nil).minX - found.panel.minX
-        if closes || (found.backView as? DewAgentBackButton)?.chevronOnly == true {
+        if closes {
           ctx.expect(found.backView.bounds.height >= SidePanelHeader.listIconsHeight && found.backView.bounds.width >= SidePanelHeader.listIconsHeight,
                      "\(name): its target no smaller than the header's icon buttons", "\(found.backView.bounds.size)")
-          let label = closes ? "Close" : "Back"
-          ctx.expect(found.backView.accessibilityLabel() == label, "\(name): \"\(label)\" to VoiceOver")
+          ctx.expect(found.backView.accessibilityLabel() == "Close", "\(name): \"Close\" to VoiceOver")
         }
         ctx.log("back-centred-\(name)-\(Int(width))-\(look): panel \(found.panel), Back's line \(found.back), the title's \(found.title), "
                 + "others \(found.others.map { "\($0.0) \($0.1)" }), title frame \(found.titleFrame), Back frame "
