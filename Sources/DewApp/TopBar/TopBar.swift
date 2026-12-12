@@ -714,6 +714,7 @@ final class TopBar: NSView {
   /// size the root lays the shell out with): the side card is clamped there to what the window leaves past the docked
   /// sidebar and the handle, so a narrow window has no split screen in either.
   private func readSplit() -> Bool {
+    guard app.rightPanel.showing, !app.rightPanel.showHover else { return false }
     let geometry = ShellGeometry(ShellGeometry.Input.rootShell(app, size: superview?.bounds.size ?? .zero))
     return geometry.sideCard != nil && !geometry.input.rightPanelOverlay
   }

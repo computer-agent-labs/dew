@@ -757,7 +757,7 @@ extension UISuites {
       ctx.expect(behind, "behind the SVG page is its colour")
     }
 
-    s.test("lag: the split divider follows the pointer: the pages are resized with each drag step and stop with the pointer", timeout: 180,
+    s.test("lag: the split divider follows the pointer: both pages stay covered and fit on release", timeout: 180,
            requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -792,8 +792,10 @@ extension UISuites {
         ctx.expect(abs(app.rightPanel.width - widthBefore) > 40, "the drag resized the split", String(format: "%.0f → %.0f", widthBefore, app.rightPanel.width))
         ctx.expect(tail < 60, "the pages stop changing with the pointer (no spring after the last step)", String(format: "%.0f ms", tail))
         ctx.expect(mainProbe.worstGap <= 0.5 && sideProbe.worstGap <= 0.5, "both pages cover their cards on every frame")
-        ctx.expect(mainProbe.overhangs == 0 && sideProbe.overhangs == 0, "both pages are their cards' size at every step (nothing animates: no page held larger)",
-                   "\(mainProbe.overhangs) / \(sideProbe.overhangs) passes")
+        ctx.expect(mainProbe.cardSteps > 1 && sideProbe.cardSteps > 1, "both cards follow the pointer while dragging")
+        ctx.expect(mainProbe.resizes <= 3 && sideProbe.resizes <= 3, "an 80 pt drag fits within one live resize reserve",
+                   "\(mainProbe.resizes) / \(sideProbe.resizes) resizes")
+        ctx.expect((w as? MainWindow)?.isResizingDivider == false, "release ends live divider resizing")
         ctx.expect(LagPage.fits(main.view) && LagPage.fits(side), "settled, both pages are their cards' size", "\(LagPage.describe(main.view)); \(LagPage.describe(side))")
         mainProbe.reset(); sideProbe.reset()
       }

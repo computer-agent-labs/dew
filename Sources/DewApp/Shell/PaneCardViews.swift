@@ -736,7 +736,10 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     // A spring's last frames wobble within half a point of its end: the page fits the end (each sub-point refit was a
     // page resize, several per sidebar toggle).
     let atTarget = targetSize.map { abs($0.width - bounds.width) < 0.5 && abs($0.height - bounds.height) < 0.5 } ?? true
-    let wobble = !settled && holdsThroughAnimation && !inLiveResize && targetSize != nil && atTarget
+    let main = window as? MainWindow
+    let divider = main?.isResizingDivider == true
+    let live = inLiveResize || divider
+    let wobble = !settled && holdsThroughAnimation && !live && targetSize != nil && atTarget
     let exact = pageSize(in: bounds.size)
     let fit = wobble ? pageSize(in: targetSize ?? bounds.size) : exact
     let current = attachedFresh ? fit : page.frame.size
@@ -747,9 +750,11 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       // takes the size it ends at from the first step, and only the clip moves. Resized at each step, it held the window's
       // frames until it had drawn at every size.
       size = grown
-    } else if !settled, inLiveResize {
+    } else if !settled, live {
+      if divider { main?.onDividerRelease(self) { $0.placePage() } }
       let held = heldSize ?? current
-      let ahead = CGSize(width: fit.width + Self.liveResizeSlack, height: fit.height + Self.liveResizeSlack)
+      // Divider drags only change width. Extra height would move bottom-anchored controls out of sight.
+      let ahead = CGSize(width: fit.width + Self.liveResizeSlack, height: fit.height + (inLiveResize ? Self.liveResizeSlack : 0))
       let recent = ProcessInfo.processInfo.systemUptime - lastResize < Self.liveResizeInterval
       if fit.width > held.width || fit.height > held.height {
         // The window outgrew it (the card would show a strip it doesn't cover): at once, ahead of the window both ways.
@@ -809,8 +814,8 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       // fits once its container has stood still (0.4 s for shell animations, 0.6 s for a pointer drag live resize or
       // sign-in window growth, 0.065 s for a system-animated window tile whose `viewDidEndLiveResize` lags ~350 ms).
       settleTimer?.invalidate()
-      let longLiveResize = pointerLiveResize || (window as? MainWindow)?.growthContentSize != nil
-      let delay = Self.settleDelay(inLiveResize: inLiveResize, usesLongLiveResizeSettle: longLiveResize)
+      let longLiveResize = divider || pointerLiveResize || main?.growthContentSize != nil
+      let delay = Self.settleDelay(inLiveResize: live, usesLongLiveResizeSettle: longLiveResize)
       let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
         MainActor.assumeIsolated { self?.placePage(settled: true) }
       }

@@ -139,7 +139,9 @@ final class WorkspaceSwipeView: NSView {
     viewport.frame = bounds
     strip.frame = viewport.bounds
     CATransaction.commit()
-    if !inLiveResize, previewsNeedSize {
+    if let main = window as? MainWindow, main.isResizingDivider, previewsNeedSize {
+      main.onDividerRelease(self) { $0.schedulePreviewResize() }
+    } else if !inLiveResize, previewsNeedSize {
       previewResize?.cancel()
       previewResize = nil
       // A new height shows a different number of pages.
@@ -150,6 +152,10 @@ final class WorkspaceSwipeView: NSView {
 
   override func viewDidEndLiveResize() {
     super.viewDidEndLiveResize()
+    schedulePreviewResize()
+  }
+
+  private func schedulePreviewResize() {
     guard previewsNeedSize else { return }
     previewResize?.cancel()
     let work = DispatchWorkItem { [weak self] in

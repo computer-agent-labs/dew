@@ -123,6 +123,7 @@ final class SidebarDivider: NSView {
   private func scheduleLiveResizeWidth(_ width: CGFloat) {
     pendingLiveResizeWidth = aligned(width)
     if resizeLink == nil {
+      (window as? MainWindow)?.setDividerResize(true)
       let link = displayLink(target: self, selector: #selector(applyDragFrame))
       link.add(to: .main, forMode: .common)
       resizeLink = link
@@ -138,6 +139,7 @@ final class SidebarDivider: NSView {
   }
 
   private func endDrag() {
+    if resizeLink != nil { (window as? MainWindow)?.setDividerResize(false) }
     resizeLink?.invalidate()
     resizeLink = nil
     pendingLiveResizeWidth = nil
@@ -235,13 +237,17 @@ final class SidebarDivider: NSView {
     if window != nil {
       updateTrackingAreas()
     } else {
-      if dragStart != nil {
-        endDrag()
-        app.sidebar.liveResizeWidth = nil
-      }
       hoverIntent.reset()
       setShowPill(false, animation: nil)
     }
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow !== window, dragStart != nil {
+      endDrag()
+      app.sidebar.liveResizeWidth = nil
+    }
+    super.viewWillMove(toWindow: newWindow)
   }
 
   override func updateTrackingAreas() {

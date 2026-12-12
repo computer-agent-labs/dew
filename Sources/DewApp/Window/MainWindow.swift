@@ -26,11 +26,38 @@ final class MainWindow: StaysClosedWindow {
   /// one resize comes inside a step, where the window waits for it to draw (before one, it showed blank for a frame).
   var growthStartSize: CGSize?
 
+  // MARK: Live resizing inside the window
+
+  /// AppKit only reports live resizing of the window itself. Both dividers need the same page sizing
+  /// policy and a definite end, even when the final pointer sample doesn't change the layout.
+  var isResizingDivider: Bool { cursorRectsHolds.contains(.divider) }
+  private var dividerSettlers: [ObjectIdentifier: () -> Void] = [:]
+
+  func setDividerResize(_ active: Bool) {
+    guard active != isResizingDivider else { return }
+    setCursorRectsHold(.divider, active)
+    guard !active else { return }
+    let settlers = dividerSettlers
+    dividerSettlers.removeAll()
+    for settle in settlers.values { settle() }
+    if dragRegionsStale { scheduleDragRegionFlush() }
+  }
+
+  /// Only views that deferred work need a final pass. Keep at most one per view through the drag.
+  func onDividerRelease<View: NSView>(_ view: View, perform: @escaping (View) -> Void) {
+    let id = ObjectIdentifier(view)
+    guard dividerSettlers[id] == nil else { return }
+    dividerSettlers[id] = { [weak self, weak view] in
+      guard let self, let view, view.window === self else { return }
+      perform(view)
+    }
+  }
+
   // MARK: Cursor rects through a shell motion
 
   /// What holds the window's cursor rects (AppKit's switch is one bit: one owner keeps it, so a motion's hold ending can't
   /// turn them back on in the middle of a page drag).
-  enum CursorRectsHold: Hashable { case motion, drag, strip, stripDrag }
+  enum CursorRectsHold: Hashable { case motion, drag, strip, stripDrag, divider }
 
   /// Turns `reason`'s hold on or off: cursor rects go off with the first hold (if they were on) and come back, rebuilt once,
   /// with the last.
@@ -196,7 +223,7 @@ final class MainWindow: StaysClosedWindow {
   private(set) static var dragRegionRebuilds = 0
   private(set) static var dragRegionRebuildsAtOnce = 0
   private var dragRegionHoldReleased = false
-  private var holdsDragRegions: Bool { (isShellMoving && !dragRegionHoldReleased) || sheetHoldsDragRegions }
+  private var holdsDragRegions: Bool { (isShellMoving && !dragRegionHoldReleased) || sheetHoldsDragRegions || isResizingDivider }
 
   /// The Workspaces sheet is up over the window: its drag regions are rebuilt when it goes, not on each frame its strip
   /// scrolls. Each rebuild asks the root view whether it takes the keyboard; rebuilt each frame, they took about a

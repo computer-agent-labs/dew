@@ -153,6 +153,7 @@ final class SplitHandle: NSView {
     if !dragMoved {
       guard abs(event.locationInWindow.x - start.x) >= Self.clickSlop else { return }
       dragMoved = true
+      (window as? MainWindow)?.setDividerResize(true)
     }
     // The panel follows the pointer: no animation, and none of the root's implicit ones (a spring on every drag event
     // re-laid out the window and resized both pages on each of its frames), but for crossing the minimum, which the root
@@ -166,7 +167,8 @@ final class SplitHandle: NSView {
   /// panel's width is saved (`RightPanelState` holds what a drag would save until it ends; SplitHandleView's onDisappear).
   override func viewWillMove(toWindow newWindow: NSWindow?) {
     super.viewWillMove(toWindow: newWindow)
-    guard newWindow == nil, dragStart != nil else { return }
+    guard newWindow !== window, dragStart != nil else { return }
+    if dragMoved { (window as? MainWindow)?.setDividerResize(false) }
     dragStart = nil
     dragMoved = false
     app.rightPanel.endDividerDrag()
@@ -175,6 +177,7 @@ final class SplitHandle: NSView {
   // Pointer action: split-resize
   override func mouseUp(with event: NSEvent) {
     guard dragStart != nil else { return }
+    if dragMoved { (window as? MainWindow)?.setDividerResize(false) }
     dragStart = nil
     dragMoved = false
     update(animated: false)

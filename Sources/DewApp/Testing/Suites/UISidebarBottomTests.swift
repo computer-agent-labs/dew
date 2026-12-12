@@ -37,7 +37,7 @@ extension UISuites {
       let t = try await ctx.workspace(d, "Address", tree: [("Example", [])], urls: [try ctx.fixture("/nav/b.html")])
       try await ctx.env.ensureForeground(w)
       try await ctx.clickRow(d, w, t["Example"])
-      _ = try await ctx.readyBrowser(d, w, t["Example"])
+      let browser = try await ctx.readyBrowser(d, w, t["Example"])
       app.setLeftPanel(showing: true, floating: false)
       app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth
       @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
@@ -84,10 +84,22 @@ extension UISuites {
         let direction: CGFloat = position == .right ? 1 : -1
         let from = NSPoint(x: divider.midX + direction * 2, y: divider.midY)
         let to = NSPoint(x: from.x + direction * 120, y: from.y)
+        let probe = PageFrameProbe(page: browser.view)
+        probe.start()
+        let regions = MainWindow.dragRegionRebuilds
         var widths: [CGFloat] = []
         await E2EInput.drag(from: from, to: to, in: w, duration: 0.8, hz: 240, holdAtEnd: 0, easing: .linear) { _, _ in
           if let width = app.sidebar.liveResizeWidth, widths.last != width { widths.append(width) }
         }
+        let rebuilt = MainWindow.dragRegionRebuilds - regions
+        let released = ProcessInfo.processInfo.systemUptime
+        await ctx.sleep(0.7)
+        probe.stop()
+        ctx.log("Sidebar \(position.rawValue) card steps \(probe.cardSteps), page resizes \(probe.resizes), drag region rebuilds \(rebuilt)")
+        ctx.expect(probe.cardSteps > 1 && probe.resizes <= 3, "the edge moves while the page uses its live resize reserve")
+        ctx.expect(probe.worstGap <= 0.5 && LagPage.fits(browser.view), "the page covers the card and fits on release", LagPage.describe(browser.view))
+        ctx.expect(probe.lastChange - released < 0.06, "the page fits immediately on release")
+        ctx.expect((w as? MainWindow)?.isResizingDivider == false, "the drag ends")
         let reversals = zip(widths, widths.dropFirst()).filter { $0 < $1 }.count
         let fractional = widths.filter { abs($0 * w.backingScaleFactor - ($0 * w.backingScaleFactor).rounded()) > 0.001 }.count
         ctx.log("Resize \(position.rawValue) distinct widths \(widths.count), off pixel grid \(fractional), reversals \(reversals)")
