@@ -13,7 +13,7 @@ protocol ExtensionsListHoverable: NSView {
 }
 
 /// The right panel's "Extensions" (Extensions/Views/ExtensionsManager.swift's `ExtensionsManager`, ⌥E): the header
-/// (‹ Back · Extensions ⓘ · +), the info nudge, Passwords and the ad blocker on the grids' first two columns, then the drop
+/// (‹ · Extensions ⓘ · +), the info nudge, Passwords and the ad blocker on the grids' first two columns, then the drop
 /// zones "Active everywhere" / "Active in <workspace>" / "Disabled" with draggable tiles about three a row, their pins
 /// and menus. "+" opens a menu: the Chrome Web Store, or Load unpacked…. With nothing installed (once the engine has
 /// listed), a line and the Web Store take the sections' place. 15 pt in, 10 pt apart; the nudge comes and goes on an
@@ -274,7 +274,7 @@ final class ExtensionsManager: NSView {
 
   // MARK: Header
 
-  /// Downloads' and Ask Dew's header (`SidePanelHeader.headerRows`): ‹ Back (`DewAgentBackButton`) 15 pt in; on the
+  /// Downloads' and Ask Dew's header (`SidePanelHeader.headerRows`): ‹, Back (`DewAgentBackButton`, the chevron alone) 15 pt in; on the
   /// right Ask Dew's "+" (15 pt medium, "Add extensions"), a menu of the Chrome Web Store and, under a divider, Load
   /// unpacked; the title (the panel title's font, one line) centred on the panel, 15 pt down, and 6 pt after it
   /// Ask Dew's ⓘ toggle (15 pt; the information blue filled while open or hovered, else secondary at 70 %).
@@ -287,7 +287,7 @@ final class ExtensionsManager: NSView {
     /// The animation the next ⓘ change happens under (a click on it springs; a hover doesn't).
     var infoAnimation: Animation?
     private let app: AppState
-    private let backButton = DewAgentBackButton()
+    private let backButton = DewAgentBackButton(chevronOnly: true)
     private let plus = ModalGlyphButton(symbol: "plus", pointSize: 15, weight: .medium, color: .labelColor)
     // Design exception T1: the right panel's title, 17 pt bold, shared with Ask Dew and Downloads; one line, as theirs.
     private let title = Label(labelWithString: "Extensions")
@@ -302,6 +302,7 @@ final class ExtensionsManager: NSView {
       title.textColor = .labelColor
       title.lineBreakMode = .byTruncatingTail
       backButton.action = { [weak self] in self?.back?() }
+      backButton.setTip(app, "Back")
       ViewAnchors.tag(backButton, "extensions.back")
       plus.setTip(app, "Add extensions")
       plus.action = { [weak self] in self?.openAdd() }
@@ -332,10 +333,11 @@ final class ExtensionsManager: NSView {
       Menus.menu(addItems).popUp(positioning: nil, at: CGPoint(x: 0, y: plus.bounds.maxY + 2), in: plus)
     }
 
-    /// The title's room: the panel less Back's and "+"'s sides (the wider, mirrored), the ⓘ and their gaps.
+    /// The title's room: the panel less Back's and "+"'s sides (the wider, mirrored) and their 8 pt gaps, and the ⓘ and
+    /// its 6 pt on both sides: the title is centred on the panel with the ⓘ after it, so the ⓘ keeps its 8 pt from "+".
     private func titleRoom(_ width: CGFloat) -> CGFloat {
       let side = max(backButton.fittingSize.width, plus.glyphSize.width)
-      return max(0, width - 2 - 2 * (15 + side + 8) - 6 - infoButton.glyphSize.width)
+      return max(0, width - 2 - 2 * (15 + side + 8) - 2 * (6 + infoButton.glyphSize.width))
     }
 
     private func rows(_ width: CGFloat) -> (height: CGFloat, buttonsTop: CGFloat, titleTop: CGFloat, titleLine: CGFloat) {
@@ -380,14 +382,16 @@ final class ExtensionsManager: NSView {
     override func layout() {
       super.layout()
       let scale = window?.backingScaleFactor ?? 2
-      // Downloads' header (`DownloadsSide.layout`): 1 pt in, Back 15 pt in on the buttons' row, "+" mirroring it.
+      // Downloads' header (`DownloadsSide.layout`): 1 pt in, Back's chevron 15 pt in, "+" mirroring it, the ink of both on
+      // the middle of the title's capitals (`SidePanelHeader.centreLine`).
       let inner = bounds.insetBy(dx: 1, dy: 1)
       let head = rows(bounds.width)
       let b = backButton.fittingSize
-      let backY = (inner.minY + head.buttonsTop + 3).rounded()
-      backButton.frame = CGRect(x: inner.minX + 15, y: backY, width: b.width, height: b.height)
+      let centreLine = SidePanelHeader.centreLine(of: title, titleTop: inner.minY + head.titleTop)
+      backButton.frame = CGRect(x: inner.minX + 15 - backButton.chevronInset,
+                                y: SidePanelHeader.top(middle: backButton.visualMiddle, on: centreLine, scale: scale), width: b.width, height: b.height)
       let p = plus.glyphSize
-      plus.frame = CGRect(x: inner.maxX - 15 - p.width, y: Pixel.round(backY + (b.height - p.height) / 2, scale: scale), width: p.width,
+      plus.frame = CGRect(x: inner.maxX - 15 - p.width, y: SidePanelHeader.top(middle: plus.inkMiddle, on: centreLine, scale: scale), width: p.width,
                           height: p.height)
       let lit = showInfo || infoHovered
       infoButton.show(symbol: "questionmark.circle\(lit ? ".fill" : "")", color: lit ? .information : NSColor.secondaryLabelColor.opacity(0.7),
