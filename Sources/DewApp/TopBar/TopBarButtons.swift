@@ -150,7 +150,10 @@ enum BarButtons {
     case .focusMode:
       return DewToolTip("\(app.focus.focusMode ? "Leave" : "Enter") focus mode",
                         shortcut: app.focus.focusMode ? app.keycaps(Shortcut(.escape, .command)) : app.keycaps(.focusMode))
-    case .splitScreen: return DewToolTip(panelTitle(app), shortcut: app.keycaps(.toggleRightPanel))
+    case .splitScreen:
+      // The panel shortcut can close or restore chat. Advertise it only when it targets a side page.
+      let page = sidePageOpen(app) || (!app.rightPanel.isShowingOrOpening && app.currentWorkspace?.secondaryTab != nil)
+      return DewToolTip(panelTitle(app), shortcut: page ? app.keycaps(.toggleRightPanel) : [])
     case .downloads:
       let showing = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
       return DewToolTip(showing ? "Hide downloads" : "Show downloads")

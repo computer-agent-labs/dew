@@ -7,6 +7,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class DewBrowser;
 
+/// Limit total clipping between Chromium's viewport and the visible card during a divider drag.
+static const CGFloat DewDividerMaxOverhang = 10;
+
 typedef NS_ENUM(NSInteger, DewPageWidthFitReading) {
   DewPageWidthFitReadingUnavailable,
   DewPageWidthFitReadingLocked,
@@ -302,10 +305,10 @@ NS_SWIFT_UI_ACTOR
                        onReady:(nullable void (^)(void))onReady
     NS_SWIFT_NAME(setDividerResize(_:for:onReady:));
 
-/// Whether `view`'s `DewBrowser` can accept a divider-resize shrink now (no Chromium resize in flight and cadence
-/// elapsed); YES for non-`DewBrowser` views. When NO, records a pending update so `onReady` runs once ready.
-+ (BOOL)canApplyDividerResizeForHostView:(NSView*)view
-    NS_SWIFT_NAME(canApplyDividerResize(for:));
+/// Whether `view`'s `DewBrowser` can accept a divider-resize shrink now (ready for a frame or at the clipping
+/// limit); YES for non-`DewBrowser` views. When NO, records a pending update so `onReady` runs once ready.
++ (BOOL)canApplyDividerResizeForHostView:(NSView*)view size:(NSSize)size
+    NS_SWIFT_NAME(canApplyDividerResize(for:size:));
 
 /// Visible pages render at full rate; hidden ones report document.hidden and are throttled.
 - (void)setVisible:(BOOL)visible;

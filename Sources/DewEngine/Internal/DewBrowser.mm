@@ -80,7 +80,7 @@ static const bool kKeySearchOnHide = getenv("DEW_ENGINE_KEY_SEARCH_ON_HIDE") != 
 // (`-[DewHostView resizeSubviewsWithOldSize:]`).
 static const bool kPageResizeInLayout = getenv("DEW_PAGE_RESIZE_IN_LAYOUT") != nullptr;
 // Live divider resize (sidebar and Side Page dividers): exact Chromium geometry synchronized to rendered frames
-// (`DEW_MSG_RESIZE_ACK`), with a 60 Hz ceiling and adaptive breathing room when a heavy page renders slowly.
+// (`DEW_MSG_RESIZE_ACK`), with a 60 Hz target and adaptive breathing room when a heavy page renders slowly.
 static constexpr double kDividerResizeMinInterval = 0.016;
 static constexpr double kDividerResizeAckTimeout = 0.12;
 static constexpr double kDividerResizeMaxCooldown = 0.045;
@@ -3381,12 +3381,12 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
   return YES;
 }
 
-+ (BOOL)canApplyDividerResizeForHostView:(NSView*)view {
++ (BOOL)canApplyDividerResizeForHostView:(NSView*)view size:(NSSize)size {
   if (![view isKindOfClass:DewHostView.class]) {
     return YES;
   }
   DewBrowser* owner = ((DewHostView*)view).owner;
-  return owner ? [owner canApplyDividerResize] : YES;
+  return owner ? [owner canApplyDividerResizeTo:size] : YES;
 }
 
 - (void)cancelDividerResizeTimer {
@@ -3404,8 +3404,14 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
   return fabs(size.width - _lastSyncedHostSize.width) >= 0.01 || fabs(size.height - _lastSyncedHostSize.height) >= 0.01;
 }
 
-- (BOOL)dividerResizeGated {
+- (BOOL)dividerResizeGatedForSize:(NSSize)size {
   if (!_dividerResizeActive || kPageResizeInLayout || _autoResize || _foreignWindow) {
+    return NO;
+  }
+  // A host-only resize must not start a fresh clipping allowance while the renderer is still behind.
+  // A forced fit starts a new sequence, so a late acknowledgement cannot release the newer frame.
+  if (_lastSyncedHostSize.width - size.width >= DewDividerMaxOverhang ||
+      _lastSyncedHostSize.height - size.height >= DewDividerMaxOverhang) {
     return NO;
   }
   return _dividerResizeInFlight || DewUptime() < _dividerResizeNextAllowed;
@@ -3497,8 +3503,8 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
   return _dividerResizeActive;
 }
 
-- (BOOL)canApplyDividerResize {
-  if (![self dividerResizeGated]) {
+- (BOOL)canApplyDividerResizeTo:(NSSize)size {
+  if (![self dividerResizeGatedForSize:size]) {
     return YES;
   }
   _dividerResizePending = YES;
@@ -3610,7 +3616,7 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
                              frameInScreen.size.height + _insets.top + _insets.bottom);
   NSRect containerFrame = NSMakeRect(-_insets.left, -_insets.bottom, size.width + _insets.left + _insets.right,
                                      size.height + _insets.top + _insets.bottom);
-  if (_dividerResizeActive && [self dividerResizeGated] && !NSEqualSizes(frameInScreen.size, _lastGhostFrame.size)) {
+  if (_dividerResizeActive && [self dividerResizeGatedForSize:size] && !NSEqualSizes(frameInScreen.size, _lastGhostFrame.size)) {
     _dividerResizePending = YES;
     [self armDividerResizeCooldownIfNeeded];
     return;
@@ -3700,7 +3706,7 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
         [[self renderWidgetView].inputContext invalidateCharacterCoordinates];
         return;
       }
-    } else if ([self dividerResizeGated]) {
+    } else if ([self dividerResizeGatedForSize:_hostView.bounds.size]) {
       _dividerResizePending = YES;
       [self armDividerResizeCooldownIfNeeded];
       return;

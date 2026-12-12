@@ -265,7 +265,7 @@ final class TopBar: NSView {
       },
       ToolTip(on: splitScreen, app: app) { [weak app] in
         guard let app else { return [] }
-        return [DewToolTip(BarButtons.panelTitle(app), shortcut: app.keycaps(.toggleRightPanel))]
+        return [BarButtons.toolTip(.splitScreen, app: app)]
       },
     ]
     // The left segment's two (the toggle and its Ask Dew) first.
@@ -751,7 +751,7 @@ final class TopBar: NSView {
     let pill = TitlePill(app: app, side: true)
     pill.onMinimumWidthChange = { [weak self] in self?.needsLayout = true }
     pill.isHidden = true
-    mainSegment.insertControl(pill, positioned: .below, relativeTo: rightCluster)
+    mainSegment.insertControl(pill, positioned: .above, relativeTo: rightChrome)
     sidePill = pill
     return pill
   }

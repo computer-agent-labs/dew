@@ -231,6 +231,11 @@ extension UISuites {
 
       // The right sidebar and open Side Page have separate resize edges.
       app.setLeftPanel(showing: true, floating: false)
+      app.setBoolPreference(.addressBarInSidebar, true)
+      try await ctx.waitUntil("the sidebar hosts the address before the split", timeout: 4) {
+        guard let column = E2EViewFrames.frame("sidebar", in: w), let address = button("titleArea") else { return false }
+        return column.contains(address)
+      }
       let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
                                                        displayInSideView: true), "side page")
       try await ctx.waitUntil("the Side Page opens and loads", timeout: 10) {
@@ -247,7 +252,6 @@ extension UISuites {
       ctx.expect(app.rightPanel.width > splitWidth + 40 && app.layout.savedLeftPanelWidth == sidebarWidth,
                  "dragging between pages resizes the split alone")
       ctx.capture(w, "sidebar-split-right")
-      app.setBoolPreference(.addressBarInSidebar, true)
       let main = try ctx.unwrap(app.mainPaneTab, "main tab")
       for target in [main, side] {
         workspace.liveState.focusedOn = target === main ? .primary : .secondary
@@ -264,6 +268,13 @@ extension UISuites {
         await ctx.sleep(0.3)
         ctx.capture(w, target === main ? "sidebar-dual-main" : "sidebar-dual-side")
       }
+      let address = try ctx.unwrap(button("side.titleArea"), "side address")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "commands")
+      await E2EInput.click(at: CGPoint(x: address.midX, y: address.midY), in: w)
+      try await ctx.waitUntil("the side address receives clicks above the window drag area", timeout: 3) {
+        commands.e2eIsCommandBarOpen
+      }
+      E2ECommandDriver.system?.env.modals.dismiss()
       app.setBoolPreference(.addressBarInSidebar, false)
       try await ctx.waitUntil("the extra address is removed", timeout: 4) {
         E2EViewFrames.frame("sidebar.address.titleBar", in: w) == nil

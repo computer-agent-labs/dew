@@ -188,10 +188,47 @@ extension UISuites {
         app.focus.focusMode && !app.layout.showLeftPanel && !app.chrome.topBarShowing && frame("topbar.titleArea") == nil
       }
       ctx.capture(w, "sidebar-collapsed")
+      app.layout.showingExtensionPopover = true
+      ctx.expect(app.chrome.topBarShowing, "an extension popover holds the revealed bar in Focus")
+      app.layout.showingExtensionPopover = false
+      app.layout.pointHoldsTopBar = true
+      ctx.expect(app.chrome.topBarShowing, "an agent pointing to the bar keeps it visible")
+      app.layout.pointHoldsTopBar = false
+      ctx.expect(!app.chrome.topBarShowing, "Focus hides the bar after its last hold")
       env.run(.toggleLeftPanel)
       try await ctx.waitUntil("toggle restores the docked address", timeout: 5) {
         !app.focus.focusMode && app.showsSidebarAddress && frame("topbar.titleArea") != nil
       }
+      let savedWidth = app.layout.savedLeftPanelWidth
+      for drag in [false, true] {
+        let grip = try await ctx.visibleControl("sidebar.divider", in: w, "sidebar divider")
+        let from = CGPoint(x: grip.midX - 2, y: grip.midY)
+        if drag {
+          await E2EInput.drag(from: from, to: CGPoint(x: 120, y: from.y), in: w, duration: 0.35)
+        } else {
+          await E2EInput.click(at: from, in: w, clickCount: 2)
+        }
+        await E2EInput.hover(to: CGPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
+        try await ctx.waitUntil("divider collapse enters Focus and hides the bar", timeout: 5) {
+          app.focus.focusMode && !app.layout.showLeftPanel && !app.chrome.topBarShowing && app.sidebar.liveResizeWidth == nil
+        }
+        env.run(.toggleLeftPanel)
+        try await ctx.waitUntil("one toggle restores the previous dock width", timeout: 5) {
+          app.showsSidebarAddress && frame("sidebar").map { abs($0.width - savedWidth) < 1 } == true
+        }
+      }
+      let wide = w.frame
+      ctx.onCleanup { w.setFrame(wide, display: true) }
+      w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 900, height: wide.height), display: true)
+      try await ctx.waitUntil("a narrow window restores docked navigation when the sidebar floats", timeout: 5) {
+        app.layout.isSmallWindow && app.chrome.topBarShowing && frame("topbar.back") != nil
+          && ShellGeometry.Input.shell(of: app, windowSize: w.frame.size).topBarDocked
+      }
+      app.setBoolPreference(.enableAutoHideTopbar, true)
+      try await ctx.waitUntil("auto-hide still works in a narrow window", timeout: 5) { !app.chrome.topBarShowing }
+      app.setBoolPreference(.enableAutoHideTopbar, false)
+      w.setFrame(wide, display: true)
+      try await ctx.waitUntil("widening restores the sidebar address", timeout: 5) { app.showsSidebarAddress }
       app.setBoolPreference(.addressBarInSidebar, false)
       try await ctx.waitUntil("choosing the top bar restores it and Focus", timeout: 5) {
         (frame("topbar.titleBar")?.width ?? 0) > Metrics.sidebarDefaultWidth && frame("topbar.focusMode") != nil

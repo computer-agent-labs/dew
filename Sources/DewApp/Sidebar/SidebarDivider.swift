@@ -296,7 +296,7 @@ final class SidebarDivider: NSView {
   override func mouseDown(with event: NSEvent) {
     // Pointer action: sidebar-resize
     if event.clickCount == 2 {
-      withAppAnimation(.fastSnap) { app.layout.showLeftPanel.toggle() }
+      if !app.toggleSidebarFocusIfNeeded() { withAppAnimation(.fastSnap) { app.layout.showLeftPanel.toggle() } }
       return
     }
     dragStart = (app.layout.savedLeftPanelWidth, event.locationInWindow.x)
@@ -344,7 +344,9 @@ final class SidebarDivider: NSView {
     paint(animation: .interactiveSpring())
     fade(animation: .interactiveSpring())
     // Only spring back from a rubber-banded edge. A normal release should stop at the pointer.
-    if proposed < Metrics.sidebarMinWidth || proposed > Metrics.sidebarMaxWidth {
+    if width == 0, !app.focus.focusMode, app.toggleSidebarFocusIfNeeded() {
+      app.sidebar.liveResizeWidth = nil
+    } else if proposed < Metrics.sidebarMinWidth || proposed > Metrics.sidebarMaxWidth {
       withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
         app.sidebar.liveResizeWidth = nil
         app.layout.leftPanelWidth = width

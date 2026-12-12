@@ -536,7 +536,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   static let dividerFallbackSettleInterval: TimeInterval = 0.05
   /// Maximum clipped overhang (points) while shrinking during a divider drag before forcing an exact fit, so
   /// right-aligned page controls stay visible and release never snaps by a large jump.
-  static let dividerMaxOverhang: CGFloat = 10
+  static let dividerMaxOverhang = DewDividerMaxOverhang
   /// Page currently registered for frame-synchronized divider resizing (`DewBrowser.setDividerResizeActive`).
   private weak var dividerResizePage: NSView?
   private var dividerResizeManaged = false
@@ -815,7 +815,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
         // (or immediately if the clip would exceed `dividerMaxOverhang` so trailing controls never disappear).
         let overhangExceeded = held.width - fit.width >= Self.dividerMaxOverhang || held.height - fit.height >= Self.dividerMaxOverhang
         let ready = overhangExceeded || (dividerResizeManaged
-          ? DewBrowser.canApplyDividerResize(for: page)
+          ? DewBrowser.canApplyDividerResize(for: page, size: fit)
           : ProcessInfo.processInfo.systemUptime - lastResize >= Self.dividerFallbackResizeInterval)
         size = ready ? fit : held
       } else {

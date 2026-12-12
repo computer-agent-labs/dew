@@ -160,6 +160,8 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   /// Dew Agent gets (`fullLine`).
   public static func word(_ value: String, key: String) -> String {
     switch key {
+    case "address-bar-in-sidebar":
+      return value == "true" ? "Sidebar" : value == "false" ? "Top bar" : word(value)
     case "high-refresh-rate":
       return DewSettings.highRefreshRateNames.first { $0.0 == value }?.1.title ?? word(value)
     case "app-icon":

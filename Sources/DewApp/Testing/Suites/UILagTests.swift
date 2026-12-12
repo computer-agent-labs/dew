@@ -808,6 +808,7 @@ extension UISuites {
         let missing = controls.filter { $0.g - max($0.r, $0.b) < 50 }.count
         ctx.log("Divider paint \(dx) steps \(probe.cardSteps), resizes \(probe.resizes), frames \(controls.count), white \(white), missing controls \(missing), overhang \(probe.widestOverhang)")
         ctx.expect(probe.cardSteps > 1 && controls.count > 5 && content.count == controls.count, "sampled a moving page")
+        ctx.expect(probe.compositor != nil, "sampled the Chromium container as well as its host")
         ctx.expect(probe.widestOverhang <= 12, "no large jump in page width on release")
         ctx.expect(white == 0, "no white flash while resizing")
         ctx.expect(missing == 0, "fixed controls follow the visible right edge")
@@ -1008,11 +1009,18 @@ extension UISuites {
   private(set) var overhangs = 0
   /// A width held beyond the visible area hides controls pinned to the right until release.
   private(set) var widestOverhang: CGFloat = 0
+  // The compositor can still be wider after its host shrinks. Exclude fixed browser insets.
+  private(set) weak var compositor: NSView?
+  private var horizontalInsets: CGFloat = 0
   private var lastSize: CGSize?
   private var lastCard: CGRect?
   private var observer: CFRunLoopObserver?
 
-  init(page: NSView) { self.page = page }
+  init(page: NSView) {
+    self.page = page
+    compositor = page.subviews.first { NSStringFromClass(type(of: $0)) == "DewPageContainerView" }
+    horizontalInsets = (compositor?.frame.width ?? page.frame.width) - page.frame.width
+  }
 
   func start() {
     lastSize = page.frame.size
@@ -1061,7 +1069,8 @@ extension UISuites {
     if let lastCard, lastCard != card { cardSteps += 1 }
     lastCard = card
     worstGap = max(worstGap, container.bounds.width - page.frame.maxX, container.bounds.height - page.frame.maxY)
-    widestOverhang = max(widestOverhang, page.frame.maxX - container.bounds.width)
+    let viewport = (compositor?.frame.width ?? size.width) - horizontalInsets
+    widestOverhang = max(widestOverhang, max(size.width, viewport) + page.frame.minX - container.bounds.width)
     if page.frame.maxX > container.bounds.width + 1 || page.frame.maxY > container.bounds.height + 1 { overhangs += 1 }
   }
 }
