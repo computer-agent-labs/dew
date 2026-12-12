@@ -222,17 +222,13 @@ extension UIAnchors {
     var map = [
       "preferences.find.auto-sites": "preferences.find.auto-mode",
       "preferences.find.auto-sign-ins": "preferences.find.auto-mode",
-      // Settings › AI's sheets (2026-12-03): Page features (Browsing's row), Hindsight's and Connected agents' (Manage on
-      // their switches).
+      // Page features and Hindsight still open sheets.
       "settings.translation-language": "preferences.find.page-features",
       "settings.tidy-instructions": "preferences.find.page-features",
       "preferences.find.never-translate": "preferences.find.page-features",
       "preferences.find.hindsight-keep": "preferences.find.hindsight",
       "preferences.find.hindsight-export": "preferences.find.hindsight",
       "preferences.find.hindsight-skips": "preferences.find.hindsight",
-      "preferences.find.dew-command": "settings.command-line",
-      "preferences.find.mcp-server": "settings.command-line",
-      "preferences.find.full-access": "settings.command-line",
     ]
     for feature in AIFeature.pageFeatures { map["settings.\(feature.settingKey)"] = "preferences.find.page-features" }
     return map
@@ -338,6 +334,7 @@ extension UIAnchors {
   /// Whether Settings' search's `row` is one of the switches no `dew` changes (`OutsideAgentAccess.neverFromDew`), or shows
   /// only under one.
   private static func isAgentsAccess(_ row: SettingsSearchEntry) -> Bool {
+    if ["preferences.find.dew-command", "preferences.find.mcp-server"].contains(row.anchor) { return true }
     let keys = [(row.anchor, "preferences.find."), (row.revealedBy ?? "", "settings.")].compactMap { id, prefix in
       id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : nil
     }

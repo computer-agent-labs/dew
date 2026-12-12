@@ -81,8 +81,8 @@ public enum OutsideAgentAccess {
   /// Where the two switches are: Settings › AI, or Settings › Advanced in a build without AI
   /// (`PreferencesCategory.agentAccessHost`), as `AgentAccessText.place` names it.
   public static var switchesPlace: String { "Settings › \(PreferencesCategory.agentAccessHost.name)" }
-  /// Where Full access is: in Connected agents, the sheet Manage on Let agents control Dew opens.
-  public static var fullAccessPlace: String { "\(switchesPlace), under Manage on \(agentsSwitchTitle)" }
+  /// Full access is on the same page as the connections.
+  public static var fullAccessPlace: String { "\(switchesPlace) › Outside agents" }
 
   /// Whether a Settings tab is where the switches and what Hindsight skipped show (the tab shown, or the one a sheet over
   /// it belongs to): AI, or its hosts in a build without AI (`agentAccessHost`, `hindsightHost`, Advanced there).

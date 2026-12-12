@@ -147,7 +147,7 @@ public enum SettingsSearch {
                                   revealedBy: "settings.\(AIFeature.rewrite.settingKey)"),
     "tidy-instructions": Extra(group: AIFeature.Group.organizing.rawValue, keywords: "tidy rules sort",
                                revealedBy: "settings.\(AIFeature.tidyTabs.settingKey)"),
-    "command-line": Extra(group: "Outside agents", keywords: "allow agents dew command cli mcp claude codex connected"),
+    "command-line": Extra(group: "Outside agents", keywords: "allow agents connect setup install dew command cli mcp skill claude desktop codex cursor gemini opencode devin windsurf vscode vs code connected"),
     "continue-agents": Extra(group: "Outside agents", subtitle: "Agents working when Dew updates or quits carry on when it opens again.",
                              keywords: "restart update quit crash resume dew agent"),
     "auto-collapse-ask-dew": Extra(group: AIFeature.Group.dewAgent.rawValue, subtitle: autoCollapseAskDewLine,
@@ -205,15 +205,13 @@ public enum SettingsSearch {
                         revealedBy: "preferences.find.hindsight"),
     SettingsSearchEntry(anchor: "preferences.find.hindsight-skips", label: "Sites you skip", tab: .hindsightHost, group: "Hindsight",
                         keywords: "history private exclude", revealedBy: "preferences.find.hindsight"),
-    SettingsSearchEntry(anchor: "preferences.find.dew-command", label: "dew command", tab: .dewAgent, group: "Outside agents",
-                        keywords: "cli terminal install", revealedBy: "settings.command-line"),
-    SettingsSearchEntry(anchor: "preferences.find.mcp-server", label: "MCP server for all agents", tab: .dewAgent, group: "Outside agents",
-                        keywords: "claude codex cursor", revealedBy: "settings.command-line"),
-    // In Connected agents (Manage on Let agents control Dew), at its top: while the sheet is closed the jump lands on the
-    // switch, whose Manage opens it.
+    SettingsSearchEntry(anchor: "preferences.find.dew-command", label: "Dew CLI", tab: .agentAccessHost, group: "Outside agents",
+                        keywords: "command terminal install"),
+    SettingsSearchEntry(anchor: "preferences.find.mcp-server", label: "MCP server for all agents", tab: .agentAccessHost, group: "Outside agents",
+                        keywords: "claude codex cursor"),
     SettingsSearchEntry(anchor: "preferences.find.full-access", label: "Full access", tab: .agentAccessHost, group: "Outside agents",
-                        subtitle: "Agents can change settings, answer Dew's confirmations, go past certificate warnings and read cookies.",
-                        keywords: "agents permission confirmations certificate cookies manage", revealedBy: "settings.command-line"),
+                        subtitle: "Change settings, answer prompts, bypass warnings and read cookies.",
+                        keywords: "agents permission confirmations certificate cookies manage"),
     SettingsSearchEntry(anchor: "preferences.find.agent-access", label: "Agent access", tab: .agentAccessHost, group: "Outside agents",
                         subtitle: "Choose which sites each agent can use.", revealedBy: "settings.command-line", opens: .agentAccess),
     SettingsSearchEntry(anchor: "preferences.find.apps-without-asking", label: appsWithoutAskingTitle, tab: .pagesAndLinks,
@@ -271,7 +269,7 @@ public enum SettingsSearch {
   public static let unsearched: Set<String> = [
     // A state, not a setting.
     "Dew Agent isn't available in this build.", "Website settings aren't in this build.", "The password manager isn't in this build.",
-    "Your account isn't available in this build.", "No tweaks yet.", "Saved ", "Looking for agents…", "No AI agents found",
+    "Your account isn't available in this build.", "No tweaks yet.", "Saved ", "Outside agent access", "Agent setup unavailable", "Looking for agents", "No agents found",
     "Dew isn't your default browser", "Paused", "Saved pages", "Can't reach its key", "Locked pages", "Daily allowance", "Sign in to use AI",
     // Plan & usage's states and the parts of rows that are searched (the credits meter, auto top-up's limits, Change plan's
     // sheet, Buy credits' sheet and its custom amount, the usage while it loads or after it failed).
@@ -359,6 +357,11 @@ public enum SettingsSearch {
     while let by = chain.last?.revealedBy, !seen.contains(by), let next = all.first(where: { $0.anchor == by }) {
       chain.append(next)
       seen.insert(by)
+    }
+    if ["preferences.find.dew-command", "preferences.find.mcp-server"].contains(entry.anchor),
+       let summary = all.first(where: { $0.anchor == "settings.command-line" }) {
+      // The command loads asynchronously and MCP is absent without a shell agent.
+      return [entry, summary]
     }
     // The first one a switch doesn't hide now: a bool setting that's off hides what it reveals; any other (a choice, a
     // row with no setting) is taken as showing it, and the jump falls back along the chain on the page.

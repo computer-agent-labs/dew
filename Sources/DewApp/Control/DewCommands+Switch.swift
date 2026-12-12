@@ -36,9 +36,9 @@ extension DewCommands {
     }
   }
 
-  /// `AI agents and the dew command are off in Dew. Ask the person to turn on Settings › AI › "Let agents control Dew"`.
+  /// Direct callers to the connections on the current Settings page.
   static var switchIsOffMessage: String {
-    "AI agents and the dew command are off in Dew. Ask the person to turn on \(AgentSwitchText.place)"
+    "AI agents and the dew command are off in Dew. Let agents control Dew by connecting or resuming them in \(AgentSwitchText.place)"
   }
 
   /// Where the person turns agents on themselves, said while Dew keeps quiet after a Not now.

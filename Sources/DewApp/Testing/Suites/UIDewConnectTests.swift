@@ -93,7 +93,104 @@ extension UISuites {
       ctx.expectEqual(read(".gemini/skills/other/SKILL.md"), "someone else's", "another skill stays")
     }
 
-    s.test("dew cli: Settings' agent rows sit under the switch, one per place Dew writes, and each connects or disconnects it at once",
+    s.test("dew cli: Connect all in Settings sets up outside agents after skipping setup",
+           requires: [.shellDriver, .captures]) { [self] ctx in
+      let (_, w) = try await ctx.shell()
+      try await PixelScreen.moveToTwoX(w, ctx)
+      if PixelScreen.wantsTwoX {
+        w.setFrame(NSRect(x: w.frame.minX, y: w.frame.maxY - 870, width: 1280, height: 870), display: true)
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+      }
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-\(UUID().uuidString)", isDirectory: true)
+      let home = try fakeHome(ctx, in: scratch, agents: [".claude", ".codex", "Library/Application Support/Claude"])
+      let on = app.preferences.allowCommandLineControl
+      let full = app.preferences.agentsFullAccess
+      let scheme = app.colorScheme
+      ctx.onCleanup {
+        app.colorScheme = scheme
+        app.setBoolPreference(.agentsFullAccess, full)
+        app.setBoolPreference(.allowCommandLineControl, on)
+        env.modals.dismiss()
+        try? FileManager.default.removeItem(at: scratch)
+      }
+      app.setBoolPreference(.allowCommandLineControl, false)
+      app.setBoolPreference(.agentsFullAccess, false)
+      try await AgentAccessE2E.open(ctx, env, in: w, waitingForAgents: false)
+      @MainActor func press(_ name: String) async throws {
+        let id = "preferences.button.agents.\(name)"
+        let frame = try await ctx.visibleControl(id, in: w, name, scrollingIn: AgentAccessE2E.list)
+        await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
+      }
+      @MainActor func capturePage(_ name: String) async throws {
+        let list = try ctx.unwrap(E2EViewFrames.frame(AgentAccessE2E.list, in: w), "AI list")
+        E2EInput.scroll(dy: -2000, at: NSPoint(x: list.midX, y: list.midY), in: w)
+        for dark in [false, true] {
+          app.colorScheme = dark ? .dark : .light
+          await ctx.sleep(0.8)
+          ctx.capture(w, "outside-agents-\(name)-\(dark ? "dark" : "light")")
+        }
+      }
+      _ = try await ctx.visibleControl("preferences.button.agents.connect", in: w, "Connect all", scrollingIn: AgentAccessE2E.list)
+      try await press("refresh")
+      _ = try await ctx.visibleControl("preferences.button.agents.connect", in: w, "Connect all after refresh", scrollingIn: AgentAccessE2E.list)
+      try await capturePage("setup")
+      try await press("connect")
+      try await ctx.waitUntil("all three connected", timeout: 8) {
+        app.preferences.allowCommandLineControl && E2EViewFrames.frame("preferences.button.agents.disconnect", in: w) != nil
+      }
+      ctx.expect(E2EViewFrames.frame("preferences.sheet.close", in: w) == nil, "no follow-up sheet")
+      ctx.expect(!app.preferences.agentsFullAccess, "Full access stays off")
+      for path in [".local/bin/dew", ".claude/skills/dew/SKILL.md", ".agents/skills/dew/SKILL.md"] {
+        ctx.expect(FileManager.default.fileExists(atPath: home.appendingPathComponent(path).path), "installed \(path)")
+      }
+      let desktop = home.appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json")
+      ctx.expect(try String(contentsOf: desktop, encoding: .utf8).contains("mcpServers"), "Claude Desktop has MCP")
+      try await capturePage("connected")
+      let codex = home.appendingPathComponent(".codex/config.toml")
+      for value in [true, false] {
+        let toggle = try await ctx.visibleControl("preferences.toggle.connect.mcp", in: w, "MCP", scrollingIn: AgentAccessE2E.list)
+        await E2EInput.click(at: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
+        try await ctx.waitUntil("Codex MCP \(value ? "enabled" : "disabled")", timeout: 4) {
+          guard let file = try? String(contentsOf: codex, encoding: .utf8) else { return false }
+          return file.contains("[mcp_servers.dew]") == value
+        }
+        ctx.expect(try String(contentsOf: desktop, encoding: .utf8).contains("\"dew\""), "Claude Desktop keeps MCP")
+        if value { try await capturePage("mcp") }
+      }
+      try await press("pause")
+      try await ctx.waitUntil("outside access paused", timeout: 4) { !app.preferences.allowCommandLineControl }
+      ctx.expect(FileManager.default.fileExists(atPath: home.appendingPathComponent(".agents/skills/dew/SKILL.md").path), "skill stays installed")
+      ctx.expect(try String(contentsOf: desktop, encoding: .utf8).contains("\"dew\""), "Desktop stays configured")
+      let permissions = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.agentPermissions, "agent permissions")
+      ctx.expect(permissions.gate.decide(["tabs"], isOn: false, asks: true) == .refuse(.off), "Pause silences requests")
+      try await capturePage("paused")
+      try await press("skill.claude")
+      try await ctx.waitUntil("Claude disconnected while paused", timeout: 4) {
+        E2EViewFrames.frame("preferences.button.agents.connect", in: w) != nil
+      }
+      try await press("connect")
+      try await ctx.waitUntil("reconnected while paused", timeout: 4) {
+        E2EViewFrames.frame("preferences.button.agents.disconnect", in: w) != nil
+      }
+      ctx.expect(!app.preferences.allowCommandLineControl && permissions.gate.paused, "only Resume restores access")
+      try await press("pause")
+      try await ctx.waitUntil("outside access resumed", timeout: 4) { app.preferences.allowCommandLineControl }
+      ctx.expect(!permissions.gate.paused, "Resume clears the pause")
+      try await press("disconnect")
+      try await ctx.waitUntil("access disabled", timeout: 4) { !app.preferences.allowCommandLineControl }
+      ctx.expect(FileManager.default.fileExists(atPath: home.appendingPathComponent(".local/bin/dew").path), "CLI remains")
+      ctx.expect(!FileManager.default.fileExists(atPath: home.appendingPathComponent(".agents/skills/dew").path), "shared skill removed")
+      ctx.expect(!((try? String(contentsOf: desktop, encoding: .utf8)) ?? "").contains("\"dew\""), "MCP removed")
+      try await press("skill.claude")
+      try await ctx.waitUntil("one agent can connect", timeout: 4) { app.preferences.allowCommandLineControl }
+      try await press("skill.claude")
+      try await ctx.waitUntil("disconnecting the last agent stops access", timeout: 4) { !app.preferences.allowCommandLineControl }
+    }
+
+    s.test("dew cli: Settings connects and disconnects each agent or shared skill from the list",
            requires: [.shellDriver, .captures]) { [self] ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -113,36 +210,26 @@ extension UISuites {
       let desktop = home.appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json")
       @MainActor func desktopHasDew() -> Bool { (try? String(contentsOf: desktop, encoding: .utf8))?.contains("\"dew\"") == true }
       @MainActor func flip(_ id: String) async throws {
-        let frame = try await ctx.visibleControl("preferences.toggle.connect.\(id)", in: w, "the \(id) switch", scrollingIn: "preferences.connectedAgents.list")
+        let frame = try await ctx.visibleControl("preferences.button.agents.\(id)", in: w, id, scrollingIn: AgentAccessE2E.list)
         await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
       }
       @MainActor func shot(_ name: String, last: String? = nil) async {
-        await agentsGroupShot(ctx, w, name, last: last)
+        await agentsGroupShot(ctx, w, name, last: last ?? "preferences.toggle.agentsFullAccess")
       }
 
       app.setBoolPreference(.allowCommandLineControl, true)
       env.modals.present(.accountPreferences(AgentAccessE2E.page))
-      // In Connected agents (Manage on the switch): the dew command first, then a row per place (Claude Code's folder, the
-      // one the others share, Claude Desktop's file where there's MCP), then the MCP server for every agent.
       app.setBoolPreference(.agentsFullAccess, false)
-      ctx.expect(E2EViewFrames.frame("preferences.toggle.agentsFullAccess", in: w) == nil, "Full access isn't on the page: it's in Manage")
-      try await ctx.openSettingsSheet("agents.manage", sheet: AISettingsSheets.connectedAgents, on: AgentAccessE2E.pageID, in: w)
-      // Full access at the sheet's top, above the dew command: the person's click turns it on and off.
-      _ = try await ctx.visibleControl("preferences.toggle.agentsFullAccess", in: w, "Full access", scrollingIn: "preferences.connectedAgents.list")
-      let command = try await ctx.visibleControl("preferences.button.dewConnectInstall", in: w, "the dew command's Install button", scrollingIn: "preferences.connectedAgents.list")
-      // Read together, in the window's coordinates (y up).
-      let full = try ctx.unwrap(E2EViewFrames.frame("preferences.toggle.agentsFullAccess", in: w), "Full access's switch")
-      ctx.expect(full.minY > command.maxY, "Full access sits above the dew command", "\(NSStringFromRect(full)) \(NSStringFromRect(command))")
+      for id in ["skill.claude", "skill.agents", "mcp.claude-desktop"] {
+        _ = try await ctx.visibleControl("preferences.button.agents.\(id)", in: w, id, scrollingIn: AgentAccessE2E.list)
+      }
       for value in [true, false] {
-        let toggle = try await ctx.visibleControl("preferences.toggle.agentsFullAccess", in: w, "Full access", scrollingIn: "preferences.connectedAgents.list")
+        let toggle = try await ctx.visibleControl("preferences.toggle.agentsFullAccess", in: w, "Full access", scrollingIn: AgentAccessE2E.list)
         await E2EInput.click(at: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
         try await ctx.waitUntil("Full access \(value ? "on" : "off")", timeout: 3) { app.preferences.agentsFullAccess == value }
       }
-      _ = try await ctx.visibleControl("preferences.button.dewConnectInstall", in: w, "the dew command's Install button", scrollingIn: "preferences.connectedAgents.list")
-      for id in ["skill.claude", "skill.agents", "mcp.claude-desktop", "mcp"] {
-        _ = try await ctx.visibleControl("preferences.toggle.connect.\(id)", in: w, "the \(id) switch", scrollingIn: "preferences.connectedAgents.list")
-      }
-      ctx.expect(E2EViewFrames.frame("preferences.button.dewConnect", in: w) == nil, "no Connect… button: the rows are under the switch")
+      _ = try await ctx.visibleControl("preferences.button.dewConnectInstall", in: w, "Install", scrollingIn: AgentAccessE2E.list)
+      _ = try await ctx.visibleControl("preferences.toggle.connect.mcp", in: w, "MCP", scrollingIn: AgentAccessE2E.list)
       await shot("connect-1-nothing-connected")
 
       try await flip("skill.agents")
@@ -166,14 +253,10 @@ extension UISuites {
       ctx.expectEqual(try? String(contentsOf: desktop, encoding: .utf8), "{ oops", "the file Dew can't read wasn't touched")
       await shot("connect-4-unreadable-settings")
 
-      // Off: only the switch (no Manage); nothing is disconnected.
-      try await ctx.closeSettingsSheet(AISettingsSheets.connectedAgents, in: w)
-      let main = try await ctx.visibleControl("preferences.toggle.commandLine", in: w, "the main switch", scrollingIn: AgentAccessE2E.list)
-      await E2EInput.click(at: NSPoint(x: main.midX, y: main.midY), in: w)
-      try await ctx.waitUntil("the switch went off", timeout: 3) { !app.preferences.allowCommandLineControl }
-      try await ctx.waitUntil("Manage went", timeout: 3) { E2EViewFrames.frame("preferences.button.agents.manage", in: w) == nil }
+      try await flip("pause")
+      try await ctx.waitUntil("access paused", timeout: 3) { !app.preferences.allowCommandLineControl }
       ctx.expect(link(".claude/skills/dew") != nil, "Claude Code is still connected")
-      await shot("connect-5-switch-off", last: "preferences.toggle.commandLine")
+      await shot("connect-5-paused")
     }
     s.test("dew cli: a skill copy the person edited isn't updated at launch, and Settings lists it with Replace",
            requires: [.shellDriver, .captures]) { [self] ctx in
@@ -203,15 +286,14 @@ extension UISuites {
 
       app.setBoolPreference(.allowCommandLineControl, true)
       env.modals.present(.accountPreferences(AgentAccessE2E.page))
-      try await ctx.openSettingsSheet("agents.manage", sheet: AISettingsSheets.connectedAgents, on: AgentAccessE2E.pageID, in: w)
       let replace = "preferences.button.dewSkillReplace.~/.claude/skills/dew"
-      _ = try await ctx.visibleControl(replace, in: w, "the edited copy's Replace button", scrollingIn: "preferences.connectedAgents.list")
+      _ = try await ctx.visibleControl(replace, in: w, "the edited copy's Replace button", scrollingIn: AgentAccessE2E.list)
       for dark in [false, true] {
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         await agentsGroupShot(ctx, w, "skill-copy-1-edited-\(dark ? "dark" : "light")")
       }
       NSApp.appearance = appearance
-      let button = try await ctx.visibleControl(replace, in: w, "the edited copy's Replace button", scrollingIn: "preferences.connectedAgents.list")
+      let button = try await ctx.visibleControl(replace, in: w, "the edited copy's Replace button", scrollingIn: AgentAccessE2E.list)
       await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
       try await ctx.waitUntil("the copy is this Dew's skill", timeout: 5) { (try? String(contentsOf: file, encoding: .utf8)) == dew.skillText }
       try await ctx.waitUntil("its row went", timeout: 3) { E2EViewFrames.frame(replace, in: w) == nil }
@@ -223,20 +305,18 @@ extension UISuites {
     }
   }
 
-  /// Connected agents' sheet, scrolled to its end (nothing under its bottom fade), cropped to it; with the sheet closed,
-  /// Settings' AI page (Advanced without AI) at its end. `last` defaults to the sheet's last row.
+  /// The outside agents group, scrolled to the bottom of the Settings page.
   @MainActor
   func agentsGroupShot(_ ctx: E2EContext, _ w: NSWindow, _ name: String, last: String? = nil) async {
-    let last = last ?? "preferences.toggle.connect.mcp"
-    let open = E2EViewFrames.frame("preferences.sheet.\(AISettingsSheets.connectedAgents)", in: w) != nil
-    let listID = open ? "preferences.connectedAgents.list" : AgentAccessE2E.list
+    let last = last ?? "preferences.toggle.agentsFullAccess"
+    let listID = AgentAccessE2E.list
     _ = try? await ctx.visibleControl(last, in: w, "the group's last row", scrollingIn: listID)
     if let list = E2EViewFrames.frame(listID, in: w) {
       E2EInput.scroll(dy: -2000, at: NSPoint(x: list.midX, y: list.midY), in: w)
     }
     try? await Task.sleep(nanoseconds: 600_000_000)
     guard let image = E2ECapture.windowImage(w), let content = w.contentView,
-          let tabs = E2EViewFrames.frame(open ? "preferences.sheet.\(AISettingsSheets.connectedAgents)" : "preferences.category.General", in: w),
+          let tabs = E2EViewFrames.frame("preferences.category.General", in: w),
           let list = E2EViewFrames.frame(listID, in: w) else { return }
     let sheet = tabs.union(list).insetBy(dx: -40, dy: -24)
     let crop = NSRect(x: sheet.minX, y: sheet.minY, width: sheet.width, height: sheet.height + 46)

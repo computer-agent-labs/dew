@@ -6,8 +6,7 @@ extension AppExtras {
 }
 
 /// Settings' private pages: AI (Dew Agent's switches, Hindsight, outside agents) and Plan & usage, and Dew Agent's row on
-/// a login's card. Without them (nil) Settings has no AI or Plan & usage tab and AI's search entries go; "Let agents
-/// control Dew", Connected agents and Agent access are in Advanced (`AgentsSettings.group`).
+/// a login's card. Without them, Advanced hosts Outside agents and Agent access.
 @MainActor
 protocol SettingsExtras: AnyObject {
   /// Settings › AI. `navigate` shows another tab or opens a sub-page's sheet.

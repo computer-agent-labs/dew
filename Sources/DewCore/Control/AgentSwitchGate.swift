@@ -33,6 +33,8 @@ public struct AgentSwitchGate: Sendable, Equatable {
     case signedOut
   }
 
+  /// An explicit Pause keeps requests quiet until the person enables access again.
+  public var paused = false
   /// Until when Not now holds.
   public private(set) var quietUntil: Date?
   /// Whether the person has said Not now since the switch last went on: the next one is quiet for `laterQuietPeriod`.
@@ -43,15 +45,18 @@ public struct AgentSwitchGate: Sendable, Equatable {
     self.declinedBefore = declinedBefore
   }
 
+  static let pausedKey = "agentSwitchPaused"
   static let quietUntilKey = "agentSwitchQuietUntil"
   static let declinedBeforeKey = "agentSwitchDeclinedBefore"
 
   /// As saved in the Mac's settings (`save(to:)`).
   public init(defaults: UserDefaults) {
     self.init(quietUntil: defaults.object(forKey: Self.quietUntilKey) as? Date, declinedBefore: defaults.bool(forKey: Self.declinedBeforeKey))
+    paused = defaults.bool(forKey: Self.pausedKey)
   }
 
   public func save(to defaults: UserDefaults) {
+    if paused { defaults.set(true, forKey: Self.pausedKey) } else { defaults.removeObject(forKey: Self.pausedKey) }
     if let quietUntil { defaults.set(quietUntil, forKey: Self.quietUntilKey) } else { defaults.removeObject(forKey: Self.quietUntilKey) }
     if declinedBefore { defaults.set(true, forKey: Self.declinedBeforeKey) } else { defaults.removeObject(forKey: Self.declinedBeforeKey) }
   }
@@ -60,7 +65,7 @@ public struct AgentSwitchGate: Sendable, Equatable {
   /// shows its sign-in card.
   public func decide(_ argv: [String], isOn: Bool, asks: Bool, signedOut: Bool = false, now: Date = Date()) -> Decision {
     if isOn || Self.isAnsweredWhileOff(argv) { return .run }
-    guard asks else { return .refuse(.off) }
+    guard asks, !paused else { return .refuse(.off) }
     if signedOut { return .refuse(.signedOut) }
     if let quietEnd = quietEnd(at: now), now < quietEnd { return .refuse(.notNow) }
     return .ask
@@ -84,6 +89,7 @@ public struct AgentSwitchGate: Sendable, Equatable {
 
   /// The switch went on (Allow, or Settings): a later Off asks again at once, and its first Not now is short again.
   public mutating func turnedOn() {
+    paused = false
     quietUntil = nil
     declinedBefore = false
   }

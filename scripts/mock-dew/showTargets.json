@@ -334,7 +334,7 @@
     {
       "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
       "id" : "preferences.find.dew-command",
-      "name" : "dew command",
+      "name" : "Dew CLI",
       "place" : "Settings › AI › Outside agents"
     },
     {

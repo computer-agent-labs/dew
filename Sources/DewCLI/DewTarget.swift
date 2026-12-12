@@ -15,7 +15,7 @@ struct DewTarget: Sendable {
   var noLaunch: Bool
   /// Where the switch that lets `dew` drive Dew is, as messages name it (`switchPlace`).
   var switchPlace = Self.publicSwitchPlace
-  static let publicSwitchPlace = "Settings › Advanced › \"Let agents control Dew\""
+  static let publicSwitchPlace = "Settings › Advanced › Outside agents"
   /// What that switch lets in.
   var allowed = "AI agents and the dew command"
 

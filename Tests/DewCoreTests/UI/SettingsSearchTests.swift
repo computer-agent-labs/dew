@@ -23,6 +23,8 @@ final class SettingsSearchTests: XCTestCase {
       ("profiles", "Profiles"),
       // The site setting's name, and another name people search for it by.
       ("user agent", "Site settings"),
+      ("connect cursor", AgentSwitchText.title),
+      ("setup mcp", AgentSwitchText.title),
       ("load page as", "Site settings"),
       ("open new pages", "Open new pages at"),
       ("when switching workspaces", "When switching workspaces"),
@@ -124,13 +126,15 @@ final class SettingsSearchTests: XCTestCase {
     try set("ai", "false")
     XCTAssertEqual(try landing("settings.translation-language").last, "settings.ai")
     XCTAssertEqual(try landing("preferences.find.coordinate-agents").last, "settings.ai")
-    // Full access is in Connected agents (Manage on Let agents control Dew): found by its name, it lands on the switch
-    // while agents aren't let in, and on its own row, then the switch whose Manage opens it, while they are.
+    // All three controls are on the page even before agents have access.
     XCTAssertEqual(SettingsSearch.search("full access", in: entries).first?.anchor, "preferences.find.full-access")
-    try set("command-line", "false")
-    XCTAssertEqual(try landing("preferences.find.full-access"), ["settings.command-line"])
-    try set("command-line", "true")
-    XCTAssertEqual(try landing("preferences.find.full-access"), ["preferences.find.full-access", "settings.command-line"])
+    for value in ["false", "true"] {
+      try set("command-line", value)
+      for key in ["full-access", "dew-command", "mcp-server"] {
+        let anchor = "preferences.find.\(key)"
+        XCTAssertEqual(try landing(anchor), key == "full-access" ? [anchor] : [anchor, "settings.command-line"])
+      }
+    }
   }
 
   /// Sign-in prompts (FedCM) exists only on an engine with Chromium patch 0055: without it, Settings' search, Lazy
@@ -172,7 +176,7 @@ final class SettingsSearchTests: XCTestCase {
   func testOnlyThePersonsOwnSearchRowsArePointable() {
     XCTAssertTrue(UIAnchors.isPointable("preferences.find.default-browser"))
     for own in ["preferences.find.auto-mode", "preferences.find.auto-sign-ins", "preferences.find.coordinate-agents",
-                "preferences.find.agent-access", "preferences.find.full-access",
+                "preferences.find.agent-access", "preferences.find.full-access", "preferences.find.dew-command", "preferences.find.mcp-server",
                 "preferences.find.hindsight", "preferences.find.hindsight-keep", "preferences.find.hindsight-export",
                 "preferences.find.hindsight-skips",
                 "preferences.find.reset-account", "preferences.find.delete-account", "preferences.find.ai-\(AIFeature.allCases.first { !$0.syncs }?.rawValue ?? "")"] {

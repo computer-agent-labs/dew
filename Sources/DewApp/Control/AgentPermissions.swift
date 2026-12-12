@@ -367,6 +367,11 @@ final class AgentPermissions {
     settle(question, .closed)
   }
 
+  func pauseInSettings() {
+    changeGate { $0.paused = true }
+    if let switchQuestion { settle(switchQuestion, .closed) }
+  }
+
   /// The switch went on, from the question or from Settings: the question is settled as allowed, and a later Off asks
   /// again at once.
   func switchTurnedOn() {

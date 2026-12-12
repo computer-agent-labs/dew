@@ -15,4 +15,4 @@ protocol DewCLIExtras: AnyObject {
 @MainActor let cliExtras: (any DewCLIExtras)? = (NSClassFromString("DewCLIPrivateExtras") as? any DewCLIExtras.Type)?.init()
 
 /// Where the switch is: Settings › Advanced in the public build, Settings › AI with Dew Agent.
-@MainActor var switchPlace: String { cliExtras?.switchPlace ?? "Settings › Advanced › \"Let agents control Dew\"" }
+@MainActor var switchPlace: String { cliExtras?.switchPlace ?? "Settings › Advanced › Outside agents" }

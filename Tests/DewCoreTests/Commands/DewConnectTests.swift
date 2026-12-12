@@ -529,6 +529,82 @@ final class DewConnectTests: XCTestCase {
   }
 
   @MainActor
+  func testSettingsConnectsTheAgentsShownInOnePass() async throws {
+    let dew = try makeDew()
+    DewConnectModel.thisDew = { dew }
+    DewConnectModel.homeOverride = home
+    defer { DewConnectModel.thisDew = nil; DewConnectModel.homeOverride = nil }
+    let model = DewConnectModel()
+    try make(".claude", ".codex", ".cursor")
+    await model.load()
+    let shown = model.detectedAgents
+    XCTAssertEqual(shown, [.claudeCode, .codex, .cursor])
+    XCTAssertNil(link(".local/bin/dew"))
+
+    // A different list after resolving the login shell must be shown before applying it.
+    let desktop = "Library/Application Support/Claude/claude_desktop_config.json"
+    try write("{}", to: desktop)
+    await model.load()
+    XCTAssertFalse(model.connectAll(shown))
+    XCTAssertNil(link(".local/bin/dew"))
+    let all = model.detectedAgents
+    XCTAssertEqual(all.last, .claudeDesktop)
+    for conflict in ["{ oops", #"{"mcpServers":{"dew":{"command":"other"}}}"#] {
+      try write(conflict, to: desktop)
+      XCTAssertFalse(model.connectAll(all))
+      XCTAssertEqual(try read(desktop), conflict)
+      XCTAssertNil(link(".local/bin/dew"))
+      XCTAssertNil(link(".agents/skills/dew"))
+    }
+    try write("{}", to: desktop)
+    XCTAssertTrue(model.connectAll(all))
+    XCTAssertEqual(link(".local/bin/dew"), dew.tool.path)
+    XCTAssertEqual(link(".claude/skills/dew"), dew.skill.path)
+    XCTAssertEqual(link(".agents/skills/dew"), dew.skill.path)
+    XCTAssertTrue(try read(desktop).contains("mcpServers"))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".codex/config.toml").path))
+    XCTAssertEqual(model.connectedAgents.count, 4, "shared skills still connect each agent")
+  }
+
+  @MainActor
+  func testSettingsRespectsTheMCPChoiceWhenTheShellCannotFindDew() async throws {
+    let dew = try makeDew()
+    DewConnectModel.thisDew = { dew }
+    DewConnectModel.homeOverride = home
+    DewConnectModel.environmentOverride = ["PATH": "/usr/bin"]
+    defer {
+      DewConnectModel.thisDew = nil
+      DewConnectModel.homeOverride = nil
+      DewConnectModel.environmentOverride = [:]
+    }
+    try make(".codex", ".cursor")
+    let model = DewConnectModel()
+    await model.load()
+    try write("{ oops", to: ".cursor/mcp.json")
+    XCTAssertTrue(model.connectAll([.codex, .cursor]))
+    XCTAssertEqual(link(".agents/skills/dew"), dew.skill.path)
+    XCTAssertEqual(try read(".cursor/mcp.json"), "{ oops")
+    XCTAssertFalse(model.mcpEverywhere)
+    XCTAssertNotNil(model.pathLine, "Terminal setup is still available")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".zshrc").path))
+  }
+
+  @MainActor
+  func testSettingsCanInstallJustTheCommandWithoutConnectingNewAgents() async throws {
+    let dew = try makeDew()
+    DewConnectModel.thisDew = { dew }
+    DewConnectModel.homeOverride = home
+    defer { DewConnectModel.thisDew = nil; DewConnectModel.homeOverride = nil }
+    let model = DewConnectModel()
+    await model.load()
+    XCTAssertTrue(model.detectedAgents.isEmpty)
+    try make(".codex")
+    model.installCommand()
+    XCTAssertEqual(link(".local/bin/dew"), dew.tool.path)
+    XCTAssertNil(link(".agents/skills/dew"), "an empty selection is CLI only")
+  }
+
+  @MainActor
   func testSettingsRowsArePlacesAndTheirSwitchesApply() async throws {
     try make(".claude", ".codex", ".cursor", "Library/Application Support/Claude")
     try write("{\"theme\": \"dark\"}", to: "Library/Application Support/Claude/claude_desktop_config.json")
@@ -549,6 +625,17 @@ final class DewConnectTests: XCTestCase {
     XCTAssertEqual(model.subtitle(for: model.rows[2]), "MCP server")
     XCTAssertEqual(model.commandStatus, "Not installed")
     XCTAssertEqual(model.mcpNote, "Adds 30 tools to every chat. The skill is lighter.")
+
+    model.setMCPEverywhere(true)
+    await model.load()
+    XCTAssertTrue(model.mcpEverywhere, "checking again keeps the pending choice")
+    XCTAssertTrue(model.set(model.rows[2], connected: true))
+    XCTAssertTrue(model.mcpEverywhere, "Desktop leaves the choice for the next shell agent alone")
+    XCTAssertTrue(model.set(model.rows[1], connected: true))
+    XCTAssertTrue(try read(".codex/config.toml").contains("[mcp_servers.dew]"))
+    model.setMCPEverywhere(false)
+    model.set(model.rows[1], connected: false)
+    model.set(model.rows[2], connected: false)
 
     // A switch applies at once, and only its place.
     model.set(model.rows[1], connected: true)
@@ -600,6 +687,9 @@ final class DewConnectTests: XCTestCase {
     let on = try XCTUnwrap(model.rows.first { $0.id == "skill.agents" })
     XCTAssertTrue(on.connected)
     XCTAssertNil(on.problem, "taking it out skips what isn't Dew's or can't be read")
+    model.setMCPEverywhere(true)
+    XCTAssertFalse(model.mcpEverywhere, "a blocked MCP install must not appear connected")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".codex/config.toml").path))
     model.set(on, connected: false)
     XCTAssertNil(link(".agents/skills/dew"))
     XCTAssertTrue(try read(".cursor/mcp.json").contains("dew-thing"), "the person's own server stays")

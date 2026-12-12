@@ -320,7 +320,13 @@ enum Settings {
     var sideButtonAfter = false
     /// The subtitle on one line, cut at its end (`.lineLimit(1)`: How Tidy sorts' text), and its accessibility id.
     var subtitleOneLine = false
+    /// Keep short descriptions beside the title when both fit at the current text size.
+    var subtitleBesideTitle = false
     var subtitleID: String?
+    /// Leading icons are made when the row is created. Shared entries stack their icons.
+    var leadingIcons: [() -> NSView] = []
+    /// Stable search label for a row whose title changes with its state.
+    var searchTitle: String?
     /// A switch's ⓘ before it (`SettingsInfoButton`): what it opens.
     var info: (() -> Void)?
   }
@@ -373,7 +379,7 @@ enum Settings {
     case let .slider(id, titles, _, _): kind = "slider:\(id):\(titles.joined(separator: ","))"
     }
     let menu = "\(r.pickerDividersBefore.sorted())\(r.pickerSymbols.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })"
-    return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)|\(r.buttonValueID ?? "")|\(r.warning)|\(r.info != nil)|\(r.installProblem.map { "\($0.id):\($0.isRetrying):\($0.meanwhile)" } ?? "")|\(r.sideButton.map { "\($0.title):\($0.id)" } ?? "")|\(r.subtitleOneLine)|\(r.subtitleID ?? "")"
+    return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.leadingIcons.count)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)|\(r.buttonValueID ?? "")|\(r.warning)|\(r.info != nil)|\(r.installProblem.map { "\($0.id):\($0.isRetrying):\($0.meanwhile)" } ?? "")|\(r.sideButton.map { "\($0.title):\($0.id)" } ?? "")|\(r.subtitleOneLine)|\(r.subtitleBesideTitle)|\(r.subtitleID ?? "")"
   }
 }
 
@@ -862,6 +868,10 @@ final class SettingsRowView: NSView {
     button.hoveredColor = Settings.buttonHoverFill
   }
 
+  private let leadingIcons: [NSView]
+  private var textStart: CGFloat {
+    14 + row.indent + (leadingIcons.isEmpty ? 0 : 30 + CGFloat(leadingIcons.count - 1) * 14)
+  }
   private let title = Label(labelWithString: "")
   private let subtitle = WrapLabel(wrappingLabelWithString: "")
   /// A default's extension that didn't install: its strip under the row's text and control (`SettingsDefaultPicker`).
@@ -881,8 +891,10 @@ final class SettingsRowView: NSView {
     self.app = app
     self.row = row
     self.changed = changed
+    leadingIcons = row.leadingIcons.map { $0() }
     super.init(frame: .zero)
     wantsLayer = true
+    for icon in leadingIcons { addSubview(icon) }
     DewType.track(title, 13)
     title.stringValue = row.title
     addSubview(title)
@@ -1012,7 +1024,7 @@ final class SettingsRowView: NSView {
       self.side = side
     }
     if let frameID = row.frameID { ViewAnchors.tag(self, frameID) }
-    if let anchor = ViewAnchors.settingAnchor(forRowTitle: row.title) { ViewAnchors.anchor(self, anchor) }
+    if let anchor = ViewAnchors.settingAnchor(forRowTitle: row.searchTitle ?? row.title) { ViewAnchors.anchor(self, anchor) }
     if let id = row.accessibilityID {
       setAccessibilityElement(true)
       setAccessibilityRole(.group)
@@ -1141,11 +1153,16 @@ final class SettingsRowView: NSView {
     return CGSize(width: textWidth + 4, height: ceil(font.ascender - font.descender + font.leading))
   }
 
+  private func fitsBesideTitle(_ width: CGFloat) -> Bool {
+    guard row.subtitleBesideTitle, !subtitle.isHidden else { return false }
+    return title.intrinsicContentSize.width + 8 + ceil(subtitle.attributedStringValue.size().width) <= width
+  }
+
   /// The row's own part (its text and control), above a strip.
   private func topHeight(width: CGFloat) -> CGFloat {
-    let textWidth = max(0, textEnd(width: width) - 14 - row.indent - spacerGap)
+    let textWidth = max(0, textEnd(width: width) - textStart - spacerGap)
     var h = ceil(title.intrinsicContentSize.height)
-    if !subtitle.isHidden { h += 3 + ceil(subtitleSize(textWidth).height) }
+    if !subtitle.isHidden, !fitsBesideTitle(textWidth) { h += 3 + ceil(subtitleSize(textWidth).height) }
     // A picker taller than the text sets the row's height (`settingsRowPadding`: 10 pt above and below the HStack).
     if control is NSPopUpButton || control is SettingsSlider { h = max(h, controlSize.height) }
     return max(40, h + 20)
@@ -1211,13 +1228,19 @@ final class SettingsRowView: NSView {
     title.textColor = .labelColor
     if !row.warning { subtitle.textColor = Settings.secondaryText }
     let ts = title.intrinsicContentSize
-    let lead = 14 + row.indent
+    for (index, icon) in leadingIcons.enumerated() {
+      icon.frame = CGRect(x: 14 + row.indent + CGFloat(index) * 14, y: snapCentre((rowHeight - 20) / 2), width: 20, height: 20)
+    }
+    let lead = textStart
     let textWidth = max(0, end - lead - spacerGap)
-    let ss = subtitle.isHidden ? .zero : subtitleSize(textWidth)
-    let block = ts.height + (subtitle.isHidden ? 0 : 3 + ss.height)
+    let beside = fitsBesideTitle(textWidth)
+    let offset = beside ? ts.width + 6 : 0
+    let ss = subtitle.isHidden ? .zero : subtitleSize(textWidth - offset)
+    let block = ts.height + (subtitle.isHidden || beside ? 0 : 3 + ss.height)
     let top = snapCentre((rowHeight - block) / 2)
     title.frame = CGRect(x: lead - 2, y: top, width: min(ts.width, textWidth + 4), height: ts.height)
-    subtitle.frame = CGRect(x: lead - 2, y: top + ts.height + 3, width: textWidth + 4, height: ss.height)
+    let detailY = beside ? snapCentre((rowHeight - ss.height) / 2) : top + ts.height + 3
+    subtitle.frame = CGRect(x: lead + offset - 2, y: detailY, width: textWidth + 4 - offset, height: ss.height)
     if let strip {
       let sw = bounds.width - 28 - row.indent
       strip.frame = CGRect(x: 14 + row.indent, y: rowHeight - 2, width: sw, height: strip.height(width: sw))

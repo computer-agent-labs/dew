@@ -1228,8 +1228,7 @@ enum GeneralPreferences {
       guard PreferencesCategory.hindsightHost == .advanced, let hindsight = env.context.hindsight else { return [] }
       return [HindsightSettings.group(hindsight, app: app, env: env, state: hindsightState) { built }]
     }
-    // The outside agents' group, in a build without AI (whose AI page has it): "Let agents control Dew", with Manage
-    // opening Connected agents over Settings, and Agent access once an agent has asked.
+    // In a build without AI, Advanced hosts the outside agent list and access controls.
     let agentsState = AgentsSettingsState()
     let agents = { () -> [Settings.Group] in
       guard PreferencesCategory.agentAccessHost == .advanced else { return [] }

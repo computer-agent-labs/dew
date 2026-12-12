@@ -100,6 +100,6 @@ public enum AgentAccessText {
 /// Settings › AI, or in a build without AI in Settings › Advanced (`agentAccessHost`), under Outside agents.
 public enum AgentSwitchText {
   public static let title = "Let agents control Dew"
-  /// Where it is: `Settings › AI › "Let agents control Dew"`.
-  public static var place: String { "Settings › \(PreferencesCategory.agentAccessHost.name) › \"\(title)\"" }
+  /// Where agents are connected or resumed.
+  public static var place: String { "Settings › \(PreferencesCategory.agentAccessHost.name) › Outside agents" }
 }

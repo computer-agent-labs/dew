@@ -50,14 +50,19 @@ public final class DewConnectModel {
   /// This Dew, read once when the group opens (its catalogue and skill).
   private var dew: DewConnect.Dew?
   public private(set) var rows: [Row] = []
+  /// A shared skills folder is one switch, but the person connects every agent that reads it.
+  public private(set) var detectedAgents: [DewConnect.Agent] = []
+  public var connectedAgents: [DewConnect.Agent] { rows.filter(\.connected).flatMap(\.agents) }
   public private(set) var isLoading = false
   /// The `dew` command's state, and whether its Install button shows.
   public private(set) var commandStatus = ""
   public private(set) var canInstallCommand = false
+  public private(set) var commandReady = false
   /// The line that puts the dew command's folder on the PATH, when a new Terminal's PATH lacks it (its Copy button).
   public private(set) var pathLine: String?
-  /// The MCP server for the connected agents that have a shell (`--mcp`): on when one of them has it, or once turned on.
+  /// Whether all the connected agents with a shell have the MCP server (or the choice for the next connection).
   public private(set) var mcpEverywhere = false
+  private var mcpIssue: String?
   /// An agent is connected: Dew's skill link or Claude Desktop's entry is there (the switch's subtitle when off).
   public private(set) var somethingConnected = false
   /// What the last change did to a row, beside its state: a restart it needs, or why it couldn't.
@@ -77,6 +82,7 @@ public final class DewConnectModel {
     machine = Self.machine(environment: variables)
     dew = Self.thisDew?()
     notes = [:]
+    mcpIssue = nil
     refresh(initial: true)
   }
 
@@ -98,6 +104,7 @@ public final class DewConnectModel {
   private func refresh(initial: Bool = false) {
     guard let machine, let dew else { return }
     let found = DewConnect.detected(on: machine)
+    detectedAgents = found
     var rows: [Row] = []
     for agent in found where agent.hasShell {
       guard let skills = DewConnect.places(agent, on: machine, project: nil).skills else { continue }
@@ -115,7 +122,8 @@ public final class DewConnectModel {
                       connected: [.unchanged, .update].contains(state?.action), problem: nil))
     }
     let shellAgents = rows.filter { $0.kind == .skill && $0.connected }.flatMap(\.agents)
-    if initial {
+    // Before the first shell connection the switch is a choice, not an observation of the files.
+    if initial, !shellAgents.isEmpty || self.rows.contains(where: { $0.kind == .skill && $0.connected }) {
       // On when every connected agent with a shell has Dew's entry (one alone isn't "all agents").
       let steps = shellAgents.isEmpty ? [] : DewConnect.plan(.init(agents: shellAgents, mcp: true, parts: [.mcp]), dew: dew, on: machine).steps.filter { $0.kind == .mcp }
       mcpEverywhere = !steps.isEmpty && steps.count == shellAgents.count && steps.allSatisfy { [.unchanged, .update].contains($0.action) }
@@ -127,6 +135,7 @@ public final class DewConnectModel {
       let connecting = !rows[index].connected
       let plan = DewConnect.plan(request(for: rows[index], on: connecting), dew: dew, on: machine)
       rows[index].problem = plan.steps.first { $0.action == .blocked || connecting && $0.action == .leftAlone }.map { step in
+        if step.kind == .command { return "Check the Dew CLI installation below." }
         if step.action == .blocked { return "Can't read its settings file" }
         return step.kind == .skill ? "Its dew skill isn't Dew's: run dew connect --replace" : "Its dew entry isn't Dew's: run dew connect --replace"
       }
@@ -149,26 +158,62 @@ public final class DewConnectModel {
     }
   }
 
-  /// Flips a row: done at once.
-  public func set(_ row: Row, connected on: Bool) {
-    guard let machine, let dew, row.problem == nil, row.connected != on else { return }
-    let done = DewConnect.apply(DewConnect.plan(request(for: row, on: on), dew: dew, on: machine), dew: dew, on: machine)
-    notes[row.id] = note(done, on: on, row: row, machine: machine)
+  /// First setup from Settings. Check the whole selection before writing, including entries the command would skip.
+  public func connectAll(_ shown: [DewConnect.Agent]) -> Bool {
+    guard !isLoading else { return false }
     refresh()
+    guard !shown.isEmpty, shown == detectedAgents else { return false }
+    return connect(rows.filter { !$0.connected }) && Set(shown).isSubset(of: connectedAgents)
+  }
+
+  private func connect(_ targets: [Row]) -> Bool {
+    guard let machine, let dew else { return false }
+    let pending = targets.flatMap(\.agents)
+    guard !pending.isEmpty else { return false }
+    let plan = DewConnect.plan(.init(agents: pending, mcp: mcpEverywhere ? true : nil), dew: dew, on: machine)
+    guard !plan.blocked, !plan.steps.contains(where: { $0.action == .leftAlone }) else {
+      return false
+    }
+    let done = DewConnect.apply(plan, dew: dew, on: machine)
+    notes["command"] = nil
+    recordChanges(done, for: targets)
+    refresh(initial: true)
+    return !done.steps.contains { $0.action == .failed } && Set(pending).isSubset(of: connectedAgents)
+  }
+
+  /// Flips a row: done at once.
+  @discardableResult
+  public func set(_ row: Row, connected on: Bool) -> Bool {
+    guard let machine, let dew, row.problem == nil, row.connected != on else { return false }
+    if on {
+      refresh()
+      guard rows.contains(row) else { return false }
+      return connect([row])
+    }
+    let done = DewConnect.apply(DewConnect.plan(request(for: row, on: on), dew: dew, on: machine), dew: dew, on: machine)
+    recordChanges(done, for: [row])
+    refresh(initial: true)
+    return !done.steps.contains { $0.action == .failed } && !rows.contains { $0.id == row.id && $0.connected }
   }
 
   /// The MCP server for the connected agents that have a shell: added or taken out at once.
   public func setMCPEverywhere(_ on: Bool) {
     guard let machine, let dew else { return }
-    mcpEverywhere = on
+    mcpIssue = nil
     let skillRows = rows.filter { $0.kind == .skill && (on ? $0.connected : true) }
     let agents = skillRows.flatMap(\.agents)
-    if !agents.isEmpty {
-      let request = on ? DewConnect.Request(agents: agents, mcp: true, parts: [.command, .mcp]) : .init(agents: agents, remove: true, parts: [.mcp])
-      let done = DewConnect.apply(DewConnect.plan(request, dew: dew, on: machine), dew: dew, on: machine)
-      for row in skillRows { notes[row.id] = mcpNote(done, row: row, machine: machine) }
+    guard skillRows.contains(where: \.connected) else { mcpEverywhere = on; refresh(); return }
+    let request = on ? DewConnect.Request(agents: agents, mcp: true, parts: [.command, .mcp]) : .init(agents: agents, remove: true, parts: [.mcp])
+    let plan = DewConnect.plan(request, dew: dew, on: machine)
+    if let conflict = plan.steps.first(where: { $0.action == .blocked || on && $0.action == .leftAlone }) {
+      let name = conflict.agents.first?.displayName ?? "dew command"
+      mcpIssue = "Check the settings for \(name) and try again."
+    } else {
+      let done = DewConnect.apply(plan, dew: dew, on: machine)
+      recordChanges(done, for: skillRows)
     }
-    refresh()
+    // A blocked or partial write must not leave the switch reporting the requested value.
+    refresh(initial: true)
   }
 
   /// Replaces an edited copy with this Dew's skill (what was there goes to the backups).
@@ -205,11 +250,12 @@ public final class DewConnectModel {
 
   // MARK: What the rows say
 
+  public func status(for row: Row) -> String? { row.problem ?? notes[row.id] }
+
   /// How the place is connected (the switch says whether), or what to do: short, no paths (the terminal plan has them).
   /// A skill's place while its switch is off says what turning it on does.
   public func subtitle(for row: Row) -> String {
-    if let problem = row.problem { return problem }
-    if let note = notes[row.id] { return note }
+    if let note = status(for: row) { return note }
     switch row.kind {
     case .mcp: return "MCP server"
     case .skill:
@@ -219,18 +265,18 @@ public final class DewConnectModel {
     }
   }
 
-  /// What the last change needs, in place of the subtitle until the next look: a restart, or why it couldn't.
-  private func note(_ done: DewConnect.Plan, on: Bool, row: Row, machine: DewConnect.Machine) -> String? {
-    if let failed = done.steps.first(where: { $0.action == .failed }) { return "Couldn't change it: \(Self.short(failed.reason))" }
-    guard done.steps.contains(where: { $0.kind == .mcp && $0.changes }) else { return nil }
-    return "Restart \(ListFormatter.localizedString(byJoining: row.agents.map(\.displayName))) to apply"
-  }
-
-  private func mcpNote(_ done: DewConnect.Plan, row: Row, machine: DewConnect.Machine) -> String? {
-    let steps = done.steps.filter { step in step.kind == .mcp && step.agents.contains { row.agents.contains($0) } }
-    if let failed = steps.first(where: { $0.action == .failed }) { return "Couldn't change it: \(Self.short(failed.reason))" }
-    guard steps.contains(where: \.changes) else { return nil }
-    return "Restart \(ListFormatter.localizedString(byJoining: row.agents.map(\.displayName))) to apply"
+  /// Only agents whose MCP entry actually changed need a restart. A skill folder can cover several of them.
+  private func recordChanges(_ done: DewConnect.Plan, for targets: [Row]) {
+    mcpIssue = nil
+    for row in targets {
+      let steps = done.steps.filter { step in step.kind == .command || step.agents.contains { row.agents.contains($0) } }
+      let changed = steps.filter { $0.kind == .mcp && $0.changes }.flatMap(\.agents)
+      if let failed = steps.first(where: { $0.action == .failed }) {
+        notes[row.id] = "Couldn't change it: \(Self.short(failed.reason))"
+      } else {
+        notes[row.id] = changed.isEmpty ? nil : "Restart \(ListFormatter.localizedString(byJoining: changed.map(\.displayName))) to apply"
+      }
+    }
   }
 
   /// A reason's first part, without a path.
@@ -243,16 +289,18 @@ public final class DewConnectModel {
   /// for the PATH line where a new Terminal won't find it.
   private func commandStatus(dew: DewConnect.Dew, machine: DewConnect.Machine) {
     canInstallCommand = false
+    commandReady = false
     pathLine = nil
     let folders = machine.commandFolders.map { machine.shown($0) }
     switch DewInstaller.plan(dew.tool, into: machine.commandFolders) {
     case .installed(let link), .otherDew(let link) where !dew.isProduction:
       let folder = link.deletingLastPathComponent()
       switch DewConnect.pathCheck(link: link, tool: dew.tool, machine: machine).state {
-      case .fine, .unknown: commandStatus = "In \(machine.shown(folder))"
-      case .shadowed: commandStatus = "Another dew comes first on your PATH"
-      case .missing:
-        commandStatus = "Not on your PATH"
+      case .fine, .unknown:
+        commandReady = true
+        commandStatus = "In \(machine.shown(folder))"
+      case .shadowed, .missing:
+        commandStatus = "Add this line to your shell profile so Terminal finds dew."
         pathLine = DewInstaller.pathLine(for: folder, home: machine.home)
       }
     case .willInstall:
@@ -271,7 +319,7 @@ public final class DewConnectModel {
 
   /// Why the MCP server isn't for every agent by default, under its switch.
   public var mcpNote: String {
-    "Adds \(dew?.toolCount ?? 30) tools to every chat. The skill is lighter."
+    mcpIssue ?? "Adds \(dew?.toolCount ?? 30) tools to every chat. The skill is lighter."
   }
 
   /// The main switch's subtitle (Settings › AI › "Allow agents"): with an agent connected, what

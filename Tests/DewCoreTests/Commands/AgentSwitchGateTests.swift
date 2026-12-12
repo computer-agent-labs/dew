@@ -124,6 +124,11 @@ final class AgentSwitchGateTests: XCTestCase {
     relaunched.save(to: defaults)
     XCTAssertEqual(AgentSwitchGate(defaults: defaults).quietUntil,
                    now.addingTimeInterval(AgentSwitchGate.quietPeriod + AgentSwitchGate.laterQuietPeriod))
+    relaunched.paused = true
+    relaunched.save(to: defaults)
+    relaunched = AgentSwitchGate(defaults: defaults)
+    XCTAssertEqual(relaunched.decide(["tabs"], isOn: false, asks: true, now: .distantFuture), .refuse(.off))
+    XCTAssertEqual(relaunched.decide(["help"], isOn: false, asks: true), .run)
     // Turned on: nothing left saved.
     relaunched.turnedOn()
     relaunched.save(to: defaults)

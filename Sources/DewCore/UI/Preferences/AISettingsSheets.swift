@@ -15,8 +15,6 @@ public enum AISettingsSheets {
   public static let pageFeatures = "pageFeatures"
   /// Manage on Hindsight's row: how long it keeps pages, what else it keeps, the sites it skips, Export, Delete everything.
   public static let hindsight = "hindsight"
-  /// Manage on Let agents control Dew: the dew command, the agents found, the MCP server.
-  public static let connectedAgents = "connectedAgents"
 
   /// Auto mode's sheet. What it may answer is the steps Dew Agent's gate reviews, what always asks its floors and
   /// its refusals. A switch for
