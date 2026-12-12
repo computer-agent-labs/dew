@@ -143,8 +143,8 @@ final class DewAgentPersonBubble: NSView, ListRow {
     markSpec = restarted ? ("arrow.clockwise", false, "Dew restarted") : fromCard ? ("hand.tap", false, "Chosen")
       : fromWorker ? ("questionmark.bubble", false, "A worker's question")
       : fromJob ? ("checklist", false, "Job update") : fromDew ? ("bubble.left.fill", true, "An agent answered") : nil
-    copy = copyID == nil ? nil : TabActionIconButton(symbol: "doc.on.doc", pointSize: 12)
-    edit = copyID == nil || onEdit == nil ? nil : TabActionIconButton(symbol: "pencil", pointSize: 12)
+    copy = copyID == nil ? nil : TabActionIconButton(symbol: "doc.on.doc", fitsInk: true)
+    edit = copyID == nil || onEdit == nil ? nil : TabActionIconButton(symbol: "pencil", fitsInk: true)
     var tiles: [StillLayer] = [], lines: [any PersonBubbleLine] = [], blocks: [Block] = []
     for attached in attachments {
       switch attached {

@@ -22,6 +22,8 @@ final class TabActionIconButton: NSView {
   /// `.tabText`'s words, in place of the glyph.
   private let words: NSTextField?
   private let pointSize: CGFloat
+  /// For adjacent icons, fit the visible strokes to the same square and give each button a square hover plate.
+  private let fitsInk: Bool
   private let glyph = StillLayer()
   private let fill = StillLayer()
   var action: (() -> Void)?
@@ -34,7 +36,8 @@ final class TabActionIconButton: NSView {
   private var shownHovering: Bool?
   private var tracking: NSTrackingArea?
 
-  init(symbol: String, pointSize: CGFloat = 13) {
+  init(symbol: String, pointSize: CGFloat = 13, fitsInk: Bool = false) {
+    self.fitsInk = fitsInk
     self.symbol = symbol
     self.pointSize = pointSize
     words = nil
@@ -44,6 +47,7 @@ final class TabActionIconButton: NSView {
 
   /// `.tabText`: a text action in a row (the design rules' button picker), its words its name.
   init(title: String) {
+    fitsInk = false
     symbol = ""
     pointSize = 13
     let label = Label(labelWithString: title)
@@ -89,6 +93,7 @@ final class TabActionIconButton: NSView {
       let s = words.intrinsicContentSize
       return NSSize(width: ceil(s.width) + 12 - 4, height: ceil(s.height) + 10)
     }
+    if fitsInk { return NSSize(width: Metrics.leftIconWidth, height: Metrics.leftIconWidth) }
     return NSSize(width: Metrics.leftIconWidth, height: ceil((rendered?.size.height ?? pointSize) + 10))
   }
 
@@ -98,6 +103,12 @@ final class TabActionIconButton: NSView {
     if let words {
       let s = words.intrinsicContentSize
       words.frame = CGRect(x: 4, y: ((bounds.height - s.height) / 2).rounded(), width: bounds.width - 8 + 4, height: s.height)
+    } else if fitsInk, let (r, ink) = SymbolImages.fitted(symbol, pointSize: pointSize, in: CGSize(width: pointSize, height: pointSize),
+                                                        color: NSColor.labelColor.opacity(0.6), appearance: effectiveAppearance,
+                                                        scale: window?.backingScaleFactor ?? 2) {
+      r.apply(to: glyph)
+      let origin = CGPoint(x: bounds.midX - ink.midX, y: bounds.midY - ink.midY)
+      glyph.frame = Pixel.origin(CGRect(origin: origin, size: r.size), scale: r.scale)
     } else if let r = rendered {
       glyph.contents = r.image
       glyph.contentsScale = r.scale
