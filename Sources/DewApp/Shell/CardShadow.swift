@@ -287,6 +287,10 @@ final class CardShadow: NSView {
   private var settleTask: Task<Void, Never>?
 
   private func scheduleSettle() {
+    if let main = window as? MainWindow, main.isResizingDivider {
+      main.onDividerRelease(self) { $0.scheduleSettle() }
+      return
+    }
     settleGeneration &+= 1
     let generation = settleGeneration
     let wait = max(0, motionEnds - CACurrentMediaTime()) + Self.settleQuiet
@@ -307,7 +311,7 @@ final class CardShadow: NSView {
   private func settle() {
     guard let layer, layer.mask === maskLayer, let shown else { return }
     // Still moving (a motion that began later, a live resize): later.
-    if inLiveResize || CACurrentMediaTime() < motionEnds {
+    if inLiveResize || (window as? MainWindow)?.isResizingDivider == true || CACurrentMediaTime() < motionEnds {
       scheduleSettle()
       return
     }

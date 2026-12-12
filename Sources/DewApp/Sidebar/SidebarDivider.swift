@@ -6,7 +6,7 @@ import DewCore
 /// column's own gap to the page card (dragging left widens it), less the rows it leaves to the split screen's handle
 /// (`sidebarResizeGap`). 50 ms of hover shows a pill under the pointer (easing in over 0.2 s, out over
 /// 0.1 s as the pointer leaves); dragging turns it accent and keeps it under the pointer. Dragging resizes the sidebar
-/// live on display refreshes. Letting go keeps that width, with a spring only for collapse or overshoot.
+/// live with the pointer. Letting go keeps that width, with a spring only for collapse or overshoot.
 /// Double-clicking the divider shows or hides the sidebar (fastSnap). The
 /// frame-resize pointer over it (none in hidden-desktop tests).
 ///
@@ -107,9 +107,6 @@ final class SidebarDivider: NSView {
   /// the sidebar's colour (light grey on any dark theme).
   private var fills: (accent: NSColor, hover: NSColor) = (.clear, .clear)
   private var fillWatch: StateObservation?
-  /// Keep only the newest pointer sample for each refresh of this window's display.
-  private var resizeLink: CADisplayLink?
-  private var pendingLiveResizeWidth: CGFloat?
 
   private func readFills() {
     fills = (app.palette.accent, NSColor.dynamic(light: NSColor.black.opacity(0.3), dark: app.palette.background.highlighted(.extreme)))
@@ -120,29 +117,8 @@ final class SidebarDivider: NSView {
     return (width * scale).rounded() / scale
   }
 
-  private func scheduleLiveResizeWidth(_ width: CGFloat) {
-    pendingLiveResizeWidth = aligned(width)
-    if resizeLink == nil {
-      (window as? MainWindow)?.setDividerResize(true)
-      let link = displayLink(target: self, selector: #selector(applyDragFrame))
-      link.add(to: .main, forMode: .common)
-      resizeLink = link
-      applyDragFrame()
-    }
-  }
-
-  @objc private func applyDragFrame() {
-    guard let width = pendingLiveResizeWidth else { return }
-    pendingLiveResizeWidth = nil
-    placePill()
-    if width != app.sidebar.liveResizeWidth { app.sidebar.liveResizeWidth = width }
-  }
-
   private func endDrag() {
-    if resizeLink != nil { (window as? MainWindow)?.setDividerResize(false) }
-    resizeLink?.invalidate()
-    resizeLink = nil
-    pendingLiveResizeWidth = nil
+    if app.sidebar.liveResizeWidth != nil { (window as? MainWindow)?.setDividerResize(false) }
     dragStart = nil
   }
 
@@ -336,7 +312,11 @@ final class SidebarDivider: NSView {
     guard let start = dragStart else { return }
     // While dragging the pill stays under the pointer (no hover comes during a drag).
     pointerY = localY(event)
-    scheduleLiveResizeWidth(LayoutState.rubberBandedWidth(start.width + widening(event.locationInWindow.x - start.x)))
+    placePill()
+    let width = aligned(LayoutState.rubberBandedWidth(start.width + widening(event.locationInWindow.x - start.x)))
+    // The shell already coalesces writes before AppKit draws. Waiting for a second clock skips drag steps.
+    if app.sidebar.liveResizeWidth == nil { (window as? MainWindow)?.setDividerResize(true) }
+    if app.sidebar.liveResizeWidth != width { app.sidebar.liveResizeWidth = width }
   }
 
   // Pointer action: sidebar-resize

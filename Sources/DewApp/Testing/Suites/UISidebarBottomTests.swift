@@ -87,11 +87,15 @@ extension UISuites {
         let probe = PageFrameProbe(page: browser.view)
         probe.start()
         let regions = MainWindow.dragRegionRebuilds
+        let layouts = SidebarCellCounters.rootLayouts
+        let layoutTime = SidebarCellCounters.rootLayoutMs
+        let hoverTime = SidebarCellCounters.hoverMs
         var widths: [CGFloat] = []
         await E2EInput.drag(from: from, to: to, in: w, duration: 0.8, hz: 240, holdAtEnd: 0, easing: .linear) { _, _ in
           if let width = app.sidebar.liveResizeWidth, widths.last != width { widths.append(width) }
         }
         let rebuilt = MainWindow.dragRegionRebuilds - regions
+        ctx.log("Drag \(position.rawValue) root layouts \(SidebarCellCounters.rootLayouts - layouts), layout ms \(SidebarCellCounters.rootLayoutMs - layoutTime), hover ms \(SidebarCellCounters.hoverMs - hoverTime)")
         let released = ProcessInfo.processInfo.systemUptime
         await ctx.sleep(0.7)
         probe.stop()

@@ -1129,10 +1129,9 @@ final class RootView: NSView {
     // ones (`implicitMotion`).
     // Stored on self, not in a local the closure captures: a local kept the observation (and this window's AppState)
     // alive after the window closed.
-    stateObservation = StateObservation(value: { ShellState(app) }, changed: { [weak self] motion in
+    stateObservation = StateObservation(value: { ShellState(app) }, onChange: { [weak self] new, motion in
       guard let self else { return }
       let old = self.state
-      let new = ShellState(app)
       self.state = new
       let now = CACurrentMediaTime()
       let widthMoved = ImplicitKeys(old).rightPanelWidth != ImplicitKeys(new).rightPanelWidth
