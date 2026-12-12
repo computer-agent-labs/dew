@@ -71,8 +71,12 @@ extension UISuites {
           let split = try ctx.unwrap(frame("topbar.splitScreen"), "side page in right sidebar")
           let ask = try ctx.unwrap(frame("topbar.dewAgent"), "Ask Dew in right sidebar")
           let closeLight = try ctx.unwrap(frame("topbar.trafficLights.close"), "stoplight in right sidebar")
-          ctx.expect(toggle.maxX < focus.minX && focus.maxX < split.minX && split.maxX < ask.minX && ask.maxX < closeLight.minX,
-                     "toggle, Focus, Side Page, Ask Dew, and stoplights stay in order on the right sidebar")
+          ctx.expect(toggle.maxX < focus.minX && focus.maxX < split.minX && split.maxX < closeLight.minX,
+                     "the page actions stay between the toggle and the stoplights")
+          let reload = try ctx.unwrap(frame("topbar.button.arrow.clockwise"), "reload")
+          ctx.expect(abs(ask.midY - reload.midY) <= 1 && ask.minX > reload.maxX, "Ask Dew follows navigation on its own row")
+          let puzzle = try ctx.unwrap(frame("extension.overflow.\(t.ws)"), "extensions")
+          ctx.expect(frame("topbar.titleBar")?.contains(puzzle) == true, "extensions are inside the address field")
         }
         ctx.capture(w, "sidebar-address-\(position.rawValue)")
       }
@@ -128,7 +132,8 @@ extension UISuites {
         ctx.expect(nav.minY >= title.maxY && nav.maxY <= toggle.minY, "navigation has its own row at \(width)")
         let page = try ctx.unwrap(frame("topbar.splitScreen"), "Side Page at \(width)")
         let chat = try ctx.unwrap(frame("topbar.dewAgent"), "Ask Dew at \(width)")
-        ctx.expect(toggle.maxX <= page.minX && page.maxX <= chat.minX, "page and chat stay separate at \(width)")
+        ctx.expect(toggle.maxX <= page.minX && page.minY > chat.maxY && nav.maxX < chat.minX,
+                   "page and chat stay on separate rows at \(width)")
         ctx.capture(w, "sidebar-right-w\(width)")
       }
       app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth

@@ -15,12 +15,14 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let content = try ctx.unwrap(w.contentView, "window content")
       let savedLayout = E2ESidebarLayout(app.layout)
+      let savedSidebarAddress = app.preferences.addressBarInSidebar
       let (savedFrame, savedButtons, savedPlacement) = (w.frame, app.preferences.buttonLayout, app.sidebarPlacement)
       let download = app.downloads.start(AccountDataSuites.RunningDownload())
       ctx.onCleanup {
         download.state = .cancelled
         app.downloads.clearInactive()
         if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+        app.setBoolPreference(.addressBarInSidebar, savedSidebarAddress)
         app.sidebarPlacement = savedPlacement
         app.preferences.buttonLayout = savedButtons
         w.setFrame(savedFrame, display: true)
@@ -245,6 +247,27 @@ extension UISuites {
       ctx.expect(app.rightPanel.width > splitWidth + 40 && app.layout.savedLeftPanelWidth == sidebarWidth,
                  "dragging between pages resizes the split alone")
       ctx.capture(w, "sidebar-split-right")
+      app.setBoolPreference(.addressBarInSidebar, true)
+      let main = try ctx.unwrap(app.mainPaneTab, "main tab")
+      for target in [main, side] {
+        workspace.liveState.focusedOn = target === main ? .primary : .secondary
+        try await ctx.waitUntil("two independent page addresses and a focused sidebar address", timeout: 4) {
+          guard let column = E2EViewFrames.frame("sidebar", in: w),
+                let address = E2EViewFrames.frame("sidebar.address.titleBar", in: w),
+                let first = button("titleArea"), let second = button("side.titleArea"),
+                let back = button("back"), let sideBack = button("side.back") else { return false }
+          return first.maxX < second.minX && second.maxX < column.minX && column.contains(address)
+            && !column.intersects(back) && !column.intersects(sideBack)
+            && E2EViewFrames.frame("sidebar.address.title.\(target.id)", in: w) != nil
+            && button("title.\(main.id)") != nil && button("title.\(side.id)") != nil
+        }
+        await ctx.sleep(0.3)
+        ctx.capture(w, target === main ? "sidebar-dual-main" : "sidebar-dual-side")
+      }
+      app.setBoolPreference(.addressBarInSidebar, false)
+      try await ctx.waitUntil("the extra address is removed", timeout: 4) {
+        E2EViewFrames.frame("sidebar.address.titleBar", in: w) == nil
+      }
 
       app.sidebarPlacement = .left
       app.setLeftPanel(showing: true, floating: false)

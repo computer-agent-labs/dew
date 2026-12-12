@@ -1278,8 +1278,10 @@ final class Sidebar: NSView {
     var top = c.minY + 1 + (row ? Self.rowTopExtra : 0)
     if let addressBar {
       let nav = addressBar.sidebarNavigation
-      nav.frame = CGRect(x: left, y: top, width: columnWidth, height: Metrics.topBarRowHeight)
-      top = nav.frame.maxY + Metrics.appMargin
+      if nav.superview === self {
+        nav.frame = CGRect(x: left, y: top, width: columnWidth, height: Metrics.topBarRowHeight)
+        top = nav.frame.maxY + Metrics.appMargin
+      }
       addressBar.wantsLayer = true
       addressBar.layer?.cornerRadius = Metrics.appCornerRadius
       let fieldHeight = Metrics.topBarButtonHeight + 2 * Metrics.topBarPlateGap

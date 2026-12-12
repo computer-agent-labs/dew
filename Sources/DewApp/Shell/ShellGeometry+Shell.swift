@@ -28,8 +28,10 @@ extension ShellGeometry.Input {
       hasNotch: hasNotch ?? ((NSScreen.main?.safeAreaInsets.top ?? 0) > 0),
       stripRail: !app.workspaceRow.isOn)
     if app.showsSidebarAddress {
-      input.topBarVisible = false
-      input.topBarDocked = false
+      // Only a visible web split gets its own bars. A chat or an empty panel needs no duplicate navigation.
+      let pageBars = app.splitScreenShowsSideTab && ShellGeometry(input).sideCard != nil
+      input.topBarVisible = pageBars
+      input.topBarDocked = pageBars
     }
     return input
   }

@@ -31,6 +31,8 @@ final class TitlePill: NSView {
   private let app: AppState
   let side: Bool
   let sidebarNavigation = FlippedSegment()
+  weak var sidebarAgent: TopBarButton?
+  private let mirrorsFocus: Bool
   var inSidebar = false { didSet { if inSidebar != oldValue { refresh() } } }
 
   var tab: BrowserTab? {
@@ -308,7 +310,8 @@ final class TitlePill: NSView {
     var extensionPlaces = 0
   }
 
-  init(app: AppState, side: Bool) {
+  init(app: AppState, side: Bool, mirrorsFocus: Bool = false) {
+    self.mirrorsFocus = mirrorsFocus
     self.app = app
     self.side = side
     self.hostsExtensions = !side
@@ -740,7 +743,7 @@ final class TitlePill: NSView {
     }
     s.pageWidthFitFactor = live.pageWidthFitFactor
     s.accent = side ? app.palette.accentAlt : app.palette.accent
-    s.showsURL = inSidebar || app.preferences.showURLInTitleBar || (!side && !miniWindow && app.sidebarAddressSelected)
+    s.showsURL = inSidebar || app.preferences.showURLInTitleBar || (!miniWindow && app.sidebarAddressSelected && (!side || app.showsSidebarAddress))
     // `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated
     // a docked sidebar.
     if showsWorkspace, !side, miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true), let ws = tab.workspace {
@@ -942,7 +945,12 @@ final class TitlePill: NSView {
                             suppressExtensions: Bool = false, forceOverflow: Bool = false,
                             suppressOverflow: Bool = false, suppressSituational: Bool = false,
                             suppressTrailingReload: Bool = false, suppressCopyLink: Bool = false) -> [PillButton] {
-    if inSidebar { return hovering && s.url != nil ? [.copyLink] : [] }
+    if inSidebar {
+      var buttons: [PillButton] = []
+      if hovering, s.url != nil { buttons.append(.copyLink) }
+      if s.extensionPlaces > 0, !suppressExtensions { buttons.append(.extensions) }
+      return buttons
+    }
     var situational: [PillButton] = []
     if !suppressSituational {
       if s.project != nil, project != .folded { situational.append(.project) }
@@ -1113,7 +1121,8 @@ final class TitlePill: NSView {
   /// Its E2E frames (`e2eFrame`): `topbar[.side].*` or a mini-window's `miniWindow.*`; reload's and Picture in
   /// Picture's name their current symbol; the title and a mini-window's pill name their page.
   private func retag() {
-    let prefix = miniWindow ? "miniWindow" : side ? "topbar.side" : "topbar"
+    let prefix = mirrorsFocus ? "sidebar.address" : miniWindow ? "miniWindow" : side ? "topbar.side" : "topbar"
+    let titlePrefix = mirrorsFocus || miniWindow ? prefix : "topbar"
     let id = shown.tabID?.uuidString ?? ""
     let key = "\(prefix)|\(id)|\(reload.symbol)|\(pip.symbol)"
     guard key != taggedFor else { return }
@@ -1127,10 +1136,10 @@ final class TitlePill: NSView {
       (pip, ["\(prefix).button.\(pip.symbol)"]),
       (passwords, ["\(prefix).button.key.fill"]),
       (widthFit, ["\(prefix).button.arrow.left.and.right"]),
-      (self, [miniWindow ? "miniWindow.titleBar.\(id)" : side ? "topbar.side.titleBar" : "topbar.titleBar"]),
-      (titleGroup, id.isEmpty ? [] : ["\(miniWindow ? "miniWindow" : "topbar").title.\(id)"]),
+      (self, [miniWindow ? "miniWindow.titleBar.\(id)" : "\(prefix).titleBar"]),
+      (titleGroup, id.isEmpty ? [] : ["\(titlePrefix).title.\(id)"]),
       // Its words alone, not the breadcrumb and favicon before them.
-      (wordsProbe, id.isEmpty ? [] : ["\(miniWindow ? "miniWindow" : "topbar").titleWords.\(id)"]),
+      (wordsProbe, id.isEmpty ? [] : ["\(titlePrefix).titleWords.\(id)"]),
       // The title's room ("Your buttons": it keeps `ButtonFit.titleMinimum` before buttons fold).
       (titleArea, ["\(prefix).titleArea"]),
     ]
@@ -1432,11 +1441,15 @@ final class TitlePill: NSView {
     let navY = (height - Metrics.topBarButtonHeight) / 2
     // Reuse the same controls above the address, including press-and-hold history and Stop while loading.
     let navHost: NSView = separate ? sidebarNavigation : self
+    let navRoom = sidebarNavigation.bounds.width
+    let navCount = (s.hasBackForward ? 2 : 0) + (hasReloadInBar ? 1 : 0)
+    let agentMin = sidebarAgent?.keyWidth(compact: true) ?? 0
+    let navWidth = min(plate, max(0, (navRoom - agentMin) / CGFloat(max(1, navCount)) - gap))
     var navX: CGFloat = 0
     func placeAbove(_ button: NSView) {
       button.frame = CGRect(x: navX, y: (sidebarNavigation.bounds.height - Metrics.topBarButtonHeight) / 2,
-                            width: plate, height: Metrics.topBarButtonHeight)
-      navX += plate + gap
+                            width: navWidth, height: Metrics.topBarButtonHeight)
+      navX += navWidth + gap
     }
     var anyNav = false
     for (button, shownNow, enabled) in [(back, showBack, s.canBack), (forward, showForward, s.canForward)] {
@@ -1514,20 +1527,22 @@ final class TitlePill: NSView {
       leftControlsEnd = left + PageProfileTag.leading + PageProfileTag.width(own)
       left += PageProfileTag.room(own) + gap
     }
+    if let agent = sidebarAgent {
+      agent.keyCompact = agent.keyWidth(compact: false) > navRoom - navX
+      let width = agent.keyWidth(compact: agent.keyCompact)
+      agent.frame = CGRect(x: navRoom - width, y: (sidebarNavigation.bounds.height - Metrics.topBarButtonHeight) / 2,
+                           width: width, height: Metrics.topBarButtonHeight)
+    }
     var right = bounds.width
     zones.right = .zero
     if let cluster = extensionCluster {
       cluster.ink = ink
-      if cluster.superview !== navHost { navHost.addSubview(cluster) }
-      if separate, let workspace = s.extensionWorkspace, let extensions = app.extensions {
-        let room = max(0, sidebarNavigation.bounds.width - navX)
-        func pinWidth(_ pins: Int) -> CGFloat {
-          ExtensionPillCluster.width(places: extensions.pillLayout(in: workspace, maxInline: pins).places)
+      if separate {
+        // Reserve Copy even before hover, so the pinned extensions never shuffle under the pointer.
+        let room = max(0, bounds.width - plate - 2 * gap - navFoldFloor)
+        while maxInlinePins > 0 && ExtensionPillCluster.width(places: extPlaces(pins: maxInlinePins)) > room {
+          maxInlinePins -= 1
         }
-        while maxInlinePins > 0 && pinWidth(maxInlinePins) > room { maxInlinePins -= 1 }
-        let width = pinWidth(maxInlinePins)
-        cluster.isHidden = width <= 0 || width > room
-        cluster.frame = CGRect(x: sidebarNavigation.bounds.width - width, y: 0, width: width, height: Metrics.topBarRowHeight)
       }
       cluster.maxInlinePins = maxInlinePins
     }
@@ -1552,7 +1567,7 @@ final class TitlePill: NSView {
                                                    .widthFit: widthFit]
     let wanted = Set(buttons)
     if !wanted.contains(.project), !project.isHidden { fadeProject(in: false) }
-    if !separate, !wanted.contains(.extensions), let cluster = extensionCluster, !cluster.isHidden { cluster.isHidden = true }
+    if !wanted.contains(.extensions), let cluster = extensionCluster, !cluster.isHidden { cluster.isHidden = true }
     for (key, button) in fixed {
       if key == .reload && (showLeadingReload || reloadAbove) { continue }
       button.ink = ink
@@ -1578,7 +1593,7 @@ final class TitlePill: NSView {
     for (idx, button) in reversedButtons.enumerated() {
       if idx > 0 {
         let prev = reversedButtons[idx - 1]
-        right -= (prev == .extensions) ? TopBar.groupGap : gap
+        right -= (prev == .extensions && !inSidebar) ? TopBar.groupGap : gap
       }
       let buttonWidth = self.width(of: button, s, project: step.project, extensionPlaces: trailingExtPlaces)
       right -= buttonWidth
@@ -2082,7 +2097,7 @@ final class TitlePill: NSView {
   /// edge labels, only while the page has an agent's mark, Dew Agent's notice or an extension's marker (PaneCards.swift's
   /// gate).
   private func agentLabelsShown() -> Bool {
-    guard !miniWindow, let tab else { return false }
+    guard !miniWindow, !mirrorsFocus, let tab else { return false }
     return AppExtras.topBar?.agentLabelShows(on: tab.id) == true || !ExtensionDebuggers.shared.marks(on: tab.id).isEmpty
   }
 

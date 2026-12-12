@@ -33,6 +33,8 @@ final class TopBar: NSView {
   /// Split screen: the side page's back / forward and title pill, before the right-hand buttons over the side card.
   /// Built lazily on first split screen so single-pane windows don't pay for a second 2,000-line title pill at launch.
   private var sidePill: TitlePill?
+  /// Present only when the sidebar mirrors the page in focus above two independent page bars.
+  private var focusedAddress: TitlePill?
   /// An extension's side panel's title in the side row (`ExtensionSidePanelTitle`), by extension, with its
   /// `.transition(.opacity)`.
   private var extensionTitle: (id: String, view: NSView, fade: OpacityTransition)?
@@ -79,7 +81,7 @@ final class TopBar: NSView {
   private var inlineCovered = false
   /// Page-level controls (Focus, Downloads, Side Page) sit to the left of Ask Dew in a docked right sidebar.
   private var clusterHome = ButtonsHome.inline
-  private var clusterInRightSidebar: Bool { clusterHome == .sidebar }
+  private var clusterInSidebar: Bool { clusterHome != .inline }
   /// Stoplights move to the outer top-right corner of a docked right sidebar.
   private var lightsInRightSidebar = false
 
@@ -794,10 +796,16 @@ final class TopBar: NSView {
     let split = self.split
     // `TopBarMainSegment(tab:)`'s `if let tab`: no page (an empty workspace, after a switch or a swipe chain), no row; the
     // pill kept drawing the last page's title and buttons (a swipe-chain run).
-    let followsFocus = !split || (shown.addressInSidebar && shown.splitShowsSide)
-    let mainTab = followsFocus ? shown.focusedTab.tab : shown.mainPaneTab.tab
+    let mainTab = split ? shown.mainPaneTab.tab : shown.focusedTab.tab
+    let mirror = shown.addressInSidebar && split && shown.sideTab.tab != nil && addressSidebar != nil
+    if !mirror, let pill = focusedAddress {
+      pill.tab = nil
+      pill.removeFromSuperview()
+      addressSidebar?.addressBar = nil
+      focusedAddress = nil
+    }
     // Move the same control so editing, site details and extension popovers keep their real anchors.
-    let move = shown.addressInSidebar && mainTab != nil && addressSidebar != nil
+    let move = shown.addressInSidebar && !mirror && mainTab != nil && addressSidebar != nil
     if move != mainPill.inSidebar {
       if move, let sidebar = addressSidebar {
         sidebar.addSubview(mainPill.sidebarNavigation)
@@ -814,6 +822,33 @@ final class TopBar: NSView {
         mainSegment.insertControl(mainPill, positioned: .above, relativeTo: rightChrome)
       }
       mainPill.inSidebar = move
+    }
+    // Keep the original key, tooltip, shortcut and hint anchor. Leave custom header buttons in their own row.
+    let besideNavigation = move && shown.dewAgentInSidebar
+    if besideNavigation != (mainPill.sidebarAgent != nil) {
+      if besideNavigation {
+        sidebarRow.leavesOut = [.builtIn(.dewAgent)]
+        mainPill.sidebarNavigation.addSubview(sidebarDewAgent)
+        sidebarDewAgent.isHidden = false
+        mainPill.sidebarAgent = sidebarDewAgent
+      } else {
+        mainPill.sidebarAgent = nil
+        sidebarDewAgent.removeFromSuperview()
+        sidebarRow.leavesOut = []
+      }
+      mainPill.needsLayout = true
+    }
+    if mirror, let sidebar = addressSidebar {
+      if focusedAddress == nil {
+        mainPill.hostsExtensions = false
+        sidePill?.hostsExtensions = false
+        let pill = TitlePill(app: app, side: false, mirrorsFocus: true)
+        pill.inSidebar = true
+        sidebar.addSubview(pill)
+        sidebar.addressBar = pill
+        focusedAddress = pill
+      }
+      focusedAddress?.tab = shown.focusedTab.tab
     }
     if mainPill.tab !== mainTab { mainPill.tab = mainTab }
     let sideTab = split ? shown.sideTab.tab : nil
@@ -1297,7 +1332,7 @@ final class TopBar: NSView {
     let floatingRightPanelMinX = onRight && geometry.sidebarPanelShown
       ? geometry.sidebarPanel.map { $0.minX - geometry.topBar.minX } : nil
     let inlineEnd = bounds.width - Self.edgeInset
-    var end = rightColumnWidth.map { bounds.width - $0 - (clusterInRightSidebar ? Self.cardInset : Self.rightBoundaryInset) }
+    var end = rightColumnWidth.map { bounds.width - $0 - (clusterInSidebar ? Self.cardInset : Self.rightBoundaryInset) }
       ?? floatingRightPanelMinX.map { $0 - Self.rightBoundaryInset }
       ?? (onRight ? inlineEnd : bounds.width - geometry.margin - Self.rightCardInset)
     let mainMaxX = geometry.mainCard.maxX - geometry.topBar.minX
@@ -1314,7 +1349,7 @@ final class TopBar: NSView {
     let rightLook = onSide ? sideLook : mainLook
     let inlineInk = split ? sideInk : mainInk
     let inlineLook = split ? sideLook : mainLook
-    if !clusterInRightSidebar {
+    if !clusterInSidebar {
       configureRightButtons(shown: s, showsMain: showsMain, ink: rightInk, look: rightLook, motion: layoutMotion)
     }
     inlineCovered = false
@@ -1366,7 +1401,7 @@ final class TopBar: NSView {
     let cardLeft = geometry.mainCard.minX - geometry.topBar.minX
     let plate = Metrics.topBarButtonMaxWidth
     let plateGap = Metrics.topBarPlateGap
-    let hasInstalledExt = s.hasInstalledExtensions
+    let hasInstalledExt = s.hasInstalledExtensions && focusedAddress == nil
     let splitSideTab = split ? sidePill?.tab : nil
     let splitMainStart = lightsOnly
       ? max(showsLeft ? leftWidth : 0, cardLeft + Self.stripRowLeading)
@@ -1403,10 +1438,10 @@ final class TopBar: NSView {
       return end - start - minimum - (split ? 0 : inlineToggleReserve)
     }
     // A docked strip on screen has them (`stripHoldsTopBarButtons`), or a docked right sidebar holds them beside Ask Dew.
-    let noTrailingCluster = inStrip || clusterInRightSidebar
+    let noTrailingCluster = inStrip || clusterInSidebar
     var clusterWidth: CGFloat = 0
     var right = end
-    if !clusterInRightSidebar {
+    if !clusterInSidebar {
       rightCluster.editable = !inStrip
       rightCluster.showsOverflow = true
       rightCluster.layoutMotion = layoutMotion
@@ -1527,7 +1562,7 @@ final class TopBar: NSView {
     if let title = extensionTitle { title.fade.show(title.view, showsMain && split, animation: layoutMotion) }
     // Hand off workspace extensions cleanly (`false` before `true` so anchors never overlap).
     let mainHostsExt = showsMain && !split && mainPill.tab != nil
-    let sideHostsExt = showsMain && split && sideTab != nil && !splitSideStandalonePuzzle
+    let sideHostsExt = showsMain && split && sideTab != nil && focusedAddress == nil && !splitSideStandalonePuzzle
     if !mainHostsExt { mainPill.hostsExtensions = false }
     if !sideHostsExt { sidePill?.hostsExtensions = false }
     if mainHostsExt { mainPill.hostsExtensions = true }
@@ -1890,7 +1925,7 @@ extension ShellGeometry.Input {
 }
 
 /// Ask Dew (TopBarView.swift's `TopBarDewAgentButton`), in the sidebar's row by default ("Ask Dew" on a raised key,
-/// `make(raised:)`) or in the top bar. Compact keys use a speech bubble to ask and a cross to close.
+/// `make(raised:)`) or in the top bar. Compact keys use the Dew mark, slashed to close.
 /// VoiceOver always names the available action. It stays with Ask Dew off in Settings › AI: pressed, it opens Settings there
 /// (`AppState.dewAgentChatAction`).
 @MainActor
