@@ -97,6 +97,7 @@ extension AppState {
       AppExtras.appChat?.answerFromAnotherMac(event) ?? AgentDeliveryResult(.refused)
     }
     liveSync = live
+    services.watchJoinWait()
     sync.live = live
     sync.openRecoveryCodePage = { [weak self] in
       self?.commandSystem?.env.modals.dismiss()

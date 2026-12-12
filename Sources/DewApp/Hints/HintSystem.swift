@@ -675,7 +675,9 @@ final class HintSystem {
     if app.currentWorkspace?.isPrivate == true || shown.contains(where: { services.runtime.isPrivate($0) }) { busy.insert(.privatePage) }
     if !app.htmlFullscreenWindows.isEmpty || shown.contains(where: { Self.usesMedia($0, services.runtime) }) { busy.insert(.media) }
     if AppExtras.hints?.agentShows(on: shown.map(\.id)) == true { busy.insert(.agent) }
+    // A Mac waiting for an encrypted account's key: its sidebar is empty until it's let in, so Tips and the tour wait.
     if services.requiresSignIn || services.onboarding != nil || PermissionGuide.shared.request != nil || services.crashNote != nil
+        || services.liveSync?.needsHistoryKey == true
         || shown.contains(where: { Self.needsAttention($0, loadErrors: !watched) }) {
       busy.insert(.attention)
     }

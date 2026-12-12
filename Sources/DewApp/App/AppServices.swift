@@ -161,6 +161,32 @@ final class AppServices {
   }
 
   @ObservationIgnored private var textSizeWatch: StateObservation?
+
+  /// A Mac joining an encrypted account that doesn't have its key yet: the page that lets it in (`dew://recovery-code`,
+  /// led by the approve step) opens in front by itself, once per account here, after Set Up and the sign-in (never over
+  /// them), once the Mac waits for the key (`LiveSyncService.waitsForKey`: not during its first download, whose end
+  /// may bring iCloud Keychain's copy). Its Needs you card says the same while the page isn't showing.
+  func watchJoinWait() {
+    joinWaitWatch = StateObservation(read: { [weak self] in
+      _ = self?.liveSync?.waitsForKey
+      _ = self?.onboarding
+      _ = self?.requiresSignIn
+    }, changed: { [weak self] _ in self?.openJoinPageIfDue() })
+    openJoinPageIfDue()
+  }
+
+  @ObservationIgnored private var joinWaitWatch: StateObservation?
+
+  static func joinPageOpenedKey(_ account: UUID) -> String { "sync.joinPageOpened.\(account.uuidString)" }
+
+  private func openJoinPageIfDue() {
+    guard let live = liveSync, live.isActive, live.waitsForKey, onboarding == nil, !requiresSignIn,
+          let account = live.syncedAccountID, let app = windows?.active, !app.isClosed else { return }
+    let key = Self.joinPageOpenedKey(account)
+    guard !defaults.bool(forKey: key) else { return }
+    defaults.set(true, forKey: key)
+    app.openRecoveryCodePage()
+  }
   static let signInSkippedKey = "signInSkipped"
 
   /// The open folder's "Skip for now". Builds before it was kept per folder kept it in the Mac's settings: that goes to

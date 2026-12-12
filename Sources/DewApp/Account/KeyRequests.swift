@@ -92,7 +92,7 @@ enum KeyAskText {
   static func line(_ ask: LiveKeyRequests.Ask) -> String {
     switch ask {
     case .none: return ""
-    case .waiting(nil): return "Open Dew on another Mac and press Show numbers."
+    case .waiting(nil): return "On your other Mac, open Dew and press Show numbers."
     case .notAsked: return "Ask one of your other Macs to let this one in."
     case .waiting: return "Press Allow on your other Mac. Check it shows:"
     case .refused: return "Your other Mac didn't allow this one."
@@ -101,6 +101,19 @@ enum KeyAskText {
     case .failed: return "That didn't work. Ask again."
     }
   }
+
+  /// The page's line (`RecoveryCodePage`, where it leads while this Mac waits): where to look on the other Mac before it
+  /// answers, and what to check once the digits show. Otherwise the card's.
+  static func pageLine(_ ask: LiveKeyRequests.Ask) -> String {
+    switch ask {
+    case .none, .waiting(nil): return "\(line(.waiting(digits: nil))) It's on the card at the top right."
+    case .waiting: return "Check your other Mac shows the same numbers, then press Allow there."
+    default: return line(ask)
+    }
+  }
+
+  /// Settings › Account › Sync's status while this Mac waits for the key (no ellipsis: a row's title, design rule W2).
+  static let waitingStatus = "Waiting for your other Mac"
 
   /// Ask (not asked yet) or Ask again.
   static func askTitle(_ ask: LiveKeyRequests.Ask) -> String { ask == .notAsked ? "Ask" : "Ask again" }

@@ -194,11 +194,15 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
     rows = []
     lineLayouts = [:]
     joinRows = nil
-    let icon = SymbolGlyph(name: "key.fill", pointSize: 30, color: r.accent)
+    // While this Mac waits for the key, the page leads with letting it in (the lock and its title); the recovery code's
+    // header and words are for a Mac that has the key.
+    let waits = r.section == .entry
+    let icon = SymbolGlyph(name: waits ? "lock.fill" : "key.fill", pointSize: 30, color: r.accent)
     add(icon, gap: 0, width: 36, height: { _ in 36 })
-    add(text(RecoveryCodePageModel.title, size: 20, weight: .semibold), gap: 12)
+    let heading = text(waits ? KeyAskText.title : RecoveryCodePageModel.title, size: 20, weight: .semibold)
+    add(heading, gap: 12)
     // Not over "isn't encrypted yet" or "Sync is off".
-    if case .off = r.section {} else { add(text(RecoveryCodePageModel.intro, color: .secondaryLabelColor), gap: 12) }
+    if waits {} else if case .off = r.section {} else { add(text(RecoveryCodePageModel.intro, color: .secondaryLabelColor), gap: 12) }
     // The model's text in the fields: a new code clears the check, a used code the entry.
     // Read at each rebuild (a new code, a section), not observed: typing doesn't rebuild the page.
     if checkField.stringValue != model.check { checkField.stringValue = model.check }
@@ -246,7 +250,7 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
       }
       let again = button(RecoveryCodePageModel.makeNew, role: .cancelAction, id: "recovery.makeNew") { [weak self] in self?.model.makeCode() }
       add(buttonRow([again], paired: false), gap: 12)
-    case .entry: addEntry(r)
+    case .entry: addEntry(r, heading: heading)
     }
     for row in rows { document.addSubview(row.view) }
     if let typing, typing.superview != nil, window?.makeFirstResponder(typing) == true {
@@ -294,18 +298,8 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
     }
   }
 
-  /// Another Mac's Allow: the join section.
-  private func addJoin(_ r: Reads) {
-    let title = UnpackedFlipped()
-    let lock = SymbolGlyph(name: "lock.fill", pointSize: 15, color: .labelColor)
-    let words = text(KeyAskText.title, size: 15, weight: .semibold)
-    title.addSubview(lock)
-    title.addSubview(words)
-    add(title, gap: 24, height: { w in Self.height(of: words, width: w - 24) })
-    lineLayouts[ObjectIdentifier(title)] = { width in
-      lock.frame = CGRect(x: 0, y: 1, width: 18, height: 18)
-      words.frame = CGRect(x: 24, y: 0, width: width - 24, height: Self.height(of: words, width: width - 24))
-    }
+  /// Another Mac's Allow: the join section, under the page's heading (`title`), which says what it's for.
+  private func addJoin(_ r: Reads, title: NSView) {
     let line = text(r.joinLine, color: .secondaryLabelColor)
     ViewAnchors.tag(line, "recovery.joinLine")
     add(line, gap: 12)
@@ -345,8 +339,8 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
   private var joinRows: (first: NSView, last: NSView?)?
   private let joinFrame = FrameMark()
 
-  private func addEntry(_ r: Reads) {
-    addJoin(r)
+  private func addEntry(_ r: Reads, heading: NSView) {
+    addJoin(r, title: heading)
     add(text(RecoveryCodePageModel.entryTitle, size: 15, weight: .semibold), gap: 32)
     add(text(RecoveryCodePageModel.entryLine, color: .secondaryLabelColor), gap: 12)
     let line = UnpackedFlipped()

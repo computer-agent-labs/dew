@@ -264,13 +264,19 @@ enum AccountPreferences {
       } else {
         title = "Not synced yet"
       }
-      // The account syncs with a newer Dew (`LiveSyncService.updateRequired`): Update Dew in Sync now's place.
+      // The account syncs with a newer Dew (`LiveSyncService.updateRequired`): Update Dew in Sync now's place. Waiting
+      // for the account's key (encrypted, this Mac not let in yet, and asked: not during its first download, whose end
+      // may bring iCloud Keychain's copy): what it waits for, with Open (the page that lets it in) in Sync now's place.
       let updateRequired = sync.live?.updateRequired == true
-      var row = Settings.Row(title: updateRequired ? "Sync paused" : title, subtitle: sync.lastError,
-                                 control: updateRequired
-                                   ? .button(title: "Update Dew", prominent: true, id: "sync.updateDew") { [weak app] in app?.checkForUpdates() }
-                                   : .button(title: "Sync now", prominent: false, id: "sync.syncNow") { Task { await sync.syncNow() } })
-      row.controlDisabled = !updateRequired && (sync.status.isSyncing || sync.autoSync.isEmpty)
+      let waitsForKey = !updateRequired && sync.live?.isActive == true && sync.live?.waitsForKey == true
+      let control: Settings.Control = updateRequired
+        ? .button(title: "Update Dew", prominent: true, id: "sync.updateDew") { [weak app] in app?.checkForUpdates() }
+        : waitsForKey
+          ? .button(title: "Open", prominent: false, id: "sync.openJoin") { sync.openRecoveryCodePage?() }
+          : .button(title: "Sync now", prominent: false, id: "sync.syncNow") { Task { await sync.syncNow() } }
+      var row = Settings.Row(title: updateRequired ? "Sync paused" : waitsForKey ? KeyAskText.waitingStatus : title, subtitle: sync.lastError,
+                             control: control)
+      row.controlDisabled = !updateRequired && !waitsForKey && (sync.status.isSyncing || sync.autoSync.isEmpty)
       rows.append(row.tagged(app: app, accessibility: "preferences.sync.status", controlFrame: "preferences.sync.syncNow"))
       // Version history (`VersionHistoryRow`): the list over Settings.
       rows.append(VersionHistorySettings.row(sync: sync, env: env, app: app))

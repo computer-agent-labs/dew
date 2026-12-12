@@ -208,6 +208,21 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
           return try await row(backend.config.deviceID)?["fields"]["commit"].string != nil
         }
         let me = backend.config.deviceID
+        // The page that lets it in opened by itself, in front, once (led by the approve step), and Settings › Account ›
+        // Sync says what it waits for.
+        let accountUUID = try ctx.unwrap(sync.currentAccountID, "the account")
+        ctx.onCleanup { app.defaults.removeObject(forKey: AppServices.joinPageOpenedKey(accountUUID)) }
+        try await ctx.waitUntil("the page opened by itself", timeout: 10) { DewCommands.showsRecoveryCode(app) }
+        _ = try await ctx.visibleControl("recovery.joinLine", in: w, "the approve step leads")
+        await shoot("encrypted-join-new-mac-opened")
+        let modals = try ctx.unwrap(app.commandSystem?.env.modals, "modals")
+        modals.present(.accountPreferences(.account))
+        _ = try await ctx.visibleControl("preferences.button.sync.openJoin", in: w, "Open, in Sync now's place",
+                                         scrollingIn: "preferences.account.list")
+        await shoot("encrypted-join-new-mac-settings")
+        modals.dismiss()
+        for tab in app.library.allTabs where tab.isRecoveryCodePage { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
+        try await ctx.waitUntil("the page closed", timeout: 3) { !DewCommands.showsRecoveryCode(app) }
         // Its Needs you card while no page says the same.
         _ = try await ctx.visibleControl("needsYou.card.\(NeedsYou.keyAskID(live.keyRequests.ask))", in: w, "this Mac's own card")
         await shoot("encrypted-join-new-mac-card")

@@ -58,7 +58,7 @@ final class RecoveryCodePageModel {
   var joinWaiting: Bool { if case .waiting = ask { return true } else { return false } }
   /// The digits' place shows while it waits (or before it asked).
   var showsJoinDigits: Bool { joinWaiting || ask == .none }
-  var joinLine: String { KeyAskText.line(ask == .none ? .waiting(digits: nil) : ask) }
+  var joinLine: String { KeyAskText.pageLine(ask) }
 
   func askAgain() {
     guard let live else { return }

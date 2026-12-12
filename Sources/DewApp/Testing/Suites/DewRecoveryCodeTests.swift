@@ -144,6 +144,7 @@ final class DewRecoveryCodeSuites: E2ESuiteProvider {
         sync.setAutoSync([], showNotification: false)
         sync.setAutoSync([.session], showNotification: false)
         try await ctx.waitUntil("waiting for the key", timeout: 30) { live.needsHistoryKey }
+        ctx.onCleanup { app.defaults.removeObject(forKey: AppServices.joinPageOpenedKey(UUID(uuidString: accountID)!)) }
         _ = try await ctx.visibleControl("recovery.entry", in: w, "Enter your recovery code")
         await shoot("recovery-page-entry")
         // On a Mac without the key: the page's Reset account, its switch on and locked, saying why.
