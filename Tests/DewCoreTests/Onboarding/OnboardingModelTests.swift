@@ -4,7 +4,8 @@ import XCTest
 @MainActor
 final class OnboardingModelTests: XCTestCase {
   func testPages() {
-    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .appIcon, .basics, .browsing, .ai, .agents, .sync, .defaultBrowser, .welcome])
+    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .appIcon, .basics, .browsing, .ai, .agents, .sync, .defaultBrowser,
+                                             .joinSync, .welcome])
     let model = OnboardingModel()
     XCTAssertEqual(model.page, .importData)
     XCTAssertEqual(model.importStage, .pick)
@@ -216,6 +217,45 @@ final class OnboardingModelTests: XCTestCase {
     resumed.go(to: .welcome)
     resumed.takeShortPath()
     XCTAssertEqual(resumed.page, .welcome)
+  }
+
+  /// The short setup on a Mac waiting for an encrypted account's key: the wait is a step after the default browser's,
+  /// which moves on by itself once the wait ends (on its step: to the welcome). Found later than the default browser's
+  /// page, it isn't added (the page that lets it in opens after setup). Never on the whole setup's path.
+  func testShortPathWaitsForTheKeyInAStepOfItsOwn() async {
+    let whole = OnboardingModel()
+    whole.keyWaitStarted()
+    XCTAssertFalse(whole.waitsForKey)
+    XCTAssertFalse(whole.path.contains(.joinSync))
+
+    let model = OnboardingModel()
+    model.takeShortPath()
+    model.keyWaitStarted()
+    XCTAssertEqual(model.path, [.defaultBrowser, .joinSync, .welcome])
+    XCTAssertEqual(model.stepCount, 3)
+    await model.next()
+    XCTAssertEqual(model.page, .joinSync)
+    XCTAssertEqual(model.step, 2)
+    model.keyWaitEnded()
+    XCTAssertEqual(model.page, .welcome, "let in: on by itself")
+    XCTAssertEqual(model.path, [.defaultBrowser, .welcome])
+    model.back()
+    XCTAssertEqual(model.page, .defaultBrowser, "back past a wait that's over")
+
+    // Past the default browser's page before the Mac knew: no step under the welcome.
+    let late = OnboardingModel()
+    late.takeShortPath()
+    await late.next()
+    late.keyWaitStarted()
+    XCTAssertEqual(late.path, [.defaultBrowser, .welcome])
+
+    // Over before its step showed: it goes, and the page stays where it is.
+    let early = OnboardingModel()
+    early.takeShortPath()
+    early.keyWaitStarted()
+    early.keyWaitEnded()
+    XCTAssertEqual(early.page, .defaultBrowser)
+    XCTAssertEqual(early.path, [.defaultBrowser, .welcome])
   }
 
   /// A SigmaOS account is looked for only while the import step can still list it: through setup (Back reaches it from

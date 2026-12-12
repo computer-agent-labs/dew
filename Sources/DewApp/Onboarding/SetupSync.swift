@@ -79,6 +79,82 @@ final class SyncColumn: SetupPageColumn {
   }
 }
 
+// MARK: - The wait for the key
+
+/// The short setup on a Mac whose account syncs encrypted, before another Mac lets it in (`OnboardingPage.joinSync`): what
+/// to do on the other Mac, then the digits both show once it answers (its place while it hasn't), the two Macs syncing
+/// on the right. It moves on by itself once the key comes (`OnboardingModel.keyWaitEnded`). Its main action waits
+/// (Waiting for your other Mac, at 55 %) or asks again; Skip for now turns sync off on this Mac and goes on
+/// (`OnboardingSystem.skipKeyWait`).
+@MainActor
+final class SyncJoinColumn: SetupPageColumn {
+  static let title = "Sync this Mac"
+  static let skip = "Skip for now"
+
+  /// The words under the title: that the data is encrypted, then the page's line (where to look on the other Mac, then
+  /// what to check there).
+  static func line(_ ask: LiveKeyRequests.Ask) -> String {
+    switch ask {
+    case .none, .waiting(nil): return "Your synced data is encrypted. \(KeyAskText.pageLine(ask))"
+    default: return KeyAskText.pageLine(ask)
+    }
+  }
+
+  private let digitsBox = SetupSelectableCard(selected: false, cornerRadius: 12)
+  private let digits = SetupText.line(KeyAskText.noDigits, size: 20, weight: .medium, design: .monospaced, color: .secondaryLabelColor)
+
+  init(app: AppState, system: OnboardingSystem) {
+    let primary = SetupPrimaryButton(title: KeyAskText.waitingStatus, disabled: true, id: "setup.joinSync.primary") { [weak app] in
+      app?.askAgainForKey()
+    }
+    let skip = SetupSecondaryButton(title: Self.skip, id: "setup.joinSync.skip") { [weak system] in system?.skipKeyWait() }
+    super.init(app: app, system: system, title: Self.title, subtitle: "", primary: primary, secondary: skip)
+    digits.alignment = .center
+    digitsBox.addSubview(digits)
+    ViewAnchors.tag(digitsBox, "setup.joinSync.digits")
+    let box = digitsBox, digits = self.digits
+    let stack = SetupStack(parts: [box]) { width in
+      let h = DewType.height(56)
+      let size = SetupText.size(digits)
+      SetupText.place(digits, x: 0, y: (h - size.height) / 2, width: width)
+      return ([(box, CGRect(x: 0, y: 0, width: width, height: h))], h)
+    }
+    setContent(stack, animation: nil)
+    start()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  private var ask: LiveKeyRequests.Ask { app.liveSync?.keyRequests.ask ?? .none }
+
+  override func readState() {
+    super.readState()
+    _ = ask
+  }
+
+  override func refresh(animation: Animation?) {
+    super.refresh(animation: animation)
+    let ask = self.ask
+    titleView.update(title: Self.title, subtitle: Self.line(ask))
+    // The digits once a Mac answered, their place while it waits (or before it asked); none after.
+    var shown: String?
+    var waiting = false
+    switch ask {
+    case .none: break
+    case .waiting(let d): shown = d.map(SyncJoin.display); waiting = true
+    default: break
+    }
+    digitsBox.isHidden = !(waiting || ask == .none)
+    digits.stringValue = shown ?? KeyAskText.noDigits
+    digits.textColor = shown == nil ? .secondaryLabelColor : .labelColor
+    digits.setAccessibilityLabel(shown.map { "Numbers: \($0)" } ?? "No numbers yet")
+    let asks = KeyAskText.canAskAgain(ask)
+    primary.update(title: asks || ask == .limited ? KeyAskText.askTitle(ask) : KeyAskText.waitingStatus, progress: nil, animation: animation)
+    primary.disabled = !asks
+  }
+}
+
 // MARK: - The picture
 
 /// Two Macs syncing, on the right of the Sync step: the app picture's glass frame (`SetupAppPreview`'s: the window's

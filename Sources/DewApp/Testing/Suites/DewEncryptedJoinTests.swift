@@ -281,6 +281,185 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
         }
         try await ctx.waitUntil("the page's Allow section went", timeout: 5) { E2EViewFrames.frame("recovery.join", in: w) == nil }
       }
+
+      s.test("the new Mac's short setup waits for the key in a step after the default browser's: Skip for now turns sync off and takes the request back, Allow moves it on",
+             timeout: 240, requires: [.fixtures, .shellDriver, .captures]) { ctx in
+        try DewSyncSuites.refusePrivateRun(ctx)
+        try await E2EDew.resetMock(ctx)
+        let (_, w) = try await ctx.shell()
+        try await PixelScreen.moveToTwoX(w, ctx)
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let backend = try E2EDew.backend(ctx)
+        let sync = try ctx.unwrap(backend.sync, "cloud sync")
+        let live = try ctx.unwrap(app.liveSync, "live sync")
+        let email = "encrypted-join-setup@example.com"
+        try await E2EDew.signIn(ctx, email: email)
+        let me = backend.config.deviceID
+        let restore = DewAccountSuites.SetupRestore(app: app)
+        let previousScheme = app.colorScheme
+        LiveKeyRequests.forgetCounts(in: app.defaults)
+        ctx.onCleanup {
+          app.onboarding = nil
+          await restore.restore()
+          app.colorScheme = previousScheme
+          LiveKeyRequests.forgetCounts(in: app.defaults)
+          for tab in app.library.allTabs where tab.isRecoveryCodePage { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
+          app.commandSystem?.env.modals.dismiss()
+          backend.account.logOut()
+          await DewAccountSuites.waitForWindowToSettle(w, ctx)
+        }
+        @MainActor func click(_ id: String, _ what: String) async throws {
+          let f = try await ctx.visibleControl(id, in: w, what)
+          await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+        }
+        @MainActor func shoot(_ name: String) async {
+          await ctx.sleep(0.6)
+          ctx.capture(w, name)
+          app.colorScheme = .dark
+          await ctx.sleep(0.8)
+          ctx.capture(w, name + "-dark")
+          app.colorScheme = previousScheme
+          await ctx.sleep(0.5)
+        }
+        @MainActor func row(_ id: String) async throws -> JSONValue? {
+          (try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? [])
+            .first { $0["collection"].string == SyncJoin.collection && $0["id"].string == id }
+        }
+        let now = { Date().timeIntervalSince1970 * 1000 }
+        @MainActor func push(_ device: String, _ fields: [String: Any]) async throws {
+          let change: [String: Any] = ["collection": SyncJoin.collection, "id": me, "set": fields.mapValues { [$0, now()] as [Any] }]
+          let answer = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": device, "changes": [change]])
+          ctx.expect((answer["rejected"].array ?? []).isEmpty, "\(device)'s change was taken", "\(answer["rejected"])")
+        }
+        /// This Mac's own open request's commitment, once it made one.
+        @MainActor func asked() async throws -> String? {
+          let r = try await row(me)
+          return r?["deleted"].bool == false ? r?["fields"]["commit"].string : nil
+        }
+
+        // The account encrypted from another Mac (here, then the key let go): this Mac signs in to it as a new one.
+        try await E2EDew.mock(ctx, "POST", "/__mock/encrypted-sync", body: ["email": email, "on": true])
+        sync.setAutoSync([.session], showNotification: false)
+        try await ctx.waitUntil("the account's key made", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          return live.serverSeals && live.hasHistoryKey && live.canMakeRecoveryCode
+        }
+        let account = try ctx.unwrap(sync.currentAccountID, "the account")
+        ctx.onCleanup { app.defaults.removeObject(forKey: AppServices.joinPageOpenedKey(account)) }
+        let key = try ctx.unwrap(try live.keyStore?.load(account: account.uuidString), "the key")
+        live.keyStore?.delete(account: account.uuidString)
+        sync.setAutoSync([], showNotification: false)
+
+        /// The short setup in the window's card, on the default browser's page, with sync on as the account's routing
+        /// turns it on (`syncLibraryOnNewMac`).
+        @MainActor func shortSetup() async throws -> OnboardingSystem {
+          let setup = try DewAccountSuites.makeSetup(app, dock: DewAccountSuites.RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+          setup.defaultBrowserForSnapshots = URL(fileURLWithPath: "/Applications/Safari.app")
+          setup.allowsDockChange = false
+          app.onboarding = setup
+          // The route an account set up on another Mac with a synced library takes (`reconcileAccountOnboarding`).
+          setup.follow(.short)
+          _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "the short setup's first page", timeout: 5)
+          try await DewAccountSuites.waitForSetupCard(w, app, ctx)
+          sync.setAutoSync([.session], showNotification: false)
+          try await ctx.waitUntil("waiting for the key: its step after the default browser's", timeout: 30, poll: 0.3) {
+            await live.syncNow()
+            return live.needsHistoryKey && setup.model.path == [.defaultBrowser, .joinSync, .welcome]
+          }
+          try await click("setup.notNow", "Not now")
+          _ = try await ctx.visibleControl("setup.page.joinSync", in: w, "the wait's step")
+          return setup
+        }
+
+        // 1. The step: what to do on the other Mac, the digits' place; this Mac asked by itself.
+        let first = try await shortSetup()
+        ctx.expectEqual(first.model.step, 2, "the second of three")
+        ctx.expectEqual(first.model.stepCount, 3, "three steps")
+        try await ctx.waitUntil("this Mac asked by itself", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          return try await asked() != nil
+        }
+        _ = try await ctx.visibleControl("setup.joinSync.digits", in: w, "the digits' place")
+        ctx.expectEqual(first.model.page, .joinSync, "it stays while it waits")
+        await shoot("encrypted-join-setup-step")
+
+        // 2. The other Mac answers: the step shows the digits both show.
+        let commit = try ctx.unwrap(try await asked(), "the request")
+        let answerer = SyncJoin.Answerer()
+        try await push("e2e-old-mac", ["answer": answerer.answer, "by": "e2e-old-mac", "byName": "MacBook Pro"])
+        try await ctx.waitUntil("the step's digits", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          if case .waiting(_?) = live.keyRequests.ask { return true } else { return false }
+        }
+        await shoot("encrypted-join-setup-digits")
+
+        // 3. Skip for now: on to the welcome; sync off here, and the request taken back (the other Mac's card goes).
+        try await click("setup.joinSync.skip", "Skip for now")
+        _ = try await ctx.visibleControl("setup.page.welcome", in: w, "on to the welcome")
+        ctx.expect(!sync.autoSync.contains(.session) && !live.isActive, "Workspaces & Pages sync is off on this Mac")
+        ctx.expectEqual(first.model.path, [.defaultBrowser, .welcome], "the step left the path")
+        try await ctx.waitUntil("the request went", timeout: 10, poll: 0.3) { try await row(me)?["deleted"].bool == true }
+        await shoot("encrypted-join-setup-skipped")
+        first.startsWalkthroughOnCompletion = true
+        ctx.expect(!first.walksOnCompletion, "no tour after the short setup")
+        first.startsWalkthroughOnCompletion = false
+        try await click("setup.primary", "Let's go")
+        try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+        await ctx.sleep(1)
+        ctx.expect(!DewCommands.showsRecoveryCode(app), "no page opened by itself after it")
+        let modals = try ctx.unwrap(app.commandSystem?.env.modals, "modals")
+        modals.present(.accountPreferences(.account))
+        _ = try await ctx.visibleControl("preferences.button.sync.syncNow", in: w, "Sync now, as sync is off", scrollingIn: "preferences.account.list")
+        ctx.expect(E2EViewFrames.frame("preferences.button.sync.openJoin", in: w) == nil, "nothing waits while sync is off")
+        await shoot("encrypted-join-setup-settings-off")
+
+        // 4. On again (Settings › Account): the join starts again and asks by itself, though it asked this hour.
+        sync.setAutoSync([.session], showNotification: false)
+        var commit1: String?
+        try await ctx.waitUntil("asked again", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          commit1 = try await asked()
+          return commit1.map { $0 != commit } ?? false
+        }
+        ctx.expectEqual(live.keyRequests.ask, .waiting(digits: nil), "waiting for the other Mac")
+        _ = try await ctx.visibleControl("preferences.button.sync.openJoin", in: w, "Open, in Sync now's place",
+                                         scrollingIn: "preferences.account.list")
+        await shoot("encrypted-join-setup-settings-on")
+        modals.dismiss()
+        sync.setAutoSync([], showNotification: false)
+
+        // 5. Another short setup: the other Mac's Allow moves the step on by itself.
+        let second = try await shortSetup()
+        var commit2: String?
+        try await ctx.waitUntil("asked", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          commit2 = try await asked()
+          return commit2.map { $0 != commit1 } ?? false
+        }
+        let answerer2 = SyncJoin.Answerer()
+        try await push("e2e-old-mac", ["answer": answerer2.answer, "by": "e2e-old-mac", "byName": "MacBook Pro"])
+        var pub: String?, nonce: String?
+        try await ctx.waitUntil("this Mac revealed its key", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          let r = try await row(me)
+          pub = r?["fields"]["pub"].string
+          nonce = r?["fields"]["nonce"].string
+          return pub != nil && nonce != nil
+        }
+        let sealed = try ctx.unwrap(answerer2.seal(key, commit: try ctx.unwrap(commit2, "commit"), pub: pub!, nonce: nonce!,
+                                                   account: account.uuidString, device: me), "sealed")
+        try await push("e2e-old-mac", ["sealed": sealed])
+        try await ctx.waitUntil("the key came", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          return live.hasHistoryKey && !live.needsHistoryKey
+        }
+        _ = try await ctx.visibleControl("setup.page.welcome", in: w, "let in: on to the welcome by itself")
+        ctx.expectEqual(second.model.path, [.defaultBrowser, .welcome], "the step left the path")
+        ctx.expect(sync.autoSync.contains(.session), "sync stays on")
+        await shoot("encrypted-join-setup-let-in")
+        try await click("setup.primary", "Let's go")
+        try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+      }
     }]
   }
 }

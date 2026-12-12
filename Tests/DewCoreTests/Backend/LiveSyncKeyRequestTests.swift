@@ -446,6 +446,72 @@ final class LiveSyncKeyRequestTests: XCTestCase {
     XCTAssertNotEqual(server.row(SyncJoin.collection, "mac-b")?.fields["commit"] as? String, first, "Ask makes one")
   }
 
+  /// Sync turned off on a Mac waiting for the key (setup's Skip for now): its request goes with it, so the other Mac's card
+  /// goes at once rather than at the end of its 15 minutes. Turned back on within the hour, it asks again by itself; at
+  /// once, before that delete has gone up, its new request waits for it (landing first, the delete would take it back).
+  func testTurningSyncOffWhileWaitingTakesTheRequestBackAndOnAgainAsksAgain() async throws {
+    try await a.start()
+    try await rounds(a)
+    try await b.start()
+    try await toDigits()
+    XCTAssertNotNil(a.live.keyRequests.approvals.first?.digits)
+    let first = try XCTUnwrap(server.row(SyncJoin.collection, "mac-b")?.fields["commit"] as? String)
+    b.sync.setAutoSync([.cookies], showNotification: false)
+    XCTAssertFalse(b.live.isActive)
+    await b.live.withdrawal?.value
+    XCTAssertNotNil(server.row(SyncJoin.collection, "mac-b")?.deletedAt, "the request went")
+    try await rounds(a, n: 1)
+    XCTAssertTrue(a.live.keyRequests.approvals.isEmpty, "A's card with it")
+
+    b.sync.setAutoSync([.session, .cookies], showNotification: false)
+    try await b.settle()
+    try await rounds(b, n: 1)
+    XCTAssertEqual(b.live.keyRequests.ask, .waiting(digits: nil), "B asked again by itself")
+    let again = try XCTUnwrap(server.row(SyncJoin.collection, "mac-b"))
+    XCTAssertNil(again.deletedAt)
+    XCTAssertNotEqual(again.fields["commit"] as? String, first, "a new request")
+    try await rounds(a, n: 1)
+    XCTAssertEqual(a.live.keyRequests.approvals.map(\.stage), [.asking], "A shows its card again")
+
+    // Off and on again at once, the delete still on its way: the new request goes up after it, and stays.
+    let held = Gate()
+    let requests = Requests()
+    server.beforePushChanges = { device, changes in
+      guard device == "mac-b" else { return }
+      let mine = changes.filter { $0["collection"] as? String == SyncJoin.collection && $0["id"] as? String == "mac-b" }
+      if mine.contains(where: { $0["delete"] != nil }) { await held.wait() }
+      if mine.contains(where: { $0["set"] != nil }) { await requests.note(whileHeld: !(await held.isOpen)); await held.open() }
+    }
+    // The delete goes on once B's sync waits for it, or once B's new request comes without waiting.
+    b.live.waitingForWithdrawal = { Task { await held.open() } }
+    b.sync.setAutoSync([.cookies], showNotification: false)
+    b.sync.setAutoSync([.session, .cookies], showNotification: false)
+    await held.wait()
+    await b.live.withdrawal?.value
+    b.live.waitingForWithdrawal = nil
+    try await b.settle()
+    try await rounds(b, n: 1)
+    server.beforePushChanges = nil
+    let whileHeld = await requests.whileHeld
+    XCTAssertFalse(whileHeld, "the new request waited for the delete")
+    XCTAssertNil(server.row(SyncJoin.collection, "mac-b")?.deletedAt, "and stays")
+    XCTAssertEqual(b.live.keyRequests.ask, .waiting(digits: nil))
+  }
+
+  /// Holds the fake server's push of a request's delete until opened.
+  private actor Gate {
+    private(set) var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    func wait() async { if !isOpen { await withCheckedContinuation { waiting.append($0) } } }
+    func open() { isOpen = true; waiting.forEach { $0.resume() }; waiting = [] }
+  }
+
+  /// Whether a Mac's new request went while its delete was held.
+  private actor Requests {
+    private(set) var whileHeld = false
+    func note(whileHeld held: Bool) { if held { whileHeld = true } }
+  }
+
   /// Three Macs: A and C both have the key; the first answer wins; the other shows "… is showing the numbers".
   func testTheFirstMacToAnswerIsTheOneAndTheOtherSaysWhere() async throws {
     let keysC = MemorySyncKeyStore()

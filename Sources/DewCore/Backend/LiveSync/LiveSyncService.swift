@@ -373,6 +373,15 @@ public final class LiveSyncService: LiveSyncTap {
       joinQuestion = nil
       asksJoin?(nil)
     }
+    // This Mac's request for the key goes as it stops (sync turned off while it waited: setup's Skip for now, Settings):
+    // the other Macs' cards and notifications go now, not at the end of its 15 minutes. Once, as it is: nothing retries it.
+    if let change = keyRequests.withdrawal(), let ledger, let token = account.token {
+      let api = self.api, device = config.deviceID, epoch = ledger.state.epoch, cursor = ledger.state.cursor, format = wire
+      withdrawal = Task {
+        _ = try? await api.pushRecords([change], deviceID: device, epoch: epoch, after: cursor, format: format, keyID: nil,
+                                       sealing: true, token: token)
+      }
+    }
     saveNow()
     if session?.liveTap === self { session?.liveTap = nil }
     ledger = nil
@@ -380,6 +389,11 @@ public final class LiveSyncService: LiveSyncTap {
     accountID = nil
     keyRequests.reset()
   }
+
+  /// The last request taken back as live sync stopped (`deactivate`): the next sync waits for it, and tests await it.
+  @ObservationIgnored var withdrawal: Task<Void, Never>?
+  /// Called as a sync starts waiting for `withdrawal` to go up, before it pushes anything (for tests).
+  @ObservationIgnored var waitingForWithdrawal: (() -> Void)?
 
   /// Another account's data opens in this process (`SyncService.stop`): the sync running now is cancelled with its
   /// requests, the doorbell, polling, pushes and cookie checks stop, the state is written to this data's database, and
@@ -1035,6 +1049,13 @@ public final class LiveSyncService: LiveSyncTap {
   }
 
   private func runOnce() async {
+    // The request taken back as live sync last stopped goes up first (sync off and on again at once, setup's Skip for
+    // now then Settings): a new request landing before that delete would be taken back by it, as the server takes a
+    // request's delete whenever it comes.
+    if let previous = withdrawal {
+      waitingForWithdrawal?()
+      await previous.value
+    }
     guard account.ownsOpenData, let token = account.token, let accountID, let ledger else { return }
     let same = { [weak self] in
       self?.isActive == true && self?.accountID == accountID && self?.account.token == token && self?.ledger === ledger

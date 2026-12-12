@@ -161,7 +161,8 @@ final class OnboardingSystem {
   var memberNameForSnapshots: String?
   /// Snapshots: the member card doesn't follow the Mac's pointer.
   @ObservationIgnored var memberCardFollowsPointer = true
-  /// Completing starts the walkthrough (off for a returning account, and in tests).
+  /// Completing starts the walkthrough (off for a returning account, and in tests). The short setup never starts it
+  /// (`finish`): its account knows Dew from another Mac. Help › Restart walkthrough still does.
   @ObservationIgnored var startsWalkthroughOnCompletion = true
 
   var env: CommandEnvironment { commands.env }
@@ -320,12 +321,16 @@ final class OnboardingSystem {
     // Look opens on its tiles, coming back to it too; the default browser's step on its own column, not What Dew shares.
     if model.page != .look { editingCustomTheme = false }
     if model.page != .defaultBrowser { showingUsageStats = false }
+    if keyWaitWatch == nil, app != nil { watchKeyWait() }
     switch model.page {
     case .importData:
       prepareImportIfNeeded()
     case .apps: adoptAppsAlreadyAdded()
     case .agents: Task { await agents?.load() }
     case .defaultBrowser: refreshDefaultBrowser()
+    case .joinSync:
+      // The step stands for the page that lets this Mac in: that page doesn't open by itself after setup too.
+      if let app, let account = app.liveSync?.syncedAccountID { app.defaults.set(true, forKey: AppServices.joinPageOpenedKey(account)) }
     case .welcome:
       isInDock = dock.contains(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier)
       canKeepInDock = dock.canAdd(Bundle.main.bundleURL)
@@ -345,6 +350,10 @@ final class OnboardingSystem {
     return cohort
   }
 
+  /// Completing asks for the walkthrough: never after the short setup, whose account was set up on another Mac (which
+  /// had it).
+  var walksOnCompletion: Bool { startsWalkthroughOnCompletion && !model.isShort }
+
   /// Set Up is ending with a tour to come (`finish`), read by `onFinished`.
   private var tourComesAfterSetup = false
 
@@ -356,10 +365,10 @@ final class OnboardingSystem {
     installDewAdBlocker()
     let setsUp = offersSetup && setUpWithDew
     let broughtSpaces = currentImportBroughtSpaces ?? false
-    tourComesAfterSetup = app?.hints?.toursAfterSetup(startsWalkthroughOnCompletion) ?? false
+    let walks = walksOnCompletion
+    tourComesAfterSetup = app?.hints?.toursAfterSetup(walks) ?? false
     onFinished()
     let cohort: TourCohort = broughtSpaces ? .imported : .fresh
-    let walks = startsWalkthroughOnCompletion
     guard let app else { return }
     guard setsUp, let setUpWithDew = AppExtras.onboarding?.setUpWithDew(app) else {
       // The tour once the window has grown to the browser (its card and rings in the growth's frames took them).
@@ -405,12 +414,49 @@ final class OnboardingSystem {
       routeTaken = true
     case .short:
       // A setup already under way (resumed past the browsers) keeps its path unless it's on the short one's pages.
-      guard untouched || [.defaultBrowser, .welcome].contains(model.page) else { routeTaken = true; return }
+      guard untouched || [.defaultBrowser, .joinSync, .welcome].contains(model.page) else { routeTaken = true; return }
       routeTaken = true
       model.takeShortPath()
     case .serverWithoutFlag:
       break
     }
+  }
+
+  // MARK: The encrypted account's key
+
+  /// The short setup follows whether this Mac waits for its encrypted account's key (`LiveSyncService.needsHistoryKey`,
+  /// while live sync runs): the wait's step joins the path, and leaves it (moving on from it) once the wait is over.
+  private func watchKeyWait() {
+    keyWaitWatch = StateObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.model.isShort
+      _ = self.model.page
+      _ = self.waitsForKey
+    }, changed: { [weak self] _ in self?.followKeyWait() })
+    followKeyWait()
+  }
+
+  @ObservationIgnored private var keyWaitWatch: StateObservation?
+
+  /// This Mac waits for the key: live sync runs, and the account is sealed with a key this Mac doesn't have.
+  private var waitsForKey: Bool {
+    guard let live = app?.liveSync else { return false }
+    return live.isActive && live.needsHistoryKey
+  }
+
+  private func followKeyWait() {
+    guard model.isShort, !model.completed else { return }
+    if waitsForKey { model.keyWaitStarted() } else { model.keyWaitEnded() }
+  }
+
+  /// Skip for now, on the wait's step: setup goes on, and Workspaces & Pages sync goes off on this Mac, which then keeps
+  /// its own data. Its request goes with it (`LiveSyncService` takes it back as it stops), so the other Mac's card goes
+  /// too. Turning it back on in Settings › Account starts the join again.
+  func skipKeyWait() {
+    guard model.page == .joinSync else { return }
+    model.advance()
+    guard let sync = env.backend?.sync, sync.autoSync.contains(.session) else { return }
+    sync.setAutoSync(sync.autoSync.subtracting(.session), showNotification: false)
   }
 
   /// A returning account already completed setup on another profile/device.

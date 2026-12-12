@@ -836,6 +836,8 @@ final class LiveMac {
     live.refresh()
     session.flushSynchronously()
     await session.waitForWrites()
+    // A quit ends the process: unlike turning sync off, it takes no request back (`LiveKeyRequests.withdrawal`).
+    live.keyRequests.reset()
     sync.setAutoSync([], showNotification: false)
     live.refresh()
     library = try SessionStore.loadLibrary(from: database)

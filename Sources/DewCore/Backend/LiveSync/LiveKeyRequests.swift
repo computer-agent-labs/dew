@@ -157,6 +157,12 @@ public final class LiveKeyRequests {
     if let defaults { defaults.set(times, forKey: key) } else { counted[key] = times }
   }
 
+  /// Takes the newest time noted under `key` back (a request that was taken back before anyone answered it).
+  private func unnote(_ key: String) {
+    let times = Array(recent(key).dropLast())
+    if let defaults { defaults.set(times, forKey: key) } else { counted[key] = times }
+  }
+
   // MARK: Asking
 
   /// Makes a request for the account's key (replacing this Mac's last one): every Mac with it is asked. `byItself`: not
@@ -218,6 +224,18 @@ public final class LiveKeyRequests {
     answered = answered.filter { $0.value > since }
     answered[id] = nowMS
     defaults.set(answered, forKey: Self.answeredRequestsKey)
+  }
+
+  /// Live sync is stopping on this Mac (its sync turned off) with a request of its own that may be open on the server:
+  /// the request's delete, for the service to send as it stops, so the other Macs' cards and notifications go now rather
+  /// than at the end of its 15 minutes. Nil when there's none to take back (never sent, or already gone). A request
+  /// taken back doesn't count against the hour's one by itself: turning sync back on asks again.
+  public func withdrawal() -> LiveChange? {
+    let queued = outbox.contains { $0.id == device && $0.delete != nil }
+    let sent = rows[device].map { !$0.deleted } ?? (asker != nil && !outbox.contains { $0.id == device && $0.create == true })
+    guard queued || sent else { return nil }
+    if asker != nil { unnote(Self.ownAsksKey) }
+    return LiveChange(collection: SyncJoin.collection, id: device, delete: nowMS)
   }
 
   /// Whether this Mac has asked since it found it needs the key (it asks once by itself; then Ask again).

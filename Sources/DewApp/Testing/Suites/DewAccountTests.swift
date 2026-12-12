@@ -292,11 +292,17 @@ final class DewAccountSuites: E2ESuiteProvider {
           switch expect {
           case .full:
             ctx.expect(app.onboarding === setup && !setup.model.isShort, "\(what): the whole setup")
+            setup.startsWalkthroughOnCompletion = true
+            ctx.expect(setup.walksOnCompletion, "\(what): the tour after it")
+            setup.startsWalkthroughOnCompletion = false
             ctx.expectEqual(setup.model.page, .importData, "\(what): from the browsers")
             ctx.expectEqual(completions, 0, "\(what): not dismissed")
           case .short:
             ctx.expect(app.onboarding === setup && setup.model.isShort, "\(what): the short setup")
             ctx.expectEqual(setup.model.path, [.defaultBrowser, .welcome], "\(what): the default browser and the welcome")
+            setup.startsWalkthroughOnCompletion = true
+            ctx.expect(!setup.walksOnCompletion, "\(what): no tour after it (the other Mac had it)")
+            setup.startsWalkthroughOnCompletion = false
             // Turned off by the user, a later check-in doesn't turn it back on.
             sync.setAutoSync([], showNotification: false)
             app.reconcileAccountOnboarding()

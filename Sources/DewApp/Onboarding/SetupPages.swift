@@ -64,7 +64,7 @@ extension OnboardingSystem {
     case .appIcon:
       // The Dock under the window, the icon picked in it.
       spec.overlay = .dock(icon: appIcon.rawValue)
-    case .look, .basics, .ai, .agents, .sync, .defaultBrowser, .welcome:
+    case .look, .basics, .ai, .agents, .sync, .defaultBrowser, .joinSync, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = previewMagicTint.opacity(0.15) }
@@ -222,7 +222,7 @@ final class SetupView: NSView {
     if wanted != right {
       showRight(wanted, animated: true)
     } else if wanted == .sync {
-      syncPicture?.setOn(system.syncOn, animated: true)
+      syncPicture?.setOn(picturedOn, animated: true)
     } else if welcome {
       memberCard?.update(.init(name: system.memberName, memberSince: system.memberSince, look: system.memberLook))
       if memberCard?.fixedTilt != system.memberCardTiltForSnapshots { memberCard?.fixedTilt = system.memberCardTiltForSnapshots }
@@ -295,16 +295,21 @@ final class SetupView: NSView {
       // See what’s shared: What Dew shares in the column (`UsageStatsColumn`).
       if system.showingUsageStats { return UsageStatsColumn(app: app, system: system) }
       return DefaultBrowserColumn(app: app, system: system)
+    case .joinSync: return SyncJoinColumn(app: app, system: system)
     case .welcome: return WelcomeColumn(app: app, system: system)
     }
   }
 
   // MARK: The right side
 
+  /// The two Macs' dots: Sync's switch, and on for the wait for the key (sync is on, this Mac is joining).
+  private var picturedOn: Bool { model.page == .joinSync || system.syncOn }
+
   private func rightFor(_ page: OnboardingPage) -> Right {
     switch page {
     case .welcome: return .welcome
-    case .sync: return .sync
+    // The wait for the key: two Macs syncing, as Sync's step shows them on.
+    case .sync, .joinSync: return .sync
     default: return .app
     }
   }
@@ -338,7 +343,7 @@ final class SetupView: NSView {
       memberCard = cardView
     case .sync:
       // Two Macs on the app's glass frame, dots going both ways between them while the switch is on.
-      let picture = SetupSyncPicture(app: app, on: system.syncOn)
+      let picture = SetupSyncPicture(app: app, on: picturedOn)
       slot.addSubview(picture)
       picture.frame = slot.bounds
       picture.autoresizingMask = [.width, .height]

@@ -7,9 +7,10 @@ import Observation
 /// `appIcon`: Settings' App icon choices, after the look. Then Search your way (`basics`, keeping the raw value of the
 /// single basics page it replaced, so a setup saved on it picks up there), Browse in peace (`browsing`, the add-ons
 /// page), AI (`ai`: on or off), Connect agents, then Sync (`sync`: what syncs, how, and its switch). Leaving Sync with
-/// AI or Sync on and no account asks for one (`OnboardingSystem.asksForAccount`).
+/// AI or Sync on and no account asks for one (`OnboardingSystem.asksForAccount`). `joinSync`: the short setup's wait for an
+/// encrypted account's key (`OnboardingModel.waitsForKey`), never on the whole setup's path.
 public enum OnboardingPage: String, CaseIterable, Sendable {
-  case importData = "import", apps, look, appIcon, basics, browsing, ai, agents, sync, defaultBrowser, welcome
+  case importData = "import", apps, look, appIcon, basics, browsing, ai, agents, sync, defaultBrowser, joinSync, welcome
 }
 
 /// Where the import page is: picking a browser, picking its profiles (when it has two or more), what comes over,
@@ -35,6 +36,10 @@ public final class OnboardingModel {
   /// The short setup of an account set up on another Mac with a synced library: the default browser and the welcome
   /// (its library, look and basics arrive by sync). Set before the first page moves (`takeShortPath`).
   public private(set) var isShort = false
+  /// The short setup on a Mac whose account syncs encrypted and that isn't let in yet: a step after the default browser's
+  /// waits for another Mac's Allow (`joinSync`). Set while the setup is still on the default browser's page (a Mac that
+  /// learns later gets the page that lets it in after setup); over once the key comes or sync goes off (`keyWaitEnded`).
+  public private(set) var waitsForKey = false
   /// Last move was backwards (page transition direction).
   public private(set) var isBack = false
   public private(set) var completed = false
@@ -54,9 +59,24 @@ public final class OnboardingModel {
 
   /// The pages on the path taken, in order.
   public var path: [OnboardingPage] {
-    if isShort { return [.defaultBrowser, .welcome] }
+    if isShort { return waitsForKey ? [.defaultBrowser, .joinSync, .welcome] : [.defaultBrowser, .welcome] }
     let leftOut = leftOut()
-    return OnboardingPage.allCases.filter { ($0 != .apps || showsApps) && !leftOut.contains($0) }
+    return OnboardingPage.allCases.filter { ($0 != .apps || showsApps) && $0 != .joinSync && !leftOut.contains($0) }
+  }
+
+  /// The short setup's Mac found it waits for the account's key: its step comes after the default browser's. Only while
+  /// that page is still ahead of it or showing (the dots don't change under a later page).
+  public func keyWaitStarted() {
+    guard isShort, !completed, !waitsForKey, page == .defaultBrowser else { return }
+    waitsForKey = true
+  }
+
+  /// The wait is over (the other Mac let this one in, the key came another way, or sync went off): on from its step by
+  /// itself, and the step leaves the path.
+  public func keyWaitEnded() {
+    guard waitsForKey else { return }
+    if page == .joinSync, !completed { advance() }
+    waitsForKey = false
   }
 
   /// The short setup, from its first page (`isShort`).
