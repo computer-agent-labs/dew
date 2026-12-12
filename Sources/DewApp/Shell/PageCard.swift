@@ -230,6 +230,7 @@ final class PageCard: NSView {
   /// and what's drawn on it (each comes in under the cover, which never moves), under the band. Its corners are the
   /// card's (`placeCoverCorners`); on a New Page it shows New Page's backdrop (`coverBackdrop`).
   private let cover = PresentationCoverView()
+  private let swipeFrost = NewPage.SwipeFrost()
   private var coverObservation: StateObservation?
   /// What `place` (the root's layout pass) draws from, read outside layout by the card's observations (a read in a
   /// layout pass laid the whole shell out again on every write of it, a page's load progress too, through the
@@ -797,7 +798,7 @@ final class PageCard: NSView {
       return
     }
     let view = coverBackdrop ?? {
-      let view = NewPage(app: app, standIn: true)
+      let view = NewPage(app: app, swipeFrost: swipeFrost, standIn: true)
       view.isHidden = true
       cover.addSubview(view)
       coverBackdrop = view
@@ -1299,7 +1300,7 @@ final class PageCard: NSView {
       incognitoPage = nil
     }
     if wanted, newPage == nil {
-      let view = NewPage(app: app)
+      let view = NewPage(app: app, swipeFrost: swipeFrost)
       // Under Dew's own page when one shows (the backdrop is under it).
       addSubview(view, positioned: .below, relativeTo: dewPageView ?? cover)
       newPage = view

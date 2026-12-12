@@ -283,7 +283,35 @@ final class NewPage: NSView {
   /// read each time it shows (no observation, no minute's timer: it shows only while a chain holds).
   private let standIn: Bool
 
-  init(app: AppState, standIn: Bool = false) {
+  /// One blur at a time for a card, even across a quick release, reversal or resize. The cover
+  /// and the page underneath can both be waiting. Redraw from the cache using each view's
+  /// current picture, size and screen instead of installing a result that may be out of date.
+  @MainActor final class SwipeFrost {
+    private weak var cover: NewPage?
+    private weak var page: NewPage?
+    private(set) var running = false
+
+    func request(_ view: NewPage, art: CGImage, box: CGSize, scale: CGFloat, space: CGColorSpace) {
+      if view.standIn { cover = view } else { page = view }
+      guard !running else { return }
+      running = true
+      NewPage.frostOffMain(art, box: box, scale: scale, space: space) { [weak self] image in
+        guard let self else { return }
+        running = false
+        guard image != nil else { return }
+        for case let view? in [cover, page] where view.waitingForSwipeFrost {
+          view.drawn = nil
+          view.needsLayout = true
+        }
+      }
+    }
+  }
+
+  private let swipeFrost: SwipeFrost
+  private var waitingForSwipeFrost = false
+
+  init(app: AppState, swipeFrost: SwipeFrost, standIn: Bool = false) {
+    self.swipeFrost = swipeFrost
     self.app = app
     self.standIn = standIn
     look = NewPageLook.look(app.palette)
@@ -443,7 +471,7 @@ final class NewPage: NSView {
   /// (`filledFrame`).
   private func pictureFrame(_ size: CGSize) -> CGRect {
     let box = pictureBox(size)
-    guard !frosted, let art = look.picture?.image else { return box }
+    guard !frosted || waitingForSwipeFrost, let art = look.picture?.image else { return box }
     return Self.filledFrame(width: art.width, height: art.height, in: box, scale: window?.backingScaleFactor ?? 2)
   }
 
@@ -500,10 +528,15 @@ final class NewPage: NSView {
   /// with its edges kept (normalised: they don't fade toward clear), at `scale` / 4. Blurred and handed back in
   /// `space`, the window's: the picture is matched into the window's colour space before its blur, and the result
   /// rounded once; an sRGB picture blurred, rounded, then matched by Core Animation came out about half a level darker.
-  private static func frostedPicture(_ art: CGImage, box: CGSize, scale: CGFloat, space window: CGColorSpace) -> CGImage? {
-    if let hit = cachedFrost(art, box: box, scale: scale, space: window) { return hit }
-    guard let image = renderFrost(art, box: box, scale: scale, space: window, context: frostContext(window)) else { return nil }
-    storeFrost(image, art: art, box: box, scale: scale, space: window)
+  private func frostedPicture(_ art: CGImage, box: CGSize, scale: CGFloat, space window: CGColorSpace) -> CGImage? {
+    if let hit = Self.cachedFrost(art, box: box, scale: scale, space: window) { return hit }
+    if standIn || swipeFrost.running || waitingForSwipeFrost {
+      // Keep the same full picture under the veil until its blur is ready.
+      swipeFrost.request(self, art: art, box: box, scale: scale, space: window)
+      return nil
+    }
+    guard let image = Self.renderFrost(art, box: box, scale: scale, space: window, context: Self.frostContext(window)) else { return nil }
+    Self.storeFrost(image, art: art, box: box, scale: scale, space: window)
     return image
   }
 
@@ -629,7 +662,9 @@ final class NewPage: NSView {
       }
       glassFrost = wantsBlur ? searchBlur.map { ($0, box) } : nil
       frostPending = wantsBlur && searchBlur == nil
-      if frosted, let frost = Self.frostedPicture(art.image, box: box.size, scale: scale, space: frostSpace) {
+      let frost = frosted ? frostedPicture(art.image, box: box.size, scale: scale, space: frostSpace) : nil
+      waitingForSwipeFrost = frosted && frost == nil && swipeFrost.running
+      if let frost {
         picture.contents = frost
         picture.contentsGravity = .resize
         picture.magnificationFilter = .linear
@@ -647,6 +682,7 @@ final class NewPage: NSView {
       drawn = (look, size, scale, reach)
       return
     }
+    waitingForSwipeFrost = false
     picture.isHidden = true
     picture.contents = nil
     // A gradient has nothing a 28 pt blur changes: its frost is the veil alone (the search's glass: its tint over the gradient),
