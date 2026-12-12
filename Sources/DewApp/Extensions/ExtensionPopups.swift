@@ -419,6 +419,14 @@ final class ModalGlyphButton: NSView {
 
   override var fittingSize: NSSize { glyphSize }
 
+  /// The middle of its glyph's ink, down from the top of its `glyphSize` frame (points): what it's centred on a line of
+  /// words by (design rule S6).
+  var inkMiddle: CGFloat {
+    guard let image = SymbolImages.image(symbol, pointSize: pointSize, weight: weight, color: color, appearance: effectiveAppearance, scale: 2)
+    else { return glyphSize.height / 2 }
+    return WorkspaceRowTitle.inkMiddle(image)
+  }
+
   /// The style's look for the pointer and the press, on the style's spring (`spring`: the press's own, for a press or a
   /// release; else the hover's interactive spring).
   private func restyle(animated: Bool, spring pressSpring: Animation? = nil) {

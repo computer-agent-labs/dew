@@ -105,8 +105,129 @@ extension UISuites {
         await E2EInput.click(at: NSPoint(x: back.midX, y: back.midY), in: w)
         try await ctx.waitUntil("the side home", timeout: 3) { panel.sideViewType == .home }
       }
+
+      // Last: in a 2x run it moves the window to the host's Retina screen.
+      try await ctx.step("Back centred on the title in the right panel's headers (Downloads, Extensions, Ask Dew without Dew Agent) "
+                         + "at 200, 300 and 420 pt") {
+        // A finished one again, so Downloads shows Clear all on Back's line.
+        app.downloads.start(text)
+        try await Self.checkBackCentred(ctx, app: app, in: w)
+      }
     }
   }
+}
+
+extension UISuites {
+  /// Back (‹, or "‹ Back") beside the title in each right panel header that has one: its middle (the chevron's ink, or its
+  /// words' capitals) on the middle of the title's capitals, and Clear all's and "+"'s on the same line, at the
+  /// panel's least, usual and a wide width (Downloads stops at its 22 % of the window); each header captured in light and
+  /// dark (`back-centred-<panel>-<width>-<look>`, its panel's frame in the window logged for cropping). Ask Dew's plain
+  /// panel (`AskDewPanel`, a build without Dew Agent) stands in Extensions' place for its turn. In a 2x run the window
+  /// goes to the Retina screen first (`PixelScreen.moveToTwoX`).
+  @MainActor
+  static func checkBackCentred(_ ctx: E2EContext, app: AppState, in w: NSWindow) async throws {
+    try await PixelScreen.moveToTwoX(w, ctx)
+    ctx.log("back-centred: backing scale \(w.backingScaleFactor)")
+    let panel = app.rightPanel
+    let (wasWidth, wasScheme) = (panel.width, app.preferences.colorScheme)
+    defer {
+      app.preferences.colorScheme = wasScheme
+      app.updatePalette()
+      panel.width = wasWidth
+    }
+    /// The shown header's Back, its title (the label beside it reading `title`) and the controls on the title's line
+    /// (Downloads' Clear all, Extensions' "+"), in the window: each one's middle, up from the window's bottom.
+    func centres(_ title: String) -> BackCentres? {
+      let backs = UIScenarios.views(of: DewAgentBackButton.self, in: w.contentView).filter { !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width > 0 }
+      for back in backs {
+        guard let host = back.superview,
+              let label = host.subviews.compactMap({ $0 as? NSTextField }).first(where: { $0.stringValue == title && !$0.isHidden })
+        else { continue }
+        // Up from the window's bottom: the top less the middle's depth.
+        func line(_ view: NSView, _ middle: CGFloat) -> CGFloat { view.convert(view.bounds, to: nil).maxY - middle }
+        let titleMiddle = label.firstBaselineOffsetFromTop - (label.font?.capHeight ?? 0) / 2
+        var others: [(String, CGFloat)] = []
+        for view in host.subviews where !view.isHidden {
+          if let words = view as? BasicButton, let middle = words.capitalsMiddle { others.append(("Clear all", line(words, middle))) }
+          if let glyph = view as? ModalGlyphButton, glyph.symbol == "plus" { others.append(("+", line(glyph, glyph.inkMiddle))) }
+        }
+        return BackCentres(back: line(back, back.visualMiddle), title: line(label, titleMiddle), others: others,
+                       panel: host.convert(host.bounds, to: nil), titleFrame: label.convert(label.bounds, to: nil), backView: back)
+      }
+      return nil
+    }
+    // Light and dark with a capture each in a shots run (`E2EShots`); otherwise the look the run has, no capture.
+    let looks: [(String, ColorSchemeSetting?)] = E2EShots.enabled ? [("light", .light), ("dark", .dark)] : [("as is", nil)]
+    func check(_ name: String, _ title: String, width: CGFloat) async throws {
+      for (look, scheme) in looks {
+        if let scheme {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await ctx.sleep(0.4)
+        }
+        let found = centres(title)
+        ctx.expect(found != nil, "\(name)'s Back and title found at \(Int(width)) (\(look))")
+        guard let found else { continue }
+        ctx.expect(abs(found.back - found.title) < 0.5, "\(name): Back centred on the title at \(Int(width)) (\(look))",
+                   "\(found.back) / \(found.title)")
+        for (other, middle) in found.others {
+          ctx.expect(abs(middle - found.title) < 0.5, "\(name): \(other) centred on the title at \(Int(width)) (\(look))", "\(middle) / \(found.title)")
+        }
+        // No two controls on the title's line closer than 8 pt (Extensions' ⓘ and "+"; design rule S2).
+        let row = found.backView.superview?.subviews.filter { !$0.isHidden && $0.frame.height > 0 && abs($0.frame.midY - found.backView.frame.midY) < 12 }
+          .sorted { $0.frame.minX < $1.frame.minX } ?? []
+        for (a, b) in zip(row, row.dropFirst()) where !(a is NSTextField) && !(b is NSTextField) {
+          ctx.expect(b.frame.minX - a.frame.maxX >= 8, "\(name): \(type(of: a)) and \(type(of: b)) apart at \(Int(width))", "\(a.frame) / \(b.frame)")
+        }
+        if found.backView.chevronOnly {
+          ctx.expect(found.backView.bounds.height >= SidePanelHeader.listIconsHeight && found.backView.bounds.width >= SidePanelHeader.listIconsHeight,
+                     "\(name): Back's target no smaller than the header's icon buttons", "\(found.backView.bounds.size)")
+          ctx.expect(found.backView.accessibilityLabel() == "Back", "\(name): Back is \"Back\" to VoiceOver")
+        }
+        ctx.log("back-centred-\(name)-\(Int(width))-\(look): panel \(found.panel), Back's line \(found.back), the title's \(found.title), "
+                + "others \(found.others.map { "\($0.0) \($0.1)" }), title frame \(found.titleFrame), Back frame "
+                + "\(found.backView.convert(found.backView.bounds, to: nil))")
+        if scheme != nil { _ = ctx.capture(w, "back-centred-\(name)-\(Int(width))-\(look)") }
+      }
+    }
+    for width in [RightPanelState.minWidth, 300, 420] {
+      panel.width = width
+      panel.sideViewType = .downloadManager
+      panel.showing = true
+      await ctx.sleep(0.6)
+      try await check("downloads", "Downloads", width: width)
+
+      panel.sideViewType = .extensions
+      await ctx.sleep(0.6)
+      try await check("extensions", "Extensions", width: width)
+
+      // Ask Dew's plain panel in Extensions' place, at its frame (Ask Dew's share of the window is Extensions').
+      let extensions = try ctx.unwrap(UIScenarios.views(of: ExtensionsManager.self, in: w.contentView).first { !$0.isHiddenOrHasHiddenAncestor },
+                                      "the Extensions panel")
+      let host = try ctx.unwrap(extensions.superview, "its slot")
+      let askDew = AskDewPanel(app: app)
+      askDew.frame = extensions.frame
+      extensions.isHidden = true
+      host.addSubview(askDew)
+      askDew.layoutSubtreeIfNeeded()
+      defer {
+        askDew.removeFromSuperview()
+        extensions.isHidden = false
+      }
+      try await check("askdew", "Ask Dew", width: width)
+    }
+  }
+}
+
+/// A right panel header's middles, up from the window's bottom (`checkBackCentred`).
+@MainActor
+private struct BackCentres {
+  var back: CGFloat
+  var title: CGFloat
+  var others: [(String, CGFloat)]
+  var panel: NSRect
+  var titleFrame: NSRect
+  var backView: DewAgentBackButton
 }
 
 /// A download the test sets itself (no page, no engine).

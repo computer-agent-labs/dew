@@ -748,6 +748,13 @@ final class BasicButton: NSView {
 
   private static var inkMiddles: [String: CGFloat] = [:]
 
+  /// The middle of its words' capitals, down from the top of its `fittingSize` frame (points): what a title's words
+  /// beside a line of text are centred by. Nil for a symbol.
+  var capitalsMiddle: CGFloat? {
+    guard symbol == nil, let font = label.font else { return nil }
+    return label.firstBaselineOffsetFromTop - font.capHeight / 2
+  }
+
   override func layout() {
     super.layout()
     if let r = rendered {
