@@ -2476,7 +2476,8 @@ final class TabRow: NSView {
   private func noteLaidOut() {
     TabRowCounters.noteRow(tab.id)
     SidebarRowRenderCounters.note(.row, tab.id)
-    TabRow.notePillStyle(shown.pillPressTracking)
+    // A swipe preview's copy off screen keeps its last reading until its preview shows (`setPreviewLive`): no pill drawn.
+    if !drawOnly || previewLive { TabRow.notePillStyle(shown.pillPressTracking) }
     guard SidebarCellCounters.distinct != nil else { return }
     var view: NSView = self
     while let up = view.superview, !(view is HostingCellView) { view = up }
