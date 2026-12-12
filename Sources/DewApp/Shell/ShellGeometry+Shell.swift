@@ -23,9 +23,9 @@ extension AppState {
     sidebarAddressSelected && layout.showLeftPanel && !layout.leftPanelFloatingEnabled && !focus.focusMode && !layout.isSmallWindow
   }
 
-  // In Focus the field travels with the panel, even offscreen. Other floating sidebars keep the normal toolbar.
+  // In Focus or a web split, the field travels with the panel even offscreen.
   var showsSidebarAddress: Bool {
-    !buttonEditing.isEditing && (sidebarCollapseEntersFocus || (focus.focusMode && sidebarAddressSelected))
+    !buttonEditing.isEditing && (sidebarCollapseEntersFocus || ((focus.focusMode || splitScreenShowsSideTab) && sidebarAddressSelected))
   }
 }
 
@@ -54,8 +54,8 @@ extension ShellGeometry.Input {
       input.topBarDocked = pageBars
       // Keep popovers and pointers attached to the controls they reveal. Top-edge hover alone never reveals them.
       let layout = app.layout
-      if !pageBars && !input.sidebarDocked && (layout.showingTranslatorPopover || layout.showingExtensionPopover
-          || layout.showingExtensionPrompt || layout.guideHoldsTopBar || layout.pointHoldsTopBar) {
+      if !input.sidebarDocked && (layout.showingExtensionPopover || layout.showingExtensionPrompt
+          || (!pageBars && (layout.showingTranslatorPopover || layout.guideHoldsTopBar || layout.pointHoldsTopBar))) {
         input.sidebarVisible = true
       }
     }

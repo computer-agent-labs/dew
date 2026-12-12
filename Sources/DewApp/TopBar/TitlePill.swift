@@ -1531,7 +1531,9 @@ final class TitlePill: NSView {
       left += PageProfileTag.room(own) + gap
     }
     if let agent = sidebarAgent {
-      agent.keyCompact = agent.keyWidth(compact: false) > navRoom - navX
+      // Reserve the same space when a split moves the navigation buttons up to the pages.
+      let reserved = CGFloat(navCount) * (navWidth + gap)
+      agent.keyCompact = agent.keyWidth(compact: false) > navRoom - reserved
       let width = agent.keyWidth(compact: agent.keyCompact)
       agent.frame = CGRect(x: navRoom - width, y: (sidebarNavigation.bounds.height - Metrics.topBarButtonHeight) / 2,
                            width: width, height: Metrics.topBarButtonHeight)

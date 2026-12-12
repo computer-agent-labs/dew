@@ -15,6 +15,7 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let content = try ctx.unwrap(w.contentView, "window content")
       let savedLayout = E2ESidebarLayout(app.layout)
+      let savedFocus = app.focus.focusMode
       let savedSidebarAddress = app.preferences.addressBarInSidebar
       let (savedFrame, savedButtons, savedPlacement) = (w.frame, app.preferences.buttonLayout, app.sidebarPlacement)
       let download = app.downloads.start(AccountDataSuites.RunningDownload())
@@ -22,6 +23,7 @@ extension UISuites {
         download.state = .cancelled
         app.downloads.clearInactive()
         if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+        app.setFocusMode(savedFocus)
         app.setBoolPreference(.addressBarInSidebar, savedSidebarAddress)
         app.sidebarPlacement = savedPlacement
         app.preferences.buttonLayout = savedButtons
@@ -271,6 +273,16 @@ extension UISuites {
         let lights = E2EWindowHelpers.visibleStoplights(in: w)
         return lights.count == 1 && (lights[0].first?.minX ?? 0) > column.minX
       }
+      let pin = try await ctx.probeExtension()
+      let model = try ctx.unwrap(app.extensions?.model, "extensions")
+      try await ctx.waitUntil("extension installed", timeout: 10) { model.installed.contains { $0.id == pin.id } }
+      model.setPinned(pin.id, in: workspace.id, pinned: true)
+      ctx.onCleanup { model.setPinned(pin.id, in: workspace.id, pinned: false) }
+      let controls = ["topbar.dewAgent", "topbar.sidebarToggle", "topbar.splitScreen",
+                      "extension.overflow.\(ids.ws)", "extension.pinned.\(ids.ws).\(pin.id)"]
+      await ctx.sleep(0.5)
+      let before = try controls.map { try ctx.unwrap(E2EViewFrames.frame($0, in: w), $0) }
+      ctx.capture(w, "sidebar-before-split")
       let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
                                                        displayInSideView: true), "side page")
       try await ctx.waitUntil("the Side Page opens and loads", timeout: 10) {
@@ -301,7 +313,40 @@ extension UISuites {
             && button("title.\(main.id)") != nil && button("title.\(side.id)") != nil
         }
         await ctx.sleep(0.3)
+        for (id, original) in zip(controls, before) {
+          let current = try ctx.unwrap(E2EViewFrames.frame(id, in: w), id)
+          ctx.expect(abs(original.midX - current.midX) <= 1 && abs(original.midY - current.midY) <= 1,
+                     "\(id) stays in place when splitting and focusing", "\(original) → \(current)")
+        }
         ctx.capture(w, target === main ? "sidebar-dual-main" : "sidebar-dual-side")
+      }
+      for placement in [SidebarPlacement.right, .left] {
+        app.sidebarPlacement = placement
+        await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: 100), in: w)
+        app.setFocusMode(true)
+        await ctx.sleep(0.6)
+        ctx.capture(w, "split-focus-hidden-\(placement.rawValue)")
+        ctx.expect(button("back") != nil && button("side.back") != nil && button("button.arrow.clockwise") != nil
+                   && button("side.button.arrow.clockwise") != nil, "both pages keep navigation and Reload in Focus")
+        for id in controls {
+          ctx.expect(E2EViewFrames.frame(id, in: w) == nil, "\(id) stays hidden with the sidebar in a split")
+        }
+        let edge = placement == .right ? content.bounds.width - 0.5 : 0.5
+        for _ in 0..<3 where !app.layout.showLeftPanel {
+          await E2EInput.hover(to: NSPoint(x: edge, y: content.bounds.midY), in: w)
+          await ctx.sleep(0.12)
+        }
+        try await ctx.waitUntil("the split reveals its sidebar actions on the \(placement.rawValue)", timeout: 4) {
+          guard let column = E2EViewFrames.frame("sidebar", in: w) else { return false }
+          return controls.allSatisfy { id in
+            guard let rect = E2EViewFrames.frame(id, in: w) else { return false }
+            return rect.midX > column.minX && rect.midX < column.maxX
+          }
+        }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "split-focus-shown-\(placement.rawValue)")
+        app.setFocusMode(false)
+        await ctx.sleep(0.5)
       }
       let address = try ctx.unwrap(button("side.titleArea"), "side address")
       let commands = try ctx.unwrap(E2EDrivers.commands, "commands")

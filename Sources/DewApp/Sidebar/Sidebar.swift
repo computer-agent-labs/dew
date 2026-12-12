@@ -16,6 +16,7 @@ import DewCore
 /// note. The page column lists the current workspace.
 @MainActor
 final class Sidebar: NSView {
+  weak var addressNavigation: NSView? { didSet { needsLayout = true } }
   weak var addressBar: TitlePill? { didSet { needsLayout = true } }
 
   /// Its controls are in the accessibility tree only while it shows (`place`).
@@ -1277,8 +1278,7 @@ final class Sidebar: NSView {
     // (1 pt down, and `rowTopExtra` more with the workspace row on.)
     var top = c.minY + 1 + (row ? Self.rowTopExtra : 0)
     if let addressBar {
-      let nav = addressBar.sidebarNavigation
-      if nav.superview === self {
+      if let nav = addressNavigation {
         nav.frame = CGRect(x: left, y: top, width: columnWidth, height: Metrics.topBarRowHeight)
         top = nav.frame.maxY + Metrics.appMargin
       }

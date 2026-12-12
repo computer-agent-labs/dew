@@ -82,7 +82,7 @@ final class TopBar: NSView {
   /// Page-level controls (Focus, Downloads, Side Page) sit to the left of Ask Dew in a docked right sidebar.
   private weak var panelHost: PanelHeader?
   private var clusterHome = ButtonsHome.inline
-  private var clusterInSidebar: Bool { clusterHome != .inline }
+  private var clusterInSidebar: Bool { panelHost != nil || clusterHome != .inline }
   /// A docked right header can host the window's stoplights instead of the page band.
   private var lightsInRightSidebar = false
 
@@ -826,7 +826,6 @@ final class TopBar: NSView {
     let move = shown.addressInSidebar && !mirror && mainTab != nil && addressSidebar != nil
     if move != mainPill.inSidebar {
       if move, let sidebar = addressSidebar {
-        sidebar.addSubview(mainPill.sidebarNavigation)
         sidebar.addSubview(mainPill)
         sidebar.addressBar = mainPill
         mainPill.rowClip = nil
@@ -835,14 +834,24 @@ final class TopBar: NSView {
       } else {
         mainPill.layer?.backgroundColor = nil
         mainPill.layer?.cornerRadius = 0
-        mainPill.sidebarNavigation.removeFromSuperview()
         addressSidebar?.addressBar = nil
         mainSegment.insertControl(mainPill, positioned: .above, relativeTo: rightChrome)
       }
       mainPill.inSidebar = move
     }
     // Keep the original key, tooltip, shortcut and hint anchor. Leave custom header buttons in their own row.
-    let besideNavigation = move && shown.dewAgentInSidebar
+    let besideNavigation = (move || mirror) && shown.dewAgentInSidebar
+    // The same row keeps Ask Dew still. Only Back, Forward and Reload leave it for the page bars.
+    let navigation = mainPill.sidebarNavigation
+    if let sidebar = addressSidebar, move || besideNavigation {
+      if navigation.superview !== sidebar {
+        sidebar.addSubview(navigation)
+        sidebar.addressNavigation = navigation
+      }
+    } else if navigation.superview != nil {
+      navigation.removeFromSuperview()
+      addressSidebar?.addressNavigation = nil
+    }
     if besideNavigation != (mainPill.sidebarAgent != nil) {
       if besideNavigation {
         sidebarRow.leavesOut = [.builtIn(.dewAgent)]
@@ -1176,7 +1185,8 @@ final class TopBar: NSView {
     sidebarToggle.symbol = s.toggleSymbol
     sidebarToggle.chosen = s.toggleIcon
     let dockLightsInRightSidebar = s.rightSidebarHoldsStoplights && buttonsHome == .sidebar && rightColumnWidth != nil
-    let showsLeft = geometry.showsTopBarLeftSegment && !s.rightSidebarHoldsStoplights && !(onRight && s.fullScreen)
+    let panel = geometry.sidebarPanel != nil && s.addressInSidebar ? addressSidebar?.panelHeader : nil
+    let showsLeft = panel == nil && geometry.showsTopBarLeftSegment && !s.rightSidebarHoldsStoplights && !(onRight && s.fullScreen)
     let covered = (geometry.sidebarPanelShown || heldUnderPanel) && !onRight
     layoutMotion = leftArriving ? nil : motion
     var rowEnd: CGFloat = 0
@@ -1193,8 +1203,6 @@ final class TopBar: NSView {
     let lightsInset = Self.stoplightsInset - ((Self.stoplightsInset - 12) * crowded).rounded()
     let lightsGap = Self.lightsGap - ((Self.lightsGap - Metrics.appMargin) * crowded).rounded()
     let rightLightsGap = 12 - ((12 - Metrics.appMargin) * crowded).rounded()
-    let panel = geometry.sidebarPanel != nil && s.addressInSidebar && !geometry.showsTopBarMainSegment
-      ? addressSidebar?.panelHeader : nil
     moveRightCluster(to: dockClusterInRightSidebar ? .sidebar : dockLeft ? .left : .inline, panel: panel)
     moveLights(toRightSidebar: dockLightsInRightSidebar)
     switch buttonsHome {
@@ -1357,8 +1365,8 @@ final class TopBar: NSView {
     let sideInk = t.sideInk
     let sideLook = t.sideScheme?.appearance
     let split = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
-    // When the right sidebar floats, the page controls stay to the left of its panel.
-    let floatingRightPanelMinX = onRight && geometry.sidebarPanelShown
+    // When the floating sidebar does not host the page controls, leave them beside it.
+    let floatingRightPanelMinX = panel == nil && onRight && geometry.sidebarPanelShown
       ? geometry.sidebarPanel.map { $0.minX - geometry.topBar.minX } : nil
     let inlineEnd = bounds.width - Self.edgeInset
     var end = rightColumnWidth.map { bounds.width - $0 - (clusterInSidebar ? Self.cardInset : Self.rightBoundaryInset) }
@@ -1382,7 +1390,10 @@ final class TopBar: NSView {
       configureRightButtons(shown: s, showsMain: showsMain, ink: rightInk, look: rightLook, motion: layoutMotion)
     }
     inlineCovered = false
-    if buttonsHome == .inline {
+    if buttonsHome == .inline, panel != nil {
+      sidebarToggle.isHidden = true
+      sidebarRow.isHidden = true
+    } else if buttonsHome == .inline {
       sidebarToggle.isHidden = !showsMain
       inlineCovered = geometry.sidebarPanelShown || heldUnderPanel
       fadeSidebarButtons(layoutMotion) {
