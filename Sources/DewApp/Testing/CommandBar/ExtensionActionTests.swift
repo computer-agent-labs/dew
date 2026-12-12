@@ -14,6 +14,8 @@ extension CommandTrackSuites {
     s.test("extensions: setIcon and badges show on the pinned button, per page and by default, a page's own cleared when it navigates",
            timeout: 120, requires: web) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
+      // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`, design rule P1); nothing otherwise.
+      try await PixelScreen.moveToTwoX(w, ctx)
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let extensions = try ctx.unwrap(system.extensions, "ExtensionsSystem wired")
       let model = extensions.model

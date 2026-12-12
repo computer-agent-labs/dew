@@ -334,6 +334,8 @@ extension UISuites {
     s.test("sidebar: a page row makes its buttons as they first show and keeps them, with the same elements",
            timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
+      // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`, design rule P1); nothing otherwise.
+      try await PixelScreen.moveToTwoX(w, ctx)
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Row controls", tree: [("a", []), ("b", []), ("r", ["s"])])
       let page = try ctx.unwrap(UUID(uuidString: t["b"]).flatMap(app.library.tab(withID:)), "page b")
