@@ -110,9 +110,9 @@
       "place" : "Settings › Appearance › Look"
     },
     {
-      "description" : "Address bar in sidebar, in Settings › Appearance.",
+      "description" : "Address bar, in Settings › Appearance.",
       "id" : "settings.address-bar-in-sidebar",
-      "name" : "Address bar in sidebar",
+      "name" : "Address bar",
       "place" : "Settings › Appearance › Look"
     },
     {
