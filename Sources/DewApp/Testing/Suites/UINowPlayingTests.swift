@@ -1279,6 +1279,12 @@ extension UISuites {
         FloatMouse.post(.leftMouseUp, point)
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let looks = sampler.stop()
+        // A look whose reads failed says nothing (it would count as Finder's): the checks below mean something only with
+        // the calls there and nearly every read answered.
+        let answered = looks.filter(\.read).count
+        ctx.expect(FrontSampler.hasCalls && answered * 10 >= looks.count * 9 && looks.count >= 100,
+                   "minimize from Finder: who's in front was read through the press",
+                   FrontSampler.hasCalls ? "\(answered) of \(looks.count) looks answered" : "no _CPSGetFrontProcess, CPSGetKeyFocusProcess or _CPSEqualProcess on this macOS")
         // The click on the float makes Dew the front app for the press itself (as any click on a window of its own
         // does), and it can stay so for a moment as the button comes up. A stretch of looks with Dew in front lasts at most
         // from its first look to the next look without it.
@@ -1303,10 +1309,11 @@ extension UISuites {
           }
         }
         let dewLooks = looks.filter(\.dewFront).count, focusLooks = looks.filter(\.dewKeyFocus).count
+        let unread = looks.count - answered
         let slowest = looks.map(\.took).max() ?? 0
         let gaps = zip(looks, looks.dropFirst()).map { $1.at - $0.at }
-        ctx.log(String(format: "minimize from Finder: Dew in front in %d of %d looks (key focus in %d), at most %.1f ms in all, longest %.1f ms; %@; released at %.1f ms; looks %.1f ms apart at most, the slowest read %.2f ms",
-                       dewLooks, looks.count, focusLooks, held, longest, stretches.joined(separator: ", "), released,
+        ctx.log(String(format: "minimize from Finder: Dew in front in %d of %d looks (key focus in %d; %d unanswered), at most %.1f ms in all, longest %.1f ms; %@; released at %.1f ms; looks %.1f ms apart at most, the slowest read %.2f ms",
+                       dewLooks, looks.count, focusLooks, unread, held, longest, stretches.joined(separator: ", "), released,
                        gaps.max() ?? 0, slowest))
         ctx.expect(held <= 16, "minimize from Finder: Dew has the front and the menu bar no more than a frame in all",
                    String(format: "at most %.1f ms in all, longest %.1f ms: %@", held, longest, stretches.joined(separator: ", ")))
@@ -1461,9 +1468,13 @@ private final class FrontSampler: @unchecked Sendable {
     var at: Double
     var dewFront: Bool
     var dewKeyFocus: Bool
+    /// Both reads answered (no error): only then do the two above say anything.
+    var read: Bool
     /// How long the reads took, ms.
     var took: Double
   }
+  /// This macOS has the calls (they're looked up by name). Without them every look says nothing.
+  static var hasCalls: Bool { frontProcess != nil && keyFocusProcess != nil && equalProcess != nil }
   private typealias FrontProcess = @convention(c) (UnsafeMutablePointer<UInt32>) -> Int32
   private typealias KeyFocusProcess = @convention(c) (UnsafeMutablePointer<UInt32>, UnsafeMutablePointer<UInt8>) -> Int32
   private typealias EqualProcess = @convention(c) (UnsafePointer<UInt32>, UnsafePointer<UInt32>) -> UInt8
@@ -1489,7 +1500,8 @@ private final class FrontSampler: @unchecked Sendable {
         let read = ProcessInfo.processInfo.systemUptime
         let dewFront = frontRead == 0 && (Self.equalProcess.map { $0(front, current) & 1 == 1 } ?? false)
         let dewFocus = focusRead == 0 && (Self.equalProcess.map { $0(focus, current) & 1 == 1 } ?? false)
-        let look = Look(at: (read - start) * 1000, dewFront: dewFront, dewKeyFocus: dewFocus, took: (read - asked) * 1000)
+        let look = Look(at: (read - start) * 1000, dewFront: dewFront, dewKeyFocus: dewFocus,
+                        read: frontRead == 0 && focusRead == 0 && Self.equalProcess != nil, took: (read - asked) * 1000)
         lock.withLock { looks.append(look) }
         usleep(2000)
       }
