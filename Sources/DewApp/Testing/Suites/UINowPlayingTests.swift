@@ -1266,21 +1266,35 @@ extension UISuites {
         finder.activate()
         try await ctx.waitUntil("Finder in front", timeout: 5) { !NSApp.isActive && NSWorkspace.shared.frontmostApplication == finder }
         await ctx.sleep(0.5)
-        // Only the menu bar and the front here (no window list), so the looks come every few milliseconds.
-        let looks = await pressWatching(minimizeButton, from: finder.processIdentifier, windows: false)
-        // The click on the float makes Dew the active app for the press itself (as any click on a window of its own
-        // does), and the menu bar can follow for a moment as the button comes up: from just after the release it's
-        // Finder's, and stays.
-        let ours = looks.filter { $0.menu == me }.map { Int($0.at) }
-        // A stretch of looks where Dew has it lasts at most from its first look to the next look where it doesn't (or to
-        // the last look): in all, and the longest.
+        // Who's in front (whose menus the menu bar shows) and who has the key focus, read every 2 ms on a thread of their
+        // own: Dew's main thread, busy with the click and the hand-back just then, can't hold the reads back.
+        await FloatMouse.move(to: minimizeButton(float()))
+        await ctx.sleep(0.6)
+        let point = minimizeButton(float())
+        await FloatMouse.move(to: point)
+        let sampler = FrontSampler()
+        FloatMouse.post(.leftMouseDown, point)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        let released = sampler.now()
+        FloatMouse.post(.leftMouseUp, point)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let looks = sampler.stop()
+        // The click on the float makes Dew the front app for the press itself (as any click on a window of its own
+        // does), and it can stay so for a moment as the button comes up. A stretch of looks with Dew in front lasts at most
+        // from its first look to the next look without it.
         var held = 0.0, longest = 0.0, from: Double?
+        var stretches: [String] = []
         for (index, look) in looks.enumerated() {
-          if look.menu == me {
-            if from == nil { from = look.at }
+          if look.dewFront {
+            if from == nil {
+              from = look.at
+              let gap = index > 0 ? look.at - looks[index - 1].at : 0
+              stretches.append(String(format: "from %.1f ms (%.1f ms after the look before)", look.at, gap))
+            }
           } else if let begun = from {
             held += look.at - begun
             longest = max(longest, look.at - begun)
+            stretches[stretches.count - 1] += String(format: " to %.1f ms", look.at)
             from = nil
           }
           if index == looks.count - 1, let begun = from {
@@ -1288,12 +1302,16 @@ extension UISuites {
             longest = max(longest, look.at - begun)
           }
         }
+        let dewLooks = looks.filter(\.dewFront).count, focusLooks = looks.filter(\.dewKeyFocus).count
         let slowest = looks.map(\.took).max() ?? 0
-        ctx.log("minimize from Finder: the menu bar Dew's at \(ours) ms of \(looks.count) looks, at most \(Int(held)) ms in all, longest \(Int(longest)) ms (released at 80 ms; the slowest read \(String(format: "%.1f", slowest)) ms)")
-        ctx.expect(held <= 16, "minimize from Finder: Dew has the menu bar no more than a frame in all",
-                   "at most \(Int(held)) ms in all, longest \(Int(longest)) ms, at \(ours.prefix(12)) ms")
-        let after = ours.filter { $0 > 80 + 30 }
-        ctx.expect(after.isEmpty, "minimize from Finder: the menu bar is Finder's from just after the release on",
+        let gaps = zip(looks, looks.dropFirst()).map { $1.at - $0.at }
+        ctx.log(String(format: "minimize from Finder: Dew in front in %d of %d looks (key focus in %d), at most %.1f ms in all, longest %.1f ms; %@; released at %.1f ms; looks %.1f ms apart at most, the slowest read %.2f ms",
+                       dewLooks, looks.count, focusLooks, held, longest, stretches.joined(separator: ", "), released,
+                       gaps.max() ?? 0, slowest))
+        ctx.expect(held <= 16, "minimize from Finder: Dew has the front and the menu bar no more than a frame in all",
+                   String(format: "at most %.1f ms in all, longest %.1f ms: %@", held, longest, stretches.joined(separator: ", ")))
+        let after = looks.filter { $0.dewFront && $0.at > released + 30 }.map { Int($0.at) }
+        ctx.expect(after.isEmpty, "minimize from Finder: Finder has the front and the menu bar from just after the release on",
                    "Dew's at \(after.prefix(8)) ms of \(looks.count) looks")
         await closed("minimize from Finder closes the float")
       } else {
@@ -1433,6 +1451,63 @@ private struct FloatPressLook {
   /// When the front and the menu bar were read, ms after the press began, and how long that read took.
   var at: Double
   var took: Double
+}
+
+/// Who's in front, read every 2 ms on a thread of its own, from macOS itself rather than `NSWorkspace` (which the main
+/// thread updates, late): LaunchServices' front app (whose menus the menu bar shows) and the window server's key focus,
+/// as AppKit asks them (`E2EBackgroundKeyFocus`). Times are ms since it started.
+private final class FrontSampler: @unchecked Sendable {
+  struct Look {
+    var at: Double
+    var dewFront: Bool
+    var dewKeyFocus: Bool
+    /// How long the reads took, ms.
+    var took: Double
+  }
+  private typealias FrontProcess = @convention(c) (UnsafeMutablePointer<UInt32>) -> Int32
+  private typealias KeyFocusProcess = @convention(c) (UnsafeMutablePointer<UInt32>, UnsafeMutablePointer<UInt8>) -> Int32
+  private typealias EqualProcess = @convention(c) (UnsafePointer<UInt32>, UnsafePointer<UInt32>) -> UInt8
+  nonisolated(unsafe) private static let lookup = UnsafeMutableRawPointer(bitPattern: -2)   // RTLD_DEFAULT
+  nonisolated(unsafe) private static let frontProcess = dlsym(lookup, "_CPSGetFrontProcess").map { unsafeBitCast($0, to: FrontProcess.self) }
+  nonisolated(unsafe) private static let keyFocusProcess = dlsym(lookup, "CPSGetKeyFocusProcess").map { unsafeBitCast($0, to: KeyFocusProcess.self) }
+  nonisolated(unsafe) private static let equalProcess = dlsym(lookup, "_CPSEqualProcess").map { unsafeBitCast($0, to: EqualProcess.self) }
+
+  private let start = ProcessInfo.processInfo.systemUptime
+  private let lock = NSLock()
+  private var looks: [Look] = []
+  private var running = true
+  private let done = DispatchSemaphore(value: 0)
+
+  init() {
+    let thread = Thread { [self] in
+      let current: [UInt32] = [0, 2]   // kCurrentProcess
+      while lock.withLock({ running }) {
+        let asked = ProcessInfo.processInfo.systemUptime
+        var front: [UInt32] = [0, 0], focus: [UInt32] = [0, 0], flag: UInt8 = 0
+        let frontRead = Self.frontProcess.map { $0(&front) } ?? -1
+        let focusRead = Self.keyFocusProcess.map { $0(&focus, &flag) } ?? -1
+        let read = ProcessInfo.processInfo.systemUptime
+        let dewFront = frontRead == 0 && (Self.equalProcess.map { $0(front, current) & 1 == 1 } ?? false)
+        let dewFocus = focusRead == 0 && (Self.equalProcess.map { $0(focus, current) & 1 == 1 } ?? false)
+        let look = Look(at: (read - start) * 1000, dewFront: dewFront, dewKeyFocus: dewFocus, took: (read - asked) * 1000)
+        lock.withLock { looks.append(look) }
+        usleep(2000)
+      }
+      done.signal()
+    }
+    thread.qualityOfService = .userInteractive
+    thread.start()
+  }
+
+  /// Ms since it started.
+  func now() -> Double { (ProcessInfo.processInfo.systemUptime - start) * 1000 }
+
+  /// Stops it and gives every look.
+  func stop() -> [Look] {
+    lock.withLock { running = false }
+    done.wait()
+    return lock.withLock { looks }
+  }
 }
 
 /// Whether Dew's event monitor saw a key.
