@@ -20,9 +20,10 @@ public enum SiteUserAgentVersions {
     }
   }
 
-  /// As of 2026-12-07. 159's Edge is its beta (no 159 stable yet).
+  /// 158 as of 2026-12-12: its Edge is 158's last stable (Edge went to 159 on 2026-12-10). 159 as of 2026-12-07: its
+  /// Edge is its beta (no 159 stable then).
   public static let byMajor: [Int: Builds] = [
-    158: Builds(edgeMac: "158.0.4370.61", chromeMac: "158.0.8127.109", chromeAndroid: "158.0.8127.108"),
+    158: Builds(edgeMac: "158.0.4370.61", chromeMac: "158.0.8127.110", chromeAndroid: "158.0.8127.125"),
     159: Builds(edgeMac: "159.0.4402.43", chromeMac: "159.0.8154.59", chromeAndroid: "159.0.8154.58"),
   ]
 
