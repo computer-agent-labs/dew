@@ -24,6 +24,14 @@ FILES = {
     "Tests/E2E/tools/run.mjs": "//\n",
     # DewCore: a shared folder, a leaf area with its tests, another area.
     "Sources/DewCore/Model/Workspace.swift": "public struct Workspace {}\n",
+    "Sources/DewCore/DesignSystem/Resources/DesignSystem.xcassets/Contents.json": "{}\n",
+    # Shell: a panel state a few files use, its tests, and a user's tests in another folder (one step out).
+    "Sources/DewCore/Shell/RightPanelState.swift": "public final class RightPanelState {\n  var view = SideViewType.home\n}\n",
+    "Sources/DewCore/Shell/SideViewType.swift": "public enum SideViewType {\n  case home\n}\n",
+    "Sources/DewCore/Services/ActionEffects.swift": "struct ActionEffects {\n  let panel: RightPanelState\n}\n",
+    "Tests/DewCoreTests/Shell/RightPanelTests.swift": (
+        "import XCTest\nfinal class RightPanelTests: XCTestCase {\n  func testIt() { _ = RightPanelState() }\n}\n"),
+    "Tests/DewCoreTests/Actions/ActionEffectsTests.swift": "import XCTest\nfinal class ActionEffectsTests: XCTestCase {}\n",
     "Sources/DewShared/DewWire.swift": "public enum DewWire {}\n",
     "Sources/DewCore/Search/QueryRanker.swift": "struct QueryRanker {\n  func rank() {}\n}\nfunc rankAll() {}\n",
     "Sources/DewCore/Search/SearchHistory.swift": "final class SearchHistory {}\n",
@@ -61,6 +69,11 @@ FILES = {
     "Sources/DewCore/Passwords/SiteMatching.swift": "enum SiteMatching {\n  static func host() {}\n}\n",
     "Tests/DewCoreTests/Passwords/SiteMatchingTests.swift": (
         "import XCTest\nfinal class SiteMatchingTests: XCTestCase {\n  func testIt() { SiteMatching.host() }\n}\n"),
+    # A test helper with no class of its own that calls SiteMatching, and a test elsewhere that only names the helper.
+    "Tests/DewCoreTests/Passwords/PasswordsTestSupport.swift": (
+        "func makeVault() -> Bool {\n  SiteMatching.host()\n  return true\n}\n"),
+    "Tests/DewCoreTests/Sync/VaultSyncTests.swift": (
+        "import XCTest\nfinal class VaultSyncTests: XCTestCase {\n  func testIt() { _ = makeVault() }\n}\n"),
     "Sources/DewCore/Leftovers/LeftoverPages.swift": "struct LeftoverPages {\n  func close() { SiteMatching.host() }\n}\n",
     "Tests/DewCoreTests/Leftovers/LeftoverPagesTests.swift": (
         "import XCTest\nfinal class LeftoverPagesTests: XCTestCase {\n  func testIt() { LeftoverPages().close() }\n}\n"),
@@ -151,23 +164,44 @@ class SelectorTests(unittest.TestCase):
         self.assertNotIn("DewCoreTests/HindsightStoreTests", classes)
 
     def test_a_change_in_shared_code_runs_everything(self):
-        for path in ("Sources/DewCore/Model/Workspace.swift", "Sources/DewShared/DewWire.swift", "project.yml",
-                     "Makefile", "Tests/DewCoreTests/Fixtures.swift"):
+        for path in ("Sources/DewShared/DewWire.swift", "project.yml", "Makefile", "Tests/DewCoreTests/Fixtures.swift",
+                     "Sources/DewCore/DesignSystem/Resources/DesignSystem.xcassets/Contents.json"):
             with self.subTest(path=path):
                 self.write(path, Path(path).read_text() + "// changed\n")
                 verdict, _, why = self.run_selector()
                 self.assertEqual(verdict, "ALL")
                 self.assertIn(path, why[0])
+                if ".xcassets/" in path:   # the folder entry, not the resource rule matching its stem by chance
+                    self.assertIn("shared: DewCore/" + selector.ASSET_CATALOG, why[0])
                 self.base = self.git("rev-parse", "HEAD").strip()
 
     def test_a_file_many_dewcore_files_use_is_shared(self):
-        for i in range(selector.HUB_USERS):
-            self.write(f"Sources/DewCore/Sidebar/User{i}.swift", f"struct User{i} {{ let h: SearchHistory }}\n")
-        self.base = self.commit("users")
-        self.write("Sources/DewCore/Search/SearchHistory.swift", "final class SearchHistory { var n = 0 }\n")
-        verdict, _, why = self.run_selector()
-        self.assertEqual(verdict, "ALL")
-        self.assertIn(f"used by {selector.HUB_USERS} other DewCore files", why[0])
+        # In any folder, Model/ included: a hub is a file, not the folder it's in.
+        for path, name, text in (("Sources/DewCore/Search/SearchHistory.swift", "SearchHistory",
+                                  "final class SearchHistory { var n = 0 }\n"),
+                                 ("Sources/DewCore/Model/Workspace.swift", "Workspace",
+                                  "public struct Workspace { var n = 0 }\n")):
+            with self.subTest(path=path):
+                for i in range(selector.HUB_USERS):
+                    self.write(f"Sources/DewCore/Sidebar/User{i}.swift", f"struct User{i} {{ let h: {name} }}\n")
+                self.base = self.commit("users")
+                self.write(path, text)
+                verdict, _, why = self.run_selector()
+                self.assertEqual(verdict, "ALL")
+                self.assertIn(f"{path}: shared: what it declares is used by {selector.HUB_USERS} other DewCore files",
+                              why[0])
+
+    def test_a_file_in_a_folder_much_of_dewcore_uses_goes_by_its_own_use(self):
+        # Shell/ is used across DewCore, but RightPanelState only by a few files: its tests, one step out, Shell/'s.
+        self.write("Sources/DewCore/Shell/RightPanelState.swift",
+                   "public final class RightPanelState {\n  var view = SideViewType.home\n  var open = false\n}\n")
+        verdict, classes, _ = self.run_selector()
+        self.assertEqual(verdict, "SOME")
+        self.assertEqual(classes, {
+            "DewCoreTests/RightPanelTests",      # names RightPanelState
+            "DewCoreTests/ActionEffectsTests",   # named after ActionEffects, which uses it
+            "DewCoreTests/LayoutTests",          # Shell/'s tests
+        } | SCANS)
 
     def test_a_file_with_no_mapping_runs_everything(self):
         self.write("Sources/DewCore/Search/Lonely.swift", "struct Lonely {}\n")
@@ -541,6 +575,8 @@ class SelectorTests(unittest.TestCase):
         verdict, classes, _ = self.run_selector()
         self.assertEqual(verdict, "SOME")
         self.assertIn("DewCoreTests/LeftoverPagesTests", classes)
+        # A test helper names it (makeVault calls SiteMatching): the tests that use the helper run too.
+        self.assertIn("DewCoreTests/VaultSyncTests", classes)
 
     def test_fixtures_the_unit_tests_read_are_test_support(self):
         # A fixture inside a test target, and Tests/Fixtures the unit tests read, run everything.

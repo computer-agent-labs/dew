@@ -46,7 +46,8 @@ How it decides, file by file (the run is the union; one ALL makes it ALL):
 - a DewCore source file, changed or new: the test files named after it (Foo.swift -> FooTests*.swift), the test
   files that name a top-level type, function or constant it declares (in BASE or HEAD) or a DewCore type it extends,
   one step out the same two for each DewCore file that uses what it declares (Bar.swift uses Foo: BarTests*, and the
-  tests that name what Bar declares), the tests in its folder (Sources/DewCore/Search -> Tests/DewCoreTests/Search),
+  tests that name what Bar declares), for each test helper among those (no test class of its own, or a base class)
+  the tests that name what it declares, the tests in its folder (Sources/DewCore/Search -> Tests/DewCoreTests/Search),
   and the source scans;
 - a test file, changed or new: the classes it declares (not its file name), plus the test files that name what it
   declares;
@@ -63,9 +64,11 @@ It runs everything (ALL) when it can't tell:
   test target that isn't code (Tests/DewCoreTests/*/Fixtures/…), and the Tests/Fixtures folders unit tests read;
 - a test that reads repository files and isn't in READERS (for every change but a test file's);
 - the build: this script, lint, Makefile, project.yml, Config/, xcconfigs, test plans, the build scripts;
-- shared code: SHARED_DEWCORE, Sources/DewShared, DewCore.swift, DewCore's top level, and any DewCore file whose
-  top-level names HUB_USERS or more other DewCore files use; a DewCore resource no source names; a DewCore file
-  Extras/ uses (the bridge DewExtras finds by name: one step out can't reach its callers' tests);
+- shared code: any DewCore file whose top-level names HUB_USERS or more other DewCore files use (judged file by file,
+  whatever its folder), or that extends a type declared in one; SHARED_DEWCORE (Extras/, and the asset catalog,
+  reached by names built at run time); Sources/DewShared, DewCore.swift, DewCore's top level; a DewCore resource no
+  source names; a DewCore file Extras/ uses (the bridge DewExtras finds by name: one step out can't reach its
+  callers' tests);
 - a selected class no test declares (a reader renamed);
 - any path no rule knows;
 - Private/ as a checkout of its own with no main to compare with, or no commit in common with it.
@@ -86,19 +89,28 @@ import re
 import subprocess
 import sys
 
-# DewCore code most of DewCore builds on. Confirmed by usage (other DewCore files naming its top-level names / other
-# folders / test files, on 2026-11-17): Model 139/25/92, Persistence 18/9/38, Runtime 21/11/17, Engine 57/16/42,
-# UseCases 8/5/9, Services 38/12/51, Shell 14/7/23, DesignSystem 51/11/28, Commands/Registry 43/9/31,
-# Commands/Settings 6/4/35, Commands/Context 41/10/39 (per-file median 16), CommandEnvironment.swift 40/9/33.
-# Left out on the same count: Control (per-file median 1, max 12) and the rest of Commands (their hubs, e.g.
-# Shortcuts/Shortcut.swift and Modals/ModalCenter.swift, pass HUB_USERS below).
+# DewCore folders a change anywhere in runs everything, for a reason the per-file rules in decide() can't see. Every
+# other DewCore file goes by its own use: HUB_USERS other DewCore files naming what it declares makes it shared, and
+# what it extends of a DewCore type counts as that type's own file (a member it adds to a system type, such as NSColor,
+# counts for no hub). Folders that were here because most of DewCore builds on them now go file by file: a whole-folder
+# ALL isn't the only net for a caller the per-file pick misses, since whoever runs the change adds the test classes of a
+# caller they can see it missed (code reached by name, a new overload, something two steps out) and says why, and main
+# runs the full suite after every merge. ALL stays for what the selector can't tell: code reached by a string (Extras/),
+# test support, and real hubs. Measured 2026-12-12, per folder: files, how many other DewCore files use one (median /
+# most), files at HUB_USERS or more, files that still run everything (hubs, extending a hub, no test maps to them, used
+# by the bridge): Model 55, 4/99, 11 hubs, 31 ALL; Persistence 9, 7/16, 0, 4; Runtime 18, 3/52, 1, 9; Engine 33, 1/113,
+# 1, 7; UseCases 4, 2.5/11, 0, 0; Services 41, 1/54, 3, 19; Shell 19, 3/11, 0, 0; DesignSystem 39, 3/22, 2, 14;
+# Commands/Registry 14, 0.5/45, 3, 11 (the Commands+ files extend CommandEnvironment or Commands, both hubs);
+# Commands/Settings 2, 7.5/11, 0, 0; Commands/Context 4, 9/43, 1, 1; CommandEnvironment.swift 46 users, a hub. The rest
+# pick a median of 21 (Engine) to 162 (Commands/Registry) of the 538 test classes.
 # Extras is the bridge to Private/'s side of DewCore: DewExtras.core finds its class by name, as a string, so no file
 # that calls through DewExtras names it, and a file it uses is reached only through those callers (BRIDGE below).
 BRIDGE = "Extras/"
-SHARED_DEWCORE = (
-    "Model/", "Persistence/", "Runtime/", "Engine/", "UseCases/", "Services/", "Shell/", "DesignSystem/",
-    "Commands/Registry/", "Commands/Settings/", "Commands/Context/", "Commands/CommandEnvironment.swift", BRIDGE,
-)
+# The asset catalog compiles into one file, and its images and colours are looked up by names built at run time
+# (DewImage.logoName), so no source names the file that changed: the resource rule only matches its stems by accident
+# (Contents.json, dew.pin.svg).
+ASSET_CATALOG = "DesignSystem/Resources/DesignSystem.xcassets/"
+SHARED_DEWCORE = (BRIDGE, ASSET_CATALOG)
 
 # Any other DewCore file whose top-level names this many other DewCore files use is shared too (e.g. Palette,
 # BrowserActions, DewAgentTurn, CommandContextTypes). One pass over DewCore's text, not a graph walk.
@@ -355,6 +367,16 @@ class Repo:
     def test_files_naming(self, names, skip=()):
         return {p for p, words in self.test_words.items() if p not in skip and names & words}
 
+    def through_support(self, files):
+        """`files` plus, for each one that is test support (no test class of its own, or a base class others
+        subclass), the test files that name what it declares: one hop, so a test that reaches the change through a
+        helper still runs (LiveSyncTestSupport's LiveMac builds a HistoryStore for LiveSyncReviewTests)."""
+        out = set(files)
+        for p in files:
+            if p not in self.classes_in or p in self.base_class_files:
+                out |= self.test_files_naming(top_level_names(self.head.text(p)), skip={p})
+        return out
+
 
 def in_unit_target(p):
     """Compiled by a unit test target (project.yml: DewCore's sources, DewCoreTests, DewEngineTests)."""
@@ -508,7 +530,9 @@ def decide(repo, status, path, seen=frozenset()):
         for u in users:
             via |= repo.test_files_named_after(u) | repo.test_files_naming(top_level_names(repo.head.text(u)))
         in_folder = {p for p in repo.test_files if p.startswith(tuple(f"{t}{folder}/" for t in CORE_TEST_ROOTS))}
-        classes = repo.classes_of_files(named | naming | via | in_folder) | readers | through_type
+        # A test helper among them (no class of its own, or a base class) passes the change on to the tests using it.
+        reached = repo.through_support(named | naming | via)
+        classes = repo.classes_of_files(reached | in_folder) | readers | through_type
         return "SOME", classes, (f"{new}{len(named | naming)} test file(s) that map to it, {len(via - named - naming)} "
                                  f"more through the {len(users)} DewCore file(s) that use it, the {folder}/ tests, "
                                  "the source scans")
