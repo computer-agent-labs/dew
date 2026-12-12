@@ -40,13 +40,13 @@ FILES = {
         "import XCTest\nfinal class PaletteTests: XCTestCase {\n  func testRanks() { rankAll() }\n}\n"),
     "Tests/DewCoreTests/Hindsight/HindsightStoreTests.swift": (
         "import XCTest\nfinal class HindsightStoreTests: XCTestCase {\n  func testTag() { HindsightStore().tag() }\n}\n"),
-    "Tests/DewCoreTests/Help/DewAgentHelpTests.swift": (
-        "import XCTest\nfinal class DewAgentHelpTests: XCTestCase {\n  static var pagesFolder: URL { URL(fileURLWithPath: \"/\") }\n}\n"),
-    "Tests/DewCoreTests/Help/GuideTests.swift": (
-        "import XCTest\nfinal class GuideTests: XCTestCase {\n  func testIt() { _ = DewAgentHelpTests.pagesFolder }\n}\n"),
+    "Tests/DewCoreTests/Help/HelpPagesTests.swift": (
+        "import XCTest\nfinal class HelpPagesTests: XCTestCase {\n  static var pagesFolder: URL { URL(fileURLWithPath: \"/\") }\n}\n"),
+    "Tests/DewCoreTests/Help/HelpGuideTests.swift": (
+        "import XCTest\nfinal class HelpGuideTests: XCTestCase {\n  func testIt() { _ = HelpPagesTests.pagesFolder }\n}\n"),
     "Tests/DewCoreTests/Help/DewPointerActionsTests.swift": "import XCTest\nfinal class DewPointerActionsTests: XCTestCase {}\n",
-    "Tests/DewCoreTests/Help/DewAgentHelpShortcutLiveTests.swift": (
-        "import XCTest\nfinal class DewAgentHelpShortcutLiveTests: XCTestCase {}\n"),
+    "Tests/DewCoreTests/Help/HelpShortcutLiveTests.swift": (
+        "import XCTest\nfinal class HelpShortcutLiveTests: XCTestCase {}\n"),
     "Tests/DewCoreTests/UI/UIAnchorCatalogueTests.swift": (
         "import XCTest\nfinal class UIAnchorCatalogueTests: XCTestCase {\n"
         "  static var repositoryRoot: URL { URL(fileURLWithPath: #filePath) }\n}\n"),
@@ -80,8 +80,7 @@ FILES = {
         "import XCTest\nfinal class AutofillCoreTests: XCTestCase {}\nfinal class AutofillMatchTests: XCTestCase {}\n"),
     # The classes the readers map names (Private/scripts/unit_test_paths.py's included, when the checkout has it).
     **{f"Tests/DewCoreTests/Readers/{c}.swift": f"import XCTest\nfinal class {c}: XCTestCase {{}}\n" for c in (
-        "SettingsSearchSourceTests", "FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests",
-        "AgentBridgeTests", "AgentRunTests", "AgentThreadsTests",
+        "SettingsSearchSourceTests", *selector.FIXTURE_READERS,
         *sorted({c for _, _, cs in selector.private_paths()[0] for c in cs}))},
     # The app: compiled by no unit test, read by the source scans and the Help tests.
     "Sources/DewApp/Sidebar/SidebarView.swift": "struct SidebarView {}\n",
@@ -248,9 +247,9 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(self.run_selector()[:2], ("SOME", set()))
         self.base = self.git("rev-parse", "HEAD").strip()
         self.write("Sources/DewApp/Resources/Help/split-view.md", "# Split view\nkeywords: two\n")
-        self.assertEqual(self.run_selector()[1], {"DewCoreTests/DewAgentHelpTests", "DewCoreTests/GuideTests",
+        self.assertEqual(self.run_selector()[1], {"DewCoreTests/HelpPagesTests", "DewCoreTests/HelpGuideTests",
                                                   "DewCoreTests/DewPointerActionsTests",
-                                                  "DewCoreTests/DewAgentHelpShortcutLiveTests"})
+                                                  "DewCoreTests/HelpShortcutLiveTests"})
 
     def test_a_test_file_change_runs_that_file(self):
         self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift",
@@ -258,8 +257,8 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(self.run_selector()[:2], ("SOME", {"DewCoreTests/QueryRankerTests"}))
 
     def test_a_test_file_others_use_runs_them_too(self):
-        self.write("Tests/DewCoreTests/Help/DewAgentHelpTests.swift", FILES["Tests/DewCoreTests/Help/DewAgentHelpTests.swift"] + "//\n")
-        self.assertEqual(self.run_selector()[1], {"DewCoreTests/DewAgentHelpTests", "DewCoreTests/GuideTests"})
+        self.write("Tests/DewCoreTests/Help/HelpPagesTests.swift", FILES["Tests/DewCoreTests/Help/HelpPagesTests.swift"] + "//\n")
+        self.assertEqual(self.run_selector()[1], {"DewCoreTests/HelpPagesTests", "DewCoreTests/HelpGuideTests"})
 
     # The rest of the map.
 
@@ -499,11 +498,14 @@ class SelectorTests(unittest.TestCase):
                 self.base = self.git("rev-parse", "HEAD").strip()
 
     def test_private_paths_read_their_file_and_none_without_it(self):
-        self.write("unit_test_paths.py", 'READERS = [("Elsewhere/fixtures/", None, ["RecordsFixtureTests"])]\n'
-                   'NOTHING_COMPILES = ("Elsewhere/",)\n')
+        rows = 'READERS = [("Elsewhere/fixtures/", None, ["RecordsFixtureTests"])]\nNOTHING_COMPILES = ("Elsewhere/",)\n'
+        self.write("unit_test_paths.py", rows + 'FIXTURE_READERS = ["RecordsFixtureTests"]\n')
         self.assertEqual(selector.private_paths(Path("unit_test_paths.py").resolve()),
-                         ([("Elsewhere/fixtures/", None, ["RecordsFixtureTests"])], ("Elsewhere/",)))
-        self.assertEqual(selector.private_paths(Path("missing.py").resolve()), ([], ()))
+                         ([("Elsewhere/fixtures/", None, ["RecordsFixtureTests"])], ("Elsewhere/",),
+                          ["RecordsFixtureTests"]))
+        self.write("older_paths.py", rows)   # a file from before FIXTURE_READERS: none
+        self.assertEqual(selector.private_paths(Path("older_paths.py").resolve())[2], [])
+        self.assertEqual(selector.private_paths(Path("missing.py").resolve()), ([], (), []))
 
     def test_untracked_files_count_when_head_is_the_checkout(self):
         self.write("Somewhere/new.txt", "?\n")

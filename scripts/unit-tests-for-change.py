@@ -137,8 +137,8 @@ READERS = [
 # target that isn't test code, and these folders outside them.
 UNIT_TEST_FIXTURES = ("Tests/Fixtures/autofill/", "Tests/Fixtures/agents/")
 # The classes that read those fixtures (their own, next to them, or UNIT_TEST_FIXTURES), for the check below.
-FIXTURE_READERS = ["FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests", "AgentBridgeTests", "AgentRunTests",
-                   "AgentThreadsTests"]
+# Private/scripts/unit_test_paths.py adds its own.
+FIXTURE_READERS = ["FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests"]
 
 # A DewCoreTests file that reads a repository path at run time: #filePath used as a path (not a `file:` default), a
 # path built from a `file:` argument, or repositoryRoot. Each one must hold a class from READERS or FIXTURE_READERS (a
@@ -162,19 +162,20 @@ NOTHING_COMPILES_FILES = ("README.md", "CONTRIBUTING.md", "LICENSE", "NOTICE", "
 
 
 def private_paths(path=Path(__file__).resolve().parent.parent / "Private/scripts/unit_test_paths.py"):
-    """The private repository's own paths (docs/public-repo.md): its READERS rows and the folders no unit test compiles,
-    from Private/scripts/unit_test_paths.py. A checkout without it has none of those paths."""
+    """The private repository's own paths (docs/public-repo.md): its READERS rows, the folders no unit test compiles and
+    its FIXTURE_READERS, from Private/scripts/unit_test_paths.py. A checkout without it has none of those."""
     if not path.is_file():
-        return [], ()
+        return [], (), []
     spec = importlib.util.spec_from_file_location("unit_test_paths", path)
     paths = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(paths)
-    return list(paths.READERS), tuple(paths.NOTHING_COMPILES)
+    return list(paths.READERS), tuple(paths.NOTHING_COMPILES), list(getattr(paths, "FIXTURE_READERS", []))
 
 
-_readers, _nothing = private_paths()
+_readers, _nothing, _fixture_readers = private_paths()
 READERS += _readers
 NOTHING_COMPILES += _nothing
+FIXTURE_READERS += _fixture_readers
 
 CORE_TESTS = "Tests/DewCoreTests/"
 ENGINE_TESTS = "Tests/DewEngineTests/"
