@@ -150,7 +150,9 @@ extension UISuites {
         (frame("topbar.titleArea")?.midX ?? w.frame.width) < w.frame.width / 2
       }
       let area = try ctx.unwrap(frame("topbar.titleArea"), "editor")
-      ctx.expect(area.height >= Metrics.topBarHeight - Metrics.appMargin, "the entire sidebar address is clickable")
+      let field = try ctx.unwrap(frame("topbar.titleBar"), "sidebar address field")
+      ctx.expect(area.minY == field.minY && area.maxY == field.maxY, "the entire sidebar address is clickable")
+      ctx.capture(w, "sidebar-address-rest")
       let nearTop = CGPoint(x: area.midX, y: area.maxY - 4)
       await E2EInput.hover(to: nearTop, in: w)
       _ = try await ctx.visibleControl("topbar.button.link", in: w, "Copy appears on hover")

@@ -1958,9 +1958,14 @@ final class TitlePill: NSView {
     let showsHoverPlate = !hideAddress && !plateRect.isEmpty
     if hoverFill.isHidden != !showsHoverPlate { hoverFill.isHidden = !showsHoverPlate }
     if showsHoverPlate {
-      hoverFill.frame = plateRect
-      hoverFill.path = Shapes.continuous(CGRect(origin: .zero, size: plateRect.size),
-                                         radius: inSidebar ? Metrics.appCornerRadius : Metrics.topBarButtonCornerRadius)
+      // Use the field's own edges and corner shape, including the space around Copy.
+      hoverFill.frame = inSidebar ? bounds : plateRect
+      if inSidebar {
+        hoverFill.path = CGPath(roundedRect: hoverFill.bounds, cornerWidth: Metrics.appCornerRadius,
+                                cornerHeight: Metrics.appCornerRadius, transform: nil)
+      } else {
+        hoverFill.path = Shapes.continuous(hoverFill.bounds, radius: Metrics.topBarButtonCornerRadius)
+      }
       let hoverOpacity: CGFloat = ink?.strong == true ? 0.09 : 0.06
       let pressOpacity: CGFloat = ink?.strong == true ? 0.14 : 0.10
       let fill: CGFloat = hoverZone == .center || hoverZone == .right ? (pressingTitle ? pressOpacity : hoverOpacity) : 0

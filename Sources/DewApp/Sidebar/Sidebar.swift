@@ -1282,8 +1282,9 @@ final class Sidebar: NSView {
       top = nav.frame.maxY + Metrics.appMargin
       addressBar.wantsLayer = true
       addressBar.layer?.cornerRadius = Metrics.appCornerRadius
-      addressBar.frame = CGRect(x: left, y: top, width: columnWidth, height: Metrics.topBarHeight - Metrics.appMargin)
-      top += addressBar.frame.height + 8
+      let fieldHeight = Metrics.topBarButtonHeight + 2 * Metrics.topBarPlateGap
+      addressBar.frame = CGRect(x: left, y: top, width: columnWidth, height: fieldHeight)
+      top += fieldHeight + Metrics.appMargin
     }
     var y: CGFloat = top
     // The workspace row on: the column's views are in the swipe view, which is the column above the player card
