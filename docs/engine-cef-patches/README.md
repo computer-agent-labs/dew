@@ -647,4 +647,29 @@ release engine together (2026-12-09): engine `4C4C4421-5555-3144-A109-2F636EABD3
   watches, enables/disables, grants permissions and uninstalls extensions natively without keeping a
   hidden WebUI renderer open. App falls back cleanly to the WebUI path when the exports are absent.
 
+0087 and 0094 joined the 158 release engine (2026-12-12): engine `4C4C444A-5555-3144-A1A4-C4CA4778CE1D`
+(`cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_codecs_patched_official`), the same CEF and Chromium
+as `4C4C4421`, built `--official` with all 75 patches applied in name order: `4C4C4421`'s 73, unchanged, and these two.
+Neither changes a feature default or touches os_crypt, the cookie store's code or profile storage.
+
+- `0087-ask-before-unload.patch` (a page asked before Dew leaves it). Dew closes pages without running their
+  beforeunload (`CloseBrowser(force_close=true)`), and `TryCloseBrowser` closes the page once its beforeunload lets it,
+  so neither can ask first and then act on every page or none. Two exports, no CEF API change:
+  `dew_page_has_before_unload_v1(browser_id)` (1 when a frame has a beforeunload handler, upstream
+  `WebContents::NeedToFireBeforeUnload`) and `dew_page_ask_before_unload_v1(browser_id, context, done)`, which runs the
+  handlers as a close does (`DispatchBeforeUnload(false)`) but hands the answer to `done` in
+  `WebContentsImpl::BeforeUnloadFiredFromRenderManager` instead of closing (no unload handlers, no close; a run the page
+  drops answers leave). A page that asks the person still comes to `OnBeforeUnloadDialog`. A close that starts while the
+  ask waits joins its run, and then hears the answer too; a run dropped without an answer
+  (`RenderFrameHostImpl::ResetWaitingState`) ends the ask. Three `.cc` files (`web_contents_impl.cc`,
+  `render_frame_host_impl.cc` and `browser_host_base.cc`, after 0057's exports), no header. Without it the app asks only
+  for a page's own reload or navigation. Release engines have it from `4C4C444A` on.
+- `0094-pip-close-asks-embedder.patch` (the floating video window's own minimize and close ask the app before the window
+  closes). `PictureInPictureWindowManager::ExitPictureInPictureViaWindowUi` asks a hook first for `kCloseWindowOnly` and
+  `kCloseWindowAndPauseVideo` (back to tab isn't asked): the video float's minimize and ✕, and a document
+  Picture-in-Picture window's close button. A hook that takes the close calls proceed later. The app gives the front
+  back to the app the person was in first, so no browser window comes forward as the float goes. Two exports:
+  `dew_set_pip_window_ui_exit_hook_v1(hook)` and `dew_pip_window_ui_exit_proceed_v1(pause_video)`. One `.cc` file, no
+  header. Without it the float closes at once, as before. Release engines have it from `4C4C444A` on.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.

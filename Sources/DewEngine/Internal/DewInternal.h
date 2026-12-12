@@ -286,7 +286,7 @@ bool DevToolsDockedKeysSupported();
 // a pop-up window. Supported: the engine has the export. Set: false without it, or for a browser the engine doesn't know.
 bool DevToolsOwnWindowSupported();
 bool SetDevToolsOwnWindow(int browserId, bool ownWindow);
-// Chromium patch 0087 (docs/engine-cef-patches/pending/0087-ask-before-unload.patch): a page asked about leaving before
+// Chromium patch 0087 (docs/engine-cef-patches/0087-ask-before-unload.patch): a page asked about leaving before
 // Dew closes it, moves it to other cookies or ends it otherwise. PageHasBeforeUnload: 1 when a frame of the page has a
 // beforeunload handler, 0 when none, -1 when the engine can't tell (no export, an unknown browser). AskBeforeUnload runs
 // the page's handlers without closing it: a page that asks the person comes to OnBeforeUnloadDialog (not a reload), and
