@@ -2974,7 +2974,7 @@ extension UISuites {
         E2EViewFrames.frame("topbar.downloads", in: w) == nil
       }
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c-top-strip-shown")
-      ctx.expectEqual(splitSymbol(), "rectangle.split.2x1", "top strip: Side Page uses the split icon")
+      ctx.expectEqual(splitSymbol(), BarButtons.panelSymbol(app.rightPanel.showing), "top strip: Side Page shows the right panel's icon, as the top bar's does")
       expectEqualGutters("top shown", atTop: true, shown: true)
 
       withAppAnimation(nil) { app.layout.toggleLeftPanel(focusMode: false) }
@@ -3011,7 +3011,7 @@ extension UISuites {
       }
       await ctx.sleep(0.5)
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c-bottom-strip-shown")
-      ctx.expectEqual(splitSymbol(), "rectangle.split.2x1", "bottom strip: Side Page uses the split icon")
+      ctx.expectEqual(splitSymbol(), BarButtons.panelSymbol(app.rightPanel.showing), "bottom strip: Side Page shows the right panel's icon, as the top bar's does")
       expectEqualGutters("bottom shown", atTop: false, shown: true)
 
       app.setLeftPanel(showing: false, floating: true)
