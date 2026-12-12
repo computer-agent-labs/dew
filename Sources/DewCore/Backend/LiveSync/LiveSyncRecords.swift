@@ -66,6 +66,12 @@ public enum LiveSyncRecords {
   /// bookmark row on the server was last written by a device without one (its first upload isn't finished). Never
   /// deleted; not in `structure`, so nothing takes its absence for a delete. Its field: `at` (seconds).
   public nonisolated static let shelvesMet = "shelvesmet"
+  /// Each Mac's sync switches as they are on it (`LiveSyncService.noteMacSync`): one record per device (its id), field
+  /// `cookies` (it syncs cookies) and `seen` (seconds, written again once a day while it syncs). A new Mac starts with
+  /// Cookies on when another Mac that wrote here in the last 30 days has it on (`LiveSyncService.carryCookiesIfDue`).
+  /// A collection of its own, as `shelvesMet`: a build from before it would delete a `settings` record it doesn't make.
+  /// Readable on a sealed account too (a joining Mac reads it before it has the key); never deleted; not in `structure`.
+  public nonisolated static let macSync = "macsync"
   /// End-to-end encrypted history's key records: `account` (which key seals the
   /// account's history, by `keyId`) and `recovery` (the key wrapped with the recovery code). Taken by `LiveSyncService`
   /// itself, never applied to the model.
@@ -152,7 +158,7 @@ public enum LiveSyncRecords {
   ]
   /// The collections that are structure whole (switches, enums, key combinations, times; `synckey`'s wrap is sealed by
   /// itself): nothing in them is sealed. With `sealedFields`, every collection is classed (a test checks).
-  public nonisolated static let wholeReadable: Set<String> = [tweakSettings, remap, tips, historyClear, syncKey, shelvesMet, agentRetired]
+  public nonisolated static let wholeReadable: Set<String> = [tweakSettings, remap, tips, historyClear, syncKey, shelvesMet, macSync, agentRetired]
   /// `settings`' readable fields: the library's default profile and link previews, Preferences' scheme, notifications
   /// and switches, Dew Agent's model, its effort for each model (levels by model id) and switches. Its words and choices of
   /// content are in `sealedFields`.
@@ -179,7 +185,7 @@ public enum LiveSyncRecords {
   /// before the workspaces: after "Reset account", the other Macs wait for the account's workspaces before they join, so
   /// by then every bookmark row is there to meet theirs (`LiveSyncService.meetShelves`).
   /// Agents' threads go after everything else of the library, a thread's retirement before it, and its events after it.
-  public nonisolated static let collections = [profile, bookmark, shelvesMet, workspace, folder, divider, page, favorite, site, rule, tweak, tweakSettings,
+  public nonisolated static let collections = [profile, bookmark, shelvesMet, macSync, workspace, folder, divider, page, favorite, site, rule, tweak, tweakSettings,
                                                symbol, settings, commandSettings, remap, siteSearch, siteSearchOff, tips, webext, extDefaults, agentRetired, agentThread, agentEvent,
                                                visit, historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).

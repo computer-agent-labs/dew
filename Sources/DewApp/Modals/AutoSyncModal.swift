@@ -53,7 +53,7 @@ final class AutoSyncModal: NSView {
     let buttons = [
       PromptCard.Button(title: Self.mainButtonTitle(value, current: current), role: value == current ? .cancelAction : .mainAction,
                         shortcutEnabled: value != current) {
-        sync?.setAutoSync(value, showNotification: true)
+        sync?.setAutoSync(value, showNotification: true, chosen: true)
         if !value.isEmpty, env.backend?.account.isSignedIn == false {
           env.backend?.askToSignIn(for: .sync)
         } else {

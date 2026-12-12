@@ -356,6 +356,18 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
         }
         live.keyStore?.delete(account: account.uuidString)
         sync.setAutoSync([], showNotification: false)
+        // The other Mac syncs cookies (its record says so): this new Mac's Cookies comes on at its first join.
+        let planted = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "e2e-old-mac", "changes": [[
+          "collection": LiveSyncRecords.macSync, "id": "e2e-old-mac", "create": true,
+          "set": ["cookies": [true, now()], "seen": [(now() / 1000).rounded(), now()]],
+        ] as [String: Any]]])
+        ctx.expect((planted["rejected"].array ?? []).isEmpty, "the other Mac's record was taken", "\(planted["rejected"])")
+        let userID = try ctx.unwrap(backend.account.profile?.userID, "the account's id")
+        ctx.onCleanup {
+          app.defaults.removeObject(forKey: SyncService.Keys.cookiesFromOtherMacs)
+          app.defaults.removeObject(forKey: SyncService.Keys.cookiesChosen)
+        }
+        var carries = true
 
         /// The short setup in the window's card, on the default browser's page, with sync on as the account's routing
         /// turns it on (`syncLibraryOnNewMac`).
@@ -366,6 +378,9 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
           app.onboarding = setup
           // The route an account set up on another Mac with a synced library takes (`reconcileAccountOnboarding`).
           setup.follow(.short)
+          // As the account's routing marks a new Mac (`syncLibraryOnNewMac`), the first time.
+          if carries { sync.carryCookiesOnJoin(userID: userID) }
+          carries = false
           _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "the short setup's first page", timeout: 5)
           try await DewAccountSuites.waitForSetupCard(w, app, ctx)
           sync.setAutoSync([.session], showNotification: false)
@@ -388,6 +403,10 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
         }
         _ = try await ctx.visibleControl("setup.joinSync.box", in: w, "the digits' place")
         ctx.expectEqual(first.model.page, .joinSync, "it stays while it waits")
+        try await ctx.waitUntil("the other Mac syncs cookies: this one's Cookies came on once the account's rows were in", timeout: 10, poll: 0.3) {
+          await live.syncNow()
+          return sync.autoSync.contains(.cookies)
+        }
         await shoot("encrypted-join-setup-step")
 
         // 2. The other Mac answers: the step shows the digits both show.
@@ -400,10 +419,12 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
         }
         await shoot("encrypted-join-setup-digits")
 
-        // 3. Skip for now: on to the welcome; sync off here, and the request taken back (the other Mac's card goes).
+        // 3. Skip for now: on to the welcome; sync off here (Cookies too, its carry due again), and the request taken
+        // back (the other Mac's card goes).
         try await click("setup.joinSync.skip", "Skip for now")
         _ = try await ctx.visibleControl("setup.page.welcome", in: w, "on to the welcome")
-        ctx.expect(!sync.autoSync.contains(.session) && !live.isActive, "Workspaces & Pages sync is off on this Mac")
+        ctx.expect(sync.autoSync.isEmpty && !live.isActive, "sync is off on this Mac, Workspaces & Pages and Cookies")
+        ctx.expect(app.defaults.string(forKey: SyncService.Keys.cookiesFromOtherMacs) != nil, "Cookies follows the other Macs again later")
         ctx.expectEqual(first.model.path, [.defaultBrowser, .welcome], "the step left the path")
         try await ctx.waitUntil("the request went", timeout: 10, poll: 0.3) { try await row(me)?["deleted"].bool == true }
         await shoot("encrypted-join-setup-skipped")
@@ -420,8 +441,13 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
         ctx.expect(E2EViewFrames.frame("preferences.button.sync.openJoin", in: w) == nil, "nothing waits while sync is off")
         await shoot("encrypted-join-setup-settings-off")
 
-        // 4. On again (Settings › Account): the join starts again and asks by itself, though it asked this hour.
-        sync.setAutoSync([.session], showNotification: false)
+        // 4. On again (Settings › Account's Workspaces & Pages): the join starts again and asks by itself, though it asked
+        // this hour. Cookies follows the other Mac again.
+        sync.setAutoSync([.session], showNotification: false, chosen: true)
+        try await ctx.waitUntil("Cookies came on again once the account's rows were in", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          return sync.autoSync == [.session, .cookies]
+        }
         var commit1: String?
         try await ctx.waitUntil("asked again", timeout: 30, poll: 0.3) {
           await live.syncNow()

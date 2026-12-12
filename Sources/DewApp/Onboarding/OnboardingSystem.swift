@@ -468,14 +468,15 @@ final class OnboardingSystem {
 
   @ObservationIgnored private var joinCodeModel: RecoveryCodePageModel?
 
-  /// Skip for now, on the wait's step: setup goes on, and Workspaces & Pages sync goes off on this Mac, which then keeps
-  /// its own data. Its request goes with it (`LiveSyncService` takes it back as it stops), so the other Mac's card goes
-  /// too. Turning it back on in Settings › Account starts the join again.
+  /// Skip for now, on the wait's step: setup goes on, and sync goes off on this Mac (Workspaces & Pages and Cookies),
+  /// which then keeps its own data. Its request goes with it (`LiveSyncService` takes it back as it stops), so the other
+  /// Mac's card goes too. Turning it back on in Settings › Account starts the join again, and Cookies follows the other
+  /// Macs again (`SyncService.skipForNow`).
   func skipKeyWait() {
     guard model.page == .joinSync else { return }
     model.advance()
     guard let sync = env.backend?.sync, sync.autoSync.contains(.session) else { return }
-    sync.setAutoSync(sync.autoSync.subtracting(.session), showNotification: false)
+    sync.skipForNow()
   }
 
   /// A returning account already completed setup on another profile/device.

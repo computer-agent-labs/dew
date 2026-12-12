@@ -72,6 +72,11 @@ public final class SyncService {
     /// This Mac seals the account's history end to end. Off for everyone until
     /// approval on another Mac lands.
     public static let encryptedHistory = "sync.encryptedHistory"
+    /// A new Mac's Cookies switch follows the account's other Macs at its first join (`carryCookiesOnJoin`): the account
+    /// it's due for, cleared once applied.
+    public static let cookiesFromOtherMacs = "sync.cookiesFromOtherMacs"
+    /// The person set Cookies on this Mac (Settings, the auto-sync dialog): no new-Mac carry overrides it.
+    public static let cookiesChosen = "sync.cookiesChosen"
   }
 
   public var status: Status { live?.isSyncing == true ? .syncing : .idle }
@@ -155,9 +160,17 @@ public final class SyncService {
 
   /// Saves, optionally toasts "Auto-sync preferences updated!", and
   /// live sync follows at once. The switches are the open data's (each account has its own: `AccountData`); turned on,
-  /// they're the signed-in account's (or the next one's to sign in).
-  public func setAutoSync(_ value: AutoSyncOptions, showNotification: Bool) {
+  /// they're the signed-in account's (or the next one's to sign in). `chosen`: the person set them (Settings, the auto-sync
+  /// dialog), not setup or a sign-in: a change to Cookies is theirs (`Keys.cookiesChosen`), and live sync stopping
+  /// tells the account at once that this Mac no longer syncs cookies (`LiveSyncService.stopsByChoice`).
+  public func setAutoSync(_ value: AutoSyncOptions, showNotification: Bool, chosen: Bool = false) {
     let cookiePreferenceChanged = autoSync.contains(.cookies) != value.contains(.cookies)
+    if chosen, cookiePreferenceChanged {
+      defaults.set(true, forKey: Keys.cookiesChosen)
+      defaults.removeObject(forKey: Keys.cookiesFromOtherMacs)
+    }
+    if chosen { live?.stopsByChoice = true }
+    defer { live?.stopsByChoice = false }
     autoSync = value
     Self.store(value, in: defaults)
     if value.isEmpty {
@@ -172,6 +185,25 @@ public final class SyncService {
     }
     live?.refresh()
     if cookiePreferenceChanged { live?.cookiePreferenceChanged() }
+  }
+
+  /// A new Mac for this account (setup pending, its library synced from the account): at its first join, its Cookies
+  /// switch turns on if another of the account's Macs syncs cookies (`LiveSyncService.carryCookiesIfDue`), once. Not
+  /// once the person set Cookies here.
+  public func carryCookiesOnJoin(userID: String) {
+    guard !defaults.bool(forKey: Keys.cookiesChosen) else { return }
+    defaults.set(Self.accountUUID(userID).uuidString, forKey: Keys.cookiesFromOtherMacs)
+  }
+
+  /// Setup's Skip for now, while a new Mac waits for the key: sync goes off on this Mac, Workspaces & Pages and Cookies,
+  /// and the account hears it no longer syncs cookies. Not the person's choice of Cookies: their carry from the other
+  /// Macs is due again, for when sync is turned on here later (Settings, the auto-sync dialog).
+  public func skipForNow() {
+    live?.stopsByChoice = true
+    defer { live?.stopsByChoice = false }
+    setAutoSync([], showNotification: false)
+    guard let id = currentAccountID, !defaults.bool(forKey: Keys.cookiesChosen) else { return }
+    defaults.set(id.uuidString, forKey: Keys.cookiesFromOtherMacs)
   }
 
   // MARK: Account events

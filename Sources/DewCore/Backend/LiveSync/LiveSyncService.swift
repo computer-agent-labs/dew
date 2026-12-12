@@ -291,6 +291,7 @@ public final class LiveSyncService: LiveSyncTap {
 
   func cookiePreferenceChanged() {
     cookiePreferenceVersion += 1
+    if isActive { noteMacSync() }
     // When enabled again, apply any cookie rows cached while it was off and send any deferred changes.
     if syncsCookies, isActive { schedulePush(urgent: true) }
   }
@@ -378,11 +379,13 @@ public final class LiveSyncService: LiveSyncTap {
       asksJoin?(nil)
     }
     // This Mac's request for the key goes as it stops (sync turned off while it waited: setup's Skip for now, Settings):
-    // the other Macs' cards and notifications go now, not at the end of its 15 minutes. Once, as it is: nothing retries it.
-    if let change = keyRequests.withdrawal(), let ledger, let token = account.token {
+    // the other Macs' cards and notifications go now, not at the end of its 15 minutes. Turned off by the person, the
+    // account hears this Mac no longer syncs cookies (a new Mac doesn't follow it). Once, as it is: nothing retries it.
+    let changes = [keyRequests.withdrawal(), stopsByChoice ? macSyncOff() : nil].compactMap { $0 }
+    if !changes.isEmpty, let ledger, let token = account.token {
       let api = self.api, device = config.deviceID, epoch = ledger.state.epoch, cursor = ledger.state.cursor, format = wire
       withdrawal = Task {
-        _ = try? await api.pushRecords([change], deviceID: device, epoch: epoch, after: cursor, format: format, keyID: nil,
+        _ = try? await api.pushRecords(changes, deviceID: device, epoch: epoch, after: cursor, format: format, keyID: nil,
                                        sealing: true, token: token)
       }
     }
@@ -398,6 +401,9 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored var withdrawal: Task<Void, Never>?
   /// Called as a sync starts waiting for `withdrawal` to go up, before it pushes anything (for tests).
   @ObservationIgnored var waitingForWithdrawal: (() -> Void)?
+  /// The person changes the sync switches (`SyncService.setAutoSync`'s `chosen`, setup's Skip for now): live sync stopping
+  /// now is theirs.
+  @ObservationIgnored var stopsByChoice = false
 
   /// Another account's data opens in this process (`SyncService.stop`): the sync running now is cancelled with its
   /// requests, the doorbell, polling, pushes and cookie checks stop, the state is written to this data's database, and
@@ -1276,6 +1282,59 @@ public final class LiveSyncService: LiveSyncTap {
     schedulePush(urgent: true)
   }
 
+  // MARK: Each Mac's switches
+
+  /// How long a Mac's `macsync` record counts for a new Mac after it was last written (ms): a Mac that stopped syncing
+  /// (signed out, wiped, given away) stops counting. And how often a Mac writes it again while nothing changed.
+  nonisolated static let macCountsFor: Double = 30 * 24 * 3600 * 1000
+  nonisolated static let macSeenEvery: Double = 24 * 3600 * 1000
+
+  private var macSyncKey: LiveRecordKey { LiveRecordKey(LiveSyncRecords.macSync, Self.canonicalID(config.deviceID)) }
+
+  /// This Mac's record (`LiveSyncRecords.macSync`): whether it syncs cookies, written when that differs from the
+  /// account's copy or the copy is a day old. At every sync's push (so a build that has it writes it once, with Cookies
+  /// off too) and when Cookies is turned on or off.
+  private func noteMacSync() {
+    guard let ledger, !ledger.state.joining else { return }
+    let key = macSyncKey
+    let cookies = syncsCookies
+    let base = ledger.state.base[key.string]
+    if let base, !base.isDeleted, base.fields["cookies"]?.bool == cookies, nowMS - base.newest < Self.macSeenEvery { return }
+    if let pending = ledger.state.pending[key.string], pending.fields["cookies"]?.value.bool == cookies { return }
+    ledger.mutate { LiveSyncEngine.diff([key: ["cookies": .bool(cookies), "seen": .number((nowMS / 1000).rounded())]], state: &$0, now: nowMS) }
+    schedulePush(urgent: true)
+  }
+
+  /// This Mac stops syncing cookies as live sync stops: its record, if the account's copy says it syncs them.
+  private func macSyncOff() -> LiveChange? {
+    guard let base = ledger?.state.base[macSyncKey.string], !base.isDeleted, base.fields["cookies"]?.bool == true else { return nil }
+    let at = nowMS
+    return LiveChange(collection: LiveSyncRecords.macSync, id: macSyncKey.id,
+                      set: ["cookies": [.bool(false), .number(at)], "seen": [.number((at / 1000).rounded()), .number(at)]])
+  }
+
+  /// Whether another of the account's Macs syncs cookies: its `macsync` record says so and was written in the last
+  /// 30 days (`macCountsFor`).
+  nonisolated static func othersSyncCookies(_ state: LiveSyncState, device: String, now: Double) -> Bool {
+    let prefix = LiveSyncRecords.macSync + "/"
+    let own = prefix + canonicalID(device)
+    return state.base.contains { key, base in
+      key.hasPrefix(prefix) && key != own && !base.isDeleted && base.fields["cookies"]?.bool == true && now - base.newest < macCountsFor
+    }
+  }
+
+  /// A new Mac's Cookies switch at its first join (or first sync, on a Mac that joined the account before), the
+  /// account's rows all in (`SyncService.carryCookiesOnJoin`): on if
+  /// another of the account's Macs syncs cookies, else left off. Once; its sign-ins come once the key does (a sealed
+  /// account's). Not followed after: each Mac keeps its own switch.
+  private func carryCookiesIfDue() {
+    guard let sync, let ledger, let id = accountID?.uuidString,
+          sync.defaults.string(forKey: SyncService.Keys.cookiesFromOtherMacs) == id else { return }
+    sync.defaults.removeObject(forKey: SyncService.Keys.cookiesFromOtherMacs)
+    guard !sync.autoSync.contains(.cookies), Self.othersSyncCookies(ledger.state, device: config.deviceID, now: nowMS) else { return }
+    sync.setAutoSync(sync.autoSync.union(.cookies), showNotification: false)
+  }
+
   private func exchange(token: String, same: () -> Bool) async throws {
     guard let ledger else { return }
     // The key came while a join waited for it (`repullDue`): the join starts over, so every record comes in readable and
@@ -1340,6 +1399,8 @@ public final class LiveSyncService: LiveSyncTap {
         return
       }
     }
+    // Whether this Mac syncs cookies, in this push (joined: a new Mac's first goes once its join is done).
+    noteMacSync()
     // The account's key first, when this Mac is to make it: no visit goes up readable just before.
     _ = await sealHistoryIfDue()
     // This sync pushes whatever is pending now: a push scheduled for it isn't needed any more.
@@ -1463,6 +1524,9 @@ public final class LiveSyncService: LiveSyncTap {
     // What it queued (an answer, a reveal, a delete) goes in another pass now: the other device is waiting on it.
     if !keyRequests.outbox.isEmpty { runAgain = true }
     caughtUp = same()
+    // The account's rows are all here: a new Mac's Cookies switch follows the other Macs, once (on a Mac that synced
+    // this account before, its join done then, at this sync rather than a join's).
+    if caughtUp { carryCookiesIfDue() }
     // The server's rows are in: favorites and remaps under their keys from before move now, from them, and go up next.
     if caughtUp, !movesReady {
       movesReady = true
@@ -1662,7 +1726,9 @@ public final class LiveSyncService: LiveSyncTap {
     guard let ledger else { return }
     let doorbell = try await pullPages(after: ledger.state.cursor, token: token, same: same).doorbell
     guard same() else { return }
-    // The account's rows are all here: from now on what the other Macs send rings, whether the join finishes now or
+    // The account's rows are all here: a new Mac's Cookies switch follows the account's other Macs, once.
+    carryCookiesIfDue()
+    // From now on what the other Macs send rings, whether the join finishes now or
     // waits (for the key, its question, or another Mac's session after a Reset account). A Mac waiting for the key hears
     // the answer to its request, and the key, as they're sent, not at the next poll.
     ringable(doorbell, token: token)

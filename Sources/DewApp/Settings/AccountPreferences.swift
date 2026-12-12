@@ -245,7 +245,7 @@ enum AccountPreferences {
       grid = AutoSyncGrid(app: app, selection: selection, idPrefix: "preferences.sync.tile",
                               minimumTileWidth: narrow ? narrowTileWidth : AutoSyncGrid.defaultMinimumTileWidth) {
         let added = !$0.subtracting(sync.autoSync).isEmpty
-        sync.setAutoSync($0, showNotification: false)
+        sync.setAutoSync($0, showNotification: false, chosen: true)
         // Something turned on signed out: the sign-in, saying Sync needs the account; the choice stays.
         if added, app.enforcesAccountGate, env.backend?.account.isSignedIn != true { signIn(for: .sync, env: env) }
       }

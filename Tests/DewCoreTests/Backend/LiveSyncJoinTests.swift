@@ -582,4 +582,72 @@ final class LiveSyncJoinTests: XCTestCase {
       Use your account's session: this Mac's workspaces and pages are replaced with the ones saved in your account.
       """)
   }
+
+  // MARK: A new Mac's Cookies switch
+
+  /// A new Mac for the account, Workspaces & Pages on and Cookies off, its Cookies due to follow the other Macs.
+  private func newMac(_ mac: LiveMac) {
+    mac.sync.setAutoSync([.session], showNotification: false)
+    mac.sync.carryCookiesOnJoin(userID: FakeLiveServer.accountID.uuidString)
+  }
+
+  private func syncsCookies(_ device: String) -> Bool? { server.row(LiveSyncRecords.macSync, device)?.fields["cookies"] as? Bool }
+
+  /// Each Mac says whether it syncs cookies (Cookies off too). One of two other Macs does: the new Mac's Cookies turns on
+  /// at its join. Setup's Skip for now turns it off with sync, and the account hears so; sync on again later, it follows
+  /// the other Macs again. Not followed after: that Mac turning Cookies off leaves the new Mac's on.
+  func testANewMacSyncsCookiesWhenAnotherMacDoesAndKeepsItsOwnSwitchAfter() async throws {
+    let c = await LiveMac("mac-c", server: server)
+    a.sync.setAutoSync([.session], showNotification: false)
+    try await fillAccount()
+    try await c.start()
+    XCTAssertEqual(syncsCookies("mac-a"), false, "A, Cookies off, says so")
+    XCTAssertEqual(syncsCookies("mac-c"), true)
+    newMac(b)
+    try await b.start()
+    try await b.round()
+    XCTAssertTrue(b.sync.autoSync.contains(.cookies), "C syncs cookies: so does the new Mac")
+    XCTAssertEqual(syncsCookies("mac-b"), true, "and it says so")
+    b.sync.skipForNow()
+    await b.live.withdrawal?.value
+    XCTAssertEqual(b.sync.autoSync, [], "Skip for now: sync off here, Cookies too")
+    XCTAssertEqual(syncsCookies("mac-b"), false, "and the account hears so")
+    b.sync.setAutoSync([.session], showNotification: false, chosen: true)
+    try await b.start()
+    try await b.round()
+    XCTAssertEqual(b.sync.autoSync, [.session, .cookies], "sync on again: Cookies follows C again")
+    XCTAssertEqual(syncsCookies("mac-b"), true)
+    c.sync.setAutoSync([.session], showNotification: false, chosen: true)
+    try await c.round()
+    XCTAssertEqual(syncsCookies("mac-c"), false)
+    try await b.round()
+    XCTAssertTrue(b.sync.autoSync.contains(.cookies), "each Mac keeps its own switch after")
+  }
+
+  /// No other Mac syncs cookies, or the one that did stopped syncing a month ago, or the person set Cookies here: the
+  /// new Mac's stays off.
+  func testANewMacKeepsCookiesOffWhenNoCountedMacSyncsThemOrThePersonChose() async throws {
+    let c = await LiveMac("mac-c", server: server)
+    try await c.start()
+    XCTAssertEqual(syncsCookies("mac-c"), true)
+    let month = 31 * 24 * 3600.0
+    a.clock += month
+    b.clock += month
+    a.sync.setAutoSync([.session], showNotification: false)
+    try await fillAccount()
+    newMac(b)
+    try await b.start()
+    XCTAssertFalse(b.sync.autoSync.contains(.cookies), "C last synced a month ago: not counted")
+
+    // The person turned Cookies off on a new Mac before its join: it stays off though another Mac syncs them.
+    let d = await LiveMac("mac-d", server: server, clock: a.clock)
+    c.clock = a.clock
+    try await c.round()
+    XCTAssertEqual(syncsCookies("mac-c"), true)
+    newMac(d)
+    d.sync.setAutoSync([.session, .cookies], showNotification: false, chosen: true)
+    d.sync.setAutoSync([.session], showNotification: false, chosen: true)
+    try await d.start()
+    XCTAssertFalse(d.sync.autoSync.contains(.cookies), "the person's own choice")
+  }
 }

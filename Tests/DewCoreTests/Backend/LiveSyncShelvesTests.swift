@@ -472,9 +472,11 @@ final class LiveSyncShelvesTests: XCTestCase {
     let b = await LiveMac("mac-b", server: server)
     importTree(a)
     importTree(b)
-    _ = cutOffAfter500()
+    // A's upload is cut off, and A doesn't sync again: B's own pushes (its switches' record) still go.
+    let resume = cutOffAfter500()
     try await a.start()
     try await a.round()
+    resume()
     try await b.start()
     XCTAssertTrue(b.live.waitsForShelves)
     b.live.askWhileWaiting()

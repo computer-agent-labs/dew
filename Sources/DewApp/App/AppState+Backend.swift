@@ -28,7 +28,8 @@ extension AppState {
   /// A returning account with a synced library, signing in on a new Mac (its own folder, setup pending here):
   /// auto-sync's Workspaces & Pages turns on by itself, so its workspaces come without asking. Once per account and
   /// folder: turned off later, it stays off. Data the account doesn't own (a shared Mac, another account's) keeps the
-  /// guard (`SyncService.accountSeen`).
+  /// guard (`SyncService.accountSeen`). Its Cookies switch follows the account's other Macs at the first join: on if one
+  /// of them syncs cookies (`SyncService.carryCookiesOnJoin`).
   /// Set once auto-sync was turned on for the account's synced library here, or once setup's Sync step chose for them.
   static func syncLibraryKey(_ userID: String) -> String { "sync.autoOnForSyncedLibrary.\(userID)" }
 
@@ -41,6 +42,7 @@ extension AppState {
     let key = Self.syncLibraryKey(id)
     guard !defaults.bool(forKey: key), !OnboardingStateStore(userDataDirectory: services.dataDirectory).load().completed else { return }
     defaults.set(true, forKey: key)
+    sync.carryCookiesOnJoin(userID: id)
     guard !sync.autoSync.contains(.session) else { return }
     sync.setAutoSync(sync.autoSync.union(.session), showNotification: false)
   }
