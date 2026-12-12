@@ -55,9 +55,11 @@ extension UISuites {
         return (await stream.stop(), t0, held)
       }
 
-      // Settings under the question at rest: its blur against the look it had as a still blurred by Core Image (sigma
-      // `blurRadius` pt, as every Mac without Core Animation's filters still gets), and Core Animation's filter at a
-      // few radii, so its radius can be set to match. The frost is the sheet layer's first layer.
+      // Settings under the question at rest: its blur against the look it has as a still blurred by Core Image (sigma
+      // `blurRadius` pt, as every Mac without Core Animation's filters gets), and Core Animation's filter at a few radii,
+      // so its radius can be set to match. Compared pixel by pixel beside the card (the mean and largest grey difference),
+      // not by a sharpness score: the Core Image still's 1-level speckle scores as sharpness and outweighs the blur's own.
+      // The frost is the sheet layer's first layer.
       @MainActor func settledBlur() async throws {
         let sheetLayer = try ctx.unwrap(prefs.subviews.compactMap { $0 as? SettingsSheetLayer }.first, "the sheet's layer")
         let frost = try ctx.unwrap(sheetLayer.layer?.sublayers?.first, "the frost")
@@ -69,7 +71,7 @@ extension UISuites {
         let still = contents as! CGImage
         let shown = frost.value(forKeyPath: "filters.blur.inputRadius") as? CGFloat ?? 0
         // `shot`: the frame measured is kept too (`settled-blur-<shot>.png`), to compare the radii by eye.
-        @MainActor func sharpnessNow(shot: String? = nil, _ change: () -> Void) async throws -> Double {
+        @MainActor func besideNow(shot: String? = nil, _ change: () -> Void) async throws -> CGImage {
           CATransaction.begin()
           CATransaction.setDisableActions(true)
           change()
@@ -82,30 +84,34 @@ extension UISuites {
           if let shot, let png = E2ECapture.pngData(last.image) {
             ctx.attach(png, name: "settled-blur-\(shot).png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
           }
-          return Self.sharpness(try ctx.unwrap(E2EScreenSampler.crop(last.image, part: beside, of: shotRect), "beside the card"))
+          return try ctx.unwrap(E2EScreenSampler.crop(last.image, part: beside, of: shotRect), "beside the card")
         }
         let sigma = Double(SettingsSheetMetrics.blurRadius * w.backingScaleFactor)
         let extent = CGRect(x: 0, y: 0, width: still.width, height: still.height)
         let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let ci = CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
         let blurred = ci.createCGImage(CIImage(cgImage: still).applyingGaussianBlur(sigma: sigma).cropped(to: extent), from: extent)
-        let reference = try await sharpnessNow(shot: "core-image") { frost.filters = nil; frost.contents = blurred }
-        var line = String(format: "settled blur: Core Image %.3f; shipped (%.2f pt) ", reference, shown)
-        var shipped = 0.0
-        for radius in [shown, 3.5, 4, 4.5, 7] as [CGFloat] {
-          let sharp = try await sharpnessNow(shot: String(format: "%.1fpt", radius)) {
+        let reference = try await besideNow(shot: "core-image") { frost.filters = nil; frost.contents = blurred }
+        var line = String(format: "settled blur against Core Image's, mean/largest grey difference: shipped (%.2f pt) ", shown)
+        var shipped: (mean: Double, largest: Int)?
+        for radius in [shown, 4, 4.5, 6, 7] as [CGFloat] {
+          let live = try await besideNow(shot: String(format: "%.1fpt", radius)) {
             frost.contents = still
             frost.filters = filters
             frost.setValue(radius, forKeyPath: "filters.blur.inputRadius")
           }
-          if radius == shown && shipped == 0 { shipped = sharp }
-          line += String(format: " %.1f pt %.3f;", radius, sharp)
+          let off = try ctx.unwrap(Self.difference(live, reference), "the frames compared")
+          if shipped == nil { shipped = off }
+          line += String(format: " %.1f pt %.2f/%d;", radius, off.mean, off.largest)
         }
-        _ = try await sharpnessNow { frost.setValue(shown, forKeyPath: "filters.blur.inputRadius") }
+        _ = try await besideNow { frost.setValue(shown, forKeyPath: "filters.blur.inputRadius") }
         ctx.log(line)
-        ctx.metric("settings_sheet.settled_vs_core_image", shipped / reference, unit: "ratio")
-        ctx.expect(abs(shipped / reference - 1) <= 0.1, String(format: "the settled blur looks as it did (sharpness %.3f, Core Image %.3f)",
-                                                              shipped, reference))
+        let off = try ctx.unwrap(shipped, "the shipped radius compared")
+        ctx.metric("settings_sheet.settled_off_core_image.mean", off.mean, unit: "levels")
+        ctx.metric("settings_sheet.settled_off_core_image.largest", Double(off.largest), unit: "levels")
+        // The same radius is within half a level on average and a few at most; 4.5 pt is two levels off and over 20.
+        ctx.expect(off.mean <= 1 && off.largest <= 8,
+                   String(format: "the settled blur looks as Core Image's (%.2f levels off on average, at most %d)", off.mean, off.largest))
       }
 
       // Twice: the first open in the launch (the blur filter's first use) and a second one.
@@ -232,6 +238,29 @@ extension UISuites {
         }
       }
     }
+  }
+
+  /// How far `image` is from `reference` (the same size), in grey levels: the mean and the largest difference.
+  static func difference(_ image: CGImage, _ reference: CGImage) -> (mean: Double, largest: Int)? {
+    guard image.width == reference.width, image.height == reference.height, let a = grey(image), let b = grey(reference),
+          !a.isEmpty else { return nil }
+    var (sum, largest) = (0, 0)
+    for i in a.indices {
+      let d = abs(Int(a[i]) - Int(b[i]))
+      sum += d
+      largest = max(largest, d)
+    }
+    return (Double(sum) / Double(a.count), largest)
+  }
+
+  private static func grey(_ image: CGImage) -> [UInt8]? {
+    let (wd, ht) = (image.width, image.height)
+    guard wd > 0, ht > 0, let context = CGContext(data: nil, width: wd, height: ht, bitsPerComponent: 8, bytesPerRow: wd,
+                                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+    else { return nil }
+    context.draw(image, in: CGRect(x: 0, y: 0, width: wd, height: ht))
+    guard let base = context.data else { return nil }
+    return Array(UnsafeBufferPointer(start: base.bindMemory(to: UInt8.self, capacity: wd * ht), count: wd * ht))
   }
 
   /// Mean absolute difference between horizontal neighbours, grey 0–255: high for sharp text, low once blurred.
