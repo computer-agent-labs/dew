@@ -4,7 +4,7 @@
 import AppKit
 import DewCore
 
-/// The docked right sidebar holds the window controls at its outer edge and Side Page at its inner edge.
+/// Side Page starts the right sidebar. With the address on top, the stoplights stay on the left.
 /// A side page opens between the main page and the sidebar. A floating sidebar overlays the page from the right.
 extension UISuites {
   func addRightSidebarTests(_ s: E2ESuite) {
@@ -29,6 +29,7 @@ extension UISuites {
         savedLayout.restore(app.layout)
       }
       if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+      app.setBoolPreference(.addressBarInSidebar, false)
       app.preferences.buttonLayout = .standard
       app.layout.leftPanelWidth = Metrics.sidebarMaxWidth
       app.sidebarPlacement = .left
@@ -90,21 +91,25 @@ extension UISuites {
                      String(format: "%.1f vs %.1f (pitches: %@)", pitch, expectedPitch, pitches.map { String(format: "%.1f", $0) }.joined(separator: ", ")))
         }
       }
+      @MainActor func checkLeftStoplights(_ label: String) {
+        let lights = E2EWindowHelpers.visibleStoplights(in: w)
+        ctx.expectEqual(lights.count, 1, "\(label): one visible set of stoplights")
+        if let close = lights.first?.first {
+          ctx.expect(abs(close.minX - TopBar.cardStoplightsInset) <= 1, "\(label): stoplights on the left", NSStringFromRect(close))
+        }
+      }
       @MainActor func checkRightOrder(_ label: String, docked: Bool) {
         let names = ["splitScreen", "focusMode", "downloads", "sidebarToggle", "dewAgent"]
         let frames = names.compactMap { name in button(name).map { (name, $0) } }
         let order = frames.sorted { $0.1.minX < $1.1.minX }.map { $0.0 }
         ctx.expectEqual(order, names, "\(label): Side Page, Focus, Downloads, sidebar toggle, then Ask Dew")
-        if let ask = button("dewAgent"), let light = button("trafficLights.close") {
+        checkLeftStoplights(label)
+        if let ask = button("dewAgent") {
           ctx.expect(ask.minX > content.bounds.midX, "\(label): Ask Dew is on the right")
-          if docked {
-            ctx.expect(light.minX > ask.maxX && abs(light.minX - ask.maxX - 12) <= 1, "traffic lights follow Ask Dew")
-          } else {
-            ctx.expect(light.maxX < content.bounds.midX, "traffic lights return to the left")
-            ctx.expect(abs(content.bounds.width - ask.maxX - TopBar.edgeInset) <= 1, "Ask Dew keeps the outer inset")
-          }
+          let inset = docked ? Metrics.appMargin : TopBar.edgeInset
+          ctx.expect(abs(content.bounds.width - ask.maxX - inset) <= 1, "\(label): Ask Dew keeps the outer inset")
         } else {
-          ctx.expect(false, "\(label): Ask Dew and stoplights are both present")
+          ctx.expect(false, "\(label): Ask Dew is present")
         }
         checkEvenSpacing(["focusMode", "downloads", "sidebarToggle"], label: label)
         ctx.expectEqual(symbol("splitScreen"), "panel.side.closed", "\(label): plus opens a side page")
@@ -162,7 +167,7 @@ extension UISuites {
       let hiddenCard = try ctx.unwrap(mainCard(), "page card with right sidebar hidden")
 
       // Floating right sidebar panel revealed by real right-edge hover: page buttons stay visible to the left of the
-      // panel, Ask Dew sits before the stoplights, the page card does not move, and moving onto
+      // panel, the stoplights stay on the left, the page card does not move, and moving onto
       // the exposed Side Page button keeps the panel revealed so a click after a pause hits it (2026-12-07).
       for _ in 0..<3 where !app.layout.showLeftPanel {
         await E2EInput.hover(to: NSPoint(x: content.bounds.width - 0.5, y: content.bounds.midY), in: w)
@@ -180,10 +185,10 @@ extension UISuites {
          let split = button("splitScreen") {
         ctx.expect(split.maxX < panel.minX, "right floating: page buttons sit clear to the left of the floating panel",
                    "split \(NSStringFromRect(split)), panel \(NSStringFromRect(panel))")
-        let lightsWidth = 3 * Metrics.stoplightSize + 2 * Metrics.stoplightSpacing
-        let lightsStart = panel.maxX - TopBar.stoplightsInset - lightsWidth
-        ctx.expect(abs(toggle.minX - panel.minX - TopBar.rightToggleInset) <= 1 && toggle.maxX < ask.minX && abs(lightsStart - ask.maxX - 12) <= 1,
-                   "right floating: toggle at panel left, Ask Dew before the stoplights",
+        checkLeftStoplights("right floating")
+        ctx.expect(abs(toggle.minX - panel.minX - TopBar.rightToggleInset) <= 1 && toggle.maxX < ask.minX
+                     && abs(panel.maxX - ask.maxX - Metrics.appMargin) <= 1,
+                   "right floating: toggle at panel left and Ask Dew at panel right",
                    "panel \(NSStringFromRect(panel)), toggle \(NSStringFromRect(toggle)), ask \(NSStringFromRect(ask))")
         let names = ["focusMode", "downloads", "splitScreen", "sidebarToggle", "dewAgent"]
         let frames = names.compactMap { name in button(name).map { (name, $0) } }
@@ -250,6 +255,21 @@ extension UISuites {
       try await ctx.waitUntil("the sidebar hosts the address before the split", timeout: 4) {
         guard let column = E2EViewFrames.frame("sidebar", in: w), let address = button("titleArea") else { return false }
         return column.contains(address)
+      }
+      ctx.onCleanup { app.buttonEditing.done(refocus: false) }
+      app.customizeButtons()
+      try await ctx.waitUntil("customizing moves the address and window controls to the page", timeout: 4) {
+        guard let column = E2EViewFrames.frame("sidebar", in: w), let address = button("titleArea"),
+              address.maxX < column.minX else { return false }
+        let lights = E2EWindowHelpers.visibleStoplights(in: w)
+        return lights.count == 1 && lights[0].first?.minX == TopBar.cardStoplightsInset
+      }
+      app.buttonEditing.done(refocus: false)
+      try await ctx.waitUntil("leaving customization restores the address and window controls to the sidebar", timeout: 4) {
+        guard let column = E2EViewFrames.frame("sidebar", in: w), let address = button("titleArea"),
+              column.contains(address) else { return false }
+        let lights = E2EWindowHelpers.visibleStoplights(in: w)
+        return lights.count == 1 && (lights[0].first?.minX ?? 0) > column.minX
       }
       let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
                                                        displayInSideView: true), "side page")
@@ -911,6 +931,23 @@ extension UISuites {
         app.layout.showLeftPanel
       }
       await ctx.sleep(0.3)
+
+      // With no page band, the right header is the only place clear of web content.
+      app.setBoolPreference(.enableAutoHideTopbar, true)
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: 120), in: w)
+      for floating in [false, true] {
+        app.setLeftPanel(showing: true, floating: floating)
+        try await ctx.waitUntil("right header keeps one set of stoplights while the top bar hides (floating: \(floating))", timeout: 4) {
+          let lights = E2EWindowHelpers.visibleStoplights(in: w)
+          return !app.chrome.topBarShowing && app.layout.leftPanelFloatingEnabled == floating
+            && lights.count == 1 && (lights[0].first?.minX ?? 0) > content.bounds.midX
+        }
+      }
+      app.setBoolPreference(.enableAutoHideTopbar, false)
+      try await ctx.waitUntil("revealing the bar returns the stoplights to the left", timeout: 4) {
+        let lights = E2EWindowHelpers.visibleStoplights(in: w)
+        return app.chrome.topBarShowing && lights.count == 1 && lights[0].first?.minX == TopBar.cardStoplightsInset
+      }
 
       // 2. Switch Right -> Left, hide the left column with top bar visible: toggle returns inside `leftSegment.content`
       // above `leftChrome`, and a genuine click beside the traffic lights opens the left column.

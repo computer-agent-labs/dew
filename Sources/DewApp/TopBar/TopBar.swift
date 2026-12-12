@@ -82,7 +82,7 @@ final class TopBar: NSView {
   /// Page-level controls (Focus, Downloads, Side Page) sit to the left of Ask Dew in a docked right sidebar.
   private var clusterHome = ButtonsHome.inline
   private var clusterInSidebar: Bool { clusterHome != .inline }
-  /// Stoplights move to the outer top-right corner of a docked right sidebar.
+  /// A docked right header can host the window's stoplights instead of the page band.
   private var lightsInRightSidebar = false
 
   /// Space between a card's leading edge and its first control (8 pt plate inset puts `<` optically 16 pt from card edge).
@@ -359,7 +359,7 @@ final class TopBar: NSView {
     }
   }
 
-  /// Move `lights` into `sidebarSegment` when the right sidebar is docked so stoplights follow the sidebar.
+  /// Keep a single set of stoplights when the address moves between the page and the right sidebar.
   private func moveLights(toRightSidebar inSidebar: Bool) {
     guard inSidebar != lightsInRightSidebar else { return }
     lightsInRightSidebar = inSidebar
@@ -601,6 +601,7 @@ final class TopBar: NSView {
     /// The page's row's least width beside the right-hand buttons (`TopBarMainSegment`'s `MainRowMinimum`, without its
     /// card inset and spacing): the main pill's (`TitlePill.minimumWidth`).
     var mainPillMinimum: CGFloat = 0
+    var rightSidebarHoldsStoplights = false
     var addressInSidebar = false
     var toggleTitle = ""
     var panelOpen = false
@@ -667,6 +668,7 @@ final class TopBar: NSView {
   private func readShown() -> Shown {
     var s = Shown()
     s.toggleTitle = Self.sidebarToggleTitle(app)
+    s.rightSidebarHoldsStoplights = app.rightSidebarHoldsStoplights
     s.addressInSidebar = app.showsSidebarAddress
     s.fullScreen = app.isFullScreen
     s.focusMode = app.focus.focusMode
@@ -1147,7 +1149,7 @@ final class TopBar: NSView {
     let leftArriving = geometry.showsTopBarLeftSegment && !leftSegment.isShown
     let mainArriving = geometry.showsTopBarMainSegment && !mainSegment.isShown
 
-    // A docked right sidebar also hosts the stoplights. When collapsed, the controls return to the page band.
+    // The stoplights stay with the page when the address is in the top bar.
     let onRight = geometry.input.sidebarOnRight
     let rightColumnWidth = geometry.topBarSidebarSegmentWidth
     let inline = onRight && (rightColumnWidth == nil || heldUnderPanel)
@@ -1157,8 +1159,8 @@ final class TopBar: NSView {
     sidebarToggle.setAccessibilityLabel(s.toggleTitle)
     sidebarToggle.symbol = s.toggleSymbol
     sidebarToggle.chosen = s.toggleIcon
-    let dockLightsInRightSidebar = buttonsHome == .sidebar && rightColumnWidth != nil
-    let showsLeft = geometry.showsTopBarLeftSegment && !dockLightsInRightSidebar && !(onRight && (s.fullScreen || geometry.sidebarPanelShown))
+    let dockLightsInRightSidebar = s.rightSidebarHoldsStoplights && buttonsHome == .sidebar && rightColumnWidth != nil
+    let showsLeft = geometry.showsTopBarLeftSegment && !s.rightSidebarHoldsStoplights && !(onRight && s.fullScreen)
     let covered = (geometry.sidebarPanelShown || heldUnderPanel) && !onRight
     layoutMotion = leftArriving ? nil : motion
     var rowEnd: CGFloat = 0
@@ -1248,7 +1250,7 @@ final class TopBar: NSView {
     // A cut left by a wipe that outlasted the arrival that turned it back goes once nothing moves it.
     leftSegment.settle()
     mainSegment.settle()
-    // The docked right sidebar keeps its stoplights at the outer top-right corner.
+    // Only reserve room for the stoplights when they are in this header.
     let actionGap = Self.actionGap(geometry.input.sidebarWidth) - ((Self.topBarButtonGap - 2) * crowded).rounded()
     sidebarSegment.frame = bounds
     if buttonsHome == .sidebar, let width = rightColumnWidth {
@@ -1263,9 +1265,9 @@ final class TopBar: NSView {
       DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil,
                           appearance: effectiveAppearance)
       sidebarRow.layoutMotion = layoutMotion
-      lights.isHidden = s.fullScreen
       var rightEdge = colMinX + width - Metrics.appMargin
-      if !s.fullScreen {
+      if dockLightsInRightSidebar { lights.isHidden = s.fullScreen }
+      if dockLightsInRightSidebar && !s.fullScreen {
         let lightsSize = lights.intrinsicContentSize
         let lightsX = bounds.width - lightsInset - lightsSize.width
         put(lights, CGRect(x: lightsX, y: rowTop + (rowHeight - lightsSize.height) / 2, width: lightsSize.width, height: lightsSize.height))
@@ -1284,7 +1286,7 @@ final class TopBar: NSView {
       let width = geometry.input.sidebarWidth
       rightCluster.layoutMotion = layoutMotion
       let start = onRight ? bounds.width - width + Self.rightToggleInset : sidebarToggle.frame.maxX + actionGap
-      let end = onRight ? sidebarToggle.frame.minX - min(actionGap, Self.topBarButtonGap)
+      let end = onRight ? sidebarToggle.frame.minX - Self.topBarButtonGap
         : (sidebarRow.isHidden ? width - Metrics.appMargin : sidebarRow.frame.minX - actionGap)
       let room = max(0, end - start)
       // Keep Side Page visible when the other actions no longer fit.

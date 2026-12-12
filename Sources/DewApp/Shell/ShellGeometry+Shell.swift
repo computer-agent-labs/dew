@@ -12,6 +12,12 @@ extension AppState {
 
   var pageToolbarVisible: Bool { sidebarPageBars ?? layout.currentShowTopBar }
 
+  /// With the address on the page, the stoplights sit on its left. When that bar hides,
+  /// the visible sidebar header keeps them clear of web content.
+  var rightSidebarHoldsStoplights: Bool {
+    layout.sidebarOnRight && (showsSidebarAddress || !pageToolbarVisible)
+  }
+
   // Customizing temporarily moves the field, but collapsing still enters Focus.
   var sidebarCollapseEntersFocus: Bool {
     sidebarAddressSelected && layout.showLeftPanel && !layout.leftPanelFloatingEnabled && !focus.focusMode && !layout.isSmallWindow

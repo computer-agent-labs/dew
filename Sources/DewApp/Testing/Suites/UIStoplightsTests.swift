@@ -4,6 +4,33 @@
 import AppKit
 import DewCore
 
+extension E2EWindowHelpers {
+  /// Every set of lights shown in `window` (the floating panel's and the band's under it both count; a copy kept laid
+  /// out but faded out or hidden doesn't): close, minimize, full screen, in points from the window's top-left.
+  static func visibleStoplights(in window: NSWindow) -> [[NSRect]] {
+    let height = window.contentView?.bounds.height ?? window.frame.height
+    var sets: [[NSRect]] = []
+    func shown(_ view: NSView) -> Bool {
+      !view.isHiddenOrHasHiddenAncestor
+        && !sequence(first: view, next: \.superview).contains { $0.alphaValue < 0.5 || ($0.layer?.opacity ?? 1) < 0.5 }
+    }
+    func walk(_ view: NSView) {
+      if let group = view as? TrafficLights {
+        if shown(group), group.subviews.count == 3 {
+          sets.append(group.subviews.map { light in
+            let r = light.convert(light.bounds, to: nil)
+            return NSRect(x: r.minX, y: height - r.maxY, width: r.width, height: r.height)
+          })
+        }
+        return
+      }
+      view.subviews.forEach(walk)
+    }
+    window.contentView.map(walk)
+    return sets
+  }
+}
+
 /// The stoplights take macOS's own size, gap and place:
 /// 14 pt lights 9 pt apart on macOS 26 and later (12 pt, 8 pt on 15), centred on the top bar's row with the sidebar
 /// toggle, 26 pt down as in macOS's unified toolbar, the row 5 pt above the sidebar's column; over a docked sidebar the close light's
@@ -26,34 +53,10 @@ extension UISuites {
       let size = Metrics.stoplightSize, pitch = Metrics.stoplightSize + Metrics.stoplightSpacing
       ctx.log("macOS \(ProcessInfo.processInfo.operatingSystemVersionString): lights \(size) pt, \(pitch) pt apart")
 
-      /// Every set of lights shown in `window` (the floating panel's and the band's under it both count; a copy kept laid
-      /// out but faded out or hidden doesn't): close, minimize, full screen, in points from the window's top-left.
-      @MainActor func lights(_ prefix: String, in window: NSWindow) -> [[NSRect]] {
-        let height = window.contentView?.bounds.height ?? window.frame.height
-        var sets: [[NSRect]] = []
-        func shown(_ view: NSView) -> Bool {
-          !view.isHiddenOrHasHiddenAncestor
-            && !sequence(first: view, next: \.superview).contains { $0.alphaValue < 0.5 || ($0.layer?.opacity ?? 1) < 0.5 }
-        }
-        func walk(_ view: NSView) {
-          if let group = view as? TrafficLights {
-            if shown(group), group.subviews.count == 3 {
-              sets.append(group.subviews.map { light in
-                let r = light.convert(light.bounds, to: nil)
-                return NSRect(x: r.minX, y: height - r.maxY, width: r.width, height: r.height)
-              })
-            }
-            return
-          }
-          view.subviews.forEach(walk)
-        }
-        window.contentView.map(walk)
+      @MainActor func check(_ place: String, _ prefix: String, in window: NSWindow, left: CGFloat?, rowMidY: CGFloat?) {
+        let all = E2EWindowHelpers.visibleStoplights(in: window)
         // The ids say whose they are (the main window's or a mini-window's).
         ctx.expect(E2EViewFrames.taggedView("\(prefix).trafficLights.close", in: window) != nil, "\(prefix)'s lights are in the window")
-        return sets
-      }
-      @MainActor func check(_ place: String, _ prefix: String, in window: NSWindow, left: CGFloat?, rowMidY: CGFloat?) {
-        let all = lights(prefix, in: window)
         guard ctx.expect(!all.isEmpty, "\(place): the stoplights are laid out") else { return }
         for set in all {
           let (close, minimize, zoom) = (set[0], set[1], set[2])

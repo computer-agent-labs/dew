@@ -23,8 +23,8 @@ final class PanelHeader: NSView {
   /// Its row's top inside it, and the panel's left edge in the window.
   private var rowTop: CGFloat = 0
   private var minX: CGFloat = 0
-  /// A right sidebar keeps no stoplights in its floating header; it places the sidebar toggle at its left and Ask Dew's
-  /// row at its right end (2026-12-07). `outset` is the gap to the window edge.
+  /// A right panel hosts the stoplights when the page band is hidden.
+  /// `outset` is the gap to the window edge.
   private var mirrored = false
   private var outset: CGFloat = 0
   /// Laid out over the docked column's place (`place(docking:)`).
@@ -136,6 +136,7 @@ final class PanelHeader: NSView {
     observation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
       let wasFullScreen = self.shown.fullScreen
+      let hadStoplights = self.shown.rightSidebarHoldsStoplights
       let wasDewAgent = (self.shown.dewAgentActive, self.shown.rewording)
       self.shown = self.readShown()
       self.sidebarToggle.symbol = self.shown.toggleSymbol
@@ -144,8 +145,8 @@ final class PanelHeader: NSView {
       self.sidebarToggle.chosen = self.shown.toggleIcon
       self.tagDewAgent()
       if wasDewAgent != (self.shown.dewAgentActive, self.shown.rewording) { self.needsLayout = true }
-      guard self.shown.fullScreen != wasFullScreen else { return }
-      // Entering or leaving full screen takes the stoplights away or brings them back: the buttons after them glide.
+      guard self.shown.fullScreen != wasFullScreen || self.shown.rightSidebarHoldsStoplights != hadStoplights else { return }
+      // The buttons glide when the stoplights leave or return.
       self.layoutMotion = AnimationPolicy.app(.fastSnap)
       self.needsLayout = true
       self.layoutSubtreeIfNeeded()
@@ -161,6 +162,7 @@ final class PanelHeader: NSView {
   private struct Shown: Equatable {
     var fullScreen = false
     var alwaysShowTopBar = true
+    var rightSidebarHoldsStoplights = false
     var offersAlwaysShowTopBar = true
     var dewAgentActive = false
     var rewording = false
@@ -175,7 +177,7 @@ final class PanelHeader: NSView {
 
   private func readShown() -> Shown {
     Shown(fullScreen: app.isFullScreen, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar,
-          offersAlwaysShowTopBar: !app.sidebarAddressSelected,
+          rightSidebarHoldsStoplights: app.rightSidebarHoldsStoplights, offersAlwaysShowTopBar: !app.sidebarAddressSelected,
           dewAgentActive: app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant,
           rewording: app.mainPaneTab?.liveState.isDewAgentRewording == true,
           dewAgentInSidebar: app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar,
@@ -218,9 +220,10 @@ final class PanelHeader: NSView {
     let rowHeight = Metrics.topBarRowHeight
     let fullScreen = shown.fullScreen
     if mirrored {
-      lights.isHidden = fullScreen || isHiddenWhenOut
+      let hasLights = shown.rightSidebarHoldsStoplights && !fullScreen
+      lights.isHidden = !hasLights || isHiddenWhenOut
       var trailing: CGFloat?
-      if !fullScreen {
+      if hasLights {
         let size = lights.intrinsicContentSize
         let lightsX = bounds.width - TopBar.stoplightsInset - size.width
         put(lights, CGRect(x: lightsX, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
