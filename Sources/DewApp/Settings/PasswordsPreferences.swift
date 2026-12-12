@@ -71,9 +71,19 @@ final class PasswordsPage: NSView {
   /// Room under the list: the page list's card's (10 pt above the panel's bottom), so the two cards end on one line.
   static let bottomInset: CGFloat = 10
 
-  /// The least the chosen list is given: its toolbar, its header and two saved logins (about 207 pt). A shorter page
-  /// scrolls to it, and Settings' page in the smallest window (234 pt) shows all of it once scrolled to its end.
-  static let minContentHeight: CGFloat = 215
+  /// Room under the list while the page scrolls, for the fade over its last 24 pt to clear.
+  static let fadeRoom: CGFloat = 24
+
+  /// Settings' page in the smallest window: the sheet as `SettingsModalRoom` fits it under the top bar, less its header.
+  static var smallestPageHeight: CGFloat {
+    SettingsModalRoom(windowHeight: Metrics.windowMinSize.height, topBar: Metrics.topBarHeight, height: PreferencesView.height).height
+      - PreferencesView.pageTop
+  }
+
+  /// The least the chosen list is given: what Settings' smallest page shows whole, over the fade, once scrolled to its
+  /// end (its scroll view reaches the shadow's room past the page's top). That holds its toolbar, its header and two saved
+  /// logins (207 pt); a shorter page scrolls to it.
+  static var minContentHeight: CGFloat { smallestPageHeight + EmbossMetrics.shadowReach - fadeRoom }
 
   /// Only when the managers listed changed (an app came or went): a rebuild drops the picker's keyboard focus.
   @objc private func appBecameActive() {
@@ -206,9 +216,9 @@ final class PasswordsPage: NSView {
     content?.frame = CGRect(x: r, y: y, width: bounds.width, height: height)
     let scrolls = y + height + Self.bottomInset > room + 0.5
     let h = max(1, room)
-    fade.locations = [0, NSNumber(value: Double((h - 24) / h)), 1]
+    fade.locations = [0, NSNumber(value: Double((h - Self.fadeRoom) / h)), 1]
     if (scroll.layer?.mask === fade) != scrolls { scroll.layer?.mask = scrolls ? fade : nil }
-    column.frame = CGRect(x: 0, y: 0, width: scroll.frame.width, height: scrolls ? y + height + 24 : room)
+    column.frame = CGRect(x: 0, y: 0, width: scroll.frame.width, height: scrolls ? y + height + Self.fadeRoom : room)
     scroll.verticalScrollElasticity = scrolls ? .automatic : .none
   }
 }

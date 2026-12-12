@@ -223,6 +223,8 @@ final class PreferencesView: NSView {
   static let pageInset: CGFloat = 24
   /// The page side's header: the page's name and the ✕.
   static let pageHeaderHeight: CGFloat = 52
+  /// A page's top: 8 pt of room under the header before its first group (its label, or its card), as between groups.
+  static let pageTop: CGFloat = pageHeaderHeight + 8
   /// The search field's height (`SettingsSearchField.height`), at the list's top.
   static let headerHeight: CGFloat = 28
   /// The middle of the header's line: the search field's, the page name's and the ✕'s (the field 8 pt into the card).
@@ -398,9 +400,7 @@ final class PreferencesView: NSView {
     let titleSize = titleLabel.intrinsicContentSize
     titleLabel.frame = CGRect(x: left + 12, y: px(Self.headerLine - titleSize.height / 2), width: max(0, close.frame.minX - 10 - left - 12),
                               height: titleSize.height)
-    // 8 pt of room under the header before a page's first group (its label, or its card), as between groups.
-    let pageTop = Self.pageHeaderHeight + 8
-    return CGRect(x: left, y: pageTop, width: pageWidth, height: max(0, bounds.height - pageTop))
+    return CGRect(x: left, y: Self.pageTop, width: pageWidth, height: max(0, bounds.height - Self.pageTop))
   }
 
   /// The page's name over it: the chosen page's, or "Search" while the search's results show.

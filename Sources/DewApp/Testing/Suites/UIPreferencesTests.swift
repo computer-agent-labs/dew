@@ -533,7 +533,7 @@ extension UISuites {
     }
 
     // Settings › Passwords & AutoFill: the password manager picker and the tabs over the chosen list, which ends 10 pt
-    // above the page's bottom. In Settings' own 560 pt page as before; in the 234 pt a 380 pt window leaves it, the list
+    // above the page's bottom. In Settings' own 560 pt page as before; in the one a 380 pt window leaves it, the list
     // keeps room for its toolbar, header and two logins and the page scrolls to its end (it had no room left). Then in
     // Settings itself in a 380 pt window: with three logins, and locked.
     s.test("settings: Passwords & AutoFill in a short page keeps room for its list and scrolls to it", requires: shell) { ctx in
@@ -561,7 +561,7 @@ extension UISuites {
           return f.minY >= visible.minY + 24 - 0.5 && f.maxY <= visible.maxY + 0.5
         }.count
       }
-      for height in [560, 234] as [CGFloat] {
+      for height in [560, PasswordsPage.smallestPageHeight] as [CGFloat] {
         try await ctx.step("a \(Int(height)) pt page") {
           let page = PasswordsPage(app: app, env: env)
           page.frame = CGRect(x: 360, y: 40, width: 671, height: height)
