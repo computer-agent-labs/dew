@@ -208,6 +208,7 @@ final class NeedsYou {
     self.services = services
     guard observers.isEmpty else { return }
     refreshSoon()
+    watchKeyRequests()
     let center = NotificationCenter.default
     let names: [Notification.Name] = [
       NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didMiniaturizeNotification,
@@ -423,6 +424,34 @@ final class NeedsYou {
     extensions.answerPasswordDefaultAsk(id, use: use)
     keysBack(from: host, now: true)
     refreshSoon()
+  }
+
+  // MARK: Another device's request for the account's key
+
+  /// The request the Needs you card shows: another device asking, while this Mac has the key. One that still needs
+  /// answering first: an "… is showing the numbers" card never hides another device's request.
+  var keyRequestShown: LiveKeyRequests.Approval? {
+    LiveKeyRequests.shown(services?.liveSync?.keyRequests.approvals ?? []) { closedByPerson.contains(Self.keyRequestID($0)) }
+  }
+
+  /// The key request last noted (`noteKeyRequest`).
+  @ObservationIgnored private var lastKeyRequest: LiveKeyRequests.Approval?
+  @ObservationIgnored private var keyRequestWatch: StateObservation?
+
+  /// Watched here, for the whole app: with Dew in the background a new request's notification brings the person to its
+  /// card, also with no window open (a window's own watch went with it); requests gone take theirs with them.
+  private func watchKeyRequests() {
+    keyRequestWatch = StateObservation(read: { [weak self] in _ = self?.keyRequestShown }, changed: { [weak self] _ in self?.noteKeyRequest() })
+  }
+
+  private func noteKeyRequest() {
+    let shown = keyRequestShown
+    guard shown != lastKeyRequest else { return }
+    lastKeyRequest = shown
+    if let shown, shown.stage == .asking {
+      KeyRequestNotification.post(shown) { [weak self] in self?.keyRequestShown.map { $0.id == shown.id && $0.stage == .asking } ?? false }
+    }
+    KeyRequestNotification.remove(except: services?.liveSync?.keyRequests.approvals ?? [])
   }
 
   /// A key request's card: the asking device and the request's commitment, so a ✕ is for that request only.

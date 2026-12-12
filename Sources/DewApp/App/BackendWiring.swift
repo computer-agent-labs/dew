@@ -252,6 +252,9 @@ extension AppDelegate {
     app.reconcileAccountOnboarding()
     let dataDirectory = options.dataDirectory
     let keyStore = Self.syncKeyStore(options: options)
+    // Another device's request for the key may ask macOS to let Dew notify, as a site's notification may, except on dev
+    // and test launches without --system-notifications.
+    KeyRequestNotification.mayAskMacOS = !options.isDevOrTestLaunch || options.passthroughSwitches["system-notifications"] != nil
     later.service("services.sync") { [weak app, weak backend, weak env] in
       guard let app, let backend, let env else { return }
       app.installCloudSync(backend: backend, modals: env.modals, shortcuts: env.shortcuts, userDataDirectory: dataDirectory,

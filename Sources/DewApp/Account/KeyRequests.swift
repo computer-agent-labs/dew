@@ -9,10 +9,7 @@ import UserNotifications
 extension AppState {
   /// The request the Needs you card shows on this Mac: another device asking, while this Mac has the key.
   /// One that still needs answering first: an "… is showing the numbers" card never hides another device's request.
-  var keyRequestShown: LiveKeyRequests.Approval? {
-    let needsYou = services.needsYou
-    return LiveKeyRequests.shown(liveSync?.keyRequests.approvals ?? []) { needsYou.closedByPerson.contains(NeedsYou.keyRequestID($0)) }
-  }
+  var keyRequestShown: LiveKeyRequests.Approval? { services.needsYou.keyRequestShown }
 
   /// This Mac asking for the key: its Needs you card while it waits (the page says more).
   var keyAskShown: LiveKeyRequests.Ask? {
@@ -123,9 +120,13 @@ enum KeyRequestNotification {
   static func identifier(_ id: String) -> String { "dew.key-request.\(id)" }
 
   /// Requests already notified, and when: once a request, at most 3 an hour (a server making up requests can't fill
-  /// the notification centre).
-  @MainActor private static var posted: [String: Date] = [:]
+  /// the notification centre). Read by E2E.
+  @MainActor private(set) static var posted: [String: Date] = [:]
   static let anHour = 3
+  /// Whether macOS may be asked to let Dew notify, when it never was: not on dev and test launches
+  /// (`BackendWiring`). Asked, as an agent's question asks: the request is the person's own other device, and with Dew
+  /// in the background, while they're at that device, the notification is all that reaches them.
+  @MainActor static var mayAskMacOS = false
 
   /// `stillOpen`: asked again when macOS answers about notifications (the request may be settled by then).
   @MainActor static func post(_ approval: LiveKeyRequests.Approval, stillOpen: @escaping @MainActor @Sendable () -> Bool) {
@@ -134,19 +135,24 @@ enum KeyRequestNotification {
     posted = posted.filter { now.timeIntervalSince($0.value) < 3600 }
     guard posted[approval.id] == nil, posted.count < anHour else { return }
     posted[approval.id] = now
-    let center = UNUserNotificationCenter.current()
     let id = identifier(approval.id)
     let title = "\(approval.name) wants to sync your encrypted data"
-    center.getNotificationSettings { settings in
-      guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
-      Task { @MainActor in
-        // Answered, refused or run out meanwhile: nothing to post.
-        guard stillOpen() else { return }
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = "Open Dew to allow it or not."
-        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    let mayAsk = mayAskMacOS
+    Task { @MainActor in
+      let center = UNUserNotificationCenter.current()
+      if mayAsk {
+        // Asks macOS the first time only; after that it answers with the person's choice, at once.
+        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+      } else {
+        let status = await center.notificationSettings().authorizationStatus
+        guard status == .authorized || status == .provisional else { return }
       }
+      // Answered, refused or run out meanwhile: nothing to post.
+      guard stillOpen() else { return }
+      let content = UNMutableNotificationContent()
+      content.title = title
+      content.body = "Open Dew to allow it or not."
+      try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
   }
 
