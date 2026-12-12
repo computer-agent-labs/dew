@@ -324,7 +324,7 @@ final class GuidePlayer {
     let id = Guide.anchor(UIAnchors.current(step.point).id, front: app.mainPaneTab?.id.uuidString)
     if let id {
       // A hidden top bar or sidebar shows as hovering its edge would show it, until the step moves on.
-      let hidden = DewUIPointer.hiddenChrome(id, layout: app.layout)
+      let hidden = DewUIPointer.hiddenChrome(id, app: app)
       if hidden.topBar { app.layout.guideHoldsTopBar = true }
       if hidden.sidebar { app.layout.guideHoldsSidebar = true }
     }

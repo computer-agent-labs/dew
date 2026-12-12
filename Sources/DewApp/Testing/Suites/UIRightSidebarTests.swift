@@ -331,6 +331,10 @@ extension UISuites {
         for id in controls {
           ctx.expect(E2EViewFrames.frame(id, in: w) == nil, "\(id) stays hidden with the sidebar in a split")
         }
+        let ask = DewUIPointer.hiddenChrome("topbar.dewAgent", app: app)
+        let back = DewUIPointer.hiddenChrome("topbar.back", app: app)
+        ctx.expect(ask.sidebar && !ask.topBar && !back.sidebar && !back.topBar,
+                   "a guide reveals Ask Dew in the sidebar without covering page navigation for Back")
         let edge = placement == .right ? content.bounds.width - 0.5 : 0.5
         for _ in 0..<3 where !app.layout.showLeftPanel {
           await E2EInput.hover(to: NSPoint(x: edge, y: content.bounds.midY), in: w)

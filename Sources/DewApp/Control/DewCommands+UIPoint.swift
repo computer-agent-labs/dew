@@ -44,7 +44,7 @@ extension DewCommands {
 
     // On screen, or in a hidden top bar or sidebar, which shows while it's up. Nothing is opened to reach it.
     guard let main = window.window else { throw Failure("that window isn't open") }
-    let hidden = DewUIPointer.hiddenChrome(anchor, layout: window.layout)
+    let hidden = DewUIPointer.hiddenChrome(anchor, app: window)
     guard DewUIPointer.locate(anchor, main: main) != nil || hidden.topBar || hidden.sidebar else {
       let place = UIAnchors.whereIs(anchor)
       throw Failure("\(UIAnchors.name(anchor) ?? anchor) isn't on screen: it's \(place.place)\(place.shows.map { " (\($0) shows it)" } ?? "")")

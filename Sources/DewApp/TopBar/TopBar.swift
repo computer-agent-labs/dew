@@ -846,11 +846,11 @@ final class TopBar: NSView {
     if let sidebar = addressSidebar, move || besideNavigation {
       if navigation.superview !== sidebar {
         sidebar.addSubview(navigation)
-        sidebar.addressNavigation = navigation
+        sidebar.navigationOwner = mainPill
       }
     } else if navigation.superview != nil {
       navigation.removeFromSuperview()
-      addressSidebar?.addressNavigation = nil
+      addressSidebar?.navigationOwner = nil
     }
     if besideNavigation != (mainPill.sidebarAgent != nil) {
       if besideNavigation {

@@ -209,7 +209,7 @@ final class UIPointPlayer {
         continue
       }
       self.held.remove(entry.key)
-      let hidden = DewUIPointer.hiddenChrome(entry.anchor, layout: app.layout)
+      let hidden = DewUIPointer.hiddenChrome(entry.anchor, app: app)
       if hidden.topBar || hidden.sidebar {
         let was = holds[entry.key] ?? (false, false)
         holds[entry.key] = (was.topBar || hidden.topBar, was.sidebar || hidden.sidebar)

@@ -16,7 +16,7 @@ import DewCore
 /// note. The page column lists the current workspace.
 @MainActor
 final class Sidebar: NSView {
-  weak var addressNavigation: NSView? { didSet { needsLayout = true } }
+  weak var navigationOwner: TitlePill? { didSet { needsLayout = true } }
   weak var addressBar: TitlePill? { didSet { needsLayout = true } }
 
   /// Its controls are in the accessibility tree only while it shows (`place`).
@@ -1278,8 +1278,12 @@ final class Sidebar: NSView {
     // (1 pt down, and `rowTopExtra` more with the workspace row on.)
     var top = c.minY + 1 + (row ? Self.rowTopExtra : 0)
     if let addressBar {
-      if let nav = addressNavigation {
-        nav.frame = CGRect(x: left, y: top, width: columnWidth, height: Metrics.topBarRowHeight)
+      if let navigationOwner {
+        let nav = navigationOwner.sidebarNavigation
+        let frame = CGRect(x: left, y: top, width: columnWidth, height: Metrics.topBarRowHeight)
+        // In a split, resizing the sidebar alone need not resize the page that lays out Ask Dew.
+        if frame.size != nav.frame.size { navigationOwner.needsLayout = true }
+        nav.frame = frame
         top = nav.frame.maxY + Metrics.appMargin
       }
       addressBar.wantsLayer = true
