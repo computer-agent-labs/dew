@@ -646,7 +646,9 @@ final class TopBar: NSView {
       PaneToolbarTint.main(app, palette: palette)
     }
     let sidePage = !band && PaneToolbarTint.sideShowsPage(app) ? app.displayedSecondaryTab : nil
-    let side = Self.tint(page: sidePage, backdrop: hold?.sideBackdrop, palette: palette, memo: &sideTintMemo) {
+    // A panel such as Downloads stays over the side card even when the landing has a side page.
+    let side = Self.tint(page: sidePage, backdrop: sidePage == nil ? nil : hold?.sideBackdrop,
+                         palette: palette, memo: &sideTintMemo) {
       PaneToolbarTint.side(app, palette: palette)
     }
     return Tints(mainInk: main.ink, mainScheme: main.colorScheme, sideInk: side.ink, sideScheme: side.colorScheme)

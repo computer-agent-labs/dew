@@ -2082,6 +2082,23 @@ extension UISuites {
   ctx.expect(!zip(sharp.toolbar, cancelled.toolbar).allSatisfy(same), "cancelling back to the chat restores frost behind the toolbar")
   ctx.expect(card.subviews.compactMap { $0 as? PresentationCoverView }.allSatisfy(\.isHidden),
              "an immediate reveal leaves no cover over the chat")
+
+  // A loose side page on the destination leaves Downloads open. Its wallpaper is on the hidden card.
+  let panel = app.rightPanel
+  let (view, showing) = (panel.sideViewType, panel.showing)
+  defer { panel.sideViewType = view; panel.showing = showing }
+  let side = try ctx.unwrap(app.actions.createTab(in: source, url: DewPage.agentThreadURL(UUID()), displayInSideView: true), "side chat")
+  app.actions.setSecondary(side, in: source)
+  panel.sideViewType = .downloadManager
+  panel.showing = true
+  try await ctx.waitUntil("Downloads open", timeout: 3) { panel.showing }
+  app.holdPresentation()
+  land(source)
+  _ = try await sample("downloads-over-side-chat")
+  try ctx.require(panel.showing && panel.sideViewType == .downloadManager && app.presentationHold?.sideBackdrop == .frosted,
+                  "Downloads stays over the side chat")
+  let control = try ctx.unwrap(sideButton(in: try ctx.unwrap(window.contentView, "content")), "side page button")
+  ctx.expect(control.ink == PaneToolbarTint.frame(app.palette).ink, "controls over Downloads keep the frame's ink")
 }
 
 /// A tagged view in whichever visible window holds it (popovers are windows of their own), and that window.
