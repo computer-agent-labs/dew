@@ -22,11 +22,13 @@ extension UISuites {
       let layout = E2ESidebarLayout(app.layout)
       let side = app.sidebarPlacement
       let old = app.preferences.addressBarInSidebar
+      let oldAutoHide = app.preferences.enableAutoHideTopBar
       let look = app.colorScheme
       let showURL = app.preferences.showURLInTitleBar
       ctx.onCleanup {
         E2ECommandDriver.system?.env.modals.dismiss()
         app.setBoolPreference(.addressBarInSidebar, old)
+        app.setBoolPreference(.enableAutoHideTopbar, oldAutoHide)
         app.setBoolPreference(.showUrlInTitleBar, showURL)
         app.colorScheme = look
         app.sidebarPlacement = side
@@ -49,8 +51,8 @@ extension UISuites {
         app.sidebarPlacement = position
         try await ctx.waitUntil("address is inside the sidebar", timeout: 5) {
           guard let area = frame("topbar.titleArea"), let column = frame("sidebar") else { return false }
-          guard let back = frame("topbar.back"), back.midY > area.maxY else { return false }
-          return area.width > 32 && column.contains(area) && (column.midX > w.frame.width / 2) == (position == .right)
+          let navOK = position == .right || (frame("topbar.back").map { $0.midY > area.maxY } ?? false)
+          return navOK && area.width > 32 && column.contains(area) && (column.midX > w.frame.width / 2) == (position == .right)
         }
         await ctx.sleep(0.4)
         if position == .right {
@@ -58,11 +60,26 @@ extension UISuites {
           let focus = try ctx.unwrap(frame("topbar.focusMode"), "focus in right sidebar")
           let split = try ctx.unwrap(frame("topbar.splitScreen"), "side page in right sidebar")
           let ask = try ctx.unwrap(frame("topbar.dewAgent"), "Ask Dew in right sidebar")
-          ctx.expect(toggle.maxX < focus.minX && focus.maxX < split.minX && split.maxX < ask.minX,
-                     "Focus and Side Page sit left of Ask Dew in the right sidebar")
+          let closeLight = try ctx.unwrap(frame("topbar.trafficLights.close"), "stoplight in right sidebar")
+          ctx.expect(toggle.maxX < focus.minX && focus.maxX < split.minX && split.maxX < ask.minX && ask.maxX < closeLight.minX,
+                     "toggle, Focus, Side Page, Ask Dew, and stoplights stay in order on the right sidebar")
         }
         ctx.capture(w, "sidebar-address-\(position.rawValue)")
       }
+      // Capture real resize states across widths on the right sidebar (360, 260, 225, 180 pt).
+      for width in [360, 260, 225, 180] {
+        app.layout.leftPanelWidth = CGFloat(width)
+        await ctx.sleep(0.35)
+        ctx.capture(w, "sidebar-right-w\(width)")
+      }
+      app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth
+      await ctx.sleep(0.35)
+      // Capture edge-to-edge (auto-hide top bar) with stoplights & URL in right sidebar.
+      app.setBoolPreference(.enableAutoHideTopbar, true)
+      await ctx.sleep(0.45)
+      ctx.capture(w, "sidebar-right-edge")
+      app.setBoolPreference(.enableAutoHideTopbar, false)
+      await ctx.sleep(0.35)
       for mode in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = mode
         await ctx.sleep(0.6)

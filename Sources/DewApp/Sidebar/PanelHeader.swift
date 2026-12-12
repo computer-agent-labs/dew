@@ -214,11 +214,18 @@ final class PanelHeader: NSView {
     let rowHeight = Metrics.topBarRowHeight
     let fullScreen = shown.fullScreen
     if mirrored {
-      lights.isHidden = true
+      lights.isHidden = fullScreen || isHiddenWhenOut
+      var trailing: CGFloat?
+      if !fullScreen {
+        let size = lights.intrinsicContentSize
+        let lightsX = bounds.width - TopBar.stoplightsInset - size.width
+        put(lights, CGRect(x: lightsX, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
+        trailing = lightsX - 12
+      }
       DewAgentButton.show(dewAgent, active: shown.dewAgentActive, rewording: shown.rewording, ink: nil, appearance: effectiveAppearance)
       row.layoutMotion = layoutMotion
       TopBar.placeRightSidebarHeader(toggle: sidebarToggle, row: row, probe: rowProbe, minX: 0, width: bounds.width,
-                                     rowTop: rowTop, put: put)
+                                     rowTop: rowTop, trailingEdge: trailing, put: put)
       if isHiddenWhenOut { row.isHidden = true }
       chrome.frame = bounds
       return
