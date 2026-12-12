@@ -23,8 +23,10 @@ import ScreenCaptureKit
 /// never shows: one frame with everything inside the window shifted. So a frame like that in a background film, an
 /// `alone` film or a film without `--e2e-screen-capture` (`run-e2e.sh --screen-capture`) isn't an app bug until a
 /// screen recording in front shows it too.
-/// `finish` writes `frames.ffconcat` (each frame's duration as recorded) for `ffmpeg -f concat -i frames.ffconcat
-/// -vsync vfr -pix_fmt yuv420p film.mp4`, and `marks.txt`: what happened when, in seconds from the film's start.
+/// `finish` writes `frames.ffconcat` (each frame's duration as recorded) for `ffmpeg -f concat -safe 0 -i
+/// frames.ffconcat -fps_mode vfr -pix_fmt yuv420p film.mp4` (each file in it is read at `framerate 600`: at the image
+/// reader's default 25 fps every frame's time was snapped to 40 ms, and its `option` lines need `-safe 0`), and
+/// `marks.txt`: what happened when, in seconds from the film's start.
 /// The person's own input is drawn into the film (never into the app): a ripple where a click lands (`click(at:)`), and
 /// a key cap at the foot of the frame for a key or typed words (`key(_:)`), since posted events move no real pointer
 /// and a window capture shows no keys.
@@ -295,9 +297,9 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     for (i, time) in times.enumerated() {
       // The last frame lasts until the film stopped: a recording takes a frame only when the screen changes.
       let next = i + 1 < times.count ? times[i + 1] : max(end, time + 1 / 60)
-      list += String(format: "file frame-%05d.jpg\nduration %.4f\n", i, max(0.001, next - time))
+      list += String(format: "file frame-%05d.jpg\noption framerate 600\nduration %.4f\n", i, max(0.001, next - time))
     }
-    list += String(format: "file frame-%05d.jpg\n", times.count - 1)
+    list += String(format: "file frame-%05d.jpg\noption framerate 600\n", times.count - 1)
     try list.write(to: directory.appendingPathComponent("frames.ffconcat"), atomically: true, encoding: .utf8)
     let text = marks.map { String(format: "%7.2f  %@", $0.0 - start, $0.1) }.joined(separator: "\n") + "\n"
     try text.write(to: directory.appendingPathComponent("marks.txt"), atomically: true, encoding: .utf8)

@@ -61,9 +61,10 @@ final class E2EVideoRecorder: @unchecked Sendable {
   }
 
   /// Stops and writes the frames to `directory` as PNGs (`frame-00000.png` …) with `frames.ffconcat`, each frame's
-  /// duration as recorded, for `ffmpeg -f concat -i frames.ffconcat -vsync vfr -pix_fmt yuv420p video.mp4` (the host's
-  /// background session can't encode H.264 itself: AVAssetWriter failed with -16364). Returns the number of frames
-  /// written; nothing on a second call.
+  /// duration as recorded, for `ffmpeg -f concat -safe 0 -i frames.ffconcat -fps_mode vfr -pix_fmt yuv420p video.mp4`
+  /// (each file in it is read at `framerate 600`: at the image reader's default 25 fps every frame's time was snapped to
+  /// 40 ms, and its `option` lines need `-safe 0`; the host's background session can't encode H.264 itself:
+  /// AVAssetWriter failed with -16364). Returns the number of frames written; nothing on a second call.
   @discardableResult
   func finish(to directory: URL) async throws -> Int {
     let first = lock.withLock { () -> Bool in
@@ -101,10 +102,10 @@ final class E2EVideoRecorder: @unchecked Sendable {
       let name = String(format: "frame-%05d.png", i)
       try png.write(to: directory.appendingPathComponent(name))
       let next = i + 1 < frames.count ? frames[i + 1].time : frame.time + 0.5
-      list += "file \(name)\nduration \(String(format: "%.4f", max(0.001, next - frame.time)))\n"
+      list += "file \(name)\noption framerate 600\nduration \(String(format: "%.4f", max(0.001, next - frame.time)))\n"
     }
     // (The last frame again: ffmpeg's concat demuxer drops the last duration.)
-    list += String(format: "file frame-%05d.png\n", frames.count - 1)
+    list += String(format: "file frame-%05d.png\noption framerate 600\n", frames.count - 1)
     try list.write(to: directory.appendingPathComponent("frames.ffconcat"), atomically: true, encoding: .utf8)
     return frames.count
   }
