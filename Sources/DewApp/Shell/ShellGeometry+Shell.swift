@@ -3,9 +3,9 @@ import DewCore
 
 // Out of RootView.swift, so `dew ui state` (DewCommands+UIState.swift) uses it too.
 extension AppState {
-  /// A web split always has page bars. A floating sidebar leaves docking, hover and popover holds to the window.
+  /// A web split keeps both page bars. A single page never reveals a second bar over the page.
   var sidebarPageBars: Bool? {
-    guard preferences.addressBarInSidebar, !layout.sidebarPlacement.isHorizontal, !buttonEditing.isEditing else { return nil }
+    guard sidebarAddressSelected, !buttonEditing.isEditing else { return nil }
     if splitScreenShowsSideTab { return true }
     return showsSidebarAddress ? false : nil
   }
@@ -23,7 +23,10 @@ extension AppState {
     sidebarAddressSelected && layout.showLeftPanel && !layout.leftPanelFloatingEnabled && !focus.focusMode && !layout.isSmallWindow
   }
 
-  var showsSidebarAddress: Bool { sidebarCollapseEntersFocus && !buttonEditing.isEditing }
+  // The field travels with the panel, even offscreen. Narrow windows outside Focus keep their normal toolbar.
+  var showsSidebarAddress: Bool {
+    sidebarAddressSelected && !buttonEditing.isEditing && (focus.focusMode || !layout.isSmallWindow)
+  }
 }
 
 extension ShellGeometry.Input {
@@ -49,6 +52,12 @@ extension ShellGeometry.Input {
       // RootView samples state before it has a window size, so visibility must come from the pane state.
       input.topBarVisible = pageBars
       input.topBarDocked = pageBars
+      // Keep popovers and pointers attached to the controls they reveal. Top-edge hover alone never reveals them.
+      let layout = app.layout
+      if !pageBars && !input.sidebarDocked && (layout.showingTranslatorPopover || layout.showingExtensionPopover
+          || layout.showingExtensionPrompt || layout.guideHoldsTopBar || layout.pointHoldsTopBar) {
+        input.sidebarVisible = true
+      }
     }
     return input
   }

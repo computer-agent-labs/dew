@@ -80,6 +80,7 @@ final class TopBar: NSView {
   /// The right sidebar's inline buttons are covered when the floating panel shows its own.
   private var inlineCovered = false
   /// Page-level controls (Focus, Downloads, Side Page) sit to the left of Ask Dew in a docked right sidebar.
+  private weak var panelHost: PanelHeader?
   private var clusterHome = ButtonsHome.inline
   private var clusterInSidebar: Bool { clusterHome != .inline }
   /// A docked right header can host the window's stoplights instead of the page band.
@@ -341,6 +342,7 @@ final class TopBar: NSView {
   }
 
   private var rightClusterLive: Bool {
+    if let panelHost { return panelHost.panelShown && !panelHost.isHiddenWhenOut }
     switch clusterHome {
     case .left: return leftSegment.isLive
     case .sidebar: return sidebarFade.isShown(sidebarSegment)
@@ -348,10 +350,16 @@ final class TopBar: NSView {
     }
   }
 
-  private func moveRightCluster(to home: ButtonsHome) {
-    guard home != clusterHome else { return }
+  private func moveRightCluster(to home: ButtonsHome, panel: PanelHeader?) {
+    guard home != clusterHome || panelHost !== panel else { return }
     clusterHome = home
+    panelHost?.pageActions = nil
+    panelHost = panel
     rightCluster.removeFromSuperview()
+    if let panel {
+      panel.pageActions = rightCluster
+      return
+    }
     switch home {
     case .left: leftSegment.insertControl(rightCluster, positioned: .above, relativeTo: leftChrome)
     case .sidebar: sidebarSegment.addSubview(rightCluster, positioned: .above, relativeTo: sidebarProbe)
@@ -1184,7 +1192,9 @@ final class TopBar: NSView {
     let lightsInset = Self.stoplightsInset - ((Self.stoplightsInset - 12) * crowded).rounded()
     let lightsGap = Self.lightsGap - ((Self.lightsGap - Metrics.appMargin) * crowded).rounded()
     let rightLightsGap = 12 - ((12 - Metrics.appMargin) * crowded).rounded()
-    moveRightCluster(to: dockClusterInRightSidebar ? .sidebar : dockLeft ? .left : .inline)
+    let panel = geometry.sidebarPanelShown && s.addressInSidebar && !geometry.showsTopBarMainSegment
+      ? addressSidebar?.panelHeader : nil
+    moveRightCluster(to: dockClusterInRightSidebar ? .sidebar : dockLeft ? .left : .inline, panel: panel)
     moveLights(toRightSidebar: dockLightsInRightSidebar)
     switch buttonsHome {
     case .left: sidebarRow.editable = showsLeft && !covered && !lightsOnly
@@ -1287,7 +1297,12 @@ final class TopBar: NSView {
                                    rowTop: rowTop, trailingEdge: rightEdge, reserveBeforeRow: reserve, dockedGap: actionGap, put: put)
     }
     rightCluster.sidePageLeads = onRight && !geometry.sidebarPanelShown && !heldUnderPanel
-    if clusterHome != .inline {
+    if let panel {
+      configureRightButtons(shown: s, showsMain: showsMain, ink: nil, look: nil, motion: nil)
+      DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil,
+                          appearance: effectiveAppearance)
+      panel.needsLayout = true
+    } else if clusterHome != .inline {
       configureRightButtons(shown: s, showsMain: showsMain, ink: nil, look: nil, motion: layoutMotion)
       rightCluster.editable = true
       let width = geometry.input.sidebarWidth

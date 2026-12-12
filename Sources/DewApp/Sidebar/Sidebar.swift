@@ -47,7 +47,7 @@ final class Sidebar: NSView {
   private let panelBackground: FloatingPanel
   private let panelShadow = CardShadow(style: .floatingSidebar)
   /// The panel's header: the stoplights, the toggle and Lazy Search.
-  private let panelHeader: PanelHeader
+  let panelHeader: PanelHeader
   private var headerShown: Bool?
   private enum Placement { case docked, floating }
   /// `SidebarContainer`'s placement when last on screen, and whether it was on screen at the last placing.

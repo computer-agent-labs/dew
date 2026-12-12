@@ -16,6 +16,16 @@ final class PanelHeader: NSView {
   private let chrome = TopBarChromeNSView()
   private let row: ButtonCluster
   private let rowProbe = AnchorHost()
+  // With the page bar gone, its actions ride in this header and Ask Dew stays beside navigation.
+  weak var pageActions: ButtonCluster? {
+    didSet {
+      guard pageActions !== oldValue else { return }
+      row.leavesOut = pageActions == nil ? [] : [.builtIn(.dewAgent)]
+      if let pageActions { addSubview(pageActions) }
+      tagDewAgent()
+      needsLayout = true
+    }
+  }
   private var toolTips: [ToolTip] = []
   private var observation: StateObservation?
   /// Redraws the person's icons on its own buttons when they may draw differently (`CommandIcons.changed`).
@@ -187,7 +197,7 @@ final class PanelHeader: NSView {
 
   /// Tips point at its Ask Dew while it shows and the row has it.
   private func tagDewAgent() {
-    HintAnchors.tag(dewAgent.hintTarget, .dewAgentButton, when: !isHiddenWhenOut && shown.dewAgentInSidebar)
+    HintAnchors.tag(dewAgent.hintTarget, .dewAgentButton, when: !isHiddenWhenOut && shown.dewAgentInSidebar && pageActions == nil)
   }
 
   override var isFlipped: Bool { true }
@@ -219,6 +229,7 @@ final class PanelHeader: NSView {
     super.layout()
     let rowHeight = Metrics.topBarRowHeight
     let fullScreen = shown.fullScreen
+    let reserve = pageActions == nil ? 0 : Metrics.topBarButtonMaxWidth + TopBar.topBarButtonGap
     if mirrored {
       let hasLights = shown.rightSidebarHoldsStoplights && !fullScreen
       lights.isHidden = !hasLights || isHiddenWhenOut
@@ -232,7 +243,8 @@ final class PanelHeader: NSView {
       DewAgentButton.show(dewAgent, active: shown.dewAgentActive, rewording: shown.rewording, ink: nil, appearance: effectiveAppearance)
       row.layoutMotion = layoutMotion
       TopBar.placeRightSidebarHeader(toggle: sidebarToggle, row: row, probe: rowProbe, minX: 0, width: bounds.width,
-                                     rowTop: rowTop, trailingEdge: trailing, put: put)
+                                     rowTop: rowTop, trailingEdge: trailing, reserveBeforeRow: reserve, put: put)
+      placeActions(endingAt: trailing ?? bounds.width - Metrics.appMargin)
       if isHiddenWhenOut { row.isHidden = true }
       chrome.frame = bounds
       return
@@ -247,9 +259,21 @@ final class PanelHeader: NSView {
     DewAgentButton.show(dewAgent, active: shown.dewAgentActive, rewording: shown.rewording, ink: nil, appearance: effectiveAppearance)
     row.layoutMotion = layoutMotion
     _ = TopBar.placeSidebarRow(toggle: sidebarToggle, row: row, probe: rowProbe, x: x, rowTop: rowTop, width: bounds.width,
-                                   bandRoom: 0, put: put)
+                                   bandRoom: 0, reserveBeforeRow: reserve, put: put)
+    placeActions(endingAt: bounds.width - Metrics.appMargin)
     // Out, its row isn't found (its buttons' ids are the top bar's own over the docked sidebar).
     if isHiddenWhenOut { row.isHidden = true }
     chrome.frame = bounds
+  }
+
+  private func placeActions(endingAt edge: CGFloat) {
+    guard let actions = pageActions else { return }
+    let gap = TopBar.topBarButtonGap
+    let end = row.isHidden ? edge : row.frame.minX - gap
+    let room = max(0, end - sidebarToggle.frame.maxX - gap)
+    actions.showsOverflow = bounds.width >= TopBar.wholeRowWidth
+    let width = actions.fit(room: room)
+    actions.isHidden = width <= 0 || width > room
+    put(actions, CGRect(x: end - width, y: rowTop, width: width, height: Metrics.topBarRowHeight))
   }
 }

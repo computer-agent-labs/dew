@@ -185,16 +185,46 @@ extension UISuites {
       await E2EInput.click(at: CGPoint(x: toggle.midX, y: toggle.midY), in: w)
       await E2EInput.hover(to: CGPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
       try await ctx.waitUntil("collapse enters Focus without replacing the address above the page", timeout: 5) {
-        app.focus.focusMode && !app.layout.showLeftPanel && !app.chrome.topBarShowing && frame("topbar.titleArea") == nil
+        app.focus.focusMode && app.showsSidebarAddress && !app.layout.showLeftPanel
+          && !app.chrome.topBarShowing && frame("topbar.titleArea") == nil
       }
       ctx.capture(w, "sidebar-collapsed")
-      app.layout.showingExtensionPopover = true
-      ctx.expect(app.chrome.topBarShowing, "an extension popover holds the revealed bar in Focus")
-      app.layout.showingExtensionPopover = false
-      app.layout.pointHoldsTopBar = true
-      ctx.expect(app.chrome.topBarShowing, "an agent pointing to the bar keeps it visible")
-      app.layout.pointHoldsTopBar = false
-      ctx.expect(!app.chrome.topBarShowing, "Focus hides the bar after its last hold")
+      ctx.onCleanup {
+        app.layout.showingExtensionPopover = false
+        app.layout.pointHoldsTopBar = false
+        app.setTopBarShowing(false)
+      }
+      app.setTopBarShowing(true)
+      await ctx.sleep(0.4)
+      ctx.expect(!app.chrome.topBarShowing && frame("topbar.titleArea") == nil, "top-edge hover cannot move the address")
+      app.setTopBarShowing(false)
+      for position in [SidebarPlacement.left, .right] {
+        app.sidebarPlacement = position
+        let edge = position == .right ? w.frame.width - 0.5 : 0.5
+        for _ in 0..<3 where !app.layout.showLeftPanel {
+          await E2EInput.hover(to: CGPoint(x: edge, y: w.frame.height / 2), in: w)
+          await ctx.sleep(0.12)
+        }
+        try await ctx.waitUntil("edge reveals the address and navigation inside the floating sidebar", timeout: 4) {
+          guard let column = frame("sidebar"), let address = frame("topbar.titleArea"),
+                let back = frame("topbar.back"), let page = frame("topbar.splitScreen") else { return false }
+          return app.focus.focusMode && app.layout.showLeftPanel && !app.chrome.topBarShowing
+            && column.contains(address) && column.contains(back) && page.midX > column.minX && page.midX < column.maxX
+        }
+        await ctx.sleep(0.4)
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "focus-address-\(position.rawValue)")
+        app.layout.showingExtensionPopover = true
+        await E2EInput.hover(to: CGPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
+        try await ctx.waitUntil("the extension keeps the address in the panel after hover ends", timeout: 4) {
+          !app.layout.showLeftPanel && !app.chrome.topBarShowing && frame("topbar.titleArea") != nil
+        }
+        app.layout.showingExtensionPopover = false
+        app.layout.pointHoldsTopBar = true
+        ctx.expect(!app.chrome.topBarShowing, "an agent pointing at the address cannot bring back the top bar")
+        app.layout.pointHoldsTopBar = false
+        try await ctx.waitUntil("the address hides with the sidebar", timeout: 4) { frame("topbar.titleArea") == nil }
+      }
+      app.sidebarPlacement = .left
       env.run(.toggleLeftPanel)
       try await ctx.waitUntil("toggle restores the docked address", timeout: 5) {
         !app.focus.focusMode && app.showsSidebarAddress && frame("topbar.titleArea") != nil
@@ -231,6 +261,9 @@ extension UISuites {
       w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 900, height: wide.height), display: true)
       try await ctx.waitUntil("the narrow window keeps Focus", timeout: 5) { app.layout.isSmallWindow && app.focus.focusMode }
       app.setTopBarShowing(true)
+      ctx.expect(!app.chrome.topBarShowing, "narrowing in Focus keeps the address in the sidebar")
+      app.setTopBarShowing(false)
+      app.setLeftPanel(showing: true, floating: true)
       let leave = try await ctx.visibleControl("topbar.focusMode", in: w, "leave Focus in a narrow window")
       await E2EInput.click(at: CGPoint(x: leave.midX, y: leave.midY), in: w)
       await E2EInput.hover(to: CGPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
