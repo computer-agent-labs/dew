@@ -119,7 +119,8 @@ final class TabRow: NSView {
   private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
   private let longHoverIntent = HoverIntent(delay: HoverIntentTiming.secondary)
   private var mainHovered: Bool { pairHalves ? hovered && !(shown.pair?.hoveringSide ?? false) : hovered }
-  private var rowHoverSettled: Bool { hoverIntent.isActive && hovered }
+  /// A draw-only copy (`drawOnly`) runs no hover timer: it draws the list's hover as the list's row shows it once settled.
+  private var rowHoverSettled: Bool { (drawOnly || hoverIntent.isActive) && hovered }
   private var rowLongHovered: Bool { longHoverIntent.isActive && hovered }
   private var hoverSettled: Bool { rowHoverSettled && mainHovered }
   private var gripSettled: Bool { rowHoverSettled && shown.gripHovered && mainHovered }
