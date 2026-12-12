@@ -391,11 +391,12 @@ final class EdgeRevealController {
       return
     }
     if !layout.showTopBar {
-      if yFromTop <= 1 + layout.shiftTopBarAmount(hasNotch: hasNotch) {
+      if yFromTop <= 1 + layout.shiftTopBarAmount(hasNotch: hasNotch), app.sidebarPageBars != false {
         if topRevealTask == nil {
           topRevealTask = delayed(.milliseconds(40)) { [weak self] in
             self?.topRevealTask = nil
-            withAppAnimation(.fastSnap) { self?.layout.showTopBar = true }
+            guard let self, self.app.sidebarPageBars != false else { return }
+            withAppAnimation(.fastSnap) { self.layout.showTopBar = true }
           }
         }
       } else {

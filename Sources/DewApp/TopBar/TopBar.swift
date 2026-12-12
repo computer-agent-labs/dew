@@ -334,6 +334,7 @@ final class TopBar: NSView {
 
   /// The sidebar's buttons on the left, over the docked right column, or on the exposed right-hand page band.
   private var sidebarButtonsLive: Bool {
+    if panelHost != nil { return geometry?.sidebarPanelShown == true }
     switch buttonsHome {
     case .left: return leftSegment.isLive
     case .sidebar: return sidebarFade.isShown(sidebarSegment)
@@ -342,7 +343,7 @@ final class TopBar: NSView {
   }
 
   private var rightClusterLive: Bool {
-    if let panelHost { return panelHost.panelShown && !panelHost.isHiddenWhenOut }
+    if panelHost != nil { return geometry?.sidebarPanelShown == true }
     switch clusterHome {
     case .left: return leftSegment.isLive
     case .sidebar: return sidebarFade.isShown(sidebarSegment)
@@ -1192,7 +1193,7 @@ final class TopBar: NSView {
     let lightsInset = Self.stoplightsInset - ((Self.stoplightsInset - 12) * crowded).rounded()
     let lightsGap = Self.lightsGap - ((Self.lightsGap - Metrics.appMargin) * crowded).rounded()
     let rightLightsGap = 12 - ((12 - Metrics.appMargin) * crowded).rounded()
-    let panel = geometry.sidebarPanelShown && s.addressInSidebar && !geometry.showsTopBarMainSegment
+    let panel = geometry.sidebarPanel != nil && s.addressInSidebar && !geometry.showsTopBarMainSegment
       ? addressSidebar?.panelHeader : nil
     moveRightCluster(to: dockClusterInRightSidebar ? .sidebar : dockLeft ? .left : .inline, panel: panel)
     moveLights(toRightSidebar: dockLightsInRightSidebar)
@@ -1301,6 +1302,7 @@ final class TopBar: NSView {
       configureRightButtons(shown: s, showsMain: showsMain, ink: nil, look: nil, motion: nil)
       DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil,
                           appearance: effectiveAppearance)
+      panel.agentBesideNavigation = mainPill.sidebarAgent != nil
       panel.needsLayout = true
     } else if clusterHome != .inline {
       configureRightButtons(shown: s, showsMain: showsMain, ink: nil, look: nil, motion: layoutMotion)

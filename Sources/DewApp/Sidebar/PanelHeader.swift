@@ -20,8 +20,14 @@ final class PanelHeader: NSView {
   weak var pageActions: ButtonCluster? {
     didSet {
       guard pageActions !== oldValue else { return }
-      row.leavesOut = pageActions == nil ? [] : [.builtIn(.dewAgent)]
-      if let pageActions { addSubview(pageActions) }
+      if let pageActions { addSubview(pageActions) } else { agentBesideNavigation = false }
+      needsLayout = true
+    }
+  }
+  var agentBesideNavigation = false {
+    didSet {
+      guard agentBesideNavigation != oldValue else { return }
+      row.leavesOut = agentBesideNavigation ? [.builtIn(.dewAgent)] : []
       tagDewAgent()
       needsLayout = true
     }
@@ -197,7 +203,7 @@ final class PanelHeader: NSView {
 
   /// Tips point at its Ask Dew while it shows and the row has it.
   private func tagDewAgent() {
-    HintAnchors.tag(dewAgent.hintTarget, .dewAgentButton, when: !isHiddenWhenOut && shown.dewAgentInSidebar && pageActions == nil)
+    HintAnchors.tag(dewAgent.hintTarget, .dewAgentButton, when: !isHiddenWhenOut && shown.dewAgentInSidebar && !agentBesideNavigation)
   }
 
   override var isFlipped: Bool { true }

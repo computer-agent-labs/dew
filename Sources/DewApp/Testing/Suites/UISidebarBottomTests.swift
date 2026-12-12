@@ -194,10 +194,10 @@ extension UISuites {
         app.layout.pointHoldsTopBar = false
         app.setTopBarShowing(false)
       }
-      app.setTopBarShowing(true)
+      await E2EInput.hover(to: CGPoint(x: w.frame.width / 2, y: w.frame.height - 0.5), in: w)
       await ctx.sleep(0.4)
-      ctx.expect(!app.chrome.topBarShowing && frame("topbar.titleArea") == nil, "top-edge hover cannot move the address")
-      app.setTopBarShowing(false)
+      ctx.expect(!app.layout.showTopBar && !app.chrome.topBarShowing && frame("topbar.titleArea") == nil,
+                 "top-edge hover cannot move the address")
       for position in [SidebarPlacement.left, .right] {
         app.sidebarPlacement = position
         let edge = position == .right ? w.frame.width - 0.5 : 0.5
@@ -253,6 +253,15 @@ extension UISuites {
         try await ctx.waitUntil("one toggle restores the previous dock width", timeout: 5) {
           app.showsSidebarAddress && frame("sidebar").map { abs($0.width - savedWidth) < 1 } == true
         }
+      }
+      app.setLeftPanel(showing: false, floating: true)
+      try await ctx.waitUntil("floating outside Focus keeps the normal toolbar", timeout: 5) {
+        !app.focus.focusMode && app.chrome.topBarShowing && (frame("topbar.titleArea")?.width ?? 0) > savedWidth
+      }
+      app.setLeftPanel(showing: true, floating: false)
+      try await ctx.waitUntil("docking returns the address to the sidebar", timeout: 5) {
+        guard let column = frame("sidebar"), let address = frame("topbar.titleArea") else { return false }
+        return column.contains(address)
       }
       let wide = w.frame
       ctx.onCleanup { w.setFrame(wide, display: true) }

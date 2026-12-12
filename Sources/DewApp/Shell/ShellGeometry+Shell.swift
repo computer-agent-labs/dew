@@ -23,9 +23,9 @@ extension AppState {
     sidebarAddressSelected && layout.showLeftPanel && !layout.leftPanelFloatingEnabled && !focus.focusMode && !layout.isSmallWindow
   }
 
-  // The field travels with the panel, even offscreen. Narrow windows outside Focus keep their normal toolbar.
+  // In Focus the field travels with the panel, even offscreen. Other floating sidebars keep the normal toolbar.
   var showsSidebarAddress: Bool {
-    sidebarAddressSelected && !buttonEditing.isEditing && (focus.focusMode || !layout.isSmallWindow)
+    !buttonEditing.isEditing && (sidebarCollapseEntersFocus || (focus.focusMode && sidebarAddressSelected))
   }
 }
 
