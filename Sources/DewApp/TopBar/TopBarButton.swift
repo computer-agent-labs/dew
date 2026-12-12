@@ -141,11 +141,65 @@ final class TopBarButton: NSView {
     needsLayout = true
   }
 
+  // The onboarding window uses the same arrows and Side Page glyphs as the live controls.
+  static let panelSize = CGSize(width: 20, height: 16)
+  static func panelImage(_ drawnSymbol: String, ink: NSColor, appearance: NSAppearance, scale: CGFloat) -> CGImage? {
+    let open = drawnSymbol.hasSuffix(".open")
+    let arrows = !drawnSymbol.contains(".side.")
+    let size = panelSize
+    if let context = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale),
+                               bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+      context.scaleBy(x: scale, y: scale)
+      if drawnSymbol.contains(".left.") {
+        context.translateBy(x: size.width, y: 0)
+        context.scaleBy(x: -1, y: 1)
+      }
+      appearance.performAsCurrentDrawingAppearance {
+        context.setStrokeColor(ink.cgColor)
+        context.setFillColor(ink.cgColor)
+      }
+      context.setLineCap(.round)
+      context.setLineJoin(.round)
+      context.setLineWidth(1.5)
+      func line(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat) {
+        context.move(to: CGPoint(x: a, y: b))
+        context.addLine(to: CGPoint(x: c, y: d))
+        context.strokePath()
+      }
+      context.addPath(CGPath(roundedRect: CGRect(x: 0.75, y: 0.75, width: 18.5, height: 14.5),
+                             cornerWidth: 3, cornerHeight: 3, transform: nil))
+      context.strokePath()
+      let divider: CGFloat = arrows ? 12.75 : 9.75
+      line(divider, 1, divider, 15)
+      if open {
+        context.saveGState()
+        context.setAlpha(0.22)
+        context.fill(CGRect(x: divider, y: 1, width: 18.75 - divider, height: 14))
+        context.restoreGState()
+      }
+      if arrows {
+        let tip: CGFloat = open ? 9 : 5
+        let tail: CGFloat = open ? 5.75 : 8.25
+        line(tail, 4.75, tip, 8)
+        line(tip, 8, tail, 11.25)
+      } else {
+        line(12.25, 8, 16.75, 8)
+        if !open { line(14.5, 5.75, 14.5, 10.25) }
+      }
+      return context.makeImage()
+    }
+    return nil
+  }
+
   /// Its width on its key showing its glyph (`compact`) or its words, whichever it shows now (what the row fits from).
   func keyWidth(compact: Bool) -> CGFloat {
     // Fit both actions before the first click. Changing the title or symbol must never change the fold.
     if compact { return Metrics.topBarButtonMaxWidth + Metrics.topBarPlateGap }
-    let font = keyLabel?.font ?? DewType.font(13, weight: .medium)
+    return Self.keyWidth(keyTitles, font: keyLabel?.font ?? DewType.font(13, weight: .medium))
+  }
+
+  static func keyWidth(_ keyTitles: (primary: String, alternate: String), font: NSFont) -> CGFloat {
     func measured(_ title: String, inset: CGFloat) -> CGFloat {
       (title as NSString).size(withAttributes: [.font: font]).width + 2 * inset
     }
@@ -341,54 +395,10 @@ final class TopBarButton: NSView {
     }
     showsDrawnSymbol = false
     if drawnSymbol.hasPrefix("panel.") {
-      let open = drawnSymbol.hasSuffix(".open")
-      let arrows = !drawnSymbol.contains(".side.")
       let scale = window?.backingScaleFactor ?? 2
-      let size = CGSize(width: 20, height: 16)
-      if let context = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale),
-                                 bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
-        context.scaleBy(x: scale, y: scale)
-        if drawnSymbol.contains(".left.") {
-          context.translateBy(x: size.width, y: 0)
-          context.scaleBy(x: -1, y: 1)
-        }
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-          context.setStrokeColor(ink.cgColor)
-          context.setFillColor(ink.cgColor)
-        }
-        context.setLineCap(.round)
-        context.setLineJoin(.round)
-        context.setLineWidth(1.5)
-        func line(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat) {
-          context.move(to: CGPoint(x: a, y: b))
-          context.addLine(to: CGPoint(x: c, y: d))
-          context.strokePath()
-        }
-        context.addPath(CGPath(roundedRect: CGRect(x: 0.75, y: 0.75, width: 18.5, height: 14.5),
-                               cornerWidth: 3, cornerHeight: 3, transform: nil))
-        context.strokePath()
-        let divider: CGFloat = arrows ? 12.75 : 9.75
-        line(divider, 1, divider, 15)
-        if open {
-          context.saveGState()
-          context.setAlpha(0.22)
-          context.fill(CGRect(x: divider, y: 1, width: 18.75 - divider, height: 14))
-          context.restoreGState()
-        }
-        if arrows {
-          let tip: CGFloat = open ? 9 : 5
-          let tail: CGFloat = open ? 5.75 : 8.25
-          line(tail, 4.75, tip, 8)
-          line(tip, 8, tail, 11.25)
-        } else {
-          line(12.25, 8, 16.75, 8)
-          if !open { line(14.5, 5.75, 14.5, 10.25) }
-        }
-        glyph.contents = context.makeImage()
-        glyph.contentsScale = scale
-        glyphSize = size
-      }
+      glyph.contents = Self.panelImage(drawnSymbol, ink: ink, appearance: effectiveAppearance, scale: scale)
+      glyph.contentsScale = scale
+      glyphSize = Self.panelSize
     } else if let image = SymbolImages.image(drawnSymbol, pointSize: keyTitle != nil ? Metrics.dewAgentKeyGlyphSize : Metrics.topBarSymbolSize, color: ink, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       // A new symbol or ink fades over on the change's curve, in the render server (the bitmap fades); else at once.

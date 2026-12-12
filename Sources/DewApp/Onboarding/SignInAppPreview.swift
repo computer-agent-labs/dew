@@ -305,7 +305,7 @@ enum PreviewShadow {
 // MARK: - The window
 
 /// The app window at its real size, as `spec` says: the title bar's row (the app's own stoplights, the sidebar toggle,
-/// clean-up), the workspaces (38 pt tiles 44 apart, the current one lit, then "+"), the favorites (two rows
+/// Ask Dew), the workspaces (38 pt tiles 44 apart, the current one lit, then "+"), the favorites (two rows
 /// of three, `FavoriteGrid`; an empty place a carved well, or a "+" waiting for a pick), the workspace's title and pages
 /// (folders among them, on their carved cards), the page card (its top bar and the site's picture, or Dew's new page,
 /// nothing on it), then what a step marks on it: Lazy Search over the window, a glass toast ("Imported from Arc"), the
@@ -352,11 +352,15 @@ final class PreviewWindow: NSView {
   /// are as much wider, and 2 pt lower (`TabColumnView`: the favorites don't centre on the first tile).
   private var row: Bool { spec.workspaceRow }
   private var dx: CGFloat { row ? -SetupPreviewSpec.workspaceColumnRoom : 0 }
-  private var dy: CGFloat { row ? 2 : 0 }
+  /// Sidebar artwork is laid out relative to the original 46 pt band.
+  private var bandOffset: CGFloat { Metrics.topBarHeight - 46 }
+  private var dy: CGFloat { bandOffset + (row ? 2 : 0) }
+  private var barHeight: CGFloat { Metrics.topBarHeight - Metrics.appMargin }
+  private var barCenter: CGFloat { Metrics.appMargin + barHeight / 2 - Metrics.topBarRowLift }
   private var columnWidth: CGFloat { Self.columnWidth - dx }
   /// The sidebar on the right (`SetupPreviewSpec.sidebarOnRight`): the page on the window's left, 8 pt in; the sidebar's
   /// page column (favorites, title, rows, foot, its toolbar icons) `sx` further right, 9 pt from the page; the workspace
-  /// column on the outer edge, 11 pt in (`wsX`), as the app mirrors it. The stoplights stay top left, over the page.
+  /// column on the outer edge, 11 pt in (`wsX`), as the app mirrors it. The stoplights follow the sidebar.
   private var right: Bool { spec.sidebarOnRight }
   private var sx: CGFloat { right ? (row ? 564 : 513) : 0 }
   private var wsX: CGFloat { right ? SetupPreviewSpec.windowSize.width - 11 - Metrics.workspaceTileSize : 11 }
@@ -403,8 +407,6 @@ final class PreviewWindow: NSView {
 
   private let layers = PreviewLayers()
   private var targets: [(part: IntroPart, layer: CALayer)] = []
-  /// The stoplights' layer as `titleBar` last drew it (`page` lifts it over the page with the sidebar on the right).
-  private weak var stoplights: CALayer?
   private var applied: [ObjectIdentifier: IntroRevealState] = [:]
   private var observation: StateObservation?
   /// What the icons show (the favicon cache's, Dew's logo pick), read in `observation` and kept: `build` draws from it.
@@ -653,7 +655,7 @@ final class PreviewWindow: NSView {
     }
     page(d, t)
     // With the strip at the bottom the stoplights stay top left, over the page's bar: drawn after it, so they're on it.
-    if spec.strip == .bottom { stoplights(d, t, key: "lights.overPage", y: 26, overPage: true) }
+    if spec.strip == .bottom { stoplights(d, t, key: "lights.overPage", y: barCenter) }
     pageVeil(d, t)
     if spec.strip == nil { highlights(d, t) }
     layers.end()
@@ -734,32 +736,56 @@ final class PreviewWindow: NSView {
     ((t.dark ? spec.accentDark : nil) ?? spec.accent)?.nsColor ?? t.selected
   }
 
-  /// The app's own stoplights, the sidebar toggle and clean-up (with the workspace row, no clean-up: it's the
-  /// line's Clear, `WorkspaceActionsRow`).
+  /// Design exception P4 (X16): the picture shares the regular toolbar's controls at the app's point sizes.
   private func titleBar(_ d: PreviewDraw, _ t: PreviewTheme) {
-    let root = base.content
-    // Design exception P4 (X16): the intro's picture takes the app's own lights, as macOS sizes and spaces them, the close
-    // light's centre as far in as the app's over a docked sidebar (`TopBar.stoplightsInset`), centred on the picture's
-    // row: 26 pt down in its 46 pt bar (3 pt under the 8 pt margin, the 30 pt row, 5 pt), as the app's; the sidebar
-    // toggle keeps its 17 pt after them. Everything under the bar sits 2 pt higher than the 48 pt bar it was drawn with.
-    // The strip at the top has them at its start, on its middle; at the bottom they're drawn over the page (`build`).
-    switch spec.strip {
-    case .top?: stoplights(d, t, key: "lights", y: ShellGeometry.stripHeight / 2)
-    case .bottom?: break
-    case nil: stoplights(d, t, key: "lights", y: 26)
+    if let edge = spec.strip {
+      if edge == .top { stoplights(d, t, key: "lights", y: ShellGeometry.stripHeight / 2) }
+      return
     }
-    // The strip's title row has only the page's own buttons (the toggle on the page's bar: `page`); the rest is the strip's.
-    guard spec.strip == nil else { return }
-    let lightsFrame = Self.lightsFrame(y: 26)
-    var tools: [(name: String, size: CGFloat, x: CGFloat)] = [(right ? "sidebar.right" : "sidebar.left", 16, lightsFrame.maxX + 17),
-                                                              ("tornado", 15, 237)]
-    if row { tools.remove(at: 1) }
-    for (k, tool) in tools.enumerated() {
-      // `.signInReveal` on the Group: each icon comes in on its own.
-      let box = d.group("tool.\(k)", in: root, frame: CGRect(x: tool.x + sx, y: 11, width: 30, height: 30))
-      targets.append((part: .previewToolbar, layer: box))
-      d.ink("tool.\(k).glyph", d.symbol(tool.name, size: tool.size, color: t.icon), in: box, center: CGPoint(x: 15, y: 15))
+    stoplights(d, t, key: "lights", y: barCenter, trailing: right)
+    let lights = lightsRect(y: barCenter, trailing: right)
+    let plate = Metrics.topBarButtonMaxWidth
+    let start = right ? pageRect.maxX + Metrics.appMargin : lights.maxX + TopBar.lightsGap
+    let end = right ? lights.minX - 12 : pageRect.minX - Metrics.appMargin
+    let keyWidth = Self.askWidth
+    let tools = d.group("toolbar", in: base.content, frame: CGRect(x: start, y: barCenter - Metrics.topBarRowHeight / 2,
+                                                                    width: end - start, height: Metrics.topBarRowHeight))
+    targets.append((part: .previewToolbar, layer: tools))
+    let y = Metrics.topBarRowHeight / 2
+    d.ink("tool.toggle", d.symbol(right ? "panel.right.open" : "panel.left.open", size: Metrics.topBarSymbolSize, color: t.icon),
+          in: tools, center: CGPoint(x: plate / 2, y: y))
+    let keyX = end - start - keyWidth
+    if right {
+      pageActions(in: tools, endingAt: keyX - TopBar.leftRowGap, y: y, d, t)
     }
+    askButton("tool.ask", in: tools, x: keyX, y: y, d, t)
+  }
+
+  private static var askWidth: CGFloat {
+    TopBarButton.keyWidth((DewAgentButton.ask, DewAgentButton.close), font: DewType.font(13, weight: .medium))
+  }
+
+  private func askButton(_ key: String, in parent: CALayer, x: CGFloat, y: CGFloat, _ d: PreviewDraw, _ t: PreviewTheme) {
+    let frame = CGRect(x: x, y: y - Metrics.dewAgentKeyHeight / 2, width: Self.askWidth, height: Metrics.dewAgentKeyHeight)
+    PreviewFavoriteEmboss.draw(key, in: parent, frame: frame, fill: PreviewFavoriteEmboss.fill(dark: t.dark),
+                               cornerRadius: Metrics.dewAgentKeyCornerRadius, d: d)
+    d.ink(key + ".words", d.text(DewAgentButton.ask, size: 13, weight: .medium, color: t.text),
+          in: parent, center: CGPoint(x: frame.midX, y: frame.midY))
+  }
+
+  private func pageActions(in parent: CALayer, endingAt end: CGFloat, y: CGFloat, _ d: PreviewDraw, _ t: PreviewTheme) {
+    let plate = Metrics.topBarButtonMaxWidth
+    let x = end - plate / 2
+    d.ink("tool.focus", d.symbol("circle.circle", size: Metrics.topBarSymbolSize, color: t.icon),
+          in: parent, center: CGPoint(x: x - plate - Metrics.topBarPlateGap, y: y))
+    d.ink("tool.side", d.symbol(BarButtons.panelSymbol(false), size: Metrics.topBarSymbolSize, color: t.icon),
+          in: parent, center: CGPoint(x: x, y: y))
+  }
+
+  private func lightsRect(y: CGFloat, trailing: Bool) -> CGRect {
+    var rect = Self.lightsFrame(y: y)
+    if trailing { rect.origin.x = spec.shownWindowSize.width - rect.maxX }
+    return rect
   }
 
   /// The stoplights' frame, centred on `y`.
@@ -768,13 +794,9 @@ final class PreviewWindow: NSView {
     return CGRect(x: TopBar.stoplightsInset, y: y - size / 2, width: 3 * size + 2 * gap, height: size)
   }
 
-  /// The window's stoplights, centred on `y`; `overPage`: drawn after the page, kept over it (their order's place).
-  private func stoplights(_ d: PreviewDraw, _ t: PreviewTheme, key: String, y: CGFloat, overPage: Bool = false) {
+  private func stoplights(_ d: PreviewDraw, _ t: PreviewTheme, key: String, y: CGFloat, trailing: Bool = false) {
     let size = Metrics.stoplightSize, gap = Metrics.stoplightSpacing
-    let lights = d.group(key, in: base.content, frame: Self.lightsFrame(y: y))
-    // With the sidebar on the right they sit over the page's bar (`page` lifts them there), as the app's top bar has them
-    // alone there.
-    if !overPage { self.stoplights = lights }
+    let lights = d.group(key, in: base.content, frame: lightsRect(y: y, trailing: trailing))
     targets.append((part: .previewStoplights, layer: lights))
     for (i, color) in Self.stoplights(dark: t.dark).enumerated() {
       let rect = CGRect(x: CGFloat(i) * (size + gap), y: 0, width: size, height: size)
@@ -833,24 +855,14 @@ final class PreviewWindow: NSView {
       x = well.maxX + 12
     }
 
-    // From the end: ☰, the title row's focus mode and side page, then Ask Dew's key, each button 35 wide (frozen intro
-    // picture, design rule P4).
-    let button: CGFloat = 35
-    func glyph(_ key: String, _ symbol: String, at buttonX: CGFloat) {
-      d.ink(key, d.symbol(symbol, size: 16, color: t.icon), in: g, center: CGPoint(x: buttonX + button / 2, y: height / 2))
-    }
+    let button = Metrics.topBarButtonMaxWidth + Metrics.topBarPlateGap
     var end = window.width - ShellGeometry.margin - button
-    glyph("strip.allPages", "list.bullet", at: end)
-    end -= spacing + 2 * button
-    glyph("strip.focusMode", "circle.circle", at: end)
-    glyph("strip.splitScreen", "rectangle.split.2x1", at: end + button)
-    let words = d.text("Ask Dew", size: 13, weight: .medium, color: t.text)
-    let keyWidth = (words?.size.width ?? 0) + 2 * Metrics.dewAgentKeyWordsInset
-    end -= spacing + keyWidth
-    let key = CGRect(x: end, y: centred(Metrics.dewAgentKeyHeight), width: keyWidth, height: Metrics.dewAgentKeyHeight)
-    PreviewFavoriteEmboss.draw("strip.dewAgent", in: g, frame: key, fill: PreviewFavoriteEmboss.fill(dark: t.dark),
-                               cornerRadius: Metrics.dewAgentKeyCornerRadius, d: d)
-    d.ink("strip.dewAgent.words", words, in: g, center: CGPoint(x: key.midX, y: key.midY))
+    d.ink("strip.allPages", d.symbol("list.bullet", size: Metrics.topBarSymbolSize, color: t.icon),
+          in: g, center: CGPoint(x: end + button / 2, y: height / 2))
+    end -= spacing
+    pageActions(in: g, endingAt: end, y: height / 2, d, t)
+    end -= 2 * button + spacing + Self.askWidth
+    askButton("strip.dewAgent", in: g, x: end, y: height / 2, d, t)
 
     // The pills take what's between, leaving + its room.
     let (pinned, pills) = stripPills()
@@ -886,7 +898,8 @@ final class PreviewWindow: NSView {
       stripPill("strip.pill.\(i)", pill, frame: frame, in: g, d, t)
     }
     let used = x - pillsX
-    glyph("strip.newPage", "plus", at: pillsX + used + (used > 0 ? 2 : 0))
+    d.ink("strip.newPage", d.symbol("plus", size: Metrics.topBarSymbolSize, color: t.icon),
+          in: g, center: CGPoint(x: pillsX + used + (used > 0 ? 2 : 0) + button / 2, y: height / 2))
   }
 
   /// A pill of the strip (`StripPill`), its parts as the column's.
@@ -977,7 +990,7 @@ final class PreviewWindow: NSView {
     let tile = Metrics.workspaceTileSize, pitch = Metrics.workspaceTilePitch
     let middle = CGPoint(x: tile / 2, y: tile / 2)
     for (i, icon) in spec.workspaces.enumerated() {
-      let g = d.group("ws.\(i)", in: root, frame: CGRect(x: wsX, y: 47 + CGFloat(i) * pitch, width: tile, height: tile))
+      let g = d.group("ws.\(i)", in: root, frame: CGRect(x: wsX, y: 47 + bandOffset + CGFloat(i) * pitch, width: tile, height: tile))
       targets.append((part: .workspace(i), layer: g))
       if i == 0 {
         let lit = accent(t)
@@ -988,7 +1001,7 @@ final class PreviewWindow: NSView {
       d.ink("ws.\(i).icon", PreviewWorkspaceIcon.drawn(icon, size: 21, color: t.icon, d: d), in: g, center: middle)
     }
     // The rail's "+" makes room for the workspaces' badge when they're marked.
-    let plus = d.group("ws.plus", in: root, frame: CGRect(x: wsX, y: 47 + CGFloat(spec.workspaces.count) * pitch, width: tile, height: tile))
+    let plus = d.group("ws.plus", in: root, frame: CGRect(x: wsX, y: 47 + bandOffset + CGFloat(spec.workspaces.count) * pitch, width: tile, height: tile))
     targets.append((part: .workspacePlus, layer: plus))
     d.ink("ws.plus.glyph", d.symbol("plus", size: 15, weight: .medium, color: t.muted), in: plus, center: middle,
           opacity: spec.badges && spec.highlights.contains(where: \.isWorkspaces) ? 0 : 1)
@@ -1071,7 +1084,7 @@ final class PreviewWindow: NSView {
       }
       return
     }
-    let frame = CGRect(x: 69 + sx, y: 151.5, width: Self.columnWidth - 18, height: Metrics.workspaceTitleHeight)  // text-size: intro
+    let frame = CGRect(x: 69 + sx, y: 151.5 + bandOffset, width: Self.columnWidth - 18, height: Metrics.workspaceTitleHeight)  // text-size: intro
     let g = d.group("title", in: base.content, frame: frame)
     targets.append((part: .previewTitle, layer: g))
     let icon = spec.titleIcon.flatMap { PreviewWorkspaceIcon.drawn($0, size: 15, color: .labelColor, d: d) }
@@ -1191,25 +1204,13 @@ final class PreviewWindow: NSView {
     }
   }
 
-  /// The page: its card (r10, a faint shadow), its 38 pt top bar (the page's icon and title in the middle, the reader
-  /// and the link and Dew Agent at its ends, Magic's tint over it), and the site's picture or Dew's new page.
+  /// The regular page toolbar stays above the site in every onboarding preview.
   private func page(_ d: PreviewDraw, _ t: PreviewTheme) {
     let frame = pageRect
-    let width = frame.width, height = frame.height, barHeight: CGFloat = 38
-    // Design exception P4 (X16): the bar's row is centred on the lights' line (26 pt down the picture), as the app's page
-    // row and lights share one line, rather than on the band's middle (1 pt lower).
-    // With the strip at the top the bar's row is as far down the card as it is under the window's own top (the page's 9).
-    let rowMid = spec.strip == .top ? 26 - Self.pageFrame.minY : 26 - frame.minY
+    let width = frame.width, height = frame.height
+    let rowMid = barHeight / 2 - Metrics.topBarRowLift
     let g = d.group("page", in: base.content, frame: frame)
     targets.append((part: .page, layer: g))
-    // With the sidebar on the right the stoplights are over the page's bar: drawn before it (each layer stacks in the
-    // order it's drawn), they go just above it, under what's drawn over the page later.
-    if right, let lights = stoplights, lights.superlayer === g.superlayer {
-      lights.zPosition = g.zPosition + 0.5
-      // Moved only when out of place: taken out and put back, it would cut short a change running on it.
-      let layers = base.content.sublayers ?? []
-      if let page = layers.firstIndex(of: g), layers.firstIndex(of: lights) != page + 1 { base.content.insertSublayer(lights, above: g) }
-    }
     let local = CGRect(origin: .zero, size: frame.size)
     let shadow = d.group("page.shadow", in: g, frame: local)
     shadow.shadowPath = Shapes.continuous(local, radius: 10)
@@ -1225,37 +1226,43 @@ final class PreviewWindow: NSView {
 
     let bar = d.group("page.bar", in: card, frame: CGRect(x: 0, y: 0, width: width, height: barHeight))
     d.layers.color(bar, "backgroundColor", d.cg(t.pageBar))
-    let (icon, title): (SetupPreviewSpec.Icon, String) = switch spec.page {
-    case let .image(_, pageIcon, pageTitle): (pageIcon, pageTitle)
-    case .newPage: (.dew, "New Page")
-    case .adDemo: (.asset("crumb"), PreviewAdPage.pageTitle)
+    let plate = Metrics.topBarButtonMaxWidth
+    let pitch = plate + Metrics.topBarPlateGap
+    var leading = TopBar.cardInset
+    func button(_ name: String, x: CGFloat, size: CGFloat = Metrics.topBarSymbolSize) {
+      d.ink("page.bar." + name, d.symbol(name, size: size, color: t.icon), in: bar, center: CGPoint(x: x + plate / 2, y: rowMid))
     }
-    let label = d.text(title, size: 13, color: t.icon, maxWidth: width - 100 - 14 - 6)
-    let middleWidth = 14 + 6 + (label?.size.width ?? 0)
-    let middleX = (width - middleWidth) / 2
-    PreviewFavicon.draw("page.bar.icon", icon, size: 14, in: bar, origin: CGPoint(x: middleX, y: rowMid - 7), d: d)
-    if let label { d.ink("page.bar.title", label, in: bar, origin: CGPoint(x: middleX + 20, y: rowMid - label.size.height / 2)) }
-    // Past the stoplights, 19 pt after them, when they're over the bar (the sidebar on the right, the strip at the bottom).
-    let lightsEnd = TopBar.stoplightsInset + 3 * Metrics.stoplightSize + 2 * Metrics.stoplightSpacing - frame.minX
-    let afterLights = right || spec.strip == .bottom
     if let edge = spec.strip {
-      // The strip's title row: the sidebar toggle (its symbol the strip's side) at the bar's start, the link alone at its
-      // end (Ask Dew is the strip's).
-      if let toggle = d.symbol(edge.placement.toggleSymbol, size: 16, color: t.icon) {
-        d.ink("page.bar.toggle", toggle, in: bar, origin: CGPoint(x: afterLights ? lightsEnd + 19 : 16, y: rowMid - toggle.size.height / 2))
-      }
-      if let link = d.symbol("link", size: 14, color: t.icon) {
-        d.ink("page.bar.link", link, in: bar, origin: CGPoint(x: width - 16 - link.size.width, y: rowMid - link.size.height / 2))
-      }
-    } else if let reader = d.symbol("doc.plaintext", size: 15, color: t.icon) {
-      d.ink("page.bar.reader", reader, in: bar, origin: CGPoint(x: afterLights ? lightsEnd + 19 : 16, y: rowMid - reader.size.height / 2))
+      if edge == .bottom { leading = Self.lightsFrame(y: 0).maxX + TopBar.lightsGap - frame.minX }
+      button(edge.placement.toggleSymbol, x: leading)
+      leading += pitch
     }
-    if spec.strip == nil, let mark = d.symbol(DewMark.symbol, size: 15, color: t.icon) {
-      let x = width - 16 - mark.size.width
-      d.ink("page.bar.dewAgent", mark, in: bar, origin: CGPoint(x: x, y: rowMid - mark.size.height / 2))
-      // The HStack's own spacing (8) and the mark's 12 pt leading padding.
-      if let link = d.symbol("link", size: 14, color: t.icon) {
-        d.ink("page.bar.link", link, in: bar, origin: CGPoint(x: x - 12 - 8 - link.size.width, y: rowMid - link.size.height / 2))
+    for name in ["chevron.left", "chevron.right", "arrow.clockwise"] {
+      button(name, x: leading, size: name == "arrow.clockwise" ? 16 : 14)
+      leading += pitch
+    }
+    leading += TitlePill.unifiedNavGap - Metrics.topBarPlateGap
+    var trailing = width - TopBar.cardInset
+    if spec.strip == nil && !right {
+      pageActions(in: bar, endingAt: trailing, y: rowMid, d, t)
+      trailing -= 2 * pitch
+    }
+    button("puzzlepiece.extension", x: trailing - plate)
+    button("link", x: trailing - plate - pitch)
+    let (icon, address): (SetupPreviewSpec.Icon, String) = switch spec.page {
+    case let .image(asset, pageIcon, title): (pageIcon, asset == "signin-page-airbnb" ? "www.airbnb.com/s/Lisbon" : title)
+    case .newPage: (.dew, "New Page")
+    case .adDemo: (.asset("crumb"), "crumb.example/pasteis-de-nata")
+    }
+    PreviewFavicon.draw("page.bar.icon", icon, in: bar, origin: CGPoint(x: leading, y: rowMid - Metrics.faviconSize / 2), d: d)
+    leading += Metrics.faviconSize + Metrics.topBarPlateGap
+    let parts = address.split(separator: "/", maxSplits: 1)
+    let room = max(0, trailing - 2 * pitch - leading - Metrics.appMargin)
+    if let host = parts.first, let label = d.text(String(host), size: 13, weight: .medium, color: t.icon, maxWidth: room) {
+      d.ink("page.bar.title", label, in: bar, origin: CGPoint(x: leading, y: rowMid - label.size.height / 2))
+      if parts.count == 2, room > label.size.width + 12,
+         let path = d.text("/" + parts[1], size: 13, color: t.icon, maxWidth: room - label.size.width) {
+        d.ink("page.bar.path", path, in: bar, origin: CGPoint(x: leading + label.size.width, y: rowMid - path.size.height / 2), opacity: 0.7)
       }
     }
     if let tint = spec.frameTint {
@@ -1419,7 +1426,7 @@ final class PreviewWindow: NSView {
     clip.masksToBounds = true
     clip.cornerRadius = 10
     clip.cornerCurve = .continuous
-    let white = d.group("veil.white", in: clip, frame: CGRect(x: 0, y: 38, width: pageRect.width, height: pageRect.height - 38))
+    let white = d.group("veil.white", in: clip, frame: CGRect(x: 0, y: barHeight, width: pageRect.width, height: pageRect.height - barHeight))
     d.layers.color(white, "backgroundColor", d.cg(NSColor.white.withAlphaComponent(spec.pageVeil)))
   }
 
@@ -1429,11 +1436,11 @@ final class PreviewWindow: NSView {
     let root = marks.content
     for (i, highlight) in spec.highlights.enumerated() {
       let lineRoom = spec.lineRoom(for: highlight)
-      let rect = highlight.rect(row: row, lineRoom: lineRoom).offsetBy(dx: highlight.isWorkspaces && !row ? wsX - 11 : sx, dy: 0)
+      let rect = highlight.rect(row: row, lineRoom: lineRoom).offsetBy(dx: highlight.isWorkspaces && !row ? wsX - 11 : sx, dy: bandOffset)
       PreviewHighlightRing.draw("ring.\(i)", in: root, frame: rect, cornerRadius: highlight.isWorkspaces ? 12 : 14,
                                     done: spec.checkBadges, d: d)
       guard spec.badges else { continue }
-      let center = highlight.badgeCenter(row: row, lineRoom: lineRoom).applying(.init(translationX: highlight.isWorkspaces && !row ? wsX - 11 : sx, y: 0))
+      let center = highlight.badgeCenter(row: row, lineRoom: lineRoom).applying(.init(translationX: highlight.isWorkspaces && !row ? wsX - 11 : sx, y: bandOffset))
       let size = SetupPreviewSpec.Highlight.badgeSize
       let local = CGRect(x: 0, y: 0, width: size, height: size)
       let circle = CGPath(ellipseIn: local, transform: nil)
@@ -2301,7 +2308,10 @@ struct PreviewDraw {
 
   /// `Image(systemName:)` at `.font(.system(size:weight:))`.
   func symbol(_ name: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor) -> PreviewInk.Drawn? {
-    PreviewInk.symbol(name, pointSize: size, weight: weight, color: color, appearance: appearance, scale: ink)
+    if name.hasPrefix("panel."), let image = TopBarButton.panelImage(name, ink: color, appearance: appearance, scale: ink) {
+      return PreviewInk.Drawn(image: image, size: TopBarButton.panelSize, scale: ink)
+    }
+    return PreviewInk.symbol(name, pointSize: size, weight: weight, color: color, appearance: appearance, scale: ink)
   }
 }
 

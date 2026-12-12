@@ -1930,8 +1930,8 @@ extension ShellGeometry.Input {
 /// (`AppState.dewAgentChatAction`).
 @MainActor
 enum DewAgentButton {
-  private static let ask = "Ask Dew"
-  private static let close = "Close Chat"
+  static let ask = "Ask Dew"
+  static let close = "Close Chat"
   static let askSymbol = DewMark.symbol
   static let closeSymbol = DewMark.slashed
 
