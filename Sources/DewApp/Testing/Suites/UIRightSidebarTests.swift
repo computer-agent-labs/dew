@@ -386,6 +386,21 @@ extension UISuites {
       checkEvenSpacing(["focusMode", "downloads", "splitScreen"], label: "left open")
       ctx.expectEqual(symbol("splitScreen"), "panel.side.open", "left open: minus closes a side page")
       ctx.expect(handleShows(), "the left placement still has the handle between the open pages")
+      app.setBoolPreference(.addressBarInSidebar, true)
+      try await ctx.waitUntil("the docked left sidebar mirrors the split again", timeout: 4) {
+        E2EViewFrames.frame("sidebar.address.titleBar", in: w) != nil
+      }
+      await ctx.sleep(0.4)
+      try checkSplitHeader()
+      ctx.capture(w, "split-docked-left")
+      app.toggleSplitScreen()
+      try await ctx.waitUntil("closing the Side Page returns Ask Dew beside navigation", timeout: 4) {
+        guard let ask = button("dewAgent"), let back = button("back"),
+              let column = E2EViewFrames.frame("sidebar", in: w) else { return false }
+        return column.contains(ask) && column.contains(back) && abs(ask.midY - back.midY) <= 1
+      }
+      await ctx.sleep(0.4)
+      ctx.capture(w, "sidebar-after-split")
     }
 
     // In front: the drag from the right column starts from a press in the key window (the row never starts one from the
