@@ -76,8 +76,28 @@ extension UISuites {
         }
         ctx.capture(w, "sidebar-address-\(position.rawValue)")
       }
-      // Capture real resize states across widths on the right sidebar (360, 260, 225, 180 pt).
-      for width in [360, 260, 225, 180] {
+      for position in [SidebarPlacement.right, .left] {
+        app.sidebarPlacement = position
+        app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth
+        await ctx.sleep(0.4)
+        let divider = try ctx.unwrap(frame("sidebar.divider"), "resize handle")
+        let direction: CGFloat = position == .right ? 1 : -1
+        let from = NSPoint(x: divider.midX + direction * 2, y: divider.midY)
+        let to = NSPoint(x: from.x + direction * 120, y: from.y)
+        var widths: [CGFloat] = []
+        await E2EInput.drag(from: from, to: to, in: w, duration: 0.8, hz: 240, holdAtEnd: 0, easing: .linear) { _, _ in
+          if let width = app.sidebar.liveResizeWidth, widths.last != width { widths.append(width) }
+        }
+        let reversals = zip(widths, widths.dropFirst()).filter { $0 < $1 }.count
+        let fractional = widths.filter { abs($0 * w.backingScaleFactor - ($0 * w.backingScaleFactor).rounded()) > 0.001 }.count
+        ctx.log("Resize \(position.rawValue) distinct widths \(widths.count), off pixel grid \(fractional), reversals \(reversals)")
+        ctx.expect(widths.count > 1 && reversals == 0, "drag moves continuously in the requested direction")
+        try await ctx.waitUntil("release keeps the pointer's final width", timeout: 3) {
+          app.sidebar.liveResizeWidth == nil && abs(app.layout.savedLeftPanelWidth - (Metrics.sidebarDefaultWidth - 120)) <= 1
+        }
+      }
+      app.sidebarPlacement = .right
+      for width in [350, 260, 225, 180] {
         app.layout.leftPanelWidth = CGFloat(width)
         await ctx.sleep(0.35)
         let nav = try ctx.unwrap(frame("topbar.back"), "back at \(width)")
@@ -100,6 +120,9 @@ extension UISuites {
         ctx.capture(w, "sidebar-address-\(mode.rawValue)")
       }
       let area = try ctx.unwrap(frame("topbar.titleArea"), "editor")
+      await E2EInput.hover(to: CGPoint(x: area.midX, y: area.midY), in: w)
+      _ = try await ctx.visibleControl("topbar.button.link", in: w, "Copy appears on hover")
+      ctx.capture(w, "sidebar-address-hover")
       await E2EInput.click(at: CGPoint(x: area.midX, y: area.midY), in: w)
       try await ctx.waitUntil("click edits the address", timeout: 3) { c.e2eIsCommandBarOpen }
       E2ECommandDriver.system?.env.modals.dismiss()
