@@ -264,14 +264,17 @@ final class CardManager: NSView {
     let cw = newButton.frame.minX - 6 - 4
     let ch = ceil(caption.sizeThatFits(NSSize(width: cw + 4, height: .greatestFiniteMagnitude)).height)
     caption.frame = CGRect(x: 4 - 2, y: (32 - ch) / 2, width: cw + 4, height: ch)
-    card.frame = CGRect(x: 0, y: 32 + 6, width: bounds.width, height: max(0, bounds.height - 32 - 6))
+    // 10 pt under the toolbar, as on the passwords' list.
+    card.frame = CGRect(x: 0, y: 32 + 10, width: bounds.width, height: max(0, bounds.height - 32 - 10))
     cardGlass.frame = card.frame
     layoutCard()
   }
 
   private func layoutCard(animation: Animation? = nil) {
     let appearance = effectiveAppearance
-    let inner = card.bounds.insetBy(dx: 10, dy: 0)
+    // Its rows (r6) 4 pt in from the card's r10, so their corners are concentric (design rule R3); their words, and the
+    // header's, 14 pt in, as on the passwords' list and the tab strip above.
+    let inner = card.bounds.insetBy(dx: 4, dy: 0)
     // At most 400 pt and 62 % of the card, so the list keeps room in Settings' 671 pt page.
     let detailSize = min(400, floor(inner.width * 0.62))
     let detailWidth: CGFloat = detail == nil ? 0 : detailSize + 10
