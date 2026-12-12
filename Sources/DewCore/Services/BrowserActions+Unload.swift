@@ -22,10 +22,17 @@ extension BrowserActions {
   /// that workspace's main page (it goes too).
   private func leavePanes(_ page: BrowserTab) -> BrowserTab? {
     if page.isFavorite {
-      guard library.activeFavorite === page, let workspace = library.currentWorkspace else { return nil }
-      library.activeFavorite = nil
-      let under = workspace.primaryTab
-      if let under { workspace.liveState.unloadedMain = under }
+      let workspace: Workspace
+      if library.activeFavorite === page, let current = library.currentWorkspace {
+        library.activeFavorite = nil
+        workspace = current
+      } else if let shown = fx.closeFavoriteInOtherWindow(page) {
+        // Open in another window (its right-click doesn't make it the active one): it closes onto no page there too.
+        workspace = shown
+      } else {
+        return nil
+      }
+      if let under = workspace.primaryTab { workspace.liveState.unloadedMain = under }
       setPrimary(nil, in: workspace)
       settleKeyboard(in: workspace)
       return nil

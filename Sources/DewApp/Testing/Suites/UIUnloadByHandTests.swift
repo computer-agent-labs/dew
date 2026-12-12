@@ -55,7 +55,66 @@ extension UISuites {
       await d.e2eSelectTab(id: t["a"])
       _ = try await ctx.readyBrowser(d, w, t["a"])
     }
+
+    s.test("unload by hand: the favorite open in a window that isn't the active one closes onto no page there and stays unloaded",
+           timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let setup = try await openFavoriteInAnotherWindow(ctx, d, w, first, "Unload by hand, other window")
+      let (second, favorite) = (setup.window, setup.favorite)
+      let runtime = first.runtime
+
+      // Its menu's Free (unload), from a right-click there: the first window stays the active one.
+      first.actions.unloadByHand([favorite])
+      try await ctx.waitUntil("the favorite unloaded, no page shown there", timeout: 3) {
+        runtime.browser(for: favorite) == nil && second.activeFavorite == nil && second.displayedPrimaryTab == nil
+      }
+      ctx.expect(setup.workspace.primaryTab == nil, "the page under it isn't brought back")
+      ctx.expect(first.displayedPrimaryTab === setup.firstPage, "the active window still shows its page")
+      let end = Date().addingTimeInterval(1.2)
+      while Date() < end {
+        if runtime.browser(for: favorite) != nil || second.displayedPrimaryTab != nil {
+          throw E2EFailure(description: "the favorite or a page was made again in the other window")
+        }
+        await ctx.sleep(0.02)
+      }
+    }
   }
+}
+
+/// Two windows: the first on a loaded page, a second on its own workspace with a page under a favorite opened there, then
+/// the first made the active one again (a right-click on the second doesn't make it key).
+@MainActor
+private func openFavoriteInAnotherWindow(_ ctx: E2EContext, _ d: any E2EShellDriving, _ w: NSWindow, _ first: AppState,
+                                         _ name: String) async throws
+  -> (window: AppState, w2: NSWindow, favorite: BrowserTab, workspace: Workspace, firstPage: BrowserTab) {
+  let windows = try ctx.unwrap(first.services.windows, "windows")
+  UISuites.isolatePrivateFavoriteFixtures(ctx, first)
+  let before = Set(first.library.allFavorites.map(\.id))
+  ctx.onCleanup { UISuites.removeFavorites(first, except: before) }
+  let made = try await ctx.workspace(d, "\(name) B", tree: [("under", [])])
+  let other = try ctx.unwrap(first.library.workspace(withID: try ctx.unwrap(UUID(uuidString: made.ws), "id")), "workspace B")
+  let t = try await ctx.workspace(d, "\(name) A", tree: [("a", [])])
+  await d.e2eSelectTab(id: t["a"])
+  _ = try await ctx.readyBrowser(d, w, t["a"])
+  let firstPage = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(first.findTab), "page a")
+  try ctx.require(first.currentWorkspace !== other, "the first window isn't on B")
+  let second = windows.openWindow(showing: other, frame: NSRect(x: w.frame.minX + 60, y: w.frame.minY + 40, width: 900, height: 640))
+  let w2 = try ctx.unwrap(second.window, "second window")
+  ctx.onCleanup { if !second.isClosed { w2.close() } }
+  try await ctx.env.ensureForeground(w2)
+  try await ctx.waitUntil("the second window is the active one", timeout: 3) { windows.active === second }
+  await d.e2eSelectTab(id: made["under"])
+  _ = try await ctx.readyBrowser(d, w2, made["under"])
+  try ctx.require(second.actions.favoritePlacesLeft >= 1, "a free favorite place")
+  let favorite = try ctx.unwrap(second.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "92"])), "favorite")
+  try await ctx.waitUntil("the favorite opens in the second window", timeout: 10) {
+    second.activeFavorite === favorite && ctx.isDisplayed(d, w2, favorite.id.uuidString)
+  }
+  try await ctx.env.ensureForeground(w)
+  try await ctx.waitUntil("the first window is the active one", timeout: 3) { windows.active === first }
+  try ctx.require(second.activeFavorite === favorite && first.activeFavorite == nil, "the favorite is open in the second window only")
+  return (second, w2, favorite, other, firstPage)
 }
 
 /// For `seconds`, every 20 ms: the main pane shows no page, and no page of `ws` gets a browser it didn't have.
@@ -113,6 +172,36 @@ final class UIUnloadByHandCaptures: E2ESuiteProvider {
           await ctx.sleep(0.8)
           _ = ctx.capture(w, "unload-after-\(scheme.rawValue)")
         }
+      }
+      s.test("unload by hand: the favorite open in another window, before and after", timeout: 120,
+             requires: [.shellDriver, .fixtures, .captures]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+        let windows = try ctx.unwrap(first.services.windows, "windows")
+        let setup = try await openFavoriteInAnotherWindow(ctx, d, w, first, "Unload other window")
+        let (second, favorite, runtime) = (setup.window, setup.favorite, first.runtime)
+
+        // Before: the unload alone, as Free (unload) did for another window's favorite. It's made again there at once.
+        let old = runtime.browser(for: favorite)
+        windows.unload(favorite)
+        try await ctx.waitUntil("made again", timeout: 5) {
+          runtime.browser(for: favorite).map { $0 !== old } == true && second.displayedPrimaryTab === favorite
+        }
+        // Not the active window: its page's view, not the active page.
+        try await ctx.waitUntil("shown and loaded there", timeout: 20) {
+          runtime.browser(for: favorite).map { $0.view.window === setup.w2 && !$0.view.isHiddenOrHasHiddenAncestor && !$0.state.isLoading } ?? false
+        }
+        await ctx.sleep(0.5)
+        _ = ctx.capture(setup.w2, "unload-other-window-before")
+
+        // After: by hand. No page in that window.
+        first.actions.unloadByHand([favorite])
+        try await ctx.waitUntil("no page shown there", timeout: 3) {
+          runtime.browser(for: favorite) == nil && second.displayedPrimaryTab == nil
+        }
+        await ctx.sleep(0.8)
+        _ = ctx.capture(setup.w2, "unload-other-window-after")
       }
     }]
   }

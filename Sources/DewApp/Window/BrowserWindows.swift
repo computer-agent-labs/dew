@@ -681,8 +681,20 @@ extension BrowserWindows: ActionEffects {
   }
   func dismissModal() { activeEffects.dismissModal() }
   /// The window that shows the page lets go of it (`AppEffects.unload`): a page menu's Free (unload) in a window that
-  /// isn't the active one (its right-click doesn't make it key) acts there too.
-  func unload(_ tab: BrowserTab) { effects(for: tab).unload(tab) }
+  /// isn't the active one (its right-click doesn't make it key) acts there too. The window still displaying it comes
+  /// first: a favorite its window has just closed (`closeFavoriteInOtherWindow`) is no window's favorite any more.
+  func unload(_ tab: BrowserTab) {
+    let displaying = entries.first { !$0.app.isClosed && $0.app.displayedPrimaryTab === tab }?.app
+    (displaying?.effects ?? effects(for: tab)).unload(tab)
+  }
+  /// The window other than the active one with `tab` open closes it; the action leaves its workspace on no page
+  /// (`BrowserActions.unloadByHand`), and the unload that follows refreshes its panes.
+  func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? {
+    guard let app = entries.first(where: { $0.app !== active && !$0.app.isClosed && $0.app.activeFavorite === tab })?.app,
+          let workspace = app.currentWorkspace else { return nil }
+    app.activeFavorite = nil
+    return workspace
+  }
   func workspaceProfileDidChange(_ workspace: Workspace) {
     // Another window showing it closes a favorite of its old profile's set.
     validateWindows()

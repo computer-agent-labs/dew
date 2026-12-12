@@ -120,6 +120,9 @@ public protocol ActionEffects: AnyObject {
   func dismissModal()
   /// Drop the tab's engine browser (done / suspend / archive).
   func unload(_ tab: BrowserTab)
+  /// Free (unload) by hand on a favorite open in a window other than the active one (the active window's is the library's
+  /// `activeFavorite`): that window closes it, and the workspace it shows is returned. Nil when no other window has it open.
+  func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace?
   /// A workspace's Chromium profile changed (its profile, Incognito): its open pages move to the new profile
   /// (`TabRuntime.workspaceProfileDidChange`).
   func workspaceProfileDidChange(_ workspace: Workspace)
@@ -190,6 +193,7 @@ public extension ActionEffects {
   func present(confirmation: ConfirmationRequest) {}
   func dismissModal() {}
   func unload(_ tab: BrowserTab) {}
+  func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? { nil }
   func workspaceProfileDidChange(_ workspace: Workspace) {}
   func deleteProfileData(_ profile: ProfileKind) {}
   func offerLinkRuleMove(to workspace: Workspace) {}
@@ -226,6 +230,7 @@ final class UndoMutedEffects: ActionEffects {
   func present(confirmation: ConfirmationRequest) { base.present(confirmation: confirmation) }
   func dismissModal() { base.dismissModal() }
   func unload(_ tab: BrowserTab) { base.unload(tab) }
+  func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? { base.closeFavoriteInOtherWindow(tab) }
   func workspaceProfileDidChange(_ workspace: Workspace) { base.workspaceProfileDidChange(workspace) }
   func deleteProfileData(_ profile: ProfileKind) { base.deleteProfileData(profile) }
   func offerLinkRuleMove(to workspace: Workspace) { base.offerLinkRuleMove(to: workspace) }
@@ -316,6 +321,12 @@ public final class RecordingEffects: ActionEffects {
   }
   public func present(confirmation: ConfirmationRequest) { confirmations.append(confirmation) }
   public func unload(_ tab: BrowserTab) { unloaded.append(tab) }
+  /// The favorites open in windows other than the active one, with the workspace each window shows.
+  public var otherWindowsFavorites: [(favorite: BrowserTab, workspace: Workspace)] = []
+  public func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? {
+    guard let index = otherWindowsFavorites.firstIndex(where: { $0.favorite === tab }) else { return nil }
+    return otherWindowsFavorites.remove(at: index).workspace
+  }
   public func workspaceProfileDidChange(_ workspace: Workspace) { profileChanges.append(workspace) }
   public func deleteProfileData(_ profile: ProfileKind) { deletedProfileData.append(profile) }
   public var onSetSplitScreen: (@MainActor (Bool) -> Void)?

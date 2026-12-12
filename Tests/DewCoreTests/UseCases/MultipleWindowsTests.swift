@@ -235,6 +235,25 @@ final class MultipleWindowsTests: XCTestCase {
     XCTAssertNil(b.secondaryTab, "Side let go of the pair's page in that window too")
     XCTAssertTrue(effects.unloaded.contains { $0 === main } && effects.unloaded.contains { $0 === side })
   }
+
+  /// The favorite open in another window (the library holds only the active window's): Free (unload) closes it there
+  /// onto no page, as in the active window, and the active window's own favorite stays open.
+  func testUnloadingTheFavoriteOpenInAnotherWindowShowsNoPageThere() {
+    let under = Fixture.tab("https://example.com/under", in: b)
+    b.primaryTab = under
+    let mail = BrowserTab(url: URL(string: "https://mail.example/"), title: "Mail")
+    let notes = BrowserTab(url: URL(string: "https://notes.example/"), title: "Notes")
+    library.insertFavorite(mail, in: .shared)
+    library.insertFavorite(notes, in: .shared)
+    library.activeFavorite = notes
+    effects.otherWindowsFavorites = [(mail, b)]
+    actions.unloadByHand([mail])
+    XCTAssertTrue(effects.otherWindowsFavorites.isEmpty, "B's window closed its favorite")
+    XCTAssertNil(b.primaryTab, "the page under it isn't brought back")
+    XCTAssertTrue(b.liveState.unloadedMain === under)
+    XCTAssertTrue(library.activeFavorite === notes, "the active window's favorite stays open")
+    XCTAssertTrue(effects.unloaded.contains { $0 === mail })
+  }
 }
 
 /// Which workspace is current when the split screen opens or closes.
