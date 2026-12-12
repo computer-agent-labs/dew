@@ -130,6 +130,27 @@ enum SetupFixtureHome {
     }
   }
 
+  /// Channels and forks beside the Chrome and Arc of `home` (`setupmorebrowsers`, `importmorebrowsers`): Chrome's
+  /// profile in Chrome Beta's, Chromium's, Edge Canary's, Opera GX's and Vivaldi Snapshot's folders, and a Firefox-style
+  /// profile in LibreWolf's, Waterfox's and Floorp's. By path, so a build that doesn't know
+  /// them reads the same home.
+  static func addMoreBrowsers(to home: URL) throws {
+    let fm = FileManager.default
+    let support = home.appendingPathComponent("Library/Application Support")
+    let chrome = support.appendingPathComponent("Google/Chrome")
+    for folder in ["Google/Chrome Beta", "Chromium", "Microsoft Edge Canary", "com.operasoftware.OperaGX", "Vivaldi Snapshot"] {
+      try fm.copyItem(at: chrome, to: support.appendingPathComponent(folder))
+    }
+    for folder in ["librewolf", "Waterfox", "Floorp"] {
+      let root = support.appendingPathComponent(folder)
+      let profile = root.appendingPathComponent("Profiles/fixture.default-release")
+      try fm.createDirectory(at: profile, withIntermediateDirectories: true)
+      try "[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/fixture.default-release\nDefault=1\n"
+        .write(to: root.appendingPathComponent("profiles.ini"), atomically: true, encoding: .utf8)
+      try Data().write(to: profile.appendingPathComponent("places.sqlite"))
+    }
+  }
+
   /// An Ardia in `home` (`setupardia`): Chrome's profile as its engine's `Default`, and its own `session.json` (as
   /// Ardia 0.2.48 writes it) with two profiles on that data. Personal 🌿: four Top Apps, Figma, Linear and Notion pinned,
   /// a pinned Reading group, two open tabs. Work 💼 (sharing Personal's data and Top Apps): Linear pinned, a split view.

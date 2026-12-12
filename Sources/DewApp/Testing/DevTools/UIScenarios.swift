@@ -361,7 +361,7 @@ enum UIScenarios {
       stripfolder, stripallpages, fullscreenmenubar,
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
-      peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, importpasswords, importpasswordsdark,
+      peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importmorebrowsers, setupmorebrowsers, importoptions, importoptionsdark, importoptionschrome, importempty, importpasswords, importpasswordsdark,
       importpasswordschrome, importpasswordschromedark, importpasswordssigmaos, importpasswordssigmaosdark, importpasswordssigmaoszero, renamemodal, listmodal, lockedurl,
       guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
       guideindew, guiderelaunch, guideclosed, guidedark, signin, signindark, dewmark, dewmarkdark, dewmarkoverview, dewmarkoverviewdark, dewmarklive, dewmarkloading, dewmarksearch, dewmarksearchdark,
@@ -1140,6 +1140,8 @@ enum UIScenarios {
         await SetupSnapshots.runImportWaiting(app: app, window: window, name: rawValue)
       case .migrationmodal:
         await SetupSnapshots.runMigrationModal(app: app, window: window)
+      case .setupmorebrowsers, .importmorebrowsers:
+        await SetupSnapshots.runMoreBrowsers(app: app, window: window, inSetup: self == .setupmorebrowsers)
       case .emptyworkspace:
         app.actions.createWorkspace(title: "Empty", icon: "🌱", goTo: true)
         try? await Task.sleep(for: .milliseconds(600))  // the wallpaper cross-fade (0.3 s)
@@ -2586,7 +2588,8 @@ enum UIScenarios {
         let v = app.displayedPrimaryTab.flatMap { app.runtime.browser(for: $0)?.view }
         let log = "afterEsc fullscreenTab=\(!app.htmlFullscreenTabs.isEmpty) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
         if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
-      case .onboarding, .setup, .setupapps, .setupardia, .setupdia, .setupsigmaos, .setupprofiles, .setupblocker, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting, .migrationmodal:
+      case .onboarding, .setup, .setupapps, .setupardia, .setupdia, .setupsigmaos, .setupprofiles, .setupblocker, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting, .migrationmodal,
+           .setupmorebrowsers, .importmorebrowsers:
         app.onboarding = nil
         app.commandSystem?.importer?.dismiss()
         SetupSnapshots.undo()

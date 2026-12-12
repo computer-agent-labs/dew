@@ -17,9 +17,10 @@ enum SetupSnapshots {
   /// A setup on a throwaway state folder, the app's importer reading `SetupFixtureHome` (Arc and Chrome, with a scripted
   /// Keychain), nothing of the Mac touched.
   static func makeSystem(app: AppState, ardia: Bool = false, dia: Bool = false, sigmaOS: Bool = false,
-                         uBlockOriginLite: Bool = false) -> OnboardingSystem? {
+                         uBlockOriginLite: Bool = false, moreBrowsers: Bool = false) -> OnboardingSystem? {
     guard let commands = app.commandSystem, let importer = (NSApp.delegate as? AppDelegate)?.importer else { return nil }
     if restore == nil, let home = try? SetupFixtureHome.make() {
+      if moreBrowsers { try? SetupFixtureHome.addMoreBrowsers(to: home) }
       if ardia { try? SetupFixtureHome.addArdia(to: home) }
       if dia { try? SetupFixtureHome.addDia(to: home) }
       if sigmaOS { try? SetupFixtureHome.addSigmaOS(to: home) }
@@ -385,6 +386,84 @@ enum SetupSnapshots {
       try? await Task.sleep(for: .milliseconds(1100))
       WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent("\(name)-\(suffix).png"))
     }
+  }
+
+  /// A Mac with channels and forks too (`SetupFixtureHome.addMoreBrowsers`), light, every browser shown: setup's import
+  /// step (`setupmorebrowsers`) or the import window's list (`importmorebrowsers`), the scenario's own capture. Dew's
+  /// copies of the icons, so the shot doesn't depend on what the Mac has installed.
+  static func runMoreBrowsers(app: AppState, window: NSWindow, inSetup: Bool) async {
+    guard let importer = (NSApp.delegate as? AppDelegate)?.importer else { return }
+    let scheme = app.preferences.colorScheme, usesAppIcons = importer.usesAppIcons
+    importer.usesAppIcons = false
+    NSApp.appearance = NSAppearance(named: .aqua)
+    if inSetup {
+      app.colorScheme = .magic
+      guard let system = makeSystem(app: app, moreBrowsers: true) else { return }
+      app.onboarding = system
+      await until { !system.sources.isEmpty }
+      system.showsAllSources = true
+    } else if restore == nil, let home = try? SetupFixtureHome.make() {
+      try? SetupFixtureHome.addMoreBrowsers(to: home)
+      let locator = importer.locator, keys = importer.keyProvider
+      importer.locator = BrowserImportLocator(homeDirectory: home)
+      importer.keyProvider = E2EScriptedKeychain(answers: Array(repeating: FixtureChromeHome.safeStoragePassword, count: 8))
+      restore = {
+        importer.locator = locator
+        importer.keyProvider = keys
+        try? FileManager.default.removeItem(at: home)
+      }
+      app.preferences.colorScheme = .light
+      app.updatePalette()
+      importer.presentImport()
+      await until { importer.currentFlow?.browsers.isEmpty == false }
+      try? await Task.sleep(for: .milliseconds(1200))
+      _ = setupButton("import.moreBrowsers", in: window.contentView)?.accessibilityPerformPress()
+    }
+    let undoMore = restore
+    restore = {
+      undoMore?()
+      importer.usesAppIcons = usesAppIcons
+      app.preferences.colorScheme = scheme
+      app.updatePalette()
+    }
+    try? await Task.sleep(for: .milliseconds(1200))
+    await pageThrough(rowsTagged: inSetup ? "setup.source." : "import.row.", name: inSetup ? "setupmorebrowsers" : "importmorebrowsers",
+                      window: window)
+  }
+
+  /// The rest of a list that scrolls, a page at a time (`<name>-page2.png`, `-page3.png` …), then back at its top for
+  /// the scenario's own capture. Nothing when it doesn't scroll.
+  private static func pageThrough(rowsTagged prefix: String, name: String, window: NSWindow) async {
+    func row(in view: NSView) -> NSView? {
+      if let button = view as? SetupButton, button.focusKey?.hasPrefix(prefix) == true { return button }
+      return view.subviews.lazy.compactMap { row(in: $0) }.first
+    }
+    guard let content = window.contentView, let scroll = row(in: content)?.enclosingScrollView,
+          let document = scroll.documentView else { return }
+    let clip = scroll.contentView
+    let page = clip.bounds.height, end = max(0, document.frame.height - page)
+    guard end > 1 else { return }
+    // A flipped document scrolls down from 0; an unflipped one from its top, `end`.
+    func show(_ offset: CGFloat) async {
+      clip.scroll(to: NSPoint(x: 0, y: document.isFlipped ? offset : end - offset))
+      scroll.reflectScrolledClipView(clip)
+      try? await Task.sleep(for: .milliseconds(700))
+    }
+    var offset: CGFloat = 0, number = 2
+    while offset < end {
+      offset = min(end, offset + page - 24)
+      await show(offset)
+      WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent("\(name)-page\(number).png"))
+      number += 1
+    }
+    await show(0)
+  }
+
+  /// The setup button tagged `key` under `view` (`ViewAnchors.tag` keeps it as `focusKey` in every build).
+  private static func setupButton(_ key: String, in view: NSView?) -> SetupButton? {
+    guard let view else { return nil }
+    if let button = view as? SetupButton, button.focusKey == key { return button }
+    return view.subviews.lazy.compactMap { setupButton(key, in: $0) }.first
   }
 
   /// The redesigned in-app migration modal across every state in Light and Dark:
