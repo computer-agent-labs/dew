@@ -195,6 +195,114 @@ final class DewRecoveryCodeSuites: E2ESuiteProvider {
         } catch {}
         secondWindow.close()
       }
+
+      // Reset account with a new key, start to end: the key is made here and named in the reset, so the server writes it
+      // into the new epoch with it; this Mac's nudge then asks for the new key's code. Then another Mac's reset with a new
+      // key: this Mac is asked in at once (the page, its card, Settings), not left waiting with nothing shown. Light only.
+      s.test("Reset account with a new key: the key goes with the reset, the nudge for its code; another Mac's asks this one in",
+             timeout: 150, requires: [.fixtures, .shellDriver]) { ctx in
+        try DewSyncSuites.refusePrivateRun(ctx)
+        try await E2EDew.resetMock(ctx)
+        let (_, w) = try await ctx.shell()
+        try await PixelScreen.moveToTwoX(w, ctx)
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let backend = try E2EDew.backend(ctx)
+        let sync = try ctx.unwrap(backend.sync, "cloud sync")
+        let live = try ctx.unwrap(app.liveSync, "live sync")
+        let email = "reset-new-key@example.com"
+        try await E2EDew.signIn(ctx, email: email)
+        let savedAutoSync = sync.autoSync
+        LiveKeyRequests.forgetCounts(in: app.defaults)
+        RecoveryCodeNudge.forget(live: live, defaults: app.defaults)
+        let modals = try ctx.unwrap(app.commandSystem?.env.modals, "modals")
+        ctx.onCleanup {
+          modals.dismiss()
+          live.sealsHistory = false
+          sync.setAutoSync(savedAutoSync, showNotification: false)
+          LiveKeyRequests.forgetCounts(in: app.defaults)
+          RecoveryCodeNudge.forget(live: live, defaults: app.defaults)
+          for tab in app.library.allTabs where tab.isRecoveryCodePage { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
+        }
+        @MainActor func click(_ id: String) async throws {
+          let f = try await ctx.visibleControl(id, in: w, id)
+          await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+        }
+        @MainActor func shoot(_ name: String) async {
+          await ctx.sleep(0.5)
+          ctx.capture(w, "reset-new-key-" + name)
+        }
+        func accountKey() async throws -> JSONValue? {
+          (try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? [])
+            .first { $0["collection"].string == "synckey" && $0["id"].string == "account" }
+        }
+
+        // An encrypted account, its recovery code made.
+        live.sealsHistory = true
+        sync.setAutoSync([.session], showNotification: false)
+        try await ctx.waitUntil("the account's key, confirmed", timeout: 30) { live.hasHistoryKey && live.canMakeRecoveryCode }
+        let oldKey = try ctx.unwrap(live.accountKeyID, "the key")
+        let kept = await live.keepRecoveryCode(RecoveryCode.generate())
+        ctx.expect(kept, "a recovery code for it")
+        try await ctx.waitUntil("its code saved", timeout: 30) { live.recoveryMade != nil }
+        let accountID = try ctx.unwrap(sync.currentAccountID, "the account")
+        ctx.onCleanup { app.defaults.removeObject(forKey: AppServices.joinPageOpenedKey(accountID)) }
+
+        // 1. Settings › Account: Reset account.
+        modals.present(.accountPreferences(.account))
+        _ = try await ctx.visibleControl("account.reset", in: w, "Reset account", scrollingIn: "preferences.account.list")
+        await shoot("1-settings")
+        modals.dismiss()
+        // 2. Its dialog, "Also make a new key" on.
+        app.askResetAccount()
+        try await click("reset.newKey")
+        try await ctx.waitUntil("the switch on, with its cost", timeout: 5) {
+          if case .sensitiveOperation(let op)? = modals.modal { return op.option?.isOn == true } else { return false }
+        }
+        await shoot("2-dialog")
+        // 3. Reset account, as its button does (the dialog goes, then the reset).
+        modals.dismiss()
+        app.resetDewAccount(newKey: true)
+        try await ctx.waitUntil("the new key went with the reset", timeout: 30) {
+          guard let row = try await accountKey() else { return false }
+          return row["fields"]["keyId"].string != oldKey && row["device"].string == "dew-reset"
+        }
+        await shoot("3-reset")
+        try await ctx.waitUntil("this Mac seals with it", timeout: 30) {
+          await live.syncNow()
+          return live.accountKeyID != oldKey && live.hasHistoryKey && live.canMakeRecoveryCode
+        }
+        ctx.expect(live.recoveryMade == nil, "no code for the new key yet")
+        // 4. The nudge for the new key's code, and Settings' row.
+        _ = try await ctx.visibleControl("sidebar.recoveryNudge", in: w, "the nudge for the new key's code")
+        await shoot("4-nudge")
+        modals.present(.accountPreferences(.account))
+        _ = try await ctx.visibleControl("preferences.sync.recoveryCode", in: w, "Recovery code: Not made yet",
+                                         scrollingIn: "preferences.account.list")
+        await shoot("5-settings-code-row")
+        modals.dismiss()
+
+        // 5. Another Mac's Reset account with a new key (named in its reset, as this one's was): this Mac is asked in.
+        let token = try ctx.unwrap(backend.account.token, "the session")
+        let theirs = SyncKey.random(account: accountID.uuidString)
+        try await backend.api.clearSync(sealing: true, key: .new(keyID: theirs.id, made: Date().timeIntervalSince1970 * 1000), token: token)
+        try await ctx.waitUntil("asked in", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          return live.needsHistoryKey && live.accountKeyID == theirs.id
+        }
+        try await ctx.waitUntil("the page opened by itself", timeout: 10) { DewCommands.showsRecoveryCode(app) }
+        _ = try await ctx.visibleControl("recovery.joinLine", in: w, "the approve step leads")
+        await shoot("6-other-mac-page")
+        for tab in app.library.allTabs where tab.isRecoveryCodePage { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
+        try await ctx.waitUntil("the page closed", timeout: 3) { !DewCommands.showsRecoveryCode(app) }
+        // Its Needs you card (drawn with Dew in front).
+        let card = "needsYou.card.\(NeedsYou.keyAskID(live.keyRequests.ask))"
+        if (try? await ctx.visibleControl(card, in: w, "this Mac's own card")) != nil { await shoot("7-other-mac-card") }
+        modals.present(.accountPreferences(.account))
+        _ = try await ctx.visibleControl("preferences.button.sync.openJoin", in: w, "Waiting for your other Mac, with Open",
+                                         scrollingIn: "preferences.account.list")
+        await shoot("8-other-mac-settings")
+        modals.dismiss()
+      }
     }]
   }
 }

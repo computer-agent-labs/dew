@@ -103,6 +103,12 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     get { lock.withLock { _offline } }
     set { lock.withLock { _offline = newValue } }
   }
+  /// Reset account is applied, but its answer never reaches the Mac (a timeout or a dropped connection).
+  var loseResetAnswer: Bool {
+    get { lock.withLock { _loseResetAnswer } }
+    set { lock.withLock { _loseResetAnswer = newValue } }
+  }
+  private var _loseResetAnswer = false
   /// The records API refuses the token (401), as for an expired session; `GET /v1/me` still answers.
   var refusesRecords: Bool {
     get { lock.withLock { _refusesRecords } }
@@ -142,7 +148,29 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   func row(_ collection: String, _ id: String) -> Row? { lock.withLock { rows["\(collection)/\(id)"] } }
 
   /// "Reset account": a new epoch, no records. A sealed account stays sealed, its new epoch waiting for a key.
-  func reset() { lock.withLock { _epoch += 1; rows = [:] } }
+  /// Reset account (`DELETE /v1/sync`), as `sync.ts`'s: a new epoch; on a sealed account the key it names goes in with it
+  /// (`keep`: the account's key and its recovery wrap carried over; `key`: a new key's id).
+  /// A reset naming neither (an older build's, or a test's own) leaves the epoch waiting for a Mac to send its key.
+  func reset(_ body: [String: Any] = [:]) {
+    lock.withLock {
+      let account = rows["synckey/account"], wrap = rows["synckey/recovery"]
+      _epoch += 1
+      rows = [:]
+      guard sealedAccount else { return }
+      let now = Date().timeIntervalSince1970 * 1000
+      func put(_ id: String, _ fields: [String: Any], device: String) {
+        seq += 1
+        rows["synckey/\(id)"] = Row(collection: "synckey", id: id, seq: seq, device: device, fields: fields,
+                                    times: fields.mapValues { _ in now })
+      }
+      if let keep = body["keep"] as? String, let account, account.deletedAt == nil, account.fields["keyId"] as? String == keep {
+        put("account", ["keyId": keep, "made": account.fields["made"] ?? now, "migrated": now], device: account.device)
+        if let wrap, wrap.deletedAt == nil, wrap.fields["keyId"] as? String == keep { put("recovery", wrap.fields, device: wrap.device) }
+      } else if let key = body["key"] as? [String: Any], let id = key["keyId"] as? String {
+        put("account", ["keyId": id, "made": key["made"] ?? now, "migrated": now], device: "dew-reset")
+      }
+    }
+  }
 
   /// The most changes one push carried (the server takes at most 500).
   var mostChangesPushed: Int { lock.withLock { _mostChangesPushed } }
@@ -316,7 +344,8 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
                      "olderMacs": _olderMacs.sorted(by: >).map { ["lastSynced": $0] }])
       }
     case ("DELETE", "/v1/sync"):
-      reset()
+      reset(body)
+      if loseResetAnswer { throw URLError(.timedOut) }
       return json([:], 204)
     case ("GET", "/v1/sync/records"):
       if lock.withLock({ () -> Bool in

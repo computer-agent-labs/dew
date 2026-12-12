@@ -1121,7 +1121,9 @@ public final class LiveSyncService: LiveSyncTap {
         }
         keyRequests.reset()
         mirrorKeys()
+        // This Mac's history goes up again into the new epoch (sealed, once it can: `holdsSealed`).
         try? await history?.markAllUnsynced()
+        visitsPending = true
         guard same() else { return }
         try await exchange(token: token, same: same)
       }
@@ -1897,7 +1899,8 @@ public final class LiveSyncService: LiveSyncTap {
   /// A sealed account stays sealed and keeps its key: this Mac sends the same
   /// key and recovery wrap into the new epoch, and the other Macs carry on with no approval. `newKey`, or a Mac without
   /// the account's key: a new key, which every other device is let in to again (Allow or the new recovery code).
-  public func resettingAccount(done: Bool = true, newKey: Bool = false) {
+  /// `made`: the new key this Mac made for the reset (`resetAccount`), kept across the epoch change as the new epoch's.
+  public func resettingAccount(done: Bool = true, newKey: Bool = false, made: SyncKey? = nil) {
     resetMarks += 1
     if let ledger {
       let sealed = resetKeepsKey != nil
@@ -1908,6 +1911,10 @@ public final class LiveSyncService: LiveSyncTap {
         if done, sealed { state.historyKeys.wantsKey = true }
         if !done { state.historyKeys.wantsKey = false }
         state.historyKeys.kept = keeps
+        if done, let made {
+          state.historyKeys.kept = made.id
+          state.historyKeys.making = made.id
+        }
         return []
       }
       writeState()
@@ -2540,6 +2547,18 @@ public final class LiveSyncService: LiveSyncTap {
     let saving = !saved && keys.keyID != nil && keys.recoveryKeyID == keys.keyID && keys.recoveryWrapped != nil
     if recoverySaving != saving { recoverySaving = saving }
     defer { noteConfirmed() }
+    // A key set aside here that the account names (a Reset account with a new key that never reached the server: the old
+    // key was set aside for it) is this Mac's again.
+    if let keyID = keys.keyID, historyKey?.id != keyID, let accountID, let keyStore,
+       let aside = try? keyStore.loadAside(account: accountID.uuidString, keyID: keyID) {
+      if let historyKey { setAside(historyKey, account: accountID) }
+      do {
+        try keyStore.save(aside, account: accountID.uuidString)
+      } catch {
+        FlightJournal.shared.note(.syncError, note: "keychain save")
+      }
+      historyKey = aside
+    }
     // A key kept here that isn't the account's (it started over on another Mac) is set aside, not deleted: if the
     // server named another key by mistake, it isn't lost.
     if let historyKey, let keyID = keys.keyID, historyKey.id != keyID, let accountID {
@@ -2888,12 +2907,52 @@ public final class LiveSyncService: LiveSyncTap {
   /// Reset account (Settings, the command bar, the recovery code page): the synced data is deleted (a new epoch) and
   /// every Mac joins again. A sealed account keeps its key unless `newKey` or this Mac has none (`resettingAccount`).
   /// Whatever a Mac still has goes up again.
+  ///
+  /// A sealed account's reset names the new epoch's key, which the server writes with it, so the account never waits for
+  /// this Mac to send it (it may quit, or turn sync off, first): a plain one the key it keeps; one with a new key (`newKey`,
+  /// or a Mac without the account's) a key made here first. Its recovery code is made afterwards, as for any key. The old
+  /// key is set aside meanwhile. If the reset fails here, the old key is this Mac's again and the new one is set aside in
+  /// turn: a lost answer can follow a reset the server applied, and the key the account names next is the one kept
+  /// (`mirrorKeys`).
   public func resetAccount(newKey: Bool) async throws {
     guard let token = account.token else { throw DewAPIError.notSignedIn }
-    resettingAccount(newKey: newKey)
+    let keeps = resetKeepsKey == true && !newKey ? historyKey?.id : nil
+    var naming = keeps.map { DewAPIClient.ResetKey.keep(keyID: $0) }
+    var made: SyncKey?
+    let previous = historyKey
+    if resetKeepsKey != nil, keeps == nil, let accountID, let keyStore {
+      let key = SyncKey.random(account: accountID.uuidString)
+      // Kept before the reset goes: a quit while it's on its way leaves this Mac with the key the server may have taken.
+      if let previous { try keyStore.setAside(previous, account: accountID.uuidString) }
+      do {
+        try keyStore.save(key, account: accountID.uuidString)
+      } catch {
+        if let previous { try? keyStore.save(previous, account: accountID.uuidString) }
+        throw error
+      }
+      historyKey = key
+      keyMadeHere = key.id
+      made = key
+      naming = .new(keyID: key.id, made: nowMS)
+    }
+    resettingAccount(newKey: newKey, made: made)
     do {
-      try await api.clearSync(sealing: true, token: token)
+      try await api.clearSync(sealing: true, key: naming, token: token)
     } catch {
+      // No answer that the reset happened, which isn't an answer that it didn't: a timeout, a dropped connection or an
+      // error from in front of the server can follow a reset the server applied, naming the new key. The old key is this
+      // Mac's again, and the new one is set aside, so whichever key the account names next is this Mac's (`mirrorKeys`).
+      if let made, let accountID {
+        // Before the old key goes back: setting a key aside also drops it as the account's.
+        try? keyStore?.setAside(made, account: accountID.uuidString)
+        if let previous { try? keyStore?.save(previous, account: accountID.uuidString) } else { keyStore?.delete(account: accountID.uuidString) }
+        historyKey = previous
+        keyMadeHere = nil
+        ledger?.mutate { state -> Set<String> in
+          state.historyKeys.making = nil
+          return []
+        }
+      }
       resettingAccount(done: false)
       throw error
     }

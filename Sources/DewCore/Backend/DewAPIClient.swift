@@ -100,10 +100,29 @@ public struct DewAPIClient: Sendable {
 
   /// `DELETE /v1/sync` (Reset account: every synced record goes).
   /// `sealing`: the caller seals (the Mac), so it may reset a sealed account; without it a sealed account answers 426.
-  public func clearSync(sealing: Bool = false, token: String) async throws {
+  public func clearSync(sealing: Bool = false, key: ResetKey? = nil, token: String) async throws {
     var r = request("DELETE", "/v1/sync", token: token)
     if sealing { r.setValue("1", forHTTPHeaderField: DewAPIClient.sealingHeader) }
+    if let key {
+      r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      r.httpBody = try JSONSerialization.data(withJSONObject: key.body)
+    }
     _ = try await send(r)
+  }
+
+  /// The key a sealed account's Reset account names, which the server writes into the new epoch with it, so the account
+  /// never waits for this Mac to send it: the account's key it keeps (its recovery wrap carried over too), or a new key's
+  /// id. Never a key itself.
+  public enum ResetKey: Sendable, Equatable {
+    case keep(keyID: String)
+    case new(keyID: String, made: Double)
+
+    var body: [String: Any] {
+      switch self {
+      case .keep(let id): return ["keep": id]
+      case .new(let id, let made): return ["key": ["keyId": id, "made": made]]
+      }
+    }
   }
 
   // MARK: Plumbing

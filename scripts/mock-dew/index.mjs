@@ -137,7 +137,7 @@ export function createDewMock(helpers) {
     let body = null;
     // A report's recording (`/__mock/upload/…`, the stand-in for Convex's upload URL) can be 100 MB.
     const bodyLimit = path.startsWith('/__mock/upload/') ? 128 * 1024 * 1024 : 64 * 1024 * 1024;
-    if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') body = await helpers.readBody(req, bodyLimit, true);
+    if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') body = await helpers.readBody(req, bodyLimit, true);
     const entry = {method: req.method, path, time: Date.now(), headers: {
       authorization: req.headers.authorization || null, contentType: req.headers['content-type'] || null,
       accept: req.headers.accept || null, ifNoneMatch: req.headers['if-none-match'] || null,

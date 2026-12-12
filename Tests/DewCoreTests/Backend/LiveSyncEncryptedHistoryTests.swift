@@ -413,17 +413,19 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertNotNil(b.workspace("Sealed later"), "A's sealed workspace came once the download went through")
   }
 
-  /// Just after A's Reset account (the key kept), before A has sent the key into the new epoch, a new Mac signs in to
-  /// the account, switched on for encrypted sync. It doesn't make a key of its own: its join waits for A's, and A's
-  /// key (with its recovery code and version history) stays the account's.
+  /// Just after A's Reset account (the key kept) from a build whose reset names no key, before A has sent the key into
+  /// the new epoch, a new Mac signs in to the account, switched on for encrypted sync. It doesn't make a key of its own:
+  /// its join waits for A's, and A's key (with its recovery code and version history) stays the account's.
   func testANewMacJoiningJustAfterAResetWaitsForTheKeyRatherThanMakingOne() async throws {
     server.sealsAccount = true
     Fixture.workspace("A's", in: a.library)
     try await a.start()
     try await rounds(a)
     let key = try XCTUnwrap(a.live.accountKeyID)
-    // A's Reset account goes through; its pushes after it don't (it went offline).
-    try await a.live.resetAccount(newKey: false)
+    // A's Reset account goes through, naming no key (an older build's: the epoch waits for one); its pushes after it
+    // don't (it went offline).
+    a.live.resettingAccount()
+    server.reset()
     server.beforePushChanges = { device, _ in if device == "mac-a" { throw URLError(.networkConnectionLost) } }
     try await rounds(a, 1)
     XCTAssertNil(server.row(LiveSyncRecords.syncKey, "account"), "the new epoch has no key yet")
@@ -1066,6 +1068,38 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertEqual(server.readableSealedValues(), [])
   }
 
+  /// A plain Reset account names the key it keeps, and the server carries it (and its recovery wrap) into the new epoch
+  /// with the reset: the other Macs carry on in it with no approval even if the Mac that reset never syncs again (it
+  /// quit, or turned sync off), rather than holding their sealed changes until it does.
+  func testAPlainResetsKeyIsTheNewEpochsEvenIfItsMacNeverSyncsAgain() async throws {
+    try await a.start()
+    try await rounds(a)
+    let code = RecoveryCode.generate()
+    _ = await a.live.keepRecoveryCode(code)
+    try await rounds(a)
+    try await b.start()
+    try await rounds(b, 1)
+    _ = await b.live.useRecoveryCode(code.text)
+    try await rounds(b)
+    let old = try XCTUnwrap(a.live.accountKeyID)
+
+    try await a.live.resetAccount(newKey: false)
+    // A never syncs again.
+    XCTAssertEqual(server.epoch, 1)
+    XCTAssertEqual(server.row(LiveSyncRecords.syncKey, "account")?.fields["keyId"] as? String, old, "the kept key, with the reset")
+    let wrapped = try XCTUnwrap(server.row(LiveSyncRecords.syncKey, "recovery")?.fields["wrapped"] as? String, "and its recovery wrap")
+    XCTAssertEqual(code.unwrap(wrapped, keyID: old, account: account)?.id, old)
+    Fixture.workspace("B's after", in: b.library)
+    try await rounds(b)
+    XCTAssertFalse(b.live.needsHistoryKey, "B carries on: no approval")
+    XCTAssertEqual(try keysB.load(account: account)?.id, old)
+    XCTAssertTrue(server.rows(SyncJoin.collection).isEmpty, "nobody asked")
+    let after = server.rows(LiveSyncRecords.workspace)
+    XCTAssertFalse(after.isEmpty, "B's workspaces went up into the new epoch")
+    XCTAssertTrue(after.allSatisfy { self.isSealed($0.fields["title"]) })
+    XCTAssertEqual(server.readableSealedValues(), [])
+  }
+
   /// Version history's restore answer carries a now-private workspace's pages, folders and dividers as the version has
   /// them: sealed. The Mac restoring opens them before adding them back; one without the key adds none (never sealed text).
   func testARestoresAddBackOpensSealedPagesAndAMacWithoutTheKeyAddsNone() async throws {
@@ -1506,6 +1540,109 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertNil(try keysB.load(account: account), "and B doesn't use it")
     let oldCode = await b.live.useRecoveryCode(code.text)
     XCTAssertEqual(oldCode, .noCode, "the old code doesn't open the new key")
+  }
+
+  /// Reset account with a new key makes it here before the reset goes, and names it there (its id, never the key): the
+  /// server writes it into the new epoch with the reset. So the other Macs find a key they don't have and are asked in
+  /// even if the Mac that reset never syncs again, rather than holding their sealed changes, showing nothing, for good.
+  /// Its recovery code is made afterwards, when that Mac is back, as for any key.
+  func testANewKeysResetNamesItSoTheOthersAreAskedInEvenIfItsMacNeverSyncsAgain() async throws {
+    try await a.start()
+    try await rounds(a)
+    let code = RecoveryCode.generate()
+    _ = await a.live.keepRecoveryCode(code)
+    try await b.start()
+    try await rounds(b, 1)
+    _ = await b.live.useRecoveryCode(code.text)
+    try await rounds(b)
+    let old = try XCTUnwrap(a.live.accountKeyID)
+
+    try await a.live.resetAccount(newKey: true)
+    // A doesn't sync again yet.
+    let new = try XCTUnwrap(keysA.load(account: account), "the new key, kept here")
+    XCTAssertNotEqual(new.id, old)
+    XCTAssertEqual(try keysA.loadAside(account: account, keyID: old)?.id, old, "the old one set aside")
+    XCTAssertEqual(server.row(LiveSyncRecords.syncKey, "account")?.fields["keyId"] as? String, new.id, "the new key, with the reset")
+    XCTAssertNil(server.row(LiveSyncRecords.syncKey, "recovery"), "no code for it yet")
+
+    Fixture.workspace("B's after", in: b.library)
+    try await rounds(b)
+    XCTAssertTrue(b.live.needsHistoryKey, "B is asked in")
+    XCTAssertTrue(server.rows(LiveSyncRecords.workspace).isEmpty, "and holds its changes meanwhile")
+    let oldCode = await b.live.useRecoveryCode(code.text)
+    XCTAssertEqual(oldCode, .noCode, "the old code doesn't open the new key")
+
+    // A comes back: it's in the new epoch with its key, and its new recovery code lets B in.
+    try await a.relaunch()
+    try await rounds(a)
+    XCTAssertEqual(a.live.accountKeyID, new.id)
+    XCTAssertFalse(a.live.needsHistoryKey)
+    let newCode = RecoveryCode.generate()
+    let kept = await a.live.keepRecoveryCode(newCode)
+    XCTAssertTrue(kept)
+    try await rounds(a)
+    try await rounds(b, 1)
+    let done = await b.live.useRecoveryCode(newCode.text)
+    XCTAssertEqual(done, .done)
+    try await rounds(b)
+    XCTAssertFalse(b.live.needsHistoryKey)
+    XCTAssertTrue(server.rows(LiveSyncRecords.workspace).contains { self.isSealed($0.fields["title"]) }, "B's changes went up, sealed")
+    XCTAssertEqual(server.readableSealedValues(), [])
+  }
+
+  /// A Reset account with a new key that never reached the server (offline, or Dew quit while it was on its way) changes
+  /// nothing: the old key is this Mac's again, at once or once the account is seen to still name it.
+  func testANewKeysResetThatNeverReachedTheServerLeavesTheOldKey() async throws {
+    try await a.start()
+    try await rounds(a)
+    let old = try XCTUnwrap(a.live.accountKeyID)
+    server.offline = true
+    do {
+      try await a.live.resetAccount(newKey: true)
+      XCTFail("offline: the reset fails")
+    } catch {}
+    server.offline = false
+    XCTAssertEqual(try keysA.load(account: account)?.id, old, "the old key back at once")
+    XCTAssertEqual(server.epoch, 0)
+
+    // Quit while it was on its way: the new key kept and the old one set aside, as the reset leaves them before it goes.
+    let made = SyncKey.random(account: account)
+    let oldKey = try XCTUnwrap(keysA.load(account: account))
+    try keysA.setAside(oldKey, account: account)
+    try keysA.save(made, account: account)
+    try await a.relaunch()
+    try await rounds(a)
+    XCTAssertEqual(try keysA.load(account: account)?.id, old, "the account still names the old key: it's this Mac's again")
+    XCTAssertFalse(a.live.needsHistoryKey)
+    Fixture.workspace("A's after", in: a.library)
+    try await rounds(a)
+    XCTAssertTrue(server.rows(LiveSyncRecords.workspace).contains { self.isSealed($0.fields["title"]) })
+  }
+
+  /// A Reset account with a new key that the server applied but whose answer never came back (a timeout, a dropped
+  /// connection) loses no key: the new one was set aside, and is this Mac's once the account is seen to name it.
+  func testANewKeysResetWhoseAnswerWasLostKeepsTheNewKey() async throws {
+    let cloud = MemoryICloudKeychain()
+    withICloud(cloud)
+    try await a.start()
+    try await rounds(a)
+    let old = try XCTUnwrap(a.live.accountKeyID)
+    server.loseResetAnswer = true
+    do {
+      try await a.live.resetAccount(newKey: true)
+      XCTFail("no answer: the reset fails here")
+    } catch {}
+    server.loseResetAnswer = false
+    XCTAssertEqual(server.epoch, 1, "the server reset")
+
+    Fixture.workspace("A's after", in: a.library)
+    try await rounds(a)
+    let named = try XCTUnwrap(a.live.accountKeyID)
+    XCTAssertNotEqual(named, old, "the account names the new key")
+    XCTAssertEqual(try keysA.load(account: account)?.id, named, "A has it")
+    XCTAssertFalse(a.live.needsHistoryKey)
+    XCTAssertTrue(server.rows(LiveSyncRecords.workspace).contains { self.isSealed($0.fields["title"]) }, "A's changes went up, sealed")
+    XCTAssertEqual(cloud.load(account)?.id, named, "and to iCloud Keychain")
   }
 
   /// A sealed account stays sealed across Reset account. A Mac that never saw it sealed, joining the

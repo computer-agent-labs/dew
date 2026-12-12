@@ -353,10 +353,20 @@ export function createSyncRoutes(ctx) {
     takeVersion(user, 'restore');
     const plan = planRestore(version.state, now);
     const at = Date.now();
+    // Nothing readable goes into a sealed field in an epoch with a key (`versions.ts`'s `sealedOnly`): the live record's
+    // sealed value, else empty at time 0, as the scrub leaves it.
+    const key = epochKey(l);
     for (const r of plan.writes) {
+      const fields = structuredClone(r.fields);
+      const times = Object.fromEntries(Object.keys(fields).map((f) => [f, at]));
+      const live = l.rows.get(`${r.c}/${r.id}`);
+      for (const f of Object.keys(fields)) {
+        if (!key || !SEALED[r.c]?.fields.has(f) || fields[f] === null || isSealedValue(fields[f], key)) continue;
+        const now = live && live.deletedAt === undefined ? live.fields[f] : undefined;
+        if (isSealedValue(now, key)) fields[f] = now; else { fields[f] = null; times[f] = 0; }
+      }
       l.seq += 1;
-      l.rows.set(`${r.c}/${r.id}`, {collection: r.c, id: r.id, seq: l.seq, device: 'dew-restore', fields: structuredClone(r.fields),
-                                    times: Object.fromEntries(Object.keys(r.fields).map((f) => [f, at]))});
+      l.rows.set(`${r.c}/${r.id}`, {collection: r.c, id: r.id, seq: l.seq, device: 'dew-restore', fields, times});
     }
     for (const r of plan.deletes) {
       l.seq += 1;
@@ -583,7 +593,26 @@ export function createSyncRoutes(ctx) {
       // Only a build that seals may reset a sealed account, and it's refused before the copy.
       if (updateRequired(user)) return sendJSON(res, 426, {error: {code: 'update_required', message: 'Update Dew to keep syncing.'}});
       takeVersion(user, 'reset');
-      const l = live(user); l.epoch += 1; l.rows.clear();
+      // On a sealed account the key the reset names goes in with it (`sync.ts`'s `carryKey`): the account's key and its
+      // recovery wrap when it keeps them (`keep`), or a new key's id (`key`). Naming neither, the epoch waits for a Mac to
+      // send its key.
+      const b = body();
+      const l = live(user), account = l.rows.get('synckey/account'), wrap = l.rows.get('synckey/recovery');
+      l.epoch += 1; l.rows.clear();
+      if (l.sealed === true) {
+        const now = Date.now();
+        const put = (id, fields, device) => {
+          l.seq += 1;
+          l.rows.set(`synckey/${id}`, {collection: 'synckey', id, seq: l.seq, device, fields, times: Object.fromEntries(Object.keys(fields).map((f) => [f, now]))});
+          if (id === 'account') l.lastKeyId = fields.keyId;
+        };
+        if (typeof b.keep === 'string' && account && account.deletedAt === undefined && account.fields.keyId === b.keep) {
+          put('account', {keyId: b.keep, made: account.fields.made ?? now, migrated: now}, account.device);
+          if (wrap && wrap.deletedAt === undefined && wrap.fields.keyId === b.keep) put('recovery', {...wrap.fields}, wrap.device);
+        } else if (b.key && typeof b.key.keyId === 'string') {
+          put('account', {keyId: b.key.keyId, made: b.key.made ?? now, migrated: now}, 'dew-reset');
+        }
+      }
       return ctx.send(res, 204, '');
     }
     return false;
