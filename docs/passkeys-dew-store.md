@@ -110,13 +110,19 @@ use. No per-item biometric access control either: that makes items this-device-o
   Save, Other Ways, Cancel. Then Touch ID, then "Passkey saved". Where Touch ID can answer in Dew's view, the card's
   first step has a Touch ID strip instead of Save ("octocat · Saved in Dew."; the strip: the system's glyph, "Save with
   Touch ID", Use Password, which goes under the words ("Or use password") when they don't both fit; then Cancel and
-  Other Ways): the touch is the Save, kept for that request alone until the
-  store takes it; the sign-in card for one of Dew's passkeys does the same for Continue ("As octocat.", "Sign in with
-  Touch ID"), and a pick among several asks in the card (the pre-approval: `PasskeyPreApprovals`, one use, that page,
-  site, kind and account, 5 s). A create the site doesn't steer to a phone or a security key (its attachment or hints) starts here, never on a phone's QR code: with the store on, 0067 turns off
-  Chromium's iCloud Keychain default for creates (`set_should_create_in_icloud_keychain(false)`), which on a Mac with
-  iCloud Keychain set up picked a way Dew doesn't list, so the controller fell through to the QR code. Other Ways
-  lists Dew first, then a phone and a security key.
+  Other Ways): the touch is the Save, kept for that request alone until the store takes it; the sign-in card for one
+  of Dew's passkeys does the same for Continue ("As octocat.", "Sign in with Touch ID"), and a pick among several asks
+  in the card (the pre-approval: `PasskeyPreApprovals`, one use, that page, site, kind and account, 5 s). A create the
+  site doesn't steer to a phone or a security key (its attachment or hints) starts here when the Mac isn't set up for
+  iCloud Keychain passkeys (Apple's device check on macOS 26.2 and later; before 26.2, signed in to iCloud, as in
+  Chrome), never on a phone's QR code: there 0067 turns off Chromium's iCloud Keychain default for creates
+  (`set_should_create_in_icloud_keychain(false)`), which Chromium still picks for google.com or when its
+  `webauthn.create_in_icloud_keychain` pref says so, and with no iCloud Keychain way listed (an app without the
+  browser passkey entitlement) the controller would fall through to the QR code. On a Mac set up for them, Chromium's
+  choice stands, as in Chrome: the create opens macOS's passkey sheet first, and its Cancel brings back the list of
+  ways, Dew among them. That's 0067's update in `engine-cef-patches/pending/`; a release engine without it turns the
+  default off on every Mac, so its creates start here. Other Ways lists Dew first, then a phone and a security key,
+  and the Mac's Passwords too in a build that claims Apple's browser passkey capability.
 - **Sign in (modal):** Dew's passkeys are the card's rows, first (subtitle "Dew"), under "Sign in to github.com / Choose a
   passkey, or another way."; one passkey: "As octocat? Dew asks for Touch ID." with Continue.
 - **Sign in with no card of Chromium's:** a request that names a passkey on this Mac (the site sends `allowCredentials`,
