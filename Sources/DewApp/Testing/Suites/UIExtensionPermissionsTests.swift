@@ -47,8 +47,9 @@ extension UISuites {
       }
       let updateURL = server.baseURL.appendingPathComponent("updates.xml")
       let v1 = scratch.appendingPathComponent("probe-1.0.crx")
-      try crx.pack(SelfTestCRX.permissionsProbe(version: "1.0", hosts: [], updateURL: updateURL), scratch: scratch).write(to: v1)
-      let v2 = try crx.pack(SelfTestCRX.permissionsProbe(version: "2.0", hosts: ["<all_urls>"], updateURL: updateURL), scratch: scratch)
+      // With an icon of its own: Dew's prompts below show its picture, which must sit in the card's icon box.
+      try crx.pack(SelfTestCRX.permissionsProbe(version: "1.0", hosts: [], updateURL: updateURL, icon: true), scratch: scratch).write(to: v1)
+      let v2 = try crx.pack(SelfTestCRX.permissionsProbe(version: "2.0", hosts: ["<all_urls>"], updateURL: updateURL, icon: true), scratch: scratch)
 
       try await ctx.step("version 1 installs, on everywhere") {
         let (installed, error) = await DewEngineBootstrap.installCRX(ctx.engine, at: v1)
@@ -113,6 +114,7 @@ extension UISuites {
                    "\(notNow) \(remove) \(allow)")
         ctx.expect(notNow.maxX < remove.minX && remove.maxX < allow.minX, "Not now, Remove, Allow and turn on",
                    "\(notNow) \(remove) \(allow)")
+        Self.expectPictureInIconBox(ctx, w, "the permissions prompt")
         _ = ctx.capture(w, "needs-permissions-prompt")
       }
 
@@ -152,6 +154,9 @@ extension UISuites {
           return false
         }
         ctx.expect(extensions.popup?.handle === popup, "the popup's page is still open under the prompt")
+        Self.expectPictureInIconBox(ctx, w, "asks for more")
+        _ = ctx.capture(w, "asks-for-more-prompt")
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "asks-for-more-prompt")
         let chromeShown = NSApp.windows.filter { NSStringFromClass(type(of: $0)).contains("NativeWidgetMacNSWindow") && $0.isVisible
           && $0.alphaValue > 0.05 && !DewEngineBootstrap.isGhostWindow($0) }
         ctx.expect(chromeShown.isEmpty, "Chrome's own dialog isn't seen", "\(chromeShown.map { "\(Int($0.frame.width))x\(Int($0.frame.height)) alpha=\($0.alphaValue) \"\($0.title)\" \(SelfTestRunner.axTexts($0).prefix(6))" })")
@@ -174,9 +179,11 @@ extension UISuites {
           return false
         }
         ctx.expect(extensions.pendingPrompt?.kind == .removal && extensions.pendingPrompt?.extensionID == id, "a removal, of this extension")
+        Self.expectPictureInIconBox(ctx, w, "Remove it?")
         _ = ctx.capture(w, "uninstall-self-prompt")
         extensions.answerExtensionPrompt(allow: true)   // within a double-click interval of showing: ignored
         ctx.expect(extensions.pendingPrompt != nil, "a yes right away is ignored")
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "uninstall-self-prompt")
         try await Task.sleep(for: .milliseconds(800))
         extensions.answerExtensionPrompt(allow: true)   // what "Remove" runs
         try await ctx.waitUntil("uninstalled through Dew", timeout: 20, poll: 0.3) {
@@ -185,5 +192,24 @@ extension UISuites {
         }
       }
     }
+  }
+
+  /// The extension's own picture on its prompt sits in the card's icon box (inline before the title, or centered above it),
+  /// never over the title.
+  @MainActor static func expectPictureInIconBox(_ ctx: E2EContext, _ window: NSWindow, _ name: String) {
+    func find(_ view: NSView) -> ExtensionIconCard? {
+      if let card = view as? ExtensionIconCard { return card }
+      for sub in view.subviews { if let found = find(sub) { return found } }
+      return nil
+    }
+    guard let root = window.contentView, let prompt = find(root) else {
+      _ = ctx.expect(false, "\(name): its card is on screen")
+      return
+    }
+    prompt.layoutSubtreeIfNeeded()
+    let picture = prompt.pictureFrame, box = prompt.card.convert(prompt.card.iconBox, to: prompt)
+    guard ctx.expect(!picture.isNull, "\(name): the extension's own picture is on its card") else { return }
+    _ = ctx.expect(abs(picture.midX - box.midX) < 0.5 && abs(picture.midY - box.midY) < 0.5,
+                   "\(name): the extension's picture sits in the card's icon box", "picture \(picture), box \(box)")
   }
 }

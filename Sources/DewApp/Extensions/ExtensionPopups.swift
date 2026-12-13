@@ -576,10 +576,17 @@ class ExtensionIconCard: SizedModal {
 
   override var fittingSize: NSSize { card.fittingSize }
 
+  /// Where the extension's picture is drawn, in this view's coordinates (null when none is drawn).
+  var pictureFrame: CGRect { icon.contents == nil ? .null : icon.frame }
+
   override func layout() {
     super.layout()
     card.frame = bounds
-    guard let picture else { icon.contents = nil; return }
+    // Where the card put its icon's room (inline before the title, or centered above it), laid out first. No room, no
+    // picture: drawn without one, it would sit in the card's corner.
+    card.layoutSubtreeIfNeeded()
+    guard let picture, !card.iconBox.isNull else { icon.contents = nil; return }
+    let box = card.convert(card.iconBox, to: self)
     let scale = window?.backingScaleFactor ?? 2
     let s = picture.size
     let k = min(30 / max(s.width, 1), 30 / max(s.height, 1))
@@ -587,8 +594,7 @@ class ExtensionIconCard: SizedModal {
     icon.contents = picture.layerContents(forContentsScale: scale)
     icon.contentsScale = scale
     icon.contentsGravity = .resizeAspect
-    // `PromptCard`'s icon box: 30 pt, 10 pt under the card's 20 pt top.
-    icon.frame = CGRect(x: (bounds.width - fit.width) / 2, y: 20 + 10 + (30 - fit.height) / 2, width: fit.width, height: fit.height)
+    icon.frame = CGRect(x: box.midX - fit.width / 2, y: box.midY - fit.height / 2, width: fit.width, height: fit.height)
   }
 }
 

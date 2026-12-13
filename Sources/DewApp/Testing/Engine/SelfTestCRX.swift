@@ -1,6 +1,7 @@
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
+import AppKit
 import CryptoKit
 import Foundation
 import Security
@@ -79,12 +80,25 @@ struct SelfTestCRX {
 
   /// "Dew Permissions Probe" (a popup, `storage`, `bookmarks` optional) at `version`, asking for `hosts`, updating from
   /// `updateURL`; and the update manifest offering `version` at `crxURL`.
-  static func permissionsProbe(version: String, hosts: [String], updateURL: URL) -> [String: Data] {
-    let m: [String: Any] = ["manifest_version": 3, "name": "Dew Permissions Probe", "version": version, "update_url": updateURL.absoluteString,
+  /// `icon`: with an icon of its own (a plain square), so Dew's prompts show the extension's picture.
+  static func permissionsProbe(version: String, hosts: [String], updateURL: URL, icon: Bool = false) -> [String: Data] {
+    var m: [String: Any] = ["manifest_version": 3, "name": "Dew Permissions Probe", "version": version, "update_url": updateURL.absoluteString,
                             "permissions": ["storage"], "host_permissions": hosts, "optional_permissions": ["bookmarks"],
                             "action": ["default_popup": "popup.html", "default_title": "Dew Permissions Probe"]]
-    return ["manifest.json": (try? JSONSerialization.data(withJSONObject: m, options: [.sortedKeys])) ?? Data(),
-            "popup.html": Data("<!doctype html><title>probe</title><body>Dew Permissions Probe</body>".utf8)]
+    var files = ["popup.html": Data("<!doctype html><title>probe</title><body>Dew Permissions Probe</body>".utf8)]
+    if icon {
+      m["icons"] = ["128": "icon.png"]
+      let image = NSImage(size: NSSize(width: 128, height: 128), flipped: false) { rect in
+        NSColor.systemTeal.setFill()
+        NSBezierPath(roundedRect: rect.insetBy(dx: 8, dy: 8), xRadius: 24, yRadius: 24).fill()
+        return true
+      }
+      if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+        files["icon.png"] = png
+      }
+    }
+    files["manifest.json"] = (try? JSONSerialization.data(withJSONObject: m, options: [.sortedKeys])) ?? Data()
+    return files
   }
 
   static func updateManifest(id: String, version: String, crxURL: URL) -> Data {

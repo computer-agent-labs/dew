@@ -90,6 +90,9 @@ final class PromptCard: NSView {
   private let contentSpacing: CGFloat?
   private var monitor: Any?
   private let iconSpec: IconSpec?
+  /// The 30 pt box the icon sits in, in the card's own coordinates, as last laid out (null with no icon): centered above
+  /// the title, or inline before its first line. A picture drawn over the card (an extension's icon) goes here.
+  private(set) var iconBox: CGRect = .null
   private let iconColor: NSColor?
   private let iconFlipped: Bool
   /// Keys under the title: the tips' glass keys (`HintGlassKey`), 14 pt down.
@@ -769,6 +772,7 @@ final class PromptCard: NSView {
       // Inline (`inlineIcon`): centered on the title's first line, 12 pt down as the title is.
       let box = inlineIcon ? CGRect(x: 20, y: y + 12 + inlineRow(m.title).icon, width: 30, height: 30)
         : CGRect(x: (bounds.width - 30) / 2, y: y + 10, width: 30, height: 30)
+      iconBox = box
       icon.setAffineTransform(.identity)
       if let drawn = drawnIcon, drawn.prime, let symbol = drawn.symbol {
         symbol.apply(to: icon)
