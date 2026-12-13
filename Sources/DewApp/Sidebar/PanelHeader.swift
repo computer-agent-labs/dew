@@ -7,7 +7,7 @@ import DewCore
 /// ("Your buttons": Ask Dew by default) at the panel's end, 8 pt in, folding into its "…" when short of
 /// room; on the window's drag surface, whose hover keeps the panel open. Customized here while the panel shows.
 @MainActor
-final class PanelHeader: NSView {
+final class PanelHeader: NSView, WindowMoveHolding {
   private let app: AppState
   private let lights: TrafficLights
   private let sidebarToggle = TopBarButton(symbol: "sidebar.left", identifier: "topbar.sidebarToggle")
@@ -60,6 +60,13 @@ final class PanelHeader: NSView {
     didSet {
       lights.zoomActive = !isHiddenWhenOut
       guard isHiddenWhenOut != oldValue else { return }
+      // Out, nothing of it takes a press: it holds the window no more. What arrives under a still pointer (the docked
+      // sidebar's toggle, laid out in this same pass) holds it instead, once laid out: with animations off there's no
+      // shell motion whose end would ask (`MainWindow.endShellMotion`).
+      if isHiddenWhenOut, let held = heldWindow {
+        releaseWindow()
+        DispatchQueue.main.async { [weak held] in held.map(WindowMoveHold.recheck) }
+      }
       row.editable = panelShown && !isHiddenWhenOut
       needsLayout = true
       for (button, id) in [(sidebarToggle, "topbar.sidebarToggle"), (dewAgent, "topbar.dewAgent")] {
@@ -95,6 +102,7 @@ final class PanelHeader: NSView {
     row = ButtonCluster(place: .sidebar, app: app, home: [.dewAgent: dewAgent])
     row.editable = false
     super.init(frame: .zero)
+    WindowMoveHold.watch(self)
     wantsLayer = true
     sidebarToggle.usesPlateStyle = true
     for view in [chrome, lights, rowProbe, sidebarToggle, row] as [NSView] { addSubview(view) }
@@ -279,4 +287,64 @@ final class PanelHeader: NSView {
     if isHiddenWhenOut { row.isHidden = true }
     chrome.frame = bounds
   }
+
+  // MARK: The title-bar strip's drag
+
+  // It lies in the window's title-bar strip over the top bar, whose own hold lets go under it (the bar's segments there
+  // are covered): while the pointer is over the header's buttons or its chrome the window isn't movable, so a click's
+  // small wobble on its sidebar toggle runs it instead of moving the window; its chrome drags and zooms the window
+  // (`TopBar.holdWindow`, shared through `WindowMoveHold`).
+  private var stripTracking: NSTrackingArea?
+  /// The window this header made unmovable, to give back.
+  private weak var heldWindow: NSWindow?
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let stripTracking { removeTrackingArea(stripTracking) }
+    // Pointer action: none — whether a press here may move the window
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    stripTracking = area
+  }
+
+  // Pointer action: none — whether a press here may move the window
+  override func mouseEntered(with event: NSEvent) {
+    super.mouseEntered(with: event)
+    holdWindow(at: event.locationInWindow)
+  }
+  // Pointer action: none — whether a press here may move the window
+  override func mouseMoved(with event: NSEvent) {
+    super.mouseMoved(with: event)
+    holdWindow(at: event.locationInWindow)
+  }
+  // Pointer action: none — whether a press here may move the window
+  override func mouseExited(with event: NSEvent) {
+    super.mouseExited(with: event)
+    releaseWindow()
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow !== window { releaseWindow() }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  /// Not movable while `point` (window coordinates) is over something of the header that takes a press; out, nothing is.
+  /// Over the stoplights' system zoom button it stays movable, as on the top bar (macOS's window menu needs it).
+  private func holdWindow(at point: NSPoint) {
+    guard let window, (window as? MainWindow)?.movesByBackground != true, let superview,
+          let hit = hitTest(superview.convert(point, from: nil)), !hit.isInNativeZoomButton else {
+      releaseWindow()
+      return
+    }
+    WindowMoveHold.hold(window, by: self)
+    heldWindow = window
+  }
+
+  private func releaseWindow() {
+    guard let held = heldWindow else { return }
+    heldWindow = nil
+    WindowMoveHold.release(held, by: self)
+  }
+
+  func recheckWindowHold(at point: NSPoint) { holdWindow(at: point) }
 }

@@ -1162,7 +1162,10 @@ final class RootView: NSView {
               self.watchFocusHoldCommit()
             }
           } else {
-            (self.window as? MainWindow)?.holdCursorRects(for: 0.6)
+            // The top bar alone (its top-edge reveal, auto-hide): the window stays movable from the strip as it comes.
+            var barOnly = moved
+            barOnly.topBarVisible = shellMotion.topBarVisible
+            (self.window as? MainWindow)?.holdCursorRects(for: 0.6, holdsMoves: barOnly != shellMotion)
           }
         }
       }

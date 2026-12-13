@@ -21,4 +21,32 @@ enum WindowMoveHold {
     holders[key] = nil
     if !window.isMovable { window.isMovable = true }
   }
+
+  private struct Watched { weak var view: (any WindowMoveHolding)? }
+  private static var watched: [Watched] = []
+
+  /// `view` decides its hold on its own pointer moves, and again when `recheck` asks.
+  static func watch(_ view: any WindowMoveHolding) {
+    watched.removeAll { $0.view == nil }
+    watched.append(Watched(view: view))
+  }
+
+  /// What's under a still pointer changed with no move to tell the bars: a button arrived there (the docked sidebar's
+  /// toggle where the floating panel's was), so the window was movable under it until the pointer moved. Each of
+  /// `window`'s bars holds or lets go for where the pointer is now, as a move there would have it. Only with `window`
+  /// the one under the pointer: under another window over it (a picture-in-picture video) no move would reach the bars,
+  /// and a hold taken there would keep the window unmovable until the pointer next crossed them.
+  static func recheck(_ window: NSWindow) {
+    guard NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber else { return }
+    watched.removeAll { $0.view == nil }
+    let point = window.mouseLocationOutsideOfEventStream
+    for view in watched.compactMap(\.view) where view.window === window { view.recheckWindowHold(at: point) }
+  }
+}
+
+/// A view that holds its window unmovable while the pointer is over its controls (`WindowMoveHold.hold`).
+@MainActor
+protocol WindowMoveHolding: NSView {
+  /// Holds or lets go for the pointer at `point` (window coordinates), as its own pointer moves do.
+  func recheckWindowHold(at point: NSPoint)
 }

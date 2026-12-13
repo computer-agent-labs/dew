@@ -149,7 +149,10 @@ final class EdgeRevealController {
       : ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth)
     let across = strip ? size.height : size.width
     if !layout.showLeftPanel {
-      if x <= 1 && x >= -200 && inside {
+      // A window a few points past the screen's edge: the pointer stops at the screen's edge, so that edge counts.
+      let nearEdge = !strip && x > 1 && x <= 1 + Self.pastScreenEdgeReach
+      let edgeX = nearEdge ? x - pastScreenEdge(windowX: windowX, yFromTop: yFromTop) : x
+      if edgeX <= 1 && edgeX >= -200 && inside {
         restWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
           MainActor.assumeIsolated { self?.reveal() }
@@ -174,6 +177,30 @@ final class EdgeRevealController {
     } else if hideTask == nil, !layout.showingLeftPanelPopover {
       hideTask = delayed(.milliseconds(100)) { [weak self] in self?.hide() }
     }
+  }
+
+  /// How far a window may sit past its screen's edge, on the sidebar's side, and still reveal the sidebar from that edge.
+  static let pastScreenEdgeReach: CGFloat = 10
+
+  /// How far the window's sidebar edge sits past the edge of the screen under the pointer, when the pointer can go no
+  /// further there (no display beyond it at the pointer's height): the pointer stops at the screen's edge, short of the
+  /// window's. 0 when the window's edge is on the screen, more than `pastScreenEdgeReach` past it, or another display
+  /// takes the pointer on. Beyond that reach the window is mostly put away, and its edge reveals nothing.
+  private func pastScreenEdge(windowX: CGFloat, yFromTop: CGFloat) -> CGFloat {
+    guard let window else { return 0 }
+    let onRight = layout.sidebarOnRight
+    let pointer = window.convertPoint(toScreen: NSPoint(x: windowX, y: window.frame.height - yFromTop))
+    guard let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) })?.frame else { return 0 }
+    let past = Self.pastScreenEdge(window: window.frame, screen: screen, sidebarOnRight: onRight)
+    guard past > 0 else { return 0 }
+    let beyond = NSPoint(x: onRight ? screen.maxX + 0.5 : screen.minX - 0.5, y: pointer.y)
+    return NSScreen.screens.contains { NSMouseInRect(beyond, $0.frame, false) } ? 0 : past
+  }
+
+  /// How far `window`'s sidebar edge sits past `screen`'s, counted only up to `pastScreenEdgeReach`; 0 otherwise.
+  static func pastScreenEdge(window: NSRect, screen: NSRect, sidebarOnRight: Bool) -> CGFloat {
+    let past = sidebarOnRight ? window.maxX - screen.maxX : screen.minX - window.minX
+    return past > 0 && past <= pastScreenEdgeReach ? past : 0
   }
 
   private func reveal() {

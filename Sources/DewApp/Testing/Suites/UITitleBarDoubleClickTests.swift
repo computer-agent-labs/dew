@@ -236,7 +236,7 @@ extension UISuites {
     // with a normal click's small wobble ran the button and moved the window a few points with the pointer
     // (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`). Real input: posted events never reach the window server.
     s.test("title bar drag: a click with a small wobble on a top-bar button (back, the sidebar's) runs it and leaves the window where it is; the empty strip still drags and zooms it",
-           requires: [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           timeout: 150, requires: [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]) { ctx in
       guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real clicks needed") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -249,6 +249,7 @@ extension UISuites {
       // Inset from the screen's edges: a screen-sized window at the bottom of a test Mac's second display stopped 30 pt
       // into every 40 pt drag down.
       let original = w.frame, sidebar = app.layout.showLeftPanel
+      let main = w as? MainWindow
       let start = original.insetBy(dx: original.width / 10, dy: original.height / 10).integral   // whole points: AppKit rounds
       w.setFrame(start, display: true)
       ctx.onCleanup {
@@ -284,6 +285,85 @@ extension UISuites {
       // Back takes no first click (a click on it in an inactive window only brings the window forward): last, in front.
       try await ctx.env.ensureForeground(w)
       try await press("topbar.back", "back") { tab.liveState.canGoForward }
+
+      // The floating panel's sidebar button (its header, over the top bar), on the right and the left, at rest; then the
+      // docked sidebar's own, 0.15 s after that click pinned the panel, while the sidebar still slides in under a still
+      // pointer; then, pinned again, the docked one pressed where the pinning click let go, 1 s later and with no move
+      // in between, once the slide has settled (or at once, with animations off): the same wobble runs each and leaves
+      // the window. Both address settings: with the address in the sidebar, closing enters Focus.
+      let savedLayout = E2ESidebarLayout(app.layout)
+      let (placement, sidebarAddress, focus) = (app.sidebarPlacement, app.preferences.addressBarInSidebar, app.focus.focusMode)
+      let animations = app.preferences.enableAnimations
+      ctx.onCleanup {
+        app.setBoolPreference(.enableAnimations, animations)
+        app.setFocusMode(focus)
+        app.setBoolPreference(.addressBarInSidebar, sidebarAddress)
+        app.sidebarPlacement = placement
+        savedLayout.restore(app.layout)
+      }
+      /// Where the last press let go: the real pointer rests there.
+      var rest: NSPoint?
+      /// The sidebar button there now pressed with the wobble, the pointer moved onto it first or (`still`) pressed where
+      /// it rests: whether it ran; the window stays.
+      @MainActor func pressToggle(_ what: String, still: Bool = false, acted: @MainActor () -> Bool) async throws {
+        let control = try ctx.unwrap(E2EViewFrames.frame("topbar.sidebarToggle", in: w), "\(what) on screen")
+        try ctx.require(control.maxY > strip + 4, "\(what) reaches into the title-bar strip", "\(control), strip from \(strip)")
+        var at = NSPoint(x: control.midX, y: (max(control.minY, strip) + control.maxY) / 2)
+        if still {
+          guard let rest, control.contains(rest), rest.y > strip else {
+            ctx.log("\(what): not pressed, the pointer rests off it (\(rest.map { NSStringFromPoint($0) } ?? "-"), the button \(control))")
+            return
+          }
+          at = rest
+        }
+        await RealPointer.press(at: at, in: w, wobble: 3, moveFirst: !still)
+        rest = NSPoint(x: at.x + 3, y: at.y - 3)
+        let ran = await ctx.poll(timeout: 3) { acted() }
+        ctx.log("\(what) at \(control), pressed at \(at): ran \(ran), \(moved())")
+        ctx.expect(ran, "\(what): the click runs it")
+        ctx.expect(w.frame == start, "\(what): the window stays", moved())
+        w.setFrame(start, display: true)
+      }
+      /// The sidebar floating and shown, as an edge hover leaves it, settled.
+      @MainActor func floatingIn(_ tag: String, inSidebar: Bool) async throws {
+        app.setFocusMode(false)
+        app.setLeftPanel(showing: true, floating: false)
+        await ctx.sleep(0.5)
+        // In Focus with the address in the sidebar (a collapsed docked sidebar enters it).
+        if inSidebar { app.setFocusMode(true) }
+        app.setLeftPanel(showing: true, floating: true)
+        try await ctx.waitUntil("\(tag): the floating panel is in", timeout: 3) {
+          app.layout.showLeftPanel && app.layout.leftPanelFloatingEnabled && (main?.isShellMoving != true)
+        }
+        await ctx.sleep(0.9)
+        try await ctx.env.ensureForeground(w)
+      }
+      let pinned: @MainActor () -> Bool = { app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled }
+      for (right, inSidebar, animated) in [(true, false, true), (true, true, true), (false, false, true), (false, true, true),
+                                           (true, true, false), (false, false, false)] {
+        let tag = "\(right ? "right" : "left"), address \(inSidebar ? "in the sidebar" : "on top")\(animated ? "" : ", animations off")"
+        app.setBoolPreference(.enableAnimations, animated)
+        app.sidebarPlacement = right ? .right : .left
+        app.setBoolPreference(.addressBarInSidebar, inSidebar)
+        try await floatingIn(tag, inSidebar: inSidebar)
+        try await pressToggle("\(tag): the floating panel's sidebar button", acted: pinned)
+        await ctx.sleep(0.15)
+        try await pressToggle("\(tag): the docked sidebar's button 0.15 s after it pinned") { !app.layout.showLeftPanel }
+        await ctx.sleep(0.8)
+        try await floatingIn(tag, inSidebar: inSidebar)
+        try await pressToggle("\(tag): the floating panel's sidebar button, again", acted: pinned)
+        await ctx.sleep(1)
+        try await pressToggle("\(tag): the docked sidebar's button 1 s after it pinned, the pointer still", still: true) {
+          !app.layout.showLeftPanel
+        }
+        await ctx.sleep(0.8)
+      }
+      app.setBoolPreference(.enableAnimations, animations)
+      app.setFocusMode(focus)
+      app.setBoolPreference(.addressBarInSidebar, sidebarAddress)
+      app.sidebarPlacement = placement
+      savedLayout.restore(app.layout)
+      await ctx.sleep(0.8)
 
       /// A spot of the top bar's empty strip, in the title-bar strip.
       @MainActor func emptyStrip() throws -> NSPoint {
@@ -341,6 +421,19 @@ extension UISuites {
       ctx.log("the hidden bar's margin at \(margin): \(w.contentView?.superview?.hitTest(margin).map { "\(type(of: $0))".prefix(40) } ?? "-")")
       await drag(from: margin)
       ctx.expect(followed(), "the top bar hidden: a drag on the window's top margin moves it with the pointer, 40 pt each way", moved())
+
+      // Revealed by the window's top edge (its top 1 pt, which resizes the window on a press): a drag from the margin
+      // just under it as the bar comes in (about 0.2 s on, its motion not settled) still moves the window.
+      w.setFrame(start, display: true)
+      app.layout.showTopBar = false
+      await ctx.sleep(0.8)
+      let edge = NSPoint(x: margin.x, y: w.frame.height - 0.5)
+      RealPointer.move(to: NSPoint(x: edge.x, y: edge.y - 40), in: w)
+      await ctx.sleep(0.2)
+      RealPointer.move(to: edge, in: w)
+      try await ctx.waitUntil("the top edge reveals the top bar", timeout: 2) { app.layout.showTopBar }
+      await drag(from: margin)   // its press 0.15 s after its move there
+      ctx.expect(followed(), "the top bar coming in from the top edge: a drag just under it moves the window with the pointer", moved())
     }
 
     // The top bar's buttons act on the click that brings their window forward (back and forward don't: the test above).
@@ -524,10 +617,13 @@ enum RealPointer {
   }
 
   /// Presses at `point` (window coordinates), moves `wobble` points right and down in four steps, and lets go there.
-  static func press(at point: NSPoint, in window: NSWindow, wobble: CGFloat) async {
+  /// `moveFirst` false: no move to `point` before the press, for a pointer already resting there.
+  static func press(at point: NSPoint, in window: NSWindow, wobble: CGFloat, moveFirst: Bool = true) async {
     let p = window.convertPoint(toScreen: point)
-    post(.mouseMoved, p)
-    try? await Task.sleep(for: .milliseconds(150))
+    if moveFirst {
+      post(.mouseMoved, p)
+      try? await Task.sleep(for: .milliseconds(150))
+    }
     post(.leftMouseDown, p)
     try? await Task.sleep(for: .milliseconds(60))
     for step in 1...4 {
@@ -537,6 +633,11 @@ enum RealPointer {
     }
     post(.leftMouseUp, NSPoint(x: p.x + wobble, y: p.y - wobble))
     try? await Task.sleep(for: .milliseconds(150))
+  }
+
+  /// The pointer moved to `point` (window coordinates), nothing pressed.
+  static func move(to point: NSPoint, in window: NSWindow) {
+    post(.mouseMoved, window.convertPoint(toScreen: point))
   }
 
   /// One click at `point` (window coordinates): pressed and let go there.

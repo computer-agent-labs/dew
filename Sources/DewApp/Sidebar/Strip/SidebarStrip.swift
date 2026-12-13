@@ -437,7 +437,7 @@ final class SidebarStrip: NSView {
 /// them) are the strip's, as the column has them in its header: the title row under it keeps only the page's. At the
 /// bottom there are no stoplights (they stay in the title row at the top).
 @MainActor
-final class StripRow: NSView {
+final class StripRow: NSView, WindowMoveHolding {
   private let app: AppState
   weak var owner: SidebarStrip?
   private let chrome = TopBarChromeNSView()
@@ -573,6 +573,7 @@ final class StripRow: NSView {
     barButtons.isHidden = true
     for button in [focusMode, splitScreen, downloads, newPage, allPages] { button.usesPlateStyle = true }
     super.init(frame: .zero)
+    WindowMoveHold.watch(self)
     wantsLayer = true
     // The well under the favorites' tiles (added after it, in `syncFavorites`).
     for view in [chrome, lights, chip, favoritesWell, pills, newPage, allPages, buttonsProbe, buttons, barButtons, favoritesDrop, pinDrop,
@@ -1438,6 +1439,8 @@ final class StripRow: NSView {
     heldWindow = nil
     WindowMoveHold.release(held, by: self)
   }
+
+  func recheckWindowHold(at point: NSPoint) { holdWindow(at: point) }
 }
 
 /// A thin upright rule between the strip's groups (`StripRule`): primary at 12 %, 1 × 18.

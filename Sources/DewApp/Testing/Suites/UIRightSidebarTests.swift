@@ -1228,6 +1228,90 @@ extension UISuites {
       }
       closeOverlayCard()
     }
+
+    // In front: the edge reveals only in the key window. The pointer stops at the screen's last column, so a window
+    // pushed a few points past the screen's edge is revealed from there, up to `pastScreenEdgeReach`; further past, or
+    // with a display beyond that takes the pointer on, its own edge (off screen) is the only one.
+    s.test("sidebar edge past the screen: a window up to 10 pt past reveals from the screen's edge, further past it doesn't",
+           timeout: 120, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let layout = app.layout
+      let savedLayout = E2ESidebarLayout(layout)
+      let (savedFrame, savedPlacement, savedAddress) = (w.frame, app.sidebarPlacement, app.preferences.addressBarInSidebar)
+      ctx.onCleanup {
+        app.setBoolPreference(.addressBarInSidebar, savedAddress)
+        app.sidebarPlacement = savedPlacement
+        savedLayout.restore(layout)
+        w.setFrame(savedFrame, display: true)
+      }
+      app.setBoolPreference(.addressBarInSidebar, false)
+      let screens = NSScreen.screens
+      /// Whether a display goes on past `screen`'s edge on that side, anywhere along `rows` (screen y).
+      func displayBeyond(_ screen: NSRect, right: Bool, rows: ClosedRange<CGFloat>) -> Bool {
+        screens.contains { o in
+          let f = o.frame
+          return (right ? abs(f.minX - screen.maxX) < 1 : abs(f.maxX - screen.minX) < 1) && f.maxY > rows.lowerBound && f.minY < rows.upperBound
+        }
+      }
+      /// Hidden and floating, the pointer away from both edges.
+      @MainActor func hide() async throws {
+        await E2EInput.hover(to: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
+        app.setLeftPanel(showing: false, floating: true)
+        try await ctx.waitUntil("the sidebar hidden", timeout: 3) { !layout.showLeftPanel }
+        await ctx.sleep(0.3)
+      }
+      /// The window put `past` points past `screen`'s edge (negative: short of it), the pointer rested on the screen's
+      /// last column there, as a person's pointer stops (short of it: on the window's own last column, as before, so the
+      /// real pointer stays on the window): whether the sidebar came in.
+      @MainActor func reveals(_ screen: NSScreen, right: Bool, past: CGFloat) async throws -> Bool {
+        try await hide()
+        let f = screen.frame, vis = screen.visibleFrame
+        let size = NSSize(width: min(1000, vis.width - 120), height: min(700, vis.height - 40))
+        let x = right ? f.maxX + past - size.width : f.minX - past
+        w.setFrame(NSRect(x: x, y: vis.minY + 20, width: size.width, height: size.height), display: true)
+        await ctx.sleep(0.3)
+        let edge = past < 0 ? w.frame : f
+        let last = NSPoint(x: right ? edge.maxX - 1 / screen.backingScaleFactor : edge.minX, y: w.frame.midY)
+        let p = w.convertPoint(fromScreen: last)
+        for _ in 0..<3 where !layout.showLeftPanel {
+          await E2EInput.hover(to: p, in: w)
+          await ctx.sleep(0.12)
+        }
+        let shown = await ctx.poll(timeout: 0.9) { layout.showLeftPanel && app.edgeReveal.revealedByHover }
+        ctx.log("\(right ? "right" : "left"), window \(past) pt past the screen's edge (\(NSStringFromRect(w.frame)) on \(NSStringFromRect(f))), pointer \(p.x) in the window: revealed \(shown)")
+        return shown
+      }
+      var ran = 0
+      for right in [true, false] {
+        app.sidebarPlacement = right ? .right : .left
+        await ctx.sleep(0.4)
+        let side = right ? "right" : "left"
+        guard let screen = screens.first(where: { !displayBeyond($0.frame, right: right, rows: $0.visibleFrame.minY...$0.visibleFrame.maxY) }) else {
+          ctx.log("\(side): every display has another past its \(side) edge")
+          continue
+        }
+        ran += 1
+        for past in [0, 1, 4, CGFloat(EdgeRevealController.pastScreenEdgeReach)] as [CGFloat] {
+          let shown = try await reveals(screen, right: right, past: past)
+          ctx.expect(shown, "\(side): a window \(past) pt past the screen's edge reveals from it")
+        }
+        for past in [12, 40] as [CGFloat] {
+          let shown = try await reveals(screen, right: right, past: past)
+          ctx.expect(!shown, "\(side): a window \(past) pt past the screen's edge stays hidden")
+        }
+        let short = try await reveals(screen, right: right, past: -8)
+        ctx.expect(short, "\(side): a window short of the screen's edge reveals from its own, as before")
+        // A display beyond: the pointer goes on to it, so the screen's edge is no edge, and the window's is the one.
+        if let near = screens.first(where: { displayBeyond($0.frame, right: right, rows: $0.visibleFrame.minY...$0.visibleFrame.maxY) }) {
+          let shown = try await reveals(near, right: right, past: 4)
+          ctx.expect(!shown, "\(side): with a display beyond, the screen's edge doesn't reveal it")
+        }
+      }
+      if ran == 0 { throw E2EEnvBlocked(description: "no display with a free edge to push the pointer against") }
+      try await hide()
+    }
   }
 }
 

@@ -108,8 +108,9 @@ final class MainWindow: StaysClosedWindow {
   /// Only the pointer's shape waits, and only while the pointer stays still: a real move or click ends the hold at once
   /// (`DewApplication.sendEvent`).
   /// `tail`: how long after a root layout the motion still counts as moving (`noteShellLayout`); with several motions
-  /// at once, the longest one's.
-  func holdCursorRects(for seconds: TimeInterval, tail: TimeInterval = MainWindow.motionHoldTail) {
+  /// at once, the longest one's. `holdsMoves`: the window isn't movable by the window server until the shell settles
+  /// (`holdMovesThroughMotion`); not for the top bar alone coming or going.
+  func holdCursorRects(for seconds: TimeInterval, tail: TimeInterval = MainWindow.motionHoldTail, holdsMoves: Bool = true) {
     let now = CACurrentMediaTime()
     let until = now + seconds
     shellMotionTail = now >= shellMotionUntil ? tail : max(shellMotionTail, tail)
@@ -123,6 +124,7 @@ final class MainWindow: StaysClosedWindow {
       dragRegionHoldReleased = false
       if starting { shellMotionChanged?(true) }
     }
+    if holdsMoves { holdMovesThroughMotion() }
     guard until > motionHoldUntil else { return }
     motionHoldStarted = now   // each new motion starts its own cap (else back-to-back toggles keep the first start)
     motionHoldUntil = until
@@ -186,10 +188,31 @@ final class MainWindow: StaysClosedWindow {
     guard shellMotionTimer != nil else { return }
     shellMotionTimer?.invalidate()
     shellMotionTimer = nil
+    // The bars hold the window again where a button settled under a still pointer, then the motion's own hold lets go:
+    // before the drag regions' rebuild below, so a movability change makes no rebuild of its own after it.
+    if movesHeldThroughMotion {
+      movesHeldThroughMotion = false
+      WindowMoveHold.recheck(self)
+      WindowMoveHold.release(self, by: self)
+    }
     shellMotionUntil = 0
     flushDragRegions()
     shellMotionChanged?(false)
   }
+
+  /// While the shell moves the window isn't movable by the window server: a button arriving under a still pointer (the
+  /// docked sidebar's toggle where the floating panel's was) isn't held by its bar until the pointer moves, so a click on
+  /// it with a click's small wobble dragged the window a few points instead. The bars' chrome still drags it
+  /// (`TopBarChromeNSView`); once the shell settles the bars look again under the pointer (`WindowMoveHold.recheck`), and
+  /// it's movable again where none holds it. While the sign-in or setup card shows, the strip stays the window server's
+  /// (`movesByBackground`). Not for the top bar alone coming or going (its top-edge reveal): there a drag from the
+  /// window's top edge as it comes in still moves it.
+  private func holdMovesThroughMotion() {
+    guard !movesHeldThroughMotion, isShellMoving, !movesByBackground, !styleMask.contains(.fullScreen) else { return }
+    movesHeldThroughMotion = true
+    WindowMoveHold.hold(self, by: self)
+  }
+  private var movesHeldThroughMotion = false
 
   // MARK: Drag regions held through a motion, and coalesced at rest
 

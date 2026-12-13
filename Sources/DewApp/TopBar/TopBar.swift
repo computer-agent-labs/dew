@@ -9,7 +9,7 @@ import DewCore
 /// title pill), the split screen's side row, the downloads button, and how the segments come and go: the page's row and the
 /// right-hand buttons wiped from the top, the left segment in the way its change brings or takes it (`TopBarSegment`).
 @MainActor
-final class TopBar: NSView {
+final class TopBar: NSView, WindowMoveHolding {
   private let app: AppState
   private let lights: TrafficLights
   private let sidebarToggle: TopBarButton
@@ -145,6 +145,7 @@ final class TopBar: NSView {
                                                                       .splitScreen: splitScreen])
     sidebarRow = ButtonCluster(place: .sidebar, app: app, home: [.dewAgent: sidebarDewAgent])
     super.init(frame: .zero)
+    WindowMoveHold.watch(self)
     wantsLayer = true
     addSubview(marginChrome)
     addSubview(mainSegment)
@@ -494,6 +495,8 @@ final class TopBar: NSView {
     heldWindow = nil
     WindowMoveHold.release(held, by: self)
   }
+
+  func recheckWindowHold(at point: NSPoint) { holdWindow(at: point) }
 
   /// Called inside the root's layout: reads only what's stored (the rows' pages were set in the observation, from the
   /// same split screen the geometry has).
