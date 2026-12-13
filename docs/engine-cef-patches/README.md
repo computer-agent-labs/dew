@@ -429,7 +429,8 @@ feature default, and touches neither os_crypt, the cookie store's code nor profi
   every WebAuthn request and at each profile's pref registration (most of a 0.30 s freeze in a report). Without
   Apple's browser passkey entitlement (`icloud_keychain::IsSupported()` false) there is no system passkey sheet, so it
   now answers false without asking: a create starts with this Mac's own authenticator rather than the sheet. With the
-  entitlement nothing changes. One file, no BUILD change, nothing stored (the answer only sets a registered pref's
+  entitlement it still asked, until its update (below) kept the answer and asked off the main thread. One file, no
+  BUILD change, nothing stored (the answer only sets a registered pref's
   default, which Chromium never writes). Marker export `dew_system_passkey_check_gate_v1`; an engine without it
   simply still asks. Release engines have it from `4C4C44D1` on.
 
@@ -688,5 +689,28 @@ code nor profile storage.
   ways, Dew's store first. One condition and its comment in that hunk; no export changes, since the app doesn't depend
   on which way a create starts. Without Apple's browser passkey capability, 0069 answers "not set up", so such builds
   start on Dew's card either way. Release engines have the update from `4C4C445D` on.
+
+0069's update joined the 158 release engine (2026-12-13): engine `4C4C449E-5555-3144-A1CB-B468966E0146`
+(`cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_codecs_patched_official`), the same CEF and Chromium
+as `4C4C445D`, built `--official` with all 75 patches applied in name order: `4C4C445D`'s other 74 unchanged, and
+0069's update in place of its old version. It changes no feature default and touches neither os_crypt, the cookie
+store's code nor profile storage.
+
+- `0069-no-passkey-system-check-without-entitlement.patch` (updated: macOS's set-up answer is kept and asked for off
+  the main thread). With Apple's browser passkey capability, Chromium asked `isDeviceConfiguredForPasskeys` (macOS 26.2
+  and later), a synchronous XPC round trip to AuthenticationServices' agent, on the main thread: at each profile's pref
+  registration (the first during startup), at every WebAuthn request, and in
+  `isUserVerifyingPlatformAuthenticatorAvailable()` while Dew's store is off. On a Mac set up for iCloud Keychain
+  passkeys that costs 3–5 ms back to back and 15–140 ms after an idle gap; a signed build on a Mac without an iCloud
+  account paid 76.7 ms at its first launch. The update keeps the answer in `NativeSystemInterface`
+  (`device/fido/mac/icloud_keychain_sys.mm`), one ask at a time under a lock and at most one posted. A profile's pref
+  registration never waits (`IsICloudKeychainConfiguredForPasskeysWithoutWaiting`, one changed call in
+  `RegisterProfilePrefs`): the first one posts the ask as a BEST_EFFORT thread-pool task, which runs once Chromium
+  calls startup complete. A request before the first answer waits for that ask, or asks itself if it hasn't started,
+  so it never gets a wrong answer; a use of an answer older than 5 s asks again in the background. Measured with a
+  signed build: launch spends 0.2–0.4 ms on the main thread (from 2–77 ms), and a request after the first answer about
+  0.01 ms. Without the capability nothing changes. New marker export `dew_system_passkey_check_cache_v1`; the app
+  doesn't depend on it. Five files, no BUILD change, nothing stored. Release engines have the update from `4C4C449E`
+  on.
 
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.
