@@ -261,7 +261,7 @@ final class DewSnapshotPageContentTests: XCTestCase {
       "frame \"https://d.test\", not seen into: cross-origin",
     ])
     XCTAssertEqual(filled.items[5].onScreen, false, "what's in an off-screen frame is off screen")
-    XCTAssertTrue(filled.header.contains("2 of them another site's, read by the engine"), filled.header)
+    XCTAssertTrue(filled.header(shown: filled.items).contains("2 of them another site's, read by the engine"), filled.header(shown: filled.items))
   }
 
   func testAHiddenFrameOfTheSameSiteDoesntTakeAnothersPlace() {
