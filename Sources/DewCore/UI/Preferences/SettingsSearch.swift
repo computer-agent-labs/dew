@@ -55,6 +55,7 @@ public enum SettingsSearch {
   public static let textSizeLine = "Dew's own text. Web pages keep their own zoom."
   public static let sidebarSpacingLine = "Vertical space between pages and folders in the sidebar."
   public static let animationsLine = "Smooth motion when the sidebar slides and pages open."
+  public static let stoplightIslandLine = "With the address bar in the right sidebar, hover in the top-left corner to show window controls."
   public static let missionControlLine = "Shows Dew's icon and workspace on each one when windows aren't grouped by app."
   /// Settings › Pages & Links' apps a page's link may open without asking, and its card.
   public static let appsWithoutAskingTitle = "Apps a page can open without asking"
@@ -140,6 +141,7 @@ public enum SettingsSearch {
     "classic-sidebar": Extra(group: "Experimental", keywords: "sidebar new layout"),
     "play-protected-video-with-webkit": Extra(group: "Experimental", keywords: "drm netflix streaming safari"),
     "per-page-profiles": Extra(group: "Experimental", keywords: "page profile account sign in cookies separate"),
+    "stoplight-island": Extra(group: "Experimental", subtitle: stoplightIslandLine),
     "developer-mode": Extra(group: "Developer", subtitle: "Adds a Developer menu and Lazy Search tools for testing pages and extensions.", keywords: "qa debug testing tools menu"),
     // AI
     "ai": Extra(keywords: "dew agent artificial intelligence"),

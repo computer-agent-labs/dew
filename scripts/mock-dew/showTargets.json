@@ -650,6 +650,12 @@
       "place" : "Settings › Advanced › Experimental"
     },
     {
+      "description" : "Stoplight island, in Settings › Advanced.",
+      "id" : "settings.stoplight-island",
+      "name" : "Stoplight island",
+      "place" : "Settings › Advanced › Experimental"
+    },
+    {
       "description" : "Play protected video with WebKit, in Settings › Advanced.",
       "id" : "settings.play-protected-video-with-webkit",
       "name" : "Play protected video with WebKit",

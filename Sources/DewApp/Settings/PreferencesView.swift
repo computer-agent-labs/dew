@@ -1284,6 +1284,7 @@ enum GeneralPreferences {
           // `BrowserLibrary.ownProfileID(of:)`: the page's menu gets a Profile list (`TabRowMenu.profileItems`).
           Settings.Row(title: "Per-page profiles", subtitle: "Set a page's profile from its menu. Other pages use their workspace's.",
                            control: pref(.perPageProfiles)),
+          Settings.Row(title: "Stoplight island", subtitle: SettingsSearch.stoplightIslandLine, control: pref(.stoplightIsland)),
         ]),
       ] + agents() + history() + (ctx.showsDeveloperMode ? [
         // Developer mode (`DeveloperMode`): only where its switch shows (a dev build, or an account with the flag).

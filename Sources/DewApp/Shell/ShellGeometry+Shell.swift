@@ -12,10 +12,14 @@ extension AppState {
 
   var pageToolbarVisible: Bool { sidebarPageBars ?? layout.currentShowTopBar }
 
-  /// With the address on the page, the stoplights sit on its left. When that bar hides,
-  /// the visible sidebar header keeps them clear of web content.
-  var rightSidebarHoldsStoplights: Bool {
-    layout.sidebarOnRight && (showsSidebarAddress || !pageToolbarVisible)
+  enum StoplightPlacement { case left, rightSidebar, island }
+
+  /// A hidden page bar alone can move the controls to the right, but only a sidebar address
+  /// opts into the corner. Customizing temporarily puts the address back on the page.
+  var stoplightPlacement: StoplightPlacement {
+    guard layout.sidebarOnRight else { return .left }
+    guard showsSidebarAddress else { return pageToolbarVisible ? .left : .rightSidebar }
+    return preferences.stoplightIsland && !isFullScreen ? .island : .rightSidebar
   }
 
   // Customizing temporarily moves the field, but collapsing still enters Focus.

@@ -280,7 +280,7 @@ final class LiveSyncStateTests: XCTestCase {
     for gone in ["tone", "role", "instructions"] { XCTAssertNil(dewAgent.fields[gone], gone) }
     let preferences = try XCTUnwrap(server.row(LiveSyncRecords.settings, LiveSyncRecords.preferencesID))
     // This Mac's own, and what each Mac keeps per account (window places, 120 FPS, the download folder).
-    for perMac in ["enableAutomaticPageSuspension", "enableAutoHideTopbar", "preferHardwareVideoOnYouTube",
+    for perMac in ["stoplightIsland", "enableAutomaticPageSuspension", "enableAutoHideTopbar", "preferHardwareVideoOnYouTube",
                    "preloadTopSites",
                    "appsWithoutAsking", "enableAnimations", "highRefreshRate", "downloadsFolder", "mainWindowFrame",
                    "mainWindowInitialFullScreen", "popoutInitialFrameSize"] {

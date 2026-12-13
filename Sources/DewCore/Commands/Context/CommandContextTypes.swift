@@ -445,6 +445,7 @@ public enum AppPreference: String, Sendable, CaseIterable {
   /// page or changing workspace. Off by default.
   case autoCollapseAskDew
   case addressBarInSidebar
+  case stoplightIsland
   /// Settings › AI "Full access" (`OutsideAgentAccess`): never changed through `dew`.
   case agentsFullAccess
   /// Settings › General "Suggestions" (`Suggestions`): Dew offers a change when the person repeats something.

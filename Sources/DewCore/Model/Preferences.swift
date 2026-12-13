@@ -40,6 +40,8 @@ public final class Preferences {
   public var preloadTopSites: Bool { didSet { defaults.set(preloadTopSites, forKey: Keys.preloadTopSites) } }
   /// Put the address under the navigation controls when a sidebar is docked.
   public var addressBarInSidebar: Bool { didSet { defaults.set(addressBarInSidebar, forKey: Keys.addressBarInSidebar) } }
+  /// Reveal the window controls from the top left when the address is in the right sidebar.
+  public var stoplightIsland: Bool { didSet { defaults.set(stoplightIsland, forKey: Keys.stoplightIsland) } }
   /// Title bar shows the URL instead of the page title.
   public var showURLInTitleBar: Bool { didSet { defaults.set(showURLInTitleBar, forKey: Keys.showURLInTitleBar) } }
   /// "Always show top bar" unchecked.
@@ -459,6 +461,7 @@ public final class Preferences {
     askBeforeKeepingLoaded = defaults.object(forKey: Keys.askBeforeKeepingLoaded) as? Bool ?? true
     preloadTopSites = defaults.object(forKey: Keys.preloadTopSites) as? Bool ?? true
     addressBarInSidebar = defaults.bool(forKey: Keys.addressBarInSidebar)
+    stoplightIsland = defaults.bool(forKey: Keys.stoplightIsland)
     showURLInTitleBar = defaults.object(forKey: Keys.showURLInTitleBar) as? Bool ?? false
     enableAutoHideTopBar = defaults.object(forKey: Keys.enableAutoHideTopBar) as? Bool ?? false
     reduceHints = defaults.object(forKey: Keys.reduceHints) as? Bool ?? false
@@ -539,6 +542,7 @@ public final class Preferences {
     case .missionControlOverlay: return missionControlOverlay
     case .orderedPinnedTabList: return orderedPinnedTabList
     case .addressBarInSidebar: return addressBarInSidebar
+    case .stoplightIsland: return stoplightIsland
     case .showUrlInTitleBar: return showURLInTitleBar
     case .enableNudges: return enableNudges
     case .onlyColorLoadedTabIcons: return onlyColorLoadedTabIcons
@@ -579,6 +583,7 @@ public final class Preferences {
     case .missionControlOverlay: missionControlOverlay = value
     case .orderedPinnedTabList: orderedPinnedTabList = value
     case .addressBarInSidebar: addressBarInSidebar = value
+    case .stoplightIsland: stoplightIsland = value
     case .showUrlInTitleBar: showURLInTitleBar = value
     case .enableNudges: enableNudges = value
     case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
@@ -639,6 +644,7 @@ public final class Preferences {
     /// "Unload after"'s seconds (`PageUnloadDelay`).
     public static let pageUnloadDelay = "pageUnloadDelay"
     public static let addressBarInSidebar = "addressBarInSidebar"
+    public static let stoplightIsland = "stoplightIsland"
     public static let showURLInTitleBar = "showUrlInTitleBar"
     public static let enableAutoHideTopBar = "enableAutoHideTopbar"
     public static let reduceHints = "reduceHints"

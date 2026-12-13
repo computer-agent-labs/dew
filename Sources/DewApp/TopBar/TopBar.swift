@@ -88,8 +88,8 @@ final class TopBar: NSView, WindowMoveHolding {
   private weak var panelHost: PanelHeader?
   private var clusterHome = ButtonsHome.inline
   private var clusterInSidebar: Bool { panelHost != nil || clusterHome != .inline }
-  /// A docked right header can host the window's stoplights instead of the page band.
-  private var lightsInRightSidebar = false
+  private var lightsHome = AppState.StoplightPlacement.left
+  private var island: StoplightIsland?
 
   /// Space between a card's leading edge and its first control (8 pt plate inset puts `<` optically 16 pt from card edge).
   static let cardInset: CGFloat = 8
@@ -403,15 +403,29 @@ final class TopBar: NSView, WindowMoveHolding {
     }
   }
 
-  /// Keep a single set of stoplights when the address moves between the page and the right sidebar.
-  private func moveLights(toRightSidebar inSidebar: Bool) {
-    guard inSidebar != lightsInRightSidebar else { return }
-    lightsInRightSidebar = inSidebar
+  /// The island lives above both segments so it can come down while the page bar is hidden.
+  /// Move the actual buttons with their actions and native zoom menu.
+  private func moveLights(to home: AppState.StoplightPlacement) {
+    guard home != lightsHome else { return }
+    lightsHome = home
+    if let island {
+      island.dismiss()
+      app.edgeReveal.stoplightIsland = nil
+      island.removeFromSuperview()
+      self.island = nil
+    }
     lights.removeFromSuperview()
-    if inSidebar {
-      sidebarSegment.addSubview(lights, positioned: .above, relativeTo: sidebarChrome)
-    } else {
+    switch home {
+    case .left:
       leftSegment.insertControl(lights, positioned: .above, relativeTo: leftChrome)
+    case .rightSidebar:
+      sidebarSegment.addSubview(lights, positioned: .above, relativeTo: sidebarChrome)
+    case .island:
+      Self.look(lights, nil)
+      let island = StoplightIsland(app: app, lights: lights)
+      addSubview(island)
+      self.island = island
+      app.edgeReveal.stoplightIsland = island
     }
   }
 
@@ -654,7 +668,7 @@ final class TopBar: NSView, WindowMoveHolding {
           !geometry.input.sidebarVisible, let layer = sidebarSegment.layer
     else { return nil }
     rightHoldGeneration &+= 1
-    let hold = RightHold(width: width, lights: lightsInRightSidebar, generation: rightHoldGeneration)
+    let hold = RightHold(width: width, lights: lightsHome == .rightSidebar, generation: rightHoldGeneration)
     rightHold = hold
     // As far as the sidebar goes (`Sidebar.place`'s hidden place, past the edge with its shadow), on its curve.
     let columnMinX = geometry.topBar.minX + bounds.width - width
@@ -809,7 +823,7 @@ final class TopBar: NSView, WindowMoveHolding {
     /// The page's row's least width beside the right-hand buttons (`TopBarMainSegment`'s `MainRowMinimum`, without its
     /// card inset and spacing): the main pill's (`TitlePill.minimumWidth`).
     var mainPillMinimum: CGFloat = 0
-    var rightSidebarHoldsStoplights = false
+    var stoplightPlacement = AppState.StoplightPlacement.left
     var addressInSidebar = false
     var toggleTitle = ""
     var panelOpen = false
@@ -883,7 +897,7 @@ final class TopBar: NSView, WindowMoveHolding {
   private func readShown() -> Shown {
     var s = Shown()
     s.toggleTitle = Self.sidebarToggleTitle(app)
-    s.rightSidebarHoldsStoplights = app.rightSidebarHoldsStoplights
+    s.stoplightPlacement = app.stoplightPlacement
     s.addressInSidebar = app.showsSidebarAddress
     s.fullScreen = app.isFullScreen
     s.focusMode = app.focus.focusMode
@@ -1405,7 +1419,7 @@ final class TopBar: NSView, WindowMoveHolding {
     sidebarToggle.setAccessibilityLabel(s.toggleTitle)
     sidebarToggle.symbol = s.toggleSymbol
     sidebarToggle.chosen = s.toggleIcon
-    let dockLightsInRightSidebar = (held?.lights ?? s.rightSidebarHoldsStoplights) && buttonsHome == .sidebar && rightColumnWidth != nil
+    let dockLightsInRightSidebar = (held?.lights ?? (s.stoplightPlacement == .rightSidebar)) && buttonsHome == .sidebar && rightColumnWidth != nil
     // Not while the left segment or the right column still holds the page's buttons as it leaves (`leftKeepsCluster`,
     // `rightHold`): the floating panel is off screen then (hidden into Focus), and its header takes them once that's over.
     let leftKeeps = keepClusterInLeavingLeft(geometry, motion: motion)
@@ -1415,7 +1429,7 @@ final class TopBar: NSView, WindowMoveHolding {
     // buttons and Ask Dew beside navigation as it showed them, so nothing in it moves or doubles while it glides.
     let panel = floatingHeader ?? (heldUnderPanel && s.addressInSidebar ? addressSidebar?.panelHeader : nil)
     // (On the right it holds only the stoplights: not while the sliding column still has them.)
-    let showsLeft = floatingHeader == nil && geometry.showsTopBarLeftSegment && !s.rightSidebarHoldsStoplights && !(onRight && s.fullScreen)
+    let showsLeft = floatingHeader == nil && geometry.showsTopBarLeftSegment && s.stoplightPlacement == .left && !(onRight && s.fullScreen)
       && !(onRight && held?.lights == true)
     let covered = (geometry.sidebarPanelShown || heldUnderPanel) && !onRight
     layoutMotion = leftArriving ? nil : motion
@@ -1442,7 +1456,8 @@ final class TopBar: NSView, WindowMoveHolding {
     let lightsGap = Self.lightsGap - ((Self.lightsGap - Metrics.appMargin) * crowded).rounded()
     let rightLightsGap = 12 - ((12 - Metrics.appMargin) * crowded).rounded()
     moveRightCluster(to: dockClusterInRightSidebar ? .sidebar : dockLeft || leftKeeps ? .left : .inline, panel: panel, motion: motion)
-    moveLights(toRightSidebar: dockLightsInRightSidebar)
+    let homeForLights: AppState.StoplightPlacement = dockLightsInRightSidebar ? .rightSidebar : .left
+    moveLights(to: s.stoplightPlacement == .island ? .island : homeForLights)
     switch buttonsHome {
     case .left: sidebarRow.editable = showsLeft && !covered && !lightsOnly
     case .sidebar: sidebarRow.editable = geometry.showsTopBarSidebarSegment && rightColumnWidth != nil && !heldUnderPanel
@@ -1503,7 +1518,7 @@ final class TopBar: NSView, WindowMoveHolding {
     let fade = layoutFade
     // On the right it holds only the stoplights: when the right column (its docked header or the panel's) takes them, it
     // goes at once as they show there, so no frame has two sets.
-    let lightsTaken = !showsLeft && onRight && s.rightSidebarHoldsStoplights
+    let lightsTaken = !showsLeft && onRight && s.stoplightPlacement != .left
     // Reduce Motion: it crossfades in and out in place (design rule M7).
     leftSegment.show(showsLeft, way: fade != nil ? .fade : showsLeft ? (leftArrived ?? way) : leftLeaving, width: laidLeftWidth,
                      motion: lightsTaken ? nil : fade ?? motion)
@@ -1513,9 +1528,6 @@ final class TopBar: NSView, WindowMoveHolding {
     // it on its next arrival.
     if showsLeft { leftSegment.setCovered(covered, motion: leftArriving ? nil : fade ?? motion) }
     panelWasShown = covered
-    // Under the panel or leaving, it stops asking for the system zoom button (`.nativeZoomButtonActive(!covered)`; a light
-    // on its way out lets go at once), its tooltips, and accessibility: the panel's own header has them.
-    lights.zoomActive = leftSegment.isLive && !geometry.topBarStoplightsInStrip
     // A cut left by a wipe that outlasted the arrival that turned it back goes once nothing moves it.
     leftSegment.settle()
     mainSegment.settle()
@@ -1576,7 +1588,10 @@ final class TopBar: NSView, WindowMoveHolding {
       LayerMotion.set(layer, "sublayerTransform.translation.x", to: slide, animation: nil)
       LayerMotion.set(layer, "sublayerTransform.translation.x", to: 0, animation: motion)
     }
-    lights.zoomActive = (dockLightsInRightSidebar ? sidebarSegmentLive : leftSegment.isLive && !geometry.topBarStoplightsInStrip) && !s.fullScreen
+    if island == nil {
+      let live = dockLightsInRightSidebar ? sidebarSegmentLive : leftSegment.isLive && !geometry.topBarStoplightsInStrip
+      lights.zoomActive = live && !s.fullScreen
+    }
     // The page's row and the right-hand buttons: wiped from the top as they come and go (`TopBarWipe`). Leaving, they keep
     // their last layout under the wipe.
     let wipe = TopBarSegment.wipeRange(fullScreen: s.fullScreen, edgeToEdge: geometry.input.edgeToEdge)

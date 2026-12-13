@@ -23,6 +23,7 @@ final class EdgeRevealController {
   private var restWork: DispatchWorkItem?
   private var maxTask: Task<Void, Never>?
   private var hideTask: Task<Void, Never>?
+  weak var stoplightIsland: StoplightIsland?
   private var topRevealTask: Task<Void, Never>?
   private var topHideTask: Task<Void, Never>?
   private(set) var revealedByHover = false
@@ -69,13 +70,14 @@ final class EdgeRevealController {
   func uninstall() {
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
+    stoplightIsland?.dismiss()
     window = nil
   }
 
   func install(on window: NSWindow) {
     self.window = window
     window.acceptsMouseMovedEvents = true
-    // Pointer action: sidebar-edge, top-bar-edge
+    // Pointer action: sidebar-edge, top-bar-edge, stoplight-corner
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseExited]) { [weak self] event in
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated { self?.handle(e) }
@@ -104,6 +106,12 @@ final class EdgeRevealController {
     }
     let p = event.locationInWindow
     if event.type == .mouseMoved { lastMove = p }
+    if let island = stoplightIsland {
+      let point = event.type == .mouseMoved ? p : livePointer(in: window) ?? lastMove
+      if let point {
+        island.track(CGPoint(x: point.x, y: window.frame.height - point.y), canOpen: event.type == .mouseMoved)
+      }
+    }
     let needsSidebar = layout.leftPanelFloatingEnabled || revealedByHover || restWork != nil || maxTask != nil
     let needsTopBar = app.isFullScreen || layout.topBarFloating || layout.shiftTopBar
     // A strip at the top docked from its reveal (its toggle) took the bar with it: the bar didn't come with a reveal now.
@@ -463,7 +471,7 @@ extension AppState {
   /// hover events, nor a page under its own card (`PageCards`).
   func updateMouseShield() {
     let covered = (layout.leftPanelFloatingEnabled && layout.showLeftPanel) || isAnyModalShowing || buttonEditing.isEditing
-      || pointerOnHintCard || pointerOnStripDrawer
+      || pointerOnHintCard || pointerOnStripDrawer || edgeReveal?.stoplightIsland?.isOpen == true
     for tab in [displayedPrimaryTab, displayedSecondaryTab].compactMap({ $0 }) {
       // "Send to Agent" picking: Dew's overlay takes the pointer, and the page mustn't hover under it (`ShellExtras.isPicking`).
       runtime.browser(for: tab)?.setIgnoresMouseMoves(covered || PageCards.hasCard(tab.id) || AppExtras.shell?.isPicking(tab.id, app: self) == true)

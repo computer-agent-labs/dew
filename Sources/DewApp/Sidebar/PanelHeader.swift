@@ -201,7 +201,7 @@ final class PanelHeader: NSView, WindowMoveHolding {
 
   private func readShown() -> Shown {
     Shown(fullScreen: app.isFullScreen, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar,
-          rightSidebarHoldsStoplights: app.rightSidebarHoldsStoplights, offersAlwaysShowTopBar: !app.sidebarAddressSelected,
+          rightSidebarHoldsStoplights: app.stoplightPlacement == .rightSidebar, offersAlwaysShowTopBar: !app.sidebarAddressSelected,
           dewAgentActive: app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant,
           rewording: app.mainPaneTab?.liveState.isDewAgentRewording == true,
           dewAgentInSidebar: app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar,

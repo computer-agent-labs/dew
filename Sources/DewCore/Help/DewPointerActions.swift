@@ -211,6 +211,8 @@ public enum DewPointerActions {
           does: "New Page and New Folder, as the sidebar's empty space has them.", keywords: "strip empty space menu new folder page top sidebar"),
     .init("strip-workspace-menu", how: "Right-click the workspace's chip in the sidebar's strip",
           does: "The workspace's menu, as its tile in the sidebar has it.", keywords: "strip workspace chip menu top sidebar"),
+    .init("stoplight-corner", how: "With Stoplight island on and the address bar in the right sidebar, hover in the window's top-left corner",
+          does: "Shows the window controls until you move away.", settings: ["stoplight-island"], keywords: "traffic lights close minimize zoom notch"),
     .init("top-bar-edge", how: "Move the pointer to the window's top edge while the top bar is hidden",
           does: "Shows the top bar until the pointer moves away (with a hidden strip at the top, the strip above it too).", commands: [.autoHideTopbar], keywords: "show hidden top bar edge reveal"),
     .init("sidebar-toggle-menu", how: "Right-click the sidebar's toggle",

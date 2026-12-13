@@ -53,6 +53,7 @@ final class PreferencesParityTests: XCTestCase {
     let prefs = Preferences(defaults: defaults)
     XCTAssertEqual(prefs.colorScheme, .magic)
     XCTAssertTrue(prefs.enableAnimations)
+    XCTAssertFalse(prefs.stoplightIsland)
     XCTAssertFalse(prefs.reduceHints)
     XCTAssertTrue(prefs.pagePreviews, "page previews are on by default")
     XCTAssertFalse(prefs.missionControlOverlay, "\"Dew is here\" in Mission Control is off until turned on")
@@ -141,6 +142,7 @@ final class PreferencesParityTests: XCTestCase {
       .preloadTopSites: K.preloadTopSites, .askBeforeKeepingLoaded: K.askBeforeKeepingLoaded,
       .playProtectedVideoWithWebKit: K.playProtectedVideoWithWebKit,
       .perPageProfiles: K.perPageProfiles,
+      .stoplightIsland: K.stoplightIsland,
       .peekFavoriteLinks: K.peekFavoriteLinks, .peekPinnedPageLinks: K.peekPinnedPageLinks, .localProjects: K.localProjects,
       .localProjectsKeepServers: K.localProjectsKeepServers,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,

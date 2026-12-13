@@ -24,6 +24,7 @@ public enum LazySearchSettings {
     "animations": "motion animate animation",
     "always-show-top-bar": "toolbar top bar hide auto",
     "address-bar-in-sidebar": "move address url bar website sidebar left right",
+    "stoplight-island": "stoplights traffic lights window controls notch corner",
     "url-in-title-bar": "address url title bar",
     "reduce-hints": "hint hints",
     "tips": "nudge nudges tip",

@@ -18,6 +18,7 @@ final class SettingsSearchTests: XCTestCase {
       ("animatoins", "Animations"),
       ("Ad", "Address bar"),
       ("Ad b", "Ad blocker"),
+      ("traffic lights", "Stoplight island"),
       ("cookies", "Third-party cookies"),
       ("ÄNIMATIONS", "Animations"),
       ("profiles", "Profiles"),

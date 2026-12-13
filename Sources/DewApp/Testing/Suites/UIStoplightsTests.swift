@@ -148,5 +148,101 @@ extension UISuites {
       _ = ctx.capture(mini, "stoplights-mini-window")
       check("mini-window", "miniWindow", in: mini, left: nil, rowMidY: nil)
     }
+
+    s.test("stoplight island: only the upper left corner reveals window controls over the page",
+           timeout: 45, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (driver, window) = try await ctx.shell()
+      try await ctx.env.ensureForeground(window)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let content = try ctx.unwrap(window.contentView, "window content")
+      let layout = E2ESidebarLayout(app.layout)
+      let (placement, address, island) = (app.sidebarPlacement, app.preferences.addressBarInSidebar, app.preferences.stoplightIsland)
+      let frame = window.frame
+      ctx.onCleanup {
+        app.setBoolPreference(.stoplightIsland, island)
+        app.setBoolPreference(.addressBarInSidebar, address)
+        app.sidebarPlacement = placement
+        layout.restore(app.layout)
+        window.setFrame(frame, display: true)
+      }
+      try await PixelScreen.moveToTwoX(window, ctx)
+      app.sidebarPlacement = .right
+      app.setLeftPanel(showing: true, floating: false)
+      app.setBoolPreference(.addressBarInSidebar, true)
+      app.setBoolPreference(.stoplightIsland, false)
+      let ids = try await ctx.workspace(driver, "Window controls", tree: [("page", [])], urls: [try ctx.fixture("/nav/a.html")])
+      await driver.e2eSelectWorkspace(id: ids.ws)
+      let browser = try await ctx.readyBrowser(driver, window, try ctx.unwrap(ids["page"], "page"))
+      let height = content.bounds.height
+      @MainActor func hover(_ x: CGFloat, _ y: CGFloat) async {
+        await E2EInput.hover(to: CGPoint(x: x, y: height - y), in: window)
+      }
+      @MainActor func groups() -> [[CGRect]] { E2EWindowHelpers.visibleStoplights(in: window) }
+      @MainActor func onRight() -> Bool {
+        let sets = groups()
+        return sets.count == 1 && sets[0][0].midX > content.bounds.midX
+      }
+      await hover(content.bounds.midX, 120)
+      try await ctx.waitUntil("the right sidebar owns the buttons", timeout: 3) { onRight() }
+      try await E2EWindowHelpers.captureBothAppearances(ctx, window, "island-off")
+      app.setBoolPreference(.stoplightIsland, true)
+      try await ctx.waitUntil("no second set in the sidebar", timeout: 3) { groups().isEmpty }
+      let page = browser.view.convert(browser.view.bounds, to: nil)
+      for (x, y) in [(content.bounds.midX, 1.0), (1.0, height / 2)] {
+        await hover(x, y)
+        await ctx.sleep(0.15)
+        ctx.expect(groups().isEmpty, "the middle of an edge leaves the page clear")
+      }
+      try await E2EWindowHelpers.captureBothAppearances(ctx, window, "island-hidden")
+      await hover(20, 1)
+      try await ctx.waitUntil("one group drops down from the top left", timeout: 3) { groups().count == 1 }
+      let buttons = try ctx.unwrap(groups().first, "island controls")
+      ctx.expect(buttons[0].midX == Metrics.stoplightCenterInset, "close has the usual left inset")
+      try await E2EWindowHelpers.captureBothAppearances(ctx, window, "island-open")
+      if E2EShots.enabled {
+        // Also show the outline away from the page heading.
+        _ = try await browser.evaluateJavaScript("scrollTo(0, 180); scrollY")
+        try await E2EWindowHelpers.captureBothAppearances(ctx, window, "island-outline")
+        _ = try await browser.evaluateJavaScript("scrollTo(0, 0); scrollY")
+      }
+      for (button, name) in zip(buttons, ["close", "minimize", "fullScreen"]) {
+        await hover(button.midX, button.midY)
+        await ctx.sleep(0.15)
+        let hit = content.superview?.hitTest(CGPoint(x: button.midX, y: height - button.midY))
+        // The sidebar keeps another group with the same identifiers. Check the actual hit path.
+        let target = try ctx.unwrap(hit, "hit at \(name)")
+        let path = sequence(first: target, next: \.superview)
+        ctx.expect(path.contains { $0.accessibilityIdentifier() == "topbar.trafficLights.\(name)" },
+                   "the pointer reaches \(name)", String(describing: type(of: target)))
+      }
+      ctx.expect(browser.view.convert(browser.view.bounds, to: nil) == page, "the page did not move")
+      await hover(180, 120)
+      try await ctx.waitUntil("moving away hides the controls", timeout: 3) { groups().isEmpty }
+      await hover(1, 20)
+      try await ctx.waitUntil("the left edge near the top works too", timeout: 3) { groups().count == 1 }
+      await hover(180, 120)
+      app.setFocusMode(true)
+      ctx.onCleanup { if app.focus.focusMode { app.setFocusMode(false) } }
+      try await ctx.waitUntil("Focus hides the sidebar with its address", timeout: 3) {
+        groups().isEmpty && !app.layout.showLeftPanel && !app.chrome.topBarShowing
+      }
+      await hover(content.bounds.midX, 1)
+      await ctx.sleep(0.15)
+      ctx.expect(!app.chrome.topBarShowing && groups().isEmpty, "Focus keeps the top edge clear")
+      await hover(20, 1)
+      try await ctx.waitUntil("Focus still offers the island in the corner", timeout: 3) {
+        groups().count == 1 && !app.chrome.topBarShowing
+      }
+      await hover(180, 120)
+      app.setFocusMode(false)
+      app.setBoolPreference(.stoplightIsland, false)
+      try await ctx.waitUntil("turning off restores the right header", timeout: 3) { onRight() }
+      app.setBoolPreference(.addressBarInSidebar, false)
+      app.setBoolPreference(.stoplightIsland, true)
+      try await ctx.waitUntil("a top address keeps its usual controls", timeout: 3) {
+        let sets = groups()
+        return sets.count == 1 && sets[0][0].minX == TopBar.cardStoplightsInset
+      }
+    }
   }
 }
