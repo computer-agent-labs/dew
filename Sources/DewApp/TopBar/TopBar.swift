@@ -157,7 +157,7 @@ final class TopBar: NSView, WindowMoveHolding {
     sidebarSegment.wantsLayer = true
     sidebarSegment.autoresizingMask = [.width, .height]
     sidebarSegment.addSubview(sidebarChrome)
-    sidebarSegment.isLive = { [weak self] in self.map { $0.sidebarFade.isShown($0.sidebarSegment) } ?? false }
+    sidebarSegment.isLive = { [weak self] in self.map { $0.sidebarSegmentLive } ?? false }
     sidebarChrome.setAccessibilityIdentifier("topbar.dragStrip.sidebar")
     marginChrome.setAccessibilityIdentifier("topbar.dragStrip.margin")
     for view in [leftChrome, lights, sidebarProbe, sidebarToggle, sidebarRow] as [NSView] { leftSegment.addSubview(view) }
@@ -183,6 +183,15 @@ final class TopBar: NSView, WindowMoveHolding {
     mainPill.onMinimumWidthChange = { [weak self] in self?.needsLayout = true }
     leftSegment.isHidden = true
     mainSegment.isHidden = true
+    // Gone after its slide out: the page's buttons it kept go to their next home (`leftKeepsCluster`).
+    leftSegment.onGone = { [weak self] in
+      guard let self, self.leftKeepsCluster else { return }
+      let was = self.layoutMotion
+      self.layoutMotion = nil
+      self.needsLayout = true
+      self.layoutSubtreeIfNeeded()
+      self.layoutMotion = was
+    }
     // Behind a Peek, its row's controls hidden once faded out: laid out again so the page's extensions stop being hosted.
     mainSegment.onContentHiddenByCover = { [weak self] in self?.needsLayout = true }
     for segment in [leftSegment, mainSegment] { segment.autoresizingMask = [.width, .height] }
@@ -344,16 +353,19 @@ final class TopBar: NSView, WindowMoveHolding {
     if panelHost != nil { return mainPill.sidebarAgent != nil && geometry?.sidebarPanelShown == true }
     switch buttonsHome {
     case .left: return leftSegment.isLive
-    case .sidebar: return sidebarFade.isShown(sidebarSegment)
+    case .sidebar: return sidebarSegmentLive
     case .inline: return mainSegment.isLive && !inlineCovered
     }
   }
+
+  /// The right column's segment shows and isn't sliding out with the column (`rightHold`).
+  private var sidebarSegmentLive: Bool { sidebarFade.isShown(sidebarSegment) && rightHold == nil }
 
   private var rightClusterLive: Bool {
     if panelHost != nil { return geometry?.sidebarPanelShown == true }
     switch clusterHome {
     case .left: return leftSegment.isLive && !rightCluster.covered
-    case .sidebar: return sidebarFade.isShown(sidebarSegment) && !rightCluster.covered
+    case .sidebar: return sidebarSegmentLive && !rightCluster.covered
     case .inline: return mainSegment.isLive
     }
   }
@@ -598,6 +610,93 @@ final class TopBar: NSView, WindowMoveHolding {
   /// With Reduce Motion, the crossfade the next layout's segments come and go on in place of their moves (design rule
   /// M7); its controls then move at once (`layoutMotion` nil).
   private var layoutFade: Animation?
+  /// The right column's width as last laid out with the column there.
+  private var laidRightColumnWidth: CGFloat?
+  /// The right column's segment sliding out with the docked column, its controls (the stoplights, the sidebar button,
+  /// the page's buttons) held in it until the slide ends (`holdRightColumn`): the column's width and whether it had the
+  /// stoplights, as they were; `generation` tells its own end from a later one's.
+  private struct RightHold { var width: CGFloat; var lights: Bool; var generation: Int }
+  private var rightHold: RightHold?
+  private var rightHoldGeneration = 0
+
+  /// The right column's segment as the docked column leaves (the sidebar hidden, Focus) on `motion`, its controls not on
+  /// screen afterwards (no page's row to take them: the top bar hidden): its controls stay in it, laid out as they were,
+  /// and it slides out past the window's edge with the sidebar, as far as the sidebar goes and on its curve (the slide in
+  /// `rightSlidesIn`, reversed); when the slide ends they go to their next homes at once, out of sight. Before, they moved
+  /// home in the layout that started the slide, so they vanished in its first frame while the column slid off empty.
+  /// The column coming back mid-slide slides it back from where it shows; anything else ends the hold at once (the edge
+  /// showing the floating panel, whose header takes them; the top bar showing). Hidden into Focus the sidebar is a floating
+  /// panel off screen: its header doesn't take them until the slide is over. Returns the hold in force for this layout.
+  private func holdRightColumn(_ geometry: ShellGeometry, shows: Bool, motion: Animation?) -> RightHold? {
+    let onRight = geometry.input.sidebarOnRight
+    if let hold = rightHold {
+      guard !shows, onRight, !heldUnderPanel, !geometry.sidebarPanelShown, !geometry.showsTopBarMainSegment,
+            !geometry.input.sidebarVisible else {
+        rightHold = nil
+        if let layer = sidebarSegment.layer {
+          if shows, motion != nil {
+            // Back from where it shows, on the change's curve (the motions add).
+            LayerMotion.set(layer, "sublayerTransform.translation.x", to: 0, animation: motion)
+          } else {
+            LayerMotion.stop(layer, "sublayerTransform.translation.x")
+            LayerMotion.set(layer, "sublayerTransform.translation.x", to: 0, animation: nil)
+          }
+        }
+        return nil
+      }
+      return hold
+    }
+    guard onRight, let motion, AnimationPolicy.app.enabled, !shows, buttonsHome == .sidebar, sidebarFade.isShown(sidebarSegment),
+          let width = laidRightColumnWidth, !heldUnderPanel, !geometry.sidebarPanelShown, !geometry.showsTopBarMainSegment,
+          !geometry.input.sidebarVisible, let layer = sidebarSegment.layer
+    else { return nil }
+    rightHoldGeneration &+= 1
+    let hold = RightHold(width: width, lights: lightsInRightSidebar, generation: rightHoldGeneration)
+    rightHold = hold
+    // As far as the sidebar goes (`Sidebar.place`'s hidden place, past the edge with its shadow), on its curve.
+    let columnMinX = geometry.topBar.minX + bounds.width - width
+    let slide = geometry.input.windowSize.width + Sidebar.shadowReach - columnMinX
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self] in
+      MainActor.assumeIsolated { self?.endRightHold(hold.generation) }
+    }
+    LayerMotion.set(layer, "sublayerTransform.translation.x", to: slide, animation: motion)
+    CATransaction.commit()
+    return hold
+  }
+
+  /// The left segment slides out with the docked sidebar (into Focus, the top bar hidden) with its stoplights and sidebar
+  /// button in it: the page's buttons in it stay too until it's gone (`TopBarSegment.onGone`), then go to their next home
+  /// at once, out of sight. They went to the off-screen panel's header in the layout that started the slide, so they
+  /// vanished in its first frame. Shown again, or the edge's panel or the top bar showing, ends it.
+  private var leftKeepsCluster = false
+  private func keepClusterInLeavingLeft(_ geometry: ShellGeometry, motion: Animation?) -> Bool {
+    let away = !geometry.input.sidebarOnRight && !geometry.showsTopBarLeftSegment && !geometry.input.sidebarVisible
+      && !geometry.sidebarPanelShown && !geometry.showsTopBarMainSegment && !heldUnderPanel
+    if leftKeepsCluster {
+      leftKeepsCluster = away && !leftSegment.isHidden
+    } else {
+      leftKeepsCluster = away && motion != nil && AnimationPolicy.app.enabled && clusterHome == .left && panelHost == nil
+        && leftSegment.isShown
+    }
+    return leftKeepsCluster
+  }
+
+  /// The column's slide is over: its controls go to their homes at once (the segment out of sight), and it's back in place
+  /// for its next arrival.
+  private func endRightHold(_ generation: Int) {
+    guard rightHold?.generation == generation else { return }
+    rightHold = nil
+    let was = layoutMotion
+    layoutMotion = nil
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    layoutMotion = was
+    if let layer = sidebarSegment.layer {
+      LayerMotion.stop(layer, "sublayerTransform.translation.x")
+      LayerMotion.set(layer, "sublayerTransform.translation.x", to: 0, animation: nil)
+    }
+  }
   /// Full screen as last laid out: a change moves the bar's insides on fastSnap.
   private var laidFullScreen = false
   /// A Peek as last laid out: its coming or going fades the page's row and buttons on its spring.
@@ -1252,7 +1351,11 @@ final class TopBar: NSView, WindowMoveHolding {
 
     // The stoplights stay with the page when the address is in the top bar.
     let onRight = geometry.input.sidebarOnRight
-    let rightColumnWidth = geometry.topBarSidebarSegmentWidth
+    // The right column's segment holds its controls while it slides out with the column (`holdRightColumn`).
+    let rightShows = geometry.showsTopBarSidebarSegment && geometry.topBarSidebarSegmentWidth != nil && !heldUnderPanel
+    let held = holdRightColumn(geometry, shows: rightShows, motion: motion)
+    let rightColumnWidth = geometry.topBarSidebarSegmentWidth ?? held?.width
+    if let width = geometry.topBarSidebarSegmentWidth { laidRightColumnWidth = width }
     let inline = onRight && (rightColumnWidth == nil || heldUnderPanel)
     let home: ButtonsHome = !onRight ? .left : inline ? .inline : .sidebar
     let buttonsSlideHome = buttonsHome == .inline && home == .sidebar
@@ -1260,7 +1363,6 @@ final class TopBar: NSView, WindowMoveHolding {
     // sight (the top bar hidden, as in Focus), it slides in from past the window's edge with the sidebar, its controls at
     // their places in it: the left segment's `.slide`, mirrored. Its buttons on screen on the page's row glide over and it
     // shows at once; so it does coming back while it fades out, or from the floating panel.
-    let rightShows = geometry.showsTopBarSidebarSegment && rightColumnWidth != nil && !heldUnderPanel
     let rightSlidesIn = rightShows && motion != nil && !laidSidebarVisible && sidebarSegment.isHidden
       && !(buttonsHome == .inline && mainSegment.isLive)
     // The column's segment arriving: what's laid out in it goes to its place at once, only the segment moving in.
@@ -1269,12 +1371,18 @@ final class TopBar: NSView, WindowMoveHolding {
     sidebarToggle.setAccessibilityLabel(s.toggleTitle)
     sidebarToggle.symbol = s.toggleSymbol
     sidebarToggle.chosen = s.toggleIcon
-    let dockLightsInRightSidebar = s.rightSidebarHoldsStoplights && buttonsHome == .sidebar && rightColumnWidth != nil
-    let floatingHeader = geometry.sidebarPanel != nil && s.addressInSidebar ? addressSidebar?.panelHeader : nil
+    let dockLightsInRightSidebar = (held?.lights ?? s.rightSidebarHoldsStoplights) && buttonsHome == .sidebar && rightColumnWidth != nil
+    // Not while the left segment or the right column still holds the page's buttons as it leaves (`leftKeepsCluster`,
+    // `rightHold`): the floating panel is off screen then (hidden into Focus), and its header takes them once that's over.
+    let leftKeeps = keepClusterInLeavingLeft(geometry, motion: motion)
+    let floatingHeader = geometry.sidebarPanel != nil && s.addressInSidebar && held == nil && !leftKeeps
+      ? addressSidebar?.panelHeader : nil
     // Docking in place, the panel's header is the one in sight until it lands (`heldUnderPanel`): it keeps the page's
     // buttons and Ask Dew beside navigation as it showed them, so nothing in it moves or doubles while it glides.
     let panel = floatingHeader ?? (heldUnderPanel && s.addressInSidebar ? addressSidebar?.panelHeader : nil)
+    // (On the right it holds only the stoplights: not while the sliding column still has them.)
     let showsLeft = floatingHeader == nil && geometry.showsTopBarLeftSegment && !s.rightSidebarHoldsStoplights && !(onRight && s.fullScreen)
+      && !(onRight && held?.lights == true)
     let covered = (geometry.sidebarPanelShown || heldUnderPanel) && !onRight
     layoutMotion = leftArriving ? nil : motion
     var rowEnd: CGFloat = 0
@@ -1299,7 +1407,7 @@ final class TopBar: NSView, WindowMoveHolding {
     let lightsInset = Self.stoplightsInset - ((Self.stoplightsInset - 12) * crowded).rounded()
     let lightsGap = Self.lightsGap - ((Self.lightsGap - Metrics.appMargin) * crowded).rounded()
     let rightLightsGap = 12 - ((12 - Metrics.appMargin) * crowded).rounded()
-    moveRightCluster(to: dockClusterInRightSidebar ? .sidebar : dockLeft ? .left : .inline, panel: panel, motion: motion)
+    moveRightCluster(to: dockClusterInRightSidebar ? .sidebar : dockLeft || leftKeeps ? .left : .inline, panel: panel, motion: motion)
     moveLights(toRightSidebar: dockLightsInRightSidebar)
     switch buttonsHome {
     case .left: sidebarRow.editable = showsLeft && !covered && !lightsOnly
@@ -1414,7 +1522,7 @@ final class TopBar: NSView, WindowMoveHolding {
                           appearance: effectiveAppearance)
       panel.agentBesideNavigation = mainPill.sidebarAgent != nil
       panel.needsLayout = true
-    } else if clusterHome != .inline {
+    } else if clusterHome != .inline, !leftKeeps {
       configureRightButtons(shown: s, ink: nil, look: nil, motion: layoutMotion)
       rightCluster.editable = true
       let width = geometry.input.sidebarWidth
@@ -1427,14 +1535,14 @@ final class TopBar: NSView, WindowMoveHolding {
     // In the left segment or the right column (the floating panel's header keeps them, as it did).
     rightCluster.cover(s.peek && panel == nil && clusterHome != .inline, motion: peekMotion)
     layoutMotion = motion
-    sidebarFade.show(sidebarSegment, rightShows, animation: fade ?? (buttonsSlideHome || rightSlidesIn ? nil : motion))
+    sidebarFade.show(sidebarSegment, rightShows || held != nil, animation: fade ?? (buttonsSlideHome || rightSlidesIn ? nil : motion))
     if rightSlidesIn, let layer = sidebarSegment.layer {
       // As far as the sidebar comes (`Sidebar.place`'s hidden place, past the edge with its shadow), on its curve.
       let slide = geometry.input.windowSize.width + Sidebar.shadowReach - geometry.dockedSidebarColumn.minX
       LayerMotion.set(layer, "sublayerTransform.translation.x", to: slide, animation: nil)
       LayerMotion.set(layer, "sublayerTransform.translation.x", to: 0, animation: motion)
     }
-    lights.zoomActive = (dockLightsInRightSidebar ? sidebarFade.isShown(sidebarSegment) : leftSegment.isLive && !geometry.topBarStoplightsInStrip) && !s.fullScreen
+    lights.zoomActive = (dockLightsInRightSidebar ? sidebarSegmentLive : leftSegment.isLive && !geometry.topBarStoplightsInStrip) && !s.fullScreen
     // The page's row and the right-hand buttons: wiped from the top as they come and go (`TopBarWipe`). Leaving, they keep
     // their last layout under the wipe.
     let wipe = TopBarSegment.wipeRange(fullScreen: s.fullScreen, edgeToEdge: geometry.input.edgeToEdge)
@@ -1800,6 +1908,8 @@ final class TopBarSegment: NSView {
   var isLive: Bool { isShown && !covered }
   /// Each change of `isShown`: a departure ends (hides) only if nothing came after it.
   private var generation = 0
+  /// A departure on a motion has ended: the segment is hidden.
+  var onGone: (() -> Void)?
   private var covered = false
 
   override init(frame frameRect: NSRect) {
@@ -1935,6 +2045,7 @@ final class TopBarSegment: NSView {
           guard let self, self.generation == current, !self.isShown else { return }
           self.isHidden = true
           self.rest()
+          self.onGone?()
         }
       }
       apply(way, progress: 0, arriving: false, width: width, animation: motion)

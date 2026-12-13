@@ -130,15 +130,16 @@ extension UISuites {
     // presentation tree (what the render server draws). Each change, as the sidebar's shortcut and Focus run it:
     // - pinning the hover-shown sidebar with the address in it (it docks in place), left and right;
     // - leaving Focus with the address in the sidebar (the sidebar's shortcut) after the edge showed it, left and right;
+    // - hiding the docked sidebar with the address in it (into Focus), and bringing it back mid-slide, left and right;
     // - a Peek opening and closing over the page, the sidebar docked on the right with the address in it;
     // - the strip (Top placement) hiding and showing.
     // On every sample: Side Page and each set of stoplights is drawn only where it was before the change or where it
     // ends, in the window or as far from the sidebar's edge as it ends (carried by its surface): never part way across
     // (the bug: Side Page flew from where its frame was in its old home, 700 to 950 pt across the page, and the panel's
     // stoplights slid in from over its sidebar button). One set of stoplights at a time, never over a sidebar button. And
-    // in the Peek and the strip changes, Side Page and Focus fade or move with their surface: never whole on one sample and
-    // gone on the next (they hid and showed at once).
-    s.test("sidebar controls: Side Page and the stoplights move with the surface they belong to as the sidebar docks, leaves Focus, a Peek opens and the strip hides (left and right, address in the sidebar)",
+    // in the hide, Peek and strip changes, Side Page, Focus, the sidebar button and the stoplights fade or move with their
+    // surface: never whole on one sample and gone on the next where they stand (they hid and showed at once).
+    s.test("sidebar controls: Side Page and the stoplights move with the surface they belong to as the sidebar docks, hides, leaves Focus, a Peek opens and the strip hides (left and right, address in the sidebar)",
            timeout: 360, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -180,13 +181,16 @@ extension UISuites {
         return v.layer.map(runs) ?? false
       }
       @MainActor func still() -> Bool { !sidebar.isDockingInPlace && !moving(sidebar) && !moving(topBar) }
-      /// The sidebar's frame as drawn, past the window's edge too (where it waits hidden).
-      @MainActor func sidebarFrame() -> CGRect {
-        guard let layer = sidebar.layer, let root = content.layer else { return .null }
+      /// `view`'s frame as drawn, past the window's edge too, with the slide its layer gives its insides
+      /// (`sublayerTransform`: the sidebar's slide out and in, a top bar segment's).
+      @MainActor func drawnFrame(_ view: NSView) -> CGRect {
+        guard let layer = view.layer, let root = content.layer else { return .null }
         let shown = layer.presentation() ?? layer
         let r = shown.convert(shown.bounds, to: root.presentation() ?? root)
+          .offsetBy(dx: shown.sublayerTransform.m41, dy: shown.sublayerTransform.m42)
         return CGRect(x: r.minX, y: root.isGeometryFlipped ? r.minY : height - r.maxY, width: r.width, height: r.height)
       }
+      @MainActor func sidebarFrame() -> CGRect { drawnFrame(sidebar) }
       /// The strip's row as drawn (it slides in and out at the top), or nothing without a strip.
       @MainActor func stripFrame() -> CGRect {
         guard let row = view({ $0 is StripRow }), !row.isHiddenOrHasHiddenAncestor, let layer = row.layer, let root = content.layer
@@ -195,9 +199,17 @@ extension UISuites {
         let r = shown.convert(shown.bounds, to: root.presentation() ?? root)
         return CGRect(x: r.minX, y: root.isGeometryFlipped ? r.minY : height - r.maxY, width: r.width, height: r.height)
       }
-      @MainActor func surfaces() -> [CGRect] { [sidebarFrame(), stripFrame()] }
+      /// The right column's top bar segment (it slides in and out with the column).
+      let column = topBar.subviews.first { $0 is FlippedSegment }
+      @MainActor func columnFrame() -> CGRect {
+        guard let column, !column.isHidden else { return .null }
+        return drawnFrame(column)
+      }
+      @MainActor func surfaces() -> [CGRect] { [sidebarFrame(), stripFrame(), drawnFrame(topBar), columnFrame()] }
       let band: CGFloat = 100
       let slack: CGFloat = 3
+      /// The controls that leave or arrive by fading or with their surface, in the changes that check it.
+      let fadeChecked: Set<String> = ["splitScreen", "focusMode", "sidebarToggle", "lights"]
 
       /// Records `change` from a little before it until everything is still, and checks the samples.
       /// `fades`: the controls that may leave or arrive only by fading or with their surface (Peek, strip).
@@ -240,14 +252,18 @@ extension UISuites {
         var lines: [String] = [], off: [String] = [], doubled: [String] = [], popped: [String] = []
         // From what showed before the change (a pop in the change's first turn is before the first sample).
         var last: [ObjectIdentifier: (id: String, presence: Float, frame: CGRect)] = [:]
-        for control in before where control.id == "splitScreen" || control.id == "focusMode" {
+        for control in before where fadeChecked.contains(control.id) {
           last[control.key] = (control.id, control.presence, control.frame)
         }
         for (i, sample) in taken.list.enumerated() {
           let ms = (sample.time - t0) * 1000
           let sidebarNow = sample.surfaces[0]
-          lines.append(String(format: "%7.1fms sidebar %.0f..%.0f strip y %.0f  %@", ms, sidebarNow.minX, sidebarNow.maxX,
-                              sample.surfaces[1].isNull ? -1 : sample.surfaces[1].minY, SidebarControlsMotion.describe(sample.controls)))
+          lines.append(String(format: "%7.1fms sidebar %.0f..%.0f strip y %.0f bar %.0f,%.0f column %@  %@ / not drawn: %@", ms,
+                              sidebarNow.minX, sidebarNow.maxX, sample.surfaces[1].isNull ? -1 : sample.surfaces[1].minY,
+                              sample.surfaces[2].minX, sample.surfaces[2].minY,
+                              sample.surfaces[3].isNull ? "hidden" : String(format: "%.0f", sample.surfaces[3].minX), SidebarControlsMotion.describe(sample.controls),
+                              sample.controls.filter { !$0.drawn }.map { String(format: "%@ %.0f,%.0f %.2f", $0.id, $0.frame.minX, $0.frame.minY, $0.opacity) }
+                                .joined(separator: " | ")))
           let drawn = sample.controls.filter(\.drawn)
           for control in drawn where control.id == "splitScreen" || control.id == "lights" {
             let fits = places(control.id).contains { place in
@@ -276,7 +292,7 @@ extension UISuites {
             // Whole on one sample and not drawn on the next (or the reverse) where it stands: a pop. Leaving or arriving
             // with its surface (moving as it goes) is not.
             var seen = Set<ObjectIdentifier>()
-            for control in sample.controls where control.id == "splitScreen" || control.id == "focusMode" {
+            for control in sample.controls where fadeChecked.contains(control.id) {
               seen.insert(control.key)
               if let was = last[control.key], abs(was.presence - control.presence) > 0.9,
                  abs(was.frame.midX - control.frame.midX) < 2, abs(was.frame.midY - control.frame.midY) < 2 {
@@ -297,7 +313,7 @@ extension UISuites {
                    "\(off.count) of \(taken.list.count) off, first \(off.prefix(4).joined(separator: "; "))")
         ctx.expect(doubled.isEmpty, "\(way): one set of stoplights at a time, never over a sidebar button",
                    "\(doubled.count), first \(doubled.prefix(4).joined(separator: "; "))")
-        ctx.expect(popped.isEmpty, "\(way): Side Page and Focus fade or move with their surface, not at once",
+        ctx.expect(popped.isEmpty, "\(way): the top rows' controls fade or move with their surface, not at once",
                    "\(popped.count), first \(popped.prefix(4).joined(separator: "; "))")
         if let stream {
           let frames = await stream.stop().filter { $0.time >= t0 - 0.05 }
@@ -365,6 +381,22 @@ extension UISuites {
         try await record("\(name), leaving Focus", file: "\(name)-focus-off") {
           env.run(.toggleLeftPanel)
           try await ctx.waitUntil("\(name): out of Focus", timeout: 2) { !app.focus.focusMode && layout.showLeftPanel }
+        }
+
+        // Hiding the docked sidebar with the address in it (the shortcut enters Focus, the top bar goes): the controls
+        // heading its column leave with it.
+        try await setUp(side, address: true)
+        try await record("\(name), hiding", file: "\(name)-hide", fades: true) {
+          env.run(.toggleLeftPanel)
+          try await ctx.waitUntil("\(name): hidden, in Focus", timeout: 2) { app.focus.focusMode && !layout.showLeftPanel }
+        }
+        // And brought back before its slide is over: they come back with it from where they are.
+        try await setUp(side, address: true)
+        try await record("\(name), hiding and back mid-slide", file: "\(name)-hide-back", fades: true) {
+          env.run(.toggleLeftPanel)
+          await ctx.sleep(0.04)
+          env.run(.toggleLeftPanel)
+          try await ctx.waitUntil("\(name): back", timeout: 2) { !app.focus.focusMode && layout.showLeftPanel }
         }
       }
 
