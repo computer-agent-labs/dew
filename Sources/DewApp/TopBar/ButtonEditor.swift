@@ -3,7 +3,7 @@ import DewCore
 import Observation
 
 // "Customize Buttons" over the window (the panel, shield and drag preview, over RootView): while
-// customizing, the pages are dimmed and take no clicks, the panel hangs from the top bar centred on the main card, and
+// customizing, the pages are dimmed and take no clicks, the panel hangs from the top bar centered on the main card, and
 // a dragged button follows the pointer with the accent's line where it would land.
 
 /// Over the whole window while customizing (and while a button is dragged): the shields over the pages, the panel and the
@@ -97,10 +97,10 @@ final class ButtonEditorLayer: NSView {
         self.panel = made
         return made
       }()
-      // Centred on the main card, kept inside the window (a narrow one with the sidebar shown has the card off centre).
+      // Centered on the main card, kept inside the window (a narrow one with the sidebar shown has the card off center).
       let fullWidth = min(ButtonEditorPanel.width, bounds.width - 16)
       let mid = min(max(geometry.mainMidX, fullWidth / 2 + 8), bounds.width - fullWidth / 2 - 8)
-      // Its edges on pixels (a card centred on a half point put the whole panel between pixels).
+      // Its edges on pixels (a card centered on a half point put the whole panel between pixels).
       let scale = window?.backingScaleFactor ?? 2
       let minX = ((mid - fullWidth / 2) * scale).rounded() / scale, maxX = ((mid + fullWidth / 2) * scale).rounded() / scale
       let width = maxX - minX
@@ -723,7 +723,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     y += hiddenHeight
     // The search and the Space beside it, then the results (5 rows at most, then it scrolls).
     y += 12
-    // `TextField(...).textFieldStyle(.roundedBorder)` is 24 pt tall on macOS 26 (the Space's 22 pt chip centred beside it).
+    // `TextField(...).textFieldStyle(.roundedBorder)` is 24 pt tall on macOS 26 (the Space's 22 pt chip centered beside it).
     let fieldHeight: CGFloat = 24
     let spaceWidth = space.idealWidth
     if apply {
@@ -1162,8 +1162,8 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
         if apply {
           emptyHost.frame = CGRect(x: 0, y: y, width: width, height: 44)
           let h = ceil(empty.intrinsicContentSize.height)
-          // A `Text` centred in the row: as wide as its words up to the next whole point, its origin on
-          // a pixel (Label snaps it), not the words centred by the cell in the whole row (they fell between pixels).
+          // A `Text` centered in the row: as wide as its words up to the next whole point, its origin on
+          // a pixel (Label snaps it), not the words centered by the cell in the whole row (they fell between pixels).
           let words = min(width, ceil(empty.intrinsicContentSize.width - 4))
           empty.place(text: CGRect(x: (width - words) / 2, y: (44 - h) / 2, width: words, height: h))
         }
@@ -1278,7 +1278,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       Shapes.fill(fill, bounds, radius: 6)
       fill.backgroundColor = NSColor.labelColor.opacity(hover.hovering ? 0.09 : 0.05).cgColor(in: appearance)
       let scale = window?.backingScaleFactor ?? 2
-      // Each part's origin on a pixel: the glyph centred, the words 5 pt after it (their label 2 pt before).
+      // Each part's origin on a pixel: the glyph centered, the words 5 pt after it (their label 2 pt before).
       func pixel(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
       var x: CGFloat = 9
       if let image = SymbolImages.image("square.dashed", pointSize: 12, color: NSColor.labelColor.opacity(0.8), appearance: appearance,

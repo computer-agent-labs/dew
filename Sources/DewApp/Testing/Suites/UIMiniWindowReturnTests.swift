@@ -508,7 +508,7 @@ import DewCore
 
 extension UISuites {
   /// The same emoji drawn on its own, unconstrained, on `background`: AppKit's text drawn in a view, the same system
-  /// font and size, centred in a canvas 4 × its size. Not an NSTextField label: a label draws an emoji's ink heavier on
+  /// font and size, centered in a canvas 4 × its size. Not an NSTextField label: a label draws an emoji's ink heavier on
   /// a darker background, so it counted more than the row does (the list's translucent fill reads darker: on
   /// 131,120,146 at 2x, 📖 at 15 pt is 843 px as a label, 789 drawn here and in the app's row), and the row, drawn
   /// whole, failed the check.
@@ -529,7 +529,7 @@ extension UISuites {
                      column: canvas.insetBy(dx: 2, dy: 2), backgroundAt: NSPoint(x: 1, y: 1))?.pixels
   }
 
-  /// Flipped: the background, and the emoji centred on whole points.
+  /// Flipped: the background, and the emoji centered on whole points.
   private final class EmojiCanvas: NSView {
     var emoji = NSAttributedString()
     var background: NSColor = .clear

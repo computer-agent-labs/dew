@@ -44,7 +44,7 @@ public struct IntroTiming: Sendable, Equatable {
   /// The ripple's sheet: negative, it leaves as the card's glass arrives (1 − glass); else it fades from this time.
   public var rippleFadeStart = 11.4
   public var rippleFadeDur = 0.6
-  /// The words' ink turns from white to the card's text colour between these points of the glass's arrival, or (with
+  /// The words' ink turns from white to the card's text color between these points of the glass's arrival, or (with
   /// `inkStartT` ≥ 0) at that ripple time over `inkDurT`.
   public var inkFrom = 0.0
   public var inkTo = 1.0
@@ -74,7 +74,7 @@ public struct IntroTiming: Sendable, Equatable {
   public var sunGlowEnd = 9.55
   public var sunGlowDark = -1.0
   public var sunGlowEndDark = -1.0
-  /// Where that glow is centred, in the card's size (0,0 its top left): low in the middle for the sunrise, the top left
+  /// Where that glow is centered, in the card's size (0,0 its top left): low in the middle for the sunrise, the top left
   /// for the window's light.
   public var sunGlowX = 0.5
   public var sunGlowY = 1.15
@@ -91,7 +91,7 @@ public struct IntroTiming: Sendable, Equatable {
   public var nameByRing = 0.0
   /// The mark alone at the glass's middle, where the drop lands: the ring wiping the dew shows it, then
   /// "Dew" types in beside it a letter at a time from `dewType` (`dewPerChar` apart, each over `charFade`; the pair stays
-  /// centred as it grows), and from `lift` the pair rises over `liftDur` to its place above the line, which types in
+  /// centered as it grows), and from `lift` the pair rises over `liftDur` to its place above the line, which types in
   /// after it (`type`). Negative `dewType`: the mark and the name come in together where the line's left edge is.
   public var dewType = -1.0
   public var dewPerChar = 0.09
@@ -115,7 +115,7 @@ public struct IntroTiming: Sendable, Equatable {
   public var sparkFromScale = 0.0
   public var sparkBack = 2.6
   public var sparkOpacityDur = 0.0
-  /// The name and the line on the ripple's glass: their size (1 = their place on the card) and centres (card points; the
+  /// The name and the line on the ripple's glass: their size (1 = their place on the card) and centers (card points; the
   /// line's x is the card's middle; the name's is worked out from the line's width so the mark and "welcome" share a
   /// left edge, `nameX` only until the line is laid out).
   public var nameScale = 1.7

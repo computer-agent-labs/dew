@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// SF Symbols as layer contents (`Image(systemName:)` with `.font(.system(size:weight:))` and a foreground style):
-/// AppKit's own bitmap of the symbol in the ink, rendered once per symbol, size, weight, colour, appearance and scale.
+/// AppKit's own bitmap of the symbol in the ink, rendered once per symbol, size, weight, color, appearance and scale.
 /// A layer shows one with `apply(to:)`; `image` is for drawing a symbol into something else.
 @MainActor
 enum SymbolImages {
@@ -15,7 +15,7 @@ enum SymbolImages {
     /// A full-colour picture, not a glyph to tint: Dew Agent's mark (`DewMark.drawsMark`). Shown as it is, never as a mask.
     var isPicture = false
 
-    /// Where the symbol's frame goes when it's centred in `container` (points, y down), on a pixel at `scale`: a bitmap
+    /// Where the symbol's frame goes when it's centered in `container` (points, y down), on a pixel at `scale`: a bitmap
     /// started on a half point is resampled over two pixels at 1x, soft.
     func origin(centredIn container: CGRect, scale: CGFloat) -> CGPoint {
       CGPoint(x: Pixel.round(container.midX - size.width / 2, scale: scale), y: Pixel.round(container.midY - size.height / 2, scale: scale))
@@ -52,10 +52,10 @@ enum SymbolImages {
   private static var inkMiddles: [InkKey: CGPoint] = [:]
 
   /// The middle of `rendered`'s ink (`name` at `pointSize` and `weight`, as `image` drew it), in points from its top
-  /// left (y down), for centring a symbol by what it shows rather than by AppKit's image, whose margins are uneven (the
+  /// left (y down), for centering a symbol by what it shows rather than by AppKit's image, whose margins are uneven (the
   /// workspace tile's star sat a pixel low by its frame). The bitmap's bytes are read once per symbol, size, weight and
   /// scale, when a workspace icon first asks (`WorkspaceIconImage`), never per draw or layout, and the same in any
-  /// colour: the glyph's coverage over 1/8, whatever the ink's alpha (the cutoff scaled by it). The image's own middle
+  /// color: the glyph's coverage over 1/8, whatever the ink's alpha (the cutoff scaled by it). The image's own middle
   /// when it has no ink.
   static func inkMiddle(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, of rendered: Rendered) -> CGPoint {
     let key = InkKey(name: name, pointSize: pointSize, weight: weight.rawValue, scale: rendered.scale)
@@ -106,7 +106,7 @@ enum SymbolImages {
     return found
   }
 
-  /// A symbol's description with each word capitalised: AppKit says "split view horizontally left", "report", "link";
+  /// A symbol's description with each word capitalized: AppKit says "split view horizontally left", "report", "link";
   /// this gives "Split View Horizontally Left", "Report", "Link". A name SwiftUI gave a symbol of
   /// its own ("Paste" for doc.on.clipboard) isn't carried.
   static func titleCased(_ text: String) -> String {
@@ -139,7 +139,7 @@ enum SymbolImages {
   ///   a curve's outer column is under 1/8, and a disc fitted there came out a pixel wider than its box). So 1x and 2x pick
   ///   one point size.
   /// - The bitmap kept is the one at `scale` (made again at 1x); `ink`, where its ink is in it to a fraction of a pixel
-  ///   (points from its top left, y down), for centring it.
+  ///   (points from its top left, y down), for centering it.
   /// - Found once per symbol, size, weight, box and scale; no bitmap but the one kept stays in the cache.
   static func fitted(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, in box: CGSize, color: NSColor,
                      appearance: NSAppearance, scale: CGFloat) -> (rendered: Rendered, ink: CGRect)? {
@@ -149,7 +149,7 @@ enum SymbolImages {
     }
     guard box.width > 0, box.height > 0, pointSize > 0 else { return nil }
     let probe = max(scale, 2)
-    // Measured in opaque black, so the size found doesn't depend on which colour asks first.
+    // Measured in opaque black, so the size found doesn't depend on which color asks first.
     func measured(_ size: CGFloat, at scale: CGFloat) -> (rendered: Rendered, ink: (whole: CGRect, exact: CGRect))? {
       render(name, pointSize: size, weight: weight, color: .black, appearance: appearance, scale: scale).flatMap { r in ink(of: r).map { (r, $0) } }
     }
@@ -157,7 +157,7 @@ enum SymbolImages {
     var size = max(1, ((pointSize * min(box.width / start.width, box.height / start.height)) * 4).rounded(.down) / 4)
     while let m = measured(size, at: probe) {
       if m.ink.whole.width <= box.width + 0.001 && m.ink.whole.height <= box.height + 0.001 || size <= 1 {
-        // The bitmap at the screen's scale in the colour asked for, centred by its ink (in black at that scale: the one
+        // The bitmap at the screen's scale in the color asked for, centered by its ink (in black at that scale: the one
         // measured at 2x).
         guard let exact = probe == scale ? m.ink.exact : measured(size, at: scale)?.ink.exact,
               let shown = image(name, pointSize: size, weight: weight, color: color, appearance: appearance, scale: scale) else { return nil }
@@ -171,7 +171,7 @@ enum SymbolImages {
 
   /// Where `rendered` has ink, in points from its top left (y down): `whole`, the rows and columns with coverage over 1/8
   /// (the cutoff scaled by the ink's alpha, as `inkMiddle`'s); `exact`, the same with each edge moved in by how little of
-  /// its outermost row or column is covered. A soft edge row is a whole pixel of `whole`, which at 1x centred a glyph up
+  /// its outermost row or column is covered. A soft edge row is a whole pixel of `whole`, which at 1x centered a glyph up
   /// to a pixel off; `exact` reads a curve's tangent column as almost nothing, so a disc fitted by it came out a pixel big.
   private static func ink(of rendered: Rendered) -> (whole: CGRect, exact: CGRect)? {
     let image = rendered.image
@@ -296,12 +296,12 @@ enum SymbolImages {
     if name == Self.extensionsPuzzleSymbol {
       return renderExtensionsPuzzle(pointSize: pointSize, color: resolved, appearance: appearance, scale: scale)
     }
-    // Monochrome: one colour over the whole glyph, its cut-outs left clear (a one-colour palette painted every layer:
+    // Monochrome: one color over the whole glyph, its cut-outs left clear (a one-colour palette painted every layer:
     // `questionmark.circle.fill` came out a plain disc with no "?").
     guard let symbol = symbolImage(name, pointSize: pointSize, weight: weight) else { return nil }
     symbol.isTemplate = true
     let size = symbol.size
-    // Keep loaded's still mug: room under it (`KeepMarkGlyph.roomBelow`), so whatever centres it centres its handle.
+    // Keep loaded's still mug: room under it (`KeepMarkGlyph.roomBelow`), so whatever centers it centers its handle.
     let below = name == DewSymbol.keepLoaded.rawValue ? (size.height * KeepMarkGlyph.roomBelow * scale).rounded() / scale : 0
     // The bitmap is whole pixels, the symbol drawn in it at the screen's scale from its bottom left, and its size (what a
     // layer is sized to) is those pixels. Where AppKit's size isn't whole pixels (a fractional point size, as the
@@ -309,10 +309,10 @@ enum SymbolImages {
     // size was resampled twice.
     let pixels = CGSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up) + below * scale)
     let pixelSize = CGSize(width: pixels.width / scale, height: pixels.height / scale)
-    // In Display P3 when the ink is past sRGB (mandarin and the other brand colours), else sRGB as before (`TintBitmap`).
+    // In Display P3 when the ink is past sRGB (mandarin and the other brand colors), else sRGB as before (`TintBitmap`).
     let drawn = TintBitmap.image(pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height), points: pixelSize, inks: [resolved],
                                  appearance: appearance) {
-      // The template's coverage at the colour's alpha, then the colour over it (`Tint`).
+      // The template's coverage at the color's alpha, then the color over it (`Tint`).
       Tint.draw(symbol, in: CGRect(origin: CGPoint(x: 0, y: below), size: size), color: resolved)
     }
     guard let cg = drawn else { return nil }
@@ -413,7 +413,7 @@ enum ViewAnchors {
     place(view, id, site: "\(fileID):\(line)")
   }
 
-  /// The catalogue's ids and its patterns' fixed parts, read once.
+  /// The catalog's ids and its patterns' fixed parts, read once.
   private static let catalogued: (ids: Set<String>, prefixes: [String]) = {
     let entries = UIAnchors.catalogue
     return (Set(entries.filter { !$0.isPattern }.map(\.id)), entries.filter(\.isPattern).map(\.prefix))

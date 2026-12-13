@@ -125,7 +125,7 @@ public enum DesktopHold {
 }
 
 /// The switches dev copies and the release gate's test copies launch with: in every build. Each says which bundle ids
-/// honour it; the update ones only a copy with another id than the real app's (the gate's `…updatetest`, a dev copy).
+/// honor it; the update ones only a copy with another id than the real app's (the gate's `…updatetest`, a dev copy).
 public enum DevLaunch {
   public static let arguments = ProcessInfo.processInfo.arguments
   /// The real app's bundle id is running (`LaunchOptions.isProductionIdentity`).

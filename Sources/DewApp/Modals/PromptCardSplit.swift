@@ -55,7 +55,7 @@ extension PromptCard {
     var inRow = false
     var naturalWidth: CGFloat { idealWidth }
     /// One of a card's buttons one above another, as wide as its column (Dew Agent's ask card, Set Up's card, a prompt
-    /// card that stacks them): its title on the button's centre line, as the others' are, moved back toward the answer's
+    /// card that stacks them): its title on the button's center line, as the others' are, moved back toward the answer's
     /// middle only as far as it must to keep 32 pt (the arrow's width) before the arrow. Off (a row, or as wide as its
     /// words): the title in the answer's middle.
     var stacked = false { didSet { if stacked != oldValue { needsLayout = true } } }
@@ -134,7 +134,7 @@ extension PromptCard {
       arrow.frame = CGRect(x: w - 32, y: 0, width: 32, height: bounds.height)
       answer.titleCentre = stacked ? max((w - 32) / 2, min(w / 2, w - 32 - 32 - answer.titleWidth / 2)) : nil
       line.frame = CGRect(x: w - 32, y: 8, width: 1, height: max(0, bounds.height - 16))
-      // White on the main button's fill; the label's colour, faint, on a quiet one, where white vanishes.
+      // White on the main button's fill; the label's color, faint, on a quiet one, where white vanishes.
       line.backgroundColor = spec.role == .mainAction ? NSColor.white.withAlphaComponent(0.45).cgColor
         : NSColor.labelColor.opacity(0.16).cgColor(in: effectiveAppearance)
       guard let face else { return }
@@ -243,7 +243,7 @@ extension PromptCard {
         super.layout()
         let appearance = effectiveAppearance
         let c = ActionColors.colors(for: role, background: palette.background, accent: palette.accent, onAccent: palette.onAccent)
-        // The quiet role draws as the agents' way out (`AgentDialogDecline`): its words in the label's colour on a
+        // The quiet role draws as the agents' way out (`AgentDialogDecline`): its words in the label's color on a
         // light fill, never looking switched off.
         let quiet = role == .cancelAction && !raised
         let dark = ColorMath.isDark(appearance)

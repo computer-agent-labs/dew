@@ -388,7 +388,7 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
     onEvent?("closed", browser)
   }
 
-  /// Passkey requests the app was handed (Chromium patch 0029): cancelled, as an app with no card for them would.
+  /// Passkey requests the app was handed (Chromium patch 0029): canceled, as an app with no card for them would.
   private(set) var passkeyRequests = 0
   func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest) {
     passkeyRequests += 1
@@ -515,7 +515,7 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
     downloads[item.id] = item
     switch item.state {
     case .completed: downloadEvents.append("complete \(item.suggestedFilename)")
-    case .cancelled: downloadEvents.append("cancelled \(item.suggestedFilename)")
+    case .cancelled: downloadEvents.append("canceled \(item.suggestedFilename)")
     case .failed: downloadEvents.append("failed \(item.suggestedFilename)")
     default: break
     }

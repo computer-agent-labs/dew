@@ -42,7 +42,7 @@ final class CheatSheet: NSView {
   /// How far the fade has come in, as last set on `topEdge`.
   private var shownFade: CGFloat = 0
   private var observation: StateObservation?
-  /// What `layout()` shows, as `takeState()` last read it: the palette's colours, Expert Mode, the sections;
+  /// What `layout()` shows, as `takeState()` last read it: the palette's colors, Expert Mode, the sections;
   /// and the width the list was last laid out at.
   private var colors: PaletteColors
   private var expertOn = false
@@ -50,7 +50,7 @@ final class CheatSheet: NSView {
   private var listWidth: CGFloat = -1
   /// The backing scale the list was last built at (a kept sheet can come back in another window's).
   private var listScale: CGFloat = 0
-  /// The rows' content changed since the list was last built: the sections, the Side Page switch, the colours or the
+  /// The rows' content changed since the list was last built: the sections, the Side Page switch, the colors or the
   /// appearance. A change of width alone moves the built rows (`FlippedList.reflow`) instead of building them again.
   private var rowsChanged = true
 
@@ -134,7 +134,7 @@ final class CheatSheet: NSView {
     observation?.resync()
   }
 
-  /// Reads what the sheet shows (outside layout): the colours, Expert Mode, the sections for what's typed and the switches.
+  /// Reads what the sheet shows (outside layout): the colors, Expert Mode, the sections for what's typed and the switches.
   /// The rows are laid out again only when what they draw changed (a kept sheet shown again with the same rows keeps
   /// them).
   private func takeState() {
@@ -273,7 +273,7 @@ final class CheatSheet: NSView {
       label.frame = CGRect(x: x + t.width + 10, y: y, width: min(l.width, max(0, half - t.width - 10)), height: l.height)
     }
     y += max(expert.intrinsicContentSize.height, expertLabel.intrinsicContentSize.height) + 10
-    // The search field: on the panel colour's highlight, 5 pt in (8 at its leading edge, 8 above and below), the glass
+    // The search field: on the panel color's highlight, 5 pt in (8 at its leading edge, 8 above and below), the glass
     // 8 pt before the text.
     searchBox.layer?.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance)
     let fieldHeight = ceil(search.intrinsicContentSize.height)

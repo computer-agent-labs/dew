@@ -3,7 +3,7 @@ import DewCore
 import Observation
 
 /// Plays a Help guide (`Guide`): for each step, a box on the
-/// control it names (in `dew point`'s style, in Dew Agent's colour) and a card beside it that says what to do, its notch
+/// control it names (in `dew point`'s style, in Dew Agent's color) and a card beside it that says what to do, its notch
 /// towards the box, and Dew moves on by itself once the step's condition holds. Dew Agent starts one (its Show me),
 /// and so does a Dew team reply's Show me in a report (`ReportShowPlayer`).
 ///
@@ -412,7 +412,7 @@ final class GuidePlayer {
     DewUIPointer.showMark(mark, over: window, box: box, done: card.done)
   }
 
-  /// The card beside `target` (screen), clear of it and of Lazy Search's results; centred near the window's top when
+  /// The card beside `target` (screen), clear of it and of Lazy Search's results; centered near the window's top when
   /// there's nothing to point at.
   private func layoutCard(near target: NSRect?) {
     guard let app, let window = app.window else { return }
@@ -499,11 +499,11 @@ final class GuideCardPanel: NSPanel {
 
 @MainActor @Observable
 final class GuideMarkModel {
-  /// Dew Agent's colour, the box's for guides: one instance, so a box shown again in it isn't a change.
+  /// Dew Agent's color, the box's for guides: one instance, so a box shown again in it isn't a change.
   nonisolated static let dewAgent = BrandColor.fig.nsColor
   var box: CGRect = .zero
   var done = false
-  /// The box's colour.
+  /// The box's color.
   var colour: NSColor = GuideMarkModel.dewAgent
 }
 
@@ -551,9 +551,9 @@ extension GuideCardPanel {
   static func makeContent(_ model: GuideCardModel, palette: Palette) -> NSView { GuideCardView(model: model, palette: palette) }
 }
 
-/// The box (`GuideMarkView`): the corner brackets (2.5 pt, round) in the model's colour (Dew Agent's for guides, an agent's
+/// The box (`GuideMarkView`): the corner brackets (2.5 pt, round) in the model's color (Dew Agent's for guides, an agent's
 /// for its points, `UIPointPlayer`) on a fill of it (6 %, 18 % once the
-/// step is done), r = min(8, half the box's height), with a glow of the colour at 35 % (4 pt) round both. The card points
+/// step is done), r = min(8, half the box's height), with a glow of the color at 35 % (4 pt) round both. The card points
 /// at it with its notch (`GuideCardGlass`); there's no arrow. Laid out top-down from the window's top left.
 @MainActor
 final class GuideMarkView: NSView {
@@ -569,7 +569,7 @@ final class GuideMarkView: NSView {
   private var drawnBox: CGSize?
   /// The fill and brackets together, the glow round both: each part carries its own shadow with a `shadowPath` (the
   /// fill's at the fill's opacity, so the glow through its 6 % stays as faint), not the group's, so Core Animation
-  /// doesn't read the shapes' pixels back for it. The bracket's glow lies over the fill, but both are Dew Agent's colour,
+  /// doesn't read the shapes' pixels back for it. The bracket's glow lies over the fill, but both are Dew Agent's color,
   /// so it looks the same.
   private let mark = StillLayer()
   private let fill = StillShapeLayer()
@@ -641,11 +641,11 @@ final class GuideMarkView: NSView {
   }
 }
 
-/// The card (`GuideCardView`): on the agent's glass in Dew Agent's colour in the card's notched shape (`GuideCardGlass`,
+/// The card (`GuideCardView`): on the agent's glass in Dew Agent's color in the card's notched shape (`GuideCardGlass`,
 /// its notch towards the control), 300 pt wide with 12 pt inside and `GuideCardPanel.inset` round it (room for the notch
-/// and the shadow); a dot and "Help · <title>" (11 pt semibold, Dew Agent's colour, one line), 8 pt under it the step's
+/// and the shadow); a dot and "Help · <title>" (11 pt semibold, Dew Agent's color, one line), 8 pt under it the step's
 /// words (13 pt semibold) or "Can't find that here. Next goes on without it.", and a row: ✓ once done, "Step n of m"
-/// (11 pt, grey, even digits), then the small Next (Done on the last step) and "End  esc" buttons. Once the guide is
+/// (11 pt, gray, even digits), then the small Next (Done on the last step) and "End  esc" buttons. Once the guide is
 /// done: ✓ Done (13 pt semibold) and the guide's closing words (13 pt). Its buttons take the first click.
 @MainActor
 final class GuideCardView: NSView {
@@ -716,7 +716,7 @@ final class GuideCardView: NSView {
       button.controlSize = .small
     }
     DewType.track(nextButton, NSFont.systemFontSize(for: .small))
-    // "End" and a grey "  esc" (its own runs: made again at each Text size, never tracked).
+    // "End" and a gray "  esc" (its own runs: made again at each Text size, never tracked).
     let endTitle: @MainActor () -> NSAttributedString = {
       let small = DewType.font(NSFont.systemFontSize(for: .small))
       let end = NSMutableAttributedString(string: "End", attributes: [.font: small, .foregroundColor: NSColor.labelColor])
@@ -795,7 +795,7 @@ final class GuideCardView: NSView {
     ceil(label.sizeThatFits(NSSize(width: contentWidth + 4, height: .greatestFiniteMagnitude)).height)
   }
 
-  /// The ✓ at 13 pt (the card's body size) in Dew Agent's colour.
+  /// The ✓ at 13 pt (the card's body size) in Dew Agent's color.
   private func checkImage() -> SymbolImages.Rendered? {
     SymbolImages.image("checkmark.circle.fill", pointSize: DewType.icon(13), color: .dewAgent, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
   }
@@ -880,7 +880,7 @@ final class GuideCardView: NSView {
     let depth = GuideCardShape.depth
     glass.frame = CGRect(x: Self.outside - depth, y: Self.outside - depth, width: Self.width + 2 * depth,
                          height: max(0, bounds.height - 2 * Self.outside) + 2 * depth)
-    // The dot and the title, centred on each other.
+    // The dot and the title, centered on each other.
     dot.frame = CGRect(x: x, y: p.header + (p.headerHeight - 7) / 2, width: 7, height: 7)
     dot.backgroundColor = NSColor.dewAgent.cgColor(in: effectiveAppearance)
     let headerSize = header.intrinsicContentSize
@@ -915,8 +915,8 @@ final class GuideCardView: NSView {
 }
 
 /// `GuideCardGlass`, the card's glass (`MarkerGlass` in the card's notched shape): Liquid Glass cut to the shape through
-/// a mask over Apple's glass view, the frame's background over it at the glass fill, Dew Agent's colour at 25 %, a 0.75 pt
-/// hairline of Dew Agent's colour (50 % dark, 35 % light) so the notch reads as the card's, and a soft shadow (black, 45 %
+/// a mask over Apple's glass view, the frame's background over it at the glass fill, Dew Agent's color at 25 %, a 0.75 pt
+/// hairline of Dew Agent's color (50 % dark, 35 % light) so the notch reads as the card's, and a soft shadow (black, 45 %
 /// dark / 14 % light, blur 3, 1.5 pt down) outside the shape only, reaching 4 pt past its frame. No emboss. Its bounds
 /// are the card with `GuideCardShape.depth` of room round it; the path is `GuideCardShape`'s (`Self.path`), made again
 /// only when its size or notch changes. The palette's background is read in its observation (a value compared), never
@@ -928,7 +928,7 @@ final class GuideCardGlass: NSView {
   var notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)? {
     didSet { if notch?.edge != oldValue?.edge || notch?.offset != oldValue?.offset { needsLayout = true } }
   }
-  /// The tint's and hairline's colour: Dew Agent's for guides, the agent's on its point's card (`UIPointCardView`).
+  /// The tint's and hairline's color: Dew Agent's for guides, the agent's on its point's card (`UIPointCardView`).
   var colour: NSColor = GuideMarkModel.dewAgent {
     didSet { if colour != oldValue { needsLayout = true } }
   }

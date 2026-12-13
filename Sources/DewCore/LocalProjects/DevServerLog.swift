@@ -1,6 +1,6 @@
 import Foundation
 
-/// A dev server's output as the log drawer shows it: the last `limit` lines, colours
+/// A dev server's output as the log drawer shows it: the last `limit` lines, colors
 /// kept, a progress line rewritten in place (`\r`) shown once, every other terminal control left out. In memory only;
 /// the file it's read from goes when the server stops.
 public struct DevServerLog: Sendable, Equatable {
@@ -73,14 +73,14 @@ public struct DevServerLog: Sendable, Equatable {
     carriage = false
   }
 
-  /// Everything shown, colours left out: what Copy copies.
+  /// Everything shown, colors left out: what Copy copies.
   public var plainText: String { shownLines.map(AnsiText.plain).joined(separator: "\n") }
 }
 
-/// Terminal colours in a dev server's output: what's kept, and the text's coloured runs.
+/// Terminal colors in a dev server's output: what's kept, and the text's colored runs.
 public enum AnsiText {
   public struct Style: Equatable, Sendable {
-    /// 0–7 normal, 8–15 bright, 16–255 the 256-colour cube; nil: the drawer's own text colour.
+    /// 0–7 normal, 8–15 bright, 16–255 the 256-colour cube; nil: the drawer's own text color.
     public var colour: Int?
     public var bold = false
     public var dim = false
@@ -110,7 +110,7 @@ public enum AnsiText {
     }
   }
 
-  /// `text` with colour codes (SGR, `ESC[…m`) kept and every other control sequence left out: cursor moves, clearing
+  /// `text` with color codes (SGR, `ESC[…m`) kept and every other control sequence left out: cursor moves, clearing
   /// the screen or line, window titles and hyperlinks (OSC), bells.
   public static func keepingColours(_ text: String) -> String {
     guard text.contains(escape) || text.contains("\u{7}") || text.contains("\u{8}") else { return text }
@@ -147,7 +147,7 @@ public enum AnsiText {
     return out
   }
 
-  /// The line's text without colour codes.
+  /// The line's text without color codes.
   public static func plain(_ line: String) -> String { runs(line).map(\.text).joined() }
 
   /// The line in runs of one style each.
@@ -215,7 +215,7 @@ public enum DevServerFileLinks {
   private static let pattern = try! NSRegularExpression(
     pattern: #"(?:file://)?((?:~/|\.{1,2}/|/)?[A-Za-z0-9_@+\-.]+(?:/[A-Za-z0-9_@+\-.\[\]()]+)*\.[A-Za-z0-9]{1,8}):(\d{1,7})(?::(\d{1,5}))?"#)
 
-  /// The links in `plain` (a line without colour codes) to files that exist in `folder`'s project (`root`, its git work
+  /// The links in `plain` (a line without color codes) to files that exist in `folder`'s project (`root`, its git work
   /// tree, or `folder`). Relative paths are the server's folder's; a path outside the project isn't a link.
   public static func links(in plain: String, folder: URL, root: URL?, exists: (URL) -> Bool) -> [DevServerFileLink] {
     let ns = plain as NSString

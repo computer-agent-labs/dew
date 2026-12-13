@@ -475,13 +475,13 @@ def test_switches(rel, lines):
 GLASS_GUESS = re.compile(r"\bliesTopDown\b|\bMaxGlassOutline\.mask\b|\boutline\s*=\s*\.path\b")
 FLIP_READ = re.compile(r"\bisGeometryFlipped\b(?!\s*=[^=])")
 FLIP_READ_SCOPE = ("DewCore/DesignSystem/MaxGlass/", "DewApp/UI/DewPopover.swift")
-# A popover's colour painted by anyone but the popover: it goes through `DewPopoverFill.paint`.
+# A popover's color painted by anyone but the popover: it goes through `DewPopoverFill.paint`.
 POPOVER_PAINT = re.compile(r"\b(superview\??|frameView)\.layer\??\.(backgroundColor|masksToBounds)\s*=[^=]")
 
 
 def glass_cuts(rel, lines):
     """In the AppKit app: a glass cut by a guessed way up, a read of a layer's flip where glass and popovers are cut,
-    or a popover's colour painted on its frame by the content."""
+    or a popover's color painted on its frame by the content."""
     if not (rel.startswith("DewApp/") or rel.startswith("DewCore/DesignSystem/")):
         return []
     found = []
@@ -1187,7 +1187,7 @@ def drm_routes(root):
     return [] if gen.main(["--check", "--quiet"]) == 0 else ["the DRM routing table is stale (scripts/generate-drm-routes.py)"]
 
 
-# Rule 17: the only font files outside Private/ and site/, each under an open licence (Licenses/manual.json).
+# Rule 17: the only font files outside Private/ and site/, each under an open license (Licenses/manual.json).
 OPEN_FONTS = {"Sources/DewCore/DesignSystem/Resources/Fonts/PressStart2P-Regular.ttf"}  # SIL Open Font License
 
 

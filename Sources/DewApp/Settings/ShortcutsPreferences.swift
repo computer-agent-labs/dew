@@ -301,7 +301,7 @@ final class ShortcutsPage: NSView {
       let ts = conflictText.intrinsicContentSize
       conflictText.textColor = .labelColor
       conflictText.frame = CGRect(x: -2, y: listHeight + 15 + (bs.height - ts.height) / 2, width: ts.width, height: ts.height)
-      // The button is centred in the second half of what the text leaves (a `Spacer` and a full-width frame share it).
+      // The button is centered in the second half of what the text leaves (a `Spacer` and a full-width frame share it).
       let rest = bounds.width - (ts.width - 4)
       let center = (ts.width - 4) + rest * 0.75
       conflictButton.frame = CGRect(x: center - bs.width / 2, y: listHeight + 15, width: bs.width, height: bs.height)
@@ -430,7 +430,7 @@ final class ShortcutCard: NSView {
   }
 }
 
-/// A group label over a hand-built list (`PrefSectionHeader`): the group label's font and grey, 14 pt in, `top` above
+/// A group label over a hand-built list (`PrefSectionHeader`): the group label's font and gray, 14 pt in, `top` above
 /// and 8 pt below.
 @MainActor
 final class PrefSectionLabel: NSView {
@@ -472,7 +472,7 @@ final class PrefSearchField: NSView, NSTextFieldDelegate {
 
   var text: String { field.stringValue }
 
-  /// `PrefSearchField(compact: true)` (a list page in a sheet): 24 pt high on the primary at 7 %, r6, a 12 pt grey glass
+  /// `PrefSearchField(compact: true)` (a list page in a sheet): 24 pt high on the primary at 7 %, r6, a 12 pt gray glass
   /// 8 pt in, 6 pt to the text, the ✕ beside the text.
   var compact = false {
     didSet {
@@ -713,7 +713,7 @@ final class BasicButton: NSView {
     return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.accessibilityDescription?.capitalized
   }
 
-  /// Off: deaf to clicks, no pointing hand, disabled to VoiceOver; it looks the same (its words keep their colour).
+  /// Off: deaf to clicks, no pointing hand, disabled to VoiceOver; it looks the same (its words keep their color).
   var isEnabled = true {
     didSet {
       guard isEnabled != oldValue else { return }
@@ -742,7 +742,7 @@ final class BasicButton: NSView {
   }
 
   /// The middle of the symbol's ink, down from the top of its `fittingSize` frame (points): what a glyph beside a line of
-  /// text is centred by (rule: an icon beside text sits on the text's centre line). Nil for a title.
+  /// text is centered by (rule: an icon beside text sits on the text's center line). Nil for a title.
   var inkMiddle: CGFloat? {
     if workspace != nil { return pointSize / 2 }
     guard let symbol, let r = rendered else { return nil }
@@ -773,7 +773,7 @@ final class BasicButton: NSView {
   private static var inkMiddles: [String: CGFloat] = [:]
 
   /// The middle of its words' capitals, down from the top of its `fittingSize` frame (points): what a title's words
-  /// beside a line of text are centred by. Nil for a symbol.
+  /// beside a line of text are centered by. Nil for a symbol.
   var capitalsMiddle: CGFloat? {
     guard symbol == nil, let font = label.font else { return nil }
     return label.firstBaselineOffsetFromTop - font.capHeight / 2
@@ -795,7 +795,7 @@ final class BasicButton: NSView {
     }
   }
 
-  /// A title led by a symbol: the symbol as a template image in the text, so it takes the title's colour.
+  /// A title led by a symbol: the symbol as a template image in the text, so it takes the title's color.
   func setTitle(symbol: String, title: String, font: NSFont) {
     let text = NSMutableAttributedString()
     if let image = NSImage.symbol(named: symbol)?
@@ -819,7 +819,7 @@ final class BasicButton: NSView {
     needsLayout = true
   }
 
-  /// Another colour for its glyph (Send's accent once there's text).
+  /// Another color for its glyph (Send's accent once there's text).
   func setColor(_ new: NSColor) {
     color = new
     needsLayout = true
@@ -978,7 +978,7 @@ final class ShortcutRemapRow: NSView {
         removes.append(nil)
       }
     }
-    // Subtitle font in the secondary colour, as the row's other quiet words.
+    // Subtitle font in the secondary color, as the row's other quiet words.
     ors = boxes.dropFirst().map { _ in
       let or = Label(labelWithString: "or")
       or.font = Settings.subtitleFont
@@ -1098,7 +1098,7 @@ final class ShortcutRemapRow: NSView {
     let ts = title.intrinsicContentSize
     let room = max(0, end - 8 - x + 4)
     if let clash {
-      // The title over the clash line, 1 pt apart, the two centred in the row.
+      // The title over the clash line, 1 pt apart, the two centered in the row.
       let cs = clash.intrinsicContentSize
       let top = (bounds.height - (ts.height + 1 + cs.height)) / 2
       title.frame = CGRect(x: x - 2, y: top, width: min(ts.width, room), height: ts.height)
@@ -1255,7 +1255,7 @@ final class ShortcutRemapRow: NSView {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       glassKeys.layer.opacity = off ? 0.4 : 1  // `.opacity(0.4)` on an off key's keys
-      // Centred, on the pixel grid.
+      // Centered, on the pixel grid.
       glassKeys.place(at: CGPoint(x: ((bounds.width - size.width) / 2 * scale).rounded() / scale,
                                   y: ((bounds.height - size.height) / 2 * scale).rounded() / scale))
       CATransaction.commit()
@@ -1359,7 +1359,7 @@ final class RecordingPopover: NSObject, NSPopoverDelegate {
     private let app: AppState
     private let label = Label(labelWithString: "Recording shortcut…")
     /// Why the last keys were refused (⌘Q: `ShortcutStore.refusal`), in the warning style of a clashing row: ⚠︎ in the
-    /// alert colour and the words, 11 pt, 4 pt apart, while it goes on recording.
+    /// alert color and the words, 11 pt, 4 pt apart, while it goes on recording.
     private let refusal = Label(labelWithString: "")
     private let refusalIcon = StillLayer()
     /// The keys held, as the glass keycaps of the rows (`BarKeys`).

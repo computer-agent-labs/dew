@@ -168,7 +168,7 @@ extension AgentPresence {
     syncPauses()
   }
 
-  /// Stop, or a session's end: those agents' waits end so (their commands were cancelled, or have nowhere to act), and
+  /// Stop, or a session's end: those agents' waits end so (their commands were canceled, or have nowhere to act), and
   /// their pauses with them, unless another agent waits on the page: it stays paused, as that one's.
   func stopTakeovers(of keys: Set<AgentCallerKey>, _ end: PauseEnd) {
     for tabID in pauseWaiters.keys { endWaits(on: tabID, end, of: keys) }

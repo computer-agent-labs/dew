@@ -55,7 +55,7 @@ final class ExtensionsModelTests: XCTestCase {
   }
 
   func testKnownExtensionsShowTheCatalogueNameOthersTheirOwn() {
-    // Dew's catalogue name ("1Password", not the store's "1Password – Password Manager").
+    // Dew's catalog name ("1Password", not the store's "1Password – Password Manager").
     XCTAssertEqual(controller.installed.first { $0.id == onePassword }?.name, "1Password – Password Manager")
     XCTAssertEqual(model.info(onePassword)?.name, "1Password")
     XCTAssertEqual(model.info(grammar)?.name, controller.installed.first { $0.id == grammar }?.name, "unknown: its own name")

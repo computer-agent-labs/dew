@@ -65,7 +65,7 @@ final class LagWalkthroughSuites: E2ESuiteProvider {
             try await ctx.env.ensureForeground(w)
             await ctx.sleep(1)
           }
-          // Three coloured fixture pages (and a side one) in a workspace of the walkthrough's own.
+          // Three colored fixture pages (and a side one) in a workspace of the walkthrough's own.
           let t = try await ctx.workspace(d, "Walkthrough \(tag)", tree: [("red", []), ("green", []), ("blue", []), ("side", [])],
                                           urls: Array(repeating: try ctx.fixture("/theme/none.html"), count: 4))
           for (name, colour) in [("red", "rgb(220, 0, 0)"), ("green", "rgb(0, 170, 60)"), ("blue", "rgb(30, 80, 220)"), ("side", "rgb(240, 180, 0)")] {

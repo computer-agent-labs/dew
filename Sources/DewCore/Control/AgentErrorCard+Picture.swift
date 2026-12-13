@@ -1,7 +1,7 @@
 import AppKit
 
 extension AgentErrorCard.Readout {
-  /// The page area's colours the card is drawn in (`ErrorPageView`'s / `ErrorPage`'s): the palette's background
+  /// The page area's colors the card is drawn in (`ErrorPageView`'s / `ErrorPage`'s): the palette's background
   /// and the main button's accent.
   public struct Colours {
     public var background: NSColor
@@ -12,7 +12,7 @@ extension AgentErrorCard.Readout {
   /// A picture of the card for `dew screenshot --page` (and Dew Agent's screenshot tool), in the page's place: what's under
   /// it is never drawn. The card's layout and look (its icon, the title, the text, its own button in the accent and the
   /// others quiet: a certificate warning's Continue anyway, Open in Chromium…), drawn here rather than captured, so
-  /// it's the same for a page in no window and on both engines. `size` in points; text colours as `appearance` gives
+  /// it's the same for a page in no window and on both engines. `size` in points; text colors as `appearance` gives
   /// them.
   public func picture(size: CGSize, scale: CGFloat = 2, appearance: NSAppearance, colours: Colours) -> CGImage? {
     var image: CGImage?
@@ -60,7 +60,7 @@ extension AgentErrorCard.Readout {
     let buttonWidth = (labels.map { ceil($0.size().width) }.max() ?? 0) + buttonPadding * 2
     let buttons = labels.count
     let total = 55 + 25 + measured(title) + 10 + measured(text) + 25 + CGFloat(buttons) * buttonHeight + CGFloat(max(buttons - 1, 0)) * 10
-    // From the top, the card centred in the page (Core Graphics' origin is at the bottom).
+    // From the top, the card centered in the page (Core Graphics' origin is at the bottom).
     var top = size.height - max((size.height - total) / 2, 12)
     func place(_ string: NSAttributedString, height h: CGFloat) {
       string.draw(with: CGRect(x: (size.width - column) / 2, y: top - h, width: column, height: h), options: [.usesLineFragmentOrigin])

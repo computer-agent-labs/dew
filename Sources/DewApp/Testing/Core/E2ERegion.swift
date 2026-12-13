@@ -52,7 +52,7 @@ struct E2ERegion {
     E2ECapture.Pixel(r: Int(pixels[i * 4]), g: Int(pixels[i * 4 + 1]), b: Int(pixels[i * 4 + 2]), a: Int(pixels[i * 4 + 3]))
   }
 
-  /// The most common colour (quantised to 8 levels per channel), i.e. the background.
+  /// The most common color (quantised to 8 levels per channel), i.e. the background.
   var dominant: E2ECapture.Pixel {
     var counts: [Int: Int] = [:]
     for i in 0..<count { counts[(Int(pixels[i * 4]) >> 3) << 10 | (Int(pixels[i * 4 + 1]) >> 3) << 5 | Int(pixels[i * 4 + 2]) >> 3, default: 0] += 1 }
@@ -60,7 +60,7 @@ struct E2ERegion {
     return E2ECapture.Pixel(r: (key >> 10 & 31) << 3 | 4, g: (key >> 5 & 31) << 3 | 4, b: (key & 31) << 3 | 4)
   }
 
-  /// Share of pixels differing from the dominant colour by more than `tolerance` in some channel.
+  /// Share of pixels differing from the dominant color by more than `tolerance` in some channel.
   func fractionDiffering(fromDominant tolerance: Int) -> Double {
     let bg = dominant
     return Double((0..<count).filter { !pixel($0).close(to: bg, tolerance: tolerance) }.count) / Double(max(count, 1))
@@ -91,7 +91,7 @@ struct E2ERegion {
     return pixel(y * Int(frame.width) + x)
   }
 
-  /// The region's pixels whose centres lie in `rect` (window points), each with its centre.
+  /// The region's pixels whose centers lie in `rect` (window points), each with its center.
   func pixels(in rect: NSRect) -> [(NSPoint, E2ECapture.Pixel)] {
     let width = Int(frame.width)
     var out: [(NSPoint, E2ECapture.Pixel)] = []

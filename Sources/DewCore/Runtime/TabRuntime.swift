@@ -40,7 +40,7 @@ public protocol TabRuntimeHost: AnyObject {
   func bringMiniWindowForward(of tab: BrowserTab)
   /// The engine asked to bring `tab` forward while it has a floating video or Document Picture-in-Picture window
   /// (`ActivationReason.pictureInPictureReturn`: its back to tab, and also the page's `window.focus()` or an extension's
-  /// `tabs.update` meanwhile): the window showing it comes forward, out of the Dock if it was minimised, and Dew with it
+  /// `tabs.update` meanwhile): the window showing it comes forward, out of the Dock if it was minimized, and Dew with it
   /// (`TabRuntime.activationRequested`).
   func bringPageForward(_ tab: BrowserTab)
   /// The page in the mini-window in focus, if any (the key one; behind another app, the one that was key last): an
@@ -168,7 +168,7 @@ public final class TabRuntime {
   /// `OnBeforeBrowse`, before the new document exists (`dew cdp` detaches a client from a page going to a file there).
   public var onMainFrameNavigationStarting: (@MainActor (UUID, URL) -> Void)?
   /// Browsers that never download: true for one of the app's hidden pages (Magic Previews' page loads a ⌘-hovered
-  /// link, and a link to a file must not save it). Their downloads are cancelled before they're tracked or shown.
+  /// link, and a link to a file must not save it). Their downloads are canceled before they're tracked or shown.
   public var refusesDownloads: (@MainActor (BrowserID) -> Bool)?
   /// App items in pages' context menus, per feature (`PageContextMenu.swift`).
   public var contextMenuProviders: [String: PageContextMenuProvider] = [:]
@@ -415,7 +415,7 @@ public final class TabRuntime {
   /// flash before `pushState` doesn't erase the previous route from the ignore set, while returning A → B → A never
   /// ignores A's own title.
   private var lastRealTitle: [UUID: (url: URL, title: String)] = [:]
-  /// Serialises history writes per tab so a delayed title update always lands after the visit record for that URL.
+  /// Serializes history writes per tab so a delayed title update always lands after the visit record for that URL.
   private var historyTasks: [UUID: Task<Void, Never>] = [:]
   /// One-shot delayed title expectation per tab: armed only when a visit is recorded with a missing, placeholder, or
   /// noise title (e.g. `"Slack"` or an SPA `pushState` before `document.title` updates), then disarmed on the first
@@ -463,15 +463,15 @@ public final class TabRuntime {
   /// `toolbarHoldDuration` (its background, reported first, would otherwise flash the band on every link of a site whose
   /// header differs from its background, e.g. white under Slack's dark header).
   private var toolbarHolds: [UUID: ToolbarHold] = [:]
-  /// Origin of the page whose sampled top the band shows (none while it shows colours reported before any sample).
+  /// Origin of the page whose sampled top the band shows (none while it shows colors reported before any sample).
   private var toolbarOrigins: [UUID: String] = [:]
   private var toolbarHoldCount = 0
   /// Each page's last sampled look, per tab (most recent last): a page shown again (back / forward, a reload, a page
   /// restored scrolled down, whose top isn't sampled until it's back at its top) starts with its own look.
   private var toolbarLooks: [UUID: [(page: String, look: ToolbarAppearance)]] = [:]
   private static let toolbarLooksPerTab = 32
-  /// The engine's last measurement remembered per tab: a page's look is remembered once per capture, with the colours
-  /// it was resolved with then, never from a later colour report (after a pushState it would be another page's).
+  /// The engine's last measurement remembered per tab: a page's look is remembered once per capture, with the colors
+  /// it was resolved with then, never from a later color report (after a pushState it would be another page's).
   private var toolbarLookSerials: [UUID: Int] = [:]
   private struct ToolbarHold {
     var origin: String
@@ -483,7 +483,7 @@ public final class TabRuntime {
   var toolbarHoldScheduler: any ShellScheduler = ClockScheduler()
   /// The error card's own retries (`ErrorAutoRetry`): fed from the engine's state (`apply`) and the pages on screen; the
   /// app tells it about the Mac's connection (`setOnline`).
-  /// The page's window is really on screen (not minimised, not on another desktop or covered, the app not hidden): set
+  /// The page's window is really on screen (not minimized, not on another desktop or covered, the app not hidden): set
   /// by the app; `visibleTabIDs` counts every window's pages. The error card retries only pages on screen.
   public var isOnScreen: @MainActor (BrowserTab) -> Bool = { _ in true }
   public private(set) lazy var errorRetry = ErrorAutoRetry(
@@ -1987,7 +1987,7 @@ public final class TabRuntime {
     return !Self.isSignInPage(request.url, host: to)
   }
 
-  /// Sign-in and authorisation pages: the ones a signed-in page is known by (`LeftoverPages.isSignInPage`: identity
+  /// Sign-in and authorization pages: the ones a signed-in page is known by (`LeftoverPages.isSignInPage`: identity
   /// services, "/oauth/authorize", "/login", "/sessions", …) and a site's own sign-in host ("accounts.", "login.", …).
   static func isSignInPage(_ url: URL, host: String) -> Bool { LeftoverPages.isSignInLink(url) }
 
@@ -2649,7 +2649,7 @@ public final class TabRuntime {
   /// What the flight recorder says of each renderer (`HealthSample.RendererLabel`): the site of the pages it draws (a
   /// page's host, `example.com`, or `example.com +2` for a renderer several sites share; private pages and pages that
   /// aren't web addresses left out) and whether one of them is really on screen now: shown in a window that isn't
-  /// minimised, covered or on another desktop, with Dew not hidden (`isOnScreen`), not merely shown in its window.
+  /// minimized, covered or on another desktop, with Dew not hidden (`isOnScreen`), not merely shown in its window.
   ///
   /// Which renderers a page uses is asked of the engine only with `refresh` (asking costs each page a round trip to its
   /// renderers) and remembered between; the engine counts a frame too busy to answer in time with its last answer.
@@ -3150,7 +3150,7 @@ public final class TabRuntime {
 
   /// Each main-frame navigation uses its site's user agent, in a tab's page, a pop-up or a Peek, redirect hops included.
   /// Going to a site with another user agent than the browser has, its own or back to the default, the navigation
-  /// waits for the override (cancelled, then loaded again): Chromium works out a request's client hints before its
+  /// waits for the override (canceled, then loaded again): Chromium works out a request's client hints before its
   /// User-Agent header, so one let through while the override changes would send the old site's hints. A redirect hop
   /// to such a site is loaded again the same way, from its own address. Reloads, form posts and what can't be sent
   /// again (a POST, its redirects, its page reached by Back) change the override without holding.
@@ -3311,7 +3311,7 @@ public final class TabRuntime {
     attach(handle, to: tab)
     // A page draws, and runs the animation frames its draw check waits for, only in a window: it goes on screen at once,
     // with the page it replaces on top of it (inside its view) until it drew. Underneath, it starts on the engine's white
-    // base (`dew::PageBaseColor`), never the old page's colour: shown before it drew, a dark page to a dark page flashed
+    // base (`dew::PageBaseColor`), never the old page's color: shown before it drew, a dark page to a dark page flashed
     // white. It takes no input until it shows (the cover takes the pointer; WebKit: `WebKitBrowserHandle`).
     cover.frame = handle.view.bounds
     cover.autoresizingMask = [.width, .height]
@@ -3717,9 +3717,9 @@ public final class TabRuntime {
     }
   }
 
-  /// The band's look from the page's colours (`PageColors.toolbarAppearance(edge:)`). Until the page's top is sampled:
-  /// the page's own last sampled look if it was shown before, else a same-site hold keeps the previous page's. No colours
-  /// at all (a navigation cleared them) keep it too. Scrolled from the top, the colour under the bar (`pageUnderBar`).
+  /// The band's look from the page's colors (`PageColors.toolbarAppearance(edge:)`). Until the page's top is sampled:
+  /// the page's own last sampled look if it was shown before, else a same-site hold keeps the previous page's. No colors
+  /// at all (a navigation cleared them) keep it too. Scrolled from the top, the color under the bar (`pageUnderBar`).
   private func updateToolbar(of tab: BrowserTab, state: BrowserState) {
     // Scrolled from its top: what's under the bar now, as the page moves (the top's look while that's what is there);
     // unknown keeps what's shown.
@@ -3755,8 +3755,8 @@ public final class TabRuntime {
     guard let appearance = colors.toolbarAppearance(edge: state.pageTopEdge) else { return }
     if tab.liveState.toolbarAppearance != appearance { tab.liveState.toolbarAppearance = appearance }
     toolbarOrigins[tab.id] = state.topEdgeSampled ? origin : nil
-    // Remembered once per accepted capture, from the colours the page had then and under the page it was taken on: a
-    // later colour report (another page's, after a pushState) never reaches it, even delivered with the capture.
+    // Remembered once per accepted capture, from the colors the page had then and under the page it was taken on: a
+    // later color report (another page's, after a pushState) never reaches it, even delivered with the capture.
     if state.topEdgeSampled, let sample = state.topEdgeSample, toolbarLookSerials[tab.id] != sample.serial {
       toolbarLookSerials[tab.id] = sample.serial
       if let sampled = Self.pageKey(of: sample.pageURL), let look = sample.colors.toolbarAppearance(edge: state.pageTopEdge) {
@@ -3775,7 +3775,7 @@ public final class TabRuntime {
   }
 
   /// A new document started: on the site whose sampled top the band shows, hold the band until the new page's top is
-  /// sampled or the hold runs out (then it takes the page's reported colours).
+  /// sampled or the hold runs out (then it takes the page's reported colors).
   fileprivate func holdToolbar(of tab: BrowserTab) {
     toolbarHolds[tab.id] = nil
     guard let origin = toolbarOrigins[tab.id], tab.liveState.toolbarAppearance != nil else { return }
@@ -3946,7 +3946,7 @@ public final class TabRuntime {
     tab.takeVisitName(kept.title, for: kept.url ?? url)
   }
 
-  /// A special case: on Slack the sidebar's theme colour is the page accent (Magic), read 1 s after
+  /// A special case: on Slack the sidebar's theme color is the page accent (Magic), read 1 s after
   /// the load; any other site clears it.
   private func refreshSiteAccent(for tab: BrowserTab) {
     guard tab.url?.host()?.contains("slack.com") == true else {
@@ -4072,7 +4072,7 @@ public final class TabRuntime {
     faviconAccentImageID[tab.id] = nil
     if tab.liveState.faviconAccentColor != nil { tab.liveState.faviconAccentColor = nil }
     if let image, let url = browser.state.faviconURL { onFavicon?(tab, url, image) }
-    // The favicon's key colour feeds the Magic palette's accent (only for shown tabs): defer extraction for hidden
+    // The favicon's key color feeds the Magic palette's accent (only for shown tabs): defer extraction for hidden
     // background tabs until shown so 20-tab opens don't run 19 unused CGImage + histogram passes.
     if visibleTabIDs.contains(tab.id) || browsers.count <= 1 {
       extractFaviconAccentIfNeeded(for: tab)
@@ -4088,7 +4088,7 @@ public final class TabRuntime {
     }
     windowOpens &+= 1
     // Dew's own pages (`dew://extensions` included) open only from Dew: a page's `window.open` / `target=_blank` to one
-    // would be cancelled in the new page anyway, leaving a blank one behind.
+    // would be canceled in the new page anyway, leaving a blank one behind.
     if BrowserTab.isInternal(url) { return .block }
     // A page a Dew Agent step's page opens to a site the step wasn't allowed (`DewExtras.agentWatchesNavigation`).
     if let extras = DewExtras.core, extras.agentWatchesNavigation, let url,
@@ -4494,7 +4494,7 @@ public final class TabRuntime {
   public var onTabCrashed: (@MainActor (UUID, URL?, String) -> Void)?
 
   /// A crash reload and how far its navigation got. Forgotten once another page loads in the tab,
-  /// if it fails or is cancelled, or after a reload by hand: a crash then is a new one.
+  /// if it fails or is canceled, or after a reload by hand: a crash then is a new one.
   struct CrashReload: Equatable {
     var at: ContinuousClock.Instant
     /// The site the reload loads: a document of another site isn't the reload's.
@@ -4794,7 +4794,7 @@ public final class TabRuntime {
       popupLocks[id, default: EngineSwitchLock()].navigationStarts(to: request.url, method: request.method, hasBody: request.hasBody,
                                                                    isRedirect: request.isRedirect)
     }
-    // WebKit routing, after every guard: the page loads in the other engine instead, cancelled here before its request.
+    // WebKit routing, after every guard: the page loads in the other engine instead, canceled here before its request.
     if webKitRouting.isOn, let page = tab(for: browser) {
       if let target = webKitRouting.switchTarget(for: request, in: page, browser: browser) {
         // On the next turn, unless the page started another navigation meanwhile or isn't the tab's any more.
@@ -4831,7 +4831,7 @@ public final class TabRuntime {
     let (policy, seen): (NavigationPolicy, NavigationRequest) =
       browser.pageEngine == .webkit ? (.allow, request) : userAgentPolicy(browser, request)
     if policy == .allow { signInPageNavigated(browser, seen) }
-    // Allowed, or cancelled only to load it again with the site's "User agent" (no user gesture then).
+    // Allowed, or canceled only to load it again with the site's "User agent" (no user gesture then).
     if seen.userGesture, !seen.isRedirect, let source = tab(for: browser), source.liveState.miniWindowID != nil {
       source.liveState.miniWindowClickedURL = seen.url
     }
@@ -4854,7 +4854,7 @@ public final class TabRuntime {
     host?.flushDisplayedTabsImmediately()
     // Back to tab (or any request to bring the page forward while it floats: the engine labels them alike): the page's
     // window comes forward too. Chromium leaves Dew's activation to Dew, and the click on the float brings forward only a
-    // window on screen on this desktop as the float goes: a minimised one stayed in the Dock.
+    // window on screen on this desktop as the float goes: a minimized one stayed in the Dock.
     if reason == .pictureInPictureReturn { host?.bringPageForward(tab) }
   }
 

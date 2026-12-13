@@ -233,7 +233,7 @@ extension WebKitBrowserHandle {
 
   // MARK: Files
 
-  /// `<input type=file>`: Dew's file panel (`requestsFileChooser`); without an answer WebKit acts as if it was cancelled.
+  /// `<input type=file>`: Dew's file panel (`requestsFileChooser`); without an answer WebKit acts as if it was canceled.
   func fileChooser(_ parameters: WKOpenPanelParameters) async -> [URL]? {
     guard let delegate, !closed else { return nil }
     let mode: FileChooserMode = parameters.allowsDirectories ? .openFolder : parameters.allowsMultipleSelection ? .openMultiple : .open
@@ -495,7 +495,7 @@ final class WebKitFileChooserRequest: FileChooserRequest {
 }
 
 /// Another app's link from a WebKit page. The app opens it itself (`TabRuntime.externalProtocol`) and answers the engine
-/// "don't": WebKit has cancelled the navigation already, so the answer changes nothing here.
+/// "don't": WebKit has canceled the navigation already, so the answer changes nothing here.
 @MainActor
 final class WebKitExternalProtocolRequest: ExternalProtocolRequest {
   let url: URL

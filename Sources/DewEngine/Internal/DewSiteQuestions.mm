@@ -212,7 +212,7 @@ NSMapTable<NSNumber*, DewDeviceChooserRequest*>* Choosers() {
 
 namespace {
 
-// Chromium asks for a chooser for the page `browserID`: the app shows it (false: cancelled at once).
+// Chromium asks for a chooser for the page `browserID`: the app shows it (false: canceled at once).
 bool OnChooserOpen(int chooserID, int browserID) {
   DewBrowser* browser = [[DewEngineCore current] browserForCefIdentifier:browserID];
   id<DewBrowserDelegate> delegate = browser.delegate;

@@ -79,7 +79,7 @@ final class MoveLinkRulesModal: NSView {
   }
 
   /// The groups' tick boxes in a scroll view, 10 pt between groups and 4 within: a workspace's (medium, and "archived · its
-  /// links are paused" in caption grey 6 pt after), then its rules 22 pt in ("contains " grey, the text 12 pt monospaced).
+  /// links are paused" in caption gray 6 pt after), then its rules 22 pt in ("contains " gray, the text 12 pt monospaced).
   final class RulesList: NSView, DialogContent {
     var toggle: ((Set<UUID>, Bool) -> Void)?
     private let scroll = NSScrollView()

@@ -174,7 +174,7 @@ final class E2EContext {
   @discardableResult
   func expect(_ condition: Bool, _ description: String, _ detail: @autoclosure () -> String? = nil) -> Bool {
     let d = condition ? nil : detail()
-    // App-level focus only: our own windows taking key (mini-windows, engine windows) are product behaviour, not ENV.
+    // App-level focus only: our own windows taking key (mini-windows, engine windows) are product behavior, not ENV.
     let active: Bool? = condition ? nil : NSApp.isActive
     assertions.append(E2EAssertion(description: description, passed: condition, detail: d, atMs: elapsedMs, appActive: active))
     if !condition { log("✗ \(description)\(d.map { " — \($0)" } ?? "")") }

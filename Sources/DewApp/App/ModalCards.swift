@@ -11,7 +11,7 @@ import DewCore
 struct ModalCards {
   let app: AppState
 
-  /// The centred card on top of this browser window's own list: what its modal layer draws over the window (a corner
+  /// The centered card on top of this browser window's own list: what its modal layer draws over the window (a corner
   /// card is never "the" modal).
   var windowTop: ModalPresenter.Modal? { app.modals.current }
 
@@ -84,18 +84,18 @@ struct ModalCards {
     return nil
   }
 
-  /// One of the window's own centred cards is up: it covers the whole window (the sidebar's and top bar's hover,
+  /// One of the window's own centered cards is up: it covers the whole window (the sidebar's and top bar's hover,
   /// tooltips and the zoom button stand down). A page's card covers only its page; a corner card takes nothing.
   var coversWindow: Bool { windowTop != nil }
 
   /// The pages this window shows now, in its panes.
   private var shownPages: [UUID] { [app.displayedPrimaryTab, app.displayedSecondaryTab].compactMap { $0?.id } }
 
-  /// Some card is up in this browser window, the window's own centred card or a shown page's: the page's keyboard focus
+  /// Some card is up in this browser window, the window's own centered card or a shown page's: the page's keyboard focus
   /// and Dew's own offers wait. Corner cards take no keyboard and count for nothing here.
   var anyShownInWindow: Bool { coversWindow || shownPages.contains(where: PageCards.hasCard) }
 
-  /// A question is showing in this browser window: one of its own (centred or at the top right), a needs-you card it
+  /// A question is showing in this browser window: one of its own (centered or at the top right), a needs-you card it
   /// shows (a held ask, a chat's), or a shown page's card. What's New waits, and an extension's popup doesn't open by
   /// itself over it. A hidden page's cards wait unseen and count for nothing.
   var questionInWindow: Bool {
@@ -117,7 +117,7 @@ struct ModalCards {
   }
 
   /// The list the keys and menu commands act on (Esc, Return, a pop-up's commands, Print): the key mini-window's, else
-  /// this window's; its own when a centred card is up there (Peek), else its focused page's when that has one.
+  /// this window's; its own when a centered card is up there (Peek), else its focused page's when that has one.
   var focusedPresenter: ModalPresenter { presenter(focusedMiniWindow: app.miniWindowTabID) }
 
   /// The list in focus when `tabID`'s mini-window is the one in focus (nil: this window, its focused pane's page).
@@ -174,7 +174,7 @@ struct ModalCards {
     return lists
   }
 
-  /// Every card held for this browser window, centred and at the top right, then its shown pages' (what `dew` and the
+  /// Every card held for this browser window, centered and at the top right, then its shown pages' (what `dew` and the
   /// tests look through).
   var shownInWindow: [ModalPresenter.Modal] {
     app.modals.all + shownPages.compactMap(PageCards.existingPresenter(for:)).flatMap(\.all)
@@ -183,7 +183,7 @@ struct ModalCards {
   /// This window's own list.
   var windowPresenter: ModalPresenter { app.modals }
 
-  /// Every card of this window's list (centred and at the top right, newest first) and of its shown pages' taken down as
+  /// Every card of this window's list (centered and at the top right, newest first) and of its shown pages' taken down as
   /// a click beside it does, as the account gate and the UI scenarios need. A page's pop-up stays up with its page
   /// (`closingPopups`: it closes); one in the window's list stays open, unseen, and shows again with its page.
   func dismissAllInWindow(closingPopups: Bool = false) {

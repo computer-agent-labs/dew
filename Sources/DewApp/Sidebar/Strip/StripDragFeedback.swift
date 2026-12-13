@@ -602,7 +602,7 @@ final class StripCarriedCount {
 
   final class StackCard: NSView {
     let edges = StripCarriedCardEdges()
-    /// Its fill (the frame's colour, as the carried pill's): drawn for the appearance it's in, so it follows a change.
+    /// Its fill (the frame's color, as the carried pill's): drawn for the appearance it's in, so it follows a change.
     var fill: NSColor? { didSet { if fill != oldValue { needsLayout = true } } }
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }

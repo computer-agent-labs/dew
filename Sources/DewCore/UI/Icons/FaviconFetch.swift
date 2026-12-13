@@ -53,7 +53,7 @@ public enum FaviconFetch {
 
   /// What a failed try calls for (`FaviconLoader`). Whatever it is, the view shows its fallback meanwhile.
   public enum Retry: Sendable, Equatable {
-    /// Final: no such icon (404, not an image, a bad URL, the request cancelled).
+    /// Final: no such icon (404, not an image, a bad URL, the request canceled).
     case never
     /// The site or its name didn't answer (a timeout, DNS, TLS, 408 / 429 / 5xx): it may be back in a moment (just after
     /// waking) or gone for good (a dead domain), so two more tries, then again only when the network changes.

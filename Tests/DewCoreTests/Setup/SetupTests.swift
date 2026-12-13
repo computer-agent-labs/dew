@@ -659,6 +659,6 @@ final class SetupTests: XCTestCase {
     let c = scope().pages.first { $0.page.title == "C" }?.id
     actions.removeTab(a)
     XCTAssertNotEqual(scope().names, before, "a page closed: not the same")
-    XCTAssertNotEqual(scope().pages.first { $0.page.title == "C" }?.id, c, "its neighbours' names moved")
+    XCTAssertNotEqual(scope().pages.first { $0.page.title == "C" }?.id, c, "its neighbors' names moved")
   }
 }

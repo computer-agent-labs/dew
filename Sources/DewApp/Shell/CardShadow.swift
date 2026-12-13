@@ -8,7 +8,7 @@ import QuartzCore
 /// scale for a card just big enough for both corners (the slice), and each card's layer stretches it between the
 /// corners (eight pieces: four corners, four edges), so a card that resizes or slides is never blurred again. Each
 /// card's cut-out is baked into its pieces; a mask cutting out every card is put on only while one card's shadow can
-/// fall on its neighbour (split screen), and there only while the cards move: once they have settled, every card's
+/// fall on its neighbor (split screen), and there only while the cards move: once they have settled, every card's
 /// cut-out is baked into each piece's own picture and the mask comes off.
 ///
 /// The numbers (`lift`): 7 % light / 22 % dark, blur 6, 3 down.
@@ -743,7 +743,7 @@ final class CardShadow: NSView {
 
   /// `topFade`'s mask on a plane (rows from the top): nothing above `top` (points), fading in from nothing to whole
   /// `over` points below it on eased stops (0, 0.156, 0.5, 0.844, 1, a linear gradient between them, sampled at each
-  /// row's centre). Nothing when `over` is 0.
+  /// row's center). Nothing when `over` is 0.
   static func fadeIn(_ plane: inout [Float], width: Int, height: Int, top: CGFloat, over: CGFloat, scale: CGFloat) {
     guard over > 0, scale > 0 else { return }
     let ease: [Float] = [0, 0.156, 0.5, 0.844, 1]

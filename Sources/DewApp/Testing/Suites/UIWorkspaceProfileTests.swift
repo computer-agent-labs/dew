@@ -235,7 +235,7 @@ extension UISuites {
         }
         return w.contentView.flatMap(find)
       }
-      /// The page's row draws a colour edge for its profile (a layer of the row's): it shouldn't, the top bar's tag says it.
+      /// The page's row draws a color edge for its profile (a layer of the row's): it shouldn't, the top bar's tag says it.
       @MainActor func edge(_ page: BrowserTab) -> Bool {
         view("tabRow.\(page.id.uuidString)")?.layer?.sublayers?.contains { $0.name == "pageProfileEdge" && !$0.isHidden } == true
       }
@@ -279,7 +279,7 @@ extension UISuites {
       ctx.expectEqual(moved.state.url?.path, "/nav/a.html", "same page reloaded")
       try await ctx.waitUntil("the top bar shows the profile's name", timeout: 3) { topBarTag() != nil }
       ctx.expectEqual(topBarTag(), "Page profile: \(work.name)", "the top bar's tag names it")
-      ctx.expect(!edge(tab), "the row draws no colour edge (the top bar's tag shows the profile)")
+      ctx.expect(!edge(tab), "the row draws no color edge (the top bar's tag shows the profile)")
       let rowLabel = view("tabRow.\(tab.id.uuidString)")?.accessibilityLabel() ?? "no row"
       ctx.expect(rowLabel.hasSuffix("in \(work.name)"), "the row says it to VoiceOver", rowLabel)
       let choices = TabRowMenu.profileChoices(for: tab, app: app).map(\.title)
@@ -312,7 +312,7 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let wasOn = app.preferences.perPageProfiles, scheme = app.preferences.colorScheme
-      // Work yellow, the palest colour (its dot keeps its own colour under 3:1 in light mode, design rule X15), on the
+      // Work yellow, the palest color (its dot keeps its own color under 3:1 in light mode, design rule X15), on the
       // shown page; Home purple on a page at rest.
       let work = app.actions.createProfile(name: "Work", color: .yellow)
       let home = app.actions.createProfile(name: "Home", color: .purple)

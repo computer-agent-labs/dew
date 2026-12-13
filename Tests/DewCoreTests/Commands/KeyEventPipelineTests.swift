@@ -403,7 +403,7 @@ final class KeyEventPipelineTests: XCTestCase {
   }
 
   /// Where Dew's own shortcuts are off, so is an extension's action key (its button can't be clicked there): a modal, a
-  /// page's prompt, a Peek or sign-in pop-up over the page, a mini-window asking something. The centred pop-up (a
+  /// page's prompt, a Peek or sign-in pop-up over the page, a mini-window asking something. The centered pop-up (a
   /// mini-window's, a modal itself) is the exception: its own key closes it; another extension's doesn't open over it.
   func testAnExtensionsActionShortcutIsOffWhereDewsShortcutsAreOff() {
     let extensions = FakeExtensions()
@@ -431,13 +431,13 @@ final class KeyEventPipelineTests: XCTestCase {
     context.promptingMiniWindowTabID = mini
     blocked("a mini-window asking something", [KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary))])
     context.promptingMiniWindowTabID = nil
-    // The centred pop-up: its key closes it; another's stays the page's.
+    // The centered pop-up: its key closes it; another's stays the page's.
     env.modals.present(.extensionPopup(extensionID: "ext.pm"))
     XCTAssertEqual(press("y", [.command, .shift], popup(editable: false)).down, .consume)
     XCTAssertEqual(press("9", [.option, .shift], popup(editable: false)).down, .passThrough)
-    XCTAssertEqual(extensions.toggled, ["ext.pm"], "only the centred pop-up's own key")
+    XCTAssertEqual(extensions.toggled, ["ext.pm"], "only the centered pop-up's own key")
     env.modals.dismiss()
-    // Centred in a mini-window: there only its own key; the main window's keys all work as before.
+    // Centered in a mini-window: there only its own key; the main window's keys all work as before.
     context.miniWindowTabID = mini
     env.modals.present(.extensionPopup(extensionID: "ext.pm"))
     context.miniWindowTabID = nil
@@ -690,7 +690,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(filter: .command)))
   }
 
-  /// A site opening its own palette on ⌘K without cancelling the key (app.useautumn.com: react-hotkeys-hook's default)
+  /// A site opening its own palette on ⌘K without canceling the key (app.useautumn.com: react-hotkeys-hook's default)
   /// passes it on. Under "Always the website" Dew runs nothing after it, in both styles, on the page and in its field:
   /// Command line is ⇧⌘K there, run after the page as ⌘K was. Under the other choices ⌘K stays Command line's.
   func testAlwaysTheWebsiteLeavesCommandKToTheSite() {
@@ -739,7 +739,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertFalse(pipeline.handleUnconsumedKeyDown(greaterThan(), snapshot: typingInPage))
     XCTAssertFalse(context.log.contains { $0.hasPrefix("makeSubtab") })
     XCTAssertNil(env.modals.modal)
-    // Not typing: the page ignoring ⇧> still hands it to Dew (old layer-behind behaviour).
+    // Not typing: the page ignoring ⇧> still hands it to Dew (old layer-behind behavior).
     XCTAssertTrue(pipeline.handleUnconsumedKeyDown(greaterThan(), snapshot: page))
   }
 
@@ -2992,12 +2992,12 @@ final class KeyEventPipelineTests: XCTestCase {
   }
 
   func testCancelledDelaysDropTheirAction() async throws {
-    // Guards a regression: a cancelled delay must not run its action.
+    // Guards a regression: a canceled delay must not run its action.
     var ran = false
     let delay = DelayedAction()
     delay.schedule(after: 0.05) { ran = true }
     delay.cancel()
-    // Drained, not waited out: a delay due after it has run, so the cancelled one had its turn first.
+    // Drained, not waited out: a delay due after it has run, so the canceled one had its turn first.
     let later = DelayedAction()
     later.schedule(after: 0.06) {}
     await later.settled()

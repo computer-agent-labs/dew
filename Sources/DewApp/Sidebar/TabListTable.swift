@@ -1942,7 +1942,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     return index == 0
   }
 
-  /// `.actions` at row 1 directly under Main's section label (no pinned pages): centres the hairline symmetrically between
+  /// `.actions` at row 1 directly under Main's section label (no pinned pages): centers the hairline symmetrically between
   /// the "Main" label and "New Main Page".
   private func isActionsAfterHeader(_ index: Int, in table: NSTableView) -> Bool {
     guard table === self.table else { return false }
@@ -3013,7 +3013,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
   }
 
-  /// The list's window was covered, minimised or closed (it gets no pointer moves then).
+  /// The list's window was covered, minimized or closed (it gets no pointer moves then).
   @objc private func windowChanged(_ note: Notification) {
     guard let window = note.object as? NSWindow, window === table?.window else { return }
     scheduleHoverReconcile()

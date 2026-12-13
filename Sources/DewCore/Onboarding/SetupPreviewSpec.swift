@@ -50,7 +50,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     public var rect: CGRect { rect(row: false) }
 
     /// Where it is with the workspace row (`SetupPreviewSpec.workspaceRow`): the sidebar's parts 52 pt to the left and
-    /// as much wider (no column), 2 pt lower (the favorites no longer centre on a tile), the workspaces' ring round the
+    /// as much wider (no column), 2 pt lower (the favorites no longer center on a tile), the workspaces' ring round the
     /// title, where the row drops from.
     /// `lineRoom`: what the Pinned section's line takes above it (`SetupPreviewSpec.lineRoom(for:)`).
     public func rect(row: Bool, lineRoom: CGFloat = 0) -> CGRect {
@@ -74,7 +74,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
       }
     }
 
-    /// The badge's centre, on its own ring's line: the favorites' on the top edge, the workspaces' hanging from the rail's
+    /// The badge's center, on its own ring's line: the favorites' on the top edge, the workspaces' hanging from the rail's
     /// foot (in the "+"'s place), the rest on their left edge, level with the ring's middle. With the workspace row the
     /// sidebar reaches the window's edge, so the badges other than the favorites' sit on the ring's right edge instead.
     public var badgeCenter: CGPoint { badgeCenter(row: false) }
@@ -125,7 +125,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public static let windowSize = CGSize(width: 880, height: 860)
 
   /// Where Lazy Search opens in the preview's window: where the app opens it in a window that size, not over the page
-  /// alone near its top. Centred on the whole window, sidebar too, as wide as the app makes it, its top 26 % down plus
+  /// alone near its top. Centered on the whole window, sidebar too, as wide as the app makes it, its top 26 % down plus
   /// the top bar (`ModalLayout`, `CommandModalLayer`); the height is the card's own.
   public static var lazySearchFrame: CGRect {
     let modal = Modal.lazySearch(LazySearchRequest())
@@ -214,7 +214,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   /// The selected page's pill and the lit workspace (taken from the page), light and dark; nil: the example's rose.
   public var accent: SetupPreviewColor?
   public var accentDark: SetupPreviewColor?
-  /// Magic: the window's glass takes the page's colour.
+  /// Magic: the window's glass takes the page's color.
   public var frameTint: SetupPreviewColor?
   /// Custom: the window's frame is the theme's (its gradient and grain), and the new page its backdrop.
   public var customTheme: CustomTheme?

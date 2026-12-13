@@ -13,7 +13,7 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
     var isCommandBar = false
     var commandBarSession: UUID?
     var placeholder: String
-    /// The placeholder's ink, instead of AppKit's placeholder grey (a New Page's own search: the contrast gate's 62 %,
+    /// The placeholder's ink, instead of AppKit's placeholder gray (a New Page's own search: the contrast gate's 62 %,
     /// which holds 4.5:1 on its backings).
     var placeholderColor: NSColor?
     var text: () -> String
@@ -41,7 +41,7 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
     /// ⌘C while nothing is selected in the field (only the caret): true when it copied something of its own
     /// (`onCopyWhenNothingSelected`, Lazy Search: the answer over the bar). Otherwise ⌘C stays the field's own.
     var onCopyWhenNothingSelected: (() -> Bool)?
-    /// Tab / ⇧Tab before they move the highlight or accept the grey completion: true when it handled the key (`onTab`,
+    /// Tab / ⇧Tab before they move the highlight or accept the gray completion: true when it handled the key (`onTab`,
     /// Lazy Search's `LazySearchModel.handleTab`).
     var onTab: ((_ backward: Bool) -> Bool)?
     /// Bumped by the owner when it empties or rewrites the text itself (`textRevision`): the field then shows `text`,
@@ -356,7 +356,7 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
       options.choose(options.highlightedIndex())
     case #selector(NSResponder.insertBacktab(_:)):
       if parent.onTab?(true) == true { return true }
-      // The previous row, also while a grey completion shows (only ⇥ accepts it).
+      // The previous row, also while a gray completion shows (only ⇥ accepts it).
       var index = options.highlightedIndex()
       if index == 0 { index = count }
       if index > 0 { index -= 1 }
@@ -366,7 +366,7 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
       if let replace = parent.replaceSearchText {
         replace()
       } else if acceptCompletion() {
-        // An inline completion with nothing grey after it (Go to's own address): Tab takes it, as → does. Moving the caret
+        // An inline completion with nothing gray after it (Go to's own address): Tab takes it, as → does. Moving the caret
         // to its end only left the bar searching what was typed, and the next suggestions put that back.
       } else if textView.selectedRange().length > 0 {
         textView.selectedRange = NSRange(location: Self.length(field.stringValue), length: 0)
@@ -378,7 +378,7 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
     case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteToBeginningOfLine(_:)),
          #selector(NSResponder.deleteWordBackward(_:)):
       // ⌘⌫ acts on the highlighted row only with nothing typed before the caret and nothing selected; otherwise it deletes
-      // as in any field (`LazySearchDeleteKey`). The grey completion's selected remainder isn't a selection: the line goes
+      // as in any field (`LazySearchDeleteKey`). The gray completion's selected remainder isn't a selection: the line goes
       // with it. ⌥⌘⌫ is always the row's (`NavigableNSTextField.rowDelete` takes it first); ⇧⌘⌫ never is.
       let selected = textView.selectedRange()
       let completionRemainder = currentSuggestion.map { suggestion -> Bool in
@@ -392,7 +392,7 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
                                                 caret: selected.location, selectionLength: selected.length,
                                                 completionRemainderSelected: completionRemainder)
         if target == .row, !textView.hasMarkedText(), onCommandDelete() || flags.contains(.option) { return true }
-        // Typed text and its grey rest: all of it goes, as the line before the caret and the completion after it.
+        // Typed text and its gray rest: all of it goes, as the line before the caret and the completion after it.
         if target == .field, completionRemainder { textView.selectedRange = NSRange(location: 0, length: Self.length(field.stringValue)) }
       }
       if currentSuggestion != nil { currentSuggestion = nil }

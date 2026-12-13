@@ -206,7 +206,7 @@ public enum ExtensionDefaults {
     KnownExtension(id: "njimencmbpfibibelblbbabiffimoajp", name: "Total Password", assetName: nil, site: "totalpassword.com"), // 20K
   ]
 
-  /// Dew's own catalogue name for extensions it knows ("Dashlane", not the store name "Dashlane — Password Manager"),
+  /// Dew's own catalog name for extensions it knows ("Dashlane", not the store name "Dashlane — Password Manager"),
   /// the extension's own name otherwise. These are the extensions the app lists itself (password managers, ad
   /// blockers) and two more whose tiles keep their short names.
   public static let catalogueNames: [String: String] = {

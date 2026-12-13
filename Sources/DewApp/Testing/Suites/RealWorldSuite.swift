@@ -398,7 +398,7 @@ final class RealWorldSuites: E2ESuiteProvider {
         }
         var hiddenInWindow = 0
         @MainActor func switchTo(_ ws: E2EWorkspaceSnapshot) async -> Double? {
-          // Evidence for the old misclicks: the laid-out tile centre is inside the window, but the tile isn't
+          // Evidence for the old misclicks: the laid-out tile center is inside the window, but the tile isn't
           // (fully) in the visible part of the column.
           if let full = d.e2eWorkspaceTileFrame(workspaceID: ws.id), let viewport = adapter?.e2eWorkspaceListViewport(),
              content.insetBy(dx: 2, dy: 2).contains(NSPoint(x: full.midX, y: full.midY)), !viewport.contains(NSPoint(x: full.midX, y: full.midY)) {
@@ -407,7 +407,7 @@ final class RealWorldSuites: E2ESuiteProvider {
               let p = NSPoint(x: full.midX, y: full.midY)
               let hit = w.contentView?.superview?.hitTest(p).map { String(NSStringFromClass(type(of: $0)).prefix(50)) } ?? "nil"
               let label = real ? "#\(ws.index + 1)" : ws.title
-              ctx.log("tile \(label) centre \(p) outside the column's visible part \(viewport) (would hit \(hit)); scrolling it into view")
+              ctx.log("tile \(label) center \(p) outside the column's visible part \(viewport) (would hit \(hit)); scrolling it into view")
             }
           }
           await revealTile(ws)

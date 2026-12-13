@@ -61,7 +61,7 @@ public enum TabRemovalUseCase {
     }.sorted { $0.0 < $1.0 }.map { $0.1 }
   }
 
-  /// Puts the page back where it was by its neighbours (`Workspace.put`), then the captured subtree right after it, in
+  /// Puts the page back where it was by its neighbors (`Workspace.put`), then the captured subtree right after it, in
   /// order. `removed` are the children that went with the page (`BrowserActions.removingTab`: the unpinned ones of its
   /// pane): they are pages again. The others were only detached (the other pane's, pinned ones): they're re-attached
   /// while they are still loose pages of this workspace in the page's section with no subpages of their own, and the

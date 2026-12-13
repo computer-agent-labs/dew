@@ -126,7 +126,7 @@ public enum DevServerProcess {
   /// Ends the server's tree: SIGINT to its group (as Ctrl-C would, so tools clean up), SIGTERM to the group and every
   /// tracked process still alive after `grace`, then SIGKILL after `grace` more. Returns once nothing of it is left (its
   /// tracked processes, and anything still in its group, a process reparented away before it was tracked too) or the
-  /// last signal is sent. `reap` collects an exited child of Dew's (`waitpid`) while it waits. The group is signalled only
+  /// last signal is sent. `reap` collects an exited child of Dew's (`waitpid`) while it waits. The group is signaled only
   /// while its leader is still the server, or a process Dew tracked (its start time checked) is still in it: a reused
   /// pid leading an unrelated group never gets a signal.
   public static func stop(group: pid_t, started: UInt64, tracked: [pid_t: UInt64], grace: TimeInterval = 3,
@@ -154,7 +154,7 @@ public enum DevServerProcess {
       return out
     }
     func signal(_ sig: Int32) {
-      // Only the server's leader or a checked member (tracked, or from the sweep) in the group lets the group be signalled.
+      // Only the server's leader or a checked member (tracked, or from the sweep) in the group lets the group be signaled.
       let living = alive()
       let groupIsOurs = isAlive(group, started: started) || living.contains { getpgid($0) == group }
       if groupIsOurs { killpg(group, sig) }
@@ -231,7 +231,7 @@ public enum LoginEnvironment {
   static let dropped: Set<String> = ["PWD", "OLDPWD", "SHLVL", "_", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TERM_SESSION_ID",
                                       "ITERM_SESSION_ID", "COLORTERM"]
 
-  /// A dev server's environment: the login shell's (or a plain one when it didn't answer), with colours on (its output
+  /// A dev server's environment: the login shell's (or a plain one when it didn't answer), with colors on (its output
   /// goes to a file, not a terminal), and `PORT` for tools that read it when Dew knows the page's port and the profile
   /// doesn't set one.
   public static func forServer(login: [String: String]?, port: Int?) -> [String: String] {

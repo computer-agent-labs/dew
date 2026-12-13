@@ -498,7 +498,7 @@ extension BrowserActions {
     let movedMembership = folder.workspaceMembershipRevision
 
     // Undo, one chain: this step on top ("Undo Move Folder") puts the folder back first, with its lock and place, and the
-    // pages that stayed back in it; the pages' own steps then put them back by their neighbours, in it; the step at the
+    // pages that stayed back in it; the pages' own steps then put them back by their neighbors, in it; the step at the
     // bottom tidies both workspaces and shows the page that was shown, once they're all back.
     let scope = UndoScope.pages(order + loose, in: [source, target])
     // What the target showed before (a folder page gone to there since goes back with it: the target shows that again).

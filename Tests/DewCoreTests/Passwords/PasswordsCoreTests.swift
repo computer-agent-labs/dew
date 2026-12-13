@@ -66,7 +66,7 @@ final class PasswordCSVTests: XCTestCase {
     let rows = [PasswordCSV.Row(host: "https://www.example.com/", username: "me", password: "pw", oneTimeCode: seed),
                 PasswordCSV.Row(host: "github.com", username: "octocat", password: "new")]
     XCTAssertEqual(store.importLogins(rows, keepingSaved: false), PasswordImportResult(saved: 2, codes: 1))
-    XCTAssertEqual(try store.oneTimeCode(host: "www.example.com", username: "me"), seed, "saved beside the login, by its normalised host")
+    XCTAssertEqual(try store.oneTimeCode(host: "www.example.com", username: "me"), seed, "saved beside the login, by its normalized host")
     XCTAssertEqual(try store.oneTimeCode(host: "github.com", username: "octocat"), seed, "a row without a code leaves the login's")
     XCTAssertThrowsError(try PasswordCSV.credentials(fromCSV: "")) { XCTAssertEqual($0 as? PasswordCSV.ParseError, .empty) }
   }

@@ -3,7 +3,7 @@ import XCTest
 @testable import DewCore
 
 /// Our glass with Increase Contrast (`MaxGlassRecipe.contrast`, drawn by `MaxGlassModifier`): a denser veil under the
-/// fill and a 1 pt edge in a contrasting colour, light and dark; with Reduce Transparency, the flat colour and the edge.
+/// fill and a 1 pt edge in a contrasting color, light and dark; with Reduce Transparency, the flat color and the edge.
 /// Runs with `make test GLASS=own` (or `max`).
 @MainActor
 final class MaxGlassContrastTests: XCTestCase {
@@ -22,7 +22,7 @@ final class MaxGlassContrastTests: XCTestCase {
     XCTAssertEqual(c.edgeWidth, 1)
     let veil = try XCTUnwrap(c.veil)
     XCTAssertEqual(veil.alpha, MaxGlassRecipe.contrastVeilAlpha)
-    XCTAssertEqual(veil.components?.first ?? -1, 0.93, accuracy: 1e-6)   // Reduce Transparency's light colour
+    XCTAssertEqual(veil.components?.first ?? -1, 0.93, accuracy: 1e-6)   // Reduce Transparency's light color
   }
 
   func testDarkGlassGetsALightEdgeAndADarkVeil() throws {
@@ -32,13 +32,13 @@ final class MaxGlassContrastTests: XCTestCase {
     XCTAssertEqual(c.edgeWidth, 1)
     let veil = try XCTUnwrap(c.veil)
     XCTAssertEqual(veil.alpha, MaxGlassRecipe.contrastVeilAlpha)
-    XCTAssertEqual(veil.components?.first ?? -1, 0.17, accuracy: 1e-6)   // Reduce Transparency's dark colour
+    XCTAssertEqual(veil.components?.first ?? -1, 0.17, accuracy: 1e-6)   // Reduce Transparency's dark color
   }
 
   func testWithReduceTransparencyTheFlatColourKeepsTheEdgeAndTakesNoVeil() throws {
     for dark in [false, true] {
       let c = try XCTUnwrap(MaxGlassRecipe.contrast(increase: true, dark: dark, reduceTransparency: true))
-      XCTAssertNil(c.veil, "dark \(dark): the glass is the flat colour already")
+      XCTAssertNil(c.veil, "dark \(dark): the glass is the flat color already")
       XCTAssertEqual(c, MaxGlassRecipe.Contrast(veil: nil, edgeWhite: dark ? 1 : 0, edgeAlpha: dark ? 0.55 : 0.6))
     }
   }
@@ -47,7 +47,7 @@ final class MaxGlassContrastTests: XCTestCase {
     let light = CGColor(srgbRed: 0.96, green: 0.96, blue: 0.96, alpha: 0.6)
     let denser = try XCTUnwrap(MaxGlassRecipe.contrastFill(light))
     XCTAssertEqual(denser.alpha, 0.6 + 0.4 * MaxGlassRecipe.contrastVeilAlpha, accuracy: 1e-9)
-    XCTAssertEqual(denser.components?.first ?? -1, 0.96, accuracy: 1e-6)   // the same colour
+    XCTAssertEqual(denser.components?.first ?? -1, 0.96, accuracy: 1e-6)   // the same color
     XCTAssertEqual(MaxGlassRecipe.contrastFill(CGColor(gray: 0.2, alpha: 1))?.alpha, 1)
     XCTAssertNil(MaxGlassRecipe.contrastFill(nil))   // a material with no fill keeps none
     for material in [MaxGlassMaterial.fullScreenUI, .popover, .regular] {

@@ -8,8 +8,8 @@ import DewCore
 // agents' state but where an agent's marker ends (`PageMarkerSpace`), and say nothing of agents. No glow: the engine
 // reports attached and detached, not working.
 
-/// "[icon] Claude | Stop": the extension's icon, its name and Stop, on its colour's glass (`MarkerGlass`). Stopped (the
-/// person's Stop, or a try on this page since): "[icon at half] Claude Stopped | Resume", Resume in its colour. Only Stop
+/// "[icon] Claude | Stop": the extension's icon, its name and Stop, on its color's glass (`MarkerGlass`). Stopped (the
+/// person's Stop, or a try on this page since): "[icon at half] Claude Stopped | Resume", Resume in its color. Only Stop
 /// and Resume take clicks. To VoiceOver: "<name> extension controls this page" (or "is stopped on this page"), then the
 /// button.
 @MainActor
@@ -154,7 +154,7 @@ final class ExtensionMarkerLabel: NSView {
     stoppedText.textColor = .secondaryLabelColor
     stop.isHidden = mark.stopped
     resume.isHidden = !mark.stopped
-    // In its colour, as light or dark as text on this glass needs (design rule C10): a pale one (lime, amber) darker in
+    // In its color, as light or dark as text on this glass needs (design rule C10): a pale one (lime, amber) darker in
     // light mode.
     resume.label.textColor = glass.readableInk(colour)
     stop.label.textColor = glass.readableInk(.alertRed)
@@ -349,7 +349,7 @@ final class ExtensionEdgeMarkers: NSView {
 /// - `card`: a page card's. At the page's top left, after an agent's marker there, only where the card's edge has no room
 ///   for them (`ExtensionMarkerRoom`); with room, the root's `ExtensionEdgeMarkers` draws them on the edge.
 /// - `edge`: a mini-window's page, a Peek's or a pop-up's. On the top edge of `pageRect` (this view's coordinates), its
-///   vertical centre on the edge, from the edge's left end (up to `freeAbove`'s end, the free stretch over the page), as
+///   vertical center on the edge, from the edge's left end (up to `freeAbove`'s end, the free stretch over the page), as
 ///   on a page card; at the page's top left when what's around the page leaves no room above it. A Peek's card comes up
 ///   into the window's title-bar strip: there the marker's buttons take their presses (`MainWindow.titleBarMarkerPress`)
 ///   and the rest of the strip still moves the window.
@@ -519,7 +519,7 @@ final class ExtensionPageMarkers: NSView {
   override func layout() {
     super.layout()
     if let edge {
-      // Centred on the page's top edge, as on a page card's.
+      // Centered on the page's top edge, as on a page card's.
       let y = PageMarkerEdge.top(of: pageRect)
       for p in edge {
         guard let view = labels["edge.\(p.mark.extensionID)"] else { continue }

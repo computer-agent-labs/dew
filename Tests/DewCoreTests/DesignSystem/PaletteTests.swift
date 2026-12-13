@@ -63,7 +63,7 @@ final class PaletteTests: XCTestCase {
 
     palette.includeFaviconColor = true
     XCTAssertNotEqual(palette.accent, .accentMain)
-    // monoChromeSafe grey: readable lightness per appearance.
+    // monoChromeSafe gray: readable lightness per appearance.
     XCTAssertLessThan(palette.accent.rgba(for: Appearances.light).hsluv.lightness, 50)
     XCTAssertGreaterThan(palette.accent.rgba(for: Appearances.dark).hsluv.lightness, 50)
     // Monochrome accent → accentAlt stays fig.
@@ -119,7 +119,7 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(palette.titleBarColorScheme, .dark)
     let expected = RGBA(hex: "202124")!.roundedToHPLuv().highlighted(.low)
     assertHex(palette.background.rgba(for: Appearances.dark), expected.hex)
-    // Title bar is the quantised sampled top colour (not highlighted).
+    // Title bar is the quantised sampled top color (not highlighted).
     assertHex(palette.titleBar.rgba(for: Appearances.dark), RGBA(hex: "202124")!.roundedToHPLuv().hex)
   }
 
@@ -137,7 +137,7 @@ final class PaletteTests: XCTestCase {
   func testLightPageOnDarkSystemFallsBackToStaticBackground() {
     let page = PageColors(themeColor: RGBA(hex: "E8F0FE"))
     XCTAssertEqual(page.pageColor(systemIsDark: true), .staticBackground)
-    guard case .color(let color)? = page.pageColor(systemIsDark: false) else { return XCTFail("expected a colour") }
+    guard case .color(let color)? = page.pageColor(systemIsDark: false) else { return XCTFail("expected a color") }
     assertHex(color, RGBA(hex: "E8F0FE")!.roundedToHPLuv().highlighted(.low).hex)
 
     let palette = Palette(setting: .magic, systemIsDark: false)
@@ -151,7 +151,7 @@ final class PaletteTests: XCTestCase {
     let palette = Palette(setting: .magic)
     palette.apply(page: PageColors(sampledTop: RGBA(hex: "202124")))
     let dark = palette.background.rgba(for: Appearances.dark)
-    // A page without colours yet keeps the previous page's colours...
+    // A page without colors yet keeps the previous page's colors...
     palette.apply(page: PageColors())
     assertHex(palette.background.rgba(for: Appearances.dark), dark.hex, tolerance: 0)
     XCTAssertEqual(palette.preferredColorScheme, .dark)
@@ -193,7 +193,7 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(palette.accent, .accentMain)
   }
 
-  /// The frame over frosted pages (a Dew Agent chat's tab, the Agents hub's) takes the picture's colour as the frost shows it,
+  /// The frame over frosted pages (a Dew Agent chat's tab, the Agents hub's) takes the picture's color as the frost shows it,
   /// the average under the veil, but only while every background on screen is frosted: a plain one (a New Page beside it)
   /// keeps the raw average, whichever came or went last (otherwise the hub's raw lavender frame over a warm desktop
   /// cancels to a flat grey-pink sidebar).
@@ -214,7 +214,7 @@ final class PaletteTests: XCTestCase {
     // The frosted one leaving first: the plain one's raw average stays.
     light.backdropDisappeared(frosted: true)
     assertHex(light.background.rgba(for: Appearances.light), lavender.hex)   // plain left alone: the raw average
-    // Again, the plain one leaving first: the frosted one's colour comes back.
+    // Again, the plain one leaving first: the frosted one's color comes back.
     light.backdropAppeared(frosted: true)
     light.backdropDisappeared(frosted: false)
     assertHex(light.background.rgba(for: Appearances.light), veiledLight.hex)   // frosted left alone: the veiled average
@@ -236,8 +236,8 @@ final class PaletteTests: XCTestCase {
     assertHex(dark.background.rgba(for: Appearances.dark), night.hex)   // dark, frosted and plain: the raw average
   }
 
-  /// Magic with nothing on screen lending a colour selects in plain glass, glass tinted by the background, never a
-  /// random colour: no per-picture or fallback accent on the pill and tile; the accent itself (buttons, Send) stays the
+  /// Magic with nothing on screen lending a color selects in plain glass, glass tinted by the background, never a
+  /// random color: no per-picture or fallback accent on the pill and tile; the accent itself (buttons, Send) stays the
   /// brand's; the secondary accent falls back to fig, as Light and Dark. Once a page lends one, rows take it, the Agents
   /// hub's as a page's rows do, the last page's accent there as on its buttons.
   func testMagicWithNothingLendingAColourSelectsInPlainGlass() {
@@ -249,28 +249,28 @@ final class PaletteTests: XCTestCase {
     palette.apply(wallpaper: look.wallpaperColors)
     palette.backdropAppeared(frosted: true)
     XCTAssertNotNil(palette.neutralSelection, "the hub's frosted picture, no page before it: plain glass")
-    // A page lends an accent; then a page with no colours of its own, as the hub's pages: Magic keeps the last page's
+    // A page lends an accent; then a page with no colors of its own, as the hub's pages: Magic keeps the last page's
     // accent, and the hub's rows take it as a page's rows do.
     palette.apply(page: PageColors(themeColor: RGBA(hex: "1E88E5")))
     palette.apply(page: PageColors())
     XCTAssertNil(palette.neutralSelection, "the hub after a page: the last page's accent, as page rows")
     palette.backdropDisappeared(frosted: true)
     XCTAssertNil(palette.neutralSelection, "a page's workspace: its accent")
-    // Off Magic: the section colours as before.
+    // Off Magic: the section colors as before.
     palette.setting = .light
     XCTAssertNil(palette.neutralSelection, "Light: Dew's own accent")
   }
 
-  /// Personal with a grey colour has no accent of its own: its selection is plain glass, as Magic's with nothing to
-  /// follow, not Dew's mandarin; buttons keep mandarin. A colourful one tints rows with its accent.
+  /// Personal with a gray color has no accent of its own: its selection is plain glass, as Magic's with nothing to
+  /// follow, not Dew's mandarin; buttons keep mandarin. A colorful one tints rows with its accent.
   func testPersonalGreySelectsInPlainGlass() {
     let palette = Palette(setting: .custom)
     palette.customTheme = CustomTheme(dots: [.init(hue: 40, chroma: 0)])
     XCTAssertFalse(palette.customTheme.hasOwnAccent)
-    XCTAssertNotNil(palette.neutralSelection, "grey Personal: plain glass")
+    XCTAssertNotNil(palette.neutralSelection, "gray Personal: plain glass")
     XCTAssertEqual(palette.accent, .accentMain, "buttons keep Dew's mandarin")
     palette.customTheme = CustomTheme(dots: [.init(hue: 200, chroma: 0.8)])
-    XCTAssertNil(palette.neutralSelection, "a colourful Personal: its accent")
+    XCTAssertNil(palette.neutralSelection, "a colorful Personal: its accent")
     palette.customTheme = CustomTheme(dots: [.init(hue: 40, chroma: 0)])
     palette.incognito = true
     XCTAssertEqual(palette.neutralSelection?.page, InkGlass.selection, "incognito wins: Ink glass")
@@ -311,7 +311,7 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(palette.accentAlt, alt)
   }
 
-  /// A light ↔ dark change that gives Magic the same outputs (a page colour of its own) writes none of them, and the
+  /// A light ↔ dark change that gives Magic the same outputs (a page color of its own) writes none of them, and the
   /// same appearance again doesn't write `systemIsDark`: an observed write re-renders its readers even when equal.
   func testEqualPaletteUpdatesWriteNothing() {
     func outputsChange(_ palette: Palette, _ change: () -> Void) -> Bool {
@@ -333,7 +333,7 @@ final class PaletteTests: XCTestCase {
     let palette = Palette(setting: .magic, systemIsDark: false)
     palette.apply(page: colourful)
     let (background, accent, scheme) = (palette.background, palette.accent, palette.preferredColorScheme)
-    XCTAssertFalse(outputsChange(palette) { palette.systemIsDark = true }, "the page's own colour: dark gives the same outputs")
+    XCTAssertFalse(outputsChange(palette) { palette.systemIsDark = true }, "the page's own color: dark gives the same outputs")
     XCTAssertFalse(outputsChange(palette) { palette.updateSystemAppearance(Appearances.light) }, "and light again")
     XCTAssertEqual(palette.background, background)
     XCTAssertEqual(palette.accent, accent)
@@ -342,7 +342,7 @@ final class PaletteTests: XCTestCase {
     XCTAssertTrue(systemChanges(palette) { palette.updateSystemAppearance(Appearances.dark) }, "a new appearance is written")
 
     // A page light enough to give way on a dark Mac still changes the outputs. (Its lightness has to survive
-    // `roundedToHPLuv`: a saturated light colour such as F4C9A8 is snapped dark there and keeps its own colour.)
+    // `roundedToHPLuv`: a saturated light color such as F4C9A8 is snapped dark there and keeps its own color.)
     let lightPage = PageColors(themeColor: RGBA(hex: "E8F0FE"))
     XCTAssertEqual(lightPage.pageColor(systemIsDark: true), .staticBackground)
     let light = Palette(setting: .magic, systemIsDark: false)
@@ -351,7 +351,7 @@ final class PaletteTests: XCTestCase {
     XCTAssertTrue(outputsChange(light) { light.systemIsDark = true }, "a light page on a dark Mac: the static background")
     XCTAssertNil(light.preferredColorScheme, "the static background follows the Mac")
 
-    // A wallpaper's neutral title colour with no page colour follows the Mac: a flip still writes it.
+    // A wallpaper's neutral title color with no page color follows the Mac: a flip still writes it.
     let wallpaper = Palette(setting: .magic, systemIsDark: false, showsWallpaper: true)
     wallpaper.apply(wallpaper: WallpaperColors(neutral: RGBA(hex: "F2F4F8"), neutralDark: RGBA(hex: "1F2536")))
     XCTAssertEqual(wallpaper.titleBarColorScheme, .light)
@@ -384,22 +384,22 @@ final class PaletteTests: XCTestCase {
     XCTAssertNotNil(PageColors(faviconAccent: RGBA(hex: "808080")).pageAccentColor(includeFaviconColor: true))
   }
 
-  /// Unified top bar: the band atop the page's card is the page's own top, unrounded (a rounded colour left a seam where
-  /// the band met the page); the theme colour comes before the background.
+  /// Unified top bar: the band atop the page's card is the page's own top, unrounded (a rounded color left a seam where
+  /// the band met the page); the theme color comes before the background.
   func testToolbarColourIsThePagesTopUnrounded() {
     let top = RGBA(r: 0.961, g: 0.953, b: 0.929), theme = RGBA(hex: "3B5998")!, background = RGBA(hex: "E8F0FE")!
     XCTAssertEqual(PageColors(sampledTop: top, themeColor: theme, background: background).toolbarColor, top)
     XCTAssertNotEqual(top.roundedToHPLuv(), top, "the palette's rounding would have changed it")
     XCTAssertEqual(PageColors(themeColor: theme, background: background).toolbarColor, theme)
     XCTAssertEqual(PageColors(background: background).toolbarColor, background)
-    XCTAssertNil(PageColors(faviconAccent: theme).toolbarColor, "the favicon never colours the band")
+    XCTAssertNil(PageColors(faviconAccent: theme).toolbarColor, "the favicon never colors the band")
   }
 
   // MARK: Liquid Glass frame
 
-  /// On the solid frame, views drawn on it paint the frame colour and highlight with it a step lighter / darker; on the
+  /// On the solid frame, views drawn on it paint the frame color and highlight with it a step lighter / darker; on the
   /// glass frame they leave the glass clear and highlight with a translucent black in a light window and a translucent
-  /// white in a dark one, whatever the page's colour.
+  /// white in a dark one, whatever the page's color.
   func testFrameFillAndHighlightFollowTheGlassFrame() {
     let palette = Palette(setting: .magic)
     palette.apply(page: PageColors(themeColor: RGBA(hex: "3B5998")))
@@ -417,7 +417,7 @@ final class PaletteTests: XCTestCase {
   }
 
   /// The glass chip changes the frame's lightness at least as much as the solid frame's step (`highlighted(.low)`,
-  /// a step in HSLuv lightness): on the static theme in either appearance and on Magic frames from page colours of every
+  /// a step in HSLuv lightness): on the static theme in either appearance and on Magic frames from page colors of every
   /// lightness (snapped to dark or light ones, `roundedToHPLuv`), each over a white and a black desktop. The white chip
   /// it replaced changed a light window's near-white glass by under half a point (found: hovering a workspace
   /// showed nothing).
@@ -454,13 +454,13 @@ final class PaletteTests: XCTestCase {
         magic.apply(page: PageColors(themeColor: RGBA(hsluv: HSLuvColor(hue: 250, saturation: saturation, lightness: lightness))))
         guard let scheme = magic.preferredColorScheme else { continue }
         windows.insert(scheme)
-        check(magic, dark: scheme == .dark, "Magic page colour, saturation \(Int(saturation)), lightness \(Int(lightness))")
+        check(magic, dark: scheme == .dark, "Magic page color, saturation \(Int(saturation)), lightness \(Int(lightness))")
       }
     }
     XCTAssertEqual(windows, [.light, .dark], "Magic frames in both kinds of window")
   }
 
-  /// The frame colour fills 85 % of the glass in a dark window and 65 % in a light one (the views pass the appearance
+  /// The frame color fills 85 % of the glass in a dark window and 65 % in a light one (the views pass the appearance
   /// they're drawn in).
   func testGlassFillByAppearance() {
     XCTAssertEqual(Palette.glassFillOpacity(dark: true), 0.85)
@@ -468,8 +468,8 @@ final class PaletteTests: XCTestCase {
   }
 
   /// Incognito (Ink glass): dark whatever the theme and the Mac's appearance, the ink frame and bands, the brand accents,
-  /// no colour from the page or the wallpaper in Magic, neutral selections and an almost opaque glass; web content isn't
-  /// forced dark. Leaving incognito brings the theme's colours back.
+  /// no color from the page or the wallpaper in Magic, neutral selections and an almost opaque glass; web content isn't
+  /// forced dark. Leaving incognito brings the theme's colors back.
   func testIncognitoIsInkGlassWhateverTheThemeAndPage() {
     for setting in ColorSchemeSetting.allCases {
       for systemIsDark in [false, true] {
@@ -484,7 +484,7 @@ final class PaletteTests: XCTestCase {
         assertHex(palette.titleBar.rgba(for: Appearances.light), "18181C", tolerance: 0)
         XCTAssertEqual(palette.accent, .accentMain, name)
         XCTAssertEqual(palette.accentAlt, .accentSide, name)
-        XCTAssertEqual(palette.webContentColorScheme, setting.webViewColorScheme, "pages keep their own colours: \(name)")
+        XCTAssertEqual(palette.webContentColorScheme, setting.webViewColorScheme, "pages keep their own colors: \(name)")
       }
     }
     let palette = Palette(setting: .magic, incognito: true)
@@ -502,13 +502,13 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(palette.frameGlassFillOpacity(dark: true), Palette.glassFillOpacity(dark: true))
   }
 
-  /// Page colour order: sampled top → theme colour → background for the page
-  /// colour; the background never becomes the accent. The engine doesn't report the background as the sampled top: that
-  /// would put it ahead of the theme colour and make it an accent candidate.
+  /// Page color order: sampled top → theme color → background for the page
+  /// color; the background never becomes the accent. The engine doesn't report the background as the sampled top: that
+  /// would put it ahead of the theme color and make it an accent candidate.
   func testPageColourOrder() {
     let theme = RGBA(hex: "3B5998")!, background = RGBA(hex: "E8F0FE")!
     let colors = PageColors(sampledTop: nil, themeColor: theme, background: background)
-    XCTAssertEqual(colors.pageColor(systemIsDark: false), .color(theme.roundedToHPLuv().highlighted(.low)), "theme colour before the background")
+    XCTAssertEqual(colors.pageColor(systemIsDark: false), .color(theme.roundedToHPLuv().highlighted(.low)), "theme color before the background")
     XCTAssertEqual(PageColors(background: RGBA(hex: "C0392B")!).accentCandidate(), nil, "a background alone is never the accent")
     XCTAssertEqual(PageColors(background: background).pageTitleColor, background.roundedToHPLuv(), "the title bar falls back to the background")
   }

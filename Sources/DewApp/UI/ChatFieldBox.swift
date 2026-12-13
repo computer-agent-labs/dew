@@ -3,7 +3,7 @@ import DewCore
 
 /// The chat's field in its box (design rules A1, A4): the text (body size, 3 pt
 /// between lines, at most 300 pt high, `DewAgentFieldTextView`) with its placeholder (the longest that fits whole,
-/// never cut), what goes before Send (`controlsBeforeSend`) and Send, 10 pt apart, centred on the field's last line; 15
+/// never cut), what goes before Send (`controlsBeforeSend`) and Send, 10 pt apart, centered on the field's last line; 15
 /// pt in on the left, 10 elsewhere, on Dew's embossed glass in a sidebar card's corners; 15 pt from the chat's sides
 /// and bottom. Send is the Agents hub's (`ComposerSendButton`, 28 pt), 14 pt from the box's end and 11 from its bottom
 /// as in the hub (and 11 from its top on one line: a one-line box is the hub's 50 pt). What sits over the field
@@ -88,7 +88,7 @@ class ChatFieldBox: NSView {
 
   /// Whether the box is laid out here (false: the owner lays out its own, as the hub's composer).
   var laysOutBox: Bool { true }
-  /// The 2 pt ring round the box, and its colour, while it's shown.
+  /// The 2 pt ring round the box, and its color, while it's shown.
   var showsFocusRing: Bool { false }
   var focusRingColor: NSColor { .clear }
   /// What goes before Send on its row, from Send outwards, 10 pt apart (a hidden one takes no room).
@@ -191,7 +191,7 @@ class ChatFieldBox: NSView {
     outline.path = Shapes.continuous(rect, radius: DewAgentChatMetrics.cornerRadius)
     outline.strokeColor = focusRingColor.cgColor(in: appearance)
     // What's over the field first, from its leading edge to the card's inset; then, from the end: Send, what goes
-    // before it, then the field, 10 pt apart; Send and the rest centred on the field's last line.
+    // before it, then the field, 10 pt apart; Send and the rest centered on the field's last line.
     let room = topRoom(width: rect.width - 25)
     placeTop(CGRect(x: rect.minX + 15, y: rect.minY + 10, width: max(0, rect.width - 25), height: max(0, room - 8)))
     let line = rect.minY + 10 + room + rowExtents.above

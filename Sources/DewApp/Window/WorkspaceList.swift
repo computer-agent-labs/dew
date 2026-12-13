@@ -4,7 +4,7 @@ import DewCore
 /// A link's ⌄ list in its mini-window, in AppKit, 300 × 290 in its popover: a search field (28 pt, "Workspace…"), the
 /// page's workspace first ("– default"), then every other one it can move to (32 pt rows); hovering a row shows "Go"
 /// ("Save and Go" with "Remember for <site>" on). Typing filters it and lights the first row, ↩ goes there, Esc
-/// cancels. The popover's colour is the theme's background at the frame's glass fill (`DewPopoverFill`).
+/// cancels. The popover's color is the theme's background at the frame's glass fill (`DewPopoverFill`).
 @MainActor
 final class WorkspaceList: NSView, NSTextFieldDelegate {
   private typealias M = WorkspaceListMetrics
@@ -141,7 +141,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     applyThemeAppearance()
-    // Laid out once at `prepare`, outside any popover, inside a plain container: in the popover now, its colour
+    // Laid out once at `prepare`, outside any popover, inside a plain container: in the popover now, its color
     // (`DewPopoverFill.paint`, from `layout`) reaches it only from a layout here, before its first frame.
     needsLayout = true
   }
@@ -198,7 +198,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    // `popoverFill`: the theme's background at the frame's glass fill, the popover's own colour over the arrow too.
+    // `popoverFill`: the theme's background at the frame's glass fill, the popover's own color over the arrow too.
     let listed = listed
     DewPopoverFill.paint(.frost,
                          DewPopoverFill.Colors(background: listed.background, light: listed.fillOpacity.light,

@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 /// Found: ⌥⌘N's bar opened on an external display (the pointer's), but what was picked in it opened
-/// in a mini-window on the laptop's: `NSWindow.center()` centres a window not yet shown on the main display. A second
+/// in a mini-window on the laptop's: `NSWindow.center()` centers a window not yet shown on the main display. A second
 /// display comes from `E2EVirtualDisplay`; the pointer is moved onto it, as the bar opens on the pointer's display. Another
 /// app is in front, as in the report: with Dew active, `center()` took the bar's display (the key window's) for the
 /// first pick. The checks are steps of their own once Dew is in front again (the other app was only before them).

@@ -1,11 +1,11 @@
 import AppKit
 import DewCore
 
-/// Settings › Profiles (Profiles/ProfilesPreferencesView.swift, in AppKit): a grey note, then the profiles beside every
+/// Settings › Profiles (Profiles/ProfilesPreferencesView.swift, in AppKit): a gray note, then the profiles beside every
 /// workspace with its profile, two columns of one width 24 pt apart under one line of headers, the two cards one height
 /// (the longer list's, down to the page's room, then it scrolls inside); then what a profile keeps apart.
 /// A profile's row: its badge (26 pt), name (medium, "Default" chip) over how many workspaces and favorites (caption,
-/// grey), up to four of its workspaces' icons and its ⋯ menu (rename, colour, use for new workspaces, delete). A double
+/// gray), up to four of its workspaces' icons and its ⋯ menu (rename, color, use for new workspaces, delete). A double
 /// click on the name renames it in place.
 ///
 /// Tooltips: the "Default" chip's ("New workspaces start in this profile") and each workspace icon's name.
@@ -145,7 +145,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     let actions = app.actions
     let isDefault = profile.id == library.defaultProfileID
     var items: [DewMenuItem] = [
-      // Its colour first, as a row of dots (the badge's colours), the one now ticked; then the words.
+      // Its color first, as a row of dots (the badge's colors), the one now ticked; then the words.
       .swatches("Color", ProfileColor.allCases.map { color in
         .swatch(color.title, color: WorkspaceSettings.ProfileButton.color(color), checked: color == profile.color) {
           actions.setProfileColor(profile.id, to: color)
@@ -294,7 +294,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     let columnWidth = floor((width - Self.columnGap) / 2)
     let rightX = width - columnWidth
     // The headers' line: "Profiles" and New Profile (a Settings row button: 24 pt, the pop-ups' fill) over the left,
-    // "Workspaces" over the right, every one centred on it.
+    // "Workspaces" over the right, every one centered on it.
     newProfile.radius = 6
     newProfile.color = Settings.buttonFill
     newProfile.hoveredColor = Settings.buttonHoverFill
@@ -315,7 +315,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
       label.frame = CGRect(x: x + 14 - 2, y: y + (bh - ls.height) / 2, width: ls.width, height: ls.height)
     }
     let cardsY = y + bh + 8
-    // What a profile keeps apart, under the cards: its icon centred on its line's words, 6 pt before them.
+    // What a profile keeps apart, under the cards: its icon centered on its line's words, 6 pt before them.
     var lines: [(label: NSTextField, height: CGFloat, textX: CGFloat, icon: SymbolImages.Rendered?)] = []
     for (k, label) in noteLabels.enumerated() {
       let icon = SymbolImages.image(notes[k].icon, pointSize: 12, color: Settings.secondaryText, appearance: appearance, scale: scale)
@@ -327,7 +327,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     let notesHeight = lines.reduce(0) { $0 + $1.height } + CGFloat(max(0, lines.count - 1)) * 4
     // The two cards at one size: tall enough for the longer list, down to the room the page has (then that list scrolls
     // inside its card), never under 180 pt while a list needs it.
-    // A lone workspace is as tall as the profile row beside it, so the two sit centred on each other.
+    // A lone workspace is as tall as the profile row beside it, so the two sit centered on each other.
     workspacesCard.loneRowHeight = profilesCard.firstRowHeight(width: columnWidth)
     let needed = max(profilesCard.contentHeight(width: columnWidth), workspacesCard.contentHeight(width: columnWidth))
     let room = bounds.height - cardsY - 16 - notesHeight - Self.bottomRoom
@@ -341,7 +341,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
       if let icon = note.icon {
         noteIcons[k].contents = icon.image
         noteIcons[k].contentsScale = icon.scale
-        // In a 16 pt slot, centred on the first line's words.
+        // In a 16 pt slot, centered on the first line's words.
         noteIcons[k].frame = CGRect(x: 14 + (16 - icon.size.width) / 2, y: y + (line - icon.size.height) / 2, width: icon.size.width,
                                     height: icon.size.height)
       }
@@ -361,7 +361,7 @@ final class ScrollingCard: NSView {
   private let edge = StillShapeLayer()
   private var rows: [ListRow] = []
   private var hairlines: [CALayer] = []
-  /// A lone row's least height (its contents stay centred in it).
+  /// A lone row's least height (its contents stay centered in it).
   var loneRowHeight: CGFloat = 0 {
     didSet { if loneRowHeight != oldValue { needsLayout = true } }
   }

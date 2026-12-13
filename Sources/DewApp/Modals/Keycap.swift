@@ -5,8 +5,8 @@ import DewCore
 /// rect 1 pt in from the top and bottom, filled (or a 1.5 pt outline), and the key 1 pt in: a single character (or a
 /// number) upper-cased at 75 % of the size, rounded medium, kerned −0.75; `/` as a minus turned 120°; a symbol at 70 %,
 /// bold (⇧ for shift); a word (`space`, `tab`, `esc`…) at 70 %, rounded medium, 5 pt each side and 2 pt up; 2 pt either
-/// side of the cap. Colours: primary on the accent, secondary on accentAlt (a step lighter highlighted), plain on
-/// secondary (70 % filled); popped out, on the frame colour with its soft shadow.
+/// side of the cap. Colors: primary on the accent, secondary on accentAlt (a step lighter highlighted), plain on
+/// secondary (70 % filled); popped out, on the frame color with its soft shadow.
 ///
 /// `.text` keys in a row are one line of text instead (`KeycapText`, `textLine`): "⇧⌘K" as a macOS menu sets it. Rows
 /// write the modifiers in macOS's order (`ShortcutModifiers.menuOrdered`: ⌥⌘←).
@@ -78,11 +78,11 @@ enum Keycap {
                  appearance: appearance, scale: scale)
   }
 
-  /// `image(…palette:…)` from a stored copy of the palette's colours (for a view's `layout()`, which reads no palette).
+  /// `image(…palette:…)` from a stored copy of the palette's colors (for a view's `layout()`, which reads no palette).
   static func image(_ token: String, highlighted: Bool = false, poppedOut: Bool = false, size: CGFloat = 24, style: Style = .primary,
                     filled: Bool = true, colors: PaletteColors, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     let theme = (background: colors.background, accent: colors.accent, accentAlt: colors.accentAlt)
-    // The colours, resolved in the appearance.
+    // The colors, resolved in the appearance.
     let background: NSColor
     if poppedOut {
       background = theme.background
@@ -162,7 +162,7 @@ enum Keycap {
     let drawnImage = TintBitmap.image(pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height), points: points,
                                       inks: [background, ink], appearance: appearance) {
       guard let cg = NSGraphicsContext.current?.cgContext else { return }
-      // Drawn with y up: the cap's box, centred in the canvas.
+      // Drawn with y up: the cap's box, centered in the canvas.
       let box = CGRect(x: margin + side, y: margin + below, width: capWidth, height: capHeight)
       if poppedOut {
         // PoppedOutShadow: `compositingGroup().shadow(black 2 %, r2).shadow(primary 50 %, r1, 1 down).shadow(black 2 %, r2)`,
@@ -176,7 +176,7 @@ enum Keycap {
         cg.setShadow(offset: .zero, blur: 2 * 2, color: faint)
         cg.beginTransparencyLayer(auxiliaryInfo: nil)
       }
-      // The rect: the cap's height, 1 pt in from top and bottom, centred, its frame's edges on pixels.
+      // The rect: the cap's height, 1 pt in from top and bottom, centered, its frame's edges on pixels.
       let rectHeight = size
       let frameTop = box.maxY - pixel((box.height - rectHeight) / 2)
       let rect = CGRect(x: box.minX, y: frameTop - rectHeight + 1, width: pixel(box.maxX) - box.minX, height: rectHeight - 2)
@@ -192,7 +192,7 @@ enum Keycap {
           cg.strokePath()
         }
       }
-      // The key, centred in the box less its padding.
+      // The key, centered in the box less its padding.
       let inner = CGRect(x: box.minX + pad.left, y: box.minY + pad.bottom, width: box.width - pad.left - pad.right,
                          height: box.height - pad.top - pad.bottom)
       if let text {
@@ -201,8 +201,8 @@ enum Keycap {
         let s = ink.size()
         ink.draw(at: CGPoint(x: pixel(inner.midX - s.width / 2), y: pixel(inner.midY - s.height / 2)))
       } else if let glyph {
-        // One colour over the whole symbol: the symbol's shape filled with the ink (a one-colour palette configuration
-        // drew ⌘ and ⌥ faint grey on the cap, the letter beside them full ink).
+        // One color over the whole symbol: the symbol's shape filled with the ink (a one-colour palette configuration
+        // drew ⌘ and ⌥ faint gray on the cap, the letter beside them full ink).
         let s = glyph.size
         let r = CGRect(x: -s.width / 2, y: -s.height / 2, width: s.width, height: s.height)
         cg.saveGState()
@@ -243,7 +243,7 @@ enum Keycap {
     "plus": "+", "minus": "-", "questionmark": "?", "exclamationmark": "!", "dollarsign": "$", "at": "@",
   ]
 
-  /// KeycapView's `menuWords`: keys written as a word, set off from their neighbours by a thin space.
+  /// KeycapView's `menuWords`: keys written as a word, set off from their neighbors by a thin space.
   static let menuWords: [String: String] = ["space": "space", "tab": "tab", "esc": "esc", "escape": "esc"]
 
   /// KeycapView's `spokenNames`: what VoiceOver says for a key ("option E", not "⌥ E").
@@ -262,7 +262,7 @@ enum Keycap {
     let symbols = ShortcutModifiers.menuOrdered(tokens).map(symbol)
     return symbols.enumerated().map { index, symbol in
       if let word = menuWords[symbol] {
-        // One thin space between a word and its neighbour: after the word when a key follows, before it otherwise.
+        // One thin space between a word and its neighbor: after the word when a key follows, before it otherwise.
         let next = symbols.indices.contains(index + 1) ? symbols[index + 1] : nil
         if let next, menuWords[next] == nil { return .text(word + "\u{2009}") }
         return .text((index == 0 ? "" : "\u{2009}") + word)
@@ -294,13 +294,13 @@ enum Keycap {
 
   /// `KeycapText` (`KeycapView.textKeys`): the keys as one run of text in one font, rounded semibold at 72 % of the size,
   /// no kerning added (the spacing a menu's "⌘Z" has), a key with no character as its SF Symbol in the run; primary
-  /// highlighted, else secondary, or `ink` where the caller's surface needs another grey to read (the side panel's glass);
+  /// highlighted, else secondary, or `ink` where the caller's surface needs another gray to read (the side panel's glass);
   /// at its own size (`fixedSize`). As one `Drawn` (no 2 pt sides), so a row places it as a cap.
   static func textLine(_ tokens: [String], size: CGFloat = 24, highlighted: Bool = false, ink: NSColor? = nil, appearance: NSAppearance,
                        scale: CGFloat) -> Drawn? {
     guard !tokens.isEmpty else { return nil }
     let color = ink ?? (highlighted ? NSColor.labelColor : NSColor.secondaryLabelColor)
-    // Resolved in the appearance (the cache key, and the ink: a dynamic colour drawn into a bitmap reads the current one).
+    // Resolved in the appearance (the cache key, and the ink: a dynamic color drawn into a bitmap reads the current one).
     let cgColor = color.cgColor(in: appearance)
     let resolved = NSColor(cgColor: cgColor) ?? color
     let key = LineKey(tokens: tokens, size: size, scale: scale, color: "\(cgColor.components ?? [])|\(appearance.name.rawValue)")
@@ -321,7 +321,7 @@ enum Keycap {
       case .symbol(let name):
         flush()
         // `Text(Image(systemName:))` in the run: the symbol at the text's size and weight, on its baseline.
-        // In the run's colour once (`Tint.image`): a one-colour palette put a see-through ink's alpha on it twice.
+        // In the run's color once (`Tint.image`): a one-colour palette put a see-through ink's alpha on it twice.
         if let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
           .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: fontSize, weight: .semibold)) {
           let image = Tint.image(symbol, color: resolved)
@@ -370,7 +370,7 @@ enum Keycap {
     }
   }
 
-  /// `row(…palette:…)` from a stored copy of the palette's colours (for a view's `layout()`, which reads no palette).
+  /// `row(…palette:…)` from a stored copy of the palette's colors (for a view's `layout()`, which reads no palette).
   static func row(_ tokens: [String], highlighted: Bool = false, poppedOut: Bool = false, size: CGFloat = 24, style: Style,
                   filled: Bool = true, colors: PaletteColors, appearance: NSAppearance, scale: CGFloat) -> [Drawn] {
     if style == .text {
@@ -382,7 +382,7 @@ enum Keycap {
     }
   }
 
-  /// A row of caps as layers in `parent`, from `origin` (their layout boxes' top left), centred on `midY`, `spacing`
+  /// A row of caps as layers in `parent`, from `origin` (their layout boxes' top left), centered on `midY`, `spacing`
   /// apart (none by default). Returns the row's width.
   @discardableResult
   static func place(_ drawn: [Drawn], in layers: inout [CALayer], parent: CALayer, x: CGFloat, midY: CGFloat, scale: CGFloat,
@@ -394,7 +394,7 @@ enum Keycap {
       layer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer.contents = cap.image
       layer.contentsScale = scale
-      // Its origin on the pixel grid (a centred half-point height put it on a quarter point: blurred).
+      // Its origin on the pixel grid (a centered half-point height put it on a quarter point: blurred).
       let ox = (cx * scale).rounded() / scale, oy = ((midY - cap.layout.height / 2) * scale).rounded() / scale
       // The picture at its own size (whole pixels: `image`), so it isn't resampled.
       layer.frame = CGRect(x: ox - cap.margin, y: oy - cap.margin, width: CGFloat(cap.image.width) / scale, height: CGFloat(cap.image.height) / scale)

@@ -5,7 +5,7 @@ import DewCore
 // `GlassView`, and every blur material on a macOS 26+ path a `MaterialView`: our own glass in every build, never
 // Apple's: `MaxGlassView` (our backdrop layer and filter chain), `MaxGlassMaterialView`
 // and, under the main window, `MaxGlassWallpaperView` (RootView). Where ours can't draw (Reduce Transparency, or a
-// macOS without the private classes: `MaxGlass.drawsFlat`) each draws our flat colour. The lab (`make build GLASS=lab`,
+// macOS without the private classes: `MaxGlass.drawsFlat`) each draws our flat color. The lab (`make build GLASS=lab`,
 // `DEW_MAX_GLASS_LAB`) also reads the glass arms (`MaxGlass`): `--dew-glass=own|system|off|offall`,
 // `--dew-glass-backdrop=apple|wallpaper|live|plain` (⌃⌥⌘G cycles), `--dew-glass-strict`, `--dew-glass-proof=`,
 // `--dew-glass-census=`, `--dew-glass-test=`; its Apple's glass is marked APPLE-ARM.
@@ -25,7 +25,7 @@ enum MaxGlassWindows {
   static let parkingDidChange = Notification.Name("MaxGlassParkingDidChange")
 
   /// Glass over the desktop may be clear in `window`: it lies over the desktop picture or the plain frame, never over
-  /// our flat colour (`solid`: Reduce Transparency, unsupported), where each glass draws the flat colour itself
+  /// our flat color (`solid`: Reduce Transparency, unsupported), where each glass draws the flat color itself
   /// (`MaxGlassWallpaper.clearsOverDesktop`, the `toldClear` the wallpaper view passes on). What the window's wallpaper
   /// view last showed (`MaxGlassWallpaperView.shown`). Mini-windows and panels have none: live glass.
   static func clearsOverDesktop(_ window: NSWindow?) -> Bool {
@@ -37,7 +37,7 @@ enum MaxGlassWindows {
 /// Dew's glass surface, with `NSGlassEffectView`'s face (`contentView`, `cornerRadius`). Which glass draws: - our glass
 /// (`own`): clear when it sits right on the desktop or on the frame's glass (`overDesktop`) in a window over the
 /// desktop picture or the plain frame (unless `--dew-glass-test=liveframe`), else our backdrop (`MaxGlassView`, our
-/// flat colour where it can't draw) under the content; - the lab only (APPLE-ARM): `--dew-glass=system`, or the `apple`
+/// flat color where it can't draw) under the content; - the lab only (APPLE-ARM): `--dew-glass=system`, or the `apple`
 /// backdrop (⌃⌥⌘G), Apple's Liquid Glass, an `NSGlassEffectView` inside; `--dew-glass=off|offall`, no glass, the
 /// content alone. It arranges again when the backdrop switches or its window's backing changes. As Apple's, the content
 /// is cut to the glass's shape (`clip`: its corners, continuous); callers rely on it.
@@ -114,7 +114,7 @@ final class MaxGlassSurfaceView: NSView {
 
   /// The glass lies on a picture the page has already frosted (the hub's cards on `NewPage`'s frost). Our glass draws
   /// only its fill there, keeping Increase Contrast's veil and edge; with Reduce Transparency it keeps its backdrop,
-  /// which draws the flat colour.
+  /// which draws the flat color.
   var overFrostedUnderlay = false { didSet { if overFrostedUnderlay != oldValue { arrange() } } }
 
   /// How far in from the glass's shape its Increase Contrast edge is drawn: 1 under a clip that cuts the panel 1 pt in
@@ -147,7 +147,7 @@ final class MaxGlassSurfaceView: NSView {
     // Follows the glass's size at once too (layout sets it again): a caller that sizes the glass, then its content, in
     // its own layout never sees the content cut to an old size for a frame.
     clip.autoresizingMask = [.width, .height]
-    // Selector observers: the notification centre drops them when the view goes.
+    // Selector observers: the notification center drops them when the view goes.
     let center = NotificationCenter.default
     center.addObserver(self, selector: #selector(backdropChanged), name: MaxGlassBackdrop.didChange, object: nil)
     center.addObserver(self, selector: #selector(backingChanged(_:)), name: MaxGlassWindows.backingDidChange, object: nil)
@@ -209,7 +209,7 @@ final class MaxGlassSurfaceView: NSView {
                                      reduceTransparency: reduceTransparency)
   }
 
-  /// Puts the veil and edge on or off, or in the appearance's colours: at once.
+  /// Puts the veil and edge on or off, or in the appearance's colors: at once.
   private func applyContrast() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -271,7 +271,7 @@ final class MaxGlassSurfaceView: NSView {
     }
     #endif
     if overDesktop, MaxGlassWindows.clearsOverDesktop(window), !MaxGlass.tests.contains("liveframe") { return .clear }
-    // On a picture already frosted: its fill alone (Reduce Transparency keeps our backdrop's flat colour).
+    // On a picture already frosted: its fill alone (Reduce Transparency keeps our backdrop's flat color).
     if overFrostedUnderlay, !reduceTransparency { return .clear }
     return .own
   }
@@ -353,7 +353,7 @@ final class MaxGlassSurfaceView: NSView {
 
 /// The app's blur material, with `NSVisualEffectView`'s face (`material`, `blendingMode`, `state`, `maskImage`): our
 /// `MaxGlassMaterialView`, `ownMaterial` or the material for the two Dew uses (`.popover`; any other `.fullScreenUI`),
-/// opaque in our flat colour where it can't draw. The lab's Apple's arm (APPLE-ARM: not `MaxGlass.drawsOwnMaterials`)
+/// opaque in our flat color where it can't draw. The lab's Apple's arm (APPLE-ARM: not `MaxGlass.drawsOwnMaterials`)
 /// keeps the system's. Which one is fixed when it's set up (a material made after a switch to Apple's glass is
 /// Apple's). A mask image's cap insets give the corner radius (`PeekBlur.roundedMask`: a rounded rect, circular).
 @MainActor

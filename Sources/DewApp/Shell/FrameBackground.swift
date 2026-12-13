@@ -2,26 +2,26 @@ import AppKit
 import DewCore
 
 /// The window's frame behind the cards: Apple's Liquid Glass (regular) in the window's corners with the theme's frame
-/// colour inside it at `frameGlassFillOpacity` (macOS 26+, not in full screen), else the solid frame colour
+/// color inside it at `frameGlassFillOpacity` (macOS 26+, not in full screen), else the solid frame color
 /// (docs/app-ui.md).
 ///
 /// In Magic + focus mode with the chrome hidden (`focusGlass`), it fades (slowSmooth) to the accent at 35 % in Liquid
-/// Glass: on the glass frame the frame colour fades out under it; on a solid frame the glass comes in behind the colour
-/// as it fades. A Custom theme's gradient and grain are in the frame colour, in the glass or solid (`ThemeFrameFill`).
+/// Glass: on the glass frame the frame color fades out under it; on a solid frame the glass comes in behind the color
+/// as it fades. A Custom theme's gradient and grain are in the frame color, in the glass or solid (`ThemeFrameFill`).
 ///
-/// `DEW_BARE=1` in the environment: no glass, the frame's colour solid (the gap between bare and glass is AppKit
+/// `DEW_BARE=1` in the environment: no glass, the frame's color solid (the gap between bare and glass is AppKit
 /// glass's cost). A measuring switch only.
 @MainActor
 final class FrameBackground: NSView {
   private let app: AppState
   private let fill = GlassFillView()
   private var glass: NSView?
-  /// The accent at 35 % over the frame colour, inside the glass frame (focus glass).
+  /// The accent at 35 % over the frame color, inside the glass frame (focus glass).
   private let accent = StillLayer()
-  /// The glass frame's content: the frame colour and the accent over it. It and the fills are `GlassFillView`s: on a
+  /// The glass frame's content: the frame color and the accent over it. It and the fills are `GlassFillView`s: on a
   /// theme switch they change at once, with no 0.6 s crossfade of the glass's.
   private let glassContent = GlassFillView()
-  /// A solid frame's focus glass, behind the colour.
+  /// A solid frame's focus glass, behind the color.
   private var focusGlassView: NSView?
   private let focusAccent = GlassFillView()
   private var focusGlass = false
@@ -105,7 +105,7 @@ final class FrameBackground: NSView {
 
   private var hasThemeFrameFill = false
 
-  /// The glass frame or the solid one (`look.glassFrame`), and the Custom theme's gradient and grain in the frame colour
+  /// The glass frame or the solid one (`look.glassFrame`), and the Custom theme's gradient and grain in the frame color
   /// (`ThemeFrameFill`, which reads the palette): on a change of the palette or the appearance, not in layout.
   private func arrange() {
     if look.glassFrame, !Self.bare {
@@ -128,7 +128,7 @@ final class FrameBackground: NSView {
       if fill.superview !== self { addSubview(fill) }
     }
     // Once `fill` is in its place: skip `ThemeFrameFill.apply` when neither gradient nor grain is active and none
-    // was applied before (Magic/Light/Dark frame colour flips).
+    // was applied before (Magic/Light/Dark frame color flips).
     let wantsFill = (look.gradient?.isEmpty == false) || look.grain > 0
     if wantsFill || hasThemeFrameFill {
       ThemeFrameFill.apply(app.palette, to: fill.layer, appearance: effectiveAppearance)
@@ -156,8 +156,8 @@ final class FrameBackground: NSView {
       accent.frame = glassContent.bounds
       accent.cornerRadius = 0
       accent.backgroundColor = look.accent.opacity(0.35).cgColor(in: effectiveAppearance)
-      // The opacity on the layer, not in the colour: the frame fill's opacity (`ThemeFrameFill`) is a view's, which
-      // rounds the way a layer's does. The colour carrying it (right for `shape.fill(colour.opacity(a))`) put every
+      // The opacity on the layer, not in the color: the frame fill's opacity (`ThemeFrameFill`) is a view's, which
+      // rounds the way a layer's does. The color carrying it (right for `shape.fill(colour.opacity(a))`) put every
       // dark frame 1 level off (1x: sidebar-column dark 243,060 → 12,016,787 px).
       LayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : (dark ? look.darkFill : look.lightFill), animation: motion)
       LayerMotion.set(accent, "opacity", to: focusGlass ? 1 : 0, animation: motion)
@@ -177,7 +177,7 @@ final class FrameBackground: NSView {
     glassChanged = false
   }
 
-  /// A solid frame's focus glass: the accent at 35 % in Liquid Glass behind the frame colour, faded in with it, gone once
+  /// A solid frame's focus glass: the accent at 35 % in Liquid Glass behind the frame color, faded in with it, gone once
   /// faded out.
   private func layOutSolidFocusGlass(_ look: Look) {
     guard focusGlass || focusGlassView != nil else { return }
@@ -221,7 +221,7 @@ final class FrameBackground: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    // The gradient's colours resolve in the appearance.
+    // The gradient's colors resolve in the appearance.
     ThemeFrameFill.apply(app.palette, to: fill.layer, appearance: effectiveAppearance)
     needsLayout = true
   }

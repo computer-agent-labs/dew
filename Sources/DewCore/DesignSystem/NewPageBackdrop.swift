@@ -23,16 +23,16 @@ public struct NewPageBackdrop: Equatable, Sendable {
     public enum Shape: Equatable, Sendable {
       /// CSS angle: 0 points up, 90 right, 180 down.
       case linear(degrees: Double)
-      /// An ellipse centred at `center` with radii `radii`, both in fractions of the box (y down).
+      /// An ellipse centered at `center` with radii `radii`, both in fractions of the box (y down).
       case radial(center: CGPoint, radii: CGSize)
     }
 
     public var shape: Shape
-    /// Along the gradient ray, 0...1; before the first and after the last the end colours carry on.
+    /// Along the gradient ray, 0...1; before the first and after the last the end colors carry on.
     public var stops: [ToolbarAppearance.Stop]
     /// The dithered picture drawn in place of the gradient (`BackdropArt`'s name); nil: the gradient.
     public let art: String?
-    /// The box's average colour: a gradient's on a 32 × 20 grid over a 16:10 box, `roundedToHPLuv` like a wallpaper's;
+    /// The box's average color: a gradient's on a 32 × 20 grid over a 16:10 box, `roundedToHPLuv` like a wallpaper's;
     /// a picture's is its own, unrounded (`BackdropArt.average`). Worked out once, as the top bar reads it on every
     /// redraw over a new page.
     public private(set) var average = RGBA(r: 0, g: 0, b: 0)
@@ -47,7 +47,7 @@ public struct NewPageBackdrop: Equatable, Sendable {
     /// The picture, when this look has one and it ships.
     public var picture: BackdropArt? { art.flatMap(BackdropArt.named) }
 
-    /// The colour at gradient position `t` (0...1), mixed in encoded sRGB like CSS.
+    /// The color at gradient position `t` (0...1), mixed in encoded sRGB like CSS.
     public func color(at t: Double) -> RGBA { ToolbarAppearance.gradient(stops).color(at: t) }
 
     /// The gradient position of `point` in a `size` box (points, y down).
@@ -66,13 +66,13 @@ public struct NewPageBackdrop: Equatable, Sendable {
       }
     }
 
-    /// The colour drawn at `point` in a `size` box: the picture's dot there, else the gradient's.
+    /// The color drawn at `point` in a `size` box: the picture's dot there, else the gradient's.
     public func color(at point: CGPoint, in size: CGSize) -> RGBA {
       if let picture { return picture.color(at: point, in: size) }
       return color(at: position(of: point, in: size))
     }
 
-    /// The colours under the top bar, which the controls are inked against (`ToolbarInk`, whose `strong` takes the worst
+    /// The colors under the top bar, which the controls are inked against (`ToolbarInk`, whose `strong` takes the worst
     /// of them). A gradient's: its top edge in a 16:10 box. A picture's: its dots from the top to the foot of the bar
     /// (about 40 pt of a 1600 pt-wide card, more of a narrow one's), for cards from 16:20 to 16:3, as the picture fills
     /// each shape differently.
@@ -89,7 +89,7 @@ public struct NewPageBackdrop: Equatable, Sendable {
     }
 
     /// A linear gradient's ray in a `size` box: its unit direction and CSS gradient-line length (the line through the
-    /// centre whose ends' perpendiculars touch the box's corners).
+    /// center whose ends' perpendiculars touch the box's corners).
     public static func ray(degrees: Double, in size: CGSize) -> (direction: CGVector, length: CGFloat) {
       let radians = degrees * .pi / 180
       let dx = CGFloat(sin(radians)), dy = CGFloat(-cos(radians))
@@ -111,7 +111,7 @@ public struct NewPageBackdrop: Equatable, Sendable {
       return RGBA(r: r / n, g: g / n, b: b / n).roundedToHPLuv()
     }
 
-    /// What Magic takes from it while it shows: the frame takes its average colour; the accent stays the brand's.
+    /// What Magic takes from it while it shows: the frame takes its average color; the accent stays the brand's.
     public var wallpaperColors: WallpaperColors { WallpaperColors(average: average) }
 
     /// The top bar over it takes light UI (dark symbols).
@@ -120,7 +120,7 @@ public struct NewPageBackdrop: Equatable, Sendable {
 
   /// The frosted glass over the picture where words lie on it (a Dew Agent chat's tab, the Agents hub's pages: `NewPageFrost`):
   /// the picture blurred by `blurRadius`, under a veil toward the window's appearance, white in light and black in dark.
-  /// One source for the view that draws it and the palette, whose frame takes the colour the page then shows, not the
+  /// One source for the view that draws it and the palette, whose frame takes the color the page then shows, not the
   /// raw lavender average, which over a warm desktop cancels to a flat grey-pink.
   public enum Frost {
     /// How far the blur spreads, in points: the dither's dots and the picture's small shapes gone, its large light kept.
@@ -133,7 +133,7 @@ public struct NewPageBackdrop: Equatable, Sendable {
       return RGBA(r: colour.r * (1 - veil) + to * veil, g: colour.g * (1 - veil) + to * veil, b: colour.b * (1 - veil) + to * veil,
                   a: colour.a)
     }
-    /// A picture's colours as its frosted page shows them: the average under the veil, the rest as they are.
+    /// A picture's colors as its frosted page shows them: the average under the veil, the rest as they are.
     public static func veiled(_ colours: WallpaperColors, dark: Bool) -> WallpaperColors {
       var frosted = colours
       frosted.average = colours.average.map { veiled($0, dark: dark) }

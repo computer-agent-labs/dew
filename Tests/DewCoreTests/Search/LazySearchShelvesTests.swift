@@ -195,7 +195,7 @@ final class LazySearchShelvesTests: XCTestCase {
     XCTAssertFalse(model.flatOptions.contains { $0.title == "Bookmarks" })
   }
 
-  /// 20,000 shelved pages: taking them into the snapshot cold (tokenising each) and warm (the cache), and a typed ★
+  /// 20,000 shelved pages: taking them into the snapshot cold (tokenizing each) and warm (the cache), and a typed ★
   /// search. Printed; loose bounds that catch something quadratic.
   func testTwentyThousandShelvedPagesStayQuick() {
     // Rows as a launch reads them (placing 20k one by one looks each address up across Shelves: an import's job).

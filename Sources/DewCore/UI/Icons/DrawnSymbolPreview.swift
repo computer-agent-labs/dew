@@ -72,7 +72,7 @@ public enum DrawnSymbolPreview {
     return png(ctx)
   }
 
-  /// The outline at `pointSize`, its ink box centred on `centre` (points, y up), its top left on a pixel.
+  /// The outline at `pointSize`, its ink box centered on `centre` (points, y up), its top left on a pixel.
   static func drawSymbol(_ outline: CGPath, in ctx: CGContext, centre: CGPoint, pointSize: CGFloat, scale: CGFloat, ink: CGColor) {
     let k = pointSize / 100
     let box = outline.boundingBoxOfPath

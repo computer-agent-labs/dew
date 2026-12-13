@@ -16,7 +16,7 @@ enum CommandBarKeys {
   static func capSize(_ glyph: CGSize) -> CGSize { CGSize(width: max(20, glyph.width + 10), height: max(18, glyph.height)) }
 }
 
-/// What a drawn strip shows, made on the main actor once per strip (`BarKeys.update`): every picture and colour it
+/// What a drawn strip shows, made on the main actor once per strip (`BarKeys.update`): every picture and color it
 /// draws with, so the drawing itself (`KeyStripDrawing.render`, also for the frames of a press) reads nothing else.
 struct KeyStripSpec {
   struct Key {
@@ -55,7 +55,7 @@ struct KeyStripShadow {
 }
 
 /// What animates in a strip: each key's press (0 up, 1 down), its tint's share (the tint fades in with the press), the
-/// strip's emphasis (0 quiet, 1 emphasized); and each key's tint colour (kept while it fades out).
+/// strip's emphasis (0 quiet, 1 emphasized); and each key's tint color (kept while it fades out).
 struct KeyStripState: Equatable {
   var presses: [CGFloat] = []
   var tinted: [CGFloat] = []
@@ -162,7 +162,7 @@ enum KeyStripDrawing {
                                       height: CGFloat(light.height) / scale), ctx: ctx)
         ctx.restoreGState()
       }
-      // The glyph, centred on the top (where its layer sat), in its ink: secondary, primary at 85 % emphasized, the one
+      // The glyph, centered on the top (where its layer sat), in its ink: secondary, primary at 85 % emphasized, the one
       // over the other while the emphasis changes.
       let g = key.glyphSize
       let glyphRect = CGRect(x: top.minX + (top.width - g.width) / 2, y: top.minY + (top.height - g.height) / 2, width: g.width, height: g.height)

@@ -124,7 +124,7 @@ extension UISuites {
       @MainActor func escape() async {
         await E2EInput.press(.escape, in: w)
         if (try? await ctx.waitUntil("Esc ends the recording", timeout: 1.5) { env.keyboard.recording == nil }) == nil {
-          ctx.log("Esc didn't reach the pipeline here: cancelled as the pipeline does")
+          ctx.log("Esc didn't reach the pipeline here: canceled as the pipeline does")
           env.keyboard.recording = nil
         }
       }
@@ -585,7 +585,7 @@ extension UISuites {
     }
 
     // On Classic with single keys off, New incognito workspace's ⇧W showed as two square caps
-    // beside ⌃W and ⇧⌘N, more prominent than its neighbours, and nothing said it was off. It's the same chip, dimmed,
+    // beside ⌃W and ⇧⌘N, more prominent than its neighbors, and nothing said it was off. It's the same chip, dimmed,
     // and says why on hover. Foreground: a tooltip shows only while Dew is the active app (`DewToolTipAnchor`).
     s.test("shortcuts: an off key in Settings › Shortcuts is dimmed and says why on hover", requires: [.shellDriver, .foreground]) { ctx in
       let (_, w) = try await ctx.shell()

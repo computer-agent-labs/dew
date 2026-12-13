@@ -51,7 +51,7 @@ public final class ReportLogReading {
     case stopped
   }
 
-  /// Send's wait. Not a task group: it would wait for the read anyway (awaiting a task's value can't be cancelled).
+  /// Send's wait. Not a task group: it would wait for the read anyway (awaiting a task's value can't be canceled).
   public func wait(timeout: Duration) async -> Wait {
     guard text == nil, let reading else { return .arrived }
     let result: Wait = await withCheckedContinuation { continuation in

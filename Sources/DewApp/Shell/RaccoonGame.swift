@@ -424,7 +424,7 @@ final class RaccoonGamePage: NSView, DewPageView {
 
 /// The side pane's offer (RaccoonGamePage's `offer`): the raccoon (30 pt bold in 34 pt), 10 pt above the name (18 pt bold)
 /// and, 4 pt under it, "Needs more room. It plays in Main." (callout, secondary, at most 3 lines), 10 pt above "Play in
-/// Main" (`RaccoonPlayButton`, filled); 10 pt in, centred, in Dark.
+/// Main" (`RaccoonPlayButton`, filled); 10 pt in, centered, in Dark.
 @MainActor
 final class RaccoonOffer: NSView {
   private let icon = Label(labelWithString: "🦝")
@@ -486,7 +486,7 @@ final class RaccoonOffer: NSView {
 /// page's offer in the side pane (filled, the side's accent). Either way the game opens in Main
 /// (`AppState.playFindTheRaccoon`). `offeredBy`: the page whose "No internet!" card the button is on (the game closes
 /// when it loads again). On the card it's as wide as the buttons it's stacked with: the card's layout sets its width
-/// (`ErrorPage`), and its title stays centred in it.
+/// (`ErrorPage`), and its title stays centered in it.
 @MainActor
 enum RaccoonPlayButton {
   static func make(app: AppState, prominent: Bool = false, title: String = "🦝 Play Find the Raccoon",

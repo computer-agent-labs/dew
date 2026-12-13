@@ -8,7 +8,7 @@ import ImageIO
 /// coast photo). So the choice is read from the wallpaper's own settings file
 /// (`~/Library/Application Support/com.apple.wallpaper/Store/Index.plist`, as macOS 27 writes it; private, read only),
 /// for the Space the window is on. Only what can be drawn exactly becomes wallpaper glass:
-/// - a solid colour (a named one is its swatch in `Solid Colors`) or one still picture;
+/// - a solid color (a named one is its swatch in `Solid Colors`) or one still picture;
 /// - one image of a dynamic or light/dark picture: the one macOS shows now (by the Mac's appearance, or by the time of
 ///   day for a picture that changes through the day), drawn again when that changes;
 /// - an Aerial, including the macOS default (Golden Gate on macOS 27, Tahoe Day on macOS 26): the video's first frame,
@@ -28,9 +28,9 @@ public enum MaxGlassDesktop {
     case image(URL, index: Int, look: String)
     /// An Aerial: its video's first frame, the still the desktop rests on. `name`: the Aerial's, for the toast.
     case aerial(URL, name: String)
-    /// A named solid colour: its swatch file's colour fills the screen.
+    /// A named solid color: its swatch file's color fills the screen.
     case swatch(URL)
-    /// A custom solid colour (generic RGB components), filling the screen.
+    /// A custom solid color (generic RGB components), filling the screen.
     case colour(red: Double, green: Double, blue: Double)
     case unreadable(String)
 
@@ -79,7 +79,7 @@ public enum MaxGlassDesktop {
       }
     }
 
-    /// The file a picture is made from (nil for a colour or an unreadable desktop).
+    /// The file a picture is made from (nil for a color or an unreadable desktop).
     public var file: URL? {
       switch self {
       case let .file(url), let .image(url, _, _), let .aerial(url, _), let .swatch(url): url
@@ -87,8 +87,8 @@ public enum MaxGlassDesktop {
       }
     }
 
-    /// The desktop's picture placement (fill, fit, centre…) applies: a picture. An Aerial always fills the screen and a
-    /// colour covers it, whatever the placement says.
+    /// The desktop's picture placement (fill, fit, center…) applies: a picture. An Aerial always fills the screen and a
+    /// color covers it, whatever the placement says.
     public var placed: Bool {
       switch self {
       case .file, .image: true
@@ -97,14 +97,14 @@ public enum MaxGlassDesktop {
     }
   }
 
-  /// How a picture is laid on the screen (System Settings › Wallpaper's fill, fit, stretch or centre): what a picture's
-  /// look depends on besides its file. Read from `NSWorkspace` for the Space showing; the fill colour counts only where
+  /// How a picture is laid on the screen (System Settings › Wallpaper's fill, fit, stretch or center): what a picture's
+  /// look depends on besides its file. Read from `NSWorkspace` for the Space showing; the fill color counts only where
   /// the picture may not cover the screen.
   public struct Placement: Equatable, Sendable, CustomStringConvertible {
     /// `NSImageScaling`'s raw value.
     public let scaling: UInt
     public let clips: Bool
-    /// The colour around the picture (sRGB red, green, blue, alpha), when some of the screen can show it.
+    /// The color around the picture (sRGB red, green, blue, alpha), when some of the screen can show it.
     public let surround: [Double]?
 
     public init(scaling: UInt, clips: Bool, surround: [Double]?) {
@@ -120,7 +120,7 @@ public enum MaxGlassDesktop {
     public static let fill = Placement(scaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, clips: true, surround: nil)
 
     @MainActor public init(_ options: [NSWorkspace.DesktopImageOptionKey: Any]) {
-      // Extended sRGB: a Display P3 fill colour keeps its components outside 0…1, not clamped.
+      // Extended sRGB: a Display P3 fill color keeps its components outside 0…1, not clamped.
       let rgb = (options[.fillColor] as? NSColor)?.usingColorSpace(.extendedSRGB)
       self.init(scaling: (options[.imageScaling] as? NSNumber)?.uintValue ?? NSImageScaling.scaleProportionallyUpOrDown.rawValue,
                 clips: (options[.allowClipping] as? NSNumber)?.boolValue ?? true,
@@ -373,7 +373,7 @@ public enum MaxGlassDesktop {
     /// Displays whose showing Space's settings disagreed with what the system shows, at its last check.
     private(set) var behind: Set<String> = []
 
-    /// Two readings name the same desktop (by what they draw, not how the file's URL is spelt).
+    /// Two readings name the same desktop (by what they draw, not how the file's URL is spelled).
     static func same(_ a: Source, _ b: Source) -> Bool { a.description == b.description }
 
     mutating func showing(display: String, space: String, source: Source, storeOnly: Source, placement: Placement?,
@@ -491,10 +491,10 @@ public enum MaxGlassDesktop {
 
   /// The decision, from the settings file, the screen's display and Space ids and what `NSWorkspace` says; pure, for
   /// tests. Every setting that applies (one for every screen and Space, this Space on this screen, this Space, this
-  /// screen, the system's) keeps the date it was made, and the newest is what the desktop shows: a colour picked for
-  /// the screen in 2025 shows over a Space's own colour from 2024, which macOS keeps but no longer draws (on one
+  /// screen, the system's) keeps the date it was made, and the newest is what the desktop shows: a color picked for
+  /// the screen in 2025 shows over a Space's own color from 2024, which macOS keeps but no longer draws (on one
   /// Mac). Equal dates go to the most specific. "Newest wins" is read from that one Mac, not from Apple: so the pick is
-  /// checked against `NSWorkspace`, which names the real file for a picture (and only the stock picture for a colour
+  /// checked against `NSWorkspace`, which names the real file for a picture (and only the stock picture for a color
   /// or a system-drawn wallpaper), and any disagreement is unreadable. A setting shared with the screen saver
   /// ("linked", a guess at the test Mac's shape until its file is read) counts as the desktop's; one only for the
   /// screen saver doesn't count; a missing one is `$null`; anything else is unreadable.
@@ -507,7 +507,7 @@ public enum MaxGlassDesktop {
   public static func resolve(store: [String: Any]?, display: String?, space: String?, workspaceURL: URL?, mac: Mac) -> Source {
     // The system names a real, still picture: that's what the desktop shows, whatever the settings file holds (macOS can
     // leave an older or "default" entry newer in it: seen on a test machine). The file is needed only when the
-    // system names its stock stand-in (a colour, a system-drawn wallpaper).
+    // system names its stock stand-in (a color, a system-drawn wallpaper).
     if let named = workspaceURL?.standardizedFileURL, named.path != stockPicture, mac.imageCount(named) == 1 {
       // A shuffle also names a still picture: the one showing until its next change, which nothing tells Dew about
       // It stays live glass, as any rotating desktop.
@@ -528,7 +528,7 @@ public enum MaxGlassDesktop {
          let .image(url, _, _) where url.standardizedFileURL.path != shown.path:
       return .unreadable("the system shows \(shown.lastPathComponent)")
     case .swatch, .colour:
-      // A colour shows as the stock stand-in or its own swatch, never as another picture.
+      // A color shows as the stock stand-in or its own swatch, never as another picture.
       if !shown.path.hasPrefix(solidColours) { return .unreadable("the system shows \(shown.lastPathComponent)") }
       return source
     case .aerial:
@@ -613,7 +613,7 @@ public enum MaxGlassDesktop {
   /// `primary`: macOS shows the file's primary image whatever the Mac's look (a test Mac, 2026-11-16: Sonoma.heic, no
   /// option, Dark: image 0, mean difference 0.26 of 255; image 1 57.2). Set: the one look word found under an
   /// `appearance` key, as a string or as the key of a Swift-encoded enum (`{automatic: {}}`, the shape the same file
-  /// gives its colours: `systemColor: {electricBlue: {}}`), at any depth. Options with no such word, or two different
+  /// gives its colors: `systemColor: {electricBlue: {}}`), at any depth. Options with no such word, or two different
   /// ones, are `unknown`: never a guess.
   static func appearanceMode(_ options: [String: Any]?) -> String {
     guard let options else { return "primary" }

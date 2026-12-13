@@ -15,7 +15,7 @@ public enum MaxGlassMaterial: Sendable, Equatable {
   /// SwiftUI's `.regularMaterial`.
   case regular
   /// Dew's `GlassEffect` (CommandSurfaces.swift): the material's backdrop blur alone at `radius`, with or without its
-  /// grey 50 % at 30 % lighten tone.
+  /// gray 50 % at 30 % lighten tone.
   case blurOnly(radius: Double, toned: Bool)
 
   struct Recipe {
@@ -91,7 +91,7 @@ public final class MaxGlassMaterialView: NSView {
     root.addSublayer(fill)
     root.addSublayer(tone)
     apply()
-    // A selector observer: the notification centre drops it when the view goes.
+    // A selector observer: the notification center drops it when the view goes.
     NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged),
                                                       name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
   }
@@ -151,7 +151,7 @@ public final class MaxGlassMaterialView: NSView {
       ? MaxGlassRecipe.contrastFill(recipe.fill) : recipe.fill
     tone.backgroundColor = recipe.tone
     tone.compositingFilter = recipe.toneBlend
-    // Our flat colour (Reduce Transparency, or a macOS without the private classes): the fill, opaque, no backdrop.
+    // Our flat color (Reduce Transparency, or a macOS without the private classes): the fill, opaque, no backdrop.
     let flat = MaxGlassRecipe.drawsFlat
     #if DEW_MAX_GLASS_LAB
     let floor = MaxGlass.mode == .offAll   // the lab's all-backdrop floor: the fill and tone, no backdrop
@@ -161,7 +161,7 @@ public final class MaxGlassMaterialView: NSView {
     guard !flat, !floor else {
       backdrop.filters = nil
       MaxGlassRecipe.setEnabled(backdrop, false)
-      // Opaque, so nothing under it reads through; a material without a fill of its own (`blurOnly`) takes the grey.
+      // Opaque, so nothing under it reads through; a material without a fill of its own (`blurOnly`) takes the gray.
       if flat { fill.backgroundColor = recipe.fill?.copy(alpha: 1) ?? MaxGlassRecipe.reducedFill(dark: dark) }
       return
     }

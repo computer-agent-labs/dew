@@ -14,7 +14,7 @@ enum CommandSurfaces {
 
   /// Core Animation's blend filter for a W3C blend mode named as Core Image names it. Core Image's luminosity and color
   /// are the other way round from the W3C's: its "luminosity" keeps the source's hue and saturation, so the app's dim
-  /// and hover turned what was under them grey (a white page came out 191, not 203, a blue tint lost its blue).
+  /// and hover turned what was under them gray (a white page came out 191, not 203, a blue tint lost its blue).
   static func ciName(_ swiftUIName: String) -> String {
     switch swiftUIName {
     case "luminosityBlendMode": return "colorBlendMode"
@@ -23,7 +23,7 @@ enum CommandSurfaces {
     }
   }
 
-  /// `DarkerSurface`: black 8 % in luminosity, then #D6D6D6 at 45 % in colour burn.
+  /// `DarkerSurface`: black 8 % in luminosity, then #D6D6D6 at 45 % in color burn.
   static func darker(appearance: NSAppearance) -> [CALayer] {
     [fill(.black, 0.08, blend: "luminosityBlendMode", appearance: appearance),
      fill(NSColor(srgbRed: 0xD6 / 255, green: 0xD6 / 255, blue: 0xD6 / 255, alpha: 1), 0.45, blend: "colorBurnBlendMode", appearance: appearance)]
@@ -53,7 +53,7 @@ enum CommandSurfaces {
     return layers
   }
 
-  /// `hovered(tint:)` as one plain colour, its blend modes worked out over `base` (the panel's fill): a row inside a
+  /// `hovered(tint:)` as one plain color, its blend modes worked out over `base` (the panel's fill): a row inside a
   /// scroll view is composited in the clip view's own group, where the blend layers had nothing under them to blend
   /// with (measured pairs: (217,166,128), not (231,187,155), in light, far off in dark).
   static func hoveredColor(tint: NSColor?, over base: NSColor, appearance: NSAppearance) -> NSColor {
@@ -110,12 +110,12 @@ enum CommandSurfaces {
   }
 
   /// How the command modals' backdrop tone is drawn: `direct` by default (a re-check on a test Mac, 16 Nov: max |Δ| 2
-  /// against the reference over 48 samples, saturated colours too; the veil was 25-34 off on colours, `direct-a` 11-20
+  /// against the reference over 48 samples, saturated colors too; the veil was 25-34 off on colors, `direct-a` 11-20
   /// too bright). `-BackdropBlend2 veil|direct-a` still pick the others, for measuring. The old measuring key
   /// `BackdropBlend` (a|b|c|d, the blend layers inside the backdrop's holder layer, which blended with nothing) is read
   /// nowhere now, so a Mac that still has it set gets the veil, not the old wash.
   enum BackdropBlend: Equatable {
-    /// One plain veil fitted to the three-layer blend chain (greys right, saturated colours 25-34 off).
+    /// One plain veil fitted to the three-layer blend chain (grays right, saturated colors 25-34 off).
     case veil
     /// `direct` (the default): the three blend layers straight on the backdrop view's own layer, no holder, the
     /// luminosity layers with Core Animation's own `luminosityBlendMode` (as `ShellModals.Backdrop`'s tone, measured
@@ -133,18 +133,18 @@ enum CommandSurfaces {
     }
   }
 
-  /// The modal backdrop's tone without the blur: grey (0.6 light, 0.4 dark) at 30 % in luminosity, then black 8 % in
-  /// luminosity and #D6D6D6 45 % in colour burn, as one plain veil by default.
+  /// The modal backdrop's tone without the blur: gray (0.6 light, 0.4 dark) at 30 % in luminosity, then black 8 % in
+  /// luminosity and #D6D6D6 45 % in color burn, as one plain veil by default.
   ///
   /// Inside the backdrop's `SurfaceLayer` holder those blend layers had nothing under them to blend with (as measured:
-  /// the dark shell came out a flat light grey, (25,38,50) → (96,101,105) where the blend gives (24,36,49); the app's
+  /// the dark shell came out a flat light gray, (25,38,50) → (96,101,105) where the blend gives (24,36,49); the app's
   /// numbers are the three layers composited on clear, alpha 0.646, then laid over the window).
-  /// The chain worked out on a neutral grey x is nearly a straight line, so a plain grey at an opacity redraws it with
-  /// no blending at all: light y = 0.700 x + 0.094 (exact), dark y = 0.693 x + 0.038 (within 1/255 above 10 % grey,
-  /// 6/255 at black). Least squares over x in 0…1 of the chain: light grey 0.312 at 30.0 %, dark grey 0.124 at 30.7 %.
-  /// A coloured shell keeps only about 0.7 of its distance from grey where the luminosity blend keeps all of it (a
-  /// pure orange 230,120,40 in dark: 169,93,37 here, 195,85,14 blended; 26-43/255 off on saturated colours, looks-list
-  /// row 61); a greyish one is the same. `blend` `.direct`/`.directA` give the three blend layers instead, for the
+  /// The chain worked out on a neutral gray x is nearly a straight line, so a plain gray at an opacity redraws it with
+  /// no blending at all: light y = 0.700 x + 0.094 (exact), dark y = 0.693 x + 0.038 (within 1/255 above 10 % gray,
+  /// 6/255 at black). Least squares over x in 0…1 of the chain: light gray 0.312 at 30.0 %, dark gray 0.124 at 30.7 %.
+  /// A colored shell keeps only about 0.7 of its distance from gray where the luminosity blend keeps all of it (a
+  /// pure orange 230,120,40 in dark: 169,93,37 here, 195,85,14 blended; 26-43/255 off on saturated colors, looks-list
+  /// row 61); a grayish one is the same. `blend` `.direct`/`.directA` give the three blend layers instead, for the
   /// backdrop to put on its own layer (`ModalLayer.Backdrop`).
   static func backdropTone(appearance: NSAppearance, blend: BackdropBlend) -> [CALayer] {
     let dark = ColorMath.isDark(appearance)
@@ -152,7 +152,7 @@ enum CommandSurfaces {
       let level: CGFloat = dark ? 0.124 : 0.312
       return [fill(NSColor(srgbRed: level, green: level, blue: level, alpha: 1), dark ? 0.307 : 0.300, blend: nil, appearance: appearance)]
     }
-    // An sRGB grey: `NSColor(white:)` is a gamma 2.2 grey, ~1.5/255 lighter once in sRGB.
+    // An sRGB gray: `NSColor(white:)` is a gamma 2.2 gray, ~1.5/255 lighter once in sRGB.
     let level: CGFloat = dark ? 0.4 : 0.6
     let grey = NSColor(srgbRed: level, green: level, blue: level, alpha: 1)
     // Over the whole window Core Animation's own luminosity is the W3C luminosity blend (the shell prompts' identical

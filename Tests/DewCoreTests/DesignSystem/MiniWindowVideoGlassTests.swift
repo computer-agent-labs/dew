@@ -106,7 +106,7 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     XCTAssertFalse(enabled(own: false), "the lab's other glass")
     XCTAssertFalse(enabled(backdrop: .live), "live backdrop chosen")
     XCTAssertFalse(enabled(backdrop: .plain), "the plain frame: no picture to lie on")
-    XCTAssertFalse(enabled(flat: true), "Reduce Transparency: our flat colour, nothing live")
+    XCTAssertFalse(enabled(flat: true), "Reduce Transparency: our flat color, nothing live")
     XCTAssertFalse(enabled(tests: ["liveframe"]), "the lab's live frame glass")
     XCTAssertTrue(enabled(tests: ["seethrough"]), "the picture in a see-through window is still clear glass")
   }
@@ -155,7 +155,7 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     XCTAssertEqual(clock.due.count, 1)
     hold.update(wanted: true)
     XCTAssertFalse(hold.isLeaving)
-    XCTAssertEqual(clock.cancelled, 1, "its wait cancelled")
+    XCTAssertEqual(clock.cancelled, 1, "its wait canceled")
     clock.advance(by: MiniWindowVideoGlass.exitDelay)
     XCTAssertTrue(hold.isOn)
     XCTAssertEqual(told, [true])

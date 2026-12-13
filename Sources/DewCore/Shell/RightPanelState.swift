@@ -646,7 +646,7 @@ public final class RightPanelState {
       extensionSidePanelLeft(id)
     }
 
-    // A pending open step is cancelled: closing within those 10 ms (the panel still "not showing") keeps it shut.
+    // A pending open step is canceled: closing within those 10 ms (the panel still "not showing") keeps it shut.
     let wasOpening = pendingOpen != nil
     // Opened on Ask Dew (not one already open or opening): an entry of quick access.
     if newValue, !showing, !wasOpening, sideViewType == .assistant { noteAssistantEntry() }

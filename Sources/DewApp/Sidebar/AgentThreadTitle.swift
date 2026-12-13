@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// A thread's name as its rows and its tab's title draw it (`AgentThreadTitle`, in AppKit): the
-/// agent's "Dew Agent · " quiet, its words in the row's own colour, so the words read first. Only the drawing: the stored
+/// agent's "Dew Agent · " quiet, its words in the row's own color, so the words read first. Only the drawing: the stored
 /// name doesn't change, and a name that doesn't start with the agent's (a folder the person renamed) is drawn as it is.
 /// One string, so a cut-off name loses the end of its words, never the prefix.
 enum AgentThreadTitle {
@@ -19,7 +19,7 @@ enum AgentThreadTitle {
     return name
   }
 
-  /// `name` with its prefix in `prefixColor` (nil: the secondary label colour) and its words in `color`, at `font`; the
+  /// `name` with its prefix in `prefixColor` (nil: the secondary label color) and its words in `color`, at `font`; the
   /// paragraph cut at its tail.
   static func attributed(_ name: String, agentName: String?, font: NSFont, color: NSColor, prefixColor: NSColor? = nil) -> NSAttributedString {
     let style = NSMutableParagraphStyle()

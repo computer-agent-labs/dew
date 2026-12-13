@@ -17,7 +17,7 @@ import DewCore
 // The design switches of the review build (`HintLook`, read in a debug build only) aren't drawn here: the app
 // draws each switch's default, which is all a published build has.
 
-/// The colours a card's parts are drawn in (`HintInk`).
+/// The colors a card's parts are drawn in (`HintInk`).
 struct HintInk {
   var title: NSColor
   var body: NSColor
@@ -26,10 +26,10 @@ struct HintInk {
   var mainLabel: NSColor
   /// The quiet action ("Later", "Skip tour").
   var quietLabel: NSColor
-  /// The strip's icon and its ✓ (`HintInk.discInk`): the card's colour, where it reads on the frame's.
+  /// The strip's icon and its ✓ (`HintInk.discInk`): the card's color, where it reads on the frame's.
   var discInk: NSColor
 
-  /// On the card, for a card whose colour is `colour` (the accent; a tour step's).
+  /// On the card, for a card whose color is `colour` (the accent; a tour step's).
   @MainActor
   static func onCard(_ palette: Palette, colour: NSColor? = nil, increasedContrast: Bool) -> HintInk {
     let colour = colour ?? palette.accent
@@ -39,9 +39,9 @@ struct HintInk {
                    discInk: colour.readable(on: palette.background, minimum: increasedContrast ? 7 : 3))
   }
 
-  /// Ink on a part filled with the accent or a tour step's colour ("Got it!", "Start browsing", the glyph, the ✓):
+  /// Ink on a part filled with the accent or a tour step's color ("Got it!", "Start browsing", the glyph, the ✓):
   /// `NSColor.staticBackground` in Magic mode (outside incognito, where `palette.background` tints with the wallpaper
-  /// or page colour and turned button labels purple), and `palette.background` everywhere else (Light, Dark, Auto,
+  /// or page color and turned button labels purple), and `palette.background` everywhere else (Light, Dark, Auto,
   /// Custom themes, and incognito). With Increase Contrast its lightness moves until it reads at 7:1 on `fill` (the
   /// fill is never reshaded).
   @MainActor
@@ -52,8 +52,8 @@ struct HintInk {
 }
 
 extension TourStep {
-  /// The step's colour (TourCardView.swift's `TourStep.colour`): the accent on every step (`HintLook.stepColour`'s
-  /// default), a colour per step in the review build's other look.
+  /// The step's color (TourCardView.swift's `TourStep.colour`): the accent on every step (`HintLook.stepColour`'s
+  /// default), a color per step in the review build's other look.
   @MainActor
   func colour(_ palette: Palette) -> NSColor {
     if HintLook.stepColour == .accent { return palette.accent }
@@ -83,7 +83,7 @@ private enum HintDrawn {
   case icon(String, CGRect, ink: NSColor, size: CGFloat)
   /// A step dot (a capsule).
   case capsule(CGRect, NSColor)
-  /// A symbol in a colour (the step's result ✓).
+  /// A symbol in a color (the step's result ✓).
   case symbol(String, CGRect, NSColor, pointSize: CGFloat, weight: NSFont.Weight)
 }
 
@@ -120,7 +120,7 @@ private struct HintCardPlan {
 /// The pieces of a card's words that stay together on a line (`HintBodyText`'s runs, line for line).
 private enum HintPiece: Hashable {
   case word(String)
-  /// A word the catalogue marks (`HintTextPart.emphasis`): semibold, in the card's colour.
+  /// A word the catalog marks (`HintTextPart.emphasis`): semibold, in the card's color.
   case emphasis(String)
   case keys([String])
   case icon(String)
@@ -213,7 +213,7 @@ private enum HintCardPlanner {
   }
 
   /// The words with their key caps, at `width` from `origin` (`HintBodyText` in `HintFlow`): their drawing and height.
-  /// Marked words are semibold in `emphasis` (`HintBodyText`'s `emphasisInk`: the card's colour where it reads).
+  /// Marked words are semibold in `emphasis` (`HintBodyText`'s `emphasisInk`: the card's color where it reads).
   static func body(_ parts: [HintTextPart], ink: NSColor, emphasis: NSColor, size: CGFloat, width: CGFloat, origin: CGPoint,
                    more: Bool, into drawn: inout [HintDrawn]) -> CGFloat {
     let font = wordFont(size)
@@ -226,7 +226,7 @@ private enum HintCardPlanner {
     let iconSize = DewType.icon(size)
     let space = (textSize * 0.25).rounded()
     let lineHeight = (textSize * 1.42 * 2).rounded() / 2
-    // Each run as one piece: its parts side by side (an HStack with no spacing), centred on its height.
+    // Each run as one piece: its parts side by side (an HStack with no spacing), centered on its height.
     struct Placed { var drawn: [(HintDrawn, CGRect)]; var size: CGSize }
     var placed: [Placed] = []
     let runList = runs(parts)
@@ -277,7 +277,7 @@ private enum HintCardPlanner {
       placed.append(Placed(drawn: pieces, size: CGSize(width: ceil(x), height: ceil(height))))
     }
     // `HintFlow`: left to right, wrapping at `width`, each line `lineHeight` tall (or its tallest piece), the pieces
-    // centred on it.
+    // centered on it.
     var lines: [(items: [Int], width: CGFloat, height: CGFloat)] = [([], 0, lineHeight)]
     for (index, run) in placed.enumerated() {
       var line = lines[lines.count - 1]
@@ -346,7 +346,7 @@ private enum HintCardPlanner {
       let ink = HintInk.onCard(palette, colour: colour, increasedContrast: more)
       let showsDots = model.step != .finale
       if showsDots {
-        // The setup's dots, small (`TourStepDots`): this step a 24 pt bar in its colour.
+        // The setup's dots, small (`TourStepDots`): this step a 24 pt bar in its color.
         var x = inset.x
         for i in 1...max(model.stepCount, 1) {
           let w: CGFloat = i == model.stepIndex ? 24 : 7
@@ -364,7 +364,7 @@ private enum HintCardPlanner {
       plan.drawn.append(.text(titleText, CGRect(x: inset.x, y: y, width: width, height: titleHeight)))
       plan.title = CGRect(x: inset.x, y: y, width: width, height: titleHeight)
       y += titleHeight
-      // No small line under the title; a tour picked up after a quit says so there, in the setup's grey.
+      // No small line under the title; a tour picked up after a quit says so there, in the setup's gray.
       if model.resumed {
         let sub = NSAttributedString(string: "Picking up where you left off",
                                      attributes: [.font: DewType.font(13),
@@ -377,7 +377,7 @@ private enum HintCardPlanner {
       y += 12
       if let result = model.result {
         // The step was just done: what happened, in place of what to do (`TourResultLine`: the card kept saying to do
-        // what had just been done), until Next. "✓ Marked as done" in the step's colour, the buttons' height.
+        // what had just been done), until Next. "✓ Marked as done" in the step's color, the buttons' height.
         let resultColour = colour.readable(on: palette.background, minimum: more ? 7 : Contrast.text)
         let text = NSAttributedString(string: result, attributes: [.font: DewType.font(14, weight: .medium),
                                                                    .foregroundColor: resultColour])
@@ -501,7 +501,7 @@ struct HintCardActions {
 
 /// A key of Lazy Search's glass (`HintGlassKey`): lit from above, embossed as the selected page row, its side showing
 /// under it, clear (no tint). The same room round the glyph on all four sides, measured on what shows of it, and its face
-/// centred on the line of words; the side is drawn under the face and takes no room.
+/// centered on the line of words; the side is drawn under the face and takes no room.
 @MainActor
 enum HintGlassKey {
   /// How much of the key's side shows under its face.
@@ -633,7 +633,7 @@ enum HintArt {
     NSImage(cgImage: image, size: rect.size).draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
   }
 
-  /// `name` in `color` as `SymbolImages` draws it (AppKit's bitmap at its own size), centred on `centre` on whole pixels,
+  /// `name` in `color` as `SymbolImages` draws it (AppKit's bitmap at its own size), centered on `centre` on whole pixels,
   /// upright in the current flipped context; `turned`: a quarter turn clockwise (the ⋯ upright), a turn of whole pixels.
   /// Not a symbol tinted and then drawn again at a fraction of a pixel, which resampled it soft.
   static func drawSymbol(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, color: NSColor, centredOn centre: CGPoint,
@@ -1091,7 +1091,7 @@ final class HintCardView: NSView {
     if window != nil { restyle() }
   }
 
-  /// The card's colours follow its window's light or dark (the panel's appearance).
+  /// The card's colors follow its window's light or dark (the panel's appearance).
   func restyle() {
     HintEmphasisInk.increasedContrast = increaseContrast
     let appearance = effectiveAppearance
@@ -1272,7 +1272,7 @@ final class HintCardView: NSView {
 
   /// Just done: the ✓ stands where "Got it!" was, and the buttons go (a spring, or a fade with Reduce Motion).
   private func celebrate(animated: Bool) {
-    // The strip: its ✓'s circle fills with the card's colour (`HintA2StripBody(mastered: celebrating)`).
+    // The strip: its ✓'s circle fills with the card's color (`HintA2StripBody(mastered: celebrating)`).
     if let strip {
       strip.check.setMastered(true, animated: animated)
       return
@@ -1286,7 +1286,7 @@ final class HintCardView: NSView {
     check.cornerRadius = 13
     check.backgroundColor = ink.mainFill.cgColor(in: appearance)
     if let symbol = SymbolImages.image("checkmark", pointSize: 12, weight: .heavy, color: ink.mainLabel, appearance: appearance, scale: scale) {
-      // AppKit's bitmap at its own size, centred in the disc on whole pixels (y up here).
+      // AppKit's bitmap at its own size, centered in the disc on whole pixels (y up here).
       let at = CGPoint(x: Pixel.round((disc.width - symbol.size.width) / 2, scale: scale), y: Pixel.round((disc.height - symbol.size.height) / 2, scale: scale))
       check.contents = Raster.draw(size: disc.size, scale: scale, appearance: appearance) {
         NSGraphicsContext.current?.cgContext.draw(symbol.image, in: CGRect(origin: at, size: symbol.size))
@@ -1497,7 +1497,7 @@ private extension NSColor {
 // MARK: - Buttons
 
 /// A card's main action (`HintButtonStyle`, the setup's main action in small): as wide as its words, flat in the
-/// card's colour, a touch lighter under the pointer, pressed a touch smaller. Across the card on the last card.
+/// card's color, a touch lighter under the pointer, pressed a touch smaller. Across the card on the last card.
 @MainActor
 final class HintMainButton: NSView {
   private let action: HintCardAction
@@ -1770,7 +1770,7 @@ final class HintStripView: NSView {
   private let turnOffTips: (() -> Void)?
   private var laidWidth: CGFloat = -1
   private var bodyHeight: CGFloat = 0
-  /// Just done (`mastered`): the ✓'s circle fills with the card's colour.
+  /// Just done (`mastered`): the ✓'s circle fills with the card's color.
   var mastered: Bool {
     get { check.mastered }
     set { check.setMastered(newValue, animated: false) }
@@ -1843,7 +1843,7 @@ final class HintStripView: NSView {
 
   private var ink: HintInk { HintInk.onCard(palette, increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast) }
 
-  /// The icon in the card's ink, the title in the label colour; the words laid out again.
+  /// The icon in the card's ink, the title in the label color; the words laid out again.
   func restyle() {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
@@ -1946,7 +1946,7 @@ final class HintStripView: NSView {
 /// The strip's ✓ (`HintA2StripBody`'s button, after `UpdateReadyCard`'s restart circle): a 22 pt circle of white (6 %
 /// dark / 42 % light; 10 / 56 under the pointer) with the accent over it (22 %; 34 under the pointer), embossed, a 10.5 pt
 /// bold ✓ in the card's ink; a touch larger under the pointer (1.05, 0.12 s). Just done, the circle fills with the card's
-/// colour and the ✓ takes the ink that reads on it. "Got it" to VoiceOver (`hint.card.gotIt`).
+/// color and the ✓ takes the ink that reads on it. "Got it" to VoiceOver (`hint.card.gotIt`).
 @MainActor
 final class HintStripCheck: NSView {
   private let palette: Palette
@@ -2032,7 +2032,7 @@ final class HintStripCheck: NSView {
     wash.path = path
     // The emboss only on the glass circle; the filled ✓ of a tip just done is flat.
     emboss.update(rect: bounds, cornerRadius: 11, dark: ColorMath.isDark(effectiveAppearance), isOn: !mastered, circle: true)
-    // Centred on whole pixels.
+    // Centered on whole pixels.
     let at = Pixel.centred(glyph.bounds.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
     glyph.position = CGPoint(x: at.midX, y: at.midY)
   }

@@ -55,7 +55,7 @@ extension UISuites {
           (function () { var a = document.createElement('a'); a.href = \(ctx.jsString(mailto));
             document.body.appendChild(a); a.click(); return true; })()
           """, userGesture: true)
-        // Its page's own card, centred over the page (`PageCards`).
+        // Its page's own card, centered over the page (`PageCards`).
         try await ctx.waitUntil("\"Open <app>?\" shows in the mini-window", timeout: 5) {
           if case .externalProtocol? = questions.current { return true } else { return false }
         }
@@ -377,7 +377,7 @@ extension UISuites {
       let (app, quiet, _) = try await ctx.externalMiniWindow(d, "/nav/a.html")
       let quietQuestions = PageCards.presenter(for: quiet.id)
       let (quietChooser, quietModal) = chooser(for: quiet)
-      ctx.expect(quietQuestions.current?.id == quietModal.id && !quietQuestions.isInCorner(quietModal), "its page's card, centred over the page")
+      ctx.expect(quietQuestions.current?.id == quietModal.id && !quietQuestions.isInCorner(quietModal), "its page's card, centered over the page")
       app.effects.closeMiniWindow(quiet)
       try await ctx.waitUntil("the close light closes it", timeout: 5) { d.e2eMiniWindow(tabID: quiet.id.uuidString) == nil }
       ctx.expect(!app.modals.owns(quietModal.id) && !app.cards.anyShownInWindow, "nothing over the main window")

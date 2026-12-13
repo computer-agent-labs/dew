@@ -7,15 +7,15 @@ Run by the "Dew Package" target before the app is signed (project.yml), or by ha
 
 It reads, every build, so nothing here is a hand-kept list of someone else's:
 - Chromium's components from the CEF the build links (`CREDITS.html`, made by Chromium's licenses.py), and CEF's own
-  licence (`LICENSE.txt`, not among them);
-- each resolved Swift package (SwiftPM's `workspace-state.json`) and the licence file in its checkout;
+  license (`LICENSE.txt`, not among them);
+- each resolved Swift package (SwiftPM's `workspace-state.json`) and the license file in its checkout;
 - Licenses/convex-mobile-rs.json, the Rust crates in Convex's prebuilt library
   (scripts/generate-convex-rust-licenses.py), which must be for the Convex Swift version resolved;
 - Licenses/manual.json: code ported into Dew and data files bundled from elsewhere.
 
 It fails rather than ship notices short: a Chromium list under 300 components (a changed format), a package with no
-licence file, a Rust list for another Convex version. Writes JSON, raw-deflate compressed (Foundation's `.zlib`):
-sections of entries, each pointing at licence texts kept once (492 Chromium components share 273).
+license file, a Rust list for another Convex version. Writes JSON, raw-deflate compressed (Foundation's `.zlib`):
+sections of entries, each pointing at license texts kept once (492 Chromium components share 273).
 """
 import argparse
 import html
@@ -28,7 +28,7 @@ import zlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MIN_CHROMIUM = 300
 LICENCE_PREFIXES = ('LICEN', 'COPYING', 'NOTICE', 'COPYRIGHT')
-# What a package's licence file says first, for the row's subtitle.
+# What a package's license file says first, for the row's subtitle.
 KNOWN = [('Apache License', 'Apache-2.0'), ('MIT License', 'MIT'), ('Permission is hereby granted, free of charge', 'MIT'),
          ('Redistribution and use in source and binary forms', 'BSD'), ('Mozilla Public License', 'MPL-2.0')]
 # How a package is named on the page (SwiftPM's identity otherwise).

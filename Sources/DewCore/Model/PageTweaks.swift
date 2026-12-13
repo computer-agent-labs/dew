@@ -9,7 +9,7 @@ import Foundation
 /// - `hide`: a target (below): hidden.
 /// - `style`: a target and `set`, CSS properties from `PageTweakStep.styleProperties` with values `PageTweakCheck` allows.
 /// - `zoom`: the page's zoom, 0.5–3 (a number, or `{"level": n}`).
-/// - `dark`: the page in dark colours (Dew inverts it, pictures and video back as they were).
+/// - `dark`: the page in dark colors (Dew inverts it, pictures and video back as they were).
 /// - `font`: the page's text in one font family (a string, or `{"family": …}`): `serif`, `sans-serif`, `monospace`,
 ///   `system-ui`, or a font's name.
 ///
@@ -24,7 +24,7 @@ public enum PageTweakStep: Equatable, Sendable {
   case font(String)
 
   public static let verbs: Set<String> = ["hide", "style", "zoom", "dark", "font"]
-  /// What `style` may set: colour, font, size, width, spacing, display, and nothing that loads anything.
+  /// What `style` may set: color, font, size, width, spacing, display, and nothing that loads anything.
   public static let styleProperties: Set<String> = [
     "color", "background-color", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing",
     "text-align", "text-decoration", "text-transform", "width", "max-width", "min-width", "height", "max-height", "min-height",
@@ -184,7 +184,7 @@ public enum PageTweakCheck {
     let v = s.trimmingCharacters(in: .whitespaces).lowercased()
     guard !v.isEmpty, v.count <= 60, v.range(of: "^[a-z0-9#%.,() \\-\"']+$", options: .regularExpression) != nil else { return false }
     if prop == "display" { return ["none", "block", "inline", "inline-block", "flex", "inline-flex", "grid", "contents"].contains(v) }
-    // Functions: colours and arithmetic only.
+    // Functions: colors and arithmetic only.
     if v.contains("(") {
       let allowed = ["rgb(", "rgba(", "hsl(", "hsla(", "calc(", "min(", "max(", "clamp("]
       var rest = v

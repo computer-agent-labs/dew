@@ -210,7 +210,7 @@ final class SiteSearchPreferences: NSView {
   /// `sheetBody`, in AppKit. `VStack(spacing: 16)`: "Your keywords" (`SettingsGroup`: its label, 8 pt, the card, 8 pt, the
   /// footer), the card's keyword rows in a scroll view as tall as they are up to `keywordsMaxHeight` (150 pt), a hairline,
   /// the add row; then "Built in", 8 pt, and one card to the sheet's bottom: the compact find field with the row padding
-  /// (14 × 10 pt), a hairline, and the groups scrolling under it (each a 12 pt grey label, 12 pt over it and 4 pt under,
+  /// (14 × 10 pt), a hairline, and the groups scrolling under it (each a 12 pt gray label, 12 pt over it and 4 pt under,
   /// then its rows with hairlines; 12 pt under the last), its last 24 pt fading.
   final class SheetBody: NSView {
     static let keywordsMaxHeight: CGFloat = 150
@@ -611,7 +611,7 @@ final class SiteSearchPreferences: NSView {
     }
   }
 
-  /// A row's button (`SettingsButton`, `.simple(.secondary, slim: true)`): its title in 13 pt, the secondary colour at
+  /// A row's button (`SettingsButton`, `.simple(.secondary, slim: true)`): its title in 13 pt, the secondary color at
   /// 30 %, 20 % hovered; disabled at half opacity with no hover fill and no press. "Add" and "Turn all on".
   final class RowButton: StandardButton {
     private let label = Label(labelWithString: "")
@@ -661,7 +661,7 @@ final class SiteSearchPreferences: NSView {
     override func mouseUp(with event: NSEvent) { if isEnabled { super.mouseUp(with: event) } }
   }
 
-  /// The row that adds one: the keyword and address fields and "Add" (greyed until both are filled); a keyword that
+  /// The row that adds one: the keyword and address fields and "Add" (grayed until both are filled); a keyword that
   /// can't be added says why under them, until it's edited. ↩ adds; clicking away from a half-typed keyword doesn't.
   final class AddRow: NSView {
     private let settings: CommandSettingsStore
@@ -697,7 +697,7 @@ final class SiteSearchPreferences: NSView {
       !keyword.value.trimmingCharacters(in: .whitespaces).isEmpty && !address.value.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
-    /// Greyed until both fields are filled.
+    /// Grayed until both fields are filled.
     private func refreshButton() { add.enable(canAdd) }
 
     /// `.onChange(of: keyword / address) { problem = nil }`.
@@ -859,10 +859,10 @@ final class SiteSearchPreferences: NSView {
       chip.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
       chipLabel.textColor = ink
       chipLabel.frame = CGRect(x: chipRect.minX + 8 - 2, y: chipRect.midY - c.height / 2, width: c.width, height: c.height)
-      // The switch, centred on the row.
+      // The switch, centered on the row.
       let sw = toggle.intrinsicContentSize
       toggle.frame = CGRect(x: inner.maxX - sw.width, y: (bounds.height - sw.height) / 2, width: sw.width, height: sw.height)
-      // `SettingsRowText`: the title, and 3 pt under it the subtitle (grey).
+      // `SettingsRowText`: the title, and 3 pt under it the subtitle (gray).
       let t = title.intrinsicContentSize
       let sh = subtitleHeight(bounds.width)
       let textHeight = ceil(t.height) + (subtitle.isHidden ? 0 : 3 + sh)
@@ -1035,7 +1035,7 @@ final class SiteSearchPreferences: NSView {
     }
   }
 
-  /// The line under a keyword row (`SiteSearchNote`): what it replaces (grey), or why it can't be saved (the alert sign,
+  /// The line under a keyword row (`SiteSearchNote`): what it replaces (gray), or why it can't be saved (the alert sign,
   /// 4 pt, the reason in primary); 11 pt.
   final class Note: NSView {
     private let sign = StillLayer()
@@ -1106,7 +1106,7 @@ final class SiteSearchPreferences: NSView {
   }
 }
 
-/// A symbol in a `.buttonStyle(.dewPlain)` button, in the secondary colour (13 pt, the row's body font), the pointing hand
+/// A symbol in a `.buttonStyle(.dewPlain)` button, in the secondary color (13 pt, the row's body font), the pointing hand
 /// over it.
 @MainActor
 final class PlainGlyph: NSView {

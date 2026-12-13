@@ -160,7 +160,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.flatOptions.first?.id, "Search|query")
     XCTAssertEqual(model.flatOptions.first?.title, "tes")
     XCTAssertEqual(model.flatOptions.first?.action, .search(query: "tes"))
-    XCTAssertEqual(model.ghostText.completion, "", "no grey completion on the typed Search row")
+    XCTAssertEqual(model.ghostText.completion, "", "no gray completion on the typed Search row")
     XCTAssertFalse(model.autoCompleteSuggestions.contains("test"), "search suggestions stay out of inline autocomplete")
 
     // Up to two deduplicated suggestions sit right under the top rows (Search + Ask Dew), ahead of other groups,
@@ -384,7 +384,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertNil(model.filter)
   }
 
-  /// Tab on the empty bar lists every command; with text typed it moves the highlight or accepts the grey text.
+  /// Tab on the empty bar lists every command; with text typed it moves the highlight or accepts the gray text.
   func testTabOnTheEmptyBarListsCommands() {
     let model = makeModel()
     XCTAssertEqual(model.modeEntryCount, 0)
@@ -411,7 +411,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(typing.handleTab())
     XCTAssertEqual(typing.filter, .app(id: "github", name: "GitHub"))
     XCTAssertEqual(typing.modeEntryCount, 1, "and on Tab into an app's places")
-    // Nothing to go to: Tab moves the highlight or accepts the grey text, as before.
+    // Nothing to go to: Tab moves the highlight or accepts the gray text, as before.
     let plain = makeModel()
     plain.searchText = "zzqx"
     XCTAssertNil(plain.tabTargetIndex)
@@ -501,7 +501,7 @@ final class LazySearchModelTests: XCTestCase {
     model.setAutocompleteSuggestion("page two publishing")
     XCTAssertEqual(top(model), ["jump", "search", "dewAgent"])
     XCTAssertTrue(isJump(model.selectedOption, to: page.id), "\(String(describing: model.selectedOption))")
-    XCTAssertEqual(model.ghostText.completion, "", "no grey completion after what's typed")
+    XCTAssertEqual(model.ghostText.completion, "", "no gray completion after what's typed")
     XCTAssertEqual(model.flatOptions.filter { if case .historyItem(_, page.id?, _) = $0.action { return true }; return false }.count, 1)
     model.choose(at: model.highlightedIndex)
     XCTAssertEqual(lastAction, "goToTab(\(page.id))")
@@ -822,7 +822,7 @@ final class LazySearchModelTests: XCTestCase {
     }
   }
 
-  /// "sop" with sophie.com highlighted: Tab fills in sophie.com (the grey completion), as it always did; a row further
+  /// "sop" with sophie.com highlighted: Tab fills in sophie.com (the gray completion), as it always did; a row further
   /// down with a Site Search never takes Tab, so Tab still completes everywhere.
   func testTabCompletesAWebsiteWithNoSearchOfItsOwn() {
     context.history.append(HistoryEntry(url: URL(string: "https://sophie.com/")!, lastVisitTitle: "Sophie", visitScore: 900, lastVisit: Date()))
@@ -837,7 +837,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertNotNil(model.siteSearch(forPage: model.flatOptions[shop]), "the other site has a search of its own")
     model.highlightedIndex = sophie
     XCTAssertNil(model.tabTargetIndex, "no tab key anywhere: the highlighted row has no search, and Tab acts on it alone")
-    XCTAssertFalse(model.handleTab(), "the field takes Tab: it accepts the grey completion")
+    XCTAssertFalse(model.handleTab(), "the field takes Tab: it accepts the gray completion")
     XCTAssertNil(model.siteSearch)
     XCTAssertEqual(model.ghostText.completion, "hie.com/")
     model.acceptGhostCompletion()
@@ -870,7 +870,7 @@ final class LazySearchModelTests: XCTestCase {
     }
     model.searchText = "notes.quietsite.net/"
     model.highlightedIndex = try XCTUnwrap(model.flatOptions.firstIndex { $0.title == "Intro" })
-    XCTAssertEqual(model.ghostText.completion, "Guide/Intro.html", "the grey path in the address's own case")
+    XCTAssertEqual(model.ghostText.completion, "Guide/Intro.html", "the gray path in the address's own case")
     try tab("notes.quietsite.net")
     XCTAssertEqual(model.searchText, "notes.quietsite.net/Guide/", "a folder at a time, its case kept")
     model.searchText = "files.quietsite.net/"
@@ -920,7 +920,7 @@ final class LazySearchModelTests: XCTestCase {
     model.searchText = "localhost:4000/admin/"
     XCTAssertFalse(model.flatOptions.contains { $0.title == "Users" }, "not under another port")
     // The page highlighted once: Tab a folder at a time, then the file (no "/" after it). The page stays listed and
-    // highlighted after each Tab, its next grey piece showing, with no arrow keys in between.
+    // highlighted after each Tab, its next gray piece showing, with no arrow keys in between.
     model.searchText = "notes.quietsite.net/"
     model.highlightedIndex = try XCTUnwrap(model.flatOptions.firstIndex { $0.title == "Intro" })
     for (filled, grey) in [("notes.quietsite.net/Guide/", "Intro.html"), ("notes.quietsite.net/Guide/Intro.html", "")] {
@@ -944,7 +944,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.selectedOption?.title, "Getting started", "still highlighted after the Tab")
   }
 
-  /// Highlighting a search suggestion row shows its grey suffix, and Tab fills it into the field to keep typing
+  /// Highlighting a search suggestion row shows its gray suffix, and Tab fills it into the field to keep typing
   /// (without appending a trailing "/" even when the query looks like a domain).
   func testTabFillsInASearchSuggestion() async throws {
     context.history.append(HistoryEntry(url: URL(string: "https://bestpizza.example.com/menu")!, lastVisitTitle: "best pizza menu",
@@ -2180,7 +2180,7 @@ final class LazySearchModelTests: XCTestCase {
     model.searchText = "sw"
     model.searchText = "swi"
     await model.suggestionsArrived()
-    XCTAssertEqual(client.queries.value, ["swi"], "the first request was cancelled by the next keystroke")
+    XCTAssertEqual(client.queries.value, ["swi"], "the first request was canceled by the next keystroke")
     XCTAssertEqual(model.searchSuggestions, ["swi suggestion"])
     XCTAssertFalse(model.autoCompleteSuggestions.contains("swi suggestion"), "inline autocomplete is domains only")
     XCTAssertEqual(searchRow(model)?.title, "swi")
@@ -2249,7 +2249,7 @@ final class LazySearchModelTests: XCTestCase {
       ("⌘⌫, the caret after typed text", false, false, 5, 0, false, .field),
       ("⌘⌫, all of it selected", false, false, 0, 5, false, .field),
       ("⌘⌫, a word selected mid-line", false, false, 2, 3, false, .field),
-      ("⌘⌫, typed text and the grey completion's rest selected", false, false, 3, 7, true, .field),
+      ("⌘⌫, typed text and the gray completion's rest selected", false, false, 3, 7, true, .field),
       ("⌥⌘⌫, an empty field", true, false, 0, 0, false, .row),
       ("⌥⌘⌫, the caret after typed text", true, false, 5, 0, false, .row),
       ("⌥⌘⌫, all of it selected", true, false, 0, 5, false, .row),

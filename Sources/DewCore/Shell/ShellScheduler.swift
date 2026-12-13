@@ -8,7 +8,7 @@ import Foundation
 // `cancel()` would make the action run immediately instead of suppressing it.
 //
 // Every delayed action here goes through `ShellScheduler`: `ClockScheduler` for the app (sleeps on
-// an injected `Clock`, and a cancelled sleep returns without running the action) and
+// an injected `Clock`, and a canceled sleep returns without running the action) and
 // `ManualScheduler` for tests/previews (virtual time advanced explicitly, no real sleeping).
 
 /// Cancellable handle for an action scheduled on a `ShellScheduler`.
@@ -31,7 +31,7 @@ public final class ScheduledWork {
     handler?()
   }
 
-  /// The work ran: drops the cancel handler (and what it holds) without marking it cancelled.
+  /// The work ran: drops the cancel handler (and what it holds) without marking it canceled.
   func finish() {
     onCancel = nil
   }
@@ -50,7 +50,7 @@ extension ScheduledWork {
   /// before-waiting and exit, after CA's own at 2,000,000 (as observed, not a documented guarantee; the same as
   /// `AppState.syncEngineVisibilityAfterCommit`). The commit carrying what was changed before the call goes out first.
   /// The run loop is woken after the action, so what it changed is drawn on the next pass, not after the next event.
-  /// Cancelling before it fires removes the observer: the action never runs.
+  /// Canceling before it fires removes the observer: the action never runs.
   public static func afterCommit(_ action: @escaping @MainActor () -> Void) -> ScheduledWork {
     let work = ScheduledWork()
     let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
@@ -71,7 +71,7 @@ extension ScheduledWork {
 /// Runs main-actor actions after a delay. Injected into shell state objects so tests are deterministic.
 @MainActor
 public protocol ShellScheduler: AnyObject {
-  /// Schedules `action` to run once after `delay`. Cancelling the returned handle before it fires
+  /// Schedules `action` to run once after `delay`. Canceling the returned handle before it fires
   /// guarantees the action never runs.
   @discardableResult
   func schedule(after delay: Duration, _ action: @escaping @MainActor () -> Void) -> ScheduledWork
@@ -79,7 +79,7 @@ public protocol ShellScheduler: AnyObject {
 
 /// Production scheduler: sleeps on an injected `Clock` inside a main-actor `Task`.
 ///
-/// Cancellation is honoured: a cancelled sleep throws `CancellationError`, which returns without
+/// Cancellation is honored: a canceled sleep throws `CancellationError`, which returns without
 /// running the action.
 @MainActor
 public final class ClockScheduler: ShellScheduler {
@@ -96,7 +96,7 @@ public final class ClockScheduler: ShellScheduler {
       do {
         try await clock.sleep(for: delay)
       } catch {
-        // CancellationError: the work was cancelled; do NOT run the action.
+        // CancellationError: the work was canceled; do NOT run the action.
         return
       }
       // `cancel()` may land after the sleep finished but before this continuation ran.
@@ -126,7 +126,7 @@ public final class ManualScheduler: ShellScheduler {
 
   public init() {}
 
-  /// Number of scheduled actions that are neither cancelled nor run yet.
+  /// Number of scheduled actions that are neither canceled nor run yet.
   public var pendingCount: Int {
     entries.filter { !$0.work.isCancelled }.count
   }

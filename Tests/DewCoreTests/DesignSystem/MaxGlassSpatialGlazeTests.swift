@@ -5,8 +5,8 @@ import simd
 import XCTest
 @testable import DewCore
 
-/// Colour set `c3`'s desktop picture, glazed by Core Image (`MaxGlassWallpaper.glaze`, `MaxGlassSpatial.Picture`): a
-/// solid colour lands on its CPU stand-in (`flat`), including colours whose light cubes step past 0…1 (the encoding
+/// Color set `c3`'s desktop picture, glazed by Core Image (`MaxGlassWallpaper.glaze`, `MaxGlassSpatial.Picture`): a
+/// solid color lands on its CPU stand-in (`flat`), including colors whose light cubes step past 0…1 (the encoding
 /// that keeps Core Image's cube clamp out); a step keeps the sharp core and the wide tail where the fit put them; the
 /// non-key look is `c2`'s byte for byte; the app renderer's half-float steps draw as Core Image's default.
 /// Runs with `make test` (and the lab's `make test GLASS=lab`).
@@ -15,7 +15,7 @@ final class MaxGlassSpatialGlazeTests: XCTestCase {
   /// The app's renderer (`MaxGlassWallpaper.makeContext`), one per test.
   private lazy var renderer = MaxGlassWallpaper.makeContext(for: space)
 
-  /// Solid colours: greys, near-white and saturated ones. In light, near-white, yellow, blue, red and green take a
+  /// Solid colors: grays, near-white and saturated ones. In light, near-white, yellow, blue, red and green take a
   /// cube past 0…1 before the mix (checked below), where a clamp would move them 20-66 of 255.
   private let solids: [SIMD3<UInt8>] = [[250, 250, 250], [255, 255, 255], [250, 220, 40], [255, 230, 0], [255, 255, 0],
                                         [20, 60, 230], [0, 40, 255], [230, 30, 30], [40, 200, 90], [128, 128, 128],
@@ -65,7 +65,7 @@ final class MaxGlassSpatialGlazeTests: XCTestCase {
 
   // MARK: Tests
 
-  /// A blurred solid is the same solid, so the glazed picture is the cubes' flat colour (`flat`, the stand-in a solid
+  /// A blurred solid is the same solid, so the glazed picture is the cubes' flat color (`flat`, the stand-in a solid
   /// desktop shows while it glazes) within 2 of 255, in dark (one cube after the mix) and light (a cube per blur).
   func testASolidColourGlazesToItsFlatColour() throws {
     var pastTheCube = 0
@@ -86,11 +86,11 @@ final class MaxGlassSpatialGlazeTests: XCTestCase {
         if !dark, cubed.contains(where: { simd_reduce_min($0) < 0 || simd_reduce_max($0) > 1 }) { pastTheCube += 1 }
       }
     }
-    // The light colours that leave 0…1 inside a cube are what the encoding is for: a clamp there would show.
+    // The light colors that leave 0…1 inside a cube are what the encoding is for: a clamp there would show.
     XCTAssertGreaterThanOrEqual(pastTheCube, 6)
   }
 
-  /// A step from one colour to another: the glazed profile across it follows the fit's two blurs (the core σ to the
+  /// A step from one color to another: the glazed profile across it follows the fit's two blurs (the core σ to the
   /// near side, the tail σ at its weight), within 8 of 255; the two blurs swapped would be 20 or more off somewhere.
   func testAStepKeepsTheCoreAndTheTail() throws {
     let width = 512, a: SIMD3<UInt8> = [30, 60, 90], b: SIMD3<UInt8> = [230, 200, 170]
@@ -100,7 +100,7 @@ final class MaxGlassSpatialGlazeTests: XCTestCase {
     for dark in [true, false] {
       let look = picture(dark: dark)
       let sigmas = look.sigmas.map { $0 * Double(MaxGlassWallpaper.resolution) }
-      // The fit's picture at `d` px from the step (a pixel's centre), with the blurs' widths `s`.
+      // The fit's picture at `d` px from the step (a pixel's center), with the blurs' widths `s`.
       func model(_ d: Double, _ s: [Double]) -> SIMD3<Double> {
         let blurred = s.map { lo + (hi - lo) * (0.5 * (1 + erf(d / ($0 * 2.0.squareRoot())))) }
         let w = look.weight

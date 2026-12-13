@@ -409,7 +409,7 @@ extension Commands {
         CommandRow(title: "Privacy policy", icon: .symbol("newspaper"), category: .settingsPrivacy, keywords: "settings", priority: .low)
       }) { inv in inv.context.createTab(url: DewURLs.privacyPolicy, options: TabOpenOptions()) },
 
-      // Dew's Acknowledgements page (`dew://acknowledgements`): the licences of what ships with Dew, and the currency
+      // Dew's Acknowledgements page (`dew://acknowledgements`): the licenses of what ships with Dew, and the currency
       // rates' sources. Also in the Dew menu, under About Dew.
       CommandDefinition(.openAcknowledgements, fixedRow: {
         CommandRow(title: "Acknowledgements", icon: .symbol("text.page"), category: .settingsPrivacy,

@@ -12,7 +12,7 @@ import Foundation
 ///   with a rubber band's resistance.
 /// - Lift: a flick (`flickSpeed` or faster) goes to the next workspace in its direction; a slower lift goes to where the
 ///   column would coast (its place plus its speed times `projection`), rounded: a slow short drag goes back.
-/// - Chains: a swipe caught on its way to a neighbour switches to it at once (`rebase`, nothing moves on screen), and a
+/// - Chains: a swipe caught on its way to a neighbor switches to it at once (`rebase`, nothing moves on screen), and a
 ///   flick the same way goes one further, so quick swipes keep going, one workspace each; a swipe back returns.
 /// - Settling: a critically damped spring from the lift's speed to the target, at `slowSmooth`'s designed response
 ///   played at the app's length (`Motion.response`, design rule M1). It always finishes (`step`); it's stepped per
@@ -220,7 +220,7 @@ public struct WorkspaceSwipeTracker: Equatable, Sendable {
     move(by: (gesture.netX - gesture.firstX) / pitch, at: time)
   }
 
-  /// A caught swipe that was going to a neighbour switches to it now: the column's place is measured from the new
+  /// A caught swipe that was going to a neighbor switches to it now: the column's place is measured from the new
   /// workspace from here on, so it doesn't move on screen, and a flick the same way goes one further. `step` is −1
   /// for the next workspace, +1 for the previous one.
   public mutating func rebase(onto step: Int, hasPrevious: Bool, hasNext: Bool, at time: TimeInterval) {

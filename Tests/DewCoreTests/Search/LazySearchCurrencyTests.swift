@@ -101,9 +101,9 @@ final class LazySearchCurrencyTests: XCTestCase {
     let text = LazySearchLocalAnswer.creditText(shown.credit ?? "", links: shown.creditLinks)
     XCTAssertEqual(String(text.characters), shown.credit)
     XCTAssertFalse(text.runs.contains { $0.link != nil || $0.inlinePresentationIntent != nil }, "no link, emphasis or code")
-    let licence = LazySearchLocalAnswer.CreditLink(words: "the licence", url: URL(string: "https://example.com/l")!)
-    let linked = LazySearchLocalAnswer.creditText("The licence's words: see the licence.", links: [licence])
-    XCTAssertEqual(linked.runs.compactMap { $0.link == nil ? nil : String(linked[$0.range].characters) }, ["the licence"],
+    let licence = LazySearchLocalAnswer.CreditLink(words: "the license", url: URL(string: "https://example.com/l")!)
+    let linked = LazySearchLocalAnswer.creditText("The license's words: see the license.", links: [licence])
+    XCTAssertEqual(linked.runs.compactMap { $0.link == nil ? nil : String(linked[$0.range].characters) }, ["the license"],
                    "the app's link on its own words, the last place they appear")
   }
 

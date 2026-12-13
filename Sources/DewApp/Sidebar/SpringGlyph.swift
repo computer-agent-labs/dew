@@ -2,15 +2,15 @@ import AppKit
 import DewCore
 import QuartzCore
 
-/// A glyph drawn the way the All workspaces box is, in Core Graphics: one colour, every part cut 1 pt clear of the
+/// A glyph drawn the way the All workspaces box is, in Core Graphics: one color, every part cut 1 pt clear of the
 /// parts behind it (its halo erases what's under it), and on `open` the parts spring out one after another, then settle
 /// back together. Dew's own workspaces' tiles draw theirs with it (`SpecialWorkspaceGlyph`).
 ///
 /// Each part moves on its own spring (the maths of `spring(duration:bounce:)`). The parts can't be layers moved by Core
 /// Animation: a part cuts through the parts behind it as it moves (`destinationOut`), fades on its spring, and a
 /// weave's threads change shape. So the picture is drawn each frame of its host view's display link while a part moves,
-/// once when still, into a bitmap that masks a layer filled with the ink (the colour changes without a redraw, at its
-/// own colour space). The springs run on the display's clock.
+/// once when still, into a bitmap that masks a layer filled with the ink (the color changes without a redraw, at its
+/// own color space). The springs run on the display's clock.
 @MainActor
 final class SpringGlyph {
   /// The glyph's square (its frame is `size` × `size`): the ink, masked by the drawing.
@@ -302,7 +302,7 @@ struct SpringGlyphPart {
   var body: [CGPath]
   /// Cut through the part (they show what's behind the glyph, not the parts behind it).
   var holes: [CGPath] = []
-  /// Rounds the part's corners by this much (a stroke of the part's own colour).
+  /// Rounds the part's corners by this much (a stroke of the part's own color).
   var round: CGFloat = 0
   /// Erases its shape from the parts behind it instead of drawing.
   var cut = false
@@ -508,7 +508,7 @@ enum GlyphShape {
             about: pivot ?? CGPoint(x: x + w / 2, y: y + h / 2))
   }
 
-  /// A rounded rectangle by its centre.
+  /// A rounded rectangle by its center.
   static func centred(_ cx: CGFloat, _ cy: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat, rotated degrees: CGFloat = 0) -> CGPath {
     rect(cx - w / 2, cy - h / 2, w, h, r, rotated: degrees)
   }

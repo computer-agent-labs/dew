@@ -1,5 +1,5 @@
 // Native scroll input per window (wheel, trackpad gesture and momentum), recorded as events pass through
-// -[DewEngineApplication sendEvent:]. The page's top colour is only sampled once a window's scrolling has settled: a fling into
+// -[DewEngineApplication sendEvent:]. The page's top color is only sampled once a window's scrolling has settled: a fling into
 // the page's top rubber-bands, showing the page's background above it while the page already reports offset 0.
 #pragma once
 

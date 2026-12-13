@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 import DewCore
 
-/// Max glass's reading of the desktop (`MaxGlassDesktop.resolve`): only a solid colour or one still picture
+/// Max glass's reading of the desktop (`MaxGlassDesktop.resolve`): only a solid color or one still picture
 /// becomes wallpaper glass, and everything else falls back to live glass, never to a wrong picture (a solid
 /// Electric Blue desktop once showed as macOS's stock coast photo). Runs with `make test` (and the lab's `make test GLASS=lab`).
 final class MaxGlassDesktopTests: XCTestCase {
@@ -133,7 +133,7 @@ final class MaxGlassDesktopTests: XCTestCase {
     XCTAssertEqual(resolve(store, space: space, existing: [blue, yellow]), .unreadable("com.apple.wallpaper.choice.aerials"))
   }
 
-  /// A real Mac: its current Space still holds a violet custom colour from 2024, the screen's Electric Blue is from
+  /// A real Mac: its current Space still holds a violet custom color from 2024, the screen's Electric Blue is from
   /// 2025, and Electric Blue is what its desktop shows.
   func testTheNewestSettingWinsOverAnOlderSpaceColour() {
     let old = Date(timeIntervalSince1970: 1_731_933_812), newer = Date(timeIntervalSince1970: 1_755_763_998)

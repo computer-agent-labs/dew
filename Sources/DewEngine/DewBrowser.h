@@ -21,7 +21,7 @@ NS_SWIFT_UI_ACTOR
 @protocol DewBrowserDelegate <NSObject>
 - (void)browser:(DewBrowser*)browser didChangeState:(DewStateFields)fields;
 - (void)browserDidStartMainDocument:(DewBrowser*)browser;
-/// A main-frame navigation was cancelled before it committed (ERR_ABORTED: stopped, replaced by another navigation, or a
+/// A main-frame navigation was canceled before it committed (ERR_ABORTED: stopped, replaced by another navigation, or a
 /// download). Not an error for the page: nothing is shown for it.
 - (void)browserDidCancelMainFrameNavigation:(DewBrowser*)browser;
 - (void)browser:(DewBrowser*)browser didUpdateFavicon:(nullable NSImage*)image;
@@ -74,11 +74,11 @@ NS_SWIFT_UI_ACTOR
 - (void)browserPageWidthFitMotionEnded:(DewBrowser*)browser;
 /// Chromium released temporary fit at navigation or in response to another zoom.
 - (void)browser:(DewBrowser*)browser didEndPageWidthFitForManualZoom:(BOOL)manualZoom;
-/// A device chooser (Chromium patch 0018); unimplemented → cancelled.
+/// A device chooser (Chromium patch 0018); unimplemented → canceled.
 - (void)browser:(DewBrowser*)browser requestsDeviceChooser:(DewDeviceChooserRequest*)request;
 /// A question about files (Chromium patch 0018); unimplemented → dismissed.
 - (void)browser:(DewBrowser*)browser asksSiteQuestion:(DewSiteQuestion*)question;
-/// A passkey request that needs the person (Chromium patch 0029); unimplemented → cancelled.
+/// A passkey request that needs the person (Chromium patch 0029); unimplemented → canceled.
 - (void)browser:(DewBrowser*)browser requestsPasskey:(DewPasskeyRequest*)request;
 /// FedCM's account chooser for this page doesn't fit whole in it and asks for the page to be `width` points wide
 /// (Chromium patch 0059). YES: the app widens it, and the chooser waits hidden until it fits; NO (or
@@ -165,7 +165,7 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, nullable) NSColor* pageTopColor;
 /// The same capture measured column by column (the unified top bar's band); nil until measured.
 @property(nonatomic, readonly, nullable) DewTopEdge* topEdge;
-/// A painted top capture of the current document has been analysed.
+/// A painted top capture of the current document has been analyzed.
 @property(nonatomic, readonly) BOOL topEdgeSampled;
 /// The committed main document's URL (from its load start; `url` can already show a pending navigation).
 @property(nonatomic, readonly, copy, nullable) NSURL* documentURL;
@@ -175,18 +175,18 @@ NS_SWIFT_UI_ACTOR
 /// The page the accepted top measurement was captured on (the main frame's committed URL then, same-document
 /// navigations included); nil when unknown.
 @property(nonatomic, readonly, copy, nullable) NSURL* topEdgePageURL;
-/// Bumped by every accepted top measurement (not by colour reports from the page).
+/// Bumped by every accepted top measurement (not by color reports from the page).
 @property(nonatomic, readonly) NSUInteger topEdgeSampleSerial;
-/// The page's top / theme / background colours when the last measurement was accepted (no background when it was the
+/// The page's top / theme / background colors when the last measurement was accepted (no background when it was the
 /// default canvas).
 @property(nonatomic, readonly, nullable) NSColor* topEdgeSampleTopColor;
 @property(nonatomic, readonly, nullable) NSColor* topEdgeSampleThemeColor;
 @property(nonatomic, readonly, nullable) NSColor* topEdgeSampleBackgroundColor;
-/// The page is scrolled away from its top: its top colour (sampled only at the top of the document) isn't measured.
+/// The page is scrolled away from its top: its top color (sampled only at the top of the document) isn't measured.
 @property(nonatomic, readonly) BOOL pageScrolledFromTop;
 /// Scrolls of the page that ended (the renderer's settle report), counted; `DewStateFieldScroll` when it grows.
 @property(nonatomic, readonly) NSUInteger scrollSettles;
-/// Scrolled from the top: the colour under the top bar, from the page's layout (nil: unknown, or `underBarShowsTop`).
+/// Scrolled from the top: the color under the top bar, from the page's layout (nil: unknown, or `underBarShowsTop`).
 @property(nonatomic, readonly, nullable) NSColor* underBarColor;
 /// Scrolled from the top, what was under the top bar at the top is under it again (a header still in view, a sticky one).
 @property(nonatomic, readonly) BOOL underBarShowsTop;
@@ -200,7 +200,7 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL policyIsBackForward;
 /// The accepted top capture saw only the window's default background while the page was loading.
 @property(nonatomic, readonly) BOOL topEdgeIsProvisional;
-/// The page's background colour (body / root, else the default canvas colour).
+/// The page's background color (body / root, else the default canvas color).
 @property(nonatomic, readonly, nullable) NSColor* pageBackgroundColor;
 @property(nonatomic, readonly) double zoomLevel;
 @property(nonatomic, readonly) BOOL isCrashed;
@@ -442,7 +442,7 @@ NS_SWIFT_UI_ACTOR
 - (void)exitPictureInPicture;
 - (void)exitFullscreen;
 - (void)captureSnapshotWithCompletion:(void (^)(NSImage* _Nullable image))completion;
-/// The page's last picture (a JPEG, 256 px wide at most) from the top colour's captures, and the address it showed
+/// The page's last picture (a JPEG, 256 px wide at most) from the top color's captures, and the address it showed
 /// then. Kept after a crash (a crashed page shows it behind frost); nil until a capture of a painted page.
 @property(nonatomic, readonly, nullable) NSData* lastPictureData;
 @property(nonatomic, readonly, nullable) NSURL* lastPictureURL;

@@ -1226,7 +1226,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let a = try await page("a")
         var defaultPanel: ExtensionSidePanels.Session?
         try await ctx.step("a click on its action opens its default panel in the right panel (openPanelOnActionClick)") {
-          // Its service worker sets the behaviour when it starts.
+          // Its service worker sets the behavior when it starts.
           try await ctx.waitUntil("openPanelOnActionClick set", timeout: 15) { extensions.controller.sidePanelOpensOnAction(ext.id, for: a.browser) }
           extensions.togglePopup(ext.id)
           let panel = try await shownPanel("the default panel")
@@ -1541,7 +1541,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
-      // Settings › Passwords locked: Touch ID waits in the lock's own glyph (no macOS sheet); a recognised finger opens
+      // Settings › Passwords locked: Touch ID waits in the lock's own glyph (no macOS sheet); a recognized finger opens
       // the list; a failed one (Touch ID gives up) leaves Unlock, the account password in the sheet. E2E has no sensor:
       // the scripted authenticator stands in for the glyph and answers each wait (`ScriptedTouchIDAuthenticator`).
       s.test("passwords: Settings › Passwords locked waits for Touch ID in the lock, no sheet; a failed touch leaves the password",
@@ -1610,7 +1610,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
         }
 
-        try await ctx.step("a recognised finger opens the list, still no sheet") {
+        try await ctx.step("a recognized finger opens the list, still no sheet") {
           touchID.touch(recognised: true)
           _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
           ctx.expect(passwords.managerUnlocked, "the shared unlock is open")
@@ -1648,7 +1648,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           await E2EInput.click(at: NSPoint(x: unlock.midX, y: unlock.midY), in: w)
           try await ctx.waitUntil("the sheet asked", timeout: 5) { touchID.sheetReasons.count == 1 }
           await ctx.sleep(0.3)
-          ctx.expect(!passwords.managerUnlocked && !shown("passwords.row"), "a cancelled sheet keeps the lock")
+          ctx.expect(!passwords.managerUnlocked && !shown("passwords.row"), "a canceled sheet keeps the lock")
           touchID.passwordAnswer = true
           await E2EInput.click(at: NSPoint(x: unlock.midX, y: unlock.midY), in: w)
           _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
@@ -1668,7 +1668,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(touchID.sheetReasons.count, 3, "the sheet asked")
         }
 
-        try await ctx.step("the Cards lock's glyph: a recognised finger opens both lists") {
+        try await ctx.step("the Cards lock's glyph: a recognized finger opens both lists") {
           // On Cards (open) first, then the lock comes back: the wait is the Cards lock's.
           let cardsTab = try await ctx.visibleControl("autofill.section.cards", in: w, "the Cards tab")
           await E2EInput.click(at: NSPoint(x: cardsTab.midX, y: cardsTab.midY), in: w)
@@ -1861,7 +1861,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           asked = touchID.sheetReasons.count
         }
 
-        try await ctx.step("a cancelled sheet fills nothing and opens nothing") {
+        try await ctx.step("a canceled sheet fills nothing and opens nothing") {
           passwords.managerUnlock.lock()
           touchID.passwordAnswer = false
           let filled = try await fill()
@@ -1991,7 +1991,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
 
         /// The popover hangs from the icon: its card right under it (the arrow sits above the card's frame), the icon's
-        /// centre within the card's width. Window coordinates, y up.
+        /// center within the card's width. Window coordinates, y up.
         @MainActor func popoverHangsFromIcon() -> Bool {
           guard let card = E2EViewFrames.frame("extension.popover", in: w), let icon = E2EViewFrames.frame(pinnedIconID, in: w) else { return false }
           return card.maxY <= icon.minY && icon.minY - card.maxY < 24 && card.minX <= icon.midX && icon.midX <= card.maxX
@@ -2017,7 +2017,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.capture(w, "extensions-popover")
         }
 
-        /// The popup's page on screen in the frame tagged `id`: in this window, not hidden, with a size, its centre inside
+        /// The popup's page on screen in the frame tagged `id`: in this window, not hidden, with a size, its center inside
         /// that frame. A page left in the right panel's departing view shows the popover as an empty gray card.
         @MainActor func pageShown(_ handle: any BrowserHandle, in id: String) -> Bool {
           let view = handle.view
@@ -3245,7 +3245,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { system.env.modals.clickOut(keyboardShortcut: true) }
           try await ctx.waitUntil("closed", timeout: 3) { system.env.modals.modal == nil }
           try await ctx.waitUntil("the toast says it stopped", timeout: 3) {
-            app.toasts.toasts.contains { $0.id == "browserImport.done" && $0.title.contains("cancelled") }
+            app.toasts.toasts.contains { $0.id == "browserImport.done" && $0.title.contains("canceled") }
           }
           ctx.capture(w, "import-closed-while-waiting-toast")
         }
@@ -3533,7 +3533,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
             system.env.context.closeTab(tab.id, source: .commandLine, stackUndo: false, userInitiated: true, canUndo: false)
           }
           importer.dismiss()
-          // Its toasts (bottom centre) would sit over the next test's window for 2.5 s.
+          // Its toasts (bottom center) would sit over the next test's window for 2.5 s.
           for id in ["browserImport.done", "browserImport.extensions"] { system.env.context.dismissToast(id: id) }
         }
         let flow = ImportFlow(presetTypes: nil)
@@ -3744,7 +3744,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
             system.currentLazySearchModel?.searchText = query
           }
           try await ctx.waitUntil("results for the query", timeout: 3) { c.e2eCommandBarText == query && !c.e2eCommandBarResults().isEmpty }
-          await ctx.sleep(2)   // favicons from the network, then their accent colours
+          await ctx.sleep(2)   // favicons from the network, then their accent colors
           try await ctx.waitUntil("history rows match the query", timeout: 5) {
             c.e2eCommandBarResults().contains { $0.title.lowercased().contains("github") }
           }
@@ -4061,7 +4061,7 @@ extension E2EContext {
     return ok
   }
 
-  /// Centre of a page element in window coordinates (Dew page views: CSS px → points with the page zoom).
+  /// Center of a page element in window coordinates (Dew page views: CSS px → points with the page zoom).
   func pagePoint(_ selector: String, in handle: any BrowserHandle) async throws -> NSPoint {
     let r = try await js(handle, "(function(){ var e = document.querySelector(\(jsString(selector))); if (!e) return null; var b = e.getBoundingClientRect(); return {cx: b.left + b.width / 2, cy: b.top + b.height / 2}; })()")
     guard let cx = r["cx"].double, let cy = r["cy"].double else { try fail("element \(selector) not found") }

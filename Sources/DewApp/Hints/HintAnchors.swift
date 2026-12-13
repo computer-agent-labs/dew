@@ -109,7 +109,7 @@ enum HintAnchors {
          .sidebarToggle:
       key = Self.key(id)
     }
-    // A part of the sidebar is the one in the sidebar that shows: the workspace swipe keeps the neighbouring
+    // A part of the sidebar is the one in the sidebar that shows: the workspace swipe keeps the neighboring
     // workspaces' columns laid out beside it, out of sight but inside the window (their favorites' box was ringed over the
     // page).
     let column: NSRect? = switch id {

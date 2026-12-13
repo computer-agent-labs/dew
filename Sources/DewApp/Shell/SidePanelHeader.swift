@@ -10,7 +10,7 @@ enum SidePanelHeader {
   /// A header title label in `titleFont`, again at each Text size.
   static func trackTitle(_ label: NSControl) { DewType.track(label, 17, weight: .bold) }
 
-  /// The header's two rows, a ZStack's two children, the shorter centred on the taller: the title's (`titleTop` down,
+  /// The header's two rows, a ZStack's two children, the shorter centered on the taller: the title's (`titleTop` down,
   /// then its line and 5 pt) and the buttons' (5 pt over Back, on its baseline; an icon button beside the title sits 3 pt
   /// into the room under it). The header's height, and the buttons' row's and the title's tops, from the header's top.
   /// `icons`: the tallest icon button beside the title (0 with none).
@@ -23,7 +23,7 @@ enum SidePanelHeader {
   }
 
   /// The middle of `title`'s capitals (its first line's), down from the same top as `titleTop`: the line a Back, an icon
-  /// or words beside it centre on (design rule S6: one line through the middle of the words also cuts through the middle
+  /// or words beside it center on (design rule S6: one line through the middle of the words also cuts through the middle
   /// of what sits beside them).
   static func centreLine(of title: NSTextField, titleTop: CGFloat) -> CGFloat {
     titleTop + title.firstBaselineOffsetFromTop - (title.font ?? titleFont).capHeight / 2

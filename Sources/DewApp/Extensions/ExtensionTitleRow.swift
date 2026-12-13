@@ -206,7 +206,7 @@ final class ExtensionPillCluster: NSView {
   }
 }
 
-/// A pinned icon (`ExtensionIconButton`): 16 pt icon centred in a uniform 28 × 28 pt r6 toolbar plate, with neutral
+/// A pinned icon (`ExtensionIconButton`): 16 pt icon centered in a uniform 28 × 28 pt r6 toolbar plate, with neutral
 /// Settings-style hover/press/open fills (`ToolbarInk`-aware) and `ExtensionBadge` over the corner.
 @MainActor
 final class ExtensionIconButton: NSView {
@@ -582,8 +582,8 @@ extension ExtensionIconButton: AXCustomContentProvider {
 
 /// An extension's badge (chrome.action.setBadgeText) drawn like Chrome's: at most four characters, 8.5 pt semibold,
 /// monospaced digits, 2.5 pt in, at least 12 × 11 pt and at most as wide as the button from its left edge to the badge's
-/// right end (27 pt: wider text shrinks, to 60 %, rather than covering the next icon or losing characters), r3.5, in the extension's colours (drawn opaque), else a
-/// neutral one with the most contrasting text. The text is drawn here, centred by its own width and line height: an
+/// right end (27 pt: wider text shrinks, to 60 %, rather than covering the next icon or losing characters), r3.5, in the extension's colors (drawn opaque), else a
+/// neutral one with the most contrasting text. The text is drawn here, centered by its own width and line height: an
 /// `NSTextField` label set it 1.5-2 pt right of the middle (its cell's insets), which showed once the badge was no
 /// longer cut off.
 @MainActor
@@ -607,7 +607,7 @@ final class ExtensionBadge: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-  /// The room from the pinned button's left edge to the badge's right end, 5 pt past the centred 16 pt icon's, so a full
+  /// The room from the pinned button's left edge to the badge's right end, 5 pt past the centered 16 pt icon's, so a full
   /// badge, growing leftward, stays inside its button.
   static let maxWidth: CGFloat = ExtensionIconButton.width / 2 + 8 + 5
   private static let fontSize: CGFloat = 8.5
@@ -1076,7 +1076,7 @@ final class ExtensionPillOverflowList: NSView {
   }
 }
 
-/// The greyed icon of a just-installed extension (`NewExtensionGhost`, 80 % grey at 50 %) anchoring "New extension!"
+/// The grayed icon of a just-installed extension (`NewExtensionGhost`, 80 % gray at 50 %) anchoring "New extension!"
 /// under the title pill, once the top bar is on screen (0.4 s after; a floating one is held shown for it,
 /// `ExtensionsSystem.holdTopBarForPrompt`, until it's answered or gone). Not while Dew is behind another app: it would take
 /// the person's keyboard there (`PanelKeyboard`); it waits, and greets them when they come back to Dew. A click pins it
@@ -1108,8 +1108,8 @@ final class ExtensionGhost: NSView, NSPopoverDelegate {
     button.show(info, isTemporary: false)
     button.onTap = { [weak self] in self?.pinAndOpen() }
     addSubview(button)
-    // `.grayscale(0.8).opacity(0.5)`: the grey baked into its icon (no Core Image filter at rest); the rest of
-    // the ghost is grey already (its hover fill is primary at 8 %, it has no badge).
+    // `.grayscale(0.8).opacity(0.5)`: the gray baked into its icon (no Core Image filter at rest); the rest of
+    // the ghost is gray already (its hover fill is primary at 8 %, it has no badge).
     button.grayscale = 0.8
     alphaValue = 0.5
     ViewAnchors.tag(self, "extension.newGhost.\(workspaceID.uuidString).\(info.id)")
@@ -1232,7 +1232,7 @@ final class NewExtensionPopover: NSView {
   private let icon: ExtensionIcon
   private let pin: ExtensionNavButton
   private var tip: ToolTip?
-  /// The theme's colours (read by `paletteObservation`, not in `layout()`).
+  /// The theme's colors (read by `paletteObservation`, not in `layout()`).
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
 
@@ -1296,8 +1296,8 @@ final class NewExtensionPopover: NSView {
 }
 
 /// `ExtensionNavButton`: its symbol and title 4 pt apart (13 pt semibold; 12 pt bloated), full width,
-/// 8 pt in (10 bloated), r7; main / main-alt / a colour: the background on it, a step lighter hovered; cancel: secondary on
-/// the background two steps up; hollow: a 1.5 pt edge in the colour.
+/// 8 pt in (10 bloated), r7; main / main-alt / a color: the background on it, a step lighter hovered; cancel: secondary on
+/// the background two steps up; hollow: a 1.5 pt edge in the color.
 @MainActor
 final class ExtensionNavButton: NSView {
   /// The first click into a window that isn't key (or with Dew behind) presses it.
@@ -1315,7 +1315,7 @@ final class ExtensionNavButton: NSView {
   private let edge = StillShapeLayer()
   private var hovered = false
   private var tracking: NSTrackingArea?
-  /// The theme's colours (read by `paletteObservation`, not in `layout()`).
+  /// The theme's colors (read by `paletteObservation`, not in `layout()`).
   private var palette: PaletteColors
   private var paletteObservation: StateObservation?
 
@@ -1356,7 +1356,7 @@ final class ExtensionNavButton: NSView {
 
   private var pad: CGFloat { bloated ? 10 : 8 }
 
-  /// The symbol's size at the title's point size and weight (its colour doesn't change it).
+  /// The symbol's size at the title's point size and weight (its color doesn't change it).
   private var glyphSize: CGSize {
     guard let icon, let g = SymbolImages.image(icon, pointSize: bloated ? 12 : 13, weight: .semibold, color: .labelColor,
                                               appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) else { return .zero }
@@ -1606,7 +1606,7 @@ final class ExtensionSuggestionsFlipped: NSView {
 
 /// One extension of the workspace (`ExtensionSettingsTile`): its icon (18 pt) on a 48 × 32 tile of primary at 6 % (10 %
 /// hovered, easing 0.1 s; r8); its pin badge (15 pt circle, 5 pt past the bottom right corner: the accent with the pin in the
-/// background colour when pinned, else the background with a primary 18 % edge and the pin at 55 %).
+/// background color when pinned, else the background with a primary 18 % edge and the pin at 55 %).
 @MainActor
 final class ExtensionSettingsTile: NSView {
   /// The first click into a window that isn't key (or with Dew behind) presses it.
@@ -1629,7 +1629,7 @@ final class ExtensionSettingsTile: NSView {
   private var shownHovered: Bool?
   private var tracking: NSTrackingArea?
   private var tip: ToolTip?
-  /// Whether it's pinned here and the theme's colours, read by `observation` (not in `layout()`).
+  /// Whether it's pinned here and the theme's colors, read by `observation` (not in `layout()`).
   private var look = Look()
   private var observation: StateObservation?
 
@@ -1698,7 +1698,7 @@ final class ExtensionSettingsTile: NSView {
     let appearance = effectiveAppearance
     let tile = CGRect(origin: .zero, size: PinnedExtensionsSection.tile)
     plate.frame = tile
-    // Only when the hover changed: a theme switch or any other layout gives the new colour at once, as does the first.
+    // Only when the hover changed: a theme switch or any other layout gives the new color at once, as does the first.
     let hoverChanged = shownHovered.map { $0 != hovered } ?? false
     shownHovered = hovered
     LayerMotion.replace(plate, "backgroundColor", to: NSColor.labelColor.opacity(hovered ? 0.1 : 0.06).cgColor(in: appearance),
@@ -1892,7 +1892,7 @@ final class AddExtensionTile: NSView {
     let appearance = effectiveAppearance
     let tile = CGRect(origin: .zero, size: PinnedExtensionsSection.tile)
     plate.frame = tile
-    // Only when the hover changed: a theme switch or any other layout gives the new colour at once, as does the first.
+    // Only when the hover changed: a theme switch or any other layout gives the new color at once, as does the first.
     let hoverChanged = shownHovered.map { $0 != hovered } ?? false
     shownHovered = hovered
     LayerMotion.replace(plate, "backgroundColor", to: NSColor.labelColor.opacity(hovered ? 0.1 : 0.06).cgColor(in: appearance),

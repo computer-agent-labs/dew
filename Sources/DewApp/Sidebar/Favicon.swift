@@ -36,7 +36,7 @@ final class Favicon: NSView {
     }
   }
   var cornerRadius: CGFloat = 3.2 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
-  /// The open page's row, or the tab shown (`TabFaviconView.lit`): an agent thread's icon takes the label's colour.
+  /// The open page's row, or the tab shown (`TabFaviconView.lit`): an agent thread's icon takes the label's color.
   var lit = false { didSet { if lit != oldValue { observe() } } }
   private let imageLayer = StillLayer()
   private let plate = StillLayer()
@@ -44,8 +44,8 @@ final class Favicon: NSView {
   /// `.saturation(x)` on the icon (`TabRowIcon`'s 1.1 shown, 0.2 faded; 1 is none), drawn into its picture by Core Image
   /// once per picture instead of a filter on the layer: a layer filter sent every commit with the row in it through Core
   /// Image, at rest too (a panel opening hitched 7 times with the row filters, once without). A change eases as a
-  /// cross-fade between the two pictures, the same colours as the filter's eased value: saturation is a straight mix of
-  /// the picture and its grey.
+  /// cross-fade between the two pictures, the same colors as the filter's eased value: saturation is a straight mix of
+  /// the picture and its gray.
   private(set) var saturation: CGFloat = 1
   private var saturationMotion: Animation?
   /// The last picture saturated, so a layout pass with nothing new runs no Core Image.
@@ -109,7 +109,7 @@ final class Favicon: NSView {
     /// Find the Raccoon: a raccoon has this page's tab and left trash where its icon was (`TabFaviconView`'s
     /// `takenByRaccoon`, a look only): the first of its bits (`RaccoonTrash`), at the size less 3 pt.
     var trash: String?
-    /// An agent thread's chat: Dew Agent's mark: the picked app icon's, in its own colours.
+    /// An agent thread's chat: Dew Agent's mark: the picked app icon's, in its own colors.
     var thread: AgentThreadIconLook?
     var accent: NSColor?
 
@@ -187,7 +187,7 @@ final class Favicon: NSView {
     let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
     let shown = self.shown
     // Each layer property is set only when it's new: a layout with nothing new (the row laid out again around it) sends
-    // the commit no picture or colour of its.
+    // the commit no picture or color of its.
     var plateColor: CGColor?
     if let thread = shown.thread {
       // Drawn again only when something it's drawn from changed: a layout with nothing new sends no picture.
@@ -216,7 +216,7 @@ final class Favicon: NSView {
       placeImage(box, cornerRadius: cornerRadius, opacity: 1, gravity: .resize)
     } else if shown.loading {
       let symbol = SymbolImages.image("app.fill", pointSize: size, color: .labelColor, appearance: effectiveAppearance, scale: scale)
-      // Grey: no saturation to change.
+      // Gray: no saturation to change.
       setContents(symbol?.image)
       placeImage(box, cornerRadius: 0, opacity: 0.1, gravity: .resize)
     } else {
@@ -296,9 +296,9 @@ final class Favicon: NSView {
   }
 
   /// SwiftUI's `.saturation(amount)`, on the CPU (no Core Image at launch: its setup was most of the first layout's
-  /// card shadow), at the picture's own pixels: each pixel mixed with its grey (Rec. 709 luma) by `amount` on its
+  /// card shadow), at the picture's own pixels: each pixel mixed with its gray (Rec. 709 luma) by `amount` on its
   /// sRGB-encoded values, clamped. Not in linear light: measured, linear
-  /// light was up to 50 levels off the reference capture on a colourful icon, the encoded values 1.
+  /// light was up to 50 levels off the reference capture on a colorful icon, the encoded values 1.
   private static func saturate(_ picture: CGImage, by amount: CGFloat) -> CGImage? {
     let width = picture.width, height = picture.height
     guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }

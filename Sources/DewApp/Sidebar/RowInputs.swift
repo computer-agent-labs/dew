@@ -39,7 +39,7 @@ final class RowInputs {
   }
 
   /// Palette accents read only by rows that draw an accent pill, pair, drag/attach outline, rename or active dots.
-  /// Split from `Common` so Magic-mode page colour updates never wake inactive, unhovered rows.
+  /// Split from `Common` so Magic-mode page color updates never wake inactive, unhovered rows.
   struct PaletteColors: Equatable {
     var accent = NSColor.clear
     var accentAlt = NSColor.clear

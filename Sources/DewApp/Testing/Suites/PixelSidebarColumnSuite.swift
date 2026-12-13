@@ -162,7 +162,7 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
         await px.with({ px.ws.liveState.selection = [c, e] }, undo: { px.ws.liveState.selection = [] }) {
           await px.snap("page-row", "multi-selected")
         }
-        // Freed (its icon greys).
+        // Freed (its icon grays).
         await px.with({ c.liveState.isDiscarded = true }, undo: { c.liveState.isDiscarded = false }) {
           await px.snap("page-row", "freed")
         }

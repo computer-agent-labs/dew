@@ -1273,7 +1273,7 @@ final class HintEngineTests: XCTestCase {
     XCTAssertFalse(text.contains("7919"), "page numbers are never kept")
   }
 
-  // MARK: - The catalogue
+  // MARK: - The catalog
 
   func testAHintWithoutAKeyPointsAtItsControlOrStaysAway() {
     let overview = HintCatalogue.definition(.overview)!.copy
@@ -1796,7 +1796,7 @@ final class HintEngineTests: XCTestCase {
     let classic = makeStore(.classic)
     let classicNoSingle = makeStore(.classic, singleKeys: false)
 
-    // Every catalogue tip with a bound command resolves its live mapping-appropriate keycaps across Modern & Classic.
+    // Every catalog tip with a bound command resolves its live mapping-appropriate keycaps across Modern & Classic.
     let expected: [(HintID, [String], [String])] = [
       (.focus, ["f"], ["shift", "command", "f"]),
       (.overview, ["shift", "command", "a"], ["shift", "command", "a"]),

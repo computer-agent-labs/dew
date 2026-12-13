@@ -72,7 +72,7 @@ public extension PasswordStore {
   func saveOneTimeCode(_ seed: OneTimeCodeSeed?, host: String, username: String) throws {}
   func loginsWithOneTimeCodes() throws -> Set<String> { [] }
 
-  /// Saves a login, with validation: host normalised, username / password required.
+  /// Saves a login, with validation: host normalized, username / password required.
   func upsert(host rawHost: String, username: String, password: String, label: String = "") throws {
     guard let host = SiteMatching.normalizedHost(rawHost) else { throw PasswordStoreError.invalidHost }
     guard !username.isEmpty else { throw PasswordStoreError.missingUsername }

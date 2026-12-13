@@ -7,13 +7,13 @@ import DewEngine
 import UserNotifications
 
 // `prompts` with `--system-notifications` on an engine with patch 0038: sites' banners go through
-// UNUserNotificationCenter, the centre Dew's own notifications use, so usernoted doesn't refuse them once Dew has used
-// it ("You can't mix modern clients with legacy clients"). Dew's delegate (`AgentNotifications`) is the centre's and
+// UNUserNotificationCenter, the center Dew's own notifications use, so usernoted doesn't refuse them once Dew has used
+// it ("You can't mix modern clients with legacy clients"). Dew's delegate (`AgentNotifications`) is the center's and
 // shares it with Chromium's. Needs this Dew allowed by macOS for the delivery checks.
 extension SelfTestRunner {
-  /// Patch 0038 hands Chromium's notification delegate to the centre's delegate (Dew's) by selector, as it does here:
+  /// Patch 0038 hands Chromium's notification delegate to the center's delegate (Dew's) by selector, as it does here:
   /// `respondsToSelector:`, then the call: `-dew_add/removeChromiumNotificationDelegate:` must reach the shared
-  /// centre. Needs no permission from macOS, so it runs in every `prompts` run.
+  /// center. Needs no permission from macOS, so it runs in every `prompts` run.
   func notificationDelegateSelectorChecks() {
     let delegate: NSObject = AgentNotifications.shared
     let sharing = AgentNotifications.shared.sharing
@@ -67,14 +67,14 @@ extension SelfTestRunner {
     check("notifications-banner-after-un-use",
           shown && delivered.map { NotificationCenterSharing.owner(ofUserInfo: $0.request.content.userInfo) == .sites } == true,
           "delivered=\(shown) page (shown,clicks,closed,error)=\(state)")
-    // Chromium's service runs while it has a notification up (it stops when none is left), and shares the centre.
+    // Chromium's service runs while it has a notification up (it stops when none is left), and shares the center.
     check("notifications-shared-delegate",
           center.delegate === AgentNotifications.shared && AgentNotifications.shared.sharing.chromiumDelegate != nil,
-          "centre delegate is Dew's=\(center.delegate === AgentNotifications.shared) "
+          "center delegate is Dew's=\(center.delegate === AgentNotifications.shared) "
             + "Chromium's registered=\(AgentNotifications.shared.sharing.chromiumDelegate != nil)")
     await holdSiteBannerForCapture()
 
-    // A click, as macOS reports it to the centre's delegate (Dew's): it goes on to Chromium, and the page's tab comes
+    // A click, as macOS reports it to the center's delegate (Dew's): it goes on to Chromium, and the page's tab comes
     // forward.
     if let delivered, let response = Self.clickResponse(for: delivered) {
       let ownBefore = AgentNotifications.shared.lastOwnResponseForTesting
@@ -124,7 +124,7 @@ extension SelfTestRunner {
     // banner brings Dew forward, whether or not the page's click handler calls window.focus(). Finder comes forward
     // first and Dew must be in the background before the banner is posted; the run then clicks the banner itself
     // (`clickNotificationBanner`: found in Notification Center's accessibility tree, then a mouse click posted at its
-    // centre, AXPress if that can't be posted; needs Accessibility and PostEvent for this Dew, which the test Macs grant
+    // center, AXPress if that can't be posted; needs Accessibility and PostEvent for this Dew, which the test Macs grant
     // the dev id), and macOS hands the click to Dew. No banner found is ENV; a click that doesn't bring Dew forward or
     // doesn't reach the page fails.
     if ProcessInfo.processInfo.environment["SELFTEST_NOTIFICATION_REAL_CLICK"] == "1" {
@@ -166,7 +166,7 @@ extension SelfTestRunner {
       }
     }
 
-    // The page closes its banner: it leaves the centre.
+    // The page closes its banner: it leaves the center.
     _ = await eval(page.handle, "closeNote('\(title)')")
     let gone = await waitUntilAsync(6) { await Self.delivered(titled: title) == nil }
     check("notifications-site-close-removes-it", gone, "still delivered=\(!gone)")
@@ -192,7 +192,7 @@ extension SelfTestRunner {
   static let bannerSearchDepth = 14
 
   /// Clicks the banner or Notification Center entry whose accessibility label contains `text`, found in Notification
-  /// Center's own accessibility tree: a mouse click posted at the centre of its frame, as a person's (needs PostEvent),
+  /// Center's own accessibility tree: a mouse click posted at the center of its frame, as a person's (needs PostEvent),
   /// else AXPress on it. Says which ("mouse" / "AXPress"); nil when there's no such banner yet or neither worked.
   static func clickNotificationBanner(containing text: String) -> String? {
     guard let center = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first

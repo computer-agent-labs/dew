@@ -167,9 +167,9 @@ final class DewMCPTests: XCTestCase {
     var lines: [DewLine] = []
     /// Notifications the server wrote.
     var notified: [[String: Any]] = []
-    /// How the catalogue was asked for.
+    /// How the catalog was asked for.
     var ways: [DewMCPServer.CatalogueWay] = []
-    /// Runs while the catalogue is being got (a cancel arriving then).
+    /// Runs while the catalog is being got (a cancel arriving then).
     var whileGettingCatalogue: () -> Void = {}
   }
 
@@ -266,7 +266,7 @@ final class DewMCPTests: XCTestCase {
                                                             timeout: 210, client: "mcp"),
                    "marked as an agent tool's, which the app holds to what an agent may do")
     XCTAssertEqual(recorder.timeouts.first, 210, "the answer waits longer than the command")
-    XCTAssertEqual(server.finished(requestID: 1), false, "not cancelled")
+    XCTAssertEqual(server.finished(requestID: 1), false, "not canceled")
   }
 
   func testAFailedCommandIsAToolErrorWithTheAppsMessage() throws {
@@ -451,7 +451,7 @@ final class DewMCPTests: XCTestCase {
     XCTAssertEqual((recorder.notified.last?["params"] as? [String: Any])?["level"] as? String, "notice")
     let text = try XCTUnwrap((failed["content"] as? [[String: Any]])?.first?["text"] as? String)
     XCTAssertTrue(text.hasPrefix("dew: waiting for you to allow"), text)
-    XCTAssertTrue(text.hasSuffix("(exit 8)"), "a status the catalogue doesn't explain is still named: \(text)")
+    XCTAssertTrue(text.hasSuffix("(exit 8)"), "a status the catalog doesn't explain is still named: \(text)")
   }
 
   func testAWaitThatKeepsSayingSoIsSaidOnceButKeepsTheCallAlive() throws {

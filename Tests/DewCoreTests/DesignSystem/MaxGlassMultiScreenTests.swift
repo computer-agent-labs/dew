@@ -188,7 +188,7 @@ final class MaxGlassMultiScreenTests: XCTestCase {
     }
   }
 
-  /// Windows in two looks, with each display's showing desktop glazed ahead in both looks, modelled with
+  /// Windows in two looks, with each display's showing desktop glazed ahead in both looks, modeled with
   /// the real keys (desktop image and glass look; ' is the other key look). A window's "look" picture
   /// (`prewarmSpaces`) is its desktop's Mac-flipped image in the look it will have then: with a one-image desktop and a
   /// window that follows the Mac, that is its display's showing desktop in the other look, the same pair glazed ahead
@@ -246,7 +246,7 @@ final class MaxGlassMultiScreenTests: XCTestCase {
     }
   }
 
-  /// One window on display A of two goes Light → Dark → Light (Dew's theme, a Magic page colour, the
+  /// One window on display A of two goes Light → Dark → Light (Dew's theme, a Magic page color, the
   /// Mac's look), nothing else changing. Dark lets the light viewers go and drops the light signature with them, so back
   /// in Light every display, B too, is glazed again in Light (a kept signature would match, and nothing would be).
   /// Drives `prewarmScreens`' steps (`screenPlan`, `signatures(_:keeping:)`, `staleLooks`) on fixture displays.

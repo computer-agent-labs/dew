@@ -75,7 +75,7 @@ public final class ManagerUnlock {
   }
 
   /// Opens the lists: at once while the unlock is live (counted as activity), else after `authenticate`; a prompt
-  /// already in flight is shared. False when the check failed or was cancelled.
+  /// already in flight is shared. False when the check failed or was canceled.
   public func unlock(authenticate: @escaping @MainActor () async -> Bool) async -> Bool {
     if isLive {
       lastActivity = now()

@@ -36,7 +36,7 @@ final class ExtensionsSystem {
   /// Extensions' side panels in the right panel (`chrome.sidePanel`).
   let sidePanels = ExtensionSidePanels()
   private(set) var popup: PopupSession?
-  /// The docked popup that just left the right panel (back to its icon, or to the centre) while the panel slides shut:
+  /// The docked popup that just left the right panel (back to its icon, or to the center) while the panel slides shut:
   /// the side view keeps showing it, its page as a mirror (`ExtensionPageMirror`), until the slide is over
   /// (`endLeavingSide`). Nil when nothing slides (animations off).
   private(set) var leavingSide: LeavingSidePopup?
@@ -485,7 +485,7 @@ final class ExtensionsSystem {
     defer { passwordDefaultMayAsk() }
     guard let id = model.newlyInstalledID, id != previousNew else { return }
     handleNewlyInstalledDefaultCandidate(id)
-    // Its greyed icon in the title pill greets it: the top bar shows for that (the icon lets go once it's answered or gone).
+    // Its grayed icon in the title pill greets it: the top bar shows for that (the icon lets go once it's answered or gone).
     if !model.isDefault(id), let workspace = currentWorkspaceID, pillLayout(in: workspace).ghost == id { holdTopBarForPrompt(true) }
   }
 
@@ -514,7 +514,7 @@ final class ExtensionsSystem {
   }
 
   /// An extension's popup window opened as a card: the popup hanging from its icon closes, as Chrome's toolbar popup does
-  /// when another window takes the focus. A docked one stays (a panel, like Chrome's side panel), and so does one centred
+  /// when another window takes the focus. A docked one stays (a panel, like Chrome's side panel), and so does one centered
   /// in a mini-window: it's a modal of that window's list, under the new card.
   func extensionWindowDidOpen() {
     if popup?.placement == .anchored { closePopup() }
@@ -619,7 +619,7 @@ final class ExtensionsSystem {
   }
 
   /// The sizes Chromium lays the popup's page out between: hanging from its icon, at least the Workspace Settings
-  /// popover's width and within its room in the window; docked or centred, the engine's defaults (their hosts clamp it).
+  /// popover's width and within its room in the window; docked or centered, the engine's defaults (their hosts clamp it).
   private func applyPopupSizeLimits(to handle: any BrowserHandle, placement: Placement) {
     guard placement == .anchored else {
       handle.setAutoResize(minimum: CGSize(width: 25, height: 25), maximum: CGSize(width: 800, height: 600))
@@ -887,7 +887,7 @@ final class ExtensionsSystem {
   }
 
   /// An extension the user has on that an update turned off (its new permissions need their OK) is said once per launch
-  /// and version, wherever they are: its icon is greyed with a "!" only where it shows (pinned, the manager).
+  /// and version, wherever they are: its icon is grayed with a "!" only where it shows (pinned, the manager).
   private func announceNewPermissions() {
     for info in model.needingPermissionApproval {
       let key = "\(info.id)@\(info.version)"
@@ -1177,7 +1177,7 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
   func browserDidRequestClose(_ browser: any BrowserHandle) { system?.closePopup(returnToManager: true, refocusPage: true) }
 
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision {
-    // Old behaviour: links from a popup open as a Dew tab in the current workspace and the popup closes.
+    // Old behavior: links from a popup open as a Dew tab in the current workspace and the popup closes.
     guard let url, let system else { return .block }
     system.context.createTab(url: url, options: TabOpenOptions())
     system.closePopup()

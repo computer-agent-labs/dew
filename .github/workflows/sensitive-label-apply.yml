@@ -26,7 +26,7 @@ concurrency:
 jobs:
   label:
     name: Label
-    # Whatever the trigger's result: a cancelled one (a newer push replaced it) finds no PR at its commit below.
+    # Whatever the trigger's result: a canceled one (a newer push replaced it) finds no PR at its commit below.
     if: >-
       github.repository == 'computer-agent-labs/dew' &&
       (github.event_name == 'schedule' || github.event.workflow_run.event == 'pull_request')

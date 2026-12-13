@@ -27,12 +27,12 @@ public protocol CommandContext: AnyObject {
   /// Recently closed ("limbo") tabs that can still be undone, most recent first.
   var recentlyClosedTabs: [TabSummary] { get }
   func tab(_ id: UUID) -> TabSummary?
-  /// `tabs.filter { $0.workspaceID == workspaceID }` (default); apps with many tabs should avoid summarising them all.
+  /// `tabs.filter { $0.workspaceID == workspaceID }` (default); apps with many tabs should avoid summarizing them all.
   func tabs(inWorkspace workspaceID: UUID) -> [TabSummary]
   /// Visible pages of `workspaceID` in sidebar order (respecting folder order, closed folders and collapsed subpages).
   func visiblePageIDs(inWorkspace workspaceID: UUID, side: Bool) -> [UUID]
   /// The few facts command rows ask of a workspace's tabs (is there one, a clearable one, a fresh New Page), without
-  /// summarising them: `tabs(inWorkspace:)` builds a summary of every page for a yes/no, several times as the command
+  /// summarizing them: `tabs(inWorkspace:)` builds a summary of every page for a yes/no, several times as the command
   /// bar or the cheat sheet opens (shell-perf: 9 ms of ⌘T's key handler on a 492-page workspace).
   func tabFlags(inWorkspace workspaceID: UUID) -> [TabFlags]
 
@@ -289,7 +289,7 @@ public protocol CommandContext: AnyObject {
   func boolPreference(_ key: AppPreference) -> Bool
   func setBoolPreference(_ key: AppPreference, _ value: Bool)
   var colorScheme: ColorSchemeSetting { get set }
-  /// The Custom theme's colours (default: `CustomTheme.default`, unsaved).
+  /// The Custom theme's colors (default: `CustomTheme.default`, unsaved).
   var customTheme: CustomTheme { get set }
   /// Shows the theme picker over the window, switching to the Custom theme (default: nothing).
   func showThemePicker()
@@ -408,7 +408,7 @@ public protocol CommandContext: AnyObject {
   /// A modal presented from the key mini-window shows in this browser window: it comes forward and becomes key, while
   /// Dew is the active app (`ModalCenter.bringBrowserWindowForward`).
   func bringWindowForwardFromMiniWindow()
-  /// That modal was cancelled: `tabID`'s mini-window, if still open, comes back in front and key (`ModalCenter.returnToMiniWindow`).
+  /// That modal was canceled: `tabID`'s mini-window, if still open, comes back in front and key (`ModalCenter.returnToMiniWindow`).
   func returnToMiniWindow(_ tabID: UUID)
   /// The profiles (`BrowserProfile`), Personal first.
   var profiles: [BrowserProfile] { get }

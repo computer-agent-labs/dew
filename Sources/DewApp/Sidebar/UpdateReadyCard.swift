@@ -57,8 +57,8 @@ final class EmbossedCard: NSView {
     var frostFrame: CGRect
     var tint: NSColor
     /// While the New Page's own search has something typed (`TypingFrost`, `setTyping`): the page's wash
-    /// over the card's frost (the picture's colour at 75 %), so the frosted page shows under it as around it, and the tint
-    /// the picture's colour lifted over that (`NewPageSearchContrast.typingTint`) in place of `tint`.
+    /// over the card's frost (the picture's color at 75 %), so the frosted page shows under it as around it, and the tint
+    /// the picture's color lifted over that (`NewPageSearchContrast.typingTint`) in place of `tint`.
     var wash: NSColor?
     var typingTint: NSColor?
   }
@@ -278,7 +278,7 @@ final class EmbossedCard: NSView {
     typingTint.isHidden = pageGlass == nil
     layOutHalo(dark: dark)
     if let pageGlass {
-      // The page's glass: the tint over the page's frost, the opacity in the colour; the rest and
+      // The page's glass: the tint over the page's frost, the opacity in the color; the rest and
       // typing tints on layers of their own inside the glass, so they crossfade (`setTyping`).
       var host: CALayer? = layer
       if let view = glass {
@@ -312,7 +312,7 @@ final class EmbossedCard: NSView {
       view.frame = bounds
       view.cornerRadius = min(cornerRadius, bounds.height / 2)
       fill.frame = view.bounds
-      // The opacity in the colour; white over the frosted picture.
+      // The opacity in the color; white over the frosted picture.
       if frosted {
         fill.layer?.backgroundColor = NSColor.white.withAlphaComponent(EmbossedCardBackground.frostedWhite(dark: dark, stepsUp: stepsUp)).cgColor
       } else {
@@ -392,11 +392,11 @@ final class EmbossedCard: NSView {
 /// After Restart it answers in place (`UpdateCardState`, `ReadyUpdateFlow`), the same size: "Restarting…" while the
 /// feed is read and after the quit is sent, "Downloading…" while a newer build found then downloads (Dew restarts with it
 /// when it's ready), each with the accent ring that draws itself round (`WaitSpinner`) where the button was; "Couldn't
-/// download" in the failure colour with Try again (an arrow round, on the same circle) when that download failed.
+/// download" in the failure color with Try again (an arrow round, on the same circle) when that download failed.
 ///
 /// It answers Check for updates the same way, brought into sight (`UpdateCardReveal`): "Checking…" with the spinner,
-/// then "Downloading…", Update ready (its icon played again), "You're up to date" (a grey check where the button goes,
-/// gone after 5 s) or "Couldn't check" in the failure colour with Try again (gone after 5 s); its own answers show the
+/// then "Downloading…", Update ready (its icon played again), "You're up to date" (a gray check where the button goes,
+/// gone after 5 s) or "Couldn't check" in the failure color with Try again (gone after 5 s); its own answers show the
 /// icon's plain window, with no badge. The pointer over the card keeps an answer that goes by itself.
 @MainActor
 final class UpdateReadyCard: NSView {
@@ -563,7 +563,7 @@ final class UpdateReadyCard: NSView {
       chosen = (12, 9, 0.8)
     }
     DewType.track(label, chosen.size)
-    // Couldn't download or check: the failure colour (design rule K27).
+    // Couldn't download or check: the failure color (design rule K27).
     label.textColor = retries ? .alert : NSColor.labelColor.opacity(0.8)
     let ls = label.intrinsicContentSize
     icon.frame = CGRect(x: chosen.inset, y: UpdateReadyIcon.sketchTop(inRowOf: bounds.height, scale: window?.backingScaleFactor ?? 2),
@@ -609,7 +609,7 @@ final class UpdateReadyCard: NSView {
     if newWindow == nil { app.services.updateCardHovered = false }
   }
 
-  /// "You're up to date"'s mark in the button's place: a check, 12 pt bold, in the secondary colour, not a button.
+  /// "You're up to date"'s mark in the button's place: a check, 12 pt bold, in the secondary color, not a button.
   final class UpToDateCheck: NSView {
     private let mark = StillLayer()
 
@@ -648,7 +648,7 @@ final class UpdateReadyCard: NSView {
   /// on an ease in and out. With Reduce Motion or animations off it holds still, three quarters drawn (design rule M7).
   // Design exception K26: one wait for the whole wait, not a bar for the download: Sparkle's extraction and its
   // installer's preparing follow the download with no known length, so a spinner. Drawn by Dew in the accent, not the
-  // system's grey spinner, which reads as stalled.
+  // system's gray spinner, which reads as stalled.
   final class WaitSpinner: NSView {
     static let box: CGFloat = 16
     static let radius: CGFloat = 6.25
@@ -831,9 +831,9 @@ final class UpdateReadyIcon: NSView {
   private static let scale: CGFloat = 19 / 52
   static let size = CGSize(width: 52 * scale, height: 40 * scale)
 
-  /// Where its box's top goes in a row `height` tall: the box (19 × 14.6 pt) centred in the row on a whole pixel, and
+  /// Where its box's top goes in a row `height` tall: the box (19 × 14.6 pt) centered in the row on a whole pixel, and
   /// the canvas it draws in (the box and the badge's room, 54 sketch points tall) put on the box's bottom and on a
-  /// pixel of its own; the sketch's y 12 is then 14 sketch points under the canvas's top. (Centred unrounded, the
+  /// pixel of its own; the sketch's y 12 is then 14 sketch points under the canvas's top. (Centered unrounded, the
   /// drawing sat 0.08 pt low, every edge blended; measured 20 Nov.)
   static func sketchTop(inRowOf height: CGFloat, scale pixels: CGFloat) -> CGFloat {
     let boxTop = Pixel.round((height - size.height) / 2, scale: pixels)
@@ -941,7 +941,7 @@ final class UpdateReadyIcon: NSView {
       m = CATransform3DTranslate(m, -42.3, -49, 0)
       return NSValue(caTransform3D: m)
     }
-    // The badge: 0.01 until wait + 0.75, a cubic up to 1.2 (0.28 s) and back to 1 (0.17 s), about its centre (50, 16).
+    // The badge: 0.01 until wait + 0.75, a cubic up to 1.2 (0.28 s) and back to 1 (0.17 s), about its center (50, 16).
     let badgeValues: [NSValue] = (0..<count).map { k in
       let scale = Self.cubic(at(k), [(0, 0.01), (wait + 0.75, 0.01), (wait + 1.03, 1.2), (wait + 1.2, 1)])
       var m = CATransform3DMakeTranslation(50, 16, 0)
@@ -983,7 +983,7 @@ final class UpdateReadyIcon: NSView {
 
   /// Through `points` (time, value): held flat before the first move, Catmull-Rom between the moving ones. That is
   /// SwiftUI's own rule (`CubicKeyframe`'s documentation): adjacent cubic keyframes make a Catmull-Rom spline, and one after
-  /// a linear keyframe starts at that segment's end velocity (0 here, a hold); each key's velocity is its neighbours'
+  /// a linear keyframe starts at that segment's end velocity (0 here, a hold); each key's velocity is its neighbors'
   /// difference over their time apart. The last key's end velocity, which SwiftUI doesn't document, is 0 here.
   private static func cubic(_ t: Double, _ points: [(Double, Double)]) -> Double {
     guard let first = points.first, let last = points.last else { return 0 }

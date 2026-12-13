@@ -117,7 +117,7 @@ public struct TopEdgeSample: Equatable, Sendable {
   public var serial: Int
   /// The main frame's committed URL at the capture (same-document navigations included); nil if it changed meanwhile.
   public var pageURL: URL?
-  /// The page's colours when it was accepted.
+  /// The page's colors when it was accepted.
   public var colors: PageColors
 
   public init(serial: Int, pageURL: URL?, colors: PageColors) {
@@ -132,7 +132,7 @@ public struct TopEdgeSample: Equatable, Sendable {
 public enum PageUnderBar: Equatable, Sendable {
   /// What was under the bar at the page's top is there again (a header still in view, a sticky one): the top's look.
   case top
-  /// The colour of the page's backgrounds there.
+  /// The color of the page's backgrounds there.
   case color(RGBA)
 }
 
@@ -174,7 +174,7 @@ public struct BrowserState: Equatable, Sendable {
   /// The same capture measured column by column (the unified top bar's band continues it); nil until measured and when
   /// the strip wasn't measurable.
   public var pageTopEdge: PageTopEdge?
-  /// A painted top-colour capture of the current document has been analysed (a nil `pageTopColor` / `pageTopEdge` then
+  /// A painted top-colour capture of the current document has been analyzed (a nil `pageTopColor` / `pageTopEdge` then
   /// means "not uniform / not smooth" rather than "not sampled yet").
   public var topEdgeSampled: Bool = false
   /// The sampled top showed only the window's default background while the page was loading (it cleared its own and
@@ -182,11 +182,11 @@ public struct BrowserState: Equatable, Sendable {
   public var topEdgeIsProvisional: Bool = false
   /// The committed main document's URL, from its load start (`url` can already show a pending navigation).
   public var documentURL: URL?
-  /// The last accepted top measurement: which page it was captured on and the page's colours then (the look remembered
-  /// for that page). Colour reports from the page don't change it.
+  /// The last accepted top measurement: which page it was captured on and the page's colors then (the look remembered
+  /// for that page). Color reports from the page don't change it.
   public var topEdgeSample: TopEdgeSample?
-  /// The page is scrolled away from its top. The page's top colour is the top of the document (as in WebKit):
-  /// it isn't sampled meanwhile, and the colours sampled at the top stay (Magic's).
+  /// The page is scrolled away from its top. The page's top color is the top of the document (as in WebKit):
+  /// it isn't sampled meanwhile, and the colors sampled at the top stay (Magic's).
   public var pageScrolledFromTop: Bool = false
   /// Scrolls of the page that ended (the renderer's own: wheel, scrollbar, keyboard or script, of a scroller that moves
   /// the page's top), counted: a freed page's picture is taken again after one (`PageComebacks`).
@@ -194,8 +194,8 @@ public struct BrowserState: Equatable, Sendable {
   /// Scrolled from the top: what's under the top bar now (the band follows it); nil when it can't be told (an image, a
   /// gradient), or at the top.
   public var pageUnderBar: PageUnderBar?
-  /// The page's background (body / root, else the default canvas colour): the Magic
-  /// fallback after the sampled top and the theme colour.
+  /// The page's background (body / root, else the default canvas color): the Magic
+  /// fallback after the sampled top and the theme color.
   public var pageBackgroundColor: RGBA?
   /// `pageBackgroundColor` is the default canvas (the page sets no background): the top bar's band never takes it (it
   /// shows while a page loads, then the page's real top replaces it: a flash).
@@ -252,7 +252,7 @@ public struct BrowserState: Equatable, Sendable {
   public var screenShare: ScreenShareState?
   /// MIME type of the main document (e.g. "application/pdf").
   public var contentMIMEType: String?
-  /// The committed document hasn't drawn yet: a WebKit page's view stays hidden (its colour shows) until it has, so an
+  /// The committed document hasn't drawn yet: a WebKit page's view stays hidden (its color shows) until it has, so an
   /// engine switch keeps the old page on screen until then. Told with `.content`. Chromium pages draw with their commit.
   public var awaitsFirstDraw: Bool = false
   /// Preferred content size reported by the page when auto-resize is on (extension action popups opened with
@@ -1016,7 +1016,7 @@ public struct PageCapabilities: Sendable, Equatable {
   func shareInstead(_ page: BrowserID)
   /// Renders the current page to an image (thumbnails, previews, tests).
   func captureSnapshot() async -> NSImage?
-  /// The page's last picture, from the captures the engine takes anyway (the top colour's): kept after a crash, so the
+  /// The page's last picture, from the captures the engine takes anyway (the top color's): kept after a crash, so the
   /// crashed page can show behind frost. Nil when there's none.
   var lastPicture: PagePicture? { get }
   /// The page that asked for this browser, when the engine made it for one (FedCM's IdP sign-in pop-up, Chromium patch
@@ -1187,7 +1187,7 @@ public struct ExtensionOpener: Equatable, Sendable {
   /// A new main document committed, including a same-URL reload. Subframe loads and same-document URL changes
   /// must not invalidate document-bound state such as password field tokens.
   func browserDidStartMainDocument(_ browser: any BrowserHandle)
-  /// A main-frame navigation was cancelled before it committed (stopped, replaced, a download). Not an error.
+  /// A main-frame navigation was canceled before it committed (stopped, replaced, a download). Not an error.
   func browserDidCancelMainFrameNavigation(_ browser: any BrowserHandle)
   func browser(_ browser: any BrowserHandle, didUpdateFavicon image: NSImage?)
 
@@ -1229,7 +1229,7 @@ public struct ExtensionOpener: Equatable, Sendable {
   func browser(_ browser: any BrowserHandle, requestsDeviceChooser request: any DeviceChooserRequest)
   /// A question about files on the Mac (File System Access). Default: dismissed.
   func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion)
-  /// A passkey request that needs the person: a phone or a security key (Chromium patch 0029). Default: cancelled.
+  /// A passkey request that needs the person: a phone or a security key (Chromium patch 0029). Default: canceled.
   func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest)
   /// FedCM's account chooser doesn't fit whole in this page and asks for it to be `width` points wide (pending
   /// Chromium patch 0059). True: the app widens the page (the side pane grows) and the chooser waits until it fits;
@@ -1328,9 +1328,9 @@ public struct ExtensionActionState: Hashable, Sendable {
   public var title: String
   public var iconPNG: Data?
   public var badgeText: String
-  /// Nil: not set by the extension (the default badge colour).
+  /// Nil: not set by the extension (the default badge color).
   public var badgeBackground: RGBA?
-  /// Nil: not set by the extension (the colour that contrasts most with the background).
+  /// Nil: not set by the extension (the color that contrasts most with the background).
   public var badgeTextColor: RGBA?
   /// `iconPNG` is one the extension set (setIcon), not its manifest's.
   public var iconIsDynamic: Bool
@@ -1350,7 +1350,7 @@ public struct ExtensionActionState: Hashable, Sendable {
   var iconPNG: Data? { get }
   var permissions: [String] { get }
   /// A Web Store theme, which Dew doesn't install (Dew draws its own window, so a Chrome theme would change nothing):
-  /// the engine has already declined it and the store's call ended as cancelled. The app says so instead of asking.
+  /// the engine has already declined it and the store's call ended as canceled. The app says so instead of asking.
   var isDeclinedTheme: Bool { get }
   func respond(install: Bool)
 }
@@ -1508,7 +1508,7 @@ public struct ExtensionDebuggerSession: Hashable, Sendable {
   /// Called on main when an extension's action state changed: for one page (a navigation clears a page's own values),
   /// or for every page without values of their own (`nil`).
   var onActionChange: (@MainActor (_ extensionID: String, _ browser: BrowserID?) -> Void)? { get set }
-  /// Called when an extension asks to be installed (Web Store). Unset → engine default behaviour.
+  /// Called when an extension asks to be installed (Web Store). Unset → engine default behavior.
   var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)? { get set }
   /// Called when an extension asks for something Chrome confirms (permissions.request, uninstallSelf). Unset → "no".
   var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)? { get set }
@@ -1802,7 +1802,7 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant]
   @discardableResult
   func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool
-  /// Page colour scheme in every existing and future profile, including incognito.
+  /// Page color scheme in every existing and future profile, including incognito.
   func setColorScheme(_ scheme: BrowserColorScheme)
   /// Default of a content setting for every site in every profile (Preferences › Websites › Default, "Notifications
   /// from webpages: Never"). Per-site settings keep precedence; `.default` restores the engine's own default. Applied

@@ -676,7 +676,7 @@ final class AgentPermissionTests: XCTestCase {
     // The Shortcuts app's own process isn't a run.
     XCTAssertFalse(AgentIdentity.resolve(appleEventSender: 500, in: FakeTable([p(500, 1, "/System/Applications/Shortcuts.app/Contents/MacOS/Shortcuts",
                                                                                   app: app)])).sessionIsShortcutRun)
-    // Not recognised (not at its place, not Apple's): what it was before, once only.
+    // Not recognized (not at its place, not Apple's): what it was before, once only.
     let unknown = AgentIdentity.resolve(appleEventSender: 700, in: FakeTable([p(700, 1, Self.macHelper)]))
     XCTAssertEqual(unknown.key, "unknown")
     XCTAssertEqual(unknown.sessionKind, .none)

@@ -3,12 +3,12 @@ import Foundation
 // Port of the HSLuv reference implementation (hsluv.org, snapshot rev4) as shipped by
 // HSLuvSwift (github.com/hsluv/hsluv-swift, `Sources/HSLuvSwift/{Constant,Math}.swift`),
 // used for every theme computation. The maths is kept 1:1 (same constants, same gamut-bound
-// construction, same grey/black/white disambiguation) so quantised colours come out
+// construction, same grey/black/white disambiguation) so quantised colors come out
 // bit-for-bit like HSLuvSwift's. Pure value maths: nonisolated and Sendable.
 //
 // MIT License, Copyright (c) 2015 Alexei Boronine / Clay Smith (HSLuv, HSLuvSwift).
 
-/// A colour in HSLuv (HSLuvSwift `HSLuvTuple`): perceptual hue (0...360), saturation (0...100, relative to the max
+/// A color in HSLuv (HSLuvSwift `HSLuvTuple`): perceptual hue (0...360), saturation (0...100, relative to the max
 /// chroma for that hue and lightness) and CIE lightness (0...100).
 public struct HSLuvColor: Hashable, Sendable {
   public var hue: Double
@@ -21,8 +21,8 @@ public struct HSLuvColor: Hashable, Sendable {
   }
 }
 
-/// A colour in HPLuv ("pastel" HSLuv, HSLuvSwift `HPLuvTuple`): saturation is relative to the max chroma that is valid
-/// for *every* hue at that lightness, so it can exceed 100 for saturated colours.
+/// A color in HPLuv ("pastel" HSLuv, HSLuvSwift `HPLuvTuple`): saturation is relative to the max chroma that is valid
+/// for *every* hue at that lightness, so it can exceed 100 for saturated colors.
 public struct HPLuvColor: Hashable, Sendable {
   public var hue: Double
   public var pastelSaturation: Double
@@ -175,7 +175,7 @@ public enum HSLuv {
 
   static func luvToLch(_ luv: (l: Double, u: Double, v: Double)) -> (l: Double, c: Double, h: Double) {
     let c = sqrt(pow(luv.u, 2) + pow(luv.v, 2))
-    // Greys: disambiguate hue.
+    // Grays: disambiguate hue.
     guard c >= 0.00000001 else { return (luv.l, c, 0) }
     var h = atan2(luv.v, luv.u) * 360 / 2 / Double.pi
     if h < 0 { h = 360 + h }

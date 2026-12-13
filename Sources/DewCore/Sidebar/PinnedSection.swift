@@ -52,7 +52,7 @@ public enum PinnedSection {
   /// the Side section has no pinned part, a page that goes to Side lets go of its pin
   /// (`BrowserActions.unpinGoingToSide`), and a pair is pinned through its main page. With Classic sidebar on too. Not
   /// in Agents, whose pages shown beside a thread stay in its rows (`BrowserActions.setBesideInHub`).
-  /// A New Page can't either: it has nothing to keep. Pin is greyed out or not offered on it, and a drop that would pin
+  /// A New Page can't either: it has nothing to keep. Pin is grayed out or not offered on it, and a drop that would pin
   /// it puts it at the top of Main. One made in a pinned folder takes the folder's pin with its first address
   /// (`BrowserTab.url`).
   public static func canPin(_ tab: BrowserTab) -> Bool {

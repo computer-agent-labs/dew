@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// What agents learn about `dew` from the app itself: the catalogue `dew mcp` makes its tools from, and
+/// What agents learn about `dew` from the app itself: the catalog `dew mcp` makes its tools from, and
 /// the skill `dew skill install` writes. Both come from `commands`, so a command added there reaches them as it is.
 extension DewCommands {
   /// Not offered to agents as MCP tools, and refused to a call through `dew mcp`: `help`, `catalogue` and `skill` describe
@@ -145,7 +145,7 @@ extension DewCommands {
                         exitStatuses: Dictionary(uniqueKeysWithValues: exitStatuses.map { (String($0.key), $0.value) }))
   }
 
-  /// Saves the catalogue in the profile (`DewWire.catalogueFileName`), so `dew mcp` lists this Dew's tools while it's closed
+  /// Saves the catalog in the profile (`DewWire.catalogueFileName`), so `dew mcp` lists this Dew's tools while it's closed
   /// without starting it. At each launch: an update changes it. Only in a build with `dew mcp` (`CommandLineExtras`).
   static func saveCatalogue(in profile: URL) {
     guard AppExtras.commandLine != nil else { return }

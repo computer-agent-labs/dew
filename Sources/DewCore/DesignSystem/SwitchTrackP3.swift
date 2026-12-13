@@ -1,17 +1,17 @@
 import AppKit
 
-/// A switch's track fills in its tint's own colour when that is past sRGB. AppKit's switch (macOS 26 and 27) reads the
+/// A switch's track fills in its tint's own color when that is past sRGB. AppKit's switch (macOS 26 and 27) reads the
 /// tint's `CGColor` and fills its track layers with it clipped to sRGB: mandarin, Display P3 (247, 92, 0), drew as
 /// (236, 90, 41) and duller, beside setup's switch and every other mandarin fill (seen on macOS 27.2: every form of
-/// the colour, P3, extended sRGB or dynamic, came out `[1, 0.298, 0]`; a slider or segmented control kept
+/// the color, P3, extended sRGB or dynamic, came out `[1, 0.298, 0]`; a slider or segmented control kept
 /// `[1.049, 0.298, -0.178]`). The fills are plain layers of the switch's hosting view; this watches them and puts the
-/// tint back on each one whose colour is the clipped tint, at that fill's alpha. Nothing else changes: the switch's own
-/// shading, knob, motion and every grey stay AppKit's. A tint inside sRGB (greys, the system's colours), or none, is
-/// left alone. If AppKit draws the track some other way, nothing matches and the switch keeps AppKit's colour.
+/// tint back on each one whose color is the clipped tint, at that fill's alpha. Nothing else changes: the switch's own
+/// shading, knob, motion and every gray stay AppKit's. A tint inside sRGB (grays, the system's colors), or none, is
+/// left alone. If AppKit draws the track some other way, nothing matches and the switch keeps AppKit's color.
 ///
-/// AppKit sets a fill's colour on every frame of a flip, a few hundred times a flip, so a change costs a compare and
+/// AppKit sets a fill's color on every frame of a flip, a few hundred times a flip, so a change costs a compare and
 /// little more: the tint is resolved and clipped once per tint and appearance, a change looks only at its own fill, the
-/// clipped tint's components are kept per colour space the fills come in, and the P3 colour per alpha, so a frame
+/// clipped tint's components are kept per color space the fills come in, and the P3 color per alpha, so a frame
 /// compares numbers and allocates nothing of ours. Each fill is observed with a plain `observeValue` override, which
 /// costs Foundation less per change than a block observation. All the fills are looked at only when they come and go,
 /// the tint changes or the appearance does.
@@ -41,13 +41,13 @@ public final class SwitchTrackP3: NSObject {
     let wanted: CGColor
     /// The tint clipped to sRGB, as AppKit fills the track with it.
     let clipped: CGColor
-    /// `clipped`'s red, green and blue in each colour space a fill has come in, found by identity: a few at most.
+    /// `clipped`'s red, green and blue in each color space a fill has come in, found by identity: a few at most.
     var rgb: [(space: CGColorSpace, r: CGFloat, g: CGFloat, b: CGFloat)] = []
     /// `wanted` at the alphas fills have held it (a full fill and its 75 % twin): AppKit sets the same ones each frame.
     var atAlpha: [(alpha: CGFloat, color: CGColor)] = []
   }
 
-  /// Observes one fill's colour for its follower, and stops when it goes.
+  /// Observes one fill's color for its follower, and stops when it goes.
   private final class FillObserver: NSObject, @unchecked Sendable {
     nonisolated(unsafe) static var context: UInt8 = 0
     let fill: CALayer
@@ -153,7 +153,7 @@ public final class SwitchTrackP3: NSObject {
   }
 
   /// Whether `color` is the clipped tint, alpha aside, within a level a channel: numbers compared in `color`'s own
-  /// space, converted to only the first time a fill comes in it. Greys and colours not in an RGB space never are.
+  /// space, converted to only the first time a fill comes in it. Grays and colors not in an RGB space never are.
   private func holdsClipped(_ color: CGColor) -> Bool {
     guard let space = color.colorSpace, space.model == .rgb, color.numberOfComponents == 4,
           let c = color.__unsafeComponents, let rgb = clippedRGB(in: space) else { return false }

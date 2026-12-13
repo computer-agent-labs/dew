@@ -17,7 +17,7 @@ final class KeyColorExtractionTests: XCTestCase {
   func testWallpaperColoursFromKeyColours() throws {
     let colors = KeyColorExtraction.colors(of: makeImage())
     let accent = try XCTUnwrap(colors.accent)
-    // Most colourful cluster (orange); adjusted to HSLuv S 100, L kept in 55...65 else 65.
+    // Most colorful cluster (orange); adjusted to HSLuv S 100, L kept in 55...65 else 65.
     XCTAssertEqual(accent.hsluv.hue, RGBA(hex: "FF6600")!.hsluv.hue, accuracy: 15)
     XCTAssertEqual(accent.hsluv.saturation, 100, accuracy: 0.5)
     XCTAssertTrue((55...65.01).contains(accent.hsluv.lightness))
@@ -31,7 +31,7 @@ final class KeyColorExtractionTests: XCTestCase {
     XCTAssertNotNil(colors.neutralDark)
   }
 
-  /// The scoped software renderer (new-page wallpaper: no GPU caches outlive the call) gives the shared contexts' colours.
+  /// The scoped software renderer (new-page wallpaper: no GPU caches outlive the call) gives the shared contexts' colors.
   func testScopedSoftwareRendererGivesTheSameColours() {
     let shared = KeyColorExtraction.colors(of: makeImage())
     let software = KeyColorExtraction.colors(of: makeImage(), renderer: .scopedSoftware)
@@ -120,7 +120,7 @@ final class KeyColorExtractionTests: XCTestCase {
     XCTAssertEqual(contexts.made, 1)
   }
 
-  /// Small favicons (≤ 200 px) skip upscaling and still return accurate cluster and accent colours from the single render.
+  /// Small favicons (≤ 200 px) skip upscaling and still return accurate cluster and accent colors from the single render.
   func testSmallFaviconExtractsKeyColoursWithoutUpscaling() throws {
     let context = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -142,7 +142,7 @@ final class KeyColorExtractionTests: XCTestCase {
     XCTAssertNotNil(colors.average)
   }
 
-  /// Colours from a pair made again are the same as from the first.
+  /// Colors from a pair made again are the same as from the first.
   func testColoursAreTheSameAfterTheContextsWereMadeAgain() {
     let first = KeyColorExtraction.colors(of: makeImage())
     let made = KeyColorExtraction.shared.made

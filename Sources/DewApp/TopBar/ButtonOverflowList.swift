@@ -78,7 +78,7 @@ final class ButtonListRow: NSView {
   /// Where the glyph starts (8; 26 for an editable row, its − before it).
   var leading: CGFloat = 8 { didSet { needsLayout = true } }
   var hoverOpacity: CGFloat = 0.08
-  /// The keys' colours: the window's palette's once `followPalette` is called (`KeycapView` reads `Palette` from its
+  /// The keys' colors: the window's palette's once `followPalette` is called (`KeycapView` reads `Palette` from its
   /// environment), else the static ones.
   private var keyColors = PaletteColors() { didSet { if keyColors != oldValue { needsLayout = true } } }
   private var paletteObservation: StateObservation?
@@ -185,7 +185,7 @@ final class ButtonListRow: NSView {
     }
     if let frame = iconFrame {
       iconLayer.setAffineTransform(.identity)
-      // On whole pixels: a 17 pt box centred in the row sat half a pixel down and drew the pencil and
+      // On whole pixels: a 17 pt box centered in the row sat half a pixel down and drew the pencil and
       // the Z's over two pixels, lighter.
       iconLayer.frame = Pixel.origin(frame.offsetBy(dx: x, dy: (h - boxHeight) / 2), scale: scale)
       if icon == .symbol("safari") { iconLayer.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
@@ -198,7 +198,7 @@ final class ButtonListRow: NSView {
                                      appearance: appearance, scale: scale) {
       trailing.isHidden = false
       image.apply(to: trailing)
-      // Its symbol on whole pixels (`PixelSnap`): centred in the row, a + or ✓ of a fractional height sat between two
+      // Its symbol on whole pixels (`PixelSnap`): centered in the row, a + or ✓ of a fractional height sat between two
       // pixels, softer.
       PixelSnap.place(trailing, CGRect(x: end - image.size.width, y: (h - image.size.height) / 2, width: image.size.width,
                                            height: image.size.height), in: self)
@@ -221,7 +221,7 @@ final class ButtonListRow: NSView {
     if window?.firstResponder === self { noteFocusRingMaskChanged() }
   }
 
-  /// The keys in `palette()`'s colours, followed as they change (a stored copy, never the palette in layout).
+  /// The keys in `palette()`'s colors, followed as they change (a stored copy, never the palette in layout).
   func followPalette(_ palette: @escaping @MainActor () -> Palette?) {
     keyColors = PaletteColors(palette())
     paletteObservation = PaletteColors.observe(palette) { [weak self] in self?.keyColors = $0 }
@@ -508,7 +508,7 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
     needsLayout = true
   }
 
-  /// In the popover now: its colour goes to the popover's frame view (`DewPopoverFill`).
+  /// In the popover now: its color goes to the popover's frame view (`DewPopoverFill`).
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     needsLayout = true

@@ -5,7 +5,7 @@ import Darwin
 import Foundation
 
 public extension String {
-  /// The receiver is tokenised on ` ./:-` (dropping `www`); every search term except
+  /// The receiver is tokenized on ` ./:-` (dropping `www`); every search term except
   /// the last must equal a token, the last must prefix some token. Empty terms match everything.
   func matches(searchTerms: [Substring]) -> Bool {
     var terms = split(omittingEmptySubsequences: true, whereSeparator: SearchTokens.isSeparator)
@@ -57,7 +57,7 @@ public extension String {
   }
 }
 
-/// Pre-tokenised search target: tokenisation happens once per candidate, not once per keystroke.
+/// Pre-tokenised search target: tokenization happens once per candidate, not once per keystroke.
 public struct SearchTokens: Sendable, Hashable {
   public let tokens: [Substring]
 

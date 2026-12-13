@@ -689,7 +689,7 @@ public final class KeyEventPipeline {
     guard !flags.isDisjoint(with: [.command, .control, .option]), let extensions = env.extensions else { return nil }
     // Where Dew's own shortcuts are off (a modal, a page's prompt over the window or the page in front, a Peek or a
     // sign-in pop-up over the page, a mini-window's question), so is this key: a click on the extension's button can't
-    // happen there either. The rule is Dew's own, as if nothing were typed in. The centred pop-up, itself a modal, is the
+    // happen there either. The rule is Dew's own, as if nothing were typed in. The centered pop-up, itself a modal, is the
     // exception where it's in front: its extension's key closes it. In another window (the main window, the pop-up in a
     // mini-window) every key works as there.
     var centred: String?
@@ -924,7 +924,7 @@ public final class KeyEventPipeline {
   /// - ⌘ alone + a number-row key: only its digit, by key code, whatever the layout types there (AZERTY's & é " …,
   ///   Czech's + ě š…, French PC's -); not on Dvorak – Left / Right Hand.
   /// - Otherwise:
-  ///   1. the key's label (what the layout prints on it: ⌘T is the key labelled T on Dvorak, AZERTY, Colemak…; the ⌘
+  ///   1. the key's label (what the layout prints on it: ⌘T is the key labeled T on Dvorak, AZERTY, Colemak…; the ⌘
   ///      table on Dvorak – QWERTY ⌘ and non-Latin layouts), and a digit-row key's shifted digit (⌥1 on AZERTY);
   ///   2. the character the event types (`typed`, default `event.characters`: ⇧> / ⇧<, arrows; not a control character
   ///      ⌃ makes). Without ⌘, the ⇧ a layout needs to type it is part of the character: Spanish ⇧7 types "/", Lazy

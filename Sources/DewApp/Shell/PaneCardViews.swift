@@ -175,7 +175,7 @@ final class PeekCardEdgesView: NSView {
   /// field focused by their own hand, or left when their Enter navigates. A page moving the focus by script (autofocus,
   /// an editor, a test suite: Speedometer does it constantly) gets the look at once. A spring redraws the window on every
   /// frame while it runs, beside the page's own frames: about 1.3 Speedometer points on the M4 (measured
-  /// 13 Nov 2026). Other changes of the outline (the appearance's colour) ease as before.
+  /// 13 Nov 2026). Other changes of the outline (the appearance's color) ease as before.
   /// `DEW_SHELL_TYPING_SPRING_ALWAYS=1` brings back the spring on every change, for measuring.
   static let lookSpringAfterInput: TimeInterval = 1.0
   private static let springAlways = ProcessInfo.processInfo.environment["DEW_SHELL_TYPING_SPRING_ALWAYS"] != nil
@@ -229,7 +229,7 @@ final class PeekCardEdgesView: NSView {
         // Each change from what shows now, on the spring, when the person caused it; at once otherwise, any spring still
         // running from an earlier change ending where the new look is.
         var glowFades = false
-        // The typing look itself: the width, or the glow coming or going (its colour follows the appearance, which eases).
+        // The typing look itself: the width, or the glow coming or going (its color follows the appearance, which eases).
         let typingLookChanges = old.map { $0.lineWidth != new.lineWidth || ($0.glow.alpha > 0) != (new.glow.alpha > 0) } ?? false
         let staysHidden = wasHidden && restingHidden
         let eases = animates && !staysHidden && (!typingLookChanges || Self.personJustActed)
@@ -725,7 +725,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   /// A page blocked on its alert, confirm or prompt (`PageCards`) can't lay out until it's answered, and then lays out
   /// first at whatever size it was given meanwhile: grown with its pane for the card, it showed the give-back at the wide
   /// width, then its own. So it keeps its size while the card is up and, let go
-  /// (`fill` nil), until its pane has moved back; past it the pane shows `fill`, the colour the page's view shows where
+  /// (`fill` nil), until its pane has moved back; past it the pane shows `fill`, the color the page's view shows where
   /// the page hasn't drawn, as a page grown before it has drawn shows.
   func keepPageSize(of page: NSView, fill: CGColor?) {
     if let fill {
@@ -1089,8 +1089,8 @@ enum PeekSpring {
     return animation
   }
 
-  /// `layer` (a view's, `size` big) scaled to `scale` about its centre: a view's layer turns about its anchor point (its
-  /// corner for AppKit's), so move the centre there, scale, move back.
+  /// `layer` (a view's, `size` big) scaled to `scale` about its center: a view's layer turns about its anchor point (its
+  /// corner for AppKit's), so move the center there, scale, move back.
   static func transform(scale: CGSize, of layer: CALayer, size: CGSize) -> CATransform3D {
     guard scale != CGSize(width: 1, height: 1) else { return CATransform3DIdentity }
     let pivot = CGPoint(x: (0.5 - layer.anchorPoint.x) * size.width, y: (0.5 - layer.anchorPoint.y) * size.height)

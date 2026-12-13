@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import DewCore
 
-/// Builds `KeyboardFocusSnapshot`s from the live window/responder state. The shell configures how to recognise its
+/// Builds `KeyboardFocusSnapshot`s from the live window/responder state. The shell configures how to recognize its
 /// windows and web views; defaults cover the common cases.
 @MainActor
 final class KeyboardFocusResolver {
@@ -290,7 +290,7 @@ final class KeyboardMonitor {
   // straight to the page as a key equivalent (no "Quitting Dew?"), or its key-up was missed and the ⌘Q hold timer
   // quit the app after a single tap. Such events are caught where they surface — the page's pre-dispatch (key-downs),
   // a Dew window (key-downs to native views), and after the app dispatched a key-up — and run through the pipeline
-  // as if the monitor had seen them. Events the monitors handled are recognised by type + timestamp (a replacement
+  // as if the monitor had seen them. Events the monitors handled are recognized by type + timestamp (a replacement
   // and a page's re-dispatch of an unhandled key-down keep the timestamp).
 
   private var recentlyHandled: [(type: NSEvent.EventType, timestamp: TimeInterval)] = []
@@ -688,7 +688,7 @@ final class KeyboardMonitor {
     droppedForCommandBar += awaiting.held.count
   }
 
-  /// The page passed on a key whose bar was cancelled meanwhile: nothing runs.
+  /// The page passed on a key whose bar was canceled meanwhile: nothing runs.
   private func pageOpenerWasCancelled(_ event: NSEvent) -> Bool {
     guard let index = cancelledPageOpeners.firstIndex(of: event.timestamp) else { return false }
     cancelledPageOpeners.remove(at: index)

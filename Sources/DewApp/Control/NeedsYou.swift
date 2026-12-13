@@ -169,7 +169,7 @@ final class NeedsYou {
 
   /// The window showing the cards now; nil while Dew isn't active, or no window can.
   private(set) var host: Host?
-  /// Moves whenever what's on screen may have changed (a window minimised, a Space, Dew hidden): the cards read it, so
+  /// Moves whenever what's on screen may have changed (a window minimized, a Space, Dew hidden): the cards read it, so
   /// they're worked out again.
   private(set) var revision = 0
 
@@ -266,11 +266,11 @@ final class NeedsYou {
     return services?.windows?.open.first { ObjectIdentifier($0) == id }
   }
 
-  /// A card can show now: Dew is active, a window can show it, and nothing there hides the corner (a centred card,
+  /// A card can show now: Dew is active, a window can show it, and nothing there hides the corner (a centered card,
   /// the command layer: it gives way to them). Then no notification goes up for that ask.
   var canShowCards: Bool { pickHost().map { !yields($0) } ?? false }
 
-  /// Something centred is up in `host`, or its sign-in card or setup: the corner gives way, its hit areas included.
+  /// Something centered is up in `host`, or its sign-in card or setup: the corner gives way, its hit areas included.
   func yields(_ host: Host) -> Bool {
     switch host {
     case .window:
@@ -791,7 +791,7 @@ final class NeedsYou {
     holdQuestions(of: Set(presenter.all.compactMap(presenter.asker(of:))), from: presenter)
   }
 
-  /// A window or mini-window off screen now (minimised, another Space, Dew hidden): its running jobs' pages' held-kind
+  /// A window or mini-window off screen now (minimized, another Space, Dew hidden): its running jobs' pages' held-kind
   /// questions go back to the list, as at a pane leave.
   private func holdUnseen() {
     guard let services, let jobs = AppExtras.needsYouAgents else { return }
@@ -920,7 +920,7 @@ final class NeedsYou {
       shownSignature = shown
       revision += 1
     }
-    // A held question no card can show now (minimised, another Space, Dew hidden, a centred card up) gets its
+    // A held question no card can show now (minimized, another Space, Dew hidden, a centered card up) gets its
     // notification weighed, once (E).
     if !canShowCards { held.all.compactMap { heldInfo[$0.id] }.forEach(weigh) }
     if let host, !cards(for: host).isEmpty, let window = window(of: host) { window.ensureOverlayLayer?(.corner) }

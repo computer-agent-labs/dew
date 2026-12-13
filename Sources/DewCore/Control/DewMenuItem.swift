@@ -1,6 +1,6 @@
 import AppKit
 
-/// A menu item's role (`Menus` draws a destructive one in the danger colour).
+/// A menu item's role (`Menus` draws a destructive one in the danger color).
 public enum DewMenuRole: Sendable {
   case destructive, cancel
 }
@@ -24,10 +24,10 @@ public struct DewMenuItem {
   public var enabled = true
   public var role: DewMenuRole?
   public var kind: Kind
-  /// A colour choice's colour: in a row of swatches (`swatches`) the item is a dot of it; its title names it to VoiceOver,
+  /// A color choice's color: in a row of swatches (`swatches`) the item is a dot of it; its title names it to VoiceOver,
   /// in its tooltip and to `dew ui`.
   public var swatch: NSColor?
-  /// A section drawn as one row of colour dots (`swatches`), Finder's tags row; lists that don't draw dots show its items
+  /// A section drawn as one row of color dots (`swatches`), Finder's tags row; lists that don't draw dots show its items
   /// by name.
   public var isSwatchRow = false
 
@@ -47,14 +47,14 @@ public struct DewMenuItem {
 
   public static var divider: DewMenuItem { DewMenuItem(title: "", kind: .divider) }
 
-  /// A colour choice for a row of swatches: its name, its colour, ticked when it's the one now.
+  /// A color choice for a row of swatches: its name, its color, ticked when it's the one now.
   public static func swatch(_ title: String, color: NSColor, checked: Bool, action: @escaping @MainActor () -> Void) -> DewMenuItem {
     var item = DewMenuItem.button(title, checked: checked, action: action)
     item.swatch = color
     return item
   }
 
-  /// A row of colour dots (`swatch` items), titled for VoiceOver and `dew ui`.
+  /// A row of color dots (`swatch` items), titled for VoiceOver and `dew ui`.
   public static func swatches(_ title: String, _ items: [DewMenuItem]) -> DewMenuItem {
     var item = DewMenuItem(title: title, kind: .section(items))
     item.isSwatchRow = true

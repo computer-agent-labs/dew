@@ -323,7 +323,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     }
     self.popover = popover
     popover.show(relativeTo: bounds, of: self, preferredEdge: isFlipped ? .minY : .maxY)
-    // `popoverFill(palette.background)`: the theme's background at the frame's glass fill, the popover's own colour over
+    // `popoverFill(palette.background)`: the theme's background at the frame's glass fill, the popover's own color over
     // its arrow too, read again as the theme changes while it's open (`followTheme` above).
     DewPopoverFill.paint(.frost, DewPopoverFill.Colors(app.palette), under: menu,
                          appearance: popover.appearance)
@@ -770,7 +770,7 @@ final class SidebarCreateMenu: NSView {
       Shapes.fill(fill, bounds, radius: SidebarCreateMenu.rowRadius)
       fill.backgroundColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
       LayerMotion.set(fill, "opacity", to: isSelected ? 1 : 0, animation: fade)
-      // The icon at 15 pt regular, primary, centred in its 20 pt frame, 8 pt in.
+      // The icon at 15 pt regular, primary, centered in its 20 pt frame, 8 pt in.
       let iconSide = DewType.icon(20)
       let iconBox = CGRect(x: 8, y: (bounds.height - iconSide) / 2, width: iconSide, height: iconSide)
       // Design exception I1: the person's own icon, an emoji among them: theirs, as a workspace's icon is.

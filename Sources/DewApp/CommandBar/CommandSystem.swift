@@ -341,7 +341,7 @@ final class CommandSystem {
     schedule()
   }
 
-  /// Tokenise / index history off the main actor so the first Lazy Search opens fast (call again after large history
+  /// Tokenize / index history off the main actor so the first Lazy Search opens fast (call again after large history
   /// imports).
   func prewarmLazySearch(after delay: TimeInterval = 0) {
     Task { @MainActor [env] in

@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// A passkey in Settings › Passwords' list (`PasskeyRow`): its site's icon (20 pt), the site (body medium) over the
-/// account (caption, grey), the key at the end; the accent at 40 % when picked, 24 % while hovered, r6.
+/// account (caption, gray), the key at the end; the accent at 40 % when picked, 24 % while hovered, r6.
 @MainActor
 final class PasskeyRow: NSView {
   private let passkey: Passkey
@@ -205,7 +205,7 @@ final class PasskeyDetail: NSView {
     needsLayout = true
   }
 
-  /// `.simple(color)`: the colour at 30 %, 20 % while hovered; 10 × 8 pt in.
+  /// `.simple(color)`: the color at 30 %, 20 % while hovered; 10 × 8 pt in.
   private func button(_ title: String, color: NSColor, action: @escaping () -> Void) -> StandardButton {
     let b = StandardButton()
     let l = Label(labelWithString: title)
@@ -249,7 +249,7 @@ final class PasskeyDetail: NSView {
     let hs = heading.intrinsicContentSize
     heading.frame = CGRect(x: inner.minX + 30 + 10 - 2, y: y + (32 - hs.height) / 2, width: min(hs.width, inner.width - 40 + 4), height: hs.height)
     y += 32 + 7 + 10
-    // The rows, 6 pt apart: 8 × 6 pt in, the icon (18 pt), the title (80 pt, grey), the value.
+    // The rows, 6 pt apart: 8 × 6 pt in, the icon (18 pt), the title (80 pt, gray), the value.
     for row in rows {
       let th = max(16, ceil(row.value.intrinsicContentSize.height))
       let h = th + 10

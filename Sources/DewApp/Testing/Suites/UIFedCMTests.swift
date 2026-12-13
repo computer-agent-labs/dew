@@ -107,14 +107,14 @@ extension UISuites {
       ctx.expect(b.frame.maxX > pageOnScreen.midX && b.frame.maxY > pageOnScreen.midY, "at the page's top right", "bubble \(b.frame) page \(pageOnScreen)")
       ctx.log("the main window's bubble \(b.frame) over the page \(pageOnScreen)")
       // "Continue as …" drawn as Chrome draws it, white on the IdP's blue (the fixture's branding): before patch 0055 held
-      // the bubble painting as active, macOS's inactive-widget rule drew its disabled grey label. Needs a capture of the
+      // the bubble painting as active, macOS's inactive-widget rule drew its disabled gray label. Needs a capture of the
       // bubble's window (a run with screen capture); otherwise not checked.
       await ctx.sleep(0.5)
       if let image = E2ECapture.windowsImage([CGWindowID(b.windowNumber)]) {
         let white = Self.whitePixelsOnBlue(image)
         ctx.expect(white >= 20, "the Continue label is drawn enabled (white on the button)", "\(white) white pixels on the button")
       } else {
-        ctx.log("no capture of the bubble's window in this run: the Continue label's colour isn't checked")
+        ctx.log("no capture of the bubble's window in this run: the Continue label's color isn't checked")
       }
       await shots("fedcm-bubble")
       page.load(site)  // the request ends with the page

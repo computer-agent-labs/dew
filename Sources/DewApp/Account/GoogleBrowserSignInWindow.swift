@@ -26,7 +26,7 @@ final class GoogleBrowserSignInWindow: NSObject, NSWindowDelegate, BrowserHandle
     return nil
   }
 
-  /// `completion`: the address `isReturn` recognised, or why the window closed without one.
+  /// `completion`: the address `isReturn` recognized, or why the window closed without one.
   func start(url: URL, over parent: NSWindow?, isReturn: @escaping (URL) -> Bool = { _ in false },
              completion: @escaping (Result<URL, any Error>) -> Void) {
     self.completion = completion

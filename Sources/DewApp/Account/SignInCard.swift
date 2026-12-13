@@ -682,7 +682,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
 
   func controlTextDidChange(_ obj: Notification) {
     guard let field = obj.object as? NSTextField else { return }
-    // Only the arrow's greying follows the typing: the column isn't made again, which took the keyboard from the field
+    // Only the arrow's graying follows the typing: the column isn't made again, which took the keyboard from the field
     // at each key (account/welcome "Name on screen": the code never reached six digits).
     if field === code.field {
       let digits = String(code.value.filter(\.isNumber).prefix(6))
@@ -695,7 +695,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     }
   }
 
-  /// The step's cancel button, pressed (Esc): false when the step has none, or it's greyed (the code being checked).
+  /// The step's cancel button, pressed (Esc): false when the step has none, or it's grayed (the code being checked).
   private func cancelStep() -> Bool {
     guard intro.isComplete, let account else { return false }
     // "Use another account": Esc goes back to the list (not while a sign-in is under way: its Cancel is there).
@@ -841,7 +841,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     logo.frame = CGRect(x: columnX, y: 30 + 37, width: ls.width, height: ls.height)
     let fs = footer.fittingSize
     footer.frame = CGRect(x: columnX, y: bounds.height - 30 - fs.height, width: Self.columnWidth, height: fs.height)
-    // The middle, centred between the logo and the footer (the Spacers either side).
+    // The middle, centered between the logo and the footer (the Spacers either side).
     if let column = column as? SignInColumn {
       let h = column.height(width: Self.columnWidth)
       let top = logo.frame.maxY, bottom = footer.frame.minY
@@ -849,7 +849,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     }
     let slotX = columnX + Self.columnWidth + 34 + 20
     let slot = CGRect(x: slotX, y: 20, width: max(0, bounds.width - slotX - 20), height: max(0, bounds.height - 40))
-    // The app picture's window keeps its shape, fitted and centred in the slot (it does that itself).
+    // The app picture's window keeps its shape, fitted and centered in the slot (it does that itself).
     preview.frame = slot
     if let webView = shownAppleWebView {
       if applePage?.webView !== webView {
@@ -1005,9 +1005,9 @@ final class IntroLetters {
 }
 
 /// The logo (`SignInLogo`): Dew's tile (42 pt, r22.5 %, a 0.5 pt edge and a soft shadow) and "Dew" (display 25 semibold)
-/// 9 pt after it, its capitals centred on the tile. In the sign-in intro (`showIntro`) the mark is in place from the
+/// 9 pt after it, its capitals centered on the tile. In the sign-in intro (`showIntro`) the mark is in place from the
 /// start (brought in by the ring, `nameByRing`) or spins and springs in, and "Dew" types in beside it a letter at a time
-/// (`dewLetterOpacity`) in the intro's ink, white on the ripple's glass turning to the text colour (`ink(glyph:)`, glyphs
+/// (`dewLetterOpacity`) in the intro's ink, white on the ripple's glass turning to the text color (`ink(glyph:)`, glyphs
 /// 1–3).
 @MainActor
 final class SignInLogo: NSView {
@@ -1172,7 +1172,7 @@ final class SignInLogo: NSView {
 /// "welcome home" on two lines (display 50 bold, at the font's own line height) with the brand's three-stroke spark at
 /// its top right (fig, raspberry, mandarin capsules). In the sign-in intro (`showIntro`, `SignInWelcomeTitle`) it types
 /// itself in a letter at a time (`letterOpacity`) in the intro's ink (`ink(glyph:)`, glyphs 8–18), laid out as at rest
-/// from the first letter; on the glass it's one row, "home" beside "welcome", centred where the two lines are, and
+/// from the first letter; on the glass it's one row, "home" beside "welcome", centered where the two lines are, and
 /// drops to its own line as the words glide into place (`homeSlide`); then the strokes pop in one after another
 /// (`stroke(at:)`). Each letter is its own shape layer: a frame sets fills, opacities and transforms only.
 @MainActor
@@ -1279,7 +1279,7 @@ final class SignInWelcomeTitle: NSView, ListRow {
     // text-size: welcome's hero (50), fixed
     let space = (" " as NSString).size(withAttributes: [.font: DewFont.display(size, weight: .bold)]).width
     let slide = SignInReveal.homeSlide(row)
-    // The row stays centred as it closes up, on the glide's own clock, so "welcome" only ever moves one way.
+    // The row stays centered as it closes up, on the glide's own clock, so "welcome" only ever moves one way.
     let shift = -(space + lines[1].width) / 2 * CGFloat(row)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -1519,7 +1519,7 @@ final class SignInFieldRow: NSView, ListRow {
   private let fieldView: SignInField
   private let arrow = StillLayer()
   private let glyph = StillLayer()
-  /// Greyed (50 %), with no pointing hand, and a click does nothing.
+  /// Grayed (50 %), with no pointing hand, and a click does nothing.
   var disabled: Bool {
     didSet {
       guard disabled != oldValue else { return }
@@ -1593,7 +1593,7 @@ final class SignInFieldRow: NSView, ListRow {
   }
 }
 
-/// "or" between the providers and the email (12 pt, grey) with a primary-at-12 % line either side, 8 pt apart.
+/// "or" between the providers and the email (12 pt, gray) with a primary-at-12 % line either side, 8 pt apart.
 @MainActor
 final class SignInOrDivider: NSView, ListRow {
   private let label = Label(labelWithString: "or")
@@ -1630,13 +1630,13 @@ final class SignInOrDivider: NSView, ListRow {
   }
 }
 
-/// `Label(message, systemImage: "exclamationmark.triangle.fill")` in the alert colour: the card's error lines.
+/// `Label(message, systemImage: "exclamationmark.triangle.fill")` in the alert color: the card's error lines.
 extension SignInModalLabel: ListRow {
   func height(width: CGFloat) -> CGFloat { size(for: width).height }
 }
 
-/// `LoadingEllipsisText` at 12.5 pt in grey (a dot more every 0.4 s, up to three: the modal's `SignInModalLoading`),
-/// and a link 10 pt after the words when given, centred on each other: it moves with the dots. A new dot lays out only
+/// `LoadingEllipsisText` at 12.5 pt in gray (a dot more every 0.4 s, up to three: the modal's `SignInModalLoading`),
+/// and a link 10 pt after the words when given, centered on each other: it moves with the dots. A new dot lays out only
 /// this row.
 @MainActor
 final class SignInLoadingRow: NSView, ListRow {
@@ -1673,7 +1673,7 @@ final class SignInLoadingRow: NSView, ListRow {
   }
 }
 
-/// An underlined grey link (12.5 pt, or `size`): "Send a new code", "Use a different email", "Skip", "Cancel".
+/// An underlined gray link (12.5 pt, or `size`): "Send a new code", "Use a different email", "Skip", "Cancel".
 @MainActor
 final class SignInLink: NSView, ListRow {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).
@@ -1802,7 +1802,7 @@ final class SignInLinks: NSView, ListRow {
   }
 }
 
-/// "© Computer Agent Labs, Inc. <year> · Privacy Policy" (11 pt, grey at 80 %; the policy in the default browser, or
+/// "© Computer Agent Labs, Inc. <year> · Privacy Policy" (11 pt, gray at 80 %; the policy in the default browser, or
 /// `open`: the modal in the app opens it in a page).
 @MainActor
 final class SignInFooter: NSView {

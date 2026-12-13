@@ -6,7 +6,7 @@ import DewCore
 typealias ModalBackdropNSView = ModalLayer
 
 /// The command system's modal layer, in AppKit: the backdrop, fading in on slowSmooth and out on fastSnap, then the
-/// current modal centred at its width (`ModalLayout`), its top `topOffset` plus the top bar below the window's top,
+/// current modal centered at its width (`ModalLayout`), its top `topOffset` plus the top bar below the window's top,
 /// with the floating glass panel's shadow around it. Clicks and hover pass through while no command modal shows. Built
 /// afresh for each presentation (`modalID`), but the command bar: the main window's layer keeps its card between
 /// openings, hidden while closed, opened again with each opening's new model.
@@ -52,7 +52,7 @@ final class ModalLayer: NSView {
     var id: UUID
     var signedIn: Bool?
   }
-  /// The modal shown, as `sync()` last read it (`layout()` reads this, not the modal centre).
+  /// The modal shown, as `sync()` last read it (`layout()` reads this, not the modal center).
   private var shownModal: Modal?
   private var shown = false
   private var fade = 0
@@ -449,8 +449,8 @@ final class ModalLayer: NSView {
     // short window, 24 pt clear of its bottom.
     (content as? SyncBrowserModalView)?.offeredHeight = bounds.height - ModalLayout.topOffset(for: modal, windowHeight: bounds.height)
       - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
-    // A dialog card is its own width (`ModalDialogView`'s frame), centred.
-    // A wide dialog is 590 pt (`ModalDialogStyle.wide`), centred on its modal's box, which may be narrower.
+    // A dialog card is its own width (`ModalDialogView`'s frame), centered.
+    // A wide dialog is 590 pt (`ModalDialogStyle.wide`), centered on its modal's box, which may be narrower.
     let wide = content is WideDialog || content is AutoSyncModal || content is MoveLinkRulesModal || content is any WideModal
     // A skinny card may widen to hold its buttons' row or its title (`ModalButtonRow`): the card's own width, no
     // wider than the layer less 20 pt each side (a mini-window's page: `ModalCardWidth.room`).
@@ -508,7 +508,7 @@ final class ModalLayer: NSView {
       height = room.height
     }
     // In a box of a set height (auto-sync's 548; the screen share prompt's and ask-for-name's 350), a dialog card sits in
-    // its middle (`.frame(width:height:)` centres it): the skinny card too, which sat ~30 pt high.
+    // its middle (`.frame(width:height:)` centers it): the skinny card too, which sat ~30 pt high.
     let boxed = wide || content is PromptCard ? dimensions.height.map { (($0 - height) / 2).rounded() } ?? 0 : 0
     // The Workspaces sheet takes its size from the window (`WorkspaceOverviewLayout`).
     let frame = content is WorkspaceOverviewSheet
@@ -535,7 +535,7 @@ final class ModalLayer: NSView {
     // `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`): placed here, on the card's motion, and none of the layer's.
     let search = content as? LazySearch
     search?.drawsOwnShadow = !LazySearchView.layoutEveryKey
-    // The room Lazy Search's centred card leaves at the window's sides, where its shadow fades out instead of ending at the
+    // The room Lazy Search's centered card leaves at the window's sides, where its shadow fades out instead of ending at the
     // window's edge (`CommandModalLayer.sideRoom`, `panelShadowRoom`): only Lazy Search fills its frame's width, and only
     // a set width counts. Nothing moves or resizes for it.
     let sideRoom: ShadowFade = modal.isLazySearch ? dimensions.width.map { barWidth in
@@ -584,7 +584,7 @@ final class ModalLayer: NSView {
     private let surface = SurfaceLayer()
     /// The blend layers of `-BackdropBlend2 direct` on this view's own layer (empty for the veil).
     private var directTone: [CALayer] = []
-    /// The blur behind the modal: the frame's glass over the whole window, the theme's frame colour at its glass fill, no
+    /// The blur behind the modal: the frame's glass over the whole window, the theme's frame color at its glass fill, no
     /// rim (it was the tone instead: the rename modal's backdrop came out 182, not 189).
     private var frost: PanelGlass?
 

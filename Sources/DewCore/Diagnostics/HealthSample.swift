@@ -55,7 +55,7 @@ public struct HealthSample: Codable, Sendable, Equatable {
     public var footprint: UInt64
     /// Percent of one core since the last sample (nil in a first sample, which has no rates).
     public var cpu: Double?
-    /// A page it draws is really on screen: in a window that isn't minimised, covered or on another desktop, with Dew
+    /// A page it draws is really on screen: in a window that isn't minimized, covered or on another desktop, with Dew
     /// not hidden (nil: no page of Dew's is known to use it).
     public var shown: Bool?
     /// The busiest renderer only, each when it applies (nil otherwise): a page it draws is a favorite, one is marked

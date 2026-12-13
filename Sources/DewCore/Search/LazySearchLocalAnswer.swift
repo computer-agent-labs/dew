@@ -22,7 +22,7 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
   public var spoken: String?
   /// A conversion's rates, cited ("Converted with rates from the European Central Bank, November 12, 2026"), as VoiceOver says it.
   public var note: String?
-  /// The same credit for the row's ⓘ, as plain words: `note`, or the words `creditLinks` link where a licence asks for
+  /// The same credit for the row's ⓘ, as plain words: `note`, or the words `creditLinks` link where a license asks for
   /// one. Nothing in it is markdown, so the rates server's words are shown as they are.
   public var credit: String? { creditWords ?? note }
   var creditWords: String?
@@ -30,7 +30,7 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
   /// server's words.
   public var creditLinks: [CreditLink] = []
 
-  /// A link the app puts in a credit (a licence's, where it asks for one).
+  /// A link the app puts in a credit (a license's, where it asks for one).
   public struct CreditLink: Equatable, Sendable {
     public var words: String
     public var url: URL

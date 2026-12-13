@@ -280,7 +280,7 @@ final class FolderPeekPresenter {
 
 /// The bubble: the list at its own size, the tip on the side facing the row, on the frame's glass (the incognito
 /// frame's fill in a private window) with the glass panels' faint shadow and the emboss on its body; without the glass
-/// frame, the frame colour with a 1 pt primary 12 % outline.
+/// frame, the frame color with a 1 pt primary 12 % outline.
 @MainActor
 final class FolderPeekBubble: NSView {
   private let app: AppState
@@ -299,7 +299,7 @@ final class FolderPeekBubble: NSView {
   /// whether the window takes the pointer.
   var pointerCrossed: (() -> Void)?
   private var crossings: [NSTrackingArea] = []
-  /// The frame's colour and whether the window is private, kept from their observation: `layout()` reads only these.
+  /// The frame's color and whether the window is private, kept from their observation: `layout()` reads only these.
   private struct Shown: Equatable {
     var background = NSColor.clear
     var incognito = false
@@ -405,7 +405,7 @@ final class FolderPeekBubble: NSView {
       // lost its hover as the peek opened and the peek closed as if the pointer had left.
       glass.frame = rect
       fill.frame = glass.bounds
-      // The opacity in the colour.
+      // The opacity in the color.
       let fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
       fill.layer?.backgroundColor = shown.background.opacity(fillOpacity).cgColor(in: appearance)
       fill.alphaValue = 1
@@ -809,7 +809,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
         isShown = app.currentWorkspace?.activeTab === page
         isSubPage = page.parent != nil
         title = FolderPeekList.title(of: page)
-        // `SidebarTint`: the accent in Magic, else Main's colour (the accent); a neutral selection stays neutral.
+        // `SidebarTint`: the accent in Magic, else Main's color (the accent); a neutral selection stays neutral.
         let base = palette.accent
         selectedTint = palette.neutralSelection?.page ?? base.opacity(0.25)
         hoverTint = palette.neutralSelection == nil ? base.opacity(0.25 * 2 / 3) : palette.frameHighlight

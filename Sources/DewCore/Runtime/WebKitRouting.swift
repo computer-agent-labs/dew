@@ -398,7 +398,7 @@ public final class WebKitRouting {
     case .none: break
     case .reloadInChromium:
       guard let url = browser.state.url else { return }
-      // A stall (no key for `webKitKeyWaitSeconds`) may have been a slow licence: Chromium this visit, WebKit next time;
+      // A stall (no key for `webKitKeyWaitSeconds`) may have been a slow license: Chromium this visit, WebKit next time;
       // the site's second this run is saved (no 15 s wait on every visit).
       if let site = site(of: url) {
         if failure == .stall { failures.stalled(site: site, profile: browser.profile) } else { failures.save(site: site, profile: browser.profile) }

@@ -8,7 +8,7 @@ public struct ActionToast: Sendable {
   /// SF Symbol (or emoji) shown on the left.
   public var icon: String
   public var sentiment: Sentiment
-  /// Main-area (accent) vs side-area (accentAlt) colouring.
+  /// Main-area (accent) vs side-area (accentAlt) coloring.
   public var primary: Bool
   /// Shows the "Undo ⌘Z / z" affordance.
   public var showsUndo: Bool
@@ -80,7 +80,7 @@ public struct ConfirmationRequest: Sendable {
   /// Its two buttons share the row equally, the main one on the right (design rule K3); off, as before, they sit at
   /// their own widths.
   public var buttonsShareRow: Bool
-  /// The icon in the danger colour, for a destructive confirm (design rule K8); off, the accent, as before.
+  /// The icon in the danger color, for a destructive confirm (design rule K8); off, the accent, as before.
   public var iconIsDanger: Bool
   public init(title: String, message: String, icon: String, flipsIcon: Bool = false, items: [Item] = [], buttons: [Button],
               personOnly: Bool = false, buttonsShareRow: Bool = false, iconIsDanger: Bool = false,

@@ -40,10 +40,10 @@ extension UISuites {
 
 extension UISuites {
   /// A page's permission, camera, open-app, device and files questions are its own cards (`PageCards`),
-  /// centred over the page in the modals' layout (one row of buttons against the card's right edge, the main answer
+  /// centered over the page in the modals' layout (one row of buttons against the card's right edge, the main answer
   /// rightmost); the window's top right is the agents' questions' only.
   func addPageQuestionCardTests(_ s: E2ESuite) {
-    s.test("prompts: a site's permission, camera, open-app, device and files questions are their page's cards, centred over the page with one row of buttons; their answers wait out a double-click interval (a double-click that asks answers nothing); what they keep is kept; What's New and an extension's popup wait; a dialog comes on top and the question waits under it",
+    s.test("prompts: a site's permission, camera, open-app, device and files questions are their page's cards, centered over the page with one row of buttons; their answers wait out a double-click interval (a double-click that asks answers nothing); what they keep is kept; What's New and an extension's popup wait; a dialog comes on top and the question waits under it",
            timeout: 180, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -92,7 +92,7 @@ extension UISuites {
         if case .permission(let r, _) = modal { return r.kinds.contains(.geolocation) } else { return false }
       }
 
-      // 1. Location: its page's card, centred over the page; nothing over the window or at its top right.
+      // 1. Location: its page's card, centered over the page; nothing over the window or at its top right.
       _ = try await ctx.js(b, "(document.getElementById('locate').click(), 1)")
       try await ctx.waitUntil("the location card", timeout: 10) { shows(isLocation) && E2EViewFrames.frame("contentModal.card", in: w) != nil }
       let location = try ctx.unwrap(questions.current, "the location question")
@@ -109,8 +109,8 @@ extension UISuites {
       ctx.expectEqual(await answer("locate"), "", "and the page heard nothing")
       let card = try await settled()
       let page = try ctx.unwrap(b.view.superview.map { $0.convert(b.view.frame, to: nil) }, "the page's frame")
-      // Centred on its pane's card layer: across the page, and inside it.
-      ctx.expect(abs(card.midX - page.midX) <= 1 && page.contains(card), "centred over its page", "\(card) over \(page)")
+      // Centered on its pane's card layer: across the page, and inside it.
+      ctx.expect(abs(card.midX - page.midX) <= 1 && page.contains(card), "centered over its page", "\(card) over \(page)")
       ctx.expect(app.modals.all.isEmpty && !questions.isInCorner(location), "its page's own: nothing over the window or at its top right")
       // What opens by itself over the window waits for it.
       ctx.expect(!AppDelegate.isFreeForWhatsNew(app), "What's New waits while it asks")
@@ -244,7 +244,7 @@ extension UISuites {
       }
       if shows({ if case .mediaCapture = $0 { true } else { false } }) {
         let cameraCard = try await answerable()
-        ctx.expect(abs(cameraCard.midX - page.midX) <= 1, "centred over its page too", "\(cameraCard)")
+        ctx.expect(abs(cameraCard.midX - page.midX) <= 1, "centered over its page too", "\(cameraCard)")
         ctx.capture(w, "page-card-camera")
         await click(try ctx.unwrap(button("Don't allow") ?? button("Not now"), "its refusal"))
         try await ctx.waitUntil("turned down", timeout: 10) { await answer("camera") == "NotAllowedError" }
@@ -314,7 +314,7 @@ extension UISuites {
       await click(try ctx.unwrap(button("Don't allow"), "its Don't allow"))
       ctx.expectEqual(restore.answers, [.deny], "Don't allow answers it")
 
-      // 9. A site's question with no asking page, centred over the window (its own modal layer): its answers wait out the
+      // 9. A site's question with no asking page, centered over the window (its own modal layer): its answers wait out the
       // same interval from when it came up, then answer (the guard means the same on every layer that draws one).
       let pageless = MockPermissionRequest.make(origin: URL(string: "https://maps.example.com"), kinds: [.notifications])
       let pagelessModal = ModalPresenter.Modal.permission(pageless, tabTitle: nil)
@@ -378,7 +378,7 @@ extension UISuites {
     }
 
     // A pop-up's questions stay on it; once it goes, what its page asked meanwhile is the page's next
-    // card, centred over the page (`PageCards`).
+    // card, centered over the page (`PageCards`).
     s.test("prompts: a question asked while its page's pop-up is up is the page's next card once the pop-up goes", requires: []) { ctx in
       let presenter = ModalPresenter()
       let tab = UUID()
@@ -386,7 +386,7 @@ extension UISuites {
       presenter.present(.popup(popup, sourceTabID: tab), for: tab)
       let chooser = ModalPresenter.Modal.deviceChooser(StandInChooser())
       presenter.present(chooser, for: tab)
-      ctx.expect(!presenter.isInCorner(chooser), "centred with the pop-up while it's up")
+      ctx.expect(!presenter.isInCorner(chooser), "centered with the pop-up while it's up")
       // The pop-up going to another document takes its document's open-app question with it, through the runtime's
       // hook as the app wires it (`onPopupDocumentLoadStarted`; TabRuntimeTests checks the runtime calls it once per
       // pop-up document), in its page's own cards: answered Cancel, once.
@@ -408,7 +408,7 @@ extension UISuites {
       let opens = ModalPresenter.Modal.externalProtocol(launcher)
       presenter.present(opens, for: tab)
       presenter.dismissPopup(popup)
-      ctx.expect(presenter.current?.id == chooser.id && !presenter.isInCorner(chooser), "the page's next card once it went, centred")
+      ctx.expect(presenter.current?.id == chooser.id && !presenter.isInCorner(chooser), "the page's next card once it went, centered")
       ctx.expect(presenter.owns(chooser.id), "still asking")
       ctx.expect(!presenter.owns(opens.id), "the pop-up's own open-app question went with it")
       ctx.expectEqual(launcher.answers, ["cancel"], "answered Cancel, never opened")

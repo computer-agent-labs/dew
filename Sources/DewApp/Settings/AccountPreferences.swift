@@ -130,7 +130,7 @@ enum AccountPreferences {
                                          app: AppState) -> Settings.Group {
     let reset = Settings.Row(title: "Reset account",
                              subtitle: "Clears synced data. Your Macs keep theirs.",
-                             // One verb (design rule W5): the row says what's reset, and the grey line keeps its room.
+                             // One verb (design rule W5): the row says what's reset, and the gray line keeps its room.
                              control: .button(title: "Reset", prominent: false, id: "account.reset") {
                                confirmReset(env: env, app: app)
                              }, controlFrameID: "account.reset")
@@ -379,7 +379,7 @@ final class AccountProfileRow: NSView {
       avatar.masksToBounds = true
     } else if let letter = SymbolImages.image(profile.initialSymbol, pointSize: size, weight: .regular,
                                              color: Self.tint(for: profile.email), appearance: appearance, scale: scale) {
-      // The letter keeps its own size, centred in the 40 pt frame (unclipped).
+      // The letter keeps its own size, centered in the 40 pt frame (unclipped).
       letter.apply(to: avatar)
       avatar.contentsGravity = .center
       avatar.masksToBounds = false
@@ -393,7 +393,7 @@ final class AccountProfileRow: NSView {
     logOut.hoveredColor = Settings.buttonHoverFill
     logOut.frame = CGRect(x: bounds.width - 14 - bs.width, y: (bounds.height - bs.height) / 2, width: bs.width, height: bs.height)
     logOutLabel.frame = CGRect(x: (bs.width - ls.width) / 2, y: (bs.height - ls.height) / 2, width: ls.width, height: ls.height)
-    // The two lines beside the avatar, 3 pt apart, centred on it.
+    // The two lines beside the avatar, 3 pt apart, centered on it.
     let lead = avatar.frame.maxX + 12
     let end = logOut.frame.minX - 8
     let ns = name.intrinsicContentSize
@@ -411,7 +411,7 @@ final class AccountProfileRow: NSView {
                           width: min(ms.width, max(0, end - email.frame.maxX + 2)), height: ms.height)
   }
 
-  /// `AccountAvatar.tint(for:)`: one of the nine tag colours, picked by the email's hash, on NSColor.
+  /// `AccountAvatar.tint(for:)`: one of the nine tag colors, picked by the email's hash, on NSColor.
   static func tint(for email: String) -> NSColor {
     let names = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "quick"]
     switch names[abs(DewAccount.Profile.strHash(email) % names.count)] {
@@ -472,7 +472,7 @@ enum AvatarImages {
   }
 }
 
-/// The email as `AccountInfoRow(compact: true)` shows it: the value in the subtitle's grey; while hovered a 10 % grey fill
+/// The email as `AccountInfoRow(compact: true)` shows it: the value in the subtitle's gray; while hovered a 10 % gray fill
 /// (r5) and a clipboard 5 pt after it (40 %), a click copies it and shows a ✓ for 1.5 s (fast snap).
 @MainActor
 final class CopyField: NSView {
@@ -528,9 +528,9 @@ final class CopyField: NSView {
 
   private var showsIcon: Bool { hovering || copied }
 
-  /// As tall as the words, hovered or not: the clipboard (15 pt, a point taller than an 11 pt line) is centred on them and
+  /// As tall as the words, hovered or not: the clipboard (15 pt, a point taller than an 11 pt line) is centered on them and
   /// may stand past the field by half a point. Sized to it, the field grew as it showed, and the profile row, which
-  /// centres its two lines on the field's height, moved the name up (design rule S4).
+  /// centers its two lines on the field's height, moved the name up (design rule S4).
   override var fittingSize: NSSize {
     let ls = label.intrinsicContentSize
     let g = showsIcon ? (glyph?.size ?? .zero) : .zero
@@ -540,7 +540,7 @@ final class CopyField: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    // Only when the hover changed: a theme switch or any other layout gives the new colour at once, as does the first
+    // Only when the hover changed: a theme switch or any other layout gives the new color at once, as does the first
     // layout.
     let hoverChanged = shownHovering.map { $0 != hovering } ?? false
     shownHovering = hovering
@@ -560,7 +560,7 @@ final class CopyField: NSView {
       guard let g else { return }
       icon.contents = g.image
       icon.contentsScale = g.scale
-      // On the pixel grid: centred, the 15 pt clipboard on the 14 pt line starts half a point up, soft at 1x.
+      // On the pixel grid: centered, the 15 pt clipboard on the 14 pt line starts half a point up, soft at 1x.
       let y = ((size.height - g.size.height) / 2 * g.scale).rounded(.down) / g.scale
       icon.frame = CGRect(x: size.width - g.size.width, y: y, width: g.size.width, height: g.size.height)
     }
@@ -649,7 +649,7 @@ final class CopyField: NSView {
 
 /// The auto-sync tiles (`AutoSyncGrid` with `PrefGridTile`): Workspaces & Pages, Cookies, and a greyed-out Incognito
 /// ("Never synced", 45 %), in a row of three 10 pt apart. A tile: its icon (28 pt), title (14 pt medium) and text
-/// (light, grey), 10 pt in and 15 pt above and below, on the theme's background at 70 % with the accent at 40 % when
+/// (light, gray), 10 pt in and 15 pt above and below, on the theme's background at 70 % with the accent at 40 % when
 /// chosen (20 % while hovered), r10.
 @MainActor
 final class AutoSyncGrid: NSView {
@@ -859,14 +859,14 @@ final class AutoSyncGrid: NSView {
       icon.opacity = Float(contentOpacity)
       tint.frame = bounds
       tint.backgroundColor = colorFeed.colors.accent.opacity(selected ? 0.4 : hovering ? 0.2 : 0).cgColor(in: appearance)
-      // The icon at its own size, centred in a 28 pt line.
+      // The icon at its own size, centered in a 28 pt line.
       var image: CGImage?
       var size = CGSize.zero
       var symbol: SymbolImages.Rendered?
       if case .glyph = iconSpec {} else { spring?.layer.isHidden = true }
       switch iconSpec {
       case let .glyph(glyph):
-        // Drawn like the sidebar's own tiles, springing out while hovered (a choice): a 32 pt square centred on the icon's
+        // Drawn like the sidebar's own tiles, springing out while hovered (a choice): a 32 pt square centered on the icon's
         // 28 pt line, so the drawing (its 24 pt design keeps a margin) comes out as big as the emoji it replaced.
         let drawing: SpringGlyph
         if let spring { drawing = spring } else {
@@ -898,14 +898,14 @@ final class AutoSyncGrid: NSView {
         }
       }
       if let symbol {
-        // Centred in the 28 pt line, on a pixel.
+        // Centered in the 28 pt line, on a pixel.
         icon.frame = CGRect(origin: symbol.origin(centredIn: CGRect(x: 0, y: 15, width: bounds.width, height: 28), scale: scale),
                             size: symbol.size)
         symbol.apply(to: icon)
       } else {
         icon.contents = image
         icon.contentsScale = scale
-        // Centred in the 28 pt line, on a pixel.
+        // Centered in the 28 pt line, on a pixel.
         icon.frame = Pixel.origin(CGRect(x: (bounds.width - size.width) / 2, y: 15 + (28 - size.height) / 2, width: size.width, height: size.height),
                                   scale: scale)
       }
@@ -952,7 +952,7 @@ final class AutoSyncGrid: NSView {
 }
 
 /// Settings › Account with the member card (`AccountPreferencesView.memberCard`): signed in with a user id, the card
-/// stands on the left, centred on the page's groups beside it (a group's spacing away), the Share, Copy and Save buttons
+/// stands on the left, centered on the page's groups beside it (a group's spacing away), the Share, Copy and Save buttons
 /// 12 pt under it; otherwise the page alone.
 @MainActor
 final class AccountCardPage: NSView {
@@ -1010,7 +1010,7 @@ final class AccountCardPage: NSView {
     let width = MemberCard.size.width
     let x = width + Settings.groupSpacing
     page.frame = CGRect(x: x, y: 0, width: max(0, bounds.width - x), height: bounds.height)
-    // The card and its buttons centred on the groups beside them (their cards' top to their last card's bottom), never
+    // The card and its buttons centered on the groups beside them (their cards' top to their last card's bottom), never
     // above the first card's top; level with it when the groups are shorter.
     let groups = min(page.contentHeight(width: page.frame.width), bounds.height) - AccountCardColumn.top
     column.offset = max(0, floor((groups - AccountCardColumn.blockHeight) / 2))
@@ -1068,7 +1068,7 @@ final class AccountCardColumn: NSView {
   /// the card with its buttons under it (12 pt, then 28 pt squares).
   static let top: CGFloat = 4 + 6
   static var blockHeight: CGFloat { MemberCard.size.height + 12 + 28 }
-  /// How far below `top` the card stands, centring it on the groups beside it (`AccountCardPage`).
+  /// How far below `top` the card stands, centering it on the groups beside it (`AccountCardPage`).
   var offset: CGFloat = 0 { didSet { if offset != oldValue { needsLayout = true } } }
 
   override func layout() {

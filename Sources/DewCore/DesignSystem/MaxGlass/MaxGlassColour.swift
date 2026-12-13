@@ -1,9 +1,9 @@
 import Foundation
 import simd
 
-/// How Apple's Liquid Glass maps the colour behind it, in the display's (gamma-encoded) colour space: the desktop
-/// picture's colour cube is built from `map`. Run 4's constants (`Run4`, `c2`; its first fit `Run4Exact`, `c1`) are
-/// fitted over flat colours; the ones before (`Before`, `old`, `--dew-glass-test=oldcolour`) over a 136-colour patch
+/// How Apple's Liquid Glass maps the color behind it, in the display's (gamma-encoded) color space: the desktop
+/// picture's color cube is built from `map`. Run 4's constants (`Run4`, `c2`; its first fit `Run4Exact`, `c1`) are
+/// fitted over flat colors; the ones before (`Before`, `old`, `--dew-glass-test=oldcolour`) over a 136-colour patch
 /// pattern (`Constants`). The blur before it: a gaussian of 12.9 pt
 /// (light) / 12.4 pt (dark), fitted through the 12 Nov curves from a step edge.
 enum MaxGlassColour {
@@ -14,16 +14,16 @@ enum MaxGlassColour {
   /// `MaxGlassColourSet`; `--dew-glass-colour=c3|c2|c1|old` picks the first):
   /// - `run4Spatial` (`c3`, the default): `c2`, except the desktop picture's key look, which
   ///   blurs as Apple's does, a sharp core plus a wide tail, each with its own fitted cube (`MaxGlassSpatial.picture`;
-  ///   the spatial trial: it passes the colour gate at fills 0.85 / 0.6 / 0.4 in dark and costs nothing per frame).
+  ///   the spatial trial: it passes the color gate at fills 0.85 / 0.6 / 0.4 in dark and costs nothing per frame).
   ///   Live glass draws exactly as `c2` (`maps`);
-  /// - `run4` (`c2`): run 4's, fitted over flat colours, the key looks also held to `before`'s mean error and
+  /// - `run4` (`c2`): run 4's, fitted over flat colors, the key looks also held to `before`'s mean error and
   ///   murk on run 1's patches;
-  /// - `run4Exact` (`c1`): run 4's first fit, exact on flat colours; only its key looks differ from `c2`'s;
+  /// - `run4Exact` (`c1`): run 4's first fit, exact on flat colors; only its key looks differ from `c2`'s;
   /// - `before` (`old`, also `--dew-glass-test=oldcolour`): the ones before run 4.
   enum Constants: String, Sendable, CaseIterable {
     case run4Spatial = "c3", run4 = "c2", run4Exact = "c1", before = "old"
 
-    /// The set whose per-colour maps (live chains, cubes, flat colours) this one draws with: `c3` has `c2`'s.
+    /// The set whose per-colour maps (live chains, cubes, flat colors) this one draws with: `c3` has `c2`'s.
     var maps: Constants { self == .run4Spatial ? .run4 : self }
 
     /// The desktop picture's key look takes the two blurs (`MaxGlassSpatial.picture`): `c3` only.
@@ -82,7 +82,7 @@ enum MaxGlassColour {
 
   /// One look's map: a matrix, a curve per channel (`lightKnots`), then a matrix after the curves (the stage that held
   /// the frame-size lift: `[1, 0, 0, lift]`… for the light key look before run 4, identity for its non-key look). Light
-  /// before run 4, and both appearances since: the luma form below can't follow Apple's dark glass over flat colours
+  /// before run 4, and both appearances since: the luma form below can't follow Apple's dark glass over flat colors
   /// (black lifted to 32 of 255 and white held at 120: 29 of 255 at best), this one gets within 9.
   struct LightMap: Sendable {
     var matrix: [[Double]]
@@ -120,7 +120,7 @@ enum MaxGlassColour {
     return set.maps == .run4Exact ? (key ? Run4Exact.darkKey : Run4Exact.darkNonKey) : (key ? Run4.darkKey : Run4.darkNonKey)
   }
 
-  /// The saturation step as a 3×4 matrix (r, g, b weights and a bias per row): luma + s·(colour − luma).
+  /// The saturation step as a 3×4 matrix (r, g, b weights and a bias per row): luma + s·(color − luma).
   static func saturationMatrix(_ s: Double) -> [[Double]] {
     let luma = [0.2126, 0.7152, 0.0722]
     return (0..<3).map { row in (0..<3).map { col in (1 - s) * luma[col] + (row == col ? s : 0) } + [0] }
@@ -129,7 +129,7 @@ enum MaxGlassColour {
   /// `[1, 0, 0, l]`, …: every channel lifted by `l`.
   static func liftMatrix(_ l: Double) -> [[Double]] { [[1, 0, 0, l], [0, 1, 0, l], [0, 0, 1, l]] }
 
-  /// The colour behind → our glass's colour, before the fill, for a key window's look or not (`MaxGlassKeyLook`).
+  /// The color behind → our glass's color, before the fill, for a key window's look or not (`MaxGlassKeyLook`).
   static func map(_ rgb: SIMD3<Double>, dark: Bool, key: Bool = true, _ set: Constants = constants) -> SIMD3<Double> {
     if dark, set.maps == .before {
       let m = beforeDark(key: key)
@@ -149,12 +149,12 @@ enum MaxGlassColour {
   static let lightKnots: [Double] = [-0.2, -0.1, -0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4]
   static let darkLumaKnots: [Double] = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]
 
-  /// Run 4 (a colour rig, 15 Nov, a test Mac, macOS 27.0, `NSGlassTintAmount` 0.511): fitted on Apple's glass
-  /// over flat colours, one colour behind the whole frame panel (Apple's 19 solid desktop colours and a 5×5×5 grid), so
+  /// Run 4 (a color rig, 15 Nov, a test Mac, macOS 27.0, `NSGlassTintAmount` 0.511): fitted on Apple's glass
+  /// over flat colors, one color behind the whole frame panel (Apple's 19 solid desktop colors and a 5×5×5 grid), so
   /// no blur reaches the fit, key and non-key, through the 17³ cube as the picture draws it. The light and dark key
   /// looks are also held to `before`'s mean error and murk on run 1's patches (cube80, cube320; simulated through the
-  /// blur): Apple's glass spreads further than our blur, so on patches it pulls toward the neighbours, and a map fitted
-  /// to flat colours alone made ours 10 % more colourful there. Fitted error, pure glass (8-bit, through the cube):
+  /// blur): Apple's glass spreads further than our blur, so on patches it pulls toward the neighbors, and a map fitted
+  /// to flat colors alone made ours 10 % more colorful there. Fitted error, pure glass (8-bit, through the cube):
   /// light key 7 of 255 (after Dew's 65 % fill 2.5, OKLab ΔE 0.009), light non-key 2 (0.7), dark 9 (after its 85 % fill
   /// 1.35-1.5). The light key look's frame-size lift became the matrix after the curves (the same stage).
   enum Run4 {
@@ -196,7 +196,7 @@ enum MaxGlassColour {
                              [-0.13484, 1.59703, 0.51927, -0.41612]])
   }
 
-  /// Run 4's first fit (`c1`): exact on flat colours (light 2 of 255 at most, after Dew's 65 % fill 0.7),
+  /// Run 4's first fit (`c1`): exact on flat colors (light 2 of 255 at most, after Dew's 65 % fill 0.7),
   /// before the key looks were held to `before`'s error and murk on run 1's patches (`Run4`). Its non-key looks are
   /// `Run4`'s.
   enum Run4Exact {
@@ -223,12 +223,12 @@ enum MaxGlassColour {
   }
 
   /// The constants before run 4 (`--dew-glass-test=oldcolour`). From captures of `glassEffect(.regular)` over a
-  /// 136-colour test pattern (125 colours + an 11-step grey ramp, 80 pt patches; a test Mac, macOS 27.0, Display P3,
+  /// 136-colour test pattern (125 colors + an 11-step gray ramp, 80 pt patches; a test Mac, macOS 27.0, Display P3,
   /// 2026-11-12), in the display's (gamma-encoded) values. Light: an affine
   /// matrix, then a curve per channel; key windows lifted 0.065 after it (the frame-size lift: both our arms read 6 of
   /// 255 darker than Apple's under Dew's 65 % fill in the app's sidebar). Dark: an affine matrix, then every channel
-  /// shifted by a curve of the luma; a window that isn't key saturated 1.085 after it (the colour rig's runs 1 and 3:
-  /// Apple's non-key glass keeps more of the colour behind). The blur before it: a gaussian of 12.9 pt (light) /
+  /// shifted by a curve of the luma; a window that isn't key saturated 1.085 after it (the color rig's runs 1 and 3:
+  /// Apple's non-key glass keeps more of the color behind). The blur before it: a gaussian of 12.9 pt (light) /
   /// 12.4 pt (dark), fitted through these curves from a step edge.
   enum Before {
     static let lightLift = 0.065
@@ -267,7 +267,7 @@ enum MaxGlassColour {
 
   private static func clamp(_ v: SIMD3<Double>) -> SIMD3<Double> { simd_clamp(v, .zero, .one) }
 
-  /// A colour cube (`CIColorCubeWithColorSpace`'s data: RGBA floats, red fastest) of `size` steps per channel.
+  /// A color cube (`CIColorCubeWithColorSpace`'s data: RGBA floats, red fastest) of `size` steps per channel.
   static func cube(size: Int, dark: Bool, key: Bool = true, _ set: Constants = constants) -> Data {
     var values = [Float]()
     values.reserveCapacity(size * size * size * 4)

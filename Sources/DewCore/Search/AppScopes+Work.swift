@@ -89,7 +89,7 @@ extension AppScopes {
   ]) { url, title in
     guard let m = workMatch("^(/l/(channel|chat)/[^/]+/[^/]+)(?:/|$)", url.path(percentEncoded: true)),
           let name = workName(title, app: "Microsoft Teams") else { return nil }
-    // groupId and tenantId are needed to resolve a channel in the correct organisation.
+    // groupId and tenantId are needed to resolve a channel in the correct organization.
     var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
     parts.percentEncodedPath = m[1]; parts.fragment = nil
     parts.queryItems = parts.queryItems?.filter { ["groupId", "tenantId"].contains($0.name) }

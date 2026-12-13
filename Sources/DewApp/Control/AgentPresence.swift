@@ -320,7 +320,7 @@ final class AgentPresence {
   // MARK: Stop
 
   /// The person's Stop: the caller's next commands are refused (exit 10) until they resume it, what it's running now is
-  /// cancelled (with a script it's running in a page, `DewCommands.run(as:)`), and its open questions are taken back;
+  /// canceled (with a script it's running in a page, `DewCommands.run(as:)`), and its open questions are taken back;
   /// the same for the keys linked to it (`related`).
   /// Told about each Stop (by owner: Dew Agent's chat, which ends its runs; the agents' runs Dew started,
   /// each stopping with its session).

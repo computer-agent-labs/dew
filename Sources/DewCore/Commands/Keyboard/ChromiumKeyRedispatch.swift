@@ -10,7 +10,7 @@ import AppKit
 /// reached the page a second time and every character was typed twice (report: Dashlane's web app, opened by the
 /// Dashlane extension). Tabs Dew creates have no such browser window and are never re-dispatched.
 ///
-/// A re-dispatch is recognised as a key event addressed to a Chromium command-dispatching window that isn't key while
+/// A re-dispatch is recognized as a key event addressed to a Chromium command-dispatching window that isn't key while
 /// the same event (type + timestamp) was already delivered by the keyboard pipeline. It must not be dispatched again;
 /// for a key-down, Dew's own "page didn't handle it" second pass runs instead if the engine hasn't run it.
 public enum ChromiumKeyRedispatch {

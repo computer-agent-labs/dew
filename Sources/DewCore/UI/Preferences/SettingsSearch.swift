@@ -14,7 +14,7 @@ public struct SettingsSearchEntry: Equatable, Sendable {
   public var tab: PreferencesCategory
   /// The group's label over its card; nil for a row in a card without one (AI's switch, Shortcuts).
   public var group: String?
-  /// The row's grey line as shown (weighed least).
+  /// The row's gray line as shown (weighed least).
   public var subtitle: String
   /// Words it's asked for by that the screen doesn't say ("dark mode" for Theme), weighed below the label.
   public var keywords: String
@@ -31,7 +31,7 @@ public struct SettingsSearchEntry: Equatable, Sendable {
     self.keywords = keywords; self.settingKey = settingKey; self.revealedBy = revealedBy; self.opens = opens
   }
 
-  /// "General › Look", the grey line under a result.
+  /// "General › Look", the gray line under a result.
   public var path: String { isTab ? "Tab" : [tab.name, group].compactMap { $0 }.joined(separator: " › ") }
   /// A tab's own entry (Profiles, Passwords & AutoFill): the jump opens the tab and lights nothing; its place reads "Tab".
   public var isTab: Bool { anchor.hasPrefix("preferences.category.") }

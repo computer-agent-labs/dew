@@ -4,16 +4,16 @@ import DewCore
 import IOSurface
 
 /// A new page's backdrop in its card, on Core Animation: the dithered picture where its look has one (`look.picture`,
-/// `BackdropArt`: the 4 daily backgrounds and 8 Custom presets), filling the space it reaches (aspect fill, centred)
+/// `BackdropArt`: the 4 daily backgrounds and 8 Custom presets), filling the space it reaches (aspect fill, centered)
 /// and scaled without smoothing so its dots stay crisp; else the gradient (`NewPageLook`), 33 samples along its ray so
-/// it mixes in sRGB like CSS, linear along its angle or radial in its ellipse, the last colour carrying on past the
+/// it mixes in sRGB like CSS, linear along its angle or radial in its ellipse, the last color carrying on past the
 /// end. Drawn by RenderBox as SwiftUI's `Canvas` fill draws it (`SwiftUIGradient`), dither included; Core Graphics only
-/// where RenderBox can't be reached. While it shows, the palette takes its colours from it (`apply(wallpaper:)`, and
+/// where RenderBox can't be reached. While it shows, the palette takes its colors from it (`apply(wallpaper:)`, and
 /// `showsWallpaper` while any backdrop is counted shown); it's looked at again every minute, so one left on screen past
 /// midnight moves on to the next day's. An incognito new page is `IncognitoNewPage`'s.
 ///
 /// Frosted (`NewPageFrost`: a Dew Agent chat's tab, where the picture's dots fought the words over it):
-/// the picture blurred to its soft colours (28 pt, its edges normalised to keep the picture's colour, as an opaque
+/// the picture blurred to its soft colors (28 pt, its edges normalized to keep the picture's color, as an opaque
 /// blur's are), under a veil toward the window's appearance (white at 55 % in light, black at 50 % in dark). A blur
 /// radius of 28 spreads like a Gaussian of 26.5 pt's deviation (`frostBlurSigma`, fitted to reference captures), mixed
 /// in sRGB's encoded values as Core Animation mixes them. A still picture, so it's blurred once per size (Core Image in
@@ -148,7 +148,7 @@ final class NewPage: NSView {
   /// The typing frost (`TypingFrost`), over the picture and under the search while the New Page's own search has
   /// something typed (`setTypingFrost`): the picture blurred as the glass's cards blur it (`glassFrost`, the same image;
   /// none on a gradient, and none while it's pending: the wash alone meanwhile, then the blur fades in) under the picture's
-  /// own colour at `TypingFrost.washOpacity` (`typingWash`), faded in and out as one.
+  /// own color at `TypingFrost.washOpacity` (`typingWash`), faded in and out as one.
   private let typingFrost = CALayer()
   private let typingBlur = StillLayer()
   private let typingWash = StillLayer()
@@ -165,7 +165,7 @@ final class NewPage: NSView {
       drawn = nil
       needsLayout = true
       // A view reused for a page of the other kind (`NewPageBackgroundView`'s `onChange(of: frosted)`): counted again by
-      // kind, and its colours reported again.
+      // kind, and its colors reported again.
       if !standIn, shown, countedFrosted != frosted {
         countedFrosted = frosted
         app.palette.backdropChangedKind(frosted: frosted)
@@ -216,7 +216,7 @@ final class NewPage: NSView {
   private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat)?
 
   /// Bounded cache of frosted wallpaper images (max 2 entries) shared across `NewPage` instances so reopening an
-  /// Dew Agent new-page tab skips a full `CIContext.createCGImage` Gaussian blur pass when art, box, scale and colour space match.
+  /// Dew Agent new-page tab skips a full `CIContext.createCGImage` Gaussian blur pass when art, box, scale and color space match.
   private struct FrostCacheEntry {
     let art: CGImage
     let boxWidthBits: UInt64
@@ -252,7 +252,7 @@ final class NewPage: NSView {
       NewPageGradientCache.shared.endPrewarm(key, surface: out?.surface)
     }
   }
-  /// The frosted picture's contexts (`frostedPicture`), one per window colour space, each working in that space's own
+  /// The frosted picture's contexts (`frostedPicture`), one per window color space, each working in that space's own
   /// encoded values, not Core Image's default linear light: Core Animation's blur mixes the encoded values of the
   /// window's backing, so a light cloud spreads less into a dark sky. Blurred in linear light, a dark picture came out
   /// about 3-4 levels lighter all over (3.9M px a capture).
@@ -266,7 +266,7 @@ final class NewPage: NSView {
     return context
   }
   /// The frost's blur, in points (`NewPageFrost.blurRadius`), and the veil's share (`NewPageFrost.veilOpacity`): both
-  /// `NewPageBackdrop.Frost`'s, which the palette's frosted colour takes too.
+  /// `NewPageBackdrop.Frost`'s, which the palette's frosted color takes too.
   static let frostBlurRadius: CGFloat = NewPageBackdrop.Frost.blurRadius
   /// The Gaussian's standard deviation that spreads as Core Animation's blur of `frostBlurRadius` does, in points. Core
   /// Animation's blur isn't an exact Gaussian: fitted to reference captures (macOS 27, 2x, the clouds light and dark),
@@ -406,9 +406,9 @@ final class NewPage: NSView {
     super.removeFromSuperview()
   }
 
-  /// What a New Page appearing writes to the palette (`NewPageBackgroundView.onAppear`: its look's wallpaper colours, then
+  /// What a New Page appearing writes to the palette (`NewPageBackgroundView.onAppear`: its look's wallpaper colors, then
   /// `showsWallpaper`). Also ahead of it, from the page card's update (`PageCard.updatePage`), so the palette changes in
-  /// the update flush and not in the root's layout. A colour already fed in changes nothing (`Palette.recompute` compares
+  /// the update flush and not in the root's layout. A color already fed in changes nothing (`Palette.recompute` compares
   /// its inputs), and `showsWallpaper` is set only when off, so writing again as it appears wakes no reader.
   /// - Returns: whether it turned `showsWallpaper` on.
   @discardableResult
@@ -429,7 +429,7 @@ final class NewPage: NSView {
     Self.writePalette(app)
     // Counted (`Palette.backdropAppeared`): two backdrops can show at once (a Dew Agent chat's tab and the
     // one replacing it, a page beside another), and one going away mustn't turn the wallpaper off under the other. By
-    // kind: a plain one on screen keeps the frame on the picture's raw colours.
+    // kind: a plain one on screen keeps the frame on the picture's raw colors.
     countedFrosted = frosted
     app.palette.backdropAppeared(frosted: frosted)
     timer?.invalidate()
@@ -456,7 +456,7 @@ final class NewPage: NSView {
     needsLayout = true
   }
 
-  /// Its picture's colours to the palette, and for a frosted one the veil's appearance (`NewPageBackgroundView.report`).
+  /// Its picture's colors to the palette, and for a frosted one the veil's appearance (`NewPageBackgroundView.report`).
   private func report(_ look: NewPageBackdrop.Look) {
     if frosted { app.palette.frostVeilDark = ColorMath.isDark(effectiveAppearance) }
     app.palette.apply(wallpaper: look.wallpaperColors)
@@ -503,20 +503,20 @@ final class NewPage: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    // The typing frost's wash is the picture's colour for the appearance.
+    // The typing frost's wash is the picture's color for the appearance.
     if searchGlass { needsLayout = true }
     guard frosted else { return }
     needsLayout = true
-    // The veil's appearance, for the palette's frosted colour (`NewPageBackgroundView`'s `onChange(of: colorScheme)`).
+    // The veil's appearance, for the palette's frosted color (`NewPageBackgroundView`'s `onChange(of: colorScheme)`).
     if !standIn, shown { app.palette.frostVeilDark = ColorMath.isDark(effectiveAppearance) }
   }
 
-  /// The window's colour space, the frost's blur is mixed in (`frostedPicture`); sRGB before it has a window.
+  /// The window's color space, the frost's blur is mixed in (`frostedPicture`); sRGB before it has a window.
   private var frostSpace: CGColorSpace {
     window?.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
   }
 
-  /// A new screen's colour space (or scale): the frosted picture (or the search glass's blur) is blurred again in it.
+  /// A new screen's color space (or scale): the frosted picture (or the search glass's blur) is blurred again in it.
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
     guard frosted || searchGlass else { return }
@@ -524,9 +524,9 @@ final class NewPage: NSView {
     needsLayout = true
   }
 
-  /// `art` as the picture layer draws it in `box` (aspect fill, centred, no smoothing), blurred by the frost's radius
-  /// with its edges kept (normalised: they don't fade toward clear), at `scale` / 4. Blurred and handed back in
-  /// `space`, the window's: the picture is matched into the window's colour space before its blur, and the result
+  /// `art` as the picture layer draws it in `box` (aspect fill, centered, no smoothing), blurred by the frost's radius
+  /// with its edges kept (normalized: they don't fade toward clear), at `scale` / 4. Blurred and handed back in
+  /// `space`, the window's: the picture is matched into the window's color space before its blur, and the result
   /// rounded once; an sRGB picture blurred, rounded, then matched by Core Animation came out about half a level darker.
   private func frostedPicture(_ art: CGImage, box: CGSize, scale: CGFloat, space window: CGColorSpace) -> CGImage? {
     if let hit = Self.cachedFrost(art, box: box, scale: scale, space: window) { return hit }
@@ -582,9 +582,9 @@ final class NewPage: NSView {
                                  width: drawn.width, height: drawn.height))
     guard let still = context.makeImage() else { return nil }
     let extent = CGRect(x: 0, y: 0, width: width, height: height)
-    // Normalised at the edges, as an opaque blur is: nothing outside the box, and each point divided by the share of
+    // Normalized at the edges, as an opaque blur is: nothing outside the box, and each point divided by the share of
     // the blur that fell inside it (premultiplied, then unpremultiplied, then opaque), so an edge keeps the picture's
-    // colour without the edge's dots weighing as if repeated beyond it (a clamp darkened the light clouds near the
+    // color without the edge's dots weighing as if repeated beyond it (a clamp darkened the light clouds near the
     // right and top edges by up to 6 levels).
     let blurred = CIImage(cgImage: still).applyingGaussianBlur(sigma: Double(26.5 * work)).cropped(to: extent)
       .unpremultiplyingAlpha().settingAlphaOne(in: extent)
@@ -625,7 +625,7 @@ final class NewPage: NSView {
   }
 
   /// Where an aspect-filled image lands in `box`: the picture scaled to cover it (the larger of the two ratios),
-  /// centred, then each edge put on the nearest device pixel, and the picture stretched to that rounded frame. So the
+  /// centered, then each edge put on the nearest device pixel, and the picture stretched to that rounded frame. So the
   /// axis that overflows by under a pixel is squashed a hair (a 1016 × 671 pt card: 3.6286 px a dot across, 3.6270
   /// down). Core Animation's aspect fill kept both ratios equal, its picture 0.9 px narrower, and its dots' columns
   /// fell on other pixels than the reference's every 10-30 px (~100k px in a light capture of the update-ready card).
@@ -651,7 +651,7 @@ final class NewPage: NSView {
       gradient.contents = nil
       let box = pictureBox(size)
       // The search glass's blur (`searchGlass`), shown inside the glass's shape over the sharp picture: a kept blur at
-      // once; else worked out off the main thread and handed over only if the picture, box, scale and colour space still
+      // once; else worked out off the main thread and handed over only if the picture, box, scale and color space still
       // match.
       var searchBlur: CGImage?
       frostJob = nil
@@ -797,8 +797,8 @@ final class NewPage: NSView {
     LayerMotion.set(typingFrost, "opacity", to: on ? 1 : 0, animation: animation)
   }
 
-  /// The typing frost's layers for the look shown at `size`: the wash in the picture's own colour for the appearance
-  /// (`NewPageSearchContrast.pictureWash`, the same colour the glass's gate passes over) at `TypingFrost.washOpacity`, over
+  /// The typing frost's layers for the look shown at `size`: the wash in the picture's own color for the appearance
+  /// (`NewPageSearchContrast.pictureWash`, the same color the glass's gate passes over) at `TypingFrost.washOpacity`, over
   /// the glass's own blur of the picture (`glassFrost`): the wash alone while that's pending (veil first), the blur fading
   /// in under it as it lands (`blurArrived`).
   private func layOutTypingFrost(size: CGSize, blurArrived: Bool = false) {

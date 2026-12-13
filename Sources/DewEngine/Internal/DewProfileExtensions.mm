@@ -108,7 +108,7 @@ static NSMutableDictionary<NSNumber*, void (^)(void)>* g_pendingInstallFailures;
 static NSInteger g_nextPendingInstall;
 
 void DewForgetProfileExtensionStates(void) {
-  // Removals the last account's sync sent and the engine hasn't run: cancelled there, before they change anything.
+  // Removals the last account's sync sent and the engine hasn't run: canceled there, before they change anything.
   CancelPendingWorkspaceRemovals();
   g_jobGeneration++;
   g_jobs = nil;

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where an agent's command acts: by default in Agents, on copies of the person's open pages. A recognised agent
+/// Where an agent's command acts: by default in Agents, on copies of the person's open pages. A recognized agent
 /// reads the person's pages as they are, but a command that would change one acts on a copy of it in the agent's
 /// chat's folder in Agents, made the first time, unless it passes `--in-place`.
 public enum AgentPageCopy {
@@ -28,7 +28,7 @@ public enum AgentPageCopy {
 
   /// What Dew knows about the caller and the page a command was given.
   public struct Facts: Equatable, Sendable {
-    /// A recognised agent's run, with no session or a session that's a chat in Agents: the only caller this applies to.
+    /// A recognized agent's run, with no session or a session that's a chat in Agents: the only caller this applies to.
     /// A person's terminal, an unknown program, Dew Agent and a session from before the hub act as they always did.
     public var isAgent: Bool
     /// The command changes the page (`acts`).

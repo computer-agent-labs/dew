@@ -41,7 +41,7 @@ enum SigmaOSPasswordImportFlow {
   enum ImportOutcome: Equatable {
     /// Now in Dew's passwords: the ones saved, and the ones already there (kept as they were).
     case brought(Int)
-    /// Touch ID was cancelled: nothing was read.
+    /// Touch ID was canceled: nothing was read.
     case declined
     /// The helper couldn't read them.
     case failed
@@ -80,7 +80,7 @@ enum SigmaOSPasswordImportFlow {
       present(SigmaOSPasswordImport.summary(found: 0, saved: 0, kept: 0, failed: 0), app: app, env: env)
       return
     }
-    // One Touch ID sheet before the helper runs, the same gate Dew uses to reveal or export a password. Cancelling backs
+    // One Touch ID sheet before the helper runs, the same gate Dew uses to reveal or export a password. Canceling backs
     // out: nothing is read.
     guard await passwords.authenticate(reason: passwordAuthReason) else { return }
 

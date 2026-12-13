@@ -107,7 +107,7 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.paletteCommands().first { $0.id == .newFolder }?.row.disabled, true)
   }
 
-  /// On a page that can't be pinned (a New Page, `PinnedSection.canPin`), Pin page is greyed out, with nothing said, and
+  /// On a page that can't be pinned (a New Page, `PinnedSection.canPin`), Pin page is grayed out, with nothing said, and
   /// Pin or unpin page's key does nothing.
   func testPinPageIsGreyedOutAndItsKeyDoesNothingOnAPageThatCantBePinned() {
     func row(_ id: CommandID) -> CommandRow? { env.paletteCommands().first { $0.id == id }?.row }
@@ -1383,7 +1383,7 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(context.pasteboard, context.tabs[0].url?.absoluteString, "no Peek: the page")
   }
 
-  /// View ▸ Actual Size / Zoom In / Zoom Out: the zoom commands, with the active set's shortcuts and rebinds, greyed
+  /// View ▸ Actual Size / Zoom In / Zoom Out: the zoom commands, with the active set's shortcuts and rebinds, grayed
   /// out with no page; command-bar rows for the same three.
   func testViewMenuZoomItemsRunTheZoomCommands() {
     let view = { self.env.menuBarModel().menus.first { $0.title == "View" }! }

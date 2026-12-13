@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// A row of a list modal (Modals/Design/ModalSearchList.swift's `ModalOption`, its colour on NSColor).
+/// A row of a list modal (Modals/Design/ModalSearchList.swift's `ModalOption`, its color on NSColor).
 struct ModalOption {
   var id = UUID()
   var title: String
@@ -37,9 +37,9 @@ struct ModalOption {
 /// Lazy Search's isn't. Typing filters (key labels first, then titles, then subtitles); ↑/↓ move, ⏎ or a click chooses:
 /// the modal closes and the row acts at once, as Lazy Search's do. Esc closes it. A hint pill can come above it.
 ///
-/// Options under the field (`settingsView`, the tags' colours): shown on opening (`showSettingsOnOpen`), or as the
+/// Options under the field (`settingsView`, the tags' colors): shown on opening (`showSettingsOnOpen`), or as the
 /// highlighted row asks (`showSettingsOverride`), with a hairline under them; the field's icon in the highlighted row's
-/// colour (`iconColorOverride`).
+/// color (`iconColorOverride`).
 ///
 /// Not built yet: the popover and history styles, the settings gear (`Stub`).
 @MainActor
@@ -112,7 +112,7 @@ final class ModalSearchList: NSView {
   /// Made the first time it shows.
   private var emptyRow: Row?
   private var hintView: HintPill?
-  /// The palette's colours as last read (layout reads this copy), and the header's icon drawn from what it
+  /// The palette's colors as last read (layout reads this copy), and the header's icon drawn from what it
   /// shows (placed by `layout()`, its frame from the icon box's leading edge and the row's middle).
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
@@ -224,8 +224,8 @@ final class ModalSearchList: NSView {
     rebuild()
   }
 
-  /// The header's icon: the list's symbol in `iconColorOverride`'s colour for the highlighted option (else the label
-  /// colour), drawn as Lazy Search's magnifier is. Drawn here, from `rebuild` and the highlight's moves, not in `layout()`.
+  /// The header's icon: the list's symbol in `iconColorOverride`'s color for the highlighted option (else the label
+  /// color), drawn as Lazy Search's magnifier is. Drawn here, from `rebuild` and the highlight's moves, not in `layout()`.
   private func drawHeader() {
     guard let iconName else { headerDrawn = nil; return }
     let scale = window?.backingScaleFactor ?? 2
@@ -485,7 +485,7 @@ final class ModalSearchList: NSView {
     outline.path = Shapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     // Lazy Search's header, in the card (Lazy Search lays it out 1 pt in, inside its rim): the icon in its 20 pt box,
-    // centred on the 60 pt band, on a pixel; the field 12 pt after the icon's 29 pt, 5 pt back.
+    // centered on the 60 pt band, on a pixel; the field 12 pt after the icon's 29 pt, 5 pt back.
     let header = LazySearch.headerHeight
     let rowMid = card.minY + header / 2
     headerIcon.isHidden = headerDrawn == nil
@@ -721,7 +721,7 @@ final class ModalSearchList: NSView {
   /// coming up 50 pt and fading in after `showAfter`.
   final class HintPill: NSView {
     private let glass: PanelGlass
-    /// `panelOverlay`'s outline, 0.5 pt in (label colour at 5 %), as the dialog card's.
+    /// `panelOverlay`'s outline, 0.5 pt in (label color at 5 %), as the dialog card's.
     private let outline = StillShapeLayer()
     private let icon = StillLayer()
     private let label = Label(labelWithString: "")
@@ -767,8 +767,8 @@ final class ModalSearchList: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// `Text(LocalizedStringKey(title)).font(.system(size: 14)).foregroundColor(.primary)`: the markdown at 14 pt in the
-    /// primary colour, leading (the prompts' markdown is 13 pt, secondary and centred, and a `textColor` set after an
-    /// attributed string doesn't reach its runs: the hint was drawn small and grey).
+    /// primary color, leading (the prompts' markdown is 13 pt, secondary and centered, and a `textColor` set after an
+    /// attributed string doesn't reach its runs: the hint was drawn small and gray).
     static func title(_ text: String) -> NSAttributedString {
       let out = NSMutableAttributedString(attributedString: PromptCard.markdown(text))
       let all = NSRange(location: 0, length: out.length)
@@ -961,7 +961,7 @@ enum ListModals {
   }
 
   /// `WorkspaceMoveModalView`: the workspaces the pages can move to (private pages only to private workspaces), then
-  /// "Create new workspace" (named after what's typed, its icon its first letter's circle or a favourite emoji; with
+  /// "Create new workspace" (named after what's typed, its icon its first letter's circle or a favorite emoji; with
   /// nothing typed, named for its pages).
   private static func workspaceMove(_ target: ModalTarget, env: CommandEnvironment,
                                     list: (String?, String, String?, Bool, CGFloat, String?, ModalSearchList.Style, [ModalOption],
@@ -1187,11 +1187,11 @@ final class Spinner: NSView {
   private let note = WrapLabel(wrappingLabelWithString: "This could take up to a few minutes.")
   /// The first dot comes as the overlay appears, then one a second.
   private var dots = 1
-  /// The note has sprung up (3 s on); until then it's held at 1 % on its centre.
+  /// The note has sprung up (3 s on); until then it's held at 1 % on its center.
   private var noteGrown = false
   private var timer: Timer?
   private let started = Date()
-  /// The palette's colours as last read.
+  /// The palette's colors as last read.
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
   private var fadedIn = false
@@ -1273,7 +1273,7 @@ final class Spinner: NSView {
     glass?.frame = bounds
     fill.frame = glass?.bounds ?? bounds
     if glass != nil {
-      // The opacity in the colour, not on the view.
+      // The opacity in the color, not on the view.
       fill.layer?.backgroundColor = colors.background.opacity(colors.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))).cgColor(in: appearance)
       fill.alphaValue = 1
     } else {
@@ -1296,9 +1296,9 @@ final class Spinner: NSView {
     label.frame = CGRect(x: (bounds.width - ls.width) / 2, y: y, width: ls.width, height: ls.height)
     y += ls.height + 10
     note.frame = CGRect(x: (bounds.width - ns.width) / 2, y: y, width: ns.width, height: ns.height)
-    // `.scaleEffect(longAppear ? 1 : 0.01)` on its centre. Set again on each pass: the note's layer is AppKit's, and the
+    // `.scaleEffect(longAppear ? 1 : 0.01)` on its center. Set again on each pass: the note's layer is AppKit's, and the
     // scale set once in `init` was gone by the first capture (the note showed at once); the layer's
-    // anchor is its corner, so a translation keeps the 1 % note on its centre.
+    // anchor is its corner, so a translation keeps the 1 % note on its center.
     if !noteGrown, let layer = note.layer {
       CATransaction.begin()
       CATransaction.setDisableActions(true)

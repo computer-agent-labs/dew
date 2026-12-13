@@ -11,7 +11,7 @@ fixtures are synthetic.
 | Direction | Code | Notes |
 |---|---|---|
 | model | `Sources/DewCore/Cookies/CookieRecord.swift` | `CookieRecord` |
-| WebKit on disk → model | `BinaryCookiesReader` (`Cookies/BinaryCookies.swift`) | every WKWebsiteDataStore flavour, Safari |
+| WebKit on disk → model | `BinaryCookiesReader` (`Cookies/BinaryCookies.swift`) | every WKWebsiteDataStore flavor, Safari |
 | model → WebKit on disk | `BinaryCookiesWriter` (same file) | viable while no WebKit process uses the store; only the import's self-test writes one |
 | model → WebKit live | `CookieRecord.httpCookie` → `WKHTTPCookieStore.setCookie` | viable any time; see limits below |
 | WebKit live → model | `CookieRecord(httpCookie:)` ← `WKHTTPCookieStore.getAllCookies` | |
@@ -100,7 +100,7 @@ The SigmaOS stores hold no partitioned cookies (verified).
 `SigmaOSCookieImporter.run` reads each store (off the main actor), skips cookies already in the target profile (the
 profile's own, newer cookie wins; a re-run imports nothing twice), applies `ChromiumCookieRules`, imports in batches of
 500, flushes the profile, and returns per-store counts (`found`, conversion report, `imported`, `rejectedByEngine`,
-`unreadable`), labelled "shared" / "workspace" only.
+`unreadable`), labeled "shared" / "workspace" only.
 
 ## Mapping
 
@@ -119,7 +119,7 @@ profile's own, newer cookie wins; a re-run imports nothing twice), applies `Chro
 | priority | — | `.medium` default | kept: high and low read back from the engine (`sync` E2E, download). A cookie from a WebKit store has none, so it arrives at medium |
 | source scheme | — | — | the import URL's scheme: `https` except `localhost`/`*.localhost`/`127.0.0.1` non-Secure cookies (`ChromiumCookieRules.setURL`). Scheme-bound cookies are off in CEF 154 (verified), so this only future-proofs |
 | name prefixes | — | `namePrefix`, `prefixViolation` | `__Secure-` needs Secure; `__Host-` needs Secure, host-only, path `/` (case-insensitive) → `skippedPrefix` |
-| ports, comment, set-by-JS | not persisted / bit 6 | not modelled | — |
+| ports, comment, set-by-JS | not persisted / bit 6 | not modeled | — |
 
 Model → WebKit: Dew has no rules for it (WebKit routing hands cookies over as `HTTPCookie`s through `importCookies`).
 `BinaryCookiesWriter` writes creation (or `now`), last access (or
@@ -217,7 +217,7 @@ count is taken off the main thread just before the sheet or the offer shows, nev
   cross-site logins that relied on such cookies (or on non-Secure `SameSite=None` ones) need a new sign-in there.
 - Cookies Chromium refuses (values with `;`, public-suffix domains, broken prefixes) are counted, not converted.
 - Session cookies: WebKit never persisted them, so SigmaOS sessions that lived only in memory are gone.
-- WebKit writer: partition keys were honoured on load only for an IP-literal site (`http://127.0.0.1`); domain sites
+- WebKit writer: partition keys were honored on load only for an IP-literal site (`http://127.0.0.1`); domain sites
   loaded unpartitioned, so a writer must drop partitioned cookies. The file must be written
   while no WebKit process uses the store; `WKHTTPCookieStore` can't express unspecified SameSite (stored as none),
   drops port lists, and caps lifetime at 400 days from the time it is set.

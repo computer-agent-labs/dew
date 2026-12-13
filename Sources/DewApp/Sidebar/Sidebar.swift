@@ -250,7 +250,7 @@ final class Sidebar: NSView {
   /// on; shown while there's a workspace.
   private var cornerAllWorkspaces: AllWorkspacesButton?
   private var cornerCreate: SidebarCreateButton?
-  /// Dew's own workspaces between the two corners (`SidebarBottomWorkspaceButton`), in one centred group after the recent
+  /// Dew's own workspaces between the two corners (`SidebarBottomWorkspaceButton`), in one centered group after the recent
   /// workspace's button.
   private var bottomWorkspaces: [SidebarBottomWorkspaceButton] = []
   /// The way back to the last workspace (`SidebarRecentWorkspaceButton`): always there with the corners, disabled while
@@ -436,7 +436,7 @@ final class Sidebar: NSView {
 
   /// SidebarView's `titleToActions`: room from the title's pill bottom to the 22 pt Tidy/Clear bar.
   static var titleToActions: CGFloat { DewSidebarSpacing.current.titleToActions }
-  /// SidebarView's `titleToFirstPage`: room from the title's pill bottom to a first pinned page's pill top (1.0× pitch centre to centre).
+  /// SidebarView's `titleToFirstPage`: room from the title's pill bottom to a first pinned page's pill top (1.0× pitch center to center).
   static var titleToFirstPage: CGFloat { DewSidebarSpacing.current.titleToFirstPage }
   /// SidebarView's `favoritesToTitle` and `actionsToFirstPage`: the gaps Tips' line from the workspaces crosses the sidebar
   /// in (`HintPresenter.clearHeight`).
@@ -1122,7 +1122,7 @@ final class Sidebar: NSView {
   }
 
   /// The bottom row (`ButtonLayout.Place.sidebarBottom`): All workspaces at the column's left and New (the "+") at its
-  /// right, on the bottom margin, each unless the person hid it; between them, as one group 4 pt apart centred in the room
+  /// right, on the bottom margin, each unless the person hid it; between them, as one group 4 pt apart centered in the room
   /// the two corners leave (whether they show or not, so nothing moves as one hides), the recent workspace, Dew's own
   /// workspaces and the person's buttons in the layout's order. When they don't all fit, the person's buttons fold into a
   /// "…" at the group's end, the last-placed first; the workspaces never fold. With the workspace column there are no corners or
@@ -1366,7 +1366,7 @@ final class Sidebar: NSView {
     // (22) and 8 − 2 pt to the list (its rows' pills are 2 pt inside them); with the Pinned section, `titleToList` to the
     // list.
     if shown.showsFavorites {
-      // Centred on the first workspace tile (42 pt to its 38: 2 pt above the tile's top), 23 pt above the title.
+      // Centered on the first workspace tile (42 pt to its 38: 2 pt above the tile's top), 23 pt above the title.
       favorites.isHidden = false
       favoritesTab.isHidden = true
       favoritesTab.syncDropFrame(visible: false)
@@ -1528,7 +1528,7 @@ final class PinnedNewWorkspaceButton: NSView {
   private var framesLive = false
   private var writeOnce = false
 
-  /// What the tile shows, read in the observation: the palette's colours, `isHighlighted` (a dragged page
+  /// What the tile shows, read in the observation: the palette's colors, `isHighlighted` (a dragged page
   /// over the "+"), `app.sidebar.isDragging`, and the sidebar showing (`.pulsing(pulse && sidebarShown)`); and whether
   /// its drop frame follows (`dropFramesLive`).
   private struct Shown: Equatable {

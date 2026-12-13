@@ -5,7 +5,7 @@ import DewCore
 
 @MainActor
 enum ComposerDraw {
-  /// A symbol in `layer`, centred in `box`.
+  /// A symbol in `layer`, centered in `box`.
   static func symbol(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, in box: CGRect,
                      layer: CALayer, view: NSView) {
     let scale = view.window?.backingScaleFactor ?? 2
@@ -22,7 +22,7 @@ enum ComposerDraw {
 // MARK: - Send and Stop
 
 /// Send, and Stop in its place while an agent works with nothing typed (`ComposerSendButton`): a 28 pt squircle, the
-/// accent's with something to send (a white arrow, 13 pt bold), a quiet grey without; Stop the primary at 85 % with a
+/// accent's with something to send (a white arrow, 13 pt bold), a quiet gray without; Stop the primary at 85 % with a
 /// stop square (11 pt bold) in white, black in dark. While the field's words are dictated (`recording`), the squircle is
 /// the mild danger red with a white microphone. The Agents hub's composers, a chat's field box (`ChatFieldBox`: Ask Dew)
 /// and a report's thread use it.

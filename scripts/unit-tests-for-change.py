@@ -106,7 +106,7 @@ import sys
 # Extras is the bridge to Private/'s side of DewCore: DewExtras.core finds its class by name, as a string, so no file
 # that calls through DewExtras names it, and a file it uses is reached only through those callers (BRIDGE below).
 BRIDGE = "Extras/"
-# The asset catalog compiles into one file, and its images and colours are looked up by names built at run time
+# The asset catalog compiles into one file, and its images and colors are looked up by names built at run time
 # (DewImage.logoName), so no source names the file that changed: the resource rule only matches its stems by accident
 # (Contents.json, dew.pin.svg).
 ASSET_CATALOG = "DesignSystem/Resources/DesignSystem.xcassets/"

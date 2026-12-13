@@ -401,7 +401,7 @@ final class FolderRow: NSView {
     let appearance = effectiveAppearance
     let pill = CGRect(x: 0, y: RowSize.pillInset, width: bounds.width, height: RowSize.pill)
     Shapes.fill(fill, pill, radius: Metrics.tabRowCornerRadius)
-    // `SidebarTint.headerHover` (Main's colour is the accent in every scheme).
+    // `SidebarTint.headerHover` (Main's color is the accent in every scheme).
     let base = shown.accent
     let hoverTint = shown.neutral ? shown.frameHighlight : base.opacity(0.25 / 3)
     fill.backgroundColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
@@ -430,7 +430,7 @@ final class FolderRow: NSView {
       let transform = CATransform3DConcat(CATransform3DMakeScale(0.5, 1, 1), CATransform3DMakeRotation(collapsed ? 0 : .pi / 2, 0, 0, 1))
       LayerMotion.replace(caret.glyphLayer, "transform", to: NSValue(caTransform3D: transform), animation: animation)
     }
-    // The icon at the favicons' size + 2, centred on whole pixels (it was a pixel high).
+    // The icon at the favicons' size + 2, centered on whole pixels (it was a pixel high).
     let side = RowSize.favicon + 2
     icon.frame = Pixel.centred(CGSize(width: side, height: side), on: CGPoint(x: column.midX, y: column.midY),
                                    scale: window?.backingScaleFactor ?? 2)
@@ -879,7 +879,7 @@ final class CardSlice: NSView {
     show(edges, colors: CardColors(palette))
   }
 
-  /// The palette's two colours a card draws with, read where the card's observation reads them.
+  /// The palette's two colors a card draws with, read where the card's observation reads them.
   struct CardColors: Equatable {
     var accent = NSColor.clear
     var frameHighlight = NSColor.clear
@@ -1046,7 +1046,7 @@ final class CardedFolderRow: NSView {
     wantsLayer = true
     addSubview(slice)
     addSubview(row)
-    // The card's colours, read here and kept: `layout()` reads only them.
+    // The card's colors, read here and kept: `layout()` reads only them.
     colors = CardSlice.CardColors(app.palette)
     colorWatch = StateObservation(value: { [weak self] in self.map { CardSlice.CardColors($0.app.palette) } }, changed: { [weak self] _ in
       guard let self else { return }
@@ -1099,7 +1099,7 @@ final class CardedTabRow: NSView {
     wantsLayer = true
     addSubview(slice)
     addSubview(row)
-    // The card's colours, read here and kept: `layout()` reads only them.
+    // The card's colors, read here and kept: `layout()` reads only them.
     colors = CardSlice.CardColors(app.palette)
     colorWatch = StateObservation(value: { [weak self] in self.map { CardSlice.CardColors($0.app.palette) } }, changed: { [weak self] _ in
       guard let self else { return }
@@ -1224,11 +1224,11 @@ class TabActionButton: NSView {
   /// The symbol shown (a play button's play / pause).
   var shownSymbol: String { didSet { if shownSymbol != oldValue { needsLayout = true } } }
   /// An icon in place of `shownSymbol` (one of the person's commands on a page row: its row's icon, the one they chose,
-  /// an emoji or a drawn one), drawn by `IconGlyph` at the same size, weight and ink, centred on whole pixels. Nil (every
+  /// an emoji or a drawn one), drawn by `IconGlyph` at the same size, weight and ink, centered on whole pixels. Nil (every
   /// other use): the symbol, as before.
   var iconSpec: IconSpec? { didSet { if iconSpec != oldValue { needsLayout = true } } }
   /// A glyph of Dew's own that moves, in place of `shownSymbol` (Keep loaded's mug: its steam rises while the button is
-  /// lit), centred on whole pixels at the same ink; nil: the symbol.
+  /// lit), centered on whole pixels at the same ink; nil: the symbol.
   var movingGlyph: KeepMarkGlyph? {
     didSet {
       guard movingGlyph !== oldValue else { return }
@@ -1310,7 +1310,7 @@ class TabActionButton: NSView {
     let appearance = effectiveAppearance
     let lit = hovering || forcedHover
     // The fill and the glyph's 85 % → 100 % ease over 0.1 s (they were set at once). Only when the
-    // hover changed: a theme switch gives the fill its new appearance's colour at once (the ease is tied to the hover
+    // hover changed: a theme switch gives the fill its new appearance's color at once (the ease is tied to the hover
     // alone), as does the first layout.
     let litChanged = shownLit.map { $0 != lit } ?? false
     shownLit = lit
@@ -1334,7 +1334,7 @@ class TabActionButton: NSView {
       let side = RowSize.symbol(KeepMarkGlyph.rowSide)
       glyph.contents = nil
       glyph.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-      // Centred, then lowered to put its handle's middle on the title's (`KeepMarkGlyph.rowDrop`).
+      // Centered, then lowered to put its handle's middle on the title's (`KeepMarkGlyph.rowDrop`).
       let placed = Pixel.centred(glyph.bounds.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
       glyph.position = CGPoint(x: placed.midX, y: placed.midY + Pixel.round(KeepMarkGlyph.rowDrop, scale: scale))
       if managesTransform { glyph.setAffineTransform(.identity) }
@@ -1362,7 +1362,7 @@ class TabActionButton: NSView {
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
-      // Centred on whole pixels: its frame (before any turn or squash, applied about the frame's centre afterwards) at
+      // Centered on whole pixels: its frame (before any turn or squash, applied about the frame's center afterwards) at
       // a rounded origin; at a half pixel it drew a pixel off and blurred (the row's ⋯ and ✓, a folder's caret).
       let placed = Pixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
       glyph.position = CGPoint(x: placed.midX, y: placed.midY)
@@ -1498,7 +1498,7 @@ class TabActionButton: NSView {
 }
 
 /// Save / Cancel beside a rename field (Rows/SidebarRowSupport.swift's `SaveFromTextFieldButton` on `.tabRename`): the
-/// title on its colour at 30 % (50 % hovered), r5, 5 pt above and below; Save in the accent, Cancel in secondary at 50 %.
+/// title on its color at 30 % (50 % hovered), r5, 5 pt above and below; Save in the accent, Cancel in secondary at 50 %.
 /// Held, it presses in to 97 % (`setPressed`).
 @MainActor
 final class RenameButton: NSView {
@@ -1553,7 +1553,7 @@ final class RenameButton: NSView {
     show(surprise: surprise, delete: delete, cancel: cancel, accent: palette.accent, appearance: appearance)
   }
 
-  /// `SaveFromTextFieldButton.info`: Surprise me (Dew Agent's colour), Delete (alert red), Cancel, or Save (the accent).
+  /// `SaveFromTextFieldButton.info`: Surprise me (Dew Agent's color), Delete (alert red), Cancel, or Save (the accent).
   func show(surprise: Bool, delete: Bool, cancel: Bool, accent: NSColor, appearance: NSAppearance) {
     let words = surprise ? "Surprise me" : cancel ? (delete ? "Delete" : "Cancel") : "Save"
     if label.stringValue != words { label.stringValue = words }
@@ -1584,7 +1584,7 @@ final class RenameButton: NSView {
     tracking = area
   }
 
-  /// `.tabRename(color)`: the colour at 30 %, 50 % hovered, and held that a step lighter (`hoveredColor.highlighted(.low)`).
+  /// `.tabRename(color)`: the color at 30 %, 50 % hovered, and held that a step lighter (`hoveredColor.highlighted(.low)`).
   private var fill: NSColor {
     if pressed { return color.opacity(0.5).highlighted(.low) }
     return color.opacity(hovering ? 0.5 : 0.3)

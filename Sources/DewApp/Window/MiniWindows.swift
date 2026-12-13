@@ -4,7 +4,7 @@ import Observation
 
 /// Pop-out "mini-windows": 600×600 default (persisted size, min 400×400), borderless with a
 /// header over a frosted background (`MiniWindowHeaderView`, 43 pt; Liquid Glass from macOS 26, `MiniWindowBackground`),
-/// page card inset 8 (r8), whole window masked to r10 continuous, cascaded from the centre by (+20, −44)·index. The tab's
+/// page card inset 8 (r8), whole window masked to r10 continuous, cascaded from the center by (+20, −44)·index. The tab's
 /// browser view moves into the window (no reload).
 @MainActor
 @Observable
@@ -75,7 +75,7 @@ final class MiniWindowRegistry {
 
   /// - Parameters:
   ///   - external: a link from another app (or an address picked in ⌥⌘N's bar): it opens on the first free spot of the
-  ///     cascade (`freeOrigin`), as each link has a mini-window of its own. Else centred, cascaded
+  ///     cascade (`freeOrigin`), as each link has a mini-window of its own. Else centered, cascaded
   ///     by `index`.
   ///   - alreadyOpen: a link from another app showing the page it found open: another workspace
   ///     picked in its ⌄ list gets a copy (`AppEffects.openInWorkspace`).
@@ -190,10 +190,10 @@ final class MiniWindowRegistry {
     return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
   }
 
-  /// Where a link's new mini-window of `size` goes on `screen`: centred, or the first spot down the cascade from there
+  /// Where a link's new mini-window of `size` goes on `screen`: centered, or the first spot down the cascade from there
   /// (+20, −44 a step, as pages popped out together) where it covers no part of the top 44 pt (a step: the header's
   /// title and buttons) of a mini-window showing on that display's desktop, whatever its size or place. Kept on the
-  /// screen: at the bottom it slides right along it; with no such spot left, centred.
+  /// screen: at the bottom it slides right along it; with no such spot left, centered.
   func freeOrigin(for size: NSSize, on screen: NSScreen) -> NSPoint {
     let visible = screen.visibleFrame
     // The test desktop isn't the one showing in background mode: every window there counts.
@@ -218,7 +218,7 @@ final class MiniWindowRegistry {
     return origin
   }
 
-  /// A window of `size` centred on `screen` as `NSWindow.center()` places it on its own (across the middle, a little above
+  /// A window of `size` centered on `screen` as `NSWindow.center()` places it on its own (across the middle, a little above
   /// it), inside the screen's visible frame.
   static func centeredOrigin(for size: NSSize, on screen: NSScreen) -> NSPoint {
     let visible = screen.visibleFrame
@@ -604,8 +604,8 @@ final class MiniWindowState {
   var isFullScreen = false
   /// The header's workspace list shows (its ⌄, or M): mirrors `MiniWindowWorkspaceList`, which sets it.
   var showWorkspaceList = false
-  /// Lights coloured, toasts shown: the window has the keyboard, or its own ⌄ list has (a popover's window stays the
-  /// active one, as in macOS — the lights greying and toasts fading under the opening list redrew the whole window).
+  /// Lights colored, toasts shown: the window has the keyboard, or its own ⌄ list has (a popover's window stays the
+  /// active one, as in macOS — the lights graying and toasts fading under the opening list redrew the whole window).
   var looksKey: Bool { isKey || showWorkspaceList }
   /// `MiniWindowExternalTip` shows.
   var showsTip = false
@@ -720,7 +720,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   var waitsForLaunchGate: Bool
   private let titlebarBackdrop = MaxGlassTitlebarBackdrop()
 
-  /// - Parameter screen: the display it's centred on (`MiniWindowRegistry.screenInUse`); nil: the main one.
+  /// - Parameter screen: the display it's centered on (`MiniWindowRegistry.screenInUse`); nil: the main one.
   /// - Parameter initialOrigin: precomputed frame origin (e.g. `freeOrigin` for external links) to place the window
   ///   once.
   /// - Parameter deferSwiftUIChrome: cold-launch external link optimization: mount a bare page container first so

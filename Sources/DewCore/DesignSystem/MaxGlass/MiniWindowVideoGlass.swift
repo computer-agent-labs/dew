@@ -10,7 +10,7 @@ import AppKit
 ///
 /// What it can't show meanwhile, as the main window: what lies behind the mini-window (the video window, other apps);
 /// the picture is the desktop's. `DEW_NO_MINI_VIDEO_WALLPAPER_GLASS=1` keeps live glass (the A/B), and so do every
-/// backdrop but the desktop picture's, Reduce Transparency (our flat colour, nothing live to save) and the lab's
+/// backdrop but the desktop picture's, Reduce Transparency (our flat color, nothing live to save) and the lab's
 /// `liveframe`.
 @MainActor
 public enum MiniWindowVideoGlass {
@@ -57,7 +57,7 @@ public enum MiniWindowVideoGlass {
     return order
   }
 
-  /// Whether mini-windows switch at all: our glass on the desktop-picture backdrop, drawn (not our flat colour), not the
+  /// Whether mini-windows switch at all: our glass on the desktop-picture backdrop, drawn (not our flat color), not the
   /// lab's `liveframe`, and not switched off.
   public static func isEnabled(environment: [String: String], ownGlass: Bool, backdrop: MaxGlass.Backdrop,
                                drawsFlat: Bool, tests: Set<String>) -> Bool {

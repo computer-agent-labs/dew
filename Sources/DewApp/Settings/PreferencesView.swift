@@ -847,7 +847,7 @@ final class PreferencesView: NSView {
     override func layout() {
       super.layout()
       card.frame = bounds
-      // A card whose size follows its step (the sign-in card's `sizeChanged`): the sheet layer centres it again.
+      // A card whose size follows its step (the sign-in card's `sizeChanged`): the sheet layer centers it again.
       if bounds.size != card.fittingSize { superview?.needsLayout = true }
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -1358,7 +1358,7 @@ enum GeneralPreferences {
       preview.controlFrameID = "settings.link-preview"
       links.append(preview)
       // Waypoints (`LinkRulesRow`): the count and the button that opens the rules in a sheet
-      // over Settings. The row isn't greyed while Dew doesn't get the links, so its rules can still be seen, greyed.
+      // over Settings. The row isn't grayed while Dew doesn't get the links, so its rules can still be seen, grayed.
       _ = ctx.archivedWorkspaces.count   // the count's paused part follows archiving
       var waypoints = Settings.Row(title: LinkRulesCopy.title, subtitle: LinkRulesCopy.subtitle,
                                        control: .button(title: "Set waypoints", prominent: false, id: "linkRules.manage") {

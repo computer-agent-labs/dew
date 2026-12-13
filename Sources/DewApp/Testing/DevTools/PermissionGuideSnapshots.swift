@@ -55,7 +55,7 @@ enum PermissionGuideSnapshots {
   enum StandInPane { case camera, fullDiskAccess, screenRecording, accessibility, filesAndFolders }
 
   /// A window the size of System Settings' (macOS 26, 715 × 620), drawn like it: the sidebar, the pane's title and its
-  /// list, Dew's switch off. A stand-in only: the snapshots are labelled so. Near the screen's top, with room below for
+  /// list, Dew's switch off. A stand-in only: the snapshots are labeled so. Near the screen's top, with room below for
   /// the strip; `atScreenBottom`: 60 pt above the Dock, short of it.
   static func standInWindow(pane: StandInPane, atScreenBottom: Bool = false) -> NSWindow {
     let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -73,7 +73,7 @@ enum PermissionGuideSnapshots {
 
 /// The stand-in System Settings window's content (PermissionGuideSnapshots.swift's `StandInSettingsView`, in AppKit): a
 /// 230 pt sidebar (its search field, eight panes with Privacy & Security picked, on primary 4 % r14, 8 pt in), then the
-/// pane, 20 pt in: its title (15 pt semibold, 14 pt down), a line of grey (11.5 pt), the apps' list on primary 4 % (r10):
+/// pane, 20 pt in: its title (15 pt semibold, 14 pt down), a line of gray (11.5 pt), the apps' list on primary 4 % (r10):
 /// each row its icon (20 pt), name (12.5 pt) and a switch (Dew's off), 10 × 8 pt in; "+ −" under the lists that take a
 /// drop. "stand-in for System Settings" (9 pt, tertiary) in the bottom right corner, 6 pt in.
 @MainActor

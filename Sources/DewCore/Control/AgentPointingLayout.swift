@@ -219,7 +219,7 @@ public enum AgentPointingLayout {
   }
 
   /// Where an arrow from `source` lands on `box`: on the side that faces it (by its middle),
-  /// in the middle part of that side, never at a corner. Aimed at the box's centre, an arrow from a note below-right of
+  /// in the middle part of that side, never at a corner. Aimed at the box's center, an arrow from a note below-right of
   /// a wide field ends at its bottom edge, right over the field under it, and reads as pointing at either.
   static func facingEnd(of box: CGRect, from source: CGRect, outset: CGFloat) -> CGPoint {
     let y = min(max(source.midY, box.minY + box.height * 0.3), box.maxY - box.height * 0.3)
@@ -298,7 +298,7 @@ public enum AgentPointingLayout {
     return i.isNull ? 0 : i.width * i.height
   }
 
-  /// Where the line from `rect`'s centre toward `point` leaves it, `outset` beyond its edge.
+  /// Where the line from `rect`'s center toward `point` leaves it, `outset` beyond its edge.
   static func edgePoint(of rect: CGRect, toward point: CGPoint, outset: CGFloat = 0) -> CGPoint {
     let r = rect.insetBy(dx: -outset, dy: -outset)
     let c = CGPoint(x: r.midX, y: r.midY)

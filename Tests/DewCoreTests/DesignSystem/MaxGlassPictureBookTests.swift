@@ -296,7 +296,7 @@ final class MaxGlassPictureBookTests: XCTestCase {
     XCTAssertEqual(r.count, 0)
   }
 
-  /// Two screens with their own colour spaces (a MacBook and an external display) queue their batches interleaved
+  /// Two screens with their own color spaces (a MacBook and an external display) queue their batches interleaved
   /// (A, B, A, B: every screen's likely look first): each space keeps its own renderer while its batches are pending, so
   /// 2 setups, not one at every switch, and each is released when its own last batch is done.
   func testTwoColourSpacesInterleavedSetUpOneRendererEach() {
@@ -346,7 +346,7 @@ final class MaxGlassPictureBookTests: XCTestCase {
     XCTAssertEqual(made.counts, [0, 0])
   }
 
-  /// On-disk wallpaper glaze cache: preserves pixels and colour space across round-trip, invalidates on any base/look
+  /// On-disk wallpaper glaze cache: preserves pixels and color space across round-trip, invalidates on any base/look
   /// change (while sharing `c3` non-key with `c2` non-key), ignores corrupt files safely, and prunes past `maxFiles`.
   func testDiskCacheRoundTripInvalidationCorruptionAndPruning() throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MaxGlassDiskCacheTests-\(UUID().uuidString)", isDirectory: true)
@@ -380,7 +380,7 @@ final class MaxGlassPictureBookTests: XCTestCase {
       dark: true, key: false, colour: .run4)
     XCTAssertNotNil(cache.load(for: diffScreen, colorSpace: p3), "same desktop on another displayID and c3/c2 non-key share the cache entry")
 
-    // Any change to file stamp, dark, key, size, scale, or colour space misses.
+    // Any change to file stamp, dark, key, size, scale, or color space misses.
     let diffStamp = MaxGlassWallpaper.Key(
       base: MaxGlassWallpaper.Base(screen: 1, source: base1.source, file: stamp2, size: base1.size, scale: base1.scale, space: base1.space),
       dark: true, key: false, colour: .run4Spatial)

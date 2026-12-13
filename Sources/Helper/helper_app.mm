@@ -5,7 +5,7 @@
 // - Dew user scripts (document start / end, all frames, Chrome match patterns) from the browser process
 //   (extra_info at creation, "dew.scripts" updates later)
 // - editable-focus tracking via CefRenderProcessHandler::OnFocusedNodeChanged (unspoofable) → "dew.focus"
-// - media (audible / video / PiP) and page colours (theme-color, background, MIME type) → "dew.media" / "dew.colors".
+// - media (audible / video / PiP) and page colors (theme-color, background, MIME type) → "dew.media" / "dew.colors".
 //   The reporting functions are captured in closures and never exposed on window.
 // - the main frame's document reached DOMContentLoaded, asked by the engine at each commit → "dew.content" (with this
 //   renderer's pid).
@@ -353,8 +353,8 @@ const char kPageWidthFit[] = R"JS(
 )JS";
 
 // Measurement only (renderers get the app's environment): DEW_ENGINE_NO_PAGE_SCRIPTS=1 adds none
-// of Dew's user scripts, focus reports or edit / media / colour observers to pages (the DOM-loaded report, the print
-// hold and extension popups' shim stay). Without the colour observer the top-colour capture may wait for scroll state
+// of Dew's user scripts, focus reports or edit / media / color observers to pages (the DOM-loaded report, the print
+// hold and extension popups' shim stay). Without the color observer the top-colour capture may wait for scroll state
 // it never gets. Each of these leaves out one of them:
 // DEW_ENGINE_NO_COLOR_OBSERVER=1, DEW_ENGINE_NO_EDIT_OBSERVER=1, DEW_ENGINE_NO_MEDIA_OBSERVER=1,
 // DEW_ENGINE_NO_FOCUS_REPORTS=1, and DEW_ENGINE_SKIP_SCRIPTS=name[,name] the user scripts named (dew-passwords,
@@ -1510,7 +1510,7 @@ class Bridge : public CefV8Handler {
       msg->GetArgumentList()->SetString(1, str(1));
       msg->GetArgumentList()->SetString(2, str(2));
       msg->GetArgumentList()->SetString(3, str(3));
-      for (size_t i = 4; i < 14; ++i) {  // … kind, key under the top bar, background is the page's own, colour there, canvas, document
+      for (size_t i = 4; i < 14; ++i) {  // … kind, key under the top bar, background is the page's own, color there, canvas, document
         msg->GetArgumentList()->SetString(i, str(i));
       }
       frame->SendProcessMessage(PID_BROWSER, msg);
@@ -2865,13 +2865,13 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
     soonQueued = true;
     queueMicrotask(() => { soonQueued = false; compute(); });
   };
-  // Web Audio: tap every node connected to a context's destination with an analyser (not connected onward, so it
+  // Web Audio: tap every node connected to a context's destination with an analyzer (not connected onward, so it
   // changes nothing audible) and poll the output level while a context runs — like Chrome's audible indicator,
   // which follows actual output power, not merely a running context.
   // Back off from 400 ms to 2000 ms after 3 consecutive silent ticks (2500 ms while hidden and silent) so silent
   // analytics/player AudioContexts don't wake the renderer 2.5 times a second at idle.
   let webAudioAudible = false, poll = 0, silentTicks = 0;
-  const taps = [];  // {ctx, analyser}: WeakRefs
+  const taps = [];  // {ctx, analyzer}: WeakRefs
   const buf = new Float32Array(256);
   const scheduleWebAudioPoll = delay => {
     if (poll) return;
@@ -3035,7 +3035,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
   // refused, keys gone output-restricted or internal-error (with how many are still usable: one restricted beside a
   // usable one is a quality cap), an element's error while it has media keys, and `waitingforkey` with no playback for
   // 10 s of visible, playing time (a pause keeps what was counted, hidden then shown starts again; any progress ends
-  // it; an `update` since the wait began says a licence came). Turned off, the wrappers call straight through. Facts only, a few per document. The page's promises are handed back as promises that settle the
+  // it; an `update` since the wait began says a license came). Turned off, the wrappers call straight through. Facts only, a few per document. The page's promises are handed back as promises that settle the
   // same way (a refusal the page doesn't handle still surfaces as unhandled), never the page's own with a handler added.
   let drmTold = 0;
   const drm = o => {
@@ -3421,12 +3421,12 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
 
 // theme-color (media-aware), computed page background and MIME type for the "Magic" theme, the width of a scrollbar in
 // CSS px (left out of the top bar band's measurement; negative when it's on the left; fixed under a resize, so resizing
-// alone reports nothing), and where the page's top stands. The page's top colour is the top of the document,
+// alone reports nothing), and where the page's top stands. The page's top color is the top of the document,
 // measured by the engine only once the page has settled there; this observer says when that is. Scrolled
 // from its top, it says what's under the top bar instead (see `underBar`).
 // Report: [theme, background, MIME, gutter, at top "1"/"0", settled "1"/"0", top signature, reusable "1"/"0", kind,
-// key of what's under the bar, background is the page's own "1" / the default canvas "0", colour under the bar, the
-// canvas colour as numeric sRGB (what the page's edge shows where nothing else paints)]. kind
+// key of what's under the bar, background is the page's own "1" / the default canvas "0", color under the bar, the
+// canvas color as numeric sRGB (what the page's edge shows where nothing else paints)]. kind
 // "report": the state above, sent when it changes. kind "dirty": something at the page's top just changed (a capture
 // under way must not be used); a "report" follows within 250 ms.
 const char kColorObserver[] = R"JS((function (report, immediate) {
@@ -3436,8 +3436,8 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
   let ctx = null, last = null, timer = 0, slowTimer = 0, atTop = true, scrolling = false, lastScroll = 0, settleTimer = 0, dirtySent = false;
   let forced = false;  // a "dirty" went out: the next report is sent even if nothing it carries changed
   let unchangedChecks = 0;  // dry checks since the last sent report (skips no-op extension data-* writes on html/body)
-  // Scrolled from the top, what's under the bar: the key of what's at its edge (its colour, or what styles can't tell)
-  // and its colour once that's 24 px below too ('' when not); the elements painting it. At the top, the key of what's
+  // Scrolled from the top, what's under the bar: the key of what's at its edge (its color, or what styles can't tell)
+  // and its color once that's 24 px below too ('' when not); the elements painting it. At the top, the key of what's
   // there (the engine keeps the one its accepted capture was taken with, and matches it).
   let underKey = '', underColor = '', underEls = [], underAnc = new Set(), topKey = '', lastProbe = -1e9, probeQueued = false;
   // Elements under the page's top edge (not html / body / page-sized wrappers): changes inside them change the top.
@@ -3509,9 +3509,9 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
   // An HTML element, in an SVG or XML document too (`createElement` there makes one with no style, no canvas).
   const html = name => document.createElementNS('http://www.w3.org/1999/xhtml', name);
   const toHex = (r, g, b) => '#' + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1);
-  // Normalize CSS colours without creating a default 300x150 GPU-accelerated Canvas2D surface per tab.
+  // Normalize CSS colors without creating a default 300x150 GPU-accelerated Canvas2D surface per tab.
   // Computed backgroundColor is almost always rgb()/rgba() and theme-color is usually #hex/rgb(); rare forms
-  // (named colours, hsl(), oklch()) fall back to a 1x1 software-backed canvas.
+  // (named colors, hsl(), oklch()) fall back to a 1x1 software-backed canvas.
   const norm = c => {
     if (!c) return '';
     const s = String(c).trim();
@@ -3555,7 +3555,7 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
     }
     bgOwn = false;
     // No background of its own: the default canvas (white; Chromium's dark canvas for a dark-scheme page), like
-    // WebKit's underPageBackgroundColor, rather than none (the Magic theme then kept the previous page's colour). The
+    // WebKit's underPageBackgroundColor, rather than none (the Magic theme then kept the previous page's color). The
     // canvas of the root's used color-scheme (`canvasBase`): a page that is `color-scheme: dark` on a light Mac paints
     // the dark canvas, which a test of the Mac's preference alone called white.
     const root = document.documentElement;
@@ -3563,7 +3563,7 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
     return norm('rgb(' + canvasBase(getComputedStyle(root).colorScheme).join(', ') + ')') || '#ffffff';
   };
   // The canvas: what the page's edge shows where nothing else paints (a strip the page grows by shows it until Chromium
-  // paints it there). The root's background colour, else body's when the root paints no background at all (no colour,
+  // paints it there). The root's background color, else body's when the root paints no background at all (no color,
   // no image: only then does CSS propagate body's), over the default canvas; as "rgb(r, g, b)" (oklch / color() read
   // back in sRGB by `rgba`). Not `bg` (Magic's): a narrower or translucent body over a dark root isn't what's at the
   // edge, and the default canvas follows the root's used color-scheme, not only the system's preference.
@@ -3578,8 +3578,8 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
     const mix = i => Math.round(c[i] * c[3] + base[i] * (1 - c[3]));
     return 'rgb(' + mix(0) + ', ' + mix(1) + ', ' + mix(2) + ')';
   };
-  // The default canvas colour for the root's used color-scheme (`color-scheme: dark` is dark under a light system
-  // preference; `light dark` follows the preference): the CSS system colour Canvas as an element inheriting the root's
+  // The default canvas color for the root's used color-scheme (`color-scheme: dark` is dark under a light system
+  // preference; `light dark` follows the preference): the CSS system color Canvas as an element inheriting the root's
   // scheme resolves it, read once per scheme and preference from a probe that's added and removed before any paint.
   // A page's own MutationObserver on the root sees that one addition and removal each time.
   let canvasBaseKey = null, canvasBaseValue = [255, 255, 255];
@@ -3624,7 +3624,7 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
     for (let i = 0; i < str.length; i++) h = (h * 33) ^ str.charCodeAt(i);
     return (h >>> 0).toString(16) + ':' + str.length;
   };
-  // A computed CSS colour as [r, g, b (0...255), alpha], parsed once (a page uses a handful).
+  // A computed CSS color as [r, g, b (0...255), alpha], parsed once (a page uses a handful).
   const parsed = new Map();
   let pixel = null;
   const rgba = c => {
@@ -3633,7 +3633,7 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
     const fn = /^rgba?\(([\d.]+), *([\d.]+), *([\d.]+)(?:, *([\d.]+))?\)$/.exec(c);
     if (fn) v = [+fn[1], +fn[2], +fn[3], fn[4] === undefined ? 1 : +fn[4]];
     else {
-      // Another colour space (oklch, color()): drawn once and read back in sRGB.
+      // Another color space (oklch, color()): drawn once and read back in sRGB.
       v = [0, 0, 0, 0];
       try {
         if (!pixel) {
@@ -3714,7 +3714,7 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
     if (isNaN(top)) top = cb.bottom - px(p.bottom) - px(p.marginBottom) - h;
     if ([w, h, left, top].some(isNaN)) return 'unknown';
     if (!(left <= x && x < left + w && top <= y && y < top + h)) return null;
-    // A backdrop blur keeps the colour of what's behind it (read approximately); other backdrop filters change it.
+    // A backdrop blur keeps the color of what's behind it (read approximately); other backdrop filters change it.
     if (backdrop && !/^blur\([^()]*\)$/.test(p.backdropFilter)) return 'unknown';
     return { color: [c[0], c[1], c[2], c[3] * +p.opacity], z, approx: backdrop };
   };
@@ -3751,9 +3751,9 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
     }
     return now - staleSince.get(point) < 2000;
   };
-  // A background image that is one gradient whose colour stops are all close and equally opaque (a subtle shade, a
+  // A background image that is one gradient whose color stops are all close and equally opaque (a subtle shade, a
   // vignette): its average [r, g, b, alpha]; null for images, several layers, varying transparency, or gradients
-  // spanning colours (Slack's header), which styles can't tell at a point. Parsed once per value.
+  // spanning colors (Slack's header), which styles can't tell at a point. Parsed once per value.
   const shades = new Map();
   const gradientColor = img => {
     let v = shades.get(img);
@@ -3783,14 +3783,14 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
   const fills = s => !/text/.test(s.backgroundClip) && (s.backgroundBlendMode || 'normal').split(',').every(m => m.trim() === 'normal') &&
     (/^(auto|cover)( auto)?$|^100% 100%$/.test(s.backgroundSize) || /^(repeat|round)( (repeat|round))?$/.test(s.backgroundRepeat));
   const opaque = 0.998;
-  // At least this much covered by what's read, what's under it that can't be read changes the colour by 15 % at most:
+  // At least this much covered by what's read, what's under it that can't be read changes the color by 15 % at most:
   // the reading stands for the point (a 90 % header over a hero image).
   const mostly = 0.85;
-  // The colour the page's backgrounds paint at a point, from its styles: {color: '#rrggbb', key} or, where styles can't
-  // tell (an image, a gradient spanning colours, a frame, a filter, blending, a group's opacity), {color: '', key}
+  // The color the page's backgrounds paint at a point, from its styles: {color: '#rrggbb', key} or, where styles can't
+  // tell (an image, a gradient spanning colors, a frame, a filter, blending, a group's opacity), {color: '', key}
   // naming what's there. Small elements (a button, an avatar, a divider) are looked through. Approximations (a subtle
   // gradient's average, a backdrop blur read as what's behind it, what's under a mostly opaque cover) are keyed by the
-  // elements read that way, so they never match an exact colour.
+  // elements read that way, so they never match an exact color.
   const paintAt = (x, y, els, dry, anc) => {
     const root = document.documentElement, body = document.body;
     const layers = layersAt(document, x, y, [], dry);
@@ -3863,10 +3863,10 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
       const blur = s.backdropFilter && s.backdropFilter !== 'none';
       if (/^(IMG|PICTURE|VIDEO|CANVAS|IFRAME|EMBED|OBJECT|svg)$/.test(el.tagName) || s.filter !== 'none' || s.mixBlendMode !== 'normal' ||
           (blur && !/^blur\([^()]*\)$/.test(s.backdropFilter)) || !pseudos(el, s, own)) return unknown(el, s);
-      // Its own background (a background image over its colour), unless clipped to its text (the glyphs': looked
-      // through). A backdrop blur keeps the colour of what's behind it: read as that, approximately.
+      // Its own background (a background image over its color), unless clipped to its text (the glyphs': looked
+      // through). A backdrop blur keeps the color of what's behind it: read as that, approximately.
       if (!/text/.test(s.backgroundClip)) {
-        // The image over the colour first, the element's opacity once on the two together.
+        // The image over the color first, the element's opacity once on the two together.
         let c = rgba(s.backgroundColor);
         if (s.backgroundImage !== 'none') {
           const shade = gradientColor(s.backgroundImage);
@@ -3909,9 +3909,9 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
   // pixels: the window's default background (a rubber-band's overscroll, a page that sets none) is never read, and text
   // crossing under the bar doesn't count. Read near the page's trailing edge, 32 px in (clear of a classic scrollbar and
   // of the overlay one shown while scrolling, which hit-tests as the scroller), where the page's background shows rather
-  // than its content (cards, a centred column). [key, colour]: the key of what's at the bar's edge (the engine matches
+  // than its content (cards, a centered column). [key, color]: the key of what's at the bar's edge (the engine matches
   // it against its accepted capture's: a header still in view, a sticky one, keeps the measured look, gradients
-  // included); its colour once it's 24 px below too (a gap between cards, a thin strip, the last bit of a section leaving
+  // included); its color once it's 24 px below too (a gap between cards, a thin strip, the last bit of a section leaving
   // keep the look), '' when not or unknown (an image, a gradient: the look shown stays).
   const probeX = () => {
     const root = document.documentElement;
@@ -4061,7 +4061,7 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
     if (dry) bgOwn = prevBgOwn;
     const key = atTop ? curTopKey : underKey;
     const curUnderColor = atTop ? '' : underColor;
-    // The canvas colour can't keep the report from going out ('': the engine keeps what it has).
+    // The canvas color can't keep the report from going out ('': the engine keeps what it has).
     let edge = '';
     try { edge = canvas(); } catch (e) {}
     const k = v.join('|') + '|' + key + '|' + curBgOwn + '|' + curUnderColor + '|' + edge;
@@ -5464,7 +5464,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
     } else if (is_main && !kNoColorObserver && url.rfind("chrome-extension://", 0) == 0 &&
                !(it != browsers_.end() && it->second.popup_target_tab > 0)) {
-      // Full-tab extension pages (password vaults, dashboards) report their canvas colour so growing the page shows
+      // Full-tab extension pages (password vaults, dashboards) report their canvas color so growing the page shows
       // their own background instead of white. Hosted toolbar popups (`popup_target_tab > 0`) stay out.
       boot_flags |= kBootColorDefer;
     }

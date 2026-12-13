@@ -6,8 +6,8 @@ import DewCore
 //
 // The bubble fills the card's window 8 pt in (`PageHoverCardMetrics.pad`), at a floating card's corner (11 pt on macOS
 // 26's 16 pt window): the tooltips' background (`DewToolTipBackground`, as `ToolTipBubble` draws it): on the glass
-// frame, Apple's glass with the frame colour at the glass fill (the Ink fill in a private window); else the frame
-// colour with a 0.5 pt primary 30 % hairline; the page rows' emboss on both. The body, clipped to the card's shape, 240
+// frame, Apple's glass with the frame color at the glass fill (the Ink fill in a private window); else the frame
+// color with a 0.5 pt primary 30 % hairline; the page rows' emboss on both. The body, clipped to the card's shape, 240
 // pt wide: the picture from the page's top, 6 pt in, 228 pt wide, at most 142 pt tall, its corners concentric with the
 // card's (the card's less 6, at least 2), the page's background (else primary 6 %) until it's decoded, then the picture
 // filling it from its top, a 0.5 pt primary 10 % line inside its edge; then 10 pt in (8 under a picture), 2 pt apart:
@@ -183,7 +183,7 @@ final class PageHoverCardView: NSView {
 }
 
 /// The bubble's background (`DewToolTipBackground(cornerRadius:)`, as `ToolTipBubble` draws it): on the glass frame,
-/// the frame's glass with the frame colour at the glass fill (the Ink fill in a private window); else the frame colour
+/// the frame's glass with the frame color at the glass fill (the Ink fill in a private window); else the frame color
 /// with a 0.5 pt primary 30 % hairline inside its edge; the page rows' emboss on both.
 @MainActor
 final class PageHoverCardBackground: NSView {
@@ -243,7 +243,7 @@ final class PageHoverCardBackground: NSView {
       glassView.cornerRadius = radius
       if let fillView = glassView.contentView {
         fillView.frame = glassView.bounds
-        // The opacity in the colour.
+        // The opacity in the color.
         let fillOpacity = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
         fillView.layer?.backgroundColor = color.opacity(fillOpacity).cgColor(in: appearance)
         fillView.alphaValue = 1
@@ -383,7 +383,7 @@ final class PageHoverCardBody: NSView {
     } else {
       subtitle.isHidden = true
     }
-    // The page's own profile, then its state: a symbol and words each, 2 pt further down (`HStack(spacing: 5)`, centred
+    // The page's own profile, then its state: a symbol and words each, 2 pt further down (`HStack(spacing: 5)`, centered
     // on each other).
     y = line(info.profile.map { ("person.crop.circle", $0) }, icon: profileIcon, text: profileText, y: y, appearance: appearance, scale: scale)
     y = line(info.state.map { ($0.symbol, $0.text) }, icon: stateIcon, text: stateText, y: y, appearance: appearance, scale: scale)

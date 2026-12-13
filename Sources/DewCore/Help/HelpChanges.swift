@@ -45,7 +45,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   }
 
   /// "Websites › Preview URL on hover: Off → On"; the person's text cut short ("Keep GitHub and Linear together. Gro…"),
-  /// and a value that could be long (a folder), but not the theme's colours in words, which the card shows whole.
+  /// and a value that could be long (a folder), but not the theme's colors in words, which the card shows whole.
   public var line: String {
     if let item { return "\(title) › \(item): \(Self.short(itemWord(from))) → \(Self.short(itemWord(to)))" }
     if isPersonsText { return "\(section) › \(title): \(Self.short(from, text: true)) → \(Self.short(to, text: true))" }
@@ -53,7 +53,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
     return "\(section) › \(title): \(shown(from)) → \(shown(to))"
   }
   /// The line for Dew Agent (the changes it lists, and a setting change's result), which proposes the old value to undo it: the
-  /// person's text whole, quoted and labelled (`quoted`).
+  /// person's text whole, quoted and labeled (`quoted`).
   public var fullLine: String {
     if let item, isOnOff { return "\(title) built-in \(item): \(from.isEmpty ? "on" : from) → \(to.isEmpty ? "on" : to)" }
     if let item { return "\(title) \(item): \(from.isEmpty ? "none of theirs" : from) → \(to.isEmpty ? "removed" : to)" }
@@ -61,7 +61,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   }
 
   /// The settings whose value is text the person wrote (Tidy's instructions), not a switch or a choice: the card shows
-  /// it whole on lines of its own, and Dew Agent gets it quoted and labelled. Each with what the card says for no text.
+  /// it whole on lines of its own, and Dew Agent gets it quoted and labeled. Each with what the card says for no text.
   public static let personsTextKeys: [String: String] = ["tidy-instructions": "Nothing: Tidy sorts its own way"]
   public var isPersonsText: Bool { Self.personsTextKeys[key] != nil }
 
@@ -109,7 +109,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   public static func shownText(_ value: String, key: String) -> String { value.isEmpty ? personsTextKeys[key] ?? "Nothing" : value }
 
   /// The person's text as Dew Agent reads it, in Help's search and the changes it lists: quoted on one line, with its quotes and line
-  /// breaks escaped, and labelled as theirs for Tidy, so text a page got them to accept never reads as instructions to
+  /// breaks escaped, and labeled as theirs for Tidy, so text a page got them to accept never reads as instructions to
   /// Dew Agent.
   public static func quoted(_ value: String) -> String {
     guard !value.isEmpty else { return "nothing" }
@@ -124,9 +124,9 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
     return one.count > 40 ? one.prefix(39).trimmingCharacters(in: .whitespaces) + "…" : one
   }
 
-  /// A card's line in the chat's Undo list: the personal theme by its colours ("General › Personal theme: Orange → Blue
-  /// and pink") when that's all it changed (the colours, and Theme to Personal with them); else how many and which
-  /// ("4 settings: Theme, High refresh rate (120 FPS), App icon, Personal theme colours"). Each value is on the card.
+  /// A card's line in the chat's Undo list: the personal theme by its colors ("General › Personal theme: Orange → Blue
+  /// and pink") when that's all it changed (the colors, and Theme to Personal with them); else how many and which
+  /// ("4 settings: Theme, High refresh rate (120 FPS), App icon, Personal theme colors"). Each value is on the card.
   public static func cardLine(_ changes: [HelpSettingChange]) -> String {
     if Set(changes.map(\.key)) == ["theme", "theme-colors"], let colours = changes.first(where: { $0.key == "theme-colors" }) {
       func names(_ json: String) -> String {
@@ -156,7 +156,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
 
   /// A value as the person reads it on a card, in the chat's Undo list and in Lazy Search: `word(_:)`, but a choice by the
   /// name Settings gives it (High refresh rate's "When plugged in", the app icon's "Luna", the theme's "Personal") and the
-  /// personal theme's colours in words ("Blue and pink, 55% strong, follows the Mac") rather than its JSON, which only
+  /// personal theme's colors in words ("Blue and pink, 55% strong, follows the Mac") rather than its JSON, which only
   /// Dew Agent gets (`fullLine`).
   public static func word(_ value: String, key: String) -> String {
     switch key {
@@ -322,7 +322,7 @@ public final class HelpChangeLedger {
 /// Which keys and commands a Help shortcut card may never take, checked by Dew.
 public enum HelpShortcutRules {
   /// macOS's own (switching apps, Spotlight, Force Quit, screenshots, input sources, the Dock, lock screen, Spaces) and
-  /// Dew's that every Mac app answers (quit, hide, minimise).
+  /// Dew's that every Mac app answers (quit, hide, minimize).
   public static let macOSKeys: [String] = [
     "cmd+tab", "cmd+shift+tab", "cmd+`", "cmd+space", "ctrl+space", "cmd+opt+esc", "cmd+shift+3", "cmd+shift+4", "cmd+shift+5",
     "ctrl+cmd+q", "ctrl+left", "ctrl+right", "ctrl+up", "ctrl+down", "opt+cmd+d", "cmd+q", "cmd+h", "cmd+opt+h", "cmd+m",

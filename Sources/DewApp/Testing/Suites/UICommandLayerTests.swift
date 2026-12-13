@@ -202,7 +202,7 @@ extension UISuites {
       }
       /// A control's hover look under `label`: the pointer brought to it from away, or (`nudged`) moved 3 pt while already
       /// on it (lit before a modal opened over it), against away. A pair whose window changed key state between its
-      /// captures (the inactive look: grey lights and switches, the dim) is taken again.
+      /// captures (the inactive look: gray lights and switches, the dim) is taken again.
       @MainActor func look(_ name: String, _ frame: NSRect, _ label: String, nudged: Bool = false) async -> Double {
         var value = -1.0
         for attempt in 1...3 {

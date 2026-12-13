@@ -429,7 +429,7 @@ final class SuggestionList: NSView {
       self.app = app
       super.init(frame: .zero)
       wantsLayer = true
-      // `UltraDarkSurface`: black 10 % in luminosity, then #DADADA 92 % colour burn.
+      // `UltraDarkSurface`: black 10 % in luminosity, then #DADADA 92 % color burn.
       surface.cornerRadius = SuggestionList.rowCornerRadius
       surface.cornerCurve = .continuous
       surface.masksToBounds = true
@@ -499,7 +499,7 @@ final class SuggestionList: NSView {
       if picked, let glyph, !glyph.showsNothing {
         right -= ListTouchID.glyphSize + ListTouchID.glyphGap
       } else if picked, let host = layer, let drawn = Keycap.image("return", highlighted: true, size: 20, style: .text,
-                                                                // `.text` caps take no theme colour (no palette read here).
+                                                                // `.text` caps take no theme color (no palette read here).
                                                                 colors: PaletteColors(), appearance: appearance, scale: scale) {
         right -= drawn.layout.width
         _ = Keycap.place([drawn], in: &caps, parent: host, x: right, midY: bounds.midY, scale: scale)

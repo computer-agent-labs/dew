@@ -9,7 +9,7 @@ import Metal
 /// (`CIContext` is thread-safe; creating one — and its Metal device — per call cost more than the extraction itself),
 /// and let go once idle (`SharedContexts`).
 public enum KeyColorExtraction {
-  /// `averageColor`'s context (no colour management) and `keyColors`' context (Display P3 working/output space, on the
+  /// `averageColor`'s context (no color management) and `keyColors`' context (Display P3 working/output space, on the
   /// system Metal device when there is one), shared between calls.
   static let shared = SharedContexts(releaseAfter: SharedContexts.keepAlways ? nil : SharedContexts.idleRelease) {
     let average = CIContext(options: [.workingColorSpace: NSNull()])
@@ -97,7 +97,7 @@ public enum KeyColorExtraction {
     case shared
     /// Software contexts created for the call and released with it, so no GPU resources or caches outlive it (one-off
     /// extractions from large images such as the new-page wallpaper: the shared Metal contexts kept ~360 MB after one
-    /// 3024² input). Same filters and options, same colours.
+    /// 3024² input). Same filters and options, same colors.
     case scopedSoftware
   }
 
@@ -109,7 +109,7 @@ public enum KeyColorExtraction {
     case low = 5
   }
 
-  /// Wallpaper / favicon colours: `average` (rounded), `accent` (most colourful, adjusted),
+  /// Wallpaper / favicon colors: `average` (rounded), `accent` (most colorful, adjusted),
   /// `neutral` light/dark (best background candidates, rounded) and `mid`.
   public static func colors(of image: CGImage, precision: Precision = .high, adjustAccent: Bool = true, targetSaturation: Double = ColorMath.defaultColorfulTargetSaturation,
                             renderer: Renderer = .shared) -> WallpaperColors {
@@ -170,7 +170,7 @@ public enum KeyColorExtraction {
     return rounded ? color.roundedToHPLuv() : color
   }
 
-  /// `NSImage.extractKeyNSColors(number:rounded:)`: `count` k-means cluster colours.
+  /// `NSImage.extractKeyNSColors(number:rounded:)`: `count` k-means cluster colors.
   public static func keyColors(of image: CGImage, count: Int, rounded: Bool = false) -> [RGBA]? {
     shared.use { _, keyColors in self.keyColors(of: image, count: count, rounded: rounded, context: keyColors) }
   }

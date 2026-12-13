@@ -145,7 +145,7 @@ extension UISuites {
         return ((view as? TabActionButton)?.movingGlyph.map { [$0] } ?? []) + view.subviews.flatMap { mugs($0) }
       }
       ctx.expect(mugs(w.contentView?.superview).contains { $0.isOpen }, "the mug under the pointer has its steam up")
-      // Where it can't move, the still mug (`DewSymbol.keepLoaded`, centred on its handle): C's menu, AppKit's own (its
+      // Where it can't move, the still mug (`DewSymbol.keepLoaded`, centered on its handle): C's menu, AppKit's own (its
       // window captured alone), then the command bar.
       ctx.expect(KeepMarkGlyph.menuImage != nil, "the menu's mug is in the app")
       let scheme = app.preferences.colorScheme

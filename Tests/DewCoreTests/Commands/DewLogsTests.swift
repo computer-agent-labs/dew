@@ -451,7 +451,7 @@ final class DewLogsTests: XCTestCase {
 
   func testModalCardIsWhereTheCommandLayerPutsIt() {
     let size = CGSize(width: 1200, height: 800)
-    // The command bar: 822 wide, centred, 26 % down, under the top bar; it sizes its own height.
+    // The command bar: 822 wide, centered, 26 % down, under the top bar; it sizes its own height.
     let bar = DewUIState.Layout.modalCard(for: .lazySearch(LazySearchRequest()), windowSize: size, topBarBottom: 48)
     XCTAssertEqual(bar, DewUIState.ModalCard(x: 189, y: 800 * 0.26 + 48, width: 822, height: nil))
     // Clamped to a narrower window.

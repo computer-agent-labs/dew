@@ -19,7 +19,7 @@ final class MCPOutput: @unchecked Sendable {
   }
 }
 
-/// The app's catalogue (`dew catalogue`): from the running Dew, else the one it saved in its profile when it last started
+/// The app's catalog (`dew catalogue`): from the running Dew, else the one it saved in its profile when it last started
 /// (`DewWire.catalogueFileName`), so a client that starts with Dew closed (Claude Desktop starts its servers with itself)
 /// gets the tools without Dew starting. Only a profile Dew has never run on starts it, to ask.
 struct CatalogueSource: Sendable {
@@ -105,7 +105,7 @@ func serveMCP(target: DewTarget, timeout: TimeInterval) -> Never {
     calls.async {
       guard let message = try? JSONSerialization.jsonObject(with: data), let id = (message as? [String: Any])?["id"] else { return }
       let answer = server.handle(message)
-      // A call the client cancelled gets no answer.
+      // A call the client canceled gets no answer.
       if server.finished(requestID: id) { return }
       if let answer { output.send(answer) }
     }

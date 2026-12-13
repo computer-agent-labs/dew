@@ -357,7 +357,7 @@ final class LiveSyncStateTests: XCTestCase {
   }
 
   /// Another account's data opens in this process (`DewBackend.stop`, the account switch in place): the sync half-way
-  /// is cancelled with its push, the pending edit stays in this data's database for this account, and nothing of it
+  /// is canceled with its push, the pending edit stays in this data's database for this account, and nothing of it
   /// syncs again however it's asked.
   func testAnAccountSwitchStopsLiveSyncForGood() async throws {
     let (work, _, _) = try await furnish(a)
@@ -401,7 +401,7 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertEqual(server.requests.count, asked, "nothing asked of the server after the switch")
   }
 
-  /// The engine's cookie calls don't end when a task is cancelled: another Mac's cookies being applied when the account
+  /// The engine's cookie calls don't end when a task is canceled: another Mac's cookies being applied when the account
   /// switches (a read under way) aren't written once it returns, into what is then the next account's profiles. They
   /// stay unapplied in this data, and the switch's wait (`finished()`) ends with that read.
   func testACookieApplyUnderWayAtAnAccountSwitchWritesNothing() async throws {

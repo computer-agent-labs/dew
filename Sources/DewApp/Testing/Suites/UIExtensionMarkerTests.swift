@@ -544,13 +544,13 @@ extension UISuites {
     return view.convert(view.bounds, to: nil).maxY
   }
 
-  /// A marker sits on the page's top edge, as on a page card: its vertical centre on it, half over the frame above, or
+  /// A marker sits on the page's top edge, as on a page card: its vertical center on it, half over the frame above, or
   /// with less frame than that, as high as the window lets it (1 pt in from its top), still across the edge.
   @MainActor func expectOnPageEdge(_ ctx: E2EContext, _ marker: NSRect, pageTop: CGFloat, in window: NSWindow, _ what: String) {
     let windowTop = window.contentView?.bounds.height ?? .infinity
     let centred = abs(marker.midY - pageTop) <= 1.5
     let clamped = abs(marker.maxY - (windowTop - 1)) <= 1.5 && marker.minY < pageTop && marker.maxY > pageTop
-    ctx.expect(centred || clamped, "\(what): the marker's centre is on the page's top edge (or it's as high as the window lets it, across the edge)",
+    ctx.expect(centred || clamped, "\(what): the marker's center is on the page's top edge (or it's as high as the window lets it, across the edge)",
                "marker \(marker) page top \(pageTop) window top \(windowTop)")
   }
 

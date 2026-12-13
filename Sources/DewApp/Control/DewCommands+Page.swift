@@ -234,7 +234,7 @@ extension DewCommands {
 
   /// Runs a command that needs the page's answer, without waiting on a page that can't give one: one with an alert open
   /// runs nothing until it's answered, and what's asked of it runs then. So with one open, `body` never starts. One that
-  /// opens later stops the command at once, as does the tool leaving (cancelled), and with `input` a page that doesn't
+  /// opens later stops the command at once, as does the tool leaving (canceled), and with `input` a page that doesn't
   /// answer in time. `send` sends nothing more after that, and what's said is what happened: what has gone can't be undone,
   /// so a retry would repeat it.
   func answering(_ summary: TabSummary, input: InputProgress? = nil, midway: String = "a dialog opened before the page answered",

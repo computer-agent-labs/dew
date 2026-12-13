@@ -331,7 +331,7 @@ enum PageCards {
           let container = browser.view.superview as? BrowserContainerView else { return }
     let holds = existingPresenter(for: tabID)?.stack.contains { if case .jsDialog = $0 { return true } else { return false } } == true
       || app.allWindows.contains { $0.sideCardGrows(for: tabID) }
-    // The colour the page's view shows where the page hasn't drawn: Chromium's host view's (the canvas the page last
+    // The color the page's view shows where the page hasn't drawn: Chromium's host view's (the canvas the page last
     // reported), WebKit's under-page background.
     let fill = browser.pageEngine == .webkit ? browser.state.pageBackgroundColor?.nsColor.cgColor : browser.view.layer?.backgroundColor
     container.keepPageSize(of: browser.view, fill: holds ? fill ?? NSColor.white.cgColor : nil)
@@ -440,7 +440,7 @@ final class PageCardsLayerView: NSView {
   }
 
   /// A site's question shows here and can't be answered yet: it came up or moved less than a double-click interval ago
-  /// (`PageCards.answerWaits`). Centred over its page, at a spot a page can predict, a click it drew there, or the second
+  /// (`PageCards.answerWaits`). Centered over its page, at a spot a page can predict, a click it drew there, or the second
   /// click of a double-click that asked, would answer it unseen (an Always allow too).
   var inAnswerGuard: Bool {
     guard let tabID, let modal = PageCards.existingPresenter(for: tabID)?.current, PageCards.answerWaits(modal) else { return false }
@@ -722,8 +722,8 @@ extension PageCards {
   }
 }
 
-/// What a page's card layer draws (`PageCardsRoot`): the page dimmed (only the page: grey at 30 % in luminosity in a pane,
-/// black at 10 % in a mini-window) and its top card centred over it, sized to the page's place. A click on the dim does
+/// What a page's card layer draws (`PageCardsRoot`): the page dimmed (only the page: gray at 30 % in luminosity in a pane,
+/// black at 10 % in a mini-window) and its top card centered over it, sized to the page's place. A click on the dim does
 /// what one beside the window's modal does (`ShellModalLayer.backdropTapped`). In a pane no card is wider than the
 /// pane allows (`PageCards.paneCardWidth`): a pop-up's (`PopupStack.inPane`) and a site's question's or an alert's
 /// (`PromptCard.fit(room:)`); a mini-window's no wider than its page less 20 pt each side.

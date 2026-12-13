@@ -43,7 +43,7 @@ final class SyncBrowserModalView: NSView {
     glass = PanelGlass(app: app)
     super.init(frame: .zero)
     wantsLayer = true
-    // `panelOverlay`'s resting shadow: grey 3 % (r3, 1 pt down).
+    // `panelOverlay`'s resting shadow: gray 3 % (r3, 1 pt down).
     layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor
     layer?.shadowOpacity = 0.03
     layer?.shadowRadius = 3
@@ -664,7 +664,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
 }
 
 /// The browser on steps 2–4 (`browserPill`): its icon (18 pt), 6 pt, its name (12 pt semibold), and "· 2 of 3 profiles"
-/// (11.5 pt, even digits, grey) when it has several; 5 pt in on the left, 9 on the right, 26 pt high, on a capsule of
+/// (11.5 pt, even digits, gray) when it has several; 5 pt in on the left, 9 on the right, 26 pt high, on a capsule of
 /// primary at 5.5 % with a 0.5 pt primary 8 % line.
 @MainActor
 final class ImportBrowserPill: SetupDecor {
@@ -1030,7 +1030,7 @@ final class ImportChooserPart: SetupBox {
   }
 }
 
-/// No browser found (`emptyBrowsersView`): "No supported browsers found" (13.5 pt semibold) over what to do (12 pt grey,
+/// No browser found (`emptyBrowsersView`): "No supported browsers found" (13.5 pt semibold) over what to do (12 pt gray,
 /// 2 pt line spacing), 6 pt apart, 14 pt in, in the list's well.
 @MainActor
 final class ImportEmpty: SetupBox {
@@ -1133,7 +1133,7 @@ final class ImportProfilesPart: SetupBox {
   }
 }
 
-/// One profile (`profileRow`): its person symbol (16 pt, grey, 20 wide), 10 pt, its name (13.5 pt medium, one line, cut in
+/// One profile (`profileRow`): its person symbol (16 pt, gray, 20 wide), 10 pt, its name (13.5 pt medium, one line, cut in
 /// the middle), then the 15 pt tick; 12 pt in on the left, 16 on the right, 42 pt high, a hairline under it (primary at 6
 /// %, 42 pt in) unless it's the last; at 55 % while it's off. A `.dewPlain` button.
 @MainActor
@@ -1428,9 +1428,9 @@ final class ImportItems: SetupBox {
   }
 }
 
-/// One kind (`itemRow`): its outline symbol (14 pt medium grey, 20 wide), or once it landed its green badge; 10 pt; its
-/// name (13 pt semibold) with Dew's word after an arrow (9 pt bold, tertiary; 13 pt grey), or, done, Dew's word alone;
-/// then its count (12 pt, even digits, grey) and 10 pt on the tick (15 pt, 2 pt in), the spinner on the kind being read
+/// One kind (`itemRow`): its outline symbol (14 pt medium gray, 20 wide), or once it landed its green badge; 10 pt; its
+/// name (13 pt semibold) with Dew's word after an arrow (9 pt bold, tertiary; 13 pt gray), or, done, Dew's word alone;
+/// then its count (12 pt, even digits, gray) and 10 pt on the tick (15 pt, 2 pt in), the spinner on the kind being read
 /// or a green check on one read; done, what happened instead. 12 pt in on the left, 16 on the right, 34 pt high, a
 /// hairline under it (primary at 6 %, 42 pt in) unless it's the last; at 52 % unless it's on (done: unless it landed). A
 /// `.dewPlain` button that takes clicks only while the kinds can be picked. A new state changes its parts in place: a
@@ -1592,7 +1592,7 @@ final class ImportItemRow: SetupButton {
   }
 }
 
-/// "2 extensions from folders · Review ›" (`foldersRow`): the folder (14 pt medium grey, 20 wide), 10 pt, the line (13 pt
+/// "2 extensions from folders · Review ›" (`foldersRow`): the folder (14 pt medium gray, 20 wide), 10 pt, the line (13 pt
 /// semibold), then "Review" (12 pt semibold) and a chevron (10 pt bold) 3 pt after it in the accent; 12 pt in on the left,
 /// 16 on the right, 38 pt high, in the list's well. Pressed as the setup's rows; it opens `dew://unpacked-extensions`.
 @MainActor
@@ -1635,7 +1635,7 @@ final class ImportFoldersRow: SetupButton {
 }
 
 /// Under Full Disk Access's callout: Dew's icon (28 pt) to drag into the list, with its tip, and "Not in the list? Drag
-/// this icon into it." (11.5 pt grey, wrapping) 10 pt after it; 10 pt in at the sides, 8 above and below, in the well.
+/// this icon into it." (11.5 pt gray, wrapping) 10 pt after it; 10 pt in at the sides, 8 above and below, in the well.
 @MainActor
 final class ImportDragTile: SetupBox {
   private let well = SetupListWell()
@@ -1712,7 +1712,7 @@ final class ImportIconDrag: NSView, NSDraggingSource {
 
 /// The guide on Safari's folder panel (Import/ImportFolderGuide.swift's `ImportFolderGuide`, in AppKit; `ImportFolderPanel`):
 /// the permission guide's strip (its card, accent arrow and "1 of 2" dots) in a window of its own, a child of the panel's,
-/// under its Authorize button with the arrow at its right end, up at the button's centre. The panel is drawn by macOS's
+/// under its Authorize button with the arrow at its right end, up at the button's center. The panel is drawn by macOS's
 /// panel service, but its window is Dew's, so the strip moves with it by itself; it's placed again when the panel resizes
 /// or moves, and goes inside the panel's bottom edge, pointing down, when the screen has no room below. It follows the
 /// panel's appearance and goes with the panel, however that closes.
@@ -1759,11 +1759,11 @@ final class ImportFolderGuide {
   private static let gap: CGFloat = 10, inset: CGFloat = 8
   /// The panel's button row: a strip inside the panel sits just above it.
   private static let buttonRow: CGFloat = 56
-  /// The Authorize button's centre, from the panel's right edge (macOS 26's open panel), and the arrow's, from the
+  /// The Authorize button's center, from the panel's right edge (macOS 26's open panel), and the arrow's, from the
   /// strip's (its padding and half its width): the arrow goes right under (or over) the button.
   private static let authorizeCentre: CGFloat = 65, arrowCentre: CGFloat = 14 + 11
 
-  /// Under Authorize, a gap below the panel, the arrow under the button's centre; with no room on the screen below,
+  /// Under Authorize, a gap below the panel, the arrow under the button's center; with no room on the screen below,
   /// inside the panel just above its buttons, pointing down at them. As wide as its line on one line, unless the panel
   /// is narrower.
   private func place() {

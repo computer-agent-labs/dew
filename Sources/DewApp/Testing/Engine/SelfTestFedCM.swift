@@ -73,7 +73,7 @@ extension SelfTestRunner {
       _ = await evalWait(t.handle, "window.fedcmResult !== 'pending'", equals: "true", timeout: timeout)
       return await eval(t.handle, "window.fedcmResult") ?? "nil"
     }
-    // Chromium's FedCM bubble: a views widget window about 375 points wide (the modal would be wider and centred; before
+    // Chromium's FedCM bubble: a views widget window about 375 points wide (the modal would be wider and centered; before
     // 0055 it never got that far). Shown or not: Chromium shows it only once the tab can show modal UI, which a run in
     // the background on another desktop may not allow; E2E `ui/fedcm` checks it on screen, in front.
     func bubble() -> NSWindow? {

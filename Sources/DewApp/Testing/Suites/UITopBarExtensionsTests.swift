@@ -278,9 +278,9 @@ extension UISuites {
     }
 
     // An extension's badge in the pill (Bitwarden's "1", say): it
-    // hangs over the icon's bottom-right corner as Chrome's, whole (no edge of it cut off by its button), in the colour
-    // the extension set and its text colour (else white or black, whichever reads), its text in the middle; light and dark.
-    s.test("topbar extensions: a pinned extension's badge shows whole over its icon's corner, in the extension's colours, light and dark",
+    // hangs over the icon's bottom-right corner as Chrome's, whole (no edge of it cut off by its button), in the color
+    // the extension set and its text color (else white or black, whichever reads), its text in the middle; light and dark.
+    s.test("topbar extensions: a pinned extension's badge shows whole over its icon's corner, in the extension's colors, light and dark",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -313,7 +313,7 @@ extension UISuites {
       // The pointer off the bars: no hover fill under the badge.
       await E2EInput.hover(to: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
 
-      /// Bitwarden's own dark slate: a colour no default is.
+      /// Bitwarden's own dark slate: a color no default is.
       let slate = E2ECapture.Pixel(hex: "#294e5f")
       @MainActor func check(_ text: String, ink: E2ECapture.Pixel, _ name: String) async throws {
         try await ctx.waitUntil("badge \"\(text)\" on the icon", timeout: 5) {
@@ -328,10 +328,10 @@ extension UISuites {
           let badge = try ctx.unwrap(E2EViewFrames.frame(badgeID, in: w), "the badge")
           let image = try ctx.unwrap(E2ECapture.windowImage(w), "a capture of the window")
           Self.attachCrop(ctx, image, w, button.insetBy(dx: -30, dy: -6), "topbar-extension-badge-\(name)-\(scheme.rawValue)")
-          // Window coordinates, bottom-left origin: the 16 pt icon is centred in its 28 × 28 button plate.
+          // Window coordinates, bottom-left origin: the 16 pt icon is centered in its 28 × 28 button plate.
           let frames = "badge \(badge), button \(button)"
           ctx.expect(abs(badge.maxX - (button.midX + 8 + 5)) <= 0.5, "badge \(what) ends 5 pt past the icon's right edge", frames)
-          ctx.expect(abs(badge.midY - (button.midY - 8)) <= 1, "badge \(what) centred on the icon's bottom edge", frames)
+          ctx.expect(abs(badge.midY - (button.midY - 8)) <= 1, "badge \(what) centered on the icon's bottom edge", frames)
           ctx.expect(badge.width >= 11.5 && badge.height >= 10.5, "badge \(what) at least 12 × 11 pt", frames)
           let pixels = try ctx.unwrap(E2ERegion(image, w, badge.insetBy(dx: -2, dy: -2)), "the badge's pixels")
           // Its fill at each edge's middle, just inside: what its button cut off shows the bar instead.
@@ -342,9 +342,9 @@ extension UISuites {
           for (edge, point) in edges {
             let p = pixels.pixel(at: point)
             ctx.expect(p.map { $0.close(to: slate, tolerance: 24) } ?? false,
-                       "badge \(what): its \(edge) edge is the extension's colour, not cut off", "\(p.map(\.description) ?? "nil") vs \(slate), \(frames)")
+                       "badge \(what): its \(edge) edge is the extension's color, not cut off", "\(p.map(\.description) ?? "nil") vs \(slate), \(frames)")
           }
-          // Its text: the pixels nearer the text colour than the fill, in the text colour, in the badge's middle.
+          // Its text: the pixels nearer the text color than the fill, in the text color, in the badge's middle.
           let inked = pixels.pixels(in: badge.insetBy(dx: 1, dy: 1)).filter { Self.distance($0.1, ink) < Self.distance($0.1, slate) }
           let strongest = inked.min { Self.distance($0.1, ink) < Self.distance($1.1, ink) }
           ctx.expect(inked.count >= 3 && strongest.map { Self.distance($0.1, ink) <= 60 } == true,
@@ -353,7 +353,7 @@ extension UISuites {
             let cx = inked.map(\.0.x).reduce(0, +) / CGFloat(inked.count)
             let cy = inked.map(\.0.y).reduce(0, +) / CGFloat(inked.count)
             ctx.expect(abs(cx - badge.midX) <= 1.5 && abs(cy - badge.midY) <= 1.5, "badge \(what): its text in its middle",
-                       "text centre (\(cx), \(cy)), \(frames)")
+                       "text center (\(cx), \(cy)), \(frames)")
           }
         }
       }
@@ -361,7 +361,7 @@ extension UISuites {
       // Bitwarden's login count: one character on its own dark slate, the text left to Dew (white reads on it).
       _ = try await Self.setProbeAction(ctx, page, badge: "1", color: "#294e5f")
       try await check("1", ink: E2ECapture.Pixel(hex: "#ffffff"), "one")
-      // Its own text colour too, and two characters growing leftward from the same right end.
+      // Its own text color too, and two characters growing leftward from the same right end.
       _ = try await Self.setProbeAction(ctx, page, badge: "12", textColor: "#ffeb3b")
       try await check("12", ink: E2ECapture.Pixel(hex: "#ffeb3b"), "two")
     }
@@ -404,7 +404,7 @@ extension UISuites {
     return try ctx.unwrap(engine.extensions.installed.first { $0.id == id }, "\(name) loaded (\(id))")
   }
 
-  /// Asks the probe's service worker (through its content script on `page`) for this page's badge and its colours
+  /// Asks the probe's service worker (through its content script on `page`) for this page's badge and its colors
   /// (`chrome.action.setBadgeText` / `setBadgeBackgroundColor` / `setBadgeTextColor`, scope 'tab').
   @MainActor static func setProbeAction(_ ctx: E2EContext, _ page: any BrowserHandle, badge: String, color: String? = nil,
                                         textColor: String? = nil) async throws -> JSONValue {

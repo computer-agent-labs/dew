@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Menus in AppKit from `DewMenuItem`s: a button with its symbol, a tick, greyed out when not enabled; a submenu; a
+/// Menus in AppKit from `DewMenuItem`s: a button with its symbol, a tick, grayed out when not enabled; a submenu; a
 /// divider; a section's title then its items.
 @MainActor
 enum Menus {
@@ -49,7 +49,7 @@ enum Menus {
         entry.state = item.checked ? .on : .off
         entry.isEnabled = item.enabled
         if item.role == .destructive {
-          // Dew's danger colour (raspberry), as on the workspace menu's Delete.
+          // Dew's danger color (raspberry), as on the workspace menu's Delete.
           entry.attributedTitle = NSAttributedString(string: item.title, attributes: [.foregroundColor: BrandColor.raspberry.nsColor])
         }
         menu.addItem(entry)
@@ -59,7 +59,7 @@ enum Menus {
 
   private static func image(_ item: DewMenuItem) -> NSImage? {
     if let image = item.image { return image }
-    // Keep loaded's mug, centred by its handle (`KeepMarkGlyph.menuImage`).
+    // Keep loaded's mug, centered by its handle (`KeepMarkGlyph.menuImage`).
     if item.systemImage == DewSymbol.keepLoaded.rawValue { return KeepMarkGlyph.menuImage }
     return item.systemImage.flatMap { NSImage.symbol(named: $0) }
   }
@@ -405,8 +405,8 @@ enum WorkspaceMenu {
       items.append(.button("Archive", enabled: !workspace.isBuiltIn) {
         app.actions.askBeforeLeaving(workspace.tabs, .close) { app.actions.archiveWorkspace(workspace) }
       })
-      // Under Archive: deleting outright, with Undo in its toast, in the danger colour (a destructive item). Not for a
-      // built-in one (the tour's Playground): a coloured item doesn't dim when disabled.
+      // Under Archive: deleting outright, with Undo in its toast, in the danger color (a destructive item). Not for a
+      // built-in one (the tour's Playground): a colored item doesn't dim when disabled.
       if !workspace.isBuiltIn {
         items.append(.button("Delete", role: .destructive) {
           app.actions.askBeforeLeaving(workspace.tabs, .close) { app.actions.deleteWorkspace(workspace) }
@@ -521,9 +521,9 @@ enum DividerMenu {
   }
 }
 
-/// A menu's row of colour dots (`DewMenuItem.swatches`), as Finder's tags row: 16 pt dots 6 pt apart, the first dot's
+/// A menu's row of color dots (`DewMenuItem.swatches`), as Finder's tags row: 16 pt dots 6 pt apart, the first dot's
 /// edge on the menu's words (17 pt in; 31 pt when the menu has a tick's column, measured on Dew's own menus), so the
-/// row lines up with the rows under it either way; the one now ticked (a white ✓ in it, readable on its colour); a
+/// row lines up with the rows under it either way; the one now ticked (a white ✓ in it, readable on its color); a
 /// hovered dot ringed in the primary at 35 %.
 /// A click picks it and closes the menu. Each dot is a button to VoiceOver, named by its item's title.
 @MainActor

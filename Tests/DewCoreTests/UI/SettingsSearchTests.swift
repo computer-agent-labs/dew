@@ -97,7 +97,7 @@ final class SettingsSearchTests: XCTestCase {
     XCTAssertEqual(liveMenus, menus)
   }
 
-  /// The grey line under a result.
+  /// The gray line under a result.
   func testPath() {
     let entries = SettingsSearch.entries()
     XCTAssertEqual(entries.first { $0.label == "Theme" }?.path, "Appearance › Look")

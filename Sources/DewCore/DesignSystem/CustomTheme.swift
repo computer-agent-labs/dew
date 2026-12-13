@@ -2,17 +2,17 @@ import CoreGraphics
 import Foundation
 
 /// The Custom theme:
-/// one to three colour dots dragged around a picker, an intensity, a grain and light / dark / auto, and the whole app
+/// one to three color dots dragged around a picker, an intensity, a grain and light / dark / auto, and the whole app
 /// takes it: the frame (a gradient when there's more than one dot), the accent and the new page.
 ///
-/// The twist: every colour goes through Magic's HSLuv rails, so no pick can look bad. A dot
-/// only chooses a hue and how colourful it is; the theme decides the rest:
+/// The twist: every color goes through Magic's HSLuv rails, so no pick can look bad. A dot
+/// only chooses a hue and how colorful it is; the theme decides the rest:
 /// - the frame is an HPLuv pastel snapped to the light band (L 86…95) or the dark band (L 12…17), like Magic's
 ///   `roundedToHPLuv` frames, so text on it always reads and nothing turns neon or muddy; past the intensity new themes
-///   start at, the bold end (`boldness`) lets it go to a clearly coloured frame (light down to L 80, dark up to L 22),
+///   start at, the bold end (`boldness`) lets it go to a clearly colored frame (light down to L 80, dark up to L 22),
 ///   still with labels that read;
-/// - every dot of a gradient shares that lightness and colourfulness, and the gradient runs round the HSLuv hue circle
-///   (not through grey), so two dots can't clash or mix to mud;
+/// - every dot of a gradient shares that lightness and colorfulness, and the gradient runs round the HSLuv hue circle
+///   (not through gray), so two dots can't clash or mix to mud;
 /// - the accent is the main dot at full HSLuv saturation and an accent lightness, like Magic's `roundedToAccent`; a
 ///   near-grey main dot keeps Dew's mandarin.
 public struct CustomTheme: Codable, Hashable, Sendable {
@@ -38,8 +38,8 @@ public struct CustomTheme: Codable, Hashable, Sendable {
     }
   }
 
-  /// A dot on the picker: its HSLuv hue (the angle round the picker's centre) and how colourful it is (the distance from
-  /// the centre: 0 = grey, 1 = as colourful as the theme allows).
+  /// A dot on the picker: its HSLuv hue (the angle round the picker's center) and how colorful it is (the distance from
+  /// the center: 0 = gray, 1 = as colorful as the theme allows).
   public struct Dot: Codable, Hashable, Sendable {
     public var hue: Double
     public var chroma: Double
@@ -61,7 +61,7 @@ public struct CustomTheme: Codable, Hashable, Sendable {
   public var dots: [Dot] {
     didSet { dots = Self.clampDots(dots) }
   }
-  /// How strong the colour is: 0 barely there, 1 as strong as the rails allow (the wave slider).
+  /// How strong the color is: 0 barely there, 1 as strong as the rails allow (the wave slider).
   public var intensity: Double {
     didSet { intensity = min(1, max(0, intensity)) }
   }
@@ -100,7 +100,7 @@ public struct CustomTheme: Codable, Hashable, Sendable {
   // MARK: Rails
 
   /// The frame's calm lightness: light band 93 (barely) → 86 (full), dark band 14 → 17, Magic's dark frames (lifting
-  /// dark frames past 17 only makes them charcoal; their colour comes from saturation instead). The frame itself goes
+  /// dark frames past 17 only makes them charcoal; their color comes from saturation instead). The frame itself goes
   /// on from there over the bold end (`boldness`); the new page keeps this.
   public func frameLightness(dark: Bool) -> Double {
     dark ? 14 + 3 * intensity : 93 - 7 * intensity
@@ -109,7 +109,7 @@ public struct CustomTheme: Codable, Hashable, Sendable {
   /// Where new themes and the presets start: up to here the frame is the calm pastel, past it the bold end begins.
   public static let calmIntensity = 0.55
 
-  /// 0…1: how far into the bold end the intensity is: 0 up to `calmIntensity`, easing to 1 at full. There the colour
+  /// 0…1: how far into the bold end the intensity is: 0 up to `calmIntensity`, easing to 1 at full. There the color
   /// owns the window more: a light frame
   /// sits up to 6 points darker and takes up to 72 % of its hue's own HSLuv saturation, a dark one up to 5 points lighter.
   public var boldness: Double {
@@ -117,13 +117,13 @@ public struct CustomTheme: Codable, Hashable, Sendable {
     return x * x * (3 - 2 * x)
   }
 
-  /// The frame's saturation at full chroma: some colour even when barely there. Light frames use HPLuv's pastel scale
-  /// (all of it at full); dark ones HSLuv's, as HPLuv holds almost no colour that dark.
+  /// The frame's saturation at full chroma: some color even when barely there. Light frames use HPLuv's pastel scale
+  /// (all of it at full); dark ones HSLuv's, as HPLuv holds almost no color that dark.
   public func framePastel(dark: Bool) -> Double {
     dark ? min(95, 60 + 35 * intensity) : min(100, 48 + 52 * intensity)
   }
 
-  /// A dot's frame colour. Yellows (round 87°) sit up to 4 points lighter in a light frame, where they'd turn khaki;
+  /// A dot's frame color. Yellows (round 87°) sit up to 4 points lighter in a light frame, where they'd turn khaki;
   /// cool and near-grey dots a little lighter too (`lightLift`).
   public func frameColor(_ dot: Dot, dark: Bool) -> RGBA { frameColor(dot, dark: dark, shift: 0) }
 
@@ -131,7 +131,7 @@ public struct CustomTheme: Codable, Hashable, Sendable {
   static let lightBand = 79.0...95.0
   static let darkBand = 12.0...23.0
 
-  /// A dot's frame colour `shift` points of lightness off its own (the gradient's run), kept inside the bands.
+  /// A dot's frame color `shift` points of lightness off its own (the gradient's run), kept inside the bands.
   func frameColor(_ dot: Dot, dark: Bool, shift: Double) -> RGBA {
     let saturation = dot.chroma * framePastel(dark: dark)
     let bold = boldness
@@ -144,12 +144,12 @@ public struct CustomTheme: Codable, Hashable, Sendable {
     }
     let calm = min(95, frameLightness(dark: false) + 4 * Self.bump(dot.hue, center: 87, width: 25) + Self.lightLift(dot))
     // The bold end's darker frame: yellows (round 87°) give up half of it, where they'd turn mustard, and near-greys
-    // most of it (a grey has no colour to show for it: Paper and Stone at full only went dingy).
+    // most of it (a gray has no color to show for it: Paper and Stone at full only went dingy).
     let drop = 6 * bold * (1 - 0.5 * Self.bump(dot.hue, center: 87, width: 35)) * min(1, dot.chroma / 0.35)
     let lightness = min(Self.lightBand.upperBound, max(Self.lightBand.lowerBound, calm - drop + shift))
     let pastel = RGBA(hpluv: HPLuvColor(hue: dot.hue, pastelSaturation: saturation, lightness: lightness))
     guard bold > 0 else { return pastel }
-    // The bold end's colour: from the pastel towards the hue's own saturation (HSLuv, which HPLuv's pastel scale stops
+    // The bold end's color: from the pastel towards the hue's own saturation (HSLuv, which HPLuv's pastel scale stops
     // well short of), the neon hues less of it, as their accents are.
     let own = pastel.hsluv.saturation
     let target = dot.chroma * (72 - 22 * Self.neonRisk(hue: dot.hue))
@@ -157,13 +157,13 @@ public struct CustomTheme: Codable, Hashable, Sendable {
   }
 
   /// How much lighter a dot's light frame sits than the intensity alone gives: cool hues (blues round 245°) up to 3
-  /// points and near-greys up to 2.5, as a cool or grey pastel at the band's middle reads as a dull grey next to a
+  /// points and near-greys up to 2.5, as a cool or gray pastel at the band's middle reads as a dull gray next to a
   /// white page (it brightens Sky, Stone and Mist).
   static func lightLift(_ dot: Dot) -> Double {
     3 * bump(dot.hue, center: 245, width: 60) + 2.5 * max(0, 1 - dot.chroma / 0.35)
   }
 
-  /// The frame's colour where one colour is needed (chips, the title bar, the glass's fill under a gradient): the main dot's.
+  /// The frame's color where one color is needed (chips, the title bar, the glass's fill under a gradient): the main dot's.
   public func frameColor(dark: Bool) -> RGBA { frameColor(main, dark: dark) }
 
   /// The frame gradient, `count` samples from the first dot to the last, round the hue circle the short way and with
@@ -180,13 +180,13 @@ public struct CustomTheme: Codable, Hashable, Sendable {
     }
   }
 
-  /// The new page's look: the frame's colours a little lighter (light) or darker (dark), less colourful, as one gradient
+  /// The new page's look: the frame's colors a little lighter (light) or darker (dark), less colorful, as one gradient
   /// from the top, leaning right like the frame's (a single dot fades to a softer shade of itself), so a new page reads as part of the theme but stays calm.
   public func newPageColors(dark: Bool, count: Int = 17) -> [RGBA] {
     let path: [Dot] = isGradient ? dots : [main, Dot(hue: main.hue + 18, chroma: main.chroma * 0.55)]
     return Self.samples(path, count: count).map { dot in
       if dark {
-        // As colourful as the frame (HSLuv), a touch darker, so the page reads as the theme, not as plain charcoal.
+        // As colorful as the frame (HSLuv), a touch darker, so the page reads as the theme, not as plain charcoal.
         return RGBA(hsluv: HSLuvColor(hue: dot.hue, saturation: dot.chroma * framePastel(dark: true),
                                       lightness: max(9, frameLightness(dark: true) - 1)))
       }
@@ -195,11 +195,11 @@ public struct CustomTheme: Codable, Hashable, Sendable {
     }
   }
 
-  /// Whether the main dot is colourful enough to give an accent (else Dew's mandarin stays).
+  /// Whether the main dot is colorful enough to give an accent (else Dew's mandarin stays).
   public var hasOwnAccent: Bool { main.chroma >= 0.18 }
 
   /// The accent: the main dot's hue at full HSLuv saturation and an accent lightness (Magic's `roundedToAccent` range,
-  /// 55…75), lighter in a dark window; nil when the main dot is near grey. The hues that turn neon at full saturation
+  /// 55…75), lighter in a dark window; nil when the main dot is near gray. The hues that turn neon at full saturation
   /// (`neonRisk`: greens, violet to magenta) give up to 18 points of saturation, and in a light window sit up to 12
   /// points darker, so they read as ink, not as a highlighter; oranges sit up to 4 points lighter there.
   public func accent(dark: Bool) -> RGBA? {
@@ -234,7 +234,7 @@ public struct CustomTheme: Codable, Hashable, Sendable {
     return max(0, 1 - d / width)
   }
 
-  /// A dot as the picker draws it: bright enough to see what it picks (the frame's own colour is too pale to read).
+  /// A dot as the picker draws it: bright enough to see what it picks (the frame's own color is too pale to read).
   public static func swatch(_ dot: Dot) -> RGBA {
     RGBA(hsluv: HSLuvColor(hue: dot.hue, saturation: 18 + 82 * dot.chroma, lightness: 68))
   }
@@ -244,8 +244,8 @@ public struct CustomTheme: Codable, Hashable, Sendable {
 
   // MARK: Picker geometry
 
-  /// The dot at `point` in a picker of `size` (y down): hue by angle round the centre (0° to the right, counting
-  /// anticlockwise as on a colour wheel), chroma by distance (the circle that fits, less a margin, is full chroma).
+  /// The dot at `point` in a picker of `size` (y down): hue by angle round the center (0° to the right, counting
+  /// anticlockwise as on a color wheel), chroma by distance (the circle that fits, less a margin, is full chroma).
   public static func dot(at point: CGPoint, in size: CGSize) -> Dot {
     let center = CGPoint(x: size.width / 2, y: size.height / 2)
     let dx = Double(point.x - center.x), dy = Double(center.y - point.y)
@@ -267,7 +267,7 @@ public struct CustomTheme: Codable, Hashable, Sendable {
     max(1, min(size.width, size.height) / 2 - 22)
   }
 
-  /// A new dot to add, as colourful as the main dot: 60° on from a lone dot (a neighbour, not a clash), else in the middle
+  /// A new dot to add, as colorful as the main dot: 60° on from a lone dot (a neighbor, not a clash), else in the middle
   /// of the widest gap round the hue circle, so it never lands on another dot (the real app's first run put Dusk's third
   /// dot almost on its main one).
   public func nextDot() -> Dot {
@@ -322,7 +322,7 @@ extension CustomTheme {
     public var id: String { name }
   }
 
-  /// One colour each, round the hue circle.
+  /// One color each, round the hue circle.
   public static let colourPresets: [Preset] = [
     Preset(name: "Blush", theme: CustomTheme(dots: [Dot(hue: 0, chroma: 0.6)])),
     Preset(name: "Mandarin", theme: CustomTheme(dots: [Dot(hue: 40, chroma: 0.8)])),
@@ -333,7 +333,7 @@ extension CustomTheme {
     Preset(name: "Lilac", theme: CustomTheme(dots: [Dot(hue: 285, chroma: 0.5)])),
   ]
 
-  /// Two or three colours each, at least 60° apart round the hue circle so the gradient shows.
+  /// Two or three colors each, at least 60° apart round the hue circle so the gradient shows.
   public static let gradientPresets: [Preset] = [
     Preset(name: "Sunrise", theme: CustomTheme(dots: [Dot(hue: 45, chroma: 0.85), Dot(hue: 345, chroma: 0.7)])),
     Preset(name: "Peach sky", theme: CustomTheme(dots: [Dot(hue: 30, chroma: 0.65), Dot(hue: 235, chroma: 0.6)])),
@@ -355,19 +355,19 @@ extension CustomTheme {
   /// The picker's pages of swatches, 7 at most each.
   public static let presetPages: [[Preset]] = [colourPresets, gradientPresets, quietPresets]
 
-  /// The page `theme` shows first: the one with its preset, else the gradients for a gradient, else the colours.
+  /// The page `theme` shows first: the one with its preset, else the gradients for a gradient, else the colors.
   public static func presetPage(for theme: CustomTheme) -> Int {
     presetPages.firstIndex { $0.contains { theme.uses($0) } } ?? (theme.isGradient ? 1 : 0)
   }
 
-  /// This theme with `preset`'s colours (the dots), keeping its own intensity, grain and appearance.
+  /// This theme with `preset`'s colors (the dots), keeping its own intensity, grain and appearance.
   public func taking(_ preset: Preset) -> CustomTheme {
     var theme = self
     theme.dots = preset.theme.dots
     return theme
   }
 
-  /// Whether this theme's colours are `preset`'s.
+  /// Whether this theme's colors are `preset`'s.
   public func uses(_ preset: Preset) -> Bool { dots == preset.theme.dots }
 }
 
@@ -375,7 +375,7 @@ extension CustomTheme {
 
 extension CustomTheme {
   /// The new page's backdrop in the Custom theme: `newPageColors` as one gradient from the top, leaning right like the
-  /// frame's, under the preset's dithered picture when its colours are a preset that has one (`backdropArt`).
+  /// frame's, under the preset's dithered picture when its colors are a preset that has one (`backdropArt`).
   public func newPageLook(dark: Bool) -> NewPageBackdrop.Look {
     let colors = newPageColors(dark: dark, count: 9)
     let stops = colors.enumerated().map { index, color in ("#" + color.hex, Double(index) / Double(max(1, colors.count - 1))) }
@@ -409,7 +409,7 @@ extension CustomTheme {
 }
 
 extension CustomTheme {
-  /// The theme in words, for a card that changes it (`HelpSettingChange.word(_:key:)`): its colours by name, main
+  /// The theme in words, for a card that changes it (`HelpSettingChange.word(_:key:)`): its colors by name, main
   /// first ("Blue and pink"), how strong, and its look ("Blue and pink, 55% strong, follows the Mac").
   public var summary: String {
     let colours = colourNames
@@ -422,7 +422,7 @@ extension CustomTheme {
     return "\(colours), \(Int((intensity * 100).rounded()))% strong, \(look)"
   }
 
-  /// Its colours by name, main first: "Blue and pink".
+  /// Its colors by name, main first: "Blue and pink".
   public var colourNames: String {
     var names: [String] = []
     for dot in dots {
@@ -433,8 +433,8 @@ extension CustomTheme {
     return words.count > 1 ? words.dropLast().joined(separator: ", ") + " and " + words[words.count - 1] : words.first ?? "Gray"
   }
 
-  /// A dot's colour by name: its HSLuv hue's (red near 12°, orange 40°, yellow 85°, green 128°, blue 255°…), or grey when
-  /// it has almost no colour.
+  /// A dot's color by name: its HSLuv hue's (red near 12°, orange 40°, yellow 85°, green 128°, blue 255°…), or gray when
+  /// it has almost no color.
   static func colourName(_ dot: Dot) -> String {
     guard dot.chroma >= 0.12 else { return "Gray" }
     let bands: [(below: Double, name: String)] = [(25, "Red"), (60, "Orange"), (100, "Yellow"), (150, "Green"), (210, "Teal"),

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The licences of the Rust crates inside Convex's prebuilt library, for Dew's Acknowledgements page.
+"""The licenses of the Rust crates inside Convex's prebuilt library, for Dew's Acknowledgements page.
 
 Convex Swift (`ConvexMobile` in project.yml) ships `libconvexmobile-rs.xcframework`, built from
 github.com/get-convex/convex-mobile's `rust/` crate, with no notices for the crates compiled into it. This takes them
 from that crate's Cargo.lock at the commit the library was built from: every crate the library depends on for macOS
-(normal dependencies; not dev or build ones), each with the licence files it ships, or the standard text of its licence
+(normal dependencies; not dev or build ones), each with the license files it ships, or the standard text of its license
 when it ships none. Proc-macro crates are listed, conservatively, but what only they depend on (at compile time) isn't.
 
     scripts/generate-convex-rust-licenses.py --convex-swift 0.8.2 --commit 59081a707f3b13a7d3268e028e41c55316c46996
@@ -26,9 +26,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'Licenses', 'convex-mobile-rs.json')
 REPO = 'https://github.com/get-convex/convex-mobile'
 TARGET = 'aarch64-apple-darwin'
-# A crate's own licence files, by name.
+# A crate's own license files, by name.
 LICENCE_PREFIXES = ('LICEN', 'COPYING', 'NOTICE', 'COPYRIGHT', 'UNLICENSE')
-# Standard texts, for a crate that names its licence but ships no file (uniffi's crates: MPL-2.0).
+# Standard texts, for a crate that names its license but ships no file (uniffi's crates: MPL-2.0).
 SPDX_TEXT = 'https://raw.githubusercontent.com/spdx/license-list-data/main/text/{}.txt'
 
 

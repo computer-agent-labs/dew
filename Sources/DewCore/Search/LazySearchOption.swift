@@ -115,7 +115,7 @@ public enum LazySearchAction: Equatable, Sendable {
   }
 }
 
-/// Icon colour override of a row.
+/// Icon color override of a row.
 public enum IconTint: Sendable, Hashable {
   /// Dew Agent purple.
   case dewAgent
@@ -156,7 +156,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
   public var shiftOption: Bool
   /// Command-palette category (command rows).
   public var category: CommandCategory?
-  /// Highlight uses the accent colour (else `secondary 0.5`).
+  /// Highlight uses the accent color (else `secondary 0.5`).
   public var colorOnHighlight: Bool
   public var priority: CommandPriority?
   public var rightText: String?
@@ -166,7 +166,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
   public var spoken: String?
   /// The credit the row's ⓘ opens (an answer's rates, cited), as plain words.
   public var credit: String?
-  /// The app's links in `credit` (a licence's, where it asks for one): the only links the ⓘ shows.
+  /// The app's links in `credit` (a license's, where it asks for one): the only links the ⓘ shows.
   public var creditLinks: [LazySearchLocalAnswer.CreditLink] = []
   /// A row of what Hindsight kept (History's "In page text", the bar's "From pages you read"): set where it's built.
   /// It's the person's reading, so `dew ui state` leaves it out and an agent's window screenshot isn't taken over it.

@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// The palette's colours as plain values, for the update loop (docs/app-ui.md): a view reads them through a
+/// The palette's colors as plain values, for the update loop (docs/app-ui.md): a view reads them through a
 /// value-compared `StateObservation` (`PaletteColors.observe`) into a stored copy and lays out and draws from that
 /// copy, never from the @Observable palette. A palette write that changes none of them lays nothing out.
 struct PaletteColors: Equatable {
@@ -38,7 +38,7 @@ struct PaletteColors: Equatable {
     return incognito ? InkGlass.glassFillOpacity : min(1, Palette.glassFillOpacity(dark: dark) + frameGlassBoost)
   }
 
-  /// Follows `palette()`'s colours: `apply` gets the new copy each time one of them changes (not at the start: the view
+  /// Follows `palette()`'s colors: `apply` gets the new copy each time one of them changes (not at the start: the view
   /// takes `PaletteColors(palette())` itself as it's made).
   @MainActor static func observe(_ palette: @escaping @MainActor () -> Palette?, fileID: String = #fileID, line: Int = #line,
                                  _ apply: @escaping @MainActor (PaletteColors) -> Void) -> StateObservation {

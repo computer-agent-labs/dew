@@ -11,7 +11,7 @@ import DewCore
 enum IconGlyph {
   struct Drawn {
     let image: CGImage
-    /// Where the image goes, from the box's top left (a glyph wider than its box overflows it, centred).
+    /// Where the image goes, from the box's top left (a glyph wider than its box overflows it, centered).
     let frame: CGRect
     var scale: CGFloat = 2
     /// An SF Symbol drawn at its own size (`natural`): the symbol as `SymbolImages` draws it.
@@ -33,7 +33,7 @@ enum IconGlyph {
     var imageCornerRadius: CGFloat?
     var templateRendering = false
     var wantsAccent = false
-    /// The key caps' theme (`.shortcuts`); nil: the static colours.
+    /// The key caps' theme (`.shortcuts`); nil: the static colors.
     var palette: Palette? = nil
   }
 
@@ -93,8 +93,8 @@ enum IconGlyph {
                    appearance: appearance, scale: scale, symbol: symbol, ink: style.color ?? .labelColor)
   }
 
-  /// `IconGlyph`'s `.workspaceGlyph`: the tile's glyph at rest, square on the box's smaller side and centred, in the
-  /// style's colour or the label's (`WorkspaceIconImage`'s still glyph).
+  /// `IconGlyph`'s `.workspaceGlyph`: the tile's glyph at rest, square on the box's smaller side and centered, in the
+  /// style's color or the label's (`WorkspaceIconImage`'s still glyph).
   private static func workspaceGlyph(_ glyph: SpecialWorkspaceGlyph, _ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     let side = min(style.size, style.height)
     let ink = style.color ?? .labelColor
@@ -117,7 +117,7 @@ enum IconGlyph {
   }
 
   /// `DewMarkGlyph(size:height:)`: the mark of the pick as last applied (`DewImage.logoChoice`), square, fitted in the
-  /// `size` × `height` box and centred, in the surface's Light or Dark.
+  /// `size` × `height` box and centered, in the surface's Light or Dark.
   /// `glyph`: Dew Agent's icon in a glyph's place (a custom symbol, `.custom(DewMark.symbol)`), the mark at the font's
   /// size as a glyph is, within the box when there is one.
   private static func dewMark(_ style: Style, monochrome: Bool = false, glyph: Bool = false, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
@@ -130,7 +130,7 @@ enum IconGlyph {
                  scale: scale)
   }
 
-  /// `FaviconPlaceholder(size:)` in the box: `app.fill` stretched to `size` square at 10 %, centred.
+  /// `FaviconPlaceholder(size:)` in the box: `app.fill` stretched to `size` square at 10 %, centered.
   private static func placeholder(_ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     let side = style.size
     let pixels = Int((side * scale).rounded())
@@ -203,10 +203,10 @@ enum IconGlyph {
                    appearance: appearance, scale: scale)
   }
 
-  /// A glyph at its own size, centred on the box (overflowing it when wider), its origin on a pixel, a half going right
+  /// A glyph at its own size, centered on the box (overflowing it when wider), its origin on a pixel, a half going right
   /// and down (drawn on the half, the glyph came out blurred a pixel left).
   /// `symbol`: the same SF Symbol from `SymbolImages`, drawn in its own frame.
-  /// `ink`: the colour `symbol` is already drawn in, when `tint` is nil.
+  /// `ink`: the color `symbol` is already drawn in, when `tint` is nil.
   private static func natural(_ image: NSImage, box: CGSize, tint: NSColor?, appearance: NSAppearance, scale: CGFloat,
                               symbol: SymbolImages.Rendered? = nil, ink: NSColor? = nil) -> Drawn? {
     // The symbol's own frame when there is one.
@@ -229,7 +229,7 @@ enum IconGlyph {
     return Drawn(image: drawn.image, frame: frame, scale: scale, symbol: symbol)
   }
 
-  /// An image (a bundled asset) fitted in the box, keeping its aspect, centred. Symbols are fitted by `fittedSymbol`.
+  /// An image (a bundled asset) fitted in the box, keeping its aspect, centered. Symbols are fitted by `fittedSymbol`.
   private static func fitted(_ image: NSImage, in box: CGSize, tint: NSColor?, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     let s = image.size
     guard s.width > 0, s.height > 0 else { return nil }
@@ -243,8 +243,8 @@ enum IconGlyph {
   }
 
   /// A symbol fitted to the box by its ink (`SymbolImages.fitted`: AppKit's bitmap at the point size that fits, never
-  /// scaled), its ink centred in the box and its origin on a pixel. The picture is the symbol's own; a glyph overflowing
-  /// the box overflows it, centred.
+  /// scaled), its ink centered in the box and its origin on a pixel. The picture is the symbol's own; a glyph overflowing
+  /// the box overflows it, centered.
   private static func fittedSymbol(_ name: String, _ style: Style, box: CGSize, tint: NSColor, appearance: NSAppearance,
                                    scale: CGFloat) -> Drawn? {
     guard let (symbol, ink) = SymbolImages.fitted(name, pointSize: style.fontSize, weight: style.weight, in: box, color: tint,
@@ -341,8 +341,8 @@ enum IconGlyph {
     tinted.draw(in: rect)
   }
 
-  /// Draws into a `canvas`-sized image (y up), `body` given the box centred in it.
-  /// `ink`: the colour it's drawn in, when known: one past sRGB (the brand's P3 accents) gets a Display P3 bitmap
+  /// Draws into a `canvas`-sized image (y up), `body` given the box centered in it.
+  /// `ink`: the color it's drawn in, when known: one past sRGB (the brand's P3 accents) gets a Display P3 bitmap
   /// (`TintBitmap`); none, sRGB.
   private static func render(_ canvas: CGSize, box: CGSize, appearance: NSAppearance, scale: CGFloat, ink: NSColor? = nil,
                              _ body: (CGRect) -> Void) -> Drawn? {

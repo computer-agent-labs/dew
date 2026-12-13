@@ -63,8 +63,8 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   private var leavesPipeline: MTLComputePipelineState?
   private let leaves: MTLTexture
   private static let leavesSize = (width: 768, height: 542)
-  /// What the shader takes at run time: the glass's half size, centre and corner radius, in screen heights from the
-  /// screen's centre (y up), how much of the sheet shows, and the clock (seconds since the first frame, on through a
+  /// What the shader takes at run time: the glass's half size, center and corner radius, in screen heights from the
+  /// screen's center (y up), how much of the sheet shows, and the clock (seconds since the first frame, on through a
   /// held welcome: what keeps moving while the story waits, as the branches' sway), as in the look's header.
   private var glass: [Float]
   private var onReveal: (() -> Void)?

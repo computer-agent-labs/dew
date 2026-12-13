@@ -27,7 +27,7 @@ extension UISuites {
       try await ctx.clickRow(d, w, here["a"])
 
       // Settings › Pages & Links: "localhost" typed in the new rule's field and Return: a rule for the workspace shown.
-      // As the default browser: a test copy never is, and the rules are greyed and take no clicks then.
+      // As the default browser: a test copy never is, and the rules are grayed and take no clicks then.
       DefaultBrowser.statusOverride = .dew
       ctx.onCleanup { DefaultBrowser.statusOverride = nil }
       env.modals.present(.accountPreferences(.pagesAndLinks))
@@ -420,7 +420,7 @@ extension UISuites {
       let site = AirTraffic(ctx: ctx, app: app)
       let agents = try ctx.unwrap(app.library.workspaces.first(where: \.isAgents), "the Agents workspace")
       let agentsTitle = IconText.titleWithIcon(try ctx.unwrap(env.context.workspaces.first { $0.id == agents.id }, "Agents' summary"))
-      // Links reach Dew, so the sheet isn't greyed out and its fields take typing.
+      // Links reach Dew, so the sheet isn't grayed out and its fields take typing.
       DefaultBrowser.statusOverride = .dew
       ctx.onCleanup { DefaultBrowser.statusOverride = nil }
       // A rule from before: its row keeps Agents so it says where its links go.

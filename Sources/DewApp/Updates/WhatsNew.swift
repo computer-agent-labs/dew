@@ -71,7 +71,7 @@ enum WhatsNew {
     return out
   }
 
-  /// The card's colours, light (a white card) and dark (`UpdateCardInks`). Contrast on each card: secondary text and
+  /// The card's colors, light (a white card) and dark (`UpdateCardInks`). Contrast on each card: secondary text and
   /// hints ≥ 4.5:1, the bullets ≥ 3:1.
   @MainActor
   struct Inks {
@@ -661,7 +661,7 @@ enum WhatsNew {
     private let action: () -> Void
     private let face = ModalKeyFace()
     private let hover = StillLayer()
-    /// A grey face (not the accent): the emboss's light goes to full white in light (`ModalKeyFace.neutral`).
+    /// A gray face (not the accent): the emboss's light goes to full white in light (`ModalKeyFace.neutral`).
     private let neutral: Bool
     private let label = Label(labelWithString: "")
     private let hintLabel: Label?

@@ -280,7 +280,7 @@ jobs:
           path: build/DerivedData
           key: ${{ steps.dd.outputs.prefix }}${{ github.sha }}
 
-  # The rest summed up in one status. It fails when any job it needs failed or was cancelled, and passes when they
+  # The rest summed up in one status. It fails when any job it needs failed or was canceled, and passes when they
   # passed or a path filter skipped them.
   required:
     name: Required checks

@@ -424,7 +424,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
   }
 
   /// The list hangs under the field where the script last saw it. A page that moves the field with nothing scrolled or
-  /// resized (Slack's sign-in focuses its email field before its stylesheet applies, then centres it) gets the field's
+  /// resized (Slack's sign-in focuses its email field before its stylesheet applies, then centers it) gets the field's
   /// new place posted while the list shows, also when it moved before the app said the list shows; a list the app hid
   /// isn't brought back, and a field no longer drawn hides it.
   func testTheListFollowsAFieldThePageMoves() async throws {
@@ -3199,7 +3199,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(topReply?["code"] as? Bool, false, "focusing inside a child iframe must invalidate a main-frame unfocused-pointer target")
     XCTAssertEqual(topVal, "")
 
-    // 65c. When a button keeps focus during pointerdown (default click focus cancelled), no picker opens;
+    // 65c. When a button keeps focus during pointerdown (default click focus canceled), no picker opens;
     // when that button blurs during pointerdown leaving body focus, top-frame unfocused-pointer fill succeeds.
     let keptBtnFocusBefore = recorder.all("focus").count
     try await js("document.getElementById('topbtn').focus(); document.getElementById('topc').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 0")

@@ -45,7 +45,7 @@ final class FloatingChromeRenderTests: XCTestCase {
                            ("stacked mini window", miniStacked)] {
         XCTAssertTrue(panel.contains(rect), "\(name) \(rect) outside panel \(panel) (sidebar \(sidebarWidth))")
       }
-      // Badge: centred on the card's right edge, top-aligned with the card.
+      // Badge: centered on the card's right edge, top-aligned with the card.
       XCTAssertEqual(badge.midX, card.maxX)
       XCTAssertEqual(badge.minY, card.minY)
       // The row's vertical midpoint stays on the cursor (old panel origin `mouse − (w/2, h − 18)`).

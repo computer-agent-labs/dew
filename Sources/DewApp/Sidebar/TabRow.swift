@@ -3,7 +3,7 @@ import CoreImage
 import DewCore
 
 /// A page's row in the sidebar's list: a 36 pt pill in a 40 pt row, its fill by `TabRowPill` (the tint: the accent, at
-/// 25 % unless opaque; hovered: two thirds of that; grey: the frame's highlight), embossed while selected or hovered
+/// 25 % unless opaque; hovered: two thirds of that; gray: the frame's highlight), embossed while selected or hovered
 /// (`Emboss`) with a key's bottom under the emboss (`KeyEdge`; pressed, flat with it), the favicon in a
 /// 25 pt slot, then the title. A sub-page sits 30 pt in. The list works out the hover from the pointer
 /// (`TabListController.reconcileHover`, shared); the row reads it. A click goes to `AppState.clickTabRow`.
@@ -16,7 +16,7 @@ import DewCore
 /// hide (`ButtonLayout.Place.pageRow`), and the person's own commands come with ⋯, run on this row's page
 /// (`PageRowButtons`); on a narrow row or a pair's, they're at the top of the page's menu.
 ///
-/// Pressed, the pill goes down like a key (0.5 × 1 pt, flat, grey where it had no fill) for at least 0.09 s and springs
+/// Pressed, the pill goes down like a key (0.5 × 1 pt, flat, gray where it had no fill) for at least 0.09 s and springs
 /// back up. The shown page's fill grows with its loading ((x² + 0.3) / 1.3, from 23 %).
 ///
 /// The icon slot: select mode's box; a page with sub-pages' caret, only while hovered (its favicon turns into it, as it
@@ -1417,14 +1417,14 @@ final class TabRow: NSView {
     var highlighted = false
     /// The active one in this window's list (`isActiveInTabList`).
     var activeInList = false
-    /// The palette's colours as read (a colour made from one, `opacity`, is a new colour each time and never equal).
+    /// The palette's colors as read (a color made from one, `opacity`, is a new color each time and never equal).
     var accent = NSColor.clear
     var accentAlt = NSColor.clear
     var frameHighlight = NSColor.clear
     var neutralPage: NSColor?
     var neutral = false
     var magicScheme = false
-    /// The row is in the Side section (its colour is the alternate accent's, but in Magic).
+    /// The row is in the Side section (its color is the alternate accent's, but in Magic).
     var sideSection = false
     /// Dragged in the list (never shown as a page, its place a dashed outline), and lit where it lands.
     var dragged = false
@@ -1449,7 +1449,7 @@ final class TabRow: NSView {
     var emoji: String?
     /// The report's title, else `drawnRowTitle` (a dev template's title drawn as its project's).
     var title = ""
-    /// Loaded once (or a dew:// page): the title at full colour.
+    /// Loaded once (or a dew:// page): the title at full color.
     var loaded = false
     /// A page that closes by itself or a new page, unpinned.
     var italic = false
@@ -1508,7 +1508,7 @@ final class TabRow: NSView {
     var pageRow = PageRowLayout()
 
     /// `tabColor(opaqueAccent: false)` / `(opaqueAccent: true)`: Incognito's pill is neutral white (Ink glass), the
-    /// sub-page indicator keeps the accent; hovered, two thirds of the tint (Incognito's stays grey).
+    /// sub-page indicator keeps the accent; hovered, two thirds of the tint (Incognito's stays gray).
     func tabColor(opaque: Bool) -> NSColor {
       let base = magicScheme ? accent : (sideSection ? accentAlt : accent)
       switch pill.fill {
@@ -1562,7 +1562,7 @@ final class TabRow: NSView {
         let active = TabRow.activeInList(tab, isPrimary: isPrimary, isSecondary: isSecondary, favoriteOpen: favorite, space: space,
                                          previewLook: preview ? row.previewLook : nil)
         // `TabRowPill(tab:…)`'s pair rule: a main page with a side page attached is one row for both, active while either
-        // is, so the side page in front keeps the row's pill as it is (never the other pane's grey).
+        // is, so the side page in front keeps the row's pill as it is (never the other pane's gray).
         let pillActive = active || (isPrimary && TabRow.pairSideHasKeys(tab, space: space, previewLook: preview ? row.previewLook : nil))
         pill = TabRowPill(isActive: pillActive, isPrimary: isPrimary, isSecondary: isSecondary, inCurrentWorkspace: inCurrent,
                           favoriteOpen: favorite,
@@ -1673,7 +1673,7 @@ final class TabRow: NSView {
                            splitShowsSide: { preview ? row.previewSplitShowsSide : row.windowSplitShowsSide },
                            previewLook: preview ? row.previewLook : nil)
       // Only subscribe to palette accents / highlight when this row actually renders with them; inactive, unhovered
-      // rows with `.none` pill fill draw no palette colour, so Magic colour flips never wake them.
+      // rows with `.none` pill fill draw no palette color, so Magic color flips never wake them.
       let needsAccent = pill.fill == .tint || pill.fill == .hover || activeInList || highlighted || dragged || renaming
         || attachTarget || pair != nil
       let needsHighlight = pill.fill == .hover || pill.fill == .grey || row.pressed || pair != nil
@@ -1824,7 +1824,7 @@ final class TabRow: NSView {
   }
   private var previewSplitShowsSide: Bool { previewLook?.splitShowsSide == true }
 
-  /// A swipe neighbour's preview row (`\.sidebarPreview`): drawn as it will look once its workspace is current.
+  /// A swipe neighbor's preview row (`\.sidebarPreview`): drawn as it will look once its workspace is current.
   var isPreview = false {
     didSet {
       guard isPreview != oldValue else { return }
@@ -1928,7 +1928,7 @@ final class TabRow: NSView {
 
   /// Out of the window (a cell waiting in the table's reuse queue, a row taken out of a list): nothing it shows can be
   /// seen, so it stops observing its page and the window; each write that reached it read its ~30 inputs again for a row
-  /// no one sees. Its observations are dropped, not only told to wait: a cancelled one never runs again. Back in a window
+  /// no one sees. Its observations are dropped, not only told to wait: a canceled one never runs again. Back in a window
   /// it reads what it shows once and observes again (`resumeObserving`).
   private func pauseObserving() {
     guard !Self.observesOutOfWindow, !observingPaused else { return }
@@ -2032,7 +2032,7 @@ final class TabRow: NSView {
   }
 
   /// Tests (`UIRowWakeTests.swift`): the row observes its page now (not paused, its observation made and not
-  /// cancelled: a page handed over cancels the old one until its own starts).
+  /// canceled: a page handed over cancels the old one until its own starts).
   var observesForTesting: Bool { observation?.liveForTesting == true && !observingPaused }
   /// The dragged row's slot outline is drawn (E2E: none while a row is held, `RowInputs.Drag.held`).
   var slotOutlineDrawnForTesting: Bool { shown.dragged && !dropOutline.isHidden }
@@ -2084,7 +2084,7 @@ final class TabRow: NSView {
     let beforeDepth = depthMotion == nil ? nil : partsSnapshot((layer?.sublayers ?? []).filter { $0 !== subTabDots && $0 !== dropOutline })
     defer { if let beforeDepth, let depthMotion { slideParts(from: beforeDepth, motion: depthMotion, key: "dew.depth.position") } }
     let leading: CGFloat = subTab ? RowSize.iconSlot + Metrics.tabPadding : 0
-    // The pill: centred inside the row with `RowSize.pillInset` above and below.
+    // The pill: centered inside the row with `RowSize.pillInset` above and below.
     let pillRect = CGRect(x: leading, y: RowSize.pillInset, width: max(0, bounds.width - leading), height: RowSize.pill)
     // The fill grows with the shown page's loading ((x² + 0.3) / 1.3 of `displayedLoadProgress`), on an interactive
     // spring. (Its steps while the page loads move only the fill: `moveLoadFill`.)
@@ -2143,7 +2143,7 @@ final class TabRow: NSView {
     trackHover()
     layoutPair(pillRect: pillRect, subTab: subTab, appearance: appearance)
     layoutAttachOutline(pillRect: pillRect, appearance: appearance)
-    // Icon slot: 25 pt after 5 pt of padding; the favicon centred in it.
+    // Icon slot: 25 pt after 5 pt of padding; the favicon centered in it.
     let slot = CGRect(x: pillRect.minX + Metrics.tabPadding, y: pillRect.minY, width: RowSize.iconSlot,
                       height: pillRect.height)
     lastIconSlot = dragged ? .zero : CGRect(x: slot.minX, y: slot.minY + Metrics.tabPadding, width: slot.width,
@@ -2266,7 +2266,7 @@ final class TabRow: NSView {
     let renameHeight = DewType.height(16)
     updateRename(frame: CGRect(x: textX, y: pillRect.midY - renameHeight / 2, width: renameWidth, height: renameHeight))
     layoutNudge(textX: textX, pillRect: pillRect, end: contentEnd, appearance: appearance)
-    // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, grey, 3 pt closer), as dim as the title. A hub
+    // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, gray, 3 pt closer), as dim as the title. A hub
     // chat folded: "· N pages", its open card's count (`FolderCountLabel`).
     let hubPages = shown.hubChat.flatMap { $0.folded && $0.pages > 0 ? $0.pages : nil }
     let children = hubPages ?? shown.visibleChildren
@@ -2526,7 +2526,7 @@ final class TabRow: NSView {
     }
   }
 
-  /// The sub-page indicator: five rows of 2 pt dots 2 pt apart (18 pt square) centred in the 25 pt slot 5 pt in: one
+  /// The sub-page indicator: five rows of 2 pt dots 2 pt apart (18 pt square) centered in the 25 pt slot 5 pt in: one
   /// dot above the middle column, then the middle two of the row below and, while the row is the active one, a third;
   /// the accent (opaque) when active, else primary; 35 % unless active or hovered.
   ///
@@ -2554,7 +2554,7 @@ final class TabRow: NSView {
     let appearing = subTabDots.isHidden || subTabDots.opacity == 0
     subTabDots.isHidden = false
     let active = shown.activeInList
-    // The 18 pt grid centred in the icon slot, its origin on whole pixels (at 8.5 pt every dot was drawn over two
+    // The 18 pt grid centered in the icon slot, its origin on whole pixels (at 8.5 pt every dot was drawn over two
     // pixels).
     let scale = window?.backingScaleFactor ?? 2
     let origin = SubpageDots.origin(slotStart: Metrics.tabPadding, rowHeight: bounds.height, scale: scale)
@@ -2956,8 +2956,8 @@ final class TabRow: NSView {
     nudgeShown = shows
   }
 
-  /// The rename nudge's colour: `.primary.opacity(0.8)` times the accent (SwiftUI's `colorMultiply`), so white × accent
-  /// in dark mode and black in light mode, at 80 % of the label colour's own alpha.
+  /// The rename nudge's color: `.primary.opacity(0.8)` times the accent (SwiftUI's `colorMultiply`), so white × accent
+  /// in dark mode and black in light mode, at 80 % of the label color's own alpha.
   static func nudgeColor(accent: NSColor) -> NSColor {
     NSColor.labelColor.opacity(0.8).multiplied(by: accent)
   }
@@ -3102,7 +3102,7 @@ final class TabRow: NSView {
     }
   }
 
-  /// The title's words, face and colour, set only when one of them changed (`setIfChanged`): setting a field's words,
+  /// The title's words, face and color, set only when one of them changed (`setIfChanged`): setting a field's words,
   /// the same ones too, lays the window out again.
   /// Whether the title was last laid out as the shown page's (its dim's ease runs when that changes).
   private var titleHighlighted: Bool?

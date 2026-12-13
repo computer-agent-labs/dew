@@ -4,13 +4,13 @@ import Foundation
 /// tile, worked out in one place.
 /// - In the current workspace: the active page (and the drag placeholder) in the section's tint, a hovered page in the
 ///   hover fill (two thirds of the tint), the other page in a pane (the main page unless a favorite is shown over it, or
-///   the side page) in grey.
-/// - In another workspace's list: a hovered page in the tint, its active page in grey.
+///   the side page) in gray.
+/// - In another workspace's list: a hovered page in the tint, its active page in gray.
 /// - Embossed: the active page, and in the current workspace a hovered page (lifted under the pointer)
 ///   and the other page on screen: the main page, or the side page while the split screen shows it (with the split
-///   screen closed it keeps its grey, flat). Never the drag placeholder.
+///   screen closed it keeps its gray, flat). Never the drag placeholder.
 /// - The Agents hub: only the page with the keyboard is lit, the chat or the side page; the other pane's page is plain,
-///   neither grey nor embossed.
+///   neither gray nor embossed.
 ///   With the split screen closed, the chat.
 public struct TabRowPill: Equatable, Sendable {
   public enum Fill: Equatable, Sendable {
@@ -86,7 +86,7 @@ extension TabRowPill {
     let active: Bool
     if tab.workspace?.liveState.focusedOn == .secondary {
       // A main page with a side page attached is one row for both (`Workspace.attachedSide`): active while either is,
-      // so the side page in front keeps the row's pill as it is, never the other pane's grey.
+      // so the side page in front keeps the row's pill as it is, never the other pane's gray.
       active = secondary || primary && !tab.displayInSideView && tab.workspace?.isAgents == false
         && tab.workspace?.secondaryTab.map { $0.attachedToID == tab.id && !$0.liveState.pendingDeletion } == true
     } else {

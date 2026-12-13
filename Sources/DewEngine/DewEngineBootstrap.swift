@@ -28,7 +28,7 @@ public struct EngineOptions: Sendable {
   public var liveMainFrameRate = false
   public var mainFrameFullRate = false
   /// Sites' notifications go to macOS (not Chromium's own pop-ups: `NativeNotifications` isn't turned off). With patch
-  /// 0038 the app's `DewEngineBootstrap.notificationCenterDelegate` then becomes the notification centre's delegate
+  /// 0038 the app's `DewEngineBootstrap.notificationCenterDelegate` then becomes the notification center's delegate
   /// before Chromium starts, and Dew asks macOS at launch while it hasn't been asked (`SiteNotificationsAuthorization`).
   public var systemNotifications = false
   /// An Allow of a site's location asks macOS for Location while it hasn't decided for Dew (`SiteLocationAuthorization`).
@@ -191,7 +191,7 @@ public enum DewEngineBootstrap {
   @MainActor public static func setEngineLogSizeLimitForTesting(_ bytes: Int) { DewEngineCore.setLogSizeLimitForTesting(bytes) }
   /// Tests: how many layout changes of an adopted Chrome window the engine follows per second (default 10).
   @MainActor public static func setForeignLayoutBurstLimitForTesting(_ limit: Int) { DewEngineCore.setForeignLayoutBurstLimitForTesting(limit) }
-  /// The app's notification centre delegate (its own notifications'), shared with Chromium's on an engine with patch
+  /// The app's notification center delegate (its own notifications'), shared with Chromium's on an engine with patch
   /// 0038 (`EngineOptions.systemNotifications`). It must answer `-dew_addChromiumNotificationDelegate:` and
   /// `-dew_removeChromiumNotificationDelegate:` and pass on the responses for Chromium's notifications. Set before `start`.
   @MainActor public static var notificationCenterDelegate: (any NSObjectProtocol & UNUserNotificationCenterDelegate)?

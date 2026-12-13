@@ -57,7 +57,7 @@ enum ImportFolderPanel {
     return response == .OK && panel.url.map(delegate.isFolder) == true
   }
 
-  /// Greys out everything but the folder and the folders on the way to it, and turns any other choice down.
+  /// Grays out everything but the folder and the folders on the way to it, and turns any other choice down.
   @MainActor private final class OnlyFolder: NSObject, NSOpenSavePanelDelegate {
     let path: String
 

@@ -22,7 +22,7 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
       let t = try await ctx.workspace(d, "Rename beside its preview", tree: [("a", []), ("b", [])])
-      _ = try await ctx.workspace(d, "Rename neighbour", tree: [("x", [])])
+      _ = try await ctx.workspace(d, "Rename neighbor", tree: [("x", [])])
       await d.e2eSelectWorkspace(id: t.ws)
       try await ctx.env.ensureForeground(w)
       await d.e2eSelectTab(id: t["a"])
@@ -114,12 +114,12 @@ extension UISuites {
         return (buf, crop.width, crop.height)
       }
 
-      /// The shell takes its colours from the page shown (its sampled top, its favicon) a moment after it shows, later on a
+      /// The shell takes its colors from the page shown (its sampled top, its favicon) a moment after it shows, later on a
       /// busy Mac: rows captured before they settle compare one tint with another, not one button with the other.
       var armColours: [PageColors?] = []
       @MainActor func settledColours(_ arm: String) async throws {
         var last = app.palette.appliedPage, since = ProcessInfo.processInfo.systemUptime
-        try await ctx.waitUntil("the page's colours settled in the shell (\(arm))", timeout: 10) {
+        try await ctx.waitUntil("the page's colors settled in the shell (\(arm))", timeout: 10) {
           let now = app.palette.appliedPage
           if now != last { last = now; since = ProcessInfo.processInfo.systemUptime }
           return now?.sampledTop != nil && ProcessInfo.processInfo.systemUptime - since >= 0.5
@@ -174,7 +174,7 @@ extension UISuites {
 
       let old = try await draw(old: true)
       let new = try await draw(old: false)
-      ctx.expect(armColours.count == 2 && armColours[0] == armColours[1], "both buttons drawn under the same page colours",
+      ctx.expect(armColours.count == 2 && armColours[0] == armColours[1], "both buttons drawn under the same page colors",
                  "\(armColours)")
       for state in ["plain", "selected", "hovered", "loading"] {
         let a = try ctx.unwrap(old[state], "old \(state)"), b = try ctx.unwrap(new[state], "new \(state)")

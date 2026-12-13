@@ -6,7 +6,7 @@ import DewCore
 /// tracking then comes from a local `NSEvent` monitor (`leftMouseDragged` / `leftMouseUp`) so it
 /// survives row re-creation and continues outside the window. The model is not mutated until mouse-up; the list
 /// renders the projection. Hit-testing: `NSTableView.row(at:)` for rows (O(log n)) + a small frame registry
-/// (workspace tiles, "+", split-screen target). The preview is a borderless non-activating `NSPanel` centred on the
+/// (workspace tiles, "+", split-screen target). The preview is a borderless non-activating `NSPanel` centered on the
 /// cursor horizontally and hanging down from it: its top edge sits `cursorOffsetFromTop` above the cursor (the tab
 /// row's vertical midpoint, `TabDragPreviewLayout`; 18 pt for a workspace tile).
 ///
@@ -1341,7 +1341,7 @@ class DragPreviewPanelBase: NSPanel {
     generation += 1
     gulpTask?.cancel()
     gulpTask = nil
-    // A new drag while a gulp runs: that page goes in now, as the step loop's did when cancelled (a turn later).
+    // A new drag while a gulp runs: that page goes in now, as the step loop's did when canceled (a turn later).
     stopGulp(landing: .nextTurn)
     stepScale = 1
     alphaValue = 1
@@ -1356,7 +1356,7 @@ class DragPreviewPanelBase: NSPanel {
   /// The preview comes off `rect` (on screen): it starts there, its card's middle on `rect`'s, half see-through, and
   /// glides to the pointer in a moment (the side page's address turning into its row as it's pulled off the top bar,
   /// `DragController.beginAddressDrag`). The panel grows evenly round the pointer to hold the way (the preview stays
-  /// centred in it), for the rest of this drag. Not with Reduce Motion or animations off: the preview is at the pointer.
+  /// centered in it), for the rest of this drag. Not with Reduce Motion or animations off: the preview is at the pointer.
   final func liftOff(from rect: CGRect) {
     guard !Motion.reduceMotion, Motion.animationsAllowed, isVisible, let layer = mover.layer else { return }
     let cursor = CGPoint(x: frame.midX, y: frame.maxY - cursorOffsetFromTop)
@@ -1673,7 +1673,7 @@ class DragPreviewPanelBase: NSPanel {
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
 
-  /// Preview centred horizontally on the cursor, hanging down from it: the panel's top edge is `cursorOffsetFromTop`
+  /// Preview centered horizontally on the cursor, hanging down from it: the panel's top edge is `cursorOffsetFromTop`
   /// above the cursor (a tab row's vertical midpoint on the cursor).
   final func follow(_ screenPoint: CGPoint) {
     setFrameOrigin(NSPoint(x: screenPoint.x - frame.width / 2, y: screenPoint.y - frame.height + cursorOffsetFromTop))

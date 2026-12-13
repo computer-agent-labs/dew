@@ -3,7 +3,7 @@ import Foundation
 /// Settings › Tweaks' words and choices (`TweaksPreferencesView` forwards to these).
 @MainActor
 public enum TweaksSettingsText {
-  /// The grey line above the list: what to do, and why nothing runs when that's so.
+  /// The gray line above the list: what to do, and why nothing runs when that's so.
   public static func intro(off: Bool, held: Bool) -> String {
     if held && !off { return "Dew opened with ⌥ held, so tweaks are off until you turn them back on." }
     if off { return "All tweaks are off." }

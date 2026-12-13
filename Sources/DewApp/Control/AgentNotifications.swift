@@ -2,9 +2,9 @@ import AppKit
 import DewCore
 import UserNotifications
 
-/// Clicking a question's notification shows its page (the person's click: Dew comes forward). The notification centre's
+/// Clicking a question's notification shows its page (the person's click: Dew comes forward). The notification center's
 /// delegate, shared with Chromium's for sites' notifications on an engine with patch 0038 (`NotificationCenterSharing`):
-/// it becomes the centre's delegate before Chromium starts (`DewEngineBootstrap.notificationCenterDelegate`), Chromium
+/// it becomes the center's delegate before Chromium starts (`DewEngineBootstrap.notificationCenterDelegate`), Chromium
 /// hands it its own, and responses and presentations for sites' notifications go on to that one.
 final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
   static let shared = AgentNotifications()

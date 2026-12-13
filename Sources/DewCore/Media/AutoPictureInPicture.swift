@@ -7,7 +7,7 @@ import Foundation
 ///
 /// A page goes out of sight in one of two ways (`Leave`):
 /// - **In Dew** (`.page`): a window that showed it stops showing it while the window stays open: another page or
-///   workspace in its pane, the window minimised (a mini-window too). It floats `delay` later.
+///   workspace in its pane, the window minimized (a mini-window too). It floats `delay` later.
 /// - **Out of sight** (`.sight`): still shown, its window can't be seen any more (fully covered, on another desktop,
 ///   behind another app's full screen, Dew hidden), or, with another app in front, other apps' windows cover
 ///   `coveredShare` of the video. It floats `sightDelay` later, so ⌘-Tab away and straight back floats nothing.

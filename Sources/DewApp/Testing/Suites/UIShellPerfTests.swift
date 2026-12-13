@@ -690,7 +690,7 @@ enum ShellPerf {
     } else {
       ctx.log("idle.own: no page was in front when the test began: N/A")
     }
-    // A page that never stops changing (its top colour too): is it only the page's own process, or does the shell do
+    // A page that never stops changing (its top color too): is it only the page's own process, or does the shell do
     // work as well (the worry: a page change re-renders everything on the glass)?
     let animated = try ctx.unwrap(app.actions.createTab(in: app.currentWorkspace, url: try ctx.fixture("/perf/shell-anim.html"),
                                                         switchToTab: true), "changing page")

@@ -8,7 +8,7 @@ import AppKit
 /// The text under the surface is the ink fixture (`Tests/Fixtures/glass/ink.html`: a page, and the sidebar rows' titles)
 /// shown (`ink`) and hidden (`blank`), with nothing else changed. In the surface's rect the two captures differ only by
 /// what the surface lets through of the text. That difference's fine detail (its edge energy: the mean step between
-/// neighbouring device pixels, in luminance) is what reads as letters; a blur leaves almost none of it. It's divided by
+/// neighboring device pixels, in luminance) is what reads as letters; a blur leaves almost none of it. It's divided by
 /// the same measure with no surface over the same rect (`reference`), so the result is the share of the text's detail
 /// that shows through: about the fill's complement for a clear glass (35 % light, 15 % dark), a few % for Apple's or
 /// our live glass, 0 for a surface that hides what's under it.
@@ -42,7 +42,7 @@ struct E2EGlassLegibility {
     }
   }
 
-  /// The mean step between neighbouring pixels of `a − b` (both the same rect): the fine detail that differs.
+  /// The mean step between neighboring pixels of `a − b` (both the same rect): the fine detail that differs.
   static func edgeEnergy(_ a: Plane, _ b: Plane) -> Double? {
     guard a.width == b.width, a.height == b.height, a.width > 1, a.height > 1 else { return nil }
     let w = a.width, h = a.height

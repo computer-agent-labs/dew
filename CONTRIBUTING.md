@@ -14,7 +14,7 @@ We take bug fixes:
 A fix brings back what Dew is meant to do. If your change makes Dew do something new instead, we count it as a
 feature, whatever its title says.
 
-Dew's look and behaviour are ours to change: layout, styling, motion, copy, interaction design, and new settings or
+Dew's look and behavior are ours to change: layout, styling, motion, copy, interaction design, and new settings or
 shortcuts. We decline pull requests that change them, small polish included. If you think something should look or
 work differently, start a thread in [Discussions](https://github.com/computer-agent-labs/dew/discussions).
 
@@ -76,9 +76,9 @@ the shared views in `Sources/DewApp/UI`. Keep the words short and plain.
 Public builds draw Dew's display type (setup, sign-in, tip and report titles) in the system font. Dew's own builds use
 its licensed brand font, which isn't in this repository.
 
-## Licence
+## License
 
 Dew is released under the Mozilla Public License 2.0 ([`LICENSE`](LICENSE)). By sending a change you agree that it is
 licensed under the MPL 2.0, as the rest of Dew is, and changes to Dew's files stay under it. Code you bring from
-elsewhere keeps its own licence: name it in the pull request, and add its notice under `Licenses/`. The MPL grants no
+elsewhere keeps its own license: name it in the pull request, and add its notice under `Licenses/`. The MPL grants no
 trademark rights in the name Dew or its icon: see [`TRADEMARKS.md`](TRADEMARKS.md).

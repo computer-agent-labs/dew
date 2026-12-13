@@ -3,7 +3,7 @@ import AppKit
 import DewCore
 import QuartzCore
 
-// Dew's own popovers. The same calls as `NSPopover` (behaviour,
+// Dew's own popovers. The same calls as `NSPopover` (behavior,
 // animation, delegate, content, show, close), so a caller only changes the type. From macOS 26 AppKit draws a popover's
 // frame and arrow as Apple's Liquid Glass; Dew's popovers show in a panel of our own instead: our glass in a bubble
 // with Apple's tip, the small glass's thin edge line, the page rows' emboss light on the body (none where the tip
@@ -13,7 +13,7 @@ import QuartzCore
 // one of them too.
 //
 // It floats over Dew's moving content, so its glass is live glass, never the clear "over the desktop" glass, cut by its
-// host's mask (no glass works out its own way up). The popover's own colour (`popoverFill`: `DewPopoverFill`, painted
+// host's mask (no glass works out its own way up). The popover's own color (`popoverFill`: `DewPopoverFill`, painted
 // only by the frame view on this bubble's clip) lies on it, cut to the bubble, over the arrow too, as it did on
 // Apple's. Every look is baked or static: the shadow and the light are pictures drawn when the bubble's shape changes,
 // the glass is `MaxGlassView`, its fades are Core Animation on the windows' content layers, at the app's length.
@@ -246,7 +246,7 @@ final class DewPopover: NSObject {
   }
   /// Its content's size; zero takes the content's own (its preferred size, else what fits it).
   var contentSize: NSSize = .zero { didSet { if isShown, contentSize != oldValue { place() } } }
-  /// Beside its anchor, how far below the anchor's bottom its own bottom may sit at most (nil: centred on the anchor).
+  /// Beside its anchor, how far below the anchor's bottom its own bottom may sit at most (nil: centered on the anchor).
   var lowestBelowAnchor: CGFloat? { didSet { if isShown, oldValue != lowestBelowAnchor { place() } } }
   /// Its window's look; nil takes the look of the view it points at.
   var appearance: NSAppearance? {
@@ -260,7 +260,7 @@ final class DewPopover: NSObject {
   /// `followTheme`'s watch on the theme, while the popover lives.
   private var themeWatch: StateObservation?
 
-  /// A popover open while the theme changes (light and dark, Magic's colours from the page's picture) takes the new
+  /// A popover open while the theme changes (light and dark, Magic's colors from the page's picture) takes the new
   /// look at once. A site sets the look as it shows; this keeps it the theme's from now on (`appearance`, Increase
   /// Contrast's variant where `highContrast` and the Mac asks for it), and runs `changed` after each change of the
   /// theme, for the site's own fill.
@@ -723,7 +723,7 @@ final class DewPopover: NSObject {
   private var ownModals = 0
 
   /// A dialog it opens itself, run app-modal (`body` runs it: the workspace editor's Custom tab's file chooser,
-  /// `IconCustomDrop`): presses in it aren't clicks outside. They closed the editor behind the chooser (and cancelled a
+  /// `IconCustomDrop`): presses in it aren't clicks outside. They closed the editor behind the chooser (and canceled a
   /// new workspace being set up), and a picked image had nothing left to go to. The chooser's panel may be drawn by
   /// another process (its clicks then reach the global monitor), so neither monitor closes it meanwhile. Only its own
   /// dialogs: another window's dialog leaves its rules as they are.
@@ -929,7 +929,7 @@ final class DewPopoverFrameView: NSView {
     guard let view else { return }
     view.autoresizingMask = []
     clip.addSubview(view)
-    // In the popover now: its colour (`DewPopoverFill.paint`, from its layout) reaches this frame view only from here.
+    // In the popover now: its color (`DewPopoverFill.paint`, from its layout) reaches this frame view only from here.
     view.needsLayout = true
     needsLayout = true
   }
@@ -963,7 +963,7 @@ final class DewPopoverFrameView: NSView {
     if let shape, let placed { bakeLight(shape: shape, size: drawnSize(placed.frame.size)) }
   }
 
-  /// Out of use (its popover closed): its light's picture let go, and the shape, look and colour it showed forgotten,
+  /// Out of use (its popover closed): its light's picture let go, and the shape, look and color it showed forgotten,
   /// so the next content it shows starts as in a new frame view.
   func forget() {
     light.contents = nil
@@ -1059,7 +1059,7 @@ final class DewPopoverFrameView: NSView {
     }
   }
 
-  /// Increase Contrast's veil and edge, on our glass (`MaxGlassRim.drawn`), in the look's colours.
+  /// Increase Contrast's veil and edge, on our glass (`MaxGlassRim.drawn`), in the look's colors.
   private func applyContrast() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -1164,7 +1164,7 @@ final class DewPopoverFrameView: NSView {
             pieces.filter { $0.width >= 4 && $0.height >= 4 })
   }
 
-  /// The popover's own colour on the clip, under the content and in the bubble's exact cut, over the tip too
+  /// The popover's own color on the clip, under the content and in the bubble's exact cut, over the tip too
   /// (`DewPopoverFill.paint`): the only place the clip is painted.
   func paint(_ color: CGColor?) {
     guard let layer = clip.layer else { return }
@@ -1194,7 +1194,7 @@ final class DewPopoverFrameView: NSView {
   }
 }
 
-/// The bubble's clip: flipped, as the app's content views expect; its layer carries the popover's own colour (painted
+/// The bubble's clip: flipped, as the app's content views expect; its layer carries the popover's own color (painted
 /// only by its frame view, `DewPopoverFrameView.paint`).
 final class DewPopoverClipView: NSView {
   override var isFlipped: Bool { true }
@@ -1221,7 +1221,7 @@ final class DewBubbleShadowWindow: NSPanel {
   private let host = DewPopoverLayerView()
   /// Black, as much of it as `coverage` (its mask) says.
   private let picture = CALayer()
-  /// The shadow's coverage (`bake`): an alpha-only picture, a quarter of the bytes of a colour one.
+  /// The shadow's coverage (`bake`): an alpha-only picture, a quarter of the bytes of a color one.
   private let coverage = CALayer()
   private struct Drawn: Equatable {
     var shape: PopoverBubbleShape
@@ -1285,7 +1285,7 @@ final class DewBubbleShadowWindow: NSPanel {
   /// The bubble at the shadow's black, moved 0.75 pt right and 1.25 pt down, blurred 1.5 pt (a Gaussian, as
   /// `Emboss`'s), times what's outside the bubble; top-down, `margin` round it: as coverage, an alpha-only picture.
   /// alpha = round(clamp(shadow × (1 − inside) × 255)), worked out in two Float planes in place with vDSP: byte for byte
-  /// the alpha the colour picture had (checked over every tip side, sizes up to 520 × 610 pt, light and dark, 1x and 2x),
+  /// the alpha the color picture had (checked over every tip side, sizes up to 520 × 610 pt, light and dark, 1x and 2x),
   /// and the same on screen as its mask over black.
   private static func bake(shape: PopoverBubbleShape, size: CGSize, margin: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
     let pixelsW = Int(((size.width + 2 * margin) * scale).rounded(.up))
@@ -1348,7 +1348,7 @@ final class DewBubbleShadowWindow: NSPanel {
 }
 
 /// `dewPopoverFallbackFill()`: a popover's content that has no fill of its own (`popoverFill`) on the frame's frost in
-/// the theme's background colour, at the frame's glass fill (`DewPopoverFill.Rule.frost`, painted by the popover over
+/// the theme's background color, at the frame's glass fill (`DewPopoverFill.Rule.frost`, painted by the popover over
 /// the whole bubble, the tip too), as every Dew popover on our glass has one (the agents panel's).
 @MainActor
 final class DewPopoverFallbackFill: NSView {
@@ -1356,7 +1356,7 @@ final class DewPopoverFallbackFill: NSView {
   private let app: AppState?
   private var observation: StateObservation?
   /// The theme's background and the frame's glass fill in each look, as the observation last read them (`layout()`
-  /// reads only these). With no theme (`app` nil), the window's background colour at the plain glass fill.
+  /// reads only these). With no theme (`app` nil), the window's background color at the plain glass fill.
   private struct Look: Equatable {
     var background: NSColor
     var light: Double
@@ -1415,10 +1415,10 @@ final class DewPassthroughView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// A popover's own colour (its content's, or the frost for content with none): painted by its frame view on the
+/// A popover's own color (its content's, or the frost for content with none): painted by its frame view on the
 /// bubble's clip, under the content and in the bubble's exact cut, over the tip too. A content names its rule and
-/// colours at the moments it always painted (its layout, an observation, its opening), and nothing but the frame view
-/// paints the clip. Each site keeps its own rule, colours, appearance and moments, the same on every macOS.
+/// colors at the moments it always painted (its layout, an observation, its opening), and nothing but the frame view
+/// paints the clip. Each site keeps its own rule, colors, appearance and moments, the same on every macOS.
 @MainActor
 enum DewPopoverFill {
   enum Rule: Equatable, Sendable {
@@ -1452,7 +1452,7 @@ enum DewPopoverFill {
     }
   }
 
-  /// `rule`'s colour in light or dark.
+  /// `rule`'s color in light or dark.
   static func color(_ rule: Rule, _ colors: Colors, dark: Bool) -> NSColor {
     switch rule {
     case .frost: return colors.background.opacity(dark ? colors.dark : colors.light)

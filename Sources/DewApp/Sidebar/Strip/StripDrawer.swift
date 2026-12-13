@@ -113,7 +113,7 @@ final class StripDrawer: NSView {
     /// while they're carried, one slot standing for them all.
     var carried: Set<UUID> = []
     var liftedDivider: UUID?
-    /// A Side page's drawer: its slot in Side's colour.
+    /// A Side page's drawer: its slot in Side's color.
     var side = false
     /// The drawer is a folder's without pages and something is dragged: "Drop pages here" shows.
     var dropArea = false
@@ -431,7 +431,7 @@ final class StripDrawer: NSView {
     slot.isHidden = slotFrame == nil
     slot.alphaValue = shown.holdsRow ? 0 : 1
     if let slotFrame {
-      // Lit, as the column's slot is while it stands for a place, in its section's colour.
+      // Lit, as the column's slot is while it stands for a place, in its section's color.
       slot.accent = shown.side ? shown.sideAccent : shown.accent
       slot.lit = shown.slotLit
       if slotArriving { slot.frame = slotFrame } else { LayerMotion.set(slot, frame: slotFrame, animation: layoutMotion) }
@@ -461,7 +461,7 @@ final class StripDrawer: NSView {
       }, onHover: { [weak self] on in self?.hoveringFolderDone = on })
       made.button.isHidden = true
       clip.addSubview(made.button)
-      // (A tag for tests only, out of the catalogue: a guide never points at a control that closes pages, as the
+      // (A tag for tests only, out of the catalog: a guide never points at a control that closes pages, as the
       // column's `tabRow.done.`.)
       ViewAnchors.tag(made.button, "strip.drawer.done")
       folderDone = made
@@ -612,7 +612,7 @@ final class StripDrawer: NSView {
 
   // MARK: The drag (`StripDrag`), from its rows
 
-  /// The press, and the drag's cancels when it began (one cancelled since doesn't start another drag: a new press does).
+  /// The press, and the drag's cancels when it began (one canceled since doesn't start another drag: a new press does).
   /// `entry`: what it picks up (the row's page, or a pair's side page by its right half); `activating`: the press that
   /// made the window key.
   private var press: (row: StripDrawerRow, entry: StripRowEntry, start: CGPoint, cancels: Int, activating: Bool)?
@@ -956,7 +956,7 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     CATransaction.commit()
     // The icon slot starts at the pill's padding on every row, as the column's row's (a row that wasn't a
     // subpage's began a caret's room further in, its chevron standing there beside the favicon at all times).
-    // The column's icon slot and favicon at this Text size (`RowSize`), so the favicon stays centred over a subpage's
+    // The column's icon slot and favicon at this Text size (`RowSize`), so the favicon stays centered over a subpage's
     // dots, a column icon slot wide, and a subpage's a column indent in, at every size (fixed at 25 and 15,
     // the dots stood 1 pt off the favicon at Largest).
     let iconSlot = CGRect(x: Metrics.tabPadding, y: 0, width: RowSize.iconSlot, height: bounds.height)

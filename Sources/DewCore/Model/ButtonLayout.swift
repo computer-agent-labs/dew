@@ -696,7 +696,7 @@ public struct ButtonLayout: Hashable, Sendable {
   }
 
   /// A place's buttons as drawn when only `keep` of them fit: the first `keep` (less a space that would end them) and
-  /// the rest for its "…" list (spaces left out). A space folds with its neighbours.
+  /// the rest for its "…" list (spaces left out). A space folds with its neighbors.
   public static func fold(_ items: [Item], keep: Int) -> (shown: [Item], folded: [Item]) {
     var keep = min(max(keep, 0), items.count)
     while keep > 0, items[keep - 1].isSpace { keep -= 1 }
@@ -782,7 +782,7 @@ public enum SidebarRowFold {
   public static func need(titleWidth: CGFloat) -> CGFloat { min(max(0, titleWidth), titleWords) }
 
   /// The order the row's buttons fold in (`sections` in bar order: the right-hand buttons', then the sidebar's row's):
-  /// the person's own, the spaces' neighbours and the built-ins moved there first, the last-placed first; then the side
+  /// the person's own, the spaces' neighbors and the built-ins moved there first, the last-placed first; then the side
   /// page's button, focus mode and Ask Dew. The toggle isn't in it (nor in the sections).
   public static func foldOrder(_ sections: [[ButtonLayout.Item]]) -> [ButtonLayout.Item] {
     let items = sections.joined().filter { item in
@@ -806,7 +806,7 @@ public enum SidebarRowFold {
   }
 
   /// `sections` with the first `count` of `foldOrder(sections)` folded: each section's buttons that show (spaced out:
-  /// a space goes with a neighbour) and what the one "…" lists, in bar order.
+  /// a space goes with a neighbor) and what the one "…" lists, in bar order.
   public static func split(_ sections: [[ButtonLayout.Item]], folding count: Int)
     -> (shown: [[ButtonLayout.Item]], folded: [ButtonLayout.Item]) {
     let gone = Set(foldOrder(sections).prefix(max(0, count)))

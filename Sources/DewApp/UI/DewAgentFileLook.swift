@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// How a file the person gave Dew Agent looks, in its chip over the field (`DewAgentChip`'s file form) and in its
-/// question's bubble (`PersonBubbleLine`): a PDF's first page, else its kind's symbol in the secondary colour on a plate of
+/// question's bubble (`PersonBubbleLine`): a PDF's first page, else its kind's symbol in the secondary color on a plate of
 /// primary 6 %.
 @MainActor
 enum DewAgentFileLook {
@@ -13,7 +13,7 @@ enum DewAgentFileLook {
   }
 
   /// The tile's layers for a file: its first page filling the tile, or the plate and the kind's symbol (`pointSize`)
-  /// centred on it. Laid out by `layout`.
+  /// centered on it. Laid out by `layout`.
   @MainActor
   final class Tile {
     let plate = StillLayer()

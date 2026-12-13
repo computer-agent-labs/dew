@@ -51,7 +51,7 @@ final class FaviconFetchTests: XCTestCase {
 }
 
 enum FaviconTestImages {
-  /// A solid PNG of the given size and colour.
+  /// A solid PNG of the given size and color.
   static func png(width: Int, height: Int, red: CGFloat = 1, green: CGFloat = 0.4, blue: CGFloat = 0) -> Data {
     let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -64,7 +64,7 @@ enum FaviconTestImages {
     IconDecoding.image(from: png(width: width, height: height, red: red, green: green, blue: blue))!
   }
 
-  /// The red component (0–255) of the image's centre pixel.
+  /// The red component (0–255) of the image's center pixel.
   static func red(of image: NSImage) -> Int? {
     guard let rep = image.representations.first as? NSBitmapImageRep ?? image.cgImage(forProposedRect: nil, context: nil, hints: nil).map(NSBitmapImageRep.init(cgImage:)),
           let color = rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB) else { return nil }

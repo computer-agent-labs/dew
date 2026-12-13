@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import UserNotifications
 
-/// Who a running `dew` command is from: its session, the agent the app recognised, and the
+/// Who a running `dew` command is from: its session, the agent the app recognized, and the
 /// pages it has acted on so far (for the marker). One per command, reachable from anywhere in it (`DewCaller.current`).
 @MainActor
 final class DewCaller {
@@ -15,7 +15,7 @@ final class DewCaller {
   var sessionTitle: String?
   /// The session's whole record (the private side's `session`).
   var sessionRecord: (any Sendable)?
-  /// The colour of the caller's marker, pointer and questions: its session's (`AgentSessionDetails`), else the app's
+  /// The color of the caller's marker, pointer and questions: its session's (`AgentSessionDetails`), else the app's
   /// accent.
   var colour: AgentColour? { (sessionRecord as? any AgentSessionDetails)?.colour }
   /// Its session's own name (`dew session start <name>`).

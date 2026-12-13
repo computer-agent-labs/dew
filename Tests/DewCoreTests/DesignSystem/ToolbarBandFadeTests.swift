@@ -1,12 +1,12 @@
 import XCTest
 @testable import DewCore
 
-/// When a page card's toolbar band crossfades to a new colour (`ToolbarBandFade`): only past a just-noticeable distance.
+/// When a page card's toolbar band crossfades to a new color (`ToolbarBandFade`): only past a just-noticeable distance.
 final class ToolbarBandFadeTests: XCTestCase {
   private func rgba(_ hex: String) -> RGBA { RGBA(hex: hex)! }
 
   func testThresholdIsTheBandsOwnNoVisibleDifference() {
-    // The band already draws an edge whose points are all within ΔE76 2 as one flat colour.
+    // The band already draws an edge whose points are all within ΔE76 2 as one flat color.
     XCTAssertEqual(ToolbarBandFade.fadeDistance, PageTopEdge.Limits.reconstruction)
     XCTAssertEqual(ToolbarBandFade.fadeDistance, 2.0)
     XCTAssertLessThan(ToolbarBandFade.skipDistance, ToolbarBandFade.fadeDistance)
@@ -24,11 +24,11 @@ final class ToolbarBandFadeTests: XCTestCase {
   }
 
   func testOneEightBitStepOfAnyGreyIsNotSkipped() {
-    // The skip is for jitter in the measured means, under one 8-bit step: a page changing its colour by one step is drawn.
+    // The skip is for jitter in the measured means, under one 8-bit step: a page changing its color by one step is drawn.
     for v in stride(from: 0, through: 254, by: 1) {
       let a = RGBA(r: Double(v) / 255, g: Double(v) / 255, b: Double(v) / 255)
       let b = RGBA(r: Double(v + 1) / 255, g: Double(v + 1) / 255, b: Double(v + 1) / 255)
-      XCTAssertGreaterThanOrEqual(ToolbarBandFade.distance([a], [b]), ToolbarBandFade.skipDistance, "grey \(v)")
+      XCTAssertGreaterThanOrEqual(ToolbarBandFade.distance([a], [b]), ToolbarBandFade.skipDistance, "gray \(v)")
     }
   }
 
@@ -66,7 +66,7 @@ final class ToolbarBandFadeTests: XCTestCase {
     let kinked = ToolbarAppearance.gradient([.init(location: 0, color: rgba("732201")), .init(location: 0.5, color: rgba("A04010")),
                                              .init(location: 1, color: rgba("370305"))])
     XCTAssertEqual(ToolbarBandFade.step(distance: ToolbarBandFade.distance(samples, ToolbarBandFade.samples(kinked))), .fade)
-    // A flat band against a ramp: every point against the one colour.
+    // A flat band against a ramp: every point against the one color.
     let flat = ToolbarBandFade.samples(.solid(rgba("732201")))
     XCTAssertEqual(ToolbarBandFade.distance([rgba("732201")], samples), ToolbarBandFade.distance(flat, samples), accuracy: 1e-12)
     XCTAssertGreaterThan(ToolbarBandFade.distance([rgba("732201")], samples), ToolbarBandFade.fadeDistance)
@@ -83,7 +83,7 @@ final class ToolbarBandFadeTests: XCTestCase {
   }
 
   func testAGradientsChangeAtAStopBetweenTheDrawnPointsIsSeen() {
-    // A stop at a column's centre (5/128 with 64 columns) is between two drawn points (1/32 and 2/32): only it changes.
+    // A stop at a column's center (5/128 with 64 columns) is between two drawn points (1/32 and 2/32): only it changes.
     let a = rgba("202020"), b = rgba("E0E0E0")
     let ramp = ToolbarAppearance.gradient([.init(location: 0, color: a), .init(location: 1, color: b)])
     func on(_ x: Double) -> ToolbarAppearance.Stop { .init(location: x, color: a.mixed(with: b, fraction: x)) }
@@ -95,7 +95,7 @@ final class ToolbarBandFadeTests: XCTestCase {
     XCTAssertTrue(ToolbarBandFade.locations(ramp, bumped).contains(5.0 / 128))
     XCTAssertEqual(ToolbarBandFade.step(distance: ToolbarBandFade.distance(ramp, bumped)), .fade)
     XCTAssertEqual(ToolbarBandFade.distance(ramp, ramp), 0, accuracy: 1e-12)
-    // A flat band against a ramp: the same as its colour against every point.
+    // A flat band against a ramp: the same as its color against every point.
     XCTAssertEqual(ToolbarBandFade.distance(.solid(a), ramp), ToolbarBandFade.distance([a], ToolbarBandFade.samples(ramp)),
                    accuracy: 1e-12)
   }

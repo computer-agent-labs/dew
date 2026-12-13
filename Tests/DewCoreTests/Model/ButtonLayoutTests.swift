@@ -616,7 +616,7 @@ final class ButtonLayoutTests: XCTestCase {
   }
 
   /// Side Page and Send page to side use the split icon (`rectangle.split.2x1`) by default in the button layout,
-  /// command registry, and symbol preview neighbours, while a command's own icon override still wins (2026-12-07).
+  /// command registry, and symbol preview neighbors, while a command's own icon override still wins (2026-12-07).
   func testSidePageUsesSplitIconEverywhere() {
     XCTAssertEqual(ButtonLayout.BuiltIn.splitScreen.icon, .symbol("rectangle.split.2x1"),
                    "built-in Side Page button uses the split icon")
@@ -636,8 +636,8 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(env.row(.toggleRightPanel)?.icon, .symbol("rectangle.split.2x1"),
                    "overriding Send page to side leaves Open side page at the split icon")
     XCTAssertTrue(DrawnSymbolPreview.defaultNeighbours.contains("rectangle.split.2x1"),
-                  "symbol preview neighbours include the split icon")
+                  "symbol preview neighbors include the split icon")
     XCTAssertFalse(DrawnSymbolPreview.defaultNeighbours.contains("sidebar.right"),
-                   "symbol preview neighbours no longer show sidebar.right for Side Page")
+                   "symbol preview neighbors no longer show sidebar.right for Side Page")
   }
 }

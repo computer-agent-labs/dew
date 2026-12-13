@@ -86,7 +86,7 @@ final class PageSuggestions: NSView {
 
 /// `ExtensionsSideSlot`: the manager, or the docked popup while one is docked (`showsPopup`) or has just gone back to
 /// its icon while the panel slides shut (`ExtensionsSystem.leavingSide`); without extensions, the puzzle piece (large
-/// title, secondary) over "Extensions" (headline), centred.
+/// title, secondary) over "Extensions" (headline), centered.
 @MainActor
 final class ExtensionsSideSlot: NSView {
   private let app: AppState

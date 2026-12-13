@@ -11,7 +11,7 @@ protocol DewAgentChipRow: NSView {
 /// A choice chip (`DewAgentChipStyle`). Or, made with a picture (`init(app:picture:name:onRemove:)`), a removable
 /// picture chip (design rule K17): the picture 32 pt square in a 4 pt even inset (design rule S2), at the inner radius
 /// 4 of the chip's 8 (design rule R3), on Dew's embossed glass; under the pointer, or with the keyboard on it, its ✕
-/// shows as a badge centred on the chip's top-trailing corner, half outside it (`DewAgentChipRemoveBadge`), and the
+/// shows as a badge centered on the chip's top-trailing corner, half outside it (`DewAgentChipRemoveBadge`), and the
 /// chip keeps its size. Or, made with a file (`init(app:file:onRemove:)`), a removable file chip, as tall: its 32 pt
 /// tile (a PDF's first page, else its kind's symbol: `DewAgentFileLook`) in the same inset, then 8 pt on its name (12
 /// medium, its middle cut, at most 190 pt) over its kind and size (11, secondary: "PDF · 12 pages"), 10 pt from its
@@ -34,7 +34,7 @@ final class DewAgentChip: NSView {
   var accent: NSColor? { didSet { needsLayout = true } }
   var plainBackground: NSColor? { didSet { needsLayout = true } }
   private var pressed = false
-  /// The theme's colours (read by `paletteObservation`, not in `layout()`).
+  /// The theme's colors (read by `paletteObservation`, not in `layout()`).
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
   /// A picture chip's picture, its layer, its ✕, and whether the pointer is on it (the ✕ shows then, and while the
@@ -227,7 +227,7 @@ final class DewAgentChip: NSView {
     label.frame = CGRect(x: 10 - 2, y: 7, width: bounds.width - 20 + 4, height: bounds.height - 14)
   }
 
-  /// A picture or file chip's ✕: centred on the chip's top-trailing corner where its curve is (the arc's 45° point, the
+  /// A picture or file chip's ✕: centered on the chip's top-trailing corner where its curve is (the arc's 45° point, the
   /// radius × (1 − 1/√2) in from each edge), partly outside it; its hit box too, reaching no further past the chip than
   /// the gap to the next one (`pictureGap`), so it never covers that chip or the field's edge.
   private func placeRemove() {
@@ -376,16 +376,16 @@ final class DewAgentChip: NSView {
   override func isAccessibilityEnabled() -> Bool { action != nil }
 }
 
-/// A picture chip's ✕ (`DewAgentChip`): a 16 pt squircle plate (design rule R4) centred on the chip's top-trailing
+/// A picture chip's ✕ (`DewAgentChip`): a 16 pt squircle plate (design rule R4) centered on the chip's top-trailing
 /// corner, in a 24 pt hit box (design rule K25's), on its own plate so it reads on any picture, light or dark. Lazy
 /// Search's remove button (`lazySearch.removeSuggestion`: `xmark` 9 bold on a squircle plate at radius 6, darker under
-/// the pointer) made small, on the window's own colour instead of a tint of it, with a hairline and a soft shadow to
+/// the pointer) made small, on the window's own color instead of a tint of it, with a hairline and a soft shadow to
 /// lift it off the picture.
 @MainActor
 final class DewAgentChipRemoveBadge: NSView {
   static let plateSide: CGFloat = 16
   static let hitSide: CGFloat = 24
-  /// Where the plate's centre is in the badge (the chip's corner): the hit box is trimmed at the chip's side.
+  /// Where the plate's center is in the badge (the chip's corner): the hit box is trimmed at the chip's side.
   var plateCentre = CGPoint(x: 12, y: 12) { didSet { needsLayout = true } }
   private let plate = CAShapeLayer()
   private let glyph = StillLayer()
@@ -424,7 +424,7 @@ final class DewAgentChipRemoveBadge: NSView {
     plate.frame = bounds
     plate.path = Shapes.continuous(box, radius: 5)
     let dark = ColorMath.isDark(appearance)
-    // The window's colour, a step toward the ink under the pointer and pressed (Lazy Search's 8 % → 16 %).
+    // The window's color, a step toward the ink under the pointer and pressed (Lazy Search's 8 % → 16 %).
     let toward: CGFloat = pressed ? 0.16 : hovering ? 0.08 : 0
     var fill = CGColor(gray: dark ? 0.15 : 1, alpha: 0.94)
     appearance.performAsCurrentDrawingAppearance {

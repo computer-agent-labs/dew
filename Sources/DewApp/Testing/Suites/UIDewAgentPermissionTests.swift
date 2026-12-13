@@ -76,7 +76,7 @@ extension UISuites {
       // `dew ui` refuses page views it can't name by the engine's view class (`DewCommands.isPageView`): pinned here.
       let pageView = try ctx.unwrap(app.library.tab(withID: UUID(uuidString: id)!).flatMap { app.runtime.browser(for: $0)?.view },
                                     "the page's view")
-      ctx.expect(DewCommands.isPageView(pageView), "the engine's page view is recognised", NSStringFromClass(type(of: pageView)))
+      ctx.expect(DewCommands.isPageView(pageView), "the engine's page view is recognized", NSStringFromClass(type(of: pageView)))
       let wasActive = NSApp.isActive
       @MainActor func question(_ what: String) async throws -> AgentQuestion {
         try await ctx.waitUntil("Dew asks (\(what))", timeout: 10) {

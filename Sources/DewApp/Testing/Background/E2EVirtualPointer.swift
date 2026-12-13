@@ -29,7 +29,7 @@ import ObjectiveC
 /// `sendEvent` clicks) don't change them. The real ones are the person's, or a foreground run's beside it: its held ⌘
 /// turned a background test's link click into a ⌘-click, and its drag's held button looked like the background test's
 /// own. Limits: the tracking-area events go straight to the areas' owners (no local
-/// monitor sees them, `NSApp.currentEvent` isn't them), carry no `userData`, and `.assumeInside` isn't honoured.
+/// monitor sees them, `NSApp.currentEvent` isn't them), carry no `userData`, and `.assumeInside` isn't honored.
 @MainActor
 enum E2EVirtualPointer {
   /// Screen point (AppKit coordinates, y up).

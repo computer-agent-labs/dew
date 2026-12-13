@@ -282,7 +282,7 @@ final class CountRoll {
 final class ObserveLater {
   private var token = 0
 
-  /// Runs `start` on the next turn of the main queue, unless asked again or cancelled first.
+  /// Runs `start` on the next turn of the main queue, unless asked again or canceled first.
   func start(_ start: @escaping @MainActor () -> Void) {
     token &+= 1
     let mine = token
@@ -293,7 +293,7 @@ final class ObserveLater {
   }
 
   /// Runs `start` at the app's next update flush (`UpdateCycle`: this turn's, if it hasn't run yet), or on the next
-  /// turn of the main queue if that comes first, once, unless asked again or cancelled first. Both run outside AppKit's
+  /// turn of the main queue if that comes first, once, unless asked again or canceled first. Both run outside AppKit's
   /// layout and display (the flush is ordered ahead of them), so the observations made there track only the row. For a
   /// row back in its window (`TabRow.resumeObserving`): a write made after it read what it shows and before
   /// this turn's flush is compared at that flush, as its observation would have taken it, not a turn late.

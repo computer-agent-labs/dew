@@ -257,7 +257,7 @@ enum GradientMetal {
     private var padded: MTLTexture?
   }
 
-  /// The colour space the surface is tagged with (sRGB; a test harness tags it otherwise to see Core Animation read it).
+  /// The color space the surface is tagged with (sRGB; a test harness tags it otherwise to see Core Animation read it).
   nonisolated(unsafe) static var surfaceSpace: CFString = CGColorSpace.sRGB
 
   /// RenderBox's `primitive_gradient_vertex` and `primitive_gradient_fragment` for one plain gradient fill (pad, even

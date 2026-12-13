@@ -1,7 +1,7 @@
 import Foundation
 
 /// Who a command is from, for Stop: its session when it has one, else the agent the app
-/// recognised, else every `dew` command with neither.
+/// recognized, else every `dew` command with neither.
 public enum AgentCallerKey: Hashable, Sendable, CustomStringConvertible {
   case session(UUID)
   case agent(String)

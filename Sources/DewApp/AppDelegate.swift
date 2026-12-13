@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var precreatedWindow: MainWindow?
   private var earlyWindowSavedFrame: NSRect??
   /// Holds the cold-launch external-link gate (deferring `MainWindowController` and/or `app.start()` until the
-  /// external link finishes first load or times out). Cancelled on quit or account switch.
+  /// external link finishes first load or times out). Canceled on quit or account switch.
   private var externalLinkGate: ExternalLinkMainPaneGate?
   /// Holds the content-first restored-tab gate (deferring full shell `MainWindowController` construction until the
   /// early-mounted restored tab paints its first real frame, input arrives, or the safety cap expires).
@@ -2124,7 +2124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// What's new waits while the person is onboarding, signed out, or in another modal: a page's or Dew's question (the
-  /// prompt stack, a card at the top right included: centred, What's New would hide it) or one of Dew's own
+  /// prompt stack, a card at the top right included: centered, What's New would hide it) or one of Dew's own
   /// (Help, Settings, Lazy Search, the report sheet).
   static func isFreeForWhatsNew(_ app: AppState) -> Bool {
     app.onboarding == nil && !app.requiresSignIn && !app.cards.questionInWindow && app.commandSystem?.env.modals.modal == nil
@@ -2248,19 +2248,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     QuitMarks.mark("app.shouldTerminate")
     let reply = shutDownThenTerminate()
     // A held log out / restart / shutdown quit whose request ends here without starting Dew's quit ("Quitting Dew?"):
-    // answered at once, cancelled, as AppKit did, instead of never (`PowerOffQuit`). Checked here, not after the
+    // answered at once, canceled, as AppKit did, instead of never (`PowerOffQuit`). Checked here, not after the
     // request: DewEngineApplication runs the terminate later.
     if reply == .terminateCancel, !isTerminating { PowerOffQuit.answerHeld(cancelled: true) }
     return reply
   }
 
   /// Quit: flush the session synchronously, then let the engine close its browsers and tear Chromium down
-  /// (`BrowserEngine.shutdown()`) on the NORMAL run loop — the first request is cancelled and terminate is sent again
+  /// (`BrowserEngine.shutdown()`) on the NORMAL run loop — the first request is canceled and terminate is sent again
   /// once the engine is done (a `.terminateLater` modal loop can starve the engine's message pump). A background-thread
   /// deadline exits the process if the teardown stalls (the session is already on disk).
   ///
   /// A log out, restart or shutdown's quit is held meanwhile and answered just before Dew terminates (`PowerOffQuit`):
-  /// cancelling it would show "“Dew” interrupted logout" until Dew is gone.
+  /// canceling it would show "“Dew” interrupted logout" until Dew is gone.
   private func shutDownThenTerminate() -> NSApplication.TerminateReply {
     if engineShutDown { QuitMarks.mark("app.terminateNow"); return .terminateNow }
     guard !isTerminating else { return .terminateCancel }
@@ -2720,7 +2720,7 @@ private final class SidePanelWindowBox {
 #if DEW_MAX_GLASS_LAB
 extension AppDelegate {
   /// The max glass lab: ⌃⌥⌘G cycles the frame's backdrop (wallpaper, live, plain) while Dew runs, to
-  /// compare them by eye; a toast names the one now showing and what it measured. ⌃⌥⌘C cycles the glass's colour
+  /// compare them by eye; a toast names the one now showing and what it measured. ⌃⌥⌘C cycles the glass's color
   /// constants (c3 → c2 → c1 → old, `MaxGlassColourSet`) the same way, with a toast naming the set.
   func installMaxGlassBackdropKey() {
     _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in

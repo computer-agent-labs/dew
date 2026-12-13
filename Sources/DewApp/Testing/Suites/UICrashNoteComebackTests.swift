@@ -99,7 +99,7 @@ extension UISuites {
   }
 
   func addComebackTests(_ s: E2ESuite) {
-    s.test("comeback: a page freed to save memory shows its last picture at once with the light sweep until its live page has painted, then hands over; the band keeps its colour",
+    s.test("comeback: a page freed to save memory shows its last picture at once with the light sweep until its live page has painted, then hands over; the band keeps its color",
            requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -156,7 +156,7 @@ extension UISuites {
         let live = try await ctx.readyBrowser(d, w, ids["t"])
         ctx.expect(!inPlace || live === browser, "freed in place: the same browser")
         try await ctx.waitUntil("the band takes the live page's top again", timeout: 10) { live.state.topEdgeSampled && dark() }
-        ctx.expectEqual(band(), bandBefore, "the band's colour is the page's, never the picture's")
+        ctx.expectEqual(band(), bandBefore, "the band's color is the page's, never the picture's")
         ctx.capture(w, "comeback-live-\(scheme.rawValue)")
       }
       let st = comebacks.stats
@@ -287,7 +287,7 @@ extension UISuites {
       ctx.expect(comebacks.stats.heldBack > heldBefore, "its changes were seen and held back")
     }
 
-    s.test("comeback: what a picture costs: time, the main thread's longest stall, size; against idle and against the colour sampler's kind of capture",
+    s.test("comeback: what a picture costs: time, the main thread's longest stall, size; against idle and against the color sampler's kind of capture",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -336,13 +336,13 @@ extension UISuites {
       let f = { (a: [Double]) in a.map { String(format: "%.0f", $0) }.joined(separator: " ") }
       ctx.log(String(format: "a picture: %.0f ms asked → here, %.0f kB, %d px wide", avg(totals), Double(bytes.reduce(0, +)) / 1024 / Double(max(1, bytes.count)),
                      Int(browser.view.bounds.width * (w.backingScaleFactor))))
-      ctx.log("main thread's longest stall (ms) idle: \(f(idle)); a picture (JPEG): \(f(jpeg)); a colour sampler capture (PNG, fast): \(f(png))")
+      ctx.log("main thread's longest stall (ms) idle: \(f(idle)); a picture (JPEG): \(f(jpeg)); a color sampler capture (PNG, fast): \(f(png))")
       ctx.log(String(format: "averages: idle %.1f, picture %.1f, sampler capture %.1f ms; pictures held %d kB", avg(idle), avg(jpeg), avg(png),
                      comebacks.pictures.totalBytes / 1024))
       ctx.expect(totals.count == 6, "pictures taken", "\(totals.count)")
       // Chromium encodes a screenshot on its UI thread (the app's main thread); a picture must cost no more than the
-      // colour sampler's own captures do.
-      ctx.expect(avg(jpeg) <= avg(png) + 5, "a picture stalls the main thread no longer than a colour sampler capture",
+      // color sampler's own captures do.
+      ctx.expect(avg(jpeg) <= avg(png) + 5, "a picture stalls the main thread no longer than a color sampler capture",
                  String(format: "%.1f vs %.1f ms", avg(jpeg), avg(png)))
     }
   }

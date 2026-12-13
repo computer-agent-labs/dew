@@ -113,7 +113,7 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
   private let listColumn = SettingsPage.Flipped()
   private var defaultRow: SitePreferenceRow?
   private var rows: [SitePreferenceRow] = []
-  /// The column's background colour, read while in a window (layout reads only this).
+  /// The column's background color, read while in a window (layout reads only this).
   private let colorFeed = PaletteFeed()
   private let editorScroll = NSScrollView()
   /// The scroll view's document: the editor 4 pt down in it (it was at the top, 4 px high, in the Website settings
@@ -358,7 +358,7 @@ extension SitePreferencesList {
 }
 
 /// The `.preferencesList` modal (`SitePreferencesModalView`, "Website settings"): the list at its ideal height, 548 pt wide,
-/// on the panel colour (solid), r18, with the panel outline.
+/// on the panel color (solid), r18, with the panel outline.
 @MainActor
 final class PreferencesListModal: NSView {
   static let cornerRadius: CGFloat = 18
@@ -408,7 +408,7 @@ final class PreferencesListModal: NSView {
 }
 
 /// A site in the list (`SitePreferenceRow`): its icon (15 pt; a globe for Default) 10 pt before its name ("www."
-/// dropped; primary when chosen, else grey), 10 pt in, on the page rows' key (`SettingsRowKey`: chosen, the accent's
+/// dropped; primary when chosen, else gray), 10 pt in, on the page rows' key (`SettingsRowKey`: chosen, the accent's
 /// tint raised; hovered, lifted in two thirds of it; r10), 2 pt above and below.
 @MainActor
 final class SitePreferenceRow: NSView {
@@ -623,7 +623,7 @@ final class SitePreferencesView: NSView {
     case wrapped(NSTextField)
     /// Buttons at the end, 8 pt apart (Website data's Cancel and Clear data).
     case buttons([(StandardButton, NSTextField)])
-    /// A grey 11 pt line that wraps, with a button at the end (a login pop-up's grant and its Remove).
+    /// A gray 11 pt line that wraps, with a button at the end (a login pop-up's grant and its Remove).
     case note(NSTextField, StandardButton, NSTextField)
   }
 
@@ -794,7 +794,7 @@ final class SitePreferencesView: NSView {
   }
 
   /// Website data's controls (`websiteDataControls`), under its title. Its site (the page's registrable one) broader than
-  /// the page's host asks first: a grey line saying who it may sign out of, over Cancel (secondary) and Clear data (mild
+  /// the page's host asks first: a gray line saying who it may sign out of, over Cancel (secondary) and Clear data (mild
   /// danger), slim, 8 pt apart at the end. Else one button at the end (the accent, slim, callout): "Clear site data" or
   /// "Clear data for <site>…", "Clearing…" while it clears and "Cleared" after, those two at full strength, without hover
   /// (`.simple(disabled:)`), doing nothing. Under them, what went wrong (11 pt, secondary).
@@ -837,7 +837,7 @@ final class SitePreferencesView: NSView {
     if let websiteDataClearProblem { wrapped(websiteDataClearProblem) }
   }
 
-  /// A grey 12 pt line that wraps (`Text(…).font(SettingsMetrics.subtitleFont).foregroundColor(.secondary)`).
+  /// A gray 12 pt line that wraps (`Text(…).font(SettingsMetrics.subtitleFont).foregroundColor(.secondary)`).
   private func wrapped(_ text: String) {
     let label = WrapLabel(wrappingLabelWithString: text)
     label.font = Settings.subtitleFont
@@ -1063,7 +1063,7 @@ final class SitePreferencesView: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let inner = bounds.width - 28
     var y: CGFloat = 12
-    // The header: icon, title, Reset at the end (callout, slim; the alert colour while hovered when it can reset).
+    // The header: icon, title, Reset at the end (callout, slim; the alert color while hovered when it can reset).
     var x: CGFloat = 14
     if let host = editor.host, let url = URL(string: "https://\(host)") {
       let spec: IconSpec = editor.isPrivate ? .symbol("globe") : .favicon(page: url, fallback: "globe")

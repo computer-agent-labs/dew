@@ -9,7 +9,7 @@ import Foundation
 /// A copy the person edited is left alone: Dew records hashes of what it wrote at each path (`installed.json`, in the
 /// profile's `agent-skills`), and a copy that matches none of them isn't overwritten; Settings › AI › Agents lists it, with
 /// Replace. A copy from before the list (no hash) counts as Dew's when it has the marker and another `dew-version`: what
-/// an older Dew wrote can't be made again (its text came from that Dew's catalogue), so it's kept in the backups first.
+/// an older Dew wrote can't be made again (its text came from that Dew's catalog), so it's kept in the backups first.
 public enum DewSkillCopies {
   /// Beside the profile's own copy: `<profile>/agent-skills/installed.json`.
   public static let listFile = "installed.json"

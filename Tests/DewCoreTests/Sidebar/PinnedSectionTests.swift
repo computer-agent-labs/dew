@@ -465,7 +465,7 @@ final class PinnedSectionTests: XCTestCase {
     XCTAssertTrue(b.pinned && d.pinned)
   }
 
-  /// A New Page can't be pinned, however Pin reaches it, and nothing is said: Pin is greyed out or not offered on it.
+  /// A New Page can't be pinned, however Pin reaches it, and nothing is said: Pin is grayed out or not offered on it.
   func testANewPageIsntPinned() {
     let a = tab("a")
     let page = BrowserTab(url: BrowserTab.newPageURL)

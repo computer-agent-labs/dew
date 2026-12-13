@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// A section's label in the page list (Rows/TabListRowsViews.swift's `TabListDividerView`, in AppKit): "Main" or "Side"
-/// at 12 pt semibold, primary at 60 %, the section's colour (accent, accentAlt for Side) while that area has the
+/// at 12 pt semibold, primary at 60 %, the section's color (accent, accentAlt for Side) while that area has the
 /// focus, and then its symbol 6 pt after it, coming in at 80 % on the interactive spring; on the frame's fill, its text
 /// 1 pt short of the page rows' inset, 11 pt down (3 at the list's top).
 @MainActor
@@ -170,8 +170,8 @@ final class SectionLabel: NSView {
     let color: NSColor = focused ? (section == .side ? colors.accentAlt : colors.accent) : NSColor.labelColor.opacity(0.6)
     if label.stringValue != title { label.stringValue = title }
     // The title tints on the interactive spring as its area takes or loses the focus: a copy of the title in its old
-    // tint fades out over it as it fades in, a blend of the two colours. A live copy, not a still: the title draws with
-    // the sidebar's vibrancy, which a still of it lost (60 % grey came out near black). Any other change of colour (the
+    // tint fades out over it as it fades in, a blend of the two colors. A live copy, not a still: the title draws with
+    // the sidebar's vibrancy, which a still of it lost (60 % gray came out near black). Any other change of color (the
     // theme's) is at once, and so is any change under a swipe (`underSwipe`).
     let springs = window != nil && wasFocused != nil && wasFocused != focused && !underSwipe
     let tint = springs ? AnimationPolicy.app(.interactiveSpring()) : nil
@@ -188,7 +188,7 @@ final class SectionLabel: NSView {
     label.frame = CGRect(x: x, y: top, width: min(s.width, max(0, bounds.width - x - Metrics.tabContentInset)), height: s.height)
     // The symbol, on the title's line, coming in and out at 80 % (`.opacity.combined(with: .scale(0.8))`). It shows
     // only while its area has the focus: drawn then, and left as it was while it fades out (the leaving icon keeps its
-    // colour). A new symbol while it shows (Main's as split screen opens or closes) cross-fades, the old over
+    // color). A new symbol while it shows (Main's as split screen opens or closes) cross-fades, the old over
     // the new, on the change's own curve (above); at once without one, or for a change the label wasn't laid out for while in a
     // window.
     let scale = window?.backingScaleFactor ?? 2
@@ -198,7 +198,7 @@ final class SectionLabel: NSView {
     if focused || glyph.contents == nil,
        let image = SymbolImages.image(symbol, pointSize: RowSize.symbol(12), weight: .semibold, color: color, appearance: appearance,
                                       scale: scale) {
-      // Drawn again only when the image is another (SymbolImages caches by symbol, resolved colour and scale): a layout in
+      // Drawn again only when the image is another (SymbolImages caches by symbol, resolved color and scale): a layout in
       // between leaves a cross-fade running; a new scale or appearance draws it again.
       if glyph.contents as AnyObject? !== image.image {
         if let laid = laidSymbol, laid != symbol, wasFocused == true, focused, glyph.contents != nil, let motion {
@@ -234,7 +234,7 @@ final class SectionLabel: NSView {
 
 /// "New Page" / "New Side Page" (Rows/TabListRowsViews.swift's `CreatePageButtonView`, in AppKit): a pill-tall row 2 pt
 /// in from top and bottom, ＋ (15 pt medium in a 15 pt column) then the name in secondary, at 80 % until hovered;
-/// hovered, the ＋ takes the accent (accentAlt in Side) and the row its colour at 10 % (r10); 0.2 s ease between. Its
+/// hovered, the ＋ takes the accent (accentAlt in Side) and the row its color at 10 % (r10); 0.2 s ease between. Its
 /// keys in a tooltip on its right. With the Pinned section (Classic sidebar off) it's always there, reads "New Main Page"
 /// next to a Side section, stays while a page is dragged and is lit when it's the drop's target with no slot to show;
 /// with Classic sidebar on, as before: hidden during a drag and when the section already holds a fresh New Page.
@@ -257,7 +257,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
   private var tracking: NSTrackingArea?
   private var observation: StateObservation?
   private var hoverTip: ToolTip?
-  /// The workspace whose list it's in when that isn't the one shown (a swipe's neighbour preview,
+  /// The workspace whose list it's in when that isn't the one shown (a swipe's neighbor preview,
   /// `CreatePageButtonView.workspace`): its label is that workspace's.
   weak var workspace: Workspace? {
     didSet {
@@ -306,7 +306,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
   }
 
   /// Tips, the tour's Lazy Search step and Help's guides point at the main list's New Page (not New Side Page's), and
-  /// never at a swipe's neighbour preview's (`workspace` set): those sit laid out behind the list, and the tour's ring went
+  /// never at a swipe's neighbor preview's (`workspace` set): those sit laid out behind the list, and the tour's ring went
   /// round one, a row above the New Page in sight. Nor while it hides for a fresh New Page (Classic sidebar): there's
   /// nothing to ring, and the tour's card shows without one.
   private func tagForTips() {
@@ -441,7 +441,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
     if let image = SymbolImages.image("plus", pointSize: RowSize.symbol(15), weight: .medium, color: iconColor, appearance: appearance,
                                      scale: scale) {
       image.apply(to: plus)
-      // Centred on whole pixels (it was a pixel high), where a page's favicon is.
+      // Centered on whole pixels (it was a pixel high), where a page's favicon is.
       plus.frame = Pixel.centred(image.size, on: CGPoint(x: Metrics.tabContentInset + RowSize.favicon / 2, y: pill.midY), scale: scale)
     }
     if label.stringValue != title { label.stringValue = title }

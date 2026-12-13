@@ -65,7 +65,7 @@ final class MemberCardView: NSView {
   }
 
   private(set) var content: Content
-  /// Snapshots only: held tilted toward this point (−1…1 from the area's centre, y down), lifted.
+  /// Snapshots only: held tilted toward this point (−1…1 from the area's center, y down), lifted.
   var fixedTilt: CGPoint? { didSet { applyTilt(animated: false) } }
   /// Whether it tilts toward the pointer (snapshots hold it still).
   var followsPointer = true
@@ -464,7 +464,7 @@ extension MemberCard {
 
   /// The window: at (20, 20), 216 × 194 pt, the same on every card: its size never changes.
   static let window = CGRect(x: 20, y: 20, width: 216, height: 194)
-  /// The mascot's square in the window: 0.88 of its height, centred 6 pt to the right and sitting 6 pt into its bottom
+  /// The mascot's square in the window: 0.88 of its height, centered 6 pt to the right and sitting 6 pt into its bottom
   /// edge, so its feet are cut by the window as if standing behind its sill.
   static let mascotSide = (window.height * 0.88).rounded()
   /// How far the pet-name sticker's top sits above the window's bottom edge: it straddles the edge.
@@ -584,7 +584,7 @@ extension MemberCard {
   /// The gap between the name's two lines: baselines 1.05x the size apart, tight as a heavy display face wants.
   static func nameLineGap(_ size: CGFloat) -> CGFloat { (1.05 * size - nameLine * size / nameSize).rounded() }
 
-  /// The name's top: its first line centred on the mock's 40 pt line from y 242, as CSS lays a line out; a one-line
+  /// The name's top: its first line centered on the mock's 40 pt line from y 242, as CSS lays a line out; a one-line
   /// name drops by half a second line, so it sits as far from the window above as from the stamp below.
   static func nameTop(_ layout: (lines: [String], size: CGFloat)) -> CGFloat {
     242 + (40 - nameLine) / 2 + (layout.lines.count == 1 ? (1.05 * layout.size / 2).rounded() : 0)
@@ -683,7 +683,7 @@ extension MemberCard {
     cg.addPath(Shapes.continuous(rect.insetBy(dx: 4.5, dy: 4.5), radius: 0.5))
     cg.setLineWidth(1)
     cg.strokePath()
-    // `PixelWord`: each letter in a frame its ink's width, drawn from its ink's start, the row centred in its 12 pt line.
+    // `PixelWord`: each letter in a frame its ink's width, drawn from its ink's start, the row centered in its 12 pt line.
     let font = pixelFont()
     var x = rect.minX + 2 + 9
     for letter in petLetters(MemberMascot.name(key).uppercased()) {
@@ -885,7 +885,7 @@ extension MemberCard {
 /// Snapshots: all 162 member-card mascots (`MemberMascot.all`, numbered in order) in their windows with their pet-name
 /// stickers, as the card draws them, one sheet per window shape (`mascots-<arch|ticket>-<light|dark>.png`). Mascot i
 /// stands in its kind's landscape pool[i % pool.count]. Twelve across in 134 pt columns 10 apart, rows 12 apart, each
-/// window (and its sticker) at 0.6 in a 130 × 131 box over "<n>. <pet name>" (10 pt medium, one line, centred), 16 pt
+/// window (and its sticker) at 0.6 in a 130 × 131 box over "<n>. <pet name>" (10 pt medium, one line, centered), 16 pt
 /// in, on the card's tint; at 2x.
 @MainActor
 enum MascotSheet {

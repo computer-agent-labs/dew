@@ -53,7 +53,7 @@ extension TabRuntime {
   /// from a main page is switched to, and a subpage when `foreground` (a selection's search).
   func openPage(_ url: URL, from source: BrowserTab, as place: OpenAs, foreground switchesToSubpage: Bool = false) {
     guard let workspace = destination(forPagesOf: source) else { return }
-    // `source` as the new page's parent or neighbour: only a page of that workspace.
+    // `source` as the new page's parent or neighbor: only a page of that workspace.
     let page = source.workspace === workspace && !source.isFavorite ? source : nil
     let fromSide = page?.displayInSideView ?? false
     let placement = linkEdgePlacement(from: source, into: workspace)

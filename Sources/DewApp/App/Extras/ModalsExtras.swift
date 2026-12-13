@@ -18,7 +18,7 @@ protocol ModalsExtras: AnyObject {
   func magicRename(_ workspace: Workspace, app: AppState)
 }
 
-/// A wide dialog of the private side's (`ModalsExtras.organizeQuick`): 590 pt, centred, offered what's left under its
+/// A wide dialog of the private side's (`ModalsExtras.organizeQuick`): 590 pt, centered, offered what's left under its
 /// top (`maxHeight`) so its buttons stay in the window.
 @MainActor
 protocol WideModal: NSView {

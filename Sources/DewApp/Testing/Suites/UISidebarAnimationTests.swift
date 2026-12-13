@@ -33,7 +33,7 @@ extension UISuites {
       let height = w.frame.height
       let x = old.minX + old.width * 0.6
       @MainActor func topY(_ r: NSRect) -> CGFloat { height - r.midY }
-      // Reference colours once the list has settled (two identical captures).
+      // Reference colors once the list has settled (two identical captures).
       var active: E2ECapture.Pixel?, normal: E2ECapture.Pixel?, scale: CGFloat = 2
       let settled = await ctx.poll(timeout: 3, interval: 0.1) {
         guard let image = E2ECapture.windowImage(w) else { return false }
@@ -47,7 +47,7 @@ extension UISuites {
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       try ctx.require(settled, "the highlighted row is distinguishable and stable", "\(String(describing: active)) vs \(String(describing: normal))")
       let activeColour = active!
-      /// Top-left y of the highlighted row's centre in `image` (pixels matching the highlight colour), or nil.
+      /// Top-left y of the highlighted row's center in `image` (pixels matching the highlight color), or nil.
       @MainActor func highlightCentre(_ image: CGImage) -> CGFloat? {
         var hits: [CGFloat] = []
         var y = topY(old) - 30
@@ -108,7 +108,7 @@ extension UISuites {
         yAfter = highlightCentre(image)
         return yAfter.map { abs($0 - topY(now)) <= 6 } ?? false
       }
-      ctx.expect(atNewPlace, "on screen the row ends at its new place", "highlight centre \(String(describing: yAfter)), expected \(topY(now))")
+      ctx.expect(atNewPlace, "on screen the row ends at its new place", "highlight center \(String(describing: yAfter)), expected \(topY(now))")
     }
 
     // Runs what ⌘T and Esc run (the `newPage` command, Lazy Search's `clickOut(keyboardShortcut: true)`), not the keys:
@@ -269,7 +269,7 @@ extension UISuites {
         return nil
       }
       try ctx.require(dropTargetView() == nil, "no drop target before the drag")
-      // The page and window colours have settled: two identical captures at the sample point.
+      // The page and window colors have settled: two identical captures at the sample point.
       var point: CGPoint?, reference: E2ECapture.Pixel?, scale: CGFloat = 2
       let bounds = content.bounds
       point = CGPoint(x: bounds.maxX - 150, y: bounds.height * 0.3)

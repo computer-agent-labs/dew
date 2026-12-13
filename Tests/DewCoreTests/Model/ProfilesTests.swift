@@ -166,7 +166,7 @@ final class ProfilesTests: XCTestCase {
     let work = actions.createProfile(name: "Work")
     let other = actions.createProfile(name: "Work")
     XCTAssertEqual(other.name, "Work 2")
-    XCTAssertNotEqual(work.color, other.color, "the next free colour")
+    XCTAssertNotEqual(work.color, other.color, "the next free color")
     actions.renameProfile(other.id, to: "  ")
     XCTAssertEqual(library.profile(withID: other.id)?.name, "Work 2", "an empty name keeps the old one")
     actions.renameProfile(other.id, to: "work")

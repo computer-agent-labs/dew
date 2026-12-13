@@ -13,7 +13,7 @@ final class ToolbarBandFillView: NSView {
   }
 
   static let fadeDuration: CFTimeInterval = 0.2
-  /// `DEW_BAND_FADE_EVERY_SAMPLE=1` (read once at launch): every new colour fades, however small (the old way). Kill
+  /// `DEW_BAND_FADE_EVERY_SAMPLE=1` (read once at launch): every new color fades, however small (the old way). Kill
   /// switch for `ToolbarBandFade`'s small-change step. Also on with `DEW_PANE_TOP_SEED_ALWAYS=1` (and so with
   /// `DEW_PANE_ATTACH_OLD=1`): the page-host lane's ladder, this change is only run on top of those.
   static let fadesEverySample = ProcessInfo.processInfo.environment["DEW_BAND_FADE_EVERY_SAMPLE"] == "1"
@@ -115,7 +115,7 @@ final class ToolbarBandFillView: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    // Frame and title-bar colours resolve per appearance.
+    // Frame and title-bar colors resolve per appearance.
     if let look, let top { configure(top, look) }
   }
 
@@ -151,8 +151,8 @@ final class ToolbarBandFillView: NSView {
       return
     }
     let previous = look
-    // A colour change on the same page that no one can see, its controls unchanged: no crossfade (`ToolbarBandFade`).
-    // Measured against the colour shown, so small changes in a row still fade once they add up to a visible one.
+    // A color change on the same page that no one can see, its controls unchanged: no crossfade (`ToolbarBandFade`).
+    // Measured against the color shown, so small changes in a row still fade once they add up to a visible one.
     if fade, let previous, let top, previous.tint != new.tint, keepsControls(previous.tint, new.tint) {
       let distance = bandLook(previous.tint).flatMap { a in bandLook(new.tint).map { ToolbarBandFade.distance(a, $0) } }
         ?? .infinity
@@ -160,7 +160,7 @@ final class ToolbarBandFillView: NSView {
       if step != .fade {
         ShellPerfCounters.band(step, page: pageID)
         // Left as drawn only while the band's span is the same (else the span moves at once, as before), and only between a
-        // page's own colours: a palette colour (the title-bar cover, the frame) is redrawn per appearance, so a change to or
+        // page's own colors: a palette color (the title-bar cover, the frame) is redrawn per appearance, so a change to or
         // from one is taken.
         if step == .snap || previous.start != new.start || previous.end != new.end || previous.tint.appearance == nil
             || new.tint.appearance == nil {
@@ -206,7 +206,7 @@ final class ToolbarBandFillView: NSView {
     resolvedDark(a) == resolvedDark(b) && a.ink?.strong == b.ink?.strong
   }
 
-  /// The band's colours as `configure` draws them: the page's look, or the one colour of a palette band (resolved in
+  /// The band's colors as `configure` draws them: the page's look, or the one color of a palette band (resolved in
   /// this view's appearance, as `configure` does); none when it's clear (New Page): such a change is never a small one.
   private func bandLook(_ tint: PaneToolbarTint) -> ToolbarAppearance? {
     if tint.overBackdrop { return nil }

@@ -222,7 +222,7 @@ constexpr double kLateMs = 25;
 }
 
 // Only Chromium moves its own deadline: a new positive delay replaces the old one, later or sooner (CEF: "any currently
-// pending scheduled call should be cancelled").
+// pending scheduled call should be canceled").
 - (void)testANewChromiumDelayReplacesItsOwn {
   PumpDeadlines d;
   PumpArmChromium(d, 0, 100);
@@ -594,7 +594,7 @@ constexpr double kLateMs = 25;
   }
 }
 
-// A background tab opened at rest (`dew open --background`: no input), modelled as a chain of six unreported 16 ms
+// A background tab opened at rest (`dew open --background`: no input), modeled as a chain of six unreported 16 ms
 // tasks after the open's own turn. The open marks activity (the dew command, the browser's creation), so with the
 // 250 ms rest bound it keeps the 33 ms steps of the default; without that mark it would take about 250 ms a step.
 - (void)testABackgroundTabOpenWithTheRestBoundOnAndOff {

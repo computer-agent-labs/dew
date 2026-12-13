@@ -173,7 +173,7 @@ extension UISuites {
       try await ctx.waitUntil("the pinned extension is in the field", timeout: 4) { frame("extension.pinned.\(t.ws).\(pin.id)") != nil }
       let puzzle = try ctx.unwrap(frame("extension.overflow.\(t.ws)"), "extension menu")
       let group = try ctx.unwrap(frame("topbar.title.\(t["Example"])"), "favicon and URL")
-      // Compare icon centres. The puzzle's hit target includes padding, the favicon's does not.
+      // Compare icon centers. The puzzle's hit target includes padding, the favicon's does not.
       let leading = group.minX + 7.5 - field.minX
       let trailing = field.maxX - puzzle.midX
       ctx.expect(leading >= 17 && abs(leading - trailing) < 1, "long URLs keep both icons equally inset", "\(leading) vs \(trailing)")
@@ -642,7 +642,7 @@ extension UISuites {
       _ = ctx.capture(w, "bottom-side-page")
     }
 
-    s.test("workspace title: above the first page at a page row's size, below the applets; 23 pt from the applets, then the 22 pt actions row 10 pt under it (its line 21 pt under the title) and 8 pt above the first page (pages are 4 pt apart); at the top in a private workspace, centred on the first workspace tile",
+    s.test("workspace title: above the first page at a page row's size, below the applets; 23 pt from the applets, then the 22 pt actions row 10 pt under it (its line 21 pt under the title) and 8 pt above the first page (pages are 4 pt apart); at the top in a private workspace, centered on the first workspace tile",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.classicSidebarOn()
@@ -685,7 +685,7 @@ extension UISuites {
       ctx.expect(abs(pill1.minY - pill2.maxY - RowSize.gap) < 1, "pages stay 4 pt apart", "\(pill1.minY - pill2.maxY)")
       _ = ctx.capture(w, "workspace-title-applets")
 
-      // A private workspace has no favorites: the title is at the top, centred on the first workspace tile like the
+      // A private workspace has no favorites: the title is at the top, centered on the first workspace tile like the
       // favorites, with the actions row between it and the first page. (It shows the shared set's: the one made above
       // goes first.)
       Self.removeFavorites(app, except: before)
@@ -698,8 +698,8 @@ extension UISuites {
       let column = try ctx.unwrap((d as? E2EShellAdapter)?.e2eWorkspaceListViewport(), "workspace column")
       let tileMidY = column.maxY - Metrics.workspaceTileSize / 2
       ctx.log("workspace column \(column), first tile \(String(describing: app.library.visibleWorkspaces.first { !$0.isSpecial }.flatMap { d.e2eWorkspaceTileFrame(workspaceID: $0.id.uuidString) }))")
-      ctx.expect(abs(tp.midY - tileMidY) < 1, "the title's pill is centred on the first workspace tile's place",
-                 "title \(tp), tile centre \(tileMidY)")
+      ctx.expect(abs(tp.midY - tileMidY) < 1, "the title's pill is centered on the first workspace tile's place",
+                 "title \(tp), tile center \(tileMidY)")
       let actionsGap = Sidebar.titleToActions + TabListRowMetrics.actionsHeight + Sidebar.actionsToFirstPage
       ctx.expect(abs(tp.minY - pillP.maxY - actionsGap) < 1, "same gap to the first page, the actions row between", "\(tp.minY - pillP.maxY)")
       _ = ctx.capture(w, "workspace-title-private")
@@ -731,7 +731,7 @@ extension UISuites {
       let p = try ctx.unwrap(popover(), "popover")
       ctx.expect(E2EViewFrames.frame("workspaceSettings.icon", in: p) != nil, "the icon is in the popover")
       // Beside the title, arrow pointing at its pill. The popover window's frame
-      // includes shadow margins, so compare its centre.
+      // includes shadow margins, so compare its center.
       let titleOnScreen = w.convertToScreen(title)
       ctx.expect(p.frame.midX > titleOnScreen.maxX && p.frame.minY < titleOnScreen.midY && titleOnScreen.midY < p.frame.maxY,
                  "the popover opens beside the title", "popover \(p.frame), title \(titleOnScreen)")

@@ -174,7 +174,7 @@ enum NeedsYouCornerLook {
 }
 
 /// The toast's dismiss on a card's title line (design rule X10, `HintA2StripBody.Trailing.close`): `multiply` 13
-/// semibold in the secondary colour at 90 %, no plate, at the trailing edge of a 22 pt square (the buttons' edge below
+/// semibold in the secondary color at 90 %, no plate, at the trailing edge of a 22 pt square (the buttons' edge below
 /// it).
 @MainActor
 final class CornerClose: NSView {
@@ -652,7 +652,7 @@ enum CornerPageCopy {
     return NeedsYou.Entry(id: modal.id, kind: .agentAsk, created: Date(), agent: "", task: task, need: need).line
   }
 
-  /// The centred dialog's own id, so what VoiceOver and the AX checks find stays the same.
+  /// The centered dialog's own id, so what VoiceOver and the AX checks find stays the same.
   static func accessibilityID(_ modal: ModalPresenter.Modal) -> String {
     switch modal {
     case .agentPermission: return "modal.agentPermission"
@@ -666,7 +666,7 @@ enum CornerPageCopy {
 // MARK: - A needs-you card's answers
 
 /// What a needs-you card shows under its body (`NeedsYouCardBelow`): a quick ask's context to read before deciding
-/// (an exact call whole in a carved well) and its answers, and why one didn't go (13 pt, the failure colour,
+/// (an exact call whole in a carved well) and its answers, and why one didn't go (13 pt, the failure color,
 /// design rule K27), 8 apart, 3 pt down; a big ask's one trailing filled Go to it.
 @MainActor
 final class NeedsYouBelow: NSView, CornerPart {
@@ -879,7 +879,7 @@ enum CornerAnswers {
                           button(copy.allowTitle, role: .mainAction) { request.respond(.allow, remember: copy.remember(allow: true, toggle: false)) }]))
       }
     case .mediaCapture(let request, _, let isPrivate):
-      // The centred camera card's System Settings note (D). Screen sharing is never held (`NeedsYou.holds`).
+      // The centered camera card's System Settings note (D). Screen sharing is never held (`NeedsYou.holds`).
       if let note = MediaNote.note(for: request, screenShare: false) {
         let view = PermissionRows(rows: [], note: note, bodyInk: NeedsYouCornerLook.ink(PaletteColors(app.palette)).body)
         parts.append(CornerBox(view) { [weak view] width in view?.height(width: width) ?? 0 })
@@ -910,7 +910,7 @@ enum CornerAnswers {
 /// An agent's box in a corner card (`AgentDialogCard` drawn bare inside a corner card): no icon tile or title of its
 /// own (the card's title says who asks), what an answer lets it do in the card's 12 pt
 /// (the primary at 85 %, 1 pt between lines, **bold** for the broad parts), a notice first (12 pt medium), a list in
-/// its well, the footnote (12 pt grey, 12 down); then 10 pt down at the trailing end, the way out and the main answer
+/// its well, the footnote (12 pt gray, 12 down); then 10 pt down at the trailing end, the way out and the main answer
 /// at one width filling the row, never under the wider one's words or 128, 8 apart, as tall (design rule K3,
 /// `NeedsYouPlacement.pairWidths`). Where an answer applies (this site or every site) ends the main answer's list.
 /// Clicks only, once its owner gives it up (`settle`), the person's alone.
@@ -934,7 +934,7 @@ final class CornerAgentBox: NSView, CornerPart {
     self.answers = answers
     self.settle = settle
     super.init(frame: .zero)
-    // The box's own anchor, as the bare box and the centred dialog keep it.
+    // The box's own anchor, as the bare box and the centered dialog keep it.
     if case .agentPermission = modal { ViewAnchors.tag(self, "agentPermission.card") }
     build()
   }
@@ -1051,7 +1051,7 @@ final class CornerAgentBox: NSView, CornerPart {
     if let footnote {
       add(CornerText(footnote, font: DewType.font(12), color: .secondaryLabelColor), gap: 12, id: "agentDialog.footnote")
     }
-    // Raised keys, as every corner card's (`CornerButtonRow`): the way out grey, the main one on its fill, a split one
+    // Raised keys, as every corner card's (`CornerButtonRow`): the way out gray, the main one on its fill, a split one
     // (its ⌄ list) too, as a modal's.
     if let way = buttons.first(where: { $0.role == .cancelAction }) {
       let view = PromptCard.ActionButton(app: app, raised: true, spec: way)
@@ -1120,8 +1120,8 @@ final class CornerAgentBox: NSView, CornerPart {
   }
 }
 
-/// `AgentDialogCard.list` in a corner card: its heading (12 pt grey, 2 pt more under it), its items (13 pt, one line each
-/// cut in the middle) and how many more (12 pt grey), 3 apart, 10 x 8 pt in, on the primary at 5 % (r8).
+/// `AgentDialogCard.list` in a corner card: its heading (12 pt gray, 2 pt more under it), its items (13 pt, one line each
+/// cut in the middle) and how many more (12 pt gray), 3 apart, 10 x 8 pt in, on the primary at 5 % (r8).
 @MainActor
 final class CornerAgentList: NSView, CornerPart {
   private let well = StillLayer()

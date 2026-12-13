@@ -92,11 +92,11 @@ public struct BrowserProfile: Identifiable, Hashable, Sendable, Codable {
   }
 }
 
-/// A profile's colour.
+/// A profile's color.
 public enum ProfileColor: String, CaseIterable, Codable, Sendable {
   case red, orange, yellow, green, teal, blue, purple, pink
 
-  /// The colour a new profile gets: the first one no profile has yet, else the next in order.
+  /// The color a new profile gets: the first one no profile has yet, else the next in order.
   public static func next(after used: [ProfileColor]) -> ProfileColor {
     if let free = allCases.first(where: { !used.contains($0) }) { return free }
     return allCases[used.count % allCases.count]

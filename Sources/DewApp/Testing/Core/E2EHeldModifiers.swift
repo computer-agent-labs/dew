@@ -7,7 +7,7 @@ import DewCore
 
 /// After every test the runner lets go of any input the test left held: a modifier key (⌘ ⇧ ⌥ ⌃) down for the whole
 /// Mac (the HID state, and the session's, which adds posted events), a modifier the test's own flagsChanged left down
-/// in the app, and a drag whose button is still down. A test that fails, times out or is cancelled between a down and
+/// in the app, and a drag whose button is still down. A test that fails, times out or is canceled between a down and
 /// its up never posts the up; on a test Mac (2026-11-15) ⌘ stayed down 26 minutes after a run failed partway and turned
 /// every later test's clicks into ⌘-clicks.
 @MainActor

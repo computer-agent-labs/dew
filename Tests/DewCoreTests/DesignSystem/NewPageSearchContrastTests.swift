@@ -7,9 +7,9 @@ import XCTest
 /// highlighted row's on its raised key, and the placeholder in the carved well) reaches 4.5:1, which its icons (the
 /// primary ink) then hold over their 3:1 (design rule C10), on exactly what's drawn. At rest (nothing typed): the clear
 /// picture blurred under the glass's tint, the tint raised over the sharp picture while the blur is pending. While
-/// typing (`TypingFrost`): the frosted page under each card (the picture's own colour at 75 % over the blur; pending:
+/// typing (`TypingFrost`): the frosted page under each card (the picture's own color at 75 % over the blur; pending:
 /// over the sharp picture) and the card's lifted tint over it, raised only as far as design rule C10 asks; in dark
-/// solved over the picture under the cards where they really lie, with the brighter grey ink. The highlighted row's
+/// solved over the picture under the cards where they really lie, with the brighter gray ink. The highlighted row's
 /// tint one step up over the card in both. Over the 24 pictures (12 scenes, each its own light and dark art), their
 /// gradient fallbacks and the Custom theme's gradients, with the palette's real background in light, dark and Magic
 /// (and Custom's own).
@@ -38,7 +38,7 @@ final class NewPageSearchContrastTests: XCTestCase {
   }
 
   /// Every look the New Page can show with the backgrounds it can have: the 24 pictures in the System theme and Magic, the
-  /// daily backdrops' gradients without their art likewise, and the Custom presets' gradients with their own frame colour.
+  /// daily backdrops' gradients without their art likewise, and the Custom presets' gradients with their own frame color.
   private func cases() -> [Case] {
     var out: [Case] = []
     for scene in Self.scenes {
@@ -85,7 +85,7 @@ final class NewPageSearchContrastTests: XCTestCase {
       // The highlighted row is glass one level up, never a plate: the picture still shows through it.
       let showing = (1 - tint.opacity) * (1 - NewPageSearchContrast.raisedStep)
       if showing < 0.05 { failures.append("\(tag): the highlighted row is solid (\(showing) of the picture shows)") }
-      // The lowest level that passes: a step less of the same colour fails (or it's the floor).
+      // The lowest level that passes: a step less of the same color fails (or it's the floor).
       if tint.opacity > low + 0.0001 {
         let less = NewPageSearchContrast.Tint(color: tint.color, opacity: tint.opacity - 0.02)
         let l = NewPageSearchContrast.lowest(over: NewPageSearchContrast.glassSurfaces(base, tint: less), dark: dark, face: face,
@@ -103,10 +103,10 @@ final class NewPageSearchContrastTests: XCTestCase {
       gate(rest, over: NewPageSearchContrast.frost(item.look), low: NewPageSearchContrast.floor(dark: dark), dark: dark, tag)
       let pending = NewPageSearchContrast.tint(on: item.look, background: item.background, dark: dark, pending: true)
       gate(pending, over: NewPageSearchContrast.sharp(item.look), low: NewPageSearchContrast.pendingOpacity(dark: dark), dark: dark, "\(tag) pending")
-      // Typing: the picture's own colour, never white or black, at 75 % over the blur (pending: the sharp picture), the
+      // Typing: the picture's own color, never white or black, at 75 % over the blur (pending: the sharp picture), the
       // card's lifted tint over it from its floor, as far as design rule C10 asks. Light: over the whole picture; dark:
       // over the picture under the cards wherever they can be (the main pane, the captures' pane and a narrow Side
-      // pane; six rows or the field alone; pending), with the brighter grey ink.
+      // pane; six rows or the field alone; pending), with the brighter gray ink.
       let wash = NewPageSearchContrast.pictureWash(on: item.look, dark: dark)
       let washLightness = wash.hsluv.lightness
       if washLightness > 99 || washLightness < 1 { failures.append("\(tag): the typing wash is white or black (\(wash.hex))") }
@@ -133,7 +133,7 @@ final class NewPageSearchContrastTests: XCTestCase {
     }
     // An incognito New Page (no picture): the cards' plain tint, the incognito frame's ink at the dark start level
     // (`NewPageSearchHost.applyGlass` with no look), over the page's own glass, its ink at `InkGlass.glassFillOpacity` over
-    // whatever desktop is behind it (white to black); the same tint while typing (no frost), so the brighter typing grey
+    // whatever desktop is behind it (white to black); the same tint while typing (no frost), so the brighter typing gray
     // passes with the resting one.
     let incognito = Palette(setting: .system, systemIsDark: false, showsWallpaper: false)
     incognito.incognito = true
@@ -147,15 +147,15 @@ final class NewPageSearchContrastTests: XCTestCase {
     for secondary in [NewPageSearchContrast.secondaryInk, NewPageSearchContrast.typingSecondaryInk(dark: true)] {
       check(NewPageSearchContrast.lowest(over: NewPageSearchContrast.glassSurfaces(pageGlass, tint: plain), dark: true,
                                          face: NewPageSearchContrast.highlightFace(plain.color, dark: true), secondary: secondary),
-            "incognito New Page, grey \(secondary)", &failures)
+            "incognito New Page, gray \(secondary)", &failures)
     }
 
-    // The step: the page's colour, and the card's step more on a card (none in dark).
+    // The step: the page's color, and the card's step more on a card (none in dark).
     for dark in [false, true] {
       XCTAssertEqual(1 - (1 - TypingFrost.washOpacity) * (1 - TypingFrost.cardTintOpacity(dark: dark)),
                      TypingFrost.washOpacity + TypingFrost.cardStep(dark: dark), accuracy: 1e-9)
     }
-    // The brighter grey in dark still reads apart from the main text; light keeps the gate's.
+    // The brighter gray in dark still reads apart from the main text; light keeps the gate's.
     XCTAssertLessThan(NewPageSearchContrast.typingSecondaryInk(dark: true), NewPageSearchContrast.primaryInk - 0.05)
     XCTAssertEqual(NewPageSearchContrast.typingSecondaryInk(dark: false), NewPageSearchContrast.secondaryInk)
     print("NewPageSearchContrast levels:\n" + levels.joined(separator: "\n"))
@@ -194,7 +194,7 @@ final class NewPageSearchContrastTests: XCTestCase {
     if low.well < Contrast.text { failures.append("\(tag): placeholder in the well \(low.well)") }
   }
 
-  /// The cards' sizes: the field card 58 pt tall round a 46 pt well; the rows' card centred under it, 2.5 % of the
+  /// The cards' sizes: the field card 58 pt tall round a 46 pt well; the rows' card centered under it, 2.5 % of the
   /// column past it on each side (680 → 714 pt of rows), the same both sides; a narrow pane shrinks the overhang first,
   /// never below the field card's width; the last row's drop shadow never cut.
   func testTheCardsAndTheirSizes() {
@@ -234,7 +234,7 @@ final class NewPageSearchContrastTests: XCTestCase {
     XCTAssertEqual(rest.inset, 0)
 
     // As `NewPageSearchHost` lays them out, in the main pane, the captures' pane, panes just past the field and a narrow
-    // Side pane: the rows' card centred under the field card, past it by exactly the same on both sides, never narrower,
+    // Side pane: the rows' card centered under the field card, past it by exactly the same on both sides, never narrower,
     // inside the narrow-pane margins.
     let overhangs: [String: CGFloat] = ["main 1200x760": 17, "captures 876x742": 17, "780": 17, "760": 8, "Side 420x742": 0, "Side 200": 0]
     for pane in Self.panes + [Pane(name: "780", size: CGSize(width: 780, height: 742), band: 40),

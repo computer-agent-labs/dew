@@ -1,9 +1,9 @@
 import AppKit
 
 /// Frames go on whole device pixels: a frame's origin goes to the nearest pixel, a half going down the screen and to
-/// the right (a 15 pt favicon centred in a 40 pt row lands 13 pt down, not 12.5). Core Animation draws a layer at a
+/// the right (a 15 pt favicon centered in a 40 pt row lands 13 pt down, not 12.5). Core Animation draws a layer at a
 /// half-pixel origin a pixel short (up), and blurs a picture's edges over two pixels. The app rounds the frames it
-/// centres so, in a flipped (top-left) view's space. Pixel sweep, 19 Nov 2026: a favicon, the New Page ＋ and the
+/// centers so, in a flipped (top-left) view's space. Pixel sweep, 19 Nov 2026: a favicon, the New Page ＋ and the
 /// workspace title's icon each sat 1 px higher than the reference capture at 1x; the new-workspace ＋ was blurred.
 enum Pixel {
   /// `value` on the nearest pixel at `scale`, a half going up (SwiftUI's rounding).
@@ -16,7 +16,7 @@ enum Pixel {
     CGRect(x: round(rect.minX, scale: scale), y: round(rect.minY, scale: scale), width: rect.width, height: rect.height)
   }
 
-  /// `size` centred on `center`, its origin on a pixel.
+  /// `size` centered on `center`, its origin on a pixel.
   static func centred(_ size: CGSize, on center: CGPoint, scale: CGFloat) -> CGRect {
     origin(CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height), scale: scale)
   }

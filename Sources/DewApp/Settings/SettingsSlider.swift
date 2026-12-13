@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 
 /// A Settings row's choice on a slider (`Settings.Control.slider`; Text size): the chosen stop's name in the rows'
-/// secondary grey, then a small "A" (11 pt), a native `NSSlider` that snaps to its stops (ticks below, the track filled
-/// with the accent up to the knob, as Passwords' length slider; the Mac's grey in an inactive window, as the rows'
+/// secondary gray, then a small "A" (11 pt), a native `NSSlider` that snaps to its stops (ticks below, the track filled
+/// with the accent up to the knob, as Passwords' length slider; the Mac's gray in an inactive window, as the rows'
 /// switches), and a big "A" (15 pt). The A's stay their size whatever the text size: they show the scale, not the text.
 /// A new stop counts at once, while it's dragged, so an open Settings window is its own preview; the view stays (its
 /// value isn't part of the row's shape), so the drag goes on as the page lays out again.
@@ -101,7 +101,7 @@ final class SettingsSlider: NSView {
     name.frame = CGRect(x: x - 2, y: (h - ns.height) / 2, width: nameWidth + 4, height: ns.height)
     x += nameWidth + 10
     let ss = small.intrinsicContentSize
-    // The A's sit on the track's line (their middles a little under the knob's centre, as the ticks hang below).
+    // The A's sit on the track's line (their middles a little under the knob's center, as the ticks hang below).
     small.frame = CGRect(x: x - 2, y: (h - ss.height) / 2 - 1, width: ss.width, height: ss.height)
     x += ss.width - 4 + 2
     let sh = slider.intrinsicContentSize.height
@@ -126,7 +126,7 @@ final class SettingsSlider: NSView {
     applyTint()
   }
 
-  /// The accent while the window is key; the Mac's own grey fill in an inactive window, as `SettingsSwitch`.
+  /// The accent while the window is key; the Mac's own gray fill in an inactive window, as `SettingsSwitch`.
   private func applyTint() {
     slider.trackFillColor = window?.isKeyWindow == false ? nil : accent
   }

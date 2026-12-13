@@ -517,7 +517,7 @@ enum IntroLaunch {
       lines.append("in that window: \(fields) field(s), buttons by name: \(buttons.isEmpty ? "none" : buttons.joined(separator: ", "))"
                    + ", buttons without a name: \(unnamed.isEmpty ? "none" : unnamed.joined(separator: ", "))")
       // The window's own buttons, asked for by name rather than found among its children (a tool that presses by them).
-      let own = [("close", kAXCloseButtonAttribute), ("minimise", kAXMinimizeButtonAttribute), ("zoom", kAXZoomButtonAttribute)]
+      let own = [("close", kAXCloseButtonAttribute), ("minimize", kAXMinimizeButtonAttribute), ("zoom", kAXZoomButtonAttribute)]
         .filter { button in window.flatMap { element($0, button.1) } != nil }.map(\.0)
       lines.append("that window's own buttons, asked for by name: \(own.isEmpty ? "none given" : own.joined(separator: ", "))")
       lines.append("the copy's focused element: \(says(element(copy, kAXFocusedUIElementAttribute)))")
@@ -545,7 +545,7 @@ enum IntroLaunch {
     }
 
     /// Ends the process showing this launch's Keychain box: nothing is pressed, and the read that asked fails as if
-    /// cancelled. Only a box that names this launch's own item (`boxShows`): another app's box, should one come at the
+    /// canceled. Only a box that names this launch's own item (`boxShows`): another app's box, should one come at the
     /// same moment, is never ended. Whether it was ended.
     @discardableResult
     static func endBox(_ pid: pid_t, naming service: String) -> Bool {

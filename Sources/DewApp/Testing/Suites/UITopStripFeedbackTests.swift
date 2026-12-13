@@ -441,7 +441,7 @@ extension UISuites {
       ctx.expect((stack.layer?.shadowOpacity ?? 0) == 0, "the stack card has no shadow all round")
       ctx.expect((stack.layer?.sublayers ?? []).filter { !$0.isHidden && $0.contents != nil }.count >= 2,
                  "it wears the raised edges: the light and the shadow under it")
-      // In both appearances (a move lets the card take the new one's colours, as any move of the hand does).
+      // In both appearances (a move lets the card take the new one's colors, as any move of the hand does).
       try await PageRowStills.both(ctx, w, "carried-stack", prepare: {
         await many.move(to: NSPoint(x: many.position.x + 1, y: many.position.y), duration: 0.05)
         await ctx.sleep(0.2)

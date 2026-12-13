@@ -165,7 +165,7 @@ extension UISuites {
       }
 
       // Last: in a 2x run it moves the window to the host's Retina screen.
-      try await ctx.step("the ✕ (Downloads, Extensions, Ask Dew without Dew Agent) centred on the title in the right panel's "
+      try await ctx.step("the ✕ (Downloads, Extensions, Ask Dew without Dew Agent) centered on the title in the right panel's "
                          + "headers at 200, 300 and 420 pt") {
         // A finished one again, so Downloads shows Clear all on Back's line.
         app.downloads.start(text)
@@ -230,10 +230,10 @@ extension UISuites {
         let found = centres(title)
         ctx.expect(found != nil, "\(name)'s Back and title found at \(Int(width)) (\(look))")
         guard let found else { continue }
-        ctx.expect(abs(found.back - found.title) < 0.5, "\(name): Back centred on the title at \(Int(width)) (\(look))",
+        ctx.expect(abs(found.back - found.title) < 0.5, "\(name): Back centered on the title at \(Int(width)) (\(look))",
                    "\(found.back) / \(found.title)")
         for (other, middle) in found.others {
-          ctx.expect(abs(middle - found.title) < 0.5, "\(name): \(other) centred on the title at \(Int(width)) (\(look))", "\(middle) / \(found.title)")
+          ctx.expect(abs(middle - found.title) < 0.5, "\(name): \(other) centered on the title at \(Int(width)) (\(look))", "\(middle) / \(found.title)")
         }
         // No two controls on the title's line closer than 8 pt (Extensions' ⓘ and "+"; design rule S2).
         let row = found.backView.superview?.subviews.filter { !$0.isHidden && $0.frame.height > 0 && abs($0.frame.midY - found.backView.frame.midY) < 12 }

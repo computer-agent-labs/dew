@@ -1502,7 +1502,7 @@ extension UISuites {
         ctx.expect(dark == (scheme == .dark), "\(page) in the \(scheme.rawValue) theme: the popover is \(scheme.rawValue)", dark ? "dark" : "light")
         ctx.capture(w, "site-settings-window-\(scheme.rawValue)")
         ctx.capture(popover, "site-settings-popover-\(scheme.rawValue)")
-        // A window capture draws this see-through popover flat grey whatever its appearance: the check above is the proof.
+        // A window capture draws this see-through popover flat gray whatever its appearance: the check above is the proof.
         popover.close()
         await ctx.sleep(0.3)
       }
@@ -2375,7 +2375,7 @@ extension UISuites {
     Dictionary(uniqueKeysWithValues: E2EViewFrames.ids(prefix: "topbar.", in: w).map { ($0, E2EViewFrames.frames($0, in: w)) })
   }
 
-  /// Every control drawn at rest is drawn while customizing, as many times, each copy's centre within 0.5 pt and as wide
+  /// Every control drawn at rest is drawn while customizing, as many times, each copy's center within 0.5 pt and as wide
   /// as at rest or, a button's glyph drawn smaller (`ButtonEditing.glyphScale`), that much narrower; and none shows that
   /// didn't.
   static func expectSame(_ rest: [String: [CGRect]], in w: NSWindow, _ ctx: E2EContext, _ what: String) {

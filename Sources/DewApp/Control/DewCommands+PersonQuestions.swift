@@ -16,7 +16,7 @@ extension DewCommands {
     let host: NeedsYou.Host? = mini.map { .miniWindow($0) } ?? windowState(of: window).map(needsYou.host(of:))
     guard let host else { return }
     let presenter = mini.flatMap { app.services.miniWindows.modals(for: $0) } ?? windowState(of: window)?.modals
-    // What the corner shows: nothing while a centred card is up there (it yields).
+    // What the corner shows: nothing while a centered card is up there (it yields).
     let pages = presenter?.current == nil ? presenter?.corner ?? [] : []
     let cards = needsYou.cards(for: host)
     guard !pages.isEmpty || !cards.isEmpty else { return }

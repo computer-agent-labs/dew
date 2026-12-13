@@ -1,7 +1,7 @@
 import AppKit
 import Synchronization
 
-// Readability checks for ink (text, glyphs) on the colours the theme picks at run time: Magic takes the toolbar band, the
+// Readability checks for ink (text, glyphs) on the colors the theme picks at run time: Magic takes the toolbar band, the
 // frame and the accent from the page, so an ink chosen for the usual look can land on a fill of its own lightness
 // (dark text on a dark background, a light icon on a light one). WCAG 2 contrast on sRGB, with
 // translucent ink composited over the fill: 4.5:1 for text, 3:1 for icons and other meaningful marks.
@@ -14,7 +14,7 @@ public enum Contrast {
 }
 
 extension RGBA {
-  /// WCAG relative luminance of the colour as sRGB (alpha ignored).
+  /// WCAG relative luminance of the color as sRGB (alpha ignored).
   public var relativeLuminance: Double {
     func linear(_ c: Double) -> Double {
       let c = Swift.min(1, Swift.max(0, c))
@@ -23,13 +23,13 @@ extension RGBA {
     return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
   }
 
-  /// WCAG contrast ratio (1...21) between two opaque sRGB colours.
+  /// WCAG contrast ratio (1...21) between two opaque sRGB colors.
   public func contrastRatio(with other: RGBA) -> Double {
     let a = relativeLuminance, b = other.relativeLuminance
     return (Swift.max(a, b) + 0.05) / (Swift.min(a, b) + 0.05)
   }
 
-  /// This colour, at `opacity` of its alpha, over the opaque `background`.
+  /// This color, at `opacity` of its alpha, over the opaque `background`.
   public func composited(over background: RGBA, opacity: Double = 1) -> RGBA {
     let t = Swift.min(1, Swift.max(0, a * opacity))
     return RGBA(r: background.r + (r - background.r) * t, g: background.g + (g - background.g) * t,
@@ -41,7 +41,7 @@ extension RGBA {
     backgrounds.map { composited(over: $0, opacity: opacity).contrastRatio(with: $0) }.min() ?? 21
   }
 
-  /// This colour with its HSLuv lightness moved the least (hue and saturation kept) for it to reach `minimum` over every
+  /// This color with its HSLuv lightness moved the least (hue and saturation kept) for it to reach `minimum` over every
   /// background at `opacity`: itself when it already does, nil when no lightness does.
   public func adjustedForContrast(over backgrounds: [RGBA], minimum: Double, opacity: Double = 1) -> RGBA? {
     if minimumContrast(over: backgrounds, opacity: opacity) >= minimum { return self }
@@ -58,7 +58,7 @@ extension RGBA {
   }
 
   /// Ink for this opaque fill, drawn at `opacity`: `preferred` when it reaches `minimum` on it, else `preferred` with its
-  /// lightness moved until it does (hue kept: a tag keeps its colour), else near-black or white, whichever contrasts more.
+  /// lightness moved until it does (hue kept: a tag keeps its color), else near-black or white, whichever contrasts more.
   public func readableInk(preferring preferred: RGBA? = nil, minimum: Double = Contrast.text, opacity: Double = 1) -> RGBA {
     if let preferred, let adjusted = preferred.adjustedForContrast(over: [self], minimum: minimum, opacity: opacity) {
       return adjusted
@@ -88,7 +88,7 @@ public enum LabelInk {
 }
 
 extension NSColor {
-  /// sRGB components (gamut-mapped) of the colour as drawn in `appearance`, for contrast maths.
+  /// sRGB components (gamut-mapped) of the color as drawn in `appearance`, for contrast maths.
   func srgbRGBA(in appearance: NSAppearance) -> RGBA? {
     var converted: NSColor?
     appearance.performAsCurrentDrawingAppearance {
@@ -99,7 +99,7 @@ extension NSColor {
   }
 }
 
-/// Memo of `RGBA.readableInk` for dynamic colours, which resolve on every draw (a pure-function cache, like
+/// Memo of `RGBA.readableInk` for dynamic colors, which resolve on every draw (a pure-function cache, like
 /// `ColorOperationCache`).
 final class ReadableInkCache: Sendable {
   private struct Key: Hashable {
@@ -143,7 +143,7 @@ public extension NSColor {
     }
   }
 
-  /// This colour laid over `base` (itself over the appearance's window background), as one opaque colour.
+  /// This color laid over `base` (itself over the appearance's window background), as one opaque color.
   func flattened(over base: NSColor) -> NSColor {
     let top = self, bottom = base
     return .dynamic { appearance in

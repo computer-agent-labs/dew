@@ -21,7 +21,7 @@ public enum SetupSettleWatch {
   public static let firstLook: Duration = .seconds(600)
   public static let lookEvery: Duration = .seconds(60)
 
-  /// Runs until the setup settles (or the task is cancelled). `sleep`: the clock (a test's controls it).
+  /// Runs until the setup settles (or the task is canceled). `sleep`: the clock (a test's controls it).
   public static func run(first: Duration = firstLook, every: Duration = lookEvery, sleep: @escaping @MainActor (Duration) async -> Void,
                          state: @escaping @MainActor () -> State, settle: @escaping @MainActor () -> Void) async {
     await sleep(first)

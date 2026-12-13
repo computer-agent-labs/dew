@@ -2,7 +2,7 @@ import XCTest
 @testable import DewCore
 
 /// The Custom theme's HSLuv rails (`CustomTheme`): whatever the dots, the frame is a light or dark pastel the labels read
-/// on, gradients don't go grey, the accent is vivid, and the picker's geometry round-trips.
+/// on, gradients don't go gray, the accent is vivid, and the picker's geometry round-trips.
 final class CustomThemeTests: XCTestCase {
   /// Every hue × chroma × intensity a user can reach.
   private var everyTheme: [CustomTheme] {
@@ -42,12 +42,12 @@ final class CustomThemeTests: XCTestCase {
     for hue in stride(from: 0.0, to: 360, by: 30) {
       let calm = CustomTheme(dots: [.init(hue: hue, chroma: 0.8)], intensity: 0.55)
       let full = CustomTheme(dots: [.init(hue: hue, chroma: 0.8)], intensity: 1)
-      // Light: darker and more of the hue's own colour. Dark: lighter.
+      // Light: darker and more of the hue's own color. Dark: lighter.
       XCTAssertLessThan(full.frameColor(dark: false).hsluv.lightness, calm.frameColor(dark: false).hsluv.lightness - 5, "hue \(hue)")
       XCTAssertGreaterThan(full.frameColor(dark: false).hsluv.saturation, calm.frameColor(dark: false).hsluv.saturation + 10, "hue \(hue)")
       XCTAssertGreaterThan(full.frameColor(dark: true).hsluv.lightness, calm.frameColor(dark: true).hsluv.lightness + 5, "hue \(hue)")
     }
-    // A grey stays grey and as light as the calm band, and the new page stays calm.
+    // A gray stays gray and as light as the calm band, and the new page stays calm.
     let grey = CustomTheme(dots: [.init(hue: 40, chroma: 0)], intensity: 1).frameColor(dark: false).hsluv
     XCTAssertLessThan(grey.saturation, 1)
     XCTAssertGreaterThanOrEqual(grey.lightness, 85.5)
@@ -68,7 +68,7 @@ final class CustomThemeTests: XCTestCase {
   }
 
   func testGradientsRunRoundTheHueCircleNotThroughGrey() {
-    // Complementary dots (the worst case for an sRGB blend): every sample keeps the dots' colourfulness.
+    // Complementary dots (the worst case for an sRGB blend): every sample keeps the dots' colorfulness.
     let theme = CustomTheme(dots: [.init(hue: 40, chroma: 0.8), .init(hue: 220, chroma: 0.8)], intensity: 0.7)
     let ends = [theme.frameColor(theme.dots[0], dark: false), theme.frameColor(theme.dots[1], dark: false)].map(\.hpluv.pastelSaturation)
     for sample in theme.frameGradient(dark: false) ?? [] {
@@ -101,8 +101,8 @@ final class CustomThemeTests: XCTestCase {
     }
     let warm = light(25, 0.6)
     XCTAssertEqual(light(245, 0.6) - warm, 3, accuracy: 0.3)   // Sky's blue
-    XCTAssertEqual(light(25, 0) - warm, 2.5, accuracy: 0.3)    // a warm grey
-    XCTAssertGreaterThan(light(230, 0.15), warm + 3)           // Stone's cool grey: both
+    XCTAssertEqual(light(25, 0) - warm, 2.5, accuracy: 0.3)    // a warm gray
+    XCTAssertGreaterThan(light(230, 0.15), warm + 3)           // Stone's cool gray: both
     XCTAssertEqual(light(25, 0.35), warm, accuracy: 0.3)       // Clay: neither
     // Dark frames are untouched.
     XCTAssertEqual(dark(245, 0.15), dark(25, 0.6), accuracy: 0.3)
@@ -145,7 +145,7 @@ final class CustomThemeTests: XCTestCase {
       XCTAssertEqual(back.hue, dot.hue, accuracy: 0.01)
       XCTAssertEqual(back.chroma, dot.chroma, accuracy: 0.01)
     }
-    // Past the circle is full chroma; the centre is grey.
+    // Past the circle is full chroma; the center is gray.
     XCTAssertEqual(CustomTheme.dot(at: CGPoint(x: 0, y: 0), in: size).chroma, 1)
     XCTAssertEqual(CustomTheme.dot(at: CGPoint(x: 136, y: 136), in: size).chroma, 0)
   }

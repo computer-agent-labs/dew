@@ -9,7 +9,7 @@ import Observation
 ///
 /// Override mode: holding the override modifier (default fn) while the effective shortcut mode is
 /// `.preferDew` reveals the sidebar after `overrideRevealDelay` (0.08 s); releasing restores the
-/// cached visibility. Releasing before the delay elapses cancels the reveal, and a cancelled reveal
+/// cached visibility. Releasing before the delay elapses cancels the reveal, and a canceled reveal
 /// never runs (see `ShellScheduler`).
 ///
 /// Not here: the per-workspace focus target (workspace live state owns it).
@@ -171,7 +171,7 @@ public final class AppFocusState {
     }
   }
 
-  /// A reveal is scheduled and has not run or been cancelled yet.
+  /// A reveal is scheduled and has not run or been canceled yet.
   public var isOverrideRevealPending: Bool {
     pendingOverrideReveal != nil
   }

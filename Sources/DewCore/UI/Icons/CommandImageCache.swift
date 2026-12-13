@@ -4,7 +4,7 @@ import Observation
 /// Remote image cache for favicons / extension icons (loads through `CommandContext.image(for:)`, then URLSession).
 ///
 /// Each URL has its own observable entry, so a finished load only invalidates the views showing that URL. Accent
-/// colours (Magic colour scheme) are extracted off the main actor; views only read cached values. URLs requested with
+/// colors (Magic color scheme) are extracted off the main actor; views only read cached values. URLs requested with
 /// `wantsAccent` get their accent extracted before the image is published, so a row never shows its favicon without
 /// its accent.
 @MainActor
@@ -52,7 +52,7 @@ public final class CommandImageCache {
     return entry
   }
 
-  /// The loaded image (starts loading it otherwise). `wantsAccent`: also extract its accent (Magic highlight colour)
+  /// The loaded image (starts loading it otherwise). `wantsAccent`: also extract its accent (Magic highlight color)
   /// as soon as it is available. `offline` (Lazy Search in private browsing, `\.commandImagesOffline`): only an image
   /// already loaded or on this Mac (`offlineLoader`), so nothing typed or listed there reaches a server.
   public func image(for url: URL, wantsAccent: Bool = false, offline: Bool = false) -> NSImage? {
@@ -77,7 +77,7 @@ public final class CommandImageCache {
     if entry.wantsAccent { extractAccent(of: image, into: entry) }
   }
 
-  /// Accent key colour of a loaded image, used by the Magic colour scheme. `nil`
+  /// Accent key color of a loaded image, used by the Magic color scheme. `nil`
   /// until the image is loaded and its accent extracted (off the main actor). `offline`: as in `image(for:offline:)`.
   public func accentColor(for url: URL, offline: Bool = false) -> ThemeAccentColor? {
     let entry = entry(url)
@@ -174,7 +174,7 @@ public final class CommandImageCache {
     }
   }
 
-  /// Publishes a loaded image together with its accent when a highlight colour needs it.
+  /// Publishes a loaded image together with its accent when a highlight color needs it.
   private static func publish(_ image: NSImage, into entry: Entry) async {
     if entry.wantsAccent, let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
       let accent = await Self.accent(of: cgImage)

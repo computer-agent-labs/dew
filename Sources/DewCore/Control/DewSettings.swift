@@ -308,8 +308,8 @@ public enum DewSettings {
     return setting
   }
 
-  /// The Custom theme's colours as JSON (`CustomTheme`): {"dots":[{"hue":40,"chroma":0.8}],"intensity":0.5,"grain":0,
-  /// "appearance":"auto"}. Only the colours: Theme is its own setting (`theme`, custom to show them). Deliberately never
+  /// The Custom theme's colors as JSON (`CustomTheme`): {"dots":[{"hue":40,"chroma":0.8}],"intensity":0.5,"grain":0,
+  /// "appearance":"auto"}. Only the colors: Theme is its own setting (`theme`, custom to show them). Deliberately never
   /// switches Theme to Personal, so a card or Undo that sets Theme back doesn't end on Personal again; a Help card adds
   /// Theme itself (`helpCardChanges`). Checked and kept as the theme writes itself (sorted keys, clamped), so a
   /// card is never offered for JSON that can't be set, and compares as the setting does. A card shows it in words
@@ -619,8 +619,8 @@ public enum DewSettings {
     case showOnly = "show-only"
   }
 
-  /// The settings Dew Agent may change with a card: General's look and behaviour (the app icon and the personal theme's
-  /// colours included), Nightly updates (asking to change the channel to nightly works; both feeds are Dew's own signed
+  /// The settings Dew Agent may change with a card: General's look and behavior (the app icon and the personal theme's
+  /// colors included), Nightly updates (asking to change the channel to nightly works; both feeds are Dew's own signed
   /// builds), Websites' previews, peeks and fitting wide pages, whether links from other apps preview in the
   /// mini-window first (not a security switch), the search engine, the translation language, Shortcuts' mapping,
   /// conflicts and modifiers, Advanced's performance switches, and the plain switches Dew Agent could otherwise only
@@ -732,7 +732,7 @@ public enum DewSettings {
   /// translation language, the mini-window preview (the library's record, `LiveSyncRecords.libraryRecord`) and the preference switches that aren't the Mac's own (`LiveSyncRecords.preferencesRecord`),
   /// and the keyboard and search settings but for the override key (`CommandSettings.accountSettings`).
   public static func syncs(_ key: String) -> Bool {
-    // The personal theme's colours go with the theme (`LiveSyncRecords.preferencesRecord`'s customTheme).
+    // The personal theme's colors go with the theme (`LiveSyncRecords.preferencesRecord`'s customTheme).
     if ["theme", "theme-colors", "notifications", "translation-language", "tidy-instructions", "link-preview", "new-page-position",
         "workspace-switch-landing", "favorite-rows"].contains(key) { return true }
     if key == "override-modifier" || key == "unload-after" { return false }

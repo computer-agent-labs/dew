@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// Unified top bar: the URL row sits on the page's own card, on a band coloured like the
+/// Unified top bar: the URL row sits on the page's own card, on a band colored like the
 /// page's top, so the bar and the page read as one piece — in every theme, not only Magic. Read from a window capture:
 /// the band above the title pill against the page's first rows and the frame beside the card, and the faint divider along
 /// the band's bottom.
@@ -17,7 +17,7 @@ private let bandSampleY = bandHeight - 3
 
 extension UISuites {
   func addUnifiedTopBarTests(_ s: E2ESuite) {
-    s.test("unified top bar: the URL row's band takes the page's top colour in every theme",
+    s.test("unified top bar: the URL row's band takes the page's top color in every theme",
            requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let (d, w) = try await ctx.shell()
@@ -29,7 +29,7 @@ extension UISuites {
       try await ctx.clickRow(d, w, tabID)
       let browser = try await ctx.readyBrowser(d, w, tabID)
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
-      try await ctx.waitUntil("the band has the page's top colour (#ff0000)", timeout: 8) {
+      try await ctx.waitUntil("the band has the page's top color (#ff0000)", timeout: 8) {
         guard case .solid(let c)? = tab.liveState.toolbarAppearance else { return false }
         return c.r > 0.9 && c.g < 0.1 && c.b < 0.1
       }
@@ -66,13 +66,13 @@ extension UISuites {
         ctx.log("\(scheme.rawValue): band \(band.dominant), page top \(top.dominant), frame \(frame.dominant)")
         ctx.expect(top.dominant.close(to: E2ECapture.Pixel(hex: "#ff0000"), tolerance: 24), "\(scheme.rawValue): the page's top is its red band",
                    top.dominant.description)
-        ctx.expect(band.dominant.close(to: top.dominant, tolerance: 10), "\(scheme.rawValue): the band is the page's top colour",
+        ctx.expect(band.dominant.close(to: top.dominant, tolerance: 10), "\(scheme.rawValue): the band is the page's top color",
                    "band \(band.dominant), page \(top.dominant)")
-        ctx.expect(band.fractionDiffering(fromDominant: 12) < 0.02, "\(scheme.rawValue): the band is one flat colour",
+        ctx.expect(band.fractionDiffering(fromDominant: 12) < 0.02, "\(scheme.rawValue): the band is one flat color",
                    String(format: "%.1f%% off", band.fractionDiffering(fromDominant: 12) * 100))
-        ctx.expect(!frame.dominant.close(to: band.dominant, tolerance: 40), "\(scheme.rawValue): the band is the page's colour, not the frame's",
+        ctx.expect(!frame.dominant.close(to: band.dominant, tolerance: 40), "\(scheme.rawValue): the band is the page's color, not the frame's",
                    "frame \(frame.dominant), band \(band.dominant)")
-        // The faint divider: the band's bottom pixel row, just off the band's colour.
+        // The faint divider: the band's bottom pixel row, just off the band's color.
         let line = E2ERegion(image, NSRect(x: x, y: page.maxY, width: width, height: 1 / scale), windowHeight: height, scale: scale)
         let aboveLine = E2ERegion(image, NSRect(x: x, y: page.maxY + 2, width: width, height: 1 / scale), windowHeight: height, scale: scale)
         guard let line, let aboveLine else { throw E2EFailure(description: "could not read the divider row") }
@@ -82,7 +82,7 @@ extension UISuites {
       }
     }
 
-    // Slack's header is a gradient over a white page without a theme colour: the band carries the gradient, not the
+    // Slack's header is a gradient over a white page without a theme color: the band carries the gradient, not the
     // white.
     s.test("unified top bar: a gradient header carries on across the band, end to end, in every theme",
            requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
@@ -104,16 +104,16 @@ extension UISuites {
       ctx.log("stops: " + stops.map { String(format: "%.3f %@", $0.location, $0.color.hex) }.joined(separator: ", "))
       ctx.metric("topbar.gradient_stops", Double(stops.count), unit: "count")
       ctx.expect(stops.count <= 8, "a handful of stops", "\(stops.count)")
-      // The real ends of the page's edge (the fixture's CSS end colours), not the outer columns' centres.
+      // The real ends of the page's edge (the fixture's CSS end colors), not the outer columns' centers.
       for (label, stop, css) in [("left", stops.first, "732201"), ("right", stops.last, "370305")] {
-        let expected = try ctx.unwrap(RGBA(hex: css), "colour")
+        let expected = try ctx.unwrap(RGBA(hex: css), "color")
         let c = try ctx.unwrap(stop?.color, "\(label) stop")
         ctx.expect(max(abs(c.r - expected.r), abs(c.g - expected.g), abs(c.b - expected.b)) <= 2.5 / 255,
                    "the \(label) stop is the page's \(label) end (#\(css))", c.hex)
       }
-      ctx.expect(browser.state.pageTopColor == nil, "Magic's sampled top is unchanged: no dominant colour in a gradient")
+      ctx.expect(browser.state.pageTopColor == nil, "Magic's sampled top is unchanged: no dominant color in a gradient")
       ctx.expect(PaneToolbarTint.main(app, palette: app.palette).colorScheme == .dark, "light controls on the dark header")
-      // The classification runs on the main thread at each analysed capture: it must stay negligible.
+      // The classification runs on the main thread at each analyzed capture: it must stay negligible.
       if let edge = browser.state.pageTopEdge {
         let t0 = e2eNowNs()
         for _ in 0..<100 { _ = edge.toolbarAppearance() }
@@ -140,7 +140,7 @@ extension UISuites {
           let top = E2ERegion(image, NSRect(x: x, y: page.maxY - 12, width: 4, height: 8), windowHeight: height, scale: scale)
           guard let band, let top else { throw E2EFailure(description: "could not read the capture regions") }
           ctx.log("\(scheme.rawValue) @\(Int(f * 100))%: band \(band.mean), page top \(top.mean)")
-          ctx.expect(band.mean.close(to: top.mean, tolerance: 4), "\(scheme.rawValue): at \(Int(f * 100))% the band is the page's top colour",
+          ctx.expect(band.mean.close(to: top.mean, tolerance: 4), "\(scheme.rawValue): at \(Int(f * 100))% the band is the page's top color",
                      "band \(band.mean), page \(top.mean)")
         }
       }
@@ -193,7 +193,7 @@ extension UISuites {
           let top = E2ERegion(image, NSRect(x: x, y: page.maxY - 12, width: 4, height: 8), windowHeight: height, scale: scale)
           guard let band, let top else { throw E2EFailure(description: "could not read the capture regions") }
           ctx.log("\(label) @\(Int(f * 100))%: band \(band.mean), page top \(top.mean)")
-          ctx.expect(band.mean.close(to: top.mean, tolerance: 4), "\(label) card at \(Int(f * 100))%: the band is its page's top colour",
+          ctx.expect(band.mean.close(to: top.mean, tolerance: 4), "\(label) card at \(Int(f * 100))%: the band is its page's top color",
                      "band \(band.mean), page \(top.mean)")
         }
       }
@@ -201,7 +201,7 @@ extension UISuites {
 
     // Scrolled, the band never jumps to white or waits for the scroll to stop. Scrolled from the top, the band shows
     // what's under the bar, read from the page's layout (no capture); Magic
-    // keeps the top's colour (the top of the document); back at the top, the top is sampled again.
+    // keeps the top's color (the top of the document); back at the top, the top is sampled again.
     s.test("unified top bar: scrolled, the band shows the page under the bar without a capture; back at the top it is sampled again",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -259,7 +259,7 @@ extension UISuites {
       _ = try await browser.evaluateJavaScript("scrollTo(0, 0); 1")
       let settled = await ctx.poll(timeout: 3) { isBlack(band()) && isBlack(browser.state.pageTopColor) }
       ctx.log("down and back: " + looks.joined(separator: " → ") + "; scroll discards \((stats()["topSampleScrollDiscards"] as? NSNumber)?.intValue ?? -1)")
-      ctx.expect(!looks.contains { $0.hasPrefix("✗") }, "Magic never takes the feed's light colour", looks.filter { $0.hasPrefix("✗") }.joined(separator: ", "))
+      ctx.expect(!looks.contains { $0.hasPrefix("✗") }, "Magic never takes the feed's light color", looks.filter { $0.hasPrefix("✗") }.joined(separator: ", "))
       ctx.expect(settled, "at the top again: the header's black", look())
     }
 
@@ -493,11 +493,11 @@ extension UISuites {
       ctx.expect(blue, "back at its top: the header's new blue", Self.look(tab))
     }
 
-    // As the page scrolls and its header changes colour or goes away, the bar adapts during the scroll. Scroll input
-    // the whole way: each colour arrives as it passes
+    // As the page scrolls and its header changes color or goes away, the bar adapts during the scroll. Scroll input
+    // the whole way: each color arrives as it passes
     // under the bar, before the input ends, without a capture; back at the top, the top's look (never the overscroll).
     // Precise wheel deltas every 16 ms (gesture-phased synthetic events don't move a page here).
-    s.test("unified top bar timing: scrolling, the band takes each colour as it passes under the bar, before the scroll ends",
+    s.test("unified top bar timing: scrolling, the band takes each color as it passes under the bar, before the scroll ends",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (browser, tab, w) = try await Self.timingPage(ctx, ["mutate": "0", "sections": "1"])
       @MainActor func captures() -> Int { (DewEngineBootstrap.diagnostics(browser)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
@@ -520,12 +520,12 @@ extension UISuites {
       let down = (try await browser.evaluateJavaScript("scrollY")).flatMap { Double("\($0)") } ?? 0
       ctx.log("down to \(down): " + looks.joined(separator: " → ") + "; section at step \(purpleAt ?? -1), feed at \(feedAt ?? -1) of \(steps)")
       ctx.expect(down > 700, "scrolled past the section", "\(down)")
-      ctx.expect(purpleAt != nil, "the dark section's colour while it was under the bar", looks.joined(separator: " → "))
-      ctx.expect(feedAt.map { $0 < steps - 1 } ?? false, "the feed's colour before the scroll ended", looks.joined(separator: " → "))
+      ctx.expect(purpleAt != nil, "the dark section's color while it was under the bar", looks.joined(separator: " → "))
+      ctx.expect(feedAt.map { $0 < steps - 1 } ?? false, "the feed's color before the scroll ended", looks.joined(separator: " → "))
       ctx.expect(during == 0, "nothing captured while scrolling", "+\(during)")
       await ctx.sleep(0.5)
-      // And back up past the top (the page rubber-bands, showing its background above the header): the section's colour,
-      // then the header's black, before the input ends; never the feed's light colour once at the top.
+      // And back up past the top (the page rubber-bands, showing its background above the header): the section's color,
+      // then the header's black, before the input ends; never the feed's light color once at the top.
       looks = []
       var blackAt: Int?
       var lightAtTop = false
@@ -540,14 +540,14 @@ extension UISuites {
         if looks.last != Self.look(tab) { looks.append(Self.look(tab)) }
       }
       ctx.log("up: " + looks.joined(separator: " → ") + "; section at step \(purpleAt ?? -1), header at \(blackAt ?? -1) of \(steps)")
-      ctx.expect(purpleAt != nil, "the dark section's colour on the way up", looks.joined(separator: " → "))
+      ctx.expect(purpleAt != nil, "the dark section's color on the way up", looks.joined(separator: " → "))
       ctx.expect(blackAt.map { $0 < steps - 1 } ?? false, "the header's black before the scroll ended", looks.joined(separator: " → "))
       ctx.expect(!lightAtTop, "at the top, only the header's black", looks.joined(separator: " → "))
       await ctx.sleep(1.5)
       ctx.expect(Self.isBlack(Self.band(tab)), "settled at the top: the header's black", Self.look(tab))
     }
 
-    s.test("unified top bar timing: a sticky header that changes colour as the page scrolls: the band follows it",
+    s.test("unified top bar timing: a sticky header that changes color as the page scrolls: the band follows it",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (browser, tab, _) = try await Self.timingPage(ctx, ["mutate": "0", "sticky": "1"])
       _ = try await browser.evaluateJavaScript("scrollTo(0, 50); 1")
@@ -562,7 +562,7 @@ extension UISuites {
       ctx.expect(black, "back at the top: black", Self.look(tab))
     }
 
-    s.test("unified top bar timing: a header painted by generated content changes colour: the band follows",
+    s.test("unified top bar timing: a header painted by generated content changes color: the band follows",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       for (query, change, label) in [(["mutate": "0", "pseudo": "1"], "document.getElementById('header').classList.add('blue')", "the header's ::before"),
                                      (["mutate": "0", "bodypseudo": "1"], "document.body.classList.add('blue')", "body's ::before")] {
@@ -586,7 +586,7 @@ extension UISuites {
       let (browser, tab, _) = try await Self.timingPage(ctx, ["mutate": "0"])
       @MainActor func captures() -> Int { (DewEngineBootstrap.diagnostics(browser)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
       let before = captures()
-      // A new colour every 80 ms (an animated header): waiting for it to be still would never end.
+      // A new color every 80 ms (an animated header): waiting for it to be still would never end.
       _ = try await browser.evaluateJavaScript("""
         let t = 0; window.__churn = setInterval(() => { document.getElementById('header').style.background = `hsl(${(++t * 23) % 360} 70% 35%)`; }, 80); 1
         """)
@@ -597,8 +597,8 @@ extension UISuites {
       let made = captures() - before
       ctx.log("4 s of a changing header: captures +\(made), \(looks.count) looks")
       ctx.expect((2...5).contains(made), "measured as it goes, at most once a second", "+\(made)")
-      ctx.expect(looks.count >= 3, "the band follows (not stuck on the first colour)", "\(looks.count) looks")
-      // Two colours alternating fast, then it stops: the band ends on the colour it stopped on (a capture amid the
+      ctx.expect(looks.count >= 3, "the band follows (not stuck on the first color)", "\(looks.count) looks")
+      // Two colors alternating fast, then it stops: the band ends on the color it stopped on (a capture amid the
       // changes is never reused for a look its signature doesn't describe).
       for final in ["#0b2a6f", "#111111"] {
         _ = try await browser.evaluateJavaScript("""
@@ -612,7 +612,7 @@ extension UISuites {
         let settled = await ctx.poll(timeout: 4) { final == "#0b2a6f" ? Self.isBlue(Self.band(tab)) : Self.isBlack(Self.band(tab)) }
         ctx.expect(settled, "stopped on \(final): the band ends there", Self.look(tab))
       }
-      // From a static, reusable look: two colours alternating in step with the observer's reports (which can then see the
+      // From a static, reusable look: two colors alternating in step with the observer's reports (which can then see the
       // same one each time): still measured as it goes.
       do {  // on a page of its own, shown last
         let (browser2, _, _) = try await Self.timingPage(ctx, ["mutate": "0"])
@@ -644,7 +644,7 @@ extension UISuites {
       }
       for (kind, expected) in [("split", "the dominant white"), ("busy", "the white background"), ("mixed", "the white background")] {
         browser.load(try ctx.fixture("/theme/gradient.html", ["kind": kind]))
-        try await ctx.waitUntil("\(kind): the new page's top is analysed", timeout: 8) {
+        try await ctx.waitUntil("\(kind): the new page's top is analyzed", timeout: 8) {
           browser.state.documentURL?.query?.contains("kind=\(kind)") == true && browser.state.topEdgeSampled
         }
         await ctx.sleep(0.3)
@@ -731,13 +731,13 @@ extension UISuites {
       await ctx.sleep(0.8)
       if w.frame.maxX + 360 > screen.maxX { try ctx.skip("no room on this screen to widen the window by 360 pt") }
       let narrowPage = pageWidth()
-      // Flat up to 40 CSS px past the narrow page's right edge, then a ramp: one colour now, a gradient 360 pt wider.
+      // Flat up to 40 CSS px past the narrow page's right edge, then a ramp: one color now, a gradient 360 pt wider.
       browser.load(try ctx.fixture("/theme/gradient.html", ["kind": "wide", "flat": "\(Int(narrowPage) + 40)", "to": "\(Int(narrowPage) + 240)"]))
       try await ctx.waitForJS(browser, "document.documentElement.dataset.kind === 'wide' && window.__ready === true", timeout: 10)
       ctx.log("narrow page \(narrowPage) pt")
       let flat = await ctx.poll(timeout: 6) { isFlatHeader() }
       ctx.log("narrow: \(look())")
-      try ctx.require(flat, "a narrow page's top is one colour", look())
+      try ctx.require(flat, "a narrow page's top is one color", look())
       await ctx.sleep(1.5)
 
       @MainActor func check(_ label: String, expectGradient: Bool, _ change: () async -> Void) async throws {
@@ -918,7 +918,7 @@ extension UISuites {
 }
 
 extension E2ERegion {
-  /// The region's average colour (exact, unlike `dominant`'s 8-level bins: a gradient's colour can sit on a bin edge).
+  /// The region's average color (exact, unlike `dominant`'s 8-level bins: a gradient's color can sit on a bin edge).
   var mean: E2ECapture.Pixel {
     var sum = (r: 0, g: 0, b: 0)
     for i in 0..<count { sum.r += Int(pixels[i * 4]); sum.g += Int(pixels[i * 4 + 1]); sum.b += Int(pixels[i * 4 + 2]) }

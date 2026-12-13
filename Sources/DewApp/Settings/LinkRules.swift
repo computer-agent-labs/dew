@@ -25,7 +25,7 @@ enum LinkRuleMetrics {
 
 /// Waypoints' rules (DewCore/UI/Preferences/LinkRulesSection.swift's `LinkRulesEditor`), in the row's insets (14 × 10 pt):
 /// `.rules`, every rule edited in place (its match menu, its text in a filled 24 pt box ending in … in the middle, →, its
-/// workspace menu, ✕; greyed but its ✕ with why under it when its workspace is archived), 8 pt apart, or "No waypoints
+/// workspace menu, ✕; grayed but its ✕ with why under it when its workspace is archived), 8 pt apart, or "No waypoints
 /// yet…" while there are none; `.addRow`, the row that adds one. The new rule's draft is the tab's (`LinkRulesState`).
 @MainActor
 final class LinkRulesView: NSView, NSTextFieldDelegate {
@@ -46,7 +46,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
   /// opacity, no hover and no press while it can't add (`.disabled(!canAdd)`), as Site Search's Add.
   private let addButton = StandardButton()
   private let addLabel = Label(labelWithString: "Add")
-  /// The card is greyed while links don't reach Dew (`settingsUnavailable`): its controls are off too. Fading the card
+  /// The card is grayed while links don't reach Dew (`settingsUnavailable`): its controls are off too. Fading the card
   /// alone left the system menus bright on macOS 26 and later.
   var unavailable = false {
     didSet {
@@ -359,7 +359,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
       ViewAnchors.tag(removeHit, "preferences.linkRules.remove.\(rule.text)")
       tips.append(ToolTip(on: removeHit, app: app, text: { "Remove this rule" }))
       Pointer.button(removeHit)
-      // Greyed while paused, but its ✕ stays at full strength: a paused rule can still go.
+      // Grayed while paused, but its ✕ stays at full strength: a paused rule can still go.
       line.alphaValue = pausedIn == nil ? 1 : 0.5
       line.layer?.addSublayer(arrow)
       for view in [match, box, workspace] as [NSView] { line.addSubview(view) }
@@ -498,7 +498,7 @@ final class AppsOpenedWithoutAskingView: NSView {
     addSubview(title)
     addSubview(subtitle)
     let apps = context.appsOpenedWithoutAsking
-    // A grey line only while there's none (how one gets here); the apps' Remove buttons say the rest.
+    // A gray line only while there's none (how one gets here); the apps' Remove buttons say the rest.
     subtitle.stringValue = apps.isEmpty ? "None yet: choose “Always open” in the ⌄ menu when a page asks to open an app." : ""
     subtitle.isHidden = !apps.isEmpty
     for id in apps {
@@ -576,7 +576,7 @@ final class AppsOpenedWithoutAskingView: NSView {
 /// Waypoints' sheet (`PagesAndLinksPreferencesView.waypointsSheet`): the rules in one card (they scroll past the sheet's
 /// height, their bottom edge fading only then), the add row pinned under them, and where links that match no rule go as
 /// its footer, never split from them. `routes` false (links from other apps don't reach Dew): the rules and the footer
-/// greyed, and a line at the top says why; its click (`setDefault`) closes the sheet for General.
+/// grayed, and a line at the top says why; its click (`setDefault`) closes the sheet for General.
 @MainActor
 enum Waypoints {
   static func sheet(app: AppState, env: CommandEnvironment, editor: SitePreferenceEditor?, state: LinkRulesState, routes: Bool,
@@ -642,7 +642,7 @@ enum Waypoints {
   }
 
   /// `WaypointsSheetRules`: one card down to the footer: the rules at its top (scrolling when they don't fit, their bottom
-  /// 24 pt fading only then), or "No waypoints yet…" centred in it; a hairline; the add row at its bottom. Made again when
+  /// 24 pt fading only then), or "No waypoints yet…" centered in it; a hairline; the add row at its bottom. Made again when
   /// the rules or the workspaces they name change, the field being typed in keeping the keys.
   final class RulesCard: NSView {
     private let app: AppState
@@ -689,7 +689,7 @@ enum Waypoints {
       AccessibilityFixes.setIdentifier("preferences.linkRules.empty", on: empty)
       addSubview(empty)
       addSubview(addRow)
-      // Greyed (`settingsUnavailable`) while links don't reach Dew: seen, not used.
+      // Grayed (`settingsUnavailable`) while links don't reach Dew: seen, not used.
       if unavailable { alphaValue = 0.45 }
       list.unavailable = unavailable
       addRow.unavailable = unavailable

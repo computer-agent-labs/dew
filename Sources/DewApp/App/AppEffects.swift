@@ -82,7 +82,7 @@ final class ModalPresenter {
     var isPopup: Bool { if case .popup = self { return true } else { return false } }
   }
 
-  /// Every question this presenter owns, oldest first: the centred ones (`stack`) and the corner ones (`corner`).
+  /// Every question this presenter owns, oldest first: the centered ones (`stack`) and the corner ones (`corner`).
   private(set) var all: [Modal] = [] {
     didSet {
       centredChanged()
@@ -118,21 +118,21 @@ final class ModalPresenter {
   }
   /// Told after every change of `all` (`PageCards`: a page's cards are drawn by a hosting view of their own).
   @ObservationIgnored var onStackChange: (() -> Void)?
-  /// The ids of the questions shown at the window's top right instead of centred: decided as each is presented
+  /// The ids of the questions shown at the window's top right instead of centered: decided as each is presented
   /// (`showsInCorner`).
   private var cornerIDs: Set<String> = [] {
     didSet { centredChanged() }
   }
-  /// The centred cards, oldest first: what the modal layer draws, its backdrop, mouse shield and keys read.
+  /// The centered cards, oldest first: what the modal layer draws, its backdrop, mouse shield and keys read.
   var stack: [Modal] { all.filter { !cornerIDs.contains($0.id) } }
   /// The cards at the window's top right, oldest first (`NeedsYouCornerView` draws them, newest on top).
   var corner: [Modal] { all.filter { cornerIDs.contains($0.id) } }
-  /// The centred card on top: a corner card is never "the" modal (no dim, no key handling).
+  /// The centered card on top: a corner card is never "the" modal (no dim, no key handling).
   var current: Modal? { all.last { !cornerIDs.contains($0.id) } }
-  /// A centred card showed at the last change of `all` or `cornerIDs` (`onShownChange`).
+  /// A centered card showed at the last change of `all` or `cornerIDs` (`onShownChange`).
   @ObservationIgnored private var centredShown = false
 
-  /// The last centred card went, however it went (answered, dismissed, taken with its page, moved to the corner as its
+  /// The last centered card went, however it went (answered, dismissed, taken with its page, moved to the corner as its
   /// pop-up closed): `onShownChange(false)`. Corner cards take no keyboard, so they count for nothing.
   private func centredChanged() {
     let now = all.contains { !cornerIDs.contains($0.id) }
@@ -148,8 +148,8 @@ final class ModalPresenter {
   @ObservationIgnored var onPresent: (@MainActor (_ corner: Bool) -> Void)?
 
   /// The kinds that show at the top right: the agent boxes, Dew's own questions about agents. A page's questions (a
-  /// site's permission, camera / microphone, opening another app, a device chooser, files) are its own cards, centred
-  /// over the page (`PageCards`); a confirmation, What's New and the setup preview stay centred over the window.
+  /// site's permission, camera / microphone, opening another app, a device chooser, files) are its own cards, centered
+  /// over the page (`PageCards`); a confirmation, What's New and the setup preview stay centered over the window.
   static func movesToCorner(_ modal: Modal) -> Bool {
     switch modal {
     case .agentPermission, .agentSwitch, .agentFiles: return true
@@ -158,7 +158,7 @@ final class ModalPresenter {
   }
 
   /// The window draws a corner layer (`NeedsYouLayer`, set up by `MainWindowController.makeRootView`): without one
-  /// every question stays centred.
+  /// every question stays centered.
   static var hasCorner = false
 
   /// `modal` shows in the corner: Dew's own questions about agents (asked for no page), where the window draws one.
@@ -167,9 +167,9 @@ final class ModalPresenter {
   /// `modal` is one of this presenter's corner cards.
   func isInCorner(_ modal: Modal) -> Bool { cornerIDs.contains(modal.id) }
 
-  /// `id` is one of this presenter's questions, centred or in the corner (an answer re-checks its question is still open).
+  /// `id` is one of this presenter's questions, centered or in the corner (an answer re-checks its question is still open).
   func owns(_ id: String) -> Bool { all.contains { $0.id == id } }
-  /// The first centred card is about to come up (true: before anything of it mounts or takes the keyboard, so what had
+  /// The first centered card is about to come up (true: before anything of it mounts or takes the keyboard, so what had
   /// it is still there) or the last one went (false), however it went: answered, dismissed, taken with its page, moved
   /// to the corner (`AppState.shellModalShownChanged`: the keyboard goes back to where it was, design rule M12). Corner
   /// cards take no keyboard and count for nothing.
@@ -180,10 +180,10 @@ final class ModalPresenter {
     if !corner, stack.isEmpty { onShownChange?(true) }
     onPresent?(corner)
     // Where it shows first, so whoever reads the list as it changes (`onStackChange`, `onShownChange`) sees a corner card
-    // in the corner: with the change first, an agent's box was for a moment the centred card on top (over a Peek, a
+    // in the corner: with the change first, an agent's box was for a moment the centered card on top (over a Peek, a
     // question over it: `PeekQuestionKeyboard` took the Peek's keyboard).
     if corner { cornerIDs.insert(modal.id) } else { cornerIDs.remove(modal.id) }
-    // One change: a modal shown again on its own never leaves the centred cards empty in between (`onShownChange`).
+    // One change: a modal shown again on its own never leaves the centered cards empty in between (`onShownChange`).
     all = all.filter { $0.id != modal.id } + [modal]
     prune()
     askers[modal.id] = tabID
@@ -220,7 +220,7 @@ final class ModalPresenter {
     cornerIDs.formIntersection(ids)
   }
 
-  /// The centred card on top, answered its safe default (Esc, a click beside it). Corner cards take no window-wide keys.
+  /// The centered card on top, answered its safe default (Esc, a click beside it). Corner cards take no window-wide keys.
   func dismiss() {
     guard let index = all.lastIndex(where: { !cornerIDs.contains($0.id) }) else { return }
     let top = all.remove(at: index)
@@ -228,7 +228,7 @@ final class ModalPresenter {
     Self.answerDefault(top)
   }
 
-  /// The newest question, centred or in the corner, answered its safe default (test clean-ups).
+  /// The newest question, centered or in the corner, answered its safe default (test clean-ups).
   func dismissNewest() {
     guard let top = all.popLast() else { return }
     prune()
@@ -500,7 +500,7 @@ final class DownloadsModel {
   /// engine reports every received chunk, many a frame on a fast
   /// link, and the glyph reading each entry's bytes laid out the window's root hosting view on every one. A tick within
   /// 250 ms of the last write waits for one trailing write at the end of that interval, which shows the progress as it is
-  /// then (the latest value). A download starting, finishing, failing or cancelled (the running set changed) is written
+  /// then (the latest value). A download starting, finishing, failing or canceled (the running set changed) is written
   /// at once. Only the glyph reads it; the downloads side view keeps the live values. `DEW_DOWNLOADS_GLYPH_EVERY_TICK=1`:
   /// the glyph reads `aggregateProgress` live, as before.
   private(set) var glyphProgress: Double?
@@ -1505,7 +1505,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.toasts.update(id: id) { $0.progress = progress }
   }
 
-  /// The download's toast is done with progress (finished, failed, cancelled or flagged): no trailing write is left.
+  /// The download's toast is done with progress (finished, failed, canceled or flagged): no trailing write is left.
   private func endDownloadProgress(toastID id: Toast.ID) {
     downloadToastThrottles.removeValue(forKey: id)?.trailing?.cancel()
   }

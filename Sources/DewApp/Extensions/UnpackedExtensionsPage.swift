@@ -7,10 +7,10 @@ import DewCore
 // page card draws it over New Page's backdrop (`PageCard`).
 
 /// "From folders on your Mac" (`UnpackedExtensionsPageView`): in a scroll view, a column up to 640 pt wide, 32 pt in at the
-/// sides, 64 pt down and 40 pt over the bottom, centred: the header (26 pt bold; 10 pt; which browsers and why nothing is
-/// added until picked, 14 pt grey), 18 pt, then the list on a card (the text background at 78 %, r14, a 0.5 pt line of
-/// primary at 6 % inside its edge) with a row per extension, 18 pt, and two lines under it (12.5 pt grey, 4 pt apart); with
-/// none, one line saying where they come from (13.5 pt grey).
+/// sides, 64 pt down and 40 pt over the bottom, centered: the header (26 pt bold; 10 pt; which browsers and why nothing is
+/// added until picked, 14 pt gray), 18 pt, then the list on a card (the text background at 78 %, r14, a 0.5 pt line of
+/// primary at 6 % inside its edge) with a row per extension, 18 pt, and two lines under it (12.5 pt gray, 4 pt apart); with
+/// none, one line saying where they come from (13.5 pt gray).
 @MainActor
 final class UnpackedExtensionsPage: NSView {
   private let app: AppState
@@ -254,7 +254,7 @@ final class UnpackedCard: NSView {
 
 /// An extension's row (`row`): 16 pt in, 12 down; its icon (32 pt, r8), 12 pt, its name (14.5 pt semibold, one line) and,
 /// when it was off there, "off in <browser>" (12 pt tertiary, 6 pt after), with under it (2 pt) why it failed (12.5 pt
-/// orange, two lines) or what it can reach in a few words (12.5 pt grey, one line); then the chevron (22 pt; it turns
+/// orange, two lines) or what it can reach in a few words (12.5 pt gray, one line); then the chevron (22 pt; it turns
 /// over when open) and Add (92 × 28), 12 apart. Open, Chrome's lines under it, 8 pt down and 44 pt in. A hairline (primary
 /// 6 %, 60 pt in) under every row but the last.
 @MainActor
@@ -449,7 +449,7 @@ final class UnpackedRow: NSView {
   }
 }
 
-/// The chevron (`chevron.down`, 11 pt semibold, grey) in 22 pt, turned over when open on the change's animation; a
+/// The chevron (`chevron.down`, 11 pt semibold, gray) in 22 pt, turned over when open on the change's animation; a
 /// `.dewPlain` button (the pointing hand), "Show details" / "Hide details" to VoiceOver.
 @MainActor
 final class UnpackedChevron: NSView {
@@ -674,7 +674,7 @@ final class UnpackedAddButton: NSView {
 }
 
 /// Chrome's lines (`details`): each "•  <line>" (12.5 pt, wrapping), or "It asks for no special access."; then the folder
-/// (12 pt grey, one line, cut in the middle) and "Show in Finder" (12 pt medium, the accent, a `.dewPlain` button), 8 apart,
+/// (12 pt gray, one line, cut in the middle) and "Show in Finder" (12 pt medium, the accent, a `.dewPlain` button), 8 apart,
 /// 2 pt further down; 5 pt between them all, 10 pt in, on primary at 4 %, r8.
 @MainActor
 final class UnpackedDetails: NSView {
@@ -762,7 +762,7 @@ final class UnpackedDetails: NSView {
   }
 }
 
-/// A text button (`Button(title).buttonStyle(.dewPlain)` in a colour): no press look, the pointing hand.
+/// A text button (`Button(title).buttonStyle(.dewPlain)` in a color): no press look, the pointing hand.
 @MainActor
 final class UnpackedLink: NSView {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).

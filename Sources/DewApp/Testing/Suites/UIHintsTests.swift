@@ -1035,7 +1035,7 @@ extension UISuites {
         let tip = try ctx.unwrap(E2EViewFrames.frame("lazySearch.sideTip", in: w), "the tip")
         let content = w.contentView?.bounds ?? .zero
         ctx.expect(tip.minY >= bar.maxY + 4, "over the field's card", "tip \(tip), bar \(bar)")
-        ctx.expect(abs(tip.midX - bar.midX) <= 2, "centred on the field", "tip \(tip), bar \(bar)")
+        ctx.expect(abs(tip.midX - bar.midX) <= 2, "centered on the field", "tip \(tip), bar \(bar)")
         ctx.expect(content.contains(tip), "inside the window", "tip \(tip), window \(content)")
         ctx.expect(E2EViewFrames.frame("lazySearch.sideTipBeak", in: w) == nil, "no beak over the field")
         app.preferences.colorScheme = .dark
@@ -1569,18 +1569,18 @@ extension UISuites {
       ctx.expectEqual(first.step, .lazySearch, "moves to Lazy Search after Sidebar")
       ctx.expectEqual(first.title, "New Page", "taught from New Page")
       ctx.expectEqual(first.anchor, .newPageButton, "points at the sidebar's New Page row")
-      // The ring goes round the New Page row people see: what's on top at its centre is that row (it rang a swipe
+      // The ring goes round the New Page row people see: what's on top at its center is that row (it rang a swipe
       // preview's copy laid out behind the list, round the Clear line above it).
       try await ctx.waitUntil("the New Page ring has a frame", timeout: 3) { HintAnchors.visibleFrame(.newPageButton, in: w) != nil }
       let ring = try ctx.unwrap(HintAnchors.visibleFrame(.newPageButton, in: w), "the New Page ring's frame")
       let content = try ctx.unwrap(w.contentView, "the window's content")
       let hit = content.hitTest(content.superview?.convert(NSPoint(x: ring.midX, y: ring.midY), from: nil) ?? .zero)
       let chain = sequence(first: hit, next: { $0?.superview }).prefix(8).compactMap { $0.map { String(describing: type(of: $0)) } }
-      ctx.log("New Page ring \(ring), on top at its centre: \(chain.joined(separator: " < "))")
+      ctx.log("New Page ring \(ring), on top at its center: \(chain.joined(separator: " < "))")
       // Help's guides point at the same row.
       ctx.expectEqual(UIAnchors.visibleFrame("sidebar.newPage", in: w), ring, "Help's New Page anchor is that row too")
       ctx.expect(sequence(first: hit, next: { $0?.superview }).contains { $0 is CreatePageRow },
-                 "the ring's centre is on the New Page row", chain.joined(separator: " < "))
+                 "the ring's center is on the New Page row", chain.joined(separator: " < "))
       ctx.expectEqual([first.stepIndex, first.stepCount], [sidebarParts + 1, totalDots], "step \(sidebarParts + 1) of \(totalDots)")
       ctx.expect(HintText.spoken(first.bodyParts).contains("Confused? Ask Dew."), "Lazy Search card names Ask Dew")
       // Verify live Modern ↔ Classic shortcut updates on the visible tour card: New Page's ⌘T, then Lazy Search's own

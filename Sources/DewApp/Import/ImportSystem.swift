@@ -278,7 +278,7 @@ final class ImportSystem {
   }
 
   /// Resolves the installed browsers' app icons (Launch Services) into the command image cache, and Dew's own copies
-  /// (`Browser icons` in the asset catalogue) where there is one. Only two browsers show without their app: Chrome (Import
+  /// (`Browser icons` in the asset catalog) where there is one. Only two browsers show without their app: Chrome (Import
   /// your passwords' Chrome tab) and SigmaOS (listed from its data or its account), so only they have one. Snapshots
   /// (`usesAppIcons` off) use the copies, and the others' SF Symbol.
   func loadAppIcons() {
@@ -812,7 +812,7 @@ final class ImportSystem {
   /// The button while macOS asks before SigmaOS's passwords.
   nonisolated static func touchIDWaitTitle() -> String { canUseTouchID() ? "Waiting for Touch ID" : "Waiting" }
 
-  /// What was cancelled when SigmaOS's passwords didn't come in: Touch ID, or the Mac's password without it.
+  /// What was canceled when SigmaOS's passwords didn't come in: Touch ID, or the Mac's password without it.
   nonisolated static func touchIDCancelled() -> String {
     canUseTouchID() ? "Touch ID was canceled" : "your Mac's password prompt was canceled"
   }
@@ -1647,7 +1647,7 @@ struct ImportProgress: Equatable {
 /// / `openSettings`).
 struct ImportProblem: Equatable {
   enum Kind: Equatable {
-    /// The Keychain prompt was declined or cancelled: cookies and passwords stayed out.
+    /// The Keychain prompt was declined or canceled: cookies and passwords stayed out.
     case keychainDeclined
     /// macOS 27's "access data from …" was declined.
     case browserDataDenied

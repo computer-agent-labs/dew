@@ -71,8 +71,8 @@ extension UISuites {
         }
         let gapCenter = (dl.maxX + following.minX) / 2
         ctx.expect(abs(div.width - 1) <= 0.5, "\(label): Downloads separator is 1 pt wide", NSStringFromRect(div))
-        ctx.expect(abs(div.midX - gapCenter) <= 0.5, "\(label): Downloads separator is centred in the gap",
-                   String(format: "div midX %.1f vs gap centre %.1f (dl.maxX %.1f, next.minX %.1f)",
+        ctx.expect(abs(div.midX - gapCenter) <= 0.5, "\(label): Downloads separator is centered in the gap",
+                   String(format: "div midX %.1f vs gap center %.1f (dl.maxX %.1f, next.minX %.1f)",
                           div.midX, gapCenter, dl.maxX, following.minX))
       }
       @MainActor func findHandle(_ view: NSView) -> SplitHandle? {
@@ -89,7 +89,7 @@ extension UISuites {
         let pitches = zip(frames, frames.dropFirst()).map { $1.1.midX - $0.1.midX }
         for (i, pitch) in pitches.enumerated() {
           ctx.expect(abs(pitch - expectedPitch) <= 0.5,
-                     "\(label): \(frames[i].0) → \(frames[i + 1].0) centre distance is \(Int(expectedPitch)) pt",
+                     "\(label): \(frames[i].0) → \(frames[i + 1].0) center distance is \(Int(expectedPitch)) pt",
                      String(format: "%.1f vs %.1f (pitches: %@)", pitch, expectedPitch, pitches.map { String(format: "%.1f", $0) }.joined(separator: ", ")))
         }
       }
@@ -128,7 +128,7 @@ extension UISuites {
       try await ctx.waitUntil("chosen icon wins on Side Page", timeout: 3) {
         topBarButton("splitScreen")?.chosen.icon == .emoji("🚀")
       }
-      ctx.expectEqual(BarButtons.liveIcon(.splitScreen, app: app), CommandIcons.spec(.emoji("🚀")), "liveIcon honours the person's chosen icon")
+      ctx.expectEqual(BarButtons.liveIcon(.splitScreen, app: app), CommandIcons.spec(.emoji("🚀")), "liveIcon honors the person's chosen icon")
       _ = app.preferences.buttonLayout.setIcon(nil, for: .toggleRightPanel)
       try await ctx.waitUntil("chosen icon cleared", timeout: 3) {
         topBarButton("splitScreen")?.chosen.icon == nil
@@ -710,7 +710,7 @@ extension UISuites {
       }
       let sideBrowser = try ctx.unwrap(d.e2eBrowser(tabID: side.id.uuidString), "side browser")
       try await ctx.loadFixture(sideBrowser, "/theme/night.html")
-      try await ctx.waitUntil("the side page shows its title, Back history, and opposite band colour", timeout: 20) {
+      try await ctx.waitUntil("the side page shows its title, Back history, and opposite band color", timeout: 20) {
         panel.showing && side.drawnTitle == "Theme night" && side.liveState.canGoBack
           && PaneToolbarTint.main(app, palette: app.palette).colorScheme == .light
           && PaneToolbarTint.side(app, palette: app.palette).colorScheme == .dark
@@ -1098,17 +1098,17 @@ extension UISuites {
       try await ctx.loadFixture(browser, "/popup/links.html")
 
       // 1. Command palette row & shortcut listing: Send page to side and Open link as side page use the split icon,
-      // and Send page to side honours a command override.
+      // and Send page to side honors a command override.
       ctx.expectEqual(env.row(.sendToSideView)?.icon, .symbol("rectangle.split.2x1"),
                       "command palette: Send page to side uses the split icon")
       ctx.expectEqual(env.row(.openLinkInSplitScreen)?.icon, .symbol("rectangle.split.2x1"),
                       "shortcut listing: Open link as side page uses the split icon")
       _ = app.preferences.buttonLayout.setIcon(.emoji("🚀"), for: .sendToSideView)
       ctx.expectEqual(env.row(.sendToSideView)?.icon, CommandIcons.spec(.emoji("🚀")),
-                      "command palette: Send page to side honours a command icon override")
+                      "command palette: Send page to side honors a command icon override")
       _ = app.preferences.buttonLayout.setIcon(nil, for: .sendToSideView)
 
-      // 1b. Page context menu: "Shift to Side page" uses the split icon by default and honours .sendToSideView's
+      // 1b. Page context menu: "Shift to Side page" uses the split icon by default and honors .sendToSideView's
       // command icon override (both SF Symbol and emoji), while "Shift to Main area" keeps its own glyph (2026-12-07).
       @MainActor func shiftMenuItem(for targetTab: BrowserTab) -> DewMenuItem? {
         TabRowMenu.items(for: targetTab, app: app).first {
@@ -1157,7 +1157,7 @@ extension UISuites {
         return check()
       }
 
-      // 2. Empty Side view's "Send page to side" row uses the split icon and honours an override.
+      // 2. Empty Side view's "Send page to side" row uses the split icon and honors an override.
       app.rightPanel.sideViewType = .home
       app.rightPanel.showing = true
       try await ctx.waitUntil("Side home shows Send page to side", timeout: 4) {
@@ -1180,7 +1180,7 @@ extension UISuites {
       app.rightPanel.showing = false
       try await ctx.waitUntil("Side home closed", timeout: 3) { !app.rightPanel.showing }
 
-      // 3. Peek's "Open as side page" button uses the split icon and honours a command icon override.
+      // 3. Peek's "Open as side page" button uses the split icon and honors a command icon override.
       tab.pinned = true
       tab.pinnedURL = tab.url
       await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: browser), in: w)
@@ -1206,7 +1206,7 @@ extension UISuites {
       tab.pinned = false
       try await ctx.waitUntil("Peek closed", timeout: 4) { E2EViewFrames.frame("peek.sendToSide", in: w) == nil }
 
-      // 4. Pop-up's "Open as side page" button uses the split icon and honours a command icon override.
+      // 4. Pop-up's "Open as side page" button uses the split icon and honors a command icon override.
       try await ctx.loadFixture(browser, "/popup/opener.html")
       try await ctx.waitForJS(browser, "window.__ready === true", timeout: 20)
       _ = try await ctx.js(browser, "(document.getElementById('open-manual').click(), true)", userGesture: true)

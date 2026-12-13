@@ -76,7 +76,7 @@ final class FolderLayoutTests: XCTestCase {
     FolderLayout.normalize(ws)
     XCTAssertEqual(shown, ["[F]", "a", "-D(b)", "c"])
     ws.removeFromTabs(b)
-    XCTAssertEqual(shown, ["[F]", "a", "-D()", "c"], "emptied, it stays where it was, between its neighbours")
+    XCTAssertEqual(shown, ["[F]", "a", "-D()", "c"], "emptied, it stays where it was, between its neighbors")
     ws.removeFromTabs(c)
     XCTAssertEqual(shown, ["[F]", "a", "-D()"], "the page under it gone: after the one above")
   }

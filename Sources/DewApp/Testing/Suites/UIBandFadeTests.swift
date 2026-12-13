@@ -4,14 +4,14 @@
 import AppKit
 import DewCore
 
-/// A page card's toolbar band crossfades to a new colour only when the change can be seen (`ToolbarBandFade`, past ΔE76 2):
-/// a busy page's top is sampled again every 1-8 s, mostly to a colour that looks the same, and each sample replayed the
-/// 0.2 s crossfade (a new layer and an animation). Small changes take the new colour at once on the layer shown.
+/// A page card's toolbar band crossfades to a new color only when the change can be seen (`ToolbarBandFade`, past ΔE76 2):
+/// a busy page's top is sampled again every 1-8 s, mostly to a color that looks the same, and each sample replayed the
+/// 0.2 s crossfade (a new layer and an animation). Small changes take the new color at once on the layer shown.
 /// `DEW_BAND_FADE_EVERY_SAMPLE=1` (or `DEW_PANE_TOP_SEED_ALWAYS=1` / `DEW_PANE_ATTACH_OLD=1`, the ladder) fades every
 /// step, the old way: the test then checks that instead.
 extension UISuites {
   func addBandFadeTests(_ s: E2ESuite) {
-    s.test("band: a page top stepping by colours no one can tell apart makes no crossfade; one big step still fades",
+    s.test("band: a page top stepping by colors no one can tell apart makes no crossfade; one big step still fades",
            timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -40,10 +40,10 @@ extension UISuites {
         guard let a, let b else { return .infinity }
         return ToolbarBandFade.distance([a], [b])
       }
-      let start = try ctx.unwrap(RGBA(hex: "ffcc00"), "start colour")
-      // The sampled top may be off sRGB by a little (the display's colour space): near, not exact.
+      let start = try ctx.unwrap(RGBA(hex: "ffcc00"), "start color")
+      // The sampled top may be off sRGB by a little (the display's color space): near, not exact.
       try await ctx.waitUntil("the page's sampled top reads #ffcc00", timeout: 10) { distance(shown(), start) < 4 }
-      await ctx.sleep(0.5)   // past the first colour's fade
+      await ctx.sleep(0.5)   // past the first color's fade
 
       ShellPerfCounters.enabled = true
       ShellPerfCounters.reset()
@@ -58,7 +58,7 @@ extension UISuites {
         try await ctx.waitUntil("the page's sampled top follows it to \(hex)", timeout: 6) {
           tab.liveState.toolbarAppearance != before && shown() != nil
         }
-        await ctx.sleep(0.4)   // past a fade (0.2 s), and a resample of the same colour if one comes
+        await ctx.sleep(0.4)   // past a fade (0.2 s), and a resample of the same color if one comes
         colours.append(try ctx.unwrap(shown(), "the page's sampled top after \(hex)"))
       }
       let steps = ShellPerfCounters.bandSteps[id] ?? [:]
@@ -82,11 +82,11 @@ extension UISuites {
         ctx.expect(fades >= small.count + 1, "every step crossfades (kill switch on)", "\(fades) for \(small.count + 1) steps")
       } else {
         ctx.expectEqual(fades, 1, "only the big step crossfades")
-        ctx.expect(snaps >= small.count, "each small step takes its colour at once", "\(snaps) for \(small.count)")
+        ctx.expect(snaps >= small.count, "each small step takes its color at once", "\(snaps) for \(small.count)")
       }
-      // Same look: the band ends on the page's colour either way.
-      let target = try ctx.unwrap(RGBA(hex: "ffe680"), "big step colour")
-      ctx.expect(distance(last, target) < 4, "the page's sampled top ends on the big step's colour (the band's look; its layer isn't read here)", String(format: "ΔE76 %.2f", distance(last, target)))
+      // Same look: the band ends on the page's color either way.
+      let target = try ctx.unwrap(RGBA(hex: "ffe680"), "big step color")
+      ctx.expect(distance(last, target) < 4, "the page's sampled top ends on the big step's color (the band's look; its layer isn't read here)", String(format: "ΔE76 %.2f", distance(last, target)))
     }
   }
 }

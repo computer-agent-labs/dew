@@ -1,8 +1,8 @@
 import Foundation
 
-/// What Dew's Acknowledgements page (`dew://acknowledgements`) lists: the licences of everything that
+/// What Dew's Acknowledgements page (`dew://acknowledgements`) lists: the licenses of everything that
 /// ships with Dew, read at every build (scripts/generate-acknowledgements.py) into the app's
-/// `Acknowledgements.deflate`. Sections of entries; each entry's licence texts are indexes into `texts`, kept once.
+/// `Acknowledgements.deflate`. Sections of entries; each entry's license texts are indexes into `texts`, kept once.
 public struct Acknowledgements: Decodable, Equatable, Sendable {
   public struct Entry: Decodable, Equatable, Sendable, Identifiable {
     /// The section's id and the entry's place in it, unique on the page.
@@ -75,10 +75,10 @@ public struct Acknowledgements: Decodable, Equatable, Sendable {
     return try? load(url)
   }
 
-  /// An entry's licence texts.
+  /// An entry's license texts.
   public func texts(of entry: Entry) -> [String] { entry.texts.compactMap { texts.indices.contains($0) ? texts[$0] : nil } }
 
-  /// A piece of a licence text as the page draws it: `separator` is what came before it in the text ("" at the start
+  /// A piece of a license text as the page draws it: `separator` is what came before it in the text ("" at the start
   /// of a text or inside a line, "\n" between lines, "\n\n" between paragraphs); `startsText`: the first piece of
   /// one of the entry's texts.
   public struct Chunk: Equatable, Sendable {
@@ -89,7 +89,7 @@ public struct Acknowledgements: Decodable, Equatable, Sendable {
 
   /// The entry's texts in pieces of at most `limit` UTF-16 units: whole paragraphs together while they fit, a longer
   /// paragraph by its lines, a longer line cut. One Text per piece, so the page lays out only the pieces in sight:
-  /// some of Chromium's licences run to 700,000 characters (ScreenAI's), which one Text would take minutes to lay out.
+  /// some of Chromium's licenses run to 700,000 characters (ScreenAI's), which one Text would take minutes to lay out.
   public func chunks(of entry: Entry, limit: Int = 4000) -> [Chunk] {
     texts(of: entry).flatMap { text in
       var out = Self.chunks(text, limit: limit)
@@ -149,7 +149,7 @@ public struct Acknowledgements: Decodable, Equatable, Sendable {
   }
 
 
-  /// The sections with only the entries whose name, version or licence has every word of `query` (case and accents
+  /// The sections with only the entries whose name, version or license has every word of `query` (case and accents
   /// ignored); sections left empty go. An empty query keeps everything.
   public func filtered(_ query: String) -> [Section] {
     let words = Self.words(query)
@@ -187,13 +187,13 @@ public struct CurrencyAcknowledgements: Equatable, Sendable {
     public var page: URL?
     /// Its terms of use, where they're on another page than `page`.
     public var terms: URL?
-    /// The statement its licence asks for (OGL v3.0's), and the licence.
+    /// The statement its license asks for (OGL v3.0's), and the license.
     public var notice: String?
     public var licence: URL?
     /// What its terms ask Dew to say, in Dew's words.
     public var lines: [String]
 
-    /// The licence link's words: the licence's name where the statement gives it (OGL v3.0's).
+    /// The license link's words: the license's name where the statement gives it (OGL v3.0's).
     public var licenceName: String {
       let ogl = "Open Government Licence v3.0"
       return notice?.contains(ogl) == true ? ogl : "License"

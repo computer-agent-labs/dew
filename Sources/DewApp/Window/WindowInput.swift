@@ -285,7 +285,7 @@ enum WindowInput {
 
   static func keyEvent(_ type: NSEvent.EventType, key: Key, modifiers: NSEvent.ModifierFlags, in window: NSWindow, isRepeat: Bool = false) -> NSEvent? {
     let flags = modifiers.union(key.impliedModifiers)
-    // With ⌘/⌃ the "characters" of a letter stay the base letter (AppKit behaviour for shortcuts).
+    // With ⌘/⌃ the "characters" of a letter stay the base letter (AppKit behavior for shortcuts).
     var chars = key.characters
     var ignoring = key.charactersIgnoringModifiers
     if flags.contains(.shift), key.characters.count == 1, let c = key.characters.first, c.isLetter {
@@ -310,7 +310,7 @@ enum WindowInput {
     let mods = modifiers.intersection([.command, .shift, .option, .control])
     var current: NSEvent.ModifierFlags = []
     var keyIsDown = false
-    // Any way out lets go of what went down: the key, then the modifiers. Today nothing here throws and a cancelled
+    // Any way out lets go of what went down: the key, then the modifiers. Today nothing here throws and a canceled
     // `settle` returns at once, so the normal path does it; this keeps it so if a step here ever throws or returns early.
     defer {
       if keyIsDown, let e = keyEvent(.keyUp, key: key, modifiers: modifiers, in: window) { dispatch(e, via: via) }

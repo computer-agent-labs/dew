@@ -88,7 +88,7 @@ void CancelJob(uint64_t job) {
   }
 }
 
-// Arms the deadline of `call`: past it, the job is cancelled and `fail` answers.
+// Arms the deadline of `call`: past it, the job is canceled and `fail` answers.
 void ArmDeadline(std::shared_ptr<extmanager::PendingCall> call, void (^fail)(void)) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kAnswerSeconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     if (call->DeadlinePassed(&CancelJob)) {

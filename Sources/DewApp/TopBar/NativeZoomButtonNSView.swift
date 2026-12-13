@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The stoplights' hovered glyphs (×, −, the full-screen arrows): dark ink over each light, as macOS's own stoplights
-/// draw them, so they read on every accent. They were the light's colour at 50 % multiplied over it, which a light
+/// draw them, so they read on every accent. They were the light's color at 50 % multiplied over it, which a light
 /// accent (fig) all but hid.
 enum StoplightGlyph {
   static let ink = NSColor.black.withAlphaComponent(0.6)

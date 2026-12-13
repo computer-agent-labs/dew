@@ -10,7 +10,7 @@ extension AgentPresence {
     var style: AgentPointing.Style
     /// The tag's label, or the note.
     var text: String?
-    /// Who drew it, in the session's colour.
+    /// Who drew it, in the session's color.
     var agent: String
     var colour: AgentColour?
     /// The element's (or area's) box in the top document's CSS pixels; nil while it isn't on the page (removed, hidden).

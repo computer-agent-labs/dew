@@ -64,7 +64,7 @@ extension SelfTestRunner {
 
   /// Polls window captures until the pixel at page point (x, y) satisfies `test`. Returns elapsed ms. The host view may
   /// not be in a window yet (a host can add it in a later layout pass, 38–56 ms after the window is shown): waits for
-  /// it within the same timeout. `requireWindow: false` restores the old behaviour (give up at once without a window)
+  /// it within the same timeout. `requireWindow: false` restores the old behavior (give up at once without a window)
   /// for the hostloop comparison.
   func waitPixel(_ h: any BrowserHandle, x: CGFloat, y: CGFloat, timeout: TimeInterval = 5, requireWindow: Bool = true,
                  _ test: @escaping (NSColor?) -> Bool) async -> Double? {
@@ -277,7 +277,7 @@ extension SelfTestRunner {
     let fav = await waitUntil(8) { f.favicon != nil }
     check("favicon", fav && (f.handle.state.faviconURL?.lastPathComponent == "icon.png"), "url=\(f.handle.state.faviconURL?.absoluteString ?? "nil") image=\(String(describing: f.favicon?.size))")
 
-    // Theme colour + page-top colour ("Magic" theme inputs).
+    // Theme color + page-top color ("Magic" theme inputs).
     f.handle.load(fixture("colors.html"))
     let themed = await waitUntil(6) {
       guard let t = f.handle.state.themeColor, let top = f.handle.state.pageTopColor else { return false }
@@ -922,7 +922,7 @@ extension SelfTestRunner {
         tab.handle.close(force: true)
         if let item = flagged {
           _ = await waitUntil(10) { item.state != .inProgress }
-          let ended = harness.downloadEvents.contains("cancelled dew-flagged-private.command")
+          let ended = harness.downloadEvents.contains("canceled dew-flagged-private.command")
           let ok = item.state == .cancelled && item.danger == .none && ended && !item.keepDangerous()
           outcomes.append("private page closed while flagged \(ok ? "ok" : "FAIL") state=\(item.state) danger=\(item.danger) reported=\(ended)")
         } else {
@@ -3550,7 +3550,7 @@ extension SelfTestRunner {
     record("createToReparentMs", reparent)
     check("perf-first-paint", painted.count == 12, "painted \(painted.count)/12 p50=\(stats(painted)["p50"] ?? -1) ms")
 
-    // 2. Switch latency: selectTab → the right colour on screen.
+    // 2. Switch latency: selectTab → the right color on screen.
     var switches: [Double] = []
     for i in 0..<20 {
       let t = tabs[1 + (i % 2)]
@@ -4641,7 +4641,7 @@ extension SelfTestRunner {
   (async () => {
     const a = new RTCPeerConnection(), b = new RTCPeerConnection();
     const pendingA = [], pendingB = [], errors = [];
-    // Only 127.0.0.1 is signalled (IPv4 UDP host candidates, same port; none in the descriptions): checks to the Mac's
+    // Only 127.0.0.1 is signaled (IPv4 UDP host candidates, same port; none in the descriptions): checks to the Mac's
     // LAN address make macOS ask for Local Network access. Why this connects: Tests/Fixtures/media/rtc-loopback.js.
     function loopbackCandidate(c) {
       const f = c.candidate.split(' ');
@@ -4675,7 +4675,7 @@ extension SelfTestRunner {
 
 /// Samples a browser's view geometry on every main run-loop turn (observer, common modes): the page's
 /// RenderWidgetHostViewCocoa must fill its WebContentsViewCocoa, which must fill the host view, once the ghost is on
-/// screen. Also samples in-process window captures (~16 ms) for the fill.html colour layout.
+/// screen. Also samples in-process window captures (~16 ms) for the fill.html color layout.
 @MainActor final class PageFlickerSampler {
   let handle: any BrowserHandle
   let window: NSWindow
@@ -4765,7 +4765,7 @@ extension SelfTestRunner {
   /// No flicker as pages open. Dew-like hosting (`selfTestHostView`, 1500×1100
   /// window): N page opens (SELFTEST_FLICKER_N, default 5), a tab switch back to a hidden page and window resizes. Per
   /// page: geometry every run-loop turn from creation to +2 s, window captures every ~16 ms for 1.6 s (covers the
-  /// engine's page-top colour samples at +0.25 / +1.2 s after load), the viewport sizes the page saw, and the engine's
+  /// engine's page-top color samples at +0.25 / +1.2 s after load), the viewport sizes the page saw, and the engine's
   /// content-fill corrections (must stay 0).
   func suiteFlicker() async {
     let n = Int(ProcessInfo.processInfo.environment["SELFTEST_FLICKER_N"] ?? "") ?? 5
@@ -5552,7 +5552,7 @@ extension SelfTestRunner {
       p.setVisible(true)
       popupProfile = "\(p.profile)"
       popupReached = await evalWait(t.handle, "!!document.documentElement.getAttribute('data-dewprobe-popup')", equals: "true", timeout: 8) ?? "nil"
-      // 4. A tab the extension creates is labelled with the workspace's profile (after the post-install quiet time).
+      // 4. A tab the extension creates is labeled with the workspace's profile (after the post-install quiet time).
       await sleepSeconds(9)
       let n = harness.unparented.count
       _ = await eval(p, "chrome.tabs.create({url: \(jsString(fixture("basic2.html?iso=created").absoluteString))}).then(t => t.id)")

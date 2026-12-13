@@ -3,7 +3,7 @@ import DewCore
 import Observation
 
 /// What agents point out in Dew's own UI (`dew point --ui`, Dew Agent's `point` with `ui`): the guide player's box on the
-/// control, in the agent's colour, with its name and a label or a note on the guide's notched card, and no buttons. It
+/// control, in the agent's color, with its name and a label or a note on the guide's notched card, and no buttons. It
 /// changes nothing and takes no clicks.
 ///
 /// - Up for its time (30 s by default), until the person clicks the control or presses Esc in its window, or the agent
@@ -84,7 +84,7 @@ final class UIPointPlayer {
   func agentName(of key: AgentCallerKey) -> String? { looks[key]?.agent }
 
   static func isAsking(_ app: AppState) -> Bool {
-    // Centred or in the corner.
+    // Centered or in the corner.
     let personOnly = app.cards.shownInWindow.contains { modal in
       if modal.isAgentQuestion || modal.isPermissionPrompt { return true }
       if case .setupPreview = modal { return true }
@@ -288,7 +288,7 @@ final class UIPointCardModel {
   var agent = ""
   var text: String?
   var note = false
-  /// The card's colour (`UIPointing.colour`).
+  /// The card's color (`UIPointing.colour`).
   var colour: NSColor = UIPointing.colour(nil).color
   var notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)?
 
@@ -301,17 +301,17 @@ final class UIPointCardModel {
 }
 
 // The point's card in AppKit and Core Animation (`UIPointCardView`): the player's panel (UIPointPlayer.swift) shows
-// it, beside the player's box (`GuideMarkWindow`, drawn by `GuideMarkView` in the agent's colour).
+// it, beside the player's box (`GuideMarkWindow`, drawn by `GuideMarkView` in the agent's color).
 
 extension UIPointCardPanel {
   static func makeContent(_ model: UIPointCardModel, palette: Palette) -> NSView { UIPointCardView(model: model, palette: palette) }
 }
 
-/// The card (`UIPointCardView`): the guide card's notched glass (`GuideCardGlass`) in the agent's colour, its notch
+/// The card (`UIPointCardView`): the guide card's notched glass (`GuideCardGlass`) in the agent's color, its notch
 /// towards the box, with `GuideCardPanel.inset` round it (room for the notch and the shadow).
 ///
 /// - A label: one line, a 7 pt dot and "<agent> · <label>" (or the agent's name alone) at 12 pt semibold in the agent's
-///   colour, 6 pt between them, 10 pt inside left and right and 6 pt above and below, as wide as its words.
+///   color, 6 pt between them, 10 pt inside left and right and 6 pt above and below, as wide as its words.
 /// - A note: 280 pt wide, 12 pt inside left and right and 10 pt above and below; the dot and the agent's name at 11 pt
 ///   semibold, then 4 pt under it the note (13 pt, wrapping).
 ///
@@ -382,7 +382,7 @@ final class UIPointCardView: NSView {
           notchOffset: model.notch?.offset ?? 0)
   }
 
-  /// The words and their colour, from `shown`.
+  /// The words and their color, from `shown`.
   private func apply() {
     let tag = shown.note || shown.text == nil ? shown.agent : "\(shown.agent) · \(shown.text ?? "")"
     header.setIfChanged(NSAttributedString(string: tag, attributes: [
@@ -477,7 +477,7 @@ final class UIPointCardView: NSView {
     glass.frame = CGRect(x: o - depth, y: o - depth, width: p.cardWidth + 2 * depth, height: p.height + 2 * depth)
     let x = o + hPad
     let top = o + vPad
-    // The dot and the name, centred on each other.
+    // The dot and the name, centered on each other.
     dot.frame = CGRect(x: x, y: top + (p.headerHeight - Self.dotSize) / 2, width: Self.dotSize, height: Self.dotSize)
     dot.backgroundColor = shown.colour.cgColor(in: effectiveAppearance)
     let headerSize = header.intrinsicContentSize

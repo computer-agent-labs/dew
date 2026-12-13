@@ -139,7 +139,7 @@ final class GoogleBrowserSignInTests: XCTestCase {
 
   func testCancelStopsListening() async throws {
     let flow = GoogleBrowserSignIn(config: config)
-    let answered = expectation(description: "cancelled")
+    let answered = expectation(description: "canceled")
     var result: Result<GoogleSignIn.Grant, any Error>?
     let page = try await start(flow) { result = $0; answered.fulfill() }
     flow.cancel()

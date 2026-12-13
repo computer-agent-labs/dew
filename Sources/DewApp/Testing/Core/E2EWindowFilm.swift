@@ -91,7 +91,7 @@ final class E2EWindowFilm: @unchecked Sendable {
     mark("input: click at \(Int(point.x)),\(Int(point.y))")
   }
 
-  /// A key (or typed words) now, as it's labelled on its cap: "Space", "⌘↑", "page two".
+  /// A key (or typed words) now, as it's labeled on its cap: "Space", "⌘↑", "page two".
   func key(_ label: String) {
     let time = ProcessInfo.processInfo.systemUptime
     lock.withLock { keys.append((time, label)) }

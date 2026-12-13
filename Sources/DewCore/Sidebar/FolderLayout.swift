@@ -553,7 +553,7 @@ public enum FolderLayout {
 
   // MARK: Keyboard moves
 
-  /// What moving a Main page one place up or down does around folders (nil: an ordinary move among its neighbours).
+  /// What moving a Main page one place up or down does around folders (nil: an ordinary move among its neighbors).
   public enum Move: Equatable {
     /// It changes section where it is: into the folder or divider above or below, or out of it. `leaving` is the divider
     /// it leaves, which stays on the side it came from.

@@ -1,7 +1,7 @@
 import XCTest
 @testable import DewCore
 
-/// Dew's Acknowledgements page (`dew://acknowledgements`): the build's licence file read back, its filter, and the
+/// Dew's Acknowledgements page (`dew://acknowledgements`): the build's license file read back, its filter, and the
 /// currency rates' sources as the page lists them.
 final class AcknowledgementsTests: XCTestCase {
   private let json = """
@@ -31,7 +31,7 @@ final class AcknowledgementsTests: XCTestCase {
     XCTAssertEqual(read.sections[1].entries.map(\.id), ["chromium/0", "chromium/1"])
     XCTAssertEqual(read.texts(of: read.sections[1].entries[1]), ["MIT text", "LGPL text"], "texts kept once, shared")
     XCTAssertEqual(read.sections[0].entries[0].subtitle, "2.10.0 · MIT")
-    XCTAssertEqual(read.sections[1].entries[0].subtitle, "", "Chromium's components name no version or licence")
+    XCTAssertEqual(read.sections[1].entries[0].subtitle, "", "Chromium's components name no version or license")
     XCTAssertNil(Acknowledgements.bundled(Bundle(for: Self.self)), "a bundle without the file has none")
     XCTAssertThrowsError(try Acknowledgements.load(file.appendingPathExtension("missing")))
   }
@@ -42,14 +42,14 @@ final class AcknowledgementsTests: XCTestCase {
     XCTAssertEqual(data.filtered("  ").map(\.entries.count), [2, 2])
     XCTAssertEqual(data.filtered("ffmpeg").map(\.id), ["chromium"], "Dew's section, with nothing, goes")
     XCTAssertEqual(data.filtered("ffmpeg").first?.entries.map(\.name), ["ffmpeg"])
-    XCTAssertEqual(data.filtered("mpl").first?.entries.map(\.name), ["Public Suffix List"], "by licence")
+    XCTAssertEqual(data.filtered("mpl").first?.entries.map(\.name), ["Public Suffix List"], "by license")
     XCTAssertEqual(data.filtered("2.10").first?.entries.map(\.name), ["Sparkle"], "by version")
     XCTAssertEqual(data.filtered("CAFE lib").first?.entries.map(\.name), ["Café library"], "every word, case and accents ignored")
     XCTAssertEqual(data.filtered("cafe ffmpeg"), [], "every word in the one row")
     XCTAssertEqual(data.filtered("ffmpeg").first?.entries.first?.id, "chromium/0", "a row keeps its id when filtered")
   }
 
-  // MARK: Long licences, in pieces
+  // MARK: Long licenses, in pieces
 
   /// Pieces put back together, each after its separator, are the text.
   private func joined(_ chunks: [Acknowledgements.Chunk]) -> String { chunks.map { $0.separator + $0.text }.joined() }
@@ -135,7 +135,7 @@ final class AcknowledgementsTests: XCTestCase {
     XCTAssertEqual(hmrc.licenceName, "Open Government Licence v3.0")
     XCTAssertEqual(hmrc.lines, ["HMRC doesn't endorse Dew or its use of the rates."], "OGL: no implied endorsement")
     let nbk = try XCTUnwrap(page.sources.first { $0.id == "nbk" })
-    XCTAssertEqual(nbk.name, "The National Bank of Kazakhstan", "capitalised as a heading")
+    XCTAssertEqual(nbk.name, "The National Bank of Kazakhstan", "capitalized as a heading")
     XCTAssertNil(nbk.page, "its page is its data-usage terms")
     XCTAssertEqual(nbk.terms?.absoluteString, "https://nationalbank.kz/en/page/data-usage-terms")
     XCTAssertEqual(page.pegs.map(\.name), ["The BCEAO's peg of 655.957 XOF to the euro",
@@ -157,7 +157,7 @@ final class AcknowledgementsTests: XCTestCase {
     XCTAssertEqual(page.filtered("twd").sources.map(\.id), ["hmrc"], "by currency")
     XCTAssertEqual(page.filtered("currency").sources.count, 3, "the section's own name keeps it all")
     XCTAssertEqual(page.filtered("peg").pegs.count, 2)
-    XCTAssertEqual(page.filtered("open government licence").sources.map(\.id), ["hmrc"], "the statement under a closed row")
+    XCTAssertEqual(page.filtered("open government license").sources.map(\.id), ["hmrc"], "the statement under a closed row")
     XCTAssertEqual(page.filtered("information purposes").sources.map(\.id), ["ecb"], "and its terms' lines")
     XCTAssertTrue(page.filtered("sparkle").isEmpty)
   }

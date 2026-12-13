@@ -120,14 +120,14 @@ static void RecordCancel(uint64_t job) {
   PendingCall late;
   late.Started(7);
   XCTAssertTrue(late.DeadlinePassed(&RecordCancel), @"the caller hears the failure");
-  XCTAssertTrue(g_cancelled == std::vector<uint64_t>{7}, @"the engine's job is cancelled: it can't change the profile later");
+  XCTAssertTrue(g_cancelled == std::vector<uint64_t>{7}, @"the engine's job is canceled: it can't change the profile later");
   XCTAssertFalse(late.EngineAnswered(), @"the engine's later answer isn't delivered");
 
   PendingCall prompt;
   prompt.Started(8);
   XCTAssertTrue(prompt.EngineAnswered());
   XCTAssertFalse(prompt.DeadlinePassed(&RecordCancel), @"answered: the deadline does nothing");
-  XCTAssertTrue(g_cancelled == std::vector<uint64_t>{7}, @"a job that answered isn't cancelled");
+  XCTAssertTrue(g_cancelled == std::vector<uint64_t>{7}, @"a job that answered isn't canceled");
 
   PendingCall never;  // didn't start (job 0): nothing to cancel
   XCTAssertTrue(never.DeadlinePassed(&RecordCancel));
@@ -175,14 +175,14 @@ static void RecordCancel(uint64_t job) {
   removals.Add(12, @"bbbb");
   removals.Add(0, @"cccc");  // never started: nothing to cancel
   XCTAssertEqual(removals.count(), (size_t)2);
-  // A fresh shared list has bbbb again (reinstalled while the removal waited): its removal is cancelled, aaaa's not.
+  // A fresh shared list has bbbb again (reinstalled while the removal waited): its removal is canceled, aaaa's not.
   XCTAssertTrue(removals.TakeBackIn([NSSet setWithArray:@[ @"bbbb", @"zzzz" ]]) == std::vector<uint64_t>{12});
-  XCTAssertTrue(removals.TakeBackIn([NSSet setWithArray:@[ @"bbbb" ]]).empty(), @"cancelled once");
+  XCTAssertTrue(removals.TakeBackIn([NSSet setWithArray:@[ @"bbbb" ]]).empty(), @"canceled once");
   // An account switch: every one still waiting.
   removals.Add(13, @"dddd");
   XCTAssertTrue(removals.TakeAll() == (std::vector<uint64_t>{11, 13}));
   XCTAssertEqual(removals.count(), (size_t)0);
-  // An answered removal isn't cancelled later.
+  // An answered removal isn't canceled later.
   removals.Add(14, @"eeee");
   removals.Remove(14);
   XCTAssertTrue(removals.TakeAll().empty());
@@ -203,7 +203,7 @@ static void RecordCancel(uint64_t job) {
   XCTAssertEqualObjects(OperationError(kOperationFailed, @"version changed"), @"version changed");
   XCTAssertEqualObjects(OperationError(kOperationFailed, nil), @"extension management unavailable");
   XCTAssertEqualObjects(OperationError(kOperationProfileGone, nil), @"profile gone");
-  XCTAssertNotNil(OperationError(kOperationCancelled, nil), @"cancelled: not done");
+  XCTAssertNotNil(OperationError(kOperationCancelled, nil), @"canceled: not done");
   XCTAssertNotNil(OperationError(kOperationNotStarted, nil));
 }
 

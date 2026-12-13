@@ -3,7 +3,7 @@ import DewCore
 import WebKit
 
 /// "Continue with Apple": Apple's sign-in page in a small window (or the welcome card's slot). The page posts its answer
-/// to the Services ID's registered address; the post is cancelled here and read instead, so it never leaves the Mac. Its
+/// to the Services ID's registered address; the post is canceled here and read instead, so it never leaves the Mac. Its
 /// ID token (with this sign-in's nonce) goes to Dew's server.
 @MainActor
 final class AppleSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {

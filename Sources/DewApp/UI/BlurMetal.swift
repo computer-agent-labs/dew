@@ -10,8 +10,8 @@ import Metal
 /// - each layer is drawn at a filter scale `min(1, 5.25 / (radius × device scale))` (0.875 for the 6 pt lift at 1x, 0.4375
 ///   at 2x), so its blur is 5.25 layer pixels; the contact layer's 0.5 pt offset lands on a whole pixel;
 /// - the fill is black at the opacity as a half (0.219971), times the shape's coverage;
-/// - the blur is separable: per pass, pairs of linear taps from `NarrowBlurKernel` (exp(−i²/2σ²) for i in 1…15, the centre
-///   halved into the first pair, normalised by 1 + 2Σ; pair k at 2k + w(2k+1)/(w(2k)+w(2k+1)) with that sum as its
+/// - the blur is separable: per pass, pairs of linear taps from `NarrowBlurKernel` (exp(−i²/2σ²) for i in 1…15, the center
+///   halved into the first pair, normalized by 1 + 2Σ; pair k at 2k + w(2k+1)/(w(2k)+w(2k+1)) with that sum as its
 ///   weight; 4 pairs up to σ² 12.25, 6 up to 30.25, 8 above; pairs under 1/2048 dropped; the first pair takes the rest of
 ///   the half), sampled −offset then +offset and summed by fma in Float, written as halves;
 /// - the layer is drawn back at the device scale (linear) and the layers composited source-over.
@@ -26,7 +26,7 @@ enum BlurMetal {
     /// The layer's own texture (the fill) and the blur passes' textures: 8-bit (`.rgba8Unorm`) or half float.
     var source8 = true
     var pass8 = true
-    /// Where the scaled layer's texels sit in the output, in layer pixels (0: texel centres at (p + 0.5) × scale).
+    /// Where the scaled layer's texels sit in the output, in layer pixels (0: texel centers at (p + 0.5) × scale).
     var shift: Float = 0
     /// Draw the layer back as a quad over its own extent with interpolated texture coordinates (RenderBox's way).
     var quad = true
@@ -165,7 +165,7 @@ enum BlurMetal {
     }
 
     struct CompositeUniforms {
-      /// Output pixel → layer texture coordinates (normalised): uv = (p × scale − origin) / size.
+      /// Output pixel → layer texture coordinates (normalized): uv = (p × scale − origin) / size.
       var scale: Float
       var pad: Float = 0
       var origin: SIMD2<Float>
@@ -312,7 +312,7 @@ enum BlurMetal {
       return (stride(from: 3, to: rgba.count, by: 4).map { rgba[$0] }, width, height)
     }
 
-    /// The shape's coverage under a 2 × 2 layer-pixel box centred on each pixel (RenderBox's anti-aliasing for a shape off
+    /// The shape's coverage under a 2 × 2 layer-pixel box centered on each pixel (RenderBox's anti-aliasing for a shape off
     /// whole pixels: grown by one pixel each side, a linear ramp across), from an 8× supersampled fill.
     static func rampCoverage(_ shape: CGRect, cornerRadius: CGFloat, continuous: Bool, k: CGFloat, width: Int, height: Int) -> [Float] {
       let n = 8
@@ -327,7 +327,7 @@ enum BlurMetal {
         ctx.addPath(continuous ? Shapes.continuous(shape, radius: cornerRadius) : Shapes.circular(shape, radius: cornerRadius))
         ctx.fillPath()
       }
-      // Rows then columns: the mean over 2n fine samples centred on each coarse pixel centre.
+      // Rows then columns: the mean over 2n fine samples centered on each coarse pixel center.
       var rows = [Float](repeating: 0, count: width * hh)
       for y in 0..<hh {
         var prefix = [Float](repeating: 0, count: hw + 1)

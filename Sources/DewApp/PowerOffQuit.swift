@@ -6,7 +6,7 @@ import OSLog
 /// in its `kAEQuitReason` attribute.
 ///
 /// Dew's quit cancels the first request and terminates again once the engine is down
-/// (`AppDelegate.shutDownThenTerminate`). AppKit answers a quit event that ends cancelled with `userCanceledErr`, and
+/// (`AppDelegate.shutDownThenTerminate`). AppKit answers a quit event that ends canceled with `userCanceledErr`, and
 /// loginwindow then shows "“Dew” interrupted logout. To continue logging out, quit “Dew”." until Dew's process is gone
 /// (measured on macOS 26.7: about 0.8 s with 4 live pages, up to the 10 s quit deadline). So that one event doesn't
 /// reach AppKit's handler: Dew's own holds it (suspends it), starts the same quit, and `answerHeld()` answers it with no

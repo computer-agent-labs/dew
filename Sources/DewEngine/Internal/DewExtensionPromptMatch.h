@@ -1,5 +1,5 @@
 // Who answers an extension prompt Chromium asks Dew (engine patch 0032), as pure decisions: which of Dew's own
-// expectations a prompt fulfils, where an unexpected one goes, and whether a Web Store install call goes on to Chrome.
+// expectations a prompt fulfills, where an unexpected one goes, and whether a Web Store install call goes on to Chrome.
 // CEF-free, for DewExtensionPrompts.mm, DewBrowser.mm and DewEngineTests.
 #pragma once
 
@@ -87,7 +87,7 @@ inline bool IsPossibleTheme(bool manifest_read, bool manifest_has_theme, bool ma
 }
 
 enum class StoreCall {
-  kDeclineTheme,  // a theme, or possibly one: never installed, and the store's call ends as cancelled
+  kDeclineTheme,  // a theme, or possibly one: never installed, and the store's call ends as canceled
   kToChrome,      // goes on to Chrome at once: with patch 0032 Chrome asks Dew, without it Chrome's own dialog asks
   kAskFirst,      // a private page, where Chrome can't install: Dew asks, then installs into the shared profile itself
 };

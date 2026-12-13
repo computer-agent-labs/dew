@@ -58,8 +58,8 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
     let shown = answer("1000 twd in usd", rates: odd)
     XCTAssertEqual(shown?.credit, "Converted with rates from HMRC's [rates](https://example.com) at www.example.com and "
                    + "https://bücher.example/ü, November 1, 2026. Contains *public* information licensed under the Open "
-                   + "Government Licence v3.0", "the words as they are")
-    XCTAssertEqual(shownLinks(shown), ["Open Government Licence v3.0 → https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"], "only the licence is a link")
+                   + "Government Licence v3.0", "the words as they are")  // lint: spelling-ok the licence's own name
+    XCTAssertEqual(shownLinks(shown), ["Open Government Licence v3.0 → https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"], "only the license is a link")
     odd.sources?["hmrc"]?.licenseURL = "javascript:alert(1)"
     XCTAssertEqual(shownLinks(answer("1000 twd in usd", rates: odd)), [], "a web address only")
   }
@@ -87,7 +87,7 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
     XCTAssertEqual(twd.spoken, "$31.25, 1,000 TWD · rates from Nov 1. Converted with rates from \(hmrc)\(ogl).")
     XCTAssertEqual(twd.credit, "Converted with rates from \(hmrc)\(ogl)", "the ⓘ's credit: the note's words")
     XCTAssertEqual(shownLinks(twd), ["Open Government Licence v3.0 → https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"],
-                   "the licence linked on its name, as OGL asks: a link whose words are its address would read as the address")
+                   "the license linked on its name, as OGL asks: a link whose words are its address would read as the address")
     XCTAssertEqual(answer("10000 kzt in usd")?.credit, "Converted with rates from the National Bank of Kazakhstan, November 12, 2026")
     XCTAssertEqual(shownLinks(answer("10000 kzt in usd")), [], "no link where none is asked for")
     XCTAssertEqual(answer("1000 twd in eur")?.note, "Converted with rates from \(hmrc)\(ogl)", "HMRC's own euro too")

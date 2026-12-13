@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 /// What the browser shows when Apple's sign-in (in Safari) or Google's comes back to this Mac (`LoopbackSignIn`): the signed-out card's column (`SignInCard`: the logo,
-/// a display line with the brand's three strokes, the card's text) on the card's colour, with the intro's sunrise low in
+/// a display line with the brand's three strokes, the card's text) on the card's color, with the intro's sunrise low in
 /// the window. It's the listener's only answer (the listener stops right after), so the font and logo are in the page.
 enum AppleReturnPage {
   /// The browser's tab, while the app finishes signing in. Not "you're in": the server hasn't seen the token yet.
@@ -29,7 +29,7 @@ enum AppleReturnPage {
     return png.map { "data:image/png;base64," + $0.base64EncodedString() } ?? ""
   }
 
-  /// A catalog colour for CSS, in the light or dark appearance: `color(display-p3 …)` for the P3 brand colours (as the app
+  /// A catalog color for CSS, in the light or dark appearance: `color(display-p3 …)` for the P3 brand colors (as the app
   /// draws them), else `#RRGGBB`.
   static func css(_ color: BrandColor, dark: Bool = false) -> String {
     let c = color.rgba(dark: dark)
@@ -39,7 +39,7 @@ enum AppleReturnPage {
   }
 
   /// A spark stroke's fill: the sRGB numbers first, for a browser without `color(display-p3 …)` (Google's sign-in comes
-  /// back in the default browser, which may be an old one), then the catalog colour.
+  /// back in the default browser, which may be an old one), then the catalog color.
   static func cssFill(_ color: BrandColor) -> String {
     "background:#\(color.rgba(dark: false).hex);background:\(css(color));"
   }

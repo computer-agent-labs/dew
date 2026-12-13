@@ -57,7 +57,7 @@
 #                  needs its own --name (each instance has its own account).
 #   --billing FIXTURE  billing on for the demo account, as one of the mock's fixtures (Private/scripts/mock-dew/billing.mjs;
 #                  a checkout without Private/ has no billing and refuses it):
-#                  free, free-ceiling, pro, pro-low, max, out, cancelling, max-to-pro. Plan & usage, the credit prompts and a test checkout page
+#                  free, free-ceiling, pro, pro-low, max, out, canceling, max-to-pro. Plan & usage, the credit prompts and a test checkout page
 #                  then show. Without it billing is off, as on the real server today.
 #   --release      the Release build (build/DerivedData/Build/Products/Release; CONFIG=Release make build)
 #   --app PATH     another copy of the build (scripts/permission-trial.sh's, with its own bundle id)

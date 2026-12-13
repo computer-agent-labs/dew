@@ -25,7 +25,7 @@ private struct Opening { var syncMs: Double; var rootLayouts: Int; var rootMs: D
 ///    can't be upside down, misplaced or missing Custom's theme. Reads the stills, not the screen, so it runs in the
 ///    background.
 extension UISuites {
-  /// The standard deviation of a region's luminance (0…255): a few for one flat colour, tens for a picture.
+  /// The standard deviation of a region's luminance (0…255): a few for one flat color, tens for a picture.
   static func luminanceSpread(_ region: E2ERegion) -> Double {
     guard region.count > 0 else { return 0 }
     var sum = 0.0, squares = 0.0

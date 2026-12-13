@@ -81,7 +81,7 @@ extension UISuites {
       // window out meanwhile. The Peek stands where the card's bottom was.
       let pageCard = pageContainer.convert(pageContainer.bounds, to: nil)
       ctx.expect(abs((card.minX - pageCard.minX) - (pageCard.maxX - card.maxX)) < 3 && card.minX - pageCard.minX > 40,
-                 "centred over the page, an equal strip of it on each side", "card \(card) page \(pageCard)")
+                 "centered over the page, an equal strip of it on each side", "card \(card) page \(pageCard)")
       let gutter = ShellGeometry.margin
       ctx.expect(abs(cutBack().width - gutter) < 0.6 && abs(cutBack().height - gutter) < 0.6,
                  "the page card behind is cut back by a gutter on every side", "\(cutBack())")
@@ -395,7 +395,7 @@ extension UISuites {
         let container = try ctx.unwrap(b.view.superview, "the locked page's container")
         let pageCard = container.convert(container.bounds, to: nil)
         ctx.expect(abs((card.minX - pageCard.minX) - (pageCard.maxX - card.maxX)) < 3 && card.minX - pageCard.minX > 40,
-                   "\(step): centred over the page", "card \(card) page \(pageCard)")
+                   "\(step): centered over the page", "card \(card) page \(pageCard)")
         let size = (try? await p.evaluateJavaScript("[innerWidth, innerHeight].join('x')")) ?? nil
         let wh = (size ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\"")).split(separator: "x").compactMap { Double($0) }
         ctx.expect(wh.count == 2 && abs(wh[0] - card.width) <= 1.5 && abs(wh[1] - card.height) <= 1.5,

@@ -14,7 +14,7 @@ on the row under Search, agents by name, a site's own search by its keyword and 
 ## Modes
 
 A mode narrows the bar to one thing, and shows as a chip in the field: the selected page row's glass, embossed, tinted
-with what was picked (the site's colour from its icon, the agent's colour, the accent for Dew's own lists, Dew Agent's
+with what was picked (the site's color from its icon, the agent's color, the accent for Dew's own lists, Dew Agent's
 purple for Ask Dew), with its icon. ⌫ on an empty field or a click on the chip leaves it.
 
 | Mode | Keyword + ⇥ | Other ways in | What it lists |
@@ -44,7 +44,7 @@ the end of the field, in the style of the chips beside it, key first: "⇥ Searc
 highlight changes it.
 
 Tab into a mode (or a click on its row) is a small delight: the whole bar presses in (98.5 %) and springs
-back on the buttons' bouncy spring. Into a site's search, a halo of the site's colour also ripples out round the bar, like its shadow taking the colour
+back on the buttons' bouncy spring. Into a site's search, a halo of the site's color also ripples out round the bar, like its shadow taking the color
 (about a second). Only outside the bar: nothing in it shimmers. It glows round the field and the row under it: a
 long list fades down its sides instead of glowing round all its rows. Both start once the list has its new length (Tab
 can turn many rows into one). Not with Reduce Motion.
@@ -73,7 +73,7 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
 | Kind | Score |
 |---|---|
 | A typed address (`example.com`, `127.0.0.1:8080`) | 990 |
-| A site the grey completion offers, one you visit (top 40 domains) | 920 (others 870) |
+| A site the gray completion offers, one you visit (top 40 domains) | 920 (others 870) |
 | A workspace or an agent whose name starts with what's typed (3+ letters) | 905 (2 letters 760) |
 | A folder named | under 860: its group, never above Search |
 | A command whose name starts with what's typed (3+ letters) | 900; a whole word of it 880; a word start 700; keywords 470 |
@@ -83,10 +83,10 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
 | A page named exactly (every typed word a whole title word, 2 words or 5+ letters) | +120 if it's the only one (+40 if several); an open one +90 more |
 
 - **The top rows are always the same, in the same order**: first the web, Go to the address typed or the site the
-  grey completion offers, else Search (always your exact typed query — engine suggestions never overwrite it); after Go
+  gray completion offers, else Search (always your exact typed query — engine suggestions never overwrite it); after Go
   to, that site's page already open elsewhere, to jump to; after Search, **Ask Dew** (not in private browsing, with
   Ask Dew off, or in ⌥⌘N's bar). No Ask Dew (nor the Help row) for a web page: an address, a path or a site
-  completing in grey. So ⏎ always goes or searches what you typed; ↓ then ⏎ jumps or asks.
+  completing in gray. So ⏎ always goes or searches what you typed; ↓ then ⏎ jumps or asks.
   Only `/`, `*` and `#` put their mode first.
 - **What's an address** (`URL.isWebsite`), as in Chrome's omnibox: a scheme with "://" or one something opens; a
   host with a known top-level domain; a local name (`mars.local`, `app.test`, `grafana.internal`, `api.localhost`;
@@ -97,8 +97,8 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
 - Nothing scored goes above them: an open page, a workspace, an agent or a command named by what's typed heads the
   groups under them (the scores below order the groups and their rows). An answer worked out on the Mac shows over
   the bar, out of its rows (⌘C or a click copies it). Right after the top rows come Search (when Go to led), up to **2
-  live search-engine suggestions** (using the active search engine's icon, labelled `Suggestion`; highlighting a prefix
-  suggestion shows its grey suffix and gives `⇥` to filling it into the field, while Search keeps keyword `⇥`), an
+  live search-engine suggestions** (using the active search engine's icon, labeled `Suggestion`; highlighting a prefix
+  suggestion shows its gray suffix and gives `⇥` to filling it into the field, while Search keeps keyword `⇥`), an
   extension's search, and the modes named by what's typed.
 - Then groups, ordered by their best row: **Pages** (4), **Agents** (3), **Commands** (4), **Workspaces** (2), **Folders** (3). (Tags went when they became shelves.)
   Your own AI commands are commands: their emoji and "– Ask Dew"; they run on the page in front.
@@ -114,8 +114,8 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
   (typed, or filled in by Tab a folder at a time), that site's pages whose address starts with it, ignoring case and
   "https://" / "www.", are listed too: the page Tab is completing keeps its row. They come after every page matched by
   its title or site, under Go to and Search; an open one can be the page to jump to, right under Go to.
-- Tab accepting a page row's grey completion keeps that row highlighted (only the highlight: the order is the same),
-  so its next grey piece shows at once and Tab, Tab goes folder by folder ("docs.example.net/" ⇥ "…/Guide/" ⇥
+- Tab accepting a page row's gray completion keeps that row highlighted (only the highlight: the order is the same),
+  so its next gray piece shows at once and Tab, Tab goes folder by folder ("docs.example.net/" ⇥ "…/Guide/" ⇥
   "…/Guide/Intro.html"). Typing or deleting puts the highlight back on the first row; a page no longer listed after the
   Tab leaves it there too.
 - History is scanned by use, at most 40 matches a key; inside-word matching only in the 3,000 most used pages.
@@ -143,12 +143,12 @@ the search over the X page being read.)
 |---|---|
 | ⏎ | The highlighted row |
 | ⌥⏎ / ⇧⏎ / ⌘⏎ | Replace / Side Page / Duplicate an open page (the chips in the field, and "Duplicate ⌘⏎" on the row, do it too) |
-| ⇥ | The row Tab acts on (the field says what it does) → its mode, app, site search or agent; else a mode's keyword ("yt", "agents", "ask", "/"); empty bar → every command; grey completion → accept it (a page row stays highlighted); else next row |
+| ⇥ | The row Tab acts on (the field says what it does) → its mode, app, site search or agent; else a mode's keyword ("yt", "agents", "ask", "/"); empty bar → every command; gray completion → accept it (a page row stays highlighted); else next row |
 | ⌫ on an empty field | Step back out of a mode |
 | "/ " | Lists only commands, what follows filters them |
 | ⌥⌘⌫ / the row's ✕ | In Bookmarks: takes the page off Shelves (Undo in the toast), not out of history. In History: the picked pages, else the highlighted one. Elsewhere: removes the highlighted page from history (Undo in the toast), in the results too. Whatever is typed, which stays; on a row with nothing to remove (an open page, a search, a command) it does nothing |
 | ⌘⌫ | The field's, as in any Mac text field, while there's text before the caret or a selection (2026-11-28). With the field empty, or the caret at its very start and nothing selected, ⌥⌘⌫'s row action. A row with none: the field's (nothing to delete), and an empty field steps back out of ★ Bookmarks or History, as ⌫ does. ⇧⌘⌫ is no row key: the field's only. `LazySearchDeleteKey` |
-| ⇧⇥ | The previous row (also while a grey completion shows) |
+| ⇧⇥ | The previous row (also while a gray completion shows) |
 | Double-tap or hold ⌘ / ⌥ / ⇧ | Locks its chip; a modifier pressed with a key (⌥⌫ twice quickly, a word each) is a shortcut, not a tap |
 | The ✕ on an open page's row | Closes that page (⌘Z brings it back) |
 | ⌘L, then ⏎ unchanged | Reloads the page |
@@ -157,9 +157,9 @@ the search over the X page being read.)
 ## Site Search
 
 "yt" then Tab searches YouTube directly. Built in: `yt` YouTube, `wiki` Wikipedia, `maps`, `img`, `amz`, `gh` GitHub,
-`rd` Reddit, `gpt`, `pp` Perplexity, `ddg`, `mail`. Two letters or more, so a one-letter Tab still accepts the grey
+`rd` Reddit, `gpt`, `pp` Perplexity, `ddg`, `mail`. Two letters or more, so a one-letter Tab still accepts the gray
 completion. A keyword of the shipped list ("ft", "ebay") and a visited web app's name ("slack") give way to an address
-being completed, shown grey after what's typed or written into the field while Go to is highlighted ("ft" completing to
+being completed, shown gray after what's typed or written into the field while Go to is highlighted ("ft" completing to
 ftp.example.org, "slack" to slackware.org): Tab completes it. Inline autocomplete is for visited sites only — search
 engine suggestions appear as up to two separate rows below the top rows, so the engine's "ftx" for "ft" never
 overwrites the Search row or takes Tab or ⏎ from the keyword. Your own: Settings › General › Site Search (also the "Site Search settings" command) lists the built-in
@@ -172,7 +172,7 @@ page gets its Site Search there, not its scope), with a plain magnifying glass f
 
 **Turning a built-in one off** (2026-12-01). Each Built in row in Settings › General › Site Search has a switch; off,
 the keyword is saved in `siteSearchOff` in `commands.json` and Dew's Site Search for that site is gone: the keyword
-does nothing on Tab (a grey completion gets Tab instead), "Search <site>" leaves the top rows by keyword and by name,
+does nothing on Tab (a gray completion gets Tab instead), "Search <site>" leaves the top rows by keyword and by name,
 the site's page rows offer no Site Search (Tab completes their address), and the site's search learned from history
 doesn't stand in for it. Its keyword stays out of learned ones. A web app's own scope (YouTube, GitHub) isn't Site
 Search and stays. One of yours with the same name works whether Dew's is on or off, and removing yours leaves Dew's as
@@ -190,11 +190,11 @@ name, as the pages call themselves, then also works as a keyword: "discogs" ⇥)
 ## Look
 
 - One neutral highlight pill (black 7 % light, white 9 % dark, radius 8), whatever modifier is held.
-- Group names 12 pt medium at 70 %; the highlighted row says what Enter does on its right, in grey.
+- Group names 12 pt medium at 70 %; the highlighted row says what Enter does on its right, in gray.
 - Keycaps outlined, never filled; ⇧ as a symbol.
 - The field's chips are a glass keycap and a word: ⌥ Replace, ⇧ Side Page (never "Split Screen"); before them, what Tab
   does, key first ("⇥ Search Discogs"). Click one, or double-tap its key, to keep it on.
-  Held or kept on, its key is pressed in and tinted with the modifier's colour; the chip gets no glass and the row keeps
+  Held or kept on, its key is pressed in and tinted with the modifier's color; the chip gets no glass and the row keeps
   its neutral pill. Nothing scales, so nothing moves. No footer.
 - The highlighted row: on an open page, "Duplicate ⌘⏎" (⌘ held presses its key in, tinted; a click duplicates), Enter's
   verb with a chevron ("Jump ›"; with ⌘ held on another row, its secondary action), and the ✕ on the far right under the

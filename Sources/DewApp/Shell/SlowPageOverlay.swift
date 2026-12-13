@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// "Still waiting for <host>…" (Content/Feedback/SlowPageOverlay.swift's `SlowPageOverlay`, in AppKit): once a navigation
-/// has committed nothing for 20 s, the page area stays the pre-paint cover's colour and, for a page of its own, says so in
+/// has committed nothing for 20 s, the page area stays the pre-paint cover's color and, for a page of its own, says so in
 /// the middle with Try Again and Stop (the hourglass, 20 pt semibold title; fading on 0.18 s ease-out); a page that keeps
 /// what it showed gets a sticky toast instead, which turns into "Stopped loading …" after Stop.
 @MainActor
@@ -58,7 +58,7 @@ final class SlowPageOverlay: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// Light or dark changed (or it moved into the window): the cover's colour and the icon's ink follow, as they do on a
+  /// Light or dark changed (or it moved into the window): the cover's color and the icon's ink follow, as they do on a
   /// refresh; the buttons redraw themselves (`PromptCard.ActionButton`). Read once, a look switched while it showed kept
   /// the old cover and icon.
   override func viewDidChangeEffectiveAppearance() {

@@ -1,13 +1,13 @@
 import AppKit
 import Synchronization
 
-// Theme colour maths on the engine value type `RGBA` (pure, Sendable); `NSColor`'s versions
+// Theme color maths on the engine value type `RGBA` (pure, Sendable); `NSColor`'s versions
 // (dynamic, resolved per appearance) are below.
 //
-// Fidelity note: colours are read with their *raw* components in whatever colour space they
+// Fidelity note: colors are read with their *raw* components in whatever color space they
 // live in (Display P3 for mandarin / raspberry / fig), fed into the sRGB-based HSLuv maths, and
 // results are built with `NSColor(red:green:blue:alpha:)` (extended sRGB) (see
-// `NSColor.themeRGBA(in:)`). Deliberate: the derived colours are tuned to exactly these values.
+// `NSColor.themeRGBA(in:)`). Deliberate: the derived colors are tuned to exactly these values.
 
 /// Amount for `highlighted(_:)`, in HSLuv lightness points.
 public enum HighlightAmount: Double, CaseIterable, Sendable {
@@ -29,13 +29,13 @@ public enum ColorMath {
   /// Target used when no appearance is known (light raspberry).
   public static let defaultColorfulTargetSaturation: Double = colorfulTargetSaturation(systemIsDark: false)
 
-  /// Raw Display-P3 components of the raspberry from before the brand's colours changed:
+  /// Raw Display-P3 components of the raspberry from before the brand's colors changed:
   /// deliberately kept as they were so Magic's accent scores (`colorfulTargetSaturation`) don't move with the brand's
-  /// colours.
+  /// colors.
   static let raspberryLightRaw = RGBA(r: 1.000, g: 0.300, b: 0.439)
   static let raspberryDarkRaw = RGBA(r: 1.000, g: 0.470, b: 0.575)
 
-  /// How close a colour is to a vivid accent.
+  /// How close a color is to a vivid accent.
   public static func colorfulScore(pastelSaturation: Double, lightness: Double, targetSaturation: Double = defaultColorfulTargetSaturation) -> Double {
     guard pastelSaturation > 5 && lightness < 98 && lightness > 3 else { return 0.4 }
     return proximityScore(saturation: pastelSaturation, lightness: lightness, targetSaturation: targetSaturation, targetLightness: 60)
@@ -74,7 +74,7 @@ extension RGBA {
   public var hsluv: HSLuvColor { HSLuv.hsluv(red: r, green: g, blue: b) }
   public var hpluv: HPLuvColor { HSLuv.hpluv(red: r, green: g, blue: b) }
 
-  /// "One step" lighter/darker in HSLuv lightness. Very dark colours
+  /// "One step" lighter/darker in HSLuv lightness. Very dark colors
   /// jump up by 2.5x the amount, dark ones get darker, light ones lighter, near-white darker.
   public func highlighted(_ amount: HighlightAmount) -> RGBA {
     let hsl = hsluv
@@ -168,7 +168,7 @@ extension RGBA {
     return RGBA(hpluv: HPLuvColor(hue: toMatchHue, pastelSaturation: own.pastelSaturation, lightness: own.lightness), alpha: a)
   }
 
-  /// Quantises page colours to very dark (L ≤ 15) or very light
+  /// Quantises page colors to very dark (L ≤ 15) or very light
   /// (L ≥ 85) pastels; near-white keeps its HSLuv saturation, pure white passes through.
   public func roundedToHPLuv() -> RGBA {
     let hp = hpluv
@@ -199,7 +199,7 @@ extension RGBA {
   }
 
   /// Full HSLuv saturation, lightness clamped to 55...75.
-  /// When `failable`, colours with `colorfulScore < 0.45` (greys, near-black/white) return nil.
+  /// When `failable`, colors with `colorfulScore < 0.45` (grays, near-black/white) return nil.
   public func roundedToAccent(failable: Bool = true, targetSaturation: Double = ColorMath.defaultColorfulTargetSaturation) -> RGBA? {
     let hp = hpluv
     if failable && ColorMath.colorfulScore(pastelSaturation: hp.pastelSaturation, lightness: hp.lightness, targetSaturation: targetSaturation) < 0.45 {
@@ -227,7 +227,7 @@ extension RGBA {
     return hp.pastelSaturation < 5 || hp.lightness > 98 || hp.lightness < 3
   }
 
-  /// For one appearance: monochrome colours are moved to a readable
+  /// For one appearance: monochrome colors are moved to a readable
   /// mid lightness (dark: ½(max(L, 100−L) + 50), light: 100 − that); others pass through.
   public func monoChromeSafe(isDark: Bool) -> RGBA {
     guard isBasicallyMonochrome else { return self }
@@ -237,7 +237,7 @@ extension RGBA {
     return RGBA(hsluv: HSLuvColor(hue: hsl.hue, saturation: hsl.saturation, lightness: isDark ? darkModeLightness : lightModeLightness), alpha: a)
   }
 
-  /// Light UI on colours with HSLuv lightness (rounded) ≥ 50.
+  /// Light UI on colors with HSLuv lightness (rounded) ≥ 50.
   public var prefersLightScheme: Bool {
     hsluv.lightness.rounded() >= 50
   }
@@ -303,8 +303,8 @@ enum ColorOperation: Hashable, Sendable {
   }
 }
 
-/// Bounded, thread-safe memo table for per-appearance colour operations (2000
-/// entries). Dynamic colours are re-resolved on every draw, so this
+/// Bounded, thread-safe memo table for per-appearance color operations (2000
+/// entries). Dynamic colors are re-resolved on every draw, so this
 /// keeps HSLuv out of the render path. When full it is cleared (bounded, O(1) amortised).
 final class ColorOperationCache: Sendable {
   private struct Key: Hashable, Sendable {
@@ -343,14 +343,14 @@ final class ColorOperationCache: Sendable {
 // MARK: - NSColor resolution
 
 extension NSColor {
-  /// Colour built from theme maths: extended sRGB, as `NSColor(red:green:blue:alpha:)` builds it.
+  /// Color built from theme maths: extended sRGB, as `NSColor(red:green:blue:alpha:)` builds it.
   convenience init(themeRGBA c: RGBA) {
     self.init(red: c.r, green: c.g, blue: c.b, alpha: c.a)
   }
 
-  /// Components the theme maths sees for this colour in `appearance`: the raw components of the
+  /// Components the theme maths sees for this color in `appearance`: the raw components of the
   /// resolved `CGColor` (not converted to sRGB), exactly like the old
-  /// `NSColor(cgColor: cgColor).getRed(...)`. Greys expand to (w, w, w); other colour models are
+  /// `NSColor(cgColor: cgColor).getRed(...)`. Grays expand to (w, w, w); other color models are
   /// converted to sRGB.
   func themeRGBA(in appearance: NSAppearance) -> RGBA? {
     var cgColor: CGColor?
@@ -376,7 +376,7 @@ extension NSColor {
   }
 }
 
-// The theme colour maths on `NSColor` (docs/app-ui.md): dynamic providers and memoised operations. SwiftUI's
+// The theme color maths on `NSColor` (docs/app-ui.md): dynamic providers and memoised operations. SwiftUI's
 // `ColorScheme`, as a plain value with the same cases.
 
 /// A window's or a view's appearance (SwiftUI's `ColorScheme`, the app's own type).
@@ -394,10 +394,10 @@ public enum ColorScheme: Hashable, Sendable, CaseIterable {
 }
 
 extension NSColor {
-  /// A theme-maths colour (extended sRGB), public for the app's app module (`NSColor(themeRGBA:)` is DewCore's own).
+  /// A theme-maths color (extended sRGB), public for the app's app module (`NSColor(themeRGBA:)` is DewCore's own).
   public static func theme(_ rgba: RGBA) -> NSColor { NSColor(themeRGBA: rgba) }
 
-  /// A colour whose value is computed per appearance (`NSColor(name:dynamicProvider:)`).
+  /// A color whose value is computed per appearance (`NSColor(name:dynamicProvider:)`).
   public static func dynamic(_ provider: @escaping @Sendable (NSAppearance) -> NSColor) -> NSColor {
     NSColor(name: nil, dynamicProvider: provider)
   }
@@ -440,7 +440,7 @@ extension NSColor {
 
   public func isBasicallyMonochrome(for appearance: NSAppearance) -> Bool { rgba(for: appearance).isBasicallyMonochrome }
 
-  /// The colour scheme to use on this colour in `appearance`.
+  /// The color scheme to use on this color in `appearance`.
   public func preferredColorScheme(for appearance: NSAppearance) -> ColorScheme {
     rgba(for: appearance).prefersLightScheme ? .light : .dark
   }
@@ -485,7 +485,7 @@ extension NSColor {
   public var roundedToHPLuv: NSColor { applying { _ in .roundedToHPLuv } }
   public var monoChromeSafe: NSColor { applying { .monoChromeSafe(isDark: $0) } }
 
-  /// `matchHue(to:threshold:)` with both colours resolved in the same appearance.
+  /// `matchHue(to:threshold:)` with both colors resolved in the same appearance.
   public func matchHue(to other: NSColor, threshold: Double? = nil) -> NSColor {
     let source = self, target = other
     return .dynamic { appearance in
@@ -495,7 +495,7 @@ extension NSColor {
     }
   }
 
-  /// SwiftUI's `Color.opacity(_:)`: the same colour at `alpha` times its own alpha, per appearance.
+  /// SwiftUI's `Color.opacity(_:)`: the same color at `alpha` times its own alpha, per appearance.
   public func opacity(_ alpha: Double) -> NSColor {
     let source = self
     return .dynamic { appearance in
@@ -505,8 +505,8 @@ extension NSColor {
     }
   }
 
-  /// SwiftUI's `colorMultiply(_:)` on a view drawn in this colour: each component, alpha too, times `other`'s, both as
-  /// the appearance draws them. White × a colour is that colour; black × anything stays black.
+  /// SwiftUI's `colorMultiply(_:)` on a view drawn in this color: each component, alpha too, times `other`'s, both as
+  /// the appearance draws them. White × a color is that color; black × anything stays black.
   public func multiplied(by other: NSColor) -> NSColor {
     let source = self, tint = other
     return .dynamic { appearance in
@@ -522,9 +522,9 @@ extension NSColor {
     }
   }
 
-  /// This colour as `appearance` draws it (a `CGColor` for a layer, which doesn't follow the appearance by itself).
+  /// This color as `appearance` draws it (a `CGColor` for a layer, which doesn't follow the appearance by itself).
   ///
-  /// A colour outside sRGB (the brand's Display P3 swatches: raspberry, mandarin, fig, and the accents made from them)
+  /// A color outside sRGB (the brand's Display P3 swatches: raspberry, mandarin, fig, and the accents made from them)
   /// comes back as a `CGColor` made from its extended-sRGB components. Core Animation clamps an NSColor's own `cgColor`
   /// (and a Display P3 or `converted(to:)` one) to sRGB before blending it, while one made with
   /// `CGColor(colorSpace: extendedSRGB, components:)` blends unclamped: raspberry at 25 % on the light frame is red

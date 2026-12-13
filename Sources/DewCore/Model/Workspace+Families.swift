@@ -6,7 +6,7 @@ import Foundation
 /// index taken before the list changed lands wherever that index is now, maybe inside another page's subpages.
 extension Workspace {
   /// The last page of `tab`'s run: its last subpage in the list (not `excluding`, not one closed with Undo still
-  /// offered: it shows nowhere, and comes back by its neighbours), else itself.
+  /// offered: it shows nowhere, and comes back by its neighbors), else itself.
   public func runEnd(of tab: BrowserTab, excluding: BrowserTab? = nil) -> BrowserTab {
     tabs.last { $0.parent === tab && $0 !== excluding && !$0.liveState.pendingDeletion } ?? tab
   }
@@ -76,10 +76,10 @@ extension Workspace {
     place(tab, after: spot)
   }
 
-  /// Puts `tab` (back) in its place by its neighbours (`PageSpot`): under its parent or among its section's pages of
+  /// Puts `tab` (back) in its place by its neighbors (`PageSpot`): under its parent or among its section's pages of
   /// their own, right after the one that was above it, else right before the one below, else at the top of its section
   /// (with Classic sidebar on: first or last as it was).
-  /// Only neighbours still its siblings count (here, in its section, with the same parent). A subpage back as a page of
+  /// Only neighbors still its siblings count (here, in its section, with the same parent). A subpage back as a page of
   /// its own (its parent can't take it back) goes right after its parent's run, or where its parent was when that's gone.
   public func put(_ tab: BrowserTab, at spot: PageSpot) {
     let here: (BrowserTab) -> Bool = { $0 !== tab && $0.workspace === self && !$0.liveState.pendingDeletion }
@@ -99,7 +99,7 @@ extension Workspace {
     } else if let parent = tab.parent {
       place(tab, after: spot.first ? parent : runEnd(of: parent, excluding: tab))
     } else if PinnedSection.isEnabled {
-      // No neighbour left (or it was first): the top of its section, where a new page goes, not
+      // No neighbor left (or it was first): the top of its section, where a new page goes, not
       // above a pinned page or at the bottom. A page of a folder keeps its membership; normalize puts it back there.
       let block: (BrowserTab) -> Bool = { $0 === tab || $0.parent === tab }
       let at = CreateTabUseCase.sectionTopIndex(inSide: tab.displayInSideView, in: self, excluding: block)
@@ -115,7 +115,7 @@ extension Workspace {
   }
 }
 
-/// Where a page stands among its siblings, by its neighbours: its parent's subpages (in its section), or its section's
+/// Where a page stands among its siblings, by its neighbors: its parent's subpages (in its section), or its section's
 /// pages of their own. For putting it back later (`Workspace.put`), whatever changed in the list meanwhile.
 @MainActor
 public struct PageSpot {

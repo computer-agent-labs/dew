@@ -106,7 +106,7 @@ public struct WorkspaceGridPlan: Equatable, Sendable {
     cells = workspaces.enumerated().map { Cell(id: $1, column: $0 % perRow, row: $0 / perRow) }
   }
 
-  /// From one column's cell centre to the next's: the first and last columns' cells `edge` in from the sides.
+  /// From one column's cell center to the next's: the first and last columns' cells `edge` in from the sides.
   public func step(width: CGFloat) -> CGFloat {
     guard columns > 1 else { return width }
     return (width - 2 * Self.edge - Self.cell) / CGFloat(columns - 1)

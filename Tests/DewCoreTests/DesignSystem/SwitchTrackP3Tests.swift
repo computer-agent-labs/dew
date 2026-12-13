@@ -66,7 +66,7 @@ final class SwitchTrackP3Tests: XCTestCase {
     SwitchTrackP3.resolves = 0
     SwitchTrackP3.follow(t.toggle, tint: mandarin)
     let edge = try clipped(mandarin, NSAppearance(named: .aqua)!)
-    // A flip: AppKit sets the fill every frame on its way from grey to the clipped tint. The frames between stay
+    // A flip: AppKit sets the fill every frame on its way from gray to the clipped tint. The frames between stay
     // AppKit's.
     let srgb = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
     for step in 0..<30 {
@@ -125,7 +125,7 @@ final class SwitchTrackP3Tests: XCTestCase {
       SwitchTrackP3.follow(t.toggle, tint: tint)
       XCTAssertEqual(t.host.sublayers?.map(\.backgroundColor), before, "\(tint) stays as AppKit set it")
     }
-    // Followed, then the window goes inactive (no tint): AppKit's colours stay.
+    // Followed, then the window goes inactive (no tint): AppKit's colors stay.
     let t = try track(mandarin)
     SwitchTrackP3.follow(t.toggle, tint: mandarin)
     SwitchTrackP3.follow(t.toggle, tint: nil)

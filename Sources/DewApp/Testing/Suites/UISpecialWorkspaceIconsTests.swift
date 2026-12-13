@@ -41,7 +41,7 @@ extension UISuites {
         app.preferences.enableWorkspaceRow = rowWasOn
         app.workspaceRowSettingChanged()
       }
-      /// The title's icon (the pointer away, so it shows the icon, not the chevron): a 14 pt square at its centre, clear
+      /// The title's icon (the pointer away, so it shows the icon, not the chevron): a 14 pt square at its center, clear
       /// of the name beside it.
       @MainActor func titleIcon(_ ws: Workspace) async throws -> E2ERegion {
         app.pickWorkspace(ws)

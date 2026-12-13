@@ -1117,8 +1117,8 @@ final class CardLinkButton: NSView {
     let side: CGFloat = 15
     icon.frame = CGRect(x: 0, y: (bounds.height - side) / 2, width: side, height: side)
     // Its ink's middle on the middle of the words' capitals, half the cap height above their baseline (design rule S6),
-    // where centring its box on the button put it more than a point low: the words draw at the top of their frame. The
-    // box shrinks a taller picture to fit and centres it, so the ink's middle is found in the picture as it's shown.
+    // where centering its box on the button put it more than a point low: the words draw at the top of their frame. The
+    // box shrinks a taller picture to fit and centers it, so the ink's middle is found in the picture as it's shown.
     guard let symbol, let picture = icon.image, picture.size.height > 0, let font = words.font,
           let ink = SymbolImages.inkMiddle(symbol, pointSize: 11.5, inPictureOfHeight: picture.size.height,
                                            appearance: effectiveAppearance) else { return }
@@ -1178,7 +1178,7 @@ final class CardMenuButton: StandardButton {
   override func layout() { super.layout(); content.frame = bounds }
 }
 
-/// The card's divider: a 1 pt line in the separator colour.
+/// The card's divider: a 1 pt line in the separator color.
 @MainActor
 final class Hairline: NSView {
   override init(frame: NSRect) {

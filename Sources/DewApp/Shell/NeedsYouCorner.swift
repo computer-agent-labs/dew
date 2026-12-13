@@ -10,7 +10,7 @@ import DewCore
 // through them.
 
 /// A window's corner layer: the column for this window's host, placed in the shell's geometry as the root works it
-/// out, and given way when something centred is up. Made on demand
+/// out, and given way when something centered is up. Made on demand
 /// (`MainWindowController.ensureOverlayLayer(.corner)`), in the root.
 @MainActor
 final class NeedsYouLayer: NSView {
@@ -64,7 +64,7 @@ final class NeedsYouLayer: NSView {
     let needsYou = app.services.needsYou
     return Inputs(area: NeedsYouPlacement.column(window: size, topBar: geometry.topBar, pages: pages),
                   avoiding: ToastPlacement.areas(Array(app.toastAvoids.values)),
-                  // A centred card, the command bar's modals, the sign-in card or setup: the corner gives way.
+                  // A centered card, the command bar's modals, the sign-in card or setup: the corner gives way.
                   yields: needsYou.yields(needsYou.host(of: app)))
   }
 
@@ -187,7 +187,7 @@ final class NeedsYouColumn: NSView {
     needsLayout = true
   }
 
-  /// Whether something centred is up (nothing shows): the cards worked out again (never from a layout pass).
+  /// Whether something centered is up (nothing shows): the cards worked out again (never from a layout pass).
   func set(yields: Bool) {
     guard yields != self.yields else { return }
     self.yields = yields
@@ -205,7 +205,7 @@ final class NeedsYouColumn: NSView {
 
   private func items() -> [Item] {
     // Read whether or not it yields: the column's observation tracks what this reads, and a pass that read nothing
-    // (given way to a centred card) would leave it watching nothing once the centred card went.
+    // (given way to a centered card) would leave it watching nothing once the centered card went.
     let pages = (presenter?.corner ?? []).reversed().map { Item(id: CornerCards.pageGuardID($0), page: $0) }
     let all = pages + needsYou.cards(for: host).map { Item(id: $0.id, entry: $0) }
     return yields ? [] : all

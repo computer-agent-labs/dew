@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import WebKit
 
-/// One WebKit page (`WebKitBrowserEngine`) behind Dew's `BrowserHandle`: a `WKWebView` in a view of the page's colour.
+/// One WebKit page (`WebKitBrowserEngine`) behind Dew's `BrowserHandle`: a `WKWebView` in a view of the page's color.
 /// Loading, history and state come from WebKit's own properties; navigation policy (with the request's method and body),
 /// popups (WebKit's configuration, so `window.opener` holds), dialogs and the media watcher (`WebKitPageScripts`) go to
 /// the delegate as a Chromium page's do, and so do its prompts (`WebKitPrompts.swift`: location, camera, microphone,
@@ -12,7 +12,7 @@ import WebKit
 /// itself). Downloads save as Chromium's (`WebKitDownloadPolicy`, `WebKitDownload`). A site's notifications go through
 /// Dew (`WebKitNotifications`). DevTools, view source and printing
 /// do nothing, and the page can't be freed in place: `capabilities` says so. No snapshot is taken while it shows
-/// protected video. The web view stays transparent until its first document has drawn (`painted`), so the page's colour
+/// protected video. The web view stays transparent until its first document has drawn (`painted`), so the page's color
 /// shows until then, never a white frame (transparent, not hidden: WebKit runs no animation frames for a hidden view,
 /// so the paint check could never see one).
 @MainActor
@@ -84,7 +84,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     web.autoresizingMask = [.width, .height]
     // `underPageBackgroundColor` is never set: WebKit derives it from each document (its root's or body's background,
     // a `color-scheme: dark` page's dark canvas, else white) and reports it here. Setting it pins it for the view's
-    // life: every later page would report (and bounce over) that colour, and pages that paint no background show it.
+    // life: every later page would report (and bounce over) that color, and pages that paint no background show it.
     web.allowsBackForwardNavigationGestures = true
     web.allowsMagnification = true
     web.alphaValue = 0
@@ -154,7 +154,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     delegate?.browserDidUpdateState(self, changed: fields)
   }
 
-  /// What shows behind the web view where it hasn't drawn (before its first draw, a resize strip): the page's colour as
+  /// What shows behind the web view where it hasn't drawn (before its first draw, a resize strip): the page's color as
   /// WebKit reports it, else white, as a Chromium page's host follows its canvas (`DewBrowser.updateHostBackground`).
   /// Not behind `set`'s equal-state check: a refresh with no change still brings the layer up to date. A view's own
   /// layer: no implicit animation.
@@ -170,7 +170,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
 
   /// What the page is asked for (`prefers-color-scheme`, its form controls and dark canvas). `.system` is the Mac's
   /// own Light / Dark (the app's appearance, followed by `WebKitBrowserEngine`), never the window's: in Magic the window
-  /// takes the page's colour, so an inherited appearance asked the next pages for dark after a dark one on a light Mac,
+  /// takes the page's color, so an inherited appearance asked the next pages for dark after a dark one on a light Mac,
   /// and a page that half supports dark drew its dark background under light-mode text. Chromium follows the Mac too.
   func applyColorScheme(_ scheme: BrowserColorScheme) {
     switch scheme {
@@ -650,7 +650,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   static func loadError(_ error: Error, url: URL?, isPost: Bool) -> LoadError? {
     let e = error as NSError
     if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return nil }
-    // "Frame load interrupted" (a navigation the policy cancelled or handed to the app) and a plug-in's handling.
+    // "Frame load interrupted" (a navigation the policy canceled or handed to the app) and a plug-in's handling.
     if e.domain == "WebKitErrorDomain", [102, 204].contains(e.code) { return nil }
     let net: (Int, String)
     switch (e.domain, e.code) {
@@ -948,7 +948,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     provisional = false
     var s = state
-    // The first document stays hidden (the page's colour shows) until it drew; an engine switch keeps the old page
+    // The first document stays hidden (the page's color shows) until it drew; an engine switch keeps the old page
     // on screen until then.
     s.awaitsFirstDraw = !painted
     certificateWarningURL = nil
@@ -1162,7 +1162,7 @@ final class WebKitPageContainer: NSView {
 final class DewWebView: WKWebView {
   weak var page: WebKitBrowserHandle?
   /// It shows (`WebKitBrowserHandle.showWhenPainted`). Until then, transparent, it takes no click, no keyboard and no
-  /// accessibility query: what shows is its colour, or the page an engine switch is leaving.
+  /// accessibility query: what shows is its color, or the page an engine switch is leaving.
   var revealed = false
 
   override func hitTest(_ point: NSPoint) -> NSView? { revealed ? super.hitTest(point) : nil }

@@ -6,7 +6,7 @@ import DewCore
 
 /// `E2EShellDriving` over AppState. Registered by the runner when no other shell
 /// driver is registered. It READS model state/geometry and, for setup only, calls the same `BrowserActions` the
-/// commands use; everything a test verifies as user behaviour is driven with posted NSEvents.
+/// commands use; everything a test verifies as user behavior is driven with posted NSEvents.
 @MainActor
 final class E2EShellAdapter: E2EShellDriving {
   private weak var delegate: AppDelegate?

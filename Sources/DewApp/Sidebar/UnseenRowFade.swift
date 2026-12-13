@@ -1,9 +1,9 @@
 import AppKit
 import DewCore
 
-/// A page row's icon greys over half a second when its page is freed (and colours again when it loads).
+/// A page row's icon grays over half a second when its page is freed (and colors again when it loads).
 /// Pages are mostly freed while no one looks (the 60 s suspension pass and the memory budget's relief run while Dew is
-/// hidden, minimised or covered); then the row takes its new look at once (`TabRow.layoutFaviconLook`). With a Dew
+/// hidden, minimized or covered); then the row takes its new look at once (`TabRow.layoutFaviconLook`). With a Dew
 /// window on screen, or Dew in front, the fade plays. `DEW_UNSEEN_ROW_FADE_OLD=1` (or `true`, `yes`): the
 /// fade always plays. The title takes its loaded look at once already, so only the icon's fade is gated.
 @MainActor
@@ -16,7 +16,7 @@ enum UnseenRowFade {
     old || TestLaunch.isBackground || NSApplication.shared.isActive || NSApplication.shared.occlusionState.contains(.visible)
   }
 
-  /// Tests (`UIUnseenRowFadeTests.swift`): a page row's icon taking a new look (greyed or coloured), and the fade
+  /// Tests (`UIUnseenRowFadeTests.swift`): a page row's icon taking a new look (grayed or colored), and the fade
   /// Core Animation got for it: the length of the opacity motion added to the icon's layer, nil when it took the look at
   /// once. A row's first look (a fresh row) isn't one.
   struct IconLook {

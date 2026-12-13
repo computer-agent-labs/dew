@@ -95,7 +95,7 @@ public enum AppScopes {
     return app(forNormalizedHost: host)
   }
 
-  /// Whether `app(for:)` inspects the URL path for this normalised host (keep in sync with `app(for:)`).
+  /// Whether `app(for:)` inspects the URL path for this normalized host (keep in sync with `app(for:)`).
   static func usesPath(forNormalizedHost host: String) -> Bool {
     host == "docs.google.com" || host == "icloud.com"
   }

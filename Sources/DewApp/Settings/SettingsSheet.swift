@@ -29,7 +29,7 @@ struct SettingsSheet {
   let kind: Kind
   /// This presentation of the sheet (another of the same `id` is another token).
   let token = UUID()
-  /// A grey line under the title: what the sheet is for (it was each sub-page's intro line).
+  /// A gray line under the title: what the sheet is for (it was each sub-page's intro line).
   var subtitle: String?
   /// The sub-page it shows, for `dew ui state` (`ModalCenter.shownPreferencesCategory`).
   var category: PreferencesCategory?
@@ -116,7 +116,7 @@ enum LinkRulesCopy {
   }
 }
 
-/// A panel sheet (`SettingsPanelSheet`): the title (15 pt semibold) and its grey subtitle (12 pt), ✕ on the cards' right
+/// A panel sheet (`SettingsPanelSheet`): the title (15 pt semibold) and its gray subtitle (12 pt), ✕ on the cards' right
 /// edge, the content 20 pt in, the footer at the bottom 12 pt under it, 20 pt from the sheet's edge; on Settings' glass
 /// with its outline, a primary 12 % edge and a soft shadow (black 25 %, 24 pt, 10 pt down).
 @MainActor
@@ -271,7 +271,7 @@ final class SettingsPanelSheet: NSView {
 
 /// Settings' layer while a sheet is up (`PreferencesModalView.sheetLayer`): Settings under it as a still, blurred
 /// `blurRadius` and dimmed 12 %, clipped to Settings' corners; a click on the dim goes to the sheet (`sheetClickOut`);
-/// the sheet centred. The still is sharp, and Core Animation blurs it (`filters.blur.inputRadius`), so the blur comes
+/// the sheet centered. The still is sharp, and Core Animation blurs it (`filters.blur.inputRadius`), so the blur comes
 /// in and goes on the same curve as the dim and the sheet: one motion, never a sharp and a blurred copy of Settings
 /// at once. Without Core Animation's filters, the still is blurred once (Core Image) and fades in and out instead.
 ///
@@ -339,7 +339,7 @@ final class SettingsSheetLayer: NSView {
 
   /// Only the dim and the sheet take clicks, never the layer itself. A closing layer (the sheet, the dim and the blur
   /// easing off together) lets a click through to Settings, which must take the next click (ui/settings "Keep locked
-  /// pages on top…": the switch clicked right after Esc cancelled the question asked nothing).
+  /// pages on top…": the switch clicked right after Esc canceled the question asked nothing).
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard !closing else { return nil }
     let hit = super.hitTest(point)

@@ -70,7 +70,7 @@ extension WindowServerCapture {
     return fn(flipped, onScreenOnly, 0, bestResolution)?.takeRetainedValue()
   }
 
-  /// Pixel at the centre of `view`'s rect `rectInView` (view coordinates), from a capture of the view's window.
+  /// Pixel at the center of `view`'s rect `rectInView` (view coordinates), from a capture of the view's window.
   static func pixel(in view: NSView, at pointInView: NSPoint, image: CGImage? = nil) -> Pixel? {
     guard let window = view.window, let img = image ?? windowImage(window) else { return nil }
     let inWindow = view.convert(pointInView, to: nil)

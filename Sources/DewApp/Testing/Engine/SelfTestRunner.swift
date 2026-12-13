@@ -353,7 +353,7 @@ final class SelfTestRunner {
 extension SelfTestRunner {
   /// Records (wall-clock seconds) that a check is about to crash a renderer on purpose. check-crash-reports.py accepts
   /// renderer crash reports near these marks as intentional even when the framework is stripped and the report has no
-  /// symbols to recognise the crash by.
+  /// symbols to recognize the crash by.
   func noteIntentionalRendererCrash() {
     let url = output.appendingPathComponent("intentional-renderer-crashes.txt")
     let line = String(format: "%.3f\n", Date().timeIntervalSince1970)

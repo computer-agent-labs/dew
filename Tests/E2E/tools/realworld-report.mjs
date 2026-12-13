@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Summarises `scripts/run-perf.sh --realworld` (perf-rw-seed → perf-realworld → perf-realworld-web launches per run)
+// Summarizes `scripts/run-perf.sh --realworld` (perf-rw-seed → perf-realworld → perf-realworld-web launches per run)
 // into <out>.json + <out>.md: profile, launch, sidebar, workspace switching, command bar, footprint per process class,
 // heavy web apps (per-site load/FCP/LCP table + the URLs used), switching, scrolling, CPU, churn, suspension.
 // Across runs: single values → median (min/max); sampled metrics → median of per-run p50, max of per-run p95.

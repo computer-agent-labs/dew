@@ -57,7 +57,7 @@ public final class FaviconLoader {
     case image(NSImage, fromDisk: Bool)
     case failed(FaviconFetch.Retry)
     /// Google's fallback service answered 404 (its "unknown site" globe): no icon, final (`.failed(.never)` otherwise).
-    /// Apart from other final failures (a cancelled request, a 200 that isn't an image) only for `image(for:)`'s
+    /// Apart from other final failures (a canceled request, a 200 that isn't an image) only for `image(for:)`'s
     /// `googleMisses`.
     case unknownToGoogle
     /// A final miss remembered on disk (`Entry.remembersMiss`): no icon, final, nothing asked.

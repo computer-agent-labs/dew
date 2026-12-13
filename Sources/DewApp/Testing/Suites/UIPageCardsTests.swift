@@ -363,7 +363,7 @@ extension UISuites {
 
       // A page blocked in alert() can't lay out until it's answered, and then laid out
       // first at the size it was given meanwhile (the grown pane's, the whole give-back long). It keeps its size while the
-      // card is up and the pane moves back, the pane past it filled with the colour its view shows where it hasn't drawn.
+      // card is up and the pane moves back, the pane past it filled with the color its view shows where it hasn't drawn.
       try await ctx.step("an alert grows it to fit, the page kept at its size and the pane past it filled; answered, it lays out at no other width; closed, the person's width is back") {
         // From a page that has fitted its narrowest pane (its settle pass), not one still on its way there: its view at the
         // pane's width and still across two reads, and the page itself laid out there (`innerWidth`). Under load the
@@ -401,7 +401,7 @@ extension UISuites {
         let stillWithin: CGFloat = 1.5
         @MainActor func still(_ xs: [CGFloat]) -> Bool { (xs.max() ?? 0) - (xs.min() ?? 0) <= stillWithin }
         // In a recording the side card's shadow, set where the card would rest, lay over the main card as a
-        // grey line until the divider got there. It waits out the move now and is back once the card has landed.
+        // gray line until the divider got there. It waits out the move now and is back once the card has landed.
         if grow.shadow.contains(where: { $0 >= 0 }) {
           ctx.expect((grow.shadow.min() ?? 1) < 0.05, "the side card's shadow is hidden while the pane grows", "\(grow.shadow.min() ?? -1)")
           ctx.expect(sideShadowOpacity() == 1, "the side card's shadow is back once it has landed", "\(sideShadowOpacity())")

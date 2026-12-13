@@ -5,11 +5,11 @@ import QuartzCore
 /// `CAFilter`; Dew already edits an NSVisualEffectView's backdrop filters, CommandSurfaces.swift).
 ///
 /// Starting values come from Apple's `glassBackground` as SwiftUI sets it on macOS 27.0.1 (probe): blur radius 5
-/// at half resolution; the face colour matrix white 0.96 / black 0.4 / saturation 1.2 with a white 20 % fill in light
+/// at half resolution; the face color matrix white 0.96 / black 0.4 / saturation 1.2 with a white 20 % fill in light
 /// glass, white 1.125 / black 0.08 / saturation 1.3 and a luma cap of 0.35 in dark glass. They are hints for our own
-/// chain, not its parameters: the fit against system glass (step edge, colour patches) sets the numbers below.
+/// chain, not its parameters: the fit against system glass (step edge, color patches) sets the numbers below.
 enum MaxGlassRecipe {
-  /// Whether this macOS has the private classes; without them every glass draws our flat colour (`drawsFlat`), never
+  /// Whether this macOS has the private classes; without them every glass draws our flat color (`drawsFlat`), never
   /// Apple's glass. The lab's `unsupported` test switch forces it off, for the fallback's proof (the product reads no
   /// switch: `MaxGlass.tests` is empty there).
   static let isSupported: Bool = {
@@ -23,14 +23,14 @@ enum MaxGlassRecipe {
     return ok
   }()
 
-  /// Our flat colour (`reducedFill`) in place of every glass: with Reduce Transparency on, or on a macOS without the
+  /// Our flat color (`reducedFill`) in place of every glass: with Reduce Transparency on, or on a macOS without the
   /// private classes (`isSupported`). Never Apple's glass, never an empty window.
   static var drawsFlat: Bool { drawsFlat(reduceTransparency: MaxGlass.reducesTransparency, supported: isSupported) }
   static func drawsFlat(reduceTransparency: Bool, supported: Bool) -> Bool { reduceTransparency || !supported }
 
   // MARK: The fitted values
 
-  /// One appearance's glass: a gaussian blur, a colour matrix (each output channel = r, g, b weights + bias), then a
+  /// One appearance's glass: a gaussian blur, a color matrix (each output channel = r, g, b weights + bias), then a
   /// curve per channel (`curves`: a cubic Bézier through 4 values at 0, ⅓, ⅔ and 1, decoded on the test Mac), in the
   /// gamma-encoded values Core Animation filters work in. Fitted against Apple's glass over a 136-colour test pattern
   /// (look-fit runs 2 and 4, a test Mac, macOS 27.0): error after Dew's fill at most 3.4 (light) and
@@ -41,8 +41,8 @@ enum MaxGlassRecipe {
     var matrix: [[Double]]
     var curves: [[Double]]
   }
-  /// The face for a look (`MaxGlassKeyLook`): run 4's (a colour rig, 15 Nov: fitted on Apple's glass over
-  /// flat colours, one colour behind the whole frame panel, key and non-key, `MaxGlassColour.Run4`), or the ones
+  /// The face for a look (`MaxGlassKeyLook`): run 4's (a color rig, 15 Nov: fitted on Apple's glass over
+  /// flat colors, one color behind the whole frame panel, key and non-key, `MaxGlassColour.Run4`), or the ones
   /// before it with `--dew-glass-test=oldcolour` (one face per appearance, the same key or not).
   static func face(dark: Bool, key: Bool, _ set: MaxGlassColour.Constants = MaxGlassColour.constants) -> Face {
     switch (set.maps, dark, key) {
@@ -60,7 +60,7 @@ enum MaxGlassRecipe {
     }
   }
 
-  /// Run 4's first fit (`c1`), exact on flat colours: only the light key look differs from `Run4`'s.
+  /// Run 4's first fit (`c1`), exact on flat colors: only the light key look differs from `Run4`'s.
   enum Run4Exact {
     static let lightKeyFace = Face(blurRadius: MaxGlassColour.lightBlur,
                              matrix: [[0.57008, -0.6323, -0.00337, 0.56677],
@@ -95,7 +95,7 @@ enum MaxGlassRecipe {
                                       [0.02903, 0.36636, 0.70316, 0.99913],
                                       [0.00782, 0.26715, 0.66151, 0.99991]])
     static let lightNonKeyAfter: [[Double]]? = nil
-    /// Dark, key: the face from before run 4. Matrix and curves alone can't follow Apple's dark glass over flat colours
+    /// Dark, key: the face from before run 4. Matrix and curves alone can't follow Apple's dark glass over flat colors
     /// better (30 of 255 at best, as before); a matrix after the curves would (9), but that is a stage more, every
     /// frame.
     static let darkKeyFace = Before.darkFace
@@ -133,14 +133,14 @@ enum MaxGlassRecipe {
                                        [0.09017, 0.17044, 0.7419, 1]])
     static let nonKeyDarkSaturationLive = 1.055
   }
-  /// With Reduce Transparency, or where our glass can't draw (`drawsFlat`): no backdrop, this solid colour in its place.
+  /// With Reduce Transparency, or where our glass can't draw (`drawsFlat`): no backdrop, this solid color in its place.
   static func reducedFill(dark: Bool) -> CGColor { dark ? CGColor(gray: 0.17, alpha: 1) : CGColor(gray: 0.93, alpha: 1) }
 
   /// With Increase Contrast (System Settings › Accessibility › Display), what our glass adds, as Apple's glass does by
-  /// itself: a veil of Reduce Transparency's colour over the glass, under the surface's own fill, so little of what's
-  /// behind shows and text on the glass keeps its contrast; and a 1 pt edge in a contrasting colour round it, over the
-  /// fill (dark grey in light glass, light grey in dark). With Reduce Transparency too the glass is already that flat
-  /// colour: the edge alone. None without Increase Contrast. Applied by `MaxGlassModifier`, live (`MaxGlassDisplay`).
+  /// itself: a veil of Reduce Transparency's color over the glass, under the surface's own fill, so little of what's
+  /// behind shows and text on the glass keeps its contrast; and a 1 pt edge in a contrasting color round it, over the
+  /// fill (dark gray in light glass, light gray in dark). With Reduce Transparency too the glass is already that flat
+  /// color: the edge alone. None without Increase Contrast. Applied by `MaxGlassModifier`, live (`MaxGlassDisplay`).
   struct Contrast: Equatable {
     /// Over the glass, under the fill; nil when the glass is flat already (Reduce Transparency).
     var veil: CGColor?
@@ -148,7 +148,7 @@ enum MaxGlassRecipe {
     var edgeAlpha: CGFloat
     var edgeWidth: CGFloat = 1
   }
-  /// How much of the veil's colour covers the glass: under Dew's 65 % light / 85 % dark fill, 10 % / 4.5 % of the backdrop
+  /// How much of the veil's color covers the glass: under Dew's 65 % light / 85 % dark fill, 10 % / 4.5 % of the backdrop
   /// is left showing (35 % / 15 % without it).
   static let contrastVeilAlpha: CGFloat = 0.7
 
@@ -187,7 +187,7 @@ enum MaxGlassRecipe {
     backdrop.setValue(enabled, forKey: "enabled")
   }
 
-  /// The colour matrix after the curves, if any (one stage fewer without). Before run 4: the light frame-size lift in a
+  /// The color matrix after the curves, if any (one stage fewer without). Before run 4: the light frame-size lift in a
   /// key window, the dark saturation step in a window that isn't key. Run 4: the same stages, a full matrix in each (light key, dark non-key), none in the
   /// others.
   static func afterCurves(dark: Bool, key: Bool, _ set: MaxGlassColour.Constants = MaxGlassColour.constants) -> [[Double]]? {
@@ -284,7 +284,7 @@ enum MaxGlassRecipe {
                              after: afterCurves(dark: dark, key: key))
   }
 
-  /// A gaussian (edges normalised), a colour matrix, a curve per channel, then a colour matrix after it if any.
+  /// A gaussian (edges normalized), a color matrix, a curve per channel, then a color matrix after it if any.
   private static func chain(blurRadius: Double, matrix: [[Double]], curves: [[Double]], after: [[Double]]?) -> [NSObject] {
     var filters: [NSObject] = []
     if let blur = filter("gaussianBlur") {
@@ -382,7 +382,7 @@ enum MaxGlassKeyLook {
 /// The 1 px line round Apple's small glass (compared 2026-11-16, Apple's Liquid Glass on a tooltip, a
 /// page's hover card and a folder peek, light and dark, measured on the captures at 2×): one device pixel, on the first
 /// pixel past our glass's edge, darker than the page in light (sides 184-191 over a 246-249 white page, 163-164 over a
-/// 191-199 grey; top and bottom lighter, 204-232) and lighter than the backdrop over a dark one in dark (61 over 25, our
+/// 191-199 gray; top and bottom lighter, 204-232) and lighter than the backdrop over a dark one in dark (61 over 25, our
 /// fill 37). Ours had none, so over a white page a tooltip's edge all but vanished (245 against 247 inside).
 ///
 /// Ours (`MaxGlassRimOverlay`) is a one device pixel line (1 pt at 1×, 0.5 pt at 2×) on the glass's own edge pixel, over the fill (drawn once, no per-frame
@@ -398,7 +398,7 @@ enum MaxGlassRim {
   static let lightAlpha: CGFloat = 0.25
   static let darkAlpha: CGFloat = 0.14
 
-  /// The line's colour: black in light glass, white in dark.
+  /// The line's color: black in light glass, white in dark.
   static func colour(dark: Bool) -> (white: CGFloat, alpha: CGFloat) { dark ? (1, darkAlpha) : (0, lightAlpha) }
 
   /// Drawn on our own glass: always in the product. In the lab, not on Apple's (`system`, or ⌃⌥⌘G's `apple`), which

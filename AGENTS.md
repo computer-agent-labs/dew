@@ -38,7 +38,7 @@ or button.
 
 ## Unit tests
 
-- Test behaviour that can break: state, routing, saves, migrations, sync, sign-ins, privacy, formats and races, and
+- Test behavior that can break: state, routing, saves, migrations, sync, sign-ins, privacy, formats and races, and
   what a bug fix changed.
 - Extend before you add: put a row or an assertion in the test or table that already covers the area.
 - Test at the lowest layer that fails without your change.

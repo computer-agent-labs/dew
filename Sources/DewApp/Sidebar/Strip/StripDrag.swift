@@ -126,7 +126,7 @@ final class StripDrag {
   /// The existing `TabDragSession` passed from `DragController` for an external (title) drag, cleared on reset.
   @ObservationIgnored private(set) var externalSession: TabDragSession?
   @ObservationIgnored private var favoriteFits = true
-  /// Cancelled drags so far: a press that started before one doesn't start another (`StripPills.pressDragged`); a new
+  /// Canceled drags so far: a press that started before one doesn't start another (`StripPills.pressDragged`); a new
   /// press does.
   @ObservationIgnored private(set) var cancels = 0
   /// The Pinned section's "Drop here to pin" at its end (`StripPills`' pin cell, the column's `PinDropArea`), in the
@@ -366,7 +366,7 @@ final class StripDrag {
         what = .page(side)
         sideHalf = true
       }
-      // Shrunk to its icon (`carriedWidth`), centred under the pointer at the height it was pressed.
+      // Shrunk to its icon (`carriedWidth`), centered under the pointer at the height it was pressed.
       let width = Self.carriedWidth(what, sideHalf: sideHalf)
       liftGeneration &+= 1
       activeLiftID = liftGeneration
@@ -795,7 +795,7 @@ final class StripDrag {
                            in workspace: Workspace, drawer: SidebarStripItem?, library: BrowserLibrary) {
     placement = nil
     let page = !session.movesGroup && !session.leavesPair && lifted?.sideHalf == false ? session.draggingTab : nil
-    // Keep the pickup's neighbour live, with the pages frozen at lift (2026-12-07).
+    // Keep the pickup's neighbor live, with the pages frozen at lift (2026-12-07).
     if let page, page.workspace === workspace, !session.leavesFolder { StripListCarry.rehome(session, page: page) }
     if row == .drawer, let frame = lifted?.homeFrame, !workspace.isAgents, !session.movesGroup {
       let folder = session.draggingTab.flatMap(FolderLayout.folder(of:))

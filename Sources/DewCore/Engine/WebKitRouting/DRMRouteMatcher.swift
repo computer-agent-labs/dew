@@ -35,7 +35,7 @@ public struct DRMRouteMatch: Sendable, Equatable {
 /// feature on. A lookup is at most L+1 hash probes (L: the most labels in any rule host) and, per hit, a few prefix
 /// compares; its cost doesn't depend on the list's size. Nothing is fetched at runtime.
 ///
-/// Normalising: only http and https; the host lowercased, as IDNA ASCII, without a trailing dot; a non-default port never
+/// Normalizing: only http and https; the host lowercased, as IDNA ASCII, without a trailing dot; a non-default port never
 /// matches; the path as encoded (`/` when empty); query and fragment ignored (a fragment change is no request).
 public final class DRMRouteMatcher: Sendable {
   private struct Entry: Sendable {

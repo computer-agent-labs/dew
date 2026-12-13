@@ -269,7 +269,7 @@ final class WorkspaceDripGeometryTests: XCTestCase {
         for y in stride(from: box.minY, through: box.maxY, by: 1) {
           let p = CGPoint(x: x, y: y)
           let inShape = shape.contains(p, using: .winding)
-          // Within half a point of an edge (straight and diagonal neighbours) is the anti-aliased rim either way.
+          // Within half a point of an edge (straight and diagonal neighbors) is the anti-aliased rim either way.
           let rim = [(-0.5, 0.0), (0.5, 0.0), (0.0, -0.5), (0.0, 0.5), (-0.36, -0.36), (0.36, -0.36), (-0.36, 0.36), (0.36, 0.36)]
             .map { CGPoint(x: x + $0.0, y: y + $0.1) }
           guard rim.allSatisfy({ shape.contains($0, using: .winding) == inShape }) else { continue }

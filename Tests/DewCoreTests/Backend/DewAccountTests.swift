@@ -407,7 +407,7 @@ final class DewAccountTests: XCTestCase {
     XCTAssertEqual(a.signInStep, .failed("An account with this email already exists. Sign in with email, then connect this provider."),
                    "the server's words, when it has some")
     a.reportSignInFailure(DewAPIError.invalidInput("Google sign-in was canceled."))
-    XCTAssertEqual(a.signInStep, .idle, "cancelling isn't a failure")
+    XCTAssertEqual(a.signInStep, .idle, "canceling isn't a failure")
   }
 
   func testSigningInAsSomeoneElseEndsThePreviousSession() async {

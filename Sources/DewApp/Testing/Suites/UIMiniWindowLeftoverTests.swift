@@ -189,7 +189,7 @@ extension UISuites {
 
       // Another's sign-in pop-up, "dd" typed in its field, the window closed with the close light (the pop-up goes to the
       // main window with its page, and is closed there).
-      // Its page's alert answered with Return, a mailto link's "Open <app>?" cancelled with Esc, then its sign-in pop-up:
+      // Its page's alert answered with Return, a mailto link's "Open <app>?" canceled with Esc, then its sign-in pop-up:
       // the alert and mailto steps are part of the sequence that reproduced on macOS 27 (whether it needs them wasn't
       // measured); the mailto step runs only where a mail handler is set.
       let (second, two) = try await openLink("/dialogs/index.html")

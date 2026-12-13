@@ -9,7 +9,7 @@ import XCTest
 /// active layout.
 ///
 /// The convention (Chrome on Mac): a shortcut follows the character the layout prints on the key, not
-/// the key's US position. ⌘T on Dvorak is the key labelled T; ⌘Q on AZERTY is the key labelled Q. ⌘ alone + a number-row
+/// the key's US position. ⌘T on Dvorak is the key labeled T; ⌘Q on AZERTY is the key labeled Q. ⌘ alone + a number-row
 /// key is its digit by key code (but on Dvorak – Left / Right Hand). Dvorak – QWERTY ⌘ types Dvorak but has QWERTY under
 /// ⌘. Non-Latin layouts (Russian, Greek, Hebrew, Korean…) use their Latin ⌘ table.
 @MainActor
@@ -207,7 +207,7 @@ final class KeyboardLayoutTests: XCTestCase {
     }
   }
 
-  /// Classic: ⌘ + the key labelled W is Done (reserved), ⌘ + the key labelled , is Preferences once the page passes.
+  /// Classic: ⌘ + the key labeled W is Done (reserved), ⌘ + the key labeled , is Preferences once the page passes.
   func testDvorakCommandWAndCommaInClassic() throws {
     let dvorak = try rig("com.apple.keylayout.Dvorak", mode: .classic)
     XCTAssertEqual(press(dvorak, "w", .command)?.before, .consume)
@@ -232,7 +232,7 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertNotEqual(press(fresh, keyCode: USKeyLayout.keyCode(for: "d")!, []).command, .doneMainPage)
   }
 
-  /// ⌘Q holds to quit on the key labelled Q; letting go of that key (⌘ already up, it types another letter then) ends
+  /// ⌘Q holds to quit on the key labeled Q; letting go of that key (⌘ already up, it types another letter then) ends
   /// the hold.
   func testCommandQOnAZERTYAndItsRelease() async throws {
     let french = try rig("com.apple.keylayout.French")
@@ -289,7 +289,7 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertEqual(back.command, .goBackInActive, "⌘[")
   }
 
-  /// QWERTZ: ⌘Z and ⌘Y are the keys labelled Z and Y (swapped from US).
+  /// QWERTZ: ⌘Z and ⌘Y are the keys labeled Z and Y (swapped from US).
   func testGermanZAndYFollowTheLabels() throws {
     let german = try rig("com.apple.keylayout.German")
     let y = try XCTUnwrap(key(german, "y", .command))
@@ -339,7 +339,7 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertEqual(press(try rig("com.apple.keylayout.French-PC"), keyCode: 22, .command).command, .goToWorkspace(5), "⌘ + the 6 key is ⌘6")
     XCTAssertEqual(pc.env.shortcuts.displayShortcut(for: .zoomOut)?.glyphDescription, "⌘)")
 
-    // A layout printing the character keeps its key: Dvorak's ⌘[ is the key labelled [.
+    // A layout printing the character keeps its key: Dvorak's ⌘[ is the key labeled [.
     XCTAssertEqual(press(try rig("com.apple.keylayout.Dvorak", mode: .classic), "[", .command)?.command, .goBackInActive)
     XCTAssertEqual(try rig("com.apple.keylayout.US").env.shortcuts.displayShortcut(for: .goBackInActive)?.glyphDescription, "⌘[")
   }
@@ -558,7 +558,7 @@ final class KeyboardLayoutTests: XCTestCase {
   }
 
   /// "Search from anywhere" is a system hot key, registered by key code: the key printing its character on the active
-  /// layout, as inside Dew (⌥⌘N is the key labelled N on Dvorak).
+  /// layout, as inside Dew (⌥⌘N is the key labeled N on Dvorak).
   func testSystemHotKeysAreOnTheKeyPrintingTheirCharacter() throws {
     let optionCommandN = Shortcut("n", [.command, .option])
     func code(_ id: String, _ shortcut: Shortcut) throws -> UInt16? { try layout(id).keyCode(for: shortcut) }
@@ -618,7 +618,7 @@ final class KeyboardLayoutTests: XCTestCase {
     }
   }
 
-  /// Recording a shortcut records the key's label: on Dvorak the key labelled U, on AZERTY's "&" key ⌘1.
+  /// Recording a shortcut records the key's label: on Dvorak the key labeled U, on AZERTY's "&" key ⌘1.
   func testRecordingRecordsTheLabel() throws {
     let dvorak = try rig("com.apple.keylayout.Dvorak")
     dvorak.env.keyboard.recording = (.renameMainPage, nil)

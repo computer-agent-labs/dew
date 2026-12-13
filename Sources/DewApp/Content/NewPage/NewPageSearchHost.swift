@@ -23,10 +23,10 @@ import DewCore
 ///
 /// The typing frost (`TypingFrost`): while this page's search has something in its field
 /// (`LazySearchModel.frostsItsNewPage`: text, or a mode or site-search chip; the field's focus, the window going inactive
-/// or another bar over the page don't touch it) the New Page lays the glass's own blur and the picture's colour at 75 % over
+/// or another bar over the page don't touch it) the New Page lays the glass's own blur and the picture's color at 75 % over
 /// its whole picture (`NewPage.setTypingFrost`), and each card melts into it (`EmbossedCard.setTyping`): the same wash over
-/// its frost, its tint the picture's colour lifted toward white (`NewPageSearchContrast.typingTint`; in dark solved over
-/// the picture under this page's cards, with a brighter grey ink), its tight drop shadow down to a hint, and in light a
+/// its frost, its tint the picture's color lifted toward white (`NewPageSearchContrast.typingTint`; in dark solved over
+/// the picture under this page's cards, with a brighter gray ink), its tight drop shadow down to a hint, and in light a
 /// very light soft shadow all round so every edge reads (`TypingFrost.halo`). All fade in and out on slowSmooth (a 0.15 s
 /// crossfade under Reduce Motion, design rule M7). Nothing typed: the picture is clear, the cards the raised glass with
 /// their full emboss.
@@ -93,7 +93,7 @@ final class NewPageSearchHost: NSView {
     .dynamic { appearance in ColorMath.isDark(appearance) ? NSColor(white: 1, alpha: share) : NSColor(white: 0, alpha: share) }
   }
 
-  /// The grey ink on the page's glass while something is typed (secondary text, the placeholder under a mode chip): the
+  /// The gray ink on the page's glass while something is typed (secondary text, the placeholder under a mode chip): the
   /// contrast gate's 64 %, brighter in dark (`NewPageSearchContrast.typingSecondaryInk`).
   static let typingSecondaryInk: NSColor = .dynamic { appearance in
     let dark = ColorMath.isDark(appearance)
@@ -133,7 +133,7 @@ final class NewPageSearchHost: NSView {
       r.add(self.app.isActiveWindow)
       // The Side Page's search goes when the split screen closes under it (or another side view takes its place).
       if self.inSide { r.add(self.app.sidePageShown) }
-      // The glass's tint follows the palette's background (Magic: the picture's colour).
+      // The glass's tint follows the palette's background (Magic: the picture's color).
       r.add(self.app.palette.background)
       r.add(self.app.hints?.lazySearchLine)
       if let model = self.search?.model {
@@ -429,7 +429,7 @@ final class NewPageSearchHost: NSView {
     layOutAtOnce = false
 
     let column = spec.columnWidth(in: area.width)
-    // The well in its card, and the rows' width: the column and the overhang each side, centred under the field (shrunk
+    // The well in its card, and the rows' width: the column and the overhang each side, centered under the field (shrunk
     // first in a narrow pane).
     let wellWidth = spec.wellWidth(column: column)
     let listWidth = spec.listWidth(column: column, in: area.width)
@@ -564,7 +564,7 @@ final class NewPageSearchHost: NSView {
   }
 
   /// The glass's tints for this picture and appearance: at rest over the clear picture's blur (`NewPageSearchContrast.tint`),
-  /// and while typing over the frosted page (`typingTint`, the picture's colour a step up), the page's blur and wash inside
+  /// and while typing over the frosted page (`typingTint`, the picture's color a step up), the page's blur and wash inside
   /// each card, and the highlighted row's face on the tint it's on.
   private func applyGlass(pending: Bool, appearance: NSAppearance, dark: Bool) {
     let background = app.palette.background.rgba(for: appearance)
@@ -572,7 +572,7 @@ final class NewPageSearchHost: NSView {
     let picture = backdropLook?()
     let rest = picture.map { NewPageSearchContrast.tint(on: $0, background: opaque, dark: dark, pending: pending) }
       ?? NewPageSearchContrast.Tint(color: opaque, opacity: NewPageSearchContrast.start(dark: dark))
-    // The typing frost's wash, the picture's own colour, and the card's lifted tint over it, solved in dark over the
+    // The typing frost's wash, the picture's own color, and the card's lifted tint over it, solved in dark over the
     // picture under the cards only (their real frames in this pane).
     let wash = picture.map { NewPageSearchContrast.pictureWash(on: $0, dark: dark) }
     let cards = [fieldCard, rowsCard, answerCard].compactMap { $0?.frame }.reduce(CGRect.null) { $0.union($1) }

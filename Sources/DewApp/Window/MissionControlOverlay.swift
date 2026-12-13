@@ -284,8 +284,8 @@ extension AppServices {
 /// window's frame view, over the content view). Never hit by the pointer, never first responder, so the window's focus
 /// and pages stay as they are (nothing is resized or reloaded under it).
 ///
-/// What it draws: a faint wash of the window's frame colour over the whole window, and in the middle a see-through card
-/// in that colour with Dew's icon (the one picked for the Dock), "Dew is here", and with more than one Dew window
+/// What it draws: a faint wash of the window's frame color over the whole window, and in the middle a see-through card
+/// in that color with Dew's icon (the one picked for the Dock), "Dew is here", and with more than one Dew window
 /// shown, the window's workspace (its icon and title); sized for a thumbnail (`MissionControlOverlayMetrics`), in the
 /// window's light or dark.
 @MainActor
@@ -306,7 +306,7 @@ final class MissionControlOverlayView: NSView {
     }
   }
 
-  /// What `layout` draws, read outside it: the palette's colours and scheme, the workspace's icon.
+  /// What `layout` draws, read outside it: the palette's colors and scheme, the workspace's icon.
   private struct Look: Equatable {
     var background: NSColor
     var dark: Bool
@@ -362,7 +362,7 @@ final class MissionControlOverlayView: NSView {
       text.setAccessibilityElement(false)
       addSubview(text)
     }
-    // Left-aligned, like the workspace line: `layout` centres the title's frame on the card itself. A centred cell lays
+    // Left-aligned, like the workspace line: `layout` centers the title's frame on the card itself. A centered cell lays
     // its text out 2 pt further in on each side than a left-aligned one (macOS 26 and 27), so in a frame of the text's
     // width + 4 it drew "Dew is he…".
     setAccessibilityElement(false)
@@ -425,7 +425,7 @@ final class MissionControlOverlayView: NSView {
     wash.frame = bounds
     wash.backgroundColor = look.background.withAlphaComponent(MissionControlOverlayMetrics.washOpacity).cgColor(in: appearance)
 
-    // The column: the icon, the title, the workspace (if any), `spacing` apart, centred.
+    // The column: the icon, the title, the workspace (if any), `spacing` apart, centered.
     let maxText = max(0, bounds.width - 2 * m.spacing - 2 * m.cardPaddingH)
     let titleText = MissionControlOverlayLines.title
     let titleFont = Self.fitted(titleText, size: m.titleSize, weight: .semibold, width: maxText)
@@ -448,7 +448,7 @@ final class MissionControlOverlayView: NSView {
     let cardFrame = CGRect(x: ((bounds.width - cardSize.width) / 2).rounded(), y: ((bounds.height - cardSize.height) / 2).rounded(),
                            width: cardSize.width, height: cardSize.height)
 
-    // The card: the frame colour at 72 %, a primary 10 % line inside its edge, a soft shadow.
+    // The card: the frame color at 72 %, a primary 10 % line inside its edge, a soft shadow.
     let shape = Shapes.continuous(cardFrame, radius: m.cardRadius)
     cardShadow.frame = bounds
     cardShadow.shadowPath = shape

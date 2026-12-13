@@ -95,7 +95,7 @@ final class ToastCenterTests: ShellTestCase {
     XCTAssertTrue(center.isDismissalScheduled, "dismissal should be scheduled")
 
     center.dismiss(id: toast.id)
-    XCTAssertFalse(center.isDismissalScheduled, "dismissal should be cancelled when toasts are empty")
+    XCTAssertFalse(center.isDismissalScheduled, "dismissal should be canceled when toasts are empty")
     XCTAssertEqual(scheduler.pendingCount, 0)
   }
 

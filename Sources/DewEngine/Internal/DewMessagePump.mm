@@ -1,7 +1,7 @@
 // External message pump: CEF's UI-thread work is driven from the main CFRunLoop so that
 // NSApplication owns the loop (menus, modal panels, live resize all keep Chromium running).
 //
-// Immediate work uses a version-0 CFRunLoopSource (signalled from any thread); delayed work uses
+// Immediate work uses a version-0 CFRunLoopSource (signaled from any thread); delayed work uses
 // a CFRunLoopTimer. Both are registered in kCFRunLoopCommonModes (default, event tracking,
 // modal panel). CefDoMessageLoopWork is never re-entered: nested calls are deferred.
 //
@@ -62,7 +62,7 @@ std::atomic<uint64_t> g_schedule_count{0};
 double g_last_schedule = 0;
 
 // Upper bound between pump iterations (cefclient's MainMessageLoopExternalPump uses the same 30 Hz bound).
-// A 1 s bound, with the timer handler re-arming it unconditionally after each DoWork, cancelled delayed work
+// A 1 s bound, with the timer handler re-arming it unconditionally after each DoWork, canceled delayed work
 // Chromium had just scheduled during that DoWork, so delayed tasks waited up to 1 s (slow closes/loads under
 // load, pages that stop loading after stress, ~1.3 s background-tab creation).
 constexpr int64_t kWatchdogMs = kPumpBusyBoundMs;
@@ -107,8 +107,8 @@ constexpr double kFoundWorkMs = 0.1;
 
 // What started a turn.
 enum Wake : int {
-  kWakeSource = 0,     // Chromium's ScheduleWork (the source, signalled from any thread)
-  kWakeSelf,           // a deferred nested call (the source, signalled again by DoWork)
+  kWakeSource = 0,     // Chromium's ScheduleWork (the source, signaled from any thread)
+  kWakeSelf,           // a deferred nested call (the source, signaled again by DoWork)
   kWakeChromiumTimer,  // Chromium's delayed work
   kWakeWatchdog,       // the fallback bound (33 ms; 250 ms at rest with DEW_PUMP_BOUND_REST=1)
   kWakeCount,
@@ -348,7 +348,7 @@ void DoWork(Wake wake) {
   }
 }
 
-// The old bound: replaces any pending delayed call (CEF: "any currently pending scheduled call should be cancelled").
+// The old bound: replaces any pending delayed call (CEF: "any currently pending scheduled call should be canceled").
 void SetTimerOnMain(int64_t delay_ms) {
   if (delay_ms > kWatchdogMs) {
     delay_ms = kWatchdogMs;

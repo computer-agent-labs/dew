@@ -74,7 +74,7 @@ final class WorkspaceRowTitle: NSView {
 
   private var row: WorkspaceRowController { app.workspaceRow }
 
-  /// The circle the icon lifts on: 6 pt round an 18 pt glyph, centred on the name's middle line in the 36 pt title.
+  /// The circle the icon lifts on: 6 pt round an 18 pt glyph, centered on the name's middle line in the 36 pt title.
   static let bubble: CGFloat = 30
   /// From the icon's column (a page row's favicon column) to the name: a page row's 5 pt, so the name starts where the
   /// pages' names do.
@@ -215,7 +215,7 @@ final class WorkspaceRowTitle: NSView {
   override var isFlipped: Bool { true }
 
   /// `rect` (this view's, top-down) moved so its top-left corner is on the window's pixels: a half-pixel goes right and
-  /// down the screen (measured 19 Nov: the 21 × 17 house centred in the 16 pt box sat at −0.5 pt, half a pixel
+  /// down the screen (measured 19 Nov: the 21 × 17 house centered in the 16 pt box sat at −0.5 pt, half a pixel
   /// above the reference at 1x). In the window's backing pixels, as the row's tiles do it
   /// (`WorkspaceRowTileBase.onWindowPixels`).
   private func onWindowPixels(_ rect: CGRect) -> CGRect {
@@ -226,7 +226,7 @@ final class WorkspaceRowTitle: NSView {
   }
 
   /// Puts `layer` at `rect` by its bounds and position, not its frame: its transform (the chevron swap's 80 %) stays
-  /// about its centre.
+  /// about its center.
   private static func place(_ layer: CALayer, _ rect: CGRect) {
     layer.bounds = CGRect(origin: .zero, size: rect.size)
     layer.position = CGPoint(x: rect.midX, y: rect.midY)
@@ -322,7 +322,7 @@ final class WorkspaceRowTitle: NSView {
   private func sync() {
     guard let id = shown.workspace, let ws = app.currentWorkspace, ws.id == id else { return }
     if shownWorkspaceID != id {
-      // Another workspace shown here: its settings' close isn't this one's, unless the click that closed them cancelled
+      // Another workspace shown here: its settings' close isn't this one's, unless the click that closed them canceled
       // the workspace (`closedByClickOutside`, the old one gone): its release on the ⋯ would open the previous
       // workspace's settings.
       if let old = shownWorkspaceID {
@@ -489,22 +489,22 @@ final class WorkspaceRowTitle: NSView {
       }
     }
     let drawn = drawnIcon?.drawn
-    // The icon's ink centred on the name's middle line (design rule S6), its circle, chevron and dot with it. Placed by
+    // The icon's ink centered on the name's middle line (design rule S6), its circle, chevron and dot with it. Placed by
     // its box, 1.5 pt above the title's middle, its ink would sit 2.75 pt above the words' middle.
     var glyph = CGRect(x: column.midX - box / 2, y: nameMiddleY - box / 2, width: box, height: box)
     if let drawn, let inkMid = drawnIcon?.inkMid {
-      // The glyph's box, centred in the column (a wider glyph takes its own width).
+      // The glyph's box, centered in the column (a wider glyph takes its own width).
       let w = max(box, drawn.frame.width)
       glyph = CGRect(x: column.midX - w / 2, y: Self.iconBoxTop(drawn, inkMid: inkMid, on: nameMiddleY), width: w, height: box)
       var place = drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY)
-      // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
+      // A symbol: its own frame centered in the column (`SidebarIconView(ignoreSizeForIcons:)`).
       if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
       iconUnsnapped = place
       Self.place(icon, onWindowPixels(place))
     }
     icon.isHidden = drawn == nil
     // Hovering the closed title (not during a drag or while editing) swaps the icon in place with a downward chevron
-    // (`showsChevron`): chevron.down, 12 pt semibold, primary at 75 %, centred in the icon's slot; the icon
+    // (`showsChevron`): chevron.down, 12 pt semibold, primary at 75 %, centered in the icon's slot; the icon
     // fades to 0 and shrinks to 80 %, the chevron fades in from 80 % (`.transition(.opacity.combined(with: .scale(0.8)))`),
     // on the 0.12 s ease. The row open (`row.isVisible`), it's the icon again.
     let showsChevron = (hoverSettled || activeCue != nil) && !shown.rowVisible && !shown.dragging && editing == nil
@@ -528,9 +528,9 @@ final class WorkspaceRowTitle: NSView {
     LayerMotion.set(icon, "opacity", to: showsChevron ? 0 : 1, animation: chevronMotion)
     LayerMotion.replace(icon, "transform", to: showsChevron ? shrunk : whole, animation: chevronMotion)
     chevronMark.isHidden = !showsChevron
-    // The icon's slot: the favicon column, the title's height, centred on the title.
+    // The icon's slot: the favicon column, the title's height, centered on the title.
     iconMark.frame = CGRect(x: column.minX, y: (bounds.height - RowSize.title) / 2, width: column.width, height: RowSize.title)
-    // The bubble: a 30 pt circle centred on the glyph's ink: across on the glyph, down on the name's middle line.
+    // The bubble: a 30 pt circle centered on the glyph's ink: across on the glyph, down on the name's middle line.
     bubble.frame = CGRect(x: glyph.midX - Self.bubble / 2, y: nameMiddleY - Self.bubble / 2, width: Self.bubble, height: Self.bubble)
     let raised = (shown.bubbleRaised || shown.pinned) && editing == nil && !shown.dragging
     bubble.update(fill: shown.background, glassOpacity: dark ? shown.glassOpacityDark : shown.glassOpacityLight,
@@ -547,7 +547,7 @@ final class WorkspaceRowTitle: NSView {
       dotRight = column.midX + (box + 6) / 2
     }
     dot.frame = onWindowPixels(CGRect(x: dotRight - 5 + 4, y: glyph.minY - 3, width: 5, height: 5))
-    // The chevron's ink centred on the name's middle line (design rule S6: one line through the middle of both). By its
+    // The chevron's ink centered on the name's middle line (design rule S6: one line through the middle of both). By its
     // picture's box, 1.5 pt up with the icon, it would sit 3 pt above the words' middle.
     let chevronSize = chevron.bounds.size
     let chevronInkMid = drawnChevron?.inkMid ?? chevronSize.height / 2
@@ -581,7 +581,7 @@ final class WorkspaceRowTitle: NSView {
     row.titleLaidOut(title: title, identity: switcher, name: .zero, icon: switcher)
   }
 
-  /// Taken out of the window by the sidebar (the workspace row turned on or off): its settings close without cancelling
+  /// Taken out of the window by the sidebar (the workspace row turned on or off): its settings close without canceling
   /// a new workspace (`WorkspaceSettingsPresenter.anchorWillLeave`).
   func settingsAnchorWillLeave() { settings.anchorWillLeave() }
 
@@ -764,7 +764,7 @@ final class WorkspaceRowTitle: NSView {
     override func accessibilityPerformPress() -> Bool { action?(); return true }
   }
 
-  /// `WorkspaceTitleBubbleView`: the circle the icon lifts on, the row's own material (the sidebar's colour, the frame's
+  /// `WorkspaceTitleBubbleView`: the circle the icon lifts on, the row's own material (the sidebar's color, the frame's
   /// glass on a glass frame) with the sidebar's emboss; its opacity (0.09 s) and its scale (0.85 → 1, ease out, 0.09 s;
   /// none with Reduce Motion) on Core Animation. Its native bounds are the drip's live anchor. Never takes the pointer.
   final class Bubble: NSView {
@@ -805,7 +805,7 @@ final class WorkspaceRowTitle: NSView {
       clipsToBounds = false
       motion.clipsToBounds = false
       motion.frame = bounds
-      // Scaled about its centre.
+      // Scaled about its center.
       motion.layer?.anchorPoint = CGPoint(x: 0.5, y: 0.5)
       motion.layer?.position = CGPoint(x: bounds.midX, y: bounds.midY)
       circle.frame = motion.bounds

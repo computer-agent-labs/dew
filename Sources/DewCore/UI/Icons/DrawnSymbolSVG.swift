@@ -9,7 +9,7 @@ import Foundation
 /// - Elements: svg, g, path, circle, ellipse, rect, line, polyline, polygon. Attributes: their geometry, fill, stroke,
 ///   stroke-width, stroke-linecap, stroke-linejoin, fill-rule, transform (translate, scale, rotate, matrix), and on svg
 ///   viewBox, xmlns, width, height. Nothing else.
-/// - Colours: black (`black`, `#000`, `#000000`, `currentColor`) paints, white (`white`, `#fff`, `#ffffff`) erases,
+/// - Colors: black (`black`, `#000`, `#000000`, `currentColor`) paints, white (`white`, `#fff`, `#ffffff`) erases,
 ///   `none` draws nothing. Fill defaults to black, stroke to none, as in SVG.
 /// - A stroke's width is written at regular weight and drawn at the weight in use (`DrawnSymbolWeight`); its ends and
 ///   corners are round unless it says otherwise.
@@ -184,7 +184,7 @@ public enum DrawnSymbolSVG {
       if problem == nil { problem = DrawnSymbolProblem("isn't well-formed SVG (line \(parser.lineNumber))") }
     }
 
-    /// Black, white or none; nil for a colour that's none of them.
+    /// Black, white or none; nil for a color that's none of them.
     enum Ink { case paint, erase, none }
     func ink(_ value: String?, default fallback: Ink) -> Ink? {
       guard let v = value?.trimmingCharacters(in: .whitespaces).lowercased() else { return fallback }

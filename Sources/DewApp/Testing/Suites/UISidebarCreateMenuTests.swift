@@ -132,7 +132,7 @@ extension UISuites {
     }
 
     // A new workspace's settings, then its icon button: the popover grows for the icon picker at once.
-    // It kept the settings' height most times, its content centred in it, the name cut at the top and the grid after
+    // It kept the settings' height most times, its content centered in it, the name cut at the top and the grid after
     // Favorites at the bottom, until a hover redrew the title: it only took its content's size when the title drew, which
     // could come first (`DewPopoverHostingController`). Rounds at different delays once the settings stop moving. Then its glass
     // and rim stayed short, the content running past the bubble's outline.
@@ -279,7 +279,7 @@ extension UISuites {
         let lit = { E2EViewFrames.frame("sidebar.createMenu.lit", in: mw) }
         for item in SidebarCreateMenu.Item.allCases where item.isEnabled(in: app) {
           let row = try ctx.unwrap(E2EViewFrames.frame("sidebar.createMenu.\(item)", in: mw), "the \(item) row")
-          // Its centre, then near its top and bottom edges.
+          // Its center, then near its top and bottom edges.
           for y in [row.midY, row.maxY - 4, row.minY + 4] {
             await E2EInput.hover(to: NSPoint(x: row.midX, y: y), in: mw)
             try await ctx.waitUntil("opening \(opening): the pointer \(Int(row.maxY - y)) pt into \(item) lights it, lit: \(lit().map { "\($0)" } ?? "none")",
@@ -434,7 +434,7 @@ extension UISuites {
     // The click that cancels does nothing else: not on the previous workspace's page, not on another
     // workspace's tile; one that only closes the settings goes through. (A longer name made its screenshots' paths too
     // long.)
-    s.test("sidebar create menu: a new workspace is cancelled by Esc or a click outside, not once it's in use",
+    s.test("sidebar create menu: a new workspace is canceled by Esc or a click outside, not once it's in use",
            timeout: 120, requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.classicSidebarSwitchShown()
@@ -508,7 +508,7 @@ extension UISuites {
       await ctx.sleep(0.5)
       _ = ctx.capture(w, "new-workspace-click-out")
       try await expectCancelled(byClick, "a click outside")
-      ctx.expectEqual(try await pagePresses(), 0, "the click that cancelled it never reaches the page that comes back")
+      ctx.expectEqual(try await pagePresses(), 0, "the click that canceled it never reaches the page that comes back")
 
       // A name typed and not yet saved: the click keeps the workspace, named.
       let named = try await newWorkspace()
@@ -518,7 +518,7 @@ extension UISuites {
       try await ctx.waitUntil("the settings close, the workspace stays with the typed name", timeout: 4) {
         windowShowing("workspaceSettings.name") == nil && named.title == "Kept by name"
       }
-      ctx.expect(app.library.workspaces.contains(named), "a named workspace isn't cancelled")
+      ctx.expect(app.library.workspaces.contains(named), "a named workspace isn't canceled")
       kept.insert(named.id)
       // Named, it's made: Lazy Search opens in it, as after Return.
       let commands = try ctx.unwrap(app.commandSystem, "command system")
@@ -540,12 +540,12 @@ extension UISuites {
       await E2EInput.click(at: away, in: w)
       try await ctx.waitUntil("the settings close", timeout: 4) { windowShowing("workspaceSettings.name") == nil }
       await ctx.sleep(0.3)
-      ctx.expect(app.library.workspaces.contains(used) && used.tabs.contains(page), "a workspace in use isn't cancelled")
+      ctx.expect(app.library.workspaces.contains(used) && used.tabs.contains(page), "a workspace in use isn't canceled")
       kept.insert(used.id)
       app.actions.goToWorkspace(homeWorkspace)
       try await ctx.waitUntil("back on the first workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
 
-      /// The click that cancelled it opened no settings, the previous workspace's included (its release lands on the
+      /// The click that canceled it opened no settings, the previous workspace's included (its release lands on the
       /// title or ⋯ now showing that workspace).
       @MainActor func expectNoSettings(_ how: String) async {
         await ctx.sleep(0.5)
@@ -567,7 +567,7 @@ extension UISuites {
       await E2EInput.click(at: away, in: w)
       try await ctx.waitUntil("the settings close", timeout: 4) { windowShowing("workspaceSettings.name") == nil }
       await ctx.sleep(0.3)
-      ctx.expect(app.library.workspaces.contains(iconed), "a workspace given an icon isn't cancelled")
+      ctx.expect(app.library.workspaces.contains(iconed), "a workspace given an icon isn't canceled")
       kept.insert(iconed.id)
       app.actions.goToWorkspace(homeWorkspace)
       try await ctx.waitUntil("back on the first workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
@@ -586,7 +586,7 @@ extension UISuites {
       app.actions.goToWorkspace(homeWorkspace)
       try await ctx.waitUntil("back on the first workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
 
-      // The column's title (workspace row off), clicked while a new workspace's settings are open (⌘N's): cancelled, and
+      // The column's title (workspace row off), clicked while a new workspace's settings are open (⌘N's): canceled, and
       // the click opens nothing after.
       app.preferences.enableWorkspaceRow = false
       app.workspaceRowSettingChanged()

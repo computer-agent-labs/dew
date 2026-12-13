@@ -1,17 +1,17 @@
 import AppKit
 import DewCore
 
-// `dew://acknowledgements`: the licences of what ships with Dew (`Acknowledgements.bundled()`, read at
+// `dew://acknowledgements`: the licenses of what ships with Dew (`Acknowledgements.bundled()`, read at
 // every build) and the sources of the currency rates Dew has. Drawn by Dew, never loaded in the engine. The page card
 // draws it over New Page's backdrop (`PageCard.showDewPage`).
 
 /// The page: in a scroll view, a column up to 680 pt wide, 32 pt in at the sides, 64 pt down and 40 pt over the bottom,
-/// centred. The header (26 pt bold; 10 pt; one line on why, 14 pt grey; 16 pt; the filter box), then the list: Dew's
+/// centered. The header (26 pt bold; 10 pt; one line on why, 14 pt gray; 16 pt; the filter box), then the list: Dew's
 /// section, the currency rates, the other sections. Each section is a title (17 pt semibold, its count, "Source code")
-/// and a card of rows (the text background at 78 %, r14) that start closed; an open row has its details and its licence
+/// and a card of rows (the text background at 78 %, r14) that start closed; an open row has its details and its license
 /// in pieces (`Acknowledgements.chunks`) under it.
 ///
-/// Only the lines in sight are made: a licence's pieces are lines like the rows (ScreenAI's 721,000 characters in one
+/// Only the lines in sight are made: a license's pieces are lines like the rows (ScreenAI's 721,000 characters in one
 /// text froze the page). A line's height is worked out from its text's font until it's first made, then
 /// measured, and the lines under it move by the difference.
 @MainActor
@@ -34,7 +34,7 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
   private var loaded = false
   private var query = ""
   private var open: Set<String> = []
-  /// Each open entry's licence in pieces, cut once when it first opens.
+  /// Each open entry's license in pieces, cut once when it first opens.
   private var pieces: [String: [Acknowledgements.Chunk]] = [:]
   private var allRates = CurrencyAcknowledgements(sources: [], pegs: [])
   private var accent: NSColor = .accentMain
@@ -191,7 +191,7 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
   }
 
   /// The list's lines: Dew's components, the currency rates, then the other sections; an open entry's details and
-  /// licence pieces right under its row.
+  /// license pieces right under its row.
   private static func items(_ sections: [Acknowledgements.Section], rates: CurrencyAcknowledgements?, open: Set<String>,
                             pieces: [String: [Acknowledgements.Chunk]]) -> [AckItem] {
     var out: [AckItem] = []
@@ -226,7 +226,7 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
     placeList()
   }
 
-  /// A scroll, or the clip narrowing as a legacy scroller comes (the column is centred in the clip): the header and
+  /// A scroll, or the clip narrowing as a legacy scroller comes (the column is centered in the clip): the header and
   /// the column again when the width changed.
   @objc private func scrolled() {
     if Self.contentWidth(scroll) != columnX * 2 + columnWidth { placeHeader() }
@@ -241,7 +241,7 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
   /// The header, top down, and where the list starts.
   private func placeHeader() {
     // The content's width: with legacy scrollers (a Mac with a mouse) the scroller's width stays beside the column
-    // whether the clip keeps it or not, and the column is centred in the rest (else it sat 9 px right; measured
+    // whether the clip keeps it or not, and the column is centered in the rest (else it sat 9 px right; measured
     // 19 Nov).
     let full = Self.contentWidth(scroll)
     columnWidth = max(0, min(680, full - 64))
@@ -354,7 +354,7 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
   }
 
   /// A line's height before it's made: fixed for the rows and titles, from the text's lines in the monospaced font for a
-  /// piece of licence (each line's characters across the box's width), from the font's line height for a detail.
+  /// piece of license (each line's characters across the box's width), from the font's line height for a detail.
   private func estimate(_ item: AckItem) -> CGFloat {
     switch item {
     case .title: return 22 + 21 + 8
@@ -455,9 +455,9 @@ class AckLine: NSView {
   }
 }
 
-/// A row that opens and closes what's under it, the same for a licence and a currency source (`disclosure`): 14 pt in,
+/// A row that opens and closes what's under it, the same for a license and a currency source (`disclosure`): 14 pt in,
 /// 9 pt down; the chevron (10 pt semibold, tertiary; turned down when open), 10 pt, the name (13.5 pt medium, one line),
-/// and a quiet subtitle on the right (12 pt grey, one line). A plain button, Expanded or Collapsed to VoiceOver.
+/// and a quiet subtitle on the right (12 pt gray, one line). A plain button, Expanded or Collapsed to VoiceOver.
 @MainActor
 final class AckDisclosure: AckLine {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).
@@ -494,14 +494,14 @@ final class AckDisclosure: AckLine {
   override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
-  // Pointer action: none — a button: opens or closes the row's licence or source
+  // Pointer action: none — a button: opens or closes the row's license or source
   override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { action() } }
 
   override func layout() {
     super.layout()
     let scale = window?.backingScaleFactor ?? 2
     // The chevron's frame is the symbol's own size: the name follows it 10 pt on (a fixed 7 pt put every name 2 px
-    // left at 1x), and it's centred in the row on a whole pixel, a half going down (on the half it drew 0.5 px high).
+    // left at 1x), and it's centered in the row on a whole pixel, a half going down (on the half it drew 0.5 px high).
     var chevronWidth: CGFloat = 7
     if let g = SymbolImages.image("chevron.right", pointSize: 10, weight: .semibold, color: .tertiaryLabelColor,
                                  appearance: effectiveAppearance, scale: scale) {
@@ -566,7 +566,7 @@ final class AckSectionTitle: AckLine {
   }
 }
 
-/// An open entry's details (`detail`): its note (12.5 pt grey) and its homepage (12.5 pt, the accent, one line cut in the
+/// An open entry's details (`detail`): its note (12.5 pt gray) and its homepage (12.5 pt, the accent, one line cut in the
 /// middle), 6 pt apart, 34 pt in, 8 pt over the bottom. Its frame is `acknowledgements.open.<id>`.
 @MainActor
 final class AckDetail: AckLine {
@@ -614,8 +614,8 @@ final class AckDetail: AckLine {
   }
 }
 
-/// One piece of a licence (`piece`), in the grey box the pieces make together (primary 4 %, r8 at its top and bottom):
-/// 34 pt in, 14 pt from the right, the text 10 pt inside (11 pt monospaced, grey, selectable); a paragraph's 13 pt above
+/// One piece of a license (`piece`), in the gray box the pieces make together (primary 4 %, r8 at its top and bottom):
+/// 34 pt in, 14 pt from the right, the text 10 pt inside (11 pt monospaced, gray, selectable); a paragraph's 13 pt above
 /// where the text had one, and between the entry's texts a rule (primary 10 %) with 10 pt either side. Its frame is
 /// `acknowledgements.piece.<id>.<index>`.
 @MainActor
@@ -635,7 +635,7 @@ final class AckPiece: AckLine {
     self.chunk = chunk
     first = index == 0
     self.last = last
-    // `.textSelection(.enabled)`: the licence's text can be selected and copied.
+    // `.textSelection(.enabled)`: the license's text can be selected and copied.
     text = WrapLabel(wrappingLabelWithString: chunk.text)
     DewType.track(text, 11, design: .monospaced)
     text.textColor = .secondaryLabelColor
@@ -694,7 +694,7 @@ final class AckPiece: AckLine {
   }
 }
 
-/// "Currency rates" (`currency`): 22 pt down, the title (17 pt semibold), 8 pt, what they're for (12.5 pt grey), 8 pt,
+/// "Currency rates" (`currency`): 22 pt down, the title (17 pt semibold), 8 pt, what they're for (12.5 pt gray), 8 pt,
 /// then a card of each source's row (closed at first; open: its currencies, what its terms ask, and its links) and the
 /// official pegs, or, with none yet, a line saying so. Its frame is `acknowledgements.section.currency`.
 @MainActor

@@ -8,19 +8,19 @@ extension Bundle {
   static let dewCore = Bundle(for: DewCoreBundleToken.self)
 }
 
-/// Named colours of the design-system asset catalog (`DesignSystem.xcassets/Colors/**`: Display-P3 brand colours,
+/// Named colors of the design-system asset catalog (`DesignSystem.xcassets/Colors/**`: Display-P3 brand colors,
 /// light/dark and high-contrast variants). Each resolves per appearance.
 public enum BrandColor: String, CaseIterable, Sendable {
   case zero, base, mandarin, raspberry, fig, peachCarbon
   /// Mandarin as the app's accent (`Color.accentMain`). It holds the same values as `mandarin`: P3 #F75C00 in light
   /// windows (red leaning, so it stays vivid and reads at 3:1 on the light glass) and a soft #FF9957 in dark ones.
   /// Raspberry (#FF405C / #FF6E90) and fig (#9C6BFF / #B78BFF) follow the same scheme; their dark values keep as much of
-  /// their light colour's strength as mandarin's does (about 80 %), so mandarin doesn't stand out in dark windows. The
+  /// their light color's strength as mandarin's does (about 80 %), so mandarin doesn't stand out in dark windows. The
   /// stoplights, the brand's art and every accent read these.
   case mandarinAccent
   case alertRed, lightModeOnlyShadow, brandOrange, brandPurple, brandRed
 
-  /// The catalog colour (dynamic). Falls back to the light/dark values if the catalog is missing.
+  /// The catalog color (dynamic). Falls back to the light/dark values if the catalog is missing.
   public var nsColor: NSColor {
     if let color = NSColor(named: rawValue, bundle: .dewCore) { return color }
     let (light, dark) = fallback
@@ -30,7 +30,7 @@ public enum BrandColor: String, CaseIterable, Sendable {
     return NSColor(name: nil) { ColorMath.isDark($0) ? make(dark) : make(light) }
   }
 
-  /// The catalog colour's components as stored (Display-P3 ones for the P3 colours) in the light or dark appearance: for
+  /// The catalog color's components as stored (Display-P3 ones for the P3 colors) in the light or dark appearance: for
   /// code that needs the numbers (a CSS page, comparisons, mixing), so they're never typed out by hand.
   public func rgba(dark: Bool) -> RGBA {
     let stored = dark ? fallback.dark : fallback.light
@@ -71,8 +71,8 @@ public enum BrandColor: String, CaseIterable, Sendable {
 
 /// Custom symbol assets (`.symbolset`).
 public enum DewSymbol: String, CaseIterable, Sendable {
-  /// The Dew mark as an outline: the app icon's sun and glass wave as lines, where its neighbours are outline symbols and
-  /// the coloured mark (`DewMark`) would stand out (Settings' AI tab, design rule I4).
+  /// The Dew mark as an outline: the app icon's sun and glass wave as lines, where its neighbors are outline symbols and
+  /// the colored mark (`DewMark`) would stand out (Settings' AI tab, design rule I4).
   case markOutline = "dew.mark.outline"
   /// Incognito's hat and glasses: SF Symbols' `hat.widebrim.fill` over `eyeglasses` (bold),
   /// drawn from those two symbols' own outlines, in Ultralight, Regular and Black. The
@@ -128,12 +128,12 @@ public enum DewImage {
   }
 }
 
-// The brand colours on NSColor (docs/app-ui.md).
+// The brand colors on NSColor (docs/app-ui.md).
 
 public extension BrandColor {
   var color: NSColor { nsColor }
 
-  /// The catalog colour as the light (or dark) appearance draws it, the same in both: for art that
+  /// The catalog color as the light (or dark) appearance draws it, the same in both: for art that
   /// doesn't follow the appearance (the sign-in spark, the Update ready sketch) and for chrome that is always dark
   /// (incognito's ink glass).
   func nsColor(dark: Bool) -> NSColor {
@@ -162,7 +162,7 @@ public enum Swatch {
   public static let teal = NSColor(hexLiteral: "42ca7c")
 }
 
-/// Semantic brand colours (the app's, on NSColor).
+/// Semantic brand colors (the app's, on NSColor).
 public extension NSColor {
   /// `Brand/zero`: #FFFCFA light / #15171E dark. The non-magic app background.
   static let staticBackground = Swatch.zero

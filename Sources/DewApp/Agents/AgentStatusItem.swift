@@ -50,7 +50,7 @@ final class AgentStatusItem: NSObject {
     popover.behavior = .transient
     let controller = NSViewController()
     let panel = AgentsPanel()
-    // The frame's frost behind the panel, in our glass's popover. No theme (`app: nil`): the window's background colour
+    // The frame's frost behind the panel, in our glass's popover. No theme (`app: nil`): the window's background color
     // at the plain glass fill, not the app's theme.
     controller.view = DewPopoverFallbackFill(panel, app: nil)
     controller.preferredContentSize = panel.fittingSize
@@ -65,7 +65,7 @@ final class AgentStatusItem: NSObject {
   }
 }
 
-/// `AgentsPanel`: "Agents" (13 pt semibold), each agent's row (its colour, name, what it's doing, Show for a question,
+/// `AgentsPanel`: "Agents" (13 pt semibold), each agent's row (its color, name, what it's doing, Show for a question,
 /// Stop or Resume) with dividers 34 pt in, then a divider and the line about Stop (11 pt, secondary); 320 wide.
 @MainActor
 final class AgentsPanel: NSView {
@@ -166,7 +166,7 @@ final class AgentsPanel: NSView {
   }
 }
 
-/// `AgentsPanelRow`: a 9 pt dot in the agent's colour (grey when stopped), its name (12.5 pt medium) over what it's doing
+/// `AgentsPanelRow`: a 9 pt dot in the agent's color (gray when stopped), its name (12.5 pt medium) over what it's doing
 /// (11 pt, secondary; red when stopped, two lines at most), then Show for a question and Stop or Resume (small).
 @MainActor
 final class AgentsPanelRow: NSView {

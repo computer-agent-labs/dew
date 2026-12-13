@@ -7,7 +7,7 @@ import DewCore
 @MainActor
 final class StandInDesktop: NSView {
   /// A `CAGradientLayer`, the layer SwiftUI's `LinearGradient` draws with: Core Animation's own dither, the end
-  /// point SwiftUI computes so the lines of one colour square to the diagonal in points, and the stops blended the way
+  /// point SwiftUI computes so the lines of one color square to the diagonal in points, and the stops blended the way
   /// SwiftUI blends them (`stops`).
   private let gradient = StillGradientLayer()
   private var stripes: [CALayer] = []
@@ -42,7 +42,7 @@ final class StandInDesktop: NSView {
     // has it (seen in the reference layer tree: the gradient layer at (0, -24, 1200, 704) in the window
     // frame's y-up space, a 1200 x 680 window whose title bar is 32 pt: 24 pt past its bottom edge), so the gradient
     // runs corner to corner of that taller box. 24 is what the reference root measured; the title bar's 32 put
-    // the colours further off (Dew Agent chat, same Mac: 5.95M px at 32, 4.46M at 24). Never more than the title bar (0 in
+    // the colors further off (Dew Agent chat, same Mac: 5.95M px at 32, 4.46M at 24). Never more than the title bar (0 in
     // full screen).
     let reach = reachesTitleBar ? min(titleBarReach, Self.rootReach) : 0
     let box = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + reach)
@@ -103,7 +103,7 @@ final class StandInDesktop: NSView {
     return CGColorSpace(iccData: data as CFData)
   }()
 
-  /// The stops as SwiftUI hands them to its `GradientLayer`: the four colours with a midpoint between each two, at
+  /// The stops as SwiftUI hands them to its `GradientLayer`: the four colors with a midpoint between each two, at
   /// sixths (read). Setting the layer's `colorSpace` would blend them in `blendSpace` (0 px off),
   /// but that key isn't public: so each sixth is blended here in `blendSpace`, 64 steps, and handed over in extended
   /// sRGB (1200 x 704 against the reference capture: 326,203 of 844,800 px off, max 3; the Core Graphics picture

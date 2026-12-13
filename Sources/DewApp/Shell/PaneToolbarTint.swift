@@ -1,16 +1,16 @@
 import AppKit
 import DewCore
 
-/// The toolbar band's look for a card (on `NSColor`): the page's own top colour, or the gradient along its top edge, so
+/// The toolbar band's look for a card (on `NSColor`): the page's own top color, or the gradient along its top edge, so
 /// the URL row and the page read as one piece, and the appearance the top bar's controls take on it. In incognito the
 /// ink band. The band's Core Animation fill is `ToolbarBandFillView`.
 struct PaneToolbarTint: Equatable {
   var color: NSColor
-  /// The page's look it was made from (nil: the frame or title-bar colour); a gradient is drawn from it.
+  /// The page's look it was made from (nil: the frame or title-bar color); a gradient is drawn from it.
   var appearance: ToolbarAppearance?
   /// nil = the window's appearance.
   var colorScheme: ColorScheme?
-  /// How the controls on the band are inked against its actual colours (`ToolbarInk`).
+  /// How the controls on the band are inked against its actual colors (`ToolbarInk`).
   var ink: ToolbarInk?
   /// New Page: the band is clear over the new-page gradient, which runs up under it, and has no divider.
   var overBackdrop = false
@@ -73,7 +73,7 @@ struct PaneToolbarTint: Equatable {
     self.colorScheme = colorScheme
   }
 
-  /// A band of a palette colour (the title bar, the frame), its ink worked out from that colour in the band's appearance.
+  /// A band of a palette color (the title bar, the frame), its ink worked out from that color in the band's appearance.
   @MainActor init(color: NSColor, colorScheme: ColorScheme?, palette: Palette) {
     self.init(color: color, colorScheme: colorScheme)
     let scheme = colorScheme ?? palette.resolvedColorScheme

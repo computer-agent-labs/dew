@@ -9,7 +9,7 @@ import DewCore
 enum WorkspaceIconImage {
   struct Drawn {
     let image: CGImage
-    /// From the box's top left (a glyph overflows its box, centred).
+    /// From the box's top left (a glyph overflows its box, centered).
     let frame: CGRect
     var scale: CGFloat = 2
     /// An SF Symbol at its own size: the symbol, and where its image is in `image` (points from the top left).
@@ -18,8 +18,8 @@ enum WorkspaceIconImage {
     /// The symbol's ink middle in its image (points, y down: `SymbolImages.inkMiddle`).
     var symbolInkMiddle: CGPoint?
 
-    /// For an SF Symbol at its own size: where `frame` starts across so the symbol's ink is centred on `midX` (the
-    /// glyph's own width, not the box's), on a pixel (an ink middle can be a quarter point at 2x). Centring the box and
+    /// For an SF Symbol at its own size: where `frame` starts across so the symbol's ink is centered on `midX` (the
+    /// glyph's own width, not the box's), on a pixel (an ink middle can be a quarter point at 2x). Centering the box and
     /// snapping the glyph inside it put an odd-width glyph half a point over, a pixel right on screen (measured:
     /// house.fill, 21 pt, in the workspace title's 25 pt column). Nil for anything else.
     func ownWidthMinX(centredOn midX: CGFloat) -> CGFloat? {
@@ -33,8 +33,8 @@ enum WorkspaceIconImage {
     }
   }
 
-  /// An always-there workspace's icon greyed while it's empty (Quick, `Workspace.isGrayedOut`), baked once into the
-  /// picture: `.saturation(0)` (its colours' saturation blended to none, its shape (alpha) kept) and, on a light theme
+  /// An always-there workspace's icon grayed while it's empty (Quick, `Workspace.isGrayedOut`), baked once into the
+  /// picture: `.saturation(0)` (its colors' saturation blended to none, its shape (alpha) kept) and, on a light theme
   /// (`light`), `.brightness(-0.45)`, darkened toward the "+" beside it (a pale gray vanished there). No filter on the
   /// layer; the caller's layer opacity (`grayedOpacity`) does the rest.
   static func grayed(_ drawn: Drawn, light: Bool = false) -> Drawn {
@@ -47,7 +47,7 @@ enum WorkspaceIconImage {
     ctx.setBlendMode(.saturation)
     ctx.setFillColor(CGColor(gray: 0.5, alpha: 1))
     ctx.fill(rect)
-    // Back to the icon's own shape: the grey fill covered its transparent parts too.
+    // Back to the icon's own shape: the gray fill covered its transparent parts too.
     ctx.setBlendMode(.destinationIn)
     ctx.draw(image, in: rect)
     if light { darken(ctx, by: 0.45) }
@@ -75,7 +75,7 @@ enum WorkspaceIconImage {
         let px = row + x * 4
         let a = Int(px[3])
         guard a > 0 else { continue }
-        // Premultiplied: the colour itself shifts, then is multiplied by its alpha again.
+        // Premultiplied: the color itself shifts, then is multiplied by its alpha again.
         for c in 0..<3 {
           let straight = min(255, Int(px[c]) * 255 / a)
           px[c] = UInt8(Int(table[straight]) * a / 255)
@@ -104,7 +104,7 @@ enum WorkspaceIconImage {
   /// drawing reads no state of its own, so a view that draws it in `layout()` reads the loader only in
   /// its observation, which also draws it again once the image loads. With `glyph`
   /// (`SpecialWorkspaceGlyph.glyph(for:)`, read with the icon), Dew's own workspaces draw their tile's glyph at rest in
-  /// its place, `fontSize` × 4/3 square as the tiles' (15 pt → 20), centred on the box, in `color` or the label's
+  /// its place, `fontSize` × 4/3 square as the tiles' (15 pt → 20), centered on the box, in `color` or the label's
   /// (so the Agent hub's title shows its own glyph, not the Dew mark it has stored).
   static func draw(_ icon: WorkspaceIcon, glyph special: SpecialWorkspaceGlyph? = nil, loaded: NSImage?, color: NSColor?, fontSize: CGFloat,
                    weight: NSFont.Weight, box: CGFloat, imageCornerRadius: CGFloat?, maxGlyphWidth: CGFloat?, appearance: NSAppearance,
@@ -133,7 +133,7 @@ enum WorkspaceIconImage {
          imageCornerRadius: imageCornerRadius, maxGlyphWidth: maxGlyphWidth, appearance: appearance, scale: scale)
   }
 
-  /// A special workspace's glyph at rest, `side` square, centred on the box, in `color` or the label's.
+  /// A special workspace's glyph at rest, `side` square, centered on the box, in `color` or the label's.
   private static func still(_ glyph: SpecialWorkspaceGlyph, color: NSColor?, side: CGFloat, box: CGFloat, appearance: NSAppearance,
                             scale: CGFloat) -> Drawn? {
     let ink = color ?? .labelColor
@@ -159,7 +159,7 @@ enum WorkspaceIconImage {
     let ink = color ?? .labelColor
     switch SidebarGlyph.resolve(s) {
     case .mark:
-      // The Dew mark (Dew Agent's icon) at a glyph's size, in its own colours, centred on whole pixels.
+      // The Dew mark (Dew Agent's icon) at a glyph's size, in its own colors, centered on whole pixels.
       guard let mark = SymbolImages.image(DewMark.symbol, pointSize: fontSize, weight: weight, color: ink, appearance: appearance, scale: scale) else {
         return nil
       }
@@ -175,8 +175,8 @@ enum WorkspaceIconImage {
       // text-size: a workspace's glyph is an icon at the caller's size (callers grow it with `DewType.icon`).
       let text = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: weight)])
       let t = text.size()
-      // The emoji at its natural size centred in the box: its frame is the text's size rounded up to whole points,
-      // its origin on the pixel grid with a half going right and DOWN. Centred at the unrounded size, the bitmap glyph
+      // The emoji at its natural size centered in the box: its frame is the text's size rounded up to whole points,
+      // its origin on the pixel grid with a half going right and DOWN. Centered at the unrounded size, the bitmap glyph
       // was drawn on a fraction of a pixel: resampled, its ink a row high (measured: every sidebar's workspace
       // tile). The line sits at the frame's top.
       let frame = CGSize(width: ceil(t.width), height: ceil(t.height))
@@ -189,7 +189,7 @@ enum WorkspaceIconImage {
     case .symbol(let name):
       guard var image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: fontSize, weight: weight)) else { return nil }
-      // Monochrome, in one foreground colour (a one-colour palette filled a symbol's cut-outs).
+      // Monochrome, in one foreground color (a one-colour palette filled a symbol's cut-outs).
       image.isTemplate = true
       if let maxGlyphWidth, image.size.width > maxGlyphWidth {
         // Too wide: fitted at 6 pt less by SwiftUI's rule for a resizable symbol (`.aspectRatio(contentMode: .fit)`):
@@ -204,7 +204,7 @@ enum WorkspaceIconImage {
         // Where the whole image goes, from the box's top left (y down).
         let whole = CGRect(x: at.x - 2 * k, y: at.y - k, width: s.width * k, height: s.height * k)
         // AppKit's own bitmap at the point size that makes the image that size (a symbol's image grows with its point
-        // size), in quarter points, centred where the scaled image was, on whole pixels: never a bitmap scaled to it.
+        // size), in quarter points, centered where the scaled image was, on whole pixels: never a bitmap scaled to it.
         let point = max(1, (fontSize * k * 4).rounded() / 4)
         guard let symbol = SymbolImages.image(name, pointSize: point, weight: weight, color: ink, appearance: appearance, scale: scale) else { return nil }
         let placed = CGRect(origin: CGPoint(x: IconGlyph.halfUp(whole.midX - symbol.size.width / 2, scale: scale),
@@ -220,7 +220,7 @@ enum WorkspaceIconImage {
         return Drawn(image: drawn.image, frame: CGRect(origin: frame.origin, size: canvas), scale: scale)
       }
       // At its own size, its ink's middle on the box's (AppKit's image has uneven
-      // margins, and centred by its frame the tile's star sat a pixel low), its origin on a pixel (a half going right and
+      // margins, and centered by its frame the tile's star sat a pixel low), its origin on a pixel (a half going right and
       // down; drawn on the half, the glyph came out blurred a pixel left, measured). The ink is measured once
       // per symbol, size, weight and scale (`SymbolImages.inkMiddle`).
       let symbol = SymbolImages.image(name, pointSize: fontSize, weight: weight, color: ink, appearance: appearance, scale: scale)
@@ -245,7 +245,7 @@ enum WorkspaceIconImage {
     case .custom(let symbol):
       guard let image = DewImage.nsImage(named: symbol.rawValue) else { return nil }
       let height = fontSize * 1.2
-      // `SymbolImages`' bitmap at the point size whose image is that tall, centred on whole pixels, not a bitmap scaled to
+      // `SymbolImages`' bitmap at the point size whose image is that tall, centered on whole pixels, not a bitmap scaled to
       // it. (It takes any of Dew's own images: one that isn't a symbol set, as the Tidy broom's art, would come out at its
       // own size, not the height. No workspace icon is one; the scaled draw below is for a name it doesn't know.)
       if let drawn = SymbolImages.image(symbol.rawValue, imageHeight: height, weight: weight, color: ink, appearance: appearance, scale: scale) {
@@ -268,7 +268,7 @@ enum WorkspaceIconImage {
     }
   }
 
-  /// `ink`: the colour it's drawn in, when known: one past sRGB (the brand's P3 accents) gets a Display P3 bitmap
+  /// `ink`: the color it's drawn in, when known: one past sRGB (the brand's P3 accents) gets a Display P3 bitmap
   /// (`TintBitmap`); none, sRGB.
   private static func render(_ canvas: CGSize, box: CGSize, appearance: NSAppearance, scale: CGFloat, ink: NSColor? = nil,
                              _ body: (CGRect) -> Void) -> Drawn? {

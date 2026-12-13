@@ -17,7 +17,7 @@ final class BrandAssetsTests: XCTestCase {
   }
 
   func testDisplayP3BrandColoursKeepP3Components() {
-    // Theme maths reads the raw P3 components (old getRed behaviour)...
+    // Theme maths reads the raw P3 components (old getRed behavior)...
     assertHex(Swatch.mandarin.rgba(for: Appearances.light), "F75C00", tolerance: 0)
     assertHex(Swatch.mandarin.rgba(for: Appearances.dark), "FF9957", tolerance: 0)
     // ...while the engine-facing conversion maps them into sRGB (mandarin is out of gamut).

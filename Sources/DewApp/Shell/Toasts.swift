@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// The toast stack at the bottom centre (in Core Animation): 350 pt cards, oldest first, the newest on top; at rest
+/// The toast stack at the bottom center (in Core Animation): 350 pt cards, oldest first, the newest on top; at rest
 /// each older card peeks above the next, scaled down 5 % a step from its top edge and faded the same, gone past the
 /// third; hovered, they fan out 10 pt apart (`ToastStackLayout`, shared). The stack comes up from below the window on a
 /// 0.55-damped spring; later cards slide up inside the stack's clip with a fade (0.8-damped; 0.55 for the only one);
@@ -10,7 +10,7 @@ import DewCore
 ///
 /// A card: the icon (16 pt semibold rounded, in a 30 pt column), the title (body semibold), ✕; then the text, the
 /// struck text, the key caps, the action pills and the progress bar, 30 pt in; 15 pt above and below, 18 at the sides;
-/// on the frame's glass with the page rows' emboss, or the frame colour with a 0.5 pt hairline.
+/// on the frame's glass with the page rows' emboss, or the frame color with a 0.5 pt hairline.
 ///
 /// On a solid frame the stack casts three shadows after its clip (black 5 % r20, 6 % r10, 18 % r2, each over the last),
 /// so the clip doesn't cut them; glass cards cast their own. On glass an older card at rest shows only its strip above
@@ -59,7 +59,7 @@ final class Toasts: NSView {
   private var showsHand = false
   private var handRelease: HandRelease?
   /// The main window's stack keeps clear of a chat's composer (`ToastPlacement`): it moves up the usual gap above any
-  /// it would cover, and centres on the Agents hub's composer's column; a mini-window's stays at its card's bottom.
+  /// it would cover, and centers on the Agents hub's composer's column; a mini-window's stays at its card's bottom.
   private(set) var keepsClearOfComposers = false
   /// The areas it keeps clear of now (`AppState.toastAvoids`, stored by its observation).
   private var areas: [ToastPlacement.Area] = []
@@ -223,7 +223,7 @@ final class Toasts: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// The cards' and Clear all's colours resolve in the window's appearance, which a colour-scheme switch changes after
+  /// The cards' and Clear all's colors resolve in the window's appearance, which a colour-scheme switch changes after
   /// the palette (the observation restyles them in the old one): restyle in the new one, at once.
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -286,7 +286,7 @@ final class Toasts: NSView {
     view.isFlipped == layer.contentsAreFlipped() ? point : CGPoint(x: point.x, y: layer.bounds.minY + layer.bounds.maxY - point.y)
   }
 
-  /// The window's size: the stack stays at its bottom centre (a resize moves it at once).
+  /// The window's size: the stack stays at its bottom center (a resize moves it at once).
   func place(size: CGSize, origin: CGPoint = .zero) {
     guard frame.size != size || frame.origin != origin else { return }
     let resized = frame.size != size
@@ -330,7 +330,7 @@ final class Toasts: NSView {
     let clearRow: CGFloat = clearAll.fittingSize.height
     let stackHeight = clearRow + 5 + frames.height
     let room = glass ? Self.glassShadowRoom : 0
-    // Up so its cards cover no composer, centred on the hub's (`ToastStackView.lift`, `centreX`).
+    // Up so its cards cover no composer, centered on the hub's (`ToastStackView.lift`, `centreX`).
     let centre = centreX
     let lift = areas.isEmpty ? 0 : ToastPlacement.lift(in: bounds.size, cardsHeight: stackHeight, avoiding: areas.map(\.frame),
                                                        width: width, margin: Self.bottomMargin, centreX: centre)
@@ -791,7 +791,7 @@ final class Toasts: NSView {
   }
 
   /// "Clear all" (`ToastClearAllButton`): 12 pt secondary at 70 % (90 % hovered) in a capsule, 4 pt above and below and 8 at
-  /// the sides, the frame colour with a 0.5 pt primary 30 % line; 2 % bigger hovered.
+  /// the sides, the frame color with a 0.5 pt primary 30 % line; 2 % bigger hovered.
   final class ClearAllButton: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -851,7 +851,7 @@ final class Toasts: NSView {
       return NSSize(width: s.width - 4 + 16, height: s.height + 8)
     }
 
-    /// On the glass frame: Liquid Glass in the capsule, the frame's colour at its glass fill inside it.
+    /// On the glass frame: Liquid Glass in the capsule, the frame's color at its glass fill inside it.
     private var glass: GlassView?
     private let glassFill = GlassFillView()
 
@@ -902,7 +902,7 @@ final class Toasts: NSView {
     // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; label.textColor = NSColor.secondaryLabelColor.opacity(0.7); grow() }
 
-    /// `scaleEffect(hovering ? 1.02 : 1)` about its centre, on `animationWrapper(.interactiveSpring(), value: hovering)`.
+    /// `scaleEffect(hovering ? 1.02 : 1)` about its center, on `animationWrapper(.interactiveSpring(), value: hovering)`.
     private func grow() {
       guard let layer else { return }
       let scale: CGFloat = hovering ? 1.02 : 1
@@ -946,7 +946,7 @@ final class Toasts: NSView {
     private let progressTrack = StillLayer()
     private let progressBar = StillLayer()
     private var caps: [CALayer] = []
-    /// The key caps under the title, drawn in `show` (from the stored palette colours, not in `layout()`).
+    /// The key caps under the title, drawn in `show` (from the stored palette colors, not in `layout()`).
     private var capsDrawn: [Keycap.Drawn] = []
     /// Where the key caps' row is (they are layers): its E2E frame, `toast.keys.<id>`.
     private let keysFrame = NSView()
@@ -1140,7 +1140,7 @@ final class Toasts: NSView {
           icon.backgroundColor = nil
           symbol.apply(to: icon)
         } else {
-          // Its colour on the layer, cut to the glyph: a Display P3 accent (mandarin: red 1.066 in extended sRGB) blends
+          // Its color on the layer, cut to the glyph: a Display P3 accent (mandarin: red 1.066 in extended sRGB) blends
           // unclamped at the glyph's edges.
           icon.contents = nil
           icon.backgroundColor = iconColor.cgColor(in: appearance)
@@ -1235,7 +1235,7 @@ final class Toasts: NSView {
           return view
         }()
         view.cornerRadius = radius
-        // The opacity in the colour.
+        // The opacity in the color.
         if overFrostedPicture, !palette.incognito {
           view.contentView?.layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.28).cgColor
         } else {

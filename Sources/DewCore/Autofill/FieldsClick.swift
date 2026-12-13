@@ -105,7 +105,7 @@ public enum FieldsClick: String, CaseIterable, Sendable {
 
       """
     // `narrow`: only a control the detector can read as a field (FieldDetector's `controlOf`; its skipped input types
-    // stay out), and a search box only with an `autocomplete` token, which the detector honours before calling the box
+    // stay out), and a search box only with an `autocomplete` token, which the detector honors before calling the box
     // a search. Attributes read through `getAttribute` taken now.
     let fields = """
         var attributeOf = uncallClick(Element.prototype.getAttribute);

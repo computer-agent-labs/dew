@@ -2,8 +2,8 @@ import Foundation
 import GRDB
 
 /// Tags become shelves. Each tag is a shelf of its name with its pages, a
-/// page with several tags on each of their shelves; nothing goes to Unsorted, so nothing fades. The tag's colour becomes
-/// the shelf's icon, a dot of that colour.
+/// page with several tags on each of their shelves; nothing goes to Unsorted, so nothing fades. The tag's color becomes
+/// the shelf's icon, a dot of that color.
 ///
 /// What's on Shelves already counts. A shelf of the tag's name, made by hand or by an import into Shelves, takes the
 /// pages it doesn't have anywhere inside it yet (names ignoring case, as an import matches). An
@@ -27,7 +27,7 @@ public enum TagShelves {
   public struct Tag: Sendable, Equatable {
     public var id: String
     public var name: String
-    /// Old tag colour name: red, orange, yellow, green, teal, blue, purple, pink, quick.
+    /// Old tag color name: red, orange, yellow, green, teal, blue, purple, pink, quick.
     public var color: String
     public var sortKey: Double
     public init(id: String, name: String, color: String, sortKey: Double) {
@@ -72,7 +72,7 @@ public enum TagShelves {
     return Source(tags: tags, pages: pages.sorted { $0.url < $1.url })
   }
 
-  /// The shelf icon for an old tag colour: a dot of it.
+  /// The shelf icon for an old tag color: a dot of it.
   public static func icon(forColor color: String) -> String {
     switch color {
     case "red": return "🔴"

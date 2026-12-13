@@ -23,7 +23,7 @@ final class ContrastTests: XCTestCase {
   func testAdjustedForContrastKeepsAReadableColourAndMovesAnUnreadableOne() {
     let blue = RGBA(hex: "1877F2")!
     XCTAssertEqual(black.adjustedForContrast(over: [blue], minimum: Contrast.icon), black)
-    // An accent of the band's own colour moves until it reads, hue kept.
+    // An accent of the band's own color moves until it reads, hue kept.
     let moved = blue.adjustedForContrast(over: [blue], minimum: Contrast.icon)
     XCTAssertNotNil(moved)
     XCTAssertGreaterThanOrEqual(moved!.contrastRatio(with: blue), Contrast.icon)
@@ -33,7 +33,7 @@ final class ContrastTests: XCTestCase {
   func testReadableInkKeepsThePreferredInkOrFallsBack() {
     let darkFill = RGBA(hex: "15171E")!
     XCTAssertEqual(darkFill.readableInk(preferring: white), white)
-    // White on a light blue (#82b6f5, a profile colour) doesn't read: the ink darkens.
+    // White on a light blue (#82b6f5, a profile color) doesn't read: the ink darkens.
     let lightBlue = RGBA(hex: "82B6F5")!
     let ink = lightBlue.readableInk(preferring: white)
     XCTAssertGreaterThanOrEqual(ink.contrastRatio(with: lightBlue), Contrast.text)
@@ -52,7 +52,7 @@ final class ContrastTests: XCTestCase {
   /// The band's accent choice (the AppKit app's `Ink.accent`): the accent stays where it reaches 3:1 over every
   /// point of the band, else the glyph takes the band's ink.
   func testToolbarInkKeepsTheAccentOrFallsBackToInk() {
-    // An accent of the band's own colour doesn't read on it: the band's ink instead.
+    // An accent of the band's own color doesn't read on it: the band's ink instead.
     let orange = RGBA(hex: "F48024")!
     XCTAssertLessThan(orange.minimumContrast(over: ToolbarInk(backgrounds: [orange], isDark: false).backgrounds), Contrast.icon)
     // An accent that reads on the band is left as it is.

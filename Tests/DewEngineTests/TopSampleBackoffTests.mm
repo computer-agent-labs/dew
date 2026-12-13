@@ -13,7 +13,7 @@ using dew::VideoPauseTopSampleAction;
 
 @implementation TopSampleBackoffTests
 
-// A top that keeps changing while its colour doesn't: 1 → 2 → 4 → 8 s, and no further.
+// A top that keeps changing while its color doesn't: 1 → 2 → 4 → 8 s, and no further.
 - (void)testUnchangedCapturesOnABusyTopDoubleTheWaitUpToEightSeconds {
   double wait = 1;
   const double expected[] = {2, 4, 8, 8, 8};
@@ -23,7 +23,7 @@ using dew::VideoPauseTopSampleAction;
   }
 }
 
-// The colour (or anything shown) changes: back to a capture a second, from any wait.
+// The color (or anything shown) changes: back to a capture a second, from any wait.
 - (void)testAChangeStartsAgainAtOneSecond {
   XCTAssertEqual(NextTopChurnInterval(8, true, true, true), 1);
   XCTAssertEqual(NextTopChurnInterval(4, false, true, true), 1);  // a change counts even from a discarded capture

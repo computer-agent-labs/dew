@@ -9,7 +9,7 @@ import DewCore
 /// A transient popover closes on a press outside it and AppKit still delivers that press, so the title views'
 /// `closedAt` guard stops a press on the title or ⋯ from opening the settings again. AppKit closes it only once the
 /// press is dispatched (its event monitor runs in `NSApplication.sendEvent`), so a press in the workspace's own browser
-/// window gets here first: the workspace is cancelled here, before AppKit's close, and the press is dropped. A press in
+/// window gets here first: the workspace is canceled here, before AppKit's close, and the press is dropped. A press in
 /// another window still cancels it (AppKit's close, `WorkspaceSettingsPresenter.popoverWillClose`) but goes through
 /// there.
 ///
@@ -38,7 +38,7 @@ enum NewWorkspaceClickCancel {
     return true
   }
 
-  /// A press in a browser window while its new workspace's settings are open and would cancel it: cancelled now.
+  /// A press in a browser window while its new workspace's settings are open and would cancel it: canceled now.
   private static func cancelsHere(_ event: NSEvent) -> Bool {
     // Not while a dialog runs app-modal (the editor's Custom tab's file chooser): the window behind it takes no click,
     // though this monitor sees the press before AppKit drops it.

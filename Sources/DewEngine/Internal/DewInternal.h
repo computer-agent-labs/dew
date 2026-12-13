@@ -73,7 +73,7 @@ namespace dew {
 
 /// The base every Chromium page paints over where its document paints nothing (Hacker News's sides, plain text):
 /// opaque white, as in Chrome, for every browser, popup and the process. A page's own background covers it, and a
-/// `color-scheme: dark` page gets Chromium's dark canvas over it. Never a page's colour: Chromium keeps a browser's
+/// `color-scheme: dark` page gets Chromium's dark canvas over it. Never a page's color: Chromium keeps a browser's
 /// base for its whole life and copies it into the popups it opens, so one dark page would gray every later page there.
 inline cef_color_t PageBaseColor() {
   return CefColorSetARGB(255, 255, 255, 255);
@@ -213,7 +213,7 @@ void NativeExtensionList(NSString* profilePath,
 // Runs patch 0086's `operation` (dew_extension_manager.h: 1 enable … 6 accept new permissions of `version`; for 3
 // uninstall, `version` is the folder of a profile that must not have the extension, checked with the removal) on
 // `identifier` in the loaded profile at `profilePath`. `status`: extmanager::OperationStatus, once (kOperationNotStarted
-// with no answer within 30 s, the engine's job cancelled then so it can't change the profile later).
+// with no answer within 30 s, the engine's job canceled then so it can't change the profile later).
 // Returns the engine's job id (0 when it didn't start; `completion` has then been called).
 uint64_t NativeExtensionOperate(NSString* profilePath,
                                 NSString* identifier,
@@ -222,7 +222,7 @@ uint64_t NativeExtensionOperate(NSString* profilePath,
                                 void (^completion)(int status, NSString* _Nullable error));
 // Cancels an engine job before it changes anything (its completion comes with kOperationCancelled); nothing once it did.
 void NativeExtensionCancel(uint64_t job);
-// Workspace removals sent and not answered (DewProfileExtensions.mm): all cancelled on an account switch, and those whose
+// Workspace removals sent and not answered (DewProfileExtensions.mm): all canceled on an account switch, and those whose
 // extension is in the shared list again when a fresh one comes.
 void CancelPendingWorkspaceRemovals();
 void CancelWorkspaceRemovalsBackIn(NSSet<NSString*>* sharedIDs);
@@ -1076,7 +1076,7 @@ typedef NS_ENUM(NSInteger, DewDownloadRefresh) { DewDownloadRefreshUnchanged, De
 /// Reads the danger state through patch 0007's exports (in-progress downloads only).
 - (void)refreshDanger;
 /// Reads state, progress and danger through patch 0007 without the page that started the download (CEF stops
-/// reporting once it closes). Gone: no loaded profile has it any more; it's then reported cancelled.
+/// reporting once it closes). Gone: no loaded profile has it any more; it's then reported canceled.
 - (DewDownloadRefresh)refreshFromChrome;
 /// Waiting for the app to choose a folder ("Ask me first"): not reported to the delegate yet.
 @property(nonatomic) BOOL awaitingDestination;

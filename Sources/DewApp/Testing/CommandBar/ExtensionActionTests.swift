@@ -57,14 +57,14 @@ extension CommandTrackSuites {
         let a = extensions.actionAppearance(probe.id, in: workspace)
         return (a?.badgeText ?? "", a?.icon, a?.badgeBackground, E2EViewFrames.frame(badgeID, in: w) != nil)
       }
-      /// The centre pixel's colour of the icon the button shows (the probe draws solid colours).
+      /// The center pixel's color of the icon the button shows (the probe draws solid colors).
       func centre(_ image: NSImage?) -> RGBA? {
         guard let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let rep = Optional(NSBitmapImageRep(cgImage: cg)), let c = rep.colorAt(x: cg.width / 2, y: cg.height / 2)?.usingColorSpace(.sRGB)
         else { return nil }
         return RGBA(r: c.redComponent, g: c.greenComponent, b: c.blueComponent, a: c.alphaComponent)
       }
-      // The probe's solid colours come back through PNG and colour-space conversion: check which channel leads.
+      // The probe's solid colors come back through PNG and colour-space conversion: check which channel leads.
       func isRed(_ c: RGBA?) -> Bool { c.map { $0.r > 0.7 && $0.r > $0.g + 0.35 && $0.r > $0.b + 0.35 } ?? false }
       func isGreen(_ c: RGBA?) -> Bool { c.map { $0.g > 0.45 && $0.g > $0.r + 0.2 && $0.g > $0.b + 0.2 } ?? false }
       func near(_ a: RGBA?, _ r: Double, _ g: Double, _ b: Double) -> Bool {
@@ -83,7 +83,7 @@ extension CommandTrackSuites {
         let icon = now.icon.map { "\($0.size)" } ?? "nil"
         var line = "diag: engine \(engine), revisions page \(revision) default \(defaultRevision) epoch \(extensions.actionEpoch), "
         line += "row page \(row), page \(page.id), direct badge \(directBadge) dynamic icon \(direct?.iconIsDynamic ?? false), "
-        line += "shown badge '\(now.badge)' on screen \(now.onScreen), icon centre \(String(describing: centre(now.icon))), icon \(icon)"
+        line += "shown badge '\(now.badge)' on screen \(now.onScreen), icon center \(String(describing: center(now.icon))), icon \(icon)"
         ctx.log(line)
       }
       /// Waits for `condition`, logging `diagnose(page)` when it doesn't come.
@@ -104,14 +104,14 @@ extension CommandTrackSuites {
       /// end 5 pt past the icon's (1.5 pt past the pill's 24 pt button), as wide as its text up to the button's width (its
       /// left end then 1.5 pt inside the button's left edge: wider text shrinks), inside the button's bottom edge. The
       /// frames are the views' whole bounds, so this checks layout, not what a parent clips (the pill spec's badge test
-      /// reads the pixels). Window coordinates: the 17 pt icon is centred in its button.
+      /// reads the pixels). Window coordinates: the 17 pt icon is centered in its button.
       @MainActor func expectOnCorner(_ text: String) {
         guard let badge = E2EViewFrames.frame(badgeID, in: w), let button = E2EViewFrames.frame(buttonID, in: w) else {
           ctx.expect(false, "badge \"\(text)\" and its button on screen")
           return
         }
         let frames = "badge \(badge), button \(button)"
-        ctx.expect(abs(badge.midY - (button.midY - 8.5)) <= 1, "badge \"\(text)\" centred on the icon's bottom edge", frames)
+        ctx.expect(abs(badge.midY - (button.midY - 8.5)) <= 1, "badge \"\(text)\" centered on the icon's bottom edge", frames)
         ctx.expect(abs(badge.maxX - (button.midX + 8.5 + 5)) <= 0.5, "badge \"\(text)\" ends 5 pt past the icon's right edge", frames)
         ctx.expect(badge.height >= 10.5 && badge.minY >= button.minY - 0.5, "badge \"\(text)\" inside the button's bottom edge", frames)
         let textWidth = (text as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold)]).width
@@ -150,7 +150,7 @@ extension CommandTrackSuites {
           let s = shown()
           return s.badge == "12" && s.onScreen && isRed(centre(s.icon))
         }
-        ctx.expect(near(shown().background, 0x15 / 255.0, 0x65 / 255.0, 0xc0 / 255.0), "the badge is the colour the extension set",
+        ctx.expect(near(shown().background, 0x15 / 255.0, 0x65 / 255.0, 0xc0 / 255.0), "the badge is the color the extension set",
                    "\(String(describing: shown().background))")
         expectOnCorner("12")
         await captureButton("extension-button-after")
@@ -176,7 +176,7 @@ extension CommandTrackSuites {
           let s = shown()
           return s.badge == "on" && s.onScreen && isGreen(centre(s.icon))
         }
-        ctx.expect(shown().background == nil, "no colour set by default: Dew's default badge colour")
+        ctx.expect(shown().background == nil, "no color set by default: Dew's default badge color")
         await d.e2eSelectTab(id: first)
         try await waitShown("back on the first page: its own \"12\" and red icon", on: firstPage) {
           let s = shown()

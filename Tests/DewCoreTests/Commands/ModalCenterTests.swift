@@ -165,7 +165,7 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertFalse(context.log.contains("goToLastAccessedWorkspace"))
   }
 
-  /// Lazy Search cancelled over an empty Quick with no New Page of its own (⌘L there): Quick closes as with its last page
+  /// Lazy Search canceled over an empty Quick with no New Page of its own (⌘L there): Quick closes as with its last page
   /// (`leaveEmptyQuick`, a no-op once the prune above has left it), not to the workspace used last.
   func testCancellingLazySearchOverAnEmptyQuickClosesQuick() {
     context.workspaces[0].isSpecial = true

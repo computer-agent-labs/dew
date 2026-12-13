@@ -173,7 +173,7 @@ extension UISuites {
 
     // The workspace editor's Custom tab opens a file chooser
     // (`IconCustomDrop`, `NSOpenPanel.runModal`), and a press in it counted as a click outside the editor, which closed
-    // it behind the chooser, and a press on the browser window behind it cancelled a new workspace still being set up.
+    // it behind the chooser, and a press on the browser window behind it canceled a new workspace still being set up.
     // A dialog the editor runs as its own (`DewPopover.runModal`) takes its clicks without closing it, and a press on the
     // window behind cancels nothing; once the dialog is gone, that same click outside cancels the new workspace. An
     // app-modal panel of the test's own stands in for the chooser (the real one is the system's).
@@ -274,7 +274,7 @@ private final class HoverGuardTestView: NSView {
   private let field = NSTextField()
   private var rows: [Row] = []
 
-  /// A row: "Row n", centred; lit while the pointer's on it, with its `hoverGuardTest.lit.<n>` probe there only then.
+  /// A row: "Row n", centered; lit while the pointer's on it, with its `hoverGuardTest.lit.<n>` probe there only then.
   final class Row: NSView {
     let index: Int
     private let label: NSTextField

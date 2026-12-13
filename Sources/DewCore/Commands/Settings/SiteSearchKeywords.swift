@@ -59,7 +59,7 @@ public enum SiteSearchKeywords {
     guard !keyword.isEmpty, keyword.allSatisfy({ $0.isLetter || $0.isNumber }) else {
       return keyword.isEmpty ? .keywordTooShort : .keywordNotLettersOrDigits
     }
-    // One letter stays the grey completion's ("w" then Tab accepts wikipedia.org), as for the built-in keywords.
+    // One letter stays the gray completion's ("w" then Tab accepts wikipedia.org), as for the built-in keywords.
     guard keyword.count >= 2 else { return .keywordTooShort }
     if keyword != old, custom[keyword] != nil { return .keywordTaken }
     guard isWebAddress(address) else { return .addressNotWeb }

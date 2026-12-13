@@ -2,7 +2,7 @@ import AppKit
 import CoreImage
 import DewCore
 
-/// A page's title pill: back, forward and reload at its left, then the title's plate: the favicon and title centred in
+/// A page's title pill: back, forward and reload at its left, then the title's plate: the favicon and title centered in
 /// the plate while there's room, the focus indicator after it, and at the plate's end the local project's button and
 /// copy link; then the page's other buttons. A click on the title edits the address ("Replace current page" in its
 /// tooltip); holding back or forward 0.5 s opens the history menu (`HistoryMenu`).
@@ -15,7 +15,7 @@ import DewCore
 /// and shows the address's scheme, its tooltip, the pointing hand and the fill, and takes the click; over the plate's
 /// buttons (`HoverZone.right`) the fill stays and they take their own clicks.
 ///
-/// A mini-window's pill is the main window's: the same buttons, plates, centred title and zone. While the sidebar is
+/// A mini-window's pill is the main window's: the same buttons, plates, centered title and zone. While the sidebar is
 /// hidden by choice (and always in a mini-window's pill), the workspace leads the title.
 ///
 /// A right-click: Copy link, Edit link, "Settings for <site>…" (the site's settings in a popover under the pill, 350 pt
@@ -316,7 +316,7 @@ final class TitlePill: NSView {
     self.side = side
     self.hostsExtensions = !side
     favicon = Favicon(app: app)
-    // The tab shown: an agent thread's icon in the label's colour (`TabFaviconView(tab:lit: true)`).
+    // The tab shown: an agent thread's icon in the label's color (`TabFaviconView(tab:lit: true)`).
     favicon.lit = true
     reload = PillIconButton(symbol: "arrow.clockwise")
     copyLink = PillIconButton(symbol: "link")
@@ -517,7 +517,7 @@ final class TitlePill: NSView {
     guard showsOwnButtons else { return }
     let shownNav = [back, forward].filter { !$0.isHidden && $0.isShown }
     let nav = shownNav.map(\.frame)
-    // Back and forward a little smaller while customizing, as one (`.scaleEffect` on their pair, about its centre).
+    // Back and forward a little smaller while customizing, as one (`.scaleEffect` on their pair, about its center).
     let navGroup = nav.first.map { first in nav.dropFirst().reduce(first) { $0.union($1) } }
     for button in [back, forward] {
       let on = s.editing && s.hasBackForward && shownNav.contains(button)
@@ -531,7 +531,7 @@ final class TitlePill: NSView {
       decor(.builtIn(.backForward), host: navProbe).update(editing: true, dragged: s.dragged == .builtIn(.backForward), visible: true,
                                                            frame: frame, in: self, motion: layoutMotion)
     } else {
-      // Customizing ended with back and forward still here: their − goes on the change's curve (scaled to its centre and
+      // Customizing ended with back and forward still here: their − goes on the change's curve (scaled to its center and
       // faded, as the right-hand buttons' do), not at once.
       decors[.builtIn(.backForward)]?.update(editing: false, dragged: false, visible: s.hasBackForward && !nav.isEmpty, frame: .zero,
                                              in: self, motion: layoutMotion)
@@ -1664,7 +1664,7 @@ final class TitlePill: NSView {
     laidButtons = true
     let hasRightButtons = !buttons.isEmpty
     layoutYourButtons(s, fold: fold, height: height)
-    // The title: favicon (15 pt) 4 pt before the text, centred between the left and right controls while there's room.
+    // The title: favicon (15 pt) 4 pt before the text, centered between the left and right controls while there's room.
     let lit = hoverZone != nil
     let opacity = ink?.textOpacity(0.8) ?? 0.8
     // The carry's fade, when it just began or ended (not the first layout).
@@ -1704,7 +1704,7 @@ final class TitlePill: NSView {
         measuredWords = (title.attributedStringValue.size().width * scale).rounded(.up) / scale
       }
       // Set again only when it isn't already: setting it marks the text field for display, so the title drew again.
-      // (Not over a thread's title: the colour would go over its quiet prefix too.)
+      // (Not over a thread's title: the color would go over its quiet prefix too.)
       // The primary at 80 %, all of it hovered, in the words' own ink: an opacity on the label didn't show (its
       // `alphaValue` at 0.8 left its layer at 1, a mini-window's title at full ink: light 60 against the reference
       // capture's 89). A thread's title keeps it on the label: its quiet prefix's ink is taken relative to it.
@@ -1752,7 +1752,7 @@ final class TitlePill: NSView {
       }
     }
     // The words' own width: a label measures 2 pt of inset each side (NSTextField's cell). Counted in, the group was
-    // 4 pt wider and, centred, sat 2 pt left (measured 19 Nov).
+    // 4 pt wider and, centered, sat 2 pt left (measured 19 Nov).
     let textWidth = measuredWords
     // The breadcrumb: 13 pt medium at 50 % (70 % with the pointer on the pill's zones), 5 pt before the favicon.
     // It comes and goes with the shell's move (the sidebar hidden or shown): growing from nothing at the group's start and
@@ -1808,7 +1808,7 @@ final class TitlePill: NSView {
     let groupWidth = min(natural, room)
     let crumbLeast = s.crumb.map { Breadcrumb.fixedWidth(icon: $0.icon) + Self.ellipsisWidth + 5 } ?? 0
     let shownCrumb = crumbWidth == 0 ? 0 : min(crumbWidth, max(crumbLeast, groupWidth - (15 + 4 + textWidth)))
-    // Centred in the title's plate (from a plate's gap after the left-hand controls through copy link's end), clamped
+    // Centered in the title's plate (from a plate's gap after the left-hand controls through copy link's end), clamped
     // between the left-hand controls and the right-hand buttons.
     let maxX = max(left, right - focusRoom - trailingPad - groupWidth)
     let plateStart = leftControlsEnd.map { $0 + gap } ?? 0
@@ -1869,7 +1869,7 @@ final class TitlePill: NSView {
       titleArea.handRect = cut.isNull || cut.isEmpty ? .zero
         : CGRect(x: cut.minX - wide.minX, y: wide.maxY - cut.maxY, width: cut.width, height: cut.height)
     }
-    // Open stretch beside the centred address for `AgentEdgeLabel` / `ExtensionMarkerRoom`: pick the wider clear span.
+    // Open stretch beside the centered address for `AgentEdgeLabel` / `ExtensionMarkerRoom`: pick the wider clear span.
     let leadStart = left
     let leadEnd = snappedGroup.minX - 8
     let trailStart = addressTrailingEnd + 8
@@ -1885,7 +1885,7 @@ final class TitlePill: NSView {
     }
     publishTitleGap(titleX: x, s)
     if shownCrumb > 0 { put(breadcrumb, CGRect(x: 0, y: 0, width: max(0, shownCrumb - 5), height: height)) }
-    // On whole pixels (`PixelSnap`): centred in the 30 pt row, a 7.5 pt inset rounds.
+    // On whole pixels (`PixelSnap`): centered in the 30 pt row, a 7.5 pt inset rounds.
     put(favicon, PixelSnap.snap(CGRect(x: shownCrumb, y: (height - 15) / 2, width: 15, height: 15), in: titleGroup))
     let textHeight = measuredTitle?.height ?? 0
     // The label's frame takes its inset back on each side, so its words start 4 pt after the favicon.
@@ -1919,7 +1919,7 @@ final class TitlePill: NSView {
       if wordsProbe.isHidden != title.isHidden { wordsProbe.isHidden = title.isHidden }
     }
     // The words as drawn inside `pressShrink` at rest: their own layer, in the primary at the text's opacity, scaled
-    // 0.9999 about the favicon-and-title stack's centre (measured: 0 px off the reference capture for three
+    // 0.9999 about the favicon-and-title stack's center (measured: 0 px off the reference capture for three
     // titles, light; the group's 80 % stays the group's). Only a plain title shown whole, not held: else the label as
     // before.
     if let restTitle {
@@ -1941,7 +1941,7 @@ final class TitlePill: NSView {
         restTitle.place(frame: CGRect(origin: wordsFrame.origin, size: restTitle.layer.bounds.size),
                         centre: CGPoint(x: stack.midX, y: stack.midY))
       }
-      // The favicon's picture under the same scale about the same centre (its layers, through the view layer's
+      // The favicon's picture under the same scale about the same center (its layers, through the view layer's
       // `sublayerTransform`: AppKit keeps the view layer's own transform).
       if let faviconLayer = favicon.layer {
         var rest = CATransform3DIdentity
@@ -2128,7 +2128,7 @@ final class TitlePill: NSView {
   }
 
   /// The open horizontal stretch for `AgentEdgeLabel` and `ExtensionMarkerRoom` in window x; publishes the trailing
-  /// free stretch beside the centred title so overlays never collide with nav or title.
+  /// free stretch beside the centered title so overlays never collide with nav or title.
   private func titleGap(titleX: CGFloat, _ s: Shown) -> (UUID, ClosedRange<CGFloat>?)? {
     guard !miniWindow, window != nil, let tabID = s.tabID else { return nil }
     let pillMinX = convert(CGPoint.zero, to: nil).x
@@ -2724,7 +2724,7 @@ final class NavButton: NSView {
     needsLayout = true
   }
 
-  /// "Your buttons" while customizing: back and forward at `scale` together, about their pair's centre (`shift`: this
+  /// "Your buttons" while customizing: back and forward at `scale` together, about their pair's center (`shift`: this
   /// one's move toward it). Starting and ending customizing crossfade: the glyph at its old size fades out over the new
   /// one fading in, on `animation`, rather than shrinking. A change of the shift alone (the pair gained or lost one)
   /// moves it on `animation`.
@@ -2836,7 +2836,7 @@ final class NavButton: NSView {
     LayerMotion.set(scaleLayer, "transform.scale", to: scale, animation: AnimationPolicy.app(animation))
   }
 
-  /// Shown again, under `animation`: from nothing at its centre, scaling up and fading in; at once without one. Under a
+  /// Shown again, under `animation`: from nothing at its center, scaling up and fading in; at once without one. Under a
   /// still pointer it's hovered, as a tracking surface reports when it comes into its window.
   func appear(animation: Animation?) {
     generation += 1
@@ -3087,7 +3087,7 @@ final class PillIconButton: NSView {
   }
 }
 
-/// ToolbarInk's colour choices on NSColor.
+/// ToolbarInk's color choices on NSColor.
 @MainActor
 enum Ink {
   /// `accent` at `opacity` on the band where it reaches 3:1 over every point of it, else the band's primary ink.
@@ -3167,7 +3167,7 @@ final class Breadcrumb: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
-  /// The pill lays the title's click area (the whole centre zone) over the breadcrumb, so a click on the workspace name
+  /// The pill lays the title's click area (the whole center zone) over the breadcrumb, so a click on the workspace name
   /// edits the address; the breadcrumb's own button never gets one. The click falls to the pill.
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -3177,7 +3177,7 @@ final class Breadcrumb: NSView {
   }
 
   /// What it was last drawn for: the top bar lays out on every shell change, and redrawing the icon and setting the
-  /// name's colour each time was a share of a toggle's commit (a trace: 2 ms).
+  /// name's color each time was a share of a toggle's commit (a trace: 2 ms).
   private var drawnFor: String?
 
   /// The workspace `id` with its icon and title (read by the pill's observation, not here).
@@ -3223,7 +3223,7 @@ final class Breadcrumb: NSView {
   override func layout() {
     super.layout()
     let h = bounds.height
-    // Its bitmap 1:1 on whole pixels (`PixelSnap`): centred in its box, it sat half a pixel left.
+    // Its bitmap 1:1 on whole pixels (`PixelSnap`): centered in its box, it sat half a pixel left.
     let iconSize = icon.bounds.size
     PixelSnap.place(icon, CGRect(x: (iconBox - iconSize.width) / 2, y: (h - iconSize.height) / 2, width: iconSize.width,
                                      height: iconSize.height), in: self)
@@ -3238,7 +3238,7 @@ final class Breadcrumb: NSView {
     let fits = room + 0.001 >= nameWords + 4
     name.frame = CGRect(x: nameX - 2, y: (h - ns.height) / 2, width: fits ? ns.width : min(ns.width, room), height: ns.height)
     // At rest, as the label is drawn inside `pressShrink`: each piece on its own layer, scaled 0.9999 about the label's
-    // centre (the whole breadcrumb). Not while held, nor with the name cut short.
+    // center (the whole breadcrumb). Not while held, nor with the name cut short.
     guard restWords.count == 2 else { return }
     let words = !press.isPressed && fits && !name.stringValue.isEmpty
     let k = RestScaledWords.restScale
@@ -3334,13 +3334,13 @@ final class IncognitoTag: NSView {
     layer?.backgroundColor = InkGlass.tag.cgColor(in: appearance)
     label.textColor = InkGlass.tagText
     let scale = window?.backingScaleFactor ?? 2
-    // `HStack(spacing: 5)` centred in the tag's frame: 7 pt in plus half of what rounding the word's width up added.
+    // `HStack(spacing: 5)` centered in the tag's frame: 7 pt in plus half of what rounding the word's width up added.
     let start = (bounds.width - (Self.symbolWidth + 5 + Self.wordWidth)) / 2
     if let image = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 12.5, color: InkGlass.tagText, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: symbol)
       // Its bitmap 1:1 on whole pixels (`PixelSnap`), a half pixel going up: the glyph and word sit a pixel higher
-      // than a centre rounded down the tag (19 Nov: both measured 0.85 px under the reference
+      // than a center rounded down the tag (19 Nov: both measured 0.85 px under the reference
       // capture).
       PixelSnap.place(symbol, CGRect(x: start + (Self.symbolWidth - image.size.width) / 2,
                                          y: Self.upward((bounds.height - image.size.height) / 2, scale: scale),
@@ -3355,7 +3355,7 @@ final class IncognitoTag: NSView {
 
 /// The top bar's mark for a page on its own profile (Settings › Advanced › Experimental "Per-page profiles"), in the
 /// Incognito tag's place and its measure (21 pt tall, r5, 7 pt in), drawn as the top bar's quiet chips are (the branch
-/// chip, the title's hover): the primary at 6 % (10 % under the pointer), a 6 pt dot in the profile's own colour
+/// chip, the title's hover): the primary at 6 % (10 % under the pointer), a 6 pt dot in the profile's own color
 /// (design rule X15) and its name (11.5 pt medium, at most 110 pt, cut at its end) 5 pt apart, in the primary at 75 %
 /// (all of it under the pointer). The dot sits on the middle of the name's capitals (half the cap height up from the
 /// baseline, design rule S6). A click, a VoiceOver press or "show menu" lists the page menu's Profile choices under it; held, it
@@ -3477,7 +3477,7 @@ final class PageProfileTag: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.1 : 0.06).cgColor(in: appearance)
-    // Design exception X15: the dot is the profile's own colour, under 3:1 for pale ones; its name sits beside it.
+    // Design exception X15: the dot is the profile's own color, under 3:1 for pale ones; its name sits beside it.
     dotLayer.backgroundColor = color.cgColor(in: appearance)
     dotLayer.frame = CGRect(x: 7, y: Pixel.round(middle - Self.dot / 2, scale: scale), width: Self.dot, height: Self.dot)
     CATransaction.commit()

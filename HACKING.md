@@ -151,7 +151,7 @@ Run the full suite before you send a change that touches shared code (models, pe
 you think is risky. A selective run never counts as the full one.
 
 When you write tests:
-- Test behaviour that can break: state, routing, saves, migrations, sync, sign-ins, privacy, formats and races, and
+- Test behavior that can break: state, routing, saves, migrations, sync, sign-ins, privacy, formats and races, and
   what a bug fix changed.
 - Extend before you add: put a row or an assertion in the test or table that already covers the area.
 - Test at the lowest layer that fails without your change.
@@ -177,7 +177,7 @@ scripts/run-e2e.sh "ui/sidebar*" --no-build # use the existing build
   working. Tests tagged `.foreground` (real key presses, focus checks) don't run in that mode; they're reported as `ENV`
   (not run in this environment), which isn't a pass.
 - Results, screenshots and logs go to `artifacts/e2e/`.
-- Add or update a spec when your change has an on-screen behaviour worth keeping. Where you can, have the test call the
+- Add or update a spec when your change has an on-screen behavior worth keeping. Where you can, have the test call the
   command or action a key or click triggers rather than press the key, so it can run in the background.
 
 ## Code style

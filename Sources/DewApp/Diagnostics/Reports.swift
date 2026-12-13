@@ -208,7 +208,7 @@ final class ReportSheet: NSView {
     monitor = nil
     guard let window else {
       Self.removePreview()
-      // Cancelled while the pictures and recordings upload: the send stops there, and no report is made. (Once they're
+      // Canceled while the pictures and recordings upload: the send stops there, and no report is made. (Once they're
       // up, the report goes, as one without them does.) Taken away by another modal, it goes on and says how it went;
       // its copies go once it's done.
       if stopping, (uploaded ?? 1) < 1 { sendTask?.cancel() }
@@ -444,7 +444,7 @@ final class ReportSheet: NSView {
       if waits {
         await bundle.waitForLog()
         waitingForLog = false
-        // Cancelled while waiting: nothing goes.
+        // Canceled while waiting: nothing goes.
         guard !stopping else { return }
         refresh(rows: false)
       }
@@ -463,9 +463,9 @@ final class ReportSheet: NSView {
         if env.modals.modalID == modalID { env.modals.dismiss() }
         backend.toast?("\(report.kind == .idea ? "Idea" : "Report") sent: \(report.code)", "Follow it in Help › Your reports.", "checkmark.circle.fill", false)
       } catch is CancellationError {
-        // Cancelled.
+        // Canceled.
       } catch {
-        // Cancelled while an upload URL was asked for: that comes back as a transport error, not a CancellationError.
+        // Canceled while an upload URL was asked for: that comes back as a transport error, not a CancellationError.
         if stopping || Task.isCancelled { return }
         let message = DewAPIError.from(error).errorDescription
         // The sheet went meanwhile: what went wrong shows where the person is.
@@ -974,7 +974,7 @@ final class ReportSheet: NSView {
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
       // The link's text ends at the row's end: the button's intrinsic width came out narrower than its 12 pt title and
-      // cut it ("See everythi"); its title is centred, so 10 pt each side of the text's own width.
+      // cut it ("See everythi"); its title is centered, so 10 pt each side of the text's own width.
       let b = seeAll.intrinsicContentSize
       let tw = ceil(seeAll.attributedTitle.size().width)
       seeAll.frame = CGRect(x: bounds.width - tw - 10, y: (bounds.height - b.height) / 2, width: tw + 20, height: b.height)
@@ -982,7 +982,7 @@ final class ReportSheet: NSView {
   }
 
   /// A part that goes, one row: its symbol in a 14 pt column (secondary), 8 pt, its title (one line, cut in the middle);
-  /// a callout line tall (`line`), the symbol centred on it.
+  /// a callout line tall (`line`), the symbol centered on it.
   final class SentRow: NSView, DialogContent {
     /// The rows' height: the callout line of their 12 pt text, so the rows sit 23 pt apart under `spacing: 8` (16
     /// spaced them 1 pt looser each).
@@ -2160,7 +2160,7 @@ final class ReportThread: NSView {
       self.buttons = buttons
       labels = lines.map { reportLabel($0, size: 12, color: .secondaryLabelColor) }
       super.init(frame: .zero)
-      // Their titles centred in one width, not 15 pt in at each one's own (`inRow`).
+      // Their titles centered in one width, not 15 pt in at each one's own (`inRow`).
       buttons.forEach { $0.inRow = false; addSubview($0) }
       for label in labels {
         label.alignment = .right
@@ -2359,7 +2359,7 @@ final class ReportThread: NSView {
 @MainActor
 enum ReportRetry {
   private static var watching: [String: StateObservation] = [:]
-  /// Each key's toast's centre, to take it away (`take` by another way, `forgetAll`).
+  /// Each key's toast's center, to take it away (`take` by another way, `forgetAll`).
   private static var toastCenters: [String: ToastCenter] = [:]
   /// What Try again took, by key, for the card it opens to take in turn.
   private static var reopening: [String: (media: [DewReportMedia], answer: String?)] = [:]

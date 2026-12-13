@@ -604,7 +604,7 @@ public enum BrowserImportError: Error, Equatable, Sendable, CustomStringConverti
   /// macOS privacy protection: Safari's data needs Full Disk Access; Chrome's, Brave's, Edge's and Firefox's need the
   /// "access data from …" permission on macOS 27.
   case permissionDenied(String)
-  /// The user denied (or cancelled) the Keychain prompt for the browser's "Safe Storage" key.
+  /// The user denied (or canceled) the Keychain prompt for the browser's "Safe Storage" key.
   case keychainDenied
   case unreadable(String)
   case unsupported

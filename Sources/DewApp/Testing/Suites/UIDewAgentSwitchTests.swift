@@ -58,11 +58,11 @@ extension UISuites {
         try await AgentDialogE2E.answer(ctx, title, in: w)
       }
 
-      // What only describes Dew answers without asking (`dew mcp` reads the catalogue as its client starts).
+      // What only describes Dew answers without asking (`dew mcp` reads the catalog as its client starts).
       for args in [["version"], ["catalogue"], ["tabs", "--help"]] {
         ctx.expectEqual(await dewArgs(args).status, 0, "dew \(args.joined(separator: " ")) while off")
       }
-      ctx.expect(!permissions.hasOpenQuestion, "nothing asked for help and the catalogue")
+      ctx.expect(!permissions.hasOpenQuestion, "nothing asked for help and the catalog")
 
       // 1. A command asks (a `--help` that is an option's value isn't help); a second one waits on the same card; Not now
       // refuses both, and keeps quiet.

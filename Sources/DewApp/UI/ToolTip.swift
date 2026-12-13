@@ -1,9 +1,9 @@
 import AppKit
 import DewCore
 
-/// Dew's tooltip on an AppKit control: when it shows and goes is `ToolTipState`'s (the shared centre and timing); where
+/// Dew's tooltip on an AppKit control: when it shows and goes is `ToolTipState`'s (the shared center and timing); where
 /// it goes is `DewToolTipLayout`'s; the bubble is drawn here: rows of an icon, a 13 pt title and key caps, 10 pt in, on
-/// the frame's glass (the frame colour at the glass fill) with the page rows' emboss, or on the solid frame colour with
+/// the frame's glass (the frame color at the glass fill) with the page rows' emboss, or on the solid frame color with
 /// a 0.5 pt hairline; in a click-through child window above the control's, fading in over 0.12 s.
 ///
 /// A cut-off text's reveal is `ToolTip.reveal(on:…)`.
@@ -75,7 +75,7 @@ final class ToolTip: NSResponder {
   /// (nonisolated), which only stops it.
   nonisolated(unsafe) private var pointerWatch: Timer?
   /// What `deinit` (nonisolated) undoes when the control goes away: `endSession` stops the wait and leaves the shared
-  /// centre, and takes the tracking area off the control (it doesn't keep its owner); `takeDown`, set while the bubble
+  /// center, and takes the tracking area off the control (it doesn't keep its owner); `takeDown`, set while the bubble
   /// is up, closes it, fading if its window is still up, else at once.
   nonisolated(unsafe) private var endSession: (@MainActor @Sendable () -> Void)?
   nonisolated(unsafe) private var takeDown: (@MainActor @Sendable () -> Void)?
@@ -152,7 +152,7 @@ final class ToolTip: NSResponder {
   /// (`isActive`). At rest they decide nothing: it can't show without the hover (`ready` needs it), and the bubble reads
   /// both as it shows. Read at rest, about 150 tooltips heard every page load, focus, title and palette write while a
   /// page ran. The hover arriving fires this, and the rows are read from then on.
-  /// Compared as a whole: a write of the same value (a page re-measuring its colours or title while it runs) redoes
+  /// Compared as a whole: a write of the same value (a page re-measuring its colors or title while it runs) redoes
   /// nothing, so `update()` and the bubble's rebuild run only when one of them really changed.
   private func observe() {
     observation?.cancel()
@@ -521,7 +521,7 @@ final class ToolTip: NSResponder {
   }
 
   /// The pointer is on the control itself, nothing over it there (which of two bubbles stays, `mayPresent`): no slack, or
-  /// two neighbours (a title and its row's lock) would both claim it.
+  /// two neighbors (a title and its row's lock) would both claim it.
   private var pointerIsOnHost: Bool {
     guard let host, let window = host.window, window.isVisible, !host.isHiddenOrHasHiddenAncestor else { return false }
     let point = NSEvent.mouseLocation
@@ -644,7 +644,7 @@ final class ToolTipBubble: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     // No `layerUsesCoreImageFilters`: nothing in the bubble needs Core Image (our glass and rim use Core Animation's
-    // filters), and with it the glass fill's colour came out a level off in blue, as an opaque fill under alphaValue
+    // filters), and with it the glass fill's color came out a level off in blue, as an opaque fill under alphaValue
     // does (light 255,252,250 against the reference capture's 249 at alpha 166; dark 31 for 29), where the popovers'
     // same fill matches.
     content.wantsLayer = true
@@ -739,7 +739,7 @@ final class ToolTipBubble: NSView {
     let radius = DewToolTipMetrics.cornerRadius
     let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     let background = palette?.background ?? .windowBackgroundColor
-    // The background: the frame's glass, or the solid frame colour and its hairline.
+    // The background: the frame's glass, or the solid frame color and its hairline.
     let glassy = palette?.glassFrame ?? true
     if glassy {
       let glassView = glass ?? GlassView()
@@ -749,7 +749,7 @@ final class ToolTipBubble: NSView {
       let fillView = glassView.contentView ?? GlassFillView()
       fillView.wantsLayer = true
       glassView.contentView = fillView
-      // The opacity in the colour, as the frame's glass has it.
+      // The opacity in the color, as the frame's glass has it.
       let fillOpacity = palette?.incognito == true ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
       fillView.layer?.backgroundColor = background.opacity(fillOpacity).cgColor(in: appearance)
       fillView.alphaValue = 1
@@ -784,7 +784,7 @@ final class ToolTipBubble: NSView {
     if content.superview == nil { addSubview(content) }
     emboss.light.zPosition = 5
     let (rows, size, withCaps) = Self.layOut(tips, lines: lines, palette: palette, appearance: appearance, scale: scale)
-    // The rows centred in the bubble's 35 pt least height (the rows' own height, not the clamped size less the padding:
+    // The rows centered in the bubble's 35 pt least height (the rows' own height, not the clamped size less the padding:
     // one row with keys sat 2.5 pt off).
     var y = (bubble.height - rows.reduce(0) { $0 + $1.size.height }) / 2
     var capLayers: [CALayer] = []

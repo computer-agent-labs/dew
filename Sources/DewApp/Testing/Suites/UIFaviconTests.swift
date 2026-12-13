@@ -88,12 +88,12 @@ extension UISuites {
                                      scale: CGFloat(image.width) / w.frame.width)
         return tilePixel?.close(to: .init(hex: "7c3aed"), tolerance: 24) == true
       }
-      ctx.expect(!favorite.liveState.hasBrowser, "…and the applet still isn't loaded", "tile centre \(String(describing: tilePixel))")
+      ctx.expect(!favorite.liveState.hasBrowser, "…and the applet still isn't loaded", "tile center \(String(describing: tilePixel))")
       ctx.capture(w, "favicons-after-relaunch")
     }
   }
 
-  /// The colour at the centre of an icon.
+  /// The color at the center of an icon.
   @MainActor private static func centrePixel(_ image: NSImage) -> E2ECapture.Pixel? {
     guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
     return E2ECapture.pixel(cgImage, atTopLeftPoint: CGPoint(x: cgImage.width / 2, y: cgImage.height / 2), scale: 1)

@@ -4,9 +4,9 @@ Shown where a page has no favicon of its own (`DewMark`, `DewMarkImage`). Writes
 `Sources/DewCore/DesignSystem/Resources/DesignSystem.xcassets/Dew mark/dew_mark[_<icon>][_small].imageset`.
 
 How: the art's shape is the icon's own layers (the Icon Composer files' `sun` and `water` PNGs, placed as their icon.json
-says: scale 1.5 about the centre, 28 pt down), and its colours are the rendered tiles (`Logo icon/logo_icon*.imageset`),
-which carry the glass as Icon Composer draws it. Inside the shape, the tile's flat colour is taken back out of the edge
-pixels, so no tile colour fringes the art. The glass wave keeps the colour it shows on its tile (Luna's is pink).
+says: scale 1.5 about the center, 28 pt down), and its colors are the rendered tiles (`Logo icon/logo_icon*.imageset`),
+which carry the glass as Icon Composer draws it. Inside the shape, the tile's flat color is taken back out of the edge
+pixels, so no tile color fringes the art. The glass wave keeps the color it shows on its tile (Luna's is pink).
 
 Run after an icon or a tile changes: `python3 scripts/dew-mark-art.py` (needs Pillow and numpy).
 """
@@ -35,7 +35,7 @@ ICONS = {
     "mars": (IOS_RESOURCES / "AppIcon-Mars.icon", "sun.png"),
 }
 TILE = 512  # the tiles' pixels: the icon's 1024 grid at half
-# Layers: 1024 px, drawn at 1.5x about the centre and 28 pt down, on a tile half that size.
+# Layers: 1024 px, drawn at 1.5x about the center and 28 pt down, on a tile half that size.
 LAYER_SCALE, LAYER_DOWN = 0.75, 14
 CROP = (74, 96, 438, 460)  # the art's box on the tile (sun and wave together), square
 SIZES = {"": 96, "_small": 18}  # points: the big picture (Sign in, 44 pt; up to 96 pt) and the one drawn for a 15-18 pt row
@@ -53,7 +53,7 @@ def layer_alpha(path):
 
 def art(tile_path, shape):
     tile = np.asarray(Image.open(tile_path).convert("RGB"), dtype=float)
-    fill = tile[TILE // 2, 40]  # the tile's flat colour, left of the art
+    fill = tile[TILE // 2, 40]  # the tile's flat color, left of the art
     a = shape[..., None]
     colour = np.clip((tile - (1 - a) * fill) / np.maximum(a, 1e-3), 0, 255)
     pixels = np.dstack([colour, shape * 255]).round().astype(np.uint8)

@@ -228,7 +228,7 @@ final class FavoritePickerView: NSView {
     layer.add(motion, forKey: "dew.scroll")
   }
 
-  /// The tile above / below `index` (same column, clamped to the neighbouring section's last row).
+  /// The tile above / below `index` (same column, clamped to the neighboring section's last row).
   static func verticalMove(from index: Int, down: Bool, sections: [FavoritePickerSection]) -> Int {
     var rows: [[Int]] = []
     var offset = 0
@@ -296,7 +296,7 @@ final class FavoritePickerView: NSView {
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
-    // The title row, centred: the glyph 9 pt before the words.
+    // The title row, centered: the glyph 9 pt before the words.
     var y: CGFloat = 24
     let ts = title.intrinsicContentSize
     let iconSize = titleIcon.bounds.size
@@ -512,7 +512,7 @@ final class FavoritePickerView: NSView {
       // A favorite app's check: 7.5 pt heavy, readable on the accent circle (14 pt), 7 pt in.
       check.isHidden = !choice.isFavorite
       if choice.isFavorite {
-        // The accent circle, the check (through `SymbolImages`) centred on it.
+        // The accent circle, the check (through `SymbolImages`) centered on it.
         let size: CGFloat = 14
         check.frame = CGRect(x: bounds.width - 7 - size, y: 7, width: size, height: size)
         check.cornerRadius = size / 2

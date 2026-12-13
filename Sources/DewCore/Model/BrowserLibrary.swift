@@ -422,7 +422,7 @@ public final class BrowserLibrary {
     if activeFavorite === tab { activeFavorite = nil }
   }
 
-  /// The favorite at `index` of `scope`'s set gets a place between its neighbours (all of them new places when there's no
+  /// The favorite at `index` of `scope`'s set gets a place between its neighbors (all of them new places when there's no
   /// room left between them).
   private func placeFavorite(at index: Int, in scope: FavoriteScope) {
     let set = favorites(in: scope)
@@ -732,7 +732,7 @@ public final class BrowserLibrary {
     }
   }
 
-  /// The rule at `index` gets a place between its neighbours (all of them new places when there's no room between them).
+  /// The rule at `index` gets a place between its neighbors (all of them new places when there's no room between them).
   private func placeLinkRule(at index: Int) {
     let lower = index > 0 ? linkRules[index - 1].sortKey : nil
     let upper = index + 1 < linkRules.count ? linkRules[index + 1].sortKey : nil

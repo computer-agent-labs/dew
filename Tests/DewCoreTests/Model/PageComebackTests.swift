@@ -658,7 +658,7 @@ final class PageComebackTests: XCTestCase {
 
   // MARK: Covered windows and late pictures
 
-  /// A page whose window can't draw it (covered, minimised, another Space) gets no capture attempt; a failed one isn't
+  /// A page whose window can't draw it (covered, minimized, another Space) gets no capture attempt; a failed one isn't
   /// tried again on a timer, only after a real change.
   func testACoveredWindowGetsNoCaptureAndAFailureWaitsForAChange() async {
     comebacks.needsWindow = true

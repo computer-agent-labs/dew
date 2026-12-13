@@ -280,17 +280,17 @@ extension UISuites {
         return model
       }
 
-      // 1. The site's address shows grey after what's typed; Tab fills it in, and no Site Search opens.
+      // 1. The site's address shows gray after what's typed; Tab fills it in, and no Site Search opens.
       var model = try await open(typing: tag)
       // Its page's row from history is picked. Not Go to: on a short history (a fresh launch) the site is
-      // offered inline and Go to leads with its address already in the field, so nothing is left to show grey.
+      // offered inline and Go to leads with its address already in the field, so nothing is left to show gray.
       @MainActor func isPageRow(_ option: LazySearchOption) -> Bool {
         guard case .historyItem(let url, _, _) = option.action else { return false }
         return url.host() == "\(tag).com"
       }
       try await ctx.waitUntil("its page's row", timeout: 5) { model.flatOptions.contains(where: isPageRow) }
       model.highlightedIndex = try ctx.unwrap(model.flatOptions.firstIndex(where: isPageRow), "its row")
-      try await ctx.waitUntil("its address completes in grey", timeout: 5) { !model.ghostText.completion.isEmpty }
+      try await ctx.waitUntil("its address completes in gray", timeout: 5) { !model.ghostText.completion.isEmpty }
       ctx.expect(model.tabTarget == nil, "no tab key on a site with no search of its own")
       ctx.capture(w, "lazy-search-tab-grey-address")
       await E2EInput.press(.tab, in: w)

@@ -3,7 +3,7 @@ import DewCore
 
 /// The previews a dragged workspace tile and a dragged favorite hang from the cursor with, for the drag panel
 /// (`DragPreviewPanel.show`): each is the panel's whole size with its tile placed in it: the workspace tile at the top,
-/// centred across; the favorite's, its panel's own size, filling it.
+/// centered across; the favorite's, its panel's own size, filling it.
 @MainActor
 enum SidebarDragPreviews {
   struct Preview {
@@ -32,7 +32,7 @@ enum SidebarDragPreviews {
   }
 }
 
-/// `WorkspaceTileView(isSelected: true)` at 38 pt: the selection's tile colour (r10), the unread glow in the accent, the
+/// `WorkspaceTileView(isSelected: true)` at 38 pt: the selection's tile color (r10), the unread glow in the accent, the
 /// icon (18 pt medium in a 24 pt box, images r5), the incognito corner badge at full ink.
 @MainActor
 final class WorkspaceDragPreview: NSView {
@@ -79,7 +79,7 @@ final class WorkspaceDragPreview: NSView {
     self.app = app
     self.workspace = workspace
     let side = Metrics.workspaceTileSize
-    // At the panel's top, centred across: centred both ways it hung 68.5 pt too low under the pointer.
+    // At the panel's top, centered across: centered both ways it hung 68.5 pt too low under the pointer.
     tile = CGRect(x: (panel.width - side) / 2, y: 0, width: side, height: side)
     super.init(frame: CGRect(origin: .zero, size: panel))
     wantsLayer = true
@@ -132,7 +132,7 @@ final class WorkspaceDragPreview: NSView {
     for l in [corner, cornerGlow, cornerHalo] { l.isHidden = image == nil }
     guard let image else { return }
     let box = CGRect(x: tile.maxX - 2 - 12, y: tile.minY + 2, width: 12, height: 12)
-    // Centred in the box on whole pixels.
+    // Centered in the box on whole pixels.
     let origin = image.origin(centredIn: box, scale: scale)
     for l in [corner, cornerGlow, cornerHalo] {
       l.contents = image.image
@@ -169,7 +169,7 @@ final class FavoriteDragPreview: NSView {
 
   init(app: AppState, tab: BrowserTab, width: CGFloat, panel: CGSize) {
     self.app = app
-    // The content (the tile 20 pt down) centred in the panel.
+    // The content (the tile 20 pt down) centered in the panel.
     let content = CGSize(width: width, height: FavoriteGrid.tileHeight + 20)
     let origin = CGPoint(x: (panel.width - content.width) / 2, y: (panel.height - content.height) / 2)
     tileFrame = CGRect(x: origin.x, y: origin.y + 20, width: width, height: FavoriteGrid.tileHeight)
@@ -209,7 +209,7 @@ final class FavoriteDragPreview: NSView {
     chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
     tint.frame = bounds
     tint.path = path
-    // `favoriteTint`: the accent in Magic, else Main's colour (the accent).
+    // `favoriteTint`: the accent in Magic, else Main's color (the accent).
     tint.fillColor = accent.opacity(0.14).cgColor(in: appearance)
     emboss.update(rect: tileFrame, cornerRadius: radius, dark: dark, isOn: true)
     favicon.frame = CGRect(x: tileFrame.midX - 9, y: tileFrame.midY - 9, width: 18, height: 18)

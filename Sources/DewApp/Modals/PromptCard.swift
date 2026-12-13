@@ -3,7 +3,7 @@ import DewCore
 
 /// A modal card (Content/Components/ContentModalCard.swift's `ContentModalCard`, `ContentModalPageContent` and
 /// `ContentModalActionButton`, in AppKit): 300 pt wide, 20 pt in; the icon (30 pt semibold in the accent, 10 above, 12
-/// below), the title (title bold, centred, wrapping), the text (body in secondary, 18 above and below, 220 pt wide),
+/// below), the title (title bold, centered, wrapping), the text (body in secondary, 18 above and below, 220 pt wide),
 /// any content, then the buttons full width 8 apart (Return and Esc on the main and cancel ones' key caps); on the panel
 /// glass (r18, rim 1 pt in) with the panel outline. Return and Esc, and any button's own keys, press its button.
 ///
@@ -105,7 +105,7 @@ final class PromptCard: NSView {
   /// The text as given when it has a link (`[words](url)`): written again in the new accent when the palette's changes,
   /// so the link's tint follows it while the card is up.
   private let linkedText: String?
-  /// The palette's colours as the card last read them (`layout()` reads this copy), and the icon drawn
+  /// The palette's colors as the card last read them (`layout()` reads this copy), and the icon drawn
   /// from them (placed by `layout()`).
   private var colors: PaletteColors
   /// Makes its words again at the Text size now (`DewType.observe`).
@@ -254,7 +254,7 @@ final class PromptCard: NSView {
       return button
     }
     // A skinny card widens to hold its buttons' row (`ModalButtonRow`), or a shared row at one width: measured by
-    // `idealWidth` there, as `naturalWidth` puts a button's title in a row's place (15 pt in) where a shared row centres it.
+    // `idealWidth` there, as `naturalWidth` puts a button's title in a row's place (15 pt in) where a shared row centers it.
     if !fillsWidth, self.buttons.count >= 2 {
       let row = shareRow ? (self.buttons.map(\.idealWidth).max() ?? 0) * 2 + 8
         : ModalButtonRow.rowWidth(self.buttons.map(\.naturalWidth), roles: specs.prefix(self.buttons.count).map(\.role),
@@ -330,8 +330,8 @@ final class PromptCard: NSView {
   /// The weight a title's icon is drawn at (`glyphTitle`): what waits for a drawn icon's outline waits for this one.
   static let glyphWeight: NSFont.Weight = .semibold
 
-  /// `title` with `icon` in place of `words`, drawn at the title's size in the label's colour of whatever appearance it's
-  /// drawn in (`IconGlyph`, as the buttons draw it), centred on the letters; nil when `words` isn't in it.
+  /// `title` with `icon` in place of `words`, drawn at the title's size in the label's color of whatever appearance it's
+  /// drawn in (`IconGlyph`, as the buttons draw it), centered on the letters; nil when `words` isn't in it.
   static func glyphTitle(_ title: String, words: String, icon: IconSpec, font: NSFont) -> NSAttributedString? {
     guard let range = title.range(of: words) else { return nil }
     let style = IconGlyph.Style(color: .labelColor, fontSize: font.pointSize, weight: glyphWeight, size: 0, height: 0)
@@ -419,7 +419,7 @@ final class PromptCard: NSView {
     }
   }
 
-  /// `Text(LocalizedStringKey(text))`'s markdown that the prompts use: **bold** and *italic*, 13 pt secondary, centred.
+  /// `Text(LocalizedStringKey(text))`'s markdown that the prompts use: **bold** and *italic*, 13 pt secondary, centered.
   static func markdown(_ text: String, link: NSColor? = nil, strong: NSFont.Weight = .bold) -> NSAttributedString {
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .center
@@ -494,7 +494,7 @@ final class PromptCard: NSView {
   private func textWidth(_ inner: CGFloat) -> CGFloat { fillsWidth || leading ? inner : min(220, inner) }
 
   /// A modal card (`ModalButtonRow`) reads from the left, its icon, title and text against the leading edge over the
-  /// full width, not centred.
+  /// full width, not centered.
   private var leading: Bool { !fillsWidth }
   /// Read from the left, the icon sits before the title on its row, not above it.
   private var inlineIcon: Bool { leading && iconSpec != nil }
@@ -507,7 +507,7 @@ final class PromptCard: NSView {
     return ceil(field.intrinsicContentSize.height)
   }
 
-  /// The icon's and title's row, read from the left: the title's first line and the 30 pt icon centred on each other,
+  /// The icon's and title's row, read from the left: the title's first line and the 30 pt icon centered on each other,
   /// so a title on two lines keeps its icon beside its first line, not between the two. Tops and height from the row's
   /// top.
   private func inlineRow(_ titleHeight: CGFloat) -> (title: CGFloat, icon: CGFloat, height: CGFloat) {
@@ -523,7 +523,7 @@ final class PromptCard: NSView {
   /// marked", ~219.5 pt, broke before "marked"). The field is widened a point at a time, up to 12, until its cell keeps
   /// the text's widest line (TextKit's, as SwiftUI breaks it at the column) on one line: then every line SwiftUI keeps
   /// whole stays whole, and none takes the next word (it didn't fit the column, and no line is wider than the column).
-  /// Given on both sides of a centred field, so its words stay where they were; none found, none given.
+  /// Given on both sides of a centered field, so its words stay where they were; none found, none given.
   static func room(_ field: NSTextField, column: CGFloat) -> CGFloat {
     let text = field.attributedStringValue
     guard text.length > 0, let line = widestLineText(text, width: column), let probe = field.cell?.copy() as? NSCell else { return 0 }
@@ -584,9 +584,9 @@ final class PromptCard: NSView {
     return ceil(max(intrinsic, drawn))
   }
 
-  /// A centred title's or text's field, framed by its text: as wide as its widest line (counted up to a whole point),
-  /// centred in the column, its origin then on the window's pixel grid (a half to the right); each line is centred in
-  /// that width. A field framed across the whole column centred its lines there instead, so a text whose widest line
+  /// A centered title's or text's field, framed by its text: as wide as its widest line (counted up to a whole point),
+  /// centered in the column, its origin then on the window's pixel grid (a half to the right); each line is centered in
+  /// that width. A field framed across the whole column centered its lines there instead, so a text whose widest line
   /// counts up to an odd width drew every line half a pixel left at 1x (the backend stubs' "This needs the Dew backend
   /// and isn't in this build."). The field keeps at least the column's width (its lines break where they broke), only
   /// moved so its middle is the text's; `WrapLabel` snaps its origin, and the margins are whole points, so the snap
@@ -650,7 +650,7 @@ final class PromptCard: NSView {
   }
 
   /// A modal card's row (`ModalButtonRow`): each button's frame, or nil to arrange them as before (a card that fills
-  /// its width, or a row that doesn't fit; the buttons then go back to centring their titles).
+  /// its width, or a row that doesn't fit; the buttons then go back to centering their titles).
   private func rowFrames(inner: CGFloat, y: CGFloat) -> [CGRect]? {
     guard leading, !buttons.isEmpty else { return nil }
     let frames = ModalButtonRow.frames(widths: buttons.map(\.naturalWidth), roles: specs.prefix(buttons.count).map(\.role),
@@ -766,13 +766,13 @@ final class PromptCard: NSView {
     let m = measure(width: width)
     var y: CGFloat = 20
     if iconSpec != nil {
-      // Inline (`inlineIcon`): centred on the title's first line, 12 pt down as the title is.
+      // Inline (`inlineIcon`): centered on the title's first line, 12 pt down as the title is.
       let box = inlineIcon ? CGRect(x: 20, y: y + 12 + inlineRow(m.title).icon, width: 30, height: 30)
         : CGRect(x: (bounds.width - 30) / 2, y: y + 10, width: 30, height: 30)
       icon.setAffineTransform(.identity)
       if let drawn = drawnIcon, drawn.prime, let symbol = drawn.symbol {
         symbol.apply(to: icon)
-        // `ContentIconPrime`: the symbol at its own size (`.fixedSize()`), centred on the 30 pt box, not shrunk into it.
+        // `ContentIconPrime`: the symbol at its own size (`.fixedSize()`), centered on the 30 pt box, not shrunk into it.
         let s = drawn.frame.size
         icon.frame = CGRect(x: box.midX - s.width / 2, y: box.midY - s.height / 2, width: s.width, height: s.height)
       } else if let drawn = drawnIcon, let glyph = drawn.glyph {
@@ -788,7 +788,7 @@ final class PromptCard: NSView {
       let wraps = title.maximumNumberOfLines == 0
       let titleColumn = tw - (inlineIcon ? Self.inlineIconRoom : 0)
       let titleRoom = Self.room(title, column: titleColumn)
-      // The room past the column: to the right of a leading title (its words stay put), both sides of a centred one.
+      // The room past the column: to the right of a leading title (its words stay put), both sides of a centered one.
       title.frame = inlineIcon ? CGRect(x: 18 + Self.inlineIconRoom, y: y + inlineRow(m.title).title, width: titleColumn + 4 + titleRoom, height: m.title)
         : leading ? CGRect(x: 18, y: y, width: tw + 4 + titleRoom, height: m.title)
         : Self.centredTextFrame(wraps ? title.attributedStringValue : nil, column: tw, centre: bounds.width / 2, y: y,
@@ -812,7 +812,7 @@ final class PromptCard: NSView {
       if !titleKeysLabel.isHidden {
         titleKeysLabel.sizeToFit()
         let size = titleKeysLabel.frame.size
-        // 10 pt after the keys (a field draws its words 2 pt in, as the title's 18 for 20), centred on the row with the
+        // 10 pt after the keys (a field draws its words 2 pt in, as the title's 18 for 20), centered on the row with the
         // keys' side included.
         let rowMid = midY + HintGlassKey.travel / 2
         titleKeysLabel.frame = CGRect(x: end + 8, y: rowMid - size.height / 2, width: size.width, height: size.height)
@@ -863,7 +863,7 @@ final class PromptCard: NSView {
     }
   }
 
-  /// An action button: 13 pt semibold, 15 × 12 pt in (down to 12 × 12 in a row short of room), r8, its role's colours, lighter hovered, 98 % pressed, on
+  /// An action button: 13 pt semibold, 15 × 12 pt in (down to 12 × 12 in a row short of room), r8, its role's colors, lighter hovered, 98 % pressed, on
   /// springs.
   final class ActionButton: NSView {
     static let height: CGFloat = 16 + 24
@@ -872,7 +872,7 @@ final class PromptCard: NSView {
     private let label = Label(labelWithString: "")
     private let glyph = StillLayer()
     /// The fill while `partsOpacity` fades it: a layer of its own at that opacity (each part fades on its own; in the
-    /// colour it came out a level off).
+    /// color it came out a level off).
     private let dimFill = StillLayer()
     /// A modal's raised key under the words (`ModalKeyFace`): nil for the flat fill (outside modals).
     private var face: ModalKeyFace?
@@ -885,11 +885,11 @@ final class PromptCard: NSView {
     private var shownPressed: Bool?
     private var tracking: NSTrackingArea?
     /// Its key caps after the title (`ContentModalActionButton.shortcuts`): ↩ and esc always on Done and Cancel, other
-    /// keys while hovered; the same width mirrored (invisibly) before it, keeping the title centred.
+    /// keys while hovered; the same width mirrored (invisibly) before it, keeping the title centered.
     /// Its key caps; a click on them answers the first click as the button does (AppKit asks the view under the click).
     private let caps: NSView = FirstMouseFromSuperview()
     private var shownCaps: (keys: [String], hovering: Bool, color: NSColor)?
-    /// The palette's colours as last read (`layout()` reads this copy).
+    /// The palette's colors as last read (`layout()` reads this copy).
     private var palette: PaletteColors
     private var paletteObservation: StateObservation?
     /// Its role (where a modal's row places it, `ModalButtonRow`).
@@ -920,11 +920,11 @@ final class PromptCard: NSView {
     /// Its key caps (off where there's no room: `ContentModalActionButton(showsShortcuts: false)`).
     var showsKeys = true { didSet { if showsKeys != oldValue { shownCaps = nil; needsLayout = true } } }
     /// At its natural width in a row (`ModalActionButtonView`, not skinny): the title 15 pt in, its key caps 5 pt after it,
-    /// not the title centred with the caps' room mirrored (the skinny style's).
+    /// not the title centered with the caps' room mirrored (the skinny style's).
     var inRow = false { didSet { if inRow != oldValue { needsLayout = true } } }
 
     /// Its width at its ideal size: the title whole, 15 pt in, and its key caps after it. The caps' mirror before the
-    /// title only centres it: not part of what the button needs, so two buttons sit side by side where they fit
+    /// title only centers it: not part of what the button needs, so two buttons sit side by side where they fit
     /// (Dew Agent's site card's Allow and Don't allow).
     var idealWidth: CGFloat {
       let capsWidth = layoutCaps(ink: colors().ink)
@@ -1033,7 +1033,7 @@ final class PromptCard: NSView {
       let c = colors()
       // `currentColor(pressed:hovered:)`.
       let fill = pressed ? c.hovered.highlighted(.low) : hovering ? c.hovered : c.fill
-      // Only when the hover or the press changed: a theme switch, a new accent or any other layout gives the new colour
+      // Only when the hover or the press changed: a theme switch, a new accent or any other layout gives the new color
       // at once (the eases are tied to those two alone), as does the first layout.
       let hoverChanged = shownHovering.map { $0 != hovering } ?? false
       let pressChanged = shownPressed.map { $0 != pressed } ?? false
@@ -1074,7 +1074,7 @@ final class PromptCard: NSView {
       } else if let spec = spec.icon,
                 let g = IconGlyph.draw(spec, .init(color: hovering ? c.hoveredInk : c.ink, fontSize: 12, size: 20, height: 15),
                                            cache: nil, offline: true, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        // In its 20 × 15 frame, the title right after it (`HStack(spacing: 0)`), the two centred together.
+        // In its 20 × 15 frame, the title right after it (`HStack(spacing: 0)`), the two centered together.
         if glyph.superlayer == nil { layer?.addSublayer(glyph) }
         g.apply(to: glyph)
         glyph.contentsScale = window?.backingScaleFactor ?? 2
@@ -1089,7 +1089,7 @@ final class PromptCard: NSView {
         return
       }
       // Short of room, the caps' invisible mirror before the title gives way first (`.frame(minWidth: 0, idealWidth: 0)`
-      // `.layoutPriority(-1)`): the title moves right of centre, and is cut only once the mirror is gone (a
+      // `.layoutPriority(-1)`): the title moves right of center, and is cut only once the mirror is gone (a
       // step card's "Don't allow" read "Don't all…" beside its esc in a row of two).
       let rightCaps = capsWidth > 0 ? capsWidth + 5 : 0
       let pad = inset(caps: capsWidth)
@@ -1106,7 +1106,7 @@ final class PromptCard: NSView {
         : glyphWidth > 0 ? glyph.frame.maxX + 5 - 2 : (bounds.width - s.width) / 2
       if glyphWidth == 0 {
         // Skinny: the mirrored caps before the title are invisible and give way first. The title takes all it needs up
-        // to the caps; what's left goes to the mirror, then to the two spacers alike: centred while the mirror fits
+        // to the caps; what's left goes to the mirror, then to the two spacers alike: centered while the mirror fits
         // whole, else against the caps. Mirrored whole on both sides, "Use DuckDuckGo as default!" was cut ("…as
         // defa…"). 15 pt either side (the caps end 15 pt in: measured, the title against them ends there).
         let inner = bounds.width - 2 * pad
@@ -1254,7 +1254,7 @@ enum PromptCards {
         if request.personOnly, !spec.more.isEmpty { spec.morePersonOnly = AgentPresence.onlyYouAnswer }
         return spec
       }
-      // A destructive confirm's icon in the danger colour (design rule K8), where it asks for it.
+      // A destructive confirm's icon in the danger color (design rule K8), where it asks for it.
       let iconColor: NSColor? = request.iconIsDanger ? .mildDanger : nil
       if !request.items.isEmpty {
         let shown = request.shownItems
@@ -1267,7 +1267,7 @@ enum PromptCards {
                             text: request.message.isEmpty ? nil : request.message, buttons: buttons,
                             buttonsShareRow: request.buttonsShareRow, identifier: "modal.confirmation")
     case .jsDialog(let request, let tabTitle):
-      // prompt()'s field (`contentSpaciousTextField(inModal: true)`: plain, 10 × 8 pt in on the panel colour raised a step
+      // prompt()'s field (`contentSpaciousTextField(inModal: true)`: plain, 10 × 8 pt in on the panel color raised a step
       // at 70 %, r7), seeded with the page's default; it takes the keys, not the page under the card.
       var field: ModalField?
       var content: NSView?
@@ -1284,7 +1284,7 @@ enum PromptCards {
         dismiss()
       }
       // A page's "Leave site?" (a reload, a link, a typed address, Back or Forward): what leaving does, Leave or Reload
-      // in the danger colour and Stay, sharing the row (design rules K3, K8).
+      // in the danger color and Stay, sharing the row (design rules K3, K8).
       if request.kind == .beforeUnload {
         let copy = LeaveCopy.pageDialog(isReload: request.isReload, origin: request.origin)
         return PromptCard(app: app, title: copy.title, iconSpec: .symbol(LeaveCopy.icon), iconColor: .mildDanger, text: copy.message,
@@ -1392,7 +1392,7 @@ final class PermissionRows: NSView, WidthMeasured {
   private let rows: [PromptCopy.Row]
   private let note: NSTextField?
   /// A corner card's rows (`PermissionRowsView(bodyInk:)`): each row's words in that
-  /// card's body ink at its 12 pt, their column on its title's (an 11 pt icon in 12 pt, 6 gap). Nil: the centred card's.
+  /// card's body ink at its 12 pt, their column on its title's (an 11 pt icon in 12 pt, 6 gap). Nil: the centered card's.
   private let bodyInk: NSColor?
   private var iconColumn: CGFloat { bodyInk == nil ? 20 : 12 }
   private var column: CGFloat { iconColumn + (bodyInk == nil ? 8 : 6) }
@@ -1466,7 +1466,7 @@ final class PermissionRows: NSView, WidthMeasured {
         y += dh
       }
       y = max(y, top + rowHeight)
-      // In the primary ink, a centred card's and a corner card's alike: the symbol takes the card's colour, not its
+      // In the primary ink, a centered card's and a corner card's alike: the symbol takes the card's color, not its
       // label's secondary (checked 27 Nov: in the secondary, the extension prompt's globe was 125 levels
       // against the reference capture's 38).
       if apply, let image = SymbolImages.image(rows[index].icon, pointSize: bodyInk == nil ? 13 : 11, color: .labelColor,
@@ -1631,7 +1631,7 @@ enum ActionColors {
     return (fill, hovered, ink, hoveredInk)
   }
 
-  /// `ActionButtonStyle.quietInk(on:)`: the secondary grey at 70 %, made opaque on its fill and moved the least for
+  /// `ActionButtonStyle.quietInk(on:)`: the secondary gray at 70 %, made opaque on its fill and moved the least for
   /// 4.5:1 there; with two fills (hovered and pressed), the ink that reads on both.
   static func quietInk(on fills: NSColor...) -> NSColor {
     let inks = fills.map { NSColor.secondaryLabelColor.opacity(0.7).flattened(over: $0).readable(on: $0) }

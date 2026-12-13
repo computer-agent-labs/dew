@@ -44,7 +44,7 @@ enum DefaultBrowser {
                                  "BrowserFairy", "Overbrowsered", "Velja", "Redirector", "OLW", "OpenWith"]
 
   /// Tests: what `status` says instead of macOS. A test copy is never the default browser, so Settings' "Links from
-  /// other apps" rows (link rules too) are greyed and take no clicks without it.
+  /// other apps" rows (link rules too) are grayed and take no clicks without it.
   static var statusOverride: DefaultBrowserStatus?
 
   static var status: DefaultBrowserStatus {

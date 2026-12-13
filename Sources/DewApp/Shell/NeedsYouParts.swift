@@ -236,7 +236,7 @@ final class CornerButtonRow: NSView, CornerPart {
   private var tips: [ToolTip] = []
 
   /// Each button a raised key on its role's own fill, as a modal's (design rule G14, `ModalKeyFace`; the way out too,
-  /// grey), flat while pressed; one with a ⌄ list a raised split key, as a modal's.
+  /// gray), flat while pressed; one with a ⌄ list a raised split key, as a modal's.
   init(app: AppState, buttons: [PromptCard.Button], sharesRow: Bool = false) {
     self.sharesRow = sharesRow
     super.init(frame: .zero)

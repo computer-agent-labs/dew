@@ -165,7 +165,7 @@ public enum ReportShow {
       let where_ = entry.anchor.hasPrefix("preferences.category.")
         ? "Settings' list of sections"
         : "Settings › \(entry.tab.name)\(entry.group.map { " › \($0)" } ?? "")"
-      // Its own label (a section's name, a row's title): the catalogue names a section or a row with no switch of its
+      // Its own label (a section's name, a row's title): the catalog names a section or a row with no switch of its
       // own only by what kind it is.
       add(Target(id: entry.anchor, name: entry.label, description: description, place: where_,
                  opener: .settings(entry.tab)))
@@ -200,7 +200,7 @@ public enum ReportShow {
   }
 
   /// What the card says without a note from the team: a Settings row is where it's changed; another control, its line in
-  /// the catalogue.
+  /// the catalog.
   @MainActor
   public static func defaultNote(_ id: String) -> String {
     if id.hasPrefix("settings.") || id.hasPrefix("preferences.find.") { return "Here's where you change it." }

@@ -111,7 +111,7 @@ final class RightPanelTests: ShellTestCase {
   }
 
   /// `didOpenStep` runs once per open, right after the width step (the panel already showing), and never for a close,
-  /// a cancelled open or a width set directly (a drag).
+  /// a canceled open or a width set directly (a drag).
   func testDidOpenStepRunsOnceAfterTheWidthStepOnly() {
     let panel = makePanel(windowWidth: 1440)
     var steps: [Bool] = []

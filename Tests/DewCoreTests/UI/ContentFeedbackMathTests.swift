@@ -66,7 +66,7 @@ final class ContentFeedbackMathTests: XCTestCase {
   }
 
   func testToastPlacementCentresOnTheHubsComposer() {
-    // The hub: a sidebar on the left, so its composer's column is right of the window's middle. The cards centre on it,
+    // The hub: a sidebar on the left, so its composer's column is right of the window's middle. The cards center on it,
     // clear of it.
     let window = CGSize(width: 1400, height: 900)
     let composer = CGRect(x: 420, y: 790, width: 760, height: 96)
@@ -80,7 +80,7 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(cards.maxY, composer.minY - 13, accuracy: 1e-9)
     // A composer elsewhere (Dew Agent's side panel, a page's): the window's middle, as before.
     XCTAssertNil(ToastPlacement.centreX(in: window, areas: ToastPlacement.regions([.init(frame: composer)])))
-    // Its chips in the same area centre it too; a composer at the window's edge keeps the cards inside it.
+    // Its chips in the same area center it too; a composer at the window's edge keeps the cards inside it.
     XCTAssertEqual(ToastPlacement.regions([.init(frame: composer, group: "chat"), .init(frame: composer, group: "chat", centres: true)]).first?.centres, true)
     let edge = ToastPlacement.regions([.init(frame: CGRect(x: 1200, y: 790, width: 180, height: 96), centres: true)])
     XCTAssertEqual(ToastPlacement.centreX(in: window, areas: edge), 1400 - 175 - 8)

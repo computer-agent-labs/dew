@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 /// The app's glass in in-app snapshots (`DEW_SNAPSHOT_IN_APP=1`, UIScenarios.swift's `InAppWindowCapture`). Rendered
-/// with `render(in:)`, Apple's `NSGlassEffectView` comes out flat grey (#CACACA in both themes): `render(in:)` draws no
+/// with `render(in:)`, Apple's `NSGlassEffectView` comes out flat gray (#CACACA in both themes): `render(in:)` draws no
 /// backdrop. So for the capture, each glass view's own drawing is taken away and its content view kept: the app's tint
 /// fill and what sits on it, over what's behind, unblurred.
 ///

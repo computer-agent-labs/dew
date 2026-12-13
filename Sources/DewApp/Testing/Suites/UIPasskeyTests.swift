@@ -128,7 +128,7 @@ extension UISuites {
       ctx.expect(request.actions.isEmpty && app.cards.top?.id == ModalPresenter.Modal.passkey(request).id, "nothing answered, still up")
       let dismissed = await dewArgs(["dialog", "dismiss"])
       ctx.expect(dismissed.status == 0, "dew dialog dismiss", dismissed.stderr)
-      ctx.expectEqual(request.actions, [.cancel], "it cancelled the request")
+      ctx.expectEqual(request.actions, [.cancel], "it canceled the request")
     }
 
     // Why patch 0006: Chromium finds the window for macOS's passkey sheet only through a Chromium widget window, and a
@@ -184,7 +184,7 @@ extension UISuites {
       let cancel = try await ctx.visibleControl("modal.passkey.button.Cancel", in: w, "Cancel")
       await E2EInput.click(at: NSPoint(x: cancel.midX, y: cancel.midY), in: w)
       let r = try await ctx.waitForJS(b, "window.__result.key", timeout: 10)
-      ctx.expect(r["ok"].bool == false && r["error"].string == "NotAllowedError", "cancelled: the site's call fails", r.brief())
+      ctx.expect(r["ok"].bool == false && r["error"].string == "NotAllowedError", "canceled: the site's call fails", r.brief())
       try await ctx.waitUntil("nothing is left over the page", timeout: 3) { app.cards.top == nil }
     }
 

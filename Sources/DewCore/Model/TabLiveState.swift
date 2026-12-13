@@ -183,17 +183,17 @@ public final class TabLiveState {
   public var zoomLevel: Double = 0
   public var pageWidthFitFactor: Double?
   public var isSecure = false
-  /// First navigation committed (hides the pre-paint colour overlay).
+  /// First navigation committed (hides the pre-paint color overlay).
   public var startedFirstLoad = false
 
   // Page theming inputs (Magic theme)
   public var themeColor: RGBA?
   public var pageTopColor: RGBA?
   public var pageBackgroundColor: RGBA?
-  /// Site-specific page accent (Slack's sidebar theme colour).
+  /// Site-specific page accent (Slack's sidebar theme color).
   public var accentOverride: RGBA?
   public var faviconAccentColor: RGBA?
-  /// The page card's toolbar band (`PageColors.toolbarAppearance(edge:)`). A navigation clears the engine's colours; this
+  /// The page card's toolbar band (`PageColors.toolbarAppearance(edge:)`). A navigation clears the engine's colors; this
   /// keeps the previous page's until the next page's arrive, and on the same site until the next page's top has been
   /// sampled (`TabRuntime`), so the band doesn't flash on every link.
   public var toolbarAppearance: ToolbarAppearance?
@@ -366,7 +366,7 @@ public final class TabLiveState {
 }
 
 /// Where a page was and what the panes showed before ⇧→ (or ⇧←) sent it to the other section (`TabLiveState.sideTrip`).
-/// The places are its neighbours, not an index, so siblings reordered meanwhile don't matter.
+/// The places are its neighbors, not an index, so siblings reordered meanwhile don't matter.
 @MainActor
 struct SideTrip {
   /// The way it went: to the split screen (⇧→), or back to Main (⇧←).

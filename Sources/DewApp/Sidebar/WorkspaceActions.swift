@@ -30,7 +30,7 @@ final class WorkspaceActions: NSView {
   /// The person's own buttons on the line (and a bar's built-ins moved here), by item.
   private var ownChips: [ButtonLayout.Item: ChipButton] = [:]
   private var ownTips: [ButtonLayout.Item: ToolTip] = [:]
-  /// The workspace whose line it is (a list's own, a swipe's neighbour); nil: the current one.
+  /// The workspace whose line it is (a list's own, a swipe's neighbor); nil: the current one.
   var workspace: Workspace? {
     didSet {
       guard workspace !== oldValue else { return }
@@ -513,7 +513,7 @@ final class WorkspaceActions: NSView {
     /// `icon`'s glyph.
     var icon: IconSpec? { didSet { if icon != oldValue { iconDrawnFor = nil; needsLayout = true } } }
     private var iconDrawnFor: (IconSpec, NSAppearance.Name, CGFloat)?
-    /// Where the drawn glyph goes in its 15 pt box (`IconGlyph.Drawn.frame`): its ink centred, on a pixel.
+    /// Where the drawn glyph goes in its 15 pt box (`IconGlyph.Drawn.frame`): its ink centered, on a pixel.
     private var glyphOffset = CGPoint.zero
     let kind: Kind
     var action: (() -> Void)?
@@ -613,7 +613,7 @@ final class WorkspaceActions: NSView {
             glyph.contents = nil
           }
         }
-        // The 15 pt box on whole pixels, the picture where the glyph put it in the box (its ink centred, on a pixel).
+        // The 15 pt box on whole pixels, the picture where the glyph put it in the box (its ink centered, on a pixel).
         let box = Pixel.centred(CGSize(width: 15, height: 15), on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
         glyph.position = CGPoint(x: box.minX + glyphOffset.x + glyph.bounds.width / 2, y: box.minY + glyphOffset.y + glyph.bounds.height / 2)
         glyph.opacity = hovering ? 0.9 : 0.65

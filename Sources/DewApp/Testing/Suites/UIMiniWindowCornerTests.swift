@@ -8,7 +8,7 @@ import DewCore
 /// top bar is switched while the mini-window is open, and after the page goes back to the main window and out again;
 /// the main window's page keeps its own, and while the page is out, so does its placeholder there, in the page's place.
 /// Read from the window server's picture of each window (the page's pixels are Chromium's, composited there), on a page
-/// of one flat colour: just inside each corner of the page's rect, a rounded page leaves the frame showing; along each
+/// of one flat color: just inside each corner of the page's rect, a rounded page leaves the frame showing; along each
 /// edge the page shows.
 extension UISuites {
   func addMiniWindowCornerTests(_ s: E2ESuite) {
@@ -181,12 +181,12 @@ extension UISuites {
 }
 
 /// Reads a popped-out or main-window page's corners and edges on screen (`UIMiniWindowCornerTests`), on a page whose
-/// corners are one flat colour (`glass/solid.html`).
+/// corners are one flat color (`glass/solid.html`).
 @MainActor
 struct MiniWindowCornerProbe {
   let ctx: E2EContext
   let page: any BrowserHandle
-  /// The fixture's colour at the page's corners and edges.
+  /// The fixture's color at the page's corners and edges.
   let solid = E2ECapture.Pixel(hex: "#ff00ff")
 
   /// The page's corners and edges in `window`: (corner, edge) pixels, top left, top right, bottom left, bottom right
@@ -261,7 +261,7 @@ struct MiniWindowCornerProbe {
 
   /// While the page is in a mini-window, the main window `window` shows its placeholder in the page's place ("Page open
   /// in mini-window", `content.poppedOutPlaceholder.<id>`): at `place` (the page's frame there, `pageFrame`, before it
-  /// went out), rounded at the corners in `rounded` as the page is: there the frame around it shows, not its own colour
+  /// went out), rounded at the corners in `rounded` as the page is: there the frame around it shows, not its own color
   /// (read along its edges).
   func expectPlaceholder(_ window: NSWindow, tab: UUID, at place: CGRect?, rounded: [String], _ name: String) async throws {
     let id = "content.poppedOutPlaceholder.\(tab.uuidString)"

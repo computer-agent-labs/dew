@@ -149,7 +149,7 @@ extension UISuites {
 
 /// The title's plate in a title bar (the main window's or a mini-window's): from reload's right edge through copy link's
 /// end, the title's zone up to the local project's button (or copy link), lit from a spot just after reload as from the
-/// words, and still lit with copy link hovered; the page's other buttons after copy link; the title centred in the
+/// words, and still lit with copy link hovered; the page's other buttons after copy link; the title centered in the
 /// plate. The bar captured at rest, the
 /// title hovered and copy link hovered, light and dark, as `titlebar-<shots>-<state>-<appearance>`.
 @MainActor private enum TitleBarArea {
@@ -198,11 +198,11 @@ extension UISuites {
       return
     }
     ctx.expect(abs(area.minX - reload.maxX) <= Metrics.topBarPlateGap + 0.5, "\(shots): the title's area starts at reload's right edge", detail)
-    // The title (the workspace, favicon and words) centred in the plate, from the title's area through copy link's end,
+    // The title (the workspace, favicon and words) centered in the plate, from the title's area through copy link's end,
     // while it has room to be.
     if let title = frame(titleID), let copy = frame("\(prefix).button.link"), title.width < area.width - 40 {
       let plate = (area.minX + copy.maxX) / 2
-      ctx.expect(abs(title.midX - plate) <= 1, "\(shots): the title centred in the plate",
+      ctx.expect(abs(title.midX - plate) <= 1, "\(shots): the title centered in the plate",
                  "title \(NSStringFromRect(title)), plate's middle \(plate)")
     }
     ctx.expect(abs(link.minX - area.maxX) <= Metrics.topBarPlateGap + 0.5,

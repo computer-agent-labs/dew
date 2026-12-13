@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// "What Hindsight kept" (Hindsight/HindsightKeptPanel.swift, in AppKit): a 560 × 620 utility panel, centred, with the
+/// "What Hindsight kept" (Hindsight/HindsightKeptPanel.swift, in AppKit): a 560 × 620 utility panel, centered, with the
 /// page's title (15 pt semibold), its site and when it was read (12 pt, secondary), a warning in orange when passages
 /// read like instructions to an AI, the kept text (13 pt, selectable) scrolling in a faint 8 pt rounded box, and "Only
 /// this Mac has it." with Forget this page and Close (↩). 16 pt in, 10 pt apart; at least 420 × 360.

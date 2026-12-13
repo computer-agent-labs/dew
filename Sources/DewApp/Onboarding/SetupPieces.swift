@@ -4,10 +4,10 @@ import QuartzCore
 
 // The parts of the setup's steps (Onboarding/SetupPieces.swift, in AppKit and Core Animation): the sign-in's card,
 // with the step on the left (its header, title, content, then the actions at the
-// bottom) and the app as glass on the right. The look is the sign-in card's (`SignInCard`): its glass, type, colours
+// bottom) and the app as glass on the right. The look is the sign-in card's (`SignInCard`): its glass, type, colors
 // and press. Every view here is flipped, layer-backed and laid out by hand; a sublayer's shadow offset is top-down.
 
-/// The setup's colours beyond the card's (`SetupColors`, as NSColor): the accent and what sits on it, the glass fills'
+/// The setup's colors beyond the card's (`SetupColors`, as NSColor): the accent and what sits on it, the glass fills'
 /// ink and paper.
 enum SetupColors {
   /// The AI symbols: the spark's fig (`SignInCardColors.fig`), its light value in both appearances.
@@ -42,7 +42,7 @@ enum SetupMetrics {
 
 // MARK: - The kit the setup's views share
 
-/// A setup view: flipped, layer-backed, laid out again when the appearance changes (its layers' colours are resolved in
+/// A setup view: flipped, layer-backed, laid out again when the appearance changes (its layers' colors are resolved in
 /// it), and a stack row (`ListRow`) at the height it asks for.
 @MainActor
 class SetupBox: NSView, ListRow {
@@ -323,8 +323,8 @@ enum SetupLogo {
   static var shown: String { "\(AppIconController.shared.choice.rawValue)|\(AppIconController.shared.macDark)" }
 }
 
-/// An SF Symbol (`Image(systemName:)` with `.font(.system(size:weight:))`, a colour and an optional `.frame(width:)`),
-/// centred in its box.
+/// An SF Symbol (`Image(systemName:)` with `.font(.system(size:weight:))`, a color and an optional `.frame(width:)`),
+/// centered in its box.
 @MainActor
 final class SetupSymbol: SetupDecor {
   var name: String { didSet { changed() } }
@@ -779,7 +779,7 @@ final class SetupHostButton: SetupButton {
 // MARK: - The step header
 
 /// Back, then the steps as dots, the current one a short mandarin bar, where the sign-in has its logo (SetupPieces.swift's
-/// `SetupStepHeader`, in AppKit): the chevron (13 pt semibold, grey, on a 26 pt disc of primary at 6 %; 50 % while it
+/// `SetupStepHeader`, in AppKit): the chevron (13 pt semibold, gray, on a 26 pt disc of primary at 6 %; 50 % while it
 /// can't go back) 12 pt before the dots (6 pt high, 5 apart, 18 pt wide for the current step; the ones done primary at
 /// 35 %, the rest 14 %). A change of step or count moves the dots on ease-in-out 0.25 s; without a way back the chevron
 /// goes and the dots sit on the title's edge.
@@ -930,7 +930,7 @@ private final class SetupDotsView: SetupDecor {
   required init?(coder: NSCoder) { fatalError() }
 }
 
-/// The header's chevron: 13 pt semibold, grey, on a 26 pt disc of primary at 6 %, pressed as `SignInPressStyle`.
+/// The header's chevron: 13 pt semibold, gray, on a 26 pt disc of primary at 6 %, pressed as `SignInPressStyle`.
 @MainActor
 private final class SetupBackButton: SetupButton {
   private let disc = SetupLayers.quiet(StillShapeLayer())
@@ -962,7 +962,7 @@ private final class SetupBackButton: SetupButton {
 
 // MARK: - Title and actions
 
-/// A step's title (display 32 bold, one line, never cut) and the line under it (13.5 pt grey, 2 pt between lines), 8 pt
+/// A step's title (display 32 bold, one line, never cut) and the line under it (13.5 pt gray, 2 pt between lines), 8 pt
 /// apart. An empty line isn't drawn and keeps no room: no explainer line under a step's title unless it's needed.
 @MainActor
 final class SetupTitle: SetupBox {
@@ -1170,7 +1170,7 @@ final class SetupPrimaryButton: SetupButton {
 }
 
 /// A quiet action under the main one ("Start fresh", "Not now"; `SetupSecondaryButton` in `SignInCardButtonStyle(.quiet)`):
-/// 13 pt medium grey, full width, 30 pt; pressed 60 %.
+/// 13 pt medium gray, full width, 30 pt; pressed 60 %.
 @MainActor
 final class SetupSecondaryButton: SetupButton {
   let title: String
@@ -1269,7 +1269,7 @@ class SetupColumn: SetupBox, SetupLeavable {
     let room = max(0, primaryY0 - 10 - top0)
     let h = contentHeight(width: w, room: room)
     // A content taller than its room (a problem's callout under a long list) makes the stack taller than the card,
-    // which centres it: the column runs over the top and the bottom by half each, its parts still one under the other,
+    // which centers it: the column runs over the top and the bottom by half each, its parts still one under the other,
     // so the main action never covers the content's last controls.
     let shift = max(0, h - room) / 2
     header.frame = CGRect(x: x, y: 30 + 26 - shift, width: w, height: 26)
@@ -1336,7 +1336,7 @@ final class SetupCard: SetupBox {
 }
 
 /// Which glass the setup and sign-in cards have (SetupPieces.swift's `SetupGlassLook`): neutral while onboarding and
-/// signing in, as the intro is, rather than the desktop's colour; or the desktop's colour through it with
+/// signing in, as the intro is, rather than the desktop's color; or the desktop's color through it with
 /// `-setupGlass tinted`.
 enum SetupGlassLook {
   static let neutral = UserDefaults.standard.string(forKey: "setupGlass") != "tinted"
@@ -1488,7 +1488,7 @@ final class SetupSelectableCard: SetupDecor {
 }
 
 /// A row to pick in the column (SetupPieces.swift's `SetupChoiceRow`): 56 pt, 10 pt in, its icon, 11 pt, a bold line
-/// (13.5 pt semibold) over a plain one (11.5 pt grey) 1 pt apart, then a radio or a chevron on the right; on a choice's
+/// (13.5 pt semibold) over a plain one (11.5 pt gray) 1 pt apart, then a radio or a chevron on the right; on a choice's
 /// card.
 @MainActor
 final class SetupChoiceRow: SetupBox {
@@ -1576,7 +1576,7 @@ enum SetupCheckmark {
 }
 
 /// A single choice (SetupPieces.swift's `SetupRadio`). On: a mandarin disc with the drawn check (`SetupCheckmark`, at
-/// least 1.75 pt, 12.5 % of its size) in the colour on the accent; off: an empty ring, primary at 22 %, 1.5 pt.
+/// least 1.75 pt, 12.5 % of its size) in the color on the accent; off: an empty ring, primary at 22 %, 1.5 pt.
 @MainActor
 final class SetupRadio: SetupDecor {
   var on: Bool { didSet { if on != oldValue { needsLayout = true } } }
@@ -1724,7 +1724,7 @@ final class SetupSwitch: SetupDecor {
   }
 }
 
-/// A row's symbol on an 18 pt disc (SetupPieces.swift's `SetupRowBadge`, 9.5 pt semibold): the accent with the colour on
+/// A row's symbol on an 18 pt disc (SetupPieces.swift's `SetupRowBadge`, 9.5 pt semibold): the accent with the color on
 /// it (the same badge marks its part of the app on the right); once it landed, green at 18 % with a green symbol.
 @MainActor
 final class SetupRowBadge: SetupDecor {
@@ -1764,7 +1764,7 @@ final class SetupRowBadge: SetupDecor {
 /// A small text button in a callout ("Try again", "Open Settings"; `SetupCalloutAction`).
 struct SetupCalloutAction: Identifiable {
   /// `link`: mandarin text, side by side with the others. A wait's one row (three links crammed in one row would
-  /// wrap): `filled`, the step to take, and `tinted` beside it, as small buttons; `quiet`, grey text at the
+  /// wrap): `filled`, the step to take, and `tinted` beside it, as small buttons; `quiet`, gray text at the
   /// row's end, the way out. (SetupPieces.swift's `SetupCalloutAction.Kind`.)
   enum Kind { case link, filled, tinted, quiet }
   let title: String
@@ -1809,7 +1809,7 @@ final class SetupCalloutButton: SetupButton {
     let appearance = effectiveAppearance
     switch kind {
     // A link reads in the app's accent (deeper on light, readable), not the card's brand mandarin; a tinted action's
-    // words are the primary label on its grey fill.
+    // words are the primary label on its gray fill.
     case .link: label.textColor = .accentMain
     case .tinted: label.textColor = .labelColor
     case .filled: label.textColor = SetupColors.onAccent
@@ -1826,10 +1826,10 @@ final class SetupCalloutButton: SetupButton {
 
 /// What macOS is about to ask, said before it asks (or, green, what happened; or what went wrong and what to do)
 /// (SetupPieces.swift's `SetupPromptCallout`): the icon (9.5 pt bold) on an 18 pt disc on the title's line, 9 pt, a bold
-/// line (12.5 pt semibold, at least 18 pt) over a plain one 2 pt down (11.5 pt grey, 2 pt line spacing; it takes
+/// line (12.5 pt semibold, at least 18 pt) over a plain one 2 pt down (11.5 pt gray, 2 pt line spacing; it takes
 /// **bold**), its actions under them (`SetupCalloutButton`); 10 pt in on the left, 12 on the right, 12 above and
 /// below, on the list's own neutral glass (r11, white 55 % light / 6 % dark) with only its edge tinted (the disc's
-/// colour at 35 %, 1 pt).
+/// color at 35 %, 1 pt).
 @MainActor
 final class SetupPromptCallout: SetupBox {
   let icon: String
@@ -1913,7 +1913,7 @@ final class SetupPromptCallout: SetupBox {
     disc.fillColor = tint.cgColor(in: appearance)
     if let g = SymbolImages.image(icon, pointSize: 9.5, weight: .bold, color: done ? .white : SetupColors.onAccent, appearance: appearance, scale: scale) {
       g.apply(to: glyph)
-      // Centred by eye, not by its box (`SetupCalloutGlyph`).
+      // Centered by eye, not by its box (`SetupCalloutGlyph`).
       let nudge = SetupCalloutGlyph.offset(icon)
       glyph.frame = CGRect(x: discRect.midX - g.size.width / 2 + nudge.width, y: discRect.midY - g.size.height / 2 + nudge.height,
                            width: g.size.width, height: g.size.height)
@@ -1969,7 +1969,7 @@ final class SetupTextButton: SetupButton {
 }
 
 /// An app's icon, a browser's or Dew's (SetupPieces.swift's `SetupAppIcon`). macOS 26 icons have a translucent plate (it
-/// goes grey over dark glass): a white one under it (92 % in dark), 80 % of its size in the icon's shape, and a soft edge
+/// goes gray over dark glass): a white one under it (92 % in dark), 80 % of its size in the icon's shape, and a soft edge
 /// (black 14 %) so a white plate still holds on a white row. No image: a rounded well (primary at 8 %) with a symbol.
 @MainActor
 final class SetupAppIcon: SetupDecor {
@@ -2042,7 +2042,7 @@ final class SetupAppIcon: SetupDecor {
 
 /// The first three of the browsers it stands for, fanned out and overlapping in an icon's place (SetupPieces.swift's
 /// `SetupIconCluster`; the "More browsers" row): the first in front, lower
-/// and centred, the next two tilted 9° behind it, left and right. Sized so a tilted back icon's corner stays inside the
+/// and centered, the next two tilted 9° behind it, left and right. Sized so a tilted back icon's corner stays inside the
 /// slot: its half-diagonal reach is icon/2 × (cos 9° + sin 9°) ≈ 0.332 × size, plus its 0.168 × size offset = 0.5 × size.
 @MainActor
 final class SetupIconCluster: SetupDecor {

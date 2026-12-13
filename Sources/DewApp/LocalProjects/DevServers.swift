@@ -241,7 +241,7 @@ final class DevServerOutput {
   func append(_ data: Data) { log.append(data); trim() }
   func append(_ text: String) { log.append(text); trim() }
 
-  /// Line `number`'s links into the project (`plain` is its text without colours), kept while the line is.
+  /// Line `number`'s links into the project (`plain` is its text without colors), kept while the line is.
   func links(_ number: Int, plain: String, folder: URL, root: URL?) -> [DevServerFileLink] {
     if let hit = links[number], hit.text == plain { return hit.links }
     let found = DevServerFileLinks.links(in: plain, folder: folder, root: root) { FileManager.default.fileExists(atPath: $0.path) }
@@ -429,7 +429,7 @@ final class DevServerWatcher: @unchecked Sendable {
   }
 }
 
-/// How a server Dew runs reads and looks: its state's words, its dot's colour, and the drawer's terminal colours (on
+/// How a server Dew runs reads and looks: its state's words, its dot's color, and the drawer's terminal colors (on
 /// its dark background).
 @MainActor
 enum DevServerLook {
@@ -470,7 +470,7 @@ enum DevServerLook {
     (0.5, 0.5, 0.5), (1, 0.5, 0.5), (0.55, 0.92, 0.55), (1, 0.9, 0.5), (0.6, 0.75, 1), (0.9, 0.62, 1), (0.55, 0.92, 0.96), (1, 1, 1),
   ]
 
-  /// The 16 terminal colours, the 256-colour cube and its greys.
+  /// The 16 terminal colors, the 256-colour cube and its grays.
   nonisolated static func ansi(_ index: Int) -> NSColor {
     if index < 16 {
       let (r, g, b) = ansiBase[max(0, index)]
@@ -484,7 +484,7 @@ enum DevServerLook {
     return NSColor(white: Double(8 + (min(index, 255) - 232) * 10) / 255, alpha: 1)
   }
 
-  /// A log line drawn: its coloured runs (`AnsiText`), its file:line references as links into the editor
+  /// A log line drawn: its colored runs (`AnsiText`), its file:line references as links into the editor
   /// (`EditorLink.drawerURL`, found once per line by `DevServerOutput.links`).
   static func attributed(_ line: String, number: Int, output: DevServerOutput, folder: URL, root: URL?, font: NSFont) -> NSAttributedString {
     let out = NSMutableAttributedString()

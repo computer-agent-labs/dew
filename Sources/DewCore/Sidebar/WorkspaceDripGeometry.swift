@@ -46,7 +46,7 @@ public struct WorkspaceDripGeometry: Sendable {
 
   /// The drop's radius once out (a little smaller than the bubble it leaves).
   public static let dropRadius: CGFloat = 9
-  /// The neck breaks when the centres are farther apart than the source's radius plus this many drop radii.
+  /// The neck breaks when the centers are farther apart than the source's radius plus this many drop radii.
   public static let breakFactor: CGFloat = 2.2
   /// Over its last points before it breaks, the neck thins to nothing (a finite neck vanishing jumps).
   public static let taperDistance: CGFloat = 6
@@ -92,7 +92,7 @@ public struct WorkspaceDripGeometry: Sendable {
   /// The final shape: the row.
   public var restingPath: CGPath { Self.roundedRect(row, radius: rowCornerRadius) }
 
-  /// The drop's centre, radius and squash (+ wider and flatter) at `t`, before the spread.
+  /// The drop's center, radius and squash (+ wider and flatter) at `t`, before the spread.
   func drop(at t: Double) -> (CGPoint, CGFloat, CGFloat) {
     let r0 = Self.dropRadius
     let inside = source.y + sourceRadius * 0.45

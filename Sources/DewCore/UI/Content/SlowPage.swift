@@ -4,7 +4,7 @@ import Foundation
 /// `threshold` says "Still waiting for <host>…" with Try Again and Stop; stopped, "Stopped loading <host>" with Try
 /// Again.
 /// - In the empty page area of a page that shows nothing yet: big type and big buttons. The area stays empty (the
-///   pre-paint cover's colour) until a document commits, also after Stop and Try Again.
+///   pre-paint cover's color) until a document commits, also after Stop and Try Again.
 /// - Over a page that's still showing (a link clicked on a loaded page): the glass toast, so the page isn't covered.
 ///
 /// It goes the moment a document commits (`TabLiveState.documentGeneration`). Additive: the load state, the page's pill

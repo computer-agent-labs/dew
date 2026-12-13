@@ -1,13 +1,13 @@
 import AppKit
 import DewCore
 
-/// A determinate linear bar in a colour of Dew's own. AppKit's `NSProgressIndicator` draws only the system accent (a
+/// A determinate linear bar in a color of Dew's own. AppKit's `NSProgressIndicator` draws only the system accent (a
 /// tint reaches it only through an appearance AppKit doesn't publish), so the app draws the bar itself, on published
 /// API only: the track and the filled part, two Core Animation layers, the filled part from the leading edge in the
 /// accent.
 ///
 /// Its size is AppKit's bar's: the view is as tall as an `NSProgressIndicator` (`.bar`, regular) says it wants
-/// (`height`), so layout around it is the same as before. The bar in it is `thickness` tall, centred, with round ends.
+/// (`height`), so layout around it is the same as before. The bar in it is `thickness` tall, centered, with round ends.
 /// A new fraction is shown at once (both bars here are built again for each new value, as they were with AppKit's).
 @MainActor
 final class AccentProgressBar: NSView {
@@ -66,7 +66,7 @@ final class AccentProgressBar: NSView {
     let rect = CGRect(x: 0, y: ((bounds.height - t) / 2).rounded(), width: bounds.width, height: t)
     track.frame = rect
     track.cornerRadius = t / 2
-    // `systemFill`: AppKit's colour for thin tracks (a slider's, a bar's).
+    // `systemFill`: AppKit's color for thin tracks (a slider's, a bar's).
     track.backgroundColor = NSColor.systemFill.cgColor(in: appearance)
     let f = min(max(fraction, 0), 1)
     // At 0, nothing filled; above it, never narrower than the round end.

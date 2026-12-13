@@ -6,7 +6,7 @@ import UserNotifications
 /// Posts sites' notifications from Dew's WebKit pages through `UNUserNotificationCenter`, as Dew: the same app record
 /// as Dew Agent's question notifications and Chromium's banners, so no new macOS prompt. Marked with
 /// `SiteNotificationKeys.userInfoKey`, which `AgentNotifications` hands back here on a click (Chromium's carry its own
-/// `notificationId`, so the centre's sharing leaves them to Dew). No categories: Chromium owns the centre's set.
+/// `notificationId`, so the center's sharing leaves them to Dew). No categories: Chromium owns the center's set.
 ///
 /// macOS undecided: asked once, as Dew Agent's first question does, except on dev and test launches without
 /// `--system-notifications` (those never ask; they post only when macOS already allowed the dev id).

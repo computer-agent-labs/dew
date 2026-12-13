@@ -3,13 +3,13 @@
 Dew's Swift packages are in `project.yml` (`packages:`). Most track their upstream with `from:` or an exact version
 and need nothing beyond the usual updates. One needs a periodic check.
 
-## Licences
+## Licenses
 
-Every licence notice that ships with Dew is on its Acknowledgements page (`dew://acknowledgements`),
+Every license notice that ships with Dew is on its Acknowledgements page (`dew://acknowledgements`),
 made at every build by `scripts/generate-acknowledgements.py`. Most of it needs nothing:
 - **Chromium and CEF:** read from the CEF the build links (`CREDITS.html`, `LICENSE.txt`). A CEF update brings its own.
-- **Swift packages:** read from SwiftPM's resolved packages and the licence file in each checkout. A new package
-  needs nothing, but the build fails if it has no licence file.
+- **Swift packages:** read from SwiftPM's resolved packages and the license file in each checkout. A new package
+  needs nothing, but the build fails if it has no license file.
 
 Two need a hand when they change:
 - **Convex Swift's Rust crates.** Its prebuilt library (`libconvexmobile-rs.xcframework`) is built from
@@ -21,7 +21,7 @@ Two need a hand when they change:
   `scripts/generate-convex-rust-licenses.py --convex-swift <version> --commit <sha>`. It needs git, cargo and the
   network, and builds or runs nothing it downloads.
 - **Code or data from elsewhere** that isn't a package (a port like `HSLuv.swift`, code generated from Chromium's
-  autofill patterns, a bundled list like the Public Suffix List): add it to `Licenses/manual.json` with its licence
+  autofill patterns, a bundled list like the Public Suffix List): add it to `Licenses/manual.json` with its license
   text and the files it covers.
 - **The sidebar's emoji table** (`Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv`, the workspace and
   folder icon pickers): made by `scripts/generate-sidebar-emojis.py`, never edited by hand. Its emoji, order and groups
@@ -51,7 +51,7 @@ usually within days. The product and module are still `GRDB`.
   framework as used when a framework the app links links it) both know it.
 - **`cipher_memory_security` is off,** SQLCipher's default since 4.5 (it costs a lot of speed). Keys and pages aren't
   wiped from memory after use; what's in the file is what's protected.
-- **Licence:** SQLCipher's BSD notice is on the Acknowledgements page, from its checkout ("Licences" below).
+- **License:** SQLCipher's BSD notice is on the Acknowledgements page, from its checkout ("Licenses" below).
 
 ### Check that the fork keeps up
 

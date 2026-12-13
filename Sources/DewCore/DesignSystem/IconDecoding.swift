@@ -4,7 +4,7 @@ import ImageIO
 /// Decodes favicons and remote workspace icons for the sidebar, at most `maxPixelSize` on the long edge.
 ///
 /// They are drawn at ≤ 40 pt (80 px at 2×), but sites serve icons of any size. On a real profile, 19 icons had largest
-/// representations totalling 9.7 Mpx; one was about 2,900² px. Each full-size icon was decoded, and kept, several times
+/// representations totaling 9.7 Mpx; one was about 2,900² px. Each full-size icon was decoded, and kept, several times
 /// (ImageIO, Core Graphics, the rendered layer), which cost the main process ~138 MB. The decode also ran at draw time,
 /// on the main thread.
 ///

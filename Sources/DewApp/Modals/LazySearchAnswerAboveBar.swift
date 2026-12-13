@@ -242,7 +242,7 @@ final class LazySearchAnswerAboveBar: NSView {
     needsLayout = true
   }
 
-  /// A link in the credit (a rates credit's licence) opens as a Dew page, as Dew Agent's links do, and the bar closes
+  /// A link in the credit (a rates credit's license) opens as a Dew page, as Dew Agent's links do, and the bar closes
   /// (`CommandModalContent`'s `.dewAgentLinks`; not the default browser).
   private func openCreditLink(_ url: URL) {
     guard let web = DewAgentLinkPolicy.webURL(url) else { return }

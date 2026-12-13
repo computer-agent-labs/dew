@@ -13,7 +13,7 @@ public enum SidebarRowHover: Equatable, Sendable {
   case pairSide
 }
 
-/// A page row's pill inside its table row (`TabRow`): 36 pt tall, centred in the 40 pt row; a sub-page's starts after
+/// A page row's pill inside its table row (`TabRow`): 36 pt tall, centered in the 40 pt row; a sub-page's starts after
 /// its L-dot indicator. The whole pill is the row's hover, its left third the grip.
 public enum SidebarHoverGeometry {
   /// The sub-page indicator's slot before a sub-page's pill.

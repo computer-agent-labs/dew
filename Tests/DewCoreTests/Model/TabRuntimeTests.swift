@@ -318,7 +318,7 @@ final class TabRuntimeTests: XCTestCase {
       browser.simulateAddressChange(to: general)
     }
     browser.simulateTitleChange("general (Channel) - Northwind - Slack")
-    // Flush the serialised history queue by recording a subsequent load on a non-app site.
+    // Flush the serialized history queue by recording a subsequent load on a non-app site.
     let maps = URL(string: "https://maps.google.com/maps/@37.7,-122.4,15z")!
     await withCheckedContinuation { cont in
       onVisit = { cont.resume() }
@@ -374,15 +374,15 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(olderVisits.first?.title, "shared-old (Channel) - Northwind - Slack", "older visit row itself is updated")
   }
 
-  /// Unified top bar: the card's band takes the page's top colour, and keeps the previous page's while the next loads
-  /// (the engine clears its colours at every load start; the band would flash on every link).
+  /// Unified top bar: the card's band takes the page's top color, and keeps the previous page's while the next loads
+  /// (the engine clears its colors at every load start; the band would flash on every link).
   func testToolbarColourFollowsThePageAndOutlivesTheNextLoad() async {
     let tab = openTab("https://theme.test/")
     let themed = MockPage.themeColor(for: URL(string: "https://theme.test/")!)
-    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(themed), "the page's top colour")
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(themed), "the page's top color")
     mock(tab).load(URL(string: "https://slow.test/")!)
     XCTAssertTrue(tab.liveState.isLoading)
-    XCTAssertNil(tab.liveState.pageTopColor, "the engine cleared the colours for the next page")
+    XCTAssertNil(tab.liveState.pageTopColor, "the engine cleared the colors for the next page")
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(themed), "…the band keeps the previous page's until they arrive")
   }
 
@@ -420,7 +420,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header))
     browser.simulateColors(background: white, sampled: true)
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white))
-    // No sample at all: the deadline gives the band the page's reported colours.
+    // No sample at all: the deadline gives the band the page's reported colors.
     browser.simulateColors(background: white, top: header, sampled: true)
     browser.load(URL(string: "https://site.test/slow-sample")!)
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header))
@@ -493,7 +493,7 @@ final class TabRuntimeTests: XCTestCase {
     browser.samplesTopOnLoad = false
     browser.load(URL(string: "https://app.test/a")!)
     holds.advance(by: .seconds(runtime.toolbarHoldDuration))
-    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white), "/a remembered with its colours at the capture")
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white), "/a remembered with its colors at the capture")
   }
 
   func testAnotherPageOfTheSameSiteIsntGivenThisPagesLookForLong() async throws {
@@ -505,7 +505,7 @@ final class TabRuntimeTests: XCTestCase {
     browser.load(URL(string: "https://site.test/never-seen#section")!)
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header), "held briefly")
     holds.advance(by: .seconds(runtime.toolbarHoldDuration))
-    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white), "then its own reported colours, not a's look")
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white), "then its own reported colors, not a's look")
   }
 
   func testOtherSitesAndUnsampledBandsAreNotHeld() async {
@@ -514,14 +514,14 @@ final class TabRuntimeTests: XCTestCase {
     browser.simulateColors(background: white, top: header, sampled: true)
     browser.samplesTopOnLoad = false
     browser.load(URL(string: "https://other.test/")!)
-    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white), "another site's colours show as they arrive")
-    // The band now shows colours reported before any sample: the next same-site link isn't held either.
+    XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white), "another site's colors show as they arrive")
+    // The band now shows colors reported before any sample: the next same-site link isn't held either.
     browser.simulateColors(theme: header, background: white, sampled: false)
     browser.load(URL(string: "https://other.test/2")!)
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white))
   }
 
-  /// Scrolled from the top, the band follows what's under the bar as the page moves, changing colour during the scroll
+  /// Scrolled from the top, the band follows what's under the bar as the page moves, changing color during the scroll
   /// rather than when it stops; back at the top, the top's look.
   func testScrolledTheBandFollowsWhatsUnderTheBar() {
     let tab = openTab("https://site.test/")
@@ -1712,7 +1712,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(loaded?.afterLoad(failed: true), loaded)
     // Another site before the reload's document (an extension opened it, say): not the reload.
     XCTAssertNil(reload.afterDocument(at: URL(string: "https://c.com")))
-    // Failed or cancelled, before or after its document started: forgotten.
+    // Failed or canceled, before or after its document started: forgotten.
     XCTAssertNil(reload.afterLoad(failed: true))
     XCTAssertNil(started?.afterLoad(failed: true))
   }
@@ -2526,7 +2526,7 @@ final class TabRuntimeTests: XCTestCase {
     runtime.runSuspensionPass()
     XCTAssertNotNil(runtime.browser(for: child))
     XCTAssertNil(child.lastAccessed, "its last-used time stays unset, as before")
-    // Lazy Search's Recent Pages (a blank search) lists pages by that time, as the app summarises them.
+    // Lazy Search's Recent Pages (a blank search) lists pages by that time, as the app summarizes them.
     let context = PreviewCommandContext.sample()
     let workspace = try XCTUnwrap(context.currentWorkspaceID)
     context.tabs.append(TabSummary(id: child.id, workspaceID: workspace, title: "Opened in the background", url: child.url,
@@ -3564,7 +3564,7 @@ final class TabRuntimeTests: XCTestCase {
     labels = await runtime.rendererLabels(refresh: false)
     XCTAssertEqual(labels[2]?.shown, true, "shown as of this sample, without asking again")
     XCTAssertEqual(labels[1]?.shown, false)
-    runtime.isOnScreen = { _ in false }  // its window minimised, covered or on another desktop, or Dew hidden
+    runtime.isOnScreen = { _ in false }  // its window minimized, covered or on another desktop, or Dew hidden
     labels = await runtime.rendererLabels(refresh: false)
     XCTAssertEqual(labels[2]?.shown, false, "shown in its window isn't on screen")
     runtime.isOnScreen = { _ in true }

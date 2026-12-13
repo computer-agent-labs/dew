@@ -5,13 +5,13 @@ import AppKit
 import DewCore
 
 /// A palette update whose outputs come out the same as the current ones writes no
-/// state, so the shell doesn't re-render. In Magic, a page with a dark colour of its own gives the same palette on a light
+/// state, so the shell doesn't re-render. In Magic, a page with a dark color of its own gives the same palette on a light
 /// and a dark Mac: switching the Mac's appearance runs no root body. `DEW_PALETTE_WRITE_ALWAYS=1` (or `DEW_PEEK_IN_ROOT=1`
 /// and the switches below it, the ladder) rewrites the outputs as before: run both arms. Counters are a provisional
 /// diagnostic, never a score.
 extension UISuites {
   func addPaletteEqualUpdatesTests(_ s: E2ESuite) {
-    s.test("palette: light ↔ dark on a page with its own dark colour leaves the palette as it is and doesn't re-render the root",
+    s.test("palette: light ↔ dark on a page with its own dark color leaves the palette as it is and doesn't re-render the root",
            timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -29,11 +29,11 @@ extension UISuites {
       let id = try ctx.unwrap(ids["t"], "tab id")
       try await ctx.clickRow(d, w, id)
       _ = try await ctx.readyBrowser(d, w, id)
-      try await ctx.waitUntil("the palette takes the page's dark colour (#14161c)", timeout: 8) {
+      try await ctx.waitUntil("the palette takes the page's dark color (#14161c)", timeout: 8) {
         guard let top = app.palette.appliedPage?.sampledTop ?? app.palette.appliedPage?.themeColor else { return false }
         return top.r < 0.15 && top.g < 0.15 && top.b < 0.15 && app.palette.preferredColorScheme == .dark
       }
-      await ctx.sleep(0.8)   // the band and frame colours settle
+      await ctx.sleep(0.8)   // the band and frame colors settle
       let scheme = app.palette.preferredColorScheme
       let background = app.palette.background, accent = app.palette.accent
 
@@ -50,13 +50,13 @@ extension UISuites {
         ctx.metric("palette_equal.appearance_\(name).root_bodies", Double(rootBodies), unit: "count")
         ctx.metric("palette_equal.appearance_\(name).root_layouts", Double(rootLayouts), unit: "count")
         ctx.log("appearance \(name) (\(always ? "always written" : "equal skipped")): \(rootBodies) root bodies, \(rootLayouts) root layouts")
-        ctx.expect(app.palette.preferredColorScheme == scheme, "the page's colour keeps the window's appearance (\(name))",
+        ctx.expect(app.palette.preferredColorScheme == scheme, "the page's color keeps the window's appearance (\(name))",
                    "\(String(describing: app.palette.preferredColorScheme)) was \(String(describing: scheme))")
         if !always {
           ctx.expect(rootBodies == 0, "an appearance change with the same palette doesn't re-render the root (\(name))",
                      "\(rootBodies) root bodies")
           ctx.expect(app.palette.background == background && app.palette.accent == accent,
-                     "the palette's colours weren't written again (\(name))")
+                     "the palette's colors weren't written again (\(name))")
         }
       }
     }
@@ -78,10 +78,10 @@ extension UISuites {
       let id = try ctx.unwrap(ids["t"], "tab id")
       try await ctx.clickRow(d, w, id)
       _ = try await ctx.readyBrowser(d, w, id)
-      try await ctx.waitUntil("a dark window from the page's colour", timeout: 8) {
+      try await ctx.waitUntil("a dark window from the page's color", timeout: 8) {
         app.palette.preferredColorScheme == .dark && w.effectiveAppearance.isDark
       }
-      await ctx.sleep(0.8)   // the band and frame colours settle
+      await ctx.sleep(0.8)   // the band and frame colors settle
 
       let palette = app.palette
       for (name, top, dark) in [("light", RGBA(r: 1, g: 1, b: 1), false), ("dark", RGBA(r: 20 / 255, g: 22 / 255, b: 28 / 255), true)] {
@@ -104,10 +104,10 @@ extension UISuites {
         ctx.metric("retheme.\(name).root_layout_ms", ms, unit: "ms")
         ctx.metric("retheme.\(name).window_look_ms", flipMs, unit: "ms")
         ctx.log("to \(name) (\(inRoot ? "root reads the look" : "own modifier")): \(rootBodies) root bodies, \(rootLayouts) root layouts "
-                + String(format: "%.1f ms, the window's look %.1f ms after the colour", ms, flipMs))
+                + String(format: "%.1f ms, the window's look %.1f ms after the color", ms, flipMs))
         ctx.expectEqual(palette.resolvedColorScheme, dark ? .dark : .light, "the palette asks for \(name)")
         if !inRoot {
-          ctx.expect(rootBodies == 0, "a \(name) page colour doesn't re-render the root", "\(rootBodies) root bodies")
+          ctx.expect(rootBodies == 0, "a \(name) page color doesn't re-render the root", "\(rootBodies) root bodies")
         }
       }
     }

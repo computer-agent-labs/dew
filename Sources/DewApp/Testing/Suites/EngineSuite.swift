@@ -305,7 +305,7 @@ final class EngineSuites: E2ESuiteProvider {
           ctx.log("transition: \(r.transition)")
         }
         await ctx.sleep(0.8)
-        ctx.expectEqual(br.state.url?.path, "/nav/a.html", "cancelled navigation did not commit")
+        ctx.expectEqual(br.state.url?.path, "/nav/a.html", "canceled navigation did not commit")
         br.probe.navigationPolicy = { _ in .allow }
         br.handle.load(try ctx.fixture("/stress/iframes", ["n": "2"]))
         try await ctx.waitUntil("sub-frame requests reported", timeout: 10) { br.probe.navigationRequests.contains { !$0.isMainFrame && $0.url.path == "/stress/frame.html" } }
@@ -790,7 +790,7 @@ final class EngineSuites: E2ESuiteProvider {
         }
         ctx.expect(r["pass"] == .bool(true), "media flowed", r["stats"].brief())
         // The pages signal 127.0.0.1 only (no Local Network prompt): the pair that carried the call shows it.
-        ctx.log("webrtc pair \(r["stats"]["pair"].brief()), signalled \(r["stats"]["signalled"].brief())")
+        ctx.log("webrtc pair \(r["stats"]["pair"].brief()), signaled \(r["stats"]["signalled"].brief())")
         ctx.metric("webrtc.bytes_received", r["stats"]["bytesReceived"].double ?? .nan, unit: "bytes")
         ctx.metric("webrtc.frames_decoded", r["stats"]["framesDecoded"].double ?? .nan, unit: "frames")
         ctx.expect(r["dataChannelEcho"] == .string("echo:ping"), "data channel round trip")
@@ -1078,7 +1078,7 @@ final class EngineSuites: E2ESuiteProvider {
         item.resume()
         try await ctx.waitUntil("resumed progress", timeout: 10) { item.state == .inProgress && item.receivedBytes > r1 + 500_000 }
         item.cancel()
-        try await ctx.waitUntil("cancelled", timeout: 5) { item.state == .cancelled }
+        try await ctx.waitUntil("canceled", timeout: 5) { item.state == .cancelled }
       }
 
       // MARK: Dialogs
@@ -1421,7 +1421,7 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(b.handle, "document.visibilityState === 'visible'", timeout: 5)
       }
 
-      s.test("theme: theme-color meta and page-top colour", requires: web) { ctx in
+      s.test("theme: theme-color meta and page-top color", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/theme/red.html"))
         func close(_ c: RGBA?, _ r: Double, _ g: Double, _ b: Double) -> Bool {
           guard let c else { return false }
@@ -1433,14 +1433,14 @@ final class EngineSuites: E2ESuiteProvider {
           try await ctx.waitUntil("themeColor \(path)", timeout: 8) { close(br.state.themeColor, r, g, b) }
         }
         br.handle.load(try ctx.fixture("/theme/none.html"))
-        // Sampled colours go through the display's colour space: accept a wider tolerance, log exactness separately.
+        // Sampled colors go through the display's color space: accept a wider tolerance, log exactness separately.
         func near(_ c: RGBA?, _ r: Double, _ g: Double, _ b: Double, _ tol: Double) -> Bool {
           guard let c else { return false }
           return abs(c.r - r) < tol && abs(c.g - g) < tol && abs(c.b - b) < tol
         }
         let noneOK = await ctx.poll(timeout: 8) { br.state.themeColor == nil && near(br.state.pageTopColor, 1, 0.8, 0, 0.3) }
         if noneOK && !close(br.state.pageTopColor, 1, 0.8, 0) {
-          ctx.log("pageTopColor \(String(describing: br.state.pageTopColor)) for sRGB #ffcc00 — not sRGB-exact (display colour space?)")
+          ctx.log("pageTopColor \(String(describing: br.state.pageTopColor)) for sRGB #ffcc00 — not sRGB-exact (display color space?)")
           ctx.metric("theme.page_top_blue_error", abs((br.state.pageTopColor?.b ?? 0) - 0), unit: "ratio")
         }
         ctx.expect(noneOK, "no theme-color → themeColor nil and page-top ≈ #ffcc00",
@@ -1775,7 +1775,7 @@ final class EngineSuites: E2ESuiteProvider {
             // WebUSB rejects (NotFoundError); WebHID resolves with no devices.
             let cancelled = kind == "hid" ? r["ok"].bool == true && r["value"].int == 0
                                           : r["ok"].bool == false && r["error"].string == "NotFoundError"
-            ctx.expect(cancelled, "cancelled: the page gets no device", r.brief())
+            ctx.expect(cancelled, "canceled: the page gets no device", r.brief())
           }
         }
       }
@@ -1797,15 +1797,15 @@ final class EngineSuites: E2ESuiteProvider {
           let pick = """
             new Promise(r => { const i = document.createElement('input'); i.type = 'file'; document.body.appendChild(i);
               i.addEventListener('change', async () => r(i.files.length ? i.files[0].name + ':' + await i.files[0].text() : 'none'));
-              i.addEventListener('cancel', () => r('cancelled')); i.click() })
+              i.addEventListener('cancel', () => r('canceled')); i.click() })
             """
           ctx.expectEqual(try await ctx.js(br.handle, pick, userGesture: true).string, "upload.txt:dew upload", "the chosen file, readable")
           ctx.expectEqual(br.probe.fileChooserRequests, 1, "the app was asked for a file")
         }
         try await ctx.step("showDirectoryPicker()") {
-          br.probe.fileChooserAnswer = nil   // cancelled: AbortError, as when Chromium refused, but only after the app was asked
+          br.probe.fileChooserAnswer = nil   // canceled: AbortError, as when Chromium refused, but only after the app was asked
           let pick = "showDirectoryPicker().then(d => 'picked ' + d.name, e => e.name)"
-          ctx.expectEqual(try await ctx.js(br.handle, pick, userGesture: true).string, "AbortError", "cancelled")
+          ctx.expectEqual(try await ctx.js(br.handle, pick, userGesture: true).string, "AbortError", "canceled")
           ctx.expectEqual(br.probe.fileChooserRequests, 2, "the app was asked for the folder picker too")
           if ctx.hasChromiumPatch("folder-pickers-ask-for-a-folder") {
             ctx.expectEqual(br.probe.fileChooserModes, [.open, .openFolder], "a file, then a folder (patch 0025)")
@@ -1912,7 +1912,7 @@ final class EngineSuites: E2ESuiteProvider {
           let asked = br.probe.fileAccessQuestions.count
           try await ctx.click("#folder", in: br)
           let r = try await ctx.waitForJS(br.handle, "window.__result.folder", timeout: 15)
-          ctx.expect(r["ok"].bool == false && r["error"].string == "AbortError", "cancelled: the picker fails", r.brief())
+          ctx.expect(r["ok"].bool == false && r["error"].string == "AbortError", "canceled: the picker fails", r.brief())
           ctx.expect(br.probe.fileAccessQuestions.count == asked + 1 && br.probe.fileAccessQuestions.last?.kind == .restrictedFolder,
                      "the app says the site can't have it", "\(br.probe.fileAccessQuestions.map(\.kind))")
         }
@@ -1938,7 +1938,7 @@ final class EngineSuites: E2ESuiteProvider {
           let pick = """
             new Promise(r => { const i = document.createElement('input'); i.type = 'file'; document.body.appendChild(i);
               i.addEventListener('change', () => r(i.files.length ? i.files[0].name : 'none'));
-              i.addEventListener('cancel', () => r('cancelled')); i.click() })
+              i.addEventListener('cancel', () => r('canceled')); i.click() })
             """
           ctx.expectEqual(try await ctx.js(br.handle, pick, userGesture: true).string, "a.txt", "the page gets the file")
           ctx.expectEqual(Array(br.probe.fileChooserModes.dropFirst(asked)), [.open], "the app was asked for a file")

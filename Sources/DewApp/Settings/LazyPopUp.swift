@@ -10,7 +10,7 @@ import DewCore
 /// holding that one item.
 ///
 /// Choices are by place (`index`); a pick calls `picked` with it, and then the button shows what `selected` says the
-/// selection is now (a setting can refuse or put off a pick: "Other…" whose folder panel is cancelled).
+/// selection is now (a setting can refuse or put off a pick: "Other…" whose folder panel is canceled).
 @MainActor
 final class LazyPopUp: NSPopUpButton, NSMenuDelegate {
   /// Puts `control` where `rect` says its alignment rect goes. Before macOS 26 a pop-up's bezel sits inside its alignment

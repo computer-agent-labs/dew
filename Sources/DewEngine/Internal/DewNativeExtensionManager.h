@@ -149,13 +149,13 @@ enum Operation : int {
 
 // Patch 0086's operation results (dew_extension_manager.h).
 enum OperationStatus : int {
-  kOperationNotStarted = 0,  // the app's: the export refused to start, or no answer in time (the job cancelled)
+  kOperationNotStarted = 0,  // the app's: the export refused to start, or no answer in time (the job canceled)
   kOperationDone = 1,
   kOperationUnchanged = 2,
   kOperationFailed = 3,
   kOperationProfileGone = 4,
   kOperationNotBack = 5,   // incognito access changed; the extension not enabled again within 5 s
-  kOperationCancelled = 6,  // cancelled before it ran: nothing changed
+  kOperationCancelled = 6,  // canceled before it ran: nothing changed
   kOperationNeedsPage = 7,  // an enable only chrome://extensions runs (requirements recheck, supervised approval)
 };
 
@@ -176,7 +176,7 @@ inline NSString* _Nullable OperationError(int status, NSString* _Nullable error)
 }
 
 // An engine call with a deadline: one answer, whichever of the engine and the deadline comes first. At the deadline
-// the engine's job is cancelled (`cancel`), so a job that hadn't run never changes the profile after the caller was told
+// the engine's job is canceled (`cancel`), so a job that hadn't run never changes the profile after the caller was told
 // it failed; a late engine answer is dropped.
 class PendingCall {
  public:
@@ -184,7 +184,7 @@ class PendingCall {
   void Started(uint64_t job) { job_ = job; }
   // The engine answered: true when this is the answer to deliver.
   bool EngineAnswered() { return Answer(); }
-  // The deadline passed: true when the caller gets the failure now; the job is cancelled first.
+  // The deadline passed: true when the caller gets the failure now; the job is canceled first.
   bool DeadlinePassed(void (*_Nullable cancel)(uint64_t job)) {
     if (answered_) {
       return false;

@@ -348,7 +348,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   }
   if (msg.type === 'set-action') {
     // What a toolbar button shows (Bitwarden's locked icon and login count, Video Speed Controller's off icon): an icon
-    // drawn in one colour (imageData at 16 and 32 px), badge text and colours, for the asking tab (scope 'tab') or as
+    // drawn in one color (imageData at 16 and 32 px), badge text and colors, for the asking tab (scope 'tab') or as
     // the default for every tab ('global'). A missing field is left as it is; icon 'manifest' goes back to the
     // manifest's icon (setIcon with its paths). Each call is bounded: a hang answers with the call that hung.
     (async function () {

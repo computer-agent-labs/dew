@@ -15,7 +15,7 @@ public enum AppVersion {
     return label(info: info).map { "\(short) (\($0))" } ?? short
   }
 
-  /// The version for engineers (the flight recorder, HAR exports, the command catalogue): a published build keeps its
+  /// The version for engineers (the flight recorder, HAR exports, the command catalog): a published build keeps its
   /// build number too, "0.0.158 (0.0.158.3, build 198)" or "0.0.158 (198)" without a label, so two builds of one version
   /// stay apart. Local builds as `display`.
   public static func diagnostic(info: [String: Any]? = Bundle.main.infoDictionary) -> String {

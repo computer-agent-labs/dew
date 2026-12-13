@@ -4,7 +4,7 @@ import Foundation
 /// a security key (insert and touch, its PIN, which account). Chromium runs the request; Dew shows its steps as its own
 /// card over the page instead of Chromium's dialog (Chromium patch 0029). `state` changes as the
 /// request moves on (`onChange`). `onClose`: Chromium closed it (`succeeded`: the page got its passkey); answering does
-/// nothing then. A request dropped open is cancelled.
+/// nothing then. A request dropped open is canceled.
 @MainActor public protocol PasskeyRequest: AnyObject {
   var state: PasskeyState { get }
   var onChange: (@MainActor () -> Void)? { get set }

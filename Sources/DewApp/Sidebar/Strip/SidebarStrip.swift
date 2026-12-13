@@ -811,7 +811,7 @@ final class StripRow: NSView, WindowMoveHolding {
     choices.show(offer, background: app.palette.background, accent: app.palette.accent)
   }
 
-  /// The drag left the strip's hands (let go, cancelled, or taken over the page by the page drag): the carried pill
+  /// The drag left the strip's hands (let go, canceled, or taken over the page by the page drag): the carried pill
   /// goes, into a folder's pill when the drop went into one (`landCarried`); the pointer is its own again.
   private func endCarry() {
     setCarrying(false)
@@ -821,7 +821,7 @@ final class StripRow: NSView, WindowMoveHolding {
     liftedPill = nil
     liftedID = nil
     // Still lifted: the page drag carries it now, its own preview with it. Let go: the landing its drop committed, if
-    // it went into a closed folder or divider (a cancelled drag and a release over nothing committed none).
+    // it went into a closed folder or divider (a canceled drag and a release over nothing committed none).
     if drag.lifted == nil, let took = StripCommittedLanding.take(drag), landCarried(pill, into: took) { return }
     pill.removeFromSuperview()
   }
@@ -1205,7 +1205,7 @@ final class StripRow: NSView, WindowMoveHolding {
     }
     if favorites {
       // Icon-only tiles in the well, 4 pt round them and 6 apart, the well 12 pt from what's beside it: as tall as the
-      // pills and on their band (30, r10), so the row keeps one centre line.
+      // pills and on their band (30, r10), so the row keeps one center line.
       let pad: CGFloat = 4, gap: CGFloat = 6
       let tile = StripFavoriteTile.wellSize
       // Past six, as many as fit while the pages keep their room, the last place "+N" when some don't
@@ -1331,7 +1331,7 @@ final class StripRow: NSView, WindowMoveHolding {
       buttonsProbe.frame = placeCluster(buttons, overflow: !joins)
     }
     barButtons.joined = joins && showsButtons && !buttons.folded.isEmpty ? .init(place: buttons.place, items: buttons.folded) : nil
-    // The pills take what's between, leaving + its room; + follows the last pill (2 pt on: its own 35 pt box centres its
+    // The pills take what's between, leaving + its room; + follows the last pill (2 pt on: its own 35 pt box centers its
     // glyph), at the row's end once the pills fill it.
     var plusSize = newPage.intrinsicContentSize
     plusSize.width = full
@@ -1599,7 +1599,7 @@ final class StripFavoriteTile: NSView {
   /// Where the press started, in the row's space, until it's a drag or let go.
   private var pressStart: CGPoint?
   private var dragging = false
-  /// The drag's cancels when the press began: one cancelled since (a workspace switch, the strip moving) doesn't start
+  /// The drag's cancels when the press began: one canceled since (a workspace switch, the strip moving) doesn't start
   /// another from the same press.
   private var pressCancels = 0
   /// The click that makes the window key also presses the tile, as a system button does since macOS 15; that press never
@@ -1624,7 +1624,7 @@ final class StripFavoriteTile: NSView {
   override func mouseDragged(with event: NSEvent) {
     if let row {
       guard !dragging else {
-        // Still this press's drag (not cancelled under it): carried on.
+        // Still this press's drag (not canceled under it): carried on.
         if let start = pressStart, row.drag.cancels == pressCancels, row.drag.lifted?.favorite == true {
           row.favoriteDragged(self, start: start, event)
         }
@@ -1664,7 +1664,7 @@ final class StripFavoriteTile: NSView {
   }
 }
 
-/// The strip's tints (`SidebarTint`): the accent in Magic, else Main's colour (the accent); a neutral selection stays
+/// The strip's tints (`SidebarTint`): the accent in Magic, else Main's color (the accent); a neutral selection stays
 /// neutral.
 @MainActor
 enum StripColors {
@@ -1692,7 +1692,7 @@ final class StripWorkspaceChip: NSView {
     }
   }
   private let fill = StillLayer()
-  /// The workspace's tile at 22 pt (`WorkspaceTileView` framed 22 × 22, its 38 pt tile unlit and centred on it): its icon
+  /// The workspace's tile at 22 pt (`WorkspaceTileView` framed 22 × 22, its 38 pt tile unlit and centered on it): its icon
   /// as the column draws it (18 pt medium in a 24 pt box, images r5), or Dew's own workspace's glyph at 22 pt.
   private let icon = StillLayer()
   private var springGlyph: SpringGlyph?
@@ -1895,7 +1895,7 @@ final class StripWorkspaceChip: NSView {
                                             imageCornerRadius: 5, maxGlyphWidth: 38, appearance: appearance, scale: scale)
           .map({ shown.grayed ? WorkspaceIconImage.grayed($0, light: !ColorMath.isDark(appearance)) : $0 }) {
         icon.isHidden = false
-        // The 24 pt box centred on the 22 pt tile, on whole pixels.
+        // The 24 pt box centered on the 22 pt tile, on whole pixels.
         icon.frame = Pixel.origin(drawn.frame.offsetBy(dx: box.minX - 1, dy: box.minY - 1), scale: scale)
         drawn.apply(to: icon)
       } else {
@@ -1904,7 +1904,7 @@ final class StripWorkspaceChip: NSView {
     }
     icon.opacity = shown.grayed ? Float(WorkspaceIconImage.grayedOpacity(emphasized: false, light: !ColorMath.isDark(appearance))) : 1
     // The tile's corner badge, as an unlit tile has it: 9 pt in a 12 pt box 2 pt in from the 38 pt tile's top-right corner
-    // (the tile centred on the 22 pt frame), primary at 50 % and the badge at 50 %, on a 1 pt ring of the background.
+    // (the tile centered on the 22 pt frame), primary at 50 % and the badge at 50 %, on a 1 pt ring of the background.
     corner.isHidden = !shown.incognitoBadge
     if shown.incognitoBadge,
        let drawn = DewImage.nsImage(named: DewSymbol.incognito.rawValue).flatMap({
@@ -2024,7 +2024,7 @@ final class SidebarRail: NSView {
 
   override func layout() {
     super.layout()
-    // `WorkspaceListView(afterTiles:)` 44 pt wide, centred, 4 pt from the top and 8 from the bottom (the column's tiles
+    // `WorkspaceListView(afterTiles:)` 44 pt wide, centered, 4 pt from the top and 8 from the bottom (the column's tiles
     // 3 pt in from its frame on each side, as in the sidebar).
     let width = Metrics.workspaceTilePitch + 6
     column.frame = CGRect(x: ((bounds.width - Metrics.workspaceTilePitch) / 2).rounded() - 3, y: 4, width: width,

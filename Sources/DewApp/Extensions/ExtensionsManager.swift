@@ -34,7 +34,7 @@ final class ExtensionsManager: NSView {
   static let bodyTop: CGFloat = 14
   static let sectionGap: CGFloat = 24
   static let titleGap: CGFloat = 8
-  /// The section titles' and empty zones' grey on the panel's glass: primary 70 % (4.5:1 on light glass,
+  /// The section titles' and empty zones' gray on the panel's glass: primary 70 % (4.5:1 on light glass,
   /// design rules C10 and C11).
   static var quietInk: NSColor { NSColor.labelColor.opacity(0.7) }
 
@@ -231,7 +231,7 @@ final class ExtensionsManager: NSView {
     header.showInfo = showInfo
     let hh = header.height(width: bounds.width)
     let nh = nudge.height(width: innerWidth)
-    // Taller than the panel (a narrow one with the nudge open): the scroll view gets nothing and the rest, centred,
+    // Taller than the panel (a narrow one with the nudge open): the scroll view gets nothing and the rest, centered,
     // runs over at the top and the bottom alike.
     let overflow = max(0, hh + Self.bodyTop + (showInfo ? nh : 0) - bounds.height)
     let top = -(overflow / 2).rounded()
@@ -276,7 +276,7 @@ final class ExtensionsManager: NSView {
 
   /// Downloads' and Ask Dew's header (`SidePanelHeader.headerRows`): their ✕ (`DewCloseButton` at
   /// `SidePanelHeader.chatCloseFrame`; this one closes the panel to open next on the side home); on the right Ask Dew's "+" (15 pt medium, "Add
-  /// extensions"), a menu of the Chrome Web Store and, under a divider, Load unpacked; the title (the panel title's font, one line) centred on the panel, 15 pt down, and 6 pt after it
+  /// extensions"), a menu of the Chrome Web Store and, under a divider, Load unpacked; the title (the panel title's font, one line) centered on the panel, 15 pt down, and 6 pt after it
   /// Ask Dew's ⓘ toggle (15 pt; the information blue filled while open or hovered, else secondary at 70 %).
   final class Header: NSView {
     var close: (() -> Void)?
@@ -332,7 +332,7 @@ final class ExtensionsManager: NSView {
     }
 
     /// The title's room: the panel less the ✕'s and "+"'s sides (the wider, mirrored) and their 8 pt gaps, and the ⓘ and
-    /// its 6 pt on both sides: the title is centred on the panel with the ⓘ after it, so the ⓘ keeps its 8 pt from "+".
+    /// its 6 pt on both sides: the title is centered on the panel with the ⓘ after it, so the ⓘ keeps its 8 pt from "+".
     private func titleRoom(_ width: CGFloat) -> CGFloat {
       let side = max(DewCloseButton.side, plus.glyphSize.width)
       return max(0, width - 2 - 2 * (15 + side + 8) - 2 * (6 + infoButton.glyphSize.width))
@@ -371,7 +371,7 @@ final class ExtensionsManager: NSView {
       if infoHovered { infoHovered = false; needsLayout = true }
     }
 
-    // Its icons' colours are set for the appearance in `layout()`: a light/dark switch lays it out again.
+    // Its icons' colors are set for the appearance in `layout()`: a light/dark switch lays it out again.
     override func viewDidChangeEffectiveAppearance() {
       super.viewDidChangeEffectiveAppearance()
       needsLayout = true
@@ -395,8 +395,8 @@ final class ExtensionsManager: NSView {
       infoButton.show(symbol: "questionmark.circle\(lit ? ".fill" : "")", color: lit ? .information : NSColor.secondaryLabelColor.opacity(0.7),
                       animation: infoAnimation)
       infoAnimation = nil
-      // The title centred on the panel (`DownloadsSide.layout`: its words' width, the cell's 2 pt each side outside it);
-      // the ⓘ hangs 6 pt after it, centred on its line.
+      // The title centered on the panel (`DownloadsSide.layout`: its words' width, the cell's 2 pt each side outside it);
+      // the ⓘ hangs 6 pt after it, centered on its line.
       let t = title.intrinsicContentSize
       let i = infoButton.glyphSize
       let tw = min(ceil(t.width) - 4, titleRoom(bounds.width))
@@ -411,7 +411,7 @@ final class ExtensionsManager: NSView {
   // MARK: Info nudge
 
   /// "Extensions in Dew": the bulb (title, rounded, bold, the information blue) and the title (title 2, rounded, bold, 15
-  /// pt above the rows), centred; the three rows (emoji and title in title 3 rounded; the text in body, secondary), 20 pt
+  /// pt above the rows), centered; the three rows (emoji and title in title 3 rounded; the text in body, secondary), 20 pt
   /// apart; "Got it!" on the right (rounded semibold, 7 pt in, 120 pt at most, on the blue, r5). 25 × 20 pt in, the blue at
   /// 10 %, r8.
   final class InfoNudge: NSView {
@@ -521,7 +521,7 @@ final class ExtensionsManager: NSView {
         y += h.1 + (index == rows.count - 1 ? 0 : 20)
       }
       y += 25
-      // `.frame(maxHeight: 15)` around the button: it overflows that row, centred on it; 10 pt past the right padding.
+      // `.frame(maxHeight: 15)` around the button: it overflows that row, centered on it; 10 pt past the right padding.
       let b = button.intrinsicContentSize
       let w = min(120, b.width - 4 + 14)
       let bh = ceil(b.height) + 14
@@ -543,7 +543,7 @@ final class ExtensionsManager: NSView {
   // MARK: Empty
 
   /// Nothing installed (`emptyState`): the puzzle piece (30 pt semibold, secondary at 60 %), "No extensions left" (body,
-  /// secondary, centred) and the Chrome Web Store (the information blue, bloated, 240 pt at most), 12 pt apart, 30 pt
+  /// secondary, centered) and the Chrome Web Store (the information blue, bloated, 240 pt at most), 12 pt apart, 30 pt
   /// down and 10 pt in; "From folders on your Mac" 8 pt further under them once an import found any. Load unpacked…
   /// stays in "+".
   final class EmptyState: NSView {
@@ -946,7 +946,7 @@ final class ExtensionsManager: NSView {
       super.layout()
       let c = columns(bounds.width)
       // Side by side, one row: the two tiles' icons at one top (`rowTextHeight`); stacked, each its own.
-      // Both tiles one height too, so their content centres alike.
+      // Both tiles one height too, so their content centers alike.
       let tallest = c.count >= 2 ? sections.map { $0.tile.drawnTextHeight(width: c.width) }.max() : nil
       let row = rowTile(c)
       for section in sections {
@@ -1243,7 +1243,7 @@ final class ExtensionsManager: NSView {
 
     init(app: AppState, title: String) {
       self.app = app
-      // Settings' group label: 12 semibold in a grey tuned on the panel's glass (design rule C11): primary 70 %,
+      // Settings' group label: 12 semibold in a gray tuned on the panel's glass (design rule C11): primary 70 %,
       // measured 4.5:1 or more on the light glass in light and Magic, where `.secondaryLabelColor` read 3.9:1 and
       // Settings' 62 % 4.3:1.
       label = wrappingLabel(title, size: 12, weight: .semibold, color: ExtensionsManager.quietInk, lines: 1)
@@ -1302,7 +1302,7 @@ final class ExtensionsManager: NSView {
 
   /// A drop zone: its tiles, and under them (or alone, when empty) the zone's line. Empty (and not bare) it's an add
   /// slot: the dashed `DropOutline` (design rule G8) in the label ink at 50 %, r10, at least 60 pt, the line 13 regular
-  /// secondary; a dragged tile over it lights the outline in the zone's colour (12 % fill) and the line in 13 medium
+  /// secondary; a dragged tile over it lights the outline in the zone's color (12 % fill) and the line in 13 medium
   /// primary. A filled zone at rest draws nothing round its tiles. It never clips: a hovered tile's emboss shows.
   final class DropZone: NSView {
     let target: DropTarget
@@ -1386,9 +1386,9 @@ final class ExtensionsManager: NSView {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       outline.layer.isHidden = !showsOutline
-      // Lit, the zone's colour (the accent picks the target; Disabled's stays secondary).
+      // Lit, the zone's color (the accent picks the target; Disabled's stays secondary).
       // At rest in the label ink at the outline's 50 % (the secondary ink measured 1.8:1 on light glass,
-      // design rule C10). Lit, the zone's colour fills it and the dashes take the label ink (the accent's measured
+      // design rule C10). Lit, the zone's color fills it and the dashes take the label ink (the accent's measured
       // 2.7:1 on light glass; the accent is never recoloured to pass, design rule C3).
       outline.update(bounds, in: bounds, color: lit ? color : .labelColor, lit: lit, cornerRadius: Self.cornerRadius,
                      stroke: .labelColor, appearance: appearance)
@@ -1429,7 +1429,7 @@ final class ExtensionsManager: NSView {
 
   /// `LazyVGrid(columns: count × .fixed(width), spacing: 8, alignment: .leading)` with 1 pt around it: `tileColumns` of
   /// the room inside the padding, 8 pt apart both ways, each row as tall as its tallest tile. Desaturated (20 %) for the
-  /// disabled zone: `.grayscale(0.8)` baked into each tile's colours (no Core Image filter on a layer at rest).
+  /// disabled zone: `.grayscale(0.8)` baked into each tile's colors (no Core Image filter on a layer at rest).
   final class TileGrid: NSView {
     let tiles: [ExtensionManagerTile]
     var desaturated = false {
@@ -1522,11 +1522,11 @@ enum RoundedFonts {
   }
 }
 
-/// A manager tile (`ExtensionManagerTile`): the icon (30 pt), the name (13 medium, centred, two lines' room in every tile
+/// A manager tile (`ExtensionManagerTile`): the icon (30 pt), the name (13 medium, centered, two lines' room in every tile
 /// so all tiles are one height) and, for one Chrome turned off until its new permissions are accepted, "Needs your OK"
 /// (11 medium, orange), or for one that can control pages (`ExtensionDebuggers.canDebug`) while it controls one or is
-/// stopped, "Controls a page" / "Controls 2 pages" / "Stopped" (11 medium, the panel's quiet grey), 8 and 6 pt apart,
-/// centred with 12 pt round them; primary 5 %, 8 % and the page rows' emboss while hovered (r10). A click opens its popup
+/// stopped, "Controls a page" / "Controls 2 pages" / "Stopped" (11 medium, the panel's quiet gray), 8 and 6 pt apart,
+/// centered with 12 pt round them; primary 5 %, 8 % and the page rows' emboss while hovered (r10). A click opens its popup
 /// (a disabled tile is turned on in this workspace; one needing approval opens Dew's prompt); the pin in the tile's top
 /// right corner (12 pt semibold in a 22 pt square, 4 pt in; an unpinned one only while the tile is hovered) pins it to
 /// the title row; a right click: its menu. Drag it to another zone.
@@ -1546,7 +1546,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
   private let needs = wrappingLabel("Needs your OK", size: 11, weight: .medium, color: .systemOrange, alignment: .center, lines: 1)
   /// What it's doing to pages, for one that can control them (`ExtensionDebuggers.status(of:)`), read as the tile is made:
   /// the panel is made again when it changes. It takes "Needs your OK"'s place, which an extension Chrome turned off
-  /// never shows at the same time. 11 medium as "Needs your OK", in the panel's quiet grey (design rule C10).
+  /// never shows at the same time. 11 medium as "Needs your OK", in the panel's quiet gray (design rule C10).
   private let controlling = wrappingLabel("", size: 11, weight: .medium, color: ExtensionsManager.quietInk, alignment: .center, lines: 1)
   private let pin = ModalGlyphButton(symbol: "pin", pointSize: 12, weight: .semibold)
   /// The page rows' emboss while hovered (design rule K19), its shadow under the face and its light over it.
@@ -1562,9 +1562,9 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
   private var tracking: NSTrackingArea?
   private var mouseDownAt: NSPoint?
   private var observation: StateObservation?
-  /// Whether it's pinned and the theme's colours, read by `observation` (not in `layout()`).
+  /// Whether it's pinned and the theme's colors, read by `observation` (not in `layout()`).
   private var look = Look()
-  /// The Disabled zone's `.grayscale(0.8)`: its icon, its hover fill and "Needs your OK" drawn greyed.
+  /// The Disabled zone's `.grayscale(0.8)`: its icon, its hover fill and "Needs your OK" drawn grayed.
   var grayscale: CGFloat = 0 {
     didSet {
       guard grayscale != oldValue else { return }
@@ -1681,7 +1681,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
   /// The name's width on one line, rounded up to the pixel (2x).
   private var nameWidth: CGFloat { ceil(NSAttributedString(string: info.name, attributes: [.font: Self.nameFont]).size().width * 2) / 2 }
 
-  /// One line: the field held to one line and given the tile less 2 pt a side (centred, so the words sit in the middle,
+  /// One line: the field held to one line and given the tile less 2 pt a side (centered, so the words sit in the middle,
   /// with the wrapping field's own insets well clear). Two: the field wraps at the tile less its padding (with the
   /// cell's 2 pt either side), where "uBlock Origin Lite" breaks onto its second line.
   private func nameHeight(_ width: CGFloat) -> CGFloat {
@@ -1727,7 +1727,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
                   scale: window?.backingScaleFactor ?? 2)
     needs.textColor = Grayscale.color(.systemOrange, amount: grayscale, appearance: appearance)
     controlling.textColor = Grayscale.color(ExtensionsManager.quietInk, amount: grayscale, appearance: appearance)
-    // The icon, the name as tall as its lines and the status line, centred in the tile on the row's tallest words (a
+    // The icon, the name as tall as its lines and the status line, centered in the tile on the row's tallest words (a
     // one-line name leaves its second line's room shared above and below, so every tile reads the same), the padding at
     // least.
     let room = nameHeight(bounds.width)
@@ -1745,7 +1745,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
       line.frame = CGRect(x: Self.padding - 2, y: y + 6, width: inner + 4, height: ceil(line.intrinsicContentSize.height))
     }
     if pin.superview != nil {
-      // Pinned: filled in the panel's quiet grey, shown at rest (the accent measured 2.7-3.0:1 on the tile in light and
+      // Pinned: filled in the panel's quiet gray, shown at rest (the accent measured 2.7-3.0:1 on the tile in light and
       // Magic, and it's never recoloured to pass, design rules C3 and C10: filled vs outline is the state's cue,
       // design rule C6); the label ink while the pin itself is hovered. Unpinned: an outline shown only while the tile
       // is hovered (design rule S3); there for VoiceOver, its tooltip and a click all the same.
@@ -1807,7 +1807,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
     // `.onDrag { NSItemProvider(object: info.id as NSString) }`.
     let item = NSDraggingItem(pasteboardWriter: info.id as NSString)
     let image = NSImage(size: bounds.size)
-    // The dragged picture is the tile in its colours, without the zone's grey.
+    // The dragged picture is the tile in its colors, without the zone's gray.
     let grey = grayscale
     grayscale = 0
     layoutSubtreeIfNeeded()

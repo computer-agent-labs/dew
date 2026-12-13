@@ -71,7 +71,7 @@ enum SetupSnapshots {
       await shot("S2b-import-done", window)
       system.leaveImport()
       await shot("S4-look", window)
-      // Personal: the picker in the column (its first colour, then a gradient), then the tiles with Personal picked.
+      // Personal: the picker in the column (its first color, then a gradient), then the tiles with Personal picked.
       let oldTheme = system.customTheme
       system.customTheme = .default
       system.editCustomTheme()

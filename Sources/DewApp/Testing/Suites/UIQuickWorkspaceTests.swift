@@ -9,7 +9,7 @@ import DewCore
 extension UISuites {
   func addQuickWorkspaceTests(_ s: E2ESuite) {
     // Q's New Page shows its own search, as ⌘T's: Esc gives it up and goes back; a click on its picture never does.
-    s.test("Quick: cancelling Q with Esc returns to the previous page and Quick stays; a click on its New Page keeps it", timeout: 60,
+    s.test("Quick: canceling Q with Esc returns to the previous page and Quick stays; a click on its New Page keeps it", timeout: 60,
            requires: [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -42,7 +42,7 @@ extension UISuites {
         ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before, "no workspace made or deleted")
       }
       ctx.capture(w, "quick-cancel-restored")
-      ctx.checkTree(d, "after cancelling Q")
+      ctx.checkTree(d, "after canceling Q")
 
       // A click on Q's New Page, around its search: the New Page stays, in Quick, as ⌘T's does (Esc gives it up).
       try await ctx.env.ensureForeground(w)
@@ -63,9 +63,9 @@ extension UISuites {
       }
     }
 
-    // Q from a favorite, cancelled: back on the favorite, not the page under it (as Esc on ⌘T's New Page). Runs
+    // Q from a favorite, canceled: back on the favorite, not the page under it (as Esc on ⌘T's New Page). Runs
     // what Q and Esc run (the command, Lazy Search's click-out), not the keys, so it needs no key window.
-    s.test("Quick: cancelling Q pressed on an applet returns to the applet", requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
+    s.test("Quick: canceling Q pressed on an applet returns to the applet", requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
@@ -248,7 +248,7 @@ extension UISuites {
         if try swipeNeighbours().contains(where: { $0 === quick }) { offered += 1 }
         try await ctx.waitUntil("the swipe lets go", timeout: 3) { !row.swipe.isActive }
       }
-      ctx.expect(offered >= 1, "a swipe has the empty Quick beside it, as ⌘↓ / ⌘↑ do (\(offered) neighbours)")
+      ctx.expect(offered >= 1, "a swipe has the empty Quick beside it, as ⌘↓ / ⌘↑ do (\(offered) neighbors)")
 
       app.actions.goToWorkspace(quick)
       env.run(.nextWorkspace)

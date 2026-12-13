@@ -80,7 +80,7 @@ final class ShellSchedulerTests: XCTestCase {
     work.cancel()
 
     try await Task.sleep(for: .milliseconds(150))
-    XCTAssertEqual(log.count, 0, "a cancelled delay must be suppressed, not run early")
+    XCTAssertEqual(log.count, 0, "a canceled delay must be suppressed, not run early")
   }
 
   func testClockSchedulerUsesInjectedClock() async throws {

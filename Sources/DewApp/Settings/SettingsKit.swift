@@ -229,19 +229,19 @@ enum SettingsHairline {
 }
 
 /// The Settings window's visual system (UI/Preferences/SettingsComponents.swift, in AppKit): a page is a scrolling
-/// column of named groups (24 pt apart) that fades over its last 24 pt; a group is a small grey label (12 pt semibold,
+/// column of named groups (24 pt apart) that fades over its last 24 pt; a group is a small gray label (12 pt semibold,
 /// primary 62 %, on the rows' text edge) 8 pt over a rounded card (primary 4.5 % with a primary 8 % edge, r10); a card's
-/// rows are a title (13 pt) and an optional grey subtitle (12 pt) with one control on the right edge, 14 pt in and 10
+/// rows are a title (13 pt) and an optional gray subtitle (12 pt) with one control on the right edge, 14 pt in and 10
 /// above and below (at least 40 pt), split by hairlines (primary 7 %, from the text edge).
 @MainActor
 enum Settings {
   /// At the chosen text size (`DewType`): 13 pt at Default. The kit's own labels follow a change live (`DewType.track`).
   static var titleFont: NSFont { DewType.font(13) }
-  /// A row's grey line and a group's footer: 12 pt (11 read as tiny).
+  /// A row's gray line and a group's footer: 12 pt (11 read as tiny).
   static var subtitleFont: NSFont { DewType.font(12) }
   static var groupLabelFont: NSFont { DewType.font(12, weight: .semibold) }
   static var secondaryText: NSColor { NSColor.labelColor.opacity(0.62) }
-  /// A group's label over its card: a step above the rows' grey lines (62 %), so the eye lands on it before the rows.
+  /// A group's label over its card: a step above the rows' gray lines (62 %), so the eye lands on it before the rows.
   static var groupLabelText: NSColor { NSColor.labelColor.opacity(0.8) }
   /// Between groups (`SettingsMetrics.groupSpacing`).
   static let groupSpacing: CGFloat = 24
@@ -281,7 +281,7 @@ enum Settings {
     var customIsLive = false
     /// A row that belongs to the one above it, 20 pt further in (`SettingsMetrics.nestedIndent`).
     var indent: CGFloat = 0
-    /// The button is greyed (`.disabled`, `StandardButtonStyle.disabledOpacity`) and does nothing.
+    /// The button is grayed (`.disabled`, `StandardButtonStyle.disabledOpacity`) and does nothing.
     var controlDisabled = false
     /// A picker's width other than `SettingsMetrics.pickerWidth` (180).
     var controlWidth: CGFloat?
@@ -305,7 +305,7 @@ enum Settings {
     var pickerSymbols: [Int: String] = [:]
     /// A picker's second lines in its open menu, by choice, read each time it opens (`LazyPopUp.subtitles`).
     var pickerSubtitles: (() -> [Int: String])?
-    /// A button row's value, in grey before its button (Waypoints' "3 waypoints · 1 paused", `LinkRulesRow`), and its
+    /// A button row's value, in gray before its button (Waypoints' "3 waypoints · 1 paused", `LinkRulesRow`), and its
     /// accessibility id.
     var buttonValue: String?
     var buttonValueID: String?
@@ -416,7 +416,7 @@ final class SettingsPage: NSView {
     observation = StateObservation(read: { [weak self] in
       guard let self else { return }
       self.built = self.build()
-      _ = self.app.palette.accent // the switches' colour
+      _ = self.app.palette.accent // the switches' color
       _ = HintInk.onAccentFill(self.app.palette) // the main buttons' words: Magic on or off with the same accent
     }, changed: { [weak self] _ in self?.show() })
     show()
@@ -595,7 +595,7 @@ final class SettingsPage: NSView {
 }
 
 /// Settings' segmented choices (Dew Agent sign-in's Ask, Always or Never; Change plan's Monthly or Yearly): the chosen
-/// segment in the theme's accent (a grey or system-blue one reads as disabled or foreign, design rule C2: selected),
+/// segment in the theme's accent (a gray or system-blue one reads as disabled or foreign, design rule C2: selected),
 /// its lightness moved the least for the segment's white label to read on it (4.5:1): a pale accent (dark mode's, a
 /// pastel Magic page's) put white words on pale pink. Resolved in the control's appearance; call again when it or the
 /// accent changes.
@@ -789,7 +789,7 @@ final class SettingsRowView: NSView {
       SettingsSwitch.tint(disabled || newRow.unavailable ? .secondaryLabelColor : app.palette.accent, toggle)
       let on: NSControl.StateValue = (disabled ? disabledValue : get()) ? .on : .off
       if toggle.state != on { toggle.state = on }
-      // A row that can't be used keeps its switch greyed (`disable` at its making), now that an accent change refreshes it
+      // A row that can't be used keeps its switch grayed (`disable` at its making), now that an accent change refreshes it
       // in place instead of making it again.
       let enabled = !disabled && !newRow.unavailable
       if toggle.isEnabled != enabled { toggle.isEnabled = enabled }
@@ -846,10 +846,10 @@ final class SettingsRowView: NSView {
     needsLayout = true
   }
 
-  /// The colour the button was last given, before `opacity` (which makes a new dynamic colour each time, never equal), so
-  /// the button is recoloured (and laid out) only when its colour really changed.
+  /// The color the button was last given, before `opacity` (which makes a new dynamic color each time, never equal), so
+  /// the button is recoloured (and laid out) only when its color really changed.
   private var buttonTint: NSColor?
-  /// Its words' colour as last given (`HintInk.onAccentFill`): Magic on or off with the same accent recolours them too.
+  /// Its words' color as last given (`HintInk.onAccentFill`): Magic on or off with the same accent recolours them too.
   private var buttonInk: NSColor?
 
   /// `.simple(…, slim: true)`: the pop-ups' fill, a step lighter hovered; a prominent button is the main action
@@ -1057,7 +1057,7 @@ final class SettingsRowView: NSView {
   }
 
   /// A menu item's SF Symbol (`DewChoice.systemImage`) from `SymbolImages`' cache: a template, so the menu draws it in
-  /// its own colours (highlighted too), at the menu font's size.
+  /// its own colors (highlighted too), at the menu font's size.
   static func menuImage(_ symbol: String) -> NSImage? {
     // text-size: an NSMenu's item, at the menu's own size (macOS draws native menus; they never scale).
     guard let drawn = SymbolImages.image(symbol, pointSize: NSFont.menuFont(ofSize: 0).pointSize, color: .black,
@@ -1068,7 +1068,7 @@ final class SettingsRowView: NSView {
     return image
   }
 
-  /// `.disabled(true)`: every control in the row greyed.
+  /// `.disabled(true)`: every control in the row grayed.
   private static func disable(_ view: NSView) {
     for sub in view.subviews {
       (sub as? NSControl)?.isEnabled = false
@@ -1110,7 +1110,7 @@ final class SettingsRowView: NSView {
     return controlSize.width
   }
 
-  /// A centred child's top on the pixel grid: half a pixel goes up (a 20 pt switch in a 53 pt row is 16 pt down, not
+  /// A centered child's top on the pixel grid: half a pixel goes up (a 20 pt switch in a 53 pt row is 16 pt down, not
   /// 16.5; frames read 19 Nov).
   private func snapCentre(_ v: CGFloat) -> CGFloat {
     let scale = window?.backingScaleFactor ?? 2
@@ -1208,7 +1208,7 @@ final class SettingsRowView: NSView {
       }
       end = (control is NSPopUpButton ? placed.maxX - slotWidth : placed.minX) - 12
       if let infoButton {
-        // 10 pt before the switch, centred on it.
+        // 10 pt before the switch, centered on it.
         let side = SettingsInfoButton.side
         infoButton.frame = CGRect(x: placed.minX - SettingsInfoButton.gap - side, y: snapCentre((rowHeight - side) / 2), width: side, height: side)
         end = infoButton.frame.minX - 12
@@ -1321,7 +1321,7 @@ final class SettingsSwitch: NSSwitch {
   override func accessibilitySubrole() -> NSAccessibility.Subrole? { .toggle }
 
   /// The tint while its window is key. In an inactive window, as while Settings › Shortcuts' recording popover has the
-  /// keys, the switches draw the Mac's grey track (measured 19 Nov: tinted there, ~430k px over 2/255 on that
+  /// keys, the switches draw the Mac's gray track (measured 19 Nov: tinted there, ~430k px over 2/255 on that
   /// still).
   var activeTint: NSColor? { didSet { applyTint() } }
   private var keyObservers: [NSObjectProtocol] = []
@@ -1353,7 +1353,7 @@ final class SettingsSwitch: NSSwitch {
 }
 
 /// The strip under a default's row whose extension didn't install (`SettingsInstallProblem`): "<meanwhile> Dew tries again
-/// next time it opens." (11 pt, the label colour at 75 %, wrapping), and at its right Try again (the rows' bordered button,
+/// next time it opens." (11 pt, the label color at 75 %, wrapping), and at its right Try again (the rows' bordered button,
 /// `preferences.button.<id>.retry`), or while that runs a small spinner and "Installing…" (at least 22 pt high); 10 pt in
 /// on the left, 6 on the right, 5 above and below, on Dew's orange at 12 % (r7).
 @MainActor
@@ -1477,7 +1477,7 @@ final class SettingsInstallStrip: NSView {
 
 }
 
-/// A setting's ⓘ: "info.circle" at 14 pt in grey, a plain button with
+/// A setting's ⓘ: "info.circle" at 14 pt in gray, a plain button with
 /// the pointing hand and its tooltip, that opens more about the setting.
 @MainActor
 final class SettingsInfoButton: NSView {

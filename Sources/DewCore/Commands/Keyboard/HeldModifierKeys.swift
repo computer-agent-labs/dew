@@ -3,7 +3,7 @@ import CoreGraphics
 /// The modifier keys (⌘ ⇧ ⌥ ⌃) a Quartz flags word says are held, and the key-up events that let them go.
 ///
 /// The E2E runner reads `CGEventSource.flagsState` after every test: a test that posted a modifier down and then failed,
-/// timed out or was cancelled before its key-up leaves the key held for the whole Mac, and every later click becomes a
+/// timed out or was canceled before its key-up leaves the key held for the whole Mac, and every later click becomes a
 /// ⌘-click (a test Mac, 2026-11-15: ⌘ stayed down 26 minutes after a run failed partway).
 public enum HeldModifierKeys {
   public struct Key: Equatable, Sendable {

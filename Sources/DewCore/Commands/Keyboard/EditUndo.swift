@@ -8,7 +8,7 @@ public enum EditUndo: Equatable, Sendable {
   case responder(title: String)
   /// Dew's undo (`UndoStack`), named after the step it takes back ("Undo Mark as Done").
   case dew(title: String)
-  /// Nothing to undo here: "Undo", greyed out.
+  /// Nothing to undo here: "Undo", grayed out.
   case none
 
   public var title: String {

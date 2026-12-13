@@ -15,7 +15,7 @@ import QuartzCore
 // MARK: - The card's app picture
 
 /// The app on the sign-in and setup card: the window (`PreviewWindow`) at `SetupPreviewSpec.windowSize`, scaled to fit,
-/// centred in what it's given, on the sign-in's glass (16 × scale corners: the panel glass filled with the static
+/// centered in what it's given, on the sign-in's glass (16 × scale corners: the panel glass filled with the static
 /// background, its rim, the floating panel's faint shadow) with Magic's tint over it. The whole comes in with the
 /// intro's `.preview` reveal. Hidden from VoiceOver and from clicks.
 ///
@@ -140,7 +140,7 @@ class SetupAppPreview: NSView {
     let size = SetupPreviewSpec.windowSize
     let scale = max(0.0001, min(bounds.width / size.width, bounds.height / size.height))
     let w = size.width * scale, h = size.height * scale
-    // `.frame(width:height:)` round the scaled window: centred in what it's given.
+    // `.frame(width:height:)` round the scaled window: centered in what it's given.
     holder.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
     let local = holder.bounds
     let radius = 16 * scale
@@ -216,7 +216,7 @@ class SetupAppPreview: NSView {
     return true
   }
 
-  /// Magic: the window's glass takes the page's colour (faded in and out, recoloured, on the spec's animation).
+  /// Magic: the window's glass takes the page's color (faded in and out, recoloured, on the spec's animation).
   private func updateTint(_ animation: Animation?) {
     let appearance = effectiveAppearance
     CATransaction.begin()
@@ -273,9 +273,9 @@ final class SignInAppPreview: SetupAppPreview {
   required init?(coder: NSCoder) { fatalError() }
 }
 
-// MARK: - The preview's colours
+// MARK: - The preview's colors
 
-/// The preview's colours, by appearance (SignInAppPreview.swift's `PreviewTheme`).
+/// The preview's colors, by appearance (SignInAppPreview.swift's `PreviewTheme`).
 @MainActor
 struct PreviewTheme {
   let dark: Bool
@@ -349,7 +349,7 @@ final class PreviewWindow: NSView {
   /// The sidebar's page column: the window's default sidebar less the workspace column and its margins.
   static let columnWidth: CGFloat = 247
   /// The workspace row (`SetupPreviewSpec.workspaceRow`): no column, so the sidebar's parts start 52 pt further left and
-  /// are as much wider, and 2 pt lower (`TabColumnView`: the favorites don't centre on the first tile).
+  /// are as much wider, and 2 pt lower (`TabColumnView`: the favorites don't center on the first tile).
   private var row: Bool { spec.workspaceRow }
   private var dx: CGFloat { row ? -SetupPreviewSpec.workspaceColumnRoom : 0 }
   /// Sidebar artwork is laid out relative to the original 46 pt band.
@@ -788,7 +788,7 @@ final class PreviewWindow: NSView {
     return rect
   }
 
-  /// The stoplights' frame, centred on `y`.
+  /// The stoplights' frame, centered on `y`.
   private static func lightsFrame(y: CGFloat) -> CGRect {
     let size = Metrics.stoplightSize, gap = Metrics.stoplightSpacing
     return CGRect(x: TopBar.stoplightsInset, y: y - size / 2, width: 3 * size + 2 * gap, height: size)
@@ -943,7 +943,7 @@ final class PreviewWindow: NSView {
 
   /// One pill: the shown one raised in the accent (the column's selected row), the others a 1 pt hairline (primary 6 %);
   /// its icon 9 pt in (a page's favicon, 15 pt, or a folder's in a 16 pt box), its title (13), "⌄ n" on a capsule at its
-  /// end (11 medium, primary 7 %, 18 tall); under 60 pt, its icon alone, centred.
+  /// end (11 medium, primary 7 %, 18 tall); under 60 pt, its icon alone, centered.
   private func stripPill(_ key: String, _ pill: StripPillShown, frame: CGRect, in parent: CALayer, _ d: PreviewDraw, _ t: PreviewTheme) {
     let g = d.group(key, in: parent, frame: frame)
     let local = CGRect(origin: .zero, size: frame.size)
@@ -1008,7 +1008,7 @@ final class PreviewWindow: NSView {
   }
 
   /// The workspace row's foot of the sidebar (`sidebarFoot`, as `SidebarView`'s): All workspaces' box (closed, 25 pt, the
-  /// muted ink at 50 %) in the bottom-left corner, "+" (15 pt medium, muted) in the bottom-right one, each centred in its
+  /// muted ink at 50 %) in the bottom-left corner, "+" (15 pt medium, muted) in the bottom-right one, each centered in its
   /// corner cell (`SidebarCornerButton.cell`), 8 pt above the window's foot, across the page column.
   private func sidebarFoot(_ d: PreviewDraw, _ t: PreviewTheme) {
     let cell = SidebarCornerButton.cell
@@ -1288,7 +1288,7 @@ final class PreviewWindow: NSView {
       // Personal: the Custom theme's backdrop in place of the day's.
       let look = spec.customTheme?.newPageLook(dark: t.dark) ?? NewPageBackdrop.pick(on: Date()).look(dark: t.dark)
       // A look with a picture (the day's dithered art, `BackdropArt`) draws it instead of the gradient, aspect fill
-      // with no smoothing in the page's frame, clipped, as `NewPage` does. The image lands aspect fill, centred, its
+      // with no smoothing in the page's frame, clipped, as `NewPage` does. The image lands aspect fill, centered, its
       // edges on the screen's pixels in the window's own points (the preview is scaled after its layout), the picture
       // stretched to that frame (`NewPage.filledFrame`; Core Animation's aspect fill put the dots' columns on other
       // pixels every few dots).
@@ -1383,7 +1383,7 @@ final class PreviewWindow: NSView {
     hero.colors = [d.cg(NSColor(srgbRed: 0.96, green: 0.86, blue: 0.7, alpha: 1)), d.cg(NSColor(srgbRed: 0.87, green: 0.66, blue: 0.45, alpha: 1))]
     hero.startPoint = CGPoint(x: 0, y: 0)
     hero.endPoint = CGPoint(x: 1, y: 1)
-    // Three tarts on the board (`PreviewTart`), 26 apart, centred.
+    // Three tarts on the board (`PreviewTart`), 26 apart, centered.
     let tart = PreviewAdBurst.tart(scale: d.ink)
     for k in 0..<3 {
       let x = margin + (width - (3 * 92 + 2 * 26)) / 2 + CGFloat(k) * (92 + 26)
@@ -1470,7 +1470,7 @@ final class PreviewWindow: NSView {
 
     // Dew's new page has nothing on it, as in the app: no search bar, which the app doesn't have there.
     // Lazy Search over the whole window, sidebar and the step's marks too, where the app opens it
-    // (`SetupPreviewSpec.lazySearchFrame`); the page's colour on its selected row.
+    // (`SetupPreviewSpec.lazySearchFrame`); the page's color on its selected row.
     if case .lazySearch(let search) = spec.overlay {
       let view = lazySearch ?? insert(PreviewLazySearch(app: app), above: marks, animation: motion)
       lazySearch = view
@@ -1481,7 +1481,7 @@ final class PreviewWindow: NSView {
       lazySearch = nil
     }
 
-    // A glass note over the top of the page ("Imported from Arc"): a capsule 48 pt high, centred on the page, 64 pt down.
+    // A glass note over the top of the page ("Imported from Arc"): a capsule 48 pt high, centered on the page, 64 pt down.
     if let text = spec.toast {
       let pane = toast ?? insert(PreviewGlassPane(), below: marks, animation: motion)
       toast = pane
@@ -1606,7 +1606,7 @@ private extension SetupPreviewSpec {
 // MARK: - The window's parts
 
 /// A page's row (SignInAppPreview.swift's `PreviewPageRow`): its 36 pt pill in a 40 pt row (embossed when selected), its
-/// favicon, its title (15 pt, one line) and a pin. `iconX`: the favicon's centre from the pill's left edge (a page's
+/// favicon, its title (15 pt, one line) and a pin. `iconX`: the favicon's center from the pill's left edge (a page's
 /// `Metrics.tabContentInset` + half a favicon; 20 in a folder's card). A subpage: the parent's dots, then its favicon
 /// `Metrics.subTabIndent` further in.
 @MainActor
@@ -1766,7 +1766,7 @@ enum PreviewEmbossed {
 /// A favorite tile's chip in the favorites' emboss (SignInAppPreview.swift's `.fill(…).embossed()`, Embossed.swift's
 /// `EmbossedEdges`): the shadow outside the shape only (black 11.5 % light / 45 % dark, blur 1.5, 0.75 right and 1.25
 /// down), the fill, and the light inside the edge, the shadow and the light as `Emboss`'s baked pictures at the
-/// picture's ink scale. A layer shadow under the translucent chip (42 % white) showed through it, greyer on screen than
+/// picture's ink scale. A layer shadow under the translucent chip (42 % white) showed through it, grayer on screen than
 /// in the theme cards' stills (`render(in:)` blurs a shadow in device pixels, unscaled), so their live copy and still
 /// parted (19–20 % of Light's, Magic's and Personal's pixels).
 @MainActor
@@ -1851,7 +1851,7 @@ enum PreviewStroke {
   }
 }
 
-/// The ring around what a setup step sets up (SignInAppPreview.swift's `PreviewHighlightRing`): a soft glow (its colour
+/// The ring around what a setup step sets up (SignInAppPreview.swift's `PreviewHighlightRing`): a soft glow (its color
 /// at 30 %, r6) and a 1.5 pt line inside the shape, the brand's mandarin (green once it landed). In dark, brighter and
 /// solid: at 65 % the orange went amber-brown and the green olive on the dark sidebar.
 @MainActor
@@ -1884,7 +1884,7 @@ enum PreviewWorkspaceIcon {
 
 /// Dew's new page in the preview: the day's gradient (the new page's own, `NewPageBackdrop.pick(on:)` in the preview's
 /// appearance, 33 samples so it mixes in sRGB like CSS), nothing over it. It never touches the palette (the real new
-/// page, `NewPage`, gives it its wallpaper's colours).
+/// page, `NewPage`, gives it its wallpaper's colors).
 @MainActor
 enum PreviewNewPage {
   static func paint(_ gradient: CAGradientLayer, look: NewPageBackdrop.Look, size: CGSize) {
@@ -2018,7 +2018,7 @@ final class PreviewCanvas: NSView {
 /// it, and what it shows above the fill (`draw`, in its own window points). Sizes are the window's, scaled by `place`.
 ///
 /// The shadow reaches each layer under it on its own, not the shape as one group (a probe of the Lazy Search panel on
-/// macOS 27). The glass's platform view casts the colour as given (here `shadowLayer`, under the glass); the fill's
+/// macOS 27). The glass's platform view casts the color as given (here `shadowLayer`, under the glass); the fill's
 /// layer casts it times the fill's alpha, from its own see-through fill, so Core Animation takes that alpha off again,
 /// and it lies over the glass, under the fill. The fill is therefore a layer of its own over the glass, not the glass's
 /// content. (The edge line's shadow, a hundredth as strong, is left out.) With `glass: false` only the fill casts.
@@ -2124,7 +2124,7 @@ final class PreviewGlassPane: NSView {
     fill.layer?.cornerCurve = .continuous
     fill.layer?.masksToBounds = false
     if let shadow = paneShadow, let layer = fill.layer {
-      // The fill's own shadow colour: the shadow's black at its opacity times the fill's alpha.
+      // The fill's own shadow color: the shadow's black at its opacity times the fill's alpha.
       layer.shadowColor = NSColor.black.withAlphaComponent(CGFloat(shadow.opacity) * fillCG.alpha).cgColor
       layer.shadowOpacity = 1
       layer.shadowRadius = shadow.radius * scale
@@ -2140,7 +2140,7 @@ final class PreviewGlassPane: NSView {
 
 /// The picture's layers by identity: each build names every layer it shows; a layer seen before is moved and
 /// recoloured on the change's animation, a new one fades in on it, and one the build no longer names fades out and goes
-/// (`end`). Paths and colours change on the animation too; text and images crossfade on it. The first build draws
+/// (`end`). Paths and colors change on the animation too; text and images crossfade on it. The first build draws
 /// everything in place. Each layer's z order is its build order.
 @MainActor
 final class PreviewLayers {
@@ -2201,7 +2201,7 @@ final class PreviewLayers {
     return made
   }
 
-  /// A colour property (`backgroundColor`, `fillColor`, `strokeColor`, `shadowColor`), on the animation once it's shown.
+  /// A color property (`backgroundColor`, `fillColor`, `strokeColor`, `shadowColor`), on the animation once it's shown.
   func color(_ layer: CALayer, _ keyPath: String, _ color: CGColor?) {
     let value = color ?? CGColor.clear
     if let old = layer.value(forKeyPath: keyPath), CFEqual(old as AnyObject, value) { return }
@@ -2293,7 +2293,7 @@ struct PreviewDraw {
     return layer
   }
 
-  /// The same, centred on `center`.
+  /// The same, centered on `center`.
   @discardableResult
   func ink(_ key: String, _ drawn: PreviewInk.Drawn?, in parent: CALayer, center: CGPoint, opacity: CGFloat = 1) -> CALayer? {
     guard let drawn else { return nil }

@@ -558,7 +558,7 @@ final class AppServices {
       MainActor.assumeIsolated { if let backend = self?.backend { AppExtras.core?.creditsMayHaveChanged(backend) } }
     }
     // The error card retries a failed page at once when the Mac's connection comes back (`ErrorAutoRetry`), and only
-    // pages really on screen: checked again when a window is minimised, covered or uncovered, or the app hidden. The
+    // pages really on screen: checked again when a window is minimized, covered or uncovered, or the app hidden. The
     // monitor's first answer comes from its own queue, after this turn either way.
     connectivity.onChange = { [weak runtime = self.runtime] online in runtime?.errorRetry.setOnline(online) }
     later("services.connectivity") { [weak self] in

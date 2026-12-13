@@ -418,7 +418,7 @@ final class ImportPasswordsModal: SizedModal {
   }
 
   /// "Instructions for:" (secondary, 2 pt before) and the three sources (35 pt, r7; chosen: the accent at 30 %, hovered:
-  /// at 10 %, easing 0.1 s), 3 pt apart and centred, 8 pt down; then 3 pt under it the numbered steps, 9 pt apart
+  /// at 10 %, easing 0.1 s), 3 pt apart and centered, 8 pt down; then 3 pt under it the numbered steps, 9 pt apart
   /// (`StepRow`), or for "other" its line (primary, wrapping).
   final class Content: NSView {
     private let app: AppState
@@ -427,7 +427,7 @@ final class ImportPasswordsModal: SizedModal {
     private var buttons: [SourceButton] = []
     private var rows: [StepRow] = []
     private let other = wrappingLabel(ImportPasswordsModal.otherText, size: 13)
-    /// The theme's colours for the sources' plates and the steps' numbers (their `layout()` reads no palette).
+    /// The theme's colors for the sources' plates and the steps' numbers (their `layout()` reads no palette).
     private var colors: PaletteColors
     private var paletteObservation: StateObservation?
 
@@ -517,10 +517,10 @@ final class ImportPasswordsModal: SizedModal {
     }
   }
 
-  /// One numbered step (`ImportPasswordsView.stepRow`): its number (11 pt bold, the panel's colour) in an 18 pt accent
-  /// circle (the Select file button's colours) on the first line, 8 pt before the step's words and tags, which wrap at the
+  /// One numbered step (`ImportPasswordsView.stepRow`): its number (11 pt bold, the panel's color) in an 18 pt accent
+  /// circle (the Select file button's colors) on the first line, 8 pt before the step's words and tags, which wrap at the
   /// dialog's width as units 4 pt apart (`DewAgentChipFlow(spacing: 4)`, `units`): words (13 pt, primary, **bold** as
-  /// markdown), tags (13 pt medium on the primary at 8 %, 5 pt in, 20 pt high, r5 continuous), and "›" (grey) between a
+  /// markdown), tags (13 pt medium on the primary at 8 %, 5 pt in, 20 pt high, r5 continuous), and "›" (gray) between a
   /// menu path's tags; 4 pt before a piece in a unit, 1 pt before punctuation that hugs its tag. The words and the tags share
   /// a 20 pt line, so their text sits on one baseline. VoiceOver reads it as one line (`spoken`).
   final class StepRow: NSView {
@@ -614,7 +614,7 @@ final class ImportPasswordsModal: SizedModal {
       }
     }
 
-    /// A unit's bits' sizes and its own (`HStack(spacing: 0)`, the bits centred on its height), offered `width`: the
+    /// A unit's bits' sizes and its own (`HStack(spacing: 0)`, the bits centered on its height), offered `width`: the
     /// words get what the unit's other bits leave.
     private func measure(_ unit: [Bit], width: CGFloat) -> (bits: [CGSize], size: CGSize) {
       // What the tags, "›" and every bit's lead take; the words share the rest (a unit has at most one in these steps).
@@ -659,7 +659,7 @@ final class ImportPasswordsModal: SizedModal {
             var bx = x
             for (bit, s) in zip(placed.unit, placed.bits) {
               bx += bit.lead
-              // Centred on the unit's height; words and tags centre their text on their 20 pt line.
+              // Centered on the unit's height; words and tags center their text on their 20 pt line.
               let top = y + ((placed.size.height - s.height) / 2).rounded()
               let textHeight = bit.kind == .chevron ? s.height
                 : ceil(bit.label.sizeThatFits(NSSize(width: (bit.kind == .tag ? s.width - 10 : s.width) + 4, height: .greatestFiniteMagnitude)).height)
@@ -688,7 +688,7 @@ final class ImportPasswordsModal: SizedModal {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      // The number in its circle, centred on the first line.
+      // The number in its circle, centered on the first line.
       circle.frame = CGRect(x: 0, y: (Self.line - 18) / 2, width: 18, height: 18)
       circle.backgroundColor = colors.accent.cgColor(in: appearance)
       digit.textColor = colors.background
@@ -786,7 +786,7 @@ final class ImportPasswordsModal: SizedModal {
       super.layout()
       let appearance = effectiveAppearance
       let fill = chosen ? accent.opacity(0.3) : hovered ? accent.opacity(0.1) : NSColor.clear
-      // Only when the choice or the hover changed: a theme switch, a new accent or any other layout gives the new colour
+      // Only when the choice or the hover changed: a theme switch, a new accent or any other layout gives the new color
       // at once, as does the first layout.
       let changed = shownState.map { $0.chosen != chosen || $0.hovered != hovered } ?? false
       shownState = (chosen, hovered)
@@ -805,14 +805,14 @@ final class ImportPasswordsModal: SizedModal {
 // MARK: - Cards and addresses
 
 /// A card as Dew shows it without its number (`CardFace`): the card symbol (20 pt, accent), 10 pt, its name (semibold) and
-/// "name · Expires MM/YY" (caption, secondary) 2 pt under it; 10 pt in, on the panel colour a step up at 70 % (r8).
+/// "name · Expires MM/YY" (caption, secondary) 2 pt under it; 10 pt in, on the panel color a step up at 70 % (r8).
 @MainActor
 final class CardFace: NSView {
   private let app: AppState
   private let symbol = StillLayer()
   private let name = wrappingLabel("", lines: 1)
   private let details = wrappingLabel("", size: 10, color: .secondaryLabelColor, lines: 1)
-  /// The theme's colours, read by `paletteObservation` (not in `layout()`).
+  /// The theme's colors, read by `paletteObservation` (not in `layout()`).
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
 
@@ -943,7 +943,7 @@ final class SaveCardModal: SizedModal {
 }
 
 /// `SaveAddressModalView`: "Save address?" / "Update address?" with the address the page sent (as on an envelope, callout,
-/// secondary, centred, 2 pt apart, two lines each at most), and "Save address" / "Not now". It follows the page's pending
+/// secondary, centered, 2 pt apart, two lines each at most), and "Save address" / "Not now". It follows the page's pending
 /// address; a prompt whose page is gone shows nothing and closes.
 @MainActor
 final class SaveAddressModal: SizedModal {

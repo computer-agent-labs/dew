@@ -124,7 +124,7 @@ extension DewCommands {
     // A hub session's ask goes to its chat in Agents; one whose chat was archived or deleted meanwhile is
     // over, never a dialog in the front window instead.
     let thread = try askThread()
-    // A password manager's popup centred in the front window hides the card there: no question queued behind it (to
+    // A password manager's popup centered in the front window hides the card there: no question queued behind it (to
     // come up later, about something the person no longer remembers). A hub session's goes to its chat, never hidden.
     // Not named: the agent may be asking about another site, and which manager the person uses is theirs.
     if thread == nil, passwordManagerPopupHidesCards(), permissions.store.access(for: caller, site: site, kind: kind) == .ask {
@@ -180,7 +180,7 @@ extension DewCommands {
     case .fileAccess(let r): origin = r.origin
     // Picking a device gives the page's site the device.
     case .deviceChooser: origin = nil
-    // Cancelling a site's passkey request acts on the page it's over.
+    // Canceling a site's passkey request acts on the page it's over.
     case .passkey, .fillAsk: origin = nil
     case .confirmation, .popup, .whatsNew: return
     case .agentPermission, .agentSwitch, .agentFiles: throw agentQuestionIsOpen()
@@ -229,7 +229,7 @@ extension DewCommands {
       for case .popup(let handle, _) in window.cards.shownInWindow {
         try await requireAgentAccess(toSite: await popupSite(handle))
       }
-      // An extension's popup drawn in the window (docked in its side panel, or the centred card), its own page.
+      // An extension's popup drawn in the window (docked in its side panel, or the centered card), its own page.
       let popup = extensionPopupSite(in: window)
       if let popup { try await requireAgentAccess(toSite: popup) }
       if showing(window) == before { return popup }
@@ -249,7 +249,7 @@ extension DewCommands {
     return pages + popups
   }
 
-  /// Whether a password manager's popup is centred in the front window (a modal there: the agent question's card
+  /// Whether a password manager's popup is centered in the front window (a modal there: the agent question's card
   /// can't show over it).
   func passwordManagerPopupHidesCards() -> Bool {
     guard let front = try? app, let popup = front.extensions?.popup, popup.placement == .center, let handle = popup.handle,
@@ -258,7 +258,7 @@ extension DewCommands {
   }
 
   /// The site of an extension's popup drawn in this window, which its screenshot shows: docked in the side panel or the
-  /// centred card. One hanging from the toolbar is a panel of its own, outside the window's picture.
+  /// centered card. One hanging from the toolbar is a panel of its own, outside the window's picture.
   func extensionPopupSite(in window: AppState) -> String? {
     guard let popup = window.extensions?.popup, let handle = popup.handle,
           let shown = delegate?.services?.windows.controller(of: window)?.window, handle.view.window === shown else { return nil }

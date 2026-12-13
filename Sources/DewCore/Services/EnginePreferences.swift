@@ -28,7 +28,7 @@ public final class EnginePreferences {
     applySignInPrompts()
   }
 
-  /// Magic follows macOS for pages; only its native frame follows the sampled page colour. Custom's Light / Dark force it
+  /// Magic follows macOS for pages; only its native frame follows the sampled page color. Custom's Light / Dark force it
   /// as the Light and Dark themes do, its Auto follows macOS.
   public func applyColorScheme() {
     let scheme: BrowserColorScheme

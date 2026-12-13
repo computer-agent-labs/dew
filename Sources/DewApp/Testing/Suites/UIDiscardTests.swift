@@ -4,11 +4,11 @@
 import AppKit
 import DewCore
 
-/// A hidden page freed in place by the app (`TabRuntime.discard`, Chromium patch 0009) comes back with its Magic colours
+/// A hidden page freed in place by the app (`TabRuntime.discard`, Chromium patch 0009) comes back with its Magic colors
 /// and its history when it's shown again. ENV-blocked on an engine without the patch.
 extension UISuites {
   func addDiscardTests(_ s: E2ESuite) {
-    s.test("magic: a page freed in place comes back with its Magic colours and its history; the band keeps its look meanwhile",
+    s.test("magic: a page freed in place comes back with its Magic colors and its history; the band keeps its look meanwhile",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -47,7 +47,7 @@ extension UISuites {
       await ctx.sleep(1)
       ctx.expect(tab.liveState.isDiscarded && !tab.liveState.isCrashed && tab.liveState.trouble == nil, "still freed while hidden, no crash state")
 
-      // Shown again: it loads again in the same browser; the band never shows another colour meanwhile.
+      // Shown again: it loads again in the same browser; the band never shows another color meanwhile.
       var looks: [String] = []
       try await ctx.clickRow(d, w, ids["t"])
       try await ctx.waitUntil("the page loads again", timeout: 15) {

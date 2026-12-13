@@ -1048,7 +1048,7 @@ extension UISuites {
                  "\(folderCaret) and \(folderIcon)")
       ctx.expect(abs(folderCaret.width - Metrics.leftIconWidth) < 0.5 && abs(folderCaret.height - caretHeight) < 0.5,
                  "the folder caret's box is a page caret's", "\(folderCaret.size), expected 25 × \(caretHeight)")
-      // Level to the pixel: the 17 pt icon can't sit centred in an even-height box at 1x, where its origin goes to a whole
+      // Level to the pixel: the 17 pt icon can't sit centered in an even-height box at 1x, where its origin goes to a whole
       // pixel (SwiftUI's rounding, which the AppKit app's frames show), half a point off.
       let pixel = 1 / max(1, w.backingScaleFactor)
       ctx.expect(abs(folderCaret.midY - folderIcon.midY) <= pixel / 2 + 0.01, "the folder caret's box is level with its icon",
@@ -1868,7 +1868,7 @@ extension UISuites {
   static var peekMargin: CGFloat { PeekBubble.margin }
 
   /// The ink size of `emoji` at `size` pt drawn in a window with room all around it, on `background` (the system font
-  /// at that size, centred).
+  /// at that size, centered).
   @MainActor
   static func wholeEmojiInkSize(_ emoji: String, size: CGFloat, background: E2ECapture.Pixel) -> CGSize? {
     let canvas = CGSize(width: size + 30, height: size + 30)

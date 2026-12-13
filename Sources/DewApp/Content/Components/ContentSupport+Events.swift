@@ -1,6 +1,6 @@
 import AppKit
 
-// Moved from ContentSupport.swift (no behaviour change).
+// Moved from ContentSupport.swift (no behavior change).
 
 extension NSEvent {
   /// Return / keypad Enter.

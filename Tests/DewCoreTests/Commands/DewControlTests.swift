@@ -462,7 +462,7 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(context.colorScheme, .magic, "a refused value changes nothing")
     XCTAssertEqual(context.customTheme, .default)
     _ = try DewSettings.set("theme-colors", to: #"{"dots":[{"hue":200,"chroma":0.6}]}"#, env: env)
-    XCTAssertEqual(context.colorScheme, .magic, "only the colours: Theme is its own setting (`dew settings set theme custom`)")
+    XCTAssertEqual(context.colorScheme, .magic, "only the colors: Theme is its own setting (`dew settings set theme custom`)")
     XCTAssertEqual(context.customTheme.dots.first?.hue ?? 0, 200, accuracy: 0.001)
   }
 
@@ -662,7 +662,7 @@ final class DewControlTests: XCTestCase {
     XCTAssertTrue(DewInstaller.isOnPATH(link, path: dir.path), "the folder itself reached through a link")
 
     XCTAssertFalse(DewInstaller.isOnPATH(dir, path: "/usr/bin:/bin"))
-    XCTAssertFalse(DewInstaller.isOnPATH(dir, path: "\(dir.path)-other:\(root.path)"), "a neighbour, or its parent")
+    XCTAssertFalse(DewInstaller.isOnPATH(dir, path: "\(dir.path)-other:\(root.path)"), "a neighbor, or its parent")
     XCTAssertFalse(DewInstaller.isOnPATH(dir, path: ""))
     XCTAssertFalse(DewInstaller.isOnPATH(URL(fileURLWithPath: FileManager.default.currentDirectoryPath), path: ":."), "relative entries don't count")
   }

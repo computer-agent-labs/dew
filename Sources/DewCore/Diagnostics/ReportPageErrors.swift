@@ -283,7 +283,7 @@ public enum ReportPageErrors {
   /// token of 16 characters has this shape about 2% of the time, of 32 under 0.1%.
   static let apiNamePattern = #"^(?:[A-Z]?[a-z]{2,}|[A-Z]{2,5}(?=[A-Z][a-z]|\d|$)|\d{1,2}[A-Z]?)+$"#
   /// A word of 16 or more letters and digits bounded as the log's token rule bounds a token (`_`, `-`, `+`, `/`, `=`
-  /// join it to its neighbours), so setting it aside never splits a token.
+  /// join it to its neighbors), so setting it aside never splits a token.
   nonisolated(unsafe) static let standaloneWordPattern = try! NSRegularExpression(
     pattern: #"(?<![A-Za-z0-9_+/=-])[A-Za-z0-9]{16,}(?![A-Za-z0-9_+/=-])"#)
   nonisolated(unsafe) static let wordPattern = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9])[A-Za-z0-9]{16,}(?![A-Za-z0-9])"#)

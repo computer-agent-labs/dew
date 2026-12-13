@@ -1,14 +1,14 @@
 import AppKit
 import DewCore
 
-/// `FaviconInk`: a site icon drawn in one dark or light colour on a see-through background (a black checklist, GitHub's
+/// `FaviconInk`: a site icon drawn in one dark or light color on a see-through background (a black checklist, GitHub's
 /// cat) gets a faint plate where it doesn't reach 3:1 on the surface: white at 80 % under a dark icon, black at 70 %
 /// under a light one.
 struct FaviconInk: Sendable {
   /// WCAG relative luminance of the icon's opaque pixels, averaged.
   let luminance: Double
 
-  /// The icon's ink, measured once per image (memoised); nil for a colourful icon or one with its own background.
+  /// The icon's ink, measured once per image (memoised); nil for a colorful icon or one with its own background.
   static func of(_ image: NSImage) -> FaviconInk? {
     if let hit = cache.object(forKey: image) { return hit.ink }
     let launchTally = LaunchTally.begin()
@@ -27,7 +27,7 @@ struct FaviconInk: Sendable {
   }
 
   /// `FaviconInk.measure`: the image at 32 × 32; at least a fifth see-through, under a tenth of the opaque pixels
-  /// coloured (channel spread over 0.2) or more than 15 L* from their mean lightness.
+  /// colored (channel spread over 0.2) or more than 15 L* from their mean lightness.
   static func measure(_ image: NSImage) -> FaviconInk? {
     let side = 32
     guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),

@@ -5,7 +5,7 @@ import Foundation
 public enum DewPage: String, CaseIterable, Sendable {
   /// The other browser's extensions from folders (developer mode's "Load unpacked"), to add one by one.
   case unpackedExtensions = "unpacked-extensions"
-  /// The licences of what ships with Dew, and the currency rates' sources (`Acknowledgements`).
+  /// The licenses of what ships with Dew, and the currency rates' sources (`Acknowledgements`).
   case acknowledgements
   /// The coding agents' past threads (`NativePages`): drawn by its own view, hidden from agents.
   case agents

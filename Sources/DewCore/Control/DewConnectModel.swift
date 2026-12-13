@@ -9,7 +9,7 @@ import Observation
 @MainActor
 @Observable
 public final class DewConnectModel {
-  /// This Dew (the app's catalogue and profile), set at launch.
+  /// This Dew (the app's catalog and profile), set at launch.
   public static var thisDew: (@MainActor () -> DewConnect.Dew)?
   /// A home folder for E2E runs, instead of the person's: their agents' settings are never touched by a test. With it,
   /// the shell's variables are left out and `dew` goes in its `.local/bin` unless `DewCommandInstall.directoriesOverride`
@@ -47,7 +47,7 @@ public final class DewConnectModel {
   }
 
   public private(set) var machine: DewConnect.Machine?
-  /// This Dew, read once when the group opens (its catalogue and skill).
+  /// This Dew, read once when the group opens (its catalog and skill).
   private var dew: DewConnect.Dew?
   public private(set) var rows: [Row] = []
   /// A shared skills folder is one switch, but the person connects every agent that reads it.

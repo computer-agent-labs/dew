@@ -215,7 +215,7 @@ final class E2EDragGesture {
 
   private init(window: NSWindow, position: NSPoint) { self.window = window; self.position = position }
 
-  /// Gestures whose button is down: a test that fails, times out or is cancelled between `begin` and `release` never
+  /// Gestures whose button is down: a test that fails, times out or is canceled between `begin` and `release` never
   /// lets go, so the runner does after every test (`releaseLeftovers`), and the next test's clicks aren't drags.
   private static var down: [E2EDragGesture] = []
 

@@ -130,7 +130,7 @@ code written with AI.
 
 Dew is under active development. `main` moves quickly, and data formats, settings and features change with it.
 
-## Licence
+## License
 
 Dew is under the [Mozilla Public License 2.0](LICENSE). The Dew name and icon are trademarks of Computer Agent Labs,
 Inc.; see [`TRADEMARKS.md`](TRADEMARKS.md) before you ship a fork.

@@ -2,10 +2,10 @@ import Foundation
 
 /// A measurement of the rendered page's top edge, the strip the toolbar band meets (unified top bar): the engine's top-colour
 /// capture split into columns across the page's width. Raw numbers only; `toolbarAppearance()` decides what the band can
-/// show. The Magic palette keeps using the engine's dominant top colour (`BrowserState.pageTopColor`).
+/// show. The Magic palette keeps using the engine's dominant top color (`BrowserState.pageTopColor`).
 public struct PageTopEdge: Equatable, Sendable {
   public struct Column: Equatable, Sendable {
-    /// Mean colour of the column's pixels (sRGB).
+    /// Mean color of the column's pixels (sRGB).
     public var mean: RGBA
     /// Means of the strip's first and last pixel rows in the column: a line along the page's top shows as a difference.
     public var top: RGBA
@@ -26,11 +26,11 @@ public struct PageTopEdge: Equatable, Sendable {
 
   /// Left to right, equal widths, covering `start...end` of the page's width.
   public var columns: [Column]
-  /// Mean colours of the first and last few pixel columns: the edge's real ends (the columns' means sit at their centres).
+  /// Mean colors of the first and last few pixel columns: the edge's real ends (the columns' means sit at their centers).
   public var leading: RGBA
   public var trailing: RGBA
   /// The measured part of the page's width (0...1). A classic scrollbar's gutter is left out; the band carries the
-  /// nearest measured colour over it (a gradient's stops then start or end inside 0...1).
+  /// nearest measured color over it (a gradient's stops then start or end inside 0...1).
   public var start: Double
   public var end: Double
 
@@ -51,9 +51,9 @@ public struct PageTopEdge: Equatable, Sendable {
     static let columnWithinTolerance = 0.95
     /// First pixel row against last, per channel.
     static let topToBottom = 3.0 / 255
-    /// Neighbouring columns (CIE76 ΔE): a ramp changes gradually; an edge between two colours doesn't.
+    /// Neighboring columns (CIE76 ΔE): a ramp changes gradually; an edge between two colors doesn't.
     static let neighbourDifference = 8.0
-    /// A column against the midpoint of its neighbours (ΔE): no kinks.
+    /// A column against the midpoint of its neighbors (ΔE): no kinks.
     static let curvature = 3.0
     /// Stops the band may draw, and how far (ΔE) their interpolation may stray from any measured point.
     static let maxStops = 8
@@ -62,9 +62,9 @@ public struct PageTopEdge: Equatable, Sendable {
     static let slack = 1e-6
   }
 
-  /// What the band shows for this edge: one colour when the edge is flat (its exact mean, rather than the engine's
-  /// quantised dominant colour), a gradient when it is a smooth ramp whose every point takes the same control appearance,
-  /// else nil (the caller falls back to the dominant colour, the theme colour and the background).
+  /// What the band shows for this edge: one color when the edge is flat (its exact mean, rather than the engine's
+  /// quantised dominant color), a gradient when it is a smooth ramp whose every point takes the same control appearance,
+  /// else nil (the caller falls back to the dominant color, the theme color and the background).
   public func toolbarAppearance() -> ToolbarAppearance? {
     guard columns.count >= 2, start < end else { return nil }
     for c in columns {
@@ -96,7 +96,7 @@ public struct PageTopEdge: Equatable, Sendable {
     guard let darkest = labs.indices.min(by: { labs[$0].l < labs[$1].l }),
           let lightest = labs.indices.max(by: { labs[$0].l < labs[$1].l }),
           points[darkest].color.prefersLightScheme == light, points[lightest].color.prefersLightScheme == light else { return nil }
-    // Over a scrollbar's gutter (outside `start...end`) a gradient carries its end colours on.
+    // Over a scrollbar's gutter (outside `start...end`) a gradient carries its end colors on.
     guard let stops = Self.simplified(points, labs: labs, tolerance: Limits.reconstruction, maxStops: Limits.maxStops) else {
       return nil
     }
@@ -138,7 +138,7 @@ public struct PageTopEdge: Equatable, Sendable {
   }
 }
 
-/// The look of a page card's toolbar band (unified top bar): one colour, or a left-to-right gradient that continues the
+/// The look of a page card's toolbar band (unified top bar): one color, or a left-to-right gradient that continues the
 /// page's top edge. Draw gradients in sRGB, interpolating the encoded components like CSS gradients.
 public enum ToolbarAppearance: Equatable, Sendable {
   case solid(RGBA)
@@ -162,7 +162,7 @@ public enum ToolbarAppearance: Equatable, Sendable {
     }
   }
 
-  /// The colour at `location` (0...1): the solid colour, or the gradient's interpolation.
+  /// The color at `location` (0...1): the solid color, or the gradient's interpolation.
   public func color(at location: Double) -> RGBA {
     switch self {
     case .solid(let c):
@@ -179,15 +179,15 @@ public enum ToolbarAppearance: Equatable, Sendable {
 }
 
 extension PageColors {
-  /// The band's look: the measured top edge when it is flat or a smooth ramp, else `toolbarColor` (dominant top colour ??
-  /// theme colour ?? background).
+  /// The band's look: the measured top edge when it is flat or a smooth ramp, else `toolbarColor` (dominant top color ??
+  /// theme color ?? background).
   public func toolbarAppearance(edge: PageTopEdge?) -> ToolbarAppearance? {
     if let appearance = edge?.toolbarAppearance() { return appearance }
     return toolbarColor.map { .solid($0) }
   }
 }
 
-// MARK: - Colour difference
+// MARK: - Color difference
 
 extension ColorMath {
   /// CIELAB (D65).
@@ -195,7 +195,7 @@ extension ColorMath {
     public var l: Double, a: Double, b: Double
   }
 
-  /// CIE76 colour difference.
+  /// CIE76 color difference.
   public static func deltaE(_ x: Lab, _ y: Lab) -> Double {
     let dl = x.l - y.l, da = x.a - y.a, db = x.b - y.b
     return (dl * dl + da * da + db * db).squareRoot()
@@ -203,7 +203,7 @@ extension ColorMath {
 }
 
 extension RGBA {
-  /// CIELAB (D65) of the sRGB colour (alpha ignored).
+  /// CIELAB (D65) of the sRGB color (alpha ignored).
   public var lab: ColorMath.Lab {
     func linear(_ c: Double) -> Double {
       let c = Swift.min(1, Swift.max(0, c))

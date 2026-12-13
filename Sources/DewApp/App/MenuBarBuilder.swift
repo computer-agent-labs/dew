@@ -134,12 +134,12 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       item.submenu = submenu
       menu.addItem(item)
     case .note:
-      // No action: the menu greys it (`autoenablesItems`).
+      // No action: the menu grays it (`autoenablesItems`).
       menu.addItem(NSMenuItem(title: entry.title, action: nil, keyEquivalent: ""))
     }
   }
 
-  /// Command items follow their command-bar row's state (no page → Zoom In / Out / Actual Size and Print greyed). Undo
+  /// Command items follow their command-bar row's state (no page → Zoom In / Out / Actual Size and Print grayed). Undo
   /// and developer mode's Run this page without Dew take the title of what they do here.
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     if item.action == #selector(editUndo(_:)) {
@@ -248,7 +248,7 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       // ⌘Q is the pipeline's (hold / double-tap); a real key equivalent would bypass it.
       item(entry.title, #selector(NSApplication.terminate(_:)))
     case "undoRedo":
-      // One Undo: typing in a field, else Dew's last step ("Undo Mark as Done"), greyed out with neither (`EditUndo`).
+      // One Undo: typing in a field, else Dew's last step ("Undo Mark as Done"), grayed out with neither (`EditUndo`).
       let undo = keyed("Undo", #selector(editUndo(_:)), systemKeys["undo"], in: menu, target: self)
       undo.allowsAutomaticKeyEquivalentLocalization = false
       item("Redo", Selector(("redo:")), "z", [.command, .shift])

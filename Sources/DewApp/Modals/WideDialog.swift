@@ -34,7 +34,7 @@ final class WideDialog: NSView {
   private let iconFlipped: Bool
   /// The text as given (markdown), drawn again in the accent as the palette changes.
   private let rawText: String
-  /// The palette's colours as last read, and the icon drawn from them (`layout()` only places it).
+  /// The palette's colors as last read, and the icon drawn from them (`layout()` only places it).
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
   private var drawnIcon: (image: CGImage, scale: CGFloat, frame: CGRect, prime: Bool)?
@@ -358,10 +358,10 @@ final class WideDialog: NSView {
 extension PromptCard.ActionButton {
   /// Its width in a row (not full width): the title, its key caps 5 pt after it (`hints.padding(.leading, 5)`), 15 pt
   /// each side (`ActionButtonStyle`'s padding). Without the caps, Cancel's "esc" sat on its title. Its layout goes to
-  /// `inRow` too (the title 15 pt in, not centred).
+  /// `inRow` too (the title 15 pt in, not centered).
   var naturalWidth: CGFloat {
     inRow = true
-    // `idealWidth` counts the caps and their 5 pt once (the mirror before a skinny button's title only centres
+    // `idealWidth` counts the caps and their 5 pt once (the mirror before a skinny button's title only centers
     // it). Halving them again, as when it counted them twice, made every row button half its caps short: "Got it! ⏎",
     // "Later esc" and "Done esc" drew their caps over their titles (reports, alerts).
     return ceil(idealWidth)
@@ -452,19 +452,19 @@ final class WrappingLabel: NSTextField, DialogContent {
   }
 }
 
-/// A link-styled text button (`.buttonStyle(.link)`): the accent's link colour, a pointing hand, no fill.
+/// A link-styled text button (`.buttonStyle(.link)`): the accent's link color, a pointing hand, no fill.
 @MainActor
 final class LinkButton: NSButton {
   private let run: () -> Void
   /// Makes its words again at the Text size now.
   private var rewords: () -> Void = {}
-  /// The quiet look: its words (and symbol) in the secondary colour on glass (`Settings.secondaryText`), primary under the
-  /// pointer: a way back, not a link out (a report's "‹ Your reports"). Off: the link colour, as always.
+  /// The quiet look: its words (and symbol) in the secondary color on glass (`Settings.secondaryText`), primary under the
+  /// pointer: a way back, not a link out (a report's "‹ Your reports"). Off: the link color, as always.
   private let neutral: Bool
   private var hovering = false { didSet { if hovering != oldValue { rewords() } } }
   private var tracking: NSTrackingArea?
 
-  /// `symbol`: an SF Symbol before the words, in the words' colour (the report sheet's paperclip); none by default.
+  /// `symbol`: an SF Symbol before the words, in the words' color (the report sheet's paperclip); none by default.
   /// `neutral`: the quiet look above.
   init(_ title: String, identifier: String? = nil, symbol: String? = nil, neutral: Bool = false, action: @escaping () -> Void) {
     run = action
@@ -540,7 +540,7 @@ final class LinkButton: NSButton {
 }
 
 /// `LinkButton`'s cell: its symbol drawn with the middle of its ink on the middle of the title's capitals, half the cap
-/// height above the title's baseline (design rule S6), where AppKit would centre its picture's box on the title's box,
+/// height above the title's baseline (design rule S6), where AppKit would center its picture's box on the title's box,
 /// about half a point lower. The title stays where AppKit puts it.
 private final class LinkButtonCell: NSButtonCell {
   /// How far down the symbol's picture the middle of its ink sits (points); nil: AppKit's own place.

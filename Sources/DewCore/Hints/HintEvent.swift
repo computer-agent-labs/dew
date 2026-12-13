@@ -121,7 +121,7 @@ public enum HintSignal: String, Codable, Sendable, CaseIterable {
 /// Inline text, highlighted keyword, keycap, or control-icon segment shared by hint cards, tour cards, and compact tip toasts.
 public enum HintTextPart: Equatable, Sendable {
   case text(String)
-  /// Highlighted keyword or action (parsed from `**…**` in catalogue copy), rendered semibold in accent ink.
+  /// Highlighted keyword or action (parsed from `**…**` in catalog copy), rendered semibold in accent ink.
   case emphasis(String)
   case keys([String])
   /// A control's own icon in the words (`{more}`: the ⋯ button's; `{done}`: a row's ✓).

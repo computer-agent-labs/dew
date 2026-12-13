@@ -407,7 +407,7 @@ final class PageCardsShotsSuites: E2ESuiteProvider {
       try? await Task.sleep(for: .milliseconds(500))
     }
 
-    /// Every list's cards (`ModalCards.allPresenters`), centred and at the top right: a pop-up closed, the rest answered
+    /// Every list's cards (`ModalCards.allPresenters`), centered and at the top right: a pop-up closed, the rest answered
     /// as a click beside, so a scene starts with none left from the one before.
     static func dismissAll(_ app: AppState) {
       for presenter in ModalCards.allPresenters(app) {

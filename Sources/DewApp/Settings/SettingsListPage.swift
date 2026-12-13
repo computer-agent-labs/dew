@@ -27,14 +27,14 @@ protocol AccentedRow: AnyObject {
 }
 
 /// A page of things to find, pick and remove (`SettingsListPage`, in AppKit: Websites › Data, AI › Agent access,
-/// Tweaks): a grey intro line, a search field with a menu beside it, the list in one card that fills the page and
+/// Tweaks): a gray intro line, a search field with a menu beside it, the list in one card that fills the page and
 /// scrolls inside, and one action at the bottom right, which works on what's picked or, with nothing picked, on all
 /// of it. Built again from `build` whenever what it reads changes, or the search does.
 @MainActor
 final class SettingsListPage: NSView {
   enum ListState {
     case loading
-    /// Nothing to list: why, centred where the list would be.
+    /// Nothing to list: why, centered where the list would be.
     case empty(String)
     case rows
   }
@@ -51,7 +51,7 @@ final class SettingsListPage: NSView {
     var showsActionWhenEmpty = false
     /// `.disabled(actionDisabled)`: the action at half strength, without hover or click (Data's, loading or clearing).
     var actionDisabled = false
-    /// A grey line over the page, 5 pt above it (`WebsiteDataManagerView`'s VStack: "This Chromium engine lists cookies
+    /// A gray line over the page, 5 pt above it (`WebsiteDataManagerView`'s VStack: "This Chromium engine lists cookies
     /// only…"): its words and its E2E anchor.
     var notice: (text: String, id: String)?
   }
@@ -337,7 +337,7 @@ final class SettingsListPage: NSView {
   }
 }
 
-/// `SettingsBackLink`: a 11 pt semibold ‹ and the tab's title in grey, 14 pt in.
+/// `SettingsBackLink`: a 11 pt semibold ‹ and the tab's title in gray, 14 pt in.
 @MainActor
 final class BackLink: NSView {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).
@@ -401,7 +401,7 @@ final class BackLink: NSView {
   }
 }
 
-/// `LoadingEllipsisText`: the word in grey with one to three dots, a dot more every 0.4 s.
+/// `LoadingEllipsisText`: the word in gray with one to three dots, a dot more every 0.4 s.
 @MainActor
 final class LoadingText: NSView {
   private let label = Label(labelWithString: "")
@@ -450,7 +450,7 @@ final class LoadingText: NSView {
   }
 }
 
-/// A row of a list page (`SettingsSelectableRow`): an icon (17 pt), the title over a grey subtitle, and a checkmark in
+/// A row of a list page (`SettingsSelectableRow`): an icon (17 pt), the title over a gray subtitle, and a checkmark in
 /// the accent when picked; 14 pt in, 7 above and below; the accent at 12 % when picked, 6 % while hovered.
 @MainActor
 final class SelectableRow: NSView, ListRow, AccentedRow, HoveredListRow {
@@ -585,7 +585,7 @@ final class SelectableRow: NSView, ListRow, AccentedRow, HoveredListRow {
   }
 }
 
-/// The menu beside a list page's search field (`SettingsMenuButton`): what's chosen and a chevron in grey, 10 pt in,
+/// The menu beside a list page's search field (`SettingsMenuButton`): what's chosen and a chevron in gray, 10 pt in,
 /// 32 pt high, on the theme's background a step lighter (the accent at 10 % over it while hovered), r5; a click opens
 /// the choices in a popover under it, when there's more than one.
 @MainActor
@@ -661,7 +661,7 @@ final class SettingsMenuButton: NSView, NSPopoverDelegate {
     }
   }
 
-  /// The up-down arrows every other menu in Settings has: `chevron.up.chevron.down`, 9 pt semibold, grey.
+  /// The up-down arrows every other menu in Settings has: `chevron.up.chevron.down`, 9 pt semibold, gray.
   private var glyph: SymbolImages.Rendered? {
     SymbolImages.image("chevron.up.chevron.down", pointSize: 9, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
                       scale: window?.backingScaleFactor ?? 2)
@@ -749,7 +749,7 @@ final class SettingsMenuButton: NSView, NSPopoverDelegate {
 }
 
 /// The choices in a menu's popover (`SettingsMenuCell`s in a column): each 200 × 32, 10 pt in, its badge (18 pt) 5 pt
-/// before the name (body medium, primary when chosen or hovered, else grey).
+/// before the name (body medium, primary when chosen or hovered, else gray).
 @MainActor
 final class MenuCellList: NSView {
   private var cells: [CellView] = []
@@ -945,7 +945,7 @@ final class TweakRow: NSView, ListRow, AccentedRow, HoveredListRow, NSPopoverDel
       needsLayout = true
     }
   }
-  /// Every tweak is off: the switch is grey whatever the accent.
+  /// Every tweak is off: the switch is gray whatever the accent.
   private let allOff: Bool
 
   init(app: AppState, tweak: Tweak, subtitle: String, allOff: Bool, selected: Bool, hoverEnabled: @escaping () -> Bool, toggle: @escaping () -> Void,

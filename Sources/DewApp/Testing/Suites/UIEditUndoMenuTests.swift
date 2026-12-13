@@ -5,11 +5,11 @@ import AppKit
 import DewCore
 
 /// Edit ▸ Undo is one item: Dew's last step ("Undo Mark as Done") where no field is typed in, a field's typing ("Undo
-/// Typing") where one is, greyed out with neither. ⌘Z does the same, also under "Always the website" (Classic's
+/// Typing") where one is, grayed out with neither. ⌘Z does the same, also under "Always the website" (Classic's
 /// default), where the page's own undo would do nothing.
 extension UISuites {
   func addEditUndoMenuTests(_ s: E2ESuite) {
-    s.test("edit menu: Undo names Dew's last step, ⌘Z takes it back under Always the website, greyed with nothing, a field's typing",
+    s.test("edit menu: Undo names Dew's last step, ⌘Z takes it back under Always the website, grayed with nothing, a field's typing",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -80,12 +80,12 @@ extension UISuites {
       if !back { await d.e2eUndo() }
       ctx.expectEqual(ctx.order(d, t.ws), o, "back in place")
 
-      // 2. Nothing to undo: greyed out.
+      // 2. Nothing to undo: grayed out.
       app.undoStack.removeAll { _ in true }
       try await ctx.waitUntil("a page has the keyboard", timeout: 3) { commands.resolver.snapshot(for: w).isWebContent }
       let nothing = undoItem("edit-menu-undo-nothing")
       ctx.expectEqual(nothing.title, "Undo", "plain Undo")
-      ctx.expect(!nothing.enabled, "Undo is greyed out with nothing to undo")
+      ctx.expect(!nothing.enabled, "Undo is grayed out with nothing to undo")
 
       // 3. Typing in one of Dew's fields (the command bar): its own Undo Typing.
       env.run(.lazySearch)

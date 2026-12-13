@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The workspace switcher (`WorkspaceSwitcherHUD`). With the sidebar hidden and the workspace row off, while ⌘ shows
-/// the workspaces' numbers or a switch flashes it, a column of the workspaces' tiles sits at the window's left centre:
+/// the workspaces' numbers or a switch flashes it, a column of the workspaces' tiles sits at the window's left center:
 /// 8 pt in, tiles 5 pt apart in 8 pt of padding, at most 370 pt tall (it scrolls, with no indicator), on the frame's
 /// background in the page cards' corner radius, under three shadows. It slides in from −50 pt as it fades in, and out
 /// the same way, on the interactive spring (response 0.2; at once with animations off). A tile goes to its workspace
@@ -65,7 +65,7 @@ final class WorkspaceSwitcherHUD: NSView {
     var currentID: UUID?
     var background: NSColor?
     var windowCornerRadius: CGFloat = 0
-    /// The sidebar on the right: the column at the right centre, sliding in from +50 pt (the side its tiles are on).
+    /// The sidebar on the right: the column at the right center, sliding in from +50 pt (the side its tiles are on).
     var onRight = false
   }
 
@@ -175,7 +175,7 @@ final class WorkspaceSwitcherHUD: NSView {
     }
   }
 
-  /// The column at the left centre, its tiles as this window draws them (`app.drawnWorkspaces`: not a "+" placeholder another window shows) (numbered 1…9 while ⌘ shows the numbers).
+  /// The column at the left center, its tiles as this window draws them (`app.drawnWorkspaces`: not a "+" placeholder another window shows) (numbered 1…9 while ⌘ shows the numbers).
   private func layoutPanel() {
     let workspaces = workspaces
     let pad: CGFloat = 8

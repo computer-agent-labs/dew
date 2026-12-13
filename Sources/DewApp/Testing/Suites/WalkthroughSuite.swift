@@ -332,10 +332,10 @@ final class WalkthroughSuites: E2ESuiteProvider {
       }
 
       // Follow-up fixes, each done by hand: a dark page grown (the sidebar hidden, focus mode on) shows its
-      // own colour where it grows, the side views' toggles pressed again while the panel opens close it, and a
+      // own color where it grows, the side views' toggles pressed again while the panel opens close it, and a
       // mini-window's ⌃⌘F pressed again 250 ms into leaving full screen. Public pages in a workspace of the
       // walkthrough's own; shots keep only its pages (the pane, the mini-window).
-      s.test("follow-ups: a dark page grown shows its colour, side-view toggles while opening, a mini-window's ⌃⌘F again mid-exit",
+      s.test("follow-ups: a dark page grown shows its color, side-view toggles while opening, a mini-window's ⌃⌘F again mid-exit",
              timeout: 600, requires: [.shellDriver, .foreground, .realEngine]) { ctx in
         let (d, w) = try await ctx.shell()
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -389,7 +389,7 @@ final class WalkthroughSuites: E2ESuiteProvider {
             let samples = sampler?.stop() ?? []
             frames += samples.count
             // Every growth watched; settled, the strip is the page's own rgb(24, 24, 28); and no frame is lighter than
-            // that by much (the lag test's rule: max(r, g, b) > 90 is a white or grey strip).
+            // that by much (the lag test's rule: max(r, g, b) > 90 is a white or gray strip).
             if samples.isEmpty { unsampled.append("round \(round) \(label)") }
             if let last = samples.last, max(abs(last.r - 24), abs(last.g - 24), abs(last.b - 28)) > 12 {
               unsettled.append("round \(round) \(label): \(last)")
@@ -404,8 +404,8 @@ final class WalkthroughSuites: E2ESuiteProvider {
         }
         ctx.log("dark page grown 10 times: \(frames) frames of its strip on screen, \(whiteFrames) light")
         ctx.expect(unsampled.isEmpty, "every growth's strip was watched on screen", unsampled.joined(separator: ", "))
-        ctx.expect(unsettled.isEmpty, "settled, the strip shows the page's own colour", unsettled.joined(separator: "; "))
-        ctx.expect(whiteFrames == 0, "the dark page shows its own colour where it grows, never a white frame", "\(whiteFrames) light frames")
+        ctx.expect(unsettled.isEmpty, "settled, the strip shows the page's own color", unsettled.joined(separator: "; "))
+        ctx.expect(whiteFrames == 0, "the dark page shows its own color where it grows, never a white frame", "\(whiteFrames) light frames")
         crop(w, "02-dark-page-sidebar-back", pane(dark))
 
         // 2. The side views' toggles, each pressed six times in a row (an even count: closed), then once (open), then

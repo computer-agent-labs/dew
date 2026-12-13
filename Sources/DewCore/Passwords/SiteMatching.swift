@@ -62,7 +62,7 @@ public enum SiteMatching {
   }
 
   /// Logins for a page host: exact host matches first, then the rest of the site; within each, usernames starting
-  /// with what the user typed first (old behaviour), then alphabetical.
+  /// with what the user typed first (old behavior), then alphabetical.
   public static func credentials(_ all: [SavedCredential], forPageHost pageHost: String, typedUsername: String = "") -> [SavedCredential] {
     guard let host = normalizedHost(pageHost) else { return [] }
     let typed = typedUsername.lowercased()

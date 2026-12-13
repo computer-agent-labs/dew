@@ -205,7 +205,7 @@ final class TabRemovalUseCaseTests: XCTestCase {
     XCTAssertEqual(TabRemovalUseCase.orderedChildren(of: parent, in: workspace), [child])
   }
 
-  /// A page back by its neighbours (`PageSpot`): right after the one that was above it, wherever that is now; a subpage
+  /// A page back by its neighbors (`PageSpot`): right after the one that was above it, wherever that is now; a subpage
   /// under its parent after the sibling above it; a subpage whose parent is gone, where its parent was.
   func testPutBackByNeighbours() {
     let y = tab("y"); tab("y1", parent: y); let r = tab("r"); let z = tab("z")
@@ -229,7 +229,7 @@ final class TabRemovalUseCaseTests: XCTestCase {
     XCTAssertEqual(titles, ["s2", "q", "q1", "q2"])
     _ = z
 
-    // No neighbour left, or it was first: the top of its section, where a new page goes: first under
+    // No neighbor left, or it was first: the top of its section, where a new page goes: first under
     // the hairline, the split screen's first (it has no line). With Classic sidebar on: the bottom, or the top when it was first.
     func close(_ pages: BrowserTab...) { for page in pages { page.liveState.pendingDeletion = true; workspace.removeFromTabs(page) } }
     func putBack(_ page: BrowserTab, _ spot: PageSpot) { page.liveState.pendingDeletion = false; workspace.put(page, at: spot) }
@@ -248,8 +248,8 @@ final class TabRemovalUseCaseTests: XCTestCase {
       putBack(a, spot)
     }
     let rows: [(label: String, classic: Bool, run: () -> Void, expected: [String])] = [
-      ("Main, its neighbours closed too: first under the hairline", false, neighboursClosed, ["L", "b", "d"]),
-      ("Side, its neighbours closed too: the split screen's first", false, {
+      ("Main, its neighbors closed too: first under the hairline", false, neighboursClosed, ["L", "b", "d"]),
+      ("Side, its neighbors closed too: the split screen's first", false, {
         let m = self.tab("m"); self.tab("s0"); let s1 = self.tab("s1"); let s2 = self.tab("s2"); let s3 = self.tab("s3")
         self.tab("s4")
         for page in self.workspace.tabs where page !== m { page.displayInSideView = true }
@@ -258,7 +258,7 @@ final class TabRemovalUseCaseTests: XCTestCase {
         putBack(s2, spot)
       }, ["m", "s2", "s0", "s4"]),
       ("Main, it was first, a locked page above the hairline since: first under it", false, wasFirst, ["L", "a", "c"]),
-      ("Classic sidebar, its neighbours closed too: the bottom", true, neighboursClosed, ["L", "d", "b"]),
+      ("Classic sidebar, its neighbors closed too: the bottom", true, neighboursClosed, ["L", "d", "b"]),
       ("Classic sidebar, it was first: the top", true, wasFirst, ["a", "L", "c"]),
     ]
     defer { PinnedSection.isEnabled = true }

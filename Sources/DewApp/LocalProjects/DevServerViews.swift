@@ -399,7 +399,7 @@ final class DevServerDrawerLayer: NSView {
 /// The log drawer (`DevServerLogDrawer`): 260 pt over the bottom of the page, dark whatever the theme, its top corners
 /// 10 pt, a shadow upward; a 34 pt header (the state's dot, the project's name, its state, the command, then Copy log,
 /// Restart and Stop or Start again, and close, which leaves the server running) over the output: 11.5 pt monospaced,
-/// its colours kept, file:line references linked into the editor, kept at its end while it's scrolled there.
+/// its colors kept, file:line references linked into the editor, kept at its end while it's scrolled there.
 @MainActor
 final class DevServerDrawer: NSView {
   private let app: AppState
@@ -659,7 +659,7 @@ final class DevServerLines: NSView, NSTableViewDataSource, NSTableViewDelegate {
   }
 
   /// A line's width in columns, at least what's drawn: a tab counts 8, anything past ASCII 2 (CJK and emoji are two
-  /// columns wide in a monospaced font), its colour codes too.
+  /// columns wide in a monospaced font), its color codes too.
   private static func columns(_ line: String) -> Int {
     var count = 0
     for scalar in line.unicodeScalars { count += scalar.value == 9 ? 8 : scalar.value < 0x80 ? 1 : 2 }
@@ -752,7 +752,7 @@ final class DevServerLines: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
   func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
     guard lines.indices.contains(row), measuredWidth > 0 else { return Self.lineHeight }
-    // Its raw text (colour codes and all) fits on one line: so does what's drawn.
+    // Its raw text (color codes and all) fits on one line: so does what's drawn.
     if CGFloat(Self.columns(lines[row])) * Self.charWidth <= measuredWidth { return Self.lineHeight }
     let number = first + row
     if let height = tall[number] { return height }
@@ -784,7 +784,7 @@ final class DevServerLineCell: NSView {
   init(openLink: @escaping (URL) -> Void) {
     text = SelectableText(NSAttributedString(), openLink: openLink)
     super.init(frame: .zero)
-    // A link: the link colour, underlined, under a pointing hand.
+    // A link: the link color, underlined, under a pointing hand.
     text.linkTextAttributes = [.foregroundColor: NSColor.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue,
                                .cursor: NSCursor.pointingHand]
     addSubview(text)

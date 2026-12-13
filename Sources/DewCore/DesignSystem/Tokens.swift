@@ -18,7 +18,7 @@ public enum Metrics {
 
   // MARK: Top bar
   /// Under the window's 8 pt margin: 8 pt, the 30 pt row, 8 pt (`TopBar.rowTop`), giving a 46 pt card band whose row
-  /// middle (and stoplights' vertical centre) is 31 pt down (27 pt edge to edge).
+  /// middle (and stoplights' vertical center) is 31 pt down (27 pt edge to edge).
   public static let topBarHeight: CGFloat = 54
   public static let topBarRowHeight: CGFloat = 30
   /// Vertical offset from the middle of the strip under the margin (0: symmetric 8 + 30 + 8 padding).
@@ -46,7 +46,7 @@ public enum Metrics {
     if #available(macOS 26, *) { return 9 }
     return 8
   }()
-  /// The close light's centre from the window's left edge: 26 pt, where macOS's unified toolbar (Finder's, for one) puts it on
+  /// The close light's center from the window's left edge: 26 pt, where macOS's unified toolbar (Finder's, for one) puts it on
   /// macOS 15 and 26 alike (the window's top is 26 pt above it there too).
   public static let stoplightCenterInset: CGFloat = 26
   /// Full-screen top-bar shift under the menu bar.

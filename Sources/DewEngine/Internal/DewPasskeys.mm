@@ -60,7 +60,7 @@ constexpr int kCancel = 0;
   int _identifier;
   NSDictionary<NSString*, id>* _state;
   BOOL _closed;
-  BOOL _cancelled;  // the app cancelled it: nothing more goes to the engine
+  BOOL _cancelled;  // the app canceled it: nothing more goes to the engine
   BOOL _succeeded;
   NSString* _loggedStep;
 }
@@ -75,7 +75,7 @@ constexpr int kCancel = 0;
 }
 
 - (void)dealloc {
-  // Dropped while open: the page's request is cancelled, not left waiting (once: not again after a Cancel).
+  // Dropped while open: the page's request is canceled, not left waiting (once: not again after a Cancel).
   if (!_closed && !_cancelled) {
     Exports().action(_identifier, kCancel, 0);
   }
@@ -180,7 +180,7 @@ constexpr int kCancel = 0;
 
 namespace {
 
-// Chromium's dialog for the page `browserID`: the app shows it (false: the request is cancelled).
+// Chromium's dialog for the page `browserID`: the app shows it (false: the request is canceled).
 bool OnPasskeyOpen(int dialogID, int browserID) {
   DewBrowser* browser = [[DewEngineCore current] browserForCefIdentifier:browserID];
   id<DewBrowserDelegate> delegate = browser.delegate;

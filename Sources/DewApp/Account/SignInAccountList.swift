@@ -169,7 +169,7 @@ final class SignInAccountList: NSView, ListRow {
   }
 }
 
-/// A row of the sign-in card's account list: an account (its letter avatar in its colour, `AccountProfileRow`'s; the name
+/// A row of the sign-in card's account list: an account (its letter avatar in its color, `AccountProfileRow`'s; the name
 /// over the address, or the address alone), This Mac (a laptop, "Without an account") or "Use another account".
 @MainActor
 final class SignInAccountRow: NSView {
@@ -413,7 +413,7 @@ final class SignInAccountRow: NSView {
 }
 
 /// A question over the sign-in card (Remove from this Mac): the command modals' backdrop over the whole card, a click on
-/// it cancelling, and the dialog card (`PromptCard`) in the middle with the panel shadow. The card itself takes Return and
+/// it canceling, and the dialog card (`PromptCard`) in the middle with the panel shadow. The card itself takes Return and
 /// Esc. The command modal layer isn't there while signed out, so the card shows its own.
 @MainActor
 final class SignInQuestionLayer: NSView {

@@ -49,7 +49,7 @@ enum DewUIPointer {
   }
 
   /// Where a card of `size` goes beside `target` (screen) in `window`, clear of it and of `avoid`, and its notch towards
-  /// it; centred near the window's top with nothing to point at.
+  /// it; centered near the window's top with nothing to point at.
   static func card(size: NSSize, near target: NSRect?, in window: NSWindow, avoid: [NSRect])
     -> (frame: NSRect, notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)?) {
     let bounds = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame

@@ -1,9 +1,9 @@
-// WebRTC loopback between two RTCPeerConnections in the same page (no signalling server needed).
+// WebRTC loopback between two RTCPeerConnections in the same page (no signaling server needed).
 // Usage: const lb = await RTCLoopback.start(stream, {remoteVideo, report}); ... lb.stats()
 window.RTCLoopback = {
   // Both peers are in this page, so they only ever need 127.0.0.1. Chromium's host candidate is the Mac's LAN address
   // (or an mDNS name for it), and checks sent there make macOS ask "Allow Dew to find devices on the local network?".
-  // Only IPv4 UDP host candidates are signalled, at 127.0.0.1 and the same port: a socket bound to the any-address
+  // Only IPv4 UDP host candidates are signaled, at 127.0.0.1 and the same port: a socket bound to the any-address
   // (a page without camera/mic permission) takes them there, and test launches add a loopback network for a page with
   // it (`--allow-loopback-in-peer-connection`, mDNS names off: EngineWiring). A LAN-bound socket's candidate rewritten
   // this way points at nothing, and its checks stay on 127.0.0.1.

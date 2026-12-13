@@ -271,7 +271,7 @@ public final class LayoutState {
     didSet { recalculateCurrentShowTopBar() }
   }
 
-  /// A just-installed extension's "New extension!" popover is coming or open, under its greyed icon in the title pill:
+  /// A just-installed extension's "New extension!" popover is coming or open, under its grayed icon in the title pill:
   /// keeps a floating top bar shown until it's answered.
   public var showingExtensionPrompt: Bool = false {
     didSet { recalculateCurrentShowTopBar() }

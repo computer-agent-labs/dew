@@ -147,7 +147,7 @@ public enum DewReportMediaPrep {
 
   // MARK: Pictures
 
-  /// Written again with only what draws it: orientation, resolution, colour and an animation's timing. Location (GPS),
+  /// Written again with only what draws it: orientation, resolution, color and an animation's timing. Location (GPS),
   /// Exif, TIFF's maker and camera fields, IPTC and XMP don't come along. PNG, GIF and TIFF stay lossless; JPEG and HEIC
   /// are saved again at 0.95; a type macOS can't write (WebP) becomes PNG.
   static func picture(_ source: URL, type: UTType, in folder: URL) -> Result<DewReportMedia, DewReportMediaRefusal> {

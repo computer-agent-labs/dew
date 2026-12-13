@@ -619,7 +619,7 @@ final class PasskeyModal: SizedModal {
         qr.frame = CGRect(x: ((w - side) / 2).rounded(), y: 0, width: side, height: side)
         y = side
         if securityKey {
-          // `Label(_, systemImage: "key.horizontal")`: the symbol, 6 pt, the words; centred, callout in secondary.
+          // `Label(_, systemImage: "key.horizontal")`: the symbol, 6 pt, the words; centered, callout in secondary.
           let appearance = effectiveAppearance, scale = window?.backingScaleFactor ?? 2
           let image = SymbolImages.image("key.horizontal", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale)
           let iw = image?.size.width ?? 0

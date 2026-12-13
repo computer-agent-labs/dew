@@ -113,7 +113,7 @@ final class QuickSearchHotKey {
   }
 
   /// The key code of the key printing the shortcut's character on the active layout (`keyCode`, as the shortcut system
-  /// matches keys: ⌥⌘N is the key labelled N on Dvorak), and Carbon's modifier flags. Nil for keys other apps can't give
+  /// matches keys: ⌥⌘N is the key labeled N on Dvorak), and Carbon's modifier flags. Nil for keys other apps can't give
   /// up (`ShortcutStore.systemWideProblem`: a hot key takes its keys from every app, so J alone could no longer be
   /// typed anywhere), or one no key types.
   static func carbonKeys(_ shortcut: Shortcut, keyCode: (Shortcut) -> UInt16?) -> (code: UInt32, modifiers: UInt32)? {

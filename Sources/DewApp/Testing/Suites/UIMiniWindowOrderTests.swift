@@ -487,7 +487,7 @@ extension UISuites {
   }
 }
 
-/// Dew's Dock item's centre, in global top-left coordinates, from the Dock's accessibility tree.
+/// Dew's Dock item's center, in global top-left coordinates, from the Dock's accessibility tree.
 @MainActor private func dockItem() -> CGPoint? {
   guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return nil }
   let name = NSRunningApplication.current.localizedName ?? "Dew"
@@ -531,7 +531,7 @@ extension UISuites {
     }
   }
   let centre = CGPoint(x: rect.midX, y: rect.midY)
-  return (nil, "it \(rect); at its centre: " + clickable.filter { $0.rect.contains(centre) }.prefix(4).map { "\($0.owner) layer \($0.layer) \($0.rect)" }.joined(separator: ", "))
+  return (nil, "it \(rect); at its center: " + clickable.filter { $0.rect.contains(centre) }.prefix(4).map { "\($0.owner) layer \($0.layer) \($0.rect)" }.joined(separator: ", "))
 }
 
 /// Finder's front window's bounds (global, top-left).

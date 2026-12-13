@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import DewCore
 
-/// Edit ▸ Undo is one item: a field's typing, else Dew's last step, greyed out with neither; ⌘Z reaches Dew's undo
+/// Edit ▸ Undo is one item: a field's typing, else Dew's last step, grayed out with neither; ⌘Z reaches Dew's undo
 /// through it only where the key may (not in Focus mode while the website is preferred).
 @MainActor
 final class EditUndoTests: XCTestCase {

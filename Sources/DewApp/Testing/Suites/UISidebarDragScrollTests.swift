@@ -306,7 +306,7 @@ extension UISuites {
       let firstInView = try ctx.unwrap(order(long.ws, .main).first { d.e2eSidebarRowFrame(tabID: $0) != nil }, "a page in view")
       let firstFrame = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: firstInView), "its row")
       let stuckHeight = try ctx.unwrap(container.main.label?.height, "the stuck rows' height")
-      // Main's title stays too (the hairline sits directly under it, centred between the label and New Main Page).
+      // Main's title stays too (the hairline sits directly under it, centered between the label and New Main Page).
       ctx.expectEqual(stuckHeight, TabListDividerView.height(atTop: true)
                         + TabListRowMetrics.actionsRowHeight(atTop: false, followsHeader: true) + RowSize.pitch,
                       "Main's title, the hairline's row under it and the button")

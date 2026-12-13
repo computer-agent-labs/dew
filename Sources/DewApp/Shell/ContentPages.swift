@@ -13,7 +13,7 @@ import DewCore
 /// A WebKit page that failed to load (`WebKitRouting.offersChromium`, read with the tab's engine first so the card
 /// follows a switch) adds "Open in Chromium" under them (quiet: cancel on the frame's background), and the card's
 /// right-click menu has the same item: the page's own menu can't open over the card. The buttons are one set, every one
-/// as wide as the widest, each title centred in it.
+/// as wide as the widest, each title centered in it.
 ///
 /// A certificate error is the warning (Chrome's committed interstitials): Go back (Edit Link with nowhere to go) and,
 /// under it, a quiet "Continue anyway" (`ErrorPageContent.proceed`, cancel on the frame's background) that lets the
@@ -474,7 +474,7 @@ final class ErrorPage: NSView {
     let iconBox: CGFloat = compact ? 34 : 55
     let outer: CGFloat = compact ? 10 : 25, inner: CGFloat = compact ? 4 : 10
     let buttonsTop: CGFloat = compact ? 0 : 10, buttonGap: CGFloat = compact ? 6 : 10
-    // The area under the band, 10 pt in; the column centred in it.
+    // The area under the band, 10 pt in; the column centered in it.
     let area = CGRect(x: 10, y: topInset + 10, width: max(0, bounds.width - 20), height: max(0, bounds.height - topInset - 20))
     let titleWidth = area.width
     let textWidth = min(600, area.width)
@@ -609,11 +609,11 @@ final class ErrorPageArea: NSView {
 
 /// A new page (or an empty workspace) in incognito (Content/NewPage/NewPageBackgroundView.swift's `IncognitoNewPageView`,
 /// in AppKit): the incognito ink, as glass filled like the incognito frame; the hat and glasses at 194 pt,
-/// the text colour at 7 %, 24 pt above the middle; one line, 12.5 pt in the muted colour, centred at most 380 wide with
+/// the text color at 7 %, 24 pt above the middle; one line, 12.5 pt in the muted color, centered at most 380 wide with
 /// 3 pt between lines, 70 pt off the bottom; below the band.
 ///
 /// On a New Page it has the New Page's own search (`NewPageSearchHost`, as `NewPage.showSearch`), on the ink with no
-/// picture: no blur in its cards and no typing frost. The hat then sits centred between the search's field card and the
+/// picture: no blur in its cards and no typing frost. The hat then sits centered between the search's field card and the
 /// line, and fades out while something is typed (where an ordinary New Page's picture frosts).
 @MainActor
 final class IncognitoNewPage: NSView {
@@ -725,13 +725,13 @@ final class IncognitoNewPage: NSView {
     let area = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
     glass.frame = area
     searchHost?.frame = bounds
-    // The opacity in the colour, not on the view.
+    // The opacity in the color, not on the view.
     fill.layer?.backgroundColor = InkGlass.newPage.cgColor.copy(alpha: InkGlass.newPage.cgColor.alpha * InkGlass.glassFillOpacity)
     fill.alphaValue = 1
     let scale = window?.backingScaleFactor ?? 2
-    // The text sits in a frame 380 pt wide, centred in it at its own width: its longest line counted up to the next
-    // whole point, on whole pixels; its lines are centred in that width. A wrapping label keeps
-    // 4 pt either side of its words. Centred in 380 its words drew 0.54 px right.
+    // The text sits in a frame 380 pt wide, centered in it at its own width: its longest line counted up to the next
+    // whole point, on whole pixels; its lines are centered in that width. A wrapping label keeps
+    // 4 pt either side of its words. Centered in 380 its words drew 0.54 px right.
     let width = min(380, area.width)
     let longest = line.attributedStringValue.boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude),
                                                           options: [.usesLineFragmentOrigin, .usesFontLeading]).width
@@ -742,8 +742,8 @@ final class IncognitoNewPage: NSView {
     let h = ceil(line.sizeThatFits(NSSize(width: textWidth + 8 + room, height: .greatestFiniteMagnitude)).height)
     line.frame = CGRect(x: area.midX - width / 2 + (width - textWidth) / 2 - 4 - room / 2, y: area.maxY - 70 - h,
                         width: textWidth + 8 + room, height: h)
-    // The hat at 194 pt: `SymbolImages`' bitmap at its own size (made once, not in every layout), centred on whole pixels.
-    // With the New Page's own search, centred between the field's card (`NewPageSearchLook.Spec`, as the host lays it
+    // The hat at 194 pt: `SymbolImages`' bitmap at its own size (made once, not in every layout), centered on whole pixels.
+    // With the New Page's own search, centered between the field's card (`NewPageSearchLook.Spec`, as the host lays it
     // at rest) and the line, so the field never meets it.
     if let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 194, color: InkGlass.text.withAlphaComponent(0.07),
                                       appearance: effectiveAppearance, scale: scale) {

@@ -95,7 +95,7 @@ final class CrashNoteCard: NSView {
     let ds = detail.sizeThatFits(NSSize(width: detailRoom + 4, height: .greatestFiniteMagnitude))
     var y = inner.minY
     if apply {
-      // Centred on the title's line, or on its top line when it wraps.
+      // Centered on the title's line, or on its top line when it wraps.
       let rowMid = wraps ? y + font.boundingRectForFont.height / 2 : y + rowHeight / 2
       emoji.frame = CGRect(x: inner.minX - 2, y: rowMid - es.height / 2, width: es.width, height: es.height)
       title.frame = CGRect(x: lead - 2, y: y + (rowHeight - ts.height) / 2, width: min(ts.width, titleRoom + 4), height: ts.height)
@@ -118,7 +118,7 @@ final class CrashNoteCard: NSView {
     return y + 11
   }
 
-  /// Report it and Show report: 24 pt, r6, 12 pt bold, 9 pt in; the main one in the browser's main-action colours.
+  /// Report it and Show report: 24 pt, r6, 12 pt bold, 9 pt in; the main one in the browser's main-action colors.
   final class NoteButton: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -128,7 +128,7 @@ final class CrashNoteCard: NSView {
     private let label = Label(labelWithString: "")
     private var hovering = false
     private var tracking: NSTrackingArea?
-    /// The palette's background and accent (what its colours come from), kept from their observation: `layout()` reads
+    /// The palette's background and accent (what its colors come from), kept from their observation: `layout()` reads
     /// only these.
     private struct Shown: Equatable {
       var background = NSColor.clear
@@ -203,7 +203,7 @@ final class CrashNoteCard: NSView {
     }
   }
 
-  /// ✕: 18 pt, its glyph (9.5 pt bold) in the secondary colour at 90 %, a faint chip under it on hover (r5).
+  /// ✕: 18 pt, its glyph (9.5 pt bold) in the secondary color at 90 %, a faint chip under it on hover (r5).
   final class CloseButton: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

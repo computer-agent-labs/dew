@@ -507,7 +507,7 @@ final class TabDragRulesTests: XCTestCase {
 
   /// Each way a page moves or comes back keeps every page's subpages right after it, together, in its section, and
   /// each row is a way that has broken it: a subpage that leaves its page is taken out of the run (`Workspace.detach`),
-  /// a page comes back by its neighbours (`PageSpot`), not an old index.
+  /// a page comes back by its neighbors (`PageSpot`), not an old index.
   func testEveryMoveKeepsEachPagesSubpagesTogether() {
     @discardableResult func t(_ n: String, _ parent: BrowserTab? = nil) -> BrowserTab {
       Fixture.tab("https://\(n).com", title: n, in: ws, parent: parent)
@@ -1671,13 +1671,13 @@ final class BrowserActionsTests: XCTestCase {
     let quick = fresh.workspace!
     XCTAssertTrue(library.currentWorkspace === quick)
     actions.discardNewPage(fresh)
-    XCTAssertTrue(library.currentWorkspace === ws, "cancelling Q returns to its source, including the initial workspace")
+    XCTAssertTrue(library.currentWorkspace === ws, "canceling Q returns to its source, including the initial workspace")
     XCTAssertTrue(library.workspaces.contains(quick), "Quick stays")
     XCTAssertFalse(quick.tabs.contains(fresh))
-    XCTAssertTrue(effects.undoStack.isEmpty, "cancelling Q creates no undo entries")
+    XCTAssertTrue(effects.undoStack.isEmpty, "canceling Q creates no undo entries")
   }
 
-  /// Q from a favorite, cancelled: the favorite is open again over its workspace, not the page under it.
+  /// Q from a favorite, canceled: the favorite is open again over its workspace, not the page under it.
   func testCancelledQReturnsToTheFavoriteItWasPressedOn() {
     let a = tab("a")
     actions.goToTab(a)
@@ -2035,7 +2035,7 @@ final class BrowserActionsTests: XCTestCase {
   func testEscOnAnUnnamedWorkspacesNameCancelsItOnlyWhileNothingIsInIt() {
     let fresh = actions.createUntitledWorkspace()
     actions.cancelNaming(fresh)
-    XCTAssertFalse(library.workspaces.contains(fresh), "a new workspace is cancelled")
+    XCTAssertFalse(library.workspaces.contains(fresh), "a new workspace is canceled")
 
     let used = actions.createUntitledWorkspace()
     Fixture.tab("https://kept.com", in: used)

@@ -95,7 +95,7 @@ final class AppleBrowserSignInTests: XCTestCase {
 
   func testCancelAndTimeoutStopListening() async throws {
     let flow = AppleBrowserSignIn(config: config)
-    let answered = expectation(description: "cancelled")
+    let answered = expectation(description: "canceled")
     let page = try await start(flow) { _ in answered.fulfill() }
     let (state, port) = try state(of: page)
     flow.cancel()
@@ -128,7 +128,7 @@ final class AppleBrowserSignInTests: XCTestCase {
     await fulfillment(of: [answered], timeout: 5)
 
     let stopped = AppleBrowserSignIn(config: config)
-    let cancelled = expectation(description: "cancelled")
+    let cancelled = expectation(description: "canceled")
     stopped.start(open: { _ in }, returned: { XCTFail("nothing came back from Safari") }, completion: { _ in cancelled.fulfill() })
     stopped.cancel()
     await fulfillment(of: [cancelled], timeout: 5)
@@ -146,7 +146,7 @@ final class AppleBrowserSignInTests: XCTestCase {
     }
     XCTAssertTrue(AppleReturnPage.finishing.contains("almost<br>home"))
     XCTAssertTrue(AppleReturnPage.stopped.contains("sign-in<br>stopped"))
-    // The page's colours come from the catalog: zero for the paper, the brand's P3 strokes for the spark.
+    // The page's colors come from the catalog: zero for the paper, the brand's P3 strokes for the spark.
     XCTAssertTrue(AppleReturnPage.finishing.contains("--paper:#FFFCFA;"))
     XCTAssertTrue(AppleReturnPage.finishing.contains("--paper:#15171E;"))
     XCTAssertTrue(AppleReturnPage.finishing.contains("background:#F75C00;background:color(display-p3 0.969 0.361 0.000);"),

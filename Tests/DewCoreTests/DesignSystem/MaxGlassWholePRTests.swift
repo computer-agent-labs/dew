@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import XCTest
 @testable import DewCore
 
-/// Max glass across windows: each window answers its own opacity, a Centre picture is laid out at its own screen's
+/// Max glass across windows: each window answers its own opacity, a Center picture is laid out at its own screen's
 /// scale, a photo's orientation is applied, a glaze landing wakes only the windows that asked for it and a picture
 /// file's facts are read once per version. Runs with `make test` (and the lab's `make test GLASS=lab`).
 @MainActor
@@ -48,7 +48,7 @@ final class MaxGlassWholePRTests: XCTestCase {
     XCTAssertFalse(MaxGlassWallpaperView.liesOpaque(nil))
   }
 
-  // MARK: A Centre picture at its own screen's scale
+  // MARK: A Center picture at its own screen's scale
 
   private func solidImage(width: Int, height: Int, red: Bool = true) throws -> CGImage {
     let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: srgb,
@@ -85,7 +85,7 @@ final class MaxGlassWholePRTests: XCTestCase {
   }
 
   func testACentredPictureIsLaidOutAtItsOwnScreensScale() throws {
-    // A 200×100 px picture, centred on a 400×200 pt screen laid out at 0.5 px a point (a 200×100 px canvas).
+    // A 200×100 px picture, centered on a 400×200 pt screen laid out at 0.5 px a point (a 200×100 px canvas).
     let picture = try solidImage(width: 200, height: 100)
     func laid(scale: CGFloat) throws -> CGSize {
       let canvas = MaxGlassWallpaper.Canvas(what: .colour(CGColor(gray: 0, alpha: 1)), size: CGSize(width: 400, height: 200),
@@ -93,7 +93,7 @@ final class MaxGlassWholePRTests: XCTestCase {
       return try redSize(try XCTUnwrap(MaxGlassWallpaper.layOut(picture, canvas: canvas)))
     }
     // On a 1× screen its 200 px are 200 pt (100 px of canvas); on a 2× one 100 pt (50 px), whichever screen is main.
-    // Within a pixel: centred at a half pixel, an edge row is only half covered.
+    // Within a pixel: centered at a half pixel, an edge row is only half covered.
     for (scale, expected) in [(CGFloat(1), CGSize(width: 100, height: 50)), (2, CGSize(width: 50, height: 25))] {
       let size = try laid(scale: scale)
       XCTAssertEqual(size.width, expected.width, accuracy: 1, "scale \(scale)")

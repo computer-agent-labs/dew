@@ -6,14 +6,14 @@ import DewCore
 /// with public API only (Core Text, Core Graphics, Core Animation). Not RenderBox: SwiftUI hands such a `Text` to Core
 /// Animation as its own layer, and the button's rest `.scaleEffect(0.9999)` is that layer's transform, so Core Animation's
 /// own filtering moves the words' edges by a level. Read once (macOS 26.6.2, 1x), and copied here:
-/// - **The picture:** an alpha-only bitmap of the glyphs, filled in the colour's grey at the colour's alpha (so primary at
+/// - **The picture:** an alpha-only bitmap of the glyphs, filled in the color's gray at the color's alpha (so primary at
 ///   38 % stores 0.85 × 0.38), the line's top at the picture's top (its baseline `height − ascent` from the bottom),
 ///   glyph origin 0, subpixel positioning and quantisation on. Byte for byte SwiftUI's (0 of 1,168 for "Add favorites"
-///   13 pt). Core Animation tints it with the colour at full alpha; here the tint is baked into premultiplied BGRA, which
+///   13 pt). Core Animation tints it with the color at full alpha; here the tint is baked into premultiplied BGRA, which
 ///   composites the same. Core Text rounds the baseline up to a whole device pixel (the same on
 ///   macOS 26 and 27), so the ½ pt this once added didn't show at 1x but put the words a device pixel high at 2x.
 /// - **The layer:** the words' own frame (`Text`'s, the label's minus its 2 pt padding each side), anchor at its top-left,
-///   at `centre + k × (origin − centre)` with a scale `k` transform, `centre` being the button label's centre (the whole
+///   at `centre + k × (origin − centre)` with a scale `k` transform, `centre` being the button label's center (the whole
 ///   box), linear filters, not opaque.
 ///
 /// Measured against SwiftUI's bouncy `Text`: 1 px of 30,488 over 7 cases (13/11 pt, 38/60/100 %, secondary)
@@ -36,7 +36,7 @@ final class RestScaledWords {
   }
 
   /// `text` at `size` pt (system font) in `color`, in the words' own `frame` (the parent layer's coordinates), scaled
-  /// at rest about `centre` (the button label's centre, same coordinates). `animation`: the curve a move to a new place
+  /// at rest about `centre` (the button label's center, same coordinates). `animation`: the curve a move to a new place
   /// runs on (the top bar's pill moving its words with a shell change); nil: there at once.
   func update(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, frame: CGRect, centre: CGPoint,
               appearance: NSAppearance, scale: CGFloat, animation: Animation? = nil) {
@@ -62,7 +62,7 @@ final class RestScaledWords {
     LayerMotion.set(layer, frame: CGRect(origin: position, size: frame.size), animation: animation)
   }
 
-  /// SwiftUI's mask (above), tinted: premultiplied BGRA, the colour at full alpha times the mask.
+  /// SwiftUI's mask (above), tinted: premultiplied BGRA, the color at full alpha times the mask.
   static func picture(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: CGColor, box: CGSize, scale: CGFloat) -> CGImage? {
     let width = Int((box.width * scale).rounded()), height = Int((box.height * scale).rounded())
     guard width > 0, height > 0,

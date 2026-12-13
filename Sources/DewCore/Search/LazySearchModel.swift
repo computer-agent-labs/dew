@@ -678,7 +678,7 @@ public final class LazySearchModel {
   /// address follows; a host gets its "/" ("news.y" → "news.ycombinator.com/"); the last piece of a path, a query or a
   /// fragment completes as it is, with no "/" after a file name or inside a query.
   /// A page row's completion keeps that row highlighted for the text it filled in (when it's still listed), so its next
-  /// grey piece shows at once and Tab, Tab goes folder by folder; the next text change puts the highlight back on the
+  /// gray piece shows at once and Tab, Tab goes folder by folder; the next text change puts the highlight back on the
   /// first row.
   public func acceptGhostCompletion() {
     let (typed, completion) = ghostText
@@ -1730,7 +1730,7 @@ extension LazySearchModel {
   /// - what's typed is a mode's keyword ("yt", "agents", "ask") → that mode;
   /// - the highlighted row goes somewhere (`tabMode(for:)`) → there;
   /// - an empty bar → every command (⌘K's list).
-  /// Otherwise (false) the field completes what's typed: the grey completion (a website's address, a search suggestion),
+  /// Otherwise (false) the field completes what's typed: the gray completion (a website's address, a search suggestion),
   /// else the next row. Tab only ever acts on the highlighted row: another row's Site Search further down never takes
   /// it, so Tab still completes a typed address.
   /// Where Tab goes from a row, nil when nowhere: a mode row opens its mode; an agent's row, its reply scope ("Claude
@@ -1761,8 +1761,8 @@ extension LazySearchModel {
   /// shows on its own row, else on the highlighted one (a second site of a name has no row of its own), else on the first
   /// row that draws a tab key (a passage or History row doesn't).
   public var tabTarget: (index: Int, mode: LazySearchMode)? {
-    // One letter with a grey completion: Tab takes the completion ("w" → wikipedia.org), as it always has.
-    // A highlighted prefix suggestion also owns Tab so pressing ⇥ fills the grey suffix instead of entering a keyword mode.
+    // One letter with a gray completion: Tab takes the completion ("w" → wikipedia.org), as it always has.
+    // A highlighted prefix suggestion also owns Tab so pressing ⇥ fills the gray suffix instead of entering a keyword mode.
     if completesOneLetter || completesHighlightedSuggestion { return nil }
     func keywordTarget(_ mode: LazySearchMode) -> (index: Int, mode: LazySearchMode)? {
       func drawsTabKey(_ option: LazySearchOption) -> Bool { option.style != .passage && option.style != .history }
@@ -1781,7 +1781,7 @@ extension LazySearchModel {
     }
     // A keyword of the shipped list ("ebay", "nyt"): only when Tab has nothing to complete, so a word that's also a
     // site's keyword never takes completing an address away.
-    // A visited web app's name ("slack"): yields to a non-app website's grey completion ("slackware.org"), never to a
+    // A visited web app's name ("slack"): yields to a non-app website's gray completion ("slackware.org"), never to a
     // search suggestion ("slack download") when Search is highlighted (e.g. while already on Slack or with a Slack favorite).
     if let mode = keyword {
       if Self.isAppMode(mode), case .filter(.app(let id, _)) = mode {
@@ -1804,14 +1804,14 @@ extension LazySearchModel {
   }
 
   /// A Site Search of the shipped list (`SiteSearch+Bundled`) or learned from history, not one of the first few or yours:
-  /// its keyword (often a word: "docs", "nature") gives way to the highlighted row and to the grey completion.
+  /// its keyword (often a word: "docs", "nature") gives way to the highlighted row and to the gray completion.
   static func isListedSite(_ mode: LazySearchMode) -> Bool {
     if case .site(let site) = mode { return site.category != nil }
     return false
   }
 
   /// A visited web app's scope opened by its name ("slack" ⇥): gives way to the highlighted row's own Tab target or to
-  /// a non-app website's grey completion, never to a plain Search row.
+  /// a non-app website's gray completion, never to a plain Search row.
   static func isAppMode(_ mode: LazySearchMode) -> Bool {
     if case .filter(.app) = mode { return true }
     return false
@@ -1820,15 +1820,15 @@ extension LazySearchModel {
   /// One letter with a completion: Tab takes the completion, even when the letter is a keyword of yours.
   private var completesOneLetter: Bool { text.count == 1 && completesAddress }
 
-  /// A highlighted prefix search suggestion shows a grey suffix: Tab fills that suggestion into the field rather than
+  /// A highlighted prefix search suggestion shows a gray suffix: Tab fills that suggestion into the field rather than
   /// opening a keyword mode ("agents" + ↓ onto "agents near me" + ⇥).
   private var completesHighlightedSuggestion: Bool {
     selectedOption?.isSearchSuggestion == true && !ghostText.completion.isEmpty
   }
 
-  /// Tab has an address to complete: grey text after what's typed, or the field's inline completion while Go to is
+  /// Tab has an address to complete: gray text after what's typed, or the field's inline completion while Go to is
   /// highlighted. That completion is written into the field and Go to's address is the completion itself, so nothing
-  /// is grey after it: a keyword typed under it ("slack" completing to slackware.org) took Tab from the field.
+  /// is gray after it: a keyword typed under it ("slack" completing to slackware.org) took Tab from the field.
   private var completesAddress: Bool {
     if !ghostText.completion.isEmpty { return true }
     guard isGoToHighlighted, let suggestion = currentAutocompleteSuggestion else { return false }
@@ -1836,7 +1836,7 @@ extension LazySearchModel {
   }
 
   /// The mode what's typed names outright ("yt", "agents", "/"), outside any mode: Tab opens it whatever is highlighted
-  /// (except when a highlighted prefix suggestion owns Tab to fill its grey suffix).
+  /// (except when a highlighted prefix suggestion owns Tab to fill its gray suffix).
   private var keywordMode: LazySearchMode? {
     let typed = text.trimmingCharacters(in: .whitespaces)
     guard !completesOneLetter, !completesHighlightedSuggestion, filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty else { return nil }
@@ -1984,7 +1984,7 @@ extension LazySearchModel {
       siteSearch = site
       env.hints.signal(.siteSearchUsed)
       clearSearchSuggestions()
-      // (The previous text's grey completion would be searched on the site otherwise.)
+      // (The previous text's gray completion would be searched on the site otherwise.)
       currentAutocompleteSuggestion = nil
       text = ""
       textRevision += 1
@@ -2160,7 +2160,7 @@ public struct SiteSearch: Equatable, Hashable, Sendable {
 
   /// Built-in keywords: the first few (common sites, and the engines Dew already knows), then the search
   /// engines and the popular sites with a search of their own, hand-picked (`SiteSearch+Bundled`).
-  /// Two letters or more, so a one-letter Tab still accepts the grey completion ("w" → wikipedia.org). Settings'
+  /// Two letters or more, so a one-letter Tab still accepts the gray completion ("w" → wikipedia.org). Settings'
   /// `siteSearchShortcuts` (keyword → address with `[searchTerms]` or `%s`) adds to and overrides them. Only Tab enters
   /// Site Search: a space after "yt" stays typing ("yt music" is a search).
   public static let builtIn: [SiteSearch] = first + bundled(taken: Set(first.map(\.keyword)))

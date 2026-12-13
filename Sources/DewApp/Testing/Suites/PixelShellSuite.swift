@@ -322,7 +322,7 @@ enum PixelShell {
 
   /// Every backdrop layer in `window` (its glass's), with what decides what a capture shows of it: to tell two runs'
   /// glass apart in the log (the mini-window's glass captures differently). Also what reaches RenderBox
-  /// for a 33-stop gradient fill (the New Page's): its call, centre/points, radius, flags and the stops' colours as
+  /// for a 33-stop gradient fill (the New Page's): its call, centre/points, radius, flags and the stops' colors as
   /// Float bits, and the display list's transforms around it. Hooks RBFill / RBDisplayList once per run; lines go to
   /// `renderBoxLines`.
   nonisolated(unsafe) static var renderBoxLines: [String] = []
@@ -439,7 +439,7 @@ enum PixelShell {
             + "(\(window.screen?.colorSpace?.cgColorSpace?.name.map { $0 as String } ?? "unnamed"))")
     ctx.attach(png, name: "rb-backdrop-\(E2EContext.slug(what)).png")
     // What Core Animation does with the layer's and its sublayers' pixels: every key that could change how they're
-    // matched into the display's colour space or filtered.
+    // matched into the display's color space or filtered.
     let keys = ["contentsDither", "contentsFormat", "contentsGravity", "contentsScale", "isOpaque", "opaque", "drawsAsynchronously",
                 "wantsExtendedDynamicRangeContent", "allowsEdgeAntialiasing", "edgeAntialiasingMask", "minificationFilter",
                 "magnificationFilter", "shouldRasterize", "allowsGroupOpacity", "colorspace", "contentsMultiplyColor",
@@ -654,7 +654,7 @@ enum PixelShell {
     return walk(root)
   }
 
-  /// Every RenderBox / gradient layer in `window` with its frame in the window, scale, colour mode and pixel format,
+  /// Every RenderBox / gradient layer in `window` with its frame in the window, scale, color mode and pixel format,
   /// and the layers drawn after it that overlap it (to tell where the New Page gradient is drawn and what is over
   /// it).
   static func logGradientLayers(_ ctx: E2EContext, _ window: NSWindow, _ what: String) {
@@ -761,7 +761,7 @@ enum PixelShell {
     let w = window ?? r.w
     for look in looks {
       // Key and in front, unless the state is the window not being key (a stray system window can take the focus on a
-      // test Mac: a Peek was once captured with its window not key, greyed).
+      // test Mac: a Peek was once captured with its window not key, grayed).
       if key { try? await r.ctx.env.ensureForeground(w) }
       let scheme: ColorSchemeSetting = look == .light ? .light : look == .dark ? .dark : .magic
       if r.app.colorScheme != scheme { r.app.colorScheme = scheme }
@@ -1050,7 +1050,7 @@ enum PixelShell {
       live.isFinding = false
       await ctx.sleep(0.4)
       // No count kept from the last search (the app once kept "1 of 3" past a close by `isFinding` and never searched
-      // the new query: a behaviour, not a look).
+      // the new query: a behavior, not a look).
       live.findResult = nil
       live.findQuery = "qzxjv"
       live.isFinding = true
@@ -1122,7 +1122,7 @@ enum PixelShell {
       for label in labels(mini.contentView?.superview ?? NSView()) where label.stringValue == "Tab 7" {
         ctx.log("mini title label \(type(of: label)) alpha \(label.alphaValue) layer \(label.layer?.opacity ?? -1) ink alpha \(label.textColor?.alphaComponent ?? -1) hidden \(label.isHiddenOrHasHiddenAncestor)")
       }
-      // The title's ink on hover: it eases from 80 % to full (its colour under the hover's animation); 50 ms in, part
+      // The title's ink on hover: it eases from 80 % to full (its color under the hover's animation); 50 ms in, part
       // way, then settled.
       if let area = E2EViewFrames.frame("miniWindow.titleArea", in: mini) {
         await snap(r, "mini-window", "title-rest", looks: [.light], window: mini)

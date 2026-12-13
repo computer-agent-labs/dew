@@ -170,7 +170,7 @@ enum EngineWiring {
     engineOptions.keychainNames = SafeStorage.names(bundleIdentifier: Bundle.main.bundleIdentifier)
     engineOptions.mainFrameFullRate = refreshRate.pagesAtFullRate
     // Sites' notifications through macOS (as above): on an engine with patch 0038 Chromium posts them through
-    // UNUserNotificationCenter and shares the centre's delegate with Dew's own (`AgentNotifications`).
+    // UNUserNotificationCenter and shares the center's delegate with Dew's own (`AgentNotifications`).
     engineOptions.systemNotifications = !options.isDevOrTestLaunch || options.passthroughSwitches["system-notifications"] != nil
     DewEngineBootstrap.notificationCenterDelegate = AgentNotifications.shared
     // Dew's own passkeys (patch 0067): the password manager installs the store (`PasswordsSystem.installPasskeyStore`);

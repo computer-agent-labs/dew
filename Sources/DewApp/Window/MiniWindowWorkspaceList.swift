@@ -132,7 +132,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
     let size = WorkspaceListMetrics.contentSize
     let hosting = makeListView(tab: tab, session: session)
     // Unclipped: the list's background reaches past its bounds to paint the popover's arrow and edges in the theme's
-    // colour (`popoverFill`; `TopBarPopoverController` too).
+    // color (`popoverFill`; `TopBarPopoverController` too).
     let container = NSView(frame: NSRect(origin: .zero, size: size))
     for view in [container, hosting] as [NSView] {
       view.wantsLayer = true

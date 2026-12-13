@@ -16,13 +16,13 @@ import QuartzCore
 /// picture's own (`PreviewWindow`, drawn from its top left at the scale).
 @MainActor
 final class SetupLookThumbnail: SetupDecor {
-  /// Magic's tint when there's no page colour to take (the setup, Settings): a violet.
+  /// Magic's tint when there's no page color to take (the setup, Settings): a violet.
   static let defaultMagicTint = NSColor(srgbRed: 0.36, green: 0.13, blue: 1.0, alpha: 1)
 
   private let app: AppState
   let look: ColorSchemeSetting
   var spec: SetupPreviewSpec { didSet { if spec != oldValue { needsLayout = true } } }
-  /// Magic's tint (the page's colour).
+  /// Magic's tint (the page's color).
   var magicTint: NSColor { didSet { needsLayout = true } }
   /// The picture's width (the setup's tiles: 130 pt); the height and the app's scale follow.
   let width: CGFloat
@@ -32,7 +32,7 @@ final class SetupLookThumbnail: SetupDecor {
   /// The Custom theme as `observation` last read it (layout draws this, never the palette).
   private var customTheme: CustomTheme
 
-  /// `customTheme`: Custom's colours to show instead of the person's own (Dew Agent's card shows a change's before and
+  /// `customTheme`: Custom's colors to show instead of the person's own (Dew Agent's card shows a change's before and
   /// after); the picture then doesn't follow the palette.
   init(app: AppState, look: ColorSchemeSetting, spec: SetupPreviewSpec, magicTint: NSColor, width: CGFloat = 130,
        customTheme fixed: CustomTheme? = nil) {

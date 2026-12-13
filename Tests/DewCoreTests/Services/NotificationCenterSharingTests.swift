@@ -1,7 +1,7 @@
 import DewCore
 import XCTest
 
-/// Dew's notification centre delegate shares the centre with Chromium's (patch 0038): who gets a response, and which of
+/// Dew's notification center delegate shares the center with Chromium's (patch 0038): who gets a response, and which of
 /// Chromium's delegates is current while its notification service restarts.
 final class NotificationCenterSharingTests: XCTestCase {
   func testResponsesGoToWhoeverPostedTheNotification() {

@@ -487,7 +487,7 @@ extension UISuites {
     for placement in [SidebarPlacement.top, .bottom] {
       for dark in [false, true] where !dark || PixelScreen.wantsTwoX {
         let theme = dark ? "dark" : "light"
-        s.test("sidebar at the top and bottom, review 14 direct neighbour release at \(placement) (\(theme))",
+        s.test("sidebar at the top and bottom, review 14 direct neighbor release at \(placement) (\(theme))",
                timeout: 60, requires: requires) { ctx in
           let names = ["b", "c", "source", "stay", "keep"] + (1...45).map { "more \($0)" }
           let t = try await self.topStrip(ctx, tree: names.map { ($0, []) }, folder: ["source", "stay"], inPlace: true)
@@ -614,7 +614,7 @@ extension UISuites {
           let button = try ctx.unwrap(offer.frame(for: .subpage), "Subpage")
           let end = space.convert(r.at(button), to: nil)
           try ctx.require(app.sidebar.dropFrames.sideCard?.contains(CGPoint(x: end.x, y: content.bounds.height - end.y)) == true,
-                          "Subpage's centre is over the open Side card", "button \(end), Side \(String(describing: app.sidebar.dropFrames.sideCard))")
+                          "Subpage's center is over the open Side card", "button \(end), Side \(String(describing: app.sidebar.dropFrames.sideCard))")
           try ctx.require(offer.anchor.contains(diagonal), "the (6, 16) diagonal sample is still inside B")
           mouse.move(to: space.convert(diagonal, to: nil))
           try await ctx.waitUntil("the drag samples 6 pt right and 16 pt in", timeout: 2) {
@@ -895,9 +895,9 @@ extension UISuites {
   @MainActor
   private func addStripOwnerChoiceTests(_ s: E2ESuite, requires: Set<E2ERequirement>) {
     for placement in [SidebarPlacement.top, .bottom] {
-      let holds = [("pill", "left quarter"), ("title", "title"), ("drawer", "favicon"), ("drawer", "centre"), ("All Pages", "right end")]
+      let holds = [("pill", "left quarter"), ("title", "title"), ("drawer", "favicon"), ("drawer", "center"), ("All Pages", "right end")]
       for (origin, hold) in holds {
-        let checksPlate = placement == .top && hold == "centre"
+        let checksPlate = placement == .top && hold == "center"
         for dark in [false, true] where !dark || (PixelScreen.wantsTwoX && (checksPlate || hold == "left quarter")) {
           let theme = dark ? "dark" : "light"
           s.test("sidebar at the top and bottom, copy 24 chooser from \(origin) at \(hold) at \(placement) (\(theme))",

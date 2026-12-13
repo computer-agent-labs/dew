@@ -91,7 +91,7 @@ public enum DragEdgeScroll {
   /// How far under its last row a point in a part is still on that row. Scrolled to its end, a part can show a fraction
   /// of a point more than its rows (the Side section: 260 pt in view of a 259.6 pt part), so the point half a point
   /// inside its bottom edge (`dragHitY`, a page held in the bottom zone) fell under the last row, on no row: the slot
-  /// went, and the list, at its end, never tracked the still pointer again, so a release cancelled the drop. Real room
+  /// went, and the list, at its end, never tracked the still pointer again, so a release canceled the drop. Real room
   /// under a short list's rows stays room.
   public static let rowsEndSlack: CGFloat = 1
 

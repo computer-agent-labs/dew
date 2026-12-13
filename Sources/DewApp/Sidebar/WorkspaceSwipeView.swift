@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The column between workspaces, as desktop Spaces: the current column is the real one (`live`: the sidebar puts the
-/// column's views, favorites to the list, in it; its table never laid out again while it moves); the neighbours (two each
+/// column's views, favorites to the list, in it; its table never laid out again while it moves); the neighbors (two each
 /// way) are live, read-only previews (`WorkspaceColumnPreview`) that wait just outside the column, laid out and drawn,
 /// clipped away. Each waits in a `Slot` over the column, moved aside by its layer only (AppKit never draws a view it
 /// counts as outside its ancestors).
@@ -18,11 +18,11 @@ final class WorkspaceSwipeView: NSView {
   private let app: AppState
   /// The real column: the sidebar adds the column's views here, in this view's coordinates.
   let live = LiveColumn()
-  /// Clips the waiting neighbours away (they sit at ± one column and more).
+  /// Clips the waiting neighbors away (they sit at ± one column and more).
   private let viewport = Viewport()
-  /// Carries the neighbours across with the fingers.
+  /// Carries the neighbors across with the fingers.
   private let strip = Flipped()
-  /// The neighbours' previews, by workspace, at their offset from the current one (−2…2; 0 is the current workspace's,
+  /// The neighbors' previews, by workspace, at their offset from the current one (−2…2; 0 is the current workspace's,
   /// hidden behind the real column unless it stands in for it, `cover`).
   private var previews: [UUID: WorkspaceColumnPreview] = [:]
   private var offsets: [UUID: Int] = [:]
@@ -52,7 +52,7 @@ final class WorkspaceSwipeView: NSView {
   private var displayLink: CADisplayLink?
   private var observation: StateObservation?
   private var scheme: ColorScheme?
-  /// The neighbours that should be waiting (`neighbours`), kept by `sync` from the observation: `layout()` places the
+  /// The neighbors that should be waiting (`neighbours`), kept by `sync` from the observation: `layout()` places the
   /// previews from these only.
   private var wanted: [Int: Workspace] = [:]
   var isCompositing: Bool { layer?.masksToBounds == true }
@@ -81,7 +81,7 @@ final class WorkspaceSwipeView: NSView {
     strip.wantsLayer = true
     strip.clipsToBounds = false
     viewport.addSubview(strip)
-    // The neighbours follow the current workspace and the list; the previews take a new look (light / dark) at once.
+    // The neighbors follow the current workspace and the list; the previews take a new look (light / dark) at once.
     wanted = neighbours
     observation = StateObservation(read: { [weak self] in
       guard let self else { return }
@@ -179,7 +179,7 @@ final class WorkspaceSwipeView: NSView {
     }
   }
 
-  /// Each neighbour at its offset (at ± one column the swipe brings it in); the ones no longer needed go, the missing ones
+  /// Each neighbor at its offset (at ± one column the swipe brings it in); the ones no longer needed go, the missing ones
   /// are built at idle.
   private func placePreviews() {
     let wanted = self.wanted
@@ -209,7 +209,7 @@ final class WorkspaceSwipeView: NSView {
     DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
   }
 
-  /// One missing neighbour, nearest first; then the next on a later turn.
+  /// One missing neighbor, nearest first; then the next on a later turn.
   private func warmOne() {
     guard !bounds.isEmpty, window != nil else { return }
     guard swipe?.isActive != true, canWarm else { scheduleWarmup(); return }
@@ -329,7 +329,7 @@ final class WorkspaceSwipeView: NSView {
   }
 
   /// Test only: builds the preview `k` columns from the current one again, now, as warm-up does (`build`), and gives it
-  /// `size`: a preview built during a live resize, at a height on the way. False without a neighbour there.
+  /// `size`: a preview built during a live resize, at a height on the way. False without a neighbor there.
   @discardableResult
   func debugBuildPreview(at k: Int, size: CGSize) -> Bool {
     guard let workspace = wanted[k] else { return false }
@@ -348,7 +348,7 @@ final class WorkspaceSwipeView: NSView {
     return preview.rowKindsForTesting
   }
 
-  /// The UI regression rejects a blank neighbour: the next one's preview has drawn something (test only: it renders it).
+  /// The UI regression rejects a blank neighbor: the next one's preview has drawn something (test only: it renders it).
   var nextPreviewHasInk: Bool {
     guard let id = offsets.first(where: { $0.value == 1 })?.key, let previewHost = previews[id],
           let rep = previewHost.bitmapImageRepForCachingDisplay(in: previewHost.bounds) else { return false }
@@ -373,18 +373,18 @@ final class WorkspaceSwipeView: NSView {
     warmup?.cancel()
     catchUpPreviewSize()
     layoutSubtreeIfNeeded()
-    // The neighbours as of now: a swipe caught on its way switches workspace and begins again in the same turn, before
-    // the observation (`sync`) has caught up, which placed the old workspace's neighbours (Home where Reading belonged).
+    // The neighbors as of now: a swipe caught on its way switches workspace and begins again in the same turn, before
+    // the observation (`sync`) has caught up, which placed the old workspace's neighbors (Home where Reading belonged).
     wanted = neighbours
     placePreviews()
-    // The previews the swipe can bring on screen (every neighbour, and a landed one standing in) read what they show now
+    // The previews the swipe can bring on screen (every neighbor, and a landed one standing in) read what they show now
     // and observe while it runs (their draw-only rows wait off screen without observing), laid out before the first
     // frame moves.
     for (id, preview) in previews where offsets[id] != 0 || cover?.id == id {
       preview.rowsLive = true
       preview.layoutSubtreeIfNeeded()
     }
-    // A neighbour not built yet (a swipe right after a switch) is built once the fingers head its way, once (never per
+    // A neighbor not built yet (a swipe right after a switch) is built once the fingers head its way, once (never per
     // packet), so a swipe the other way never pays for it.
     pending = [-1: previous, 1: next].compactMapValues { workspace in
       workspace.flatMap { previews[$0.id] == nil ? $0 : nil }
@@ -405,7 +405,7 @@ final class WorkspaceSwipeView: NSView {
     displayLink = link
   }
 
-  /// Neighbours this swipe still lacks, by side.
+  /// Neighbors this swipe still lacks, by side.
   private var pending: [Int: Workspace] = [:]
 
   func move(to x: CGFloat) {
@@ -449,7 +449,7 @@ final class WorkspaceSwipeView: NSView {
     preview.leftInSwipe = true
   }
 
-  /// Landed: the neighbour's preview stays where the fingers left it, filling the column, while the real column (now one
+  /// Landed: the neighbor's preview stays where the fingers left it, filling the column, while the real column (now one
   /// column off to the side, clipped away, still drawing) switches to that workspace out of sight.
   func land(previous: Bool) {
     handingOff = true
@@ -471,7 +471,7 @@ final class WorkspaceSwipeView: NSView {
     CATransaction.commit()
   }
 
-  /// The real column shows again (one transaction); the stand-in waits as a neighbour if it's one now (parked out of sight
+  /// The real column shows again (one transaction); the stand-in waits as a neighbor if it's one now (parked out of sight
   /// if it's the current one's), or goes.
   func uncover(_ id: UUID) {
     guard let cover, cover.id == id else { return }
@@ -515,13 +515,13 @@ final class WorkspaceSwipeView: NSView {
     CATransaction.commit()
     handingOff = false
     pending = [:]
-    // As in `begin`: a landing switched workspace this turn; the old neighbours flashed for a few frames before.
+    // As in `begin`: a landing switched workspace this turn; the old neighbors flashed for a few frames before.
     wanted = neighbours
     placePreviews()
     // Off screen again: their rows keep what they drew and stop observing, but a landed one standing in.
     for (id, preview) in previews where cover?.id != id { preview.rowsLive = false }
     // The missing one (the far one ahead) is built once things are quiet: not during the hand-over, and a quick next swipe
-    // finds its neighbours already waiting.
+    // finds its neighbors already waiting.
     if offsets.contains(where: { previews[$0.key] == nil }) { scheduleWarmup(after: 0.25) }
   }
 
@@ -529,7 +529,7 @@ final class WorkspaceSwipeView: NSView {
   private func place(_ preview: WorkspaceColumnPreview, at k: Int) {
     guard let slot = preview.superview as? Slot else { return }
     // A deferred preview still pays for all its rows if its AppKit frame follows the divider.
-    // Keep its old frame too, parked far enough away that even the wider neighbour stays offscreen.
+    // Keep its old frame too, parked far enough away that even the wider neighbor stays offscreen.
     let held = (window as? MainWindow)?.isResizingDivider == true && swipe?.isActive != true && cover == nil
     slot.frame = held ? CGRect(origin: .zero, size: preview.size) : strip.bounds
     preview.frame = slot.bounds
@@ -539,7 +539,7 @@ final class WorkspaceSwipeView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? {
     if swipe?.isActive == true, bounds.contains(convert(point, from: superview)) { return self }
     let hit = super.hitTest(point)
-    // The waiting neighbours never take the pointer.
+    // The waiting neighbors never take the pointer.
     if let hit, hit === viewport || hit.isDescendant(of: viewport) { return nil }
     return hit
   }
@@ -561,7 +561,7 @@ final class WorkspaceSwipeView: NSView {
     }
   }
 
-  /// Clips the neighbours away and never takes the pointer.
+  /// Clips the neighbors away and never takes the pointer.
   final class Viewport: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -809,7 +809,7 @@ final class WorkspaceColumnPreview: NSView {
 
   private var shown = Shown()
 
-  /// The rows again (its height, or the colour scheme).
+  /// The rows again (its height, or the color scheme).
   func refresh() { rebuild(nil) }
 
   /// The rows from `given`, what its observation just read (its pages changed), or read again.
@@ -945,7 +945,7 @@ final class WorkspaceColumnPreview: NSView {
     guard workspace != nil else { return }
     let width = bounds.width
     var y: CGFloat = 0
-    // The favorites, 23 pt above the title (the row on: no tile to centre on).
+    // The favorites, 23 pt above the title (the row on: no tile to center on).
     if let favorites {
       let h = favorites.height(width: width)
       favorites.frame = CGRect(x: 0, y: y, width: width, height: h)
@@ -1204,7 +1204,7 @@ final class WorkspaceColumnPreview: NSView {
         let inkMid = WorkspaceRowTitle.inkMiddle(drawn)
         let top = WorkspaceRowTitle.iconBoxTop(drawn, inkMid: inkMid, on: line)
         var place = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: top)
-        // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
+        // A symbol: its own frame centered in the column (`SidebarIconView(ignoreSizeForIcons:)`).
         if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
         icon.frame = place
       }
@@ -1326,7 +1326,7 @@ final class WorkspaceColumnPreview: NSView {
       // buttons. Its edges on whole window pixels: at 1x the half point rounds to nothing and the
       // preview shows no line (unrounded it drew a faint line over two pixel rows), at 2x one pixel.
       var start = Metrics.tabContentInset - 7 + 7
-      // With pinned pages above it, the pin first (`PinLineMark`: 11 pt medium, primary at 65 %, centred in a favicon's
+      // With pinned pages above it, the pin first (`PinLineMark`: 11 pt medium, primary at 65 %, centered in a favicon's
       // box 7 pt in), the line 6 pt after it.
       pin.isHidden = !info.pagesAbove
       if info.pagesAbove,

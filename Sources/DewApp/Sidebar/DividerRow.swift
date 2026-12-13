@@ -47,7 +47,7 @@ final class DividerRow: NSView {
   private weak var keptRenameOf: PageDivider?
   private var keptRenameText: String?
   private var observation: StateObservation?
-  /// The card's colours (a divider on a folder's card), kept from its own observation.
+  /// The card's colors (a divider on a folder's card), kept from its own observation.
   private var cardColors = CardSlice.CardColors()
   private var cardWatch: StateObservation?
   private var shownName: String?

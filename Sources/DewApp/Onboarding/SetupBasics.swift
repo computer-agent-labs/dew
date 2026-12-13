@@ -15,7 +15,7 @@ enum PreviewAdPage {
   static let inflate = 0.8, pop = 0.06, spray = 0.42
   /// This setup's first pop has played: a later visit shows the clean page (reset by each new setup).
   @MainActor static var popped = false
-  /// The post's first paragraphs (a real-looking page, not grey bars).
+  /// The post's first paragraphs (a real-looking page, not gray bars).
   static let copy = [
     "Crisp, flaky pastry and a just-set custard, scorched in spots: the tart every Lisbon café sells by the dozen. "
       + "You need a very hot oven, a little patience, and a muffin tin.",
@@ -68,7 +68,7 @@ enum SetupRowDetail {
 
 // MARK: - The parts (SetupBasicsPages.swift's)
 
-/// A group's name over its choices (`SetupSectionLabel`): 12 pt medium grey, 8 pt under it.
+/// A group's name over its choices (`SetupSectionLabel`): 12 pt medium gray, 8 pt under it.
 @MainActor
 final class SetupSectionLabel: SetupDecor {
   private let label: NSTextField
@@ -140,7 +140,7 @@ final class SetupWideTile: SetupButton {
 }
 
 /// A setting across the column (`SetupSettingRow`): its icon in a 24 pt box, its name (13.5 pt semibold), over a line
-/// (11.5 pt grey, one line) when it has one, then a switch, or the picked value (13 pt grey, one line) 8 pt before a
+/// (11.5 pt gray, one line) when it has one, then a switch, or the picked value (13 pt gray, one line) 8 pt before a
 /// chevron in a faint circle when a click opens its choices; 12 pt in, 11 apart, 48 tall, on a choice's card. The whole
 /// row flips the switch or opens them.
 @MainActor
@@ -245,7 +245,7 @@ final class SetupSettingRow: SetupButton {
     titleLabel.textColor = .labelColor
     detailLabel.textColor = .secondaryLabelColor
     let ts = SetupText.size(titleLabel), ds = SetupText.size(detailLabel)
-    // No line under the name: the name alone, centred.
+    // No line under the name: the name alone, centered.
     let hasDetail = !state.detail.isEmpty
     detailLabel.isHidden = !hasDetail
     let top = hasDetail ? (bounds.height - (ts.height + 1 + ds.height)) / 2 : (bounds.height - ts.height) / 2
@@ -376,7 +376,7 @@ final class SearchColumn: SetupPageColumn {
 
 /// AI, your call (SetupBasicsPages.swift's `AIColumn`): the one switch
 /// Settings › AI has above every feature's, then "What it does" 20 pt under it and Settings' groups as 44 pt rows 8 apart
-/// (a 15 pt medium grey symbol in a 24 pt box, its name 13.5 pt semibold over its line 11.5 pt grey, 11 apart, 12 pt in,
+/// (a 15 pt medium gray symbol in a 24 pt box, its name 13.5 pt semibold over its line 11.5 pt gray, 11 apart, 12 pt in,
 /// on a choice's card), dimmed to 45 % while AI is off (ease-in-out 0.2 s at the app's length, a raw `.animation`, so
 /// not gated).
 @MainActor
@@ -600,7 +600,7 @@ final class BrowsingColumn: SetupPageColumn {
 }
 
 /// A shortcut mode's card on Browse in peace: its name (13.5 pt semibold) over a new page's keys as keycaps with "New
-/// page" (11.5 pt grey, 3 pt after them); 10 pt in, 6 apart, on a choice's card (12 pt corners), the picked one with its
+/// page" (11.5 pt gray, 3 pt after them); 10 pt in, 6 apart, on a choice's card (12 pt corners), the picked one with its
 /// check (16 pt, 8 pt in).
 @MainActor
 final class SetupShortcutCard: SetupButton {
@@ -782,7 +782,7 @@ final class SetupGlassMenu: NSView {
 
   private func pick(_ index: Int) { picked(choices[index].pick) }
 
-  /// A row: its icon (Dew's logo, or the choice's, in 18 pt), its name (13 pt medium) over its subtitle (11 pt grey), the
+  /// A row: its icon (Dew's logo, or the choice's, in 18 pt), its name (13 pt medium) over its subtitle (11 pt gray), the
   /// tick (11 pt bold, the accent) when it's the current one; 9 pt in, 32 tall (40 with a subtitle), lit at primary 8 %.
   @MainActor
   final class Row: SetupButton {
@@ -1030,7 +1030,7 @@ final class SetupAppIconTile: SetupButton {
 // MARK: - Look: Personal
 
 /// Personal's tile on Pick your look (SetupPages.swift's `LookColumn.personalTile`): the app small in the Custom theme's
-/// colours, its name with the tick when it's the one, a line under it, and a chevron, as it opens the picker; 310 × 89,
+/// colors, its name with the tick when it's the one, a line under it, and a chevron, as it opens the picker; 310 × 89,
 /// 10 pt in, 14 apart, on a choice's card.
 @MainActor
 final class SetupPersonalTile: SetupButton {
@@ -1097,7 +1097,7 @@ final class SetupPersonalTile: SetupButton {
 }
 
 /// Personal picked (SetupPages.swift's `PersonalLookColumn`): the theme picker in the column on its own glass, scaled to
-/// fit the room, the app on the right in the colours as they
+/// fit the room, the app on the right in the colors as they
 /// change; Continue, and See the other looks back to the tiles.
 @MainActor
 final class PersonalLookColumn: SetupBox, SetupLeavable {

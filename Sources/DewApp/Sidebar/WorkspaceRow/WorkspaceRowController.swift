@@ -221,7 +221,7 @@ final class WorkspaceRowController {
         MainActor.assumeIsolated { self?.menuEnded() }
       },
     ]
-    // Any window covered or uncovered, minimised, closing or made key (the windows' order changed): the window under the
+    // Any window covered or uncovered, minimized, closing or made key (the windows' order changed): the window under the
     // pointer is asked for again on the next sample (`uncovered`).
     for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification,
                  NSWindow.didBecomeKeyNotification] {
@@ -467,7 +467,7 @@ final class WorkspaceRowController {
   /// the row's poll (the window server can take milliseconds to answer, and the pointer moves at 120 Hz), as the page
   /// list's rows do (`TabListController.uncoveredTab`). A window coming over the row ends the tile's hover by the next
   /// ask, about 0.1 s later plus one tick of the row's poll (a hovered tile means the row is out, so the poll runs and
-  /// asks again once the answer is 0.1 s old); a window covered, minimised, closed or made key forgets the answer at once
+  /// asks again once the answer is 0.1 s old); a window covered, minimized, closed or made key forgets the answer at once
   /// (`forgetCover`).
   @ObservationIgnored private var uncovered: (tile: UUID, at: CFTimeInterval)?
   private static let coverReuse: CFTimeInterval = 0.1
@@ -995,7 +995,7 @@ final class WorkspaceRowController {
   }
 
   /// A sideways gesture on the sidebar while a swipe settles: caught where the last frame drew it, and if it was on its
-  /// way to a neighbour it switches there now, with the column staying put on screen, so a swipe back returns and a
+  /// way to a neighbor it switches there now, with the column staying put on screen, so a swipe back returns and a
   /// flick on goes one further (quick swipes keep going, one workspace each). `fingersAt`: the gesture's packet time,
   /// which the fingers' speed is measured from (the display's clock can be ahead of packets queued behind a switch).
   private func catchSwipe(fingersAt: TimeInterval) {
@@ -1159,14 +1159,14 @@ final class WorkspaceRowController {
     swipeOrigin = app.library.workspaceSwitchCount
   }
 
-  /// A neighbour the swipe may still land on: no workspace switch since it began (a key or a click that switched
-  /// meanwhile wins), and the neighbour still has a tile here (it may have been closed or archived meanwhile).
+  /// A neighbor the swipe may still land on: no workspace switch since it began (a key or a click that switched
+  /// meanwhile wins), and the neighbor still has a tile here (it may have been closed or archived meanwhile).
   private func landable(_ id: UUID?) -> Workspace? {
     guard let id, swipeOrigin == app.library.workspaceSwitchCount else { return nil }
     return app.library.visibleWorkspacesInThisWindow.first { $0.id == id }
   }
 
-  /// Where a settling swipe is going: a neighbour, or nowhere (settling back, or fingers still down).
+  /// Where a settling swipe is going: a neighbor, or nowhere (settling back, or fingers still down).
   private var settlingTarget: Workspace? {
     guard swipeSession != nil, let landing = tracker?.landing, landing != 0 else { return nil }
     return landable(landing < 0 ? swipeIDs.next : swipeIDs.previous)

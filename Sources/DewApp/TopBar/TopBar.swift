@@ -88,7 +88,7 @@ final class TopBar: NSView, WindowMoveHolding {
 
   /// Space between a card's leading edge and its first control (8 pt plate inset puts `<` optically 16 pt from card edge).
   static let cardInset: CGFloat = 8
-  /// Uniform gap between adjacent top bar buttons (32 pt centre to centre for 28 pt plates).
+  /// Uniform gap between adjacent top bar buttons (32 pt center to center for 28 pt plates).
   static let topBarButtonGap: CGFloat = Metrics.topBarPlateGap
   /// Equal halves of `topBarButtonGap` on each side of the page/sidebar boundary when the sidebar is on the right,
   /// keeping Side Page and the sidebar toggle at the same centre-to-centre pitch as the page buttons.
@@ -108,7 +108,7 @@ final class TopBar: NSView, WindowMoveHolding {
   /// Uniform gap between trailing top-bar controls so Copy Link, extensions, Focus, Side Page, and the right sidebar
   /// toggle all share one even 32 pt centre-to-centre pitch (`28 pt` plate + `4 pt` gap).
   static let groupGap: CGFloat = Metrics.topBarPlateGap
-  /// The stoplights on the window's frame (over a docked sidebar, the floating panel docking): the close light's centre
+  /// The stoplights on the window's frame (over a docked sidebar, the floating panel docking): the close light's center
   /// `Metrics.stoplightCenterInset` from the window's edge (19 pt to its edge on macOS 26, 20 on 15), kept fixed so
   /// `SignInAppPreview.swift:724` stays pixel-identical (design rule P4).
   static let stoplightsInset: CGFloat = Metrics.stoplightCenterInset - Metrics.stoplightSize / 2
@@ -527,7 +527,7 @@ final class TopBar: NSView, WindowMoveHolding {
     layoutFade = nil
   }
 
-  /// Its layout resolves colours in its appearance (the downloads' tint, the divider, Dew Agent's): a new one lays it out
+  /// Its layout resolves colors in its appearance (the downloads' tint, the divider, Dew Agent's): a new one lays it out
   /// again, which a root layout's forced pass (`place`) did before.
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -659,7 +659,7 @@ final class TopBar: NSView, WindowMoveHolding {
 
   private var shown = Shown()
 
-  /// The bands' ink and colour scheme (`PaneToolbarTint`; a page's load state only as its error), read by
+  /// The bands' ink and color scheme (`PaneToolbarTint`; a page's load state only as its error), read by
   /// `tintObservation` apart from `Shown`. `layout()` reads only this and `shown`.
   private struct Tints: Equatable {
     var mainInk: ToolbarInk?
@@ -699,7 +699,7 @@ final class TopBar: NSView, WindowMoveHolding {
   }
 
   /// `build()`, or the tint it last made for the same look: a page's band whose tint comes from its look
-  /// (`PaneToolbarTint(tab:palette:)`: not private, not a native page, not in a mini-window, no error, colours in) is made
+  /// (`PaneToolbarTint(tab:palette:)`: not private, not a native page, not in a mini-window, no error, colors in) is made
   /// from that look alone, so the same look makes the same tint, and its `ToolbarInk` (9 samples along a gradient) isn't
   /// worked out again at each load start and end. It reads what `PaneToolbarTint(tab:palette:)` reads to get there, so the
   /// observation is told of the same changes. Every other band (or `page` nil: none, or the frame's) is built each time.
@@ -948,7 +948,7 @@ final class TopBar: NSView, WindowMoveHolding {
 
   /// A top bar button's laid-out size (here and the floating panel's header): its whole 35 pt
   /// (`Metrics.topBarButtonMaxWidth`) by 28, the most the top bar's stacks give it, not the glyph's own 29-33 pt
-  /// (`intrinsicContentSize`, its ideal width). That is its hit area and where its glyph is centred
+  /// (`intrinsicContentSize`, its ideal width). That is its hit area and where its glyph is centered
   /// (`ui/sidebar bottom`'s "Lazy Search not squeezed").
   static func buttonSize(_ button: TopBarButton) -> CGSize {
     CGSize(width: Metrics.topBarButtonMaxWidth, height: button.intrinsicContentSize.height)
@@ -1137,17 +1137,17 @@ final class TopBar: NSView, WindowMoveHolding {
   /// Minimum readable width reserved for an extension side panel's title beside a revealed floating right sidebar.
   static let floatingSideTitleReserve: CGFloat = TitlePill.navigationWidth
 
-  /// The row's top in the bar: under the card's top (the margin, or a strip's 4 pt gap), centred in the rest of the
+  /// The row's top in the bar: under the card's top (the margin, or a strip's 4 pt gap), centered in the rest of the
   /// bar's height, the column's row then lifted (`Metrics.topBarRowLift`): 3 pt under the window's margin and 5 pt above
-  /// the band's end, the stoplights' centre 26 pt down as in macOS's unified toolbar (edge to edge, with no margin: 7 pt and 9 pt). With a
-  /// strip the slim row stays centred in its 36 pt band, 3 pt above and below.
+  /// the band's end, the stoplights' center 26 pt down as in macOS's unified toolbar (edge to edge, with no margin: 7 pt and 9 pt). With a
+  /// strip the slim row stays centered in its 36 pt band, 3 pt above and below.
   static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
     let gap = geometry.topBarCardGap
     let lift = geometry.topBarLeftLightsOnly ? 0 : Metrics.topBarRowLift
     return (gap + (geometry.topBar.height - gap - Metrics.topBarRowHeight) / 2).rounded() - lift
   }
 
-  /// A control's appearance: its band's colour scheme (nil: the window's), set only when it changes (setting it lays
+  /// A control's appearance: its band's color scheme (nil: the window's), set only when it changes (setting it lays
   /// the view out again).
   private static func look(_ view: NSView, _ appearance: NSAppearance?) {
     if view.appearance?.name != appearance?.name { view.appearance = appearance }
@@ -1200,7 +1200,7 @@ final class TopBar: NSView, WindowMoveHolding {
     let rowTop = Self.rowTop(geometry)
     let rowHeight = Metrics.topBarRowHeight
     let mainInk = t.mainInk
-    // The band's tint: the controls on a card's band take its colour scheme (nil: the window's), so a light page's band
+    // The band's tint: the controls on a card's band take its color scheme (nil: the window's), so a light page's band
     // in the Dark theme has dark ink (drawn in the window's appearance it was white on white).
     let mainLook = t.mainScheme?.appearance
     let sidebarVisible = geometry.topBarLeftSegmentWidth != nil
@@ -2018,7 +2018,7 @@ extension ShellGeometry.Input {
 }
 
 /// Ask Dew (TopBarView.swift's `TopBarDewAgentButton`), in the sidebar's row by default ("Ask Dew" on a raised key,
-/// `make(raised:)`) or in the top bar. Compact keys use the Dew mark, in colour while chat is open.
+/// `make(raised:)`) or in the top bar. Compact keys use the Dew mark, in color while chat is open.
 /// VoiceOver always names the available action. It stays with Ask Dew off in Settings › AI: pressed, it opens Settings there
 /// (`AppState.dewAgentChatAction`).
 @MainActor

@@ -314,7 +314,7 @@ final class StripPagesList: NSView {
   weak var drag: StripDrag?
   weak var space: NSView?
   var lifted: (() -> Void)?
-  /// The press on a row, and the drag's cancels when it began (one cancelled since doesn't start another). `activating`:
+  /// The press on a row, and the drag's cancels when it began (one canceled since doesn't start another). `activating`:
   /// the press that made the window key.
   private var press: (row: PageRow, page: BrowserTab, start: CGPoint, cancels: Int, activating: Bool)?
   /// A folder's or a divider's heading picked up (`StripGroupPress`): the folder with its pages, the divider with its
@@ -501,7 +501,7 @@ final class StripPagesList: NSView {
       }
       return event
     }
-    // Over, however it ended (let go on a row, by the drag's own watch of a release no row heard, cancelled).
+    // Over, however it ended (let go on a row, by the drag's own watch of a release no row heard, canceled).
     gesture.watch = StateObservation(value: { [weak drag] in drag?.lifted != nil }, changed: { [weak self] _ in
       guard let self, self.drag?.lifted == nil else { return }
       self.endGesture()
@@ -678,7 +678,7 @@ final class StripPagesList: NSView {
     }()
     carried.setWidth(lifted.width, iconOnly: lifted.width < 60)
     let at = convert(now, from: space)
-    // Under the pointer at the height it was pressed, as the strip's row carries it (`StripRow.placeLifted`): centred on
+    // Under the pointer at the height it was pressed, as the strip's row carries it (`StripRow.placeLifted`): centered on
     // the pointer here, it jumped as the strip took it over (2026-12-07).
     let pillFrame = CGRect(x: at.x - lifted.grab.width, y: at.y - min(max(lifted.grab.height, 0), 30), width: lifted.width, height: 30)
     carried.frame = pillFrame

@@ -39,7 +39,7 @@ public final class ModalCenter {
   /// A modal presented from the key mini-window that shows in the browser window: that window comes forward and takes
   /// the keyboard, so what opened is in front and takes the keys. Only while Dew is the active app.
   @ObservationIgnored public var bringBrowserWindowForward: () -> Void = {}
-  /// That modal cancelled (Esc, a click outside it, a Cancel button, its own key again): the mini-window it came from
+  /// That modal canceled (Esc, a click outside it, a Cancel button, its own key again): the mini-window it came from
   /// (by its page's tab) comes back in front with the keyboard.
   @ObservationIgnored public var returnToMiniWindow: (UUID) -> Void = { _ in }
   /// The key mini-window (by its page's tab) the modal up now was presented from, while it shows in the browser window:
@@ -207,7 +207,7 @@ public final class ModalCenter {
 /// Modal widths and top offsets.
 public enum ModalLayout {
   /// The sign-in modal (`SignInModalView`, `SignInModal`): the signed-out card's 310 pt column, 35 pt either side, at
-  /// a fixed height, centred in the window.
+  /// a fixed height, centered in the window.
   public static let signInSize = CGSize(width: 380, height: 480)
 
   /// (width, height); `nil` = intrinsic. Widths are clamped to the window width by the host.
@@ -242,7 +242,7 @@ public enum ModalLayout {
     case .workspaceOverview: return WorkspaceOverviewLayout.margin
     case .report, .reports: return max(40, height * 0.15)
     case .favoritePicker: return max(0, height - FavoritePicker.modalHeight - 48) / 2
-    // Centred under the top bar (about 44 pt, added after), so its fixed height fits a short window.
+    // Centered under the top bar (about 44 pt, added after), so its fixed height fits a short window.
     case .signIn: return max(0, (height - signInSize.height) / 2 - 22)
     case .none, .extensionPopup: return 0
     default: return height * 0.30

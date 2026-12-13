@@ -63,7 +63,7 @@ final class DragEdgeScrollTests: XCTestCase {
   }
 
   /// Scrolled to its end, the Side section showed 0.3 pt more than its rows, and the point the bottom zone puts half a
-  /// point inside its edge fell on no row: the slot went, and a release cancelled the drop.
+  /// point inside its edge fell on no row: the slot went, and a release canceled the drop.
   func testAPointJustUnderTheLastRowIsOnIt() {
     XCTAssertEqual(DragEdgeScroll.rowY(592.8, rowsEnd: 592.5), 592, "0.3 pt under the rows: the last row")
     XCTAssertEqual(DragEdgeScroll.rowY(592.5, rowsEnd: 592.5), 592, "on the rows' end: the last row")

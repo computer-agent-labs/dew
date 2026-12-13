@@ -47,7 +47,7 @@ private final class ShownQuestion {
 /// asked, and a verb on each button.
 @MainActor
 enum LeaveCopy {
-  /// The icon, in the danger colour (design rule K8: a destructive confirm).
+  /// The icon, in the danger color (design rule K8: a destructive confirm).
   static let icon = PromptCopy.fallbackAlertIcon
 
   static func confirmation(for question: LeaveQuestion, answer: @escaping @MainActor @Sendable (Bool) -> Void) -> ConfirmationRequest {

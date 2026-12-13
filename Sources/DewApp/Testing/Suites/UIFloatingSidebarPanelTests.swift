@@ -511,7 +511,7 @@ private struct DockFrame {
     return (Int(buffer[i]), Int(buffer[i + 1]), Int(buffer[i + 2]))
   }
 
-  /// The close and minimize lights' colours (strongly red or orange, saturated), not glass tinted by the page.
+  /// The close and minimize lights' colors (strongly red or orange, saturated), not glass tinted by the page.
   func isLight(_ x: Int, _ y: Int) -> Bool {
     let (r, g, b) = rgb(x, y)
     let high = max(r, g, b), low = min(r, g, b)
@@ -524,7 +524,7 @@ private struct DockFrame {
     return r > 200 && g < 70 && b < 70
   }
 
-  /// Bands of pixel rows with any light in `rect` (the stoplights' rows): their centres, in points from the top.
+  /// Bands of pixel rows with any light in `rect` (the stoplights' rows): their centers, in points from the top.
   func lightRows(in rect: NSRect) -> [CGFloat] {
     let (xs, ys) = pixels(rect)
     var bands: [Range<Int>] = []
@@ -551,7 +551,7 @@ private struct DockFrame {
     return n
   }
 
-  /// Mean brightness of each pixel row (`rows: true`) or column of `rect`, as differences between neighbours (what the
+  /// Mean brightness of each pixel row (`rows: true`) or column of `rect`, as differences between neighbors (what the
   /// rows' words make, whatever the ground under them).
   func profile(_ rect: NSRect, rows: Bool) -> [Double] {
     let (xs, ys) = pixels(rect)
@@ -609,7 +609,7 @@ private struct DockFrame {
 /// "docking" (UISidebarPageClipTests).
 extension UISuites {
   func addFloatingSidebarDockTests(_ s: E2ESuite) {
-    // In front: a window on a desktop that isn't shown gets few frames drawn, and the stoplights are grey in a window that
+    // In front: a window on a desktop that isn't shown gets few frames drawn, and the stoplights are gray in a window that
     // isn't key.
     s.test("floating sidebar: docking the hover-shown panel (left or right, the shortcut or its button), only the page moves", timeout: 240,
            requires: [.shellDriver, .fixtures, .realEngine, .captures, .foreground]) { ctx in

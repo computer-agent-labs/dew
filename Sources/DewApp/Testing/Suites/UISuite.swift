@@ -7,7 +7,7 @@ import DewEngine
 
 private final class Seen { var focused: Bool? }
 
-/// UI-level E2E of the real Dew shell. Everything a test verifies as user behaviour is driven with posted NSEvents
+/// UI-level E2E of the real Dew shell. Everything a test verifies as user behavior is driven with posted NSEvents
 /// on the real window (row clicks, 120 Hz real-time drags, menu shortcuts); the shell driver (E2EDrivers.shell, an
 /// E2EShellAdapter over AppState) only provides model snapshots, geometry and fast setup. Runs on the mock engine;
 /// web-content assertions switch to fixtures with the real engine. After every drop: conservation (no lost/duplicated
@@ -163,7 +163,7 @@ final class UISuites: E2ESuiteProvider {
           await g.release()
           try ctx.fail("posted mouse drag of row A did not start a sidebar drag")
         }
-        // Moves onto `rect`'s centre, holds, and returns the haptics fired on the way.
+        // Moves onto `rect`'s center, holds, and returns the haptics fired on the way.
         @MainActor func ticks(to rect: NSRect, expect target: String, _ what: String) async -> Int {
           let start = adapter.dragHapticCount()
           await g.move(to: NSPoint(x: rect.midX, y: rect.midY), duration: 0.25)
@@ -229,7 +229,7 @@ final class UISuites: E2ESuiteProvider {
         ctx.capture(w, "split-drop")
       }
 
-      s.test("drag: releasing over no target cancels without changes; Esc doesn't cancel (old behaviour)", requires: shell) { ctx in
+      s.test("drag: releasing over no target cancels without changes; Esc doesn't cancel (old behavior)", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Cancel", tree: [("1", []), ("2", []), ("3", [])])
         let (ws, ids) = (t.ws, t.order)
@@ -560,9 +560,9 @@ final class UISuites: E2ESuiteProvider {
         }
         await ctx.sleep(0.25)
 
-        // 4. Column cancelled drag: lifting Main C opens hover split; releasing back on C closes
+        // 4. Column canceled drag: lifting Main C opens hover split; releasing back on C closes
         // the preview and leaves C in Main (2026-12-07).
-        let cRowCancel = try ctx.unwrap(await ctx.rowFrame(d, t["C"]), "row C for cancelled column drag")
+        let cRowCancel = try ctx.unwrap(await ctx.rowFrame(d, t["C"]), "row C for canceled column drag")
         let gCancel = await E2EDragGesture.begin(at: NSPoint(x: cRowCancel.minX + cRowCancel.width * 0.3, y: cRowCancel.midY), in: w)
         await gCancel.move(to: NSPoint(x: cRowCancel.minX + cRowCancel.width * 0.3 + 12, y: cRowCancel.midY), duration: 0.08)
         try await ctx.waitUntil("Decision 1 column cancel: hover split opened", timeout: 2) {
@@ -570,7 +570,7 @@ final class UISuites: E2ESuiteProvider {
         }
         await gCancel.move(to: NSPoint(x: cRowCancel.minX + cRowCancel.width * 0.3, y: cRowCancel.midY), duration: 0.1)
         await gCancel.release()
-        try await ctx.waitUntil("Decision 1 column cancel: cancelled drag closes hover split", timeout: 3) {
+        try await ctx.waitUntil("Decision 1 column cancel: canceled drag closes hover split", timeout: 3) {
           !c.displayInSideView && !app.sidebar.isDragging
             && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening && !app.rightPanel.showHover
         }
@@ -2183,7 +2183,7 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Leftover pages: an app link's or a sign-in's subpage closes, back to its opener (UILeftoverPagesTests.swift)
       addLeftoverPagesTests(s)
 
-      // MARK: Magic theme follows the page's sampled top colour (UIMagicPaletteTests.swift)
+      // MARK: Magic theme follows the page's sampled top color (UIMagicPaletteTests.swift)
       addMagicPaletteTests(s)
       // MARK: The Custom theme's picker (UIThemePickerTests.swift)
       addThemePickerTests(s)
@@ -2199,7 +2199,7 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The page in front's errors on the send sheet (UIReportPageErrorsTests.swift)
       addReportPageErrorsTests(s)
 
-      // MARK: Unified top bar: the URL row's band takes the page's top colour (UIUnifiedTopBarTests.swift)
+      // MARK: Unified top bar: the URL row's band takes the page's top color (UIUnifiedTopBarTests.swift)
       addUnifiedTopBarTests(s)
 
       // MARK: A Peek asked to go full screen (UIPeekFullScreenTests.swift)
@@ -2298,7 +2298,7 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A page shown on a switch is framed before it joins its pane (UIPaneAttachTests.swift)
       addPaneAttachTests(s)
 
-      // MARK: The band crossfades only a colour change that can be seen (UIBandFadeTests.swift)
+      // MARK: The band crossfades only a color change that can be seen (UIBandFadeTests.swift)
       addBandFadeTests(s)
 
       // MARK: ⌘← slides the page and its card's top bar as one piece (UISidebarPageClipTests.swift)
@@ -2479,7 +2479,7 @@ final class UISuites: E2ESuiteProvider {
       addUnloadAfterTests(s)
       // MARK: Marking a page as done shows the next one loaded (UIPageAfterClosingTests.swift)
       addPageAfterClosingTests(s)
-      // MARK: A freed page's row greys without its fade's frames while Dew is unseen and not in front (UIUnseenRowFadeTests.swift)
+      // MARK: A freed page's row grays without its fade's frames while Dew is unseen and not in front (UIUnseenRowFadeTests.swift)
       addUnseenRowFadeTests(s)
       // MARK: A page's dialog and a crashed page's reload (UIStabilityTests.swift)
       addStabilityTests(s)
@@ -3178,7 +3178,7 @@ final class QuitSuites: E2ESuiteProvider {
       }
     },
     E2ESuite("quit-event", explicitOnly: true) { s in
-      s.summary = "Live pages and a mini-window, then a plain quit Apple event (as the Dock or a script sends), from another process: AppKit's answer as before (userCanceledErr from the first, cancelled request) and the script's exit ≤ 10 s, CefShutdown and crash report checks."
+      s.summary = "Live pages and a mini-window, then a plain quit Apple event (as the Dock or a script sends), from another process: AppKit's answer as before (userCanceledErr from the first, canceled request) and the script's exit ≤ 10 s, CefShutdown and crash report checks."
       s.test("prepare pages + mini-window, then a quit Apple event without a reason", requires: [.shellDriver, .fixtures]) { ctx in
         try await Self.preparePagesForQuit(ctx, "Quit event")
         ctx.runner.requestRealQuit(.appleEvent(reason: nil))

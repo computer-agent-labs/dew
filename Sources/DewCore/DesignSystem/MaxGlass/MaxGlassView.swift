@@ -93,10 +93,10 @@ public struct MaxGlassCutout: Equatable {
 /// the same kind of layer with its `glassBackground` filter at half the window's resolution (probe, a
 /// development Mac on macOS 27.0.1); ours is there to ask WindowServer for less.
 ///
-/// With Reduce Transparency on, or on a macOS without the private classes, it draws no backdrop: our flat colour
+/// With Reduce Transparency on, or on a macOS without the private classes, it draws no backdrop: our flat color
 /// (`MaxGlassRecipe.reducedFill`) in its place, never Apple's glass.
 ///
-/// Like Apple's, it changes colour when its window stops being key (`MaxGlassKeyLook`; a child panel's glass follows its
+/// Like Apple's, it changes color when its window stops being key (`MaxGlassKeyLook`; a child panel's glass follows its
 /// owner window): the filter chain is set again then, and only then (no per-frame cost). Apple's thin edge line on the
 /// small glass is drawn over the fill, by the surface (`MaxGlassRimOverlay`; the app: `MaxGlassRimView`), not here.
 public final class MaxGlassView: NSView {
@@ -177,12 +177,12 @@ public final class MaxGlassView: NSView {
   private var usingCutout = false
   /// The spatial trial's wide blur (`--dew-glass-test=spatial`, `MaxGlassSpatial.live`): a second backdrop in
   /// `backdrop`'s group (one capture, shared), above it at the tail's weight; nil without the switch (the default).
-  /// Shown only with the key look while colour set `c3` shows.
+  /// Shown only with the key look while color set `c3` shows.
   private let tail: CALayer? = MaxGlassSpatial.liveTrial ? MaxGlassRecipe.makeBackdrop() : nil
-  /// The light glass's milky veil over the blur (Apple's face fill colour), clear in dark glass; with Reduce
+  /// The light glass's milky veil over the blur (Apple's face fill color), clear in dark glass; with Reduce
   /// Transparency, the solid stand-in for the whole glass.
   private let tone = CALayer()
-  /// Our flat colour in place of the glass (`MaxGlassRecipe.drawsFlat`: Reduce Transparency, or no private classes).
+  /// Our flat color in place of the glass (`MaxGlassRecipe.drawsFlat`: Reduce Transparency, or no private classes).
   private var reduceTransparency = MaxGlassRecipe.drawsFlat
 
   public override init(frame: NSRect) {
@@ -198,13 +198,13 @@ public final class MaxGlassView: NSView {
     }
     root.addSublayer(tone)
     applyRecipe()
-    // A selector observer: the notification centre drops it when the view goes.
+    // A selector observer: the notification center drops it when the view goes.
     NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged),
                                                       name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     for name in MaxGlassKeyLook.appNotifications {
       NotificationCenter.default.addObserver(self, selector: #selector(keyStateChanged), name: name, object: nil)
     }
-    // ⌃⌥⌘C (`MaxGlassColourSet`): the chain again in the new colour set, once.
+    // ⌃⌥⌘C (`MaxGlassColourSet`): the chain again in the new color set, once.
     NotificationCenter.default.addObserver(self, selector: #selector(colourSetChanged), name: MaxGlassColourSet.didChange,
                                            object: nil)
   }

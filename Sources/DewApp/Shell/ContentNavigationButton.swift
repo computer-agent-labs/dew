@@ -3,12 +3,12 @@ import DewCore
 
 /// `ContentNavigationButton`, the one
 /// button the content area's pages and bars use: an optional symbol (20 × 15, 4 pt before the title) and a 12 pt medium
-/// title on one line, 8 pt in (6 in a modal or bar, 10 bloated), in 7 pt continuous corners, centred across its width when
+/// title on one line, 8 pt in (6 in a modal or bar, 10 bloated), in 7 pt continuous corners, centered across its width when
 /// it fills its space.
-/// - main / main-alt: the accent (the side's), the title in the background colour.
-/// - cancel: secondary on the background (a step lighter in a modal); cancel on a colour: secondary on that colour a step
+/// - main / main-alt: the accent (the side's), the title in the background color.
+/// - cancel: secondary on the background (a step lighter in a modal); cancel on a color: secondary on that color a step
 ///   lighter.
-/// - plain filled: the title in the background colour on the colour (secondary at 30 %).
+/// - plain filled: the title in the background color on the color (secondary at 30 %).
 /// Hovered, a step lighter (secondary at 50 %). Pressed, it shrinks to 98 % on an interactive spring and springs back
 /// (response 0.2, damping 0.3) when let go (`ContentBouncyPrimitiveButtonStyle`); a click acts 0.15 s after it's let go
 /// (a click before then moves it on).
@@ -18,7 +18,7 @@ final class ContentNavigationButton: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   enum Style {
     case main, mainAlt, cancel
-    /// `cancel` on a surface of this colour rather than the frame's.
+    /// `cancel` on a surface of this color rather than the frame's.
     case cancelOn(NSColor)
     case plainFilled(NSColor)
   }
@@ -35,7 +35,7 @@ final class ContentNavigationButton: NSView {
   private var tracking: NSTrackingArea?
   private let press = PressBounce(scale: 0.98)
   private var pending: DispatchWorkItem?
-  /// The palette's colours it's drawn in, read outside layout; a change lays it out again (it followed the palette only
+  /// The palette's colors it's drawn in, read outside layout; a change lays it out again (it followed the palette only
   /// when something else laid it out).
   private var colours = Colours(accent: .clear, accentAlt: .clear, background: .clear)
   private var observation: StateObservation?

@@ -21,7 +21,7 @@ public final class FrameWriteCoalescer<Value> {
   /// scheduled save is timed from.
   private var lastSlot = -TimeInterval.infinity
   private var pending: (value: Value, write: (Value) -> Void)?
-  /// Bumped when a scheduled save is no longer wanted (flushed or cancelled first).
+  /// Bumped when a scheduled save is no longer wanted (flushed or canceled first).
   private var generation = 0
   private var scheduled = false
 

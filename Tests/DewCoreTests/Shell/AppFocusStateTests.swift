@@ -117,7 +117,7 @@ final class AppFocusStateTests: ShellTestCase {
     XCTAssertFalse(layout.showLeftPanel)
     XCTAssertNil(focus.overrideModeCache)
 
-    // Once the delay has passed the cancelled reveal still must not run.
+    // Once the delay has passed the canceled reveal still must not run.
     advancePastRevealDelay()
     XCTAssertFalse(layout.showLeftPanel)
     XCTAssertNil(focus.overrideModeCache)
@@ -154,7 +154,7 @@ final class AppFocusStateTests: ShellTestCase {
     XCTAssertTrue(layout.showLeftPanel)
   }
 
-  /// A regression: `try? await Task.sleep` ran cancelled delays. With the production `ClockScheduler`,
+  /// A regression: `try? await Task.sleep` ran canceled delays. With the production `ClockScheduler`,
   /// releasing the key before the delay must suppress the reveal for good.
   func testOverrideCancel_withRealClock_neverReveals() async throws {
     let layout = LayoutState(defaults: testDefaults)

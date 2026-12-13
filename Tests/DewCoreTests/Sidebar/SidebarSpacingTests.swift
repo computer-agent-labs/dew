@@ -28,7 +28,7 @@ final class SidebarSpacingTests: XCTestCase {
       XCTAssertEqual(actionsRoomBelow + 22 + actionsRoomBelow, spacing.rowPitch,
                      "\(spacing): Tidy/Clear row matches 1.0× rowPitch")
       XCTAssertEqual(spacing.titleHeight / 2 + spacing.titleToActions + 11, spacing.rowPitch,
-                     "\(spacing): Title centre → Hairline matches 1.0× rowPitch")
+                     "\(spacing): Title center → Hairline matches 1.0× rowPitch")
 
       // Section headers stay on whole even points, never overflow their 15 pt label box, keep generous ≥11 pt clearance
       // above a selected pill, and group clearly closer to their own section than to the previous section.

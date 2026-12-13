@@ -301,7 +301,7 @@ final class ErrorAutoRetryRuntimeTests: XCTestCase {
     XCTAssertEqual(scheduler.pendingCount, 0)
   }
 
-  /// A page in a minimised window, on another desktop, or while the app is hidden is in `visibleTabIDs` but not on
+  /// A page in a minimized window, on another desktop, or while the app is hidden is in `visibleTabIDs` but not on
   /// screen: no retry, also when the connection comes back, until it shows.
   func testAPageOffScreenWaitsUntilItsWindowShows() throws {
     var onScreen = false
@@ -309,7 +309,7 @@ final class ErrorAutoRetryRuntimeTests: XCTestCase {
     let tab = try failingTab()
     let mock = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
     scheduler.advance(by: .seconds(600))
-    XCTAssertEqual(mock.retryCount, 0, "minimised: no timed retry")
+    XCTAssertEqual(mock.retryCount, 0, "minimized: no timed retry")
     runtime.errorRetry.setOnline(false)
     runtime.errorRetry.setOnline(true)
     XCTAssertEqual(mock.retryCount, 0, "nor one when the connection comes back")

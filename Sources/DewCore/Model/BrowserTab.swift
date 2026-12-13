@@ -66,7 +66,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     overriddenTitleAddress = nil
   }
 
-  /// Cached normalised `ShelfItem.addressKey(url)` for the tab's current URL so `pageName` / `summary(of:)` never
+  /// Cached normalized `ShelfItem.addressKey(url)` for the tab's current URL so `pageName` / `summary(of:)` never
   /// re-run `URLComponents` across 1,700+ tabs on every command bar opening.
   @ObservationIgnored private var cachedAddressKey: (url: URL, key: String)?
 
@@ -214,7 +214,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     self.liveState.onReportChange = { [weak self] in self?.touch() }
   }
 
-  /// Session restore fast path: `storedURL` has already been normalised via `Self.storedURL(_:)` off the main actor.
+  /// Session restore fast path: `storedURL` has already been normalized via `Self.storedURL(_:)` off the main actor.
   init(restoring id: UUID, storedURL: URL?, title: String?, createdAt: Date) {
     self.id = id
     self.url = storedURL

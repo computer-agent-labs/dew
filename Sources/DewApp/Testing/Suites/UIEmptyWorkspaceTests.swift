@@ -75,7 +75,7 @@ private func expectEmptyWorkspaceShowsAtOnce(_ ctx: E2EContext, _ app: AppState,
   ctx.expect(bandChanged < 0.005, "the page background does not change after 0.4 s", String(format: "%.2f%% changed", bandChanged * 100))
 
   // Today's background, in the middle of the page and up under the top bar (left of its controls). A picture is dots:
-  // the spot's commonest colour is one of the picture's dots inside the spot.
+  // the spot's commonest color is one of the picture's dots inside the spot.
   let look = NewPageBackgroundView.look(app.palette)
   let spots = [("middle", NSRect(x: backdrop.midX - 10, y: backdrop.midY - 3, width: 20, height: 6)),
                ("under the top bar", NSRect(x: backdrop.minX + 24, y: backdrop.maxY - 12, width: 20, height: 6))]

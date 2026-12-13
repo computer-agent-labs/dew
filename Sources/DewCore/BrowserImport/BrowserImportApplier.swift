@@ -504,7 +504,7 @@ public struct BrowserImportApplier {
     return (plan.pages, plan.shelves)
   }
 
-  /// The bookmarks bar as a "Bookmarks bar" ⭐️ workspace when it holds 1–29 pages (old behaviour).
+  /// The bookmarks bar as a "Bookmarks bar" ⭐️ workspace when it holds 1–29 pages (old behavior).
   func favoritesWorkspace(_ bookmarks: ImportedBookmarks, icons: ImportedPageIcons = ImportedPageIcons()) -> Workspace? {
     let favorites = bookmarks.bar.flatMap { $0.flattened() }.filter { BrowserImporter.isImportableURL($0.bookmark.url) }
     guard !favorites.isEmpty, favorites.count < Self.favoritesWorkspaceLimit else { return nil }

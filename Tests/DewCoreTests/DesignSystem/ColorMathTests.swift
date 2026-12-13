@@ -75,12 +75,12 @@ final class ColorMathTests: XCTestCase {
   // MARK: roundedToHPLuv
 
   func testRoundedToHPLuvQuantisesDarkColours() {
-    // FFCC99: a saturated light colour (HSLuv S > 70, L < 90) is forced dark too (old quirk).
+    // FFCC99: a saturated light color (HSLuv S > 70, L < 90) is forced dark too (old quirk).
     for hex in ["202124", "1A1A1A", "3B5998", "336699", "FF6600", "FF0000", "FFCC99"] {
       let rounded = RGBA(hex: hex)!.roundedToHPLuv()
       XCTAssertLessThanOrEqual(rounded.hsluv.lightness, 15.01, hex)
     }
-    // Saturated mid colours are forced dark: red → L 15.
+    // Saturated mid colors are forced dark: red → L 15.
     XCTAssertEqual(RGBA(hex: "FF0000")!.roundedToHPLuv().hsluv.lightness, 15, accuracy: 0.01)
   }
 
@@ -89,7 +89,7 @@ final class ColorMathTests: XCTestCase {
       let rounded = RGBA(hex: hex)!.roundedToHPLuv()
       XCTAssertGreaterThanOrEqual(rounded.hsluv.lightness, 84.99, hex)
     }
-    // Mid grey (L 53.6) jumps to 85.
+    // Mid gray (L 53.6) jumps to 85.
     XCTAssertEqual(RGBA(hex: "808080")!.roundedToHPLuv().hsluv.lightness, 85, accuracy: 0.01)
   }
 
@@ -145,7 +145,7 @@ final class ColorMathTests: XCTestCase {
     let white = RGBA(hex: "FFFFFF")!
     XCTAssertEqual(white.monoChromeSafe(isDark: true).hsluv.lightness, 75, accuracy: 0.01)
     XCTAssertEqual(white.monoChromeSafe(isDark: false).hsluv.lightness, 25, accuracy: 0.01)
-    // Colourful colours pass through untouched.
+    // Colorful colors pass through untouched.
     let blue = RGBA(hex: "3B5998")!
     XCTAssertEqual(blue.monoChromeSafe(isDark: true), blue)
 

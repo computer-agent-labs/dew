@@ -49,7 +49,7 @@ struct LaunchOptions: Sendable {
   var fixturesURL: URL?
   /// Unpacked extensions to load at startup (`--load-extension=a,b`): Debug builds only, as above.
   var unpackedExtensions: [URL] = []
-  /// Start with an empty profile (deletes the user data directory first; only honoured with --user-data-dir).
+  /// Start with an empty profile (deletes the user data directory first; only honored with --user-data-dir).
   var resetState = false
   /// Dew backend to use instead of api.dewbrowser.com (E2E mock: `--dew-api=http://127.0.0.1:8765/mock-api`). It also
   /// keeps the session token, the history key and the seals' keys in files in the data root (`BackendWiring`), so it's a
@@ -75,7 +75,7 @@ struct LaunchOptions: Sendable {
   /// The test-run switches this launch gave and left out (`ReleaseSwitches.testRunOnly`): a copy with the released app's
   /// bundle id outside a test run. Sorted, for the log (`main.swift`).
   var ignoredTestRunSwitches: [String] = []
-  /// Remaining unrecognised `--switch[=value]` arguments, forwarded to Chromium (a Release build only those on
+  /// Remaining unrecognized `--switch[=value]` arguments, forwarded to Chromium (a Release build only those on
   /// `ReleaseSwitches.chromiumAllowed`).
   var passthroughSwitches: [String: String?] = [:]
   /// Positional URLs (`http://`, `https://`, `dew://`) passed on the command line.

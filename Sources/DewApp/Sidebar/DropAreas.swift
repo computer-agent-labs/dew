@@ -1,8 +1,8 @@
 import AppKit
 import DewCore
 
-/// A dashed drop outline (`PageDropOutline`): 2 pt, round, 4 on 6 off, inside its rect, its colour at 50 % (lit: 100 %,
-/// on its colour at 12 %).
+/// A dashed drop outline (`PageDropOutline`): 2 pt, round, 4 on 6 off, inside its rect, its color at 50 % (lit: 100 %,
+/// on its color at 12 %).
 @MainActor
 final class DropOutline {
   let layer = StillShapeLayer()
@@ -14,7 +14,7 @@ final class DropOutline {
     layer.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
   }
 
-  /// `stroke`: the dashes' own colour where `color`'s would miss 3:1 (an accent on light glass): `color` keeps the lit
+  /// `stroke`: the dashes' own color where `color`'s would miss 3:1 (an accent on light glass): `color` keeps the lit
   /// fill (design rule C3). Nil: `color` for both, as before.
   func update(_ rect: CGRect, in bounds: CGRect, color: NSColor, lit: Bool, cornerRadius: CGFloat = Metrics.tabRowCornerRadius,
               stroke: NSColor? = nil, appearance: NSAppearance) {
@@ -149,11 +149,11 @@ final class DropPillWithLines {
   }
 }
 
-/// "Drop a page here …" (Rows/TabListRowsViews.swift's `EmptyTabsDropAreaView`): 13 pt medium, centred, in the
-/// section's colour a mild step lighter, 18 pt in, in a dashed outline lit while a page is over it, 5 pt above and below
+/// "Drop a page here …" (Rows/TabListRowsViews.swift's `EmptyTabsDropAreaView`): 13 pt medium, centered, in the
+/// section's color a mild step lighter, 18 pt in, in a dashed outline lit while a page is over it, 5 pt above and below
 /// it in its row. Side's grows to show the split screen's icon (22 pt) 10 pt above the text once it fits. A tick of
 /// haptic feedback when a page comes over it. In a swipe's preview (`preview`, `WorkspaceColumnPreview`): its workspace's
-/// line (not the window's current one), never lit, and no Tips anchor (a neighbouring preview shows mid-swipe).
+/// line (not the window's current one), never lit, and no Tips anchor (a neighboring preview shows mid-swipe).
 @MainActor
 final class EmptyDropArea: NSView {
   private let app: AppState
@@ -195,7 +195,7 @@ final class EmptyDropArea: NSView {
     })
   }
 
-  /// Whether a page is over it and its section's colour, kept from their observation: `layout()` reads only these.
+  /// Whether a page is over it and its section's color, kept from their observation: `layout()` reads only these.
   private struct Shown: Equatable {
     var targeted = false
     var color = NSColor.clear
@@ -289,7 +289,7 @@ final class EmptyDropArea: NSView {
     if showsIcon, let size = glyph.bounds.size as CGSize? {
       glyph.frame = Pixel.centred(size, on: CGPoint(x: area.midX, y: stackTop + (iconHeight - 10) / 2), scale: scale)
     }
-    // The whole wrapping width (its lines centred in it): framed at the measured width, the cell wrapped its first line
+    // The whole wrapping width (its lines centered in it): framed at the measured width, the cell wrapped its first line
     // again a hair narrower (Quick's "yet." went to the second line).
     text.frame = CGRect(x: inner.minX - 4 - 0.25, y: Pixel.round(stackTop + iconHeight, scale: scale), width: wrapWidth,
                         height: ts.height)
@@ -302,7 +302,7 @@ final class EmptyDropArea: NSView {
 }
 
 /// An open folder without pages (Rows/FolderRowViews.swift's `FolderDropAreaRowView`): "Drop pages here", 12 pt medium
-/// in the accent a mild step lighter, centred in a dashed outline lit while a page is over the folder, on the folder's
+/// in the accent a mild step lighter, centered in a dashed outline lit while a page is over the folder, on the folder's
 /// card (indented as its pages, 2 pt above and below in a 40 pt row); right-click is the folder's menu.
 @MainActor
 final class FolderDropArea: NSView {
@@ -372,7 +372,7 @@ final class FolderDropArea: NSView {
 
   private let observeLater = ObserveLater()
 
-  /// Whether a page is over the folder, the accent and the card's colours, kept from their observation: `layout()` reads
+  /// Whether a page is over the folder, the accent and the card's colors, kept from their observation: `layout()` reads
   /// only these.
   private struct Shown: Equatable {
     var lit = false

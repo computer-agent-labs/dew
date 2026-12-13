@@ -486,7 +486,7 @@ aggregateTargets:
   Dew Package:
     targets: [Dew, DewHarness, DewDockTile]
     buildScripts:
-      # Dew's Acknowledgements page (dew://acknowledgements): the licences of what ships, read at every build from the
+      # Dew's Acknowledgements page (dew://acknowledgements): the licenses of what ships, read at every build from the
       # CEF it links, the resolved Swift packages and Licenses (scripts/generate-acknowledgements.py). Before
       # the embed, which signs the app. A missing notice fails the build.
       - name: Acknowledgements

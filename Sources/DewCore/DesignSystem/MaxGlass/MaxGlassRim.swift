@@ -52,7 +52,7 @@ public final class MaxGlassRimView: NSView {
     line.fillColor = nil
     line.mask = clip
     layer?.addSublayer(line)
-    // A selector observer: the notification centre drops it when the view goes.
+    // A selector observer: the notification center drops it when the view goes.
     NotificationCenter.default.addObserver(self, selector: #selector(backdropChanged), name: MaxGlassBackdrop.didChange,
                                            object: nil)
   }

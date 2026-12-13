@@ -4,7 +4,7 @@ import DewCore
 /// One of Dew's own workspaces in the sidebar's bottom bar with the workspace row on, between All workspaces and the "+"
 /// (Junk drawer, Agent hub; not in the row), after the way back to the last workspace (`SidebarRecentWorkspaceButton`).
 /// (Sidebar/SidebarView.swift's `SidebarBottomWorkspaceButton`, in AppKit.) The
-/// row's tile at the row's size (`WorkspaceRowTile` drawn as `WorkspaceRowIcon`, 28 pt), centred in a cell the corner
+/// row's tile at the row's size (`WorkspaceRowTile` drawn as `WorkspaceRowIcon`, 28 pt), centered in a cell the corner
 /// buttons' size (`SidebarCornerButton.cell`) so the bar keeps one line. A click goes to it, a page dropped on it moves
 /// there (its frame is `SidebarDropFrames.bottomBarWorkspaces`), it has the tiles' menu, its name and ⌘ number in a
 /// tooltip above; it isn't dragged (the special workspaces keep their place). Pressed as a tile in the row is.
@@ -82,7 +82,7 @@ final class SidebarBottomWorkspaceButton: NSView {
   override func layout() {
     super.layout()
     let cell = WorkspaceRowSlots.cell
-    // 28 pt centred in the 35 pt cell is 3.5 pt in. Across, the tile goes on the window's pixel grid (a half going
+    // 28 pt centered in the 35 pt cell is 3.5 pt in. Across, the tile goes on the window's pixel grid (a half going
     // right): unsnapped, Quick's ⚡️ sat 0.35 px left of the reference capture. Down, it belongs where the unsnapped
     // frame is (measured: snapped, it went 0.6 px low), so only x is snapped.
     let centred = CGRect(x: (bounds.width - cell) / 2, y: (bounds.height - cell) / 2, width: cell, height: cell)

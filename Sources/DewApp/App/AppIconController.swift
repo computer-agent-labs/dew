@@ -11,7 +11,7 @@ import Observation
 /// (`pickChangedName`). Finder and Spotlight: the pick is put on Dew's own bundle, as Get Info does, when the bundle is
 /// this person's to write (`AppIconBundleIcon`); an update brings a clean bundle and the next launch puts it back.
 /// An alternate follows the Mac's Light or Dark mode as Dew's own does: its Dark picture while the Mac is dark (not
-/// Dew's theme, which only colours Dew's windows), swapped when that changes. The Dew logo in Dew's own windows and
+/// Dew's theme, which only colors Dew's windows), swapped when that changes. The Dew logo in Dew's own windows and
 /// pages (`DewLogoImage`) shows the same pick, the same way.
 @MainActor @Observable
 final class AppIconController {

@@ -11,7 +11,7 @@ import AppKit
 enum ShimmerBand {
   static let band: CGFloat = 0.3
 
-  /// The mask's colours: the band at full strength, the rest at 30 %.
+  /// The mask's colors: the band at full strength, the rest at 30 %.
   static var colors: [CGColor] {
     [NSColor.black.withAlphaComponent(0.3).cgColor, NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.3).cgColor]
   }

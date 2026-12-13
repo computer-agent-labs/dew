@@ -73,7 +73,7 @@ public final class DewAccount {
 
     public func has(_ flag: DewFlag) -> Bool { flags?.contains(flag.rawValue) == true }
 
-    /// A djb2 variant: picks the avatar colour from the email.
+    /// A djb2 variant: picks the avatar color from the email.
     public static func strHash(_ string: String) -> Int {
       var result = UInt64(5381)
       for byte in string.utf8 { result = 127 &* (result & 0x00ff_ffff_ffff_ffff) &+ UInt64(byte) }
@@ -345,7 +345,7 @@ public final class DewAccount {
   /// The pet name of the account's mascot (`MemberMascot`, from its user id): its name when the name step is skipped.
   public var mascotName: String { MemberMascot.name(MemberMascot.key(for: profile?.userID)) }
 
-  /// A sign-in provider (Apple, Google) failed before reaching the server. Cancelling isn't a failure.
+  /// A sign-in provider (Apple, Google) failed before reaching the server. Canceling isn't a failure.
   public func reportSignInFailure(_ error: any Error) {
     signInStep = Self.message(error).hasSuffix("was canceled.") ? .idle : .failed(Self.signInFailureMessage(error))
   }

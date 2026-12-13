@@ -1,6 +1,6 @@
 import Foundation
 
-/// A suggestions source that answers for the engine a search goes to (the bar's grey completion). What's typed goes
+/// A suggestions source that answers for the engine a search goes to (the bar's gray completion). What's typed goes
 /// only to that engine's own suggestion service, never to Google unless Google is the engine.
 public protocol EngineSuggestionsFetching: SearchSuggestionsFetching {
   func suggestions(for query: String, engine: SearchEngine) async throws -> [String]

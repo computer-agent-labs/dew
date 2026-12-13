@@ -4,7 +4,7 @@ import Foundation
 /// source, the browsers' and SigmaOS's, counts only (never a name, address, path or error's text).
 /// - `found`: what the source had of the kinds asked for, as counted before the import;
 /// - `brought`: what came into Dew (the result's counts: what Dew already had isn't counted again);
-/// - `skipped`: what the kinds that didn't come over had (refused, unreadable, cancelled).
+/// - `skipped`: what the kinds that didn't come over had (refused, unreadable, canceled).
 public struct ImportLogSummary: Equatable, Sendable {
   public var source: String
   public var found: Int

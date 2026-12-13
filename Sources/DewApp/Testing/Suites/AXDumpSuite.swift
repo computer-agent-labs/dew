@@ -29,7 +29,7 @@ import DewCore
 /// one VoiceOver reads. A node: role, subrole, title, label (AXDescription), help, identifier, value, enabled, frame
 /// (window points, top-left origin, from the main window's top-left), actions (but the ones every element has:
 /// AXScrollToVisible, AXShowDefaultUI, AXShowAlternateUI), children. A web area's children are left out (the page's own
-/// tree, the engine's). Text is normalised so two runs diff: the fixture server's address is `{fixtures}`, a page's id
+/// tree, the engine's). Text is normalized so two runs diff: the fixture server's address is `{fixtures}`, a page's id
 /// `{pageN}`, the folder's `{folder:Reading}`, the suite's workspaces `{ws:five}` / `{ws:forty}`, any other id
 /// `{uuidK}` in order of first sight.
 ///
@@ -423,7 +423,7 @@ struct AXDumpResult {
   }
 }
 
-// MARK: - Normalising
+// MARK: - Normalizing
 
 /// Makes two runs' text the same where only ids and the fixture server's port differ.
 @MainActor

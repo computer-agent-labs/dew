@@ -413,7 +413,7 @@ extension UISuites {
       let oldAnchor = row.currentGlyphFrame()
       let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe token")
       row.debugSwipe(token, amount: -0.3)
-      ctx.expect(native.isCompositing && !native.liveIsHidden, "native subtree and cached neighbours compose the swipe")
+      ctx.expect(native.isCompositing && !native.liveIsHidden, "native subtree and cached neighbors compose the swipe")
       ctx.expect(native.nextPreviewHasInk, "next workspace preview contains visible pixels")
       await ctx.sleep(0.06)
       _ = ctx.capture(w, "native-swipe-held")
@@ -485,7 +485,7 @@ extension UISuites {
     }
 
     // Found by hand: sluggish, hover sometimes never opening, quick swipes missed, a peeking sidebar
-    // stuck, the drip going back to where the icon had been. The cause of most: the neighbours' screenshots froze the
+    // stuck, the drip going back to where the icon had been. The cause of most: the neighbors' screenshots froze the
     // main thread for up to 2 s. Every main-thread stall is measured here (`--wsrow-stalls`, on under E2E).
     s.test("workspace row: stays responsive (hover opens every time, quick swipes, a peeking sidebar, the drip follows the icon)",
            requires: shell.union([.foreground])) { ctx in
@@ -819,7 +819,7 @@ extension UISuites {
     // The chain's cover over the page card: New Page's own backdrop when it lands on a New Page, from a New Page or from a
     // page (in the palette's background it turned the backdrop a flat beige), and in the card's own rounded corners (it
     // was square).
-    s.test("workspace row: a swipe chain keeps the page card's rounded corners, and a New Page's colour on a New Page",
+    s.test("workspace row: a swipe chain keeps the page card's rounded corners, and a New Page's color on a New Page",
            requires: shell.union([.realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -827,13 +827,13 @@ extension UISuites {
       let row = try ctx.unwrap(app.workspaceRow, "row controller")
       var trees: [E2ETree] = []
       for k in 0..<3 { trees.append(try await ctx.workspace(d, "Corner \(k)", tree: [])) }
-      // A red page (its top and theme colour): the chain's cover over the card is red when it lands there.
+      // A red page (its top and theme color): the chain's cover over the card is red when it lands there.
       trees.append(try await ctx.workspace(d, "Corner page", tree: [("corner page", [])], urls: [try ctx.fixture("/theme/red.html")]))
       let list = app.library.visibleWorkspacesInThisWindow
       let spaces = try trees.map { tree in try ctx.unwrap(list.first { $0.id.uuidString == tree.ws }, "workspace \(tree.ws)") }
       let indices = spaces.compactMap { list.firstIndex(of: $0) }
       guard indices == Array(indices[0]..<(indices[0] + spaces.count)) else { try ctx.skip("fixture workspaces aren't side by side") }
-      // Shown once, so its own colours (red) are what the cover takes; set too, in case the page's sampling hasn't come.
+      // Shown once, so its own colors (red) are what the cover takes; set too, in case the page's sampling hasn't come.
       let red = try ctx.unwrap(spaces[3].tabs.first, "red page")
       app.actions.goToTab(red)
       _ = try await ctx.readyBrowser(d, w, red.id.uuidString, fixtureReady: false)
@@ -888,7 +888,7 @@ extension UISuites {
       let onNewPage = try look()
       _ = ctx.capture(w, "corners-chain-new-page")
       ctx.expect(zip(onNewPage.corners, before.corners).allSatisfy(near), "on a New Page the card's corners stay rounded (\(before.corners) → \(onNewPage.corners))")
-      ctx.expect(near(onNewPage.middle, before.middle), "on a New Page the backdrop keeps its colour (\(before.middle) → \(onNewPage.middle))")
+      ctx.expect(near(onNewPage.middle, before.middle), "on a New Page the backdrop keeps its color (\(before.middle) → \(onNewPage.middle))")
 
       // On to the page: the cover hides the New Page still held, in the card's corners.
       try await flick()
@@ -923,7 +923,7 @@ extension UISuites {
       app.actions.goToWorkspace(spaces[3])
       try await ctx.waitUntil("the red page shown", timeout: 5) { app.displayedPrimaryTab === red }
       await ctx.sleep(0.5)
-      // The card's corners on the red page itself (its edge takes the page's colour).
+      // The card's corners on the red page itself (its edge takes the page's color).
       let onRed = try look()
       app.holdPresentation()
       app.swipeLanding()
@@ -949,7 +949,7 @@ extension UISuites {
         await ctx.sleep(wait)
         let now = try look()
         ctx.expect(zip(now.corners, before.corners).allSatisfy(near) && near(now.middle, before.middle),
-                   "a direct switch to a New Page, \(when): rounded, in its colour (\(now.corners), \(now.middle))")
+                   "a direct switch to a New Page, \(when): rounded, in its color (\(now.corners), \(now.middle))")
       }
       try await checkSwipeBackdrops(ctx, app: app, window: w, card: card, empty: spaces[1], other: spaces[0], web: red)
     }
@@ -1044,7 +1044,7 @@ extension UISuites {
         try await middle()
         let p = pageCentre()
         let frame = app.sidebar.frameInWindow
-        ctx.log("\(name): sidebar \(String(describing: frame)) shown \(app.layout.showLeftPanel) page centre \(p)")
+        ctx.log("\(name): sidebar \(String(describing: frame)) shown \(app.layout.showLeftPanel) page center \(p)")
         if !app.layout.showLeftPanel {
           ctx.expect((frame?.maxX ?? 0) <= 0, "\(name): the hidden sidebar's frame is past the window's edge (\(String(describing: frame)))")
         }
@@ -1243,8 +1243,8 @@ extension UISuites {
                  "caught where it was: the column didn't move on screen (\(caught.before) → \(caught.after - row.swipe.pitch))")
       ctx.expect(row.swipe.isActive, "still on screen, following the fingers")
       ctx.expect(abs(row.swipe.offset - caught.after - 9) < 1, "the reversal includes the two packets before lock")
-      // The column's neighbours are the new workspace's: the one it came from waits on its left (the AppKit app placed
-      // the old workspace's neighbours there).
+      // The column's neighbors are the new workspace's: the one it came from waits on its left (the AppKit app placed
+      // the old workspace's neighbors there).
       ctx.expect(row.swipe.view?.debugPreviewID(at: -1) == list[0].id,
                  "the workspace the swipe came from waits on the column's left (\(String(describing: row.swipe.view?.debugPreviewID(at: -1))))")
       await workspaceSwipeGesture(ctx, w, at: onList, dx: Array(repeating: 12, count: 7), gap: 0.016, began: false)
@@ -1269,7 +1269,7 @@ extension UISuites {
 
       // Only a sideways gesture catches it: a wheel's tick, a touch that lifts without moving, or a vertical scroll on the
       // sidebar during a settle leaves it to land where it was going (a wheel tick froze it mid-way, under the panes'
-      // cover; a touch reversed a small flick). Quartz phases: may begin 128, cancelled 8.
+      // cover; a touch reversed a small flick). Quartz phases: may begin 128, canceled 8.
       for what in ["a wheel's tick", "a touch", "a vertical scroll"] {
         try await first()
         await flick()
@@ -1292,7 +1292,7 @@ extension UISuites {
 
     // The row draws a dragged tile at its projected place, so that place is what's under the pointer on release
     // (else a release on the dragged tile's own placeholder is ignored, and the tile goes back).
-    s.test("workspace row: a tile dragged onto its neighbour's far half stays there when it's let go (the list's lower half, the grid's right half)", requires: shell) { ctx in
+    s.test("workspace row: a tile dragged onto its neighbor's far half stays there when it's let go (the list's lower half, the grid's right half)", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -1562,7 +1562,7 @@ extension UISuites {
         ctx.expect(previousMaxX <= button.minX && button.maxX <= create.minX, "\(ws.displayTitle) between All workspaces and +, in order")
         ctx.expect(abs(all.midY - button.midY) < 0.5 && abs(create.midY - button.midY) < 0.5, "one line")
         ctx.expect(frames.bottomBarWorkspaces[ws.id] != nil, "\(ws.displayTitle) takes dropped pages")
-        // Its tile matches the row's, centred in its cell.
+        // Its tile matches the row's, centered in its cell.
         let tile = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.tile.\(ws.id.uuidString)", in: w), "its tile")
         let rowTile = try ctx.unwrap(flow.first, "a tile in the row")
         ctx.expect(abs(tile.width - rowTile.width) < 0.5 && abs(tile.height - rowTile.height) < 0.5,
@@ -1571,9 +1571,9 @@ extension UISuites {
         // (a test Mac's) puts the tile on a whole point, 3 on one side and 4 on the other. Within half a pixel, then.
         let scale = w.backingScaleFactor
         let offCentre = (x: tile.midX - button.midX, y: tile.midY - button.midY)
-        ctx.log("\(ws.displayTitle)'s tile \(tile) in its cell \(button), \(offCentre) off centre at \(scale)x")
+        ctx.log("\(ws.displayTitle)'s tile \(tile) in its cell \(button), \(offCentre) off center at \(scale)x")
         ctx.expect(abs(offCentre.x) <= 0.5 / scale + 0.01 && abs(offCentre.y) <= 0.5 / scale + 0.01,
-                   "centred in its cell (within half a pixel)", "\(offCentre) at \(scale)x")
+                   "centered in its cell (within half a pixel)", "\(offCentre) at \(scale)x")
         previousMaxX = button.maxX
       }
       // The last workspace's row is below the rows in view; with it current, the row opens scrolled to it.
@@ -1654,7 +1654,7 @@ extension UISuites {
         ctx.expect(button.isEnabled && button.workspace === homeWS, "recent button targets Home")
         ctx.expectEqual(button.accessibilityIdentifier(), "sidebar.bottomWorkspace.recent", "recent button accessibility identifier")
         ctx.expect(button.accessibilityLabel()?.hasPrefix("Back to \(homeWS.displayTitle)") == true,
-                   "recent button is labelled Back to Home", button.accessibilityLabel())
+                   "recent button is labeled Back to Home", button.accessibilityLabel())
         ctx.expect(E2EViewFrames.frames("workspaceRow.tile.\(homeWS.id.uuidString)", in: w).isEmpty,
                    "recent button does not take the row tile's anchor")
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-recent-workspace")
@@ -1744,7 +1744,7 @@ extension UISuites {
         let g = await E2EDragGesture.begin(at: from, in: w)
         await g.move(to: NSPoint(x: from.x + (overB.x >= from.x ? 16 : -16), y: from.y), duration: 0.12)
         await g.move(to: overB, duration: 0.35)
-        try await ctx.waitUntil("workspace drag projected a reorder over the neighbour tile", timeout: 3) {
+        try await ctx.waitUntil("workspace drag projected a reorder over the neighbor tile", timeout: 3) {
           app.sidebar.workspaceDrag != nil && WorkspaceRowSlots.regular(app).map(\.id) != orderBefore
         }
         await g.move(to: overRecent, duration: 0.35)
@@ -1794,7 +1794,7 @@ extension UISuites {
         ctx.expect(second.leftWorkspaceIDs == [workWS.id], "its list is Work alone, not the first window's older ones (Home)",
                    "\(second.leftWorkspaceIDs)")
         ctx.expect(recentButton(in: w2)?.accessibilityLabel()?.hasPrefix("Back to \(workWS.displayTitle)") == true,
-                   "the new window's button is labelled Back to Work", recentButton(in: w2)?.accessibilityLabel())
+                   "the new window's button is labeled Back to Work", recentButton(in: w2)?.accessibilityLabel())
         let shownInSecond = second.currentWorkspace
         let recent2 = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.recent", in: w2), "the new window's recent button")
         await E2EInput.click(at: NSPoint(x: recent2.midX, y: recent2.midY), in: w2)
@@ -2116,7 +2116,7 @@ extension UISuites {
       ctx.expect(matches >= settled.page.count - 2, "the cover matches the chat's frost (\(look))")
     }
   }
-  // Leaving a frosted page for a private workspace hides the picture. Cancelling back reveals the real page at once.
+  // Leaving a frosted page for a private workspace hides the picture. Canceling back reveals the real page at once.
   let incognito = app.actions.createPrivateWorkspace(goTo: false)
   app.holdPresentation()
   land(empty)
@@ -2126,8 +2126,8 @@ extension UISuites {
   ctx.expect(app.presentationHold != nil && covered.page.allSatisfy { same($0, covered.page[0]) }, "no wallpaper on a private cover")
   land(destination)
   app.releasePresentation(fade: false)
-  let cancelled = try await sample("cancelled")
-  ctx.expect(!zip(sharp.toolbar, cancelled.toolbar).allSatisfy(same), "cancelling back to the chat restores frost behind the toolbar")
+  let cancelled = try await sample("canceled")
+  ctx.expect(!zip(sharp.toolbar, cancelled.toolbar).allSatisfy(same), "canceling back to the chat restores frost behind the toolbar")
   ctx.expect(card.subviews.compactMap { $0 as? PresentationCoverView }.allSatisfy(\.isHidden),
              "an immediate reveal leaves no cover over the chat")
 

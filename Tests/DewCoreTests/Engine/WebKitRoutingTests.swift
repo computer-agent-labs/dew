@@ -76,7 +76,7 @@ final class WebKitRoutingTests: XCTestCase {
   // MARK: Off, and where pages open
 
   /// A WebKit page's try of its failed load keeps its card only while it's that try that starts (`WebKitFailedLoadRetry`):
-  /// a try that never starts (cancelled, handed to another app, saved, replaced) can't keep the card over the next page.
+  /// a try that never starts (canceled, handed to another app, saved, replaced) can't keep the card over the next page.
   func testAWebKitTryKeepsItsCardOnlyForTheLoadItStarts() {
     let down = URL(string: "http://127.0.0.1:3000/a")!, other = URL(string: "https://example.com/")!
     var retry = WebKitFailedLoadRetry()
@@ -86,7 +86,7 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertFalse(retry.started(), "the next load isn't the try")
 
     retry.trying(down)
-    retry.decided(down)   // cancelled by the policy, handed to another app or saved: it never starts
+    retry.decided(down)   // canceled by the policy, handed to another app or saved: it never starts
     retry.decided(other)  // a link, Back, another load
     XCTAssertFalse(retry.started(), "a try that never started keeps nothing over the next page")
 
@@ -629,8 +629,8 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertNil(tab.liveState.protectedVideoBar)
   }
 
-  /// A WebKit stall (no key for 15 s, no error; a refused licence on a real service looks like this) goes to Chromium by
-  /// itself but isn't saved: a licence that was only slow costs one visit. With something typed it asks instead. The
+  /// A WebKit stall (no key for 15 s, no error; a refused license on a real service looks like this) goes to Chromium by
+  /// itself but isn't saved: a license that was only slow costs one visit. With something typed it asks instead. The
   /// site's second stall this run is saved.
   func testAWebKitStallGoesToChromiumByItselfAndIsntSaved() async {
     let stall = #"{"kind":"stall","stalledMs":15050,"advanced":false,"paused":false,"hidden":false,"keySystem":"com.apple.fps","trusted":true}"#

@@ -152,7 +152,7 @@ extension EngineSuites {
       ctx.expect(br.probe.renderTerminations.isEmpty && !br.state.isCrashed, "no crash state at any point")
     }
 
-    s.test("discard: the page's colours, its user agent override and evaluate come back; a shown page is never freed",
+    s.test("discard: the page's colors, its user agent override and evaluate come back; a shown page is never freed",
            requires: web) { ctx in
       try ctx.requirePageDiscard()
       let red = try ctx.ownSiteFixture("/theme/red.html")
@@ -162,7 +162,7 @@ extension EngineSuites {
       br.handle.load(red)
       try await ctx.waitForOwnSiteLoad(br, red)
       func isRed(_ c: RGBA?) -> Bool { c.map { $0.r > 0.85 && $0.g < 0.2 && $0.b < 0.2 } ?? false }
-      try await ctx.waitUntil("theme colour and sampled top red", timeout: 10) {
+      try await ctx.waitUntil("theme color and sampled top red", timeout: 10) {
         isRed(br.state.themeColor) && br.state.topEdgeSampled && isRed(br.state.pageTopColor)
       }
       ctx.expectEqual(try await ctx.js(br.handle, "navigator.userAgent").string, agent, "user agent override")
@@ -219,7 +219,7 @@ extension EngineSuites {
     // left in a shared renderer. Hidden longer than a measurement is kept (60 s; 2 s here by the engine's
     // test setting, and past the 5 s a fresh one stands), shown again, the page wants a new one at once; its server
     // answers 4 s later.
-    s.test("discard: while a freed page loads again slowly, nothing is measured from the empty document; its colours come back",
+    s.test("discard: while a freed page loads again slowly, nothing is measured from the empty document; its colors come back",
            timeout: 90, requires: web) { ctx in
       try ctx.requirePageDiscard()
       let f = try ctx.unwrap(ctx.fixtures, "fixtures")
@@ -262,7 +262,7 @@ extension EngineSuites {
         await ctx.sleep(0.05)
       }
       ctx.expect(!measured, "nothing is measured before the page's new document commits")
-      ctx.expect(otherColour == nil, "Magic's colours never take the empty document's", otherColour?.hex ?? "")
+      ctx.expect(otherColour == nil, "Magic's colors never take the empty document's", otherColour?.hex ?? "")
       try await ctx.waitForOwnSiteLoad(br, red)
       ctx.metric("discard.slow_restore_ms", Date().timeIntervalSince(shownAt) * 1000, unit: "ms")
       try await ctx.waitUntil("a new measurement of the loaded page, red", timeout: 10) {

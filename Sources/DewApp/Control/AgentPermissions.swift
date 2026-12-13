@@ -455,7 +455,7 @@ final class AgentPermissions {
     AgentPermissionNotification.remove(for: ask)
   }
 
-  /// Waits for the answer, up to `waitLimit`, or until the tool leaves (the command's task is cancelled). Dew Agent waits as
+  /// Waits for the answer, up to `waitLimit`, or until the tool leaves (the command's task is canceled). Dew Agent waits as
   /// long as its run does: no limit (it runs in Dew; nothing outside stops it).
   private func wait(on question: AgentAsk, run: String? = nil) async -> Outcome {
     let id = UUID()
@@ -507,7 +507,7 @@ final class AgentPermissions {
 
 /// The question as a macOS notification, for a Dew in the background: clicking it brings Dew forward, where the
 /// question is. Posted only where Dew may already notify (the real app, after the person allowed it for pages); Dew
-/// never asks macOS for this itself. It carries no Chromium notification id, so the centre's delegate
+/// never asks macOS for this itself. It carries no Chromium notification id, so the center's delegate
 /// (`AgentNotifications`, shared with Chromium's for sites' notifications on an engine with patch 0038) keeps its click.
 enum AgentPermissionNotification {
   static func identifier(_ question: AgentAsk) -> String { "dew.agent-permission.\(question.id.uuidString)" }

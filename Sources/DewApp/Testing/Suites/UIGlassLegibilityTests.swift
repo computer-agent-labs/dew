@@ -72,7 +72,7 @@ extension UISuites {
     "WMQ Hamburgefonstiv 0123456789 Legibility Probe Row",
     "example.org/p/2100373557139 Long Article Title Now",
     "Bake Sale Signups closed | The Long Announcements",
-    "Ferry 1.0 and the Harbour Timetables for Everyone.",
+    "Ferry 1.0 and the Harbor Timetables for Everyone.",
     "Chess Club Leaderboard: Weekly Standings and Notes",
     "Thoughts | Shared Notebooks for the Whole Team Here",
     "The Long Archive of Every Page We Ever Kept Open",
@@ -141,16 +141,16 @@ extension UISuites {
     return NSRect(x: f.minX, y: h - f.maxY, width: f.width, height: f.height).insetBy(dx: 10, dy: 8)
   }
 
-  /// Our live backdrop in the main window, or back to the desktop picture (`MaxGlassBackdrop.showForTests`); our flat colour
+  /// Our live backdrop in the main window, or back to the desktop picture (`MaxGlassBackdrop.showForTests`); our flat color
   /// where ours can't draw; skipped where there's no such switch (a Release build).
   @MainActor static func showBackdrop(_ rig: GlassRig, live: Bool) async throws {
     #if DEBUG
     let want: MaxGlass.Backdrop = live ? .live : MaxGlass.initialBackdrop
     MaxGlassBackdrop.shared.showForTests(want)
     if MaxGlass.drawsFlat {
-      // Where ours can't draw (Reduce Transparency, unsupported glass) every backdrop is our flat colour, live too: the
-      // window stays solid and opaque, and the row's glass draws the grey itself.
-      try await rig.ctx.waitUntil("the window shows our flat colour (asked: \(want.rawValue))", timeout: 5) {
+      // Where ours can't draw (Reduce Transparency, unsupported glass) every backdrop is our flat color, live too: the
+      // window stays solid and opaque, and the row's glass draws the gray itself.
+      try await rig.ctx.waitUntil("the window shows our flat color (asked: \(want.rawValue))", timeout: 5) {
         MaxGlassWallpaperView.shown[rig.w.windowNumber]?.shows == "solid" && rig.w.isOpaque
       }
       await rig.ctx.sleep(0.8)
@@ -315,7 +315,7 @@ extension UISuites {
       let view = try ctx.unwrap(row.view, "row view")
       ctx.onCleanup { row.view?.dripHeldAt = nil }
 
-      /// The median colour (sRGB, 0…255) of the capture's pixels inside `rect` (window, bottom-left) and inside the
+      /// The median color (sRGB, 0…255) of the capture's pixels inside `rect` (window, bottom-left) and inside the
       /// row's moving shape (`path`, the row's own coordinates; nil: anywhere in the rect).
       @MainActor func shape(at t: Double) -> CGPath? {
         view.dripSourceForTests.map { source in
@@ -342,7 +342,7 @@ extension UISuites {
         for y in stride(from: 0, to: ch, by: 2) {
           for x in stride(from: 0, to: cw, by: 2) {
             if let path {
-              // The pixel's centre in the window (bottom-left), then in the row's own (flipped) coordinates. Buffer
+              // The pixel's center in the window (bottom-left), then in the row's own (flipped) coordinates. Buffer
               // rows run from the crop's bottom (CGContext's origin) up.
               let wx = (px.minX + CGFloat(x) + 0.5) / scale
               let wyFromTop = (px.minY + CGFloat(ch - 1 - y) + 0.5) / scale
@@ -435,7 +435,7 @@ extension UISuites {
         ctx.expect(gap(closing, restAgain) >= 0 && gap(closing, restAgain) <= tolerance, "closing, \(scheme.title): the moving row is the rest look's tint", cline)
         try await Self.closeRow(rig)
 
-        // The picture view hidden (as the app's welcome card leaves it): the frame is the window's colour, and the
+        // The picture view hidden (as the app's welcome card leaves it): the frame is the window's color, and the
         // row at rest must be too, not the desktop. Frame patch: the strip between the window's left edge and the row.
         @MainActor func walls(_ v: NSView) -> [MaxGlassWallpaperView] {
           if let wall = v as? MaxGlassWallpaperView { return [wall] }

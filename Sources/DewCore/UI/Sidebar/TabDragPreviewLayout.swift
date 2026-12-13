@@ -3,7 +3,7 @@ import CoreGraphics
 /// Geometry of the floating tab-drag preview (the row card and the mini-window card).
 ///
 /// The panel leaves room for everything the preview draws past its cards: the row card's shadow, the stacked card
-/// behind a multi-drag and the count badge centred on the card's right edge. Clipped to the card's own rectangle, in a
+/// behind a multi-drag and the count badge centered on the card's right edge. Clipped to the card's own rectangle, in a
 /// panel exactly as wide as the card, the badge is cut to a sliver, the stacked card disappears and the shadow only
 /// shows in the card's corners (a light box behind the rounded card).
 public enum TabDragPreviewLayout {
@@ -13,7 +13,7 @@ public enum TabDragPreviewLayout {
   /// Stacked card behind a multi-drag row.
   public static let rowStackOffset: CGFloat = 5
   public static let badgeDiameter: CGFloat = 20
-  /// Room beside the row card: the badge, centred on the card's right edge and
+  /// Room beside the row card: the badge, centered on the card's right edge and
   /// top-aligned with it, overhangs by half its diameter; 2 pt more keep its antialiased edge off the panel's edge.
   public static let rowSideInset: CGFloat = badgeDiameter / 2 + 2
   /// Room above the row card for its shadow (a panel starting at the card's top edge cuts it off).
@@ -55,7 +55,7 @@ public enum TabDragPreviewLayout {
   /// `mouse − (w/2, h − 18)` with the card at the panel's top).
   public static var cursorOffsetFromTop: CGFloat { rowTopInset + rowHeight / 2 }
 
-  /// Row card frame in panel coordinates (top-left origin), as it's picked up; the row is centred horizontally.
+  /// Row card frame in panel coordinates (top-left origin), as it's picked up; the row is centered horizontally.
   public static func rowCardFrame(rowWidth: CGFloat) -> CGRect {
     let panel = panelSize(rowWidth: rowWidth)
     return CGRect(x: (panel.width - rowWidth) / 2, y: rowTopInset, width: rowWidth, height: rowHeight)
@@ -68,13 +68,13 @@ public enum TabDragPreviewLayout {
     return CGRect(x: full.midX - width / 2, y: full.midY - carriedRowHeight / 2, width: width, height: carriedRowHeight)
   }
 
-  /// Count badge frame in panel coordinates: centred on the carried card's right edge, top-aligned with it.
+  /// Count badge frame in panel coordinates: centered on the carried card's right edge, top-aligned with it.
   public static func rowBadgeFrame(rowWidth: CGFloat) -> CGRect {
     let card = carriedCardFrame(rowWidth: rowWidth)
     return CGRect(x: card.maxX - badgeDiameter / 2, y: card.minY, width: badgeDiameter, height: badgeDiameter)
   }
 
-  /// Mini-window frame in panel coordinates (centred horizontally).
+  /// Mini-window frame in panel coordinates (centered horizontally).
   public static func miniWindowFrame(rowWidth: CGFloat) -> CGRect {
     let panel = panelSize(rowWidth: rowWidth)
     return CGRect(x: (panel.width - miniWindowSize.width) / 2, y: miniWindowTop,

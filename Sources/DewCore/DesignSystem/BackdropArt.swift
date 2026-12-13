@@ -5,7 +5,7 @@ import ImageIO
 /// The new page's dithered pictures, one per background and theme,
 /// shipped in DewCore's resources as `Backdrops/<name>.png` (made by a generator outside this
 /// repository). Each is small on purpose (560 × 370 dots) and drawn scaled up without smoothing, so its dots stay
-/// crisp. Loaded once per name and kept: the top bar reads colours from it on every redraw over a new page.
+/// crisp. Loaded once per name and kept: the top bar reads colors from it on every redraw over a new page.
 public final class BackdropArt: @unchecked Sendable {
   public let image: CGImage
   private let width: Int, height: Int
@@ -32,8 +32,8 @@ public final class BackdropArt: @unchecked Sendable {
     average = averaged()
   }
 
-  /// The picture's average colour over a 16:10 box (a fine grid, as it is dots of few colours). Not `roundedToHPLuv`
-  /// like a gradient look's: that rounding takes a loud colour to a dark one (it was made for desktop pictures), and
+  /// The picture's average color over a 16:10 box (a fine grid, as it is dots of few colors). Not `roundedToHPLuv`
+  /// like a gradient look's: that rounding takes a loud color to a dark one (it was made for desktop pictures), and
   /// Lavender's light clouds on a violet sky would have got the dark top bar, white symbols over white clouds.
   public private(set) var average: RGBA
 
@@ -61,7 +61,7 @@ public final class BackdropArt: @unchecked Sendable {
     return art
   }
 
-  /// The dot under `point` in a `size` box the picture fills (aspect fill, centred, as `NewPageBackdropView` draws it).
+  /// The dot under `point` in a `size` box the picture fills (aspect fill, centered, as `NewPageBackdropView` draws it).
   public func color(at point: CGPoint, in size: CGSize) -> RGBA {
     guard size.width > 0, size.height > 0 else { return RGBA(r: 0, g: 0, b: 0) }
     let scale = max(size.width / CGFloat(width), size.height / CGFloat(height))

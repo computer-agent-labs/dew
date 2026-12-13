@@ -292,7 +292,7 @@ final class SyncJoinColumn: SetupPageColumn, NSTextFieldDelegate {
 /// size scaled to fit, 16 × scale corners, the floating panel's shadow) filled with the clouds picture (Lavender to sky's
 /// dithered art, light or dark with the window: sync goes through the cloud), with this Mac and another side by side, and two
 /// lanes of dots between them, the top one going right, the bottom one left. While sync is on, each lane's dots light up
-/// in turn in the accent (a 1.6 s loop); off, they stop and go grey and quiet. Loops pause with Reduce Motion or
+/// in turn in the accent (a 1.6 s loop); off, they stop and go gray and quiet. Loops pause with Reduce Motion or
 /// animations off (design rule M7): the dots stay lit. Hidden from VoiceOver and from clicks.
 @MainActor
 final class SetupSyncPicture: NSView {
@@ -307,7 +307,7 @@ final class SetupSyncPicture: NSView {
   /// The clouds, clipped to the frame's corners, drawn as the new page draws its picture (aspect fill, no smoothing).
   private let sky = SetupDecor()
   private let skyPicture = StillLayer()
-  /// The laptops' screens, solid in the window's own colour so the clouds don't show through them: under the glyphs,
+  /// The laptops' screens, solid in the window's own color so the clouds don't show through them: under the glyphs,
   /// filling the hole each one draws around.
   private let screensView = SetupDecor()
   private let screens = [SetupLayers.quiet(CALayer()), SetupLayers.quiet(CALayer())]

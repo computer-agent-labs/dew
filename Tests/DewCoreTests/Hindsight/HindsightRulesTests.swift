@@ -330,7 +330,7 @@ final class HindsightRulesTests: XCTestCase {
     XCTAssertEqual(HindsightKeyProblem(status: errSecInteractionNotAllowed), .unreachable)
     XCTAssertFalse(HindsightKeyProblem.unreachable.retriesQuietly(keychainUnlocked: false))
     XCTAssertTrue(HindsightKeyProblem.unreachable.retriesQuietly(keychainUnlocked: true))
-    // Cancelling the unlock dialog of a locked keychain isn't refusing the key: a later unlock still retries.
+    // Canceling the unlock dialog of a locked keychain isn't refusing the key: a later unlock still retries.
     XCTAssertEqual(HindsightKeyProblem(status: errSecUserCanceled, keychainWasLocked: true), .unreachable)
     XCTAssertEqual(HindsightKeyProblem(status: errSecAuthFailed, keychainWasLocked: true), .unreachable)
   }

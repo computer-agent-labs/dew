@@ -72,7 +72,7 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
     for divider in dividers { divider.touch() }
   }
 
-  /// The divider at `index` gets a place (`PageDivider.sortKey`) between its neighbours; all of them get new places when
+  /// The divider at `index` gets a place (`PageDivider.sortKey`) between its neighbors; all of them get new places when
   /// there's no room left between them.
   private func placeDivider(at index: Int) {
     let lower = index > 0 ? dividers[index - 1].sortKey : nil

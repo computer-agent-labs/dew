@@ -32,9 +32,9 @@ extension E2EWindowHelpers {
 }
 
 /// The stoplights take macOS's own size, gap and place:
-/// 14 pt lights 9 pt apart on macOS 26 and later (12 pt, 8 pt on 15), centred on the top bar's row with the sidebar
+/// 14 pt lights 9 pt apart on macOS 26 and later (12 pt, 8 pt on 15), centered on the top bar's row with the sidebar
 /// toggle, 26 pt down as in macOS's unified toolbar, the row 5 pt above the sidebar's column; over a docked sidebar the close light's
-/// centre is 26 pt from the window's left edge too; on the card's band (the sidebar hidden, its floating panel, the
+/// center is 26 pt from the window's left edge too; on the card's band (the sidebar hidden, its floating panel, the
 /// sidebar on the right) 23 pt to its edge; in a mini-window as far in as it is down. Each place is captured
 /// (`stoplights-<place>`).
 extension UISuites {
@@ -70,11 +70,11 @@ extension UISuites {
           ctx.expect(abs(minimize.midY - close.midY) <= 0.5 && abs(zoom.midY - close.midY) <= 0.5, "\(place): on one line", line)
           if let left { ctx.expect(abs(close.minX - left) <= 0.5, "\(place): the close light is \(left) pt from the window's left edge", line) }
           // A mini-window's header: as far in as down (macOS's lights in every window style).
-          else { ctx.expect(abs(close.midX - close.midY) <= 0.5, "\(place): the close light's centre is as far in as it is down", line) }
+          else { ctx.expect(abs(close.midX - close.midY) <= 0.5, "\(place): the close light's center is as far in as it is down", line) }
       let expectedMidY = Metrics.appMargin + (Metrics.topBarHeight - Metrics.appMargin) / 2 - Metrics.topBarRowLift
       if let rowMidY {
-        ctx.expect(abs(close.midY - rowMidY) <= 0.5, "\(place): centred on the row with the sidebar toggle", "\(line); row \(rowMidY)")
-        ctx.expect(abs(close.midY - expectedMidY) <= 0.5, "\(place): the close light's centre is \(expectedMidY) pt down on the row", line)
+        ctx.expect(abs(close.midY - rowMidY) <= 0.5, "\(place): centered on the row with the sidebar toggle", "\(line); row \(rowMidY)")
+        ctx.expect(abs(close.midY - expectedMidY) <= 0.5, "\(place): the close light's center is \(expectedMidY) pt down on the row", line)
       }
         }
       }

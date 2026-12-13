@@ -390,7 +390,7 @@ extension UISuites {
       await again.release()
       await ctx.sleep(0.18)
       ctx.log("direct pinned=\(direct), out and back lit=\(backLit) pinned=\(first.pinned)")
-      ctx.expect(direct, "travel across the labelled empty Pin cell pins the first page")
+      ctx.expect(direct, "travel across the labeled empty Pin cell pins the first page")
       ctx.expect(backLit && first.pinned, "out and back onto the same cell also pins it")
       ctx.capture(t.w, "pin-cell-return-after")
     }

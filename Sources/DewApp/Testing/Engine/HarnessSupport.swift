@@ -48,7 +48,7 @@ enum WindowCapture {
     return (try? data.write(to: url)) != nil
   }
 
-  /// sRGB colour of the pixel at a point in window coordinates (bottom-left origin).
+  /// sRGB color of the pixel at a point in window coordinates (bottom-left origin).
   static func pixel(_ image: CGImage, in window: NSWindow, at point: NSPoint) -> NSColor? {
     let scale = CGFloat(image.width) / window.frame.width
     let x = Int(point.x * scale)

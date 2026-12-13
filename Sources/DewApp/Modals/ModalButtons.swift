@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// A modal action button's face under its words: the selected page row's raised key (`TabRow`'s pill) on the role's
-/// own fill (accent main, grey cancel, raspberry delete), corners 8: the emboss (its shadow falling under the face, its
+/// own fill (accent main, gray cancel, raspberry delete), corners 8: the emboss (its shadow falling under the face, its
 /// thin light along the top and right) and the key's bottom (`KeyEdge`: the side under the face, and the foot pressed
 /// in along its bottom, in dark too, as the page rows). Pressed, it goes flat (no emboss, no key's bottom), as a
 /// pressed row does.
@@ -14,10 +14,10 @@ final class ModalKeyFace: NSView {
   var pressed = false { didSet { if pressed != oldValue { needsLayout = true } } }
   /// The role's fill as the button shows it now (hovered or pressed included).
   var fill = NSColor.clear { didSet { if fill != oldValue { needsLayout = true } } }
-  /// A grey face (`isNeutral`): in light the emboss's light goes to full white (design rule G14), as Lazy Search's row.
+  /// A gray face (`isNeutral`): in light the emboss's light goes to full white (design rule G14), as Lazy Search's row.
   var neutral = false { didSet { if neutral != oldValue { needsLayout = true } } }
 
-  /// Its face is the window's grey, not a colour: Cancel, and the surprise delete until hovered turns it red
+  /// Its face is the window's gray, not a color: Cancel, and the surprise delete until hovered turns it red
   /// (`ModalKeyButtonBody.isNeutral`).
   static func isNeutral(_ role: ActionButtonRole, hovered: Bool) -> Bool {
     role == .cancelAction || (role == .surpriseDanger && !hovered)

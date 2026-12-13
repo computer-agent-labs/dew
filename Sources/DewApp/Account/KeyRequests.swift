@@ -133,14 +133,14 @@ enum KeyRequestNotification {
   static func identifier(_ id: String) -> String { "dew.key-request.\(id)" }
 
   /// Requests already notified, and when: once a request, at most 3 an hour (a server making up requests can't fill
-  /// the notification centre). Read by E2E.
+  /// the notification center). Read by E2E.
   @MainActor private(set) static var posted: [String: Date] = [:]
   static let anHour = 3
   /// Whether macOS may be asked to let Dew notify, when it never was, and the Dock icon bounce when it can't: not on dev
   /// and test launches (`BackendWiring`). Asked, as an agent's question asks: the request is the person's own other
   /// device, and with Dew in the background, while they're at that device, this is all that reaches them.
   @MainActor static var mayAskMacOS = false
-  /// The Dock bounce each request drew, by asking device (`LiveKeyRequests.bouncesDock`): cancelled when its request
+  /// The Dock bounce each request drew, by asking device (`LiveKeyRequests.bouncesDock`): canceled when its request
   /// ends or is answered first.
   @MainActor private static var bounces: [String: Int] = [:]
 

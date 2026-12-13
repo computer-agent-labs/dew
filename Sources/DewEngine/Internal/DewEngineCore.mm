@@ -312,7 +312,7 @@ void InstallAppsFolderIconGuard() {
 // ask for rounded corners: a clipping layer on the content view. The window is translucent, so Chromium re-derives its
 // shadow from the rounded shape when it shows. Its frame is a titled one with a zero-height titlebar, which still drew
 // a 1 pt line along the top edge, past the rounded corners: a transparent titlebar draws nothing.
-// NativeWidgetMac::InitNativeWidget sets the level and Spaces behaviour before the content view.
+// NativeWidgetMac::InitNativeWidget sets the level and Spaces behavior before the content view.
 CGFloat g_pipCornerRadius = 10;
 BOOL g_pipCornersContinuous = YES;
 
@@ -519,7 +519,7 @@ std::atomic<bool> g_blockHiddenAutoplay{false};
 std::atomic<bool> g_engineShuttingDown{false};
 constexpr char kMainFrameFullRateSwitch[] = "dew-main-frame-full-rate";
 
-// Patch 0038 is in this engine and the app's notification centre delegate was installed for it (set before
+// Patch 0038 is in this engine and the app's notification center delegate was installed for it (set before
 // CefInitialize, read on the main thread).
 bool g_siteNotificationsUseUN = false;
 
@@ -3678,7 +3678,7 @@ static NSString* const kWebStoreLabelScript =
       cc.expires = DewCookieTime(c.expires);
     }
     // CEF 154's SetCookie ignores creation / last-access: Chromium stamps the import time. Passed anyway
-    // (a creation time must accompany a last-access time in CreateSanitizedCookie) should a later CEF honour them.
+    // (a creation time must accompany a last-access time in CreateSanitizedCookie) should a later CEF honor them.
     if (c.creation) {
       cc.creation = DewCookieTime(c.creation);
       if (c.lastAccess) {
@@ -3886,7 +3886,7 @@ static NSString* const kWebStoreLabelScript =
     return NO;
   }
   id<DewEngineDelegate> delegate = self.delegate;
-  // A page that never downloads (Magic Previews' hidden one, loading a ⌘-hovered link to a file): cancelled before
+  // A page that never downloads (Magic Previews' hidden one, loading a ⌘-hovered link to a file): canceled before
   // "Ask me first" would ask for a folder, as the shutdown path cancels, by keeping the callback unexecuted.
   if (browser && [delegate respondsToSelector:@selector(engine:refusesDownloadFromBrowser:)] &&
       [delegate engine:self refusesDownloadFromBrowser:browser->GetIdentifier()]) {

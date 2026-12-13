@@ -6,11 +6,11 @@ import Observation
 /// went out of sight in a way that counts, and the pages' answers, given to `AutoPictureInPicture`, whose actions it
 /// carries out.
 ///
-/// Shown: in a main window's panes or its full-screen windows, or in a mini-window, while that window isn't minimised.
+/// Shown: in a main window's panes or its full-screen windows, or in a mini-window, while that window isn't minimized.
 /// In sight: shown, its window can be seen (`occlusionState`: not fully covered, on this desktop, not behind another
 /// app's full screen), and with another app in front, other apps' windows cover less than `coveredShare` of its video.
 /// A page leaves in Dew (`.page`) when a main window that showed it stops showing it and is still open (another page or
-/// workspace there, the window minimised), or when its mini-window is minimised; it goes out of sight (`.sight`) when
+/// workspace there, the window minimized), or when its mini-window is minimized; it goes out of sight (`.sight`) when
 /// still shown but no longer in sight. Pages that go off screen with their window closing, a mini-window ending, or
 /// behind the sign-in card or setup don't float; nor after quit or an account switch (`stop`); nor while the screen is
 /// locked, asleep or under the screen saver. Dew hidden (⌘H) is out of sight too: Chromium's floating window stays on
@@ -34,7 +34,7 @@ final class AutoPictureInPictureController {
   private unowned let services: AppServices
   private var rule = AutoPictureInPicture()
   /// Each page shown, and where: leaving it counts while that main window stays open, or while that mini-window is
-  /// minimised (not closed).
+  /// minimized (not closed).
   private var shownIn: [UUID: Place] = [:]
   /// Each page waiting to float, where it was and how it left: its window closed meanwhile (or out of the Dock), it
   /// doesn't.
@@ -767,7 +767,7 @@ final class AutoPictureInPictureController {
   }
 
   /// The page went out of sight from `from` in a way that counts: its main window is still open; or its mini-window is
-  /// still its own, and minimised when it left in Dew (a mini-window closed, by Done or otherwise, doesn't count).
+  /// still its own, and minimized when it left in Dew (a mini-window closed, by Done or otherwise, doesn't count).
   private func stillLeft(_ id: UUID, from: Place, _ leave: AutoPictureInPicture.Leave) -> Bool {
     if let app = from.app { return !app.isClosed && services.windows.open.contains { $0 === app } }
     guard let window = from.miniWindow else { return false }

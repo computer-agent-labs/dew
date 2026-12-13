@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// An agent's marker on a Peek's or pop-up's card while it acts there (`--tab popup-<id>`, `AgentPresence.popupMarks`):
-/// the page card's label (`AgentMarkerLabel`, dense), "● fix login · Claude Code | Stop", centred on the card's top edge
+/// the page card's label (`AgentMarkerLabel`, dense), "● fix login · Claude Code | Stop", centered on the card's top edge
 /// from its left end, as an extension's marker there (`ExtensionPageMarkers`' edge place), which goes after it
 /// (`PageMarkerSpace.popupAgentEnds`). Over a pop-up it stays left of the card's action bar (`freeAbove`); with no room
 /// above the card, at the page's top left, as an extension's does. On a Peek whose card comes up into the window's
@@ -111,7 +111,7 @@ final class AgentPopupMarker: NSView {
     // it): the window lets a press on a marker's word button through to it there (`MainWindow`).
     let onEdge = pageRect.minY >= PageMarkerEdge.leastMargin && size.width <= room.upper - room.lower
     if onEdge {
-      // Centred on the card's top edge, from its left end, as on a page card.
+      // Centered on the card's top edge, from its left end, as on a page card.
       label.frame = CGRect(x: room.lower, y: PageMarkerEdge.top(of: pageRect), width: size.width, height: PageMarkerEdge.height)
     } else {
       // At the page's top left, 10 in.

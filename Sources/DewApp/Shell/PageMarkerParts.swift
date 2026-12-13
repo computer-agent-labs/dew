@@ -13,11 +13,11 @@ enum PageMarkerEdge {
   /// The least frame above the card for the label to sit on its edge.
   static let leastMargin: CGFloat = 4
 
-  /// The label's top (window y): centred on the card's top edge, or as high as the window lets it, still across the edge.
+  /// The label's top (window y): centered on the card's top edge, or as high as the window lets it, still across the edge.
   static func top(of card: CGRect) -> CGFloat { max(1, card.minY - height / 2) }
 }
 
-/// The palette's colours a page marker's parts (an agent's or an extension's) draw with, read in an observation (outside
+/// The palette's colors a page marker's parts (an agent's or an extension's) draw with, read in an observation (outside
 /// layout).
 struct MarkerLook: Equatable {
   var accent: NSColor = .controlAccentColor
@@ -37,7 +37,7 @@ struct MarkerLook: Equatable {
 }
 
 /// The tinted glass under a page marker's parts (an agent's, `AgentPointGlass` in AppKit, or an extension's): Liquid
-/// Glass in the page rows' corner, the frame colour over it at the glass fill, the marker's colour at 25 % over that,
+/// Glass in the page rows' corner, the frame color over it at the glass fill, the marker's color at 25 % over that,
 /// embossed. In the palette's appearance (`onAgentGlass`).
 @MainActor
 final class MarkerGlass: NSView {
@@ -50,11 +50,11 @@ final class MarkerGlass: NSView {
   private let fill = GlassFillView()
   private let tint = StillLayer()
   private let emboss = Emboss()
-  /// Its palette's background (a Magic page's colours), read in its observation: `layout()` reads only this.
+  /// Its palette's background (a Magic page's colors), read in its observation: `layout()` reads only this.
   private var background: NSColor
   private var observation: StateObservation?
 
-  /// A colour equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
+  /// A color equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
@@ -105,7 +105,7 @@ final class MarkerGlass: NSView {
     if let glass {
       glass.frame = bounds
       glass.cornerRadius = cornerRadius
-      // The opacity in the colour, not on the view.
+      // The opacity in the color, not on the view.
       fill.layer?.backgroundColor = background.copy(alpha: (background.alpha) * Palette.glassFillOpacity(dark: dark))
       fill.alphaValue = 1
     } else {
@@ -121,7 +121,7 @@ final class MarkerGlass: NSView {
     emboss.light.zPosition = 5
   }
 
-  /// `ink` for a word on this glass (Resume in its colour), its lightness moved the least for text contrast
+  /// `ink` for a word on this glass (Resume in its color), its lightness moved the least for text contrast
   /// (design rule C10, 4.5:1) over the glass as it's composed in its appearance: the fill over the window's background
   /// and over a page as light (or dark) as it gets, then the tint. Primary text when no lightness of it does.
   func readableInk(_ ink: NSColor) -> NSColor {
@@ -142,7 +142,7 @@ final class MarkerGlass: NSView {
   }
 }
 
-/// A word that's a button on a marker's glass (Stop, Resume): 11–11.5 pt semibold in its colour, the link pointer, Dew's
+/// A word that's a button on a marker's glass (Stop, Resume): 11–11.5 pt semibold in its color, the link pointer, Dew's
 /// tooltip.
 @MainActor
 final class MarkerWordButton: NSView {

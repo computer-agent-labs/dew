@@ -23,7 +23,7 @@ import Foundation
 //   -hintLine marker|thin              the line to the control: the agents' marker, a 4 pt felt tip with an open head
 //                                      / a thin line
 // Clean-up switches, to make the cards less cluttered, one aspect each:
-//   -hintStepColour steps|accent       a colour per step / the accent on every step
+//   -hintStepColour steps|accent       a color per step / the accent on every step
 //   -hintQuiet now|light|small         the quiet action ("Skip tour", "Later") 13 pt medium at 62 % / 13 pt regular at
 //                                      60 % / 12 pt medium at 55 %
 //   -hintTourTitle <pt>   -hintPadding <pt>   -hintWidth <pt>
@@ -93,7 +93,7 @@ enum HintLook {
   static let ringWidth: CGFloat = number("-hintRingWidth") ?? 1
   static let lineOpacity: CGFloat = number("-hintLineOpacity") ?? 1
   static let ringFill = argument("-hintRingFill") == "on"
-  /// UI scenarios: which catalogue hint `hintcard` shows (`-hintScenarioHint just-ask`; a compact one shows as its
+  /// UI scenarios: which catalog hint `hintcard` shows (`-hintScenarioHint just-ask`; a compact one shows as its
   /// toast), so every hint can be looked at as it is drawn.
   static let scenarioHint: HintID? = argument("-hintScenarioHint").map { HintID(rawValue: $0) }
   /// UI scenarios: the sidebar with the workspace row and the Locked section (`-hintSidebar row`; Experimental's

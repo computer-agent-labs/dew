@@ -9,14 +9,14 @@ import DewCore
 /// right edges and none above it. The shadow isn't cut off by the row (`NSTableRowView` clips) or by the list's scroll
 /// view (it has room on its sides). Each check compares the same pixels with the page selected and with another page
 /// selected, so the glass and what's behind it cancel out. In a light sidebar, Magic's light frames included, the light is
-/// subtle and takes the page's colour: well short of white, and as tinted as the pill under it.
+/// subtle and takes the page's color: well short of white, and as tinted as the pill under it.
 extension UISuites {
   func addSidebarEmbossTests(_ s: E2ESuite) {
     s.test("sidebar: the selected page is embossed like an applet tile (inner light, shadow past its bottom and right edges)",
            requires: [.shellDriver, .captures, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      // Compare shadows against the same frame colour. Magic changes it when the other page finishes loading.
+      // Compare shadows against the same frame color. Magic changes it when the other page finishes loading.
       let previousScheme = app.preferences.colorScheme
       app.preferences.colorScheme = .light
       app.updatePalette()
@@ -65,10 +65,10 @@ extension UISuites {
     }
 
     // A reported case: Magic turns a
-    // pastel page colour into a light frame. The page's colours go in as its own live state (the palette's updates keep
-    // them): the report's light green frame and tan accent. Magic shows a light page's colour under a light system
+    // pastel page color into a light frame. The page's colors go in as its own live state (the palette's updates keep
+    // them): the report's light green frame and tan accent. Magic shows a light page's color under a light system
     // only (under a dark one it's the dark static background), so the palette is told the system is light.
-    s.test("sidebar: in a light Magic frame the selected page's light is subtle and takes the page's colour",
+    s.test("sidebar: in a light Magic frame the selected page's light is subtle and takes the page's color",
            requires: [.shellDriver, .captures, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -80,12 +80,12 @@ extension UISuites {
       let page = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap(app.library.tab(withID:)), "page")
       app.actions.goToTab(page)
       _ = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
-      await ctx.sleep(1)   // the page's own colours arrive after it shows
-      let top = try ctx.unwrap(RGBA(hex: "C9DBA9"), "frame colour"), theme = try ctx.unwrap(RGBA(hex: "D9874A"), "accent")
+      await ctx.sleep(1)   // the page's own colors arrive after it shows
+      let top = try ctx.unwrap(RGBA(hex: "C9DBA9"), "frame color"), theme = try ctx.unwrap(RGBA(hex: "D9874A"), "accent")
       page.liveState.pageTopColor = top
       page.liveState.themeColor = theme
       page.liveState.pageBackgroundColor = top
-      try await ctx.waitUntil("Magic chose a light window from the page's colour", timeout: 3) {
+      try await ctx.waitUntil("Magic chose a light window from the page's color", timeout: 3) {
         app.palette.appliedPage?.sampledTop == top && app.palette.preferredColorScheme == .light && !w.effectiveAppearance.isDark
       }
       try await embossPointerOffSidebar(ctx, app, w)
@@ -318,7 +318,7 @@ private struct PillEdges: CustomStringConvertible {
   try await ctx.waitUntil("no row hovered", timeout: 2) { app.currentWorkspace?.liveState.hoveringTab == nil }
 }
 
-/// A light sidebar's light, subtle and blended with the page's colour:
+/// A light sidebar's light, subtle and blended with the page's color:
 /// along the top and down the right side it lifts the pill toward white by well under the old white light's ~85 % of
 /// the way, and keeps a good part of the pill's tint (the old one was a white line: a tenth of it).
 @MainActor private func expectSubtleTintedLight(_ ctx: E2EContext, _ s: EmbossSample) {
@@ -328,7 +328,7 @@ private struct PillEdges: CustomStringConvertible {
     ctx.expect(lift > 0 && lift <= 0.72 * room, "\(name): the light lifts the pill part of the way to white, subtly",
                "lift \(String(format: "%.1f", lift)) of \(String(format: "%.1f", room)): \(light) over \(inside)")
     ctx.expect(Double(EmbossSample.spread(light)) >= 0.25 * Double(EmbossSample.spread(inside)),
-               "\(name): the light keeps the pill's colour", "\(light) over \(inside)")
+               "\(name): the light keeps the pill's color", "\(light) over \(inside)")
   }
 }
 
@@ -339,7 +339,7 @@ private struct EmbossSample: CustomStringConvertible {
   var above, below1, below25, right1: Double
 
   static func luminance(_ p: E2ECapture.Pixel) -> Double { 0.299 * Double(p.r) + 0.587 * Double(p.g) + 0.114 * Double(p.b) }
-  /// Its tint: how far apart its channels are (0 for white or grey).
+  /// Its tint: how far apart its channels are (0 for white or gray).
   static func spread(_ p: E2ECapture.Pixel) -> Int { max(p.r, p.g, p.b) - min(p.r, p.g, p.b) }
 
   /// How much brighter the light is than the pill under it.

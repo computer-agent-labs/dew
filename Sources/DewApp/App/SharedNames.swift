@@ -83,7 +83,7 @@ enum PopupModalContainer {
 // Names that the app's code and the suites both use. Here, not under Sources/DewApp/Testing, which Release leaves out
 // (project.yml's DEW_HARNESS_EXCLUDES_Release).
 
-// From the speed suites' names (the suites read these switches and counters; `TabRow` feeds and honours them,
+// From the speed suites' names (the suites read these switches and counters; `TabRow` feeds and honors them,
 // `RootView` counts its root bodies).
 
 /// `TabRow`'s kill switches (Rows/TabRow.swift), read from the same environment.

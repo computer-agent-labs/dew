@@ -33,7 +33,7 @@ enum SettingsButton {
     return CGSize(width: max(88, s.width - 4 + 8 + 20), height: max(24, s.height + 8))
   }
 
-  /// Sized and placed at `origin`, its words centred.
+  /// Sized and placed at `origin`, its words centered.
   static func place(_ button: StandardButton, at origin: CGPoint) {
     let s = size(button)
     button.frame = CGRect(origin: origin, size: s)
@@ -46,7 +46,7 @@ enum SettingsButton {
 
 /// A Settings row's main action (a prominent `.button`: Sign in, Update Dew), as a modal's main action button
 /// (`PromptCard.ActionButton`, design rules K7 and G14): the accent's fill on the raised key (`ModalKeyFace`),
-/// a step lighter hovered, its words 13 pt semibold in the window's background colour (`ActionColors`, `.mainAction`);
+/// a step lighter hovered, its words 13 pt semibold in the window's background color (`ActionColors`, `.mainAction`);
 /// pressed, the key goes flat, no shrink. The row's size: 24 pt tall, so it lines up with the buttons beside it (r8).
 @MainActor
 final class SettingsMainButton: StandardButton {
@@ -69,7 +69,7 @@ final class SettingsMainButton: StandardButton {
   /// Unclipped: the key's shadow and side reach past the button (`ModalKeyFace`'s note).
   override var clipsToBounds: Bool { get { false } set {} }
 
-  /// The theme's accent and the window's background: the fill, its hovered step and the words' colour.
+  /// The theme's accent and the window's background: the fill, its hovered step and the words' color.
   func tint(accent: NSColor, background: NSColor, onAccent: NSColor? = nil) {
     let role = ActionColors.colors(for: .mainAction, background: background, accent: accent, onAccent: onAccent)
     colors = (role.fill, role.hovered, role.ink)

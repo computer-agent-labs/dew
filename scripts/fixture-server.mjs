@@ -51,14 +51,14 @@
 //                                script's own request headers included) and a shared worker (/ua-hints/shared.js?as=X):
 //                                window.__ua is {service, shared}; the page unregisters its service worker after
 //   /cookie/set?name=n&value=v&maxAge=s   sets a persistent cookie; /cookie/get → JSON of cookies
-//   /theme?meta=RRGGBB&top=RRGGBB&bg=RRGGBB&title=t  page with theme-color meta and coloured top band
+//   /theme?meta=RRGGBB&top=RRGGBB&bg=RRGGBB&title=t  page with theme-color meta and colored top band
 //   /favicon.svg?shape=comment   the Discussion fixture's speech bubble (dewAgent/agent-comment-icon.svg)
 //   /favicon.svg?color=RRGGBB    SVG favicon;  /favicon.png?color=RRGGBB  16x16 PNG favicon
 //   /favicon/page?mode=drawn|session&color=RRGGBB  page whose icon it draws itself (a data: URL, like Slack's badge) or
 //                                one only its own session can fetch: /favicon/session.png?color=RRGGBB (32x32 PNG,
 //                                403 without the cookie the page sets)
 //   /tab?n=N&color=RRGGBB        tiny page titled "Tab N" (tab stress)
-//   /bfcache?color=RRGGBB        page painted that colour, served without no-store so the back-forward cache can keep it;
+//   /bfcache?color=RRGGBB        page painted that color, served without no-store so the back-forward cache can keep it;
 //                                window.__shows counts its pageshow events, window.__persisted says the last came from it
 //   /cacheable/<path>            the static file <path> without no-store (the back-forward cache can keep the page; its
 //                                relative links stay under /cacheable/)
@@ -492,7 +492,7 @@ F.ready();
   return false;
 }
 
-// One-shot behaviour of the next request for a pathname (/__next): {delay: ms} or {fail: true}.
+// One-shot behavior of the next request for a pathname (/__next): {delay: ms} or {fail: true}.
 const nextRequest = new Map();
 
 // ---------- dynamic routes ----------

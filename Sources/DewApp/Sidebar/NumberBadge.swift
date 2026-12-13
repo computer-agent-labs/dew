@@ -3,7 +3,7 @@ import DewCore
 
 /// The number a tile's shortcut takes, shown while its modifier is held (Rows/WorkspaceViews.swift's
 /// `ShortcutNumberBadge`: ⌘ for workspaces, ⌥ for favorites): the numbered circle (14 pt, primary) on a light disc (a
-/// 15 pt circle in the background colour a step lighter), 1 pt in from its tile's bottom-right corner. It comes and goes
+/// 15 pt circle in the background color a step lighter), 1 pt in from its tile's bottom-right corner. It comes and goes
 /// at once (its transition runs with no animation around it).
 @MainActor
 final class NumberBadge: NSView {

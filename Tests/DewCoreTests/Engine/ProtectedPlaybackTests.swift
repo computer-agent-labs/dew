@@ -45,7 +45,7 @@ final class ProtectedPlaybackTests: XCTestCase {
       (.init(kind: .mediaError, code: 3, keys: true), .webkit, nil, "WebKit, no key system proven"),
       (.init(kind: .stall, stalledMs: 20_000, advanced: false, paused: false, hidden: false), .webkit, nil, "WebKit, a stall not proven FairPlay"),
       (.init(kind: .stall, keySystem: fps, stalledMs: 14_999, advanced: false, paused: false, hidden: false), .webkit, nil,
-       "WebKit, a key wait under 15 s (it can't see a licence's update: a slow licence)"),
+       "WebKit, a key wait under 15 s (it can't see a license's update: a slow license)"),
       (.init(kind: .mediaError, keySystem: wv, code: 4, keys: true, source: false), .chromium, nil, "a player emptying its element (src = '')"),
       (.init(kind: .mediaError, keySystem: fps, code: 4, keys: true, source: false), .webkit, nil, "the same in WebKit"),
       (.init(kind: .accessRejected, keySystem: wv, media: false, granted: false), .chromium, nil, "a probe without media"),
@@ -63,7 +63,7 @@ final class ProtectedPlaybackTests: XCTestCase {
       (.init(kind: .stall, keySystem: wv, stalledMs: 20_000, advanced: false, paused: true, hidden: false), .chromium, nil, "paused"),
       (.init(kind: .stall, keySystem: wv, stalledMs: 20_000, advanced: false, paused: false, hidden: true), .chromium, nil, "hidden"),
       (.init(kind: .stall, keySystem: wv, stalledMs: 20_000, advanced: false, paused: false, hidden: false, updated: true), .chromium, nil,
-       "a licence arrived: buffering, not keys"),
+       "a license arrived: buffering, not keys"),
       (.init(kind: .generateRejected, keySystem: wv, trusted: false), .chromium, nil, "a page's own event"),
     ]
     for (report, engine, frame, why) in rows {
@@ -75,7 +75,7 @@ final class ProtectedPlaybackTests: XCTestCase {
     let r = try XCTUnwrap(ProtectedPlaybackReport.decode(#"{"kind":"key-status","keySystem":"com.widevine.alpha","status":"output-restricted","usable":0,"trusted":true}"#))
     XCTAssertEqual(r.kind, .keyStatus)
     XCTAssertEqual(r.usable, 0)
-    XCTAssertNil(ProtectedPlaybackReport.decode(#"{"kind":"no-licence"}"#), "an unknown kind (\"no licence seen\" never fires)")
+    XCTAssertNil(ProtectedPlaybackReport.decode(#"{"kind":"no-licence"}"#), "an unknown kind (\"no license seen\" never fires)")
     XCTAssertNil(ProtectedPlaybackReport.decode(String(repeating: " ", count: 5000)))
   }
 

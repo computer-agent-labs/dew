@@ -3,7 +3,7 @@ import CoreText
 import DewCore
 
 /// Ctrl-Tab's recent pages, in AppKit: over the window while `recentPages.isVisible`, in the main window only. A click
-/// outside the card cancels. The card: min(620, window − 32) wide, centred, its top max(16, (window − min(pages × 45 +
+/// outside the card cancels. The card: min(620, window − 32) wide, centered, its top max(16, (window − min(pages × 45 +
 /// 44, window − 32)) / 2) down; 8 pt in; "Recent pages" (12 pt medium, secondary, 12 × 8 pt in), then the pages, 45 pt
 /// each, scrolling past the window (the highlighted one kept in view): the page's icon (20 pt, a light plate behind a
 /// near-black favicon in dark mode), 12 pt, its title (13 pt, one line), "– <workspace icon> <workspace>" (secondary)

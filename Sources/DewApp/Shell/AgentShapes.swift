@@ -84,7 +84,7 @@ enum AgentShapes {
     return p
   }
 
-  /// A light agent colour on a light page gets a thin dark edge (black at 40 %, 1.5 pt wider) so it shows on white
+  /// A light agent color on a light page gets a thin dark edge (black at 40 %, 1.5 pt wider) so it shows on white
   /// (`AgentLightEdge.needed`: under 2 : 1 against white).
   static func needsLightEdge(_ colour: NSColor, appearance: NSAppearance) -> Bool {
     guard !ColorMath.isDark(appearance), let c = colour.usingColorSpace(.sRGB) else { return false }

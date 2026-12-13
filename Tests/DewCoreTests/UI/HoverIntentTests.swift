@@ -133,7 +133,7 @@ final class HoverIntentTests: XCTestCase {
     XCTAssertFalse(intent.isPending)
     XCTAssertEqual(events, [true], "reset clears silently without firing onChange")
 
-    // Pending timer also cancelled silently.
+    // Pending timer also canceled silently.
     intent.setHovering(true)
     intent.reset()
     clock.advance(by: 1.0)

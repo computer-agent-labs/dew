@@ -41,7 +41,7 @@ public enum TypingHalo {
 
 /// How strong the halo's glow is, by the theme's tone: on a light theme the glow is fuller and a little wider, to read
 /// against a light window; on a dark one it stays soft. The tone is the palette's `resolvedColorScheme` (the theme's
-/// own, or the system's when the theme follows it), as the card's other colours are.
+/// own, or the system's when the theme follows it), as the card's other colors are.
 public struct TypingHaloLook: Equatable, Sendable {
   /// The glow's opacity at its peak.
   public var peakOpacity: Float

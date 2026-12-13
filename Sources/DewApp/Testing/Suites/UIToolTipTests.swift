@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 /// Dew's tooltips: a bubble of their own (`ToolTipWindow`) in the page rows' glass emboss, with no pointer, a little
-/// off the control on the side its call site names, centred on it, slid to stay on the screen, and out past the whole
+/// off the control on the side its call site names, centered on it, slid to stay on the screen, and out past the whole
 /// row for a control in a row.
 extension UISuites {
   func addToolTipTests(_ s: E2ESuite) {
@@ -46,7 +46,7 @@ extension UISuites {
         await ctx.sleep(0.2)
         let tip = try ctx.unwrap(shown(), "\(label) tooltip")
         let layout = try ctx.unwrap(tip.layout, "\(label) layout")
-        // The bubble is the frame's colour, so its text follows the frame's scheme (the top bar turns light under a
+        // The bubble is the frame's color, so its text follows the frame's scheme (the top bar turns light under a
         // light page; its tooltip's text was dark on the dark bubble).
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         ctx.expect(tip.effectiveAppearance.isDark == (app.palette.resolvedColorScheme == .dark),
@@ -71,15 +71,15 @@ extension UISuites {
         return try await tooltip(label, control)
       }
 
-      // Below a top bar button, centred under it.
+      // Below a top bar button, centered under it.
       let split = try await ctx.visibleControl("topbar.splitScreen", in: w, "split screen button")
       var (layout, control) = try await hover("top bar", split)
       ctx.expect(layout.side == .below && abs(control.minY - layout.bubble.maxY - gap) < 1, "the top bar's tooltip is just below its button",
                  "\(layout)")
-      // Centred under it, or slid left where the window is by the screen's right edge.
+      // Centered under it, or slid left where the window is by the screen's right edge.
       let visible = try ctx.unwrap(w.screen ?? NSScreen.main, "screen").visibleFrame
       ctx.expect(abs(layout.bubble.midX - control.midX) < 1 || abs(layout.bubble.maxX - (visible.maxX - DewToolTipMetrics.screenMargin)) < 1,
-                 "centred under the button", "\(layout) screen \(visible)")
+                 "centered under the button", "\(layout) screen \(visible)")
 
       // Along a row of buttons the next tooltip shows at once (as macOS's do), with no wait in between.
       let toggle = try await ctx.visibleControl("topbar.sidebarToggle", in: w, "sidebar button")
@@ -205,7 +205,7 @@ extension UISuites {
       ctx.expect(layout.side == .above && abs(layout.bubble.minY - card.maxY - gap) < 1, "the card's tooltip is just above the card",
                  "\(layout) card \(card)")
       ctx.expect(abs(layout.bubble.midX - control.midX) < 1 || layout.bubble.minX <= visible.minX + DewToolTipMetrics.screenMargin + 1,
-                 "centred over the button", "\(layout)")
+                 "centered over the button", "\(layout)")
       // The pointing hand over it, like over every button.
       await ctx.sleep(0.3)
       let atFirst = handShown()

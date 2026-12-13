@@ -121,7 +121,7 @@ final class LazySearchRaisedRow: NSView {
       glass.cornerRadius = radius
       fill.frame = glass.bounds
       let face = Self.face(background: shown.background, incognito: shown.incognito, dark: dark)
-      // The opacity in the colour, not on the view.
+      // The opacity in the color, not on the view.
       fill.layer?.backgroundColor = face.color.opacity(face.opacity).cgColor(in: appearance)
       fill.alphaValue = 1
       plain.isHidden = true

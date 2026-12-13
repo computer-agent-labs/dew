@@ -660,7 +660,7 @@ extension UISuites {
       ctx.expect(p.tab.liveState.isInPictureInPicture, "the first still floats")
     }
 
-    s.test("auto picture in picture: going to another workspace, minimising the window or the page's mini-window, or hiding Dew floats it on screen, and quit takes it away with Dew; the page closed floats nothing",
+    s.test("auto picture in picture: going to another workspace, minimizing the window or the page's mini-window, or hiding Dew floats it on screen, and quit takes it away with Dew; the page closed floats nothing",
            timeout: 120, requires: web.union([.foreground])) { ctx in
       let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
       let pips = AutoPictureInPictureScene(ctx, p.app)
@@ -677,10 +677,10 @@ extension UISuites {
       try await p.back()
       try await ctx.waitUntil("back in its workspace it closes", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
 
-      // Minimised, and out of the Dock.
+      // Minimized, and out of the Dock.
       p.w.miniaturize(nil)
       ctx.onCleanup { if p.w.isMiniaturized { p.w.deminiaturize(nil) } }
-      try await ctx.waitUntil("the video floats from the minimised window", timeout: 8) { p.tab.liveState.isInPictureInPicture }
+      try await ctx.waitUntil("the video floats from the minimized window", timeout: 8) { p.tab.liveState.isInPictureInPicture }
       try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
       p.w.deminiaturize(nil)
       try await ctx.waitUntil("the window back, it closes", timeout: 8) { !p.tab.liveState.isInPictureInPicture }
@@ -709,14 +709,14 @@ extension UISuites {
       try await p.back()
       try await ctx.waitUntil("back on its page, it closes", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
 
-      // In a mini-window: minimised, it floats; out of the Dock, it closes.
+      // In a mini-window: minimized, it floats; out of the Dock, it closes.
       p.app.effects.openInMiniWindow(p.tab)
       ctx.onCleanup { if p.app.effects.miniWindows.window(for: p.tab.id) != nil { p.app.effects.closeMiniWindow(p.tab) } }
       try await ctx.waitUntil("the page's mini-window", timeout: 6) { p.app.effects.miniWindows.window(for: p.tab.id) != nil }
       let mini = try ctx.unwrap(p.app.effects.miniWindows.window(for: p.tab.id), "the mini-window")
       await pips.expectNone(p.tab, "moving into a mini-window floats nothing: it's still shown")
       mini.miniaturize(nil)
-      try await ctx.waitUntil("the video floats from the minimised mini-window", timeout: 8) { p.tab.liveState.isInPictureInPicture }
+      try await ctx.waitUntil("the video floats from the minimized mini-window", timeout: 8) { p.tab.liveState.isInPictureInPicture }
       try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
       mini.deminiaturize(nil)
       try await ctx.waitUntil("the mini-window back, it closes", timeout: 8) { !p.tab.liveState.isInPictureInPicture }
@@ -1110,7 +1110,7 @@ extension UISuites {
     // forward over it, watched from before the press, every few milliseconds (a browser window brought forward and put back
     // shows for tens of milliseconds). The page then doesn't float again on its own until the person has come back to it.
     // Needs the engine's float to ask before it closes (Chromium patch 0094).
-    s.test("auto picture in picture: the float's minimize and close pressed from another app keep that app in front with no window of Dew's coming forward, the video playing on or paused; back to tab is as before; a minimised video doesn't float again while its page stays out of sight, and floats again once the person has come back and left",
+    s.test("auto picture in picture: the float's minimize and close pressed from another app keep that app in front with no window of Dew's coming forward, the video playing on or paused; back to tab is as before; a minimized video doesn't float again while its page stays out of sight, and floats again once the person has come back and left",
            timeout: 300, requires: web.union([.foreground])) { ctx in
       let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
       let pips = AutoPictureInPictureScene(ctx, p.app)
@@ -1227,7 +1227,7 @@ extension UISuites {
           await ctx.sleep(1.0)
           let again = try await CoverWindow(ctx, p.w.frame.insetBy(dx: -20, dy: -20))
           let refloated = await ctx.poll(timeout: 3, interval: 0.1) { p.tab.liveState.isInPictureInPicture }
-          ctx.expect(!refloated, "minimised: it doesn't float again on its own while its page stays out of sight")
+          ctx.expect(!refloated, "minimized: it doesn't float again on its own while its page stays out of sight")
           // The person comes back to the page, then leaves it: it floats again.
           again.close()
           small.close()
@@ -1322,10 +1322,10 @@ extension UISuites {
     }
 
     // Back to tab on a float, pressed from another app: the page's window comes forward with Dew, from the screen or from
-    // the Dock (the window minimised; also by ⌘M with Automatic Picture in Picture floating the video, which then doesn't
+    // the Dock (the window minimized; also by ⌘M with Automatic Picture in Picture floating the video, which then doesn't
     // float again as the window comes back). Dew brings it itself (`BrowserWindows.bringPageForward`): Chromium leaves Dew's
     // activation to Dew, and the click on the float raises only a window on screen on this desktop as the float goes, so a
-    // minimised one stayed in the Dock, the other app's window in front. macOS's own reading of who's in front is taken
+    // minimized one stayed in the Dock, the other app's window in front. macOS's own reading of who's in front is taken
     // off Dew's main thread (`FrontSampler`), the window order every millisecond on a thread of its own (`WindowOrderSampler`).
     s.test("auto picture in picture: back to tab pressed from another app brings the page's window forward with Dew, from the screen or out of the Dock",
            timeout: 240, requires: web.union([.foreground])) { ctx in
@@ -1367,17 +1367,17 @@ extension UISuites {
       }
       let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
 
-      /// The page's own float, the page off screen (another page shown, or its window minimised), `finderInFront` or another
+      /// The page's own float, the page off screen (another page shown, or its window minimized), `finderInFront` or another
       /// app's window in front; then back to tab, watched from just before the press.
-      /// `automatic`: Automatic Picture in Picture on (as by default), the window minimised by ⌘M, which floats the video by
+      /// `automatic`: Automatic Picture in Picture on (as by default), the window minimized by ⌘M, which floats the video by
       /// itself, rather than the page's own float.
       @MainActor func backToTabCase(_ what: String, minimised: Bool, finderInFront: Bool, automatic: Bool = false) async throws {
         try await backToDew()
         if automatic {
           controller.isArmed = true
           p.w.performMiniaturize(nil)
-          try await ctx.waitUntil("\(what): the window minimised", timeout: 5) { p.w.isMiniaturized }
-          try await ctx.waitUntil("\(what): minimising floats the video by itself", timeout: 6) { floatUp() }
+          try await ctx.waitUntil("\(what): the window minimized", timeout: 5) { p.w.isMiniaturized }
+          try await ctx.waitUntil("\(what): minimizing floats the video by itself", timeout: 6) { floatUp() }
           await ctx.sleep(0.6)
         } else {
           p.browser.togglePictureInPicture()
@@ -1385,7 +1385,7 @@ extension UISuites {
           await ctx.sleep(0.6)
           if minimised {
             p.w.miniaturize(nil)
-            try await ctx.waitUntil("\(what): the window minimised", timeout: 5) { p.w.isMiniaturized }
+            try await ctx.waitUntil("\(what): the window minimized", timeout: 5) { p.w.isMiniaturized }
           } else {
             try await p.leave()
           }
@@ -1427,7 +1427,7 @@ extension UISuites {
         cover?.close()
         ctx.expect(shown, "\(what): back to tab shows the page, the float gone")
         ctx.expect(forward, "\(what): the page's window comes forward with the keyboard, Dew active",
-                   "active \(NSApp.isActive), window key \(p.w.isKeyWindow), minimised \(p.w.isMiniaturized), on this desktop \(p.w.isOnActiveSpace)")
+                   "active \(NSApp.isActive), window key \(p.w.isKeyWindow), minimized \(p.w.isMiniaturized), on this desktop \(p.w.isOnActiveSpace)")
         // A look whose reads failed says nothing: these checks mean something only with the calls there and nearly every
         // read answered.
         let answered = looks.filter(\.read)
@@ -1460,9 +1460,9 @@ extension UISuites {
       }
 
       try await backToTabCase("on screen, another app in front", minimised: false, finderInFront: false)
-      try await backToTabCase("minimised, another app in front", minimised: true, finderInFront: false)
+      try await backToTabCase("minimized, another app in front", minimised: true, finderInFront: false)
       if finder != nil {
-        try await backToTabCase("minimised, Finder in front", minimised: true, finderInFront: true)
+        try await backToTabCase("minimized, Finder in front", minimised: true, finderInFront: true)
       } else {
         ctx.log("no Finder: its case is left out")
       }
@@ -1867,7 +1867,7 @@ private struct NowPlayingScene {
     return w.contentView.flatMap(find)
   }
 
-  /// Where the notes come out, in the window: the point the card puts at its icon's top centre.
+  /// Where the notes come out, in the window: the point the card puts at its icon's top center.
   func notesStart(_ notes: NowPlayingNotesView) -> NSPoint {
     let box = notes.convert(notes.bounds, to: nil)
     return NSPoint(x: box.minX + NowPlayingNotes.origin.x, y: box.maxY - NowPlayingNotes.origin.y)

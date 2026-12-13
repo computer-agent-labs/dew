@@ -118,7 +118,7 @@ public enum FieldType: String, CaseIterable, Codable, Sendable {
   case addressLevel1 = "address-level1"
   /// City, town.
   case addressLevel2 = "address-level2"
-  /// Neighbourhood, district (Brazil's bairro).
+  /// Neighborhood, district (Brazil's bairro).
   case addressLevel3 = "address-level3"
   case postalCode = "postal-code"
   case country

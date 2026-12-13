@@ -91,7 +91,7 @@ extension GuidePiece {
 /// System Settings does; Dew's accent only on the arrow, the check and its burst, and the main button.
 ///
 /// The strip: 14 pt in at the sides and 12 above and below, `PermissionGuide.stripWidth` wide, the ‹ 10 pt before the
-/// column (its pieces 10 pt apart; the ‹ centred on Dew's row when there is one), on the window background (r16, a
+/// column (its pieces 10 pt apart; the ‹ centered on Dew's row when there is one), on the window background (r16, a
 /// primary 12 % edge inside it). Over the row, the line's arrow (or check) sits over the row's icon and its text on the
 /// name's column, as Codex's. Motion (none of it with Reduce Motion but the fades): the strip springs up 22 pt into place
 /// as it fades in (response 0.42, damping 0.72; Reduce Motion, a 0.2 s fade), the arrow and Dew's icon in the row rise
@@ -494,8 +494,8 @@ private extension SystemPermission {
   }
 }
 
-/// Where the strip's ‹, arrow and check glyphs go: a symbol's image centred in its frame, the offset rounded to a
-/// pixel, a half going down and right (`Pixel.round`). `chevron.left` at 12 pt is 13 pt tall, so centred in the ‹'s
+/// Where the strip's ‹, arrow and check glyphs go: a symbol's image centered in its frame, the offset rounded to a
+/// pixel, a half going down and right (`Pixel.round`). `chevron.left` at 12 pt is 13 pt tall, so centered in the ‹'s
 /// 28 pt circle its frame sat on a half point and the glyph's edges came out a half pixel high at 1x: its anti-aliasing
 /// mirrored top to bottom, which read as the ‹ drawn upside down (the reference's layer dump has the ‹'s
 /// shape at y 9.48 in the circle; unrounded, the ink sat 0.44 px higher in the captures). The strip's pieces sit on
@@ -645,7 +645,7 @@ final class GuideStack: NSView, GuidePiece {
   }
 }
 
-/// Grey small print (11.5 pt, secondary, wrapping).
+/// Gray small print (11.5 pt, secondary, wrapping).
 @MainActor
 final class GuideNote: NSView, GuidePiece {
   private let label: NSTextField
@@ -754,11 +754,11 @@ final class GuideActions: NSView, GuidePiece {
   }
 }
 
-/// Dew's action buttons (the role's colours (`ActionColors`), a step lighter hovered, r8, 13 pt semibold, 15 × 12 pt
+/// Dew's action buttons (the role's colors (`ActionColors`), a step lighter hovered, r8, 13 pt semibold, 15 × 12 pt
 /// in, held at 98 %, both on Dew's springs, whatever Dew's "Allow Animations" says: the strip sets no policy), or, with
 /// no role, the quiet one beside the main one (the same size and type in secondary, on primary at 7 %, 10 % hovered, 14
 /// % held, tinted from the Mac's appearance like the strip, not from Dew's theme; its hover and press change at once).
-/// One line, its label centred in the width it's given; `naturalSize` is its label's (the button doesn't stretch). An
+/// One line, its label centered in the width it's given; `naturalSize` is its label's (the button doesn't stretch). An
 /// icon (`symbol`, 12 pt, in a 20 × 15 box) goes before the title, as a modal's action button has it.
 @MainActor
 final class GuideActionButton: NSView {
@@ -777,8 +777,8 @@ final class GuideActionButton: NSView {
   private var quiet: Bool { role == nil }
   /// The keys that press it, shown after the title (`ModalActionButtonView`'s hints): on a main or cancel button always,
   /// on others while hovered. A skinny button (`skinny: true`) fills the width it's given, at least 200 pt, its hints at
-  /// the trailing edge and an invisible copy of them before the icon, so the title stays centred; any other lays out
-  /// icon, title, 5 pt, hints from 15 pt in, as one group centred in its width.
+  /// the trailing edge and an invisible copy of them before the icon, so the title stays centered; any other lays out
+  /// icon, title, 5 pt, hints from 15 pt in, as one group centered in its width.
   private let keys: [String]
   private let skinny: Bool
   private let caps = ActionKeyCaps()
@@ -859,8 +859,8 @@ final class GuideActionButton: NSView {
     let capsWidth = caps.update(shownKeys, hovering: hovering, ink: c.ink, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
     let capsRoom = capsWidth > 0 ? (skinny ? 2 : 1) * (capsWidth + 5) : 0
     let textWidth = min(ceil(s.width - 4), max(0, bounds.width - 30 - glyphWidth - capsRoom))
-    // Skinny: the icon and title centred in the whole width (the hints' invisible copy balances them), the hints 15 pt
-    // from the trailing edge. Else icon, title and hints as one group, centred.
+    // Skinny: the icon and title centered in the whole width (the hints' invisible copy balances them), the hints 15 pt
+    // from the trailing edge. Else icon, title and hints as one group, centered.
     let x = skinny ? (bounds.width - glyphWidth - textWidth) / 2 : (bounds.width - glyphWidth - textWidth - capsRoom) / 2
     let capsX = skinny ? bounds.width - 15 - capsWidth : x + glyphWidth + textWidth + 5
     caps.frame.origin = CGPoint(x: capsX, y: (bounds.height - ActionKeyCaps.height) / 2)
@@ -1158,7 +1158,7 @@ final class SuccessBadge: NSView {
     if let image = SymbolImages.image("checkmark", pointSize: size * 0.5, weight: .heavy, color: .white, appearance: appearance,
                                      scale: scale) {
       image.apply(to: glyph)
-      // The centred image rounded to a pixel (`GuideGlyph.centred`; unrounded, the check sat 0.24 px left at 1x).
+      // The centered image rounded to a pixel (`GuideGlyph.centred`; unrounded, the check sat 0.24 px left at 1x).
       glyph.frame = GuideGlyph.centred(image.size, in: box, scale: scale)
     }
     for (i, dot) in dots.enumerated() {
@@ -1228,7 +1228,7 @@ final class StepDots: NSView {
     for (k, capsule) in capsules.enumerated() {
       let i = k + 1
       let w: CGFloat = i == index ? 12 : 5
-      // Centred on a pixel (a half going down): on the half point it sat 0.5 px high, blurred over six rows (the line
+      // Centered on a pixel (a half going down): on the half point it sat 0.5 px high, blurred over six rows (the line
       // is 14 pt tall, so 4.5 pt in).
       capsule.frame = CGRect(x: x, y: Pixel.round((bounds.height - 5) / 2, scale: window?.backingScaleFactor ?? 2), width: w, height: 5)
       capsule.backgroundColor = (i <= index ? accent : NSColor.labelColor.opacity(0.15)).cgColor(in: appearance)
@@ -1246,7 +1246,7 @@ enum DewRowLayout {
   static let iconSize: CGFloat = 32
   static let iconSpacing: CGFloat = 10
   static let height: CGFloat = 42
-  /// The icon's centre and the name's leading edge, from the row's.
+  /// The icon's center and the name's leading edge, from the row's.
   static var iconCentre: CGFloat { padding + iconSize / 2 }
   static var nameLeading: CGFloat { padding + iconSize + iconSpacing }
 }
@@ -1365,7 +1365,7 @@ final class DewRow: NSView, GuidePiece {
     LayerMotion.set(card, "shadowRadius", to: on ? 8 : 0, animation: spring, gated: false)
     LayerMotion.replace(card, "shadowOffset", to: NSValue(size: Shadow.offset(down: on ? 3 : 0, for: card)), animation: spring, gated: false)
     guard !reduceMotion else { return }
-    // 101.2 % about the centre, 1.5 pt up.
+    // 101.2 % about the center, 1.5 pt up.
     let s: CGFloat = on ? 1.012 : 1
     let c = CGPoint(x: bounds.width * (0.5 - layer.anchorPoint.x), y: bounds.height * (0.5 - layer.anchorPoint.y))
     var t = CATransform3DMakeTranslation(c.x, c.y + (on ? -1.5 : 0) * (isFlippedUp ? -1 : 1), 0)
@@ -1385,7 +1385,7 @@ final class DewRow: NSView, GuidePiece {
     card.backgroundColor = NSColor.controlBackgroundColor.cgColor(in: appearance)
     card.shadowPath = Shapes.continuous(bounds, radius: 10)
     edge.frame = bounds
-    // Not under the lift's spring (LayerMotion's key): that runs to the colour itself.
+    // Not under the lift's spring (LayerMotion's key): that runs to the color itself.
     if edge.animation(forKey: "dew.borderColor") == nil {
       edge.borderColor = NSColor.labelColor.opacity(shownLifted ? 0.16 : 0.09).cgColor(in: appearance)
     }
@@ -1494,7 +1494,7 @@ final class ActionKeyCaps: NSView {
     return x
   }
 
-  /// Draws `keys` (when they or their colour changed) and returns their width; hidden when there are none.
+  /// Draws `keys` (when they or their color changed) and returns their width; hidden when there are none.
   @discardableResult
   func update(_ keys: [String], hovering: Bool, ink: NSColor, appearance: NSAppearance, scale: CGFloat) -> CGFloat {
     let color = ink.withAlphaComponent(ink.alphaComponent * (hovering ? 1 : 0.5))

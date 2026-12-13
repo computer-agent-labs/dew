@@ -32,7 +32,7 @@ final class DrawnSymbolTests: XCTestCase {
       ("image", svg(#"<image width="9" height="9"/>"#), "<image"),
       ("style attribute", svg(#"<circle cx="60" cy="60" r="9" style="fill:red"/>"#), "style, which isn't taken"),
       ("unknown element", svg(#"<polygonx points="0 0 9 9"/>"#), "isn't drawn"),
-      ("colour", svg(#"<circle cx="60" cy="60" r="9" fill="red"/>"#), "fill is black, white or none"),
+      ("color", svg(#"<circle cx="60" cy="60" r="9" fill="red"/>"#), "fill is black, white or none"),
       ("units", svg(#"<circle cx="60px" cy="60" r="9"/>"#), "cx isn't a number"),
       ("not finite", svg(#"<circle cx="1e400" cy="60" r="9"/>"#), "cx isn't a number"),
       ("outside the box", svg(#"<circle cx="60" cy="60" r="80"/>"#), "outside the 120"),

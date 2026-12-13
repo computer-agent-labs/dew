@@ -743,7 +743,7 @@ extension UISuites {
         + "hit \(hit.map { "\(type(of: $0))" } ?? "none"), \(own), areas \(areas.joined(separator: ", "))"
     }
 
-    // The sidebar's resize divider: the split handle's pill, centred in the 8 pt hit area at the pointer's height and
+    // The sidebar's resize divider: the split handle's pill, centered in the 8 pt hit area at the pointer's height and
     // kept inside it, neutral on hover, accent while dragging and still under the pointer; the drag still resizes.
     @MainActor func dividerShell(_ ctx: E2EContext) async throws -> (NSWindow, AppState, NSRect) {
       let (d, w) = try await ctx.shell()
@@ -794,7 +794,7 @@ extension UISuites {
           if label == "bottom edge" {
             ctx.expect(pill.minY >= divider.minY - 0.5, "the pill stays inside the divider at its bottom edge", "\(pill) in \(divider)")
           } else {
-            ctx.expect(abs(pill.midY - y) < 1, "the pill is centred on the pointer (\(label))", "pill \(pill.midY), pointer \(y)")
+            ctx.expect(abs(pill.midY - y) < 1, "the pill is centered on the pointer (\(label))", "pill \(pill.midY), pointer \(y)")
           }
         }
         await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
@@ -817,7 +817,7 @@ extension UISuites {
       let rightPill = try ctx.unwrap(pill(), "hovering the right divider shows the pill")
       ctx.expect(rightPill.minX >= right.minX - 0.5 && rightPill.maxX <= right.maxX + 0.5 && abs(rightPill.width - 6) < 0.5,
                  "on the right, the 6 pt pill stays in the column's gap", "pill \(rightPill), divider \(right)")
-      ctx.expect(abs(rightPill.midY - y) < 1, "centred on the pointer", "pill \(rightPill.midY), pointer \(y)")
+      ctx.expect(abs(rightPill.midY - y) < 1, "centered on the pointer", "pill \(rightPill.midY), pointer \(y)")
     }
 
     // A drag needs the window in front: the root view takes no first mouse, so in an inactive window the press only
@@ -846,7 +846,7 @@ extension UISuites {
           ctx.capture(w, "divider-dragging-\(scheme.rawValue)")
         }
         ctx.log("dragging, \(scheme.rawValue): pointer \(seen.pointer), pill \(String(describing: seen.pill))")
-        ctx.expect(seen.pill != nil, "while dragging the pill shows in the accent colour (\(scheme.rawValue))")
+        ctx.expect(seen.pill != nil, "while dragging the pill shows in the accent color (\(scheme.rawValue))")
         if let pill = seen.pill {
           ctx.expect(abs(pill.midY - seen.pointer.y) < 3, "while dragging the pill stays under the pointer", "pill \(pill.midY), pointer \(seen.pointer.y)")
         }

@@ -1,7 +1,7 @@
 import AppKit
 
-/// A template image in a colour (`.foregroundStyle` on a template image): the glyph at the colour's alpha, then the
-/// colour, opaque, on its pixels. Filling a see-through colour `.sourceAtop` kept part of the glyph's own black under
+/// A template image in a color (`.foregroundStyle` on a template image): the glyph at the color's alpha, then the
+/// color, opaque, on its pixels. Filling a see-through color `.sourceAtop` kept part of the glyph's own black under
 /// it, so a 65 % ink came out darker.
 enum Tint {
   static func draw(_ image: NSImage, in rect: NSRect, color: NSColor) {
@@ -13,7 +13,7 @@ enum Tint {
 
   /// `symbol` (an SF Symbol image, its configuration applied) in `color` as an image of its own, its alignment rect
   /// kept: for a symbol drawn somewhere that takes an image (a text attachment, a button). A one-colour palette
-  /// configuration (`.applying(.init(paletteColors: [color]))`) puts a see-through colour's alpha on the glyph twice (a
+  /// configuration (`.applying(.init(paletteColors: [color]))`) puts a see-through color's alpha on the glyph twice (a
   /// 50 % ink came out at about 25 %); this draws it once.
   static func image(_ symbol: NSImage, color: NSColor) -> NSImage {
     let template = symbol.copy() as? NSImage ?? symbol

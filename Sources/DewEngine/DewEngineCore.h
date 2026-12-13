@@ -134,9 +134,9 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic) BOOL liveMainFrameRate;
 /// Pages draw at the display's rate from the start (with `liveMainFrameRate` on an engine with patch 0027).
 @property(nonatomic) BOOL mainFrameFullRate;
-/// This launch shows sites' notifications through macOS (not Chromium's own pop-ups): the app's notification centre
+/// This launch shows sites' notifications through macOS (not Chromium's own pop-ups): the app's notification center
 /// delegate. On an engine with patch 0038 (export `dew_mac_notifications_un_v1`), Chromium posts sites' banners
-/// through UNUserNotificationCenter, and this delegate becomes the centre's before CefInitialize: Chromium hands it its
+/// through UNUserNotificationCenter, and this delegate becomes the center's before CefInitialize: Chromium hands it its
 /// own delegate (`-dew_addChromiumNotificationDelegate:`), and it passes on the responses for Chromium's
 /// notifications. Without the export nothing is set.
 @property(nonatomic, strong, nullable) id<UNUserNotificationCenterDelegate> notificationCenterDelegate;
@@ -199,7 +199,7 @@ NS_SWIFT_UI_ACTOR
 /// The app's activation rules (AppActivation). `mayActivate`: whether Dew may make itself the active app now; while it
 /// says no, or Dew isn't the active app, Chromium's windows never activate the app themselves. `activate`: brings
 /// Dew forward for the engine (a second launch on the profile), through those rules. Before both are set: Chromium's
-/// own behaviour, and NSApp directly.
+/// own behavior, and NSApp directly.
 + (void)setAppActivationPolicyMayActivate:(BOOL (^)(void))mayActivate activate:(void (^)(void))activate;
 /// Tests: dew-engine.log rotates past `bytes` (0: the default, 10 MB); `line` is written to it.
 + (void)setLogSizeLimitForTesting:(NSInteger)bytes;
@@ -209,7 +209,7 @@ NS_SWIFT_UI_ACTOR
 /// Writes `line` to dew-engine.log (no page addresses or titles in it).
 + (void)logLine:(NSString*)line;
 /// YES when this engine posts sites' banners through UNUserNotificationCenter (patch 0038) and the app's notification
-/// centre delegate was installed for it (`DewEngineSettings.notificationCenterDelegate`).
+/// center delegate was installed for it (`DewEngineSettings.notificationCenterDelegate`).
 + (BOOL)siteNotificationsUseUserNotifications;
 /// Tests: `address` as dew-engine.log writes it, in a published (`fullAddress` NO) or development build's form.
 + (NSString*)logAddressForTesting:(NSString*)address offTheRecord:(BOOL)offTheRecord fullAddress:(BOOL)fullAddress;

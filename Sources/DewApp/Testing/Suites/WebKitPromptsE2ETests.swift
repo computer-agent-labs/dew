@@ -165,7 +165,7 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
                         "the Mac's sound note exactly when WebKit asks for system audio")
       }
 
-      s.test("file uploads: <input type=file> asks requestsFileChooser; the page gets the chosen file, or nothing when cancelled",
+      s.test("file uploads: <input type=file> asks requestsFileChooser; the page gets the chosen file, or nothing when canceled",
              timeout: 60, requires: web) { ctx in
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-upload-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -176,13 +176,13 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
         let pick = """
           new Promise(r => { const i = document.createElement('input'); i.type = 'file'; document.body.appendChild(i);
             i.addEventListener('change', async () => r(i.files.length ? i.files[0].name + ':' + await i.files[0].text() : 'none'));
-            i.addEventListener('cancel', () => r('cancelled')); i.click() })
+            i.addEventListener('cancel', () => r('canceled')); i.click() })
           """
         br.probe.fileChooserAnswer = [file]
         ctx.expectEqual(try await ctx.js(br.handle, pick).string, "upload.txt:dew upload", "the chosen file, readable")
         ctx.expectEqual(br.probe.fileChooserRequests, 1, "asked once")
         br.probe.fileChooserAnswer = nil
-        ctx.expectEqual(try await ctx.js(br.handle, pick).string, "cancelled", "cancelled: no file")
+        ctx.expectEqual(try await ctx.js(br.handle, pick).string, "canceled", "canceled: no file")
       }
 
       s.test("HTTP sign-in: requestsHTTPAuth with the realm; credentials sign in, Cancel shows the server's page", timeout: 60, requires: web) { ctx in

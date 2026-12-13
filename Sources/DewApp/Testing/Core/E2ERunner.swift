@@ -138,7 +138,7 @@ final class E2ERunner {
         } else {
           r = await runTest(test, suite: suite, suiteCtx: suiteCtx)
         }
-        // Whatever the test's end (passed, failed, timed out, cancelled), no key or button it or its cleanups left down
+        // Whatever the test's end (passed, failed, timed out, canceled), no key or button it or its cleanups left down
         // reaches the next.
         r.log += await E2EHeldModifiers.releaseLeftovers(after: "\(suite.name)/\(test.name)", outputDirectory: outputDirectory).map { "⚠︎ \($0)" }
         // A screen sampler that couldn't capture on its own connection (once a run): its captures can stall the app.

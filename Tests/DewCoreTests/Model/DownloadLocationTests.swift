@@ -90,7 +90,7 @@ final class DownloadLocationTests: XCTestCase {
 
   // MARK: Browsers that never download (`TabRuntime.refusesDownloads`: Magic Previews' hidden page)
 
-  /// A refused browser's download is cancelled and never reaches the app; another browser's goes through as before.
+  /// A refused browser's download is canceled and never reaches the app; another browser's goes through as before.
   func testARefusedBrowsersDownloadIsCancelledAndNeverShown() {
     let hidden = BrowserID(7)
     runtime.refusesDownloads = { $0 == hidden }

@@ -11,7 +11,7 @@ import DewCore
 /// demo data in a forced light or dark window, and its snapshot is the main window with the card's panel drawn where
 /// it floats (a window's own snapshot leaves its child windows out).
 ///
-/// The cards are the real system's: `HintSystem` builds each model (the catalogue's words, the keys as they are) and
+/// The cards are the real system's: `HintSystem` builds each model (the catalog's words, the keys as they are) and
 /// shows it through its scenario entry (`showForScenario`), since Tips' pacing is off in a scenario run; the tour's
 /// steps are in the real Playground with its practice rows. What the card UI then does (placing, "Got it!", a mastered
 /// card's ✓) runs as in use.
@@ -61,7 +61,7 @@ enum HintScenarios {
     token += 1
     switch scene {
     case "hintcard", "hintnarrow":
-      // Any hint of the catalogue by its id (`-hintScenarioHint`); a compact one in the sidebar footer.
+      // Any hint of the catalog by its id (`-hintScenarioHint`); a compact one in the sidebar footer.
       let hint = HintLook.scenarioHint ?? .overview
       if HintCatalogue.definition(hint)?.style == .compact {
         hints.showForScenario(compact: hint, in: app)

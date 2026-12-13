@@ -295,10 +295,10 @@ extension CommandTrackSuites {
       await d.e2eCloseTab(id: tabID)
     }
 
-    // A site opening its own palette on ⌘K without cancelling the key (app.useautumn.com: react-hotkeys-hook's default):
+    // A site opening its own palette on ⌘K without canceling the key (app.useautumn.com: react-hotkeys-hook's default):
     // Chromium hands the key back as unhandled. Under "Always the website" ⌘K stays the site's, and Command line is ⇧⌘K,
     // its menu item too; under Dew (not in Focus) ⌘K is Command line, before the page, as before.
-    s.test("site ⌘K: a page using ⌘K without cancelling it keeps it under Always the website; Command line is ⇧⌘K there",
+    s.test("site ⌘K: a page using ⌘K without canceling it keeps it under Always the website; Command line is ⇧⌘K there",
            timeout: 60, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -306,7 +306,7 @@ extension CommandTrackSuites {
       defer { system.env.modals.dismiss(); system.env.settings.settings = saved; system.env.shortcuts.rebuild() }
       system.env.setShortcutPreference(.preferWebsite)
       let workspace = d.e2eCurrentWorkspaceID()
-      // Nothing cancelled: every key the page gets goes back to Dew as unhandled.
+      // Nothing canceled: every key the page gets goes back to Dew as unhandled.
       let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keys/", ["consume": "none"]), workspaceID: workspace, parentID: nil, select: true)
       try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
       let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
@@ -319,7 +319,7 @@ extension CommandTrackSuites {
       let commandsMenu = system.env.menuBarModel().menus.first { $0.title == "Commands" }?.items.first
       ctx.expectEqual(commandsMenu?.shortcut, Shortcut("k", [.command, .shift]), "the menu's Command Line key leaves ⌘K to the page")
 
-      try await ctx.step("Always the website: ⌘K reaches the site, not cancelled, and Command line doesn't open over it") {
+      try await ctx.step("Always the website: ⌘K reaches the site, not canceled, and Command line doesn't open over it") {
         await E2EInput.press("k", modifiers: .command, in: w)
         try await ctx.waitForJS(b, "\(pageGot("meta+k")) >= 1", timeout: 3)
         // The page's answer (not handled) comes back to Dew right after: give it time to have run anything.
@@ -865,7 +865,7 @@ extension CommandTrackSuites {
       root.speed = 1; root.timeOffset = 0; root.beginTime = 0
       ctx.expectEqual(TypingHaloView.pulsesStarted - pulses, 1, "the click into the side page's field pulsed")
       ctx.capture(w, "halo-split-after")
-      // Mean change per colour channel (0-255) over a strip in top-left window points.
+      // Mean change per color channel (0-255) over a strip in top-left window points.
       @MainActor func change(_ strip: CGRect) -> Double {
         func pixels(_ image: CGImage) -> [UInt8]? {
           let (width, height) = (image.width, image.height)

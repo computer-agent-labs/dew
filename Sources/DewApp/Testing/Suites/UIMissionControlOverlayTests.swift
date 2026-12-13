@@ -57,7 +57,7 @@ extension UISuites {
         cleanups.forEach { $0() }
       }
 
-      /// Dew's Light or Dark look (the overlay takes the window's colours), on a Mac in the same appearance.
+      /// Dew's Light or Dark look (the overlay takes the window's colors), on a Mac in the same appearance.
       @MainActor func setDark(_ dark: Bool) async {
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         app.colorScheme = dark ? .dark : .light
@@ -90,13 +90,13 @@ extension UISuites {
       ctx.expect(overlay.hitTest(NSPoint(x: overlay.bounds.midX, y: overlay.bounds.midY)) == nil, "the pointer goes through it")
       ctx.expect(overlay.superview === w.contentView?.superview && overlay.frame == w.contentView?.frame, "it covers the window's content, over it")
       await ctx.sleep(0.3)
-      // From the top of the window down (its frame view, where the card is), the page's centre is still the page: the
+      // From the top of the window down (its frame view, where the card is), the page's center is still the page: the
       // card and the blur over the content take no clicks.
       if let page, let frameView = w.contentView?.superview {
         let centre = page.convert(NSPoint(x: page.bounds.midX, y: page.bounds.midY), to: nil)
         let hit = frameView.hitTest(centre)
         ctx.expect(hit.map { $0 === page || $0.isDescendant(of: page) } ?? false,
-                   "a click at the page's centre reaches the page, not the overlay or its blur", hit.map { "\(type(of: $0))" } ?? "nil")
+                   "a click at the page's center reaches the page, not the overlay or its blur", hit.map { "\(type(of: $0))" } ?? "nil")
       }
       ctx.expect(w.firstResponder === responder, "the first responder is the same",
                  "before \(describe(responder)), with the overlay \(describe(w.firstResponder))")

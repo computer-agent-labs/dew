@@ -125,7 +125,7 @@ final class AskDewPanel: NSView {
   override func layout() {
     super.layout()
     let scale = window?.backingScaleFactor ?? 2
-    // Centre Close on the title's capitals, as in the chat list.
+    // Center Close on the title's capitals, as in the chat list.
     let inner = bounds.insetBy(dx: 1, dy: 1)
     let font = SidePanelHeader.titleFont
     let line = ceil((font.ascender - font.descender + font.leading) * scale) / scale

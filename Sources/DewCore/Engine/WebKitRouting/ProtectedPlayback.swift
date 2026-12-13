@@ -71,25 +71,25 @@ public enum ProtectedPlaybackFailure: String, Sendable, Equatable {
 }
 
 /// "Protected playback failed", positive only: only an explicit error
-/// for a key system that isn't Clear Key, in the main frame or a frame of the same site. Never "no licence seen" (it
+/// for a key system that isn't Clear Key, in the main frame or a frame of the same site. Never "no license seen" (it
 /// misfired on Hulu and Crunchyroll, which were playing), Clear Key, a probe without media, another site's (ad) frame,
 /// a quality cap (one key restricted while another is usable), or a slow start.
 public enum ProtectedPlaybackClassifier {
-  /// Chromium: `waitingforkey` with no playback for this long is a stall. A licence exchange (certificate, request,
+  /// Chromium: `waitingforkey` with no playback for this long is a stall. A license exchange (certificate, request,
   /// response) took 0.2-2 s on the lab's provider pages and real services; 10 s is five times the slowest of those and
-  /// still short of the time a person gives a player before leaving. Chromium's watcher sees the licence's `update`, so
+  /// still short of the time a person gives a player before leaving. Chromium's watcher sees the license's `update`, so
   /// a key that came and a page still buffering isn't one. The watchers re-arm while the page is hidden or paused and
   /// end on any progress, so a slow start that then plays never reaches it. A Chromium stall shows the bar.
   public static let stallSeconds: Double = 10
   /// WebKit: a proven-FairPlay element's key wait (`waitingforkey`, or its `encrypted` / `webkitneedkey` with no key
   /// since) this long, with no `playing` / `canplay` / `loadeddata`, `readyState` under HAVE_FUTURE_DATA and no progress,
-  /// per source (a seek or another source ends it), is a stall. WebKit's own-world watcher sees no licence call, so a
-  /// refused licence on a real service usually shows only as this wait that never ends; the stall therefore switches a
-  /// page routed to WebKit to Chromium by itself, but isn't saved, so a licence that was only
-  /// slow costs one visit. 15 s, not Chromium's 10: without `update` a slow licence can't be told from a refused one, so
+  /// per source (a seek or another source ends it), is a stall. WebKit's own-world watcher sees no license call, so a
+  /// refused license on a real service usually shows only as this wait that never ends; the stall therefore switches a
+  /// page routed to WebKit to Chromium by itself, but isn't saved, so a license that was only
+  /// slow costs one visit. 15 s, not Chromium's 10: without `update` a slow license can't be told from a refused one, so
   /// the wait is 7.5 times the slowest exchange measured (2 s). Not 20: WebKit fails the element itself with a media
   /// error about 20 s into an unanswered key wait (the refused-licence E2E on a physical M2, macOS 27: 20.4 s after the
-  /// page opened, 23 Nov), and that explicit error is saved; at 20 s the two race and the error won. A licence that
+  /// page opened, 23 Nov), and that explicit error is saved; at 20 s the two race and the error won. A license that
   /// comes later than that can't play in WebKit anyway, so waiting longer saves no working player.
   public static let webKitKeyWaitSeconds: Double = 15
 
@@ -232,7 +232,7 @@ public struct ProtectedVideoFunnel: Sendable, Equatable {
 /// The sites where WebKit couldn't play protected video, per profile, since this build of Dew: routing
 /// sends them to Chromium. Cleared when Dew updates, so a site is tried in WebKit again after a fix ships. Private
 /// pages' failures are kept in memory only, for the app's run. A key wait that ran out (a stall: maybe only a slow
-/// licence) isn't one; the site's second this run is (`stalled`).
+/// license) isn't one; the site's second this run is (`stalled`).
 @MainActor
 public final class WebKitPlaybackFailures {
   private let defaults: UserDefaults

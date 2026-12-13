@@ -187,7 +187,7 @@ public enum CommandBarPreloadPolicy {
     return (200, false)
   }
 
-  /// Validates and normalises `rawURL` into a safe `https://` preload target, or `nil` if rejected.
+  /// Validates and normalizes `rawURL` into a safe `https://` preload target, or `nil` if rejected.
   public static func safePreloadURL(from rawURL: URL, typedText: String, fromHistory: Bool, knownDomains: Set<String>) -> URL? {
     guard var components = URLComponents(url: rawURL, resolvingAgainstBaseURL: false) else { return nil }
     guard let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
@@ -315,9 +315,9 @@ public enum CommandBarPreloadPolicy {
     return true
   }
 
-  /// Exact normalised key for `http(s)` URL comparison: rejects credentialed URLs (`user` / `password`), lowercases
+  /// Exact normalized key for `http(s)` URL comparison: rejects credentialed URLs (`user` / `password`), lowercases
   /// scheme and host (preserving trailing `.` because `example.com.` is a distinct browser origin from `example.com`),
-  /// drops default ports (`:80` for `http`, `:443` for `https`), and normalises only an empty path `""` to `"/"`.
+  /// drops default ports (`:80` for `http`, `:443` for `https`), and normalizes only an empty path `""` to `"/"`.
   /// Preserves scheme, `www.` prefix, non-root trailing `/` (`/docs` vs `/docs/`), query, and non-empty `#fragment`.
   public static func exactMatchKey(_ url: URL) -> String? {
     guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),

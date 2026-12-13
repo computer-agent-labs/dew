@@ -244,7 +244,7 @@ extension DewAccountSuites {
       try await Task.sleep(for: .milliseconds(700))
       ctx.capture(w, "setup-look-custom")
       setup.customTheme = CustomTheme.default.taking(CustomTheme.gradientPresets[4])
-      try await ctx.waitUntil("the picker's colours are the theme's", timeout: 2) {
+      try await ctx.waitUntil("the picker's colors are the theme's", timeout: 2) {
         app.preferences.customTheme.uses(CustomTheme.gradientPresets[4])
       }
       try await Task.sleep(for: .milliseconds(700))
@@ -806,7 +806,7 @@ extension DewAccountSuites {
         await gesture.hover(0.2)
         ctx.expectEqual(setup.previewSpec.dropSlot, first + 1, "over the second place")
         var unlit: [Int] = []
-        // 2 pt steps or less from centre to centre, so the gap (about 11 pt at this size) is crossed in several.
+        // 2 pt steps or less from center to center, so the gap (about 11 pt at this size) is crossed in several.
         let steps = max(24, Int((hypot(target.x - second.x, target.y - second.y) / 2).rounded(.up)))
         for k in 1...steps {
           let t = CGFloat(k) / CGFloat(steps)
@@ -942,13 +942,13 @@ extension DewAccountSuites {
 
     // While the card shows, the window moves by its empty space and by nothing else (`MainWindow.movesByBackground`,
     // `BackgroundPress`). AppKit's drag by the background (`isMovableByWindowBackground`) moved it from any view that
-    // didn't say otherwise: Personal's colour picker dragged the whole window. Posted input: the decision and the picker's
+    // didn't say otherwise: Personal's color picker dragged the whole window. Posted input: the decision and the picker's
     // own drags (the window server moves a window only for real input: the spec after this one).
-    s.test("setup: no control on Personal's page moves the window, its empty space does; a drag on the colour picker, the intensity and the grain changes the theme",
+    s.test("setup: no control on Personal's page moves the window, its empty space does; a drag on the color picker, the intensity and the grain changes the theme",
            requires: [.fixtures, .shellDriver]) { ctx in
       let (app, w, _) = try await Self.openPersonalLook(ctx, email: "setup-press@example.com")
       let frame = try ctx.unwrap(w.contentView?.superview, "the window's frame")
-      ctx.expect(!w.isMovableByWindowBackground, "AppKit's drag by the background is off: it moved the window from the colour picker")
+      ctx.expect(!w.isMovableByWindowBackground, "AppKit's drag by the background is off: it moved the window from the color picker")
       ctx.expect((w as? MainWindow)?.movesByBackground == true, "the card moves the window by its empty space")
       /// What's under `point`, and whether a press there moves the window.
       @MainActor func press(at point: NSPoint) -> (moves: Bool, hit: String) {
@@ -957,7 +957,7 @@ extension DewAccountSuites {
       }
       var controls = ["themePicker.canvas", "themePicker.intensity", "themePicker.grain", "themePicker.add",
                       "themePicker.appearance.light", "themePicker.appearance.dark", "setup.primary", "setup.look.others", "setup.back"]
-      // The first page of presets (the default theme is a colour).
+      // The first page of presets (the default theme is a color).
       controls += CustomTheme.colourPresets.prefix(3).map { "themePicker.preset.\($0.name)" }
       for id in controls {
         let control = try await ctx.visibleControl(id, in: w, id)
@@ -999,9 +999,9 @@ extension DewAccountSuites {
       try await recorder?.finish(to: ctx.artifactDirectory.appendingPathComponent("setup-personal-drags-video"))
     }
 
-    // The same with the real pointer, which the window server sees and moves windows for: a drag on the colour picker
-    // changed the colour while the window followed the pointer.
-    s.test("setup: with the real pointer, a drag on Personal's colour picker changes the colour and leaves the window where it is; a drag on the card's empty space moves it, and from behind another app brings Dew forward",
+    // The same with the real pointer, which the window server sees and moves windows for: a drag on the color picker
+    // changed the color while the window followed the pointer.
+    s.test("setup: with the real pointer, a drag on Personal's color picker changes the color and leaves the window where it is; a drag on the card's empty space moves it, and from behind another app brings Dew forward",
            requires: [.fixtures, .shellDriver, .foreground]) { ctx in
       guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real drags needed") }
       let (app, w, _) = try await Self.openPersonalLook(ctx, email: "setup-pointer@example.com")
@@ -1869,7 +1869,7 @@ extension DewAccountSuites {
       NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
       await ctx.sleep(1.5)
       ctx.expect(flow.stage != .importing && flow.summary == nil, "nothing came in by itself", "\(flow.stage)")
-      ctx.expectEqual(flow.problem?.kind, .cancelled, "the page says the import was cancelled (Try again brings it)")
+      ctx.expectEqual(flow.problem?.kind, .cancelled, "the page says the import was canceled (Try again brings it)")
 
       // Leaving the page forwards while it waits stopped nothing either.
       try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)

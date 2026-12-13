@@ -3,7 +3,7 @@ import CoreImage
 import DewCore
 
 /// "Archived Workspaces" (Modals/Screens/ArchivedWorkspacesModalView.swift's `ArchivedWorkspacesModalView`, its cards and
-/// placeholders, in AppKit), 840 pt wide: the header (the tray in the accent and "Archived Workspaces", title bold, centred;
+/// placeholders, in AppKit), 840 pt wide: the header (the tray in the accent and "Archived Workspaces", title bold, centered;
 /// "‹ All workspaces" at its left, back to the Workspaces sheet; "Delete all" at its right while there are any), "Nice place you got, …" in secondary, then a horizontal strip of
 /// 300 × 500 cards, 20 apart, 45 pt in, newest first, padded with placeholders to three; the cards fade out at the sides
 /// (a mask). No archived ones: the strip blurred (2 pt) and "Looks like you have no archived workspaces!" over it. On the
@@ -155,7 +155,7 @@ final class ArchivedWorkspaces: NSView {
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     var y: CGFloat = 35
-    // The header: the tray and the title together, centred; Delete all at the right, 35 pt in. The row is as tall as
+    // The header: the tray and the title together, centered; Delete all at the right, 35 pt in. The row is as tall as
     // its tallest piece: All workspaces' button when it's taller than the title's 28 pt (the content sat 4 px high and
     // the title 2).
     let backSize = allWorkspaces.fittingSize
@@ -215,10 +215,10 @@ final class ArchivedWorkspaces: NSView {
     override var isFlipped: Bool { true }
   }
 
-  /// "Delete all" (`StandardButtonStyle`: secondary at 30 %, the alert red hovered, the background's colour on it; the
+  /// "Delete all" (`StandardButtonStyle`: secondary at 30 %, the alert red hovered, the background's color on it; the
   /// trash fills while hovered).
   final class DeleteAllButton: StandardButton {
-    /// The theme's background, its words' and glyph's colour.
+    /// The theme's background, its words' and glyph's color.
     var ink: NSColor = .white { didSet { if ink != oldValue { needsLayout = true } } }
     private let glyph = StillLayer()
     private let label = Label(labelWithString: "Delete all")
@@ -312,13 +312,13 @@ extension ArchivedWorkspaces {
 /// incognito one), then the card, 20 pt in: its title (title 2 medium, primary at 80 %, struck through while the trash
 /// is hovered) and its icon on a 28 pt chip (the accent's complement at 15 %, r10); its pages (Main, then Side, each
 /// with its label when both are there), 36 pt rows of the icon and the title (secondary at 80 %), a sub-page 14 pt in,
-/// a pin for a pinned one, under a 40 pt fade of the card's colour; Revive (the accent desaturated, the accent
+/// a pin for a pinned one, under a 40 pt fade of the card's color; Revive (the accent desaturated, the accent
 /// hovered, its word coming in after a second on the card) and the trash (secondary at 30 %, the alert red hovered). At
-/// rest what's on the card is at 70 % and nearly grey (saturation 0.2) over the card's colour, all of it 2 % darker;
-/// hovered it lifts 2 pt with a soft shadow, at full colour and opacity, the 2 % back while Revive is hovered. No Core
-/// Image filter on a layer: at rest a picture of what's on the card, greyed and darkened once per look (`bakeRest`),
+/// rest what's on the card is at 70 % and nearly gray (saturation 0.2) over the card's color, all of it 2 % darker;
+/// hovered it lifts 2 pt with a soft shadow, at full color and opacity, the 2 % back while Revive is hovered. No Core
+/// Image filter on a layer: at rest a picture of what's on the card, grayed and darkened once per look (`bakeRest`),
 /// shows instead of it; hovered the live card shows, the two crossfading on the hover's spring (the crossfade stands in
-/// for the saturation and opacity in between), and the card's colour takes the 2 %.
+/// for the saturation and opacity in between), and the card's color takes the 2 %.
 @MainActor
 final class ArchivedWorkspaceCard: NSView {
   private let env: CommandEnvironment
@@ -326,7 +326,7 @@ final class ArchivedWorkspaceCard: NSView {
   private let workspace: WorkspaceSummary
   private let when = Label(labelWithString: "")
   private let clock = StillLayer()
-  /// Top-down, as its layout is: the card's colour (2 % darker but while Revive is hovered), clipped r15.
+  /// Top-down, as its layout is: the card's color (2 % darker but while Revive is hovered), clipped r15.
   private let card = Flipped()
   /// What's on the card, live: shown while hovered (opacity 1), hidden at rest (0) where `rest` shows it.
   private let content = Flipped()
@@ -507,7 +507,7 @@ final class ArchivedWorkspaceCard: NSView {
     let cardFrame = CGRect(x: 0, y: headHeight, width: bounds.width, height: ArchivedWorkspaces.cardHeight)
     card.frame = cardFrame
     content.frame = card.bounds
-    // The card's colour isn't greyed, only 2 % darker but while Revive is hovered; unchanged, a Revive fade under way
+    // The card's color isn't grayed, only 2 % darker but while Revive is hovered; unchanged, a Revive fade under way
     // goes on.
     if let l = card.layer {
       LayerMotion.replace(l, "backgroundColor", to: Self.look(background.cgColor(in: appearance), brightness: reviveHovered ? 0 : -0.02),
@@ -571,7 +571,7 @@ final class ArchivedWorkspaceCard: NSView {
     needsLayout = true
   }
 
-  /// The fade's colours: the card's colour as the live card shows it (2 % darker but while Revive is hovered), or plain for
+  /// The fade's colors: the card's color as the live card shows it (2 % darker but while Revive is hovered), or plain for
   /// the rest picture, which darkens it.
   private func fadeColors(_ appearance: NSAppearance) -> [CGColor] {
     let plain = colors.background.cgColor(in: appearance)
@@ -589,7 +589,7 @@ final class ArchivedWorkspaceCard: NSView {
     DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
   }
 
-  /// Draws `content` as it is now into the rest picture, greyed and darkened as the card is at rest (saturation 0.2,
+  /// Draws `content` as it is now into the rest picture, grayed and darkened as the card is at rest (saturation 0.2,
   /// brightness −0.02: Core Image once, off screen), and shows it instead of the live card while not hovered.
   private func bakeRest() {
     guard window != nil, !hovering, let layer = content.layer, content.bounds.width > 0, content.bounds.height > 0 else { return }
@@ -648,7 +648,7 @@ final class ArchivedWorkspaceCard: NSView {
     return CGColor(srgbRed: channel(c[0]), green: channel(c[1]), blue: channel(c[2]), alpha: c[3])
   }
 
-  // The card's own hover: full opacity and colour (the live card over the rest picture), lifted 2 pt with a soft shadow
+  // The card's own hover: full opacity and color (the live card over the rest picture), lifted 2 pt with a soft shadow
   // (spring), its brightness back while Revive is hovered (slowSmooth).
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -697,8 +697,8 @@ final class ArchivedWorkspaceCard: NSView {
     needsLayout = true
   }
 
-  /// Revive hovered: the card's brightness back (−2 % otherwise), on slowSmooth: the card's colour (what's on it shows
-  /// live then, at its own colours).
+  /// Revive hovered: the card's brightness back (−2 % otherwise), on slowSmooth: the card's color (what's on it shows
+  /// live then, at its own colors).
   private func reviveHoverChanged(_ on: Bool) {
     reviveHovered = on
     let motion = AnimationPolicy.app(.slowSmooth)
@@ -798,9 +798,9 @@ final class ArchivedWorkspaceCard: NSView {
   }
 
   /// Revive: the tray (its filled one hovered) and, once the card's been hovered for a second, "Revive" fading in over
-  /// half a second (rounded semibold 16 pt), on the accent desaturated (the accent hovered), r10, the background's colour.
+  /// half a second (rounded semibold 16 pt), on the accent desaturated (the accent hovered), r10, the background's color.
   final class ReviveButton: StandardButton {
-    /// The theme's background, its words' and glyphs' colour.
+    /// The theme's background, its words' and glyphs' color.
     private var ink: NSColor = .white
     var onHoverChange: ((Bool) -> Void)?
     var cardHovered = false {
@@ -862,7 +862,7 @@ final class ArchivedWorkspaceCard: NSView {
       LayerMotion.set(empty, "opacity", to: hovering ? 0 : 1, animation: motion)
     }
 
-    /// The accent desaturated (the accent hovered) under the background's colour.
+    /// The accent desaturated (the accent hovered) under the background's color.
     func setColors(accent: NSColor, ink: NSColor) {
       color = accent.saturate(by: -30)
       hoveredColor = accent
@@ -880,7 +880,7 @@ final class ArchivedWorkspaceCard: NSView {
         SymbolImages.image(name, pointSize: 16, weight: .semibold, color: ink, appearance: appearance, scale: scale).map { (l, $0) }
       }
       let gw = glyphs.map(\.1.size.width).max() ?? 16
-      // `HStack(spacing: 5)` keeps its gap beside the empty `Text("")` too: the tray sits 2.5 pt left of centre at rest.
+      // `HStack(spacing: 5)` keeps its gap beside the empty `Text("")` too: the tray sits 2.5 pt left of center at rest.
       let total = gw + 5 + (wordShown ? ws.width - 4 : 0)
       let x = (bounds.width - total) / 2
       for (l, image) in glyphs {
@@ -898,7 +898,7 @@ final class ArchivedWorkspaceCard: NSView {
 
   /// The trash (its filled one hovered), on secondary at 30 % (the alert red hovered), r10.
   final class TrashButton: StandardButton {
-    /// The theme's background, its glyph's colour.
+    /// The theme's background, its glyph's color.
     var ink: NSColor = .white { didSet { if ink != oldValue { needsLayout = true } } }
     var onHoverChange: ((Bool) -> Void)?
     private let glyph = StillLayer()
@@ -932,7 +932,7 @@ final class ArchivedWorkspaceCard: NSView {
 }
 
 /// An empty card's place: bars and chips in secondary at 10 % where a card's title, icon, six pages and buttons go, at
-/// 70 % and nearly grey over the card's colour, all 2 % darker. None archived, the strip's blurred 2 pt: each
+/// 70 % and nearly gray over the card's color, all 2 % darker. None archived, the strip's blurred 2 pt: each
 /// placeholder is then one picture of itself blurred, drawn once per look and screen scale (Core Image off screen, no
 /// filter on a layer), reaching `blurMargin` past the card as the blur spreads. The placeholders are 20 pt apart, so
 /// their blurs don't meet: the same as blurring the strip.
@@ -958,7 +958,7 @@ final class ArchivedWorkspacePlaceholder: NSView {
     wantsLayer = true
     card.cornerRadius = 15
     card.cornerCurve = .continuous
-    // The 70 % is on the bars only, not on the card's colour.
+    // The 70 % is on the bars only, not on the card's color.
     bars.opacity = 0.7
     for l in [card, bars, border, picture] as [CALayer] {
       l.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "path": NSNull(), "backgroundColor": NSNull(), "fillColor": NSNull(),
@@ -993,8 +993,8 @@ final class ArchivedWorkspacePlaceholder: NSView {
   /// The card's frame in the view: under the 16 + 5 pt the head takes on a real card.
   private var cardFrame: CGRect { CGRect(x: 0, y: 16 + 5, width: bounds.width, height: ArchivedWorkspaces.cardHeight) }
 
-  /// The card's fill, bars and border: the card's colour 2 % darker (`.brightness(-0.02)`, not greyed); the bars
-  /// secondary at 10 % (grey, so saturation 0.2 keeps it) 2 % darker, at 70 % (their layer's or the picture's).
+  /// The card's fill, bars and border: the card's color 2 % darker (`.brightness(-0.02)`, not grayed); the bars
+  /// secondary at 10 % (gray, so saturation 0.2 keeps it) 2 % darker, at 70 % (their layer's or the picture's).
   private func fills(_ appearance: NSAppearance) -> (card: CGColor, bars: CGColor, border: CGColor) {
     (ArchivedWorkspaceCard.look(background.cgColor(in: appearance), brightness: -0.02),
      ArchivedWorkspaceCard.look(NSColor.secondaryLabelColor.opacity(0.1).cgColor(in: appearance), brightness: -0.02),

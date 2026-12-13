@@ -5,12 +5,12 @@ import DewCore
 // the app's kit (`PromptCard`, `PanelGlass`, `SymbolImages`, `LayerMotion`, `StateObservation`).
 
 /// A modal card that sizes itself: the command layer and the shell's modal layer place it at its `fittingSize`,
-/// centred in the layer's frame.
+/// centered in the layer's frame.
 @MainActor
 class SizedModal: NSView {
   override var isFlipped: Bool { true }
 
-  /// How much further down than the layer's usual top the card goes (the centred extension popup's own top padding).
+  /// How much further down than the layer's usual top the card goes (the centered extension popup's own top padding).
   func extraTop(windowHeight: CGFloat) -> CGFloat { 0 }
 
   /// The prompt card this modal shows (`ModalDialogView` skinny), if it wraps one: the modal layer frames it as that card.
@@ -103,7 +103,7 @@ final class ModalCardHost: SizedModal {
 }
 
 /// A plain text field on a tinted plate (`ContentSpaciousTextField(inModal:)`: 10 × 8 pt in; `passwordFieldChrome`: 13 pt,
-/// 8 × 6 pt in), r7, the panel colour raised a step at 70 %.
+/// 8 × 6 pt in), r7, the panel color raised a step at 70 %.
 @MainActor
 final class ModalField: NSView, NSTextFieldDelegate {
   let field: NSTextField
@@ -179,7 +179,7 @@ final class VerticalStack: NSView, WidthMeasured {
   let spacing: CGFloat
   /// Each row's height at a width (nil: its `fittingSize`).
   var heightOf: ((NSView, CGFloat) -> CGFloat)?
-  /// Rows narrower than the stack: centred, at their fitting width.
+  /// Rows narrower than the stack: centered, at their fitting width.
   var centred: Set<ObjectIdentifier> = []
 
   init(_ rows: [NSView], spacing: CGFloat) {
@@ -233,7 +233,7 @@ final class VerticalStack: NSView, WidthMeasured {
   }
 }
 
-/// A wrapping label in a font and colour, at the full height of its lines. With no font, 13 pt following Text size;
+/// A wrapping label in a font and color, at the full height of its lines. With no font, 13 pt following Text size;
 /// `wrappingLabel(_:size:weight:design:…)` follows it at another size. A font given is set once (the caller keeps it).
 @MainActor
 func wrappingLabel(_ text: String, font: NSFont? = nil, color: NSColor = .labelColor, alignment: NSTextAlignment = .left,
@@ -279,7 +279,7 @@ final class ClosureAction: NSObject {
 }
 
 /// Text in a 'markdown' string (`Text(LocalizedStringKey(_))`): **bold** and *italic*, left aligned (`PromptCard`
-/// centres its own).
+/// centers its own).
 @MainActor
 func markdownLabel(_ text: String, font: NSFont? = nil, color: NSColor = .secondaryLabelColor,
                     alignment: NSTextAlignment = .left) -> NSAttributedString {

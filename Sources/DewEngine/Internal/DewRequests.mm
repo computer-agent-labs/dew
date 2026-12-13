@@ -21,7 +21,7 @@ struct DownloadDangerExports {
   bool (*guid)(int browserID, uint32_t downloadID, char* out, size_t outSize) = nullptr;
   int (*dangerType)(const char* guid) = nullptr;  // download::DownloadDangerType, 0, -1 unknown
   bool (*keep)(const char* guid) = nullptr;
-  // {state (IN_PROGRESS, COMPLETE, CANCELLED, INTERRUPTED), paused, received, total, danger type, interrupt reason}
+  // {state (IN_PROGRESS, COMPLETE, CANCELED, INTERRUPTED), paused, received, total, danger type, interrupt reason}
   bool (*info)(const char* guid, int64_t out[6]) = nullptr;
 };
 

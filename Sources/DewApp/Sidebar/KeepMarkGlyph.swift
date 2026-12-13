@@ -12,22 +12,22 @@ import QuartzCore
 /// `DewSymbol.keepLoaded`, made from `outline`.
 @MainActor
 final class KeepMarkGlyph {
-  // Design exception S6: the mug is centred on its handle's middle, not on its ink's (2026-12-06), so the line through
+  // Design exception S6: the mug is centered on its handle's middle, not on its ink's (2026-12-06), so the line through
   // the words' middle runs through the handle and the steam rises above; its ink's middle would sit the cup low.
 
   /// Its side on a row at Default text size, beside the row icons' 13 pt glyphs; it grows with them (`RowSize.symbol`).
   static let rowSide: CGFloat = 14
-  /// How far the row's mug sits below the middle of its button, in points: the square centred left the handle's middle
+  /// How far the row's mug sits below the middle of its button, in points: the square centered left the handle's middle
   /// 0.6 pt above the title's (2026-12-06).
   static let rowDrop: CGFloat = 0.5
 
-  /// The still mug (the warning, the command bar, menus), which those centre by its picture: the picture carries this
-  /// much room under the mug (a fraction of the symbol's height), so centred, its handle's middle sits on the words'
+  /// The still mug (the warning, the command bar, menus), which those center by its picture: the picture carries this
+  /// much room under the mug (a fraction of the symbol's height), so centered, its handle's middle sits on the words'
   /// middle. Measured against the warning's 22 pt title and a command bar row's 13 pt one (2026-12-06): with none the
   /// handle sat 2.5 pt and 1 pt low; at 0.18, 0.5 pt high in both; 0.145 brings both within a quarter point.
   static let roomBelow: CGFloat = 0.145
 
-  /// The still mug for AppKit's own menus (the page's menu), which centre an item's picture in its row: the symbol at the
+  /// The still mug for AppKit's own menus (the page's menu), which center an item's picture in its row: the symbol at the
   /// menu font's size with `roomBelow` under it, a template the menu tints.
   static var menuImage: NSImage? {
     // text-size: an NSMenu's item, at the menu's own size (macOS draws native menus; they never scale).

@@ -43,7 +43,7 @@ extension UISuites {
       /// Every window of the app as the window server has it (for the log).
       @MainActor func windows() -> String {
         NSApp.windows.filter(\.isVisible).map { win in
-          String(format: "%@%@ alpha %.2f level %ld behaviour 0x%lx onSpace %d parent %@ %@", NSStringFromClass(type(of: win)),
+          String(format: "%@%@ alpha %.2f level %ld behavior 0x%lx onSpace %d parent %@ %@", NSStringFromClass(type(of: win)),
                  win === w ? " (main)" : "", win.alphaValue, win.level.rawValue, win.collectionBehavior.rawValue,
                  win.isOnActiveSpace ? 1 : 0, win.parent.map { NSStringFromClass(type(of: $0)) } ?? "none",
                  NSStringFromRect(win.frame))
@@ -63,7 +63,7 @@ extension UISuites {
             watch.samples += 1
             if !w.isOnActiveSpace { watch.mainOffSpace += 1 }
             for win in NSApp.windows where win.isVisible && win.alphaValue > 0.01 && !win.isOnActiveSpace {
-              let name = "\(NSStringFromClass(type(of: win))) \(NSStringFromRect(win.frame)) behaviour 0x\(String(win.collectionBehavior.rawValue, radix: 16))"
+              let name = "\(NSStringFromClass(type(of: win))) \(NSStringFromRect(win.frame)) behavior 0x\(String(win.collectionBehavior.rawValue, radix: 16))"
               if !watch.offSpace.contains(name) { watch.offSpace.append(name) }
             }
             try? await Task.sleep(for: .milliseconds(10))

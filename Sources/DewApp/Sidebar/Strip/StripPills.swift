@@ -142,7 +142,7 @@ final class StripPills: NSView {
     /// The other pills the drag carries (`StripDrag.carriedPages`): out of the row while they're carried, one slot
     /// standing for them all, as the column leaves the other dragged rows out.
     var carried: Set<UUID> = []
-    /// The slot stands in Side: drawn in Side's colour, as the column's slot there.
+    /// The slot stands in Side: drawn in Side's color, as the column's slot there.
     var slotInSide = false
     var slotIndented = false
     /// "Main" at the row's start: next to Side's pages, as the column's Main label shows. Not brought in by a drag (the
@@ -268,7 +268,7 @@ final class StripPills: NSView {
     layoutMotion = nil
     if oldEntries != shown.entries { drag.pickupRowsChanged(in: kind) }
     if selectedID != wasSelected { scrollToSelected(animated: true) }
-    // The drag over (let go or cancelled): the row is at rest again, as the column's list is at once (`DragController
+    // The drag over (let go or canceled): the row is at rest again, as the column's list is at once (`DragController
     // .finish`): nothing scrolls on, and the pill now under the pointer is the lit one.
     if wasDragging, !shown.dragging {
       edgeScroller.stop()
@@ -793,7 +793,7 @@ final class StripPills: NSView {
         if arriving { flag.frame = frame } else { LayerMotion.set(flag, frame: frame, animation: layoutMotion) }
       }
     }
-    // Lit, as the column's slot is while it stands for a place (`TabDragSession.showsSlot`), in its section's colour.
+    // Lit, as the column's slot is while it stands for a place (`TabDragSession.showsSlot`), in its section's color.
     slot.accent = shown.slotInSide ? shown.sideAccent : shown.accent
     slot.lit = shown.slotLit
     var gone = Set<UUID>()
@@ -950,7 +950,7 @@ final class StripPills: NSView {
 
   // MARK: The drag (`StripDrag`)
 
-  /// The press, and the drag's cancels when it began (one cancelled since doesn't start another drag: a new press does).
+  /// The press, and the drag's cancels when it began (one canceled since doesn't start another drag: a new press does).
   /// `activating`: the press that made the window key (`StripActivatingPress`).
   private var press: (view: NSView, entry: StripRowEntry, start: CGPoint, cancels: Int, activating: Bool)?
 
@@ -1018,7 +1018,7 @@ final class StripPills: NSView {
 
   /// A section's flag in the row, as the column's section labels ("Main", "Side": `SectionLabel`): the word at 12 pt
   /// semibold, then 5 pt on the section's split-screen half (left for Main, right for Side) at 12 pt semibold, both in
-  /// the section's colour, Main's the accent and Side's the second accent, always, not only while the section has the
+  /// the section's color, Main's the accent and Side's the second accent, always, not only while the section has the
   /// focus: in one row they're what tells Main's pages from Side's (2026-12-06). Placed by the row (`flagMargin` either
   /// side). No drop area of its own, as the column's headers: mid-drag "Side" stands for Side's top (or, Side empty,
   /// Main's end), and "Main" is the row's start.

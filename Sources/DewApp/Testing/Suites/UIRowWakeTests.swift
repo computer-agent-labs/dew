@@ -109,7 +109,7 @@ extension UISuites {
         TabRow.shownWakes = nil
         app.colorScheme = previousScheme
       }
-      // Not Magic: there the page shown sets the window's colours, and every row's tint changes with them.
+      // Not Magic: there the page shown sets the window's colors, and every row's tint changes with them.
       app.colorScheme = .light
       let names = ["a", "b", "c", "d", "e", "f"]
       let t = try await ctx.workspace(d, "Row wakes", tree: names.map { ($0, []) })
@@ -325,7 +325,7 @@ extension UISuites {
     // - a new row is checked apart (made, at rest: none made), and reuse apart (a row handed another page keeps what it
     //   made, and shows the new page's face): the list's own row may be a reused one that made controls for another page;
     // - hovering the list's row makes only the controls it hasn't made, and keeps the ones it has;
-    // - a swipe's preview copies, with the workspace row on and a neighbour built: draw-only, with no tooltip or tracking
+    // - a swipe's preview copies, with the workspace row on and a neighbor built: draw-only, with no tooltip or tracking
     //   area (the ← after a hovered pinned parent's caret too), not observing off screen; a swipe begun after its pages
     //   changed off screen (a load finished, an icon loaded, sub-pages hidden) draws them as they are in its first frame,
     //   with nothing moving; a change while it's on screen moves as before; the swipe let go, they stop observing again.
@@ -456,7 +456,7 @@ extension UISuites {
         await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
       }
 
-      // A swipe's preview copies: the workspace row on (restored after), a neighbour with a parent page (shown there) and
+      // A swipe's preview copies: the workspace row on (restored after), a neighbor with a parent page (shown there) and
       // another page, built and settled beside this workspace's column.
       if app.layout.isSmallWindow {
         ctx.log("small window: the sidebar is forced floating, no workspace row; the preview copies aren't checked here")
@@ -466,13 +466,13 @@ extension UISuites {
       let n = try await ctx.workspace(d, "Row controls next", tree: [("p", ["c"]), ("q", [])])
       let p = try ctx.unwrap(UUID(uuidString: n["p"]).flatMap(app.library.tab(withID:)), "page p")
       let q = try ctx.unwrap(UUID(uuidString: n["q"]).flatMap(app.library.tab(withID:)), "page q")
-      let neighbour = try ctx.unwrap(p.workspace, "the neighbour workspace")
+      let neighbour = try ctx.unwrap(p.workspace, "the neighbor workspace")
       app.actions.goToTab(p)
       try await ctx.waitUntil("p shown in its workspace", timeout: 5) { neighbour.primaryTab === p }
       await d.e2eSelectWorkspace(id: t.ws)
       try await ctx.waitUntil("the test's workspace current", timeout: 5) { app.currentWorkspace === space }
       let controller = try ctx.unwrap(app.workspaceRow, "workspace row controller")
-      /// The neighbour's page rows in the swipe's previews.
+      /// The neighbor's page rows in the swipe's previews.
       @MainActor func copies() -> [TabRow] {
         var out: [TabRow] = []
         @MainActor func walk(_ view: NSView) {
@@ -483,11 +483,11 @@ extension UISuites {
         return out
       }
       @MainActor func copy(_ tab: BrowserTab) -> TabRow? { copies().first { $0.tab === tab } }
-      try await ctx.waitUntil("the neighbour's preview built and settled, with its page rows", timeout: 10) {
+      try await ctx.waitUntil("the neighbor's preview built and settled, with its page rows", timeout: 10) {
         controller.swipe.view?.previewsSettledForTesting == true && copy(p) != nil && copy(q) != nil
       }
       let found = copies()
-      ctx.log("preview copies of the neighbour's pages: \(found.count), draw-only \(found.filter { $0.drawOnly }.count)"
+      ctx.log("preview copies of the neighbor's pages: \(found.count), draw-only \(found.filter { $0.drawOnly }.count)"
               + "\(TabRow.previewRowsFull ? " (DEW_PREVIEW_ROWS_FULL=1)" : "")")
       if TabRow.previewRowsFull {
         ctx.expect(found.allSatisfy { !$0.drawOnly }, "DEW_PREVIEW_ROWS_FULL=1: every preview copy is a full row, as before")
@@ -535,7 +535,7 @@ extension UISuites {
         try await ctx.waitUntil("the copies off screen again, not observing", timeout: 3) { parked() }
       }
 
-      // On screen once: p loading at 30 %, q not loaded (its icon faded: only loaded pages' icons in colour).
+      // On screen once: p loading at 30 %, q not loaded (its icon faded: only loaded pages' icons in color).
       app.preferences.onlyColorLoadedTabIcons = true
       p.liveState.mainContentLoadedAt = nil
       p.liveState.navigationPendingSince = nil
@@ -651,7 +651,7 @@ extension UISuites {
                  "nested run loop inside beforeWaiting flush must not leak outerFlushed entries",
                  "before=\(depthBefore) after=\(depthAfter)")
 
-      // Palette derived dynamic colour caching and change-guarded writes.
+      // Palette derived dynamic color caching and change-guarded writes.
       let palette = Palette(setting: .magic)
       palette.apply(page: PageColors(sampledTop: RGBA(hex: "202124"), themeColor: RGBA(hex: "3B5998")))
       let firstHighlight = palette.frameHighlight
@@ -662,7 +662,7 @@ extension UISuites {
       var accentWakes = 0
       let accentWatch = StateObservation(read: { _ = palette.accent; _ = palette.frameGradient; _ = palette.frameGrain },
                                         changed: { _ in accentWakes += 1 })
-      // Flipping only the sampled top background between two dark colours must not rewrite unchanged accent/gradient/grain.
+      // Flipping only the sampled top background between two dark colors must not rewrite unchanged accent/gradient/grain.
       palette.apply(page: PageColors(sampledTop: RGBA(hex: "302030"), themeColor: RGBA(hex: "3B5998")))
       UpdateCycle.shared.flush()
       ctx.expect(accentWakes == 0, "unchanged palette outputs do not wake observers", "accentWakes=\(accentWakes)")
@@ -670,7 +670,7 @@ extension UISuites {
       ctx.expect(palette.accentTileSelection == firstTile, "accentTileSelection stays equal for the same accent")
       accentWatch.cancel()
 
-      // Magic-mode palette colour flips must not wake inactive, unhovered sidebar rows.
+      // Magic-mode palette color flips must not wake inactive, unhovered sidebar rows.
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previousScheme = app.preferences.colorScheme

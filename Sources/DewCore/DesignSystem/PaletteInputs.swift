@@ -1,12 +1,12 @@
 import Foundation
 
-// The theme's inputs (the setting, the page's and the wallpaper's colours), read by the Palette (Palette.swift) and the
+// The theme's inputs (the setting, the page's and the wallpaper's colors), read by the Palette (Palette.swift) and the
 // engine.
 
 /// The user's theme setting. Persist the raw value; default `.magic`.
 public enum ColorSchemeSetting: String, CaseIterable, Codable, Sendable {
   case light, dark, system, magic
-  /// Your own colours, picked with the theme picker (`CustomTheme`); called Personal.
+  /// Your own colors, picked with the theme picker (`CustomTheme`); called Personal.
   case custom
 
   public static let `default`: ColorSchemeSetting = .magic
@@ -47,23 +47,23 @@ public enum ColorSchemeSetting: String, CaseIterable, Codable, Sendable {
 }
 
 /// The page tint that drives the magic theme: either the brand static background (dynamic light/dark
-/// asset) or a concrete, already quantised colour.
+/// asset) or a concrete, already quantised color.
 public enum PageColor: Hashable, Sendable {
   case staticBackground
   case color(RGBA)
 }
 
-/// Raw colour inputs of the active page, as reported by the engine.
+/// Raw color inputs of the active page, as reported by the engine.
 public struct PageColors: Equatable, Sendable {
-  /// Sampled colour of the page's top rows (`BrowserState.pageTopColor`).
+  /// Sampled color of the page's top rows (`BrowserState.pageTopColor`).
   public var sampledTop: RGBA?
   /// `<meta name="theme-color">` (`BrowserState.themeColor`).
   public var themeColor: RGBA?
-  /// Page / under-page background colour.
+  /// Page / under-page background color.
   public var background: RGBA?
-  /// Favicon key colour (`KeyColorExtraction.colors(of:precision: .low, adjustAccent: true).accent`).
+  /// Favicon key color (`KeyColorExtraction.colors(of:precision: .low, adjustAccent: true).accent`).
   public var faviconAccent: RGBA?
-  /// Site-specific accent override, raw (old: Slack sidebar theme colour).
+  /// Site-specific accent override, raw (old: Slack sidebar theme color).
   public var accentOverride: RGBA?
 
   public init(sampledTop: RGBA? = nil, themeColor: RGBA? = nil, background: RGBA? = nil, faviconAccent: RGBA? = nil, accentOverride: RGBA? = nil) {
@@ -75,14 +75,14 @@ public struct PageColors: Equatable, Sendable {
   }
 
   /// Inputs from the engine's page state (`pageTopColor`, `themeColor`); background and favicon
-  /// accent come from elsewhere (under-page colour, `KeyColorExtraction` on the favicon).
+  /// accent come from elsewhere (under-page color, `KeyColorExtraction` on the favicon).
   public init(state: BrowserState, background: RGBA? = nil, faviconAccent: RGBA? = nil, accentOverride: RGBA? = nil) {
     self.init(sampledTop: state.pageTopColor, themeColor: state.themeColor, background: background, faviconAccent: faviconAccent, accentOverride: accentOverride)
   }
 
   /// `BrowserTab.pageColor`: sampled top ?? theme ?? background (each `roundedToHPLuv`); near-white or
   /// unsaturated light pages → static background, light pages on a dark system → static
-  /// background, otherwise the colour `.highlighted(.low)`.
+  /// background, otherwise the color `.highlighted(.low)`.
   public func pageColor(systemIsDark: Bool) -> PageColor? {
     guard let raw = sampledTop ?? themeColor ?? background else { return nil }
     let color = raw.roundedToHPLuv()
@@ -92,18 +92,18 @@ public struct PageColors: Equatable, Sendable {
     return .color(color.highlighted(.low))
   }
 
-  /// Title-bar colour: sampled top ?? background (both `roundedToHPLuv`). Theme colour is not used.
+  /// Title-bar color: sampled top ?? background (both `roundedToHPLuv`). Theme color is not used.
   public var pageTitleColor: RGBA? {
     (sampledTop ?? background)?.roundedToHPLuv()
   }
 
-  /// Colour of the toolbar band atop the page's card (the unified top bar, any theme): sampled top ?? theme colour ??
+  /// Color of the toolbar band atop the page's card (the unified top bar, any theme): sampled top ?? theme color ??
   /// background, unrounded, so the band meets the page's top without a seam.
   public var toolbarColor: RGBA? {
     sampledTop ?? themeColor ?? background
   }
 
-  /// `BrowserTab.updatePageAccentColor`: override ?? theme colour → accent ?? sampled top → accent ??
+  /// `BrowserTab.updatePageAccentColor`: override ?? theme color → accent ?? sampled top → accent ??
   /// favicon accent (each `roundedToAccent(failable: true)`; raw inputs, not quantised).
   public func accentCandidate(targetSaturation: Double = ColorMath.defaultColorfulTargetSaturation) -> RGBA? {
     if let override = accentOverride?.roundedToAccent(failable: true, targetSaturation: targetSaturation) { return override }
@@ -120,17 +120,17 @@ public struct PageColors: Equatable, Sendable {
   }
 }
 
-/// Colours derived from the new-page wallpaper. See `KeyColorExtraction.colors(of:)`.
+/// Colors derived from the new-page wallpaper. See `KeyColorExtraction.colors(of:)`.
 public struct WallpaperColors: Equatable, Sendable {
-  /// Image average colour, `roundedToHPLuv` → palette background.
+  /// Image average color, `roundedToHPLuv` → palette background.
   public var average: RGBA?
-  /// Best light-appearance background colour among the key colours (`roundedToHPLuv`).
+  /// Best light-appearance background color among the key colors (`roundedToHPLuv`).
   public var neutral: RGBA?
-  /// Best dark-appearance background colour (`neutral` is the light one).
+  /// Best dark-appearance background color (`neutral` is the light one).
   public var neutralDark: RGBA?
-  /// Most colourful key colour (lightness/saturation adjusted) → palette accent.
+  /// Most colorful key color (lightness/saturation adjusted) → palette accent.
   public var accent: RGBA?
-  /// 5th key colour.
+  /// 5th key color.
   public var mid: RGBA?
 
   public init(average: RGBA? = nil, neutral: RGBA? = nil, neutralDark: RGBA? = nil, accent: RGBA? = nil, mid: RGBA? = nil) {

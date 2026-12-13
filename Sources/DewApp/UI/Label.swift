@@ -14,7 +14,7 @@ class Label: NSTextField {
   /// decides for VoiceOver (`LabelCell`); this answers in-process callers.
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && AccessibilityFixes.isDrawn(self) }
 
-  // Its origin goes on the window's pixel grid (`TextPixels`): a label centred or laid out on a fraction of a pixel
+  // Its origin goes on the window's pixel grid (`TextPixels`): a label centered or laid out on a fraction of a pixel
   // drew its words that fraction off the grid (0.35 px in a download row), each glyph's edges blended.
   override var frame: NSRect {
     get { super.frame }
@@ -52,7 +52,7 @@ class Label: NSTextField {
   }
 
   /// In a popover, vibrant, as primary and secondary text are there (measured pairs against the reference capture: 57
-  /// grey against 29 on the light popover).
+  /// gray against 29 on the light popover).
   /// A text field's VoiceOver action this label offers after all (its cell offers none of them, `LabelCell`): the
   /// title pill's title keeps Show Menu, for the pill's context menu. The cell asks this label whether it allows the
   /// action and sends the action to it.
@@ -229,7 +229,7 @@ class Label: NSTextField {
     forgetSize()
   }
 
-  // MARK: Its words drawn into a fresh store per colour (TextStore)
+  // MARK: Its words drawn into a fresh store per color (TextStore)
 
   private var store = TextStore()
   /// An attributed string being set (AppKit may pass it through `stringValue`, which isn't a plain string then).
@@ -244,18 +244,18 @@ class Label: NSTextField {
   }
 }
 
-/// What a label's words are drawn into: a fresh backing store each time their colour changes.
+/// What a label's words are drawn into: a fresh backing store each time their color changes.
 ///
 /// Core Animation keeps an AppKit view's drawing in a backing store whose format it picks from the first drawing: words
-/// in one colour (black or white, at any alpha) go into an alpha-only store (A8) with the colour put on when
-/// composited. A later drawing in another colour (the window going dark or light, a hovered or dimmed label, a new
-/// colour in its string) turns that store into a colour one (BGRA8888) for good, and words drawn there come out a level
+/// in one color (black or white, at any alpha) go into an alpha-only store (A8) with the color put on when
+/// composited. A later drawing in another color (the window going dark or light, a hovered or dimmed label, a new
+/// color in its string) turns that store into a color one (BGRA8888) for good, and words drawn there come out a level
 /// lighter at their edges: about half the glyph edge pixels of every label once the app had gone dark and back
-/// (measured). So before a drawing whose colours aren't the last drawing's, the label lets its store go and
+/// (measured). So before a drawing whose colors aren't the last drawing's, the label lets its store go and
 /// Core Animation makes a new one from that drawing, the same as for a label just made.
 struct TextStore {
-  /// What the words were last drawn in: the appearance (a dynamic colour's look), the colours set, enabled (a disabled
-  /// label's colour), the cell's background style (an emphasized one's colour).
+  /// What the words were last drawn in: the appearance (a dynamic color's look), the colors set, enabled (a disabled
+  /// label's color), the cell's background style (an emphasized one's color).
   private struct Ink: Equatable {
     var appearance: NSAppearance.Name
     var colors: Int
@@ -263,18 +263,18 @@ struct TextStore {
     var style: Int
   }
   private var drawn: Ink?
-  /// Counts the changes of the colours set: the text colour, and the colours an attributed string carries.
+  /// Counts the changes of the colors set: the text color, and the colors an attributed string carries.
   private var colors = 0
   private var textColor: NSColor?
   private var stringColors: [NSColor] = []
 
-  /// The text colour set (`textColor`): a change only if it isn't the same colour.
+  /// The text color set (`textColor`): a change only if it isn't the same color.
   mutating func set(textColor color: NSColor?) {
     if color != textColor { colors &+= 1 }
     textColor = color
   }
 
-  /// A string set with its own attributes: a change if its colours aren't the last string's.
+  /// A string set with its own attributes: a change if its colors aren't the last string's.
   mutating func set(string: NSAttributedString) {
     var found: [NSColor] = []
     string.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: string.length)) { value, _, _ in
@@ -284,13 +284,13 @@ struct TextStore {
     stringColors = found
   }
 
-  /// A plain string set: drawn in the text colour again, a change if the last string had colours of its own.
+  /// A plain string set: drawn in the text color again, a change if the last string had colors of its own.
   mutating func setPlainString() {
     if !stringColors.isEmpty { colors &+= 1 }
     stringColors = []
   }
 
-  /// Before a drawing: a new store when the colours aren't the last drawing's.
+  /// Before a drawing: a new store when the colors aren't the last drawing's.
   @MainActor mutating func willDraw(_ field: NSTextField) {
     let ink = Ink(appearance: field.effectiveAppearance.name, colors: colors, enabled: field.isEnabled,
                   style: field.cell?.backgroundStyle.rawValue ?? 0)
@@ -362,7 +362,7 @@ final class WrapLabel: NSTextField {
     return NSSize(width: max(size.width, min(ceil(fit.width), limit)), height: size.height)
   }
 
-  // Its origin goes on the window's pixel grid (`TextPixels`): a label centred or laid out on a fraction of a pixel
+  // Its origin goes on the window's pixel grid (`TextPixels`): a label centered or laid out on a fraction of a pixel
   // drew its words that fraction off the grid, each glyph's edges blended.
   override var frame: NSRect {
     get { super.frame }
@@ -441,7 +441,7 @@ final class WrapLabel: NSTextField {
     }
   }
 
-  // Its words drawn into a fresh store per colour (`TextStore`, as `Label`'s).
+  // Its words drawn into a fresh store per color (`TextStore`, as `Label`'s).
   private var store = TextStore()
   private var settingString = false
   override func viewWillDraw() {

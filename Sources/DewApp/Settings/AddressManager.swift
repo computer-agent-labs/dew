@@ -42,7 +42,7 @@ final class AddressManager: NSView {
   private var creating = false
   private var detail: AddressDetail?
   private var observation: StateObservation?
-  /// The theme's colours, read by `paletteObservation`, not in `layout()`; its rows and card get them from here.
+  /// The theme's colors, read by `paletteObservation`, not in `layout()`; its rows and card get them from here.
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
 
@@ -256,8 +256,8 @@ final class AddressManager: NSView {
   }
 }
 
-/// An address in the list (`AddressRow`): a house (a building for "Work"), grey, 20 pt; its title (body medium) over its
-/// summary (caption, grey), 10 pt in; the accent at 40 % when picked, 24 % while hovered, r6.
+/// An address in the list (`AddressRow`): a house (a building for "Work"), gray, 20 pt; its title (body medium) over its
+/// summary (caption, gray), 10 pt in; the accent at 40 % when picked, 24 % while hovered, r6.
 @MainActor
 final class AddressRow: NSView {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).
@@ -398,7 +398,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
   private let statusLabel = Label(labelWithString: "")
   private let warning = Label(labelWithString: "This can't be undone.")
   private var buttons: [StandardButton] = []
-  /// The theme's colours, set by the manager (`layout()` reads no palette); Edit | Save takes the accent.
+  /// The theme's colors, set by the manager (`layout()` reads no palette); Edit | Save takes the accent.
   var colors: PaletteColors {
     didSet {
       guard colors != oldValue else { return }

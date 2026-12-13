@@ -393,14 +393,14 @@ final class Favorites: NSView {
     var number: Int?
     /// The pointer came onto the tile (true) or left it: its set shows the page's card.
     var hoverChanged: ((Bool) -> Void)?
-    /// What its set kept for it: the open favorite's, a drag going on (no hover), the tint's colour.
+    /// What its set kept for it: the open favorite's, a drag going on (no hover), the tint's color.
     struct Look: Equatable {
       var active = false
       var dragging = false
       var accent = NSColor.clear
       var plain: Plain?
     }
-    /// Magic with nothing lending a colour, or a grey Personal theme (`Palette.plainGlassSelection`): the open tile is
+    /// Magic with nothing lending a color, or a gray Personal theme (`Palette.plainGlassSelection`): the open tile is
     /// plain glass, as a page's pill (`Palette.neutralSelection`), the hovered one hover's glass.
     struct Plain: Equatable {
       var open: NSColor?
@@ -459,8 +459,8 @@ final class Favorites: NSView {
       chip.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
       Shapes.fill(tint, bounds, radius: radius)
       let lit: CGFloat = look.active ? 0.28 : (hovered && !look.dragging ? 0.14 : 0)
-      // `favoriteTint`: the accent in Magic, else Main's colour (the accent). Eased on `value: hovered || active` (and
-      // the drag's own change, as before); a theme switch or a new accent gives the new colour at once.
+      // `favoriteTint`: the accent in Magic, else Main's color (the accent). Eased on `value: hovered || active` (and
+      // the drag's own change, as before); a theme switch or a new accent gives the new color at once.
       let now = (lit: hovered || look.active, dragging: look.dragging)
       let eases = shownLit.map { $0.lit != now.lit || $0.dragging != now.dragging } ?? false
       shownLit = now
@@ -576,7 +576,7 @@ final class Favorites: NSView {
       super.layout()
       outline.bounds = bounds
       outline.position = CGPoint(x: bounds.midX, y: bounds.midY)
-      // The bouncy button's rest scale (0.9999) on the outline's own layer about the label's centre (the whole box):
+      // The bouncy button's rest scale (0.9999) on the outline's own layer about the label's center (the whole box):
       // Core Animation's filtering of it moves the dashes' edges by a level. Not while held
       // (the press is the view's then).
       let k = RestScaledWords.enabled && !press.isPressed ? RestScaledWords.restScale : 1
@@ -657,10 +657,10 @@ final class Favorites: NSView {
 
   /// No favorite yet, while a page this set can take is dragged (the set shows only then): "Drop here to add a favorite"
   /// with a star, as the Pinned section's "Drop here to pin" (`PinDropArea`): the star 11 pt semibold and the
-  /// text 13 pt medium, 6 pt apart, centred, in the accent a mild step lighter, in the set's drop outline (its layer).
+  /// text 13 pt medium, 6 pt apart, centered, in the accent a mild step lighter, in the set's drop outline (its layer).
   /// Drawn only: the drop is the drag controller's (`dropFrames.favorites`).
   final class DropArea: NSView {
-    /// The words' colour (the set's accent).
+    /// The words' color (the set's accent).
     var accent = NSColor.clear { didSet { if accent != oldValue { needsLayout = true } } }
     private let label = Label(labelWithString: "Drop here to add a favorite")
     private let glyph = StillLayer()

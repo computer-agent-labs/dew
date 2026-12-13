@@ -170,7 +170,7 @@ extension UISuites {
         await dew("js", "document.getElementById('form').contentDocument.getElementById('service').value").json as? String
       }
       ctx.expect(await dew("select", "@\(ref)", "Something else").status == 0, "picked by its label")
-      ctx.expectEqual(await chosen(), "other", "the labelled one")
+      ctx.expectEqual(await chosen(), "other", "the labeled one")
       let cut = try ctx.unwrap(options.last, "the long option as read")
       ctx.expect(cut.hasSuffix("…"), "cut short in the snapshot", cut)
       let byCut = await dew("select", "@\(ref)", cut)

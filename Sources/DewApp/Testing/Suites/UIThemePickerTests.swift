@@ -41,7 +41,7 @@ extension UISuites {
       // A gradient preset: the frame turns into its gradient.
       try await click("themePicker.presets.next", "the gradient presets")
       try await click("themePicker.preset.Dusk", "Dusk")
-      try await ctx.waitUntil("Dusk's colours", timeout: 2) { app.preferences.customTheme.uses(CustomTheme.gradientPresets[4]) }
+      try await ctx.waitUntil("Dusk's colors", timeout: 2) { app.preferences.customTheme.uses(CustomTheme.gradientPresets[4]) }
       try await ctx.waitUntil("the frame is a gradient", timeout: 2) { app.palette.frameGradient != nil }
       await ctx.sleep(0.4)
       ctx.capture(w, "theme-picker-2-dusk")
@@ -109,7 +109,7 @@ extension UISuites {
       try await ctx.waitUntil("Change color scheme shows the picker's message", timeout: 3) {
         E2EViewFrames.frame("themePicker.incognito", in: w) != nil
       }
-      ctx.expect(env.modals.modal == nil, "no colour scheme choices", "\(String(describing: env.modals.modal.map(\.screenName)))")
+      ctx.expect(env.modals.modal == nil, "no color scheme choices", "\(String(describing: env.modals.modal.map(\.screenName)))")
 
       app.colorScheme = .dark
       app.customTheme = CustomTheme.default.taking(CustomTheme.gradientPresets[0])
@@ -117,7 +117,7 @@ extension UISuites {
       ctx.expect((try? DewSettings.set("theme-colors", to: #"{"dots":[{"hue":200,"chroma":0.6}]}"#, env: env)) == nil,
                  "dew settings set theme-colors is refused")
       ctx.expectEqual(app.preferences.colorScheme, .magic, "the theme is unchanged")
-      ctx.expectEqual(app.preferences.customTheme, .default, "the Personal theme's colours are unchanged")
+      ctx.expectEqual(app.preferences.customTheme, .default, "the Personal theme's colors are unchanged")
 
       // A regular workspace: the picker's controls, and the theme changes again.
       app.actions.goToWorkspace(from)

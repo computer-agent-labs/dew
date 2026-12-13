@@ -243,7 +243,7 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
     let secondTab = actions.createTab(in: workspace, url: wikiURL, switchToTab: true)!
     runtime.bindCommandBarSubmission(tabID: secondTab.id, url: wikiURL, allowHTTPSUpgrade: false)
     let fresh = runtime.ensureBrowser(for: secondTab)
-    XCTAssertFalse(fresh === secondSpare, "tainted spare is discarded in favour of a clean visible browser")
+    XCTAssertFalse(fresh === secondSpare, "tainted spare is discarded in favor of a clean visible browser")
     XCTAssertTrue(secondSpare.isClosed, "tainted spare is closed")
 
     // Submitting a different URL than the preloaded one must discard and close the preloaded spare.

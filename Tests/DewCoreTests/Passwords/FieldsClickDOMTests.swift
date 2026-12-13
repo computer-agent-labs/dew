@@ -364,7 +364,7 @@ final class FieldsClickDOMTests: XCTestCase {
   /// What arms the address / card script: `gated` arms on any form with an input, select or textarea; `narrow` only on
   /// a control the detector can read as a field. Speedometer's Complex-DOM TodoMVC frames have a sidebar search form
   /// (Spectrum's `type=search` box): `gated` keeps its click listener on `window` through every timed step there,
-  /// `narrow` has none. A search box with an `autocomplete` token (which the detector honours first) still arms it.
+  /// `narrow` has none. A search box with an `autocomplete` token (which the detector honors first) still arms it.
   func testWhatArmsTheAddressScript() async throws {
     let cases: [(what: String, body: String, gated: [Int], narrow: [Int])] = [
       ("a search-only form (Speedometer's Complex-DOM sidebar)",

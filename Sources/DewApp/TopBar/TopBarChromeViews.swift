@@ -86,7 +86,7 @@ class TopBarTrackingNSView: NSView {
     didSet { if pointer != oldValue { window?.invalidateCursorRects(for: self) } }
   }
   /// A button's held-down state for its press animation: true on mouse-down, false when let go, dragged out, or
-  /// cancelled.
+  /// canceled.
   final var onPress: (@MainActor (Bool) -> Void)?
   private var trackingArea: NSTrackingArea?
   private(set) var isHovering = false

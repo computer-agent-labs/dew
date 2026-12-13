@@ -21,7 +21,7 @@ import QuartzCore
   /// `TabListController.rebuild` ran, and its main-thread time (ms).
   static var tableRebuilds = 0
   static var tableRebuildMs = 0.0
-  /// What a page card's toolbar band did with a new colour on the same page (`ToolbarBandFillView.show`), by page:
+  /// What a page card's toolbar band did with a new color on the same page (`ToolbarBandFillView.show`), by page:
   /// crossfaded (a new layer and an animation), took it at once on the layer shown, or left it as drawn.
   static var bandSteps: [UUID: [ToolbarBandFade.Step: Int]] = [:]
   /// The last time the shell did any of the above, or laid out its root (`CACurrentMediaTime`): a run waits until it has

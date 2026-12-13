@@ -5,16 +5,16 @@ import UniformTypeIdentifiers
 /// `dew mcp`: Dew as a Model Context Protocol server over stdio, so any MCP client (Claude Code,
 /// Claude Desktop, Cursor, Codex) can drive it with `{"command": "dew", "args": ["mcp"]}`.
 ///
-/// One tool per command of the running app's catalogue (`DewCatalogue`), never a list of its own: a command the app gains
+/// One tool per command of the running app's catalog (`DewCatalogue`), never a list of its own: a command the app gains
 /// is a tool the next time the client asks. Every call is an ordinary `DewRequest` over the socket, so the app's checks,
 /// the command-line switch and the exit statuses all apply as they do to a `dew` typed in a shell.
 ///
 /// Speaks the 2026-07-28 revision (no handshake: each request carries its version in `_meta`; `server/discover`), and the
 /// older `initialize` one (2024-11-05 to 2025-11-25), which most clients still use.
 public final class DewMCPServer: @unchecked Sendable {
-  /// What a request needs from outside: the catalogue and the socket.
+  /// What a request needs from outside: the catalog and the socket.
   public struct Backend: Sendable {
-    /// The app's catalogue, got as `way` says.
+    /// The app's catalog, got as `way` says.
     public var catalogue: @Sendable (_ way: CatalogueWay) throws -> DewCatalogue
     /// Sends one request and waits for the answer, for at most `timeout`; `cancel` closes the connection when the client
     /// gives up (the app then stops the command, `DewControlServer`). What the app says before its answer goes to `heard`.
@@ -31,7 +31,7 @@ public final class DewMCPServer: @unchecked Sendable {
     }
   }
 
-  /// How to get the catalogue.
+  /// How to get the catalog.
   public enum CatalogueWay: Sendable {
     /// What the app saved in its profile when it last started (`DewWire.catalogueFileName`); never connects.
     case saved
@@ -176,7 +176,7 @@ public final class DewMCPServer: @unchecked Sendable {
     return result
   }
 
-  /// The catalogue if it can be had without asking Dew (the handshake shouldn't wait on it, or start it).
+  /// The catalog if it can be had without asking Dew (the handshake shouldn't wait on it, or start it).
   func knownCatalogue() -> DewCatalogue? {
     lock.lock(); let known = cached; lock.unlock()
     if let known { return known }
@@ -185,14 +185,14 @@ public final class DewMCPServer: @unchecked Sendable {
     return saved
   }
 
-  /// The current catalogue, kept for the calls after.
+  /// The current catalog, kept for the calls after.
   func currentCatalogue() throws -> DewCatalogue {
     let fresh = try backend.catalogue(.current)
     lock.lock(); cached = fresh; lock.unlock()
     return fresh
   }
 
-  /// The catalogue a call goes by: the one known, unless it hasn't the command (Dew was updated, or none is known yet).
+  /// The catalog a call goes by: the one known, unless it hasn't the command (Dew was updated, or none is known yet).
   func catalogue(for name: String) throws -> DewCatalogue {
     lock.lock(); let known = cached; lock.unlock()
     if let known, known.command(name) != nil { return known }
@@ -372,7 +372,7 @@ public final class DewMCPServer: @unchecked Sendable {
   func callTool(_ params: JSON, id: Any, stateless: Bool = false) throws -> JSON {
     guard let name = params["name"] as? String else { throw RequestError(code: -32602, message: "tools/call needs a name") }
     let arguments = params["arguments"] as? JSON ?? [:]
-    // Cancellable from the moment it arrives: getting the catalogue can mean starting Dew.
+    // Cancellable from the moment it arrives: getting the catalog can mean starting Dew.
     let token = cancellation(for: id)
     let catalogue: DewCatalogue
     do {
@@ -493,7 +493,7 @@ public final class DewMCPServer: @unchecked Sendable {
   struct Token: @unchecked Sendable { var value: Any }
   static func sendable(_ value: Any) -> Token? { value is String || value is NSNumber ? Token(value: value) : nil }
 
-  /// A failed command: the app's message and what its exit status means (the app's catalogue says), as a result the model
+  /// A failed command: the app's message and what its exit status means (the app's catalog says), as a result the model
   /// reads (not a protocol error).
   static func toolError(_ message: String, code: Int32, meaning: String?) -> JSON {
     let text = message + "\n(exit \(code)\(meaning.map { ": " + $0 } ?? ""))"
@@ -544,7 +544,7 @@ public final class DewMCPServer: @unchecked Sendable {
     return (data as Data, thumbnail.width, thumbnail.height)
   }
 
-  // MARK: Cancelling
+  // MARK: Canceling
 
   private var running: [String: DewMCPCancellation] = [:]
 
@@ -565,7 +565,7 @@ public final class DewMCPServer: @unchecked Sendable {
     return token != nil
   }
 
-  /// The call has answered: it can't be cancelled any more.
+  /// The call has answered: it can't be canceled any more.
   public func finished(requestID: Any) -> Bool {
     lock.lock(); defer { lock.unlock() }
     return running.removeValue(forKey: Self.key(requestID))?.isCancelled ?? false
@@ -634,7 +634,7 @@ public final class DewMCPCancellation: @unchecked Sendable {
 
   public var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
 
-  /// The connection to close on cancel; false when already cancelled (don't send).
+  /// The connection to close on cancel; false when already canceled (don't send).
   public func attach(_ fd: Int32) -> Bool {
     lock.lock(); defer { lock.unlock() }
     guard !cancelled else { return false }

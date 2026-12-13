@@ -44,7 +44,7 @@ final class SplitDropTarget: NSView {
   /// Shown since the last `show(nil)`: the content comes just after the root's layout pass that asks for it.
   private var wanted = false
   private var observation: StateObservation?
-  /// The page is over it, and the tint's colour: read outside layout.
+  /// The page is over it, and the tint's color: read outside layout.
   private var shown = Shown(hovered: false, accentAlt: .clear)
 
   struct Shown: Equatable {
@@ -271,7 +271,7 @@ final class PassiveHostingView: NSView {
   var toSide = true
   /// Hover mode's pair target: the link glyph in the main accent.
   var pairs = false
-  /// The width from the left its glyph and words centre in (the pair target runs on under the side target); nil: all.
+  /// The width from the left its glyph and words center in (the pair target runs on under the side target); nil: all.
   var contentWidth: CGFloat?
   /// The words under the glyph (`SplitDropTarget.Shown.label`).
   private let label = Label(labelWithString: "")
@@ -329,7 +329,7 @@ final class PassiveHostingView: NSView {
       LayerMotion.replace(arrow, "contents", to: image.image, animation: ease)
       arrow.contentsScale = image.scale
       arrow.bounds = CGRect(origin: .zero, size: image.size)
-      // With words, the glyph and the words together centred, 10 pt apart.
+      // With words, the glyph and the words together centered, 10 pt apart.
       let words = shown.label ?? ""
       label.isHidden = words.isEmpty
       label.stringValue = words

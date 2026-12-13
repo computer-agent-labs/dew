@@ -15,7 +15,7 @@ final class AgentCursorOverlay: NSView {
   private var observation: StateObservation?
 
   /// What it shows, read in its observation and compared as a whole: the page's cursor while the page has the marker, not
-  /// while the person has it (paused) or a question is open on it; the marker's agent; the palette's colours.
+  /// while the person has it (paused) or a question is open on it; the marker's agent; the palette's colors.
   struct Shown: Equatable {
     var cursor: AgentPresence.Cursor?
     var key: AgentCallerKey?
@@ -113,8 +113,8 @@ final class AgentCursorOverlay: NSView {
   }
 }
 
-/// The box (`AgentTargetBox`): the corner brackets (2.5 pt, round) in the session's colour a little outside the element,
-/// a faint fill (6 %), a soft glow (the colour at 35 %, 4 pt), shown for a moment each time the agent acts: in with a
+/// The box (`AgentTargetBox`): the corner brackets (2.5 pt, round) in the session's color a little outside the element,
+/// a faint fill (6 %), a soft glow (the color at 35 %, 4 pt), shown for a moment each time the agent acts: in with a
 /// slight settle (1.06 → 1, 0.18 s ease-out), then after 1.2 s fading on 0.35 s ease-out. Animations off or Reduce
 /// Motion: it appears and fades without moving.
 @MainActor
@@ -195,9 +195,9 @@ final class AgentTargetBox: NSView {
   }
 }
 
-/// The agent's pointer (`AgentPointer`): a paper dart in the session's colour with a 2 pt white edge and a small shadow,
+/// The agent's pointer (`AgentPointer`): a paper dart in the session's color with a 2 pt white edge and a small shadow,
 /// its tip on the point, and the agent's name in a tag below it (a dot and the name, 11 pt semibold, on the agent's
-/// glass with the colour at 25 %, r10, 20 pt high, 9 pt in, 2 pt down). It glides to a new point (spring 0.42 / 0.86),
+/// glass with the color at 25 %, r10, 20 pt high, 9 pt in, 2 pt down). It glides to a new point (spring 0.42 / 0.86),
 /// leans into the move (up to 10°, 0.12 s, then back on spring 0.45 / 0.55), presses a little when it clicks (to 84 %),
 /// and sways while it waits (±4° and about a point every 1.8 s, fading in once it has been still 0.8 s). Animations off
 /// or Reduce Motion: it jumps and keeps still.

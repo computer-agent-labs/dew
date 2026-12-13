@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The extensions' command modals (Modals/CommandModalLayer.swift's cases): the install prompt, an extension's request,
-/// new permissions, the centred popup, and the default password manager / ad blocker choosers. nil for the others.
+/// new permissions, the centered popup, and the default password manager / ad blocker choosers. nil for the others.
 @MainActor
 enum ExtensionCommandModals {
   static func view(for modal: Modal, system: CommandSystem, app: AppState) -> NSView? {
@@ -34,7 +34,7 @@ enum ExtensionCommandModals {
   }
 }
 
-/// A command modal that shows nothing: no size, so the layer draws no card or shadow, as the centred popup without its
+/// A command modal that shows nothing: no size, so the layer draws no card or shadow, as the centered popup without its
 /// session.
 @MainActor
 final class EmptySizedModal: SizedModal {
@@ -60,7 +60,7 @@ enum ExtensionDefaultChooser {
 // MARK: - Icons
 
 /// An extension's icon (`ExtensionIconImage`): the engine's PNG (or the icon it set for the page), else the puzzle piece
-/// (85 % of the size, semibold). One Chrome turned off until its new permissions are accepted is greyed (90 %) at 60 %, with
+/// (85 % of the size, semibold). One Chrome turned off until its new permissions are accepted is grayed (90 %) at 60 %, with
 /// an orange "!" at its bottom right.
 @MainActor
 final class ExtensionIcon: NSView {
@@ -96,12 +96,12 @@ final class ExtensionIcon: NSView {
   var size: CGFloat { didSet { needsLayout = true } }
   /// The icon the extension set for the page (setIcon).
   var image: NSImage? { didSet { needsLayout = true } }
-  /// The puzzle piece's colour (`ExtensionPopupIcon`: the accent; else the ink it's drawn in).
+  /// The puzzle piece's color (`ExtensionPopupIcon`: the accent; else the ink it's drawn in).
   var fallbackColor: NSColor? { didSet { if fallbackColor != oldValue { needsLayout = true } } }
-  /// The greyscale set from around it (the new-extension ghost's 0.8, the Disabled zone's 0.8), on top of its own
+  /// The grayscale set from around it (the new-extension ghost's 0.8, the Disabled zone's 0.8), on top of its own
   /// approval look; baked into its picture (no Core Image filter on a layer at rest).
   var grayscale: CGFloat = 0 { didSet { if grayscale != oldValue { needsLayout = true } } }
-  /// The last picture greyed for it, and what it was made from.
+  /// The last picture grayed for it, and what it was made from.
   private var baked: (key: Baked, image: CGImage)?
 
   private struct Baked: Equatable {
@@ -111,8 +111,8 @@ final class ExtensionIcon: NSView {
   }
   /// Optional continuous corner radius applied to picture icons (opt-in for top-bar buttons and dropdown tiles).
   var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
-  /// `ExtensionIconImage`: greyed while it needs the person's OK, the puzzle piece at 85 %; off: `ExtensionPopupIcon` (the
-  /// piece at the full size, never greyed).
+  /// `ExtensionIconImage`: grayed while it needs the person's OK, the puzzle piece at 85 %; off: `ExtensionPopupIcon` (the
+  /// piece at the full size, never grayed).
   var showsApproval = true
   private let icon = StillLayer()
   private let badge = StillLayer()
@@ -155,7 +155,7 @@ final class ExtensionIcon: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
     let needsYou = showsApproval && needsApproval
-    // `.grayscale(0.9)` while it needs the person's OK (10 % of the colour left), under what's around it.
+    // `.grayscale(0.9)` while it needs the person's OK (10 % of the color left), under what's around it.
     let amount = 1 - (1 - (needsYou ? 0.9 : 0)) * (1 - min(max(grayscale, 0), 1))
     if let picture = image ?? self.picture {
       // `.resizable().aspectRatio(contentMode: .fit)`, high interpolation.
@@ -163,7 +163,7 @@ final class ExtensionIcon: NSView {
       let k = min(size / max(s.width, 1), size / max(s.height, 1))
       let fit = CGSize(width: s.width * k, height: s.height * k)
       let pixels = CGSize(width: (fit.width * scale).rounded(), height: (fit.height * scale).rounded())
-      // Drawn at its pixels (`.interpolation(.high)`), then greyed when it needs the person's OK: left to the layer to
+      // Drawn at its pixels (`.interpolation(.high)`), then grayed when it needs the person's OK: left to the layer to
       // shrink (trilinear), the icon came out softer, its ring blurred.
       if let image = greyed(picture, pixels: pixels, amount: amount) {
         icon.contents = image
@@ -176,7 +176,7 @@ final class ExtensionIcon: NSView {
       icon.cornerRadius = cornerRadius
       icon.cornerCurve = .continuous
       icon.masksToBounds = cornerRadius > 0
-      // Centred on whole pixels of the WINDOW: rounded in this view's own space, an icon in a
+      // Centered on whole pixels of the WINDOW: rounded in this view's own space, an icon in a
       // view on a half point (the manager's tiles) sat half a pixel right, both its sides blended (read as ~2 px bigger
       // and softer), and a pixel low.
       icon.frame = TextPixels.snapped(Pixel.centred(fit, on: CGPoint(x: box.midX, y: box.midY), scale: scale), in: self)
@@ -218,12 +218,12 @@ final class ExtensionIcon: NSView {
     return context.makeImage()
   }
 
-  /// The orange "!" (white on orange), made once (two colours: SymbolImages draws one).
+  /// The orange "!" (white on orange), made once (two colors: SymbolImages draws one).
   private static let approvalBadge: NSImage? = NSImage(systemSymbolName: "exclamationmark.circle.fill", accessibilityDescription: nil)?
     .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.white, .systemOrange]))
   private var badgeScale: CGFloat?
 
-  /// `picture` at `pixels`, greyed by `amount`, made again only when the picture, the amount or its pixels change.
+  /// `picture` at `pixels`, grayed by `amount`, made again only when the picture, the amount or its pixels change.
   private func greyed(_ picture: NSImage, pixels: CGSize, amount: CGFloat) -> CGImage? {
     let key = Baked(source: ObjectIdentifier(picture), amount: amount, pixels: pixels)
     if let baked, baked.key == key { return baked.image }
@@ -233,7 +233,7 @@ final class ExtensionIcon: NSView {
     return image
   }
 
-  /// A drawn picture (the puzzle piece) greyed by `amount`, made again only when it or the amount change.
+  /// A drawn picture (the puzzle piece) grayed by `amount`, made again only when it or the amount change.
   private func greyed(_ source: CGImage, id: ObjectIdentifier, amount: CGFloat) -> CGImage {
     let key = Baked(source: id, amount: amount, pixels: CGSize(width: source.width, height: source.height))
     if let baked, baked.key == key { return baked.image }
@@ -243,8 +243,8 @@ final class ExtensionIcon: NSView {
   }
 }
 
-/// A greyscale baked once instead of a Core Image filter left on a layer: each pixel or colour `amount`
-/// of the way to its luminance (Rec. 709 weights, as Core Image's colour controls), alpha kept.
+/// A grayscale baked once instead of a Core Image filter left on a layer: each pixel or color `amount`
+/// of the way to its luminance (Rec. 709 weights, as Core Image's color controls), alpha kept.
 enum Grayscale {
   static func image(_ source: CGImage, amount: CGFloat) -> CGImage? {
     let width = source.width, height = source.height
@@ -390,7 +390,7 @@ final class ModalGlyphButton: NSView {
     setAccessibilityLabel(text)
   }
 
-  /// A new symbol or colour; under an animation the glyph crossfades to it.
+  /// A new symbol or color; under an animation the glyph crossfades to it.
   func show(symbol: String, color: NSColor, animation: Animation? = nil) {
     guard symbol != self.symbol || color != self.color else { return }
     // The old look fades out over the new one fading in, both on `animation`'s own curve.
@@ -418,7 +418,7 @@ final class ModalGlyphButton: NSView {
 
   override var fittingSize: NSSize { glyphSize }
 
-  /// The middle of its glyph's ink, down from the top of its `glyphSize` frame (points): what it's centred on a line of
+  /// The middle of its glyph's ink, down from the top of its `glyphSize` frame (points): what it's centered on a line of
   /// words by (design rule S6).
   var inkMiddle: CGFloat {
     guard let image = SymbolImages.image(symbol, pointSize: pointSize, weight: weight, color: color, appearance: effectiveAppearance, scale: 2)
@@ -446,7 +446,7 @@ final class ModalGlyphButton: NSView {
     }
   }
 
-  // Its glyph is drawn for the appearance in `layout()` (`show` skips an unchanged colour): a light/dark switch draws it again.
+  // Its glyph is drawn for the appearance in `layout()` (`show` skips an unchanged color): a light/dark switch draws it again.
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
@@ -670,11 +670,11 @@ final class ExtensionRequestPrompt: ExtensionIconCard {
   required init?(coder: NSCoder) { fatalError() }
 }
 
-// MARK: - The centred popup
+// MARK: - The centered popup
 
 /// `ExtensionPopupCard`: the extension's icon (30 pt) and name (title, bold, two lines, 220 pt at most) 12 pt apart and
-/// centred, "Send to side" at the top right; 20 pt under it the popup page at its content size (r8); 20 pt in, on the
-/// panel glass (r18, rim 1 pt in) with the panel outline. It places itself: centred down the window (`extraTop`).
+/// centered, "Send to side" at the top right; 20 pt under it the popup page at its content size (r8); 20 pt in, on the
+/// panel glass (r18, rim 1 pt in) with the panel outline. It places itself: centered down the window (`extraTop`).
 @MainActor
 final class ExtensionPopupCard: SizedModal {
   private let app: AppState
@@ -790,7 +790,7 @@ final class ExtensionPopupCard: SizedModal {
 // MARK: - The side popup and the side panel
 
 /// `ExtensionSidePopupView`: the popup docked in the right panel: "‹ Back" (to the manager), the name and its icon
-/// (title 2, bold, centred), "Back to its icon"; 10 pt above and below; then the page at min(panel, its size), at the
+/// (title 2, bold, centered), "Back to its icon"; 10 pt above and below; then the page at min(panel, its size), at the
 /// top, r8. 15 × 20 pt in. Gone back to its icon while the panel slides shut (`ExtensionsSystem.leavingSide`): as it
 /// was, the page left in the popover and its mirror under the box, no clicks.
 @MainActor
@@ -806,7 +806,7 @@ final class ExtensionSidePopup: NSView {
   /// The docked session's page size (nil: none docked), as `sync` read it (the port rule).
   private var shownContentSize: CGSize?
 
-  /// What it shows, value-compared: a write of the same size, page or colour lays nothing out.
+  /// What it shows, value-compared: a write of the same size, page or color lays nothing out.
   private struct Shown: Equatable {
     var extensionID: String?
     var contentSize: CGSize?
@@ -1417,7 +1417,7 @@ final class ExtensionPopoverCard: NSView {
   }
 
   private let cardProbe = PassThrough()
-  /// The name, whether it can dock and the theme's colours, read by `observation` (not in `layout()`, nor in `show`,
+  /// The name, whether it can dock and the theme's colors, read by `observation` (not in `layout()`, nor in `show`,
   /// which the layer's layout calls).
   private var look = Look()
   private var observation: StateObservation?

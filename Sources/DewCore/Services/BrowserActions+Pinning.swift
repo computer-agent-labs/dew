@@ -94,7 +94,7 @@ extension BrowserActions {
 
   public func togglePin(_ tab: BrowserTab, notify: Bool = true) {
     if !tab.pinned, tab.workspace?.isQuick == true { return refusePinInQuick() }
-    // A New Page: nothing, and nothing said (Pin is greyed out or not offered on it, `PinnedSection.canPin`).
+    // A New Page: nothing, and nothing said (Pin is grayed out or not offered on it, `PinnedSection.canPin`).
     if !tab.pinned, tab.isNewPage { return }
     if !tab.pinned, !PinnedSection.canPin(tab) { return refusePinInSide(paired: tab.workspace?.attachedMain(of: tab) != nil) }
     let undoable = setPinned(!tab.pinned, [tab])
@@ -251,7 +251,7 @@ extension BrowserActions {
   }
 
   /// Before relocating an existing Main page `root` (e.g. reusing a fresh New Page after changing "Open new pages at"),
-  /// re-anchors empty unpinned folders that pointed at `root` to their remaining neighbours so moving `root` never drags
+  /// re-anchors empty unpinned folders that pointed at `root` to their remaining neighbors so moving `root` never drags
   /// an empty folder across other pages.
   func detachEmptyFolderAnchors(from root: BrowserTab) {
     guard PinnedSection.isEnabled, let workspace = root.workspace, !workspace.folders.isEmpty else { return }

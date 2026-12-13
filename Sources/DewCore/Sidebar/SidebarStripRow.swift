@@ -504,7 +504,7 @@ public struct SidebarStripRow {
   }
 
   /// The gap `dragged` was lifted from, in the strip's row built without it (`strip(for:dragged:)`), in its own section:
-  /// let go there, it stays as it was (a short lift of the only pin keeps its pin; a folder lands on no neighbour). Nil
+  /// let go there, it stays as it was (a short lift of the only pin keeps its pin; a folder lands on no neighbor). Nil
   /// when it isn't one of the strip's pills.
   public static func home(of dragged: StripDragged, in workspace: Workspace) -> Int? {
     strip(for: workspace, dragged: dragged).home(of: dragged, from: strip(for: workspace))
@@ -573,7 +573,7 @@ public struct SidebarStripRow {
     }
     guard let match else {
       // An attached Side page has a logical place in Side and a pill on Main. Draw the pickup next to its visible
-      // Side neighbours while the session keeps its anchor for release (2026-12-07).
+      // Side neighbors while the session keeps its anchor for release (2026-12-07).
       guard workspace.attachedMain(of: slot.tab) != nil,
             let home = home(of: dragged, from: Self.strip(for: workspace)), gaps[safe: home]?.side == true else { return nil }
       return StripPlacement(target: .gap(home))

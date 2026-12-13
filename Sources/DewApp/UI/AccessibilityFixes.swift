@@ -249,7 +249,7 @@ enum AccessibilityFixes {
 /// `setAccessibilityFrameInParentSpace` takes its rect from the parent's bottom edge, whatever the parent's
 /// `isFlipped`: in a flipped view a rect off the middle lands mirrored (Lazy Search's magnifier 141 pt low, over the
 /// results, and moving with the list's height). This one converts its rect through the parent view and its window each
-/// time it's asked, so it follows the window too. A row's glyphs, centred top to bottom, came out the same either way.
+/// time it's asked, so it follows the window too. A row's glyphs, centered top to bottom, came out the same either way.
 /// Every element the app makes is enabled (`isAccessibilityEnabled`; `setAccessibilityEnabled(true)` on a plain
 /// NSAccessibilityElement), or VoiceOver says "dimmed" on it.
 final class ViewRectElement: NSAccessibilityElement {

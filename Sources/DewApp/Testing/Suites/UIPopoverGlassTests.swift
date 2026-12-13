@@ -472,7 +472,7 @@ enum PopoverGlassProbe {
   /// Beside the popover's tip, outside its bubble (`PopoverTipCheck.strips`), the window composed with the popover shows
   /// just what the window shows alone: the popover draws nothing there (its shadow is another window, left out). Inside
   /// its tip and in its body's middle the popover shows (the composite holds it). Bold stripes are laid under it first,
-  /// so a glass there (its blur) or a colour shows; over white lines a light popover changed too few pixels to tell. Attaches both pictures when it fails. nil only where the check can't apply: no
+  /// so a glass there (its blur) or a color shows; over white lines a light popover changed too few pixels to tell. Attaches both pictures when it fails. nil only where the check can't apply: no
   /// composite of the window alone on this host, or a build whose popover has no bubble to read; false: it failed (a
   /// missing or unreadable sample on a host that composes fails too); true: clear beside the tip.
   static func checkBesideTip(_ ctx: E2EContext, _ w: NSWindow, _ popover: NSWindow, _ name: String,
@@ -609,7 +609,7 @@ enum PopoverGlassProbe {
 
 }
 
-/// Bold diagonal stripes in three colours under a popover, for the check beside its tip: a glass's blur or a colour
+/// Bold diagonal stripes in three colors under a popover, for the check beside its tip: a glass's blur or a color
 /// over them changes almost every pixel, and nothing over them changes none. Takes no clicks.
 final class PopoverGlassStripes: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }

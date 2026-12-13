@@ -66,7 +66,7 @@ enum ShelvesModals {
 
 /// Shelves (Modals/Screens/ShelvesModalView.swift's `ShelvesModalView`, its cards, New shelf and placeholder, in AppKit),
 /// built on the Archived Workspaces sheet (`ArchivedWorkspaces`), 840 pt wide: the header (books.vertical.fill in the
-/// accent and "Shelves", title bold, centred), "Pages you kept, on shelves." in secondary (`ShortcutSentences.shelvesEmpty`,
+/// accent and "Shelves", title bold, centered), "Pages you kept, on shelves." in secondary (`ShortcutSentences.shelvesEmpty`,
 /// "Press ⌘S on a page to keep it here.", while Unsorted and the shelves are all empty), then a horizontal strip of 300 × 500 cards, 20 apart, 45 pt in:
 /// Unsorted's, one per shelf, "New shelf", and one placeholder while there are no shelves; the cards fade out at the
 /// sides (a mask). On the panel glass (r18, rim 1 pt in) with the panel outline.
@@ -131,7 +131,7 @@ final class Shelves: NSView {
   /// New shelf's key in `cardHover` (no shelf's id).
   private static let newShelfKey = "shelves.newShelf"
   private var observation: StateObservation?
-  /// The palette's colours as last read (`layout()` reads this copy).
+  /// The palette's colors as last read (`layout()` reads this copy).
   private var colors: PaletteColors
 
   init(env: CommandEnvironment, app: AppState) {
@@ -298,7 +298,7 @@ final class Shelves: NSView {
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     var y: CGFloat = 35
-    // The header: the books and the title together (8 pt apart), centred, as tall as the taller of them.
+    // The header: the books and the title together (8 pt apart), centered, as tall as the taller of them.
     let ts = title.intrinsicContentSize
     let header = headerHeight(appearance: appearance, scale: scale)
     var iconWidth: CGFloat = 0
@@ -381,13 +381,13 @@ final class Shelves: NSView {
 }
 
 /// A shelf's card (`ShelfCardView`, Unsorted's too): "3 pages" over it (caption medium, secondary at 50 %, after the doc.on.doc
-/// symbol; Unsorted's "3 pages · fades after a week" after the clock), then the card, 20 pt in, on the background colour
+/// symbol; Unsorted's "3 pages · fades after a week" after the clock), then the card, 20 pt in, on the background color
 /// (r15, a 0.5 pt outline in secondary at 20 %): its title (title 2 medium, primary at 80 %; renamed in place, a plain
 /// field at title 2 medium) and its icon on a 28 pt chip (the accent's complement at 15 %, r10) that opens the folder icon
 /// picker (Unsorted's doesn't); its pages, the shelf's loose ones then each folder's under a divider (14 pt medium in the
 /// accent, a deep one's path cut at its head), 36 pt rows 5 apart of the icon and the title (secondary at 80 %) with ✓
-/// (Unsorted) or ✕ while hovered, Unsorted's fading by age (`ShelfAging`), under a 40 pt fade of the card's colour; with
-/// none, the empty state (tray or books.vertical at 22 pt over the hint, callout, centred). Then Open (the accent
+/// (Unsorted) or ✕ while hovered, Unsorted's fading by age (`ShelfAging`), under a 40 pt fade of the card's color; with
+/// none, the empty state (tray or books.vertical at 22 pt over the hint, callout, centered). Then Open (the accent
 /// desaturated, the accent hovered, its word coming in after a second on the card; at a quarter while there's nothing to
 /// open) and ⋯ (44 pt, secondary at 30 %, r10): Clear faded and Clear all for Unsorted, else Rename, Change icon and Delete
 /// shelf. Hovered it lifts 2 pt with a soft shadow (spring).
@@ -464,7 +464,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private let rowClickAway = ClickAway()
   /// The hovered row was set by a UI scenario (no pointer there): kept until the pointer moves over the list.
   private var heldHover = false
-  /// The palette's colours as last read (layout and the rows made in it read this copy).
+  /// The palette's colors as last read (layout and the rows made in it read this copy).
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
 
@@ -754,7 +754,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     let scale = window?.backingScaleFactor ?? 2
     let background = colors.background
     // The caption line (`HStack(alignment: .firstTextBaseline, spacing: 4)`): the text's baseline the caption font's
-    // ascender down; the symbol on it as a symbol sits on a baseline (centred on its font's cap height).
+    // ascender down; the symbol on it as a symbol sits on a baseline (centered on its font's cap height).
     let baseline = Shelves.captionFont.ascender
     var x: CGFloat = 0
     let captionColor = NSColor.secondaryLabelColor.opacity(0.5)
@@ -800,7 +800,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     emptyText.isHidden = !empty
     emptyIcon.isHidden = !empty
     if empty {
-      // `VStack(spacing: 6)`: the symbol over the hint, 10 pt in, centred in the room.
+      // `VStack(spacing: 6)`: the symbol over the hint, 10 pt in, centered in the room.
       let textWidth = area.width - 20
       emptyText.preferredMaxLayoutWidth = textWidth + 4
       let es = emptyText.intrinsicContentSize
@@ -840,7 +840,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     if !heldHover { hover.sync() }
   }
 
-  // Its symbols and colours are drawn for the appearance: again when it changes.
+  // Its symbols and colors are drawn for the appearance: again when it changes.
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
@@ -1482,10 +1482,10 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     }
   }
 
-  /// ⋯ (a `Menu` in the button style, `.plain`: the arrow over it): the ellipsis (16 pt semibold, the background's colour)
+  /// ⋯ (a `Menu` in the button style, `.plain`: the arrow over it): the ellipsis (16 pt semibold, the background's color)
   /// on secondary at 30 %, 44 pt wide, r10; its menu drops under it as it's pressed.
   final class MoreButton: NSView {
-    /// The ellipsis's colour: the frame's background (its card sets it from its stored palette).
+    /// The ellipsis's color: the frame's background (its card sets it from its stored palette).
     var ink: NSColor = .white { didSet { if ink != oldValue { needsLayout = true } } }
     var onOpen: (() -> Void)?
     private let glyph = StillLayer()
@@ -1525,7 +1525,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     override func accessibilityPerformPress() -> Bool { onOpen?(); return true }
   }
 
-  /// Open (a `StandardButton`: the accent desaturated, the accent hovered, r10, the background's colour on it):
+  /// Open (a `StandardButton`: the accent desaturated, the accent hovered, r10, the background's color on it):
   /// folder.badge.plus (folder.fill.badge.plus while hovered) and, once the card's been hovered for a second, "Open"
   /// fading in over half a second (rounded, body), as Archived's Revive. Disabled: no hover fill (`hovered` is the
   /// pointer on it and enabled), no press, the arrow; its folder (and word) drawn faint on the fill (`disabledInk`).
@@ -1535,7 +1535,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     /// A disabled Open's label against its fill: about a quarter of its full contrast, on the (already quartered)
     /// button (measured: 26 %).
     static let disabledInk: Float = 0.25
-    /// Its app: the palette's colours are read from it into `colors` as they change (layout reads only that copy).
+    /// Its app: the palette's colors are read from it into `colors` as they change (layout reads only that copy).
     weak var app: AppState? {
       didSet {
         colors = app.map { PaletteColors($0.palette) }
@@ -1614,7 +1614,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    // The pointer's always followed; while disabled the hover fill is the rest colour (`hoveredColor` in `layout`).
+    // The pointer's always followed; while disabled the hover fill is the rest color (`hoveredColor` in `layout`).
     // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) {
       pointerInside = true
@@ -1659,7 +1659,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       let image = SymbolImages.image(pointerInside ? "folder.fill.badge.plus" : "folder.badge.plus", pointSize: 16, weight: .semibold, color: ink,
                                     appearance: appearance, scale: scale)
       let gw = image?.size.width ?? 16
-      // `HStack(spacing: 5)` keeps its gap beside the empty `Text("")` too: the folder sits 2.5 pt left of centre at rest.
+      // `HStack(spacing: 5)` keeps its gap beside the empty `Text("")` too: the folder sits 2.5 pt left of center at rest.
       let total = gw + 5 + (wordShown ? ws.width - 4 : 0)
       let x = (bounds.width - total) / 2
       if let image {
@@ -1675,10 +1675,10 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   }
 }
 
-/// "New shelf" (`NewShelfCard`): a blank caption line, then a card of the background colour at 60 % (full while hovered
-/// or naming) with a dashed outline (1 pt, dashes 5 and 4, secondary at 30 %, r15) and, centred 12 pt apart, a plus
+/// "New shelf" (`NewShelfCard`): a blank caption line, then a card of the background color at 60 % (full while hovered
+/// or naming) with a dashed outline (1 pt, dashes 5 and 4, secondary at 30 %, r15) and, centered 12 pt apart, a plus
 /// (26 pt medium, the accent at 60 %, full while hovered or naming) over "New shelf" (title 3 medium, secondary). A click
-/// names it in place: a centred 200 pt field (title 3 medium, "Shelf name"), focused; Return or a click away makes the
+/// names it in place: a centered 200 pt field (title 3 medium, "Shelf name"), focused; Return or a click away makes the
 /// shelf (nothing for a blank name: the field just closes), Esc leaves it.
 @MainActor
 final class NewShelfCard: NSView, NSTextFieldDelegate {
@@ -1701,7 +1701,7 @@ final class NewShelfCard: NSView, NSTextFieldDelegate {
   /// The open naming, for its click away (`savesOnClickAway(editing: naming)`).
   private var edit: ClickAway.Edit?
   private let clickAway = ClickAway()
-  /// The palette's colours as last read.
+  /// The palette's colors as last read.
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
 
@@ -1784,7 +1784,7 @@ final class NewShelfCard: NSView, NSTextFieldDelegate {
     } else {
       textHeight = label.intrinsicContentSize.height
     }
-    // `VStack(spacing: 12)` centred in the card.
+    // `VStack(spacing: 12)` centered in the card.
     let top = (cardFrame.height - (plusHeight + 12 + textHeight)) / 2
     if let symbol {
       symbol.apply(to: plus)
@@ -1919,14 +1919,14 @@ final class NewShelfCard: NSView, NSTextFieldDelegate {
 /// A faint card that keeps the strip from looking empty with no shelves yet (`ShelfPlaceholderCard`): a blank caption
 /// line, then bars in secondary at 10 % where a card's title (70 × 12, r2) and icon chip (28, r10, at the right) go, 6 pt
 /// above and below them, then six 36 pt rows 13 apart of an icon (15, r3.2) and a title (50 × 8, r2) 12 pt after it, 20 pt
-/// in; the bars at 70 %, all on the background colour at brightness −0.02, r15, a 0.5 pt outline in secondary at 20 %.
+/// in; the bars at 70 %, all on the background color at brightness −0.02, r15, a 0.5 pt outline in secondary at 20 %.
 @MainActor
 final class ShelfPlaceholder: NSView {
   private let app: AppState
   private let card = ShelfCard.Flipped()
   private let bars = StillLayer()
   private let border = StillShapeLayer()
-  /// The palette's colours as last read.
+  /// The palette's colors as last read.
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
 
@@ -1943,8 +1943,8 @@ final class ShelfPlaceholder: NSView {
     card.layer?.cornerRadius = 15
     card.layer?.cornerCurve = .continuous
     card.layer?.masksToBounds = true
-    // `.brightness(-0.02)` is baked into the card's two colours (`dimmed`), not a Core Image filter on it at rest:
-    // brightness shifts every channel by the same amount, so shifting each colour shifts what they compose.
+    // `.brightness(-0.02)` is baked into the card's two colors (`dimmed`), not a Core Image filter on it at rest:
+    // brightness shifts every channel by the same amount, so shifting each color shifts what they compose.
     addSubview(card)
     bars.opacity = 0.7
     for l in [bars, border] as [CALayer] {
@@ -1981,7 +1981,7 @@ final class ShelfPlaceholder: NSView {
     let inner = card.bounds.insetBy(dx: 20, dy: 20)
     // Each bar its own layer, a filled rounded rectangle (Shapes.fills).
     var shapes: [(rect: CGRect, radius: CGFloat)] = []
-    // The header row (28 pt, 6 pt above and below): the title's bar centred on it, the chip at the right.
+    // The header row (28 pt, 6 pt above and below): the title's bar centered on it, the chip at the right.
     var y = inner.minY + 6
     shapes.append((CGRect(x: inner.minX, y: y + 8, width: 70, height: 12), 2))
     shapes.append((CGRect(x: inner.maxX - 28, y: y, width: 28, height: 28), 10))

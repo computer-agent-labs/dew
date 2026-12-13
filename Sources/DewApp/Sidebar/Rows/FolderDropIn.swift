@@ -60,7 +60,7 @@ enum FolderIconAnchors {
     if views[id]?.isEmpty == true { views[id] = nil }
   }
 
-  /// The icon's centre on screen, in `window`; nil when it isn't shown there.
+  /// The icon's center on screen, in `window`; nil when it isn't shown there.
   static func screenCenter(of id: UUID, in window: NSWindow) -> CGPoint? {
     for box in (views[id] ?? []).reversed() {
       guard let view = box.view, view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }

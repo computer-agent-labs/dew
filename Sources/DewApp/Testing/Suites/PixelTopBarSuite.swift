@@ -241,12 +241,12 @@ enum PixelTopBar {
       }
       try await hover(ctx, sc, "topbar.sidebarToggle")
       await shoot(ctx, sc, "sidebar-toggle", "hover")
-      // The close light: horizontally `stoplightCenterInset` in, vertically centred on the top bar row.
+      // The close light: horizontally `stoplightCenterInset` in, vertically centered on the top bar row.
       let lightY = Metrics.appMargin + (Metrics.topBarHeight - Metrics.appMargin) / 2 - Metrics.topBarRowLift
       await E2EInput.hover(to: NSPoint(x: Metrics.stoplightCenterInset, y: sc.w.frame.height - lightY), in: sc.w)
       await shoot(ctx, sc, "stoplights", "close-hover")
       await park(sc)
-      // Another window takes key: the stoplights go grey.
+      // Another window takes key: the stoplights go gray.
       let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 120, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
       other.isReleasedWhenClosed = false
       other.setFrameOrigin(NSPoint(x: sc.w.frame.maxX + 400, y: sc.w.frame.minY))

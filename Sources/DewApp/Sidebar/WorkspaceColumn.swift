@@ -4,7 +4,7 @@ import DewCore
 /// The workspace column (SidebarView.swift's `WorkspaceListView`, `WorkspaceTileButton`, Rows/WorkspaceViews.swift's
 /// `WorkspaceTileView`, in AppKit): a 38 pt tile per workspace in a 44 pt pitch, the special ones pinned at the bottom
 /// (7 pt above it). A tile: a 10 pt continuous corner filled with raspberry at 25 % (incognito's white) while it's the
-/// current workspace, else the frame's highlight while hovered; the workspace's icon at 18 pt medium, centred. A click goes
+/// current workspace, else the frame's highlight while hovered; the workspace's icon at 18 pt medium, centered. A click goes
 /// to the workspace.
 ///
 /// After the regular tiles, the "+" tile (a new workspace): ＋ at title size, small, secondary at 50 %, on the frame's
@@ -65,7 +65,7 @@ final class WorkspaceColumn: NSView {
   })
   private var observation: StateObservation?
   /// Under the tiles and their "+", scrolling with them (`WorkspaceListView(afterTiles:)`: the top strip's rail puts the
-  /// applets there), 2 pt under the "+"'s frame, centred; as tall as its `intrinsicContentSize`.
+  /// applets there), 2 pt under the "+"'s frame, centered; as tall as its `intrinsicContentSize`.
   var afterTiles: NSView? {
     didSet {
       guard afterTiles !== oldValue else { return }
@@ -94,7 +94,7 @@ final class WorkspaceColumn: NSView {
     /// `SidebarUIState.dropFramesLive`: a drag is on (or `DEW_DROP_FRAMES_ALWAYS=1`), so the drop frames follow.
     var framesLive = false
     var plusColors = NewWorkspaceTile.Colors()
-    /// Selection tile colour while a workspace tile is dragged, so an unselected tile becoming a placeholder paints
+    /// Selection tile color while a workspace tile is dragged, so an unselected tile becoming a placeholder paints
     /// cleanly on frame 1 without reading `app.palette` inside `layout()`.
     var placeholderTileColor: NSColor?
 
@@ -114,7 +114,7 @@ final class WorkspaceColumn: NSView {
       plusLit = app.sidebar.tabDrag?.hoveredTarget == .newWorkspaceButton
       sidebarDragging = app.sidebar.isDragging
       framesLive = app.sidebar.dropFramesLive
-      // Only subscribe to palette colours when the "+" chip or pulse glyph actually renders with them.
+      // Only subscribe to palette colors when the "+" chip or pulse glyph actually renders with them.
       if plusHovered || plusLit || self.unprojected.isEmpty {
         plusColors = NewWorkspaceTile.Colors(app.palette)
       }
@@ -293,7 +293,7 @@ final class WorkspaceColumn: NSView {
       tile.placeholderColor = tile.isPlaceholder ? shown.placeholderTileColor : nil
     }
     // Each tile has 3 pt of padding around its 38 pt (the 44 pt pitch); the scrolling VStack's −3 cancels the first one's,
-    // so the first tile's top is the column's (the visible part's top: `workspaceListViewport`, which tests centre on).
+    // so the first tile's top is the column's (the visible part's top: `workspaceListViewport`, which tests center on).
     var y: CGFloat = 0
     for (index, id) in order.enumerated() {
       place(id, special: false, y: y, number: shown.numbers && index < 9 ? index + 1 : nil)
@@ -506,7 +506,7 @@ final class WorkspaceColumn: NSView {
     private let hintSpot = HintAnchorSpot()
     /// ⌘ held: the number ⌘ and it takes (1…9).
     var number: Int?
-    /// This tile is being dragged: its place an empty tile in the selection's colour at 40 %.
+    /// This tile is being dragged: its place an empty tile in the selection's color at 40 %.
     var isPlaceholder = false {
       didSet {
         guard isPlaceholder != oldValue else { return }
@@ -576,7 +576,7 @@ final class WorkspaceColumn: NSView {
       var isPrivate = false
       var incognitoIcon = false
       /// `Workspace.isGrayedOut` while no agent waits on the person: Quick while it's empty, Agents while idle (its icon
-      /// without colour, at 45 %, 70 % shown or hovered).
+      /// without color, at 45 %, 70 % shown or hovered).
       var grayedOut = false
       var workspaceIcon: WorkspaceIcon?
       /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph.glyph(for:)`, read here so a switch of `DewQuickGlyph` or
@@ -586,7 +586,7 @@ final class WorkspaceColumn: NSView {
       /// The loaded image or site icon, once it has loaded.
       var loaded: NSImage?
       var elsewhere = false
-      /// The selected tile's colour.
+      /// The selected tile's color.
       var tile = NSColor.clear
       /// A page's drop target's and a drag's place: Magic's plain glass is the selected tile's only, these keep the accent
       /// (WorkspaceViews.swift's `backgroundColor`).
@@ -614,7 +614,7 @@ final class WorkspaceColumn: NSView {
         workspaceIcon = icon
         loaded = WorkspaceIconImage.loadedImage(icon)
         elsewhere = app.isShownInAnotherWindow(workspace)
-        // Subscribe only to palette colours this tile actually draws, so Magic palette flips never wake idle tiles.
+        // Subscribe only to palette colors this tile actually draws, so Magic palette flips never wake idle tiles.
         let needsTile = selected || dropTarget || tile.isPlaceholder
         let needsHighlight = tile.hovering && !sidebarDragging && !needsTile
         let hasCornerBadge = isPrivate && !incognitoIcon
@@ -751,7 +751,7 @@ final class WorkspaceColumn: NSView {
       dot.isHidden = !(shown.showBadge && !selected) || isPlaceholder || shown.agentsNeedYou
       dot.frame = CGRect(x: bounds.maxX - 8 + 2, y: -2, width: 8, height: 8)
       // An agent waits on the person: a ✋ badge, seen from any workspace, drawn apart from the gray: full strength on a
-      // grayed tile too; the hand in the accent ringed in the bar's colour, 4 pt out of the top-right corner
+      // grayed tile too; the hand in the accent ringed in the bar's color, 4 pt out of the top-right corner
       // (`.padding([.top, .trailing], -4)`).
       hand.isHidden = true
       if shown.agentsNeedYou, !isPlaceholder,
@@ -765,7 +765,7 @@ final class WorkspaceColumn: NSView {
       dot.backgroundColor = shown.accent.cgColor(in: appearance)
       dot.shadowColor = NSColor.secondaryLabelColor.opacity(0.5).cgColor(in: appearance)
       // The icon (SidebarIconView: 18 pt medium, in a 24 pt box, glyphs at their
-      // own size, wider than 38 pt fitted, images r5), centred on the tile.
+      // own size, wider than 38 pt fitted, images r5), centered on the tile.
       let grayed = shown.grayedOut
       let iconShown: WorkspaceIcon = shown.workspaceIcon ?? .symbolOrEmoji("plus")
       let loaded = shown.loaded
@@ -791,7 +791,7 @@ final class WorkspaceColumn: NSView {
           springGlyph = spring
         }
         spring.layer.isHidden = false
-        // 22 pt, centred on the tile (bounds and position: the icon may be scaled by its sink or shrink).
+        // 22 pt, centered on the tile (bounds and position: the icon may be scaled by its sink or shrink).
         icon.bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
         icon.position = CGPoint(x: bounds.midX, y: bounds.midY)
         spring.show(glyph, open: hoverSettled, frame: icon.bounds, color: shown.glyphInk, appearance: appearance, scale: scale, host: self)
@@ -865,7 +865,7 @@ final class WorkspaceColumn: NSView {
         drawn = SymbolImages.image(DewSymbol.incognito.rawValue, imageHeight: 9, color: ink, appearance: appearance, scale: scale)
       }
       let box = CGRect(x: bounds.maxX - 2 - 12, y: 2, width: 12, height: 12)
-      // Centred in the box on whole pixels (the transforms below turn about its position, so it's set as one).
+      // Centered in the box on whole pixels (the transforms below turn about its position, so it's set as one).
       let size = drawn?.size ?? .zero
       let origin = drawn?.origin(centredIn: box, scale: scale) ?? CGPoint(x: box.midX, y: box.midY)
       for l in [corner, cornerGlow, cornerHalo] {
@@ -1053,14 +1053,14 @@ final class NewWorkspaceTile: NSView {
   var action: (() -> Void)?
   /// Called as the pointer first comes onto it (a tooltip made on first hover), then dropped.
   var onFirstHover: ((NSEvent) -> Void)?
-  /// Called when pointer hover toggles so `WorkspaceColumn` only subscribes to palette colours while needed.
+  /// Called when pointer hover toggles so `WorkspaceColumn` only subscribes to palette colors while needed.
   var onHoverChanged: ((Bool) -> Void)?
   var isHovering: Bool { hovering }
   /// The pointer came onto or off it: in the workspace column, the column reads the hover again from where the pointer
   /// is and sets it here (`setHover`). With none it sets its own.
   var pointerCrossed: (() -> Void)?
 
-  /// The palette's colours it draws in.
+  /// The palette's colors it draws in.
   struct Colors: Equatable {
     var frameHighlight = NSColor.clear
     var accentComplement = NSColor.clear
@@ -1094,7 +1094,7 @@ final class NewWorkspaceTile: NSView {
   }
 
   /// WorkspaceCreateButtonView's `.pulsing(pulse && sidebarShown)` (regular): the chip and the "+" together swing
-  /// between 1 and 1.1× once a second about their centre.
+  /// between 1 and 1.1× once a second about their center.
   private var pulsing = false { didSet { if pulsing != oldValue { Pulse.set(pulsing, on: content) } } }
   /// The chip and the glyph, the layer the pulse scales.
   private let content = StillLayer()
@@ -1133,14 +1133,14 @@ final class NewWorkspaceTile: NSView {
     if label != shownLabel { shownLabel = label; setAccessibilityLabel(label) }
     if content.frame != bounds {
       content.frame = bounds
-      if pulsing { Pulse.set(true, on: content) }  // about the new centre
+      if pulsing { Pulse.set(true, on: content) }  // about the new center
     }
     // `showHover`: hovered while nothing is dragged, or a dragged page over it.
     let showHover = (hovering && !shown.sidebarDragging) || shown.highlighted
     Shapes.fill(chip, bounds, radius: 10)
     chip.backgroundColor = shown.colors.frameHighlight.cgColor(in: appearance)
     chip.opacity = showHover ? 1 : (shown.pulse ? 0.5 : 0)
-    // The secondary label's ink at its own alpha, times 0.5. A palette colour's alpha is applied twice in a symbol's
+    // The secondary label's ink at its own alpha, times 0.5. A palette color's alpha is applied twice in a symbol's
     // picture (the ＋ had half the ink it should), so the glyph is drawn opaque and the secondary label's
     // alpha goes on the layer's opacity.
     var inkAlpha: CGFloat = 1

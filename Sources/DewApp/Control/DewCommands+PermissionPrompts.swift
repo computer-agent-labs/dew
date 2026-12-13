@@ -21,7 +21,7 @@ extension DewCommands {
     let tabID: UUID?
   }
 
-  /// Every question open, in every window: the front window's first, the top one of each first (its centred cards, then
+  /// Every question open, in every window: the front window's first, the top one of each first (its centered cards, then
   /// its corner cards, newest first).
   func openQuestions(_ app: AppState) -> [OpenQuestion] {
     questionPresenters(app).flatMap { presenter in

@@ -89,7 +89,7 @@ public enum HintWindow: Sendable, Equatable {
   case ever
 }
 
-/// A hint's rule, as data: it can be printed, compared and tested, and the catalogue stays `Sendable`.
+/// A hint's rule, as data: it can be printed, compared and tested, and the catalog stays `Sendable`.
 public indirect enum HintCondition: Sendable, Equatable {
   case count(HintSignal, atLeast: Int, within: HintWindow)
   case stat(HintStat, atLeast: Int)
@@ -547,7 +547,7 @@ public enum TourStep: String, Codable, Sendable, CaseIterable {
   case workspaces
   /// Send a practice page to the side: two pages at once. Left out in a window too narrow for two.
   case split
-  /// Open Dew Agent: nothing in Dew has to be memorised, it can be asked. Left out where Ask Dew is off. Last.
+  /// Open Dew Agent: nothing in Dew has to be memorized, it can be asked. Left out where Ask Dew is off. Last.
   case askDew
   /// Set Up with Dew, when the person kept its tick on the welcome card after an import: the walkthrough's last step
   /// before it says they're all set up. The setup ran meanwhile, out of sight, so its result is ready: the card shows
@@ -595,7 +595,7 @@ public enum TourSetupCard: Equatable, Sendable {
 }
 
 public struct TourCopy: Sendable, Equatable {
-  /// The small line under the title, in the step's colour. Empty: none.
+  /// The small line under the title, in the step's color. Empty: none.
   public var subtitle: String
   public var title: String
   /// `{keys}`: the step's command's keycaps. `{more}`: the ⋯ button's icon, drawn as it is, not three periods;
@@ -634,7 +634,7 @@ public struct TourCopy: Sendable, Equatable {
   }
 }
 
-/// The tour's words: a subtitle in the step's colour, a big title, a line or two.
+/// The tour's words: a subtitle in the step's color, a big title, a line or two.
 public enum TourScript {
   /// What the practice page the first step asks for is called (its title, and what the card says to type).
   public static let practicePage = "Page two"

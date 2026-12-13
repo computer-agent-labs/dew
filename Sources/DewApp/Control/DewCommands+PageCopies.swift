@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// The person's pages under an agent's commands: a recognised agent reads them as they are, and a command that would
+/// The person's pages under an agent's commands: a recognized agent reads them as they are, and a command that would
 /// change one acts on a copy of it in the agent's chat's folder in Agents (`ownCopy`, `AgentPageCopy`), unless it passes
 /// `--in-place`. What the answer says of the copy.
 extension DewCommands {

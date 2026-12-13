@@ -20,7 +20,7 @@ import CoreGraphics
 ///
 /// Unified top bar (the URL row doesn't sit on the frame): while
 /// the top bar shows, each "card" is its page hole plus a toolbar band above it, starting at the top margin. The URL
-/// row sits on the main card's band, coloured like the page's top, so the bar and the page read as one piece.
+/// row sits on the main card's band, colored like the page's top, so the bar and the page read as one piece.
 public struct ShellGeometry: Equatable, Sendable {
   public struct Input: Equatable, Sendable {
     public var windowSize: CGSize
@@ -217,7 +217,7 @@ public struct ShellGeometry: Equatable, Sendable {
   public var sideCard: CGRect?
   /// Height of the toolbar band at the top of each card (0 while the top bar is hidden).
   public var toolbarBand: CGFloat
-  /// The 4×40 split-screen handle, centred vertically in its gutter.
+  /// The 4×40 split-screen handle, centered vertically in its gutter.
   public var handle: CGRect
 
   public init(_ input: Input) {
@@ -388,13 +388,13 @@ public extension ShellGeometry {
   static let peekButtonCount = 4
   /// Behind a Peek the page card shrinks by one more gutter on every side, so the gutter around it doubles; the Peek
   /// stands where the card's top and bottom were, flush with it as it was, a gutter from the window's edges. It's 82 %
-  /// of the shrunk card's width, centred, an equal strip each side.
+  /// of the shrunk card's width, centered, an equal strip each side.
   static let peekWidthShare: CGFloat = 0.82
 
   /// `rect`, a page card, as it's cut back behind a Peek: one gutter in on every side (its page stays put).
   static func peekShrunk(_ rect: CGRect) -> CGRect { rect.insetWithin(dx: margin, dy: margin) }
 
-  /// Peek: the link's page in a card centred over the page card it was opened from, its
+  /// Peek: the link's page in a card centered over the page card it was opened from, its
   /// buttons in a column in the strip on its right, at its top. The strips are at least wide enough for the column.
   var peek: (card: CGRect, buttons: CGRect) { peek(over: mainCard) }
 
@@ -450,7 +450,7 @@ extension ShellGeometry.Input {
 }
 
 public extension CGRect {
-  /// `insetBy(dx:dy:)` for a card or its page: a rect too small for the inset ends as a line or point at its centre rather
+  /// `insetBy(dx:dy:)` for a card or its page: a rect too small for the inset ends as a line or point at its center rather
   /// than `CGRect.null`, whose origin is infinite. A page card can be laid out narrower than its 1 pt outline (no room
   /// beside a side panel that doesn't fit, `testSideCardNeverCoversTheDockedSidebar`); its clip as `CGRect.null` put the
   /// page and everything framed from it at x = −∞, and the page's engine window was given a frame AppKit refuses with an

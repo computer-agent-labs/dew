@@ -12,7 +12,7 @@ import DewCore
 protocol EmbeddedTouchID: AnyObject, Sendable {
   /// What the lock shows while it waits: the system's glyph, live (it shakes on a finger it doesn't know).
   var view: NSView { get }
-  /// Waits for a touch until it's recognised, fails or is stopped.
+  /// Waits for a touch until it's recognized, fails or is stopped.
   func evaluate(reason: String) async -> EmbeddedTouchIDResult
   /// Ends the wait (the lock was hidden or left its window): `evaluate` returns `.stopped`.
   func stop()
@@ -59,7 +59,7 @@ final class SystemEmbeddedTouchID: EmbeddedTouchID {
   func stop() { context.invalidate() }
 }
 
-/// The Touch ID glyph, as macOS draws it in an `LAAuthenticationView` (its own colour; Dew doesn't tint it): 64 pt on
+/// The Touch ID glyph, as macOS draws it in an `LAAuthenticationView` (its own color; Dew doesn't tint it): 64 pt on
 /// the lock, 32 pt in the sign-in cards' Touch ID strip and on the highlighted row of a field's list (`ListTouchID`).
 /// Always at its own size on screen: macOS's view cancels its wait at any other. `content` is the system's live glyph, or
 /// between waits and in E2E the `touchid` symbol drawn as the system's glyph looks.
@@ -95,7 +95,7 @@ final class TouchIDGlyph: NSView {
     setAccessibilityLabel("Touch ID")
   }
 
-  /// The glyph when no system view is waiting: the `touchid` symbol in the system glyph's colour and size.
+  /// The glyph when no system view is waiting: the `touchid` symbol in the system glyph's color and size.
   static func resting(size: CGFloat) -> TouchIDGlyph {
     let resting = NSImageView()
     resting.image = NSImage(systemSymbolName: "touchid", accessibilityDescription: nil)?
@@ -109,7 +109,7 @@ final class TouchIDGlyph: NSView {
 
   override func layout() {
     super.layout()
-    // The system's view keeps its own size (its constraints undo another frame): centred. The stand-in fills the slot.
+    // The system's view keeps its own size (its constraints undo another frame): centered. The stand-in fills the slot.
     // Set only when it changes: a layout pass while macOS animates leaves its view alone.
     if content is LAAuthenticationView, systemSize == nil {
       let natural = content.fittingSize
@@ -236,7 +236,7 @@ enum DewShake {
 
 
 /// macOS's own Touch ID glyph as its view last drew it during a wait, per size: a glyph that rests between waits looking
-/// exactly like the live one (art, size, colour, place). macOS draws nothing in its view outside a wait, so Dew's
+/// exactly like the live one (art, size, color, place). macOS draws nothing in its view outside a wait, so Dew's
 /// `touchid` symbol, the only other picture of it, differs from it in all four.
 @MainActor
 enum SystemTouchIDLook {
@@ -504,7 +504,7 @@ final class TouchIDWait {
 /// carved into the card (`AgentInsetCardWell`, design rule G5), the system's glyph (32 pt) at its leading edge, then
 /// what the touch does ("Save with Touch ID") and the password way: a quiet "Use Password" at the strip's trailing end,
 /// or under the words in a narrow card ("Or use password"), and in a card whose strip is too narrow for the words and
-/// "Use Password" side by side, so the words are never cut short. `ask` answers true for a recognised finger; the password
+/// "Use Password" side by side, so the words are never cut short. `ask` answers true for a recognized finger; the password
 /// way, or Touch ID giving up or unavailable, asks with the system's sheet at once (Touch ID, Apple Watch or the Mac's
 /// password) and answers with it; `cancel` answers false; `release` answers nil (the question goes on, asked
 /// elsewhere). Waits only as `TouchIDWait` lets it (Dew in front, the card's window uncovered).

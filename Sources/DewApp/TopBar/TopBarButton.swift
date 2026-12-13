@@ -102,7 +102,7 @@ final class TopBarButton: NSView {
   private var keyPressed = false { didSet { if keyPressed != oldValue { updateKeyFace() } } }
   /// What Tips point at: the key, or the button.
   var hintTarget: NSView { keyFace ?? self }
-  /// How far the key's face sits below the button's middle: half its foot, so the lit part is centred.
+  /// How far the key's face sits below the button's middle: half its foot, so the lit part is centered.
   static let keyFaceDrop = KeyEdge.footHeight / 2
 
   /// Makes it `title` on a raised key (`DewAgentKeyStyle`): the glass under the words, 24 pt tall in its 28, radius 8, the
@@ -227,7 +227,7 @@ final class TopBarButton: NSView {
   /// behind, never opened Lazy Search.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-  /// A colour of its own instead of the band's ink (Dew Agent's while the chat shows); nil: the ink.
+  /// A color of its own instead of the band's ink (Dew Agent's while the chat shows); nil: the ink.
   var tint: NSColor? { didSet { if tint != oldValue { updateLook(animated: true) } } }
   /// The curve a new symbol or ink moves on (the change's own animation); nil: at once.
   var changeMotion: Animation?
@@ -286,7 +286,7 @@ final class TopBarButton: NSView {
   private let bar = StillLayer()
   private var platePressed = false { didSet { if platePressed != oldValue { updatePlate(animated: true) } } }
   private let pressBounce = PressBounce(scale: 0.97)
-  /// A 25 × 2 pt capsule 2 pt under the glyph, grey at 40 %, filled to `progress` in `progressTint`; nil: none.
+  /// A 25 × 2 pt capsule 2 pt under the glyph, gray at 40 %, filled to `progress` in `progressTint`; nil: none.
   var progress: Double? { didSet { if progress != oldValue { needsLayout = true } } }
   var progressTint: NSColor = .controlAccentColor { didSet { if progressTint != oldValue { needsLayout = true } } }
   /// The fill's E2E id (`DownloadsGlyph`'s `.e2eFrame("topbar.downloads.progress")` on the fill capsule): a view over the
@@ -450,7 +450,7 @@ final class TopBarButton: NSView {
       }
       if editScale != 1 { scaleKey(animation: nil) }   // its middle moves when its width does (words, glyph)
     }
-    // Centred; it scales about its centre.
+    // Centered; it scales about its center.
     let showsBar = progress != nil
     let size = CGSize(width: showsBar ? max(glyphSize.width, 25) : glyphSize.width, height: glyphSize.height + (showsBar ? 4 : 0))
     content.bounds = CGRect(origin: .zero, size: size)
@@ -464,7 +464,7 @@ final class TopBarButton: NSView {
     if let progress {
       let x = (size.width - 25) / 2
       Shapes.fill(track, CGRect(x: x, y: glyphSize.height + 2, width: 25, height: 2), radius: 1)
-      // `Color.gray.opacity(0.4)`: the system grey at 40 %, resolved in this view's appearance.
+      // `Color.gray.opacity(0.4)`: the system gray at 40 %, resolved in this view's appearance.
       track.backgroundColor = NSColor.systemGray.opacity(0.4).cgColor(in: effectiveAppearance)
       Shapes.fill(bar, CGRect(x: x, y: glyphSize.height + 2, width: 25 * max(0, min(1, progress)), height: 2), radius: 1)
       bar.backgroundColor = progressTint.cgColor(in: effectiveAppearance)

@@ -454,7 +454,7 @@ public final class SitePreferenceEditor {
   @ObservationIgnored public let pageProfile: ProfileKind?
   /// That page's own origin when it isn't https://<host> (http, a port, "www."): its prompts' answers are kept for it.
   @ObservationIgnored public let pageOrigin: URL?
-  /// Normalised host; nil = the default row.
+  /// Normalized host; nil = the default row.
   public let host: String?
   public private(set) var preference: PagePreference
   /// Bumped on every edit (views re-read the reference-type preference).

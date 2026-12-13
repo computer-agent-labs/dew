@@ -8,13 +8,13 @@ import Foundation
 /// plane, not the GPU's interpolation, so about 1 pixel in 100,000 lands across a half's rounding edge and is 1 level
 /// off (19 Nov 2026: 91 of 8.5M).
 ///
-/// Per pixel, in RenderBox's order and precision: 1. the gradient's value t at the pixel's centre, in Float (axial: the
-/// projection on the axis; radial: the distance from the centre over the radius), rounded to half precision; 2. t
+/// Per pixel, in RenderBox's order and precision: 1. the gradient's value t at the pixel's center, in Float (axial: the
+/// projection on the axis; radial: the distance from the center over the radius), rounded to half precision; 2. t
 /// clamped to 0...1; the stops (33 even ones here) are looked up as RenderBox does: `u = t × (n − 1)`, the stop below
-/// `u` and the one above, mixed by `fract(u)`, all in half precision. The stops' colours reach the shader as halves of
+/// `u` and the one above, mixed by `fract(u)`, all in half precision. The stops' colors reach the shader as halves of
 /// `SwiftUIGradient.renderBoxComponent` (SwiftUI's two Float conversions); 3. the dither: a 32 × 32 noise tile (one
 /// 8-bit value per channel, `noiseTile`), sampled at the pixel's position in the layer, taken to `n × 2/255 − 1/255`
-/// (in half, by RenderBox's two half constants) and added to the colour, in half; 4. the 8-bit write: the half value ×
+/// (in half, by RenderBox's two half constants) and added to the color, in half; 4. the 8-bit write: the half value ×
 /// 255, rounded to nearest.
 ///
 /// The tile was read once (19 Nov 2026, macOS 26.6.2) from RenderBox's output: flat fills at all 15,361 half
@@ -54,22 +54,22 @@ enum PublicGradient {
                    shouldInterpolate: false, intent: .defaultIntent)
   }
 
-  /// The colour plus its dither offset, in half, written as 8 bits (the half × 255 is exact in Float).
+  /// The color plus its dither offset, in half, written as 8 bits (the half × 255 is exact in Float).
   @inline(__always)
   private static func write(_ colour: Float16, _ dither: Float16) -> UInt8 {
     let o = Float(Float16(Float(colour) + Float(dither)))
     return UInt8(max(0, min(255, (o * 255).rounded(.toNearestOrEven))))
   }
 
-  // MARK: The gradient's value and colour
+  // MARK: The gradient's value and color
 
   private struct Plan {
-    /// Pixel centre → the gradient's space: `gx = ax·x + bx·y + cx`, `gy = ay·x + by·y + cy`.
+    /// Pixel center → the gradient's space: `gx = ax·x + bx·y + cx`, `gy = ay·x + by·y + cy`.
     let ax, bx, cx, ay, by, cy: Double
     let radial: Bool
     /// Radial: t = |g| × scale + offset (RenderBox's fma); axial: t = gx.
     let scale, offset: Float
-    /// The colour for each half t in 0...1 (index = its bit pattern), the stops mixed as the shader mixes them.
+    /// The color for each half t in 0...1 (index = its bit pattern), the stops mixed as the shader mixes them.
     let lut: [(r: Float16, g: Float16, b: Float16)]
 
     init?(_ fill: SwiftUIGradient.Fill, scale deviceScale: CGFloat) {

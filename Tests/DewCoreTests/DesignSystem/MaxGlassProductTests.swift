@@ -3,9 +3,9 @@ import XCTest
 @testable import DewCore
 
 /// Lab vs product, and Dew's only glass. The product (plain `make test`) is our
-/// glass, the desktop picture and colour set c3, fixed: no launch argument
+/// glass, the desktop picture and color set c3, fixed: no launch argument
 /// or `DEW_GLASS*` variable changes it, strict, proof, the census, the glow switch and the tests are off, and it has no
-/// Apple's glass to fall back to: where ours can't draw it shows our flat colour. The lab (`make test GLASS=lab`:
+/// Apple's glass to fall back to: where ours can't draw it shows our flat color. The lab (`make test GLASS=lab`:
 /// `DEW_MAX_GLASS_LAB`) still reads its switches and keeps Apple's arm for benchmarks.
 final class MaxGlassProductTests: XCTestCase {
   /// Every glass switch the code reads through `MaxGlass.value`, each with a value that would change the product.
@@ -28,14 +28,14 @@ final class MaxGlassProductTests: XCTestCase {
   ]
 
   /// Never Apple's glass, supported or not: where the private classes are missing, or Reduce Transparency is on, every
-  /// glass is our flat colour (grey 0.17 dark, 0.93 light). `MaxGlassView` passes `drawsFlat` to the recipe as its
+  /// glass is our flat color (gray 0.17 dark, 0.93 light). `MaxGlassView` passes `drawsFlat` to the recipe as its
   /// "reduce transparency", so both cases draw what this checks.
   func testWhereOursCantDrawItIsOurFlatColour() {
     XCTAssertTrue(MaxGlassRecipe.drawsFlat(reduceTransparency: false, supported: false))
     XCTAssertTrue(MaxGlassRecipe.drawsFlat(reduceTransparency: true, supported: true))
     XCTAssertFalse(MaxGlassRecipe.drawsFlat(reduceTransparency: false, supported: true))
     XCTAssertEqual(MaxGlass.drawsFlat, MaxGlass.reducesTransparency || !MaxGlass.isSupported)
-    // A plain layer, as `makeBackdrop` gives where the classes are missing: no filter on it, our grey over it.
+    // A plain layer, as `makeBackdrop` gives where the classes are missing: no filter on it, our gray over it.
     let backdrop = CALayer(), tone = CALayer()
     for dark in [false, true] {
       MaxGlassRecipe.apply(to: backdrop, tone: tone, dark: dark, reduceTransparency: true)
@@ -48,8 +48,8 @@ final class MaxGlassProductTests: XCTestCase {
     XCTAssertEqual(MaxGlass.mode, .own)   // the arm stays ours either way
   }
 
-  /// Glass over the desktop goes clear only over the picture (or the plain frame), never over the flat colour: there
-  /// each glass draws the flat colour itself, opaque, so nothing under it reads through.
+  /// Glass over the desktop goes clear only over the picture (or the plain frame), never over the flat color: there
+  /// each glass draws the flat color itself, opaque, so nothing under it reads through.
   @MainActor func testGlassIsNeverClearOverTheFlatColour() {
     XCTAssertTrue(MaxGlassWallpaper.clearsOverDesktop(shows: "wallpaper"))
     XCTAssertTrue(MaxGlassWallpaper.clearsOverDesktop(shows: "plain"))
@@ -187,7 +187,7 @@ final class MaxGlassProductTests: XCTestCase {
   }
 
   func testTheProductIsOurGlassOnTheDesktopPictureInC3() {
-    XCTAssertEqual(MaxGlass.mode, .own)   // never Apple's: where ours can't draw, our flat colour
+    XCTAssertEqual(MaxGlass.mode, .own)   // never Apple's: where ours can't draw, our flat color
     XCTAssertEqual(MaxGlass.initialBackdrop, .wallpaper)
     XCTAssertEqual(MaxGlassColour.launchConstants, .run4Spatial)
     XCTAssertEqual(MaxGlassColour.launchConstants.rawValue, "c3")

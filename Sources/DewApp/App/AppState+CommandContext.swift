@@ -88,7 +88,7 @@ extension AppState: CommandContext {
   func pages(inWorkspace workspaceID: UUID) -> [TabSummary] { tabs(inWorkspace: workspaceID).filter { !$0.isPendingDeletion } }
 
   /// Same result as filtering `tabs` by `workspaceID` (the summary's `workspaceID` is nil while pending deletion),
-  /// but only the matching tabs are summarised (command rows call this while the command bar opens).
+  /// but only the matching tabs are summarized (command rows call this while the command bar opens).
   /// The workspace's own list (a page is in exactly its workspace's `tabs`), not every page of every workspace filtered.
   func tabs(inWorkspace workspaceID: UUID) -> [TabSummary] {
     guard let workspace = library.workspace(withID: workspaceID) else { return [] }
@@ -1184,7 +1184,7 @@ extension AppState: CommandContext {
     window.makeKeyAndOrderFront(nil)
   }
 
-  /// That modal was cancelled: the mini-window it came from has the keyboard again, in front, if it's still open and
+  /// That modal was canceled: the mini-window it came from has the keyboard again, in front, if it's still open and
   /// this window still has the keyboard (nothing else was picked meanwhile).
   func returnToMiniWindow(_ tabID: UUID) {
     guard NSApp.isActive, window?.isKeyWindow == true, let mini = effects.miniWindows.window(for: tabID), mini.isVisible else { return }

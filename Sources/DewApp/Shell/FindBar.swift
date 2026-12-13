@@ -3,13 +3,13 @@ import DewCore
 
 /// The find-in-page bar over the top of a page, under its band: at its right, the count (10 pt light, secondary, 20 pt
 /// before the field), the rounded field (up to 200 pt), previous and next (25 × 30, a hairline between; always there,
-/// greyed until there's a match to step to, so the field keeps its place when the search answers) and
-/// Done (60 pt, the content button's cancel in a bar: on the band's colour a step lighter in Magic, else the
-/// background's; it presses in and bounces back), 10 pt in; on the frame's glass in the bar's colour (the band's in
+/// grayed until there's a match to step to, so the field keeps its place when the search answers) and
+/// Done (60 pt, the content button's cancel in a bar: on the band's color a step lighter in Magic, else the
+/// background's; it presses in and bounces back), 10 pt in; on the frame's glass in the bar's color (the band's in
 /// Magic, else the title bar's). Typing searches 0.2 s later from the top (the Find pasteboard gets the query, not from
 /// a private page); Return steps forward (⇧Return back), Esc or Done ends the search.
 ///
-/// In a mini-window and over a Peek it sits on the frame's colour. It slides in from the top and back everywhere (its
+/// In a mini-window and over a Peek it sits on the frame's color. It slides in from the top and back everywhere (its
 /// hosts move it, `FindBar.slide`: 0.2 s easing in and out); over a page in a pane only as it opens or closes
 /// (`FindBar.setShown`), clipped below the band.
 @MainActor
@@ -47,7 +47,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
   /// Told when `height` changes (a result came or went): its host lays it out again.
   var onHeightChange: (() -> Void)?
   private var lastHeight: CGFloat?
-  /// In a mini-window: on the frame's colour (`PaneToolbarTint.frame`), never the band's.
+  /// In a mini-window: on the frame's color (`PaneToolbarTint.frame`), never the band's.
   private let onFrame: Bool
   /// What `layout` draws, read outside layout and compared as a whole: the band's tint followed the page's
   /// load progress (`PaneToolbarTint(tab:)` reads its load state), and every progress step laid the bar out again.
@@ -66,7 +66,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     self.init(app: app, tab: tab, peek: nil, find: tab.liveState, onFrame: inMiniWindow)
   }
 
-  /// Over a Peek: on the frame's colour, its own find.
+  /// Over a Peek: on the frame's color, its own find.
   convenience init(app: AppState, peek: any BrowserHandle, find: PeekFindState) {
     self.init(app: app, tab: nil, peek: peek, find: find, onFrame: true)
   }
@@ -216,7 +216,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     self.appearance = tint.colorScheme?.appearance
     glass.frame = bounds
     fill.frame = glass.bounds
-    // On glass, the opacity in the colour, not on the view.
+    // On glass, the opacity in the color, not on the view.
     let fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
     fill.layer?.backgroundColor = tint.color.opacity(fillOpacity).cgColor(in: appearance)
     fill.alphaValue = 1
@@ -225,8 +225,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
     done.style = shown.followsBand ? .cancelOn(tint.color) : .cancel
     let doneHeight = done.fittingSize.height
     x -= 60
-    // The row lines its pieces up on their first baselines (centred by its 10 pt padding), not piece by piece: against
-    // the reference pixels Done sits 1 pt, the field 1 pt and the count 2 pt below their centred
+    // The row lines its pieces up on their first baselines (centered by its 10 pt padding), not piece by piece: against
+    // the reference pixels Done sits 1 pt, the field 1 pt and the count 2 pt below their centered
     // places. The arrows are always in the row.
     let scale = window?.backingScaleFactor ?? 2
     done.frame = CGRect(x: x, y: Pixel.round((bounds.height - doneHeight) / 2, scale: scale) + 1, width: 60, height: doneHeight)
@@ -240,7 +240,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     next.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 35, height: 30)
     x -= 1
     divider.frame = CGRect(x: x, y: (bounds.height - 30) / 2 + 5, width: 1, height: 20)
-    // The divider: the separator colour in the bar's appearance at half its own alpha.
+    // The divider: the separator color in the bar's appearance at half its own alpha.
     divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
     x -= 35
     previous.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 35, height: 30)

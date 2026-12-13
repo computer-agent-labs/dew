@@ -172,12 +172,12 @@ final class SetupPreviewSpecTests: XCTestCase {
     let folder = SetupPreviewSpec.Highlight.folder(at: 3, pages: 2)
     XCTAssertEqual(folder.rect.height, 40 + 2 * 40 + 2, "the folder's ring hugs its card")
     // Lazy Search opens where the app opens it in a window the preview's size: over the whole window,
-    // centred, 26 % down below the top bar.
+    // centered, 26 % down below the top bar.
     let size = SetupPreviewSpec.windowSize
     let modal = Modal.lazySearch(LazySearchRequest())
     let search = SetupPreviewSpec.lazySearchFrame
     XCTAssertEqual(search.width, min(ModalLayout.dimensions(for: modal).width ?? size.width, size.width))
-    XCTAssertEqual(search.midX, size.width / 2, "centred on the window, sidebar included")
+    XCTAssertEqual(search.midX, size.width / 2, "centered on the window, sidebar included")
     XCTAssertEqual(search.minY, ModalLayout.topOffset(for: modal, windowHeight: size.height) + Metrics.topBarHeight,
                    "under the same top bar as the browser")
   }

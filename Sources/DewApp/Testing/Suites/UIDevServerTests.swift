@@ -138,7 +138,7 @@ extension UISuites {
       let log = try ctx.unwrap(servers.run(for: real)?.output.log, "log")
       ctx.expect(log.plainText.contains("$ npm run dev") && log.plainText.contains("Local: http://localhost:\(port)/"), "the command and its output",
                  log.plainText)
-      ctx.expect(log.lines.contains { AnsiText.runs($0).contains { $0.style.colour == 2 } }, "its colours kept")
+      ctx.expect(log.lines.contains { AnsiText.runs($0).contains { $0.style.colour == 2 } }, "its colors kept")
       let linked = log.lines.map(AnsiText.plain).first { $0.contains("App.tsx") } ?? ""
       ctx.expect(DevServerFileLinks.links(in: linked, folder: real, root: nil, exists: { FileManager.default.fileExists(atPath: $0.path) })
         .first?.file.path == real.appendingPathComponent("src/App.tsx").path, "src/App.tsx:1:14 links into the project", linked)

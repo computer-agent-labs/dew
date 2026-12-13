@@ -1,4 +1,4 @@
-// The theme's colours, as NSColor.
+// The theme's colors, as NSColor.
 import AppKit
 import Observation
 
@@ -27,11 +27,11 @@ extension CustomTheme.Appearance {
   }
 }
 
-/// The app theme (docs/app-ui.md), its outputs NSColor. The owner feeds it the active page's colours (`apply(page:)`),
-/// the wallpaper (`apply(wallpaper:)`) and a few UI states, and views read the resulting colours. The app's views
+/// The app theme (docs/app-ui.md), its outputs NSColor. The owner feeds it the active page's colors (`apply(page:)`),
+/// the wallpaper (`apply(wallpaper:)`) and a few UI states, and views read the resulting colors. The app's views
 /// observe it.
 ///
-/// Outputs are computed once per input change and cached, so view bodies never run HSLuv (dynamic colours are
+/// Outputs are computed once per input change and cached, so view bodies never run HSLuv (dynamic colors are
 /// additionally memoised per appearance).
 @MainActor
 @Observable
@@ -55,17 +55,17 @@ public final class Palette {
     didSet { if oldValue != includeFaviconColor { recompute() } }
   }
 
-  /// Wallpaper shown (or onboarding): the new-page wallpaper drives the colours.
+  /// Wallpaper shown (or onboarding): the new-page wallpaper drives the colors.
   public var showsWallpaper: Bool {
     didSet { if !suppressRecompute, oldValue != showsWallpaper { recompute() } }
   }
 
-  /// New-page backgrounds on screen now (`backdropAppeared`, `backdropDisappeared`): the wallpaper drives the colours
+  /// New-page backgrounds on screen now (`backdropAppeared`, `backdropDisappeared`): the wallpaper drives the colors
   /// while any is. Counted, since two can show at once (a Dew Agent chat's tab and the one replacing it, a page beside
   /// another): otherwise one going away would turn the wallpaper off under the other, and the frame and sidebar would
-  /// take the page's colour instead.
+  /// take the page's color instead.
   /// Frosted ones (`NewPageBackdrop.Frost`: a Dew Agent chat's tab, the Agents hub's pages) and plain ones (a New Page, an
-  /// empty workspace) apart: the frame takes the picture's frosted colour, the one those pages show, only while every
+  /// empty workspace) apart: the frame takes the picture's frosted color, the one those pages show, only while every
   /// background on screen is frosted, else its raw average. The palette picks from the counts, not the last background
   /// to appear.
   private var frostedShown = 0
@@ -99,7 +99,7 @@ public final class Palette {
     didSet { if oldValue != frostVeilDark, frostedOnly { recompute() } }
   }
 
-  /// Every background on screen is frosted: the frame takes the frosted colour.
+  /// Every background on screen is frosted: the frame takes the frosted color.
   private var frostedOnly = false {
     didSet { if oldValue != frostedOnly { recompute() } }
   }
@@ -115,13 +115,13 @@ public final class Palette {
   public var glassFrame = false
 
   /// An incognito workspace is current (`AppState.updatePalette`): the chrome takes the Ink glass look (`InkGlass`),
-  /// dark whatever the theme and the Mac's appearance are, and Magic takes no colour from the
-  /// page or the wallpaper meanwhile. Only Dew's chrome: web content keeps its own colours (`webContentColorScheme`).
+  /// dark whatever the theme and the Mac's appearance are, and Magic takes no color from the
+  /// page or the wallpaper meanwhile. Only Dew's chrome: web content keeps its own colors (`webContentColorScheme`).
   public var incognito: Bool {
     didSet { if oldValue != incognito { recompute() } }
   }
 
-  /// The Custom theme's colours (`Preferences.customTheme`), used while `setting` is `.custom`.
+  /// The Custom theme's colors (`Preferences.customTheme`), used while `setting` is `.custom`.
   public var customTheme: CustomTheme = .default {
     didSet { if oldValue != customTheme { recompute() } }
   }
@@ -148,7 +148,7 @@ public final class Palette {
   }
 
   /// Fill for views drawn on the frame or the floating sidebar's panel that hide what's under them (the tab list's
-  /// section headers): the frame colour, or nothing on glass (the glass is under them).
+  /// section headers): the frame color, or nothing on glass (the glass is under them).
   public var frameFill: NSColor { glassFrame ? .clear : background }
 
   /// Hover / pseudo-selection chip on the frame (workspace tiles, rows): `background.highlighted(.low)`, or on glass a
@@ -171,9 +171,9 @@ public final class Palette {
 
   /// The selected page's pill and the selected workspace tile, on the frame: their accent tint (nil), or plain glass:
   /// in incognito the neutral white of the Ink glass look (`InkGlass.selection` / `tileSelection`); where the theme has
-  /// no accent of its own to give (Magic with no page, last page or wallpaper accent; a Personal theme whose colour is
-  /// grey), the same glass tinted with what the sidebar shows (`MagicGlass`), never a fallback accent, which would be
-  /// a random colour. The Agents hub's rows follow page rows: the accent Magic shows there, the last page's, tints
+  /// no accent of its own to give (Magic with no page, last page or wallpaper accent; a Personal theme whose color is
+  /// gray), the same glass tinted with what the sidebar shows (`MagicGlass`), never a fallback accent, which would be
+  /// a random color. The Agents hub's rows follow page rows: the accent Magic shows there, the last page's, tints
   /// them as it tints the hub's buttons.
   public var neutralSelection: (page: NSColor, tile: NSColor)? {
     if incognito { return (InkGlass.selection, InkGlass.tileSelection) }
@@ -185,9 +185,9 @@ public final class Palette {
 
   // MARK: Outputs
 
-  /// Window frame colour (behind cards, sidebar and top bar).
+  /// Window frame color (behind cards, sidebar and top bar).
   public private(set) var background: NSColor = .staticBackground
-  /// Title-bar pill colour.
+  /// Title-bar pill color.
   public private(set) var titleBar: NSColor = .staticBackground
   /// Accent (mandarin unless magic found a page/wallpaper accent).
   public private(set) var accent: NSColor = .accentMain
@@ -195,7 +195,7 @@ public final class Palette {
   public private(set) var accentAlt: NSColor = .accentSide
   /// Raspberry, or the accent in magic mode.
   public private(set) var accentComplement: NSColor = .accentComplement
-  /// No accent of the theme's own (Magic with nothing lending one, Personal's grey): the selection is plain glass
+  /// No accent of the theme's own (Magic with nothing lending one, Personal's gray): the selection is plain glass
   /// (`neutralSelection`).
   public private(set) var plainGlassSelection = false
   /// Accent for "here" modifiers (pink fallback).
@@ -290,25 +290,25 @@ public final class Palette {
   /// equal the current ones writes no state, so nothing redraws.
   public static var writesEqualUpdates = false
 
-  /// The page colours last fed with `apply(page:)` (diagnostics / E2E).
+  /// The page colors last fed with `apply(page:)` (diagnostics / E2E).
   public var appliedPage: PageColors? { page }
 
-  /// Feed the active page's colours. `nil` = no active tab or a new page: clears the page colours
-  /// *and* the previous-page memory. A page with no colours yet keeps showing the previous
-  /// page's colours until its own arrive.
+  /// Feed the active page's colors. `nil` = no active tab or a new page: clears the page colors
+  /// *and* the previous-page memory. A page with no colors yet keeps showing the previous
+  /// page's colors until its own arrive.
   public func apply(page: PageColors?) {
     self.page = page
     updatePageState()
     recompute()
   }
 
-  /// Feed the wallpaper colours (used while `showsWallpaper`).
+  /// Feed the wallpaper colors (used while `showsWallpaper`).
   public func apply(wallpaper: WallpaperColors?) {
     self.wallpaper = wallpaper
     recompute()
   }
 
-  /// Atomically updates wallpaper colours and `showsWallpaper` with a single `recompute()` pass.
+  /// Atomically updates wallpaper colors and `showsWallpaper` with a single `recompute()` pass.
   public func apply(wallpaper: WallpaperColors?, showsWallpaper: Bool) {
     self.wallpaper = wallpaper
     if Self.writesEqualUpdates || self.showsWallpaper != showsWallpaper {
@@ -361,14 +361,14 @@ public final class Palette {
     var customTheme: CustomTheme?
   }
 
-  /// Title colour: a concrete colour, or the wallpaper's light/dark neutral pair.
+  /// Title color: a concrete color, or the wallpaper's light/dark neutral pair.
   private enum TitleSource: Equatable {
     case color(RGBA)
     case neutral(light: RGBA, dark: RGBA)
   }
 
   private func recompute() {
-    // Frosted backgrounds alone on screen: the picture's colours as the frost shows them (`NewPageBackdrop.Frost`).
+    // Frosted backgrounds alone on screen: the picture's colors as the frost shows them (`NewPageBackdrop.Frost`).
     let activeWallpaper = showsWallpaper ? wallpaper.map { frostedOnly ? NewPageBackdrop.Frost.veiled($0, dark: frostVeilDark) : $0 } : nil
     let effectivePageColor: PageColor? = activeWallpaper.flatMap(wallpaperFrame) ?? pageColor ?? lastPageColor
 
@@ -387,12 +387,12 @@ public final class Palette {
 
     // Non-magic outputs don't depend on the page, so page changes don't republish them; nor do incognito's.
     let isMagic = setting == .magic && !incognito
-    // The selection is plain glass where the accent would be a fallback: Magic with no accent source, Personal's grey.
+    // The selection is plain glass where the accent would be a fallback: Magic with no accent source, Personal's gray.
     // Everywhere else rows take the accent, the hub's as a page's (70).
     let isCustom = setting == .custom && !incognito
     let selectionIsPlain = isMagic ? accentSource == nil : isCustom && !customTheme.hasOwnAccent
-    // Magic's outputs read the Mac's appearance only through the page colour (in `pageColor`, from `updatePageState` and
-    // `wallpaperFrame`) and for a wallpaper's neutral title colour when no page colour sets the window's appearance
+    // Magic's outputs read the Mac's appearance only through the page color (in `pageColor`, from `updatePageState` and
+    // `wallpaperFrame`) and for a wallpaper's neutral title color when no page color sets the window's appearance
     // (`titleBar` below). Elsewhere a light ↔ dark change gives the same outputs: they aren't written again.
     let readsSystem: Bool
     if Self.writesEqualUpdates {
@@ -449,7 +449,7 @@ public final class Palette {
     }
 
     // accent / accentHereModifier: (page accent ?? wallpaper accent)?.monoChromeSafe ?? fallback
-    // The same page accent gives the same colour (a deepened one is a new dynamic colour each time it's made, and an
+    // The same page accent gives the same color (a deepened one is a new dynamic color each time it's made, and an
     // accent that changes re-renders what reads it).
     let magicAccent: NSColor? = accentSource.map { source in
       if let memo = magicAccentMemo, memo.source == source { return memo.color }
@@ -479,7 +479,7 @@ public final class Palette {
     }
     write(\.accentAlt, nextAccentAlt)
 
-    // background: page colour; the static background is hue-matched to the accent
+    // background: page color; the static background is hue-matched to the accent
     let nextBackground: NSColor
     switch effectivePageColor {
     case nil:
@@ -491,7 +491,7 @@ public final class Palette {
     }
     write(\.background, nextBackground)
 
-    // Appearance: from page colour lightness; static background (or none) follows the system.
+    // Appearance: from page color lightness; static background (or none) follows the system.
     let nextScheme: ColorScheme?
     switch effectivePageColor {
     case .color(let color)?:
@@ -501,7 +501,7 @@ public final class Palette {
     }
     write(\.preferredColorScheme, nextScheme)
 
-    // titleBar: page title colour ?? background.highlighted(.low), and the appearance on it.
+    // titleBar: page title color ?? background.highlighted(.low), and the appearance on it.
     let nextTitleBar: NSColor
     let nextTitleScheme: ColorScheme?
     switch titleSource {
@@ -524,8 +524,8 @@ public final class Palette {
     write(\.titleBarColorScheme, nextTitleScheme)
   }
 
-  /// The Custom theme (`CustomTheme`): its frame colour and gradient on the HSLuv rails, its accent (mandarin for a grey
-  /// main dot), its grain, and its appearance (auto follows the Mac, so its colours are light/dark pairs).
+  /// The Custom theme (`CustomTheme`): its frame color and gradient on the HSLuv rails, its accent (mandarin for a gray
+  /// main dot), its grain, and its appearance (auto follows the Mac, so its colors are light/dark pairs).
   private func applyCustom(_ theme: CustomTheme) {
     let fixedDark: Bool? = theme.appearance == .auto ? nil : theme.appearance == .dark
     func color(_ make: (Bool) -> RGBA) -> NSColor {
@@ -564,7 +564,7 @@ public final class Palette {
     write(\.titleBarColorScheme, nextScheme)
   }
 
-  /// The frame colour from the wallpaper (New Page, an empty workspace, setup): its average when that is light on a light
+  /// The frame color from the wallpaper (New Page, an empty workspace, setup): its average when that is light on a light
   /// Mac or dark on a dark one, else its neutral for the Mac's appearance, else the static background. With no website to
   /// follow, Magic follows the Mac, so an empty workspace isn't light on a dark Mac under a light wallpaper.
   private func wallpaperFrame(_ wallpaper: WallpaperColors) -> PageColor? {
@@ -579,7 +579,7 @@ public final class Palette {
   private static let staticTitleBar = NSColor.staticBackground.highlighted(.low)
   private static let staticBackgroundHexes: Set<String> = [BrandColor.zero.rgba(dark: false).hex, BrandColor.zero.rgba(dark: true).hex]
 
-  /// Compares the page colour's hex with `staticBackground`'s (either appearance).
+  /// Compares the page color's hex with `staticBackground`'s (either appearance).
   private static func isStaticBackground(_ color: RGBA) -> Bool {
     staticBackgroundHexes.contains(color.hex)
   }
@@ -594,7 +594,7 @@ public final class Palette {
 
   /// A light window's accent, deep enough to read at 3:1 on its light glass (Palette.swift's, line for line).
   public nonisolated static func readableOnLight(_ color: RGBA) -> RGBA {
-    // (Opaque: a translucent page colour could reach it by no lightness, and would stay faint.)
+    // (Opaque: a translucent page color could reach it by no lightness, and would stay faint.)
     let opaque = RGBA(r: color.r, g: color.g, b: color.b)
     return opaque.adjustedForContrast(over: [lightGlass], minimum: Contrast.icon) ?? opaque
   }
@@ -623,8 +623,8 @@ public final class Palette {
 }
 
 /// The selection where the theme has no accent to give (`Palette.neutralSelection`: Magic with nothing lending one, a
-/// grey Personal theme): Palette.swift's `MagicGlass`, line for line, as NSColor. Light windows: a light neutral veil
-/// the glass's own tint carries through; dark windows: the frame's colour a step lighter and a little richer,
+/// gray Personal theme): Palette.swift's `MagicGlass`, line for line, as NSColor. Light windows: a light neutral veil
+/// the glass's own tint carries through; dark windows: the frame's color a step lighter and a little richer,
 /// see-through.
 public enum MagicGlass {
   /// Light windows: how much black deepens the glass under the pill and the tile.
@@ -634,7 +634,7 @@ public enum MagicGlass {
   static let darkPillStep = 22.0, darkTileStep = 24.0, darkRicher = 15.0, darkPillOpacity = 0.7, darkTileOpacity = 0.72
 
   /// The selected page's pill over `background`.
-  /// `richer` false on a grey frame (a grey Personal theme, 71): saturating grey only brings out a stray hue (mauve).
+  /// `richer` false on a gray frame (a gray Personal theme, 71): saturating gray only brings out a stray hue (mauve).
   public static func selection(on background: NSColor, richer: Bool = true) -> NSColor {
     .dynamic(light: NSColor.black.opacity(lightPill),
              dark: background.darken(by: darkPillStep).saturate(by: richer ? darkRicher : 0).opacity(darkPillOpacity))

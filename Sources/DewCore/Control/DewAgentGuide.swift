@@ -2,7 +2,7 @@ import Foundation
 
 /// What teaches an agent to use Dew well: the skill `dew skill install` writes for Claude Code and
 /// Codex, the `AGENTS.md` lines `dew skill agents-md` prints, and the instructions `dew mcp` gives its clients. Made from
-/// the running app's catalogue, so it names the commands this Dew has: a `snapshot`, a `wait --settled` or an
+/// the running app's catalog, so it names the commands this Dew has: a `snapshot`, a `wait --settled` or an
 /// `ask-human` is mentioned once the app has it.
 public enum DewAgentGuide {
   public enum Agent: String, CaseIterable, Sendable {
@@ -107,7 +107,7 @@ public enum DewAgentGuide {
     }
   }
 
-  /// The exit statuses the catalogue knows, in order: "0 done · 1 failed …".
+  /// The exit statuses the catalog knows, in order: "0 done · 1 failed …".
   static func exitStatuses(_ catalogue: DewCatalogue) -> String {
     let known = catalogue.exitStatuses.compactMap { key, meaning in Int32(key).map { ($0, meaning) } }.sorted { $0.0 < $1.0 }
     return (["0 done"] + known.map { "\($0.0) \($0.1)" }).joined(separator: " · ")

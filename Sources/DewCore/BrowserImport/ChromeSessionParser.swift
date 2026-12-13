@@ -1,7 +1,7 @@
 import Foundation
 
 /// Chromium "SNSS" session files (`<profile>/Sessions/Session_<time>`): a stream of commands
-/// (`components/sessions/core/session_service_commands.cc`), read with bounds checks, honouring tab order, the selected
+/// (`components/sessions/core/session_service_commands.cc`), read with bounds checks, honoring tab order, the selected
 /// navigation, pinned state and closed tabs/windows (not the last navigation seen, and closed tabs stay closed). Tab
 /// groups and split views (Chrome 13x+) come along: a group's tabs keep its name (`Tab.group`), and a split view's tabs
 /// its id (`Tab.split`).
@@ -128,7 +128,7 @@ public enum ChromeSessionParser {
           tabSplit[tab] = member != 0 ? key : nil
         }
       case .setTabGroupMetadata2:
-        // Pickle: payload size, the group's token, its title (UTF-16), colour, …
+        // Pickle: payload size, the group's token, its title (UTF-16), color, …
         guard body.int32() != nil, let token = body.take(16), let title = body.pickleString16() else { continue }
         groupTitle[token.map { String(format: "%02x", $0) }.joined()] = title.trimmingCharacters(in: .whitespacesAndNewlines)
       }

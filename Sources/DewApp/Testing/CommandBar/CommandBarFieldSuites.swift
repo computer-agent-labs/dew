@@ -76,7 +76,7 @@ extension CommandTrackSuites {
     }
 
     // report: typing "notion.so" dropped the last "o"; "notion.com" put the caret back a letter with the "m"
-    // selected; "notion." showed its dot only a moment later. notion.so is one of every Mac's grey completions
+    // selected; "notion." showed its dot only a moment later. notion.so is one of every Mac's gray completions
     // (`LazySearchRanking.defaultDomains`), so the last key of "notion.so" types the completion's last letter.
     s.test("command bar: typing a site key by key, the field shows exactly what was typed while completions and suggestions come and go",
            timeout: 300, requires: [.shellDriver, .commandDriver]) { ctx in
@@ -237,7 +237,7 @@ extension CommandTrackSuites {
             }
           }
         }
-        // Go to highlighted, its address completed in the field and nothing grey after it: Tab takes the completion, as
+        // Go to highlighted, its address completed in the field and nothing gray after it: Tab takes the completion, as
         // → does (it only moved the caret to its end, the bar still searching "wreng", and the suggestions for that
         // then put "wreng" back).
         try await ctx.step("\(site) visited most, \"wreng\" then Tab takes its completion") {
@@ -289,7 +289,7 @@ extension CommandTrackSuites {
       try await ctx.step("highlighting a suggestion shows its ghost suffix and Tab fills the field") {
         let firstSuggestion = try ctx.unwrap(model.flatOptions.firstIndex { $0.isSearchSuggestion && $0.title == "test" }, "test row")
         model.highlightedIndex = firstSuggestion
-        ctx.expectEqual(model.ghostText.completion, "t", "grey suffix for highlighted suggestion")
+        ctx.expectEqual(model.ghostText.completion, "t", "gray suffix for highlighted suggestion")
         await ctx.sleep(0.15)
         ctx.capture(w, "lazy-search-suggestions-highlighted")
         editor.doCommand(by: #selector(NSResponder.insertTab(_:)))

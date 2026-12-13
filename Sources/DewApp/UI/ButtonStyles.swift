@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// The one close button (design rule K25): `xmark` 12 pt semibold in the secondary colour, centred in a 24 × 24
+/// The one close button (design rule K25): `xmark` 12 pt semibold in the secondary color, centered in a 24 × 24
 /// squircle at radius 6, with a plate of primary 8 % hovered and 14 % pressed; VoiceOver's "Close", and a "Close"
 /// tooltip. It goes at the top right inside a surface's padding, on its title's line (`side` square). Settings' window
 /// and a wide dialog's ✕ (`WideDialog.onClose`) use it; `plate: false` is the Settings sheets' bare ✕ (on the right of
@@ -15,7 +15,7 @@ final class DewCloseButton: NSView {
   var action: (() -> Void)?
   private let glyph = StillLayer()
   private var tip: ToolTip?
-  /// Design rule K25's plate (primary 8 % hovered, 14 % pressed, r6) with the × centred in its 24 pt box: the Settings
+  /// Design rule K25's plate (primary 8 % hovered, 14 % pressed, r6) with the × centered in its 24 pt box: the Settings
   /// window's ✕. Off (the sheets'), the × sits on the box's right with no plate, as before.
   private let showsPlate: Bool
   private let plate = StillLayer()

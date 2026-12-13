@@ -45,7 +45,7 @@ extension BrowserActions {
 
   /// Where the pages a favorite opens go (its links, its popups sent to the side or popped out): the current workspace when
   /// it shows the favorite's set and isn't private, else the most recently used one that does, else (the shared set) Quick.
-  /// From a private workspace they follow the usual browser behaviour: they stay in the favorite's
+  /// From a private workspace they follow the usual browser behavior: they stay in the favorite's
   /// profile, signed in, with `window.opener`, as an installed web app's links open in a normal window — never as private
   /// pages. Nil for a favorite of a profile no workspace is on.
   public func workspace(forLinksOf favorite: BrowserTab) -> Workspace? {

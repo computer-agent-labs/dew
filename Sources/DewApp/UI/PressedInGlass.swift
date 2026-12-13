@@ -147,7 +147,7 @@ final class PressedInGlass: StillLayer {
       func point(_ u: CGPoint) -> CGPoint { CGPoint(x: u.x * tile.width + pad, y: u.y * tile.height + pad) }
       guard let gradient = CGGradient(colorsSpace: srgb, colors: stops.map(\.color) as CFArray,
                                       locations: stops.map(\.location)) else { return nil }
-      // As a gradient layer: its end colours carry on past its ends.
+      // As a gradient layer: its end colors carry on past its ends.
       c.drawLinearGradient(gradient, start: point(axis.start), end: point(axis.end),
                            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
       guard let sharp = c.makeImage() else { return nil }

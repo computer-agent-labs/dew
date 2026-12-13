@@ -42,7 +42,7 @@ public struct ExtensionPillLayout: Equatable, Sendable {
   public var showPuzzle: Bool
   /// Legacy open-unpinned slot (nil while the persistent puzzle anchors unpinned popups).
   public var temporary: String?
-  /// A just-installed extension's greyed icon, which the "New extension!" popover points at: leftmost, so it moves nothing.
+  /// A just-installed extension's grayed icon, which the "New extension!" popover points at: leftmost, so it moves nothing.
   public var ghost: String?
 
   public static let maxPlaces = 3
@@ -78,7 +78,7 @@ public final class ExtensionsModel {
   /// after launch (and after a failed one) `installed` is empty, not "nothing installed", so views say nothing about it.
   public private(set) var isInstalledListCurrent = false
 
-  /// Names as Dew shows them (the catalogue name for known extensions).
+  /// Names as Dew shows them (the catalog name for known extensions).
   static func withDisplayNames(_ infos: [ExtensionInfo]) -> [ExtensionInfo] {
     infos.map { info in
       var info = info
@@ -1087,7 +1087,7 @@ public final class ExtensionsModel {
     // An extension Chrome turned off for new permissions is never turned on here (only acceptNewPermissions does).
     for info in installed where info.isEnabled != wanted.contains(info.id) && !(info.needsPermissionApproval && !info.isEnabled) {
       // Passed over by the watchdog: the rest of this plan is an old workspace's, and the next sync has the list now.
-      // (The call in flight when it fired can still land late; stopping it would need cancelling Chrome's calls.)
+      // (The call in flight when it fired can still land late; stopping it would need canceling Chrome's calls.)
       guard chromeSyncHolder == sync else { return }
       try? await controller.setEnabled(info.id, enabled: wanted.contains(info.id))
     }

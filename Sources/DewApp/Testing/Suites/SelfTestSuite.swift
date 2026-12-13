@@ -281,7 +281,7 @@ final class SelfTestSuites: E2ESuiteProvider {
           ctx.expect(p.map { $0.close(to: expected, tolerance: 40) } ?? false, "\(name) square pixel", "got \(p?.description ?? "nil") want \(expected)")
         }
         // The screen sampler, on its own connection (`E2EWindowConnection`) and on the app's main connection (its fallback):
-        // the same pixels as the capture above, in its kept image, its mean colour and its thumbnail.
+        // the same pixels as the capture above, in its kept image, its mean color and its thumbnail.
         let whole = NSRect(origin: .zero, size: w.frame.size)
         for method in [E2EScreenSampler.Method.connection, .app] {
           let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: whole, keepsImages: true, grid: 4, thumbnails: true, method: method),
@@ -307,7 +307,7 @@ final class SelfTestSuites: E2ESuiteProvider {
                        "sampler \(sampled?.description ?? "nil"), in app \(inApp?.description ?? "nil")")
           }
           let mean = try ctx.unwrap(E2EScreenSampler.mean(of: kept, part: whole, of: whole, at: 0), "mean of the kept image")
-          ctx.expect(mean.distance(to: first) < 0.5, "\(method): the sample's mean colour is its kept image's", "\(mean) vs \(first)")
+          ctx.expect(mean.distance(to: first) < 0.5, "\(method): the sample's mean color is its kept image's", "\(mean) vs \(first)")
           // A part of the window: the green square alone, cut from the window's image where it is.
           let square = views[1].convert(views[1].bounds.insetBy(dx: 20, dy: 20), to: nil)
           let part = try ctx.unwrap(E2EScreenSampler(window: w, rect: square, keepsImages: true, method: method), "a sampler of the green square")

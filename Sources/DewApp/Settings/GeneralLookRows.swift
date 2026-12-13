@@ -11,7 +11,7 @@ import QuartzCore
 /// "Theme" (the Settings row's text; in incognito, why it can't change), 12 pt over the cards; Magic, Light,
 /// Dark, System and Custom, each a picture of the app in that look (`thumbnail`, the setup's `SetupLookThumbnail`;
 /// without one, a flat swatch of the look), its name (13 pt semibold) with the check on the right when it's the theme,
-/// and a line on what it does (11 pt grey). A click picks it; Custom's card, picked or not, also opens the theme picker
+/// and a line on what it does (11 pt gray). A click picks it; Custom's card, picked or not, also opens the theme picker
 /// (`editCustom`). The cards are `preferences.theme.<look>` (accessibility identifier and E2E frame), selected when
 /// picked.
 @MainActor
@@ -144,7 +144,7 @@ final class ThemePickerRow: NSView, ListRow {
     apply()
   }
 
-  /// What the cards show: the theme picked, the palette they're drawn in, and Custom's colours for its swatch.
+  /// What the cards show: the theme picked, the palette they're drawn in, and Custom's colors for its swatch.
   private struct Shown: Equatable {
     var look: ColorSchemeSetting?
     var colors: SettingsChoiceColors
@@ -666,8 +666,8 @@ extension Settings.Row {
 
 // MARK: - The kit's pieces
 
-/// A row's title and grey subtitle (SettingsComponents.swift's `SettingsRowText`): the title (13 pt, primary), 3 pt over
-/// the subtitle (11 pt, primary 62 %, wrapping), in the Settings kit's fonts and colours.
+/// A row's title and gray subtitle (SettingsComponents.swift's `SettingsRowText`): the title (13 pt, primary), 3 pt over
+/// the subtitle (11 pt, primary 62 %, wrapping), in the Settings kit's fonts and colors.
 @MainActor
 final class SettingsRowText: NSView {
   private let title = Label(labelWithString: "")
@@ -732,7 +732,7 @@ struct SettingsChoiceColors: Equatable {
   }
 }
 
-/// The palette's colours for a view's layout while it's in a window (no `@Observable` read in layout): a
+/// The palette's colors for a view's layout while it's in a window (no `@Observable` read in layout): a
 /// value observation keeps `colors` and marks the view for layout when they change. Call `follow` from the view's
 /// `viewDidMoveToWindow`.
 @MainActor
@@ -851,14 +851,14 @@ final class SettingsChoiceTile: NSView {
     let pad = ThemePickerRow.tilePadding
     let inner = max(0, bounds.width - 2 * pad)
     picture.frame = CGRect(x: pad, y: pad, width: inner, height: pictureHeight)
-    // The name's line (`nameLine`), 5 pt under the picture's 2 pt gap; the name and the check centred in it.
+    // The name's line (`nameLine`), 5 pt under the picture's 2 pt gap; the name and the check centered in it.
     let line = CGRect(x: pad, y: pad + pictureHeight + 2 + 5, width: inner, height: nameLine)
     titleLabel.textColor = .labelColor
     let ts = SetupText.size(titleLabel)
     SetupText.place(titleLabel, x: line.minX, y: line.minY + (line.height - ts.height) / 2,
                         width: min(ts.width, inner - (on ? 16 : 0)))
     check.frame = CGRect(x: line.maxX - 16, y: line.midY - 8, width: 16, height: 16)
-    // The check takes the palette's colours in its own layout, which an unchanged frame or unhiding doesn't rerun: a
+    // The check takes the palette's colors in its own layout, which an unchanged frame or unhiding doesn't rerun: a
     // new accent or a fresh pick (both lay the tile out) draws it in the current ones.
     check.needsLayout = true
     detailLabel.textColor = Settings.secondaryText
@@ -1045,7 +1045,7 @@ final class SettingsChoiceCheck: NSView {
 // MARK: - Pictures
 
 /// A look as a flat swatch, when the row has no app pictures (ThemePickerRow's `picture(_:)` without `thumbnail`: tests,
-/// previews): Light's light grey (0.95, 0.95, 0.94), Dark's near black (0.13, 0.14, 0.15), System half each, Magic the
+/// previews): Light's light gray (0.95, 0.95, 0.94), Dark's near black (0.13, 0.14, 0.15), System half each, Magic the
 /// accent at 35 %, Custom its frame (`CustomThemeSwatch`); r7 continuous with a primary 10 % edge (1 pt, inside).
 @MainActor
 final class LookSwatch: NSView {
@@ -1058,7 +1058,7 @@ final class LookSwatch: NSView {
   private let grain = SetupLayers.quiet(StillLayer())
   private let edge = SetupLayers.quiet(StillShapeLayer())
   private var grainSize: CGSize = .zero
-  /// Magic's accent and Custom's colours, as its row last read them.
+  /// Magic's accent and Custom's colors, as its row last read them.
   private var accent: NSColor = .controlAccentColor
   private var custom: CustomTheme = .default
 
@@ -1119,7 +1119,7 @@ final class LookSwatch: NSView {
     case .magic:
       left.backgroundColor = accent.opacity(0.35).cgColor(in: appearance)
     case .custom:
-      // `CustomThemeSwatch`: the frame's gradient (or colour), top-leading to bottom-trailing, with its grain, in the
+      // `CustomThemeSwatch`: the frame's gradient (or color), top-leading to bottom-trailing, with its grain, in the
       // theme's appearance (the window's when it's auto).
       let theme = custom
       let dark = theme.appearance == .auto ? windowDark : theme.appearance == .dark
@@ -1162,7 +1162,7 @@ final class LookSwatch: NSView {
 }
 
 /// An app icon's card picture (AppIconPickerRow's `picture(_:)`): Light | Dark, as Theme's "Follows your Mac" swatch,
-/// the icon's Light look (56 pt, high-quality scaling) centred on the light half (0.95, 0.95, 0.94) and its Dark look on
+/// the icon's Light look (56 pt, high-quality scaling) centered on the light half (0.95, 0.95, 0.94) and its Dark look on
 /// the dark half (0.13, 0.14, 0.15); r7 continuous with a primary 10 % edge (1 pt, inside).
 @MainActor
 final class AppIconPicture: NSView {

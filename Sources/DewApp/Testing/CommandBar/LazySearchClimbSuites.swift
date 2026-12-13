@@ -258,7 +258,7 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
               bar.model?.manualUseSecondaryAction = false
             }
             // "yt": "⇥ Search YouTube" at the end of the field; Tab, and the bar presses in, springs back, and a halo of
-            // YouTube's colour ripples out round it.
+            // YouTube's color ripples out round it.
             try await bar.type("yt"); await ctx.sleep(0.7)
             ctx.capture(w, "\(tag)-tab-hint")
             // Frames of the bar off the main thread (it runs the animation), about 60 a second for 1.4 s.

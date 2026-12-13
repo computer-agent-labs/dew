@@ -482,7 +482,7 @@ final class HintSpotlightView: NSView {
 
   // MARK: The thin line and ring
 
-  /// A hint card's connector (`HintConnector` with `thin`): the line (`HintLineShape`) in the colour, 1.5 pt with round
+  /// A hint card's connector (`HintConnector` with `thin`): the line (`HintLineShape`) in the color, 1.5 pt with round
   /// ends, drawn out of the card over 0.3 s; then the ring round the control (`HintRingShape`, `HintLook.ringWidth`),
   /// concentric with it, drawn both ways from where the line meets it over 0.22 s, starting 0.06 s before the line ends.
   /// No shadow. Whole and faded in with Reduce Motion or animations off.
@@ -514,13 +514,13 @@ final class HintSpotlightView: NSView {
     if let target {
       let r = min(radius, target.height / 2, target.width / 2)
       if HintLook.ringFill {
-        // A breath of the colour inside, as the ring closes.
+        // A breath of the color inside, as the ring closes.
         let fill = CAShapeLayer()
         fill.path = Shapes.continuousAsSwiftUI(target, radius: r)
         fill.fillColor = colour.opacity(0.08).cgColor(in: appearance)
         group.addSublayer(fill)
       }
-      // The ring as a line of points starting opposite where the line meets it, so its drawn part (centred on 0.5)
+      // The ring as a line of points starting opposite where the line meets it, so its drawn part (centered on 0.5)
       // grows both ways from the meeting point.
       let from = line?.end ?? CGPoint(x: target.minX, y: target.midY)
       let shape = CAShapeLayer()

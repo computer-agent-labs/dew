@@ -399,7 +399,7 @@ enum PixelExtra {
     }
 
     // Sidebar-column's Magic rows (its inventory: colorScheme .magic on /theme/night.html, the frame taking the page's
-    // dark colour): page rows at rest and selected, the title, New Page, the Main/Side section headers.
+    // dark color): page rows at rest and selected, the title, New Page, the Main/Side section headers.
     s.test("extra: sidebar-column magic night", timeout: 180, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       let px = try await PixelSidebar(ctx)
       let t = try await px.workspace([("a", []), ("b", ["b1"]), ("c", []), ("s1", []), ("s2", [])])
@@ -408,7 +408,7 @@ enum PixelExtra {
       try await ctx.loadFixture(b, "/theme/night.html")
       px.app.colorScheme = .magic
       ctx.onCleanup { px.app.colorScheme = .light }
-      try await ctx.waitUntil("the palette takes the page's dark colour", timeout: 8) {
+      try await ctx.waitUntil("the palette takes the page's dark color", timeout: 8) {
         guard let top = px.app.palette.appliedPage?.sampledTop ?? px.app.palette.appliedPage?.themeColor else { return false }
         return top.r < 0.15 && top.g < 0.15 && top.b < 0.15 && px.app.palette.preferredColorScheme == .dark
       }

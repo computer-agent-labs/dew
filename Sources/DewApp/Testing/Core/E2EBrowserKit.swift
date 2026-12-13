@@ -110,7 +110,7 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   /// Device choosers and file access questions (patch 0018) are handed here; unset → dismissed.
   var onDeviceChooser: ((any DeviceChooserRequest) -> Void)?
   var onFileAccess: ((any FileAccessQuestion) -> Void)?
-  /// Passkey requests (patch 0029) are handed here; unset → cancelled.
+  /// Passkey requests (patch 0029) are handed here; unset → canceled.
   var onPasskey: ((any PasskeyRequest) -> Void)?
   private(set) var passkeyRequests: [any PasskeyRequest] = []
   private(set) var deviceChoosers: [any DeviceChooserRequest] = []
@@ -407,7 +407,7 @@ extension E2EContext {
   /// Real synthetic click (posted NSEvents) on a page element (scrolled into view first) — gives the page genuine
   /// user activation. Delivery is verified through the page's last trusted mousedown; a click the page never saw is
   /// retried once after 300 ms and counted (`input.lost_clicks`) so lost first clicks stay visible without masking
-  /// the behaviour under test. `engine/input: first click` asserts the no-retry case.
+  /// the behavior under test. `engine/input: first click` asserts the no-retry case.
   func click(_ selector: String, in b: E2EBrowser, button: E2EInput.Button = .left, modifiers: NSEvent.ModifierFlags = [],
              retryLost: Bool = true) async throws {
     _ = try? await js(b.handle, "(function(){const e=document.querySelector(\(jsString(selector)));if(!e)return false;const r=e.getBoundingClientRect();if(r.top<0||r.bottom>innerHeight||r.left<0||r.right>innerWidth)e.scrollIntoView({block:'center',inline:'center'});return true})()")

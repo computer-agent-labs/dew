@@ -3,7 +3,7 @@ import ObjectiveC
 
 /// Whether a press moves a window by its background: nothing under the pointer takes presses. Where a window moves by its
 /// empty space (`MainWindow.movesByBackground`, the sign-in and setup card), this decides it in one place, for every view
-/// now and later: a control, a colour picker, a slider, a swatch, a field, a draggable tile never moves the window; the
+/// now and later: a control, a color picker, a slider, a swatch, a field, a draggable tile never moves the window; the
 /// card's margins, its words and pictures, its glass do.
 ///
 /// Not AppKit's `isMovableByWindowBackground`: that moves the window from any view that doesn't say otherwise

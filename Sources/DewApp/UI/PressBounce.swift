@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// A button's press bounce (DesignSystem/ButtonStyles.swift's `BouncyButtonStyle`): held down, the view shrinks to
-/// `scale` about its centre on an interactive spring; let go (or the pointer dragged off it), it springs back
+/// `scale` about its center on an interactive spring; let go (or the pointer dragged off it), it springs back
 /// (response 0.2, damping 0.3) past its size and settles.
 @MainActor
 final class PressBounce {
@@ -30,7 +30,7 @@ final class PressBounce {
     guard pressed != isPressed, let layer = view.layer else { return }
     isPressed = pressed
     let s = pressed ? scale : 0.9999
-    // About the view's centre, whatever its layer's anchor.
+    // About the view's center, whatever its layer's anchor.
     let dx = view.bounds.width * (0.5 - layer.anchorPoint.x), dy = view.bounds.height * (0.5 - layer.anchorPoint.y)
     var t = CATransform3DMakeTranslation(dx, dy, 0)
     t = CATransform3DScale(t, s, s, 1)

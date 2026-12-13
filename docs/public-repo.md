@@ -25,7 +25,7 @@ There is no `#if`. Each layer finds its private half by name at run time:
   `AppState.extras`, `DewAgentSettings.extras`).
 - The E2E runner finds suites by class (`E2ESuiteProvider`), so suites register by themselves.
 
-Data stays public even where its behaviour is private: agent threads, the AI settings' keys and their sync fields (the
+Data stays public even where its behavior is private: agent threads, the AI settings' keys and their sync fields (the
 chat's model is kept and synced as the raw id it was given, `DewAgentSettings.modelID`), so a build without `Private/`
 that opens or syncs the same profile keeps that data as it is.
 

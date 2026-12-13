@@ -134,7 +134,7 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var running = false
   /// The sync running now (`stop()` cancels it, and its requests).
   @ObservationIgnored private var syncTask: Task<Void, Never>?
-  /// The sync `stop()` cancelled, until it has ended (`finished()`).
+  /// The sync `stop()` canceled, until it has ended (`finished()`).
   @ObservationIgnored private var stoppedTask: Task<Void, Never>?
   /// Its data closed (`stop()`): live sync never runs again on this object.
   @ObservationIgnored private var isStopped = false
@@ -405,7 +405,7 @@ public final class LiveSyncService: LiveSyncTap {
   /// now is theirs.
   @ObservationIgnored var stopsByChoice = false
 
-  /// Another account's data opens in this process (`SyncService.stop`): the sync running now is cancelled with its
+  /// Another account's data opens in this process (`SyncService.stop`): the sync running now is canceled with its
   /// requests, the doorbell, polling, pushes and cookie checks stop, the state is written to this data's database, and
   /// nothing of it runs again. The next account's data has its own live sync.
   public func stop() {
@@ -430,7 +430,7 @@ public final class LiveSyncService: LiveSyncTap {
     onRemoteAnswer = nil
   }
 
-  /// After `stop()`: the sync it cancelled has ended. An engine call it was waiting on doesn't end with the task, so
+  /// After `stop()`: the sync it canceled has ended. An engine call it was waiting on doesn't end with the task, so
   /// the switch waits for this before the engine lets go of this account's profiles (and opens the next one's).
   public func finished() async {
     await stoppedTask?.value
@@ -543,7 +543,7 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// An agent thread taken back (deleted, its source private now: `retiredAgentThreads`) takes its events' records with
   /// it: the change log names the retirement only, and events aren't in `structure`. Their changes not sent yet go too,
-  /// so nothing of it goes up after: its queued writes are cancelled, and the uploaded thread and events tombstoned.
+  /// so nothing of it goes up after: its queued writes are canceled, and the uploaded thread and events tombstoned.
   /// A thread that only stopped syncing (its source workspace removed, which an undo brings back; another Mac's thread
   /// that went here) leaves its events where they are.
   private func withAgentChildren(_ records: [LiveRecordKey: LiveFields?]) -> [LiveRecordKey: LiveFields?] {
@@ -2358,7 +2358,7 @@ public final class LiveSyncService: LiveSyncTap {
   private var makesKey: Bool { sealsHistory || serverSeals || ledger?.state.historyKeys.wantsKey == true }
   /// This Mac holds the key the account is sealed with (or is about to be: made here, not confirmed yet).
   private var holdsAccountKey: Bool { historyKey != nil && accountKeyID == historyKey?.id }
-  /// Opaque ids back to the model's, learnt when sealing and opening.
+  /// Opaque ids back to the model's, learned when sealing and opening.
   @ObservationIgnored private var plainIDs: [String: String] = [:]
   /// Records of sealed collections that came readable in the page being taken, collected by `openIn` and kept in
   /// `historyKeys.cameReadable` (`take`).

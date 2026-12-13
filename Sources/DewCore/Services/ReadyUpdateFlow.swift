@@ -14,7 +14,7 @@ public enum UpdateCardState: Equatable, Sendable {
   case failed(version: String, restarts: Bool)
   /// "Checking…" and a spinner: Check for updates is reading the feed.
   case checking
-  /// "You're up to date" and a grey check, for a while (`answerTime`): Check for updates found nothing newer than
+  /// "You're up to date" and a gray check, for a while (`answerTime`): Check for updates found nothing newer than
   /// `version`, the running one.
   case upToDate(version: String)
   /// "Couldn't check" and Try again, for a while (`answerTime`): Check for updates failed.
@@ -69,7 +69,7 @@ public struct ReadyUpdateFlow: Equatable, Sendable {
     case failed
     /// Nothing newer than the running build.
     case nothingNew
-    /// Sparkle stopped it (an install cancelled or put off): no answer.
+    /// Sparkle stopped it (an install canceled or put off): no answer.
     case cancelled
   }
 
@@ -144,7 +144,7 @@ public struct ReadyUpdateFlow: Equatable, Sendable {
   /// The quit was sent (Restart, or the newer build was ready): the card says it's restarting.
   public mutating func quitSent() { card = .restarting }
 
-  /// The quit was sent a while ago and Dew is still here (a quit confirmation was cancelled): Restart again.
+  /// The quit was sent a while ago and Dew is still here (a quit confirmation was canceled): Restart again.
   public mutating func quitDidNotCome() {
     if card == .restarting { card = .ready }
   }

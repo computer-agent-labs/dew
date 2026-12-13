@@ -7,7 +7,7 @@ import QuartzCore
 /// WindowServer was asked to sample. The lab's only (`make build GLASS=lab`, with `--dew-glass-census=<file>` or
 /// `DEW_GLASS_CENSUS`): the product reads no switch.
 ///
-/// For a per-move census a line is also written on `SIGUSR1`, labelled with the text in
+/// For a per-move census a line is also written on `SIGUSR1`, labeled with the text in
 /// `<file>.label` if there is one, and each backdrop says whether it can be seen: hidden (itself or a layer above it),
 /// its opacity down the tree, its frame in the window cut by every clipping layer above it, the share of it inside the
 /// window, and the first opaque layer drawn over all of it (class names and numbers only).

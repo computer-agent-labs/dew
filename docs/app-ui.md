@@ -3,7 +3,7 @@
 Dew's interface is AppKit, with every animation on Core Animation. There is no SwiftUI anywhere in the app. Its code:
 
 - `Sources/DewCore`: compiled into the DewCore framework (project.yml), so the unit tests see it. The AppKit sides of
-  shared design code sit beside their shared halves: colours (`DesignSystem/Palette.swift`, and the AppKit parts of
+  shared design code sit beside their shared halves: colors (`DesignSystem/Palette.swift`, and the AppKit parts of
   `BrandColors`, `ColorMath` and `Contrast`), the glass (`DesignSystem/MaxGlass`), `Animation` and
   `withAppAnimation` (`DesignSystem/Animation.swift`).
 - `Sources/DewApp`: compiled into the app. Every view, window and panel, in its feature's folder (`Sidebar`, `Shell`,
@@ -61,9 +61,9 @@ Pixel checks of every surface left rules the views follow. Comments that give a 
 
 The rules:
 
-- **Colours at an opacity multiply.** `NSColor.withAlphaComponent(_:)` replaces a colour's alpha; use `NSColor.opacity(_:)`
-  (`ColorMath.swift`), which multiplies it, so translucent system colours (`labelColor`) keep their own alpha
-  under it. Mix colours in sRGB (`flattened(over:)`), not with `blended(withFraction:of:)` (calibrated RGB).
+- **Colors at an opacity multiply.** `NSColor.withAlphaComponent(_:)` replaces a color's alpha; use `NSColor.opacity(_:)`
+  (`ColorMath.swift`), which multiplies it, so translucent system colors (`labelColor`) keep their own alpha
+  under it. Mix colors in sRGB (`flattened(over:)`), not with `blended(withFraction:of:)` (calibrated RGB).
 - **Buttons take the first click.** Every view standing for a button returns true from `acceptsFirstMouse` (the bases
   `StandardButton`, `SetupButton`, `BasicButton`, and Settings', Dew Agent's, setup's and sign-in's tabs, rows,
   links, chips and ✕), so with Dew behind another app a click on one runs it. Taps and drags (the Settings sheet's dim,
@@ -78,7 +78,7 @@ The rules:
   lone symbol by its spoken name ("Gear Shape"), and can be pressed. A label's cell offers no text-field actions
   (`LabelCell`; `Label.keepsAccessibilityAction` keeps one where the label needs it).
 - **Text and layout.** Field origins sit on whole pixels (a half point at 1x grows the editor). A wrapping field is
-  measured at its text's column + 4 (the cell's 2 pt either side); the prompt card widens a centred field until its cell
+  measured at its text's column + 4 (the cell's 2 pt either side); the prompt card widens a centered field until its cell
   keeps the widest line on one line. AppKit's checkbox title sits a point further from the box: `Checkbox`. A
   symbol is placed from `SymbolImages`' own size, not `NSImage(systemSymbolName:)`'s, which varies per launch. App icons
   draw the image's best representation at the icon's pixel size.
@@ -122,7 +122,7 @@ card's size in part); the keycap text, the link rules summary and the favicon pl
 
 **Not unit-testable; E2E or captures only:** the card shadow's look (`CardShadow`, its single-card and split-screen
 cuts included: placement and timing in E2E, the look in captures), the popover's placement and its show and close
-behaviour (`DewPopover`, the tip kept off the edge's flat part included; in part in the `popover glass` specs),
+behavior (`DewPopover`, the tip kept off the edge's flat part included; in part in the `popover glass` specs),
 symbol clipping (`SymbolImages`: emoji covered in E2E, wide SF Symbols not), and the theme picker's width (captures
 only).
 

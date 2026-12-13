@@ -411,7 +411,7 @@ final class PixelModals {
     }
     await close()
     env.lazySearchAgents = before
-    // An app's scope: YouTube (a catalogue app; its places come from the synthetic history when it has them).
+    // An app's scope: YouTube (a catalog app; its places come from the synthetic history when it has them).
     if let app = FavoriteCatalog.all.first(where: { $0.id == "youtube" }) ?? FavoriteCatalog.all.first {
       try await openBar(LazySearchRequest())
       try await bar.type(String(app.name.lowercased().prefix(3))); await shot("app-scope", "row")
@@ -479,7 +479,7 @@ final class PixelModals {
   // MARK: I. The list modals beside Lazy Search
 
   /// Every list modal (the field and its choices: Search credentials and cards, Help, the search engine and a custom one,
-  /// the colour scheme, notifications, Free pages, Move page, the page's profile, the pinned address, the shelf picker,
+  /// the color scheme, notifications, Free pages, Move page, the page's profile, the pinned address, the shelf picker,
   /// the default password manager and ad blocker, the active extensions) and Rename page (at rest and typed), with the
   /// credentials list empty, full, highlighted, typed without a match and opened on a site, and the cards list at rest
   /// and typed without a match; and Lazy Search at rest, typed and typed without a match next to them. Logins are saved

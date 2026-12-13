@@ -5,10 +5,10 @@ import DewCore
 /// AppKit): the signed-out window's card column on its own, close to what you get on first launch when signed out,
 /// 380 × 480 (`ModalLayout.signInSize`), on the panel glass (r18, its rim and clip 1 pt in) with the panel outline
 /// (primary 5 %) and the sign-in's neutral frost over the glass (`SetupNeutralFrost`, design rule C8). The card's
-/// pieces (`SignInCard`'s): the logo 32 pt down and 35 in, the footer 32 above the bottom, and between them, centred,
+/// pieces (`SignInCard`'s): the logo 32 pt down and 35 in, the footer 32 above the bottom, and between them, centered,
 /// the step's column, 310 pt wide:
 ///
-/// - Sign in to Dew (display 30 bold), the line under it (14, grey), Continue with Google / Apple, "or", the email and its
+/// - Sign in to Dew (display 30 bold), the line under it (14, gray), Continue with Google / Apple, "or", the email and its
 ///   arrow; what's under way or went wrong 14 pt under the email, over the space below.
 /// - Check your email, Sign in to Dew? (a link from a page or another app), What should we call you? and You're signed
 ///   in: the card's steps, the title, the text, then the step's field, buttons and status.
@@ -263,7 +263,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     }
   }
 
-  /// A step's title (display 30 bold) and its line (14, grey; "**email**" in it bold), 10 apart (`SignInStepTitle`,
+  /// A step's title (display 30 bold) and its line (14, gray; "**email**" in it bold), 10 apart (`SignInStepTitle`,
   /// `SignInStepText`).
   private func step(_ title: String, _ text: String) -> [SignInColumn.Row] {
     let body = NSMutableAttributedString()
@@ -426,7 +426,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
 
   func controlTextDidChange(_ obj: Notification) {
     guard let field = obj.object as? NSTextField, let account else { return }
-    // Only the arrow's greying follows the typing: the column isn't made again.
+    // Only the arrow's graying follows the typing: the column isn't made again.
     if field === code.field {
       let digits = String(code.value.filter(\.isNumber).prefix(6))
       if digits != code.value { code.value = digits }
@@ -597,7 +597,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     logo.frame = CGRect(x: x, y: Self.verticalInset, width: ls.width, height: ls.height)
     let fs = footer.fittingSize
     footer.frame = CGRect(x: x, y: bounds.height - Self.verticalInset - fs.height, width: Self.columnWidth, height: fs.height)
-    // The middle, centred between the logo and the footer (the Spacers either side). The column's frame runs on down to
+    // The middle, centered between the logo and the footer (the Spacers either side). The column's frame runs on down to
     // the footer: the status under the email (a provider's Cancel) is laid out below its rows and takes clicks there.
     if let column {
       let h = column.height(width: Self.columnWidth)
@@ -622,7 +622,7 @@ protocol SignInModalPiece: NSView {
   func size(for width: CGFloat) -> CGSize
 }
 
-/// `Text`: one line at its own width (`.line`), centred lines across the column (`.multilineTextAlignment(.center)`), or
+/// `Text`: one line at its own width (`.line`), centered lines across the column (`.multilineTextAlignment(.center)`), or
 /// leading lines at their own width (`.block`).
 @MainActor
 private final class SignInModalText: NSView, SignInModalPiece {
@@ -721,7 +721,7 @@ private final class SignInModalText: NSView, SignInModalPiece {
     // Cut to one line, the cell lays its text out 4 pt in on each side, not 2: framed 4 pt wider still, so it cuts at
     // the column's width ("…, and use Dew A…" at 372 pt; "…use Dew…" in a frame only 4 pt wider).
     if compressed { label.frame = CGRect(x: -4, y: 0, width: bounds.width + 8, height: bounds.height) }
-    // Centred lines: framed as wide as the widest line, centred, on the pixel grid, else every line sat half a pixel
+    // Centered lines: framed as wide as the widest line, centered, on the pixel grid, else every line sat half a pixel
     // left whenever that width counts up to an odd number.
     if mode == .centred, !compressed {
       label.frame = PromptCard.centredTextFrame(label.attributedStringValue, column: bounds.width, centre: bounds.width / 2, y: 0,
@@ -730,7 +730,7 @@ private final class SignInModalText: NSView, SignInModalPiece {
   }
 }
 
-/// `Label(message, systemImage: "exclamationmark.triangle.fill")` in one colour: the symbol at the font's size, 5 pt
+/// `Label(message, systemImage: "exclamationmark.triangle.fill")` in one color: the symbol at the font's size, 5 pt
 /// before the text, which wraps leading. The sign-in card's error lines too.
 @MainActor
 final class SignInModalLabel: NSView, SignInModalPiece {
@@ -782,7 +782,7 @@ final class SignInModalLabel: NSView, SignInModalPiece {
       icon.contents = g.image
       icon.contentsScale = g.scale
     }
-    // On one line, both centred; on more, the symbol on the first line.
+    // On one line, both centered; on more, the symbol on the first line.
     let line = ceil(font.ascender - font.descender + font.leading)
     let iconY = m.text.height > line * 1.5 ? max(0, (line - m.glyph.height) / 2) : (bounds.height - m.glyph.height) / 2
     icon.frame = CGRect(x: 0, y: iconY, width: m.glyph.width, height: m.glyph.height)
@@ -796,7 +796,7 @@ final class SignInModalLabel: NSView, SignInModalPiece {
   }
 }
 
-/// `LoadingEllipsisText` in a font: the words in grey with one to three dots, a dot more every 0.4 s (its width follows
+/// `LoadingEllipsisText` in a font: the words in gray with one to three dots, a dot more every 0.4 s (its width follows
 /// the dots).
 @MainActor
 final class SignInModalLoading: NSView, SignInModalPiece {

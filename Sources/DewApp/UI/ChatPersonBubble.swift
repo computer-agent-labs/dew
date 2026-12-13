@@ -44,13 +44,13 @@ extension DewAgentPersonBubble {
 /// The person's words in the chat (`DewAgentPersonBubble`, in AppKit): a bubble on the trailing side, at most three quarters
 /// of the chat's width, as narrow as its words, a sidebar card's corners, on the accent at 18 % (20 % in dark), embossed;
 /// 13 × 9 pt in, the chat's 14 pt text with 2 pt between lines. A card's press, a job's update, a worker's question or an
-/// answer Dew started a turn on each have their mark before the words (quiet, the last in the accent), those words grey.
+/// answer Dew started a turn on each have their mark before the words (quiet, the last in the accent), those words gray.
 /// Another agent's words sit on the primary at 6 % (9 % in dark) under their caption. The person's own words have a Copy
 /// under the bubble's trailing edge, shown while the pointer is on its row, always laid out; the last question, while it
 /// can be taken back, has Edit 2 pt before it (as ChatGPT's and Claude's Edit sits). What came of the
-/// words (an outside agent's reply: "Delivered", 11 pt grey, wrapping, its lines on the trailing side) and what can be
-/// done about it (`accessory`: Reply in) sit in a row under the bubble, 4 pt down, 6 pt apart, centred on each other and
-/// ending on the bubble's edge, as a messaging app's "Delivered"; then the Copy hangs 4 pt before that row, centred on it,
+/// words (an outside agent's reply: "Delivered", 11 pt gray, wrapping, its lines on the trailing side) and what can be
+/// done about it (`accessory`: Reply in) sit in a row under the bubble, 4 pt down, 6 pt apart, centered on each other and
+/// ending on the bubble's edge, as a messaging app's "Delivered"; then the Copy hangs 4 pt before that row, centered on it,
 /// without setting its height. What the person gave with the words sits over them, inside the bubble, in the order they
 /// added it (`PersonBubbleAttachment`, made from Dew Agent's attachments on the private side): pictures side by
 /// side in a row (56 pt tiles, smaller when the bubble's room is less, 6 pt apart, radius 8, filled), a file a line
@@ -402,7 +402,7 @@ final class DewAgentPersonBubble: NSView, ListRow {
       noteLabel.frame = CGRect(x: x - 2, y: y + 2, width: inner + 4, height: nh)
       y += 2 + nh
     }
-    // The row under the bubble, ending on its edge; the Copy 4 pt before it, centred on it.
+    // The row under the bubble, ending on its edge; the Copy 4 pt before it, centered on it.
     var copyRight = bounds.width
     var copyMidY: CGFloat?
     if hasRow {

@@ -60,7 +60,7 @@ public struct SyncKey: Sendable, Equatable {
   /// (its length first), so lengths say less. `plainID`: the record's own id when `id` is opaque.
   public func seal(_ value: LiveValue, collection: String, id record: String, field: String, plainID: String? = nil) -> String {
     let plain = (try? JSONEncoder().encode(Sealed(i: plainID, v: value))) ?? Data()
-    // Cookie sets (`LiveSyncRecords.cookies`; spelt out, as the iOS app compiles this file without the table).
+    // Cookie sets (`LiveSyncRecords.cookies`; spelled out, as the iOS app compiles this file without the table).
     let block = collection == "cookies" ? 256 : 32
     var padded = withUnsafeBytes(of: UInt32(plain.count).bigEndian) { Data($0) } + plain
     padded.append(Data(count: (block - padded.count % block) % block))

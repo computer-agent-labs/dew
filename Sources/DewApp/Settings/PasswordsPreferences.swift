@@ -223,7 +223,7 @@ final class PasswordsPage: NSView {
   }
 }
 
-/// A tab of the strip: its title (semibold primary when chosen, else grey), 14 pt in, 8 above and below, on the page rows'
+/// A tab of the strip: its title (semibold primary when chosen, else gray), 14 pt in, 8 above and below, on the page rows'
 /// key (`SettingsRowKey`: the chosen one raised in the accent's tint, a hovered one lifted in two thirds of it, r10).
 @MainActor
 final class AutofillTab: NSView {
@@ -384,7 +384,7 @@ final class PasswordManager: NSView {
   private var passkeyObservation: StateObservation?
   /// The card on the right: a login's or a passkey's.
   private var openCard: NSView? { detail ?? passkeyDetail }
-  /// The theme's colours, read by `paletteObservation`, not in `layout()`; its rows and card get them from here.
+  /// The theme's colors, read by `paletteObservation`, not in `layout()`; its rows and card get them from here.
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
   /// The commands' favicon cache (read once: the rows draw from it).
@@ -553,7 +553,7 @@ final class PasswordManager: NSView {
     }
   }
 
-  /// Touch ID in the lock recognised a finger: the shared unlock opens, as after the sheet.
+  /// Touch ID in the lock recognized a finger: the shared unlock opens, as after the sheet.
   private func unlockedByTouchID() {
     guard locked, !authenticating else { return }
     Task { @MainActor [weak self] in
@@ -807,9 +807,9 @@ final class PasswordManager: NSView {
   }
 }
 
-/// "Passwords are locked" (`lockView`), centred on the lock's glass: the hero, 16 pt, the title (15 semibold), 6 pt, one
+/// "Passwords are locked" (`lockView`), centered on the lock's glass: the hero, 16 pt, the title (15 semibold), 6 pt, one
 /// line saying the way in (13, secondary), 20 pt, its button. Where the Mac can answer with Touch ID in the lock itself
-/// (`EmbeddedTouchID`) the hero is the system's Touch ID glyph (64 pt, the system's own colour), waiting for a touch
+/// (`EmbeddedTouchID`) the hero is the system's Touch ID glyph (64 pt, the system's own color), waiting for a touch
 /// while the lock shows (no macOS sheet), and the button is Use Password (a secondary button): the system's sheet.
 /// Elsewhere the hero is the lock's own symbol in secondary ink and the button is Unlock (the main action), which asks
 /// with the system's sheet (Touch ID, Apple Watch or the account password).
@@ -833,7 +833,7 @@ final class PasswordsLock: NSView {
   var unlock: (() -> Void)?
   /// Who answers Touch ID in the lock (`PasswordsAuthenticating.embeddedTouchID`); nil: the sheet only.
   var authenticator: () -> (any PasswordsAuthenticating)? = { nil }
-  /// A finger was recognised in the lock's glyph.
+  /// A finger was recognized in the lock's glyph.
   var touchIDUnlocked: (() -> Void)?
   /// The words Touch ID is asked with (macOS keeps them; the glyph shows none).
   var reason = "access your saved passwords"
@@ -1001,7 +1001,7 @@ final class PasswordsLock: NSView {
 }
 
 /// A saved login in the list (`CredentialRow`): its site's icon (20 pt), the site with its label (body medium) over the
-/// username (caption, grey), 10 pt in; the accent at 40 % when picked, 24 % while hovered, r6.
+/// username (caption, gray), 10 pt in; the accent at 40 % when picked, 24 % while hovered, r6.
 @MainActor
 final class CredentialRow: NSView {
   /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only brings
@@ -1157,7 +1157,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   /// Dew Agent's sign-ins with a saved login, while it isn't being edited (`CredentialDetailView`'s row under the fields),
   /// in a build with it (`SettingsExtras.loginRow`).
   private var dewAgentRow: (any LoginCardRow)?
-  /// The theme's colours, set by the manager (`layout()` reads no palette); Edit | Save takes the accent.
+  /// The theme's colors, set by the manager (`layout()` reads no palette); Edit | Save takes the accent.
   var colors: PaletteColors {
     didSet {
       guard colors != oldValue else { return }
@@ -1352,7 +1352,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     needsLayout = true
   }
 
-  /// `.simple(color)`: the colour at 30 %, 20 % while hovered; 10 × 8 pt in.
+  /// `.simple(color)`: the color at 30 %, 20 % while hovered; 10 × 8 pt in.
   private func button(_ title: String, color: NSColor, action: @escaping () -> Void) -> StandardButton {
     let b = StandardButton()
     let l = Label(labelWithString: title)
@@ -1528,7 +1528,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     let hs = heading.intrinsicContentSize
     heading.frame = CGRect(x: inner.minX + 30 + 10 - 2, y: y + (32 - hs.height) / 2, width: min(hs.width, inner.width - 40 + 4), height: hs.height)
     y += 32 + 7 + 10
-    // The fields, 6 pt apart: the icon (20 pt, grey at 70 %), 8 pt, the field's chrome (8 × 6 pt in, r7).
+    // The fields, 6 pt apart: the icon (20 pt, gray at 70 %), 8 pt, the field's chrome (8 × 6 pt in, r7).
     for f in fields {
       let th = max(16, ceil(f.text.intrinsicContentSize.height))
       let h = th + 12

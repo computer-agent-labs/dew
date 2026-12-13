@@ -169,7 +169,7 @@ extension DewCommands {
   }
 }
 
-// The page area's colours for an error card's picture (`DewCommands.pageImage`), from the AppKit palette.
+// The page area's colors for an error card's picture (`DewCommands.pageImage`), from the AppKit palette.
 
 extension DewCommands {
   /// `ErrorPage`'s: the palette's background, and Go back's accent (the side view's on a side page).

@@ -168,9 +168,9 @@ public struct DewBilling: Codable, Sendable, Equatable {
   /// Nil on Free.
   public var interval: DewBillingInterval?
   public var credits: DewCredits
-  /// When a paid plan renews (nil on Free, or while it's cancelling).
+  /// When a paid plan renews (nil on Free, or while it's canceling).
   public var renewsAt: Date?
-  /// When a cancelled or downgraded plan ends (the plan stays until then).
+  /// When a canceled or downgraded plan ends (the plan stays until then).
   public var cancelsAt: Date?
   /// What it moves to then (a cancel to Free may say only `cancelsAt`).
   public var scheduled: DewScheduledPlan?

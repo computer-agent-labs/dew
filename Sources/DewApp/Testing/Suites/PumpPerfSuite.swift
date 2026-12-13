@@ -14,7 +14,7 @@ import DewEngine
 final class PumpPerfSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("perf-pump", explicitOnly: true) { s in
-      s.summary = "Message pump turns, page loads, frames, lag and CPU: idle, 24 fixture pages at once, Magic colour timing, public heavy apps at once."
+      s.summary = "Message pump turns, page loads, frames, lag and CPU: idle, 24 fixture pages at once, Magic color timing, public heavy apps at once."
       let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .realEngine]
 
       s.test("idle: one page shown, 3 × 8 s", timeout: 120, requires: shell.union([.fixtures])) { ctx in
@@ -74,9 +74,9 @@ final class PumpPerfSuites: E2ESuiteProvider {
         }
       }
 
-      // The worry: Magic colours updating late. A header colour change → the band shows it, with the page alone
+      // The worry: Magic colors updating late. A header color change → the band shows it, with the page alone
       // and while 12 other pages reload in the background.
-      s.test("magic: header colour change → top bar band, idle and while pages load (2 + 2 rounds × 4 changes)", timeout: 600,
+      s.test("magic: header color change → top bar band, idle and while pages load (2 + 2 rounds × 4 changes)", timeout: 600,
              requires: shell.union([.fixtures])) { ctx in
         let (d, w) = try await ctx.shell()
         let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "app state")

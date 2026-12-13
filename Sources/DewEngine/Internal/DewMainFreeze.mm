@@ -52,7 +52,7 @@ CFRunLoopRef g_main_loop = nullptr;
 CFRunLoopObserverRef g_sleep_observer = nullptr;
 // The watcher waits here: the main thread's one-shot freeze timer (kFreezeTimerIdent) and explicit wakes (kWakeIdent:
 // start, a budget reset). One kqueue, so a timer that fires while the watcher is mid-check is taken by its next wait,
-// and one cancelled by the main thread going to sleep is gone with it (EV_DELETE drops a pending event too).
+// and one canceled by the main thread going to sleep is gone with it (EV_DELETE drops a pending event too).
 int g_kq = -1;
 constexpr uintptr_t kFreezeTimerIdent = 1;
 constexpr uintptr_t kWakeIdent = 2;

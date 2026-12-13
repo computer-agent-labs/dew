@@ -9,7 +9,7 @@ public struct MenuBarModel: Sendable, Equatable {
       case command(CommandID)
       /// A submenu of these items, under this item's title.
       case submenu([Item])
-      /// A line of text that does nothing (greyed), such as the Developer menu's note of its speeds.
+      /// A line of text that does nothing (grayed), such as the Developer menu's note of its speeds.
       case note
       /// Standard AppKit action sent to the first responder (`undo:`, `copy:`, `performFindPanelAction:`…).
       case standardAction(String)
@@ -248,7 +248,7 @@ public extension CommandEnvironment {
     run(id, keyboardShortcut: keyEvent != nil, source: keyEvent != nil ? .shortcut : .menu)
   }
 
-  /// A command item is greyed out (and its key equivalent left to the pipeline) when its command-bar row is: zoom
+  /// A command item is grayed out (and its key equivalent left to the pipeline) when its command-bar row is: zoom
   /// with no page, Print with no page. Commands without a row stay enabled.
   func isMenuCommandEnabled(_ id: CommandID) -> Bool {
     registry[id]?.row?(self)?.disabled != true

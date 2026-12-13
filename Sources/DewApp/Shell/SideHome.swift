@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import UniformTypeIdentifiers
 
-/// A button in `StandardButtonStyle`'s look: its colour (a step lighter hovered, a mild step pressed; an interactive
+/// A button in `StandardButtonStyle`'s look: its color (a step lighter hovered, a mild step pressed; an interactive
 /// spring between when it animates its hover), r5, its content 10 × 8 pt in by default; held, it (or its content)
 /// shrinks to 97 % and springs back (0.2 s, damping 0.3).
 @MainActor
@@ -46,7 +46,7 @@ class StandardButton: NSView {
     refill(animation)
   }
 
-  /// A colour equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
+  /// A color equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
@@ -184,7 +184,7 @@ class StandardButton: NSView {
 
 /// The side panel's home: what the panel can show while it has no page. 15 pt in from the panel's edges at every width
 /// (Downloads' `listInset`, the Extensions view's edge), from the top: "New Side Page", the one main
-/// action, a grey button on the raised key (`NewSideButton`, 48 pt, r8, flat while held); 20 pt under it the side views'
+/// action, a gray button on the raised key (`NewSideButton`, 48 pt, r8, flat while held); 20 pt under it the side views'
 /// list on the panel's glass: Ask Dew (Dew Agent's mark), Extensions, Downloads and, under a hairline, Send page to side.
 /// Each row is the + menu's row (`SidebarCreateMenu`) at 120 %: 48 pt, 2 pt apart, its icon 18 pt in a 24 pt box 10 pt
 /// in, its name 16 medium at 46 pt, its keys as glass keys (`HintGlassKey`, 22 pt) 10 pt from its end; clear at rest,
@@ -199,7 +199,7 @@ final class SplitHome: NSView {
   private var newCaps: [CALayer] = []
   private var rows: [Row] = []
   private let hairline = CALayer()
-  /// What it shows, stored by its observation (`layout()` reads no @Observable state): the palette's colours, the
+  /// What it shows, stored by its observation (`layout()` reads no @Observable state): the palette's colors, the
   /// button's keys and whether there's a main page to send.
   private var colors = PaletteColors()
   private var newKeys: [String] = []
@@ -251,7 +251,7 @@ final class SplitHome: NSView {
       app?.rightPanel.showing = true
     } }
     rows = [
-      // Dew Agent's icon: the picked app icon's mark, in its own colours (`DewMark.drawsMark`).
+      // Dew Agent's icon: the picked app icon's mark, in its own colors (`DewMark.drawsMark`).
       Row(app: app, icon: DewMark.symbol, title: "Ask Dew", keys: { app.keycaps(.toggleAssistant) }, id: "sideView.home.askDew") { [weak app] in
         guard let app else { return }
         // Dew Agent's chat opens itself (`ShellExtras.openAskDew`); without it, the panel with only its composer.
@@ -280,7 +280,7 @@ final class SplitHome: NSView {
     }
   }
 
-  /// What it shows: the palette's colours, each row's keys and the button's (a shortcut changed in Settings), and
+  /// What it shows: the palette's colors, each row's keys and the button's (a shortcut changed in Settings), and
   /// whether this workspace has a main page to send.
   private func reads() -> Reads {
     var reads = Reads()
@@ -383,8 +383,8 @@ final class SplitHome: NSView {
     for cap in newCaps { cap.removeFromSuperlayer() }
     newCaps = []
     // Its keys right after its words, as a dialog key's ("Cancel esc"), shown only where they
-    // fit whole (design rules K4, W10: the keys give way before the words); in the panel's quiet grey, as its section
-    // titles (the secondary grey read 3.9:1 on the light key, design rule C10).
+    // fit whole (design rules K4, W10: the keys give way before the words); in the panel's quiet gray, as its section
+    // titles (the secondary gray read 3.9:1 on the light key, design rule C10).
     if let host = newSide.content.layer, let drawn = Keycap.textLine(ShortcutModifiers.menuOrdered(newKeys), size: Self.keysSize / 0.72,
                                                                       ink: ExtensionsManager.quietInk, appearance: appearance, scale: scale),
        words + Self.keysGap + drawn.layout.width <= room {
@@ -419,7 +419,7 @@ final class SplitHome: NSView {
   }
 
   /// New Side Page's button: a dialog's key (`ModalKeyFace`, design rule G14: the emboss's light and shadow and the
-  /// key's side and foot), grey as the panel's controls (primary 5 %, 8 % hovered, 14 % pressed: the glass shows
+  /// key's side and foot), gray as the panel's controls (primary 5 %, 8 % hovered, 14 % pressed: the glass shows
   /// through, design rule G13), r8; pressed, the key goes flat, no shrink (as `SettingsMainButton` in the accent).
   final class NewSideButton: StandardButton {
     private let face = ModalKeyFace()
@@ -433,7 +433,7 @@ final class SplitHome: NSView {
       color = .clear
       hoveredColor = .clear
       pressedColor = .clear
-      // An untinted face: in light the emboss's light goes to full white, so it shows on the grey (design rule G14).
+      // An untinted face: in light the emboss's light goes to full white, so it shows on the gray (design rule G14).
       face.neutral = true
       addSubview(face, positioned: .below, relativeTo: content)
     }
@@ -472,7 +472,7 @@ final class SplitHome: NSView {
     private let glyph = StillLayer()
     private let keys: () -> [String]?
     private var caps: [CALayer] = []
-    /// Its keys, chosen icon override, and the palette's colours as its home's observation last stored them.
+    /// Its keys, chosen icon override, and the palette's colors as its home's observation last stored them.
     private var shownKeys: [String]?
     private(set) var chosenIcon: IconSpec?
     private var colors = PaletteColors()
@@ -554,7 +554,7 @@ final class SplitHome: NSView {
       let ts = title.intrinsicContentSize
       var end = bounds.width - SplitHome.endRoom
       if !shownKeys.isEmpty, let host = content.layer {
-        // The glass keys (design rule K16: a row's key hint), 5 pt apart, in macOS's order (⌥⌘E), their face centred on
+        // The glass keys (design rule K16: a row's key hint), 5 pt apart, in macOS's order (⌥⌘E), their face centered on
         // the row less the side's room under it; left out when the name would need their room.
         let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let drawn = ShortcutModifiers.menuOrdered(shownKeys).compactMap {
@@ -574,15 +574,15 @@ final class SplitHome: NSView {
 }
 
 /// The downloads side view, in the right panel's own look (Ask Dew's list, `SidePanelHeader`): its header (✕, closing
-/// the panel to open next on the side home, where Ask Dew has its ✕; "Downloads" centred in the panel's title font;
+/// the panel to open next on the side home, where Ask Dew has its ✕; "Downloads" centered in the panel's title font;
 /// Clear all on the right in Back's quiet style), then a tile per download, newest first, 15 pt in and 6 pt apart as the
 /// Extensions panel's tiles, or the empty state.
 ///
 /// A row is on the Extensions panel's tile (`ExtensionManagerTile.fill`, r8): the file's icon (32 pt), its name (13
-/// medium, struck through when cancelled, two lines at most) and one line under it: when it started, how much has come
+/// medium, struck through when canceled, two lines at most) and one line under it: when it started, how much has come
 /// in while it runs, "Paused", "Cancelled", the name Dew Agent replaced (struck through), or a failure or Safe
-/// Browsing's warning in the failure colour. A running one has its 3 pt bar under the words; a flagged one's tile is
-/// tinted in the failure colour. A finished one takes the pointer: hovered, its tile brightens, and a click opens it (a
+/// Browsing's warning in the failure color. A running one has its 3 pt bar under the words; a flagged one's tile is
+/// tinted in the failure color. A finished one takes the pointer: hovered, its tile brightens, and a click opens it (a
 /// PDF in a Dew page, anything else in its Mac app); its magnifying glass (the row icon button, shown on hover) shows
 /// it in Finder. Actions keep their place at rest, so nothing moves on hover (design rule S4): Undo (a renamed file),
 /// Keep and ✕ Delete (a flagged one), and a running one's ✕ shown on hover.
@@ -608,7 +608,7 @@ final class DownloadsSide: NSView {
   })
   private var observation: StateObservation?
   /// What it shows, stored by its observation: the downloads, each as its row shows it, and the
-  /// palette's colours. `layout()` and the rows read only these.
+  /// palette's colors. `layout()` and the rows read only these.
   private var entries: [(entry: DownloadEntry, shown: EntryShown)] = []
   private var colors = PaletteColors()
 
@@ -681,7 +681,7 @@ final class DownloadsSide: NSView {
     }
   }
 
-  /// Each download (by identity) as its row shows it, and the palette's colours: a progress tick that moves no bar
+  /// Each download (by identity) as its row shows it, and the palette's colors: a progress tick that moves no bar
   /// pixel still changes `progress`, but a write of the same values lays nothing out.
   private func reads() -> Reads {
     var reads = Reads()
@@ -718,7 +718,7 @@ final class DownloadsSide: NSView {
     // (`SidePanelHeader.chatCloseFrame`), the title 15 pt down; the tiles 10 pt under the header. Its rows are as tall as
     // with the list's icon buttons, so the title doesn't move when the panel goes from one to the other. The ✕ and Clear
     // all's capitals sit on the middle of the title's capitals (`SidePanelHeader.centreLine`); Clear all mirrors the ✕'s
-    // 15 pt at the end; the title is centred on the panel.
+    // 15 pt at the end; the title is centered on the panel.
     // Design exception K25: the ✕ on the left, as Ask Dew's (`chatCloseFrame`); Clear all keeps the right. Esc doesn't
     // close the panel from here yet (it didn't go back before either).
     let inner = bounds.insetBy(dx: 1, dy: 1)
@@ -847,14 +847,14 @@ final class DownloadsSide: NSView {
     private let cancel = TabActionButton(symbol: "xmark")
     private let track = StillLayer()
     private let bar = StillLayer()
-    /// A flagged one's tile, tinted in the failure colour over the tile's fill.
+    /// A flagged one's tile, tinted in the failure color over the tile's fill.
     private let tint = StillLayer()
     private var hovering = false
     /// Its entry and exit, handed to the list's hover; unset, it sets its own.
     var pointerCrossed: (() -> Void)?
     private var tracking: NSTrackingArea?
     private var tips: [ToolTip] = []
-    /// The download as its side view's observation last stored it, and the palette's colours.
+    /// The download as its side view's observation last stored it, and the palette's colors.
     private var shown: EntryShown
     private var colors = PaletteColors()
 
@@ -952,7 +952,7 @@ final class DownloadsSide: NSView {
       _ = layoutRow(width: bounds.width, apply: true)
     }
 
-    /// The line under the name: what it says, in the failure colour or not, struck through or not.
+    /// The line under the name: what it says, in the failure color or not, struck through or not.
     private func detailLine() -> (text: String, failure: Bool, struck: Bool) {
       if shown.isFlagged { return (shown.danger == .uncommon ? "Not commonly downloaded" : "May be harmful", true, false) }
       switch shown.state {
@@ -1069,7 +1069,7 @@ final class DownloadsSide: NSView {
       return height
     }
 
-    /// The file's own icon once it's on disk; before that (running, failed, cancelled) its kind's, from its extension.
+    /// The file's own icon once it's on disk; before that (running, failed, canceled) its kind's, from its extension.
     /// Looked up again only when the file or its state changes, not on every progress tick.
     private func fileIcon(_ url: URL) -> NSImage {
       let key = "\(url.path)|\(shown.state)"

@@ -173,9 +173,9 @@ extension DewCommands {
     return DewResponse(stdout: json ? Self.json(["slept": seconds]) : "slept \(seconds.formatted()) s")
   }
 
-  /// Runs `body` until it ends, the time runs out, or the tool leaves; in the last two it's cancelled and left to stop.
+  /// Runs `body` until it ends, the time runs out, or the tool leaves; in the last two it's canceled and left to stop.
   private func run(within seconds: TimeInterval, _ body: @escaping @MainActor () async -> DewResponse) async -> StepEnd {
-    // Already cancelled, the cancel's answer would come after `body` had started: it would run anyway.
+    // Already canceled, the cancel's answer would come after `body` had started: it would run anyway.
     guard !Task.isCancelled else { return .cancelled }
     guard seconds > 0 else { return .outOfTime }
     let race = Race<StepEnd>()

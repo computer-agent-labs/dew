@@ -90,7 +90,7 @@ const HELPERS = `window.__h = {
   until(fn, max) { const T = this.T; for (let i = 0; i <= max; i++) { if (fn(T.state())) return i; T.step(1); } return -1; },
   // keep the light on raccoon id; the steps until 'caught' rises, or -1
   hold(id, max) { const T = this.T, c0 = T.state().caught; for (let i = 1; i <= max; i++) { const r = this.rac(id); if (!r) return -1; T.pointer(r.x, r.y); T.step(1); if (T.state().caught > c0) return i; } return -1; },
-  // flash raccoon id at its centre
+  // flash raccoon id at its center
   zap(id) { const T = this.T, r = this.rac(id); T.pointer(r.x, r.y); T.click(); },
   // wait for a raccoon that came in by itself to be catchable, then flash it
   zapNext(max) { const T = this.T; for (let i = 0; i < max; i++) { const r = T.state().raccoons.find(q => q.catchable && q.onBoard && q.x > 12 && q.x < 308); if (r) { T.pointer(r.x, r.y); T.click(); this.park(); return r.id; } T.step(1); } return 0; },
@@ -221,7 +221,7 @@ section('the flash');
     s = T.state(); out.hit = { caught: s.caught, dim: s.dim, score: s.score, state: h.rac(id).state, pops: s.pops };
     return out;
   });
-  check('a flash 12 px off its centre misses: no find, no score, the light dims', r.miss.caught === 0 && r.miss.dim === true && r.miss.score === 0, r);
+  check('a flash 12 px off its center misses: no find, no score, the light dims', r.miss.caught === 0 && r.miss.dim === true && r.miss.score === 0, r);
   check('a dimmed light finds and lights nothing', r.whileDim.caught === 0 && r.whileDim.lit === false, r);
   check('the dim lasts 0.4 s (24 steps)', r.dimSteps === 24 || r.dimSteps === 25, r.dimSteps);
   check('12 px above or below misses too', r.missY === true, r);
@@ -1465,7 +1465,7 @@ section('page contract: the view, real clicks at any scale');
     await close();
   };
   await viewCase('1280x720', { width: 1280, height: 720 }, 1, { text: 'a whole scale (4x), pixel for pixel', ok: (v) => v.view.scale === 4 && v.view.left === 0 && v.view.top === 0 && v.backing === 1280 && v.ir === 'pixelated' });
-  await viewCase('1000x700', { width: 1000, height: 700 }, 1, { text: '3x fills 96% of the width: whole, centred', ok: (v) => v.view.scale === 3 && v.view.left === 20 && v.view.top === 80 });
+  await viewCase('1000x700', { width: 1000, height: 700 }, 1, { text: '3x fills 96% of the width: whole, centered', ok: (v) => v.view.scale === 3 && v.view.left === 20 && v.view.top === 80 });
   await viewCase('915x515 (Dew\'s card)', { width: 915, height: 515 }, 1, { text: '2x would fill 70%, so it fills the box exactly (a fractional scale), 16:9', ok: (v) => v.view.scale % 1 !== 0 && v.w >= 0.97 * 915 && v.w <= 915 && v.h <= 515 && Math.abs(v.w / v.h - 16 / 9) < 0.001 && v.backing === 960 });
   await viewCase('500x300 at devicePixelRatio 2', { width: 500, height: 300 }, 2, { text: '3 device px a scene px (480x270 CSS), view scale 1.5', ok: (v) => v.dpr === 2 && v.view.scale === 1.5 && v.w === 480 && v.h === 270 && v.view.left === 10 && v.view.top === 15 });
   await viewCase('280x200 (a narrow side card)', { width: 280, height: 200 }, 1, { text: 'smaller than the scene: it shrinks to fit', ok: (v) => Math.abs(v.w - 280) < 0.01 && v.h <= 200 && v.view.scale < 1 });
@@ -1714,7 +1714,7 @@ section('the street lamp is a look only');
   // The lamp's pool shows scenery part-lit. It must not light an animal. Four pictures of the same moment: animals in
   // the pool or none, the lamp on or off (T.set({ noLamp })). Every pixel an animal changes in the dark is the same
   // with the lamp on (shown 0), and every pixel with the lamp on is either the dark picture's or the lamp-lit scenery's
-  // with no animal there (made 0): the lamp never makes a colour because of an animal. The cone head's cone is away
+  // with no animal there (made 0): the lamp never makes a color because of an animal. The cone head's cone is away
   // from the pool, so no prop in the pool moves between the pictures.
   const { run, close } = await board();
   const r = await run((T, h) => {
@@ -1739,7 +1739,7 @@ section('the street lamp is a look only');
     }
     return out;
   });
-  check('the lamp pool shows scenery only: with a scamp, a hider, a cone head, the coat, the cart, a thief with a tab, the cat and Pashmak in it, every animal pixel is the one the dark shows and the lamp makes no colour because of them; nothing is lit, and nothing moves differently',
+  check('the lamp pool shows scenery only: with a scamp, a hider, a cone head, the coat, the cart, a thief with a tab, the cat and Pashmak in it, every animal pixel is the one the dark shows and the lamp makes no color because of them; nothing is lit, and nothing moves differently',
     r.pool > 1000 && r.animal > 300 && r.shown === 0 && r.made === 0 && r.lit === 0 && r.same, r);
   await close();
 }

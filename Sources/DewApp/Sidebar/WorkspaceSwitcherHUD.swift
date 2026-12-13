@@ -22,7 +22,7 @@ final class CommandHoldMonitor {
   private var monitor: Any?
   private var resignObserver: Any?
   private var holdTask: Task<Void, Never>?
-  /// The modifier `holdTask` is timing, and its hold (a task cancelled after its sleep ended still resumes: only the
+  /// The modifier `holdTask` is timing, and its hold (a task canceled after its sleep ended still resumes: only the
   /// current hold shows badges or clears `holdTask`).
   private var holdFlags: NSEvent.ModifierFlags = []
   private var holdGeneration = 0

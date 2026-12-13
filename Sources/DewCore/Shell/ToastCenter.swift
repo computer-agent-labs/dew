@@ -43,7 +43,7 @@ public struct Toast: Identifiable, Sendable {
   /// Shows the ✕ button. Any toast with a dismiss button lengthens the auto-dismiss delay to 2.5 s.
   public var showsDismissButton: Bool
   public var action: Action?
-  /// A quieter second action after `action`, its title alone in the secondary colour ("Stop" after "Try Again"). It
+  /// A quieter second action after `action`, its title alone in the secondary color ("Stop" after "Try Again"). It
   /// doesn't dismiss the toast: its `perform` decides (the slow page's toast turns into "Stopped loading").
   public var secondaryAction: Action?
   /// More quiet actions, on a row of their own under `action` and `secondaryAction`, in `secondaryAction`'s look (the

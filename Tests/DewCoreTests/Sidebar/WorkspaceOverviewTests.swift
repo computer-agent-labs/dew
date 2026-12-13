@@ -631,7 +631,7 @@ final class WorkspaceOverviewTests: XCTestCase {
 
   // MARK: The strip's opening
 
-  /// 21 cards 280 pt wide, 14 apart, 28 pt in at each end, in a strip 1,124 pt wide: the window's card centred, the
+  /// 21 cards 280 pt wide, 14 apart, 28 pt in at each end, in a strip 1,124 pt wide: the window's card centered, the
   /// strip clamped at its ends, and the cards in view there.
   func testTheStripOpensCentredOnThisWorkspacesCardClampedAtItsEnds() {
     func open(_ current: Int, count: Int = 21, width: CGFloat = 1124) -> WorkspaceOverview.StripOpening {
@@ -640,11 +640,11 @@ final class WorkspaceOverviewTests: XCTestCase {
     // Content: 28 + 21 × 280 + 20 × 14 + 28 = 6,216; room 5,092.
     let middle = open(10)
     XCTAssertEqual(middle.room, 5092, accuracy: 0.001)
-    // Card 10's centre is 28 + 10 × 294 + 140 = 3,108; less half the strip, 562: 2,546.
+    // Card 10's center is 28 + 10 × 294 + 140 = 3,108; less half the strip, 562: 2,546.
     XCTAssertEqual(middle.offset, 2546, accuracy: 0.001)
-    XCTAssertEqual(middle.inView, [8, 9, 10, 11, 12], "the card centred and the ones partly shown each side")
+    XCTAssertEqual(middle.inView, [8, 9, 10, 11, 12], "the card centered and the ones partly shown each side")
     let first = open(0)
-    XCTAssertEqual(first.offset, 0, "the first card can't be centred: the strip starts at its start")
+    XCTAssertEqual(first.offset, 0, "the first card can't be centered: the strip starts at its start")
     XCTAssertEqual(first.inView, [0, 1, 2, 3])
     let last = open(20)
     XCTAssertEqual(last.offset, 5092, accuracy: 0.001, "the last card: the strip at its end")
@@ -673,7 +673,7 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(middle[0].duration, 0.24, accuracy: 0.0001)
     XCTAssertEqual(middle[2].delay, 0.018, accuracy: 0.0001)
     XCTAssertEqual(middle[2].duration, 0.27, accuracy: 0.0001)
-    // The first card: the strip can't centre it, so the others all come out to its right.
+    // The first card: the strip can't center it, so the others all come out to its right.
     let first = fan(0)
     XCTAssertEqual(first.map(\.index), [1, 2, 3])
     XCTAssertTrue(first.allSatisfy { $0.dx < 0 }, "every card starts left of its place: under card 0")
@@ -683,7 +683,7 @@ final class WorkspaceOverviewTests: XCTestCase {
     let last = fan(20)
     XCTAssertEqual(last.map(\.index), [19, 18, 17])
     XCTAssertTrue(last.allSatisfy { $0.dx > 0 })
-    // Near an end: the strip clamps, so card 1 isn't centred and the fan is lopsided (one left, two right).
+    // Near an end: the strip clamps, so card 1 isn't centered and the fan is lopsided (one left, two right).
     XCTAssertEqual(fan(1).map(\.index), [0, 2, 3])
     // However far, never past the longest slide.
     XCTAssertEqual(WorkspaceOverview.fan(opening: .init(offset: 0, inView: Array(0..<12), room: 0), current: 0, cardWidth: 280, spacing: 14)

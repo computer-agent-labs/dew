@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-// The workspace icon picker's emoji catalogue and custom-icon store.
+// The workspace icon picker's emoji catalog and custom-icon store.
 
 extension AppState {
   /// A custom workspace icon: the image is copied into this launch's data folder, the open account's

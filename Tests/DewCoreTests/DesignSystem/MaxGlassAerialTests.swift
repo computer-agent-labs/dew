@@ -229,7 +229,7 @@ final class MaxGlassAerialTests: XCTestCase {
   }
 
   /// A look set the way the settings file writes its other choices, a Swift-encoded enum (`{automatic: {}}`, as its
-  /// colours' `systemColor: {electricBlue: {}}`), at any depth. Options set but with no look word, or with
+  /// colors' `systemColor: {electricBlue: {}}`), at any depth. Options set but with no look word, or with
   /// two, are never read as "no look set": live glass.
   func testALookWrittenAsAKeyedEnumIsRead() {
     let info = MaxGlassDesktop.Dynamic(light: 0, dark: 1)
@@ -250,7 +250,7 @@ final class MaxGlassAerialTests: XCTestCase {
   }
 
   /// The options System Settings really writes for a picture (a test Mac's own entry, set 2026-11-13, dumped
-  /// 2026-11-16): keyed dictionaries, the fill colour as `values.color.color._0.color`, and no look. On a light/dark
+  /// 2026-11-16): keyed dictionaries, the fill color as `values.color.color._0.color`, and no look. On a light/dark
   /// picture that's no proof of which image shows: live glass, never the primary image.
   func testRealSystemSettingsOptionsWithNoLookStayLive() {
     let info = MaxGlassDesktop.Dynamic(light: 0, dark: 1)
@@ -311,7 +311,7 @@ final class MaxGlassAerialTests: XCTestCase {
 
   // MARK: Spaces
 
-  /// Each Space keeps its own desktop: the Golden Gate Aerial on one, a colour on another.
+  /// Each Space keeps its own desktop: the Golden Gate Aerial on one, a color on another.
   func testEachSpaceReadsItsOwnDesktop() {
     let other = "015891A8-EC9D-4A5D-9C2F-000000000002"
     let video = "\(userVideos)/\(sunset.id).mov", swatch = "\(MaxGlassDesktop.solidColours)/Electric Blue.png"
@@ -348,7 +348,7 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertNotEqual(fit.desktop, fill.desktop)
     XCTAssertEqual(Change(inLayer: fit.desktop, wanted: fill.desktop, sameScreen: true, firstShow: false, visible: true).meanwhile,
                    .standIn)
-    // An Aerial or a colour isn't placed: its desktop doesn't depend on the placement read.
+    // An Aerial or a color isn't placed: its desktop doesn't depend on the placement read.
     XCTAssertEqual(MaxGlassDesktop.Reading(source: .colour(red: 0, green: 0, blue: 1), placement: nil).desktop,
                    MaxGlassDesktop.Reading(source: .colour(red: 0, green: 0, blue: 1), placement: .fill).desktop)
   }
@@ -469,14 +469,14 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertEqual(refilled.0, purple)
     XCTAssertEqual(refilled.1, .fill)
     XCTAssertFalse(refilled.2)
-    // Changed to options it can't read (Centre, Tile…): placement unknown, so live glass, never the old layout.
+    // Changed to options it can't read (Center, Tile…): placement unknown, so live glass, never the old layout.
     let other = MaxGlassDesktop.entryStamp(store: store(options: ["values": ["placement": ["center": [String: Any]()]]]),
                                            display: display, space: space)
     XCTAssertNotEqual(other, fitStamp)
     XCTAssertNil(memo.hidden(display: display, space: space, storeOnly: purple, storePlacement: nil, entry: other).1)
   }
 
-  /// The colour around a Fit or Centre picture keeps a Display P3 colour sRGB can't hold: extended sRGB,
+  /// The color around a Fit or Center picture keeps a Display P3 color sRGB can't hold: extended sRGB,
   /// components past 0…1, not clamped.
   @MainActor func testTheSurroundColourIsNotClampedToSRGB() {
     let p3Green = NSColor(displayP3Red: 0, green: 1, blue: 0, alpha: 1)
@@ -506,7 +506,7 @@ final class MaxGlassAerialTests: XCTestCase {
 
   /// A picture being drawn stands in with the frame's own fill, opaque, in the window's look: the frame's glass
   /// composites that fill (65 % light, 85 % dark) over it, so the window shows exactly its solid frame, never AppKit's
-  /// window grey under a coloured frame. A gradient frame stands in with its stops' mean.
+  /// window gray under a colored frame. A gradient frame stands in with its stops' mean.
   @MainActor func testTheStandInIsTheFramesOwnFillOpaque() {
     let lightFrame = NSColor(srgbRed: 0.95, green: 0.80, blue: 0.70, alpha: 1)
     let darkFrame = NSColor(srgbRed: 0.10, green: 0.15, blue: 0.30, alpha: 1)
@@ -525,13 +525,13 @@ final class MaxGlassAerialTests: XCTestCase {
       XCTAssertEqual(Double(got[0]), Double(want.redComponent), accuracy: 0.002)
       XCTAssertEqual(Double(got[1]), Double(want.greenComponent), accuracy: 0.002)
       XCTAssertEqual(Double(got[2]), Double(want.blueComponent), accuracy: 0.002)
-      // The frame's fill over it, at the glass's opacity for that look: the solid frame colour, unchanged.
+      // The frame's fill over it, at the glass's opacity for that look: the solid frame color, unchanged.
       let a = Palette.glassFillOpacity(dark: dark)
       XCTAssertEqual(a * Double(want.redComponent) + (1 - a) * Double(got[0]), Double(want.redComponent), accuracy: 0.002)
       let grey = NSColor.windowBackgroundColor
       var greyRed: CGFloat = -1
       NSAppearance(named: name)!.performAsCurrentDrawingAppearance { greyRed = grey.usingColorSpace(.extendedSRGB)?.redComponent ?? -1 }
-      XCTAssertNotEqual(Double(got[0]), Double(greyRed), accuracy: 0.01, "not AppKit's window grey")
+      XCTAssertNotEqual(Double(got[0]), Double(greyRed), accuracy: 0.01, "not AppKit's window gray")
     }
     // A Custom theme's gradient: the mean of its stops, opaque.
     let top = NSColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: 1), bottom = NSColor(srgbRed: 0.6, green: 0.2, blue: 0.0, alpha: 1)
@@ -543,7 +543,7 @@ final class MaxGlassAerialTests: XCTestCase {
   }
 
   /// The desktop's other look is glazed ahead in the glass look the window will really show after the Mac flips:
-  /// the theme's own when it's fixed (Light, Dark, a page's colour in Magic), the Mac's new one only when the theme
+  /// the theme's own when it's fixed (Light, Dark, a page's color in Magic), the Mac's new one only when the theme
   /// follows the Mac.
   func testTheOtherLookIsGlazedInTheThemesLookNotTheMacs() {
     // A fixed Light theme on a light Mac: the window stays light after the Mac goes dark.
@@ -568,7 +568,7 @@ final class MaxGlassAerialTests: XCTestCase {
 
   /// A Space not showing lays a picture out by its own placement: as seen there, Fill when its entry sets no options
   /// (what the test Mac draws), else unknown, and an unknown placement is never borrowed from the Space showing.
-  /// An Aerial or a colour doesn't depend on it.
+  /// An Aerial or a color doesn't depend on it.
   func testAHiddenSpacesPlacementIsItsOwnOrUnknown() {
     let bare = ["Spaces": [space: ["Default": entry("com.apple.wallpaper.choice.image", config: ["type": "imageFile"])]]] as [String: Any]
     XCTAssertEqual(MaxGlassDesktop.placementByStore(store: bare, display: display, space: space), .fill)
@@ -578,7 +578,7 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertTrue(MaxGlassDesktop.Source.file(sonoma).placed)
     XCTAssertFalse(MaxGlassDesktop.Source.aerial(sonoma, name: "x").placed)
     XCTAssertFalse(MaxGlassDesktop.Source.colour(red: 0, green: 0, blue: 0).placed)
-    // The fill colour counts only where the picture may not cover the screen.
+    // The fill color counts only where the picture may not cover the screen.
     XCTAssertEqual(MaxGlassDesktop.Placement(scaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, clips: true,
                                              surround: [1, 0, 0, 1]), .fill)
     XCTAssertEqual(MaxGlassDesktop.Placement(scaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, clips: false,
@@ -623,7 +623,7 @@ final class MaxGlassAerialTests: XCTestCase {
     return (Double(p[0]) / 255, Double(p[1]) / 255, Double(p[2]) / 255)
   }
 
-  /// A short H.264 video, one solid colour per frame at 10 fps.
+  /// A short H.264 video, one solid color per frame at 10 fps.
   private static func writeVideo(_ url: URL, colours: [(Double, Double, Double)], size: CGSize) throws {
     let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [

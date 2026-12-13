@@ -3,7 +3,7 @@ import Foundation
 /// Profiles (`BrowserProfile`): made, renamed, recoloured, made the default and deleted in
 /// Preferences › Profiles; a workspace is put on one there and in its settings popover (`setProfile(_:for:)`).
 extension BrowserActions {
-  /// A new profile, signed in nowhere yet, with the next free colour. A name another profile has gets a number.
+  /// A new profile, signed in nowhere yet, with the next free color. A name another profile has gets a number.
   @discardableResult
   public func createProfile(name: String, color: ProfileColor? = nil) -> BrowserProfile {
     makeProfile(name: name, color: color, id: UUID())

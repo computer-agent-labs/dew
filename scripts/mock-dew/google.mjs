@@ -5,7 +5,7 @@
 //
 //   GET /__google/complete/search?output=firefox&q=Q   Firefox-format suggestions: ["Q", ["Q", "Q meaning",
 //                                                      "Q definition", "Q examples"]] (or the canned list for Q)
-//   GET /__google/s2/favicons?sz=64&domain=D           a 16×16 PNG whose colour derives from D; 404 for a domain
+//   GET /__google/s2/favicons?sz=64&domain=D           a 16×16 PNG whose color derives from D; 404 for a domain
 //                                                      containing "missing" or listed in `missingFavicons`
 //   GET /__google/favicon.ico                          the Google-properties icon (a blue 16×16 PNG)
 //

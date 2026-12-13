@@ -325,7 +325,7 @@ final class AppScopesTests: XCTestCase {
     model.suggestionsDebounce = 0
 
     // "slack" typed is a keyword Tab opens: the engine's "slack download" isn't offered to the field, so the Search row
-    // searches "slack" and nothing is grey.
+    // searches "slack" and nothing is gray.
     model.searchText = "slack"
     await model.suggestionsArrived()
     XCTAssertEqual(model.searchSuggestions, ["slack download"])
@@ -367,7 +367,7 @@ final class AppScopesTests: XCTestCase {
     XCTAssertTrue(frontModel.handleTab())
     XCTAssertEqual(frontModel.filter, .app(id: "slack", name: "Slack"))
 
-    // A non-app website completing in grey still takes Tab even when Slack is visited ("slack" + slackware.org highlighted).
+    // A non-app website completing in gray still takes Tab even when Slack is visited ("slack" + slackware.org highlighted).
     let webContext = PreviewCommandContext.sample()
     webContext.history.append(entry("https://app.slack.com/client/T01NORTH/C01GEN", "general (Channel) - Northwind - Slack", score: 200))
     webContext.history.append(entry("https://slackware.org/", "Slackware", score: 900))
@@ -385,7 +385,7 @@ final class AppScopesTests: XCTestCase {
     } else {
       XCTFail("expected slackware.org row")
     }
-    // The same written into the field as its inline completion, Go to highlighted: nothing is grey (Go to's address is
+    // The same written into the field as its inline completion, Go to highlighted: nothing is gray (Go to's address is
     // the completion itself), and Tab still completes it rather than opening Slack's places. A keyword drops the engine's
     // suggestions ("slack download"), never a site: the field still takes slackware.org.
     XCTAssertEqual(webModel.searchSuggestions, ["slack download"])
@@ -410,7 +410,7 @@ final class AppScopesTests: XCTestCase {
       XCTFail("visited Vimeo must keep its bundled Site Search keyword")
     }
 
-    // A slack.com/signin page completing in grey belongs to Slack itself, so Tab still enters Slack's App Scope.
+    // A slack.com/signin page completing in gray belongs to Slack itself, so Tab still enters Slack's App Scope.
     let signinContext = PreviewCommandContext.sample()
     signinContext.history.append(entry("https://slack.com/signin", "Sign in | Slack", score: 900))
     signinContext.history.append(entry("https://app.slack.com/client/T01NORTH/C01GEN", "general (Channel) - Northwind - Slack", score: 200))

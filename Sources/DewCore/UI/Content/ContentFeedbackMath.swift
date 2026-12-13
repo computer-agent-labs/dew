@@ -83,7 +83,7 @@ public enum NeedsYouPlacement {
   public static let buttonMin: CGFloat = 128
   public static let buttonSpacing: CGFloat = 8
   /// A corner card's split button's room each side of its words (the dialog's is 15): an agent's `Allow this session ⌄`
-  /// and its `Don't allow` fit side by side at one width on a 350 card (156 each), the words centred either way.
+  /// and its `Don't allow` fit side by side at one width on a 350 card (156 each), the words centered either way.
   public static let splitPadding: CGFloat = 6
 
   /// Design rule K3 for a corner card's way out and main answer that sit together (its ⌄ inside the main button): one
@@ -166,9 +166,9 @@ public enum NeedsYouPlacement {
   }
 }
 
-/// Where the toast stack sits: at the window's bottom centre, moved up just enough that its cards keep clear of a chat's
+/// Where the toast stack sits: at the window's bottom center, moved up just enough that its cards keep clear of a chat's
 /// composer: a toast never covers a composer (else a page closed with Undo, then New chat, leaves "Marked as done" over
-/// its agent menu). Elsewhere it stays where it was. Over the Agents hub's composer it centres on the composer's
+/// its agent menu). Elsewhere it stays where it was. Over the Agents hub's composer it centers on the composer's
 /// column, not the window.
 public enum ToastPlacement {
   /// Something at a chat's bottom a toast keeps clear of: its frame, and the area it's part of (a chat's composer and the
@@ -176,7 +176,7 @@ public enum ToastPlacement {
   public struct Avoid: Equatable, Sendable {
     public var frame: CGRect
     public var group: String?
-    /// The stack centres on it (the Agents hub's composer, over its frosted picture).
+    /// The stack centers on it (the Agents hub's composer, over its frosted picture).
     public var centres: Bool
     public init(frame: CGRect, group: String? = nil, centres: Bool = false) {
       self.frame = frame
@@ -185,7 +185,7 @@ public enum ToastPlacement {
     }
   }
 
-  /// An area a toast keeps clear of, and whether the stack centres on it (any of its marks does).
+  /// An area a toast keeps clear of, and whether the stack centers on it (any of its marks does).
   public struct Area: Equatable, Sendable {
     public var frame: CGRect
     public var centres: Bool
@@ -209,8 +209,8 @@ public enum ToastPlacement {
 
   public static func areas(_ avoids: [Avoid]) -> [CGRect] { regions(avoids).map(\.frame) }
 
-  /// The stack's centre when an area it centres on shows (the hub's composer): that area's middle, the one under the
-  /// window's centre else the widest, kept so `width` stays `margin` inside the window. Nil: the window's centre.
+  /// The stack's center when an area it centers on shows (the hub's composer): that area's middle, the one under the
+  /// window's center else the widest, kept so `width` stays `margin` inside the window. Nil: the window's center.
   public static func centreX(in size: CGSize, areas: [Area], width: CGFloat = 350,
                              margin: CGFloat = ToastStackLayout.margin) -> CGFloat? {
     let centring = areas.filter(\.centres).map(\.frame)
@@ -222,7 +222,7 @@ public enum ToastPlacement {
     return min(max(area.midX, half), size.width - half)
   }
 
-  /// The stack's cards: `width` wide, centred on `centreX` (else the window), their bottom `margin` above the window's
+  /// The stack's cards: `width` wide, centered on `centreX` (else the window), their bottom `margin` above the window's
   /// bottom, moved up by `lift`.
   public static func cardsFrame(in size: CGSize, cardsHeight: CGFloat, lift: CGFloat = 0, width: CGFloat = 350,
                                 margin: CGFloat = ToastStackLayout.margin + 5, centreX: CGFloat? = nil) -> CGRect {

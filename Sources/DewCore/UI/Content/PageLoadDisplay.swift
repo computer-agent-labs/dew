@@ -5,7 +5,7 @@ import Foundation
 /// (`mainContentLoadedAt`: its document reached DOMContentLoaded), then done: the pill full and Reload back, while
 /// leftovers (an ad, an image that never finishes) keep loading quietly.
 ///
-/// Display only: `loadState`, `isLoading` and everything that waits on them (Magic mode and the top bar's colours,
+/// Display only: `loadState`, `isLoading` and everything that waits on them (Magic mode and the top bar's colors,
 /// history, Dew Agent) keep their meaning and timing.
 public enum PageLoadDisplay {
   /// Loading, with its main content in and no new navigation on its way (the previous document's content doesn't count

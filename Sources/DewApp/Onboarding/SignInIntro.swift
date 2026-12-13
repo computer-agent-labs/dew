@@ -189,12 +189,12 @@ enum SignInReveal {
     return (k, offset, CGPoint(x: frame.midX + offset.dx, y: frame.midY + offset.dy))
   }
 
-  /// The mark and "Dew" on the glass (`IntroTiming.dewType`): the mark alone at the glass's middle, the pair kept centred
-  /// as "Dew" types in beside it, then rising to its place above the line, centred too.
+  /// The mark and "Dew" on the glass (`IntroTiming.dewType`): the mark alone at the glass's middle, the pair kept centered
+  /// as "Dew" types in beside it, then rising to its place above the line, centered too.
   private static func dewPlace(_ timing: IntroTiming, reveal: SignInCardReveal, frame: CGRect, middle: CGFloat, nameY: CGFloat,
                                scale: CGFloat) -> CGPoint {
     let t = reveal.frame.writeTime
-    // What isn't typed yet, right of the mark: the pair shifts right by half of it, so what shows is centred.
+    // What isn't typed yet, right of the mark: the pair shifts right by half of it, so what shows is centered.
     let untyped = max(0, frame.width - 42) * CGFloat(1 - timing.dewTyped(at: t))
     let glassMiddle = Metrics.signInWindowSize.height / 2
     return CGPoint(x: middle + untyped / 2 * scale, y: glassMiddle + (nameY - glassMiddle) * CGFloat(timing.dewLift(at: t)))
@@ -285,8 +285,8 @@ enum SignInReveal {
   }
 
   /// Glyph `i`'s ink at `frame` (SignInCard.swift's `SignInIntroInk.glyph`: 0 the mark, 1–7 "Dew", 8–18 "welcome home"):
-  /// white on the ripple's glass, turning to the card's text colour as its glass comes in (light: white → black at the
-  /// label's 85 %, glyph by glyph); dark keeps it white. Nil at rest: the text colour.
+  /// white on the ripple's glass, turning to the card's text color as its glass comes in (light: white → black at the
+  /// label's 85 %, glyph by glyph); dark keeps it white. Nil at rest: the text color.
   static func ink(glyph i: Int, frame: IntroFrame, dark: Bool) -> NSColor? {
     guard frame.ink != nil else { return nil }
     let k = dark ? 0 : IntroTiming.current.inkGlyph(i, at: frame.rippleTime)
@@ -351,7 +351,7 @@ final class SignInWelcomeButton: NSView {
   static let centerY: CGFloat = 378
   static let size = CGSize(width: 200, height: 40)
 
-  /// Its frame in the card (centred across the card's 940 pt).
+  /// Its frame in the card (centered across the card's 940 pt).
   static func frame(in card: CGRect) -> CGRect {
     CGRect(x: Metrics.signInWindowSize.width / 2 - size.width / 2, y: centerY - size.height / 2, width: size.width, height: size.height)
   }
@@ -553,7 +553,7 @@ final class SignInWelcomeButton: NSView {
 /// under the intro's last frame; a card that never played the intro has it at once.
 ///
 /// Not built yet: the radial condensing (`glassRadial`, off in the chosen timing) masks the glass view with a gradient,
-/// which Apple's glass may not honour (`Stub` when it's used).
+/// which Apple's glass may not honor (`Stub` when it's used).
 @MainActor
 final class SignInIntroGlass: NSView {
   /// Zero's dark value, which the dark tint ends on, read once.
@@ -724,8 +724,8 @@ final class SignInIntroGlass: NSView {
       disc(diameter: 40 + 2600 * CGFloat(frame.glass), blur: 70, center: CGPoint(x: Metrics.signInWindowSize.width / 2, y: 250), in: size)
       if rest.layer?.mask !== radialMask { rest.layer?.mask = radialMask }
     } else if dark, timing.glassBlurLeadDark > 0, frame.glass < 1 {
-      // Both fading in together left the desktop showing through a grey card. The tint on its own ramp, passing through a
-      // smoky violet (a neutral grey at half strength went olive over a violet desktop) to the ink.
+      // Both fading in together left the desktop showing through a gray card. The tint on its own ramp, passing through a
+      // smoky violet (a neutral gray at half strength went olive over a violet desktop) to the ink.
       if rest.layer?.mask != nil { rest.layer?.mask = nil }
       rest.alphaValue = 0
       frost?.isHidden = false
@@ -1170,7 +1170,7 @@ final class SignInIntro: NSObject {
     }
     frames += 1
     // The window stays see-through for as long as the intro plays, whatever lays itself under the frame meanwhile:
-    // looked at on each frame (a flag's read). The desktop picture's view can put the window's solid colour back after
+    // looked at on each frame (a flag's read). The desktop picture's view can put the window's solid color back after
     // `seeThrough`, which would leave the card a white box through the whole intro.
     if window.isOpaque {
       if !madeOpaque {

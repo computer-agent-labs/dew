@@ -119,9 +119,9 @@ final class PermissionGuide {
   /// Shows the guide for `request` and opens System Settings on its pane. A permission macOS can still ask for itself
   /// (camera, microphone not decided yet) isn't for the guide: the caller asks.
   func present(_ request: Request) {
-    // One already on, its check still playing: it's granted, not cancelled (Dew Agent's voice waited on it and didn't start).
+    // One already on, its check still playing: it's granted, not canceled (Dew Agent's voice waited on it and didn't start).
     // Not a step that hands on to another (a site's camera before its microphone): its `onGranted` would present the next
-    // step from in here, then this request would cancel it. That one is cancelled, as before.
+    // step from in here, then this request would cancel it. That one is canceled, as before.
     if let current = self.request, phase == .granted, current.returnsToDew { completeGranted(bringBack: false) }
     if self.request != nil { finish(cancelled: true) }
     session += 1

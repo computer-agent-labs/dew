@@ -68,9 +68,9 @@ extension UISuites {
     }
 
     // Toasts follow the Liquid Glass design: on the glass frame a card is the floating sidebar's
-    // glass over the page, so a striped page shows through it, blurred; on the solid frame it's the flat frame colour.
+    // glass over the page, so a striped page shows through it, blurred; on the solid frame it's the flat frame color.
     // Read from the card's empty right half, beside its short text, between the title row and the bottom edge.
-    s.test("toasts: a card is glass over the page on the glass frame, the frame colour on the solid one",
+    s.test("toasts: a card is glass over the page on the glass frame, the frame color on the solid one",
            requires: [.shellDriver, .captures, .fixtures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
@@ -110,7 +110,7 @@ extension UISuites {
         let glass = try cardInside("glass-\(scheme.rawValue)")
         let varies = glass.fractionDiffering(fromDominant: 6)
         ctx.log("\(scheme.title) glass: card \(glass.dominant), \(String(format: "%.0f", varies * 100))% off it")
-        ctx.expect(varies > 0.2, "\(scheme.title): the page's stripes show through the card", String(format: "%.1f%% off the dominant colour", varies * 100))
+        ctx.expect(varies > 0.2, "\(scheme.title): the page's stripes show through the card", String(format: "%.1f%% off the dominant color", varies * 100))
       }
 
       app.colorScheme = .light
@@ -122,8 +122,8 @@ extension UISuites {
       let expected = E2ECapture.Pixel(r: Int(frameColour.r * 255), g: Int(frameColour.g * 255), b: Int(frameColour.b * 255))
       let varies = solid.fractionDiffering(fromDominant: 6)
       ctx.log("solid: card \(solid.dominant), expected \(expected), \(String(format: "%.0f", varies * 100))% off it")
-      ctx.expect(varies < 0.02, "solid, the card is one flat colour", String(format: "%.1f%% off", varies * 100))
-      ctx.expect(solid.dominant.close(to: expected, tolerance: app.isKeyWindow ? 10 : 32), "solid, the card is the frame colour",
+      ctx.expect(varies < 0.02, "solid, the card is one flat color", String(format: "%.1f%% off", varies * 100))
+      ctx.expect(solid.dominant.close(to: expected, tolerance: app.isKeyWindow ? 10 : 32), "solid, the card is the frame color",
                  "card \(solid.dominant), palette \(expected)")
     }
 

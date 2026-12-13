@@ -139,7 +139,7 @@ final class PageCard: NSView {
   private var magicPreview: (any PageOverlay)?
   /// The hovered link's address (`PageLinkPreview`), under the report and Magic Previews.
   private var linkPreview: PageLinkPreview?
-  /// The title bar's colour over a page until its first load starts (`pageOverlays`' `!startedFirstLoad` fill), over the
+  /// The title bar's color over a page until its first load starts (`pageOverlays`' `!startedFirstLoad` fill), over the
   /// page view and under the comeback picture.
   private var prePaint: PrePaintCover?
   private var prePaintObservation: StateObservation?
@@ -183,7 +183,7 @@ final class PageCard: NSView {
   /// The other card in split screen, in this card's space, while the cards sit side by side (PaneCard's `neighbour`): the
   /// halo is cut out over it.
   private var haloAvoid: CGRect?
-  /// The toolbar band: the page's top colour over the page's top, with its faint divider (PaneCard's `ToolbarBandFill`).
+  /// The toolbar band: the page's top color over the page's top, with its faint divider (PaneCard's `ToolbarBandFill`).
   private let band = ToolbarBandFillView()
   private var bandHeight: CGFloat = 0
   private var bandObservation: StateObservation?
@@ -230,7 +230,7 @@ final class PageCard: NSView {
   private var contentRadius: CGFloat = 0
   /// How far the card is cut back behind a Peek.
   private var peekInset: CGFloat = 0
-  /// A swipe chain under way: the page waits under the landed page's colour (`PresentationCoverView`), over the page
+  /// A swipe chain under way: the page waits under the landed page's color (`PresentationCoverView`), over the page
   /// and what's drawn on it (each comes in under the cover, which never moves), under the band. Its corners are the
   /// card's (`placeCoverCorners`); on a New Page it shows New Page's backdrop (`coverBackdrop`).
   private let cover = PresentationCoverView()
@@ -512,7 +512,7 @@ final class PageCard: NSView {
   private func readCoverInputs() -> CoverInputs {
     let hold = app.presentationHold
     let fades = app.presentationRevealFades
-    // Only subscribe to `palette.background` while a presentation hold without its own cover colour is active.
+    // Only subscribe to `palette.background` while a presentation hold without its own cover color is active.
     let background: NSColor? = (hold != nil && hold?.cover == nil) ? app.palette.background : nil
     return CoverInputs(hold: hold, fades: fades, background: background)
   }
@@ -778,9 +778,9 @@ final class PageCard: NSView {
     topBeforePlace = nil
   }
 
-  /// PaneContent's `PresentationCover`: shown at once while a swipe chain holds the page, in the landed page's colour (its
+  /// PaneContent's `PresentationCover`: shown at once while a swipe chain holds the page, in the landed page's color (its
   /// background without one); it goes on a 0.12 s fade when the chain settles, at once for a click or key or with Reduce Motion.
-  /// The landed pane's own backdrop, plain or frosted, goes over that colour when it has one.
+  /// The landed pane's own backdrop, plain or frosted, goes over that color when it has one.
   private func updateCover() {
     let background = coverInputs.background
     let color = coverInputs.hold.map { hold -> NSColor in
@@ -833,7 +833,7 @@ final class PageCard: NSView {
   /// The cover's corners: the card's content corners at its bottom, and at its top too with no band over it (the band
   /// rounds its own). Set in the root's layout pass with the cover's frame: its background and what's in it take them, no mask.
   /// Two device pixels tighter than the card's curve: the page under it is rounded to the card's, and on the same curve
-  /// its soft edge showed through the cover's, a one-pixel fringe of the held page's colour.
+  /// its soft edge showed through the cover's, a one-pixel fringe of the held page's color.
   private func placeCoverCorners() {
     guard let layer = cover.layer else { return }
     let flipped = layer.contentsAreFlipped()
@@ -912,7 +912,7 @@ final class PageCard: NSView {
     super.viewDidChangeEffectiveAppearance()
     updateEdges()
     updateHalo()
-    // The cover's colour (the palette's, compared by equality) resolves again in the new appearance.
+    // The cover's color (the palette's, compared by equality) resolves again in the new appearance.
     updateCover()
   }
 
@@ -1785,7 +1785,7 @@ final class PoppedOutPlaceholder: NSView {
       iconSize = image.size
     }
     let size = CGSize(width: max(iconSize.width + 20, ls.width), height: iconSize.height + 20 + 5 + ls.height)
-    // The stack and each of its children centred on whole pixels.
+    // The stack and each of its children centered on whole pixels.
     let scale = window?.backingScaleFactor ?? 2
     func pixel(_ v: CGFloat) -> CGFloat { Pixel.round(v, scale: scale) }
     stack.frame = CGRect(x: pixel((bounds.width - size.width) / 2), y: pixel((bounds.height - size.height) / 2), width: size.width, height: size.height)
@@ -1799,7 +1799,7 @@ final class PoppedOutPlaceholder: NSView {
     guard let layer = stack.layer else { return }
     layer.removeAnimation(forKey: "dew.pulse")
     guard on, AnimationPolicy.app.enabled else { return }
-    // About its centre, whatever the layer's anchor.
+    // About its center, whatever the layer's anchor.
     let c = CGPoint(x: stack.bounds.width * (0.5 - layer.anchorPoint.x), y: stack.bounds.height * (0.5 - layer.anchorPoint.y))
     var grown = CATransform3DMakeTranslation(c.x, c.y, 0)
     grown = CATransform3DScale(grown, 1.02, 1.02, 1)

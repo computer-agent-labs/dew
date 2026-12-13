@@ -538,7 +538,7 @@ final class BrowserWindows {
   }
 
   /// The window showing `tab` (a mini-window, else the browser window whose pane shows it) is on screen: not
-  /// minimised, visible (not on another desktop, not covered), and the app not hidden (`TabRuntime.isOnScreen`).
+  /// minimized, visible (not on another desktop, not covered), and the app not hidden (`TabRuntime.isOnScreen`).
   func isOnScreen(_ tab: BrowserTab) -> Bool {
     guard !NSApp.isHidden else { return false }
     let window = services.miniWindows.window(for: tab.id)
@@ -781,7 +781,7 @@ extension BrowserWindows: TabRuntimeHost {
 
   /// Back to tab on a floating video, or another request to bring its page forward while it floats
   /// (`TabRuntimeHost.bringPageForward`): the window showing `tab` (already switched to it)
-  /// comes forward with Dew, as a click in it would bring it: out of the Dock if it was minimised. A page in a mini-window
+  /// comes forward with Dew, as a click in it would bring it: out of the Dock if it was minimized. A page in a mini-window
   /// brings that forward. Not while Dew keeps itself from activating (dev instances, background runs, `dew` commands). On
   /// another desktop, macOS goes there or not as its Desktop & Dock setting says.
   func bringPageForward(_ tab: BrowserTab) {

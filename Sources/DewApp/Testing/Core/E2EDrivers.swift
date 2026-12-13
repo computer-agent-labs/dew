@@ -7,7 +7,7 @@ import DewCore
 // MARK: - Hooks the app implements for UI-level E2E
 //
 // The UI-level suites drive the REAL app with synthetic NSEvents; these hooks only expose model snapshots and
-// geometry so tests know where to click and what to assert. Register once at launch (cheap, no behaviour change):
+// geometry so tests know where to click and what to assert. Register once at launch (cheap, no behavior change):
 //
 //   E2EDrivers.shell = appState          // the shell  (AppState conforms to E2EShellDriving)
 //   E2EDrivers.commands = commandCenter  // the command bar (conforms to E2ECommandDriving)

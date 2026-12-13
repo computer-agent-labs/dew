@@ -49,7 +49,7 @@ struct PairShown: Equatable {
     static func == (a: PageRef, b: PageRef) -> Bool { a.page === b.page }
   }
   var title: String
-  /// The pair is in the window's panes, the split screen open (the side page's title at full colour).
+  /// The pair is in the window's panes, the split screen open (the side page's title at full color).
   var shownInPanes = false
   /// …and the side pane has the keyboard (its rename nudge).
   var inFront = false
@@ -118,7 +118,7 @@ struct PairShown: Equatable {
 }
 
 extension TabRow {
-  /// The tile colour of `half` (`PairTile` / `TabRow.pairTileAccent`): the faint neutral tile, or the half in front's
+  /// The tile color of `half` (`PairTile` / `TabRow.pairTileAccent`): the faint neutral tile, or the half in front's
   /// accent on a lit row.
   static func pairTileColor(_ half: PairShown.Half, pair: PairShown, accent: NSColor, accentAlt: NSColor,
                             magic: Bool, neutralPage: NSColor?) -> NSColor {
@@ -193,7 +193,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
   /// The buttons' order as the pointer came onto the half (`TabRow.orderPinned`).
   private var orderPinned: (page: UUID, pinned: Bool)?
 
-  /// The row's colours and hover as it lays the half out.
+  /// The row's colors and hover as it lays the half out.
   struct Look: Equatable {
     var accentAlt = NSColor.clear
     var hovering = false
@@ -269,7 +269,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     needsLayout = true
   }
 
-  /// Hover and colours from the row's layout.
+  /// Hover and colors from the row's layout.
   func take(_ look: Look) {
     let hoverChanged = look.hovering != self.look.hovering
     guard look != self.look else { return }
@@ -364,7 +364,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     }
     shareButton?.setAccessibilityLabel(shown.sharing ? ScreenSharePicker.stopTitle : ScreenSharePicker.shareInsteadTitle)
     if !(doneButton.map { !$0.isHidden } ?? false) { hoveringDone = false }
-    // The icon 10 pt in (`.padding(.leading, PairTile.gap / 2 + 8)`), centred on whole pixels.
+    // The icon 10 pt in (`.padding(.leading, PairTile.gap / 2 + 8)`), centered on whole pixels.
     let scale = window?.backingScaleFactor ?? 2
     let iconX: CGFloat = PairTile.gap / 2 + 8
     let faviconSide = RowSize.favicon

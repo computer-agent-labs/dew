@@ -244,7 +244,7 @@ public extension IntroTiming {
   }
 
   /// How much of "Dew" shows beside the mark (0 the mark alone, 1 the whole name), smoothly as it types: what keeps the
-  /// pair centred.
+  /// pair centered.
   func dewTyped(at t: Double) -> Double {
     guard dewType >= 0 else { return 1 }
     return IntroEase.bezier(0.4, 0, 0.2, 1, IntroEase.progress(t, dewType, 2 * dewPerChar + charFade))
@@ -282,7 +282,7 @@ public extension IntroTiming {
   /// Dark: the card's frost, ahead of its tint (`glassBlurLeadDark`).
   func frost(at tr: Double) -> Double { glass(at: tr + glassBlurLeadDark) }
 
-  /// The words' ink at ripple time `tr`: white (0) → the card's text colour (1).
+  /// The words' ink at ripple time `tr`: white (0) → the card's text color (1).
   func ink(at tr: Double) -> Double {
     if inkStartT >= 0 { return IntroEase.bezier(0.4, 0, 0.2, 1, IntroEase.progress(tr, inkStartT, inkDurT)) }
     return IntroEase.easeInOutCubic(IntroEase.progress(glass(at: tr), inkFrom, max(0.01, inkTo - inkFrom)))
@@ -296,7 +296,7 @@ public extension IntroTiming {
     return inkWipeStart + Double(line) * inkWipeLineStep + Double(place) * inkWipeStagger
   }
 
-  /// Glyph `i`'s ink at ripple time `tr` (light): white (0) → the text colour (1); the whole word's ink without a wipe.
+  /// Glyph `i`'s ink at ripple time `tr` (light): white (0) → the text color (1); the whole word's ink without a wipe.
   func inkGlyph(_ i: Int, at tr: Double) -> Double {
     guard inkWipeStart >= 0 else { return ink(at: tr) }
     let p = IntroEase.progress(tr, inkGlyphStart(i), inkWipeDur)
@@ -400,7 +400,7 @@ public struct IntroFrame: Equatable, Sendable {
   /// The card's own glass, and dark's frost ahead of it.
   public var glass: Double
   public var frost: Double
-  /// The words' ink, white (0) → the card's text colour (1); nil: the text colour.
+  /// The words' ink, white (0) → the card's text color (1); nil: the text color.
   public var ink: Double?
   /// The ripple's sheet (and its darkening).
   public var sheet: Double

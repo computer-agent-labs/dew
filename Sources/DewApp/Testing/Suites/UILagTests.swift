@@ -8,9 +8,9 @@ private final class Seen { var downs = 0; var ups = 0 }
 
 private enum Expected {
   case rgb([Double])
-  /// The root's colour as the page itself draws it in sRGB, read back from a 1 px canvas.
+  /// The root's color as the page itself draws it in sRGB, read back from a 1 px canvas.
   case drawn
-  /// The default canvas for the root's used color-scheme: the CSS system colour Canvas as the page resolves it.
+  /// The default canvas for the root's used color-scheme: the CSS system color Canvas as the page resolves it.
   case defaultCanvas
 }
 
@@ -605,7 +605,7 @@ extension UISuites {
         await E2EInput.press(.escape, in: key())
         try await ctx.waitUntil("Esc cancels the new workspace", timeout: 3) { !app.library.workspaces.contains(ws) }
         await ctx.sleep(0.5)
-        ctx.expect(system.env.modals.modal == nil, "no Lazy Search for a cancelled workspace")
+        ctx.expect(system.env.modals.modal == nil, "no Lazy Search for a canceled workspace")
       }
       try await ctx.step("renaming a workspace already in use opens nothing") {
         app.actions.goToWorkspace(created)
@@ -623,20 +623,20 @@ extension UISuites {
       }
     }
 
-    // Follow-up to the test above: what shows where a dark busy page grows is its own colour
+    // Follow-up to the test above: what shows where a dark busy page grows is its own color
     // (`darkBusyPageGrows`, below).
-    s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own colour, never white (25 rounds)",
+    s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own color, never white (25 rounds)",
            timeout: 300, requires: shell.union([.foreground, .realEngine, .captures])) { ctx in
       // 50 growths: the base build showed white in about 2 in 100 (window images of in-process-GPU runs on a real
-      // Mac, 2026-10-27, before this moved to the window stream). The colour behind the page, what the strip shows, is checked directly in the specs below; 150 growths is
+      // Mac, 2026-10-27, before this moved to the window stream). The color behind the page, what the strip shows, is checked directly in the specs below; 150 growths is
       // `lag-soak`, run by name.
       try await Self.darkBusyPageGrows(ctx, rounds: 25)
     }
 
-    // The colour behind the page (what the strip shows until Chromium paints it) is the page's canvas: the root's
-    // background, else body's (CSS propagates it), over the default canvas; modern colour spaces in sRGB; and the default
+    // The color behind the page (what the strip shows until Chromium paints it) is the page's canvas: the root's
+    // background, else body's (CSS propagates it), over the default canvas; modern color spaces in sRGB; and the default
     // again on a page that reports none (about:blank), not the previous page's.
-    s.test("lag: behind the page is its canvas colour (root over body, translucent, oklch, display-p3, a dark color-scheme), the default after about:blank",
+    s.test("lag: behind the page is its canvas color (root over body, translucent, oklch, display-p3, a dark color-scheme), the default after about:blank",
            timeout: 90, requires: shell.union([.realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let (page, b) = try await LagPage.painted(ctx, d, w, "Canvas", "rgb(28, 28, 32)")
@@ -657,7 +657,7 @@ extension UISuites {
         ("a root with only a background image, a black body", "background: linear-gradient(transparent, transparent)",
          "background: black", .defaultCanvas),
         // Page rules reaching every element but body with !important (`*`, `html > :not(body)`, `div`) don't change what the
-        // canvas is (a rule turning body white would: CSS gives the canvas body's colour then).
+        // canvas is (a rule turning body white would: CSS gives the canvas body's color then).
         ("a dark color-scheme under hostile page CSS", "color-scheme: dark only; background: transparent", "background: transparent",
          .rgb([18, 18, 18])),
       ]
@@ -670,7 +670,7 @@ extension UISuites {
       @MainActor func close(_ v: [Double]?, _ expected: [Double]) -> Bool { v.map { zip($0, expected).allSatisfy { abs($0 - $1) <= 3 } } ?? false }
       var wrong: [String] = []
       for (what, root, body, given) in cases {
-        // From a known other colour each time: a case whose colour never arrives can't pass on the previous one's.
+        // From a known other color each time: a case whose color never arrives can't pass on the previous one's.
         try await style("background: rgb(200, 0, 0)", "background: transparent")
         _ = await ctx.poll(timeout: 3) { close(backing(), [200, 0, 0]) }
         let hostile = what.contains("hostile")
@@ -693,8 +693,8 @@ extension UISuites {
         if !ok { wrong.append("\(what): \(describe(backing())), expected \(describe(expected.count == 3 ? expected : nil))") }
         if hostile { _ = try await ctx.js(b, "(document.getElementById('hostile')?.remove(), true)") }
       }
-      ctx.expect(wrong.isEmpty, "behind the page is the page's canvas colour", wrong.joined(separator: "; "))
-      // Dark again, then a page that reports no colour: the default (white), not the dark page's.
+      ctx.expect(wrong.isEmpty, "behind the page is the page's canvas color", wrong.joined(separator: "; "))
+      // Dark again, then a page that reports no color: the default (white), not the dark page's.
       _ = try await ctx.js(b, "(document.documentElement.setAttribute('style', 'background: rgb(28, 28, 32)'), true)")
       _ = await ctx.poll(timeout: 3) { backing().map { $0.allSatisfy { $0 < 60 } } ?? false }
       b.load(URL(string: "about:blank")!)
@@ -702,10 +702,10 @@ extension UISuites {
       ctx.expect(reset, "after about:blank, behind the page is the default again", describe(backing()))
     }
 
-    // A page back from the back-forward cache reports its colour on `pageshow`, which can reach the engine ahead of the
-    // load start it comes with; the observer only reports again on a change. The colour behind it must stay its own
+    // A page back from the back-forward cache reports its color on `pageshow`, which can reach the engine ahead of the
+    // load start it comes with; the observer only reports again on a change. The color behind it must stay its own
     // (the engine cleared it 1.2 s after the load as a page that never reported).
-    s.test("lag: a dark page back from the back-forward cache keeps its colour behind it", timeout: 90,
+    s.test("lag: a dark page back from the back-forward cache keeps its color behind it", timeout: 90,
            requires: shell.union([.realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let dark = try ctx.fixture("/bfcache", ["color": "202024"]), light = try ctx.fixture("/bfcache", ["color": "f0f0f0"])
@@ -719,9 +719,9 @@ extension UISuites {
       }
       @MainActor func describe(_ v: [Double]?) -> String { v.map { String(format: "rgb(%.0f, %.0f, %.0f)", $0[0], $0[1], $0[2]) } ?? "none" }
       @MainActor func near(_ expected: [Double]) -> Bool { backing().map { zip($0, expected).allSatisfy { abs($0 - $1) <= 3 } } ?? false }
-      try await ctx.waitUntil("behind the dark page, its colour", timeout: 6) { near([32, 32, 36]) }
+      try await ctx.waitUntil("behind the dark page, its color", timeout: 6) { near([32, 32, 36]) }
       b.load(light)
-      try await ctx.waitUntil("behind the light page, its colour", timeout: 10) { near([240, 240, 240]) }
+      try await ctx.waitUntil("behind the light page, its color", timeout: 10) { near([240, 240, 240]) }
       await ctx.sleep(1.5)
       b.goBack()
       let restored = (try? await ctx.waitForJS(b, "window.__persisted === true", timeout: 10)) != nil
@@ -730,13 +730,13 @@ extension UISuites {
       ctx.log("back: behind the page \(describe(backing()))")
       await ctx.sleep(2)
       ctx.log("2 s later: behind the page \(describe(backing()))")
-      ctx.expect(back && near([32, 32, 36]), "2 s after Back, behind the page is still the dark page's colour", describe(backing()))
+      ctx.expect(back && near([32, 32, 36]), "2 s after Back, behind the page is still the dark page's color", describe(backing()))
     }
 
     // In an SVG (XML) document, `document.createElement` makes an element with no style and no canvas,
-    // and the canvas probe threw: the colour observer never started and the page reported nothing. An SVG page as the
-    // main page reports its colours (the page's own background, the theme's source) and its colour is behind it.
-    s.test("lag: an SVG document as the page reports its colours, and its colour is behind it", timeout: 60,
+    // and the canvas probe threw: the color observer never started and the page reported nothing. An SVG page as the
+    // main page reports its colors (the page's own background, the theme's source) and its color is behind it.
+    s.test("lag: an SVG document as the page reports its colors, and its color is behind it", timeout: 60,
            requires: shell.union([.realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let t = try await ctx.workspace(d, "SVG page", tree: [("s", [])], urls: [try ctx.fixture("/theme/dark.svg")])
@@ -747,14 +747,14 @@ extension UISuites {
       @MainActor func near(_ c: RGBA?) -> Bool { c.map { abs($0.r * 255 - 30) < 3 && abs($0.g * 255 - 30) < 3 && abs($0.b * 255 - 34) < 3 } ?? false }
       let reported = await ctx.poll(timeout: 8) { near(b.state.pageBackgroundColor) }
       ctx.log("reported background \(b.state.pageBackgroundColor.map { String(format: "rgb(%.0f, %.0f, %.0f)", $0.r * 255, $0.g * 255, $0.b * 255) } ?? "none")")
-      ctx.expect(reported, "the SVG page reports its background (the colour observer runs there)")
-      ctx.expect(near(tab.liveState.pageBackgroundColor), "the page's colours reach the theme (its live state)")
+      ctx.expect(reported, "the SVG page reports its background (the color observer runs there)")
+      ctx.expect(near(tab.liveState.pageBackgroundColor), "the page's colors reach the theme (its live state)")
       let page = b.view
       let behind = await ctx.poll(timeout: 3) {
         guard let cg = page.layer?.backgroundColor, let c = NSColor(cgColor: cg)?.usingColorSpace(.sRGB) else { return false }
         return abs(c.redComponent * 255 - 30) < 3 && abs(c.greenComponent * 255 - 30) < 3 && abs(c.blueComponent * 255 - 34) < 3
       }
-      ctx.expect(behind, "behind the SVG page is its colour")
+      ctx.expect(behind, "behind the SVG page is its color")
     }
 
     // Check rendered pixels too. A view that covers the card can still show a white strip or crop a
@@ -1124,13 +1124,13 @@ enum LagStats {
 }
 
 /// The 150-growth soak of `ui/lag: where a dark busy page grows…` (75 rounds), run only when named (`lag-soak`): for PRs
-/// that touch page resizing or the colour behind the page. A build without the fix failed it with about 95 % odds (window
+/// that touch page resizing or the color behind the page. A build without the fix failed it with about 95 % odds (window
 /// images of in-process-GPU runs, before this moved to the window stream); the routine spec takes 25 rounds of the same body.
 final class UILagSoakSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("lag-soak", explicitOnly: true) { s in
       s.summary = "A dark busy page grown 150 times (sidebar hiding, focus mode on): never a white frame where it grows (soak)."
-      s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own colour, never white (75 rounds)",
+      s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own color, never white (75 rounds)",
              timeout: 720, requires: [.shellDriver, .fixtures, .foreground, .realEngine, .captures]) { ctx in
         try await UISuites.darkBusyPageGrows(ctx, rounds: 75)
       }
@@ -1142,7 +1142,7 @@ extension UISuites {
   /// Follow-up to the page-resize lag tests: growing, the page is resized once at the start and Chromium
   /// paints the strip it grows by a frame or two later; about 1 run in 15 on a large profile showed one white frame
   /// there. On a dark page (kept busy, so its paints come late), what shows in that strip before the page paints it is
-  /// the page's own colour. `rounds` of growing each way: 25 in the routine spec, 75 in `lag-soak`.
+  /// the page's own color. `rounds` of growing each way: 25 in the routine spec, 75 in `lag-soak`.
   /// On screen as ScreenCaptureKit's window stream has it (the page's own pixels, in its GPU process): a window image has
   /// the window as of its last commit, and the AppKit app grows the card on Core Animation from one commit.
   @MainActor static func darkBusyPageGrows(_ ctx: E2EContext, rounds: Int) async throws {
@@ -1207,7 +1207,7 @@ extension UISuites {
     ctx.log("\(events) growths (\(sampled) sampled, \(frames) frames on screen): light frames in \(total) — "
             + grows.map { "\($0.0) \(light[$0.0] ?? 0)" }.joined(separator: ", ") + (seen.isEmpty ? "" : "; " + seen.joined(separator: "; ")))
     ctx.expect(sampled == events, "every growth's strip was sampled on screen", "\(sampled) of \(events)")
-    ctx.expect(total == 0, "where the page grows it shows its own dark colour on every frame, never white", seen.joined(separator: "; "))
+    ctx.expect(total == 0, "where the page grows it shows its own dark color on every frame, never white", seen.joined(separator: "; "))
   }
 }
 

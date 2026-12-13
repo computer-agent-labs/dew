@@ -848,7 +848,7 @@ extension UISuites {
         if let root = w.contentView?.superview { walk(root) }
         return found
       }
-      // Whether VoiceOver can reach the button: what the window's accessibility hit test finds under the light's centre
+      // Whether VoiceOver can reach the button: what the window's accessibility hit test finds under the light's center
       // (as VoiceOver does), followed up its parents. The button's own AX element can be a child or cell of the view,
       // so a walk down the tree comparing objects missed it on the test Mac.
       @MainActor func inAccessibilityTree(_ button: NSButton) -> Bool {
@@ -981,7 +981,7 @@ extension UISuites {
       ctx.expect(buttons.allSatisfy { !$0.isEnabled }, "after the key change the hidden buttons are still off")
 
       // Window ▸ Zoom behind the command bar: the menu item is on, and it zooms.
-      ctx.expect(zoomItemEnabled() == true, "behind the command bar the Window menu's Zoom item is on (not greyed out)")
+      ctx.expect(zoomItemEnabled() == true, "behind the command bar the Window menu's Zoom item is on (not grayed out)")
       let zoomed = await zoomChanges()
       ctx.expect(zoomed, "behind the command bar Window ▸ Zoom still zooms the window")
       if zoomed {

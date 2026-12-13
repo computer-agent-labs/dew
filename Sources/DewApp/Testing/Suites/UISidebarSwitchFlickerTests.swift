@@ -33,7 +33,7 @@ extension UISuites {
       // A and B have pinned pages (3 and 2), N has none, S has 2 and a page in Side. Every page has a title of its own, so
       // a row that shows another page's title for a frame is seen; A's page in front is its first pinned page, B's, N's
       // and S's a page further down, so the row of the page in front is another row after each switch. The pages in
-      // front have colours of their own (green, blue, red), so Magic's frame takes another colour at each switch.
+      // front have colors of their own (green, blue, red), so Magic's frame takes another color at each switch.
       @MainActor func urls(_ tag: String, _ count: Int, front: String, at: Int) throws -> [URL] {
         try (0..<count).map { try ctx.fixture($0 == at ? front : "/tab", $0 == at ? [:] : ["n": "\(tag)\($0 + 1)"]) }
       }
@@ -135,7 +135,7 @@ extension UISuites {
         }
       }
 
-      // Dark, and Magic (the default theme: the frame takes the colours of the page in front, here in the same frame
+      // Dark, and Magic (the default theme: the frame takes the colors of the page in front, here in the same frame
       // as the rows), into a workspace with pinned pages and one with a Side section.
       for (label, setting) in [("dark", ColorSchemeSetting.dark), ("magic", .magic)] {
         app.colorScheme = setting
@@ -163,7 +163,7 @@ extension UISuites {
 
     // Pinned pages not loaded (after a relaunch, or released for memory) draw the icon the app keeps for them, not the
     // engine's. After a long session the app has looked up many more icons than it keeps in memory: a switch still
-    // draws each pinned page's icon from its first changed frame, not the grey placeholder first while it's read again.
+    // draws each pinned page's icon from its first changed frame, not the gray placeholder first while it's read again.
     s.test("sidebar: switching workspaces draws the icons of pinned pages not loaded from the first changed frame, after many icons since",
            timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
       guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording: the switch can't be recorded") }
@@ -175,7 +175,7 @@ extension UISuites {
       ctx.onCleanup { app.colorScheme = scheme }
       let film = SwitchFilm(ctx, w, app)
 
-      // Each page its own icon (the fixture's `/tab?n=` colours it by n). A and B pin their first three pages; the page
+      // Each page its own icon (the fixture's `/tab?n=` colors it by n). A and B pin their first three pages; the page
       // in front of each is further down, so the pinned pages stay unloaded.
       @MainActor func urls(_ base: Int, _ count: Int) throws -> [URL] { try (0..<count).map { try ctx.fixture("/tab", ["n": "\(base + $0)"]) } }
       let a = try await ctx.workspace(d, "Icons A", tree: (1...6).map { ("ia\($0)", []) }, urls: try urls(9100, 6))

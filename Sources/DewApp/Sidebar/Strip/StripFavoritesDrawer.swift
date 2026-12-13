@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The strip's "+N" tile: the well's last place when more favorites than fit ("Favorite rows", `FavoriteStripFit`),
-/// as wide as a tile there (30 × 22, r6), its count in the label's quieter colour; hovered, the tiles' highlight, and lit
+/// as wide as a tile there (30 × 22, r6), its count in the label's quieter color; hovered, the tiles' highlight, and lit
 /// while its drawer is open. A click opens the rest in `StripFavoritesDrawer`, or closes it.
 @MainActor
 final class StripMoreFavoritesTile: NSView {

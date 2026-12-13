@@ -71,7 +71,7 @@ extension OnboardingSystem {
     if model.page != .importData, colorScheme == .custom {
       let theme = customTheme
       spec.customTheme = theme
-      // The lit workspace in the theme's accent (none when its main colour is near grey: the example's rose stays).
+      // The lit workspace in the theme's accent (none when its main color is near gray: the example's rose stays).
       if let light = theme.accent(dark: false), let dark = theme.accent(dark: true) {
         spec.accent = SetupPreviewColor(red: light.r, green: light.g, blue: light.b, opacity: light.a).opacity(0.45)
         spec.accentDark = SetupPreviewColor(red: dark.r, green: dark.g, blue: dark.b, opacity: dark.a).opacity(0.45)
@@ -892,7 +892,7 @@ private final class SetupImportProfiles: SetupBox {
   }
 }
 
-/// One profile (`ImportProfilesColumn.profileRow`): its person symbol (16 pt medium grey, 18 wide), 9 pt, its name (13 pt
+/// One profile (`ImportProfilesColumn.profileRow`): its person symbol (16 pt medium gray, 18 wide), 9 pt, its name (13 pt
 /// semibold, one line, cut in the middle), then the tick in a 14 pt box 2 pt in; 10 pt in either side, 44 pt high, a
 /// hairline under it (primary at 6 %, 37 pt in) unless it's the last. Dimmed to 55 % while it's off. A `.dewPlain` button.
 @MainActor
@@ -1227,8 +1227,8 @@ private final class SetupImportList: SetupBox {
 }
 
 /// One kind in What comes over (`ImportWhatColumn.row`): a disc where the row has its badge in the picture (green once it
-/// landed), a plain outline symbol otherwise (14 pt medium grey, 18 wide); 9 pt; its name (12.5 pt semibold) with Dew's
-/// word after an arrow (9 pt bold, tertiary), or, done, Dew's word alone; then its count (11.5 pt, even digits, grey) and
+/// landed), a plain outline symbol otherwise (14 pt medium gray, 18 wide); 9 pt; its name (12.5 pt semibold) with Dew's
+/// word after an arrow (9 pt bold, tertiary), or, done, Dew's word alone; then its count (11.5 pt, even digits, gray) and
 /// the tick (or the spinner, or a green check) in a 14 pt box; done, what happened instead. Dimmed to 55 % unless it's on
 /// (done: unless it landed). A plain button: it takes clicks only while the kinds can be picked.
 @MainActor
@@ -1388,7 +1388,7 @@ private final class PickAppsColumn: SetupPageColumn {
   }
 }
 
-/// The apps' tiles (a 4 × 70 pt grid, 10 apart), then 16 pt down how many are picked (12 pt grey, full width).
+/// The apps' tiles (a 4 × 70 pt grid, 10 apart), then 16 pt down how many are picked (12 pt gray, full width).
 @MainActor
 private final class SetupAppsGrid: SetupBox {
   private var tiles: [SetupAppTile] = []
@@ -1427,7 +1427,7 @@ private final class SetupAppsGrid: SetupBox {
 
   override func layout() {
     super.layout()
-    // The grid's four fixed columns, centred.
+    // The grid's four fixed columns, centered.
     let gridWidth: CGFloat = 4 * 70 + 3 * 10
     let x0 = (bounds.width - gridWidth) / 2
     for (k, tile) in tiles.enumerated() {
@@ -1561,7 +1561,7 @@ private final class SetupPickCopy: NSView {
     move(chipShadow, CGRect(x: -reach, y: -reach, width: size.width + 2 * reach, height: size.height + 2 * reach))
     move(chipLight, local)
     show(chip, filled)
-    // The logo: on the tile's plate above the name, or centred in the place at the preview's size.
+    // The logo: on the tile's plate above the name, or centered in the place at the preview's size.
     let ns = SetupText.size(nameLabel)
     let icon: CGFloat = filled ? 18 * s : 18
     let center: CGPoint
@@ -1722,7 +1722,7 @@ private final class SetupAppTile: SetupButton {
 
 /// Pick your look (SetupPages.swift's `LookColumn`): Magic, Light, Dark and System as 150 × 125 tiles, two by two 10 apart,
 /// each the app small in that look (`SetupLookThumbnail`, without the page's tint), its name (13.5 pt semibold), the
-/// tick (16 pt) when it's the one, and what it means (11 pt grey). Picking one sets the colour scheme at once.
+/// tick (16 pt) when it's the one, and what it means (11 pt gray). Picking one sets the color scheme at once.
 @MainActor
 private final class LookColumn: SetupPageColumn {
   private var tiles: [SetupLookTile] = []
@@ -1998,7 +1998,7 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
     box.frame = CGRect(x: 0, y: 0, width: bounds.width, height: boxH)
     tick.frame = CGRect(x: 0, y: boxH + 14, width: bounds.width, height: tickH)
     if let callout { callout.frame = CGRect(x: 0, y: boxH + 14 + tickH + 14, width: bounds.width, height: calloutH) }
-    // The row (22 apart), centred in the box: [the current browser] → [Dew].
+    // The row (22 apart), centered in the box: [the current browser] → [Dew].
     let nameH = SetupText.size(dewName).height
     let colH = 80 + 8 + nameH
     let currentW = current.map { max(80, SetupText.size($0.name).width) } ?? 0
@@ -2029,7 +2029,7 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
       // The green check at the icon's bottom right, 4 pt out.
       let config = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular).applying(NSImage.SymbolConfiguration(paletteColors: [.white, .systemGreen]))
       if let symbol = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
-        // Two colours (a palette), so drawn here at its own size; shown 1:1 on whole pixels (`Raster.size`, `Pixel.origin`).
+        // Two colors (a palette), so drawn here at its own size; shown 1:1 on whole pixels (`Raster.size`, `Pixel.origin`).
         check.contents = Raster.draw(size: symbol.size, scale: scale, appearance: effectiveAppearance) {
           symbol.draw(in: CGRect(origin: .zero, size: symbol.size))
         }
@@ -2231,7 +2231,7 @@ private final class SetupWelcomeTitle: SetupDecor {
 }
 
 /// "Set Up with Dew" (`WelcomeColumn`, `offersSetup`): the 18 pt tick at the top, 9 pt, then the command's name
-/// (13 pt) and 2 pt under it "Sets up Dew from your import" (12 pt grey, wrapping: Dew Agent starts on its own on landing
+/// (13 pt) and 2 pt under it "Sets up Dew from your import" (12 pt gray, wrapping: Dew Agent starts on its own on landing
 /// after an import). It shows the pointing hand; VoiceOver hears On or Off.
 @MainActor
 private final class SetupDewAgentTick: SetupButton {

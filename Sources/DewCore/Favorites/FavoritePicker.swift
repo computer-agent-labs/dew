@@ -28,7 +28,7 @@ public struct FavoritePickerSection: Identifiable, Hashable, Sendable {
 public enum FavoritePicker {
   /// One row of tiles.
   public static let mostVisitedLimit = 6
-  /// The picker's height (header + scrolling grid), for centring it.
+  /// The picker's height (header + scrolling grid), for centering it.
   public static let modalHeight: CGFloat = 620
 
   /// How many of the user's sites typing searches (the picker computes them once, when it opens).

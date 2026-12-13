@@ -77,7 +77,7 @@ extension UISuites {
         if case .solid(let c)? = tab.liveState.toolbarAppearance { return c.r < 0.2 && c.g < 0.2 && c.b < 0.25 }
         return false
       }
-      try await ctx.waitUntil("the band takes the page's header colour", timeout: 10) { bandIsHeader() }
+      try await ctx.waitUntil("the band takes the page's header color", timeout: 10) { bandIsHeader() }
       let band = tab.liveState.toolbarAppearance
       let point = middle(of: b)
       _ = try await ctx.js(b, "stickFor(100000)")
@@ -89,7 +89,7 @@ extension UISuites {
       ctx.metric("trouble.not_responding_card_after", Date().timeIntervalSince(stuckAt) * 1000)
       await ctx.sleep(0.4)
       await captureBoth(ctx, app, w, "not-responding")
-      ctx.expect(tab.liveState.toolbarAppearance == band, "the band keeps the page's colour, never the frost's",
+      ctx.expect(tab.liveState.toolbarAppearance == band, "the band keeps the page's color, never the frost's",
                  "\(String(describing: band)) → \(String(describing: tab.liveState.toolbarAppearance))")
 
       try await clickCard(ctx, w, "wait", tree["stuck"])
@@ -363,12 +363,12 @@ extension UISuites {
       try await ctx.waitUntil("a picture of the page", timeout: 10) { b.lastPicture?.url?.path == stuck.path }
       // The band takes the page's dark header (#24292f) from a top-colour capture, which can come after the picture: the
       // band before it is the previous page's.
-      try await ctx.waitUntil("the band takes the page's header colour", timeout: 10) {
+      try await ctx.waitUntil("the band takes the page's header color", timeout: 10) {
         if case .solid(let c)? = tab.liveState.toolbarAppearance { return c.r < 0.2 && c.g < 0.2 && c.b < 0.25 }
         return false
       }
       let band = tab.liveState.toolbarAppearance
-      // The picture's cost: made off the main thread from the top colour's own captures (no capture of its own).
+      // The picture's cost: made off the main thread from the top color's own captures (no capture of its own).
       let stats = DewEngineBootstrap.diagnostics(b)
       @MainActor func stat(_ key: String) -> Double { (stats[key] as? NSNumber)?.doubleValue ?? -1 }
       let captures = max(1, stat("topColorSampleCount"))
@@ -383,7 +383,7 @@ extension UISuites {
       try await ctx.waitUntil("the crash card shows", timeout: 10) { tab.liveState.trouble == .crashed(again: false) }
       ctx.expect(tab.liveState.troublePicture != nil, "with the page's last picture behind the frost")
       ctx.expect(d.e2eBrowser(tabID: tree["crash"]) === b, "not recreated")
-      ctx.expect(tab.liveState.toolbarAppearance == band, "the band keeps the page's colour",
+      ctx.expect(tab.liveState.toolbarAppearance == band, "the band keeps the page's color",
                  "\(String(describing: band)) → \(String(describing: tab.liveState.toolbarAppearance))")
       await ctx.sleep(0.4)
       await captureBoth(ctx, app, w, "crashed")

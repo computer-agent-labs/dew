@@ -31,7 +31,7 @@ enum AgentClickNoRaise {
     }
   }
 
-  /// After it was handled: the ordering AppKit put off until the release is cancelled.
+  /// After it was handled: the ordering AppKit put off until the release is canceled.
   @MainActor static func pressHandled() { NSApp.preventWindowOrdering() }
 
   private static func delayOrdering(of cls: AnyClass) {

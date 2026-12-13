@@ -36,7 +36,7 @@ final class StateObservation {
 
   /// Observes `value` and runs `changed` only when it's different from what it was the last time (`.onChange(of:)`):
   /// an observation fires on every write of what it read, a write of the same value too (a page re-measuring the same
-  /// colours or title while it runs), and each fire otherwise laid its view out again.
+  /// colors or title while it runs), and each fire otherwise laid its view out again.
   ///
   /// The tracked reading inside `withObservationTracking` is captured once per init / fire and reused for equality
   /// comparison (avoiding a 2nd `value()` call on init and on every fire).
@@ -139,7 +139,7 @@ final class StateObservation {
 
   /// Tests only (`UIRowWakeTests.swift`): a change reached it and its `changed` waits for the update flush.
   var pendingForTesting: Bool { pending && !cancelled }
-  /// Tests only: not cancelled (it still runs on the next change).
+  /// Tests only: not canceled (it still runs on the next change).
   var liveForTesting: Bool { !cancelled }
 
   private func track() {

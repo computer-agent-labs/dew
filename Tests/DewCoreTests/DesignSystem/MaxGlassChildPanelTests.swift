@@ -116,7 +116,7 @@ final class MaxGlassChildPanelTests: XCTestCase {
   }
 
   /// The rim view (`MaxGlassRimView`, over the tooltips', hover card's and folder peek's glass): one device pixel on the
-  /// shape's edge at full strength, the line's colour, nothing inside it. Out of a window it draws for a 2× screen.
+  /// shape's edge at full strength, the line's color, nothing inside it. Out of a window it draws for a 2× screen.
   func testTheRimIsOneDevicePixelOnTheEdge() throws {
     try XCTSkipUnless(MaxGlassRimView.drawsNow, "not our own glass here")
     let scale = 2

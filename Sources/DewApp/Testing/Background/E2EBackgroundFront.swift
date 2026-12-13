@@ -12,7 +12,7 @@ import AppKit
 /// Finder itself (as the `ui click` specs' `ActivationWatch.putBehind`), once:
 /// - only while Dew is the active app (the notice can come after another app took the front back: nothing to give);
 /// - the Finder activated from Dew while Dew holds the front (`yieldActivation`), which macOS's cooperative activation
-///   honours only then, so it never takes the front from a foreground run that has it;
+///   honors only then, so it never takes the front from a foreground run that has it;
 /// - still active 0.5 s later (no Finder, or it's relaunching): one plain deactivate;
 /// - still active after that: left as it is, logged, and each test it covers says so (`E2EEnvironment`'s active time);
 /// - a new activation within 1.5 s of the last hand-back starts nothing (no loop with macOS handing it straight back).

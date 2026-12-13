@@ -16,7 +16,7 @@ public enum LazySearchDeleteKey: Equatable, Sendable {
   ///   - shift: ⇧ held with ⌘.
   ///   - caret: where the selection starts, in UTF-16 units.
   ///   - selectionLength: how much is selected.
-  ///   - completionRemainderSelected: the selection is only the grey completion's rest after what was typed, which
+  ///   - completionRemainderSelected: the selection is only the gray completion's rest after what was typed, which
   ///     the field selected itself: not a selection of the person's, so the caret counts as at its start.
   public static func target(option: Bool, shift: Bool = false, caret: Int, selectionLength: Int,
                             completionRemainderSelected: Bool = false) -> LazySearchDeleteKey {

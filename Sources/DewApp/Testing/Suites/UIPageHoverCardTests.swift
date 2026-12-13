@@ -78,7 +78,7 @@ extension UISuites {
           ctx.expect(abs(layout.card.midY - pill.midY) <= 1, "\(label): halfway down its row", "card \(layout.card) pill \(pill)")
         } else {
           ctx.expect(abs(layout.card.maxY - pill.maxY) <= 1 || layout.card.minY <= screen.minY + PageHoverCardMetrics.screenMargin + 1,
-                     "\(label): no room to centre it, so its top is level with the row's", "card \(layout.card) pill \(pill)")
+                     "\(label): no room to center it, so its top is level with the row's", "card \(layout.card) pill \(pill)")
         }
       }
       @MainActor func save(_ name: String, around row: NSRect) {

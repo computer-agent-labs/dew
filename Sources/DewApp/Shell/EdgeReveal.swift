@@ -8,7 +8,7 @@ import DewCore
 /// Sidebar: pointer within 1 pt of the left edge → reveal after it rests 50 ms (re-armed on every move) or 0.5 s at
 /// most (the panel over the page, `SidebarContainer`); leaving the revealed panel hides it after 0.1 s; > 200 pt left of the window or outside top/right/bottom hides
 /// immediately. Top bar: pointer at the top edge → reveal after 40 ms; leaving the bar hides after 0.2 s (0.3 s on notched
-/// screens). Cancelled delays never fire (a `try? Task.sleep` would wake on the cancel and run the action anyway).
+/// screens). Canceled delays never fire (a `try? Task.sleep` would wake on the cancel and run the action anyway).
 ///
 /// With the workspace row on (Settings › Advanced › Experimental), other things reveal the hidden sidebar too, each with a
 /// *lease* (`acquire` / `release`; holding ⌘ slides the real sidebar in, in
@@ -450,7 +450,7 @@ final class EdgeRevealController {
   private func delayed(_ d: Duration, _ action: @escaping @MainActor () -> Void) -> Task<Void, Never> {
     Task { @MainActor in
       do { try await Task.sleep(for: d) } catch { return }
-      // Cancelled after the sleep ended but before this ran (a busy main thread: the pointer left the edge meanwhile):
+      // Canceled after the sleep ended but before this ran (a busy main thread: the pointer left the edge meanwhile):
       // a reveal now would leave the sidebar out with the pointer elsewhere until the pointer moves again.
       guard !Task.isCancelled else { return }
       action()

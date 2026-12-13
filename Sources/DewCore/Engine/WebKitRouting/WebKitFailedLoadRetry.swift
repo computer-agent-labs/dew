@@ -3,7 +3,7 @@ import Foundation
 /// A WebKit page's try of its failed load (`retryFailedLoad`: the error card's own retries, Try Again). Its card stays
 /// through it, until it commits or fails, as a Chromium page's does: the handle keeps the error as a load starts only
 /// while this says that load is the try. Every main-frame navigation is decided first (`decidePolicyFor`): one to another
-/// address ends the try, so a try that never starts (cancelled, handed to another app, saved as a download, or replaced
+/// address ends the try, so a try that never starts (canceled, handed to another app, saved as a download, or replaced
 /// by another load) can't keep the card over the next page.
 public struct WebKitFailedLoadRetry: Equatable, Sendable {
   /// The address being tried, until its load starts or another navigation is decided.

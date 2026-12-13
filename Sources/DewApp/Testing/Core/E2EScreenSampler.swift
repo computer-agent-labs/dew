@@ -26,7 +26,7 @@ final class E2EScreenSampler: @unchecked Sendable {
 
   struct Sample: @unchecked Sendable, CustomStringConvertible {
     let time: TimeInterval
-    /// The region's mean colour, 0–255 per channel.
+    /// The region's mean color, 0–255 per channel.
     let r: Double, g: Double, b: Double
     /// The capture itself (`keepsImages`).
     var image: CGImage?
@@ -206,7 +206,7 @@ final class E2EScreenSampler: @unchecked Sendable {
 
   private var isStopped: Bool { lock.withLock { stopped } }
 
-  /// The mean colour of `part` (window coordinates) in a capture of `rect` (a sample's `image`): two regions read from
+  /// The mean color of `part` (window coordinates) in a capture of `rect` (a sample's `image`): two regions read from
   /// one frame.
   static func mean(of image: CGImage, part: NSRect, of rect: NSRect, at time: TimeInterval) -> Sample? {
     crop(image, part: part, of: rect).flatMap { mean(of: $0, at: time) }
@@ -219,7 +219,7 @@ final class E2EScreenSampler: @unchecked Sendable {
     return image.cropping(to: crop.integral)
   }
 
-  /// A sample of `part` read from a capture of `rect`, as this sampler takes them: its mean colour and, with `grid` > 0,
+  /// A sample of `part` read from a capture of `rect`, as this sampler takes them: its mean color and, with `grid` > 0,
   /// its cells (for frames recorded another way, a window stream's).
   static func sample(of image: CGImage, part: NSRect, of rect: NSRect, at time: TimeInterval, grid: Int = 0) -> Sample? {
     guard let cropped = crop(image, part: part, of: rect), var sample = mean(of: cropped, at: time) else { return nil }
@@ -253,7 +253,7 @@ final class E2EScreenSampler: @unchecked Sendable {
     return rgb
   }
 
-  /// The image's mean colour, drawn down to 8 × 8.
+  /// The image's mean color, drawn down to 8 × 8.
   private static func mean(of image: CGImage, at time: TimeInterval) -> Sample? {
     let side = 8
     var buffer = [UInt8](repeating: 0, count: side * side * 4)

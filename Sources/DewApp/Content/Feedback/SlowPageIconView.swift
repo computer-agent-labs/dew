@@ -26,7 +26,7 @@ final class SlowPageIconView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     shape.bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
-    shape.position = CGPoint(x: bounds.midX, y: bounds.midY)  // it turns about its centre
+    shape.position = CGPoint(x: bounds.midX, y: bounds.midY)  // it turns about its center
     CATransaction.commit()
   }
 

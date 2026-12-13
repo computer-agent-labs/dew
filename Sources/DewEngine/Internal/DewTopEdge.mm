@@ -1,5 +1,5 @@
 // Column-by-column measurement of the page's top edge for the unified top bar's band. The engine only measures; DewCore's
-// `PageTopEdge.toolbarAppearance()` decides whether the band can continue the edge (flat colour or smooth ramp).
+// `PageTopEdge.toolbarAppearance()` decides whether the band can continue the edge (flat color or smooth ramp).
 #import "DewInternal.h"
 
 #include <algorithm>
@@ -46,7 +46,7 @@ namespace {
 
 constexpr int kFloatsPerColumn = 11;
 constexpr size_t kMaxColumns = 64;
-// The band only needs a colour to 1/255. The statistics stay exact (the classifier's limits apply to them); an unchanged
+// The band only needs a color to 1/255. The statistics stay exact (the classifier's limits apply to them); an unchanged
 // page captured again gives the same pixels, so the same measurement either way.
 float Channel(double sum, double count) {
   return count > 0 ? (float)(std::round(sum / count) / 255.0) : 0;
@@ -134,7 +134,7 @@ DewTopEdge* DewMeasureTopEdge(const uint8_t* rgba, size_t width, size_t height, 
     o[10] = (float)(total > 0 ? within / total : 0);
   }
 
-  // The edge's real ends: the first and last 2 CSS px (the columns' means sit at their centres).
+  // The edge's real ends: the first and last 2 CSS px (the columns' means sit at their centers).
   const size_t endWidth = std::min(measured / 2, std::max<size_t>(1, (size_t)std::ceil(2 * std::max(1.0, scale))));
   Sums lead, trail;
   for (size_t y = 0; y < height; ++y) {

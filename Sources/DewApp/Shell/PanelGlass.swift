@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// A panel's glass: Apple's Liquid Glass in the panel's continuous corners, the theme's frame colour inside it at the
+/// A panel's glass: Apple's Liquid Glass in the panel's continuous corners, the theme's frame color inside it at the
 /// appearance's glass fill (incognito's 94 %), and the rim: a 0.75 pt dark line on the edge (black 14 % light / 30 %
 /// dark) and a 1 pt light line just inside it, white fading down (90 / 45 / 20 / 35 % light, 32 % at the peak dark).
 /// The same on every macOS: our glass (`GlassView`) draws on macOS 15 too. No noise texture, and its rims are layers:
@@ -19,7 +19,7 @@ final class PanelGlass: NSView {
   private let app: AppState
   var cornerRadius: CGFloat = 14 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   var rimInset: CGFloat = 0 { didSet { if rimInset != oldValue { needsLayout = true } } }
-  /// The colour inside the glass instead of the theme's frame colour (the sign-in card's: the static background).
+  /// The color inside the glass instead of the theme's frame color (the sign-in card's: the static background).
   var fillColor: NSColor? { didSet { if fillColor != oldValue { needsLayout = true } } }
   /// Without the rim (`PageFrost`: the frame's glass over a stuck page, a plain rectangle).
   var showsRim = true { didSet { if showsRim != oldValue { needsLayout = true } } }
@@ -45,7 +45,7 @@ final class PanelGlass: NSView {
   private var background: NSColor
   private var incognito: Bool
 
-  /// A colour equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
+  /// A color equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
@@ -172,7 +172,7 @@ final class PanelGlass: NSView {
     fill.layer?.cornerRadius = cornerRadius
     fill.layer?.cornerCurve = .continuous
     let opacity = incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
-    // The opacity in the colour (`shape.fill(fill.opacity(a))`), not on the view: a view faded by `alphaValue`
+    // The opacity in the color (`shape.fill(fill.opacity(a))`), not on the view: a view faded by `alphaValue`
     // rounds its premultiplied channels the other way at a half (1 level off).
     fill.layer?.backgroundColor = (fillColor ?? background).opacity(opacity).cgColor(in: appearance)
     fill.alphaValue = 1

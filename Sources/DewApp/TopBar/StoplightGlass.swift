@@ -1,16 +1,16 @@
 import AppKit
 
-/// A stoplight's picture: the glass light macOS 27 draws for its own window buttons, in the light's colour. Measured from
+/// A stoplight's picture: the glass light macOS 27 draws for its own window buttons, in the light's color. Measured from
 /// macOS's own buttons, drawn at 2x:
-/// - Light windows: the colour, a little milky, lets what's under it through more toward its bottom (99 % opaque at the
-///   top, 80 % two thirds down); a darker line round its left and right sides, the colour deepened; and a soft shadow of
-///   the colour falling under it.
-/// - Dark windows: the colour, opaque, deepest a third of the way down and lighter above and below that; a light line round
-///   its top and bottom, the colour made brighter.
+/// - Light windows: the color, a little milky, lets what's under it through more toward its bottom (99 % opaque at the
+///   top, 80 % two thirds down); a darker line round its left and right sides, the color deepened; and a soft shadow of
+///   the color falling under it.
+/// - Dark windows: the color, opaque, deepest a third of the way down and lighter above and below that; a light line round
+///   its top and bottom, the color made brighter.
 /// - Both: a soft glow low in the middle, as light through a bead of glass.
-/// - In a window that isn't key, the same glass with no colour: a pale grey, 30 to 40 % opaque, with the darker sides
+/// - In a window that isn't key, the same glass with no color: a pale gray, 30 to 40 % opaque, with the darker sides
 ///   (light), or white at 16 to 20 % with the light top and bottom (dark).
-/// The picture is the light plus `margin` round it, for the shadow. Drawn once for each colour, appearance, size and scale.
+/// The picture is the light plus `margin` round it, for the shadow. Drawn once for each color, appearance, size and scale.
 // Design exception C1 (X18): the stoplights are glass, as macOS 27 draws its own window buttons, so the fade down the face,
 // the glow, the rim and the shadow are gradients (2026-12-07).
 @MainActor
@@ -33,7 +33,7 @@ enum StoplightGlass {
     return image
   }
 
-  /// The colour's red, green and blue in Display P3, each held to 0...1.
+  /// The color's red, green and blue in Display P3, each held to 0...1.
   private static func components(_ color: CGColor) -> [CGFloat]? {
     guard let p3 = color.converted(to: space, intent: .defaultIntent, options: nil), let c = p3.components, c.count >= 3 else {
       return nil
@@ -47,9 +47,9 @@ enum StoplightGlass {
 
   /// `rgb` toward white by `amount` (0 leaves it, 1 is white).
   private static func lift(_ rgb: [CGFloat], _ amount: CGFloat) -> [CGFloat] { rgb.map { $0 + (1 - $0) * amount } }
-  /// `rgb` deepened: each channel raised to `power`, so a strong colour darkens and keeps its hue.
+  /// `rgb` deepened: each channel raised to `power`, so a strong color darkens and keeps its hue.
   private static func deepen(_ rgb: [CGFloat], _ power: CGFloat) -> [CGFloat] { rgb.map { pow($0, power) } }
-  /// `rgb` at full strength: its brightest channel kept, the others pulled down, so the hue's own colour is what's left.
+  /// `rgb` at full strength: its brightest channel kept, the others pulled down, so the hue's own color is what's left.
   private static func saturate(_ rgb: [CGFloat]) -> [CGFloat] {
     let top = max(rgb.max() ?? 1, 0.001)
     return rgb.map { top * pow($0 / top, 2) }
@@ -67,7 +67,7 @@ enum StoplightGlass {
     /// The rim shows on the left and right sides (light windows), or the top and bottom (dark).
     var rimOnSides: Bool
     var shadow: (rgb: [CGFloat], alpha: CGFloat)?
-    /// A soft white glow low in the middle, as light through a bead of glass: how far down its centre is (0 top, 1
+    /// A soft white glow low in the middle, as light through a bead of glass: how far down its center is (0 top, 1
     /// bottom) and how strong it is there.
     var glow: (at: CGFloat, strength: CGFloat)?
   }
@@ -75,13 +75,13 @@ enum StoplightGlass {
   private static func recipe(rgb: [CGFloat]?, dark: Bool) -> Recipe {
     switch (rgb, dark) {
     case let (rgb?, false):
-      // The colour a little milky, as glass; more of what's under it shows toward the bottom.
+      // The color a little milky, as glass; more of what's under it shows toward the bottom.
       let face = lift(rgb, 0.18).map { $0 * 0.95 }
       return Recipe(face: [(0, face, 0.99), (0.32, face, 0.98), (0.52, face, 0.89), (0.8, face, 0.80), (1, face, 0.84)],
                     rimInner: (deepen(face, 1.15).map { $0 * 0.94 }, 0.97), rimOuter: (deepen(face, 3.3).map { $0 * 0.85 }, 0.96),
                     rimOnSides: true, shadow: (saturate(face), 0.14), glow: (0.78, 0.08))
     case let (rgb?, true):
-      // The rim is the colour made brighter, not only white over it: a yellow's stays yellow.
+      // The rim is the color made brighter, not only white over it: a yellow's stays yellow.
       return Recipe(face: [(0, lift(rgb, 0.12), 1), (0.1, lift(rgb, 0.11), 1), (0.33, rgb, 1), (0.52, lift(rgb, 0.03), 1),
                            (0.72, lift(rgb, 0.05), 1), (1, lift(rgb, 0.05), 1)],
                     rimInner: (rgb.map { $0 * 0.7 + 0.36 }, 1), rimOuter: (rgb.map { $0 * 0.69 + 0.46 }, 1), rimOnSides: false, shadow: nil,

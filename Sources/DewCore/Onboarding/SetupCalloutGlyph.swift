@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// The setup callout's disc glyph, placed by eye so the cursor looks centred in its circle. An arrow's mass is down and
+/// The setup callout's disc glyph, placed by eye so the cursor looks centered in its circle. An arrow's mass is down and
 /// left of its box's middle (its tip at the top left), so a box-centred cursor reads low and to the left in its 18 pt
 /// disc; it moves up and right by the difference, measured on the 9.5 pt bold glyph. Symmetric glyphs stay box-centred.
 public enum SetupCalloutGlyph {

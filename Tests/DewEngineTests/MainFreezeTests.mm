@@ -1,6 +1,6 @@
 // The main-thread freeze recorder (Sources/DewEngine/Internal/DewMainFreeze.h), driven with a fake clock: the main
 // thread's checkpoints and input on one timeline, the watcher's ticks on the delays it asks for, and the main thread's
-// one-shot freeze timer (armed on waking, cancelled going to sleep) as the kernel runs it in DewMainFreeze.mm: it wakes
+// one-shot freeze timer (armed on waking, canceled going to sleep) as the kernel runs it in DewMainFreeze.mm: it wakes
 // the watcher when it fires, parked or mid-wait.
 #import <XCTest/XCTest.h>
 
@@ -274,7 +274,7 @@ class Sim {
   XCTAssertEqual(sim.records.size(), 1u, "and the freeze after waking is still caught");
   XCTAssertTrue(sim.parked);
 
-  // The timer: armed on waking, kept through the wake's passes, cancelled going to sleep.
+  // The timer: armed on waking, kept through the wake's passes, canceled going to sleep.
   Beats b;
   b.Configure(Clock());
   XCTAssertEqual(b.Note(kAfterWaiting, T(1)), kFreezeTimerArm, "the first checkpoint: awake");

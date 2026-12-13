@@ -513,7 +513,7 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
   if (!data) {
     return nil;
   }
-  // Normalise to PNG (icons may be any image format Chrome accepts).
+  // Normalize to PNG (icons may be any image format Chrome accepts).
   NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:data];
   if (!rep) {
     return nil;
@@ -599,7 +599,7 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
       g_listValid = YES;
       g_listSerial++;
       [s2 applyExtensionItems:items];
-      // A workspace removal waiting in the engine for an extension that's in the shared profile again is cancelled.
+      // A workspace removal waiting in the engine for an extension that's in the shared profile again is canceled.
       NSMutableSet<NSString*>* ids = [NSMutableSet set];
       for (DewExtensionInfo* e in s2.installedExtensions) {
         [ids addObject:e.identifier];
@@ -1441,7 +1441,7 @@ void WatchExtensionActions(int browserID) {
 }
 }  // namespace dew
 
-// An ARGB colour from Chrome; nil when it's transparent, which is how Chrome says "not set".
+// An ARGB color from Chrome; nil when it's transparent, which is how Chrome says "not set".
 static NSColor* _Nullable ColorFromARGB(uint32_t argb) {
   if ((argb >> 24) == 0) {
     return nil;
@@ -1529,7 +1529,7 @@ static NSColor* _Nullable ColorFromARGB(uint32_t argb) {
                       s.iconPNG = [NSData dataWithBytes:iconPNG length:iconPNGSize];
                       s.iconIsDynamic = YES;
                     }
-                    (void)visible;  // Dew shows pinned buttons whatever the page; Chrome greys a hidden one
+                    (void)visible;  // Dew shows pinned buttons whatever the page; Chrome grays a hidden one
                   },
                   (__bridge void*)state);
   }

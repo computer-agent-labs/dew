@@ -257,8 +257,8 @@ final class AgentPointingView: NSView {
 
   // MARK: The box
 
-  /// Corner brackets (2.5 pt, round), a thin dark edge under them on a light page when the colour is light, a faint fill
-  /// (5 %) and a soft light of the colour (35 %, radius 4).
+  /// Corner brackets (2.5 pt, round), a thin dark edge under them on a light page when the color is light, a faint fill
+  /// (5 %) and a soft light of the color (35 %, radius 4).
   private func drawBox(_ box: CGRect, colour: NSColor, lightEdge: Bool) {
     let radius = min(8, box.height / 2)
     let holder = StillLayer()
@@ -305,7 +305,7 @@ final class AgentPointingView: NSView {
     ViewAnchors.tag(view, "agent.point.tag.\(tabID.uuidString).\(id)")
   }
 
-  /// A note: the site first in the secondary colour, then the text; up to four lines.
+  /// A note: the site first in the secondary color, then the text; up to four lines.
   private func addNote(_ text: String, site: String?, colour: NSColor, frame: CGRect) {
     let shown = NSMutableAttributedString()
     if let site { shown.append(NSAttributedString(string: "\(site) · ", attributes: [.font: Self.noteFont, .foregroundColor: NSColor.secondaryLabelColor])) }
@@ -332,8 +332,8 @@ final class AgentPointingView: NSView {
     return (line, head)
   }
 
-  /// A 4 pt felt-tip line in the colour (fading in from its start when only its end shows) with an open head; one layer
-  /// of ink at 90 %, a soft shadow; the dark edge under it for a light colour on a light page. Draws in over 0.35 s.
+  /// A 4 pt felt-tip line in the color (fading in from its start when only its end shows) with an open head; one layer
+  /// of ink at 90 %, a soft shadow; the dark edge under it for a light color on a light page. Draws in over 0.35 s.
   private func drawArrow(_ arrow: AgentPointingLayout.Arrow, colour: NSColor, lightEdge: Bool, viewSize: CGSize, draws: Bool) {
     let (line, head) = Self.arrowPaths(arrow)
     let end = arrow.end
@@ -451,7 +451,7 @@ final class AgentPointingView: NSView {
   }
 }
 
-/// A tag's or note's body: the agent's glass, a 7 pt dot in the colour by the first line, the text 7 pt after it.
+/// A tag's or note's body: the agent's glass, a 7 pt dot in the color by the first line, the text 7 pt after it.
 @MainActor
 final class AgentPointLabel: NSView {
   private let glass: MarkerGlass
@@ -494,7 +494,7 @@ final class AgentPointLabel: NSView {
     let textX = padding + 7 + 7
     let width = max(0, bounds.width - textX - padding)
     if lines == 1 {
-      // Centred in the tag.
+      // Centered in the tag.
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: textX - 2, y: (bounds.height - s.height) / 2, width: width + 4, height: s.height)
       dot.frame = CGRect(x: padding, y: bounds.height / 2 - 3.5, width: 7, height: 7)
@@ -586,8 +586,8 @@ enum AgentPointDrawing {
       }
     }
 
-    /// Corner brackets (2.5 pt, round) with the thin dark edge under them for a light colour on a light page, the faint
-    /// fill (5 %) and the colour's soft light (35 %, radius 4).
+    /// Corner brackets (2.5 pt, round) with the thin dark edge under them for a light color on a light page, the faint
+    /// fill (5 %) and the color's soft light (35 %, radius 4).
     private func box(_ box: CGRect, colour: NSColor, lightEdge: Bool) {
       let radius = min(8, box.height / 2)
       context.saveGState()
@@ -633,8 +633,8 @@ enum AgentPointDrawing {
       context.restoreGState()
     }
 
-    /// A tag's or note's body: the solid agent glass (the palette's background, the colour at 25 % over it), a 7 pt dot
-    /// in the colour by the first line, the text 7 pt after it (one line centred, or up to `lines` from the top).
+    /// A tag's or note's body: the solid agent glass (the palette's background, the color at 25 % over it), a 7 pt dot
+    /// in the color by the first line, the text 7 pt after it (one line centered, or up to `lines` from the top).
     private func label(_ text: NSAttributedString, in frame: CGRect, colour: NSColor, lines: Int, padding: CGFloat, vertical: CGFloat) {
       glass(frame, colour: colour)
       let font = (text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil) ?? DewType.font(12)
@@ -681,7 +681,7 @@ enum AgentPointDrawing {
               options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 
-    /// `MarkerGlass` still: the palette's background, solid, the colour at a quarter of its alpha over it.
+    /// `MarkerGlass` still: the palette's background, solid, the color at a quarter of its alpha over it.
     private func glass(_ frame: CGRect, colour: NSColor) {
       let path = Shapes.continuous(frame, radius: Metrics.tabRowCornerRadius)
       context.addPath(path)

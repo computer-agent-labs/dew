@@ -8,7 +8,7 @@ enum LaunchMeasure {
   static let coreImage = ProcessInfo.processInfo.environment["DEW_CORE_IMAGE"] != "0"
 
   /// `DEW_SPLIT=<part>`: a split arm for page-speed runs, one of the app's reactions to a page's updates
-  /// left out. `band`: the top band keeps the frame's colour, so nothing follows the page's top colour (its re-measures
+  /// left out. `band`: the top band keeps the frame's color, so nothing follows the page's top color (its re-measures
   /// while a page like Speedometer keeps changing its top).
   static let split = ProcessInfo.processInfo.environment["DEW_SPLIT"] ?? ""
 }

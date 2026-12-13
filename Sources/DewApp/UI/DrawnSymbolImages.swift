@@ -15,7 +15,7 @@ extension SymbolImages {
 
   /// A drawn symbol (`DrawnSymbol`) as an SF Symbol of `pointSize` and `weight` is drawn: a bitmap in the ink, as
   /// `image` gives one, of its outline at pointSize/100. Its size is the ink's box rounded up to whole pixels (the box
-  /// `DrawnSymbolOutline.estimatedBox` holds while the outline is made), the ink centred in it, so a caller centres it by
+  /// `DrawnSymbolOutline.estimatedBox` holds while the outline is made), the ink centered in it, so a caller centers it by
   /// its frame as it does an SF Symbol. Nil when the symbol isn't here (not synced yet) or can't be drawn: the caller
   /// then shows its own icon.
   static func drawn(_ id: UUID, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, appearance: NSAppearance,
@@ -35,7 +35,7 @@ extension SymbolImages {
     let ink = CGSize(width: box.width * k, height: box.height * k)
     // Whole pixels, as `image`'s bitmaps are (a hair under a pixel's edge isn't another pixel).
     let size = CGSize(width: ((ink.width * scale) - 0.0001).rounded(.up) / scale, height: ((ink.height * scale) - 0.0001).rounded(.up) / scale)
-    // The outline's y runs down from its top; the bitmap's runs up. The ink centred in the rounded box.
+    // The outline's y runs down from its top; the bitmap's runs up. The ink centered in the rounded box.
     var place = CGAffineTransform(translationX: (size.width - ink.width) / 2, y: size.height - (size.height - ink.height) / 2)
       .scaledBy(x: k, y: -k)
       .translatedBy(x: -box.minX, y: -box.minY)

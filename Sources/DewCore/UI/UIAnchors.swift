@@ -3,7 +3,7 @@ import AppKit
 /// Where Dew's own controls are on screen, by a stable id: what Help's guides point at and what E2E tests click with
 /// real posted events.
 ///
-/// The app's views tag themselves (`ViewAnchors.tag` / `anchor`): an id guides may point at (in the catalogue) in
+/// The app's views tag themselves (`ViewAnchors.tag` / `anchor`): an id guides may point at (in the catalog) in
 /// every build, any other for E2E tests only, under `--e2e`. Either installs a background `NSView` that takes no clicks
 /// and doesn't affect layout; the view's window frame is read only when asked.
 /// Several live views may carry one id (e.g. a row rendered twice during an animation): the one in the requested window,
@@ -28,7 +28,7 @@ public enum UIAnchors {
   /// what every row would otherwise carry a probe for: a probe on each page's row cost the sidebar's drag frames 0.7 ms
   /// (300 pages, Release, a test Mac), and a resolver costs nothing until something asks.
   public static var resolvers: [String: @MainActor (String, NSWindow) -> (view: NSView, rect: NSRect)?] = [:]
-  /// The ids `resolvers` answer, for the catalogue's check against the sources (the app registers them at launch). Kept
+  /// The ids `resolvers` answer, for the catalog's check against the sources (the app registers them at launch). Kept
   /// by hand, and that test only finds the registration's text: a resolver that answers nothing passes it (the E2E,
   /// `ui/anchors`, asks it for a real row).
   public static let resolvedPrefixes: Set<String> = ["tabRow.row."]
@@ -48,7 +48,7 @@ public enum UIAnchors {
   private final class Weak { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
   private static var views: [String: [Weak]] = [:]
 
-  /// A read-only preview's container (the workspace swipe's neighbours): nothing tagged inside it is recorded, so a
+  /// A read-only preview's container (the workspace swipe's neighbors): nothing tagged inside it is recorded, so a
   /// test always finds the real control.
   public static let previewIdentifier = "e2e.preview"
 

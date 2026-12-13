@@ -25,7 +25,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   static var makeCornerLayer: (@MainActor (_ root: NSView, _ anchor: NSView?, _ app: AppState) -> NSView?)?
   private var raccoonLayer: RaccoonLayerView?
   /// Lightweight AppKit inactive-window dim used while `CommandLayer` is deferred, so background launches or focus loss
-  /// don't instantiate unused `NSHostingView` trees (`AG::Graph` + RenderBox surfaces) just to draw a 12% grey veil.
+  /// don't instantiate unused `NSHostingView` trees (`AG::Graph` + RenderBox surfaces) just to draw a 12% gray veil.
   /// Removed once `ensureCommandLayer()` mounts `CommandLayer` (which draws `WindowDimInCommandLayer` above modals & Peek).
   private var inactiveDimView: InactiveWindowDimView?
   /// Reclaims `toastLayer` after 5 s of empty idle so transient toasts (e.g. "Marked as done" during tab-close bursts)
@@ -40,7 +40,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   private(set) var windowedFrame: NSRect = .zero
 
   /// While signed out the window is the sign-in card (`SignInModalView`), and it stays the
-  /// card through the setup after sign-in (`SetupView`): `Metrics.signInWindowSize`, centred, not resizable, with the
+  /// card through the setup after sign-in (`SetupView`): `Metrics.signInWindowSize`, centered, not resizable, with the
   /// system's stoplights. Signed in and set up, it goes back to `frame` (and full screen) for the browser.
   private struct SignInCard {
     /// Where the window goes once signed in and set up.
@@ -618,7 +618,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // A growth cut short by the card: the page fits the card's frame, not the one the window was growing to.
     window.growthContentSize = nil
     window.growthStartSize = nil
-    // Not resizable and not full-screen capable: the zoom light shows greyed out (`.fullScreenNone` would hide it).
+    // Not resizable and not full-screen capable: the zoom light shows grayed out (`.fullScreenNone` would hide it).
     window.styleMask.remove(.resizable)
     window.collectionBehavior.remove(.fullScreenPrimary)
     window.setStandardButtonsHidden(false)
@@ -628,7 +628,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   /// The card moves the window by its empty space, never by a control (`MainWindow.movesByBackground`). Not AppKit's
-  /// `isMovableByWindowBackground`: that moved it from a colour picker's drag too, and every hosting view in the window
+  /// `isMovableByWindowBackground`: that moved it from a color picker's drag too, and every hosting view in the window
   /// observes it, so one going away on sign-out, its graph already gone, crashed when it changed. Nothing observes this
   /// one.
   private func setMovableByBackground(_ movable: Bool) {
@@ -761,7 +761,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   /// The system's green button again: without it the title bar macOS slides down in full screen has only the red and
-  /// the grey one, so nothing there leaves full screen. The cause was `windowWillEnterFullScreen` missing the
+  /// the gray one, so nothing there leaves full screen. The cause was `windowWillEnterFullScreen` missing the
   /// button while a fig light's was in the window (`titleBarZoomButton`); this stays as a second chance.
   func windowDidEnterFullScreen(_ notification: Notification) {
     (window as? MainWindow)?.setStandardButtonsHidden(false)

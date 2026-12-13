@@ -43,7 +43,7 @@ public protocol HindsightKeyStore: Sendable {
 public enum HindsightKeyProblem: Equatable, Sendable {
   /// The Keychain didn't give it (locked, unreachable): Dew asks again on its own, quietly, once it's unlocked.
   case unreachable
-  /// The person refused or cancelled the Keychain's dialog: only Settings' Try again asks again.
+  /// The person refused or canceled the Keychain's dialog: only Settings' Try again asks again.
   case refused
 
   /// `keychainWasLocked`: the keychain was locked before the read, so a cancel was of the unlock dialog, not of letting
@@ -152,7 +152,7 @@ public struct KeychainHindsightKeyStore: HindsightKeyStore {
     var read = query
     read[kSecReturnData as String] = true
     read[kSecMatchLimit as String] = kSecMatchLimitOne
-    // Honoured by the data-protection Keychain. The login keychain ignores it for an access list that needs the person's
+    // Honored by the data-protection Keychain. The login keychain ignores it for an access list that needs the person's
     // OK (checked 2026-11-07, macOS 26.7: the read waited on the dialog), so Dew's own retries also go by
     // `HindsightKeyProblem.retriesQuietly`: never after a refusal, never while the keychain is locked.
     if !allowingUI { read[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail }

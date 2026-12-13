@@ -8,7 +8,7 @@ import DewCore
 /// (`LazySearchModel`) drives it: typing, ↑ ↓ ⇥ ⏎ ⎋, hover and click.
 ///
 /// Each entry into a mode (Tab, or its row) presses the bar in to 98.5 % and springs it back; into a site's search a halo
-/// of the site's colour also ripples out round it (`SiteSearchHalo`), outside the bar only.
+/// of the site's color also ripples out round it (`SiteSearchHalo`), outside the bar only.
 ///
 /// Incognito's banner on top; ⌥⌘N's bar has an × at its end.
 ///
@@ -396,7 +396,7 @@ final class LazySearch: NSView {
 
   /// The header's trailing chips, for a bar `clipWidth` wide (its clip's) and a header inset: where they end, whether a
   /// New Page's header has room for the Tab hint and the modifier chips, each chip's key, and where each lies, right to
-  /// left from the end, 8 apart, centred on the header (in the bar's points, moved by `origin`). Returns where the field
+  /// left from the end, 8 apart, centered on the header (in the bar's points, moved by `origin`). Returns where the field
   /// ends, 10 before them. A New Page's field at rest draws its chips from these too (`NewPageSearchHost.layout`).
   static func chipsEnd(clipWidth: CGFloat, inset: CGFloat) -> CGFloat { clipWidth + 1 - 20 - inset }
   static func newPageShowsTab(headerWidth: CGFloat) -> Bool { headerWidth >= 520 }
@@ -526,7 +526,7 @@ final class LazySearch: NSView {
       disabled: model.disabled, selectTextOnSubmit: true, autoFocus: !isWarmUp)
     if let embedded {
       config.fontSize = embedded.fontSize
-      // The placeholder in the secondary ink (4.5:1), not AppKit's placeholder grey; while the page frosts (a mode
+      // The placeholder in the secondary ink (4.5:1), not AppKit's placeholder gray; while the page frosts (a mode
       // chip, no text) the typing one (brighter in dark).
       config.placeholderColor = model.frostsItsNewPage ? NewPageSearchHost.typingSecondaryInk : NewPageSearchHost.ink(NewPageSearchContrast.secondaryInk)
     }
@@ -612,7 +612,7 @@ final class LazySearch: NSView {
       r.add(system.imageCache.foundNothing(for: url))
       if dark { r.add(system.imageCache.accentColor(for: url, offline: true)) }
     }
-    // The mode chips' icons and colours (`iconTint`).
+    // The mode chips' icons and colors (`iconTint`).
     for chip in modeChipSpecs() { if let url = chip.icon?.imageURL { r.add(system.imageCache.accentColor(for: url, offline: model.isPrivate)) } }
     return r
   }
@@ -803,7 +803,7 @@ final class LazySearch: NSView {
       lastOpenHere = model.openHere
       model.env.modals.blurBackground = !model.openHere && model.env.context.primaryTab?.isNewPage == false
     }
-    // Every entry into a mode bounces the bar; a site's search also gets its colour's halo (not in ⌥⌘N's floating bar:
+    // Every entry into a mode bounces the bar; a site's search also gets its color's halo (not in ⌥⌘N's floating bar:
     // its panel has only a little room round the bar, and would cut the halo off).
     if model.modeEntryCount != lastModeEntries {
       lastModeEntries = model.modeEntryCount
@@ -817,7 +817,7 @@ final class LazySearch: NSView {
     }
   }
 
-  /// LazySearchView's `highlightColor(for:)`: the caret's colour, and "From pages you read" rows' highlight.
+  /// LazySearchView's `highlightColor(for:)`: the caret's color, and "From pages you read" rows' highlight.
   private func highlightColor(for option: LazySearchOption?) -> NSColor {
     let theme = (accent: palette?.accent ?? .accentMain, accentAlt: palette?.accentAlt ?? .accentSide,
                  here: palette?.accentHereModifier ?? Swatch.raspberry, isMagic: palette?.setting == .magic)
@@ -1040,7 +1040,7 @@ final class LazySearch: NSView {
   /// The ⓘ on an answer's row (`LazySearchModel.toggleCredit`): the bar stays open and nothing is chosen.
   fileprivate func toggledCredit(_ option: LazySearchOption) { model.toggleCredit(option) }
 
-  /// A link in the bar (a rates credit's licence) opens as a Dew page, as Dew Agent's links do, and the bar closes
+  /// A link in the bar (a rates credit's license) opens as a Dew page, as Dew Agent's links do, and the bar closes
   /// (`CommandModalContent`'s `.dewAgentLinks`; not the default browser).
   fileprivate func openCreditLink(_ url: URL) {
     guard let web = DewAgentLinkPolicy.webURL(url) else { return }
@@ -1136,7 +1136,7 @@ final class LazySearch: NSView {
     var remove: @MainActor (LazySearchModel) -> Void
   }
 
-  /// A site's or an extension's colour, from its icon (the accent until it's read).
+  /// A site's or an extension's color, from its icon (the accent until it's read).
   private func iconTint(_ icon: IconSpec?) -> NSColor {
     icon?.imageURL.flatMap { system.imageCache.accentColor(for: $0, offline: model.isPrivate) }?.monoChromeSafe ?? (palette?.accent ?? .accentMain)
   }
@@ -1172,13 +1172,13 @@ final class LazySearch: NSView {
     return specs
   }
 
-  /// A site's icon for its chip and its halo's colour: its favicon (a magnifying glass in private browsing).
+  /// A site's icon for its chip and its halo's color: its favicon (a magnifying glass in private browsing).
   private func siteIcon(_ site: SiteSearch) -> IconSpec? {
     let page = URL(string: site.engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: ""))
     return model.isPrivate ? .symbol("magnifyingglass") : page.map { .favicon(page: $0, fallback: "magnifyingglass") }
   }
 
-  /// An agent's own colour, for its chip (from its logo, `LazySearchAgent.logo`).
+  /// An agent's own color, for its chip (from its logo, `LazySearchAgent.logo`).
   static func agentBrandColor(asset: String?) -> NSColor? {
     switch asset {
     case "agent-claude": return NSColor(srgbRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)
@@ -1215,7 +1215,7 @@ final class LazySearch: NSView {
         prefixChips.append(chip)
       }
     }
-    // Their look on every update: an icon's colour arrives once it's read.
+    // Their look on every update: an icon's color arrives once it's read.
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     for (chip, spec) in zip(prefixChips.compactMap { $0 as? ModeChipView }, specs) {
@@ -1547,7 +1547,7 @@ final class LazySearch: NSView {
     let iconX = Self.headerIconX(inset: headerInset)
     if let drawn = shown.headerIcon {
       drawn.glyph.apply(to: headerIcon)
-      // Leading in its 25 pt frame, centred on the 60 pt header.
+      // Leading in its 25 pt frame, centered on the 60 pt header.
       let box = CGRect(x: iconX, y: headerY + (headerHeight - 20) / 2, width: 20, height: 20)
       headerIcon.setAffineTransform(.identity)
       // On a pixel: the 25 pt icon frame (20.5 + 4: a half, rounded right).
@@ -1830,7 +1830,7 @@ final class LazySearch: NSView {
         axIcon = nil
       }
       // A near-black favicon (luminance under 0.08) on a light 20 pt plate in dark mode (`DarkFaviconPlate`), and an
-      // agent's logo tile with a hairline round it (`AgentLogoRim`), both centred on the icon.
+      // agent's logo tile with a hairline round it (`AgentLogoRim`), both centered on the icon.
       let tile = CGRect(x: iconBox.midX - box / 2, y: iconBox.midY - box / 2, width: box, height: box)
       plate.frame = tile
       plate.isHidden = !plateMemo.get([context.revision, glyph, appearance.name], {
@@ -2351,7 +2351,7 @@ final class LazySearch: NSView {
       } else {
         end -= 12
       }
-      // Two lines, 2 pt apart, centred.
+      // Two lines, 2 pt apart, centered.
       title.stringValue = option.title
       title.textColor = .labelColor
       let ts = title.intrinsicContentSize
@@ -2962,7 +2962,7 @@ extension LazySearch {
 
   /// The card's glass shadow round its own frame (`GlassPanelShadow(shape: PressedCardShadowShape)` in the card's
   /// background): a view beside the card, under it and outside its press, framed on the glass (the card less its 1 pt
-  /// rim inset; `lazySearch.shadow`); r 13, its edge shrunk round its centre as the press shrinks the card, its blur, corner
+  /// rim inset; `lazySearch.shadow`); r 13, its edge shrunk round its center as the press shrinks the card, its blur, corner
   /// and inset unchanged. Placed by the modal layer where it placed its own shadow, on the same motion. `fade`: the room
   /// the window leaves at its sides (`panelShadowRoom`), on the unpressed frame, as `PressedGlassPanelShadow`'s.
   func placeOwnShadow(animation: Animation?, fade: ShadowFade = .none) {
@@ -3003,7 +3003,7 @@ extension LazySearch {
 
 extension LazySearch {
   /// Tab into a mode (`LazySearchView.bounceIntoMode`): once the list has its new length on screen (a yield, then 50 ms),
-  /// the bar presses in to 98.5 % about its centre over 0.1 s (ease out) and 100 ms later springs back (response 0.2,
+  /// the bar presses in to 98.5 % about its center over 0.1 s (ease out) and 100 ms later springs back (response 0.2,
   /// damping 0.3), as a button does; into a site's search (still in it then) its halo starts with the press and goes
   /// 1.1 s after the release. A newer entry takes over: it presses and lets go itself, and its halo (or none) replaces
   /// this one's. Not with Reduce Motion; raw `withAnimation`s, so not gated by Allow Animations. Not in a New Page
@@ -3029,7 +3029,7 @@ extension LazySearch {
     }
   }
 
-  /// `.scaleEffect(modePressed ? 0.985 : 1)`: about the card's centre, whatever its layer's anchor; the halo behind it
+  /// `.scaleEffect(modePressed ? 0.985 : 1)`: about the card's center, whatever its layer's anchor; the halo behind it
   /// with it.
   private func setModePressed(_ pressed: Bool, animation: Animation?) {
     guard let layer else { return }
@@ -3050,10 +3050,10 @@ extension LazySearch {
     }
   }
 
-  /// A halo of a site's colour round the bar (`SiteSearchHalo`), like its shadow taking the colour and rippling out:
+  /// A halo of a site's color round the bar (`SiteSearchHalo`), like its shadow taking the color and rippling out:
   /// the bar's top (half its height, at most 120 pt: the field and the row under it; a long list glows round the field,
   /// fading down its sides), r14, leaves the bar's edge and spreads out (2 + 38 p pt), softening (blur 6 + 18 p) and
-  /// fading in fast then out (peak · min(1, 5 p) · (1 − p), the peak 32 % of the colour, 45 % dark), p running 0 → 1
+  /// fading in fast then out (peak · min(1, 5 p) · (1 − p), the peak 32 % of the color, 45 % dark), p running 0 → 1
   /// over 1.1 s on timingCurve(0.2, 0.55, 0.35, 1), sampled per frame. Drawn only outside the bar (cut out by its r14
   /// shape, up to 120 pt past it), behind it. Returns its number.
   private func showHalo(tint: NSColor) -> Int {
@@ -3074,7 +3074,7 @@ extension LazySearch {
     cut.path = outside
     cut.fillRule = .evenOdd
     container.mask = cut
-    // The coloured shape, blurred: a layer's shadow of it (no fill of its own), as `Emboss` blurs its shadow.
+    // The colored shape, blurred: a layer's shadow of it (no fill of its own), as `Emboss` blurs its shadow.
     let glow = StillLayer()
     glow.frame = container.bounds
     glow.shadowColor = tint.cgColor(in: appearance)

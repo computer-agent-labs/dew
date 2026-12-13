@@ -96,7 +96,7 @@ final class SettingsSearchPage: NSView {
     }
   }
 
-  /// A label centred in its row.
+  /// A label centered in its row.
   private final class Centred: NSView {
     let label: NSTextField
     init(_ label: NSTextField) {
@@ -296,7 +296,7 @@ final class SettingsSearchRow: NSView {
                              height: image.size.height)
       end = chevron.frame.minX - 8
     }
-    // `VStack(alignment: .leading, spacing: 1)` of the label and the path, centred in the row.
+    // `VStack(alignment: .leading, spacing: 1)` of the label and the path, centered in the row.
     let ls = label.intrinsicContentSize, ps = path.intrinsicContentSize
     let top = (bounds.height - ls.height - 1 - ps.height) / 2
     label.frame = CGRect(x: x - 2, y: top, width: max(0, min(ls.width, end - x + 4)), height: ls.height)

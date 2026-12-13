@@ -53,7 +53,7 @@ final class LazySearchReportsTimingTests: XCTestCase {
     var opening: [UInt64] = []
     for _ in 0..<60 { opening.append(time { copies = LazySearchSnapshot.ReportSummary.of(all) }) }
     let open = stats(opening)
-    print("TIMING reports: bar opens, 500 reports mapped and tokenised: \(open.line)")
+    print("TIMING reports: bar opens, 500 reports mapped and tokenized: \(open.line)")
 
     var snapshot = LazySearchSnapshot.capture(env)
     snapshot.reports = copies

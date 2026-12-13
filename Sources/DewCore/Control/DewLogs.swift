@@ -273,7 +273,7 @@ public struct DewNetworkEntry: Codable, Sendable, Equatable {
   }
 
   public var isDone: Bool { duration != nil || error != nil || beforeWatching }
-  /// An error or a 4xx/5xx. A cancelled request (a navigation away, an aborted fetch) isn't.
+  /// An error or a 4xx/5xx. A canceled request (a navigation away, an aborted fetch) isn't.
   public var failed: Bool { (error != nil && !canceled) || (status ?? 0) >= 400 }
 
   /// `14:02:03.120  GET   404  Fetch       1.2 KB     35 ms  https://…`, with the error at the end.

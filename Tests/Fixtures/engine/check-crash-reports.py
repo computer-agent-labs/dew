@@ -27,7 +27,7 @@ for f in sorted(glob.glob(os.path.expanduser('~/Library/Logs/DiagnosticReports/D
     if body.get('pid') == pid or body.get('parentPid') == pid:
         t = body['threads'][body.get('faultingThread', 0)]
         allsyms = [fr.get('symbol', '?') for fr in t['frames'] if not fr.get('symbol', '').startswith('<dedup')]
-        # Renderer crashes the self-tests trigger on purpose (chrome://crash, CDP Page.crash): recognised by symbol when
+        # Renderer crashes the self-tests trigger on purpose (chrome://crash, CDP Page.crash): recognized by symbol when
         # the report is symbolicated, else by a self-test mark within 15 s (stripped framework, no symbols).
         if any('CrashIntentionally' in x or 'DevToolsSession::IOSession::DispatchProtocolCommand' in x for x in allsyms[:12]):
             print('intentional renderer crash (test):', os.path.basename(f))

@@ -26,7 +26,7 @@ final class AppUpdater {
     TestLaunch.runsSuite(arguments)
   }
 
-  /// The release gate's test copies (`--update-gate`; never honoured by the real app's bundle id).
+  /// The release gate's test copies (`--update-gate`; never honored by the real app's bundle id).
   static let gateMode = DevLaunch.updateGate
 
   /// Runs Sparkle's standard update window from the newer-engine alert (`NewerEngineGuard`), loading `DewUpdates.framework`

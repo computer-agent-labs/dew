@@ -37,7 +37,7 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
       + describe(snapshot.tabCandidates) + describe(snapshot.historyCandidates)
   }
 
-  /// The snapshot built without any cache (public initialiser) from the same app state.
+  /// The snapshot built without any cache (public initializer) from the same app state.
   private func uncachedSnapshot() -> LazySearchSnapshot {
     let history = (context.historyEntries() + env.syntheticHistory).enumerated().sorted { a, b in
       a.element.visitScore != b.element.visitScore ? a.element.visitScore > b.element.visitScore : a.offset < b.offset

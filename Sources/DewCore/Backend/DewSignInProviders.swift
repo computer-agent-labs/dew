@@ -7,7 +7,7 @@ import Foundation
 public enum AppleSignInResponse {
   public struct Identity: Equatable, Sendable {
     public var idToken: String
-    /// Only on the first authorisation (Apple's `user` field).
+    /// Only on the first authorization (Apple's `user` field).
     public var name: String?
     /// The raw nonce whose hash went into the authorize URL (the server checks the token carries it).
     public var nonce: String?

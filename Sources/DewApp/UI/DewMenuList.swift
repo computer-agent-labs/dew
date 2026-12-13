@@ -78,7 +78,7 @@ enum DewMenuListRows {
 /// Dew's own list for a control's menu (DewCore's `DewMenuList` / `.dewMenuList`, in AppKit): in Dew's popover under the
 /// control (`DewPopover`, `.transient`), on the theme's background, rows 32 pt (6 pt in, 2 apart) like the sidebar's
 /// create menu: a title (13 pt medium, one line, cut with …), an icon or check in a 16 pt column when any row has one, a
-/// section's title (11 pt semibold, grey), a divider as a hairline at 60 %. The pointer or ↑ ↓ pick a row (primary at
+/// section's title (11 pt semibold, gray), a divider as a hairline at 60 %. The pointer or ↑ ↓ pick a row (primary at
 /// 8 %, easing over 0.1 s; 14 % pressed), a click or Return / Space run it, Esc or a click outside closes it. Its window
 /// takes the keyboard as it shows. 140 to 280 pt wide, at most 360 tall (more rows are cut: no list this long is shown
 /// in the app yet).
@@ -233,7 +233,7 @@ final class DewMenuList: NSView, NSPopoverDelegate {
     12 + rows.indices.reduce(0) { $0 + rowHeight($1, width: width - 12) } + CGFloat(max(0, rows.count - 1)) * 2
   }
 
-  /// In the popover now: its colour goes to the popover (`DewPopoverFill`), over the tip too.
+  /// In the popover now: its color goes to the popover (`DewPopoverFill`), over the tip too.
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     needsLayout = true

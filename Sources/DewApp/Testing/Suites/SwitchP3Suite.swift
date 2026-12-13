@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 import ScreenCaptureKit
 
-/// Settings' on switches in the accent's own Display P3 colour (`SwitchTrackP3`, DewCore): AppKit clips a switch's tint to sRGB,
+/// Settings' on switches in the accent's own Display P3 color (`SwitchTrackP3`, DewCore): AppKit clips a switch's tint to sRGB,
 /// so mandarin drew duller than every other mandarin fill. Explicit: it needs the active look, so a background run
 /// passes `--screenshots-appear-active` (or it runs in front).
 final class SwitchP3Suites: E2ESuiteProvider {
@@ -24,8 +24,8 @@ final class SwitchP3Suites: E2ESuiteProvider {
     let (_, w) = try await ctx.shell()
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
-    // The window in Display P3 for the takes, so its pixels keep colours past sRGB; its style and behaviour as they were
-    // after (setting the colour space back turns `.resizable` on again).
+    // The window in Display P3 for the takes, so its pixels keep colors past sRGB; its style and behavior as they were
+    // after (setting the color space back turns `.resizable` on again).
     let style = w.styleMask, behavior = w.collectionBehavior, space = w.colorSpace
     w.colorSpace = .displayP3
     defer {

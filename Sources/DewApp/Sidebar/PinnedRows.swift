@@ -5,12 +5,12 @@ import DewCore
 // (Rows/WorkspaceActionsRow.swift's `WorkspaceActionsRow`, `PinLineMark`, `PinDropHint`) and "Drop here to lock"
 // (Rows/TabListRowsViews.swift's `PinDropAreaView`), in AppKit. The Side section has no line: nothing is pinned there.
 
-/// The colour changes of a line's drag states: an ease-in-out over 0.12 s as `targeted` changes.
+/// The color changes of a line's drag states: an ease-in-out over 0.12 s as `targeted` changes.
 @MainActor
 private func pinMotion() -> Animation? { AnimationPolicy.app(.easeInOut(duration: 0.12)) }
 
 /// A crossfade of drawn content over the same curve (the ink of a glyph or a label, which Core Animation can't interpolate
-/// as a colour).
+/// as a color).
 @MainActor
 private func pinFade(_ layers: [CALayer?]) {
   guard pinMotion() != nil else { return }
@@ -23,7 +23,7 @@ private func pinFade(_ layers: [CALayer?]) {
 }
 
 /// The lock Main's line starts with while pages are above it (`PinLineMark`): lock.fill, 11 pt medium, primary at 65 %,
-/// centred in a favicon's box the line's 22 pt high; pointed at, "Pages above this line are pinned. Done and Clear leave
+/// centered in a favicon's box the line's 22 pt high; pointed at, "Pages above this line are pinned. Done and Clear leave
 /// them." at its trailing side (not while the line is under the workspace row's panel).
 @MainActor
 final class PinLineMark: NSView {
@@ -74,8 +74,8 @@ final class PinLineMark: NSView {
   }
 }
 
-/// A line that fills the room before a trailing piece, centred on the row's 22 pt: 0.5 pt at primary 14 %, or 1.5 pt in a
-/// colour at 60 % while it's the drag's target (`Rectangle().frame(height:)` in an `HStack`), its change on the 0.12 s ease.
+/// A line that fills the room before a trailing piece, centered on the row's 22 pt: 0.5 pt at primary 14 %, or 1.5 pt in a
+/// color at 60 % while it's the drag's target (`Rectangle().frame(height:)` in an `HStack`), its change on the 0.12 s ease.
 @MainActor
 private final class PinLine {
   let layer = StillLayer()
@@ -211,10 +211,10 @@ final class ActionsListRow: NSView {
   }
 }
 
-/// "Drop here to lock" (`PinDropAreaView`): lock.fill (11 pt semibold) and the text (13 pt medium) 6 pt apart, centred, in
+/// "Drop here to lock" (`PinDropAreaView`): lock.fill (11 pt semibold) and the text (13 pt medium) 6 pt apart, centered, in
 /// the accent a mild step lighter, in the dashed outline lit while a page is over it (`.pinnedSection`); 5 pt above and
 /// below it in its row (`TabListRowMetrics.pinDropAreaHeight`). In a swipe's preview (`preview`, `\.sidebarPreview`):
-/// never lit, no Tips anchor (a neighbouring preview shows mid-swipe) and its own test id.
+/// never lit, no Tips anchor (a neighboring preview shows mid-swipe) and its own test id.
 ///
 /// Shown while a page is dragged, and while the pointer rests between the workspace's title and the
 /// hairline with nothing pinned yet (`TabListController.pinDropAreaHoverTarget`): with the pointer on it, a trailing

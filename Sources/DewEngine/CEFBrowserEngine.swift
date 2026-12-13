@@ -585,7 +585,7 @@ extension CEFBrowserEngine: PasskeyStoreEngine {
   }
 }
 
-/// Chromium's open calls into the store: each answered once, unless Chromium cancelled it first.
+/// Chromium's open calls into the store: each answered once, unless Chromium canceled it first.
 @MainActor
 private final class PasskeyStoreCalls {
   weak var store: (any PasskeyStoreHost)?

@@ -1,9 +1,9 @@
 import CoreGraphics
 
 /// The Dew mark: the app icon picked in Settings › App icon without its rounded-square tile, just its art (the sun and
-/// the glass wave), in the icon's own colours, its Light look on a light surface and its Dark look on a dark one
+/// the glass wave), in the icon's own colors, its Light look on a light surface and its Dark look on a dark one
 /// (`Dew mark/dew_mark*.imageset`, made from the icons' own layers and tiles by `scripts/dew-mark-art.py`).
-/// It stands for any page with no icon of its own, Dew's own pages and websites alike, in full colour for both: in
+/// It stands for any page with no icon of its own, Dew's own pages and websites alike, in full color for both: in
 /// the sidebar's rows, the workspace overview, the sign-in window's preview; and above
 /// "Sign in to Dew".
 public enum DewMark {

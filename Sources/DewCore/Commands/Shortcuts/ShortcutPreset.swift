@@ -239,7 +239,7 @@ public enum ShortcutPreset {
 public extension BrowserShortcutTable {
   /// The whole table as Dew Agent reads it, for "what's Arc's key for pinning?" or "what does ⌘D do in Safari?". Each
   /// row: the browser's words, its keys, and the Dew command that does the same job with this person's keys for it now:
-  /// only keys that work (as Help's catalogue says them, `hintShortcut`: not a single key while those are off, nor one
+  /// only keys that work (as Help's catalog says them, `hintShortcut`: not a single key while those are off, nor one
   /// that's off while a page has the keyboard). Only what the table has: the last line tells Dew Agent to say so for
   /// anything else. `asked` is the name the person used: Brave, Edge and Helium get Chrome's table, and the answer says
   /// it's Chrome's.
@@ -280,7 +280,7 @@ public extension BrowserShortcutTable {
         let own = env.row(command)?.fixedShortcut.map { [$0] }
           ?? store.workingShortcuts(for: command)
         let browsers = Set(row.keys.compactMap(DewKeys.parse))
-        // A single key says so, as Help's catalogue does: "L" alone reads as a key missing its ⌘.
+        // A single key says so, as Help's catalog does: "L" alone reads as a key missing its ⌘.
         func shown(_ shortcut: Shortcut) -> String {
           store.glyphs(for: shortcut) + (HelpCatalogue.singleKey(shortcut).map { ", \($0)" } ?? "")
         }

@@ -202,13 +202,13 @@ extension LazySearchLocalAnswer {
       if CurrencyRates.isPeg(key) { return name }
       return "\(name), \(CurrencyRates.day(source.date).map { long.string(from: $0) } ?? source.date)"
     }
-    // Then each cited source's notice, as its licence asks (HMRC's OGL v3.0 statement), its own full stop dropped: the
+    // Then each cited source's notice, as its license asks (HMRC's OGL v3.0 statement), its own full stop dropped: the
     // spoken text ends the note with one.
     let notices = cited.compactMap { $0.source.notice }.map { $0.hasSuffix(".") ? String($0.dropLast()) : $0 }
     let note = (["Converted with rates from " + named.joined(separator: ", and ")] + notices).joined(separator: ". ")
-    // The ⓘ's credit: the same words, and the licence's link where it asks for one ("where possible", OGL v3.0's terms:
+    // The ⓘ's credit: the same words, and the license's link where it asks for one ("where possible", OGL v3.0's terms:
     // HMRC's). The ECB's, Kazakhstan's and the pegs' ask for their names only. The server's words stay plain words; the
-    // link is the app's own, on the licence's name, to a web address.
+    // link is the app's own, on the license's name, to a web address.
     var links: [LazySearchLocalAnswer.CreditLink] = []
     let linked = cited.compactMap { side -> String? in
       guard let notice = side.source.notice else { return nil }
@@ -226,7 +226,7 @@ extension LazySearchLocalAnswer {
     return answer
   }
 
-  /// A licence's address for its link: http or https with a host only.
+  /// A license's address for its link: http or https with a host only.
   static func licenceURL(_ text: String) -> URL? {
     guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
           url.host?.isEmpty == false else { return nil }

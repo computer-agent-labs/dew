@@ -60,12 +60,12 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("passwords.detail.cancel", in: edit.window) == nil, "Cancel puts the card back to reading")
     }
 
-    // Settings under a coloured Personal theme: the password, address and card lists sit on raised
+    // Settings under a colored Personal theme: the password, address and card lists sit on raised
     // glass at the panel's level, split by hairlines, their fields flat (design rules G12, G13), never on the theme's
-    // frame colour as a peach fill; what is chosen, on or acted on keeps the accent. Stills of each page, a picked login
+    // frame color as a peach fill; what is chosen, on or acted on keeps the accent. Stills of each page, a picked login
     // with its card, a confirmation over Settings and the picked login in dark, in front (in background mode the pixel
     // kit's Settings captures came out clear).
-    s.test("settings: pages stay neutral under a coloured theme, containers on panel-level glass, the accent on choices and actions (stills)", timeout: 240,
+    s.test("settings: pages stay neutral under a colored theme, containers on panel-level glass, the accent on choices and actions (stills)", timeout: 240,
            requires: [.shellDriver, .foreground, .captures]) { ctx in
       let (_, w) = try await ctx.shell()
       try await ctx.env.ensureForeground(w)
@@ -645,7 +645,7 @@ extension UISuites {
           ctx.expect(end.minY >= visible.minY - 0.5 && end.maxY <= visible.maxY + 0.5,
                      "scrolled to its end, the whole list is in sight (\(Int(end.minY))–\(Int(end.maxY)) of \(Int(visible.minY))–\(Int(visible.maxY)))")
           if locked {
-            // How far the lock's parts reach past its box (it centres them in the list's room).
+            // How far the lock's parts reach past its box (it centers them in the list's room).
             let lock = try ctx.unwrap(descendants(of: manager).first { $0 is PasswordsLock }, "the lock")
             let parts = lock.subviews.filter { !$0.isHidden }.map(\.frame).reduce(CGRect.null) { $0.union($1) }
             ctx.log("the lock's parts \(Int(parts.minY))–\(Int(parts.maxY)) in its \(Int(lock.bounds.height)) pt box")
@@ -677,7 +677,7 @@ extension UISuites {
       ctx.capture(w, "preferences-sign-in-prompts")
     }
 
-    // A question's Cancel takes a click on its grey "esc" as on the rest of it: the key's word is part of the button, not
+    // A question's Cancel takes a click on its gray "esc" as on the rest of it: the key's word is part of the button, not
     // a text of its own that keeps the click (it did, selectable). The card's question and the wide one, over Settings.
     s.test("settings: a question's Cancel takes a click on its esc, in the card and in the wide dialog",
            requires: shell) { ctx in
@@ -712,7 +712,7 @@ extension UISuites {
         await ctx.sleep(0.4)  // the question in place (its motion over)
         let hint = try ctx.unwrap(esc(), "\(what): Cancel's esc")
         await E2EInput.click(at: NSPoint(x: hint.midX, y: hint.midY), in: w)
-        try await ctx.waitUntil("\(what): a click on esc cancelled it", timeout: 2) {
+        try await ctx.waitUntil("\(what): a click on esc canceled it", timeout: 2) {
           cancelled && PreferencesView.sheets(for: env)?.shownSheet == nil
         }
         await ctx.sleep(0.4)
@@ -750,7 +750,7 @@ extension UISuites {
       ctx.expect(asking() && onAdvanced() && !app.boolPreference(.orderedPinnedTabList), "clicks outside leave the question up")
 
       if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { env.modals.clickOut(keyboardShortcut: true) }
-      try await ctx.waitUntil("Esc cancelled it; Settings stays", timeout: 2) { !asking() && onAdvanced() }
+      try await ctx.waitUntil("Esc canceled it; Settings stays", timeout: 2) { !asking() && onAdvanced() }
       ctx.expect(!app.boolPreference(.orderedPinnedTabList), "Esc left the switch off")
 
       try await ctx.clickSettingsSwitch("Auto-order locked pages", on: "advanced", in: w)
@@ -762,7 +762,7 @@ extension UISuites {
     }
 
     // Waypoints open as a sheet over Settings. While links don't reach Dew (another default browser),
-    // the rules are greyed and a line at the sheet's top says why; it closes the sheet for General. As the default
+    // the rules are grayed and a line at the sheet's top says why; it closes the sheet for General. As the default
     // browser there's no line, and Esc closes the sheet, not Settings.
     s.test("settings: Waypoints open over Settings; while Dew isn't the default browser the sheet says why, and its line opens General",
            requires: shell) { ctx in
@@ -784,7 +784,7 @@ extension UISuites {
       DefaultBrowser.statusOverride = .other
       env.modals.present(.accountPreferences(.pagesAndLinks))
       try await openWaypoints()
-      try await ctx.waitUntil("the sheet says why its rules are greyed", timeout: 2) { E2EViewFrames.frame(line, in: w) != nil }
+      try await ctx.waitUntil("the sheet says why its rules are grayed", timeout: 2) { E2EViewFrames.frame(line, in: w) != nil }
       ctx.capture(w, "preferences-waypoints-not-default")
       let row = try await ctx.visibleControl(line, in: w, "the default-browser line")
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
@@ -871,7 +871,7 @@ extension UISuites {
           for keyword in ["knowyourmeme", longest] {
             let id = "preferences.siteSearch.builtIn.\(keyword)"
             _ = try await ctx.visibleControl(id, in: w, keyword, scrollingIn: list)
-            // In the middle of the list, with its neighbours.
+            // In the middle of the list, with its neighbors.
             if let row = E2EViewFrames.frame(id, in: w), let viewport = E2EViewFrames.scrollViewport(id, in: w) {
               E2EInput.scroll(dy: row.midY - viewport.midY, at: NSPoint(x: viewport.midX, y: viewport.midY), in: w)
               await ctx.sleep(0.3)
@@ -1046,7 +1046,7 @@ extension UISuites {
       try await ctx.waitUntil("Dew's own Dark tile as the logo", timeout: 2) { logo(is: "dew", dark: true) }
     }
 
-    s.test("settings: Fade icons of unloaded pages fades an unloaded page's icon; off, it shows in colour",
+    s.test("settings: Fade icons of unloaded pages fades an unloaded page's icon; off, it shows in color",
            requires: shell.union([.captures, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -1071,9 +1071,9 @@ extension UISuites {
       app.runtime.unload(page)
       ctx.expect(page.liveState.loadState == .notLoaded && page.faviconURL != nil, "the icon's page is unloaded and keeps its icon")
 
-      // The icon's centre and, 4 pt left of the icon, what's behind it (the row's pill on the sidebar), from one capture
+      // The icon's center and, 4 pt left of the icon, what's behind it (the row's pill on the sidebar), from one capture
       // of the window. A top-level row's icon starts `tabContentInset` in from the row's edge (the table has no cell
-      // spacing), centred on the row.
+      // spacing), centered on the row.
       var last: (icon: E2ECapture.Pixel, behind: E2ECapture.Pixel)?
       @MainActor func sample() -> (icon: E2ECapture.Pixel, behind: E2ECapture.Pixel)? {
         guard let row = d.e2eSidebarRowFrame(tabID: page.id.uuidString), let image = E2ECapture.windowImage(w) else { return nil }
@@ -1083,7 +1083,7 @@ extension UISuites {
         last = (icon, behind)
         return last
       }
-      // Faded and grey: drawn (it stands out from what's behind it), not the green, and hardly greener than what's
+      // Faded and gray: drawn (it stands out from what's behind it), not the green, and hardly greener than what's
       // behind it. At 35 % the green would add about 34 to the green channel's lead; at saturation 0.2, about 6.
       @MainActor func faded() -> Bool {
         guard let s = sample() else { return false }
@@ -1098,13 +1098,13 @@ extension UISuites {
         try await ctx.closePreferences(env, in: w)
       }
 
-      // On (the default): the unloaded page's icon is faded and grey (opacity 0.35, saturation 0.2).
+      // On (the default): the unloaded page's icon is faded and gray (opacity 0.35, saturation 0.2).
       ctx.expect(await ctx.poll(timeout: 3, interval: 0.1) { faded() }, "faded while on", "\(String(describing: last))")
       ctx.capture(w, "preferences-icons-faded")
 
-      // Off: every icon in colour, the unloaded page's too; on again: faded again.
+      // Off: every icon in color, the unloaded page's too; on again: faded again.
       try await clickSwitch(expecting: false)
-      ctx.expect(await ctx.poll(timeout: 3, interval: 0.1) { sample()?.icon.close(to: green, tolerance: 24) == true }, "in colour while off",
+      ctx.expect(await ctx.poll(timeout: 3, interval: 0.1) { sample()?.icon.close(to: green, tolerance: 24) == true }, "in color while off",
                  "\(String(describing: last))")
       ctx.expect(page.liveState.loadState == .notLoaded, "…without loading the page")
       ctx.capture(w, "preferences-icons-colour")
@@ -1129,14 +1129,14 @@ extension UISuites {
         app.updatePalette()
         app.setBoolPreference(.allowThirdPartyCookies, savedAllow)
       }
-      /// `rebuild`: a borderless window's content made again in each appearance (its background colour is read once).
+      /// `rebuild`: a borderless window's content made again in each appearance (its background color is read once).
       @MainActor func shots(_ name: String, _ window: NSWindow, rebuild: (() -> NSView)? = nil) async {
         for dark in [false, true] {
           app.preferences.colorScheme = dark ? .dark : .light
           app.updatePalette()
           if let rebuild, let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) {
             window.appearance = appearance
-            // Built in that appearance: a layer colour set as the view is made resolves then, before it's in the window.
+            // Built in that appearance: a layer color set as the view is made resolves then, before it's in the window.
             var built: NSView?
             appearance.performAsCurrentDrawingAppearance { built = rebuild() }
             window.contentView = built
@@ -1168,7 +1168,7 @@ extension UISuites {
       request.pageURL = URL(string: "https://www.fancode.com/")
       let prompt = ModalPresenter.Modal.permission(request, tabTitle: "FanCode")
       app.modals.present(prompt)
-      // A card centred over the window (presented with no page; a page's own shows over its page, `PageCards`).
+      // A card centered over the window (presented with no page; a page's own shows over its page, `PageCards`).
       try await ctx.waitUntil("the prompt shows", timeout: 5) { app.modals.owns(prompt.id) }
       try? await Task.sleep(for: .milliseconds(400))
       await shots("pair-storage-access-prompt", w)
@@ -1238,14 +1238,14 @@ extension UISuites {
         let inner = json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8), options: .fragmentsAllowed) as? String }
         return inner?.contains("\"cookie\":true") == true
       }
-      /// `rebuild`: a borderless window's content made again in each appearance (its background colour is read once).
+      /// `rebuild`: a borderless window's content made again in each appearance (its background color is read once).
       @MainActor func capture(_ name: String, _ window: NSWindow, rebuild: (() -> NSView)? = nil) async {
         for dark in [false, true] {
           app.preferences.colorScheme = dark ? .dark : .light
           app.updatePalette()
           if let rebuild, let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) {
             window.appearance = appearance
-            // Built in that appearance: a layer colour set as the view is made resolves then, before it's in the window.
+            // Built in that appearance: a layer color set as the view is made resolves then, before it's in the window.
             var built: NSView?
             appearance.performAsCurrentDrawingAppearance { built = rebuild() }
             window.contentView = built
@@ -1400,7 +1400,7 @@ extension UISuites {
                       "the prompt's row")
       let prompt = ModalPresenter.Modal.permission(request, tabTitle: "FanCode")
       app.modals.present(prompt)
-      // A card centred over the window (presented with no page; a page's own shows over its page, `PageCards`).
+      // A card centered over the window (presented with no page; a page's own shows over its page, `PageCards`).
       try await ctx.waitUntil("the prompt shows", timeout: 5) { app.modals.owns(prompt.id) }
       try? await Task.sleep(for: .milliseconds(400))
       await capture("tpc-storage-access-prompt", w)

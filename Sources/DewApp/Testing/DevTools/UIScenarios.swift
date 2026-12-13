@@ -72,7 +72,7 @@ enum UIScenarios {
     return root.subviews.flatMap { ([$0 as? T].compactMap { $0 }) + views(of: type, in: $0) }
   }
 
-  /// No downloads left in the panel: running ones cancelled, then every one cleared (the `downloads…` scenarios start
+  /// No downloads left in the panel: running ones canceled, then every one cleared (the `downloads…` scenarios start
   /// and end with none, whatever ran before them).
   static func clearDownloads(_ app: AppState) async {
     for entry in app.downloads.activeEntries { entry.item?.cancel() }
@@ -224,7 +224,7 @@ enum UIScenarios {
   }
 
   /// The mock engine's extensions Dew knows (1Password, uBlock Origin Lite…) get their real icons from the app's assets
-  /// instead of the mock's coloured circles.
+  /// instead of the mock's colored circles.
   @MainActor
   static func giveKnownExtensionsTheirIcons(_ app: AppState) {
     guard let mock = (app.engine.underlying as? MockBrowserEngine)?.mockExtensions else { return }
@@ -410,7 +410,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(600))
       case .extneedsyoutoast, .extneedsyou, .extneedsyouprompt:
         // uBlock Origin Lite's update asked for every site and Chrome turned it off (light): the one-time toast, its
-        // greyed "!" icon pinned in the title row and in the manager, and Dew's prompt with what it asks for.
+        // grayed "!" icon pinned in the title row and in the manager, and Dew's prompt with what it asks for.
         app.preferences.colorScheme = .light
         app.updatePalette()
         UIScenarios.giveKnownExtensionsTheirIcons(app)
@@ -630,7 +630,7 @@ enum UIScenarios {
       case .main:
         if let t = ws?.primaryTabs.dropFirst(1).first { app.actions.goToTab(t) }
       case .themed:
-        // A page with a coloured top (the mock engine's theme-colour header): the URL row's band takes its colour.
+        // A page with a colored top (the mock engine's theme-colour header): the URL row's band takes its color.
         if let t = ws?.primaryTabs.first(where: { $0.url.map(MockPage.hasThemeColor) == true }) { app.actions.goToTab(t) }
         try? await Task.sleep(for: .milliseconds(400))
       case .hover:
@@ -710,7 +710,7 @@ enum UIScenarios {
         // own sheet; never the helper or the keychain. Needs a foreground run with screen capture
         // (`--e2e-screen-capture`): the sheet is a system (SecurityAgent) window, so `<name>-screen.png` has it and
         // `<name>.png` is Dew behind it; `<name>-window.txt` is the sheet's window number, for an
-        // outside `screencapture -l`. Cancelled after the capture (`context.invalidate()`) so the run can quit.
+        // outside `screencapture -l`. Canceled after the capture (`context.invalidate()`) so the run can quit.
         app.preferences.colorScheme = .light
         app.updatePalette()
         app.isKeyWindow = true
@@ -1073,7 +1073,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(600))  // the wallpaper cross-fade (0.3 s)
       case .privatews, .privatesearch, .privatewsdark, .privatethemed, .privatesplit, .privateleft, .privatefloating:
         // An incognito workspace with one page open (⇧W, then a page): `privatesearch` with Lazy Search typed into,
-        // `privatewsdark` on a Mac set to dark, `privatethemed` on a page with a coloured top (Magic would take it),
+        // `privatewsdark` on a Mac set to dark, `privatethemed` on a page with a colored top (Magic would take it),
         // `privatesplit` with a side page (the side pill's tag), `privatefloating` with the floating sidebar out,
         // `privateleft` back in the workspace it was made from (the window normal again, the incognito tile among the others).
         let from = app.currentWorkspace
@@ -1220,7 +1220,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(300))
       case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs,
            .themesolid, .themesoliddark, .themefloating, .themefloatingdark, .themepickerprivate, .themepickerprivatemacdark:
-        // The Custom theme (on Magic's HSLuv rails): Sunrise's two colours (Mandarin to Blush) at the default
+        // The Custom theme (on Magic's HSLuv rails): Sunrise's two colors (Mandarin to Blush) at the default
         // intensity, some grain; light or dark; the picker open, or the window alone, a new page, or Settings' Theme cards;
         // or its fill on the solid frame, or in the floating sidebar's panel (ThemeFrameFill's other two places).
         var theme = CustomTheme.default.taking(CustomTheme.gradientPresets[0])
@@ -1326,7 +1326,7 @@ enum UIScenarios {
         app.commandSystem?.env.modals.present(.quitting)
       case .downloadsstates, .downloadsstatesdark, .downloadshover, .downloadshoverdark, .downloadsempty, .downloadsemptydark:
         // The Downloads panel in each of its states, light or dark: none at all, or (newest first) one running, one that
-        // failed, one cancelled, and two finished (a PDF opens, anything else shows in Finder). `downloadshover`: the
+        // failed, one canceled, and two finished (a PDF opens, anything else shows in Finder). `downloadshover`: the
         // pointer on the finished PDF's row (its hover fill and Show in Finder).
         app.preferences.colorScheme = rawValue.hasSuffix("dark") ? .dark : .light
         app.updatePalette()
@@ -2301,7 +2301,7 @@ enum UIScenarios {
         }
       case .wsoverviewend:
         // The Workspaces sheet opened on the last of the demo's four workspaces (light): the strip a little wider than
-        // the sheet, centred on that card and so scrolled to its end, the first card cut at the sheet's left edge.
+        // the sheet, centered on that card and so scrolled to its end, the first card cut at the sheet's left edge.
         app.preferences.colorScheme = .light
         app.updatePalette()
         if let last = app.library.workspaces.last(where: { !$0.isPrivate }) { app.actions.goToWorkspace(last) }
@@ -3430,7 +3430,7 @@ enum InAppWindowCapture {
   /// Asked with the window's root layer just before a still's `render(in:)` (never a clip's frames, so a clip keeps one
   /// look): nil draws the presented tree as always; otherwise the layer to draw instead and what undoes its changes
   /// after. `InAppGlassCapture` sets it, so the glass draws as its tint over what's behind (`render(in:)` draws Apple's
-  /// glass flat grey).
+  /// glass flat gray).
   @MainActor static var beforeRender: ((CALayer, NSWindow) -> (draw: CALayer, undo: () -> Void)?)?
 
   nonisolated static var isOn: Bool {

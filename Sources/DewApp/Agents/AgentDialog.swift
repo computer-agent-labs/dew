@@ -292,8 +292,8 @@ enum AgentDialogs {
 /// 16 %) 10 pt before the title (15 pt semibold) on its baseline; a notice that must be read first (13 pt medium, 14 pt
 /// down); what the answer lets it do (13 pt, the primary at 85 %, 3 pt between lines, at most 440 pt wide, **bold** for
 /// the broad parts; 12 pt down, 10 after a notice); a list in its own well (r8, the primary at 5 %, 10 × 8 pt in: its
-/// heading 12 pt grey, its items 13 pt one line each cut in the middle, how many more 12 pt grey, 3 pt apart); how long a
-/// session lasts (12 pt grey, 12 pt down); then 22 pt down, the modals' row (`ModalButtonRow`): "Don't allow" with its
+/// heading 12 pt gray, its items 13 pt one line each cut in the middle, how many more 12 pt gray, 3 pt apart); how long a
+/// session lasts (12 pt gray, 12 pt down); then 22 pt down, the modals' row (`ModalButtonRow`): "Don't allow" with its
 /// esc, where it applies, and the main answer (its list of rarer answers joined to it), each a modal's raised key
 /// (`ModalKeyFace`) on its role's fill.
 /// 524 pt wide, 24 pt in; a solid card in the theme's background (a step lighter in dark) with a 1 pt outline at 10 %, r18,
@@ -589,7 +589,7 @@ final class AgentDialogCard: SizedModal {
     let dark = ColorMath.isDark(appearance)
     let scale = window?.backingScaleFactor ?? 2
     // A solid card that follows the theme (a busy page never shows through what asks for access to it); in dark a step
-    // above the app's darkest grey. Raised with the page rows' downward shadow.
+    // above the app's darkest gray. Raised with the page rows' downward shadow.
     surface?.frame = bounds
     let content = contentWidth(bounds.width)
     let shape = Shapes.continuous(bounds, radius: 18)
@@ -708,7 +708,7 @@ final class AgentDialogCard: SizedModal {
 }
 
 /// The way out (`AgentDialogDecline`): as quiet as the main choice is loud but never looking switched off: its title
-/// (13 pt medium, the label's colour) and "esc" 8 pt after it (12 pt medium, grey: no key cap on a button) only when Esc
+/// (13 pt medium, the label's color) and "esc" 8 pt after it (12 pt medium, gray: no key cap on a button) only when Esc
 /// answers it (an agent's own prompt's Deny takes clicks only), 12 pt in, on the primary at 7 % (11 % in dark), r8, at
 /// least 28 pt tall (as tall as the main answer in its row). Compact (Edit's card in Dew Agent's chat: small enough for a
 /// title's line): 9 pt in, at least 24 pt tall, never stretched taller.
@@ -759,14 +759,14 @@ final class AgentDialogDecline: NSView {
   private var padding: CGFloat { compact ? 9 : 12 }
 
   /// One of a card's buttons one above another, as wide as its column (Dew Agent's ask card stacked): its title on the
-  /// button's centre line, as the others' are, and "esc" at its trailing edge, ending 17 pt in, where a stacked main
+  /// button's center line, as the others' are, and "esc" at its trailing edge, ending 17 pt in, where a stacked main
   /// button's ↩ ends (`PromptCard.ActionButton`'s key caps: 15 pt in, and their 2 pt after), so the keys line up
   /// (design rules K3, K4); a title too long for that moves "esc" out toward its padding as far as it needs. The title
   /// moves back only as far as it must to stay 8 pt before "esc". Off (a row, or as wide as
-  /// its words): the title and "esc" centred together.
+  /// its words): the title and "esc" centered together.
   var stacked = false { didSet { if stacked != oldValue { needsLayout = true } } }
 
-  /// Stacked, a title too long for one line between its padding (and "esc") goes onto two lines, centred on each other,
+  /// Stacked, a title too long for one line between its padding (and "esc") goes onto two lines, centered on each other,
   /// and the button grows to hold them (`wrappedHeight`), so no word is cut (design rule K7). Off (the default), and in a
   /// row, one line as before.
   var wraps = false { didSet { if wraps != oldValue { needsLayout = true } } }
@@ -821,7 +821,7 @@ final class AgentDialogDecline: NSView {
     label.textColor = .labelColor
     esc.textColor = .secondaryLabelColor
     if stacked, wrapsTitle(bounds.width) {
-      // Two lines, centred on each other and on the room left of "esc"; "esc" where a stacked button's goes, at its
+      // Two lines, centered on each other and on the room left of "esc"; "esc" where a stacked button's goes, at its
       // padding (the title takes the room it needs).
       let room = wordsRoom(bounds.width)
       if oneLineBreak == nil { oneLineBreak = label.lineBreakMode }
@@ -872,7 +872,7 @@ final class AgentDialogDecline: NSView {
 
 /// A button in the dialog's row that opens Dew's list of choices ("This site ⌄"; `AgentDialogDropdown`): a pop-up's
 /// outline (1 pt, the primary at 18 %, 24 % in dark, r8) on no fill (the primary at 6 % while its list is open), its
-/// words (13 pt medium, never cut) and a grey ⌄ (10 pt semibold) 6 pt after them, 12 pt in, at least 28 pt tall. Its list
+/// words (13 pt medium, never cut) and a gray ⌄ (10 pt semibold) 6 pt after them, 12 pt in, at least 28 pt tall. Its list
 /// ticks the current choice; it's hidden from agents. Raised (a modal's row): the other way's raised key
 /// (`ModalKeyFace`, `.secondaryAction`'s fill and words), no outline, flat while pressed or its list is open.
 @MainActor

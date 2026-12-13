@@ -14,7 +14,7 @@ import QuartzCore
 /// window dimmed (black 30 % dark / 14 % light) in its 16 pt corners, and the card on glass (r14, white 17 % / 95.7 % at
 /// 96 %, a 0.5 pt line inside its edge of white 10 % / black 6 %, a shadow of black 25 %, r24, 10 down): the query (18 pt)
 /// by its magnifying glass (20 pt medium) in a 60 pt row, 20.5 pt in, a half-strength divider, then 45 pt rows in 8 pt: the
-/// search in the engine picked (selected: embossed in the page's colour), Dew Agent's while AI is on (the selected one on the
+/// search in the engine picked (selected: embossed in the page's color), Dew Agent's while AI is on (the selected one on the
 /// AI step, `aiLit`), and a page. Its frame is the preview window's.
 @MainActor
 final class PreviewLazySearch: NSView {
@@ -135,9 +135,9 @@ final class PreviewLazySearch: NSView {
 /// macOS's own default-browser prompt over the app (SetupPreviewOverlays.swift's `DefaultBrowserAlert`, in AppKit): what
 /// the system shows, so the step says it's coming, and the pointer rests on the button to click. The window dimmed
 /// (black 18 % dark / 8 % light, in its 16 pt corners); the prompt (330 pt wide, 24 pt in, r26, white 16 % dark / 97 %
-/// light at 92 % on glass, a shadow of black 35 %, r40, 16 down) centred over the page rather than the window (152 pt
+/// light at 92 % on glass, a shadow of black 35 %, r40, 16 down) centered over the page rather than the window (152 pt
 /// right of the middle), so the sidebar still reads as the app behind it: Dew's icon (64 pt), the question (15 pt bold,
-/// centred), "Use “Dew”" (blue, the pointer on it) and "Keep “<current>”" (primary at 8 %), capsules 34 high, 8 apart.
+/// centered), "Use “Dew”" (blue, the pointer on it) and "Keep “<current>”" (primary at 8 %), capsules 34 high, 8 apart.
 /// Its frame is the preview window's.
 @MainActor
 final class DefaultBrowserAlert: NSView {
@@ -411,7 +411,7 @@ final class PreviewDock: NSView {
   private let label = PreviewGlassPane(glass: false)
   /// Over Dew's tile, for E2E (`setup.preview.dockIcon`), never hit.
   private let iconProbe = PreviewFlipped()
-  /// Its neighbours, by bundle id.
+  /// Its neighbors, by bundle id.
   private static let neighbours = ["com.apple.finder", "com.apple.mail", "com.apple.MobileSMS", "com.apple.iCal", "com.apple.Notes"]
   private static let tile: CGFloat = 76
   private static let gap: CGFloat = 2

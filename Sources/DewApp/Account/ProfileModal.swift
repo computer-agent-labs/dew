@@ -24,9 +24,9 @@ enum ProfileModal {
   }
 }
 
-/// `AccountInfoRow(copyable: true)` at full size: its title (subheadline, rounded, grey at 60 %, 5 pt in) with the sub text
-/// at the end (subheadline italic, grey at 40 %), 2 pt over the value: rounded body at 80 % and a clipboard at the end
-/// (20 %, 40 % hovered), 5 pt in, on grey at 5 % (10 % hovered), r5; a click copies it (✓ for 1.5 s), "Copy" in a tooltip.
+/// `AccountInfoRow(copyable: true)` at full size: its title (subheadline, rounded, gray at 60 %, 5 pt in) with the sub text
+/// at the end (subheadline italic, gray at 40 %), 2 pt over the value: rounded body at 80 % and a clipboard at the end
+/// (20 %, 40 % hovered), 5 pt in, on gray at 5 % (10 % hovered), r5; a click copies it (✓ for 1.5 s), "Copy" in a tooltip.
 @MainActor
 final class AccountInfoRow: NSView {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).
@@ -101,7 +101,7 @@ final class AccountInfoRow: NSView {
       sub.frame = CGRect(x: bounds.width - ss.width + 2, y: headerHeight - ceil(ss.height), width: ss.width, height: ceil(ss.height))
     }
     let field = copyField
-    // Only when the hover changed: a theme switch or any other layout gives the new colour at once (the ease is tied
+    // Only when the hover changed: a theme switch or any other layout gives the new color at once (the ease is tied
     // to the hover alone), as does the first layout.
     let hoverChanged = shownHovering.map { $0 != hovering } ?? false
     shownHovering = hovering

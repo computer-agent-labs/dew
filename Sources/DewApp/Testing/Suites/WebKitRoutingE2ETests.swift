@@ -14,11 +14,11 @@ import WebKit
 /// app, against the fixture server: `scripts/run-e2e.sh webkit-routing` (explicit only). The fixture server's primary
 /// origin is added to the DRM list for each test (`DRMRouteMatcher.e2eHosts`, `host:port`), its alt origin isn't.
 /// - Tests/Fixtures/drm/eme-fails.html: protected playback fails in both engines (WebKit: EZDRM's FairPlay stream with
-///   its licence refused, a stall on a FairPlay element, physical Macs only: Chromium by itself after
+///   its license refused, a stall on a FairPlay element, physical Macs only: Chromium by itself after
 ///   `ProtectedPlaybackClassifier.webKitKeyWaitSeconds`, nothing saved; Chromium: FairPlay refused, then the page's
 ///   stream fails, an explicit error);
-/// - Tests/Fixtures/drm/fairplay.html: the DRM lab's FairPlay fixture (EZDRM's public demo stream and licence server);
-///   `?lic=deny` refuses the licence. FairPlay plays only on a physical Mac (a virtual one makes no licence request):
+/// - Tests/Fixtures/drm/fairplay.html: the DRM lab's FairPlay fixture (EZDRM's public demo stream and license server);
+///   `?lic=deny` refuses the license. FairPlay plays only on a physical Mac (a virtual one makes no license request):
 ///   those two are for physical Macs.
 /// Open in Safari / Brave are recorded (`WebKitRouting.openInApp`), never opened on the test Mac; Brave is the only other
 /// browser installed as far as the tests go (`setUp`).
@@ -262,10 +262,10 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       }
 
       // A page that paints no background shows the engine's base there (white); one that paints
-      // its own covers the whole canvas. A switch mustn't make the new page with the old page's colour as that base:
+      // its own covers the whole canvas. A switch mustn't make the new page with the old page's color as that base:
       // after a dark page, Hacker News-like pages would have gray sides in that tab and in every page opened from it.
-      // Nor may a WebKit page pin its under-page colour at birth and report it for every later document.
-      s.test("canvas after an engine switch: the Chromium page made by Back is white where a page paints nothing, the page's own colour where it paints one (Chrome's), and its popup is white",
+      // Nor may a WebKit page pin its under-page color at birth and report it for every later document.
+      s.test("canvas after an engine switch: the Chromium page made by Back is white where a page paints nothing, the page's own color where it paints one (Chrome's), and its popup is white",
              timeout: 150, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         let (tab, c) = try await Self.switchedBack(ctx, app, d, w)
@@ -281,7 +281,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         await Self.expectEdges(ctx, popup.view, .white, "the popup")
         Self.closePopup(app, popup)
         try await ctx.waitUntil("the popup closed", timeout: 5) { Self.shownPopup(app) == nil }
-        // The same page, on through pages that paint nothing, blue (body, root), only a blue theme colour, and dark-scheme.
+        // The same page, on through pages that paint nothing, blue (body, root), only a blue theme color, and dark-scheme.
         let f = try ctx.unwrap(ctx.fixtures, "fixtures")
         for (page, want) in Self.canvasRows {
           let b = try await Self.navigate(ctx, app, tab, to: f.url("/canvas/\(page).html", alt: true), in: .chromium)
@@ -292,7 +292,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       }
 
       // A WebKit page follows the Mac's Light / Dark when the theme does (Magic, System), as a Chromium page does, not
-      // the window's: Magic's window takes the page's colour, so a WebKit page that inherited it was asked for dark
+      // the window's: Magic's window takes the page's color, so a WebKit page that inherited it was asked for dark
       // after a dark page on a light Mac, and a page that half supports dark (Dashlane's loader: its background under
       // prefers-color-scheme, its text the default black) drew black text on a dark background.
       s.test("canvas: in Magic on a light Mac, a WebKit page after a dark page isn't asked for dark (the Mac's light, not the window's dark), and follows the Mac to dark and back",
@@ -305,7 +305,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         app.colorScheme = .magic
         let (tab, b) = try await Self.open(ctx, app, d, w, "/canvas/dark.html")
         ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
-        try await ctx.waitUntil("Magic takes the dark page's colour: a dark window", timeout: 10) { app.palette.resolvedColorScheme == .dark }
+        try await ctx.waitUntil("Magic takes the dark page's color: a dark window", timeout: 10) { app.palette.resolvedColorScheme == .dark }
         let page = try await Self.navigate(ctx, app, tab, to: f.url("/canvas/prefers-dark.html"), in: .webkit)
         let asksDark = "matchMedia('(prefers-color-scheme: dark)').matches"
         let light = await ctx.poll(timeout: 5, interval: 0.1) { (try? await page.evaluateJavaScript(asksDark)) == "false" }
@@ -331,12 +331,12 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           ctx.expect(now === b, "\(page): the same WebKit page")
           // What WebKit reports (Dew's toolbar, Magic and Dew Agent read it) and what backs the view where it hasn't drawn.
           let reported = await ctx.poll(timeout: 5, interval: 0.1) { want.matches(b.state.pageBackgroundColor) }
-          ctx.expect(reported, "WebKit \(page): the reported page colour is \(want)", "\(b.state.pageBackgroundColor.map { "\($0)" } ?? "none")")
+          ctx.expect(reported, "WebKit \(page): the reported page color is \(want)", "\(b.state.pageBackgroundColor.map { "\($0)" } ?? "none")")
           let backing = b.view.layer?.backgroundColor.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }
           ctx.expect(want.matches(backing.map { RGBA(r: $0.redComponent, g: $0.greenComponent, b: $0.blueComponent, a: $0.alphaComponent) }),
                      "WebKit \(page): the view's backing is \(want)", "\(backing.map { "\($0)" } ?? "none")")
           if page == "theme-blue" {
-            ctx.expect(Self.Canvas.blue.matches(b.state.themeColor), "the theme colour is reported apart: blue",
+            ctx.expect(Self.Canvas.blue.matches(b.state.themeColor), "the theme color is reported apart: blue",
                        "\(b.state.themeColor.map { "\($0)" } ?? "none")")
           }
           await Self.expectEdges(ctx, b.view, want, "WebKit \(page)")
@@ -415,7 +415,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit first")
         let site = try ctx.unwrap(b.state.url.flatMap { SiteMatching.host(of: $0) }.map(SiteMatching.site(of:)), "site")
         ctx.onCleanup { app.runtime.webKitRouting.failures.forget(site: site, profile: .shared) }
-        // WebKit: the FairPlay element's licence is refused, so it stalls (`ProtectedPlaybackClassifier.webKitKeyWaitSeconds`):
+        // WebKit: the FairPlay element's license is refused, so it stalls (`ProtectedPlaybackClassifier.webKitKeyWaitSeconds`):
         // Chromium by itself, not saved (it may have been only slow).
         let moved = await ctx.poll(timeout: 90, interval: 0.5) { app.runtime.browser(for: tab)?.pageEngine == .chromium }
         if !moved {
@@ -669,7 +669,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           await f.setComeback(up: false)
           app.preferences.localProjects = localProjects
         }
-        // The page's own colour (/drm/plain.html: #123456), low in the page where it has no text.
+        // The page's own color (/drm/plain.html: #123456), low in the page where it has no text.
         let pageColour = E2ECapture.Pixel(hex: "#123456")
         @MainActor func pageColourShows(_ b: any BrowserHandle) -> E2ECapture.Pixel? {
           E2ECapture.pixel(in: b.view, at: NSPoint(x: 40, y: 40))
@@ -904,7 +904,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         await ctx.sleep(0.8)
         _ = ctx.capture(w, "webkit-downloads-list")
 
-        try await ctx.step("a slow one shows its progress; cancelled, its part goes") {
+        try await ctx.step("a slow one shows its progress; canceled, its part goes") {
           let before = Set(app.downloads.entries.map(\.id))
           await E2EInput.click(at: try await Self.linkPoint(ctx, b, "slow"), in: w)
           var entry: DownloadEntry?
@@ -921,14 +921,14 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           await ctx.sleep(0.5)
           _ = ctx.capture(w, "webkit-downloads-progress")
           running.item?.cancel()
-          try await ctx.waitUntil("cancelled", timeout: 5) { running.state == .cancelled }
+          try await ctx.waitUntil("canceled", timeout: 5) { running.state == .cancelled }
           await ctx.sleep(1)
           ctx.expect(!FileManager.default.fileExists(atPath: file.path), "what it wrote is removed: nothing saved")
-          ctx.expectEqual(notices.count(file), 0, "no Dock bounce for a cancelled one")
+          ctx.expectEqual(notices.count(file), 0, "no Dock bounce for a canceled one")
         }
 
         // Ask me first (no folder set): the folder question, as for Chromium's; none chosen, nothing saved anywhere.
-        try await ctx.step("Ask me first: asked; cancelled, nothing saves") {
+        try await ctx.step("Ask me first: asked; canceled, nothing saves") {
           await E2EInput.click(at: Self.emptyPoint(in: b.view), in: w)   // a person's click: the download isn't one nobody clicked for
           app.preferences.downloadsFolder = nil
           ctx.onCleanup { for panel in NSApp.windows.compactMap({ $0 as? NSOpenPanel }) where panel.isVisible { panel.cancel(nil) } }
@@ -1088,7 +1088,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
             let bar = try ctx.unwrap(bars.progress(file), "the bar Finder sees")
             ctx.expect(bar.isCancellable && !bar.isPausable, "cancellable, not pausable")
             bar.cancel()
-            try await ctx.waitUntil("\(name) cancelled", timeout: 10) { entry.state == .cancelled }
+            try await ctx.waitUntil("\(name) canceled", timeout: 10) { entry.state == .cancelled }
             try await ctx.waitUntil("the bar taken down", timeout: 5) { bars.events(file) == ["published", "unpublished"] }
             if !alt { ctx.expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent(file).path), "what it wrote is removed") }
           }
@@ -1159,7 +1159,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           return (last["stage"] as? String) == "licensed" && ((last["t"] as? Double) ?? 0) > 5
         }
         ctx.log("FairPlay fixture: \(last)")
-        if !played, (last["spc"] as? Int ?? 0) == 0 { try ctx.skip("no FairPlay licence request on this Mac (a virtual Mac makes none): \(last)") }
+        if !played, (last["spc"] as? Int ?? 0) == 0 { try ctx.skip("no FairPlay license request on this Mac (a virtual Mac makes none): \(last)") }
         ctx.expect(played, "licensed and advanced past 5 s with keys", "\(last)")
         ctx.expectEqual(app.runtime.browser(for: tab)?.pageEngine, .webkit, "it stayed in WebKit")
         ctx.expect(tab.liveState.protectedVideoBar == nil, "no bar")
@@ -1167,7 +1167,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         await Self.captureBoth(ctx, app, w, "fairplay-playing")
       }
 
-      s.test("FairPlay: a refused licence stalls: the page goes to Chromium by itself and nothing is saved (physical Mac)", timeout: 150,
+      s.test("FairPlay: a refused license stalls: the page goes to Chromium by itself and nothing is saved (physical Mac)", timeout: 150,
              requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         // What routing judged and when: the switch must come from the stall (15 s of playing time with no key), not from
@@ -1191,9 +1191,9 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           return (last["ckc"] as? Int) == 403 || app.runtime.browser(for: tab)?.pageEngine == .chromium
         }
         ctx.log("FairPlay deny fixture: \(last)")
-        if !refused, (last["spc"] as? Int ?? 0) == 0 { try ctx.skip("no FairPlay licence request on this Mac: \(last)") }
+        if !refused, (last["spc"] as? Int ?? 0) == 0 { try ctx.skip("no FairPlay license request on this Mac: \(last)") }
         let started = Date()
-        // The fixture refuses the licence and never calls `update`: no error, only no key (a stall).
+        // The fixture refuses the license and never calls `update`: no error, only no key (a stall).
         try await ctx.waitUntil("the stall (a key wait, no playback for 15 s) sent the page to Chromium by itself", timeout: 60) {
           app.runtime.browser(for: tab)?.pageEngine == .chromium
         }
@@ -1239,7 +1239,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         _ = try? await Self.js(b, "(document.getElementById('v').play().catch(() => {}), true)")
         let played = Date()
         let moved = await ctx.poll(timeout: 40, interval: 0.5) { app.runtime.browser(for: tab)?.pageEngine == .chromium }
-        if !moved, (last["spc"] as? Int ?? 0) == 0 { try ctx.skip("no FairPlay licence request on this Mac: \(last)") }
+        if !moved, (last["spc"] as? Int ?? 0) == 0 { try ctx.skip("no FairPlay license request on this Mac: \(last)") }
         ctx.expect(moved, "then it goes to Chromium by itself")
         ctx.metric("webkit_routing.paused_preload_play_to_chromium_s", Date().timeIntervalSince(played), unit: "s")
         let first = try ctx.unwrap(failures.first, "the failure routing judged")
@@ -1340,7 +1340,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           last = ((try? await Self.js(b, "({stage: window.__fp && __fp.stage, spc: window.__fp && __fp.spc, t: document.getElementById('v').currentTime})")) as? [String: Any]) ?? last
           return (last["stage"] as? String) == "licensed" && ((last["t"] as? Double) ?? 0) > 2
         }
-        if !played, (last["spc"] as? Int ?? 0) == 0 { try ctx.skip("no FairPlay licence request on this Mac (a virtual Mac makes none): \(last)") }
+        if !played, (last["spc"] as? Int ?? 0) == 0 { try ctx.skip("no FairPlay license request on this Mac (a virtual Mac makes none): \(last)") }
         ctx.expect(played, "licensed and playing with keys", "\(last)")
         _ = try await Self.js(b, "(document.getElementById('v').disablePictureInPicture = true, true)")
         app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
@@ -2477,7 +2477,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
   // MARK: Canvas
 
   /// What a page's canvas should be, read from a report (0–1) or a pixel on screen (0–255). Loose on purpose: the
-  /// engines' own dark canvases differ (Chromium 18, WebKit 30), and a window capture goes through colour management.
+  /// engines' own dark canvases differ (Chromium 18, WebKit 30), and a window capture goes through color management.
   enum Canvas: CustomStringConvertible {
     case white, blue, dark
     func matches(_ c: RGBA?) -> Bool {
@@ -2498,7 +2498,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     var description: String { switch self { case .white: "white"; case .blue: "blue"; case .dark: "dark" } }
   }
 
-  /// Tests/Fixtures/canvas: a page that paints nothing, a blue body, a blue root, only a blue theme colour, and
+  /// Tests/Fixtures/canvas: a page that paints nothing, a blue body, a blue root, only a blue theme color, and
   /// `color-scheme: dark` with no background, and what a page shows beside its content.
   static let canvasRows: [(String, Canvas)] = [("unstyled", .white), ("body-blue", .blue), ("root-blue", .blue),
                                                ("theme-blue", .white), ("dark-scheme", .dark), ("unstyled", .white)]
@@ -2525,7 +2525,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     let f = try ctx.unwrap(ctx.fixtures, "fixtures")
     let (tab, c) = try await open(ctx, app, d, w, "/canvas/dark.html", alt: true)
     ctx.expectEqual(c.pageEngine, .chromium, "unlisted: Chromium")
-    try await ctx.waitUntil("the dark page's colour is reported", timeout: 10) { Canvas.dark.matches(c.state.pageBackgroundColor) }
+    try await ctx.waitUntil("the dark page's color is reported", timeout: 10) { Canvas.dark.matches(c.state.pageBackgroundColor) }
     _ = try await navigate(ctx, app, tab, to: f.url("/canvas/unstyled.html"), in: .webkit)
     app.runtime.goBack(tab)
     let back = try await navigate(ctx, app, tab, to: f.url("/canvas/dark.html", alt: true), in: .chromium, alreadyGoing: true)

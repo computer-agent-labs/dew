@@ -65,7 +65,7 @@ extension UISuites {
       let card = popup.handle.view.convert(popup.handle.view.bounds, to: nil)
       try await ctx.waitUntil("the marker shows on the pop-up", timeout: 3) { E2EViewFrames.frame("agent.marker.\(ref)", in: w) != nil }
       let marker = try ctx.unwrap(E2EViewFrames.frame("agent.marker.\(ref)", in: w), "the marker")
-      ctx.expect(abs(marker.midY - card.maxY) <= 2, "centred on the card's top edge", "marker \(marker) card \(card)")
+      ctx.expect(abs(marker.midY - card.maxY) <= 2, "centered on the card's top edge", "marker \(marker) card \(card)")
       ctx.expect(marker.minX >= card.minX + 10 && marker.maxX <= card.maxX, "from the card's left end", "marker \(marker) card \(card)")
       ctx.expect(presence.popupMarks[popup.id] != nil, "keyed by the pop-up's browser")
       // Past its fade-in, and the page drawn; then dark.
@@ -155,7 +155,7 @@ extension UISuites {
       let card = peek.handle.view.convert(peek.handle.view.bounds, to: nil)
       let marker = try ctx.unwrap(peekMarker(), "the marker")
       // On its top edge, as on a pop-up's card, the window's title-bar strip or not.
-      ctx.expect(abs(marker.midY - card.maxY) <= 2 && marker.minX >= card.minX + 10, "centred on the Peek's top edge, from its left",
+      ctx.expect(abs(marker.midY - card.maxY) <= 2 && marker.minX >= card.minX + 10, "centered on the Peek's top edge, from its left",
                  "marker \(marker) card \(card)")
       // Past its fade-in, and the page drawn; then dark.
       await ctx.sleep(0.8)

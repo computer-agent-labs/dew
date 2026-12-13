@@ -35,7 +35,7 @@ final class HintPresenter {
     /// The walkthrough's last card, "You're all set!".
     var isFinale: Bool { if case .tour(let model) = self { model.step == .finale } else { false } }
 
-    /// The ring's and the line's colour: the accent, or the tour step's.
+    /// The ring's and the line's color: the accent, or the tour step's.
     @MainActor
     func colour(_ palette: Palette) -> NSColor {
       if case .tour(let model) = self { model.step.colour(palette) } else { palette.accent }
@@ -1076,7 +1076,7 @@ final class HintOverlayView: NSView {
   private var on = false
   private var allowed = false
   private var spotlightActive = false
-  /// The palette's colours and glass/incognito state the card was last drawn in.
+  /// The palette's colors and glass/incognito state the card was last drawn in.
   private struct StyleState: Equatable {
     var background: NSColor
     var accent: NSColor
@@ -1092,7 +1092,7 @@ final class HintOverlayView: NSView {
     var card: HintCardModel?
     var tour: TourCardModel?
     var dark: Bool
-    /// The colours and glass flags a card is drawn in, from the palette.
+    /// The colors and glass flags a card is drawn in, from the palette.
     var background: NSColor?
     var accent: NSColor?
     var glassFrame: Bool = false

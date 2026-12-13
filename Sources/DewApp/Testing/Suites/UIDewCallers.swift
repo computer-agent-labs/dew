@@ -4,10 +4,10 @@
 import AppKit
 import DewCore
 
-/// Callers of the `dew` command line, as tests make them: a recognised agent's request straight to the handler, the
+/// Callers of the `dew` command line, as tests make them: a recognized agent's request straight to the handler, the
 /// `dew` tool run as an agent runs it, this process as an identity's, and Dew's own key as a caller.
 extension UISuites {
-  /// `dew` as a recognised agent sends it: straight to the app's command handler, with the caller identity the socket
+  /// `dew` as a recognized agent sends it: straight to the app's command handler, with the caller identity the socket
   /// would give (`DewCommands.caller`).
   /// `session`: the `DEW_SESSION` its environment would carry.
   @MainActor func dewAs(_ identity: AgentIdentity, _ commands: DewCommands, _ argv: [String],

@@ -613,7 +613,7 @@ void Client::OnLoadError(CefRefPtr<CefBrowser> browser,
       LogAddress(IsOffTheRecord(Resolve(browser), browser), failedUrl).c_str());
   if (errorCode == ERR_ABORTED) {
     // Navigations replaced by another navigation / downloads: no error for the page, only the
-    // news that it was cancelled (a crash reload that never loads is forgotten, TabRuntime).
+    // news that it was canceled (a crash reload that never loads is forgotten, TabRuntime).
     if (DewBrowser* b = Resolve(browser)) {
       [b onMainFrameNavigationAborted:ToURL(failedUrl)];
       [b onMainFrameNavigationCancelled];
@@ -705,7 +705,7 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
     }
   }
   if (main && is_redirect) {
-    // The pending navigation goes on at its new address, also when it's cancelled here (its abort names that address).
+    // The pending navigation goes on at its new address, also when it's canceled here (its abort names that address).
     [b onMainFrameNavigationStarted:url redirect:YES post:post];
   }
   CefRefPtr<CefPostData> body = request->GetPostData();

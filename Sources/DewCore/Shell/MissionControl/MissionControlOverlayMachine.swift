@@ -127,12 +127,12 @@ public struct MissionControlOverlayMetrics: Equatable, Sendable {
   public var cardPaddingV: CGFloat
   public var cardRadius: CGFloat
 
-  /// The whole window's wash, the window's frame colour at this opacity: just enough to set the card off a busy page.
+  /// The whole window's wash, the window's frame color at this opacity: just enough to set the card off a busy page.
   public static let washOpacity: Double = 0.12
-  /// The card's fill, the window's frame colour at this opacity.
+  /// The card's fill, the window's frame color at this opacity.
   public static let cardOpacity: Double = 0.72
   /// How much of the window-wide blur behind the card shows (a light blur over the whole window, a little more than
-  /// the lightest): the glass at this opacity over the window's content, so the page stays recognisable.
+  /// the lightest): the glass at this opacity over the window's content, so the page stays recognizable.
   public static let blurStrength: CGFloat = 0.65
 
   public init(windowSize: CGSize) {

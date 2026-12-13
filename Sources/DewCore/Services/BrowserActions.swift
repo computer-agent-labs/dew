@@ -1010,7 +1010,7 @@ public final class BrowserActions {
     let primary = !tab.displayInSideView
     let wasActive = tab === workspace.primaryTab || tab === workspace.secondaryTab
     let children = TabRemovalUseCase.orderedChildren(of: tab, in: workspace)
-    // Where it was, by its neighbours, for its Undo (`PageSpot`).
+    // Where it was, by its neighbors, for its Undo (`PageSpot`).
     let spot = PageSpot(of: tab, in: workspace)
 
     var removedChildren: [BrowserTab] = []
@@ -1120,14 +1120,14 @@ public final class BrowserActions {
           || parent.displayInSideView != tab.displayInSideView || (swept && parent.isPlaygroundPractice) {
         tab.parent = nil
       }
-      // Back by its neighbours, not its old index: pages opened, moved or closed since without an Undo step of their
+      // Back by its neighbors, not its old index: pages opened, moved or closed since without an Undo step of their
       // own (⌘T, a link, Reopen closed page out of order) moved what that index points at.
       TabRemovalUseCase.restoreSubtree(restoreChildren, removed: restoreRemoved, and: tab, in: workspace, at: spot)
       // (A detached subpage marked as done since stays done, and in Recent Pages.)
       self.noteReopened([tab] + restoreChildren.filter { !$0.liveState.pendingDeletion })
       self.goToTab(tab)
     }
-    // The pages it brings back (its subpages included), put back by their neighbours; the workspace it may restore.
+    // The pages it brings back (its subpages included), put back by their neighbors; the workspace it may restore.
     fx.registerUndo(title: Self.markedAsDoneTitle, menuName: Self.markAsDoneMenuName, stack: stackUndo,
                     scope: .pages([tab] + children, in: [workspace]), undo: undo, cleanup: nil)
     let restore = ClosedPageRestore(allowed: { [weak self, weak workspace] in
@@ -1483,7 +1483,7 @@ public final class BrowserActions {
   ///
   /// `roundTrip` (⇧→ / ⇧←, Move to Side or Main; not a drag, which puts the page where it's dropped): the move notes what
   /// it changes (`SideTrip`), and the next one on the page puts that back, as far as it still makes sense: the page
-  /// under its parent again, between the same neighbours there or in its folder; the page the other pane showed; the
+  /// under its parent again, between the same neighbors there or in its folder; the page the other pane showed; the
   /// split screen closed again when nothing is left in it; the subpages it opened collapsed again. Any other move
   /// forgets it. ⌘Z undoes a round-trip move the person made, with no toast: the undo of ⇧→ is the ⇧← that
   /// puts it back, and the other way; `stackUndo` joins it to the step before (a selection sent together, one step).
@@ -1584,7 +1584,7 @@ public final class BrowserActions {
 
   /// `tab`, back in the section `trip` took it from, where it was (`SideTrip`): a subpage under its parent again, right
   /// after the subpage that was above it, else right before the one below, else first if it was, else at the end; a
-  /// folder's page the same way among its section's pages (wherever that neighbour is now in the folder). Its own
+  /// folder's page the same way among its section's pages (wherever that neighbor is now in the folder). Its own
   /// subpages collapse again if they were; a parent collapsed meanwhile opens while the pane shows the page. False when
   /// it was a subpage and its parent is gone or in the other section, or it has subpages of its own now: the caller
   /// places it as without a trip.
@@ -1756,7 +1756,7 @@ public final class BrowserActions {
     let closedSplit = splitWasOpen && !fx.isSplitScreenOpen
     guard source.tabsArray.contains(tab) else { return false }
     let parent = tab.parent
-    // Where it was, by its neighbours, for its Undo (`PageSpot`).
+    // Where it was, by its neighbors, for its Undo (`PageSpot`).
     let spot = PageSpot(of: tab, in: source)
     // Into Quick the pages let go of their locks (`Workspace.settleIntoQuick`), and a side page pinned in Agents out of it
     // (nothing is pinned in a Side section, `PinnedSection.canPin`); Undo gives them back.
@@ -1806,7 +1806,7 @@ public final class BrowserActions {
     let moveUndoIsDead: @MainActor () -> Bool = { [weak self] in
       tab.liveState.pendingDeletion || (source.isPlayground && self?.library.contains(source) == false)
     }
-    // The page and its subpages, back by their neighbours in the source; both workspaces (it may restore the source).
+    // The page and its subpages, back by their neighbors in the source; both workspaces (it may restore the source).
     let undoMove: @MainActor () -> Void = { [weak self] in
       guard let self else { return }
       // Gone so while its question waited (the step itself passes over these, `moveUndoIsDead`).
@@ -1818,7 +1818,7 @@ public final class BrowserActions {
         return self.refuseUndoAcrossBoundary(into: source)
       }
       if !self.library.contains(source) { self.restoreDeletedWorkspace(source, at: self.library.regularVisibleWorkspaces.count) }
-      // Back by its neighbours, not its old index (the source may have changed meanwhile without an Undo step of its
+      // Back by its neighbors, not its old index (the source may have changed meanwhile without an Undo step of its
       // own), under its parent again only while that's still a page of its own there, in its section, and the page has
       // no subpages with it (subpages nest one level).
       if let parent, parent.workspace === source, !parent.liveState.pendingDeletion, parent.parent == nil,
@@ -2169,7 +2169,7 @@ public final class BrowserActions {
   }
 
   /// Esc on a workspace's name field: it closes, and a new workspace (never named, nothing in it but a fresh New Page) is
-  /// cancelled: deleted, with no Undo, as nothing was put in it. An unnamed workspace that holds pages (a new window's
+  /// canceled: deleted, with no Undo, as nothing was put in it. An unnamed workspace that holds pages (a new window's
   /// whose name field a click closed, the one Dew makes for a window left without one) keeps them: Esc only closes the
   /// field. It took the workspace and every page in it, with no Undo.
   public func cancelNaming(_ ws: Workspace) {

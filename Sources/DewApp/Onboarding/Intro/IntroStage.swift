@@ -92,7 +92,7 @@ enum IntroStage {
   private static var backFlip: ShowDesktopFlip?
   /// Show Desktop has been seen on since Dew asked for it.
   private static var seenOn = false
-  /// Dew's windows kept in place, with their own behaviour to put back.
+  /// Dew's windows kept in place, with their own behavior to put back.
   private static var kept: [(window: NSWindow, behavior: NSWindow.CollectionBehavior)] = []
   private static var terminating: NSObjectProtocol?
   private static var spaceChange: NSObjectProtocol?
@@ -263,7 +263,7 @@ enum IntroStage {
     }
   }
 
-  /// The quit's last moment, without waiting (`restoreForQuit` waited): Dew's windows get their own behaviour back. No
+  /// The quit's last moment, without waiting (`restoreForQuit` waited): Dew's windows get their own behavior back. No
   /// flip now: whether Show Desktop is Dew's is only known by following its flips, and there's no time left for that.
   private static func slideBackNow() {
     guard desk == .aside || desk == .returning else { return }

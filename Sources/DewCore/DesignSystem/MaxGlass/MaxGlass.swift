@@ -4,7 +4,7 @@ import Observation
 /// Dew's glass: every glass surface in
 /// Dew's own windows is drawn by our own backdrop layer (`MaxGlassView`, `MaxGlassMaterialView`), never Apple's Liquid
 /// Glass. Where ours can't draw (Reduce Transparency, or a macOS without the private classes it needs,
-/// `MaxGlassRecipe.isSupported`) it shows our flat colour (`MaxGlassRecipe.drawsFlat`), never Apple's glass. Menus,
+/// `MaxGlassRecipe.isSupported`) it shows our flat color (`MaxGlassRecipe.drawsFlat`), never Apple's glass. Menus,
 /// alerts and open/save panels stay the system's.
 ///
 /// The lab (`make build GLASS=lab`, `DEW_MAX_GLASS_LAB`; developers only, never a build people get) also reads the
@@ -24,10 +24,10 @@ import Observation
 ///   the desktop picture, blurred once, in an opaque window (`MaxGlassWallpaper`, the default); our live backdrop in a
 ///   see-through window (arm C0); or Dew's plain theme frame in an opaque window. ⌃⌥⌘G cycles them while Dew runs
 ///   (`MaxGlassBackdrop`), so they can be compared by eye.
-/// - `--dew-glass-fill=<α>` or `=<dark>,<light>`: how much of the theme's frame colour fills the frame's glass, for every
+/// - `--dew-glass-fill=<α>` or `=<dark>,<light>`: how much of the theme's frame color fills the frame's glass, for every
 ///   style alike (Apple's, live and desktop picture), in place of Dew's 85 % dark / 65 % light (`Palette.glassFillOpacity`),
 ///   so a compare is glass against glass at one fill. Incognito keeps its Ink fill.
-/// - `--dew-glass-colour=c3|c2|c1|old`: the colour constants the glass starts with (`MaxGlassColour.Constants`;
+/// - `--dew-glass-colour=c3|c2|c1|old`: the color constants the glass starts with (`MaxGlassColour.Constants`;
 ///   default `c3` (`c2` plus the desktop picture's two blurs); `old` also by `--dew-glass-test=oldcolour`). ⌃⌥⌘C
 ///   cycles them while Dew runs (`MaxGlassColourSet`), so they can be compared by eye in one copy.
 /// Each is also read from the environment (`DEW_GLASS=system`, `DEW_GLASS_SCALE`, `DEW_GLASS_FILTER`, `DEW_GLASS_BACKDROP`,
@@ -36,7 +36,7 @@ import Observation
 ///
 /// Lab and product: every switch above, the keys, toasts, strict and proof are the lab's,
 /// compiled only with `DEW_MAX_GLASS_LAB` (`GLASS=lab`). The product (plain `make build`) reads no argument or
-/// environment variable here: our glass, the desktop picture, colour set c3, all fixed. Lab-only too: ⌃⌥⌘G /
+/// environment variable here: our glass, the desktop picture, color set c3, all fixed. Lab-only too: ⌃⌥⌘G /
 /// ⌃⌥⌘C's `MaxGlassBackdrop.next()` and `MaxGlassColourSet.next(window:)`, `MaxGlassCloseTrace`, the toast and `MaxGlassCensus`'s start. Still compiled into
 /// the product, but unreachable there (each reads a switch that is off or empty): `MaxGlass.tests`' readers, `proofFile`'s
 /// writer and `MaxGlassWallpaper.voids` (pure, kept for its tests). The product logs the kind of desktop only, never a
@@ -68,7 +68,7 @@ public enum MaxGlass {
   }
 
   /// The arm this launch draws. Where this macOS lacks the private classes ours needs (`MaxGlassRecipe.isSupported`) it
-  /// stays `own` and draws our flat colour (`MaxGlassRecipe.drawsFlat`); `arm` says so (`flat=unsupported`), so such a
+  /// stays `own` and draws our flat color (`MaxGlassRecipe.drawsFlat`); `arm` says so (`flat=unsupported`), so such a
   /// run is never scored as our glass.
   #if DEW_MAX_GLASS_LAB
   public static let mode: Mode = value("--dew-glass=").flatMap(Mode.init(rawValue:)) ?? .own
@@ -137,7 +137,7 @@ public enum MaxGlass {
     return fillAsked.map { " fill=\"\($0)\"(ignored)" } ?? ""
   }
 
-  /// The colour part of `arm`: `colour=<set showing now>`, and the value given when it doesn't parse.
+  /// The color part of `arm`: `colour=<set showing now>`, and the value given when it doesn't parse.
   private static var colourLabel: String {
     let ignored = colourAsked.flatMap { MaxGlassColour.Constants.parse($0) == nil ? "(\"\($0)\" ignored)" : nil } ?? ""
     return " color=\(MaxGlassColour.constants.rawValue)" + ignored
@@ -156,7 +156,7 @@ public enum MaxGlass {
   }
 
   /// Measurement only (`--dew-glass-strict`, `DEW_GLASS_STRICT=1`): a window that can't draw the backdrop asked for (the
-  /// desktop picture falling back to live glass, the flat colour of Reduce Transparency or an unsupported macOS) ends the
+  /// desktop picture falling back to live glass, the flat color of Reduce Transparency or an unsupported macOS) ends the
   /// run, exit code 78, after a `MaxGlass: VOID …` line, so a fallen-back arm can never pass as a result.
   #if DEW_MAX_GLASS_LAB
   public static let strict = ProcessInfo.processInfo.arguments.contains("--dew-glass-strict")
@@ -173,7 +173,7 @@ public enum MaxGlass {
   /// A/B. Every switch the code reads, and only those:
   /// - `seethrough`: the desktop picture drawn, the window left see-through (not opaque). The candidate default under
   ///   study (chosen on its capture-free timing and Speedometer, MotionMark and power against the opaque window);
-  /// - `nopicture`: the window opaque, its desktop layer empty (the plain window colour under the clear glass);
+  /// - `nopicture`: the window opaque, its desktop layer empty (the plain window color under the clear glass);
   /// - `nobackdrop`: every one of our backdrop layers off, fills and tones kept (what the backdrops cost in a move);
   /// - `keeptitlebar`: AppKit's filterless titlebar backdrop left on in the opaque window (`MaxGlassWallpaperView`), as before;
   /// - `noaware`: no AppKit material samples behind the window (its backdrop sees only Dew's own layers);
@@ -182,26 +182,26 @@ public enum MaxGlass {
   /// - `closetrace`: one `MaxGlass: close` line per command-bar close, key → handler → layout → commit (`MaxGlassCloseTrace`);
   /// - `liveframe`: the desktop picture and the opaque window kept, but the frame's and sidebar's glass drawn live (as in
   ///   the real-glass arm), so the shell's view tree is the same as there;
-  /// - `dumplaid`: every desktop laid out (before blur and colour) saved next to the proof file (`MaxGlassWallpaper`);
+  /// - `dumplaid`: every desktop laid out (before blur and color) saved next to the proof file (`MaxGlassWallpaper`);
   /// - `allspaces`: main windows show on every Space (they follow a Space switch, as a window carried along does);
   /// - `noprewarm`: other Spaces' desktops aren't glazed ahead (`MaxGlassWallpaperView.prewarmSpaces`; the A/B);
-  /// - `oldcolour`: the glass starts in the colour set `old` (as `--dew-glass-colour=old`);
+  /// - `oldcolour`: the glass starts in the color set `old` (as `--dew-glass-colour=old`);
   /// - `spatial`: live glass's second backdrop while `c3` shows (trial only, `MaxGlassSpatial.liveTrial`);
   /// - `unsupported`: the run behaves as on a macOS without the private classes (`MaxGlassRecipe.isSupported` false):
-  ///   our flat colour everywhere, for the fallback's proof;
+  ///   our flat color everywhere, for the fallback's proof;
   /// - `reducetransparency`: the run behaves as with Reduce Transparency on (`MaxGlass.reducesTransparency`), without
   ///   changing the shared test Mac's setting, for the same proof;
   /// - `increasecontrast`: the same for Increase Contrast (`MaxGlass.increasesContrast`).
   /// Never set in normal use; the arm line names them.
   public static let tests: Set<String> = Set((value("--dew-glass-test=") ?? "").split(separator: ",").map(String.init))
 
-  /// Whether this macOS can draw our glass (`MaxGlassRecipe.isSupported`); where it can't, our flat colour shows.
+  /// Whether this macOS can draw our glass (`MaxGlassRecipe.isSupported`); where it can't, our flat color shows.
   public static var isSupported: Bool { MaxGlassRecipe.isSupported }
 
-  /// Our flat colour in place of every glass now (`MaxGlassRecipe.drawsFlat`): Reduce Transparency, or unsupported.
+  /// Our flat color in place of every glass now (`MaxGlassRecipe.drawsFlat`): Reduce Transparency, or unsupported.
   public static var drawsFlat: Bool { MaxGlassRecipe.drawsFlat }
 
-  /// The flat colour itself (`MaxGlassRecipe.reducedFill`): grey 0.17 in a dark window, 0.93 in a light one.
+  /// The flat color itself (`MaxGlassRecipe.reducedFill`): gray 0.17 in a dark window, 0.93 in a light one.
   public static func flatColour(dark: Bool) -> CGColor { MaxGlassRecipe.reducedFill(dark: dark) }
 
   /// Reduce Transparency (Accessibility › Display), as our glass reads it; the lab's `reducetransparency` test switch
@@ -213,7 +213,7 @@ public enum MaxGlass {
     return NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency || tests.contains("reducetransparency")
   }
 
-  /// Increase Contrast's veil over our glass (`MaxGlassRecipe.contrast`): the flat grey at the veil's share.
+  /// Increase Contrast's veil over our glass (`MaxGlassRecipe.contrast`): the flat gray at the veil's share.
   public static func contrastVeil(dark: Bool) -> CGColor {
     MaxGlassRecipe.reducedFill(dark: dark).copy(alpha: MaxGlassRecipe.contrastVeilAlpha) ?? MaxGlassRecipe.reducedFill(dark: dark)
   }
@@ -328,7 +328,7 @@ public enum MaxGlassToast {
 }
 #endif
 
-/// The colour constants showing now, switchable while the app runs (⌃⌥⌘C, `next()`): c3 → c2 → c1 → old → c3
+/// The color constants showing now, switchable while the app runs (⌃⌥⌘C, `next()`): c3 → c2 → c1 → old → c3
 /// (`MaxGlassColour.Constants`). Every live glass re-applies its chain (`MaxGlassView`) and every desktop picture is
 /// glazed again off the main thread in the new set (`MaxGlassWallpaper`: the window keeps its picture until the new one
 /// lands, and the laid-out desktop is reused; c3 ↔ c2 reuses the non-key picture, `Key.drawn`). Nothing runs per frame.
@@ -352,7 +352,7 @@ public enum MaxGlassColourSet {
     set == .run4Spatial && shows != MaxGlass.Backdrop.wallpaper.rawValue ? "1 new: same as 2 in this style" : set.title
   }
 
-  #if DEW_MAX_GLASS_LAB   // the lab's ⌃⌥⌘C; the product's colour set is fixed (c3)
+  #if DEW_MAX_GLASS_LAB   // the lab's ⌃⌥⌘C; the product's color set is fixed (c3)
   /// The next set; `window`: the active main window, for the log line's name (`title(window:)`).
   public static func next(window: Int? = nil) {
     MaxGlassColour.use(MaxGlassColour.constants.next)

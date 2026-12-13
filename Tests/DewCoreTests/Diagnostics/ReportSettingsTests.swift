@@ -16,7 +16,7 @@ final class ReportSettingsTests: XCTestCase {
     let values = ReportSettings.values(env: env)
     XCTAssertEqual(Set(values.keys), Set(DewSettings.all.map(\.key)))
     XCTAssertEqual(values["downloads-folder"], .text("set"))
-    XCTAssertEqual(values["theme-colors"], .text("default"), "Dew's own colours, named by their fixed word")
+    XCTAssertEqual(values["theme-colors"], .text("default"), "Dew's own colors, named by their fixed word")
     XCTAssertEqual(values["search-engine"], .text("set"))
     XCTAssertEqual(values["site-search"], .count(1))
     // Switches and choices go as they are.

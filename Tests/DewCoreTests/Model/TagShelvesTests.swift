@@ -2,7 +2,7 @@ import GRDB
 import XCTest
 @testable import DewCore
 
-/// Tags become shelves (`TagShelves`): each tag a shelf in order with its colour as a dot, a page with several tags on
+/// Tags become shelves (`TagShelves`): each tag a shelf in order with its color as a dot, a page with several tags on
 /// each shelf, an older import's browser tag only for its loose pages, shelves already there filled rather than
 /// twinned, and a second run adding nothing.
 @MainActor
@@ -28,7 +28,7 @@ final class TagShelvesTests: XCTestCase {
     let counts = library.shelveTags(source, now: t0 + 100)
 
     XCTAssertEqual(library.shelves.map(\.title), ["Reading", "Work", "Quick"], "in the tags' order")
-    XCTAssertEqual(library.shelves.map(\.icon), ["🩵", "🔴", "⚪️"], "each colour as a dot")
+    XCTAssertEqual(library.shelves.map(\.icon), ["🩵", "🔴", "⚪️"], "each color as a dot")
     XCTAssertEqual(titles(library, "Work"), ["Spec"])
     XCTAssertEqual(titles(library, "Reading"), ["Spec", "news.example.com"], "a page with two tags is on both shelves")
     XCTAssertEqual(titles(library, "Quick"), [], "a tag without pages still makes its shelf")

@@ -8,7 +8,7 @@
 //
 // The ghost is kept alive but invisible: alpha 0, ignores mouse events, can never become key/main,
 // excluded from window cycling and Mission Control. While the browser is shown it is a child window of the
-// host view's window (so moves, Spaces and minimisation follow automatically) and its frame tracks the host
+// host view's window (so moves, Spaces and minimization follow automatically) and its frame tracks the host
 // view's screen rect (so Chromium's own bubbles, select popups and window.screenX are positioned correctly).
 // While hidden it is ordered out, which suspends its compositor.
 #import "DewInternal.h"
@@ -125,7 +125,7 @@ static void SetGhostOrderingAllowed(NSWindow* w, BOOL allowed) {
 
 // Owner-conditional method hooks installed once per class. Per-instance isa-swizzling is not possible:
 // Chromium's CefNSWindow instances are already KVO-swizzled (NSKVONotifying_CefNSWindow). Each hook only
-// changes behaviour for objects that carry a DewBrowser owner; everything else calls the original IMP.
+// changes behavior for objects that carry a DewBrowser owner; everything else calls the original IMP.
 static NSMutableSet<NSString*>* HookedKeys() {
   static NSMutableSet* s = [NSMutableSet set];
   return s;
@@ -246,7 +246,7 @@ static BOOL IsSuppressedOverlay(NSWindow* w) {
 
 // An adopted Chrome window's tab strip, toolbar and location bar sit above the host view, out of sight (the ghost is
 // extended by the web contents' insets). A child widget window reaching into that band was placed from there:
-//  - a dialog centred over the web contents: tab- and browser-modal dialogs (print preview, Chrome's confirmations;
+//  - a dialog centered over the web contents: tab- and browser-modal dialogs (print preview, Chrome's confirmations;
 //    its passkey dialogs too, which Dew doesn't let show) are placed at the middle of the contents with their
 //    top 3 px above the toolbar's bottom (kConstrainedWindowOverlap). Kept: the page needs its answer.
 //  - a bubble anchored at the location bar's left icon (TOP_LEFT arrow: device choosers, FedCM, site info). Kept as
@@ -268,7 +268,7 @@ static DewChromeUIPlacement ChromeUIPlacement(NSWindow* child, NSWindow* parent)
   const NSRect f = child.frame;
   if (NSIsEmptyRect(web)) {
     // No Chrome UI above the web contents (Chromium patch 0019 gives Chrome's own windows none; or nothing measured
-    // yet): no band. A window centred over the page is the page's: a tab-modal dialog, which fades in click-through (and
+    // yet): no band. A window centered over the page is the page's: a tab-modal dialog, which fades in click-through (and
     // may first show short: Chrome's security key dialog did at 56 pt, then 300), or Chrome's "Press Esc to exit full
     // screen" bubble, which Dew's own pages show too. Kept, so the non-interactive overlay rule doesn't take them.
     const NSRect content = [parent contentRectForFrameRect:parent.frame];
@@ -619,9 +619,9 @@ static void InstallGhostWindowHooks(Class cls) {
   }
   // A ghost goes wherever its host window is, a window in macOS full screen included, and never has a Space of its own.
   // Chrome gives the windows it makes itself (an extension's chrome.windows.create, a page's tab) full-screen-primary
-  // behaviour as it creates them (their first size limits): with that, a Chrome window shown while Dew's window was in
+  // behavior as it creates them (their first size limits): with that, a Chrome window shown while Dew's window was in
   // full screen went into full screen itself, on a new Space, and macOS switched to it (alpha 0: an empty Space), away
-  // from the window showing its card. Not managed either: out of Mission Control. Chrome writes the behaviour again
+  // from the window showing its card. Not managed either: out of Mission Control. Chrome writes the behavior again
   // later, and this keeps each write a ghost's: a new parent or none (managed, not transient), a window level
   // (managed), and leaving existing full-screen Spaces (primary, not auxiliary).
   Hook(cls, @selector(setCollectionBehavior:), ^id(IMP orig) {
@@ -998,7 +998,7 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 }
 
 - (BOOL)isOpaque {
-  return YES;  // its layer is always an opaque colour: the page's canvas or white (`updateHostBackground`)
+  return YES;  // its layer is always an opaque color: the page's canvas or white (`updateHostBackground`)
 }
 
 - (void)setFrameSize:(NSSize)newSize {
@@ -1306,17 +1306,17 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   DewTopEdge* _topEdge;
   NSURL* _documentURL;
   NSURL* _topEdgePageURL;  // the main frame's committed URL when the accepted measurement was captured
-  NSUInteger _topEdgeSampleSerial;  // counts accepted measurements (colour reports alone don't)
-  // The page's colours when the last measurement was accepted (the look remembered for `_topEdgePageURL`).
+  NSUInteger _topEdgeSampleSerial;  // counts accepted measurements (color reports alone don't)
+  // The page's colors when the last measurement was accepted (the look remembered for `_topEdgePageURL`).
   NSColor* _topEdgeSampleTopColor;
   NSColor* _topEdgeSampleThemeColor;
   NSColor* _topEdgeSampleBackgroundColor;
-  BOOL _pageScrolledFromTop;  // from the renderer: the page's top colour is sampled only at the top of the document
-  // From the renderer while scrolled from the top: what's under the top bar (its layout's colour there), or what was
+  BOOL _pageScrolledFromTop;  // from the renderer: the page's top color is sampled only at the top of the document
+  // From the renderer while scrolled from the top: what's under the top bar (its layout's color there), or what was
   // under it at the top (`_underBarTop`); neither: unknown.
   NSColor* _underBarColor;
   BOOL _underBarTop;
-  // The renderer's key of what's under the bar at the top (its colour, or what styles can't tell), and the one the
+  // The renderer's key of what's under the bar at the top (its color, or what styles can't tell), and the one the
   // accepted capture was taken with: scrolled, the same key under the bar means the accepted look is still what's there.
   NSString* _topKey;
   NSString* _acceptedTopKey;
@@ -1379,7 +1379,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   NSUInteger _thumbnailRequestSerial;
   NSUInteger _unresponsiveReports;
   // Dew's own "not responding" watch (Chromium's hang monitor drops its report while a DevTools session is attached
-  // to the page, `WebContentsImpl::ShouldIgnoreUnresponsiveRenderer`, and every page here has one: the top colour's
+  // to the page, `WebContentsImpl::ShouldIgnoreUnresponsiveRenderer`, and every page here has one: the top color's
   // captures). After a person's click or key press for the shown page its main frame is asked to answer ("dew.ping");
   // no answer within kUnresponsiveDelay and the page is reported stuck.
   int _pingID;                // the question waiting for its answer (0: none)
@@ -1532,10 +1532,10 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   NSColor* _themeColor;
   NSColor* _pageTopColor;
   NSColor* _pageBackgroundColor;
-  /// The canvas colour the page last reported (`updateHostBackground`), and the document it came from.
+  /// The canvas color the page last reported (`updateHostBackground`), and the document it came from.
   NSColor* _canvasColor;
   NSUInteger _canvasColorDocument;
-  /// The colour observer's id of the document whose reports are taken: the first one accepted since the main frame's
+  /// The color observer's id of the document whose reports are taken: the first one accepted since the main frame's
   /// load start (DEW_MSG_COLORS); nil until then.
   NSString* _colorDocument;
   double _zoomLevel;
@@ -1782,7 +1782,7 @@ static cef_color_t CefColorFromSRGB(NSColor* color) {
   if (canvas && canvas.alphaComponent >= 1) {
     // Dark SPAs with transparent html/body and no color-scheme: dark report the light default canvas (white) even
     // though the painted page edge is dark. When a fresh top-edge capture matches the current DOM signature, use the
-    // painted trailing edge colour so growing the card never flashes white.
+    // painted trailing edge color so growing the card never flashes white.
     const BOOL lightDefault =
         _pageBackgroundDefault && canvas.redComponent > 0.95 && canvas.greenComponent > 0.95 && canvas.blueComponent > 0.95;
     if (lightDefault && _acceptedSignature.length > 0 && [_acceptedSignature isEqualToString:_topSignature ?: @""]) {
@@ -1800,7 +1800,7 @@ static cef_color_t CefColorFromSRGB(NSColor* color) {
 
 /// What shows behind Chromium's content where it hasn't drawn yet: a page made larger (the sidebar hiding, focus mode
 /// on, divider grow) is resized at once, and any strip Chromium hasn't painted yet shows the host and compositor root
-/// background. Both take the page's resolved canvas/edge colour, never the white base on a dark page. A new document
+/// background. Both take the page's resolved canvas/edge color, never the white base on a dark page. A new document
 /// keeps the last page's until it reports its own; one that reports none (about:blank, chrome://) falls back to the
 /// default shortly after it has loaded (`onLoadEndMainFrame`).
 - (void)updateHostBackground {
@@ -1858,7 +1858,7 @@ static cef_color_t CefColorFromSRGB(NSColor* color) {
 - (NSColor*)themeColor {
   return _themeColor;
 }
-// The sampled top only: the order is sampled top → theme colour → background (and the background is never
+// The sampled top only: the order is sampled top → theme color → background (and the background is never
 // an accent candidate), so the background is reported separately rather than standing in for the sample.
 - (NSColor*)pageTopColor {
   return _pageTopColor;
@@ -2938,7 +2938,7 @@ static NSString* DewSiteOfURL(NSURL* url) {
   w.backgroundColor = NSColor.clearColor;
   w.excludedFromWindowsMenu = YES;
   w.animationBehavior = NSWindowAnimationBehaviorNone;
-  // The hook on setCollectionBehavior: (InstallGhostWindowHooks) turns this into a ghost's behaviour, now and whenever
+  // The hook on setCollectionBehavior: (InstallGhostWindowHooks) turns this into a ghost's behavior, now and whenever
   // Chromium sets it again.
   w.collectionBehavior = w.collectionBehavior;
   w.hidesOnDeactivate = NO;
@@ -3876,8 +3876,8 @@ static void InstallOcclusionCheckerHook(void) {
 // `-performOcclusionStateUpdates` first asks Chromium's content client, which CefShutdown frees: one queued by a window
 // closing at quit (Chromium's own, as the engine shuts down) and run after CefShutdown crashed (EXC_BAD_ACCESS on the
 // freed client). `-scheduleOcclusionStateUpdates` queues one only while `_occlusionStateUpdatesAreScheduled` is off and
-// only `-performOcclusionStateUpdates` turns it off, so with it on and the queued one cancelled (as the checker's own
-// -dealloc does) none runs again. Without the ivar (renamed in an engine update) only the queued one is cancelled.
+// only `-performOcclusionStateUpdates` turns it off, so with it on and the queued one canceled (as the checker's own
+// -dealloc does) none runs again. Without the ivar (renamed in an engine update) only the queued one is canceled.
 // DEW_ENGINE_OCCLUSION_AT_SHUTDOWN_OLD=1: left as it was (the quit test's before).
 id dew::QuietOcclusionCheckerForShutdown(void) {
   Class cls = NSClassFromString(@"WebContentsOcclusionCheckerMac");
@@ -4505,7 +4505,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [target addObserver:self forKeyPath:@"firstResponder" options:0 context:(void*)kFirstResponderContext];
     [observed setObject:target forKey:self];
   }
-  // Host window ordered in / out, minimised, restored: occlusion changes with each (see -shouldShowGhost).
+  // Host window ordered in / out, minimized, restored: occlusion changes with each (see -shouldShowGhost).
   for (id o in (NSArray*)_hostOcclusionObserver) {
     [NSNotificationCenter.defaultCenter removeObserver:o];
   }
@@ -5745,7 +5745,7 @@ static NSString* DewOriginStringForFrame(CefRefPtr<CefFrame> frame) {
 }
 
 // OnAddressChange reports the pending URL of browser-initiated navigations; when a load ends without
-// committing (stopLoading, cancelled by policy, aborted), state.url must return to the committed URL.
+// committing (stopLoading, canceled by policy, aborted), state.url must return to the committed URL.
 - (void)syncCommittedURL {
   if (!_cefBrowser) {
     return;
@@ -6370,7 +6370,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   if (_dividerResizeInFlight) {
     [self completeDividerResizeFrameWaitRendered:NO];
   }
-  // The previous document's colours go before anyone hears of the new one (the top bar's band holds on what it shows).
+  // The previous document's colors go before anyone hears of the new one (the top bar's band holds on what it shows).
   _scrollbarGutter = 0;
   if (_themeColor || _pageTopColor || _pageBackgroundColor || _topEdge || _topEdgeSampled || _underBarColor || _underBarTop) {
     _themeColor = nil;
@@ -6485,7 +6485,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   [self notify:DewStateFieldContent];
 }
 
-/// A main-frame navigation ended with ERR_ABORTED (it became a download, `OnBeforeBrowse` cancelled its redirect, another
+/// A main-frame navigation ended with ERR_ABORTED (it became a download, `OnBeforeBrowse` canceled its redirect, another
 /// navigation replaced it): no error and no commit, so it's no longer pending, unless the abort is an older navigation's
 /// (a replaced one's abort can come after its replacement started: that one stays pending).
 - (void)onMainFrameNavigationAborted:(NSURL*)url {
@@ -6526,7 +6526,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
       s->_loadEndRecaptureTimer = nil;
     }
     if (s && s->_documentGeneration == generation) {
-      // A document the colour observer doesn't run in never reports its scroll: take it as at its top, as before.
+      // A document the color observer doesn't run in never reports its scroll: take it as at its top, as before.
       s->_scrollStateKnown = YES;
       if (!s->_topEdgeSampled || s->_topEdgeProvisional || s->_acceptedAt < loadEndAt) {
         [s scheduleTopColorSample:0];
@@ -6558,13 +6558,13 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
     _loadEndRecaptureTimer = nil;
   }
   // Cancellable 1.2 s post-load recapture safety net (visible tabs only — hidden tabs arm it on show in setVisible:YES):
-  // cancelled as soon as a non-provisional post-load top sample succeeds and `_scrollStateKnown` is set (zero dead
+  // canceled as soon as a non-provisional post-load top sample succeeds and `_scrollStateKnown` is set (zero dead
   // wakeups on settled pages), while still catching late FOUT / unloaded frames or pages without kColorObserver.
   if (_active) {
     [self armLoadEndRecaptureTimerForGeneration:generation loadEndAt:loadEndAt];
   }
   // Its canvas: with no report taken 1.5 s after the load (about:blank, chrome://, extension pages, a renderer
-  // without the observer), the previous page's colour goes (`updateHostBackground`); a report later sets it again. The
+  // without the observer), the previous page's color goes (`updateHostBackground`); a report later sets it again. The
   // observer sends twice after a load (`reportTwice`), so one that raced ahead of the load start is followed by another.
   if (_canvasColorTimer) {
     dispatch_source_cancel(_canvasColorTimer);
@@ -7443,7 +7443,7 @@ static NSColor* ParseCSSColor(NSString* s) {
     }
     [self recomputeMediaSession];
   } else if (name == DEW_MSG_COLORS) {
-    // A freed page's empty document (still in a renderer another page uses) reports too: never its colours.
+    // A freed page's empty document (still in a renderer another page uses) reports too: never its colors.
     if (!args || args->GetSize() < 2 || (frame && !frame->IsMain()) || _awaitingDocument) {
       return;
     }
@@ -7549,8 +7549,8 @@ static NSColor* ParseCSSColor(NSString* s) {
       changed |= scrolled != _pageScrolledFromTop;
       _pageScrolledFromTop = scrolled;
       // What's under the bar. At the top, the key of what's there (taken with the next capture). Scrolled, the key of
-      // what's under the bar now and its colour once it's settled under it: the accepted capture's key again means its
-      // look is what's there (a header still in view, a sticky one); else the colour; else unknown. The band follows it
+      // what's under the bar now and its color once it's settled under it: the accepted capture's key again means its
+      // look is what's there (a header still in view, a sticky one); else the color; else unknown. The band follows it
       // as the page moves.
       NSString* key = args->GetSize() > 9 ? ToNS(args->GetString(9)) : @"";
       NSString* agreed = args->GetSize() > 11 ? ToNS(args->GetString(11)) : @"";
@@ -7569,7 +7569,7 @@ static NSColor* ParseCSSColor(NSString* s) {
         _underBarColor = underColor;
         changed = YES;
       }
-      // A scroll that ended: told on its own field (the colours above are unchanged by it).
+      // A scroll that ended: told on its own field (the colors above are unchanged by it).
       const BOOL scrollEnded = _scrollStateKnown && settled && !_pageScrollSettled;
       if (scrollEnded) {
         ++_scrollSettles;
@@ -7812,16 +7812,16 @@ static NSColor* ParseCSSColor(NSString* s) {
   frame->SendProcessMessage(PID_RENDERER, msg);
 }
 
-// MARK: Page top colour ("Magic" theme)
+// MARK: Page top color ("Magic" theme)
 
-// Samples the top 4 CSS pixels of the rendered page via CDP Page.captureScreenshot and reports the dominant colour if
+// Samples the top 4 CSS pixels of the rendered page via CDP Page.captureScreenshot and reports the dominant color if
 // the strip is (nearly) uniform, like WebKit's _sampledPageTopColor (min height 2, max difference 5). Falls back to
 // the page's computed background.
 // No `clip`: with a clip, Chromium's PageHandler resizes the page's view to clip × scale for the capture
 // (RenderWidgetHostView::SetSize — the page saw a W/2 × 2 viewport, relaid out and flickered on every page open and
 // tab switch, and our content-fill "corrected" the RWHV frame mid-capture). The whole surface
-// is captured instead (fast PNG) and the strip is cropped and analysed off the main thread.
-// The page's top colour is the top of the document, measured only once the page has settled
+// is captured instead (fast PNG) and the strip is cropped and analyzed off the main thread.
+// The page's top color is the top of the document, measured only once the page has settled
 // there: at its top, its scrolling done (the renderer), no wheel / trackpad / momentum input in its window for a moment
 // (a fling into the top rubber-bands while the page already reports offset 0), its width and zoom settled, and nothing at
 // the top mid-change. A due measurement (`_topSampleWanted`) waits for all of that, through discarded captures too.
@@ -8404,7 +8404,7 @@ static void DewSurfaceCopyTrampoline(void* rawCtx,
                 backing:(CGFloat)backing
            surfaceWidth:(size_t)surfaceWidth {
   BOOL changed = NO;
-  // What the backoff counts as a change: as `changed`, but a nil colour (a nonuniform strip) again is no change.
+  // What the backoff counts as a change: as `changed`, but a nil color (a nonuniform strip) again is no change.
   BOOL shownChanged = !(c == _pageTopColor || [c isEqual:_pageTopColor]);
   BOOL accepted = NO;  // the band's measurement taken from this capture (not discarded for its geometry)
   if (![c isEqual:_pageTopColor]) {  // Magic's sample: as before, from any capture (at the page's top)
@@ -8637,9 +8637,9 @@ static void DewSurfaceCopyTrampoline(void* rawCtx,
   return data.length ? data : nil;
 }
 
-// Background queue: decodes a full-surface CDP screenshot, returns the dominant colour of its top 4 CSS pixels and the same
+// Background queue: decodes a full-surface CDP screenshot, returns the dominant color of its top 4 CSS pixels and the same
 // strip measured column by column for the toolbar band (`DewMeasureTopEdge`). Returns NO for failed or unpainted
-// captures. YES + nil colour is a painted, nonuniform strip: clear the old sample.
+// captures. YES + nil color is a painted, nonuniform strip: clear the old sample.
 + (BOOL)topStripFromScreenshotJSON:(NSString*)json
                          pageWidth:(CGFloat)pageWidth
                         pageHeight:(CGFloat)pageHeight
@@ -8689,7 +8689,7 @@ static void DewSurfaceCopyTrampoline(void* rawCtx,
     CGImageRelease(strip);
     return NO;
   }
-  // CDP surface screenshots hold the display's colour space (Display P3 here) but the PNG is untagged: tag it with the
+  // CDP surface screenshots hold the display's color space (Display P3 here) but the PNG is untagged: tag it with the
   // screen's space and draw directly into an sRGB RGBA buffer (avoids NSBitmapImageRep + per-pixel ObjC getPixel: calls).
   CGImageRef taggedStrip = nullptr;
   CGImageRef stripSource = strip;
@@ -8942,7 +8942,7 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
     return;  // hidden: watched again once shown (-setVisible:)
   }
   if (!_ghostVisible) {
-    [self armPingDeadline];  // its window is out of sight (minimised): looked at again later
+    [self armPingDeadline];  // its window is out of sight (minimized): looked at again later
     return;
   }
   NSWindow* window = _hostView.window;
@@ -9114,7 +9114,7 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   [self callOffPing];
 }
 
-// The Magic theme's sampled top (unchanged algorithm): the colour of a 6-wide RGB bin holding ≥60% of the strip.
+// The Magic theme's sampled top (unchanged algorithm): the color of a 6-wide RGB bin holding ≥60% of the strip.
 + (NSColor*)dominantColorIn:(const uint8_t*)rgba width:(size_t)width height:(size_t)height painted:(BOOL*)painted {
   *painted = NO;
   std::map<uint32_t, int> hist;
@@ -9125,7 +9125,7 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   for (size_t i = 0; i < width * height; ++i) {
     const uint8_t* p = rgba + i * 4;
     if (p[3] < 128) {
-      total++;  // not painted yet: counts against dominance, never as a colour
+      total++;  // not painted yet: counts against dominance, never as a color
       continue;
     }
     // Quantise to 5-level tolerance like WebKit's "max difference 5".
@@ -10002,7 +10002,7 @@ static NSData* DewPNGData(NSData* data);
   const dew::extprompts::StoreCall call = dew::extprompts::StoreCallOf(DewManifestIsPossibleTheme(manifest), privatePage);
   if (call == dew::extprompts::StoreCall::kDeclineTheme) {
     // A theme (or possibly one: a manifest Dew can't read with the key): never installed, on any engine. The page's call
-    // ends as cancelled, so the store's button is as it was, and the app says why.
+    // ends as canceled, so the store's button is as it was, and the app says why.
     Log("webstore: %s is a theme; declined", identifier.UTF8String);
     respond(NO);
     DewExtensionInstallRequest* notice = [[DewExtensionInstallRequest alloc] initWithID:identifier

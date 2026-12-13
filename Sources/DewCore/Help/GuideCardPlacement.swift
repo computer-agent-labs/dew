@@ -1,7 +1,7 @@
 import AppKit
 
 /// Where the card goes: below the control, else above it, to its right or left, each `gap` off it (off whatever in
-/// `avoid` it's inside), inside the screen and clear of `avoid`; the first that fits. With nothing to point at, under the window's top, centred.
+/// `avoid` it's inside), inside the screen and clear of `avoid`; the first that fits. With nothing to point at, under the window's top, centered.
 public enum GuideCardPlacement {
   public static let gap: CGFloat = 14
 

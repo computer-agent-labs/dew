@@ -34,7 +34,7 @@ final class SidebarTipCard: NSView {
     setAccessibilityIdentifier("sidebar.tipCard")
     setAccessibilityCustomActions(strip.accessibilityTurnOff)
     ViewAnchors.tag(self, "sidebar.tipCard")
-    // Its words' ink (the marked ones in the accent where it reads) follows Magic's colours and Increase contrast: the
+    // Its words' ink (the marked ones in the accent where it reads) follows Magic's colors and Increase contrast: the
     // strip restyles when the palette or the contrast setting changes.
     let palette = app.palette, flags = MaxGlassDisplay.shared
     styleWatch = StateObservation(value: { Style(background: palette.background, accent: palette.accent, contrast: flags.increaseContrast) },

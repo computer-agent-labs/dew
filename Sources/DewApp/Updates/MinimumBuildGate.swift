@@ -40,7 +40,7 @@ final class MinimumBuildGate {
   static var modalAlert: NSAlert?
   static var modalsShown = 0
 
-  /// After Update Dew, a Dew still here this long later (a quit confirmation cancelled, the restart waiting on a newer
+  /// After Update Dew, a Dew still here this long later (a quit confirmation canceled, the restart waiting on a newer
   /// build that failed) asks again.
   static let askAgainAfter: Duration = .seconds(30)
   /// While the alert is up, the server is asked this often (off the main actor, which the modal alert holds).

@@ -293,7 +293,7 @@ final class NowPlayingCard: NSView {
       // With the glass's own frame, on its curve: set at once, a shrinking card's fill went to its end at the start and
       // the glass above the row showed empty while the card closed.
       put(glassFill, view.bounds)
-      // The opacity in the colour.
+      // The opacity in the color.
       let fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
       glassFill.layer?.backgroundColor = shown.background.opacity(fillOpacity).cgColor(in: appearance)
       glassFill.alphaValue = 1
@@ -375,7 +375,7 @@ final class NowPlayingCard: NSView {
                      restart: grown && changed, appearance: appearance)
     close.frame = CGRect(x: inner.maxX - Self.controlWidth, y: room + titleHeight - Self.titleRowHeight, width: Self.controlWidth,
                          height: Self.titleRowHeight)
-    // The notes, from the icon's top centre (in the row at rest; grown, on the title's line), moving between them on
+    // The notes, from the icon's top center (in the row at rest; grown, on the title's line), moving between them on
     // the growing's curve.
     let iconTop = grown ? 6 + (subtitle.isEmpty ? 0 : Self.captionHeight) + (Self.titleRowHeight - Self.iconSize) / 2
       : rowY + (Self.controlsRowHeight - Self.iconSize) / 2

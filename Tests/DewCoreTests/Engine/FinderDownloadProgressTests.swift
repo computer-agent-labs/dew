@@ -58,7 +58,7 @@ final class FinderDownloadProgressTests: XCTestCase {
 
   func testFindersCancelCancelsTheDownload() async throws {
     let recorder = Recorder()
-    let cancelled = expectation(description: "the download is cancelled")
+    let cancelled = expectation(description: "the download is canceled")
     let finder = FinderDownloadProgress(publisher: recorder) { cancelled.fulfill() }
     finder.update(file: part, received: 10, total: 20)
     try XCTUnwrap(recorder.published.first).cancel()

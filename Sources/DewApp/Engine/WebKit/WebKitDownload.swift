@@ -8,7 +8,7 @@ import WebKit
 /// folder (none cancels), else the delegate's folder or ~/Downloads; the name is made free there (`DownloadNaming`). It
 /// is reported once it has a place, then as it goes and once it ends. One the page started itself is held to Chrome's
 /// limit on a page's own downloads first (`WebKitBrowserHandle.mayStartDownload`). WebKit writes the final name from
-/// the first byte, as CEF writes Dew's Chromium downloads (no "name.crdownload", no rename); a cancelled or failed one's
+/// the first byte, as CEF writes Dew's Chromium downloads (no "name.crdownload", no rename); a canceled or failed one's
 /// file is removed once WebKit had written into it (`ownsItsFile`). The complete file is quarantined as Chromium's are: by Dew, as a web download, with where it came from
 /// (the file's and the page's http(s) addresses), never a private page's. Once complete, the Dock's Downloads stack
 /// bounces for it, as for a Chromium page's (`finishedNotice`).
@@ -174,7 +174,7 @@ final class WebKitDownload: NSObject, DownloadItem {
   }
 
   /// The notice the Dock's Downloads stack bounces for, with the complete file's path: what Chrome's download status
-  /// updater posts for a Chromium page's download (only a complete one: cancelled or failed ones say nothing).
+  /// updater posts for a Chromium page's download (only a complete one: canceled or failed ones say nothing).
   static let finishedNotice = Notification.Name("com.apple.DownloadFileFinished")
   private static func announceFinished(_ file: URL) {
     DistributedNotificationCenter.default().postNotificationName(finishedNotice, object: file.path, userInfo: nil, deliverImmediately: true)

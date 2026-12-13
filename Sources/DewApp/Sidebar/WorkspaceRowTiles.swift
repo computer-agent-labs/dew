@@ -95,7 +95,7 @@ class WorkspaceRowTileContainer: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for cell in cells(plan, width: width) {
-      // The tile is its slot (its cell centred in it takes the click, as `tile(at:)` finds it).
+      // The tile is its slot (its cell centered in it takes the click, as `tile(at:)` finds it).
       tiles[cell.id]?.frame = cell.slot
     }
     CATransaction.commit()
@@ -143,7 +143,7 @@ final class WorkspaceRowPress {
   static var motion: Animation? { AnimationPolicy.app(.spring(response: 0.22, dampingFraction: 0.82)) }
 }
 
-/// The cell all row tiles draw in: the chip (the selection's tile colour, the frame's hover chip), the icon, the keyboard
+/// The cell all row tiles draw in: the chip (the selection's tile color, the frame's hover chip), the icon, the keyboard
 /// focus ring, the number. Subclassed by the workspace tile.
 @MainActor
 class WorkspaceRowTileBase: NSView {
@@ -227,7 +227,7 @@ class WorkspaceRowTileBase: NSView {
   /// Drawn as a line of the list look (`WorkspaceRowLayout`): the chip the slot's width, the icon at its left.
   var isListLine: Bool { false }
 
-  /// The 28 pt cell, centred in the slot (the list's: as wide as the slot).
+  /// The 28 pt cell, centered in the slot (the list's: as wide as the slot).
   var cell: CGRect {
     if isListLine {
       let h = WorkspaceGridPlan.listCell
@@ -336,7 +336,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   }
   private let observeLater = ObserveLater()
   /// Captured outside observation tracking when a tile transitions from lit/hovered (`on`) to off so the 0.12 s
-  /// fade-out uses the exact `frameHighlight` colour without subscribing idle tiles to Magic palette flips.
+  /// fade-out uses the exact `frameHighlight` color without subscribing idle tiles to Magic palette flips.
   private var fadeOutHighlight: NSColor?
   private let icon = StillLayer()
   /// The list look's name, after the icon.
@@ -442,7 +442,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     var agentsNeedYou = false
     /// Agents while a chat works (not grayed out): its glyph in the accent.
     var agentsWorking = false
-    /// The bar's colour, the ✋'s ring.
+    /// The bar's color, the ✋'s ring.
     var background = NSColor.clear
     var title = ""
     var settledIdle = false
@@ -485,7 +485,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       settledIdle = controller.isSettledIdle
       showNumbers = app.sidebar.showWorkspaceNumbers
       fullyVisible = controller.fullyVisibleSlots
-      // Subscribe only to palette colours this tile actually renders with, and use cached `accentTileSelection`.
+      // Subscribe only to palette colors this tile actually renders with, and use cached `accentTileSelection`.
       let lit = selected || dropTarget || dragPlaceholder
       let palette = app.palette
       if lit {
@@ -574,8 +574,8 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   /// The icon's `k` at that size.
   private var iconK: CGFloat { iconSize / 18 }
 
-  /// How far right of centre the row draws an emoji: as bare text in the icon's 20 pt frame (no fixed size), a 21 pt
-  /// emoji is laid out 20 pt wide and drawn from that frame's left edge, half a point right of centre.
+  /// How far right of center the row draws an emoji: as bare text in the icon's 20 pt frame (no fixed size), a 21 pt
+  /// emoji is laid out 20 pt wide and drawn from that frame's left edge, half a point right of center.
   private static func emojiOverflow(_ icon: WorkspaceIcon, loaded: NSImage?, k: CGFloat) -> CGFloat {
     let glyph: String
     switch icon {
@@ -606,7 +606,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     let shown = self.shown
     let cell = self.cell, box = iconBox
     content.frame = bounds
-    // The chip: the workspace tiles' selected colour when lit (current, a page's drop target, the dragged tile's place),
+    // The chip: the workspace tiles' selected color when lit (current, a page's drop target, the dragged tile's place),
     // the frame's hover chip while hovered (not during a drag).
     let lit = isSelected || shown.dropTarget || isDragPlaceholder
     let on = lit || shown.hovered && !shown.sidebarDragging
@@ -661,7 +661,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     // Grayed out (Quick, empty): 45 %, a little less (70 %) while it's the one shown or under the pointer (60 / 80 % light).
     icon.opacity = shown.grayedOut
       ? Float(WorkspaceIconImage.grayedOpacity(emphasized: isSelected || shown.hovered, light: !ColorMath.isDark(appearance))) : 1
-    // `.scaleEffect(0.92)` about its centre: off the pixel grid again.
+    // `.scaleEffect(0.92)` about its center: off the pixel grid again.
     let s: CGFloat = shownElsewhere ? 0.92 : 1
     icon.setAffineTransform(CGAffineTransform(scaleX: s, y: s))
     // Its corner: a dot when it has something new, else the hat and glasses (incognito with an icon of its own).
@@ -689,7 +689,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     }
   }
 
-  /// The list look's name: 14.5 pt medium, from 4 pt after the icon's box to 8 pt before the cell's end, centred on it;
+  /// The list look's name: 14.5 pt medium, from 4 pt after the icon's box to 8 pt before the cell's end, centered on it;
   /// secondary while the workspace is grayed out.
   private func layoutName(after box: CGRect, in cell: CGRect, appearance: NSAppearance, scale: CGFloat) {
     name.isHidden = !shown.list
@@ -703,7 +703,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     name.frame = onWindowPixels(CGRect(x: x, y: cell.midY - lineHeight / 2, width: max(0, cell.maxX - 8 - x), height: lineHeight), in: content)
   }
 
-  /// The glyph, 24 * k square, centred on the cell: in the icon's layer (its picture cleared), so the icon's sink and gray
+  /// The glyph, 24 * k square, centered on the cell: in the icon's layer (its picture cleared), so the icon's sink and gray
   /// move it too.
   private func layoutGlyph(_ glyph: SpecialWorkspaceGlyph, cell: CGRect, appearance: NSAppearance, scale: CGFloat) {
     if drawnIcon != nil || icon.contents != nil {
@@ -732,7 +732,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     corner.isHidden = true
     if shown.agentsNeedYou {
       // An agent waits on the person: ✋, at full strength over the gray, the hand in the accent ringed
-      // in the bar's colour, over the tile's corner, not past it (`.offset(x: 1.5, y: -1.5)` from
+      // in the bar's color, over the tile's corner, not past it (`.offset(x: 1.5, y: -1.5)` from
       // the top trailing corner; the ring reaches 1.5 pt round the glyph's frame).
       guard let badge = AgentsNeedYouBadge.image(accent: shown.accent, ring: shown.background, appearance: appearance, scale: scale) else { return }
       corner.isHidden = false

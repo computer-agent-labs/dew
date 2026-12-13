@@ -2,7 +2,7 @@ import AppKit
 
 /// Where a drawn image (a symbol's, a favicon's) goes: its frame's top-left corner rounded to the window's device
 /// pixels, and the image drawn there at its own size. The app's glyphs are bitmaps made at the symbol's size rounded up
-/// to whole pixels; laid at the unrounded frame (a centre between two pixels, a size a fraction short of the bitmap's),
+/// to whole pixels; laid at the unrounded frame (a center between two pixels, a size a fraction short of the bitmap's),
 /// Core Animation resampled them half a pixel over and a little smaller, so every top bar glyph came out softer and
 /// lighter (19 Nov: the sidebar button's three marks ran into one bar). `snap` gives the frame that draws
 /// the bitmap 1:1 on whole device pixels. `Pixel` (Support/) rounds a frame the same way in a view's own space; this
@@ -30,7 +30,7 @@ enum PixelSnap {
   }
 
   /// `layer` (a direct sublayer of `view`'s layer, or of a layer laid at `offset` in it with no transform at rest) at
-  /// `snap(rect)`: bounds and position (it keeps its anchor point at its centre, so a scale or turn stays about it).
+  /// `snap(rect)`: bounds and position (it keeps its anchor point at its center, so a scale or turn stays about it).
   static func place(_ layer: CALayer, _ rect: CGRect, in view: NSView, offset: CGPoint = .zero) {
     let r = snap(rect, in: view).offsetBy(dx: -offset.x, dy: -offset.y)
     let bounds = CGRect(origin: .zero, size: r.size)

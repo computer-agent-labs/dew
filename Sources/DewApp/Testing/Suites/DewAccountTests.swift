@@ -398,7 +398,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expectEqual(backend.account.signInStep, .waitingForCode(email: "link@example.com"), "waiting for the emailed code")
         let url = try await E2EDew.mailedLink(ctx, email: "link@example.com")
         ctx.expect(url.path.hasSuffix("/auth/link") && (url.fragment?.count ?? 0) > 20, "the link carries its token in the fragment", url.path)
-        let link = try ctx.unwrap(DewMagicLink.parse(url, apiBase: backend.config.apiBase), "the app recognises its link")
+        let link = try ctx.unwrap(DewMagicLink.parse(url, apiBase: backend.config.apiBase), "the app recognizes its link")
         let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: url, switchToTab: true), "tab with the link")
         try await ctx.waitUntil("the modal asks before signing in", timeout: 10) {
           backend.account.signInStep == .confirmLink(email: "link@example.com", link: link)
@@ -415,7 +415,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expectEqual(backend.account.profile?.email, "link@example.com", "signed in as the link's account")
         let verify = try await E2EDew.requests(ctx, path: "/v1/auth/email/verify")
         ctx.expect(verify.contains { ($0["bodyExcerpt"].string ?? "").contains(link.token) }, "POST /v1/auth/email/verify with the link's token")
-        ctx.expect(try await E2EDew.requests(ctx, path: "/auth/link").isEmpty, "the link's page was never requested (navigation cancelled)")
+        ctx.expect(try await E2EDew.requests(ctx, path: "/auth/link").isEmpty, "the link's page was never requested (navigation canceled)")
         try await ctx.waitUntil("the page that only held the link was closed", timeout: 3) { tab.workspace == nil || tab.liveState.pendingDeletion }
         backend.account.logOut()
       }
@@ -500,7 +500,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         let close = w.standardWindowButton(.closeButton), zoom = w.titleBarZoomButton
         ctx.expect(close?.isHidden == false && zoom?.isHidden == false, "the card has the system's stoplights",
                    "close hidden: \(String(describing: close?.isHidden)), zoom hidden: \(String(describing: zoom?.isHidden))")
-        ctx.expect(zoom?.isEnabled == false, "the card's zoom light is greyed out")
+        ctx.expect(zoom?.isEnabled == false, "the card's zoom light is grayed out")
         ctx.expect(!w.collectionBehavior.contains(.fullScreenPrimary), "the card can't go full screen")
         let card = try await ctx.visibleControl("signin.welcomeWindow", in: w, "card")
         ctx.expectEqual(card.size, Metrics.signInWindowSize, "the card fills the window")
@@ -876,9 +876,9 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expect(!fig.isHidden, "the fig light's button stays, so the light keeps opening the window menu")
       }
 
-      // Out of full screen for the card, whose green light is greyed out; signed in, back into full screen, where the title
+      // Out of full screen for the card, whose green light is grayed out; signed in, back into full screen, where the title
       // bar has it again.
-      s.test("welcome: signed out in full screen, the card's green light is greyed out; signed in, the window goes back in",
+      s.test("welcome: signed out in full screen, the card's green light is grayed out; signed in, the window goes back in",
              timeout: 60, requires: ui.union([.foreground])) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
@@ -916,7 +916,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         let close = w.standardWindowButton(.closeButton), zoom = w.titleBarZoomButton
         ctx.expect(close?.isHidden == false && zoom?.isHidden == false, "the card has the system's stoplights",
                    "close hidden: \(String(describing: close?.isHidden)), zoom hidden: \(String(describing: zoom?.isHidden))")
-        ctx.expect(zoom?.isEnabled == false, "the card's zoom light is greyed out")
+        ctx.expect(zoom?.isEnabled == false, "the card's zoom light is grayed out")
         ctx.capture(w, "signin-card-from-full-screen")
 
         app.enforcesAccountGate = false

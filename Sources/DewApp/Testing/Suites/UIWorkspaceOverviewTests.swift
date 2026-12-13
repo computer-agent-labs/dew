@@ -782,7 +782,7 @@ extension UISuites {
       ctx.expectEqual(WorkspaceOverviewState.shown?.raisedCard?.uuidString, second.ws, "the pointer's card is raised")
 
       /// How far each capture from `t0` is between the part's look before and its settled look (0–1), and the change's
-      /// size (0–255 in the most changed channel of the part's mean colour).
+      /// size (0–255 in the most changed channel of the part's mean color).
       func progress(_ part: NSRect) -> (full: Double, steps: [(time: Double, done: Double)]) {
         let means = shots.compactMap { E2EScreenSampler.mean(of: $0.image, part: part, of: shotRect, at: $0.time) }
         guard let before = means.last(where: { $0.time < t0 }), let settled = means.last else { return (0, []) }

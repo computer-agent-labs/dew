@@ -15,7 +15,7 @@ extension MaxGlassDesktop {
     NotificationCenter.default.post(name: MaxGlassBackdrop.didChange, object: nil)
   }
 
-  /// E2E only: a solid desktop of this sRGB colour (0–255), as the desktop's own setting names a custom colour.
+  /// E2E only: a solid desktop of this sRGB color (0–255), as the desktop's own setting names a custom color.
   public static func solidForTests(red: Double, green: Double, blue: Double) -> Reading {
     let srgb = NSColor(srgbRed: red / 255, green: green / 255, blue: blue / 255, alpha: 1)
     let generic = srgb.usingColorSpace(.genericRGB) ?? srgb

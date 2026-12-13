@@ -2,7 +2,7 @@ import Foundation
 
 /// "Share usage stats" in a few lines, for people (Setup's "What Dew shares"): what Dew sends, grouped
 /// from `AnalyticsEvent.catalogue`, and what it never sends. docs/analytics.md is the whole list. Every event of the
-/// catalogue is in exactly one group (`AnalyticsClientTests`), so a new event can't go unsaid here.
+/// catalog is in exactly one group (`AnalyticsClientTests`), so a new event can't go unsaid here.
 public enum AnalyticsDisclosure {
   public struct Group: Identifiable, Sendable {
     public var id: String { title }
@@ -13,7 +13,7 @@ public enum AnalyticsDisclosure {
     public let detail: String
     /// What it is, as a sentence (Settings' sheet, which has the room).
     public let sentence: String
-    /// The catalogue's event names the group covers (none for who sends them).
+    /// The catalog's event names the group covers (none for who sends them).
     public let events: [String]
   }
 

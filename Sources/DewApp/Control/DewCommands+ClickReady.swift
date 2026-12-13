@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// What `dew click` checks before it presses.
-/// A page shows a control before it takes clicks: openai.com's shop draws Add to cart greyed out until its cart has
+/// A page shows a control before it takes clicks: openai.com's shop draws Add to cart grayed out until its cart has
 /// loaded, and a press then does nothing while the click said it clicked. So a named target (`@n`, a selector, `text=`)
 /// is found once and held, and pressed only once it's actionable: still in the page, shown, not disabled, on top where
 /// the press lands, and still. The page is watched for that in short slices (`readySliceMs`), each one call that comes

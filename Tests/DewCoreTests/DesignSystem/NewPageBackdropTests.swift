@@ -52,7 +52,7 @@ final class NewPageBackdropTests: XCTestCase {
   }
 
   /// Light looks are light, so the top bar over them takes dark symbols; dark partners dark. A picture's average isn't
-  /// rounded like a desktop picture's, which took Lavender's loud violet clouds to a dark colour.
+  /// rounded like a desktop picture's, which took Lavender's loud violet clouds to a dark color.
   func testLightLooksAreLightAndDarkPartnersDark() {
     for backdrop in NewPageBackdrop.all {
       XCTAssertTrue(backdrop.light.prefersLightScheme, backdrop.name)
@@ -71,7 +71,7 @@ final class NewPageBackdropTests: XCTestCase {
   }
 
   /// Every daily background and every Custom preset named for one draws its dithered picture, Light and Dark: the
-  /// pictures ship in DewCore, and the colours the top bar and Magic read are the picture's.
+  /// pictures ship in DewCore, and the colors the top bar and Magic read are the picture's.
   func testEveryBackgroundDrawsItsShippedPicture() throws {
     var looks = NewPageBackdrop.all.flatMap { [("\($0.name) light", $0.light), ("\($0.name) dark", $0.dark)] }
     for (preset, _) in CustomTheme.backdropArt {
@@ -92,7 +92,7 @@ final class NewPageBackdropTests: XCTestCase {
     // The clouds under its controls: the faded ink doesn't read there, so the controls take full ink.
     XCTAssertTrue(ToolbarInk(backgrounds: clouds.topBand, isDark: !clouds.prefersLightScheme).strong)
     XCTAssertEqual(NewPageBackdrop.Look(.linear(degrees: 180), [("000000", 0), ("FFFFFF", 1)]).topBand.map(\.hex), Array(repeating: "000000", count: 9))
-    // A colour that isn't a preset's keeps its gradient.
+    // A color that isn't a preset's keeps its gradient.
     XCTAssertNil(CustomTheme(dots: [CustomTheme.Dot(hue: 101, chroma: 0.33)]).newPageLook(dark: false).art)
   }
 }

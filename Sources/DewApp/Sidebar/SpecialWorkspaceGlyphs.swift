@@ -60,7 +60,7 @@ enum SpecialWorkspaceGlyph: String, CaseIterable, Sendable {
 
   /// How lit a special workspace's glyph is: Agents in the accent while a chat works or waits
   /// on the person (under its ✋); Junk drawer holding pages at full strength (primary); empty Junk drawer and idle Agents
-  /// in the quiet colour (secondary), which their tile grays further.
+  /// in the quiet color (secondary), which their tile grays further.
   @MainActor static func ink(for workspace: Workspace, accent: @autoclosure () -> NSColor) -> NSColor {
     let idle = workspace.isGrayedOut && !workspace.agentsNeedYou
     return workspace.isAgents && !idle ? accent() : idle ? .secondaryLabelColor : .labelColor

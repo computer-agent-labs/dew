@@ -266,7 +266,7 @@ final class ThemePickerPanel: NSView {
 }
 
 /// The picker in an incognito workspace (ThemePickerPanel's `IncognitoThemeMessage`): the incognito mark (22 pt,
-/// secondary) over why the theme can't change there and where it can (13 pt, centred, a paragraph each), 10 pt apart,
+/// secondary) over why the theme can't change there and where it can (13 pt, centered, a paragraph each), 10 pt apart,
 /// 22 pt in at the sides and 20 above and below, the picker's width.
 @MainActor
 final class ThemePickerIncognitoMessage: NSView {
@@ -324,7 +324,7 @@ final class ThemePickerIncognitoMessage: NSView {
 
 /// The picker (DewCore/UI/Theme/ThemePickerView.swift's `ThemePickerView`, in AppKit; on Magic's HSLuv rails,
 /// `CustomTheme`): 300 pt wide, 14 pt in at the sides and 12 above and below, 12 pt between its rows: ◐ ☀️ 🌙; the canvas
-/// of colour dots to drag (the big one is the main colour and the accent; − and + take dots away and add them, up to
+/// of color dots to drag (the big one is the main color and the accent; − and + take dots away and add them, up to
 /// three for a gradient); a row of presets; the intensity wave and the grain knob, 14 pt apart, 62 pt tall. Everything
 /// applies as it moves (`app.customTheme`); the window around it is the preview.
 @MainActor
@@ -443,7 +443,7 @@ final class ThemePickerContent: NSView {
   private func refresh() {
     let dark = ColorMath.isDark(effectiveAppearance)
     let theme = shown.theme
-    // The main dot's accent, or the ink when it's near grey.
+    // The main dot's accent, or the ink when it's near gray.
     let ink = theme.accent(dark: dark).map { NSColor.theme(dark ? $0 : Palette.readableOnLight($0)) } ?? NSColor.labelColor.opacity(0.75)
     wave.accent = ink
     knob.accent = ink
@@ -548,11 +548,11 @@ final class ThemePickerContent: NSView {
   // MARK: - The canvas
 
   /// The canvas (272 × 272, r16, clipped): primary at 6 % (4 % light), a fine mesh of specks (1.2 pt, primary at 6
-  /// % / 8 %, every 7 pt) and on every second node inside the colour disc a bigger speck (2.6 pt) tinted by the colour
+  /// % / 8 %, every 7 pt) and on every second node inside the color disc a bigger speck (2.6 pt) tinted by the color
   /// it would pick there; the dots on it, the main one on top; − and + on its bottom edge. A press or drag on the
   /// canvas moves the main dot there; on a dot (6 pt round it counts) it moves that dot, which grows 12 % while dragged
   /// on a 0.25 s spring (damping 0.7). That spring isn't the app's: it runs with Dew's animations off too, and moves
-  /// the dot's size and its colour, never where it is.
+  /// the dot's size and its color, never where it is.
   final class Canvas: NSView {
     /// As the panel: a drag starts here in a window that's key, or in a background test run's (`ActivatingPress`).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !ActivatingPress.isActivating(in: window) }
@@ -563,7 +563,7 @@ final class ThemePickerContent: NSView {
     private let change: (CustomTheme) -> Void
     /// The drag let go: its last step saved now.
     private let ended: () -> Void
-    /// The preset row's page to show (+ shows the gradients; − back to one colour, the single colours).
+    /// The preset row's page to show (+ shows the gradients; − back to one color, the single colors).
     var presetPage: ((Int) -> Void)?
     private let ground = StillLayer()
     private let specks = StillLayer()
@@ -638,11 +638,11 @@ final class ThemePickerContent: NSView {
     private var dark: Bool { ColorMath.isDark(effectiveAppearance) }
 
     /// How far the canvas draws its specks and dots above its frame: the − and + row is a 272 pt frame with 6 pt
-    /// padding under it, 278 pt, centred in the 272 pt canvas (measured in the snapshot pairs: the dots 3 pt higher
+    /// padding under it, 278 pt, centered in the 272 pt canvas (measured in the snapshot pairs: the dots 3 pt higher
     /// than their place, − and + 3 pt off the bottom edge, the fill whole).
     static let lift: CGFloat = 3
 
-    /// A dot's centre as drawn (`CustomTheme.point`, lifted).
+    /// A dot's center as drawn (`CustomTheme.point`, lifted).
     private func drawnCenter(_ dot: CustomTheme.Dot) -> CGPoint {
       let p = CustomTheme.point(of: dot, in: ThemePickerContent.canvasSize)
       return CGPoint(x: p.x, y: p.y - Self.lift)
@@ -715,7 +715,7 @@ final class ThemePickerContent: NSView {
         LayerMotion.set(dot, "bounds.size.height", to: diameter, animation: motion, gated: false)
         LayerMotion.set(dot, "cornerRadius", to: diameter / 2, animation: motion, gated: false)
         dot.borderWidth = index == 0 ? 3.5 : 3
-        // The colour too (the fill is inside the modifier): from where it shows; a later change with no spring is at once.
+        // The color too (the fill is inside the modifier): from where it shows; a later change with no spring is at once.
         LayerMotion.replace(dot, "backgroundColor", to: NSColor.theme(CustomTheme.swatch(dotTheme)).cgColor(in: appearance),
                                 animation: motion, gated: false)
         let probe = dotProbes[index]
@@ -788,7 +788,7 @@ final class ThemePickerContent: NSView {
       if grows { dragging = index }
       next.dots[index] = CustomTheme.dot(at: location, in: ThemePickerContent.canvasSize)
       set(next)
-      // The size and colour spring (`.animation(…, value: dragging == index)`); where it is follows the pointer at once.
+      // The size and color spring (`.animation(…, value: dragging == index)`); where it is follows the pointer at once.
       if grows { springing = Set([index] + (was.map { [$0] } ?? [])) }
       layoutDots(animation: grows ? Self.dotSpring : nil)
       springing = []
@@ -842,7 +842,7 @@ final class ThemePickerContent: NSView {
   // MARK: - Presets
 
   /// The presets (`presets`): ‹ and › (12 pt semibold, primary at 50 %, 25 % at the ends, 20 × 30) round a page of
-  /// swatches 3 pt apart, 272 × 30. A swatch: a 22 pt disc of its colours (a gradient preset's diagonally), a 0.5 pt black
+  /// swatches 3 pt apart, 272 × 30. A swatch: a 22 pt disc of its colors (a gradient preset's diagonally), a 0.5 pt black
   /// 8 % edge, 4 pt round it a 1.5 pt ring (primary at 70 %) when it's the theme's.
   final class Presets: NSView {
     private let app: AppState
@@ -902,7 +902,7 @@ final class ThemePickerContent: NSView {
       next.color = NSColor.labelColor.opacity(next.isEnabled ? 0.5 : 0.25)
       back.needsLayout = true
       next.needsLayout = true
-      // The swatches centred between the arrows.
+      // The swatches centered between the arrows.
       let room = bounds.width - 40
       let rowWidth = CGFloat(swatches.count) * 30 + CGFloat(max(0, swatches.count - 1)) * 3
       var x = 20 + (room - rowWidth) / 2
@@ -1272,7 +1272,7 @@ final class ThemePickerContent: NSView {
       pointer.position = c
       pointerEdge.frame = pointer.bounds
       pointerEdge.path = CGPath(roundedRect: pointer.bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 2, cornerHeight: 2, transform: nil)
-      // Rotated about the face's centre (the layer's position), after its 9 pt offset up.
+      // Rotated about the face's center (the layer's position), after its 9 pt offset up.
       var t = CATransform3DMakeRotation(angle, 0, 0, 1)
       t = CATransform3DTranslate(t, 0, -9, 0)
       pointer.transform = t
@@ -1289,7 +1289,7 @@ final class ThemePickerContent: NSView {
     private func drag(_ event: NSEvent) {
       let location = convert(event.locationInWindow, from: nil)
       let dx = Double(location.x - Self.size / 2), dy = Double(location.y - Self.size / 2)
-      // Near the centre the angle swings wildly: ignore those points, and pick up again from the next one outside.
+      // Near the center the angle swings wildly: ignore those points, and pick up again from the next one outside.
       guard dx * dx + dy * dy > 36 else { lastAngle = nil; return }
       let angle = atan2(dx, -dy) * 180 / .pi
       defer { lastAngle = angle }
@@ -1338,7 +1338,7 @@ final class ThemePickerContent: NSView {
   // MARK: - Buttons
 
   /// A plain icon button of the picker (`.buttonStyle(.plain)` round an `Image(systemName:)` at a size and weight, in its
-  /// frame): the symbol centred in the colour the caller gives (which shows whether it's enabled), on an optional chip;
+  /// frame): the symbol centered in the color the caller gives (which shows whether it's enabled), on an optional chip;
   /// acts on a click released inside it, not while disabled.
   final class IconButton: NSView {
     /// Takes the first click into a window that isn't key (`StandardButton`'s note).

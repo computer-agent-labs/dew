@@ -4,7 +4,7 @@ import DewCore
 /// `.buttonStyle(.tabAction)` (`TabActionButtonStyle(.icon, verticalPadding: 5)`): the glyph at 13 pt in primary at
 /// 60 %, the button at 85 % (all of it hovered), 5 pt above and below, an icon's width (`Metrics.leftIconWidth`), primary
 /// at 8 % behind it hovered in the tab actions' corner, easing over 0.1 s; the whole box takes the click. Made with
-/// words (`init(title:)`), it's `.tabText`: the words at 12 pt in the same colour, 6 pt in at the sides, the same hover.
+/// words (`init(title:)`), it's `.tabText`: the words at 12 pt in the same color, 6 pt in at the sides, the same hover.
 @MainActor
 final class TabActionIconButton: NSView {
   /// To VoiceOver as a button: enabled, its words its name, not elements of their own.

@@ -126,7 +126,7 @@ final class MissionControlOverlayTests: XCTestCase {
     XCTAssertEqual(big.cardRadius, 59)
     XCTAssertLessThan(MissionControlOverlayMetrics.washOpacity, 0.2, "the page stays visible around the card")
     XCTAssertLessThan(MissionControlOverlayMetrics.cardOpacity, 0.9, "the card is see-through too")
-    XCTAssertLessThanOrEqual(MissionControlOverlayMetrics.blurStrength, 0.75, "a light blur: the page stays recognisable")
+    XCTAssertLessThanOrEqual(MissionControlOverlayMetrics.blurStrength, 0.75, "a light blur: the page stays recognizable")
     XCTAssertEqual(MissionControlOverlayMetrics(windowSize: CGSize(width: 3000, height: 2000)).iconSide, 220, "capped")
     XCTAssertEqual(MissionControlOverlayMetrics(windowSize: CGSize(width: 400, height: 400)).iconSide, 96, "a small mini-window: the floor")
   }

@@ -99,7 +99,7 @@ struct LazySearchOptionsBuilder {
       default: return false
       }
     }.map(\.score).max()
-    // A site you visit a lot, completing in grey (Go to, top 40), isn't overtaken by an open page of another site whose
+    // A site you visit a lot, completing in gray (Go to, top 40), isn't overtaken by an open page of another site whose
     // title only starts alike ("ama" → amazon.com, not an open "Amazing…" page). An open page of that site, or one
     // named by its own site, still is.
     let familiarSite = scored.first { $0.kind == .goTo && $0.score >= 920 }?.option.url?.host().flatMap { FavoriteCatalog.normalizedHost($0) }
@@ -115,7 +115,7 @@ struct LazySearchOptionsBuilder {
 
     // The top rows are the same three, in the same order, whatever the text seems to be for, so ⏎ never does what a
     // guess picked (sending to Dew Agent what was meant to open a page):
-    // 1. the web: Go to the address typed or completed in grey, else Search;
+    // 1. the web: Go to the address typed or completed in gray, else Search;
     // 2. after Go to, that site's page already open elsewhere, to jump to (`jumpOption`);
     // 3. under a search, Ask Dew (second: a search has no page to jump to). Not for a web page.
     // Only an open page whose title is what's typed, whole, goes above them (`openPageNamed`): its name is no guess.
@@ -145,7 +145,7 @@ struct LazySearchOptionsBuilder {
       top.append(first)
     }
     // Ask Dew only under a search: not for a web page, an
-    // address typed or a site completing in grey, nor for a folder on the Mac or a mode's key.
+    // address typed or a site completing in gray, nor for a folder on the Mac or a mode's key.
     if model.canAskDew, goTo == nil, symbolMode == nil { top.append(askDewOption()) }
 
     var sections: [LazySearchSection] = [section("", top)]
@@ -1143,7 +1143,7 @@ struct LazySearchOptionsBuilder {
 
   private func commandOption(_ command: LazySearchSnapshot.CommandRowSnapshot, section: String) -> LazySearchOption {
     let row = command.row
-    // "Lock page – <the page's whole title>": the page is the one in front, its title a long grey line that says
+    // "Lock page – <the page's whole title>": the page is the one in front, its title a long gray line that says
     // nothing. The command alone.
     let pageTitles = [snapshot.primaryTabID, snapshot.secondaryTabID].compactMap { snapshot.frontTab($0)?.title }
     // (Some commands shorten the title, "… workflows / X": the start is what's compared.)
@@ -1251,7 +1251,7 @@ struct LazySearchOptionsBuilder {
         let visit = visits[input.payload]
         let site = Self.historySite(visit.url)
         return LazySearchOption(
-          // By address, not list position: a removed row's neighbours keep their identity and glide up.
+          // By address, not list position: a removed row's neighbors keep their identity and glide up.
           id: "\(title)|\(visit.url.absoluteString)", action: .historyVisit(url: visit.url), title: visit.title.isEmpty ? site : visit.title,
           subtitle: site, icon: Self.pageIcon(favicon: visit.faviconURL, page: visit.url), url: visit.url,
           style: .history, rightText: RelativeTime.historyTime(visit.visitDate))

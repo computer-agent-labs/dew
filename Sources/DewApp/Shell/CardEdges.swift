@@ -4,7 +4,7 @@ import QuartzCore
 
 /// A page card's faint fill or its outline and typing glow (PaneCardViews.swift's `PeekCardEdgesView`, the same layer
 /// properties), as a layer the card moves with its own animation: the slides run on the render server, so every layer
-/// of the card carries the slide's animation itself (`LayerMotion`). A change of colour, width or glow (typing starts
+/// of the card carries the slide's animation itself (`LayerMotion`). A change of color, width or glow (typing starts
 /// or stops) eases over on the Peek's spring; the typing look itself (the width, the glow coming or going) only when
 /// the person pressed a key, clicked or scrolled in the last second, else at once
 /// (`PeekCardEdgesView.lookSpringAfterInput`: a page moving the focus by script, like Speedometer, would keep a spring

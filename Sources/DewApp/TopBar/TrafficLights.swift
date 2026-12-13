@@ -8,8 +8,8 @@ extension NSView {
 }
 
 /// The window's stoplights (TrafficLightsView.swift, in Core Animation): raspberry close, mandarin minimize, fig full
-/// screen, sized and spaced as macOS draws its own (`Metrics.stoplightSize`, `stoplightSpacing`). Each light: its colour
-/// as glass, as macOS 27 draws its own (`StoplightGlass`; colourless glass in a window that isn't key), and its glyph (SF Rounded, heavy) in dark ink (`StoplightGlyph.ink`), all three shown
+/// screen, sized and spaced as macOS draws its own (`Metrics.stoplightSize`, `stoplightSpacing`). Each light: its color
+/// as glass, as macOS 27 draws its own (`StoplightGlass`; colorless glass in a window that isn't key), and its glyph (SF Rounded, heavy) in dark ink (`StoplightGlyph.ink`), all three shown
 /// while the pointer is on any light or the gaps between them (0.1 s ease in out), as macOS's own stoplights. The fig light is the system's own zoom button under a veil (`NativeZoomButtonNSView`), so its
 /// hover menu (tiling, full screen) is macOS's.
 @MainActor
@@ -23,9 +23,9 @@ final class TrafficLights: NSView {
   private var groupHovered = false
   private var groupTracking: NSTrackingArea?
 
-  /// Colourless glass while this is false (the window isn't key); the main window's by default.
+  /// Colorless glass while this is false (the window isn't key); the main window's by default.
   private let isKey: () -> Bool
-  /// The main window's lights go colourless and back on RootView's `animationWrapper(.easeInOut(duration: 0.2), value:
+  /// The main window's lights go colorless and back on RootView's `animationWrapper(.easeInOut(duration: 0.2), value:
   /// isKeyWindow)`; a mini-window's change at once (`MiniWindowTrafficLights` has no animation).
   private var animatesKey = false
 
@@ -204,7 +204,7 @@ final class TrafficLights: NSView {
     private let color: NSColor
     private let symbol: String
     private let action: (() -> Void)?
-    /// The light's glass pictures (`StoplightGlass`), with room round them for the shadow: in its colour, and colourless
+    /// The light's glass pictures (`StoplightGlass`), with room round them for the shadow: in its color, and colorless
     /// under it for a window that isn't key.
     private let face = StillLayer()
     private let faceAway = StillLayer()
@@ -214,7 +214,7 @@ final class TrafficLights: NSView {
     /// This light is the fig light: it carries the system zoom button while it may act as one.
     private let isZoom: Bool
     var isKey = true { didSet { if isKey != oldValue { needsLayout = true } } }
-    /// The curve the next layout's colours run on (the window becoming key or not), nil otherwise.
+    /// The curve the next layout's colors run on (the window becoming key or not), nil otherwise.
     var keyMotion: Animation?
     private var shown = false
 
@@ -266,7 +266,7 @@ final class TrafficLights: NSView {
       let motion = keyMotion
       keyMotion = nil
       let scale = window?.backingScaleFactor ?? 2
-      // Both glass pictures, the light in its colour over the colourless one; the window's key change fades one into the
+      // Both glass pictures, the light in its color over the colorless one; the window's key change fades one into the
       // other by their opacities, so a change back halfway turns round from what shows (a picture can't be blended
       // halfway: swapped, the fade restarted from one whole picture).
       let dark = ColorMath.isDark(appearance)
@@ -277,7 +277,7 @@ final class TrafficLights: NSView {
       }
       LayerMotion.set(face, "opacity", to: isKey ? 1 : 0, animation: motion)
       LayerMotion.set(faceAway, "opacity", to: isKey ? 0 : 1, animation: motion)
-      // The glyph's ink fits a box half the light (the minus √2 times that, as wide as the others' diagonal), centred on
+      // The glyph's ink fits a box half the light (the minus √2 times that, as wide as the others' diagonal), centered on
       // it: the symbol drawn at the size that fits, at its own pixels (a 12 pt bitmap shrunk into the box came out soft,
       // and fitting the image rather than its ink drew the × small inside its margins).
       let box = symbol == "minus" ? (size.width / 2) * 2.squareRoot() : size.width / 2

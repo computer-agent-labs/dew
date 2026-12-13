@@ -74,7 +74,7 @@ final class ClutterBoxGlyph {
     }
   }
 
-  /// Its frame (in the layer it's in), size and colour.
+  /// Its frame (in the layer it's in), size and color.
   func place(_ frame: CGRect, color: NSColor, appearance: NSAppearance) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -194,7 +194,7 @@ final class ClutterBoxGlyph {
     return path.copy(using: &t) ?? path
   }
 
-  /// A continuous rounded rectangle turned `degrees` about its centre (SwiftUI's path also where the radius is half the
+  /// A continuous rounded rectangle turned `degrees` about its center (SwiftUI's path also where the radius is half the
   /// short side: the pencil, the lid, the slot).
   private static func roundedRect(center: CGPoint, width: CGFloat, height: CGFloat, radius: CGFloat, degrees: CGFloat) -> CGPath {
     let rect = CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)

@@ -4,12 +4,12 @@
 import AppKit
 import DewCore
 
-/// Magic theme: the palette follows the displayed page's sampled top colour as soon as the engine reports
+/// Magic theme: the palette follows the displayed page's sampled top color as soon as the engine reports
 /// it. The sample is taken after the page shows, so a page without `<meta name="theme-color">` must not have to wait
 /// for a tab switch or a theme-colour change.
 extension UISuites {
   func addMagicPaletteTests(_ s: E2ESuite) {
-    s.test("magic: the palette takes a page's sampled top colour without a tab switch",
+    s.test("magic: the palette takes a page's sampled top color without a tab switch",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -19,7 +19,7 @@ extension UISuites {
       let ids = try await ctx.workspace(d, "Magic", tree: [("t", [])], urls: [try ctx.fixture("/theme/none.html")])
       try await ctx.clickRow(d, w, ids["t"])
       // No further switches or clicks: the sample (after load / after show) has to reach the palette by itself.
-      try await ctx.waitUntil("palette has the page's sampled top colour (#ffcc00)", timeout: 8) {
+      try await ctx.waitUntil("palette has the page's sampled top color (#ffcc00)", timeout: 8) {
         guard let top = app.palette.appliedPage?.sampledTop else { return false }
         return abs(top.r - 1) < 0.08 && abs(top.g - 0.8) < 0.08 && top.b < 0.3
       }
@@ -107,9 +107,9 @@ extension UISuites {
       }
       let rendered = try await browser.evaluateJavaScript("getComputedStyle(document.body).backgroundColor")
       ctx.log("rendered=\(rendered ?? "nil") sampledTop=\(browser.state.pageTopColor?.hex ?? "nil") background=\(browser.state.pageBackgroundColor?.hex ?? "nil") paletteTop=\(app.palette.appliedPage?.sampledTop?.hex ?? "nil")")
-      ctx.expect(browser.state.pageBackgroundColor?.r ?? 1 < 0.2, "background observer received new dark colour")
-      ctx.expect(browser.state.pageTopColor?.r ?? 1 < 0.2, "top sample received new dark colour")
-      ctx.expect(app.palette.appliedPage?.sampledTop?.r ?? 1 < 0.2, "Magic uses new dark colour")
+      ctx.expect(browser.state.pageBackgroundColor?.r ?? 1 < 0.2, "background observer received new dark color")
+      ctx.expect(browser.state.pageTopColor?.r ?? 1 < 0.2, "top sample received new dark color")
+      ctx.expect(app.palette.appliedPage?.sampledTop?.r ?? 1 < 0.2, "Magic uses new dark color")
       ctx.capture(w, "updated-top-after-theme-change")
 
       _ = try await browser.evaluateJavaScript("document.body.innerHTML = '<div style=\"position:fixed;inset:0;background:linear-gradient(to right,#ff0000 50%,#0000ff 50%)\"></div>'; 'mixed'")

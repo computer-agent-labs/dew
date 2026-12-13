@@ -1,7 +1,7 @@
 import XCTest
 @testable import DewCore
 
-/// `dew skill` and `dew connect`'s skill: its text, from the catalogue of this Dew's commands, and where it goes.
+/// `dew skill` and `dew connect`'s skill: its text, from the catalog of this Dew's commands, and where it goes.
 final class DewSkillTests: XCTestCase {
   static let usages = [
     "click": "click <@n | css | text=… | x,y> [--tab <page>] [--right] [--double] [--wait] [--timeout s]",

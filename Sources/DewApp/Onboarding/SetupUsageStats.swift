@@ -73,7 +73,7 @@ private final class SetupUsageStatsTickButton: SetupButton {
 
 /// What Dew shares: the switch as the AI step's (48 pt), "What’s sent" 16 pt under it and `AnalyticsDisclosure.sent` as
 /// the import's 25 pt rows on the list's well (dimmed to 45 % while off, ease-in-out 0.2 s at the app's length), then
-/// what's never sent 10 pt under it (11.5 pt grey, wrapping). Done, or the chevron, goes back to the step.
+/// what's never sent 10 pt under it (11.5 pt gray, wrapping). Done, or the chevron, goes back to the step.
 @MainActor
 final class UsageStatsColumn: SetupPageColumn {
   private let toggle: SetupSettingRow
@@ -142,8 +142,8 @@ final class UsageStatsColumn: SetupPageColumn {
   }
 }
 
-/// One group of what's sent, as the import's rows: its symbol (13 pt medium grey in 18 pt), 9 pt, its name (12.5 pt
-/// semibold, never cut), what it is at the end (11 pt grey), 10 pt in; a hairline under it from the text's edge; read as one.
+/// One group of what's sent, as the import's rows: its symbol (13 pt medium gray in 18 pt), 9 pt, its name (12.5 pt
+/// semibold, never cut), what it is at the end (11 pt gray), 10 pt in; a hairline under it from the text's edge; read as one.
 @MainActor
 private final class SetupUsageStatsRow: SetupDecor {
   private let icon: SetupSymbol

@@ -3,7 +3,7 @@ import DewCore
 import ImageIO
 import WebKit
 
-/// Find the Raccoon outside its page, an experiment: the raccoons grab tabs from the sidebar and steal them, in colours
+/// Find the Raccoon outside its page, an experiment: the raccoons grab tabs from the sidebar and steal them, in colors
 /// close to the sidebar's so they're harder to see, and the flashlight works on the sidebar too, to scare them off.
 /// While the game is on screen with the sidebar's rows as its tabs (the window is in the Dark theme then,
 /// `AppState.raccoonNight`):
@@ -182,7 +182,7 @@ final class RaccoonLayerView: NSView {
     self.pages = pages
     self.sprites = sprites
     if veil.superlayer == nil {
-      // On top of the Dark theme: enough that the light shows, and a raccoon in the sidebar's colour is easy to miss.
+      // On top of the Dark theme: enough that the light shows, and a raccoon in the sidebar's color is easy to miss.
       veil.fillColor = NSColor.black.withAlphaComponent(0.4).cgColor
       veil.zPosition = 10   // over the raccoons: they are seen well only in the light
       layer?.addSublayer(veil)

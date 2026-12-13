@@ -1890,7 +1890,7 @@ extension DewCommands {
       Self.canPutToPerson(question.modal) && question.modal.watchedPrompt != nil
         && question.tabID.map { presence.question(on: $0) == nil } == true
     }
-    // On top, window by window, front first: its centred card, else its newest corner card
+    // On top, window by window, front first: its centered card, else its newest corner card
     // (for a bare `dew dialog ask`, its newest one that can be put to the person). Else, for an ask, the newest corner
     // card anywhere, which says why it can't.
     let onTop: OpenQuestion? = {

@@ -88,9 +88,9 @@ public struct LazySearchSnapshot: Sendable {
     public var createdAt: Double
     /// The code without "DEW-", uppercased ("7K2M"): what a typed code is matched against.
     public var codeName: String
-    /// The title, lowercased, tokenised once (the code is matched apart: `LazySearchOptionsBuilder.matchingReports`).
+    /// The title, lowercased, tokenized once (the code is matched apart: `LazySearchOptionsBuilder.matchingReports`).
     public var tokens: SearchTokens
-    /// The bar's copy of the person's reports, each title tokenised once, when the bar opens.
+    /// The bar's copy of the person's reports, each title tokenized once, when the bar opens.
     static func of(_ reports: [DewReport]) -> [ReportSummary] {
       reports.map {
         ReportSummary(code: $0.code, title: $0.title, status: $0.statusTitle(currentBuild: nil), isIdea: $0.kind == .idea,
@@ -124,7 +124,7 @@ public struct LazySearchSnapshot: Sendable {
   private var openTabKeys = Later<[String: UUID]>(value: [:])
   /// Every page on Shelves in the cards' order (Unsorted first).
   public var shelvedPages: [ShelvedPage] { shelf.pages }
-  /// Each one's tokenised title / host, by index.
+  /// Each one's tokenized title / host, by index.
   public var shelvedPageTokens: [LazySearchRanking.CandidateTokens] { shelf.tokens }
   /// Where a ★ scope can be: Unsorted, the shelves and their folders, as the shelf picker lists them.
   public var shelfPlaces: [ShelfPlace] { shelf.places }
@@ -132,7 +132,7 @@ public struct LazySearchSnapshot: Sendable {
   public var shelfPageCounts: [String: Int] { shelf.counts }
 
   /// Shelves for Lazy Search, built from `BrowserLibrary.shelvedPagesInOrder` once per `shelvesVersion` (walking,
-  /// parsing and tokenising 20k pages at every Space press cost ~100 ms). Only the open tabs are per presentation.
+  /// parsing and tokenizing 20k pages at every Space press cost ~100 ms). Only the open tabs are per presentation.
   public struct ShelfIndex: Sendable {
     /// The library and change it was built for.
     var libraryID: ObjectIdentifier?
@@ -148,7 +148,7 @@ public struct LazySearchSnapshot: Sendable {
     /// matches inside words only in the first 3,000, so with 20k imported the ones kept lately are the ones looked at.
     public private(set) var candidates: [LazySearchRanking.SearchCandidate] = []
     public private(set) var candidateKeys: [String] = []
-    /// Tokens and address key by page id, for the next build (a ⌘S doesn't tokenise or parse 20k addresses again).
+    /// Tokens and address key by page id, for the next build (a ⌘S doesn't tokenize or parse 20k addresses again).
     var tokensByID: [String: PageTokens] = [:]
 
     struct PageTokens: Sendable {
@@ -260,13 +260,13 @@ public struct LazySearchSnapshot: Sendable {
   struct Precomputed {
     var positions: HistoryPositions
     var candidates: HistoryCandidates
-    /// Tokens of tab candidates from the previous presentation (retitled / new tabs are tokenised).
+    /// Tokens of tab candidates from the previous presentation (retitled / new tabs are tokenized).
     var tabTokens: [UUID: TabTokens] = [:]
     var pendingTabIDs: Set<UUID>? = nil
     var domainSet: Set<String>? = nil
   }
 
-  /// A tab candidate's tokenised title / URL and normalised shelf address key (reused across presentations).
+  /// A tab candidate's tokenized title / URL and normalized shelf address key (reused across presentations).
   struct TabTokens: Sendable {
     var title: String
     var url: URL
@@ -342,7 +342,7 @@ public struct LazySearchSnapshot: Sendable {
   @MainActor
   public static func prewarm(_ env: CommandEnvironment) async {
     let ctx = env.context
-    // A reload while the history read here is merged and tokenised makes it stale: the re-index then publishes nothing.
+    // A reload while the history read here is merged and tokenized makes it stale: the re-index then publishes nothing.
     let reloads = env.lazySearchCache.reloads
     let history = sortedByScore(await env.lazySearchCache.prewarmHistory(ctx.historyEntries(), merging: env.syntheticHistory))
     await env.lazySearchCache.prewarmIndexes(history: history, pendingTabIDs: [], now: env.now(), reloadsAtStart: reloads)
@@ -622,7 +622,7 @@ public struct LazySearchSnapshot: Sendable {
     private init() {}
   }
 
-  /// Normalises relative `URL(string:relativeTo:)` values so `URL` dictionary/set lookups match `absoluteString` equivalence.
+  /// Normalizes relative `URL(string:relativeTo:)` values so `URL` dictionary/set lookups match `absoluteString` equivalence.
   static func urlKey(_ url: URL) -> URL { url.baseURL == nil ? url : url.absoluteURL }
 
   /// Positions in the history list: of each id (last occurrence) and of each URL (first occurrence).

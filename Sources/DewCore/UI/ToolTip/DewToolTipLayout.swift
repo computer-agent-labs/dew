@@ -33,7 +33,7 @@ public enum DewToolTipMetrics {
 /// Where a tooltip's bubble goes for a body of a given size next to a control (all in screen points, y up).
 ///
 /// The side is the call site's (a top bar button's tooltip goes below, a workspace tile's beside it), on the opposite
-/// side when it doesn't fit there, never on the other axis. Along the control's edge it is centred on the control, and
+/// side when it doesn't fit there, never on the other axis. Along the control's edge it is centered on the control, and
 /// slid just enough to stay on the screen. Next to a control in a row (`lane`: a page row's ✓ and lock), the bubble
 /// keeps clear of the whole row on the side's axis, so it never covers the row's other buttons; with no room past the
 /// row on either side, it keeps clear of the control alone. It never covers its control: with no room on either side
@@ -90,7 +90,7 @@ public struct DewToolTipLayout: Equatable, Sendable {
     return placed(clearing: a)
   }
 
-  /// The visible frame of the screen the control is on: the one holding its centre (a window can span two displays),
+  /// The visible frame of the screen the control is on: the one holding its center (a window can span two displays),
   /// else `fallback` (the window's screen).
   public static func screen(for anchor: CGRect, screens: [(frame: CGRect, visible: CGRect)], fallback: CGRect?) -> CGRect? {
     let centre = CGPoint(x: anchor.midX, y: anchor.midY)

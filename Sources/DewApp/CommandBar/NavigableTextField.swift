@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Tracks the Lazy Search text field so the keyboard pipeline can recognise its field editor.
+/// Tracks the Lazy Search text field so the keyboard pipeline can recognize its field editor.
 @MainActor
 enum CommandBarFieldRegistry {
   /// Registered before it takes the keyboard. It takes addresses and searches, never a sign-in: with no content type,
@@ -27,7 +27,7 @@ enum CommandBarFieldRegistry {
   }
 }
 
-/// Field that focuses itself on appear (text pre-selected) and applies the highlight colour to caret and selection.
+/// Field that focuses itself on appear (text pre-selected) and applies the highlight color to caret and selection.
 final class NavigableNSTextField: NSTextField {
   var autoFocus = true
   var insertionColor: NSColor?
@@ -186,9 +186,9 @@ final class NavigableNSTextField: NSTextField {
     return super.performKeyEquivalent(with: event)
   }
 
-  // No key-view neighbours: ⇥ / ⇧⇥ are handled by the delegate (option navigation / ghost completion). Resolving the
+  // No key-view neighbors: ⇥ / ⇧⇥ are handled by the delegate (option navigation / ghost completion). Resolving the
   // window's key-view loop walks the shell's whole view tree, and AppKit's password AutoFill heuristic asks for both
-  // neighbours every time the field is focused.
+  // neighbors every time the field is focused.
   override var nextValidKeyView: NSView? { nil }
   override var previousValidKeyView: NSView? { nil }
 

@@ -166,7 +166,7 @@ public final class PageComebacks {
   var scheduler: any ShellScheduler = ClockScheduler()
   /// A page needs its view in a window for a picture (unit tests' pages have none).
   var needsWindow = true
-  /// The page's window can draw it now: on screen, not covered all over, not minimised, on this Space (tests set it).
+  /// The page's window can draw it now: on screen, not covered all over, not minimized, on this Space (tests set it).
   /// A page that can't draw would make a capture wait for a frame that never comes.
   var canDraw: (NSView) -> Bool = { view in
     guard let window = view.window else { return false }

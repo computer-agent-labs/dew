@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 
 /// The floating sidebar panel's ground (LiquidGlass.swift's `FloatingSidebarBackground`, in AppKit): on the glass frame,
-/// the frame colour at the frame's glass fill in Liquid Glass; else the frame colour; either way in the window's corner
-/// style, with a 1 pt primary 5 % line just inside the edge; a Custom theme's gradient and grain in the frame colour
+/// the frame color at the frame's glass fill in Liquid Glass; else the frame color; either way in the window's corner
+/// style, with a 1 pt primary 5 % line just inside the edge; a Custom theme's gradient and grain in the frame color
 /// (`ThemeFrameFill`). Takes the panel's clicks (`contentShape`).
 @MainActor
 final class FloatingPanel: NSView {
@@ -47,7 +47,7 @@ final class FloatingPanel: NSView {
     sync()
   }
 
-  /// The glass (or not) and the frame colour, set from the palette here (from the observation), not in layout: `layout()`
+  /// The glass (or not) and the frame color, set from the palette here (from the observation), not in layout: `layout()`
   /// lays out only frames.
   private func sync() {
     let appearance = effectiveAppearance
@@ -80,8 +80,8 @@ final class FloatingPanel: NSView {
     if #available(macOS 26, *), let view = glass as? GlassView {
       view.overDesktop = overPicture
     }
-    // On glass: the frame colour opaque, the whole fill (`ThemeFrameFill`) faded as one picture, clipped to the shape
-    // (the fill view's opacity), plain colour or not: the opacity in the colour instead puts every dark and private
+    // On glass: the frame color opaque, the whole fill (`ThemeFrameFill`) faded as one picture, clipped to the shape
+    // (the fill view's opacity), plain color or not: the opacity in the color instead puts every dark and private
     // floating panel a level off.
     let glassFill = palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))
     let fillOpacity = overPicture ? 0 : onGlass ? glassFill : 1

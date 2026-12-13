@@ -80,7 +80,7 @@ extension UISuites {
       walk(content)
       let band = try ctx.unwrap(bands.min { abs(windowFrame($0).minX - windowFrame(mainContainer).minX)
         < abs(windowFrame($1).minX - windowFrame(mainContainer).minX) }, "main band")
-      // The band's row, under its controls (they'd hide its colour); the gutter between the pages at rest, open.
+      // The band's row, under its controls (they'd hide its color); the gutter between the pages at rest, open.
       let bandRow = w.frame.height - windowFrame(band).minY - 4
       let restGap = try ctx.unwrap(sidePageView().map { windowFrame($0).minX - windowFrame(mainContainer).maxX }, "side page at rest")
       ctx.log(String(format: "at rest: main page %@, side page gap %.1f pt", NSStringFromRect(windowFrame(main.view)), restGap))
@@ -851,14 +851,14 @@ extension UISuites {
     // ⌘→ with a Peek up: Peek's blur and dim over the side card slide with
     // it. Drawn in the root's modal layer, it stayed where the card rests: opening, over the main card's right edge until
     // the card arrived; closing, the card slid out from under it. On every frame a screen recording gets, along a row
-    // through both pages' coloured band under the Peek's buttons: no red seen through two blurs (the side card's over the
+    // through both pages' colored band under the Peek's buttons: no red seen through two blurs (the side card's over the
     // main card's) in a run wider than an edge's antialiasing (3 pt), and no blue the blur doesn't cover (pure blue: the side page with
     // nothing over it). At rest, both cards blurred; the Peek closed, the side card clear; back, blurred again.
     s.test("right panel: cmd-right with a Peek up, the side card's blur slides with it, opening and closing", timeout: 120,
            requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
       guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording permission") }
-      // Our flat colour (Reduce Transparency, or a macOS ours can't draw on) covers both pages whole: nothing to see through.
-      if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
+      // Our flat color (Reduce Transparency, or a macOS ours can't draw on) covers both pages whole: nothing to see through.
+      if MaxGlass.drawsFlat { try ctx.skip("our flat color shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let scheme = app.colorScheme

@@ -48,7 +48,7 @@ final class MiniWindowRoot: NSView {
   private var engineFullscreenCard: PoppedOutPlaceholder?
   /// The page card's shadow, in a view of its own between the header and the page (`groundView`): a sublayer added to
   /// this view's own layer goes UNDER the glass's view (AppKit keeps its subviews' layers in their order, a raw
-  /// sublayer below them), where the glass's backdrop samples the shadow and draws an opaque grey. The shadow is drawn
+  /// sublayer below them), where the glass's backdrop samples the shadow and draws an opaque gray. The shadow is drawn
   /// over the glass, under the page.
   private let ground = StillLayer()
   private let groundView = MiniWindowGround()
@@ -88,7 +88,7 @@ final class MiniWindowRoot: NSView {
   private var questionFadeGeneration = 0
   /// "Open subpage?"'s `glassPanelShadow()`: a floating panel's one downward shadow round the card's glass
   /// (design rule G9), over the scrim and under the card, clipped with them to the page's corners and faded with them.
-  /// No edge fades: the card is centred on the page.
+  /// No edge fades: the card is centered on the page.
   private let questionShadow = CardShadow(style: .glassPanel)
   /// Its frame for E2E (`glassPanelShadow`'s `.e2eFrame("glassPanel.shadow")`): the glass it goes round.
   private let questionShadowFrame = ThemePickerPanel.Probe()
@@ -736,7 +736,7 @@ final class MiniWindowRoot: NSView {
     findClip.layer?.cornerRadius = max(0, radius - inset)
     findClip.layer?.cornerCurve = .continuous
     if let bar = findBar { LayerMotion.set(bar, frame: findFrame, animation: nil) }
-    // The toasts over the card, at its bottom centre.
+    // The toasts over the card, at its bottom center.
     toasts.place(size: card.size, origin: card.origin)
     pageCards.frame = page
     pageCards.layer?.cornerRadius = max(0, radius - inset)
@@ -889,7 +889,7 @@ final class MiniWindowBackground: NSView {
     }
   }
 
-  /// The picture's stand-in (the theme's frame fill, never AppKit's grey) and whether the theme follows the Mac's look,
+  /// The picture's stand-in (the theme's frame fill, never AppKit's gray) and whether the theme follows the Mac's look,
   /// kept up with the palette while it's mounted (as the main window's, `RootView.followMaxGlassTheme`).
   private var themeObservation: StateObservation?
   private struct Theme: Equatable {
@@ -940,7 +940,7 @@ final class MiniWindowBackground: NSView {
     standIn?.frame = bounds
     desktopPicture?.frame = bounds
     glass.frame = bounds
-    // The fill's opacity in its colour: a view faded by `alphaValue` rounds its premultiplied channels the other way at
+    // The fill's opacity in its color: a view faded by `alphaValue` rounds its premultiplied channels the other way at
     // a half (blue 250 against the reference's 249 in light, 31 for 29 in dark).
     glass.cornerRadius = cornerRadius
     glass.opaqueCutout = opaqueCutout
@@ -952,7 +952,7 @@ final class MiniWindowBackground: NSView {
 }
 
 /// The header (Window/MiniWindowHeaders.swift's `MiniWindowHeaderView`): 46 pt; its 36 pt row 5 pt down, 12 pt in, 10 pt
-/// apart: the window's own lights (hidden in full screen; the close light's centre as far in as it is down, 23 pt), the
+/// apart: the window's own lights (hidden in full screen; the close light's center as far in as it is down, 23 pt), the
 /// title pill (the workspace breadcrumb for a page popped
 /// out of the sidebar), then the ways out (`MiniWindowActions`). On the window's drag surface (always shown).
 @MainActor
@@ -1395,7 +1395,7 @@ final class MiniWindowActions: NSView {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       // The fill and the words ease on the hover's 0.1 s only when the hover changed: a theme switch or any other layout
-      // gives the new colours at once, as does the first layout.
+      // gives the new colors at once, as does the first layout.
       let hoverChanged = shownHovering.map { $0 != hovering } ?? false
       shownHovering = hovering
       let motion = hoverChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil

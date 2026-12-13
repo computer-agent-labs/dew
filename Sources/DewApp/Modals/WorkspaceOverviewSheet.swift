@@ -32,9 +32,9 @@ import DewCore
 /// medium, 36 pt, 10 pt in), lit (accent 12 %) under the page; the ones that can't step back to 45 %; all on easeOut
 /// 0.15. The dragged row is at 35 %, and a 32 pt card of it (r10, the theme's background, a 0.5 pt edge, an 8 pt shadow
 /// 3 pt down) follows the pointer 10 pt to its right. The strip scrolls to a highlighted card (easeOut 0.15), a card at
-/// a time under a page held at its edge (easeInOut 0.22); it opens on this window's card, centred.
+/// a time under a page held at its edge (easeInOut 0.22); it opens on this window's card, centered.
 ///
-/// Every card has its frame (a page can be dropped on any). The strip opens on this window's card, centred (clamped at
+/// Every card has its frame (a page can be dropped on any). The strip opens on this window's card, centered (clamped at
 /// its ends), in its first layout, and only that card's pages are drawn in the first frame; the other cards in view
 /// show their name and page count there and draw their pages one a frame after it, nearest the middle first, then two
 /// cards ahead of the way the strip moves and one behind (`WorkspaceOverviewState.drawFlag`, `beginDrawing`); cards
@@ -67,7 +67,7 @@ final class WorkspaceOverviewSheet: NSView {
   static let headerHeight: CGFloat = 18 + 38 + 8
 
   /// Where the modal layer puts the sheet: `WorkspaceOverviewLayout`'s size in the layer's `bounds` (the window less the top
-  /// bar), centred, its top at `top` (`ModalLayout.topOffset`'s margin plus the top bar).
+  /// bar), centered, its top at `top` (`ModalLayout.topOffset`'s margin plus the top bar).
   static func frame(in bounds: CGRect, topBarHeight: CGFloat, top: CGFloat) -> CGRect {
     let size = WorkspaceOverviewLayout.size(in: bounds.size, topBarHeight: topBarHeight)
     return CGRect(x: (bounds.width - size.width) / 2, y: top, width: size.width, height: size.height)
@@ -360,7 +360,7 @@ final class WorkspaceOverviewSheet: NSView {
     let found = searchCards.map { Dictionary($0.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
     // What the search's keys walk: each card's matching pages, or the card itself (`searchResults(in:)`).
     searchResults = searchCards.map { state.searchResults(in: $0) }
-    // The cards the strip shows as it opens, centred on this window's card (clamped at its ends): they show their name
+    // The cards the strip shows as it opens, centered on this window's card (clamped at its ends): they show their name
     // and page count from the first frame (`inViewAtOpening`).
     let currentIndex = workspaces.firstIndex { $0.id == state.current?.id } ?? 0
     let opening = WorkspaceOverview.stripOpening(count: workspaces.count, current: currentIndex, stripWidth: sheetSize.width,
@@ -531,7 +531,7 @@ final class WorkspaceOverviewSheet: NSView {
     title.frame = CGRect(x: titleX - 2, y: midY - ts.height / 2, width: ts.width, height: ts.height)
     let bs = archivedButton.fittingSize
     archivedButton.frame = CGRect(x: bounds.width - inset - bs.width, y: midY - bs.height / 2, width: bs.width, height: bs.height)
-    // The search: at most 380 wide, 178 pt clear of the line's sides, centred.
+    // The search: at most 380 wide, 178 pt clear of the line's sides, centered.
     let fieldWidth = max(0, min(380, bounds.width - 2 * inset - 2 * 178))
     searchBox.frame = CGRect(x: (bounds.width - fieldWidth) / 2, y: 18, width: fieldWidth, height: 38)
     let box = searchBox.bounds
@@ -574,7 +574,7 @@ final class WorkspaceOverviewSheet: NSView {
       noMatch.frame = CGRect(x: stripRect.midX - ns.width / 2, y: stripRect.midY - ns.height / 2, width: ns.width, height: ns.height)
     }
     if pendingOpening, stripRect.width > 0, !shownCards.isEmpty {
-      // `.defaultScrollAnchor(…, for: .initialOffset)`: the strip's first offset is on this window's card, centred, in its
+      // `.defaultScrollAnchor(…, for: .initialOffset)`: the strip's first offset is on this window's card, centered, in its
       // first layout (no frame shows the strip's start first).
       pendingOpening = false
       let x = min(max(0, openingOffset), max(0, stripContent.frame.width - strip.contentView.bounds.width))
@@ -601,7 +601,7 @@ final class WorkspaceOverviewSheet: NSView {
 
   // MARK: Kit
 
-  /// The theme's colours and the window's corner radius, compared by value.
+  /// The theme's colors and the window's corner radius, compared by value.
   struct Theme: Equatable {
     var colors = PaletteColors()
     var windowCornerRadius: CGFloat = ShellGeometry.defaultWindowCornerRadius
@@ -1065,7 +1065,7 @@ extension WorkspaceOverviewSheet {
     private var observation: StateObservation?
     private var raiseObservation: StateObservation?
     private var tracking: NSTrackingArea?
-    /// The theme and the window's corners as the sheet last read them; its rows get the colours.
+    /// The theme and the window's corners as the sheet last read them; its rows get the colors.
     var theme = Theme() {
       didSet {
         guard theme != oldValue else { return }
@@ -1665,7 +1665,7 @@ extension WorkspaceOverviewSheet {
 
   /// The sheet's scrolling parts fade out at an edge while more lies past it (`WorkspaceOverviewEdgeFade`), as the
   /// sidebar's workspace grid does (`WorkspaceRowView.updateEdgeFades`): a gradient mask on the scroll view's layer,
-  /// opaque to clear, not a colour band (the sheet and the cards are glass). An edge with nothing past it doesn't fade;
+  /// opaque to clear, not a color band (the sheet and the cards are glass). An edge with nothing past it doesn't fade;
   /// one with anything past it (more than half a point) fades its whole length. The mask changes only when an edge
   /// starts or stops fading or the scroll view's size changes: nothing per frame at rest, and a scroll between the ends
   /// sets nothing.
@@ -2005,7 +2005,7 @@ extension WorkspaceOverviewSheet {
   }
 
   /// A card with nothing to list (`placeholder`): Dew's symbol (22 pt, secondary, 2 pt over the rest), its title (13 pt
-  /// medium, primary 70 %), a line (caption, secondary, centred), 5 pt apart, 16 pt in, in the middle of the list's room.
+  /// medium, primary 70 %), a line (caption, secondary, centered), 5 pt apart, 16 pt in, in the middle of the list's room.
   final class Placeholder: PassThrough {
     private let glyph = WorkspaceOverviewSheet.still()
     private let title = Label(labelWithString: "")

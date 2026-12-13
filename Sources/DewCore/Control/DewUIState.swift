@@ -225,7 +225,7 @@ public struct DewUIState: Codable, Equatable, Sendable {
     }
 
     /// `modal`'s card as `CommandModalLayer` places it in a window `windowSize` big whose top bar ends at
-    /// `topBarBottom`: centred, at `ModalLayout`'s top offset, below the top bar unless it's the spinner; its width
+    /// `topBarBottom`: centered, at `ModalLayout`'s top offset, below the top bar unless it's the spinner; its width
     /// clamped to the window's.
     public static func modalCard(for modal: DewCore.Modal, windowSize: CGSize, topBarBottom: CGFloat) -> ModalCard {
       let dimensions = ModalLayout.dimensions(for: modal)

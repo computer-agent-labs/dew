@@ -134,6 +134,6 @@ public final class ToolTipState {
     fading.removeAll()
   }
 
-  // The centre's bubble handling.
+  // The center's bubble handling.
   public static func gate(_ window: NSWindow, _ layer: DewToolTipLayer) -> Bool { DewToolTipCenter.shared.gate(window, layer) }
 }

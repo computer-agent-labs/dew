@@ -53,7 +53,7 @@ final class SplitHandle: NSView {
     readFills()
   }
 
-  /// The accent and the frame's medium highlight, as dynamic colours (each resolves in the view's appearance).
+  /// The accent and the frame's medium highlight, as dynamic colors (each resolves in the view's appearance).
   private func readFills() {
     fills = (app.palette.accent, app.palette.background.highlighted(.medium))
   }

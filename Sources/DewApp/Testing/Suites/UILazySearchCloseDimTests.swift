@@ -50,7 +50,7 @@ extension UISuites {
           let width = min(160, content.bounds.maxX - 24 - left)
           try ctx.require(width >= 40, "\(what): room beside the bar", "card \(card) in \(content.bounds)")
           let part = NSRect(x: left, y: max(card.minY, 40), width: width, height: min(card.height, 200))
-          // Every frame the window server shows of the window: the part's mean colour in each, and the frames, for a look.
+          // Every frame the window server shows of the window: the part's mean color in each, and the frames, for a look.
           let stream = try await E2EWindowStream.start(w, maxFrames: 200)
           // Stopped however the test ends (a failed step mustn't leave it recording into later tests).
           ctx.onCleanup { _ = await stream.stop() }

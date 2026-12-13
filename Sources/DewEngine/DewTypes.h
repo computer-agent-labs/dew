@@ -180,7 +180,7 @@ NS_SWIFT_UI_ACTOR
 /// Measured part of the page's width (0...1; a classic scrollbar's gutter is left out).
 @property(nonatomic, readonly) double start;
 @property(nonatomic, readonly) double end;
-/// The columns aren't all one colour: what the band should show can change with the page's width.
+/// The columns aren't all one color: what the band should show can change with the page's width.
 @property(nonatomic, readonly) BOOL varies;
 - (instancetype)initWithColumns:(NSData*)columns
                           count:(NSInteger)count
@@ -234,7 +234,7 @@ NS_SWIFT_UI_ACTOR
 /// `displayName`, and for a passkey `source`: "dew", "icloud", "phone", "other"}], `priorityMechanism`,
 /// `accounts` [{`name`, `displayName`}], `pin` {`minLength`, `attempts`, `error`},
 /// `uvAttempts`, `bioSamples`, `bioSamplesRemaining`); it changes as the request moves on (`onChange`). `onClose`:
-/// Chromium closed it (`succeeded`: the page got its passkey). A request dropped open is cancelled.
+/// Chromium closed it (`succeeded`: the page got its passkey). A request dropped open is canceled.
 NS_SWIFT_UI_ACTOR
 @interface DewPasskeyRequest : NSObject
 @property(nonatomic, readonly, copy) NSDictionary<NSString*, id>* state;
@@ -368,7 +368,7 @@ NS_SWIFT_UI_ACTOR
 /// (macOS's picker opens next; its Cancel refuses the page). YES when the engine took it; NO refuses the page.
 - (BOOL)respondShareKind:(NSInteger)kind page:(NSInteger)page sound:(BOOL)sound;
 - (void)cancel;
-/// Called once if the request is cancelled before it's answered (its page closed): what the app showed for it goes.
+/// Called once if the request is canceled before it's answered (its page closed): what the app showed for it goes.
 @property(nonatomic, copy, nullable) void (^onCancel)(void);
 @end
 
@@ -507,9 +507,9 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, copy) NSString* title;
 @property(nonatomic, copy, nullable) NSData* iconPNG;
 @property(nonatomic, copy) NSString* badgeText;
-/// Nil: the extension didn't set one (drawn with the default badge colour).
+/// Nil: the extension didn't set one (drawn with the default badge color).
 @property(nonatomic, strong, nullable) NSColor* badgeBackground;
-/// Nil: the extension didn't set one (drawn in the colour that contrasts most with the background).
+/// Nil: the extension didn't set one (drawn in the color that contrasts most with the background).
 @property(nonatomic, strong, nullable) NSColor* badgeTextColor;
 /// The icon is one the extension set (setIcon), not its manifest's.
 @property(nonatomic) BOOL iconIsDynamic;
@@ -565,7 +565,7 @@ NS_SWIFT_UI_ACTOR
 /// so nobody to ask means no.
 @property(nonatomic, readonly) BOOL finalConfirmation;
 /// A Web Store theme, which Dew doesn't install: the engine has already declined it (the store's call ended as
-/// cancelled), so the app only says so, and any answer does nothing.
+/// canceled), so the app only says so, and any answer does nothing.
 @property(nonatomic, readonly) BOOL declinedTheme;
 - (void)respondInstall:(BOOL)install;
 @end

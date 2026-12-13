@@ -47,7 +47,7 @@ extension UISuites {
       let id = try ctx.unwrap(expected["keptProfile"].flatMap(UUID.init(uuidString:)), "saved profile id")
       let kept = try ctx.unwrap(app.library.profile(withID: id), "the profile is back")
       ctx.expectEqual(kept.name, "E2E Kept", "its name")
-      ctx.expectEqual(kept.color, .teal, "its colour")
+      ctx.expectEqual(kept.color, .teal, "its color")
       let ws = try ctx.unwrap(expected["keptWorkspace"].flatMap(UUID.init(uuidString:)).flatMap { app.library.workspace(withID: $0) }, "its workspace")
       ctx.expectEqual(ws.profileID, id, "the workspace is on it")
       ctx.expect(app.library.linkRule(for: URL(string: "https://kept.example/a"))?.workspace === ws, "its link rule")

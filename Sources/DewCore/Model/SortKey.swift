@@ -1,6 +1,6 @@
 import Foundation
 
-/// Fractional ordering keys: inserting between two neighbours takes the midpoint, so a move rewrites only
+/// Fractional ordering keys: inserting between two neighbors takes the midpoint, so a move rewrites only
 /// the moved row(s). When the gap is exhausted (after ~50 bisections at the same spot) the caller
 /// renumbers the whole list (`spaced`), which is rare and O(n).
 public enum SortKey {

@@ -6,9 +6,9 @@ import DewCore
 final class NowPlayingNotesView: NSView {
   /// The view's box: wide and tall enough for every note's whole way.
   static let size = CGSize(width: 30, height: 34)
-  /// Where the icon's top centre is in the box, from the box's top left: the notes' start.
+  /// Where the icon's top center is in the box, from the box's top left: the notes' start.
   static let origin = CGPoint(x: 15, y: 28)
-  /// One note's way, in points from the icon's top centre (x to the right, y up), over its `life`.
+  /// One note's way, in points from the icon's top center (x to the right, y up), over its `life`.
   private struct Note {
     let pair: Bool
     /// When in the loop it comes out.
@@ -68,7 +68,7 @@ final class NowPlayingNotesView: NSView {
     super.setFrameSize(newSize)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    // The icon's top centre, in the layer (y up).
+    // The icon's top center, in the layer (y up).
     air.position = CGPoint(x: Self.origin.x, y: bounds.height - Self.origin.y)
     CATransaction.commit()
   }
@@ -160,7 +160,7 @@ final class NowPlayingNotesView: NSView {
 
   // MARK: The notes' shapes
 
-  /// A point of a note's drawing (its own box, y down) about the box's centre, y up.
+  /// A point of a note's drawing (its own box, y down) about the box's center, y up.
   private static func p(_ x: CGFloat, _ y: CGFloat, in box: CGSize) -> CGPoint { CGPoint(x: x - box.width / 2, y: box.height / 2 - y) }
 
   /// A note's head: an oval tipped up to the right.

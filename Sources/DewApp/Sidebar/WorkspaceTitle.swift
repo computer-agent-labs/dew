@@ -176,7 +176,7 @@ final class WorkspaceTitle: NSView {
   /// no longer edited), and the settings popover opens or closes with the attribute.
   private func syncWorkspace() {
     if shownWorkspaceID != shown.workspace {
-      // A click that closed the old one's settings doesn't swallow the next workspace's, unless that click cancelled it
+      // A click that closed the old one's settings doesn't swallow the next workspace's, unless that click canceled it
       // (`closedByClickOutside`, the old one gone): its release on this title or ⋯ would open the previous workspace's
       // settings.
       if let old = shownWorkspaceID {
@@ -194,7 +194,7 @@ final class WorkspaceTitle: NSView {
     settings.update(anchor: self, workspace: shownWorkspace, sidebarShown: shown.sidebarShown)
   }
 
-  /// Taken out of the window by the sidebar (the workspace row turned on or off): its settings close without cancelling
+  /// Taken out of the window by the sidebar (the workspace row turned on or off): its settings close without canceling
   /// a new workspace (`WorkspaceSettingsPresenter.anchorWillLeave`).
   func settingsAnchorWillLeave() { settings.anchorWillLeave() }
 
@@ -310,7 +310,7 @@ final class WorkspaceTitle: NSView {
     moreHost.frame = CGRect(x: bounds.width - Metrics.tabPadding - RowSize.iconSlot, y: 0, width: RowSize.iconSlot, height: bounds.height)
   }
 
-  /// The name, its face and colour, set only when one of them changed.
+  /// The name, its face and color, set only when one of them changed.
   private func setTitle(_ text: String) {
     guard text != shownTitle else { return }
     shownTitle = text

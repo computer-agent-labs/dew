@@ -5,7 +5,7 @@ extension Commands {
     [
       CommandDefinition(.pinMainPage, row: { env in
         let tab = env.context.primaryTab
-        // Nothing is pinned in Quick; a page that can't be pinned (a New Page, `PinnedSection.canPin`) greys it out.
+        // Nothing is pinned in Quick; a page that can't be pinned (a New Page, `PinnedSection.canPin`) grays it out.
         let inQuick = env.context.currentWorkspace?.isQuick == true
         return CommandRow(title: "Pin page", subtitle: inQuick ? quickRefusal : tab?.commandSubtitle, icon: .symbol("dew.pin.fill"),
                           disabled: tab == nil || tab?.isPinned == true || tab?.canPin == false || inQuick,
@@ -232,7 +232,7 @@ extension Commands {
                        fixed: Shortcut(fake: "click", .shift)),
       documentationRow(.openLinkInSeparatePage, "Open link in separate page", icon: "doc.on.doc", shift: true,
                        fixed: Shortcut(fake: "click", [.command, .option])),
-      // Labels are swapped vs behaviour (⌃J scrolls down); kept as is.
+      // Labels are swapped vs behavior (⌃J scrolls down); kept as is.
       documentationRow(.smoothScrollUp, "Smooth scroll up", icon: "arrow.up.square", keywords: "vertical", fixed: Shortcut("j", .control)),
       documentationRow(.smoothScrollDown, "Smooth scroll down", icon: "arrow.down.square", keywords: "vertical", fixed: Shortcut("k", .control)),
       documentationRow(.smoothScrollLeft, "Smooth scroll left", icon: "arrow.left.square", keywords: "horizontal", fixed: Shortcut("h", .control)),

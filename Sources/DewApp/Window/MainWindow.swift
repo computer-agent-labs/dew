@@ -447,7 +447,7 @@ final class MainWindow: StaysClosedWindow {
 
   /// The window moves by its empty space (while the sign-in or setup card shows, `MainWindowController`): a press there
   /// that nothing under the pointer takes (`BackgroundPress`) drags it, below the title-bar strip, which stays the window
-  /// server's as in any window. A control's press, a colour picker's drag too, never moves it.
+  /// server's as in any window. A control's press, a color picker's drag too, never moves it.
   var movesByBackground = false
 
   /// `event` is a press on the window's empty space that moves it (`movesByBackground`).

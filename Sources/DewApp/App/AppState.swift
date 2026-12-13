@@ -269,7 +269,7 @@ final class AppState {
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus
   /// mode and the mini-windows use the old material instead of glass, which this doesn't imitate).
   var forcesSolidFrame = false
-  /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): colour dots on Magic's HSLuv
+  /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): color dots on Magic's HSLuv
   /// rails, for the Custom theme.
   var showsThemePicker = false
   @ObservationIgnored var windowWidth: CGFloat = 1200
@@ -536,14 +536,14 @@ final class AppState {
   // MARK: Swipe chain: the panes wait
 
   /// A quick chain of workspace swipes is under way: the sidebar
-  /// switches at each landing, but the panes keep what they had, under a cover in the landed page's own colour,
+  /// switches at each landing, but the panes keep what they had, under a cover in the landed page's own color,
   /// until the chain settles; then only the last workspace's pages are shown, created and focused. A single swipe never
   /// holds (`WorkspaceRowController` holds only when a new gesture lands a swipe still settling).
   struct PresentationHold: Equatable {
     var generation: Int
-    /// The landed workspace's page colour (its last sampled top, its theme or background; plain on a private page).
+    /// The landed workspace's page color (its last sampled top, its theme or background; plain on a private page).
     var cover: RGBA?
-    /// The side the panes' colour is read from, as it was when the hold began (the panes still show that workspace).
+    /// The side the panes' color is read from, as it was when the hold began (the panes still show that workspace).
     var focusedSecondary: Bool
     /// The landed panes' backdrops, independent of the pages still displayed under the cover.
     var mainBackdrop: NewPage.Backdrop?
@@ -588,7 +588,7 @@ final class AppState {
     holdLanded()
   }
 
-  /// A landing during the hold: the cover takes that workspace's colour. (The pages passed through keep their cards:
+  /// A landing during the hold: the cover takes that workspace's color. (The pages passed through keep their cards:
   /// a page's cards are its own, `PageCards`.)
   func holdLanded() {
     guard var hold = presentationHold, let ws = currentWorkspace else { return }
@@ -1046,7 +1046,7 @@ final class AppState {
   static let paletteWritesAlways = ProcessInfo.processInfo.environment["DEW_PALETTE_WRITE_ALWAYS"] == "1" || peekInRoot
 
   /// `DEW_RETHEME_IN_ROOT=1` (read once): the root view reads the window's light or dark look in its own body as before,
-  /// not in a modifier of its own (`RootColorScheme`), so a page colour that turns the window light or dark re-runs the
+  /// not in a modifier of its own (`RootColorScheme`), so a page color that turns the window light or dark re-runs the
   /// whole shell's body (for a perf comparison: a dark-to-light change in the middle of a load).
   static let rethemeInRoot = ProcessInfo.processInfo.environment["DEW_RETHEME_IN_ROOT"] == "1"
 
@@ -1059,7 +1059,7 @@ final class AppState {
     // release, which syncs again (no page activated, notified or focused meanwhile).
     guard presentationHold == nil else { return }
     // A workspace switch or loaded page-to-page switch keeps what's drawn in its turn: the new
-    // pages are shown, activated and coloured, the extensions told, and the focus pass starts, as before; hiding the
+    // pages are shown, activated and colored, the extensions told, and the focus pass starts, as before; hiding the
     // pages left behind (`setVisible(false)` on every hidden page) waits for the window's commit. The root's own
     // refresh of the same switch (`DisplayedTabsTriggers`) comes before that commit: it only shows too.
     let showOnly = !Self.switchSyncSameTurn && !requiresSignIn && onboarding == nil && !isClosed
@@ -1309,7 +1309,7 @@ final class AppState {
   }
 
   /// The displayed page's inputs to the Magic palette (nil on a New Page). RootView re-applies the palette whenever this
-  /// changes: the page-top colour is sampled after the page shows, so it usually arrives after the tab switch.
+  /// changes: the page-top color is sampled after the page shows, so it usually arrives after the tab switch.
   var displayedPageColors: PageColors? {
     // The focused pane's page (old: `focusedOn == .secondary ? secondaryTab : primaryTab`).
     let secondary = presentationHold?.focusedSecondary ?? (currentWorkspace?.liveState.focusedOn == .secondary)
@@ -1323,7 +1323,7 @@ final class AppState {
   func updatePalette() {
     enginePreferences.applyColorScheme()
     // Only on a change: an observed write re-renders its readers even when the value is the same, and this runs at
-    // every page switch and colour change (`DEW_PALETTE_WRITE_ALWAYS=1`: every input written, as before).
+    // every page switch and color change (`DEW_PALETTE_WRITE_ALWAYS=1`: every input written, as before).
     let always = Self.paletteWritesAlways
     // (Find the Raccoon on screen: the Dark theme for as long as it is, `raccoonNight`.)
     let scheme = raccoonNight ? ColorSchemeSetting.dark : preferences.colorScheme

@@ -91,7 +91,7 @@ struct Clock {
 };
 
 // What Beats::Note asks of the main thread's one-shot freeze timer (DewMainFreeze.mm: a kqueue timer the parked watcher
-// waits on). Armed on waking for `threshold` later; cancelled on going to sleep.
+// waits on). Armed on waking for `threshold` later; canceled on going to sleep.
 enum FreezeTimer : int { kFreezeTimerKeep = 0, kFreezeTimerArm, kFreezeTimerCancel };
 
 // What the main thread publishes. Every Note* call is the main thread's; the watcher reads.

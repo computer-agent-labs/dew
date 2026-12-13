@@ -309,7 +309,7 @@ final class AgentPageOverlay: NSView {
       banner.pointsOut = shown.questionPointed
       let width = min(440, max(0, bounds.width - 32))
       let size = banner.fittingSize(width: width)
-      // Centred on a whole pixel, a half going right (534, not 533.5).
+      // Centered on a whole pixel, a half going right (534, not 533.5).
       banner.frame = CGRect(x: Pixel.round((bounds.width - size.width) / 2, scale: window?.backingScaleFactor ?? 2), y: topInset + 12,
                             width: size.width, height: size.height)
       bannerPointed = false
@@ -552,7 +552,7 @@ final class AgentEdgeLabels: NSView {
   }
 }
 
-/// An agent's colour on a page (`AgentPresence.colour(of:_:else:)`): its session's; Dew Agent's purple; else `fallback`.
+/// An agent's color on a page (`AgentPresence.colour(of:_:else:)`): its session's; Dew Agent's purple; else `fallback`.
 @MainActor
 enum AgentPageColour {
   static func of(_ key: AgentCallerKey?, _ colour: AgentColour?, else fallback: NSColor) -> NSColor {
@@ -560,7 +560,7 @@ enum AgentPageColour {
     return colour?.color ?? fallback
   }
 
-  /// `AgentBannerButtonStyle.ink`: white on a deep colour, near-black on a light one.
+  /// `AgentBannerButtonStyle.ink`: white on a deep color, near-black on a light one.
   static func ink(_ colour: AgentColour) -> NSColor {
     func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
     let (r, g, b) = colour.rgb
@@ -1035,7 +1035,7 @@ enum AgentQuestionBannerAnnounced {
 }
 
 /// The banner's buttons (`AgentBannerButtonStyle`, in AppKit): 28 pt tall, 7 pt corners, 13 pt semibold, 13 pt in; Done
-/// solid in the agent's colour (92 %, all of it under the pointer), Skip a quiet chip (primary at 8 %, 12 % under the
+/// solid in the agent's color (92 %, all of it under the pointer), Skip a quiet chip (primary at 8 %, 12 % under the
 /// pointer); pressed, 97 %.
 @MainActor
 final class AgentBannerButton: NSView {
@@ -1053,7 +1053,7 @@ final class AgentBannerButton: NSView {
   var colour: NSColor = .controlAccentColor { didSet { if colour != oldValue { needsLayout = true } } }
   var ink: NSColor = .white { didSet { if ink != oldValue { needsLayout = true } } }
 
-  /// A colour equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
+  /// A color equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
@@ -1087,8 +1087,8 @@ final class AgentBannerButton: NSView {
     super.layout()
     let appearance = effectiveAppearance
     fill.frame = bounds
-    // Skip in the label's own colour on a neutral fill, as the agents' dialogs draw their way out: over
-    // the agent's tinted glass a see-through grey read as switched off.
+    // Skip in the label's own color on a neutral fill, as the agents' dialogs draw their way out: over
+    // the agent's tinted glass a see-through gray read as switched off.
     let dark = ColorMath.isDark(appearance)
     fill.backgroundColor = main ? colour.withAlphaComponent(hovering ? 1 : 0.92).cgColor(in: appearance)
       : (dark ? NSColor.black.withAlphaComponent(hovering ? 0.4 : 0.3) : NSColor.white.withAlphaComponent(hovering ? 0.9 : 0.75)).cgColor(in: appearance)

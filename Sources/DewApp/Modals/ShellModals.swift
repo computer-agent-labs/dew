@@ -3,7 +3,7 @@ import DewCore
 
 /// The shell's own modal layer (Shell/ShellChrome.swift's `ModalLayer`, in AppKit): over the shell while
 /// `app.modals.current` is set, taking clicks only then. A Peek: a clear backdrop (a click there closes it) and the page
-/// cards blurred and dimmed behind it (`peekBlurred`: the main card; the side card's blur is its host's, so it slides with it), then the Peek's card. Anything else: grey at 30 % in luminosity
+/// cards blurred and dimmed behind it (`peekBlurred`: the main card; the side card's blur is its host's, so it slides with it), then the Peek's card. Anything else: gray at 30 % in luminosity
 /// (a page's question is its page's own now, `PageCards`), a click there answers no / closes / asks to close a
 /// pop-up (`backdropTapped`), then the modal's card. A question over a Peek, directly or over a pop-up over it ("Close
 /// pop-up?", the Peek's or the pop-up's own alert or passkey): the Peek and that pop-up as they are, dimmed, a click there
@@ -305,7 +305,7 @@ class ShellModalLayer: NSView {
         popups.frame = bounds
         popups.show(front: handle, sourceTabID: sourceID)
       }
-      // A question over the Peek (or a pop-up over it, as it was): dimmed, the question's card centred over them.
+      // A question over the Peek (or a pop-up over it, as it was): dimmed, the question's card centered over them.
       if shown.questionOverPeek {
         if let under = shown.popupUnder, let popups = popupsUnder {
           popups.frame = bounds
@@ -328,7 +328,7 @@ class ShellModalLayer: NSView {
     }
   }
 
-  /// A card centred in the layer (a pop-up's half the top bar lower).
+  /// A card centered in the layer (a pop-up's half the top bar lower).
   private func placeCentred(_ card: NSView?, popup: Bool) {
     let size = card?.fittingSize ?? .zero
     card?.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(),
@@ -336,7 +336,7 @@ class ShellModalLayer: NSView {
                          width: size.width, height: size.height)
   }
 
-  /// The backdrop: clear for a Peek, else grey at 30 % in luminosity with its hole; a click on it (outside the hole) taps.
+  /// The backdrop: clear for a Peek, else gray at 30 % in luminosity with its hole; a click on it (outside the hole) taps.
   final class Backdrop: NSView {
     /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only
     /// brings the window forward); a background test run's posted press is no such click (`ActivatingPress`).
@@ -414,7 +414,7 @@ final class ModalLayerHostingView: ShellModalLayer {
 }
 
 /// The blur and dim over a page card behind a Peek (ShellChrome.swift's `PeekBlurView`): the material at 45 % over the
-/// page (full over our flat colour, `PeekBlurView.blurStrength(flat:)`), black 10 % over it, on the shrunk card, shrinking
+/// page (full over our flat color, `PeekBlurView.blurStrength(flat:)`), black 10 % over it, on the shrunk card, shrinking
 /// onto it from a gutter bigger on the Peek's spring.
 @MainActor
 final class PeekBlur: NSView {
@@ -450,7 +450,7 @@ final class PeekBlur: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-  /// `PeekBlurView.blurStrength(flat:)`: light, so the page still shows (0.45), but full over our flat colour (Reduce
+  /// `PeekBlurView.blurStrength(flat:)`: light, so the page still shows (0.45), but full over our flat color (Reduce
   /// Transparency, unsupported glass), where a 45 % blur would leave the page sharp and legible under it.
   static func blurStrength(flat: Bool) -> CGFloat { flat ? 1 : 0.45 }
 
@@ -534,7 +534,7 @@ final class PeekBlur: NSView {
 }
 
 /// Peek's card (ShellChrome.swift's `PeekModalContainer`, in AppKit): the link's page in a card rounded like the page
-/// cards, on the frame colour with the high elevation's shadow and the panel outline, opening like an eye from a slit
+/// cards, on the frame color with the high elevation's shadow and the panel outline, opening like an eye from a slit
 /// across the middle (94 % wide, 2 pt tall) on the Peek's spring; its buttons in a column on the right sliding in 0.08 s
 /// after (close, keep as a page, split screen, mini-window), each naming its key in a tooltip.
 @MainActor
@@ -544,7 +544,7 @@ final class Peek: NSView {
   private let sourceTabID: UUID
   private let presenter: ModalPresenter
   private let ground = StillLayer()
-  /// The frame colour as last read (`place`, run from the layer's layout, reads this copy).
+  /// The frame color as last read (`place`, run from the layer's layout, reads this copy).
   private var groundColor: NSColor = .staticBackground
   private var paletteObservation: StateObservation?
   private let wideGround = StillLayer()
@@ -585,7 +585,7 @@ final class Peek: NSView {
   /// its own there (`PasswordsSystem+Popups`).
   private var suggestions: PageSuggestions?
   /// A pop-up (or an extension's window) over this Peek in its list: the Peek's page dimmed under it, as a page under its
-  /// own pop-up (`PageCardsRoot`: grey at 30 % in luminosity, black at 10 % in a mini-window), and a click on it is a
+  /// own pop-up (`PageCardsRoot`: gray at 30 % in luminosity, black at 10 % in a mini-window), and a click on it is a
   /// click beside the pop-up (`ShellModalLayer.backdropTapped`: "Close pop-up?"). Over the page, its find bar, its logins
   /// and its certificate warning, under its buttons, which stay its own. It stays under a question over the pop-up, whose
   /// own dim lies over both.
@@ -895,7 +895,7 @@ final class Peek: NSView {
 }
 
 /// Peek's button column (ShellChrome.swift's `PeekButtonColumnView` and `PeekButtonStyle`): 36 pt pills 8 pt apart, the
-/// selected page row's tint on the frame colour, embossed, a 14 pt semibold symbol; lighter under the pointer, 95 % and
+/// selected page row's tint on the frame color, embossed, a 14 pt semibold symbol; lighter under the pointer, 95 % and
 /// sunk while pressed; sliding in from 12 pt left and from clear, 0.08 s after the card starts to open (spring 0.36,
 /// 0.86). Clicks on the buttons and in the room between them (the column's own, `hitTest`); round the column they're
 /// the backdrop's.
@@ -1087,7 +1087,7 @@ final class PeekButtons: NSView {
     private var hovering = false
     private var pressed = false
     private var tracking: NSTrackingArea?
-    /// Its fill (the frame colour) and tint (the selected row's), as last read (layout reads these).
+    /// Its fill (the frame color) and tint (the selected row's), as last read (layout reads these).
     private var fillColor: NSColor = .staticBackground
     private var tintColor: NSColor = .clear
     private var colorObservation: StateObservation?
@@ -1173,7 +1173,7 @@ final class PeekButtons: NSView {
                                                scale: scale) {
         image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)
-        // Centred with its top-left on a whole pixel (centred exactly, the glyph fell between pixels
+        // Centered with its top-left on a whole pixel (centered exactly, the glyph fell between pixels
         // and came out soft, half a pixel off).
         let frame = Pixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
         glyph.position = CGPoint(x: frame.midX, y: frame.midY)
@@ -1181,7 +1181,7 @@ final class PeekButtons: NSView {
     }
 
     /// The face for the press and the hover: the hover fill (only unpressed), the emboss (unpressed) and the pressed-in
-    /// glass (pressed), each by its opacity or colour on `animation`. Layout passes nil: a value it sets again leaves a
+    /// glass (pressed), each by its opacity or color on `animation`. Layout passes nil: a value it sets again leaves a
     /// fade under way alone, and a changed one (a theme switch, a hover) changes at once. The pressed-in glass is drawn
     /// when first pressed and stays in its layer after, at opacity 0 while unpressed.
     private func face(animation: Animation?) {
@@ -1254,11 +1254,11 @@ final class PopupStack: NSView {
   static let minimum = CGSize(width: 200, height: 120)
   static let behindOffset: CGFloat = 24
   /// Over a mini-window's page (`PresentedModalView(popupSize:popupLimit:)` there): the page card is the area, the
-  /// standard card fits it with its action bar (548 at most, 16 pt in), and it's centred on it (no top bar).
+  /// standard card fits it with its action bar (548 at most, 16 pt in), and it's centered on it (no top bar).
   var inMiniWindow = false
   /// Over a pane's page (a page's own pop-up, `PageCardsRoot`): the page is the area, no wider than the pane allows
   /// (`PageCards.paneCardWidth`, so in the narrowest side pane the card fits it, its action bar over its right edge), the
-  /// standard card made smaller to fit, centred on the page.
+  /// standard card made smaller to fit, centered on the page.
   var inPane = false
 
   /// What `show` lays out, as the observation last read it (`show` runs from the layer's layout): the
@@ -1350,7 +1350,7 @@ final class PopupStack: NSView {
                   height: min(max(requested.height, Self.minimum.height), limit.height).rounded())
   }
 
-  /// Lays the front pop-up (and the one waiting under it) out in `bounds`, centred, 15 pt lower (half the top bar).
+  /// Lays the front pop-up (and the one waiting under it) out in `bounds`, centered, 15 pt lower (half the top bar).
   func show(front: any BrowserHandle, sourceTabID: UUID) {
     // The one waiting under it, as last read for this front pop-up.
     let current = shown.frontID == front.id && shown.sourceTabID == sourceTabID
@@ -1372,7 +1372,7 @@ final class PopupStack: NSView {
         return card
       }()
       let size = cardSize(for: handle, in: bounds.size)
-      // Centred, each on its own width (`ZStack(alignment: .top)` centres them across).
+      // Centered, each on its own width (`ZStack(alignment: .top)` centers them across).
       let x = ((bounds.width - size.width) / 2).rounded()
       let frame = CGRect(x: x, y: (top + ActionBar.height + 8 - (behind ? Self.behindOffset : 0)).rounded(), width: size.width, height: size.height)
       // On `.easeInOut(duration: 0.2)`: a card moves on that curve only as it goes behind another or comes back to the
@@ -1448,7 +1448,7 @@ final class PopupStack: NSView {
     private let ground = StillLayer()
     private let outline = StillShapeLayer()
     private let dim = StillLayer()
-    /// The frame colour as last read (`show`, run from the layer's layout, reads this copy).
+    /// The frame color as last read (`show`, run from the layer's layout, reads this copy).
     private var groundColor: NSColor
     private var paletteObservation: StateObservation?
     /// Saved logins and addresses under the pop-up's focused field (`PopupModalContainer`'s overlay): its page is a page
@@ -1598,11 +1598,11 @@ final class PopupStack: NSView {
 
     override var isFlipped: Bool { true }
     /// Each button is a 25 × 30 pt label with 5 pt more on each side, at most 35 pt wide and 28 pt tall,
-    /// centred in the 30 pt bar; a 1 pt divider between two (kept at 35 pt independent of the main toolbar's 28 pt plate).
+    /// centered in the 30 pt bar; a 1 pt divider between two (kept at 35 pt independent of the main toolbar's 28 pt plate).
     static let buttonWidth: CGFloat = 35
     override var fittingSize: NSSize { NSSize(width: 3 * Self.buttonWidth + 2, height: Self.height) }
 
-    /// The dividers: the separator colour at half its own alpha, in the bar's appearance (`withAlphaComponent(0.5)` set
+    /// The dividers: the separator color at half its own alpha, in the bar's appearance (`withAlphaComponent(0.5)` set
     /// it to 50 %, several times the separator's own: strong lines where they should be faint).
     private func paintDividers() {
       let color = NSColor.separatorColor.opacity(0.5).cgColor(in: effectiveAppearance)

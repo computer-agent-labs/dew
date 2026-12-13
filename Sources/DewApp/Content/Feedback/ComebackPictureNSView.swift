@@ -83,7 +83,7 @@ final class ComebackPictureNSView: NSView {
     let size = picture.bounds.size
     let width = size.width * 3
     sweep.frame = CGRect(x: -2 * size.width, y: 0, width: width, height: size.height)
-    // The gradient's line at 115° (CSS: 0° up, clockwise, y down) through the mask's centre, as long as CSS makes it;
+    // The gradient's line at 115° (CSS: 0° up, clockwise, y down) through the mask's center, as long as CSS makes it;
     // the layer's y goes up.
     let radians = Self.angle * .pi / 180
     let direction = CGPoint(x: sin(radians), y: cos(radians))

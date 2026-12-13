@@ -333,7 +333,7 @@ extension UISuites {
       t.app.actions.removeFolder(t.folder)
       let source = try t.page("a")
       let favorite = try t.page("favorite")
-      try ctx.require(t.app.actions.makeFavorite(favorite), "the existing Favourite keeps the two targets apart")
+      try ctx.require(t.app.actions.makeFavorite(favorite), "the existing Favorite keeps the two targets apart")
       ctx.onCleanup { t.app.actions.unfavorite(favorite, into: t.workspace) }
       await ctx.sleep(0.3)
       let drag = try await r.lift(source.id, fraction: 0.18)
@@ -347,33 +347,33 @@ extension UISuites {
       ctx.expect(!source.pinned, "letting go after vertical travel keeps the page loose")
     }
 
-    s.test("sidebar at the top, a favourite can go straight from its well to the Pin cell",
+    s.test("sidebar at the top, a favorite can go straight from its well to the Pin cell",
            timeout: 60, requires: requirements) { ctx in
       let t = try await self.topStrip(ctx, tree: ["a", "b"].map { ($0, []) }, folder: [])
       let r = StripMouseReview(t: t, ctx: ctx)
       t.app.actions.removeFolder(t.folder)
       let favorite = try ctx.unwrap(t.app.actions.addFavorite(url: try ctx.fixture("/nav/c.html"), title: "Pin me", open: false),
-                                    "the source Favourite")
+                                    "the source Favorite")
       ctx.onCleanup { if favorite.isFavorite { t.app.library.removeFavorite(favorite) } }
       let tileID = "strip.favorite.\(favorite.id.uuidString)"
-      try await ctx.waitUntil("the Favourite tile appears", timeout: 3) { E2EViewFrames.frame(tileID, in: t.w) != nil }
+      try await ctx.waitUntil("the Favorite tile appears", timeout: 3) { E2EViewFrames.frame(tileID, in: t.w) != nil }
       let tile = try r.frame(tileID)
       let start = NSPoint(x: tile.minX + 3, y: tile.midY)
       let drag = await E2EDragGesture.begin(at: start, in: t.w)
       await drag.move(to: NSPoint(x: start.x + 12, y: start.y), duration: 0.1)
-      try await ctx.waitUntil("the carried Favourite exposes the Pin cell", timeout: 3) {
+      try await ctx.waitUntil("the carried Favorite exposes the Pin cell", timeout: 3) {
         E2EViewFrames.frame("strip.pin.cell", in: t.w) != nil
       }
       let cell = try r.frame("strip.pin.cell")
       await drag.move(to: r.at(cell), duration: 0.025, hz: 20)
-      ctx.expect(StripPillDragProbe.overPin, "Pin accepts the Favourite on its first hit outside the well")
+      ctx.expect(StripPillDragProbe.overPin, "Pin accepts the Favorite on its first hit outside the well")
       await drag.release(hold: 0)
-      try await ctx.waitUntil("the Favourite becomes a pinned page", timeout: 3) {
+      try await ctx.waitUntil("the Favorite becomes a pinned page", timeout: 3) {
         !favorite.isFavorite && favorite.workspace === t.workspace && favorite.pinned
       }
     }
 
-    s.test("sidebar at the top, a favourite uses the visible half of a clipped pill",
+    s.test("sidebar at the top, a favorite uses the visible half of a clipped pill",
            timeout: 60, requires: requirements) { ctx in
       let names = (1...40).map { "page\($0)" }
       let t = try await self.topStrip(ctx, tree: names.map { ($0, []) }, folder: [])
@@ -385,19 +385,19 @@ extension UISuites {
       t.app.preferences.buttonLayout = hidden
       t.app.actions.removeFolder(t.folder)
       let favorite = try ctx.unwrap(t.app.actions.addFavorite(url: try ctx.fixture("/nav/c.html"),
-                                                               title: "Clipped drop", open: false), "the source Favourite")
+                                                               title: "Clipped drop", open: false), "the source Favorite")
       ctx.onCleanup {
         t.app.preferences.buttonLayout = buttons
         if favorite.isFavorite { t.app.library.removeFavorite(favorite) }
       }
       let tileID = "strip.favorite.\(favorite.id.uuidString)"
-      try await ctx.waitUntil("the Favourite tile appears", timeout: 3) { E2EViewFrames.frame(tileID, in: t.w) != nil }
+      try await ctx.waitUntil("the Favorite tile appears", timeout: 3) { E2EViewFrames.frame(tileID, in: t.w) != nil }
       let tile = try r.frame(tileID)
       let start = NSPoint(x: tile.minX + 3, y: tile.midY)
       let drag = await E2EDragGesture.begin(at: start, in: t.w)
       await drag.move(to: NSPoint(x: start.x + 12, y: start.y), duration: 0.1)
       await drag.move(to: NSPoint(x: start.x + 12, y: start.y - 75), duration: 0.15)
-      try await ctx.waitUntil("the Favourite has no target over content", timeout: 3) {
+      try await ctx.waitUntil("the Favorite has no target over content", timeout: 3) {
         StripPillDragProbe.target.isEmpty && E2EViewFrames.frame("strip.draggedPill", in: t.w) != nil
       }
       let first = try t.page(names[0])
@@ -420,22 +420,22 @@ extension UISuites {
       let order = t.workspace.primaryTabs.map(\.id)
       let targetIndex = try ctx.unwrap(order.firstIndex(of: target.id), "the target's saved position")
       ctx.expect(targetIndex > 0 && order[targetIndex - 1] == favorite.id,
-                 "the Favourite lands before the visible half of the pill")
+                 "the Favorite lands before the visible half of the pill")
     }
 
-    s.test("sidebar at the top, a Favourite uses the visible half of a clipped drawer row",
+    s.test("sidebar at the top, a Favorite uses the visible half of a clipped drawer row",
            timeout: 60, requires: requirements) { ctx in
       let names = (1...28).map { "member\($0)" }
       let t = try await self.topStrip(ctx, tree: (["outside"] + names).map { ($0, []) }, folder: names)
       let r = StripMouseReview(t: t, ctx: ctx)
       let target = try t.page(names[10])
       let favorite = try ctx.unwrap(t.app.actions.addFavorite(url: try ctx.fixture("/nav/c.html"),
-                                                               title: "Drawer drop", open: false), "the source Favourite")
+                                                               title: "Drawer drop", open: false), "the source Favorite")
       ctx.onCleanup { if favorite.isFavorite { t.app.library.removeFavorite(favorite) } }
       t.app.sidebar.stripDropDown = t.folder.id
       let rowID = "strip.pill.\(target.id.uuidString)"
       let tileID = "strip.favorite.\(favorite.id.uuidString)"
-      try await ctx.waitUntil("the drawer and Favourite tile appear", timeout: 3) {
+      try await ctx.waitUntil("the drawer and Favorite tile appear", timeout: 3) {
         E2EViewFrames.taggedView(rowID, in: t.w) != nil && E2EViewFrames.frame(tileID, in: t.w) != nil
       }
       let tile = try r.frame(tileID)
@@ -443,7 +443,7 @@ extension UISuites {
       let drag = await E2EDragGesture.begin(at: start, in: t.w)
       await drag.move(to: NSPoint(x: start.x + 12, y: start.y), duration: 0.1)
       await drag.move(to: NSPoint(x: start.x + 12, y: try r.frame("strip.drawer").minY - 48), duration: 0.15)
-      try await ctx.waitUntil("the Favourite has no target over content", timeout: 2) {
+      try await ctx.waitUntil("the Favorite has no target over content", timeout: 2) {
         StripPillDragProbe.target.isEmpty && E2EViewFrames.frame("strip.draggedPill", in: t.w) != nil
       }
       let view = try ctx.unwrap(E2EViewFrames.taggedView(rowID, in: t.w), "the full drawer row")
@@ -465,7 +465,7 @@ extension UISuites {
       let order = FolderLayout.rootPages(in: t.folder)
       let targetIndex = try ctx.unwrap(order.firstIndex(of: target), "the target's saved position")
       ctx.expect(order.indices.contains(targetIndex + 1) && order[targetIndex + 1] === favorite,
-                 "the Favourite lands after the visible lower half of the row")
+                 "the Favorite lands after the visible lower half of the row")
     }
 
     s.test("sidebar at the top, a pin stays pinned on the rule and unpins outside its Main edge",

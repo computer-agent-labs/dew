@@ -91,7 +91,7 @@ final class SettingsLookPicture: NSView {
       cancelDraw()
       return
     }
-    // Custom's theme (its colours, gradient, grain, appearance), value-compared: a new one is a new key.
+    // Custom's theme (its colors, gradient, grain, appearance), value-compared: a new one is a new key.
     if look == .custom, observation == nil {
       observation = StateObservation(value: { [weak app] in app?.palette.customTheme ?? .default },
                                     changed: { [weak self, weak app] _ in
@@ -293,7 +293,7 @@ final class SettingsLookPicture: NSView {
     var width: CGFloat
     var dark: Bool
     var scale: CGFloat
-    /// Custom's theme (its colours, gradient, grain, appearance); nil for the other looks.
+    /// Custom's theme (its colors, gradient, grain, appearance); nil for the other looks.
     var custom: CustomTheme?
     /// The workspace row instead of the column (`SetupPreviewSpec.workspaceRow`).
     var workspaceRow: Bool

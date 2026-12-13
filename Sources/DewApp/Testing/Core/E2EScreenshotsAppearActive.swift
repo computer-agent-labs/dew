@@ -7,7 +7,7 @@ import os
 
 /// `--e2e-screenshots-appear-active` (run-e2e.sh `--screenshots-appear-active`): a screenshot run in background mode
 /// draws Dew as it looks in front. In background mode Dew is never the active app, so AppKit draws the inactive look
-/// (grey switches and accents, grey window buttons, the inactive window material, the inactive window's dim), and
+/// (gray switches and accents, gray window buttons, the inactive window material, the inactive window's dim), and
 /// window captures there didn't match the foreground's. With this switch, for the whole run: - AppKit's "draw active"
 /// answers say yes for Dew's visible windows (`_hasActiveAppearance`, `_hasActiveAppearanceIgnoringKeyFocus`; a visual
 /// effect view's `_shouldUseActiveAppearance`), and the key window's own look only for the window that would be key

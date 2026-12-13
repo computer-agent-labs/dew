@@ -9,7 +9,7 @@ Usage: scripts/engine-source-state.py <chromium src> [--official] [--record OUT]
 Record (--record OUT, written as SOURCE-STATE.diff into every dist): the HEAD of chromium/src and of every git
 repository nested under it (gclient's own list, .gclient_entries, plus cef; a directory walk when that file is
 missing), then, in path order, each repository's full `git diff HEAD` and its untracked files as new-file diffs, with
-fixed options (a/ b/ prefixes, no colour, no external diff or textconv, no renames, binary diffs) whatever the user's
+fixed options (a/ b/ prefixes, no color, no external diff or textconv, no renames, binary diffs) whatever the user's
 git config says. One `git status` per repository finds its HEAD and changes; repositories are read 8 at a time. Its
 SHA-256 goes in the dist's manifest, so the manifest describes what was compiled, listed patches or not. (Git-ignored
 files aren't in it; official builds also record every file the build compiled, scripts/engine-source-inputs.py.)

@@ -4,7 +4,7 @@ import DewCore
 /// The glow round each page card an agent is acting on, main and side, top bar included (`AgentEdgeGlows`): over the
 /// top bar, taking no clicks; not while a question is open on the page or the person has it (paused), not behind a
 /// Peek, not for a page in a mini-window or its full-screen window. A glow: a soft light inside the card's edge in the
-/// agent's colour (an 18 pt band blurred 14.5 pt, clipped to the card), breathing 54 % ↔ 36 % on a 2.4 s ease-in-out
+/// agent's color (an 18 pt band blurred 14.5 pt, clipped to the card), breathing 54 % ↔ 36 % on a 2.4 s ease-in-out
 /// (still with animations off or Reduce Motion). It comes and goes at once, with no animation of its own: faded only
 /// under the change's animation (a shell motion, an animated write), and it reports `agent.glow.<page>` only while it
 /// shows.
@@ -15,7 +15,7 @@ final class AgentEdgeGlows: NSView {
   private let side = AgentEdgeGlow()
   private var observation: StateObservation?
   private var cards: (main: CGRect, side: CGRect?, radius: CGFloat) = (.zero, nil, 0)
-  /// Each card's glow colour (nil: none) and its page, read outside layout (`place` runs in the root's layout pass and
+  /// Each card's glow color (nil: none) and its page, read outside layout (`place` runs in the root's layout pass and
   /// reads only this).
   private var glows = Glows()
 
@@ -88,7 +88,7 @@ final class AgentEdgeGlows: NSView {
 /// `AgentEdgeGlowLayer`): the band blurred and clipped once into a picture (`AgentGlowPicture`), its breath an opacity
 /// animation that runs in the render server, so the main thread does nothing for it from frame to frame and no filter
 /// sits on a layer. `AgentGlowDrawing.swiftUI` (`DEW_AGENT_GLOW_SWIFTUI=1`, the kill switch): the earlier drawing, a
-/// stroked band under a Core Image blur, clipped by a mask, its stroke colour breathing. The kind is read when a glow
+/// stroked band under a Core Image blur, clipped by a mask, its stroke color breathing. The kind is read when a glow
 /// starts to show and kept until it has gone (not observed).
 @MainActor
 final class AgentEdgeGlow: NSView {
@@ -154,7 +154,7 @@ final class AgentEdgeGlow: NSView {
       // out.
       if colour != nil { setBlur(true) }
     }
-    // Its picture is drawn again only when the colour, corner, scale or a short side's whole points change.
+    // Its picture is drawn again only when the color, corner, scale or a short side's whole points change.
     picture?.frame = local
     guard let colour else {
       let fading = shownColour != nil

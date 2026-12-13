@@ -9,7 +9,7 @@ import DewCore
 /// its place disabled: a generic workspace glyph (`placeholderSymbol`) at 50 % with the arrow cursor (design rule K2),
 /// no hover, click, menu or drop frame, and "No recent workspaces" in its tooltip.
 ///
-/// A cell the corner buttons' size (`SidebarCornerButton.cell`) with the row's 28 pt tile centred in it, so the bar
+/// A cell the corner buttons' size (`SidebarCornerButton.cell`) with the row's 28 pt tile centered in it, so the bar
 /// keeps one line.
 @MainActor
 final class SidebarRecentWorkspaceButton: NSView {
@@ -142,7 +142,7 @@ final class SidebarRecentWorkspaceButton: NSView {
   override func layout() {
     super.layout()
     let cell = WorkspaceRowSlots.cell
-    // As the buttons beside it: 28 pt centred in the 35 pt cell, x on the window's pixel grid.
+    // As the buttons beside it: 28 pt centered in the 35 pt cell, x on the window's pixel grid.
     let centred = CGRect(x: (bounds.width - cell) / 2, y: (bounds.height - cell) / 2, width: cell, height: cell)
     tileBox.frame = CGRect(x: PixelSnap.snap(centred, in: self).minX, y: centred.minY, width: cell, height: cell)
     tile?.frame = tileBox.bounds

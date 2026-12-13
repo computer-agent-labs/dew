@@ -117,7 +117,7 @@ final class BarKeycap {
     glass.cornerRadius = m.radius
     glass.colors = [NSColor.white.withAlphaComponent(dark ? 0.17 : 0.95).cgColor, NSColor.white.withAlphaComponent(dark ? 0.06 : 0.55).cgColor]
     Shapes.fill(tintFill, topRect, radius: m.radius)
-    // Tinted: the colour through the glass (kept while it fades out).
+    // Tinted: the color through the glass (kept while it fades out).
     if let tint { tintFill.backgroundColor = tint.opacity(dark ? 0.55 : 0.45).cgColor(in: appearance) }
     rim.frame = topRect
     rim.path = Shapes.continuous(topRect.insetBy(dx: 0.25, dy: 0.25), radius: m.radius - 0.25)
@@ -174,7 +174,7 @@ final class BarKeys {
     let height = keys.map { $0.size.height }.max() ?? 0
     var x: CGFloat = 0
     for key in keys {
-      // Centred in the row (HStack's centre alignment).
+      // Centered in the row (HStack's center alignment).
       key.layer.position = CGPoint(x: x + key.size.width / 2, y: height / 2)
       x += key.size.width + metrics.gap
     }
@@ -259,7 +259,7 @@ final class BarKeys {
       }
       lights.append(Emboss.lightImage(size: top, cornerRadius: 5, dark: dark, scale: scale))
     }
-    // As the layers place them: 4 pt apart, each centred on the strip's height.
+    // As the layers place them: 4 pt apart, each centered on the strip's height.
     let height = keys.map { $0.frame.height }.max() ?? 0
     var x: CGFloat = 0
     for i in keys.indices {
@@ -282,7 +282,7 @@ final class BarKeys {
     let dark = ColorMath.isDark(appearance)
     let spec = Self.spec(tokens, appearance: appearance, scale: scale)
     let downs = tokens.map { pressed.contains($0) }
-    // Tinted: the colour through the glass of the pressed keys (kept while it fades out).
+    // Tinted: the color through the glass of the pressed keys (kept while it fades out).
     let tintColor = tint.map { $0.opacity(dark ? 0.55 : 0.45).cgColor(in: appearance) }
     let key = StripKey(tokens: tokens, emphasized: emphasized, pressed: downs,
                        tint: tintColor.map { "\($0.components ?? [])" } ?? "", appearance: appearance.name.rawValue, scale: scale)

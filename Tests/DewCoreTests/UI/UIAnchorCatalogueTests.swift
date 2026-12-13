@@ -72,7 +72,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     return out
   }()
 
-  /// A guide can only point at what's there: every shell entry of the catalogue is still written in the app's code, as
+  /// A guide can only point at what's there: every shell entry of the catalog is still written in the app's code, as
   /// the id a view is tagged with (`ViewAnchors.tag` / `anchor`), a pattern's fixed part before its interpolation,
   /// or a resolver's prefix (`UIAnchors.resolvers`); a pattern built from a name has the name written too. An entry whose control was renamed or removed fails here. Settings'
   /// anchors come from their rows' titles (`ViewAnchors.settingAnchor(forRowTitle:)`, `settingPlaces`, above).
@@ -110,7 +110,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
           let described = UIAnchors.catalogue.contains { entry in
             entry.isPattern ? fixed != literal && entry.prefix.hasPrefix(fixed) : fixed == literal && literal == entry.id
           }
-          XCTAssertTrue(described, "\(literal) (\(file.url.lastPathComponent)) is anchored in every build with no description in the catalogue (or make it a tag)")
+          XCTAssertTrue(described, "\(literal) (\(file.url.lastPathComponent)) is anchored in every build with no description in the catalog (or make it a tag)")
         }
       }
     }
@@ -120,7 +120,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
   func testDescriptionsAreOneShortLineEach() {
     var seen = Set<String>()
     for entry in UIAnchors.catalogue {
-      XCTAssertTrue(seen.insert(entry.id).inserted, "\(entry.id) is in the catalogue twice")
+      XCTAssertTrue(seen.insert(entry.id).inserted, "\(entry.id) is in the catalog twice")
       XCTAssertFalse(entry.description.isEmpty, entry.id)
       XCTAssertFalse(entry.description.contains("\n"), entry.id)
       XCTAssertLessThanOrEqual(entry.description.count, 140, "\(entry.id)'s description is long for Dew Agent to read")

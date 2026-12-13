@@ -347,7 +347,7 @@ run_app() {
   # uses them (PixelScreen.hostScreen).
   [[ -n "${DEW_E2E_PIXEL_DISPLAY:-}" ]] && args+=("--e2e-pixel-display=$DEW_E2E_PIXEL_DISPLAY")
   [[ -n "${DEW_E2E_PIXEL_SPACE:-}" ]] && (( ${#BG_ARGS} )) && args+=("--e2e-pixel-space=$DEW_E2E_PIXEL_SPACE")
-  # A launch that ends in the kill its test asks for: the app honours E2ERunner.requestKill only then.
+  # A launch that ends in the kill its test asks for: the app honors E2ERunner.requestKill only then.
   (( ${DEW_E2E_PHASE_KILL:-0} )) && args+=(--e2e-kill-expected)
   if [[ -n ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} ]]; then
     args+=(--e2e-display-evidence)

@@ -357,7 +357,7 @@ final class HintSystem {
   }
 
   /// The updater's Restart was asked for `stamp` (seconds since 1970; 0: never) and this launch follows it. Not one from
-  /// long ago: a restart that never came (the quit was cancelled) isn't this launch's.
+  /// long ago: a restart that never came (the quit was canceled) isn't this launch's.
   static func restartedByUpdater(stamp: Double, now: Double) -> Bool {
     stamp > 0 && now >= stamp && now - stamp < 3600
   }
@@ -728,7 +728,7 @@ final class HintSystem {
       if workspace.isAgents { context.flags.insert(.inAgentsHub) }
       context.stats[.pagesInWorkspace] = workspace.tabs.count
       // 0 while Clear has nothing to close (only open pages are left: it keeps them, `PinnedSection.closedByClear`), so its
-      // tip never points at it greyed out. Those are two pages at most, under Mark Done's counts either way.
+      // tip never points at it grayed out. Those are two pages at most, under Mark Done's counts either way.
       let clearable = workspace.tabs.reduce(0) { $0 + (PinnedSection.isClearTarget($1) ? 1 : 0) }
       context.stats[.clearablePagesInWorkspace] = workspace.tabs.contains(where: PinnedSection.closedByClear) ? clearable : 0
       if let active = workspace.primaryTab, !active.displayInSideView, PinnedSection.isClearTarget(active) {
@@ -1137,7 +1137,7 @@ final class HintSystem {
     }
   }
 
-  /// A catalogue hint's card with its words and keys as they are now, for a main window. Nil: the hint has no control
+  /// A catalog hint's card with its words and keys as they are now, for a main window. Nil: the hint has no control
   /// to sit beside, or nothing to say without a key its command hasn't got. (UI scenarios build theirs here too.)
   func cardModel(_ hint: HintID, command: CommandID? = nil, token: Int, window: Int) -> HintCardModel? {
     let targetApp = services?.windows.open.first { $0.window?.windowNumber == window } ?? keyApp
@@ -1262,7 +1262,7 @@ final class HintSystem {
                   windowNumber: windowNumber, mastered: false)
   }
 
-  /// UI scenarios only: a compact hint's sidebar footer strip with the catalogue's words, with no chance, pacing or ledger behind it.
+  /// UI scenarios only: a compact hint's sidebar footer strip with the catalog's words, with no chance, pacing or ledger behind it.
   /// Pass `nil` to clear the scenario strip.
   func showForScenario(compact hint: HintID?, in app: AppState) {
     guard HintChecks.enabled else { return }
@@ -3087,7 +3087,7 @@ final class HintSystem {
   // MARK: - UI scenarios
 
   /// UI scenarios only (`HintScenarios`, in a `--ui-scenario` run, where Tips themselves are off): puts a hint's card
-  /// up as given, with no chance, pacing or ledger behind it, so a snapshot shows the cards with the catalogue's words
+  /// up as given, with no chance, pacing or ledger behind it, so a snapshot shows the cards with the catalog's words
   /// whatever the profile has learned. The card UI is answered as for a real one: "Got it!" takes it down, it never
   /// times out, and one given again as `mastered` goes after its ✓. Nil takes it down.
   func showForScenario(card model: HintCardModel?) {
@@ -3223,7 +3223,7 @@ struct TourCardModel: Equatable {
   var title: String
   var bodyParts: [HintTextPart]
   var keys: [String]
-  /// Nil: centred low over the page (the finale).
+  /// Nil: centered low over the page (the finale).
   var anchor: HintAnchorID?
   var windowNumber: Int
   /// "Picking up where you left off".

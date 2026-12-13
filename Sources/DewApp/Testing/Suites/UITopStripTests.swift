@@ -755,7 +755,7 @@ extension UISuites {
     // D55–D61: inline favorites well and docked rail share the column's scope, single-root empty gate, multi-root
     // selection clear, full-set rejection, occupied-tile reorder with haptics, stale Main highlight clear, and unfavorite
     // / cancel rules.
-    s.test("sidebar at the top: favourites well and docked rail enforce scope, selection, tile reorder, unfavorite and cancel rules",
+    s.test("sidebar at the top: favorites well and docked rail enforce scope, selection, tile reorder, unfavorite and cancel rules",
            timeout: 150, requires: [.shellDriver, .fixtures]) { ctx in
       let t = try await self.topStrip(ctx, tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", []), ("f", [])], folder: ["f"])
       let (app, w, ws, folder) = (t.app, t.w, t.workspace, t.folder)
@@ -1012,7 +1012,7 @@ extension UISuites {
     }
 
     // D69–D72, D75, D77–D78: near-strip pane & Attach-to cards, last-Side closure, pair replacement + undo,
-    // window-edge tear-out (top/right/bottom + 4-root confirmation + cancelled non-page exterior drops),
+    // window-edge tear-out (top/right/bottom + 4-root confirmation + canceled non-page exterior drops),
     // title/address drag into strip targets, and native URL/file drops (including Agents and outside-list rejection).
     s.test("sidebar at the top and bottom: pane cards, attach-to, window-edge tear-out, title drag onto strip, and native URL drops",
            timeout: 180, requires: [.shellDriver, .fixtures]) { ctx in
@@ -1118,7 +1118,7 @@ extension UISuites {
       app.actions.goToTab(a)
       await ctx.sleep(0.4)
 
-      // 3. D75: drag page title from TitlePill onto top strip (pin cell, folder pill) and outside window (cancelled).
+      // 3. D75: drag page title from TitlePill onto top strip (pin cell, folder pill) and outside window (canceled).
       let titleFrame = try ctx.unwrap(frame("topbar.title.\(a.id.uuidString)"), "a's title")
       let titleToPin = await E2EDragGesture.begin(at: NSPoint(x: titleFrame.midX, y: titleFrame.midY), in: w)
       await titleToPin.move(to: NSPoint(x: titleFrame.midX + 10, y: titleFrame.midY), duration: 0.1)
@@ -1558,9 +1558,9 @@ extension UISuites {
       await ctx.sleep(0.2)
       let sideIDsAfterCancel = ws.secondaryTabs.map(\.id)
       ctx.expect(sideIDsAfterCancel.firstIndex(of: d.id) ?? 99 < sideIDsAfterCancel.firstIndex(of: b.id) ?? -1,
-                 "F4 control: cancelled release leaves Side order unchanged")
+                 "F4 control: canceled release leaves Side order unchanged")
       ctx.expect(app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView,
-                 "F4 control: cancelled loose Side handoff matches column .sideWebView on completion",
+                 "F4 control: canceled loose Side handoff matches column .sideWebView on completion",
                  "showing=\(app.rightPanel.showing) view=\(app.rightPanel.sideViewType)")
       app.actions.sendPagesAcross([b, d], toSide: false)
       app.rightPanel.showHover = false
@@ -1568,7 +1568,7 @@ extension UISuites {
       app.actions.goToTab(a)
       await ctx.sleep(0.4)
 
-      // 3. H2 control: cancelling a Main drag still closes the provisional hover split.
+      // 3. H2 control: canceling a Main drag still closes the provisional hover split.
       let dPillCancel = try ctx.unwrap(pill(d.id), "d pill for hover cancel")
       let sTop = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w, pastLeftEdge: true), "top strip")
       let cancelHover = await E2EDragGesture.begin(at: NSPoint(x: dPillCancel.midX, y: dPillCancel.midY), in: w)
@@ -1579,7 +1579,7 @@ extension UISuites {
       // Release back on home / cancel: split closes.
       await cancelHover.move(to: NSPoint(x: dPillCancel.midX, y: dPillCancel.midY), duration: 0.1)
       await cancelHover.release()
-      try await ctx.waitUntil("H2 control: cancelled drag closes provisional hover split", timeout: 3) {
+      try await ctx.waitUntil("H2 control: canceled drag closes provisional hover split", timeout: 3) {
         !app.rightPanel.showing && !app.rightPanel.showHover
       }
       await ctx.sleep(0.3)
@@ -2043,7 +2043,7 @@ extension UISuites {
       app.actions.goToWorkspace(otherWS)
       post(.leftMouseUp, at: cLocalStart)
       await ctx.sleep(0.3)
-      ctx.expect(!topStripDrag.showsDropAreas && !app.sidebar.isDragging, "F3 local: local strip drag cancelled")
+      ctx.expect(!topStripDrag.showsDropAreas && !app.sidebar.isDragging, "F3 local: local strip drag canceled")
       ctx.expect(otherWS.secondaryTab === otherSide && app.rightPanel.showing && !app.rightPanel.showHover
                  && app.rightPanel.sideViewType == .sideWebView,
                  "F3 local: workspace switch from local hover drag preserves destination workspace's real Side pair",
@@ -2381,7 +2381,7 @@ extension UISuites {
     }
 
     // Bar: background Main page dragged into populated Side (split closed) keeps split open
-    // showing the moved page and Undo closes the panel; cancelled drag closes the drag-opened hover preview (2026-12-07).
+    // showing the moved page and Undo closes the panel; canceled drag closes the drag-opened hover preview (2026-12-07).
     s.test("sidebar at the top and bottom: Round 7 — bar background Side drop keeps split open with Undo and cancel closes hover preview",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
       let t = try await self.topStrip(ctx, tree: [("a", []), ("b", []), ("c", [])], folder: [])
@@ -2429,7 +2429,7 @@ extension UISuites {
       }
       await ctx.sleep(0.25)
 
-      // 2. Cancelled drag on bottom bar: lifting c opens hover split; releasing back on c closes preview.
+      // 2. Canceled drag on bottom bar: lifting c opens hover split; releasing back on c closes preview.
       app.sidebarPlacement = .bottom
       try await ctx.waitUntil("R7: bottom bar docked", timeout: 3) {
         guard let f = E2EViewFrames.frame("sidebar", in: w) else { return false }
@@ -2444,14 +2444,14 @@ extension UISuites {
       }
       await gCancel.move(to: NSPoint(x: cBot.midX, y: cBot.midY), duration: 0.1)
       await gCancel.release()
-      try await ctx.waitUntil("R7 cancel: cancelled drag closes preview and leaves c in Main", timeout: 3) {
+      try await ctx.waitUntil("R7 cancel: canceled drag closes preview and leaves c in Main", timeout: 3) {
         !c.displayInSideView && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening && !app.rightPanel.showHover
       }
     }
 
     // 1) N8: returning from shared content to an All Pages source row over the Side card (by move OR mouse-up alone)
     //    reclaims and reveals home without dropping into Side, while the Side card below the row stays reachable.
-    // 2) N10: per-lift identity prevents a queued end/cancel from an earlier lost gesture from cancelling or finishing
+    // 2) N10: per-lift identity prevents a queued end/cancel from an earlier lost gesture from canceling or finishing
     //    a replacement lift started before the main queue drains.
     // 3) N12: synchronous exit clears sticky Main/Pin exclusion before a back-to-back return mouse-up (no repaint in
     //    between); and an empty-favorite-well row shift under a stationary pickup hand suppresses sticky labels there.

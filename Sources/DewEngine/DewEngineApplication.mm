@@ -49,7 +49,7 @@
   const int dispatching = DewMainFreezeEventBegin(event);  // how late it came, and what a freeze was handling
   [DewEngineApplication notePumpActivityForEvent:event];
   if (event.type == NSEventTypeScrollWheel) {
-    DewNoteScrollInput(event);  // the page's top colour waits for scrolling (and a rubber-band) to settle
+    DewNoteScrollInput(event);  // the page's top color waits for scrolling (and a rubber-band) to settle
   }
   {
     CefScopedSendingEvent sendingEventScoper;
@@ -85,7 +85,7 @@
     return;
   }
   [super terminate:sender];
-  deferred = NO;  // termination was cancelled (applicationShouldTerminate: said no)
+  deferred = NO;  // termination was canceled (applicationShouldTerminate: said no)
 }
 
 - (void)dew_terminateNow:(id)sender {

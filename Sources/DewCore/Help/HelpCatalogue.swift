@@ -1,6 +1,6 @@
 import Foundation
 
-/// Help's word and value helpers, which Lazy Search, shortcuts and `dew settings` use too. Dew Agent's catalogue built from
+/// Help's word and value helpers, which Lazy Search, shortcuts and `dew settings` use too. Dew Agent's catalog built from
 /// them is the private side's (docs/public-repo.md).
 public enum HelpCatalogue {
   /// Words too common to rank by, and what an apostrophe leaves that's longer than a letter ("it'll", "they're",

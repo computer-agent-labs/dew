@@ -10,7 +10,7 @@ import DewEngine
 /// Captures the part of a window over video.html's video every ~16 ms and counts the captures where it blinked. Protected
 /// video (Widevine) is a layer macOS keeps out of window captures: they show what's behind it, steadily (the most common
 /// capture); one that shows anything else there caught the video drawn another way (into the page) for that frame. Also
-/// notes the engine's own captures of the page (`topColorSampleCount`: the page-top colour sample) and those taken while
+/// notes the engine's own captures of the page (`topColorSampleCount`: the page-top color sample) and those taken while
 /// the page had protected video (`hasProtectedVideo`).
 @MainActor final class VideoFlickerSampler {
   let handle: any BrowserHandle
@@ -85,7 +85,7 @@ extension WindowCapture {
     return fn(rect, 1 << 3, UInt32(window.windowNumber), 1)?.takeRetainedValue()
   }
 
-  /// sRGB colour at a window point in a capture of `region`.
+  /// sRGB color at a window point in a capture of `region`.
   static func pixel(_ image: CGImage, in window: NSWindow, region points: [NSPoint], at point: NSPoint) -> NSColor? {
     guard let rect = screenRect(window, points) else { return nil }
     let scale = CGFloat(image.width) / rect.width

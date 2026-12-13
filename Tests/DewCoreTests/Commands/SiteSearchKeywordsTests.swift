@@ -18,7 +18,7 @@ final class SiteSearchKeywordsTests: XCTestCase {
     XCTAssertNil(problem("  HN ", address), "spaces around it and capitals are tidied, not turned down")
     XCTAssertEqual(Keywords.normalizedKeyword("  HN "), "hn", "saved as Lazy Search looks it up")
     XCTAssertEqual(problem("", address), .keywordTooShort)
-    XCTAssertEqual(problem("h", address), .keywordTooShort, "one letter stays the grey completion's")
+    XCTAssertEqual(problem("h", address), .keywordTooShort, "one letter stays the gray completion's")
     XCTAssertEqual(problem("h n", address), .keywordNotLettersOrDigits, "no spaces")
     XCTAssertEqual(problem("h-n", address), .keywordNotLettersOrDigits)
     XCTAssertEqual(problem("hn!", address), .keywordNotLettersOrDigits)

@@ -8,7 +8,7 @@ import DewCore
 // wells (`AgentInsetCardWell`) for the code and the fields, failures in `NSColor.alert` (design rule K27), Reset
 // account asking in its dialog (`AlertCatalogue.resetAccount`).
 
-/// The page: in a scroll view, a column up to 520 pt wide, 32 pt in at the sides, 56 pt down, centred.
+/// The page: in a scroll view, a column up to 520 pt wide, 32 pt in at the sides, 56 pt down, centered.
 @MainActor
 final class RecoveryCodePage: NSView, NSTextFieldDelegate {
   private let app: AppState
@@ -445,7 +445,7 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
 
 extension RecoveryCodePage: DewPageView {}
 
-/// A carved well (`AgentInsetCardWell`) with a view in it, `inset` in from its sides and centred down it.
+/// A carved well (`AgentInsetCardWell`) with a view in it, `inset` in from its sides and centered down it.
 @MainActor
 final class WellBox: NSView {
   private let well: AgentInsetCardWell
@@ -474,7 +474,7 @@ final class WellBox: NSView {
   }
 }
 
-/// An SF Symbol drawn as today's `Image(systemName:)` draws it (`SymbolImages.image`), centred in its frame.
+/// An SF Symbol drawn as today's `Image(systemName:)` draws it (`SymbolImages.image`), centered in its frame.
 @MainActor
 final class SymbolGlyph: NSView {
   private let name: String

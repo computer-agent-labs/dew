@@ -25,7 +25,7 @@ final class ToolbarAppearanceTests: XCTestCase {
     PageTopEdge(columns: colors.map { PageTopEdge.Column(mean: $0, deviation: 1.0 / 255) }, leading: leading, trailing: trailing)
   }
 
-  /// Every measured column is within `tolerance` (ΔE76) of the band's colour at its centre.
+  /// Every measured column is within `tolerance` (ΔE76) of the band's color at its center.
   private func assertReconstructs(_ e: PageTopEdge, _ a: ToolbarAppearance, tolerance: Double = 2.0, file: StaticString = #filePath, line: UInt = #line) {
     for (i, c) in e.columns.enumerated() {
       let x = e.start + (e.end - e.start) * (Double(i) + 0.5) / Double(e.columns.count)
@@ -53,13 +53,13 @@ final class ToolbarAppearanceTests: XCTestCase {
     let e = edge(Array(repeating: "FFCC00", count: 40))
     guard case .solid(let c)? = e.toolbarAppearance() else { return XCTFail("\(String(describing: e.toolbarAppearance()))") }
     XCTAssertEqual(c.hex, "FFCC00")
-    // Dither of a unit either way is still one colour.
+    // Dither of a unit either way is still one color.
     let dithered = edge((0..<40).map { $0 % 2 == 0 ? "722100" : "732101" })
     guard case .solid? = dithered.toolbarAppearance() else { return XCTFail("\(String(describing: dithered.toolbarAppearance()))") }
   }
 
   func testMajorityFlatHeaderWithARampIsAGradient() throws {
-    // 65 % one colour (the engine's dominant bin would call it uniform) and a ramp across the rest.
+    // 65 % one color (the engine's dominant bin would call it uniform) and a ramp across the rest.
     let flat = Array(repeating: RGBA(hex: "1D2B53")!, count: 42)
     let e = edge(flat + ramp("1D2B53", "4A2553", 22))
     let appearance = try XCTUnwrap(e.toolbarAppearance())
@@ -77,7 +77,7 @@ final class ToolbarAppearanceTests: XCTestCase {
 
   func testHardSplitIsRejected() {
     let e = edge(Array(repeating: RGBA(hex: "3F0E40")!, count: 20) + Array(repeating: RGBA(hex: "FFFFFF")!, count: 44))
-    XCTAssertNil(e.toolbarAppearance(), "a sidebar-coloured block beside white is two colours, not a ramp")
+    XCTAssertNil(e.toolbarAppearance(), "a sidebar-coloured block beside white is two colors, not a ramp")
   }
 
   func testDetailAlongTheTopIsRejected() {
@@ -85,13 +85,13 @@ final class ToolbarAppearanceTests: XCTestCase {
     e.columns[17].deviation = 40.0 / 255  // text or a logo touching the top
     XCTAssertNil(e.toolbarAppearance())
     var sparse = edge(Array(repeating: "202124", count: 40))
-    sparse.columns[3].withinTolerance = 0.9  // a few stray pixels far off the column's colour
+    sparse.columns[3].withinTolerance = 0.9  // a few stray pixels far off the column's color
     XCTAssertNil(sparse.toolbarAppearance())
   }
 
   func testLineAlongTheTopIsRejected() {
     var e = edge(Array(repeating: "FFFFFF", count: 40))
-    for i in e.columns.indices { e.columns[i].top = RGBA(hex: "F48024")! }  // a coloured rule over a white header
+    for i in e.columns.indices { e.columns[i].top = RGBA(hex: "F48024")! }  // a colored rule over a white header
     XCTAssertNil(e.toolbarAppearance())
   }
 
@@ -120,7 +120,7 @@ final class ToolbarAppearanceTests: XCTestCase {
     XCTAssertLessThanOrEqual(stops.count, 8, "no extra stops for the gutter")
     XCTAssertEqual(try XCTUnwrap(stops.last).location, 0.99, accuracy: 1e-9)
     let appearance = ToolbarAppearance.gradient(stops)
-    XCTAssertEqual(appearance.color(at: 1), stops.last?.color, "over the gutter: the page's last colour")
+    XCTAssertEqual(appearance.color(at: 1), stops.last?.color, "over the gutter: the page's last color")
     let left = edge(slack, start: 0.01)
     guard case .gradient(let leftStops)? = left.toolbarAppearance() else { return XCTFail() }
     XCTAssertEqual(try XCTUnwrap(leftStops.first).location, 0.01, accuracy: 1e-9)

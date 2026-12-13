@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import Synchronization
 
-/// A cancellable delay that **drops** its action on cancellation (unlike `try? await Task.sleep`, which runs cancelled
+/// A cancellable delay that **drops** its action on cancellation (unlike `try? await Task.sleep`, which runs canceled
 /// actions immediately).
 @MainActor
 public final class DelayedAction {
@@ -68,7 +68,7 @@ public final class CommandEnvironment {
   public let recentPages = RecentPagesSwitcher()
   public let keyboard: KeyboardModeState
   public let registry: CommandRegistry
-  /// Tokenised history for Lazy Search, kept across presentations.
+  /// Tokenized history for Lazy Search, kept across presentations.
   public let lazySearchCache = LazySearchIndexCache()
   /// The app's extensions system (pinned icons, manager, popups); commands prefer it over the context hooks.
   public weak var extensions: (any ExtensionCommandHandling)?
@@ -818,7 +818,7 @@ extension CommandEnvironment: ModalCenterDelegate {
     if let workspace = context.currentWorkspace, workspace.closesWhenEmpty, context.tabs(inWorkspace: workspace.id).isEmpty {
       context.goToLastAccessedWorkspace()
     } else if let workspace = context.currentWorkspace, workspace.isQuick, context.tabs(inWorkspace: workspace.id).isEmpty {
-      // Lazy Search cancelled over an empty Quick with no New Page of its own (⌘L there): Quick closes as with its last
+      // Lazy Search canceled over an empty Quick with no New Page of its own (⌘L there): Quick closes as with its last
       // page.
       context.leaveEmptyQuick()
     }

@@ -265,7 +265,7 @@ final class FaviconLoaderTests: XCTestCase {
   /// A favorite whose page never gave an icon (Set Up adds them unloaded): its site's own `/favicon.ico` when it's big
   /// enough for the 18 pt tile, else Set Up's bundled icon, else Google's service (which has only its "G" for Gmail),
   /// else the small own icon. While its page first loads, only what's on this Mac. The server's answer with no icon is
-  /// remembered for a week (the next launch asks nothing); a failed connection isn't. Colours tell the sources apart: own blue (red 0), bundled
+  /// remembered for a week (the next launch asks nothing); a failed connection isn't. Colors tell the sources apart: own blue (red 0), bundled
   /// red 128, Google's red 255.
   func testAFavoriteWithoutAnIconAsksItsSiteThenSetUpsIconThenGoogle() async throws {
     enum Source: String { case own, bundled, google }
@@ -587,7 +587,7 @@ final class FaviconLoaderTests: XCTestCase {
     XCTAssertEqual(StubNetwork.requestCount, 1, "a final miss: no new request")
     XCTAssertTrue(cache.foundNothing(for: google))
 
-    // Only Google's 404 is kept: its 200 that isn't an image (or a cancelled request) is asked for again.
+    // Only Google's 404 is kept: its 200 that isn't an image (or a canceled request) is asked for again.
     let other = try XCTUnwrap(FaviconLoader.faviconURL(forSite: URL(string: "https://docs.intranet.example/")!))
     StubNetwork.reset { _ in .page(status: 200) }
     _ = await loader.image(for: other)

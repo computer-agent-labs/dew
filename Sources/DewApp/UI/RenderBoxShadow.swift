@@ -11,7 +11,7 @@ import ObjectiveC
 /// the shape (a continuous or circular rounded rect at the card's frame, moved by the layer's offset on whole pixels),
 /// a blur filter of the layer's radius, drawn at full alpha in normal blending. RenderBox then picks the filter scale
 /// itself (0.875 for the 6 pt lift at 1x, 0.4375 at 2x). It's rendered by `RBDevice
-/// renderImageInRect:options:renderer:` with ImageRenderer's options (scale, not opaque, colour mode 0, headroom 1,
+/// renderImageInRect:options:renderer:` with ImageRenderer's options (scale, not opaque, color mode 0, headroom 1,
 /// background GPU mode 1).
 ///
 /// Everything private is reached through the Objective-C runtime (no headers, no link);

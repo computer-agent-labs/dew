@@ -260,8 +260,8 @@ extension UISuites {
       let mb = try ctx.unwrap(d.e2eBrowser(tabID: miniTab.id.uuidString), "mini-window browser")
       try await ctx.waitUntil("the mini-window's page loaded", timeout: 10) { !mb.state.isLoading && mb.state.lastError == nil }
       await ctx.sleep(0.5)
-      // Dew's card in the mini-window's page: its emoji and accent button colour the middle of the page, where Chromium's
-      // grey error page (and the pale page before it) has nothing colourful. Counted on the window's own capture.
+      // Dew's card in the mini-window's page: its emoji and accent button color the middle of the page, where Chromium's
+      // gray error page (and the pale page before it) has nothing colorful. Counted on the window's own capture.
       @MainActor func colourfulPoints(_ image: CGImage?) -> Int {
         guard let image else { return -1 }
         let scale = CGFloat(image.width) / mini.frame.width
@@ -280,7 +280,7 @@ extension UISuites {
       ctx.expect(ErrorPageContent.showsInMiniWindow(code: code, engine: .chromium), "the mini-window draws Dew's card for it")
       await ctx.sleep(1)  // the card's spring-in
       let withCard = colourfulPoints(ctx.capture(mini, "blocked page card mini-window"))
-      ctx.log("mini-window: \(pageBefore) colourful points on the page before, \(withCard) with the card")
+      ctx.log("mini-window: \(pageBefore) colorful points on the page before, \(withCard) with the card")
       ctx.expect(pageBefore >= 0 && pageBefore < 5 && withCard >= 20, "Dew's card shows in the mini-window",
                  "\(pageBefore) before, \(withCard) with the card")
 
@@ -290,10 +290,10 @@ extension UISuites {
       try await showsPage("a web page again", after)
     }
 
-    // Dew's Acknowledgements page (`dew://acknowledgements`): the licences read at build time from the CEF
+    // Dew's Acknowledgements page (`dew://acknowledgements`): the licenses read at build time from the CEF
     // the app links, the Swift packages and Licenses (`Acknowledgements.deflate`), and the sources of the
     // currency rates Dew has. From the Dew menu (under About Dew) and the command bar; drawn by Dew, never in the engine.
-    s.test("dew pages: dew://acknowledgements lists Dew's, Convex's, CEF's and Chromium's licences and the rates' sources",
+    s.test("dew pages: dew://acknowledgements lists Dew's, Convex's, CEF's and Chromium's licenses and the rates' sources",
            timeout: 300, requires: [.shellDriver, .commandDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -312,12 +312,12 @@ extension UISuites {
       let dew = data.sections.first { $0.id == "dew" }?.entries ?? []
       ctx.expect(Set(["Sparkle", "GRDB", "SQLCipher", "Convex Swift", "HSLuv", "Public Suffix List"]).isSubset(of: Set(dew.map(\.name))),
                  "Dew's packages, ported code and data", dew.map(\.name).joined(separator: ", "))
-      ctx.expect(dew.allSatisfy { !data.texts(of: $0).joined().isEmpty }, "each with its licence")
+      ctx.expect(dew.allSatisfy { !data.texts(of: $0).joined().isEmpty }, "each with its license")
       let convex = data.sections.first { $0.id == "convex" }?.entries ?? []
       ctx.expect(convex.count >= 100 && convex.contains { $0.name == "tokio" } && convex.contains { $0.name == "rustls" },
                  "the Rust crates in Convex's library", "\(convex.count)")
       let cef = data.sections.first { $0.id == "cef" }?.entries.first
-      ctx.expect(cef.map { data.texts(of: $0).joined().contains("Marshall A. Greenblatt") } ?? false, "CEF's own licence")
+      ctx.expect(cef.map { data.texts(of: $0).joined().contains("Marshall A. Greenblatt") } ?? false, "CEF's own license")
       let chromium = data.sections.first { $0.id == "chromium" }?.entries ?? []
       ctx.expect(chromium.count >= 300 && chromium.contains { $0.name == "ffmpeg" } && chromium.contains { $0.name == "The Chromium Project" },
                  "Chromium's components, from CEF's credits", "\(chromium.count)")
@@ -335,12 +335,12 @@ extension UISuites {
         ctx.capture(w, "acknowledgements-page")
       }
 
-      try await ctx.step("a row opens to its licence") {
+      try await ctx.step("a row opens to its license") {
         let sparkle = try ctx.unwrap(dew.first { $0.name == "Sparkle" }, "Sparkle's row")
         let row = try await ctx.visibleControl("acknowledgements.row.\(sparkle.id)", in: w, "Sparkle's row")
         await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
-        // Its licence is taller than the window: under the row, not scrolled to (the row stays where it was clicked).
-        try await ctx.waitUntil("Sparkle's licence under its row", timeout: 3) {
+        // Its license is taller than the window: under the row, not scrolled to (the row stays where it was clicked).
+        try await ctx.waitUntil("Sparkle's license under its row", timeout: 3) {
           E2EViewFrames.frame("acknowledgements.open.\(sparkle.id)", in: w) != nil
         }
         await ctx.sleep(0.4)
@@ -355,7 +355,7 @@ extension UISuites {
         let ids = rates.sources.map(\.id) + (rates.pegs.isEmpty ? [] : ["pegs"])
         ctx.expect(rates.sources.count >= 2 && !rates.pegs.isEmpty, "the mock's sources and its peg", ids.joined(separator: ", "))
         ctx.expect(rates.sources.first { $0.id == "hmrc" }?.notice?.contains("Open Government Licence v3.0") == true, "OGL's statement")
-        // Each closed at first, like a licence, with VoiceOver's Collapsed; a click opens it.
+        // Each closed at first, like a license, with VoiceOver's Collapsed; a click opens it.
         for id in ids {
           _ = try await ctx.visibleControl("acknowledgements.row.rates.\(id)", in: w, "\(id)'s row", scrollingIn: "acknowledgements.page")
           ctx.expect(E2EViewFrames.frame("acknowledgements.rates.\(id)", in: w) == nil, "\(id): closed at first")
@@ -372,7 +372,7 @@ extension UISuites {
         ctx.capture(w, "acknowledgements-currency")
       }
 
-      // The longest licences (ScreenAI's 721,000 characters as one Text would freeze Dew for minutes): each
+      // The longest licenses (ScreenAI's 721,000 characters as one Text would freeze Dew for minutes): each
       // opens at once and the page scrolls through it without a stall: 0.8 of a screen per wheel step, so every line
       // passes through sight. On a loaded Mac rows can be laid out only after the next step, so the target can go by
       // unseen: once a row after it (`later`) shows and it doesn't, back up a quarter of a screen at a time instead.
@@ -393,7 +393,7 @@ extension UISuites {
       }
       // One of them: the two longest (Android NDK's and ScreenAI's) go through the same chunked rows.
       for name in ["ScreenAI Library"] {
-        try await ctx.step("\(name)'s licence opens at once and scrolls through without a stall") {
+        try await ctx.step("\(name)'s license opens at once and scrolls through without a stall") {
           let entry = try ctx.unwrap(chromium.first { $0.name == name }, "\(name)'s entry")
           let size = data.texts(of: entry).map(\.utf16.count).reduce(0, +)
           let pieces = data.chunks(of: entry).count
@@ -413,7 +413,7 @@ extension UISuites {
           let row = try await ctx.visibleControl("acknowledgements.row.\(entry.id)", in: w, "\(name)'s row")
           let clicked = Date()
           await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
-          try await ctx.waitUntil("\(name): its licence's first piece", timeout: 5) {
+          try await ctx.waitUntil("\(name): its license's first piece", timeout: 5) {
             E2EViewFrames.frame("acknowledgements.piece.\(entry.id).0", in: w) != nil
           }
           let opened = Date().timeIntervalSince(clicked)
@@ -423,7 +423,7 @@ extension UISuites {
           ctx.capture(w, "acknowledgements-long-\(name == "ScreenAI Library" ? "screenai" : "ndk")")
           let through = await scrollDown(to: "acknowledgements.piece.\(entry.id).\(pieces - 1)", later: later, steps: 600)
           ctx.log("\(name): slowest wheel step \(Int(through.slowest * 1000)) ms")
-          ctx.expect(through.reached, "\(name): scrolled to its licence's last piece")
+          ctx.expect(through.reached, "\(name): scrolled to its license's last piece")
           ctx.expect(through.slowest < 1, "\(name): no wheel step stalls", "\(Int(through.slowest * 1000)) ms")
         }
       }

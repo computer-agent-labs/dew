@@ -1,6 +1,6 @@
 import Foundation
 
-/// Tokenised history titles/hosts and history-derived indexes kept across Lazy Search presentations.
+/// Tokenized history titles/hosts and history-derived indexes kept across Lazy Search presentations.
 /// Opening the bar then only redoes work for what changed: entries whose
 /// title changed are re-tokenised, and the O(history) derived lists are rebuilt only when the history array itself
 /// changed (see `ArrayIdentity`).
@@ -70,7 +70,7 @@ public final class LazySearchIndexCache {
   /// History array whose entries all have current tokens in `table` (skips the O(n) title check when unchanged).
   private var tokenisedHistory = ArrayIdentity<HistoryEntry>()
 
-  /// Tokenises missing / retitled entries synchronously.
+  /// Tokenizes missing / retitled entries synchronously.
   public func update(_ entries: [HistoryEntry]) {
     guard !tokenisedHistory.matches(entries) else { return }
     for entry in entries {
@@ -82,7 +82,7 @@ public final class LazySearchIndexCache {
     tokenisedHistory = ArrayIdentity(entries)
   }
 
-  /// Tokenises missing / retitled entries off the main actor (finding them too), then merges.
+  /// Tokenizes missing / retitled entries off the main actor (finding them too), then merges.
   public func prewarm(_ entries: [HistoryEntry]) async {
     guard !tokenisedHistory.matches(entries) else { return }
     let known = table

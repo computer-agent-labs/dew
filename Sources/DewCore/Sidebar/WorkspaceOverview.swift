@@ -246,7 +246,7 @@ public enum WorkspaceOverview {
   // MARK: The strip's opening
 
   /// Where the sheet's strip opens: scrolled to `offset` (its content's x at the strip's left edge) so the card at
-  /// `current` is centred, clamped at both ends as a scroll view clamps; and the cards it shows there, by index.
+  /// `current` is centered, clamped at both ends as a scroll view clamps; and the cards it shows there, by index.
   public struct StripOpening: Equatable, Sendable {
     public var offset: CGFloat
     public var inView: [Int]
@@ -326,7 +326,7 @@ public enum WorkspaceOverview {
   public static let fanRingDelay: Double = 0.018
 
   /// The fan for a strip opening at `opening` on the card at `current`: the other cards it shows, each starting under
-  /// that card. The opening centres it unless that would scroll past an end, so at the strip's first card (or last) the
+  /// that card. The opening centers it unless that would scroll past an end, so at the strip's first card (or last) the
   /// whole fan goes one way, and a card cut by the strip's edge comes out too. Nearest first.
   public static func fan(opening: StripOpening, current: Int, cardWidth: CGFloat, spacing: CGFloat) -> [FanSlide] {
     let pitch = cardWidth + spacing

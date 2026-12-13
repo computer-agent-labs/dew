@@ -63,8 +63,8 @@ final class SetupStandInDesktop: NSView {
       }
     }
     let aspect = image.size.width / max(1, image.size.height)
-    // Aspect fill from the top left corner, not centred: the picture grows past the window and is cut by it, so the
-    // window shows the picture's top left (a 1200 × 680 window: its top 680 rows of a 1200 × 1200 fill; centred, it sat
+    // Aspect fill from the top left corner, not centered: the picture grows past the window and is cut by it, so the
+    // window shows the picture's top left (a 1200 × 680 window: its top 680 rows of a 1200 × 1200 fill; centered, it sat
     // 260 pt lower).
     let fill = max(bounds.width, bounds.height * aspect)
     picture.frame = CGRect(x: 0, y: 0, width: fill, height: fill / aspect)

@@ -355,7 +355,7 @@ final class PasswordsSystem {
   }
   @ObservationIgnored private var lastUnlockCheck = Date.distantPast
 
-  /// The lists' lock recognised a finger in its own Touch ID glyph (`EmbeddedTouchID`): opens them as a sheet's yes does.
+  /// The lists' lock recognized a finger in its own Touch ID glyph (`EmbeddedTouchID`): opens them as a sheet's yes does.
   func managerUnlockedByTouchID() async {
     applyUnlockChoice()
     _ = await managerUnlock.unlock { true }

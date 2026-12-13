@@ -70,7 +70,7 @@ public enum LazySearchRanking {
     }
   }
 
-  /// Tokenised title + host of a page (the expensive part of a candidate; cached across presentations).
+  /// Tokenized title + host of a page (the expensive part of a candidate; cached across presentations).
   public struct CandidateTokens: Sendable {
     public let title: SearchTokens
     public let host: SearchTokens

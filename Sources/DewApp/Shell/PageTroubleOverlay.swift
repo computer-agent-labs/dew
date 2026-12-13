@@ -206,7 +206,7 @@ final class PageTroubleOverlay: NSView {
   }
 }
 
-/// The trouble card (`PageTroubleCard`): the title (15 pt semibold), its line (13 pt, grey, 5 pt under), Reload (↻, the
+/// The trouble card (`PageTroubleCard`): the title (15 pt semibold), its line (13 pt, gray, 5 pt under), Reload (↻, the
 /// main action) and Wait or Go Back (cancel) 16 pt under, 8 apart; 264 pt wide, 20 pt in at the top, 18 elsewhere, on a
 /// panel's glass (r14).
 @MainActor
@@ -293,8 +293,8 @@ final class PageTroubleCard: NSView {
 }
 
 /// A crashed page with nothing to show (`CrashedPageFallback`): 😵 (😵‍💫 again; 50 pt bold in 55), the title (28 pt bold)
-/// and its line (title 3 light, grey) 10 apart, then Reload (the accent, or accentAlt in the side view: 12 pt medium, 8
-/// in, r7, the background's colour) and a quiet Go Back, 25 pt apart, 10 more above the buttons.
+/// and its line (title 3 light, gray) 10 apart, then Reload (the accent, or accentAlt in the side view: 12 pt medium, 8
+/// in, r7, the background's color) and a quiet Go Back, 25 pt apart, 10 more above the buttons.
 @MainActor
 final class CrashedPageFallback: NSView {
   private let app: AppState

@@ -85,7 +85,7 @@ final class DragPreviewPanel: DragPreviewPanelBase {
 }
 
 /// The floating tab-drag preview (DewCore's `TabDragPreview` and Rows' `TabDragPreviewView`, in AppKit): inside the
-/// window, the row card (36 pt, the frame colour, r10, a soft primary 20 % shadow) with the favicon and the title; a
+/// window, the row card (36 pt, the frame color, r10, a soft primary 20 % shadow) with the favicon and the title; a
 /// multi-drag adds a card behind, sliding out 5 pt once shown, and the count badge on the card's right edge. Outside the
 /// window, the mini-window mock (170 × 165, r5, its three lights, the favicon at 30 pt and the title), on a spring.
 @MainActor
@@ -387,7 +387,7 @@ private final class RowGroup: NSView {
   override var isFlipped: Bool { true }
 }
 
-/// `DragCountBadge` in AppKit: a 20 pt accent circle with the number in 14 pt background colour. (The strip's carried
+/// `DragCountBadge` in AppKit: a 20 pt accent circle with the number in 14 pt background color. (The strip's carried
 /// pill shows it too: `StripCarriedCount`.)
 @MainActor
 final class DragCountBadge: NSView {

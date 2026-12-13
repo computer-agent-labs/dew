@@ -17,7 +17,7 @@ public final class Preferences {
   public var store: UserDefaults { defaults }
 
   public var colorScheme: ColorSchemeSetting { didSet { defaults.set(colorScheme.rawValue, forKey: Keys.colorScheme) } }
-  /// The Custom theme's colours (the theme picker), kept when another theme is picked so going back finds them.
+  /// The Custom theme's colors (the theme picker), kept when another theme is picked so going back finds them.
   public var customTheme: CustomTheme {
     didSet { if let data = try? JSONEncoder().encode(customTheme) { defaults.set(data, forKey: Keys.customTheme) } }
   }

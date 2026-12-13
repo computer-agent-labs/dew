@@ -105,7 +105,7 @@ final class FirstLaunchIntroTests: XCTestCase {
     let mid = (timing.inkFrom + timing.inkTo) / 2
     let halfway = stride(from: 8.22, through: 9.07, by: 0.0005).min { abs(timing.glass(at: $0) - mid) < abs(timing.glass(at: $1) - mid) }!
     XCTAssertEqual(timing.ink(at: halfway), 0.5, accuracy: 0.01)
-    XCTAssertEqual(timing.ink(at: 9.07), 1, "the card's text colour once the glass is in")
+    XCTAssertEqual(timing.ink(at: 9.07), 1, "the card's text color once the glass is in")
   }
 
   func testDarkFrostLeadsTheTint() {
@@ -328,7 +328,7 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertEqual(clock.frame(rippleTime: 3.1), .settled)
     XCTAssertEqual(clock.frame(rippleTime: 7), .settled)
     XCTAssertTrue(IntroFrame.settled.isFinished)
-    XCTAssertNil(IntroFrame.settled.ink, "the card's own text colour")
+    XCTAssertNil(IntroFrame.settled.ink, "the card's own text color")
     XCTAssertEqual(IntroFrame.settled.glass, 1)
   }
 

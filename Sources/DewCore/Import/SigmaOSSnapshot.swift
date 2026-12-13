@@ -3,7 +3,7 @@ import Foundation
 // MARK: - SigmaOS snapshot
 //
 // Plain, flat, UUID-keyed value types describing what `SigmaOSStoreReader` extracted from SigmaOS's
-// Core Data store. They hold what SigmaOS saved, already normalised by the
+// Core Data store. They hold what SigmaOS saved, already normalized by the
 // import's mapping rules, so the importer
 // that writes them into the new GRDB store does not need to know anything about Core Data.
 //
@@ -312,7 +312,7 @@ public struct SigmaOSPagePreference: Sendable, Codable, Equatable {
   public var zoomFactor: Double?
   /// The name of the user agent SigmaOS saved for the site. nil = no override.
   public var userAgent: String?
-  /// Workspace UUID string or `"sharedWithMe"` (SigmaOS's older `"quickSearch"` is normalised). Links to
+  /// Workspace UUID string or `"sharedWithMe"` (SigmaOS's older `"quickSearch"` is normalized). Links to
   /// this host were moved into that workspace.
   public var openIn: String?
 

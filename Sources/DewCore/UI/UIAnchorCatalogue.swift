@@ -341,12 +341,12 @@ extension UIAnchors {
     return keys.contains(where: OutsideAgentAccess.neverFromDew.contains)
   }
 
-  /// Whether an agent may point at `id`: a control in the catalogue that isn't the person's alone (`personOnly`).
+  /// Whether an agent may point at `id`: a control in the catalog that isn't the person's alone (`personOnly`).
   public static func isPointable(_ id: String) -> Bool {
     describe(id) != nil && personOnly(id) == nil
   }
 
-  /// The catalogue entries agents may point at: a pattern entry by its kind (`tabRow.done.<page>` isn't, `tabRow.lock.`
+  /// The catalog entries agents may point at: a pattern entry by its kind (`tabRow.done.<page>` isn't, `tabRow.lock.`
   /// is), a section's row by its name.
   public static var pointableCatalogue: [Entry] {
     catalogue.filter { isPointable($0.isPattern ? $0.prefix + "x" : $0.id) }

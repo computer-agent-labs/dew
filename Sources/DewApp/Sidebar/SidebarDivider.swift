@@ -15,7 +15,7 @@ import DewCore
 /// background's extreme highlight in dark and black at 30 % in light; while dragging the accent, 1.1 × tall (0.99 ×
 /// otherwise), its fill, height and opacity moving on the interactive spring (`animationWrapper(_:value: dragging)`).
 /// Its right edge is on the page card's edge, the middle of the hit area, so the card covers none of it (it reaches 2 pt
-/// past the hit area onto the sidebar); its centre follows the pointer's height (`onContinuousHover`, and a local drag
+/// past the hit area onto the sidebar); its center follows the pointer's height (`onContinuousHover`, and a local drag
 /// gesture while dragging) with no animation, clamped so the pill at its dragging height stays inside the divider.
 @MainActor
 final class SidebarDivider: NSView {
@@ -26,7 +26,7 @@ final class SidebarDivider: NSView {
   private let pillProbe = PillProbe()
   private var showPill = false
   private var dragStart: (width: CGFloat, x: CGFloat)?
-  /// The pointer's y in the hit area (top down), hovering or dragging: the pill is centred on it.
+  /// The pointer's y in the hit area (top down), hovering or dragging: the pill is centered on it.
   private var pointerY: CGFloat?
   /// Short hover-intent wait before showing the resize pill so crossing between sidebar and page stays calm.
   private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
@@ -102,9 +102,9 @@ final class SidebarDivider: NSView {
     })
   }
 
-  /// The accent (dragging) and the hover fill: in light black at 30 %, a neutral grey (`highlighted` there darkens the
-  /// theme's tint into a colour near the accent's); in dark the background `highlighted(.extreme)`, a step well past
-  /// the sidebar's colour (light grey on any dark theme).
+  /// The accent (dragging) and the hover fill: in light black at 30 %, a neutral gray (`highlighted` there darkens the
+  /// theme's tint into a color near the accent's); in dark the background `highlighted(.extreme)`, a step well past
+  /// the sidebar's color (light gray on any dark theme).
   private var fills: (accent: NSColor, hover: NSColor) = (.clear, .clear)
   private var fillWatch: StateObservation?
 
@@ -146,7 +146,7 @@ final class SidebarDivider: NSView {
     paint(animation: nil)
   }
 
-  /// The pill's centre: on the pointer's height (the middle without one), clamped so the pill at its dragging height stays
+  /// The pill's center: on the pointer's height (the middle without one), clamped so the pill at its dragging height stays
   /// inside the divider and never across the split screen's handle where it waits in the same gap (it goes to the side
   /// of it the pointer is on); across, its right edge on the hit area's middle (`.position(x: 4 - pillWidth / 2, y:)`),
   /// or on the right its left edge on the card's edge. Never animated (the pointer's moves aren't in a transaction).

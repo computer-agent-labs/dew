@@ -7,7 +7,7 @@ import DewCore
 /// Pixel sweep, area "settings": Settings' every page and the states of its
 /// controls, the sign-in screens and the account rows, as window stills named
 /// `pixel/settings/<surface>/<state>/<look>`. A pixel diff compares two runs' stills exactly. It
-/// checks nothing about the app's behaviour: a state it can't reach is logged and left out (the diff counts it
+/// checks nothing about the app's behavior: a state it can't reach is logged and left out (the diff counts it
 /// missing), never a failure, so one stuck surface doesn't lose the rest.
 ///
 /// Every still: the window's content 1200 × 680 (a test Mac's screen has no room for 760), the pointer parked in the
@@ -114,7 +114,7 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         }
         if !hindsightWas { hindsight?.turnOn() }
         px.app.setBoolPreference(.allowCommandLineControl, true)
-        // Dew as the default browser, as on most Macs that use it: Pages & Links' links rows show live, not greyed.
+        // Dew as the default browser, as on most Macs that use it: Pages & Links' links rows show live, not grayed.
         DefaultBrowser.statusOverride = .dew
         ctx.onCleanup { DefaultBrowser.statusOverride = nil }
         // Each sheet with its page's list (its scroll), so a sheet taller than the window is shot whole: Settings › AI's
@@ -660,7 +660,7 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         for look in PixelSettings.looks {
           await px.setLook(look)
           if await px.open(.profiles, waitFor: "preferences.category.Profiles") { await px.shot("profiles-two/top/\(look.name)") }
-          // The ⋯ menu's colour row (a system menu can't be captured open): the row itself, drawn on a menu's grey.
+          // The ⋯ menu's color row (a system menu can't be captured open): the row itself, drawn on a menu's gray.
           let row = SwatchRow(title: "Color", items: ProfileColor.allCases.map { color in
             .swatch(color.title, color: WorkspaceSettings.ProfileButton.color(color), checked: color == work.color) {}
           })
@@ -900,7 +900,7 @@ final class PixelSettings {
                allowedWhenPrivate: E2EPrivacy.keepsCaptures)
   }
 
-  /// `view` drawn at 2x on a menu's grey (its layers, as a menu shows them), as `pixel/settings/<name>`.
+  /// `view` drawn at 2x on a menu's gray (its layers, as a menu shows them), as `pixel/settings/<name>`.
   func attachView(_ view: NSView, name: String, dark: Bool) {
     view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     view.layoutSubtreeIfNeeded()

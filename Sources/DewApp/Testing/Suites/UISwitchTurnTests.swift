@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 /// A workspace switch's turn keeps what is drawn. It shows and activates the new
-/// page, tells the extensions, colours the window and takes the keyboard off the page left behind; hiding that page
+/// page, tells the extensions, colors the window and takes the keyboard off the page left behind; hiding that page
 /// (`setVisible(false)` on every hidden page) runs after the window's commit, in the same run-loop pass
 /// (`AppState.syncEngineVisibility`, `finishSwitchAfterCommit`). `DEW_SWITCH_SYNC_SAME_TURN=1` (or `DEW_SIDE_PAGE_DEBOUNCE=1`, the ladder) hides in the turn
 /// as before; the in-turn cost marks are logged in both arms so they can be compared.

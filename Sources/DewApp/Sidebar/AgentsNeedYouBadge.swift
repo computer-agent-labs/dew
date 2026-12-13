@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The Agents tile's ✋ (`AgentsNeedYouBadge`, in AppKit), seen from any workspace while an agent needs the person: the
-/// hand symbol (semibold) in the accent, ringed in `ring` (the bar's colour) so it reads over the tile's corner at 1x.
+/// hand symbol (semibold) in the accent, ringed in `ring` (the bar's color) so it reads over the tile's corner at 1x.
 /// The ring is the glyph drawn 1.5 pt out in eight directions behind it.
 @MainActor
 enum AgentsNeedYouBadge {

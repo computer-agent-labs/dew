@@ -6,7 +6,7 @@ import DewCore
 /// it, as a closed folder does in the list. 30 tall, r10 (a page row's): lit while it holds a shown page, the hover
 /// tint hovered, both raised as the selected page row is (the emboss and a key's bottom, design rule G14; pressed, flat);
 /// at rest a page's and a folder's alike, a 1 pt primary 6 % hairline. Dragged, it's carried as the sidebar's row card
-/// is: the frame's colour under it and a soft shadow (`lifted`). While it takes what's dragged (a folder its pages go
+/// is: the frame's color under it and a soft shadow (`lifted`). While it takes what's dragged (a folder its pages go
 /// into, a page held for a folder of the two) it's lit as the column's held row is: the folder card, solid, the accent
 /// at 16 % with a 1.5 pt line of it (`StripHeldOutline`). A page that lands in a folder's pill goes into its icon, which
 /// bounces as the pill glows once and its count goes up (`FolderDropIn`).
@@ -67,7 +67,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
   private(set) var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
   /// Held down with the pointer on it: flat, as a page row pressed (the click on release inside).
   private var pressed = false { didSet { if pressed != oldValue { needsLayout = true } } }
-  /// The copy carried under the pointer while it's dragged (`StripRow.liftedPill`): on the frame's colour with the
+  /// The copy carried under the pointer while it's dragged (`StripRow.liftedPill`): on the frame's color with the
   /// sidebar's row card shadow (`TabDragPreview`), so the pills it passes over don't show through it.
   var lifted = false {
     didSet {
@@ -528,7 +528,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
       edge.path = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: r, cornerHeight: r, transform: nil)
       edge.strokeColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
     }
-    // Carried: on the frame's colour, the row card's shadow (labelColor 20 %, blur 3, no offset).
+    // Carried: on the frame's color, the row card's shadow (labelColor 20 %, blur 3, no offset).
     layer?.backgroundColor = lifted ? app.palette.background.cgColor(in: appearance) : nil
     layer?.cornerRadius = lifted ? Metrics.tabRowCornerRadius : 0
     layer?.cornerCurve = .continuous
@@ -648,7 +648,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
     sideTile.isHidden = !(paired || iconPair)
     pairRule.isHidden = true
     if iconPair {
-      // Two 21 pt tiles 1 pt apart, each round its favicon, centred: the pair at a glance.
+      // Two 21 pt tiles 1 pt apart, each round its favicon, centered: the pair at a glance.
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       let side = Self.iconPairTile

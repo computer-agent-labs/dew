@@ -213,9 +213,9 @@ final class IconPicker: NSView, NSTextFieldDelegate {
     let tabHeight: CGFloat = sections ? 30 : 28
     // The workspace editor: its column is as wide as its widest piece, the scroll view, which is the 280 pt grid plus a
     // legacy scroll bar only while the grid overflows it. Short results (a search) leave no bar, and the column, 280
-    // wide, is centred in the editor: tabs, search and grid 8 pt in from each side (measured 20 Nov: with the
+    // wide, is centered in the editor: tabs, search and grid 8 pt in from each side (measured 20 Nov: with the
     // bar's room kept, "cat"'s tabs, field and results sat 8 px left).
-    // The Custom tab has no scroll view, so there the column is the overlay's 280 pt, centred, whatever the scroll
+    // The Custom tab has no scroll view, so there the column is the overlay's 280 pt, centered, whatever the scroll
     // bars.
     let side = 12 + (sections && (tab == 2 || fitsWithoutScroller(tabHeight: tabHeight)) ? Self.legacyScrollerWidth / 2 : 0)
     e2eArea.frame = CGRect(x: side, y: y, width: max(0, bounds.width - 2 * side), height: max(0, bounds.height - y))
@@ -235,7 +235,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
     }
     laidOutTab = tab
     if hasDefault {
-      // The button centres its words: its frame reaches past them by half its bezel's room on each side.
+      // The button centers its words: its frame reaches past them by half its bezel's room on each side.
       let ds = defaultButton.intrinsicContentSize
       let wordsEnd = bounds.width - side - 8
       defaultButton.frame = CGRect(x: wordsEnd - defaultWidth - (ds.width - defaultWidth) / 2, y: y + (tabHeight - ds.height) / 2,
@@ -290,7 +290,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
     y = box.maxY + 8
     if sections {
       // The workspace editor: the grid's scroll view across the editor, the grid 280 pt wide, legacy scroll bars beside
-      // the grid (the editor is that much wider: `IconPicker.legacyScrollerWidth`), the columns centred in the 280 pt
+      // the grid (the editor is that much wider: `IconPicker.legacyScrollerWidth`), the columns centered in the 280 pt
       // and the sections' headers at its leading edge (measured 19 Nov: the grid and headers sat 8 and 30 px right
       // on a Mac without a trackpad).
       let width = bounds.width - 2 * side
@@ -300,7 +300,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
       // The grid stays 280 (`.frame(width: 280)`), whether or not the bar is there.
       grid.contentWidth = bounds.width - 24 - Self.legacyScrollerWidth
       // Where the columns sit against this layout (the reference's cell frames read on screen): 0.75 pt left of
-      // the grid's centre, and with a legacy scroll bar 7 pt left of the section's centre, not half the bar (8.5). The
+      // the grid's center, and with a legacy scroll bar 7 pt left of the section's center, not half the bar (8.5). The
       // reference's first cell: 45.75 pt into the popover on a test Mac (macOS 27, overlay scrollers, 2x), unshifted
       // 46.5; 38.75 on a second test Mac (macOS 26, legacy scrollers, 1x), unshifted 38.0. The picture isn't snapped
       // there either (`glyphLayers`).
@@ -387,7 +387,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
     override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() } }
   }
 
-  /// The cells, drawn where they show (the emoji catalogue runs to thousands).
+  /// The cells, drawn where they show (the emoji catalog runs to thousands).
   final class Grid: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -411,7 +411,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
     static let spacing: CGFloat = 1
     static let cell: CGFloat = 35
     var columnsWidth: CGFloat { 7 * Self.column + 6 * Self.spacing + 2 }
-    /// The grid's own width when it's wider than its columns (280 pt in the workspace editor): the columns centred in
+    /// The grid's own width when it's wider than its columns (280 pt in the workspace editor): the columns centered in
     /// it, a section's header across it from its leading edge. 0: just the columns.
     var contentWidth: CGFloat = 0 { didSet { if contentWidth != oldValue { recompute(); needsDisplay = true } } }
     /// The columns moved sideways by this much, a fraction of a pixel (the workspace editor's: `IconPicker.layout`).
@@ -484,7 +484,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
       syncGlyphs()
     }
 
-    /// The icons tab's glyph layers on its cells (`glyphLayers`): `title2`'s size in the primary, centred in each cell,
+    /// The icons tab's glyph layers on its cells (`glyphLayers`): `title2`'s size in the primary, centered in each cell,
     /// its offset in the cell rounded to a pixel but not the cell's own place.
     private func syncGlyphs() {
       let symbols = isEmoji ? [] : cells
@@ -509,7 +509,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
         glyph.isHidden = false
         drawn.apply(to: glyph)
         glyph.contentsScale = scale
-        // Centred in the cell, on a pixel (`Rendered.origin`).
+        // Centered in the cell, on a pixel (`Rendered.origin`).
         glyph.frame = CGRect(origin: drawn.origin(centredIn: cell.rect, scale: scale), size: drawn.size)
       }
       CATransaction.commit()

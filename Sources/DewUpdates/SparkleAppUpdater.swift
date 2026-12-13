@@ -12,7 +12,7 @@ import Sparkle
 final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
   private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "updates")
 
-  /// The release gate's test copies (`--update-gate`; never honoured by the real app's bundle id): quit as soon as an
+  /// The release gate's test copies (`--update-gate`; never honored by the real app's bundle id): quit as soon as an
   /// update is ready (it installs on quit) or a check ends without one, so the gate drives them without Apple Events.
   private static let gateMode = DevLaunch.updateGate
 
@@ -28,7 +28,7 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
   /// Check for updates' answer is in the card: bring it into sight (`AppUpdaterDriver.revealCard`).
   var revealCard: () -> Void = {}
   private var installNow: (() -> Void)?
-  /// Sparkle's way to send the quit again after Restart's was cancelled (`showInstallingUpdate`).
+  /// Sparkle's way to send the quit again after Restart's was canceled (`showInstallingUpdate`).
   private var retryQuit: (() -> Void)?
   /// Watches the installer of an update prepared before this launch (`watchPreparedInstaller`).
   private var installerWatch: Task<Void, Never>?

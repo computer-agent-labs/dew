@@ -5,7 +5,7 @@
 import AppKit
 import DewCore
 
-/// A freed page's row greys its icon over half a second (`TabRowIcon`), only while Dew is in front or a Dew window is
+/// A freed page's row grays its icon over half a second (`TabRowIcon`), only while Dew is in front or a Dew window is
 /// on screen (`UnseenRowFade`): pages freed while Dew is hidden take their new look at once. The suspension pass
 /// decides the same pages either way. Counts and times only.
 ///
@@ -13,7 +13,7 @@ import DewCore
 /// (`iconLooks`), not a count of row layouts.
 extension UISuites {
   func addUnseenRowFadeTests(_ s: E2ESuite) {
-    s.test("sidebar: pages freed while Dew is unseen and not in front grey their icons at once, without the half-second fade's frames; on screen the fade plays as before; the suspension pass frees the same pages (DEW_UNSEEN_ROW_FADE_OLD=1 arm too)",
+    s.test("sidebar: pages freed while Dew is unseen and not in front gray their icons at once, without the half-second fade's frames; on screen the fade plays as before; the suspension pass frees the same pages (DEW_UNSEEN_ROW_FADE_OLD=1 arm too)",
            timeout: 300, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       try await UnseenRowFadeE2E.run(ctx)
     }
@@ -63,13 +63,13 @@ enum UnseenRowFadeE2E {
   /// it by default; the policy's animations run at `Motion.speed`).
   static var fadeSeconds: Double { Motion.duration(0.5) }
 
-  /// The fade played on `page`'s row among `looks`: it greyed, and each greying was the half-second fade.
+  /// The fade played on `page`'s row among `looks`: it grayed, and each graying was the half-second fade.
   static func faded(_ page: UUID, _ looks: ArraySlice<IconLook>) -> Bool {
     let greys = looks.filter { $0.page == page && $0.grey }
     return !greys.isEmpty && greys.allSatisfy { abs(($0.fadeSeconds ?? 0) - fadeSeconds) < 0.05 }
   }
 
-  /// `page`'s row greyed at once among `looks`: it greyed, never on a fade.
+  /// `page`'s row grayed at once among `looks`: it grayed, never on a fade.
   static func greyedAtOnce(_ page: UUID, _ looks: ArraySlice<IconLook>) -> Bool {
     let greys = looks.filter { $0.page == page && $0.grey }
     return !greys.isEmpty && greys.allSatisfy { $0.fadeSeconds == nil }
@@ -105,7 +105,7 @@ enum UnseenRowFadeE2E {
     await ctx.sleep(0.5)
     try ctx.require(windows.open.count == 1, "one Dew window")
     try ctx.require(runtime.keepsHistoryWhenFreeing, "the engine frees pages in place")
-    try ctx.require(app.preferences.onlyColorLoadedTabIcons, "only loaded pages' icons in colour (the default)")
+    try ctx.require(app.preferences.onlyColorLoadedTabIcons, "only loaded pages' icons in color (the default)")
     try ctx.require(app.preferences.enableAnimations, "animations on (the default)")
     try ctx.require(runtime.preferences.enableAutomaticPageSuspension, "page suspension on (the default)")
     let old = UnseenRowFade.old
@@ -140,7 +140,7 @@ enum UnseenRowFadeE2E {
     w.makeFirstResponder(nil)
     await ctx.sleep(1.5)
 
-    // On screen: one page freed (the pass's in-place free). Its icon greys over half a second, in both arms. The rows
+    // On screen: one page freed (the pass's in-place free). Its icon grays over half a second, in both arms. The rows
     // laid out are this workspace's only (the list makes cells for the rows in view): a frame's worth for the fade.
     try ctx.require(NSApp.occlusionState.contains(.visible) && NSApp.isActive, "Dew in front, its window on screen")
     let seenMark = iconLooks.count
@@ -215,7 +215,7 @@ enum UnseenRowFadeE2E {
     ctx.expect(hidden.allSatisfy { $0.liveState.loadState == .notLoaded }, "every freed page reads as not loaded")
     if !layouts {
       // The icons' looks from the pass until now (a row laid out only once Dew shows again counts too): this
-      // workspace's four greyed at once, none on a fade; the old arm's each on the half-second fade.
+      // workspace's four grayed at once, none on a fade; the old arm's each on the half-second fade.
       let looks = iconLooks.dropFirst(unseenMark)
       let pages = hidden.filter { expected.contains($0.id) }
       let detail = pages.map { describe($0.id, looks) }.joined(separator: "; ")

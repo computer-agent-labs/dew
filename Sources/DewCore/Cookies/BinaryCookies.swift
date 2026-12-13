@@ -1,6 +1,6 @@
 import Foundation
 
-// Apple `binarycookies`: the on-disk cookie store CFNetwork writes for WebKit (every WKWebsiteDataStore flavour, Safari,
+// Apple `binarycookies`: the on-disk cookie store CFNetwork writes for WebKit (every WKWebsiteDataStore flavor, Safari,
 // URLSession). Layout verified against files written by WebKit on macOS 27 (docs/cookies.md; a synthetic
 // probe app):
 //

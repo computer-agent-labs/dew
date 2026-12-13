@@ -49,7 +49,7 @@ final class CardManager: NSView {
   private var creating = false
   private var detail: CardDetail?
   private var observation: StateObservation?
-  /// The theme's colours, read by `paletteObservation`, not in `layout()`; its rows and card get them from here.
+  /// The theme's colors, read by `paletteObservation`, not in `layout()`; its rows and card get them from here.
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
 
@@ -151,7 +151,7 @@ final class CardManager: NSView {
     }
   }
 
-  /// Touch ID in the lock recognised a finger: the shared unlock opens, as after the sheet.
+  /// Touch ID in the lock recognized a finger: the shared unlock opens, as after the sheet.
   private func unlockedByTouchID() {
     guard locked, !authenticating, let passwords = system.passwords else { return }
     Task { @MainActor [weak self] in
@@ -340,7 +340,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
   private let statusLabel = Label(labelWithString: "")
   private let warning = Label(labelWithString: "This can't be undone.")
   private var buttons: [StandardButton] = []
-  /// The theme's colours, set by the manager (`layout()` reads no palette); Edit | Save takes the accent.
+  /// The theme's colors, set by the manager (`layout()` reads no palette); Edit | Save takes the accent.
   var colors: PaletteColors {
     didSet {
       guard colors != oldValue else { return }

@@ -2,7 +2,7 @@ import AppKit
 
 /// In-memory engine for UI development, previews and unit tests (keep it contract-complete).
 ///
-/// Pages are drawn natively (title, URL and three "links"), loads animate progress, favicons and theme colours
+/// Pages are drawn natively (title, URL and three "links"), loads animate progress, favicons and theme colors
 /// are generated per host, and popups / downloads / dialogs / permission prompts can be triggered either by
 /// clicking the fake links or through the `simulate…` hooks (tests, E2E).
 ///
@@ -211,7 +211,7 @@ public final class MockBrowserEngine: BrowserEngine {
     return item
   }
 
-  /// Downloads cancelled because no folder was chosen ("Ask me first").
+  /// Downloads canceled because no folder was chosen ("Ask me first").
   public private(set) var cancelledDownloads: [MockDownloadItem] = []
 
   /// A browser created outside any page (extension `chrome.tabs.create`; `.newPopup`: `chrome.windows.create` with type
@@ -340,7 +340,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
       state.isDiscarded = false
       notify(.discard)
     }
-    // Like the CEF engine (`onLoadStartMainFrame`): the new page's colours come with it, and the previous page's are
+    // Like the CEF engine (`onLoadStartMainFrame`): the new page's colors come with it, and the previous page's are
     // cleared before the new document is announced.
     state.documentURL = url
     state.titleURL = nil
@@ -423,14 +423,14 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.title = title
     state.titleURL = entry.url
     state.faviconURL = MockPage.faviconURL(for: url)
-    // Most real pages have a white top and no theme-color; a few hosts get a colourful one (Magic theme testing).
+    // Most real pages have a white top and no theme-color; a few hosts get a colorful one (Magic theme testing).
     state.themeColor = MockPage.hasThemeColor(url) ? MockPage.themeColor(for: url) : nil
     if samplesTopOnLoad {
       state.pageTopColor = state.themeColor ?? RGBA(r: 1, g: 1, b: 1)
       state.topEdgeSampled = true
       recordSample(page: url)
     } else {
-      // Like the renderer's colour report, which arrives before the engine's first top capture.
+      // Like the renderer's color report, which arrives before the engine's first top capture.
       state.pageBackgroundColor = RGBA(r: 1, g: 1, b: 1)
     }
     state.isAudible = url.path.contains("audio")
@@ -865,7 +865,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   public var scriptBusyMainThread: TimeInterval = 0
   /// How long a script keeps the main thread busy as it answers (after `scriptDelay`).
   public var scriptAnswerBusyMainThread: TimeInterval = 0
-  /// A colour report: the renderer's theme colour / background, or an analysed top capture (`sampled`).
+  /// A color report: the renderer's theme color / background, or an analyzed top capture (`sampled`).
   /// `page`: the URL the sample was taken on (default: the document's; a same-document navigation can change it).
   /// `deliver: false` holds the notification back (the engine coalesces notifications until its run loop turn ends).
   /// `provisional`: the capture saw only the window's default background while the page was loading.
@@ -880,7 +880,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     if sampled { recordSample(page: page ?? state.documentURL) }
     if deliver { notify(.colors) }
   }
-  /// The page scrolled from its top (or back), and what's under the top bar then (the renderer's colour report).
+  /// The page scrolled from its top (or back), and what's under the top bar then (the renderer's color report).
   /// A scroll of the page ended (the renderer's settle report: the wheel, the scrollbar, the keyboard).
   public func simulateScrollEnd() {
     state.scrollSettles += 1
@@ -892,7 +892,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.pageUnderBar = scrolled ? underBar : nil
     notify(.colors)
   }
-  /// The page's own colour report (theme colour / background) after a capture: the capture's state stays.
+  /// The page's own color report (theme color / background) after a capture: the capture's state stays.
   /// `defaultBackground`: the background is the default canvas (the page sets none).
   public func simulateColorReport(theme: RGBA? = nil, background: RGBA?, defaultBackground: Bool = false) {
     state.themeColor = theme
@@ -1004,7 +1004,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     notify(.loading)
   }
 
-  /// A main-frame navigation cancelled before it committed, as the CEF engine reports ERR_ABORTED.
+  /// A main-frame navigation canceled before it committed, as the CEF engine reports ERR_ABORTED.
   public func simulateNavigationCancelled() { delegate?.browserDidCancelMainFrameNavigation(self) }
 
   public func simulateCrash(reason: String = "crashed") {
@@ -1194,7 +1194,7 @@ public enum MockPage {
     return Double(sum % 360) / 360
   }
 
-  /// Hosts whose mock page declares a theme colour (`theme.test`, and any host containing "color").
+  /// Hosts whose mock page declares a theme color (`theme.test`, and any host containing "color").
   public static func hasThemeColor(_ url: URL) -> Bool {
     let host = url.host() ?? ""
     return host == "theme.test" || host.contains("color") || host.contains("figma") || host.contains("linear")
@@ -1487,7 +1487,7 @@ public final class MockExtensionsController: ExtensionsController {
     installed[i].isEnabled = true
     onChange?()
   }
-  /// An extension's own icon (snapshots: a real one rather than the coloured placeholder).
+  /// An extension's own icon (snapshots: a real one rather than the colored placeholder).
   public func setIconPNG(_ id: String, _ png: Data) {
     guard let i = installed.firstIndex(where: { $0.id == id }) else { return }
     installed[i].iconPNG = png

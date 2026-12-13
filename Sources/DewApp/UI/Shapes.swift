@@ -23,7 +23,7 @@ enum Shapes {
     layer.cornerCurve = .continuous
   }
 
-  /// Several `fill(_:_:radius:)`s of one colour in `container` (its sublayers, made as needed and kept in order): what a
+  /// Several `fill(_:_:radius:)`s of one color in `container` (its sublayers, made as needed and kept in order): what a
   /// row of `RoundedRectangle(…).fill(c)` siblings is, where the app drew them as one path. `container`'s own opacity
   /// goes on each piece as it's drawn, not on the group (`allowsGroupOpacity` off), as one shape layer's did.
   static func fills(_ container: CALayer, _ shapes: [(rect: CGRect, radius: CGFloat)], color: CGColor) {

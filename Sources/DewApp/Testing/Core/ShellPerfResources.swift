@@ -6,7 +6,7 @@ import Darwin
 
 /// What the whole app costs the Mac over a stretch of time (`UIShellPerfTests`): CPU time, CPU energy and footprint of
 /// every process of ours (`proc_pid_rusage` v6, keyed by pid + start time so a recycled pid isn't mixed up), WindowServer's
-/// CPU (`top`, the only reader that works without root) and the GPU's utilisation (`ioreg`, device-wide: other apps count
+/// CPU (`top`, the only reader that works without root) and the GPU's utilization (`ioreg`, device-wide: other apps count
 /// too). Sampled only at a window's ends (and the GPU every 2 s off the main thread): nothing runs inside a timed action.
 enum ShellPerfResources {
   struct Key: Hashable, Sendable { var pid: pid_t; var start: UInt64 }
@@ -176,7 +176,7 @@ enum ShellPerfResources {
 
   // MARK: GPU
 
-  /// Samples the GPU's device utilisation every 2 s until cancelled; returns the samples (%).
+  /// Samples the GPU's device utilization every 2 s until canceled; returns the samples (%).
   static func gpuSampler() -> Task<[Double], Never> {
     Task.detached {
       var samples: [Double] = []

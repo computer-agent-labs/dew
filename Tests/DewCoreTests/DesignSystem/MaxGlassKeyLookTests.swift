@@ -2,10 +2,10 @@ import simd
 import XCTest
 @testable import DewCore
 
-/// Max glass's colour constants and key look (`MaxGlassColour`, `MaxGlassRecipe`, `MaxGlassKeyLook`): run 4's
+/// Max glass's color constants and key look (`MaxGlassColour`, `MaxGlassRecipe`, `MaxGlassKeyLook`): run 4's
 /// constants by default, and `--dew-glass-test=oldcolour` (`.before`) exactly the formulas before run 4 (the key map
 /// lifted 0.065 in light, a non-key window's dark glass saturated 1.085, the light one without the lift), and the four
-/// colour sets ⌃⌥⌘C cycles (c3, c2, c1, old).
+/// color sets ⌃⌥⌘C cycles (c3, c2, c1, old).
 /// Runs with `make test` (and the lab's `make test GLASS=lab`).
 final class MaxGlassKeyLookTests: XCTestCase {
   private let samples: [SIMD3<Double>] = [[0, 0, 0], [1, 1, 1], [0.5, 0.5, 0.5], [0.9, 0.2, 0.1], [0.1, 0.6, 0.3],
@@ -136,7 +136,7 @@ final class MaxGlassKeyLookTests: XCTestCase {
     XCTAssertNotEqual(C.cube(size: size, dark: false, key: true, .run4), C.cube(size: size, dark: false, key: true, .before))
   }
 
-  // MARK: The colour sets (⌃⌥⌘C, `--dew-glass-colour=`)
+  // MARK: The color sets (⌃⌥⌘C, `--dew-glass-colour=`)
 
   func testColourSetParsing() {
     XCTAssertEqual(C.Constants.parse("c3"), .run4Spatial)
@@ -153,7 +153,7 @@ final class MaxGlassKeyLookTests: XCTestCase {
     XCTAssertEqual(C.Constants.launch(asked: "c1", tests: []), .run4Exact)
     XCTAssertEqual(C.Constants.launch(asked: "old", tests: []), .before)
     XCTAssertEqual(C.Constants.launch(asked: nil, tests: ["oldcolour"]), .before)   // --dew-glass-test=oldcolour = old
-    XCTAssertEqual(C.Constants.launch(asked: "c2", tests: ["oldcolour"]), .run4)    // the colour argument wins
+    XCTAssertEqual(C.Constants.launch(asked: "c2", tests: ["oldcolour"]), .run4)    // the color argument wins
     XCTAssertEqual(C.Constants.launch(asked: "c3", tests: ["oldcolour"]), .run4Spatial)
     XCTAssertEqual(C.Constants.launch(asked: "nonsense", tests: []), .run4Spatial)
     XCTAssertEqual(C.Constants.launch(asked: "nonsense", tests: ["oldcolour", "closetrace"]), .before)
@@ -253,7 +253,7 @@ final class MaxGlassKeyLookTests: XCTestCase {
     // Light glazes each blur through its own cube, dark mixes the blurs into one (the trial's shapes).
     XCTAssertEqual(MaxGlassSpatial.picture(dark: false, key: true, .run4Spatial)?.cubes.count, 2)
     XCTAssertEqual(MaxGlassSpatial.picture(dark: true, key: true, .run4Spatial)?.cubes.count, 1)
-    // A flat colour behind (a yellow): c3's key look is its own fit, not c2's map.
+    // A flat color behind (a yellow): c3's key look is its own fit, not c2's map.
     let yellow = SIMD3<Double>(0.98, 0.84, 0.22)
     for dark in [false, true] {
       let two = MaxGlassSpatial.picture(dark: dark, key: true, .run4Spatial)!.flat(yellow)

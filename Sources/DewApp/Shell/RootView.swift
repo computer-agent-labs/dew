@@ -57,7 +57,7 @@ final class RootView: NSView {
   private let sideDim: OverrideDimView
   /// The command modals (⌘T), over the shell, in the active window (made when the command system is there).
   private var modalLayer: ModalLayer?
-  /// The window not key: grey 0.37 at 12 % over everything (RootView's last layer).
+  /// The window not key: gray 0.37 at 12 % over everything (RootView's last layer).
   private let keyDim = KeyDim()
   private var keyDimFadeGeneration = 0
   private let toasts: Toasts
@@ -556,7 +556,7 @@ final class RootView: NSView {
   /// solid frame (`AppState.forcesSolidFrame`).
   private func followMaxGlassBackdrop() {
     guard MaxGlass.mode == .own else { return }
-    // A selector observer: the notification centre drops it when the view goes.
+    // A selector observer: the notification center drops it when the view goes.
     NotificationCenter.default.addObserver(self, selector: #selector(maxGlassBackdropChanged), name: MaxGlassBackdrop.didChange,
                                            object: nil)
     maxGlassBackdropChanged()
@@ -564,8 +564,8 @@ final class RootView: NSView {
 
   /// The picture's view goes in once the root is in its window, on the next turn of the main loop, under everything
   /// (the stand-in desktops go over it). Made in `init`, it reached its window inside AppKit's `setContentView`, and
-  /// its first refresh made the window opaque with the system's window colour right there: AppKit then painted that
-  /// colour over the whole shell (measured 2026-11-15: every desktop-picture capture a plain white or dark-grey
+  /// its first refresh made the window opaque with the system's window color right there: AppKit then painted that
+  /// color over the whole shell (measured 2026-11-15: every desktop-picture capture a plain white or dark-grey
   /// window; `clearbg` and `seethrough` drew).
   private var maxGlassWallpaperPending = false
   private func installMaxGlassWallpaperSoon() {
@@ -591,8 +591,8 @@ final class RootView: NSView {
   }
 
   /// What the picture's view takes from the palette: the theme's frame fill, the stand-in under a
-  /// picture being drawn (opaque, the solid frame, never AppKit's grey), and whether the theme follows the Mac's look
-  /// (the other look's picture is glazed ahead in it). Watched on its own, so a Magic frame colour change touches only
+  /// picture being drawn (opaque, the solid frame, never AppKit's gray), and whether the theme follows the Mac's look
+  /// (the other look's picture is glazed ahead in it). Watched on its own, so a Magic frame color change touches only
   /// the picture's view.
   private struct MaxGlassTheme: Equatable {
     var fill: MaxGlassWallpaper.FrameFill
@@ -839,7 +839,7 @@ final class RootView: NSView {
     if !sidebarDivider.isHidden, let edge = geo.sidebarResizeEdge {
       sidebarDivider.place(edge: edge, gap: geo.sidebarResizeGap, onRight: geo.input.sidebarOnRight)
     }
-    // "Customize Buttons": the pages' shields and the panel, centred on the main card under the top bar.
+    // "Customize Buttons": the pages' shields and the panel, centered on the main card under the top bar.
     buttonEditor.frame = bounds
     buttonEditor.place(geo, sideLanded: sideLanded)
     // The HUD lays itself out in its own layout(): no nested layout inside Root's.
@@ -928,7 +928,7 @@ final class RootView: NSView {
     }
   }
 
-  /// The not-key dim: grey 0.37 at 12 %, not hit.
+  /// The not-key dim: gray 0.37 at 12 %, not hit.
   final class KeyDim: NSView {
     /// Its key changes and the ones that ran an opacity animation, every window's (UIRootAnimationScopeTests.swift's
     /// "the dim still fades").
@@ -1290,7 +1290,7 @@ final class RootView: NSView {
       self.needsLayout = true
     }))
     // PaletteInputs: RootView's `.onChange(of:)`s, which act on a changed value only. An observation fires on every write
-    // (a page re-measuring the same colours while it runs: Speedometer), and each palette update then laid the shell and
+    // (a page re-measuring the same colors while it runs: Speedometer), and each palette update then laid the shell and
     // its rows out again and committed them (a trace: 22 % more commits, each 3× as heavy). Value-compared: a
     // write of the same inputs (a load end clearing a clear accent, a favicon or focus written again) does nothing.
     observations.append(StateObservation(value: { PaletteWatch(app) }, changed: { _ in app.updatePalette() }))
@@ -1325,7 +1325,7 @@ final class RootView: NSView {
     observations.append(StateObservation(read: { _ = app.backend?.account.isSignedIn }, changed: { _ in
       guard app.enforcesAccountGate else { return }
       if app.isActiveWindow { app.commandSystem?.env.modals.dismiss() }
-      // The window's own cards (centred and corner), and what its shown pages ask (their pop-ups stay with
+      // The window's own cards (centered and corner), and what its shown pages ask (their pop-ups stay with
       // them: `PageCards`).
       app.cards.dismissAllInWindow()
       if app.requiresSignIn {
@@ -1382,7 +1382,7 @@ final class RootView: NSView {
     setupCard?.frame = bounds
     // The command modals stay over the setup (RootView shows them whenever signed in). The desktop picture (max glass)
     // stays under everything, the cards too, whether or not a welcome card shows: hidden here, it stayed hidden after
-    // sign-in and setup, and the frame showed the window's plain colour.
+    // sign-in and setup, and the frame showed the window's plain color.
     for view in subviews where view !== signInCard && view !== setupCard && view !== toastsView && view !== keyDim && view !== standInDesktop
       && view !== setupDesktop && view !== modalLayer && view !== themePicker && view !== hintOverlay && view !== extensionPopups
       && !isDesktopPicture(view) {

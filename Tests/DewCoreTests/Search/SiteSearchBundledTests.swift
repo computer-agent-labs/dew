@@ -201,7 +201,7 @@ final class SiteSearchBundledTests: XCTestCase {
     XCTAssertNotEqual(model.flatOptions.first?.title, "Search eBay")
   }
 
-  /// A shipped keyword with nothing to complete: Tab searches its site. With a grey completion from a row without a
+  /// A shipped keyword with nothing to complete: Tab searches its site. With a gray completion from a row without a
   /// search, Tab completes it instead ("ft" isn't the Financial Times while ftp.example.org completes).
   func testAShippedKeywordGivesWayToCompletion() async {
     let plain = makeModel()
@@ -239,7 +239,7 @@ final class SiteSearchBundledTests: XCTestCase {
     XCTAssertFalse(completing.handleTab(), "the field completes the address")
     XCTAssertNil(completing.siteSearch)
 
-    // The field's inline completion on Go to (written in, nothing grey after it) is an address to complete too.
+    // The field's inline completion on Go to (written in, nothing gray after it) is an address to complete too.
     let inline = makeModel()
     inline.searchText = "ft"
     inline.setAutocompleteSuggestion("ftp.example.org")

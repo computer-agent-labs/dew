@@ -283,7 +283,7 @@ public extension DewSnapshot {
     var used = Set<Int>()
     func distance(_ a: [Int], _ b: [Int]) -> Int? {
       guard a.count == 4, b.count == 4 else { return nil }
-      // The same box, give or take rounding: centres within a few pixels, sizes within a few too.
+      // The same box, give or take rounding: centers within a few pixels, sizes within a few too.
       let dx = abs((a[0] + a[2] / 2) - (b[0] + b[2] / 2)), dy = abs((a[1] + a[3] / 2) - (b[1] + b[3] / 2))
       let dw = abs(a[2] - b[2]), dh = abs(a[3] - b[3])
       let slack = 4 + max(a[2], a[3]) / 20

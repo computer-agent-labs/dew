@@ -288,7 +288,7 @@ extension UISuites {
 
     // A temporary workspace asked for is Quick, the one inbox for pages without a home: nothing is
     // made, and scripts that ask for one keep working. It switches as `workspaces go` does, without Lazy Search.
-    // A page shows a control before it takes clicks: openai.com's shop draws Add to cart greyed out until its cart has
+    // A page shows a control before it takes clicks: openai.com's shop draws Add to cart grayed out until its cart has
     // loaded, and a click then does nothing while dew says it clicked. A named target is pressed once it's actionable
     // (shown, on, on top, still), found again when the page replaces it, and refused with what stopped it; what Dew Agent's
     // gate judged is what's pressed.
@@ -1396,14 +1396,14 @@ extension UISuites {
                  "the sidebar's view is in its frame", "\(sidebarView) in \(sidebar)")
       ctx.expect(frames["modalCard"] == nil, "no modal")
 
-      // The command bar's card: centred, 26 % down, under the top bar.
+      // The command bar's card: centered, 26 % down, under the top bar.
       ctx.expectEqual(await dew("run", "lazySearch").status, 0, "dew run lazySearch")
       try await ctx.waitUntil("its card is in the layout", timeout: 3) { await layout()["modalCard"] != nil }
       frames = await layout()
       let card = try ctx.unwrap(frames["modalCard"] as? [String: Any], "the command bar's card")
       let width = min(822, Double(size.width))
       ctx.expectEqual(card["width"] as? Double, width, "its width")
-      ctx.expectEqual(card["x"] as? Double, (Double(size.width) - width) / 2, "centred")
+      ctx.expectEqual(card["x"] as? Double, (Double(size.width) - width) / 2, "centered")
       ctx.expectEqual(card["y"] as? Double, Double(size.height) * 0.26 + Double(topBar.maxY), "26 % down, under the top bar")
       ctx.expect(card["height"] == nil, "it sizes its own height")
       env.modals.dismiss()
@@ -2003,7 +2003,7 @@ extension UISuites {
                     "clippedpainter"]
       // Hidden the way pages hide closed menus (innerText never had them): not counted in the header, and kept in dew html.
       let ordinary = ["display", "visibility", "attribute", "listitem", "row"]
-      // What a person sees in ways that could pass for hidden: over a picture, a dark ::before, light grey, a button.
+      // What a person sees in ways that could pass for hidden: over a picture, a dark ::before, light gray, a button.
       let visible = ["Brewing better coffee", "fresh beans", "VISIBLE-overflow-first-line", "VISIBLE-quote", "VISIBLE-darkbox",
                      "VISIBLE-decorative", "VISIBLE-below-fold", "Pour over", "tick(s)", "VISIBLE-hero", "VISIBLE-caption",
                      "VISIBLE-overlay", "VISIBLE-eee", "VISIBLE-button question?", "VISIBLE-card title", "VISIBLE-fancy checkbox",

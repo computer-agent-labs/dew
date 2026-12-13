@@ -8,8 +8,8 @@ import DewEngine
 private final class Turns { var lines: [String] = []; var places: [String] = []; var last = "" }
 
 /// The find bar sits right under the page's toolbar band and reads as part of it. A page's top is sampled a few seconds
-/// after it shows, while the band already has its `theme-color`; the palette has no title-bar colour from that, so a bar
-/// on the palette's colours would come out in the frame's look (or the previous page's) until the sample. The
+/// after it shows, while the band already has its `theme-color`; the palette has no title-bar color from that, so a bar
+/// on the palette's colors would come out in the frame's look (or the previous page's) until the sample. The
 /// palette's state before a sample is set directly, so the test doesn't race the sample. Read from a
 /// window capture: the bar's fill, its field and its Done button.
 extension UISuites {
@@ -34,7 +34,7 @@ extension UISuites {
         try await ctx.clickRow(d, w, tabID)
         let browser = try await ctx.readyBrowser(d, w, tabID)
         let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
-        try await ctx.waitUntil("the band has the page's colour", timeout: 8) { tab.liveState.toolbarAppearance != nil }
+        try await ctx.waitUntil("the band has the page's color", timeout: 8) { tab.liveState.toolbarAppearance != nil }
         return (tab, browser)
       }
 
@@ -70,13 +70,13 @@ extension UISuites {
       let cream = try await open("/theme/cream.html")
       let creamTheme = PageColors(themeColor: RGBA(r: 1, g: 253 / 255, b: 246 / 255))
       try await withBar(cream.tab) {
-        // Fresh from a New Page: no colours held, the title bar follows the Mac.
+        // Fresh from a New Page: no colors held, the title bar follows the Mac.
         palette.apply(page: nil)
         palette.apply(page: creamTheme)
-        ctx.expect(palette.titleBarColorScheme == nil, "the palette has no title-bar colour before the sample")
+        ctx.expect(palette.titleBarColorScheme == nil, "the palette has no title-bar color before the sample")
         await ctx.sleep(0.3)
         try check("light page on a dark Mac before the sample", browser: cream.browser, light: true)
-        // From a dark page: its colours are held until this page's arrive.
+        // From a dark page: its colors are held until this page's arrive.
         palette.apply(page: PageColors(sampledTop: RGBA(r: 0.08, g: 0.09, b: 0.11)))
         palette.apply(page: creamTheme)
         ctx.expect(palette.titleBarColorScheme == .dark, "the palette holds the dark page's title bar before the sample")

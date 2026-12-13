@@ -11,7 +11,7 @@ import QuartzCore
 /// Opening (`WorkspaceDripGeometry`): the row is one liquid shape that pours out of the title icon's lifted circle on a
 /// thick neck, drips, then stretches left and right into the row; one CA shape layer is the whole material while it
 /// moves (its fill and the page rows' emboss shadow, from the one path, every frame from a display link); at rest the
-/// row's background is the page rows' own emboss (`Emboss`) on the row's colour (the frame's glass on a glass frame).
+/// row's background is the page rows' own emboss (`Emboss`) on the row's color (the frame's glass on a glass frame).
 /// Closing is the same drip backwards, 1.4 × quicker. Reduce Motion: fades only. Animations off: no motion.
 ///
 /// Its controller is `WorkspaceRowController`.
@@ -29,12 +29,12 @@ final class WorkspaceRowView: NSView {
   private let materialHost = RowLayerHost()
   /// The tiles' mask: the same path, set only once they show.
   private let maskLayer = StillShapeLayer()
-  /// The row at rest: the page rows' emboss on the row's colour (8 pt bleed for its shadow), shown only when still.
+  /// The row at rest: the page rows' emboss on the row's color (8 pt bleed for its shadow), shown only when still.
   private let restBackground = RestBackground()
   /// Under the material and the still background: the frame's own picture, cut to the row's shape as it moves and at
   /// rest (`MaxGlassFrameUnderlay`). The row lies over the page rows, and our clear glass over them would let their
   /// titles read through; the frame's picture under it hides them and reads as the frame, one sheet of glass. Where
-  /// the window has no picture (live glass), the moving material is the frame colour, opaque, and the still background
+  /// the window has no picture (live glass), the moving material is the frame color, opaque, and the still background
   /// live glass.
   private let frameUnderlay = MaxGlassFrameUnderlay()
   /// The material's emboss shadow, outside its shape only (as `Emboss` clips the still background's): drawn by the
@@ -84,16 +84,16 @@ final class WorkspaceRowView: NSView {
     /// On a glass frame: how much of `surface` fills the frame's glass (`Palette.frameGlassFillOpacity`); nil on a solid one.
     var glassOpacity: Double?
 
-    /// `WorkspaceRowPlacement`'s colours: the sidebar's (the frame colour).
+    /// `WorkspaceRowPlacement`'s colors: the sidebar's (the frame color).
     @MainActor static func current(_ app: AppState, dark: Bool) -> Colors {
       Colors(surface: panelTint(app.palette.background, dark: dark), highlight: .white, dark: dark,
              glassOpacity: app.palette.glassFrame ? app.palette.frameGlassFillOpacity(dark: dark) : nil)
     }
 
-    /// The row's tint: the sidebar's colour shifted, not made any more solid, so the row and the sidebar don't blend.
+    /// The row's tint: the sidebar's color shifted, not made any more solid, so the row and the sidebar don't blend.
     /// The same hue, saturation and glass fill opacity as the sidebar, its HSLuv lightness `panelShift` points deeper
     /// in light (never a white wash, which reads solid) and lifted in dark, so the row reads apart from the sidebar it
-    /// opens over. Light is a quarter softer than dark: 6 deeper there went a little grey.
+    /// opens over. Light is a quarter softer than dark: 6 deeper there went a little gray.
     static func panelShift(dark: Bool) -> Double { dark ? 6 : 4.5 }
 
     @MainActor static func panelTint(_ background: NSColor, dark: Bool) -> NSColor {
@@ -163,7 +163,7 @@ final class WorkspaceRowView: NSView {
 
   // MARK: Content
 
-  /// `WorkspaceRowHost.makeNSView`: the tiles, and the row's colours, which follow the sidebar's.
+  /// `WorkspaceRowHost.makeNSView`: the tiles, and the row's colors, which follow the sidebar's.
   func install(app: AppState, controller: WorkspaceRowController) {
     // The controller takes this view (`controller.view = row`) where the sidebar places it.
     self.controller = controller
@@ -225,13 +225,13 @@ final class WorkspaceRowView: NSView {
 
   private func applyColors() {
     let appearance = effectiveAppearance
-    // The sidebar's own look: its colour, and on a glass frame the frame's glass (`WorkspaceRowRestBackground`). The moving
-    // shape can't be glass: it's the colour at the glass's fill, which over the sidebar reads the same.
+    // The sidebar's own look: its color, and on a glass frame the frame's glass (`WorkspaceRowRestBackground`). The moving
+    // shape can't be glass: it's the color at the glass's fill, which over the sidebar reads the same.
     let solid = colors.surface.cgColor(in: appearance)
-    // Over the frame's picture, the glass's fill (the frame's look); without it, the frame colour, opaque: never the page
-    // rows through it. Over our flat colour (Reduce Transparency, unsupported glass) no picture lies under it, and its
-    // resting glass is the fill over the flat grey: the moving shape is that same colour, opaque, so opening and closing
-    // keep the colour.
+    // Over the frame's picture, the glass's fill (the frame's look); without it, the frame color, opaque: never the page
+    // rows through it. Over our flat color (Reduce Transparency, unsupported glass) no picture lies under it, and its
+    // resting glass is the fill over the flat gray: the moving shape is that same color, opaque, so opening and closing
+    // keep the color.
     // Over the picture the fill is drawn by the underlay inside the same cut (`MaxGlassFrameUnderlay.tint`): one edge
     // for both, no light rim round the moving shape in dark.
     CATransaction.begin()
@@ -262,7 +262,7 @@ final class WorkspaceRowView: NSView {
                         overFramePicture: MaxGlassFrameUnderlay.canShow(in: window))
   }
 
-  /// `top` at `alpha` over `base`, opaque, in sRGB (the resting glass's fill over the flat grey).
+  /// `top` at `alpha` over `base`, opaque, in sRGB (the resting glass's fill over the flat gray).
   static func over(_ top: CGColor, alpha: Double, on base: CGColor) -> CGColor? {
     guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
           let t = top.converted(to: srgb, intent: .defaultIntent, options: nil)?.components,
@@ -397,7 +397,7 @@ final class WorkspaceRowView: NSView {
     if scroll.contentView.bounds.minY > maxScroll { scroll(to: maxScroll) }
   }
 
-  /// The workspaces fade out where more rows are, above or below: a mask on the tiles, not a gradient in the row's colour
+  /// The workspaces fade out where more rows are, above or below: a mask on the tiles, not a gradient in the row's color
   /// (the row is glass on a glass frame, and its light runs on unbroken).
   private let fadeMask = StillGradientLayer()
 
@@ -636,7 +636,7 @@ final class WorkspaceRowView: NSView {
     guard Motion.designFactor != 1 else { return (1 / developer, closingSpeed / developer) }
     return (WorkspaceDripGeometry.duration / openLength / developer, WorkspaceDripGeometry.duration / closeLength / developer)
   }
-  /// The material never covers the title's glyph: a hole the size of the icon's bubble (which is the same colour) where
+  /// The material never covers the title's glyph: a hole the size of the icon's bubble (which is the same color) where
   /// the drop is born and goes back.
   private let materialMask = StillShapeLayer()
 
@@ -649,7 +649,7 @@ final class WorkspaceRowView: NSView {
                                  rowCornerRadius: Self.cornerRadius)
   }
 
-  /// The lifted circle's centre (the glyph's own), in the row's coordinates, read live from the title's native anchor.
+  /// The lifted circle's center (the glyph's own), in the row's coordinates, read live from the title's native anchor.
   private func dripSource() -> CGPoint? {
     guard let controller else { return nil }
     let glyph = controller.currentGlyphFrame()
@@ -793,7 +793,7 @@ final class WorkspaceRowView: NSView {
       setShape(path, mask: frame.contentAlpha > 0)
       content.layer?.opacity = Float(frame.contentAlpha)
       // The last moments, with the shape already the row's: the still background (the page rows' emboss and light, opaque,
-      // the same colour) is fully there under the moving one, which fades off it, so the light ramps in rather than popping
+      // the same color) is fully there under the moving one, which fades off it, so the light ramps in rather than popping
       // (and out first when closing). Never two half-clear layers: the pages under the row showed through them.
       restBackground.layer?.opacity = frame.lightAlpha > 0 ? 1 : 0
       setMaterialOpacity(Float(1 - frame.lightAlpha))
@@ -951,7 +951,7 @@ final class WorkspaceRowView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
   }
 
-  /// `WorkspaceRowRestBackground`: the row's colour (the frame's glass at its fill on a glass frame) with the page rows' own
+  /// `WorkspaceRowRestBackground`: the row's color (the frame's glass at its fill on a glass frame) with the page rows' own
   /// emboss, `bleed` inside its frame all round for the shadow. Never takes the pointer.
   final class RestBackground: NSView {
     private let fill = StillLayer()
@@ -1000,7 +1000,7 @@ final class WorkspaceRowView: NSView {
         // picture view hidden), live: glass on glass. Changes only when the window's backing does, never per frame.
         view.overDesktop = overFramePicture
         view.cornerRadius = WorkspaceRowView.cornerRadius
-        // `fill.opacity(glassOpacity)`: the colour at that alpha on one layer, not an opaque colour under a view's
+        // `fill.opacity(glassOpacity)`: the color at that alpha on one layer, not an opaque color under a view's
         // alpha (measured 19 Nov: under a view's alpha the dark row read (36,38,45) for the reference's (37,38,45),
         // the two composites rounding apart).
         glassFill.layer?.backgroundColor = color.opacity(glassOpacity).cgColor(in: appearance)

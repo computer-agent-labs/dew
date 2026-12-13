@@ -66,7 +66,7 @@ public struct ExtensionDefaultChoice: Identifiable, Equatable {
 public protocol ExtensionDefaultsProviding: AnyObject {
   var passwordManagerChoices: [ExtensionDefaultChoice] { get }
   var adBlockerChoices: [ExtensionDefaultChoice] { get }
-  /// Normalised id of the default password manager (`ExtensionDefaults.builtIn`, `.off` or an extension id).
+  /// Normalized id of the default password manager (`ExtensionDefaults.builtIn`, `.off` or an extension id).
   var currentPasswordManager: String { get }
   /// `ExtensionDefaults.builtIn` (Dew's, uBlock Origin Lite, not installed yet), `.off`, or an extension id (uBlock
   /// Origin Lite's once Dew installed it).

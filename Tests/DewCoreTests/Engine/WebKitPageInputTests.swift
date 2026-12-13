@@ -34,7 +34,7 @@ final class WebKitPageInputTests: XCTestCase {
     XCTAssertEqual(MouseSideButton(buttonNumber: 3), .back)
     XCTAssertEqual(MouseSideButton(buttonNumber: 4), .forward)
     for other in [0, 1, 2, 5] { XCTAssertNil(MouseSideButton(buttonNumber: other), "button \(other)") }
-    // WebKit's link activation: the pressed-buttons mask. A side button's link is cancelled; the middle button's opens.
+    // WebKit's link activation: the pressed-buttons mask. A side button's link is canceled; the middle button's opens.
     XCTAssertEqual(MouseSideButton(pressedButtons: 8), .back)
     XCTAssertEqual(MouseSideButton(pressedButtons: 16), .forward)
     XCTAssertEqual(MouseSideButton(pressedButtons: 1 | 16), .forward, "held with the left button")

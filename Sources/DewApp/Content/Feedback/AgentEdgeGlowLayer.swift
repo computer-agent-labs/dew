@@ -9,12 +9,12 @@ import QuartzCore
 /// The agent glow's look, a soft light, the same for both ways of
 /// drawing it (`AgentGlowLayerView`'s one layer, and the blurred band of `AgentEdgeGlow` it replaced).
 enum AgentGlowLook {
-  /// The band of colour inside the card's edge (`strokeBorder`: the card's shape inset by half of it, stroked), in points.
+  /// The band of color inside the card's edge (`strokeBorder`: the card's shape inset by half of it, stroked), in points.
   static let lineWidth: CGFloat = 18
   /// Its blur (Gaussian, SwiftUI's `blur(radius:)`), in points. What spreads past the card's edge is cut off (clipped to
   /// the card's shape).
   static let blurRadius: CGFloat = 14.5
-  /// The colour's opacity at the breath's start (brightest) and its dimmest.
+  /// The color's opacity at the breath's start (brightest) and its dimmest.
   static let brightOpacity: Double = 0.54
   static let dimOpacity: Double = 0.36
   /// Bright to dim, ease in-out, then back the same way: a whole breath is twice this.
@@ -79,7 +79,7 @@ final class AgentGlowLayerView: NSView {
     redrawIfNeeded()
   }
 
-  /// A colour that follows light / dark is drawn again in the new appearance.
+  /// A color that follows light / dark is drawn again in the new appearance.
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     redrawIfNeeded()
@@ -95,7 +95,7 @@ final class AgentGlowLayerView: NSView {
     if breathes { glow.add(Self.breath(), forKey: Self.breathKey) }
   }
 
-  /// The picture again when what it shows changed: colour, corner, scale, or (only along a side too short for the stretched
+  /// The picture again when what it shows changed: color, corner, scale, or (only along a side too short for the stretched
   /// picture, in whole points) size.
   private func redrawIfNeeded() {
     guard let colour, cornerRadius >= 0, bounds.width > 0, bounds.height > 0 else { return }
@@ -147,8 +147,8 @@ final class AgentGlowLayerView: NSView {
   }
 }
 
-/// The glow's picture: the band at the colour's full opacity (the layer's opacity is the breath), blurred, clipped to the
-/// card's shape. Drawn once per colour, corner, scale and size on the main thread (a few hundred pixels square), then
+/// The glow's picture: the band at the color's full opacity (the layer's opacity is the breath), blurred, clipped to the
+/// card's shape. Drawn once per color, corner, scale and size on the main thread (a few hundred pixels square), then
 /// kept: main and side glows, and the next command's, share it.
 @MainActor enum AgentGlowPicture {
   struct Key: Hashable {
@@ -179,13 +179,13 @@ final class AgentGlowLayerView: NSView {
   static func side(_ cornerRadius: CGFloat) -> CGFloat { 2 * margin(cornerRadius) + 1 }
 
   private static var cache: [Key: CGImage] = [:]
-  /// No colour management: the blur works on the pixels as drawn, as a Core Animation blur filter does.
+  /// No color management: the blur works on the pixels as drawn, as a Core Animation blur filter does.
   private static let context = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
 
   static func image(_ key: Key, colour: CGColor) -> CGImage? {
     if let hit = cache[key] { return hit }
-    // One 8-bit space for every colour (palette colours come in extended sRGB, which an 8-bit bitmap doesn't take): Display
-    // P3 holds every sRGB colour as it is.
+    // One 8-bit space for every color (palette colors come in extended sRGB, which an 8-bit bitmap doesn't take): Display
+    // P3 holds every sRGB color as it is.
     let space = CGColorSpace(name: CGColorSpace.displayP3)!
     guard let colour = colour.converted(to: space, intent: .defaultIntent, options: nil) else { return nil }
     let size = CGSize(width: key.width, height: key.height)
@@ -198,7 +198,7 @@ final class AgentGlowLayerView: NSView {
       return c
     }
 
-    // The band: SwiftUI's `strokeBorder` (the shape inset by half the line, stroked), at the colour's full opacity.
+    // The band: SwiftUI's `strokeBorder` (the shape inset by half the line, stroked), at the color's full opacity.
     guard let band = canvas() else { return nil }
     band.addPath(cardPath(rect, cornerRadius: key.cornerRadius, inset: AgentGlowLook.lineWidth / 2))
     band.setStrokeColor(colour)

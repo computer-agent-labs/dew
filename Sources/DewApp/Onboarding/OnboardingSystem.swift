@@ -5,7 +5,7 @@ import DewCore
 /// The setup after sign-in, in the sign-in's card: bring your things over from
 /// another browser, pick your apps (only when the import brought none), the look, the basics, the default browser and
 /// the welcome card. `SetupView` draws it; this holds where it is and drives what each page sets: the import (an inline
-/// `ImportFlow` run by `ImportSystem`), the favorites, the colour scheme, the search engine, the password manager and ad
+/// `ImportFlow` run by `ImportSystem`), the favorites, the color scheme, the search engine, the password manager and ad
 /// blocker, Dew Agent, the shortcut mode, the default browser and the Dock.
 @MainActor
 @Observable
@@ -717,7 +717,7 @@ final class OnboardingSystem {
   }
 
   /// Signing out (setup gives way to the sign-in card): a wait for a System Settings switch stops, so it can't go on by
-  /// itself after signing back in; the page then says it was cancelled, with Try again.
+  /// itself after signing back in; the page then says it was canceled, with Try again.
   ///
   /// Signed in from Sync's ask (`asksForAccount`): on to the next page at once, so the card comes back past Sync (a new
   /// account's name still comes first, on the sign-in card).
@@ -885,7 +885,7 @@ final class OnboardingSystem {
     set { env.context.colorScheme = newValue }
   }
 
-  /// The Custom theme's colours (the theme picker's; Settings' Edit theme changes the same).
+  /// The Custom theme's colors (the theme picker's; Settings' Edit theme changes the same).
   var customTheme: CustomTheme {
     get { env.context.customTheme }
     set { env.context.customTheme = newValue }

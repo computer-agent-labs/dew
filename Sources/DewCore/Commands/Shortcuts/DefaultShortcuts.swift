@@ -547,7 +547,7 @@ public enum DefaultShortcuts {
     return chromeOrdered(mapping)
   }()
 
-  /// Command line's key in both styles. Sites use ⌘K for their own command palettes, and many open it without cancelling
+  /// Command line's key in both styles. Sites use ⌘K for their own command palettes, and many open it without canceling
   /// the key (react-hotkeys-hook's default): Chromium then hands it back as unhandled, and Dew ran Command line over the
   /// site's palette after the page (`KeyEventPipeline.secondPassMatch`), also under "Always the website". Chrome has no
   /// ⌘K on the Mac, so the palette works there. Under "Always the website" Command line is on ⇧⌘K instead

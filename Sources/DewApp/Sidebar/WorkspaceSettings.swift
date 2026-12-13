@@ -350,7 +350,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     return items
   }
 
-  /// The field's text: kerned 0.1, in its font, in the label colour.
+  /// The field's text: kerned 0.1, in its font, in the label color.
   private func setField(_ value: String) {
     let font = field.font ?? DewType.font(15, weight: .medium)
     field.attributedStringValue = NSAttributedString(string: value, attributes: [.kern: 0.1, .font: font, .foregroundColor: NSColor.labelColor])
@@ -398,7 +398,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     workspace.liveState.editingAttribute = nil
   }
 
-  /// Esc: an unnamed workspace is cancelled only while nothing is in it but a fresh New Page (`BrowserActions.cancelNaming`):
+  /// Esc: an unnamed workspace is canceled only while nothing is in it but a fresh New Page (`BrowserActions.cancelNaming`):
   /// one holding pages (a new window's, named later) kept them.
   private func exitAction() {
     newTitle = workspace.title ?? ""
@@ -416,11 +416,11 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       && live.typedTitle.trimmingCharacters(in: .whitespaces).isEmpty && workspace.onlyContainsFreshNewPage
   }
 
-  /// The popover closed for a click outside it: a new workspace nothing was put in (`cancelsOnClickOutside`) is cancelled
+  /// The popover closed for a click outside it: a new workspace nothing was put in (`cancelsOnClickOutside`) is canceled
   /// as Esc cancels it, deleted, and the previous workspace comes back; the click does nothing else
   /// (`NewWorkspaceClickCancel`). Anything else just closes; a typed name is kept by `popoverClosed`. Called for a press
   /// in its browser window before AppKit's close (`NewWorkspaceClickCancel`), else by that close
-  /// (`WorkspaceSettingsPresenter.popoverWillClose`). True: cancelled. (`WorkspaceSettingsPopover.closedByClickOutside`.)
+  /// (`WorkspaceSettingsPresenter.popoverWillClose`). True: canceled. (`WorkspaceSettingsPopover.closedByClickOutside`.)
   @discardableResult
   static func closedByClickOutside(_ workspace: Workspace, app: AppState) -> Bool {
     let cancels = cancelsOnClickOutside(workspace)
@@ -437,7 +437,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   }
 
   /// Closing the popover keeps a typed name (Esc reverts it first).
-  /// A workspace the close cancelled (Esc or a click outside, never named) is gone by now, and its settings go with it:
+  /// A workspace the close canceled (Esc or a click outside, never named) is gone by now, and its settings go with it:
   /// the name field's tag goes as the close starts, not when the popover's fade ends (each showing builds a new view,
   /// so nothing reuses this one). Any other close keeps it through the fade, the content staying in its popover until
   /// it's out, with the keyboard: the settings counted as gone while their window still had the keyboard, and a click
@@ -460,7 +460,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     let scale = window?.backingScaleFactor ?? 2
     let h = RowSize.workspaceTitle
     var y: CGFloat = 15
-    // The icon button and the name. The button's colour (`.primary` at 8 % while the picker shows) is under the popover's
+    // The icon button and the name. The button's color (`.primary` at 8 % while the picker shows) is under the popover's
     // `.animationWrapper(.easeInOut(duration: 0.15), value: showsIconPicker)`: its fill eases with the swap.
     let fillForPicker = editing == .icon
     let fillMotion = iconFillForPicker != nil && iconFillForPicker != fillForPicker ? AnimationPolicy.app(.easeInOut(duration: 0.15)) : nil
@@ -504,7 +504,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     }
     // The profile's button: under the picker 0, else its own (50 % while Incognito is on, `isEnabledButton`).
     Self.fade(profileButton, to: showsPicker ? 0 : (profileButton.isEnabledButton ? 1 : 0.5), motion: fadeMotion)
-    // The editor is as wide as its scroll view (280 pt and a legacy scroll bar), centred over the 280 pt section.
+    // The editor is as wide as its scroll view (280 pt and a legacy scroll bar), centered over the 280 pt section.
     let scroller = IconPicker.legacyScrollerWidth
     picker?.frame = CGRect(x: 15 - 12 - scroller / 2, y: y - 12, width: Self.width - 30 + 24 + scroller, height: max(settingsHeight, 220) + 12)
     let ps = preferences.intrinsicContentSize
@@ -563,7 +563,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     }
   }
 
-  /// The profile's menu button (`ProfilePickerMenu`): its badge (16 pt: the initial on its colour), its name and ⇕ (9 pt
+  /// The profile's menu button (`ProfilePickerMenu`): its badge (16 pt: the initial on its color), its name and ⇕ (9 pt
   /// semibold, secondary), 7 × 3 pt in.
   final class ProfileButton: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
@@ -605,7 +605,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     /// measured: 102 pt for "Personal").
     ///
     /// Rounded up to a device pixel, not a whole point: at 2x "Personal" is half a point narrower than a whole point,
-    /// which put the badge and name 1-1.5 px left of the reference (macOS 27 at 2x: badge centre 437.4 px vs 438.9).
+    /// which put the badge and name 1-1.5 px left of the reference (macOS 27 at 2x: badge center 437.4 px vs 438.9).
     /// At 1x a pixel is a point.
     private var wordsWidth: CGFloat {
       let scale = window?.backingScaleFactor ?? 2
@@ -635,7 +635,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       needsLayout = true
     }
 
-    /// `ProfileColor.color`: the tag colour of the same name.
+    /// `ProfileColor.color`: the tag color of the same name.
     static func color(_ color: ProfileColor) -> NSColor {
       switch color {
       case .red: return .brandRed
@@ -658,7 +658,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       name.place(text: CGRect(x: badge.frame.maxX + 5, y: (bounds.height - ns.height) / 2, width: wordsWidth, height: ns.height))
       let slot = CGRect(x: badge.frame.maxX + 5 + wordsWidth + 5, y: 0, width: chevronWidth, height: bounds.height)
       if let chevronSymbol {
-        // Centred, on a pixel (`Rendered.origin`).
+        // Centered, on a pixel (`Rendered.origin`).
         chevron.frame = CGRect(origin: chevronSymbol.origin(centredIn: slot, scale: window?.backingScaleFactor ?? 2), size: chevronSymbol.size)
       } else {
         chevron.position = CGPoint(x: slot.midX, y: slot.midY)
@@ -681,7 +681,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     override func mouseExited(with event: NSEvent) { hovering = false; name.textColor = NSColor.labelColor.opacity(0.7); fadePieces() }
 
     /// `.buttonStyle(.basic)`: the label at 70 % (90 % hovered), each piece faded on its own: the badge, its letter
-    /// over it and the ⇕ each at that opacity, the name in its colour. With only the name faded, the ⇕ read 148 for the
+    /// over it and the ⇕ each at that opacity, the name in its color. With only the name faded, the ⇕ read 148 for the
     /// reference's 109 in dark; 0.7 of it is 110.
     private func fadePieces() {
       let a: Float = hovering ? 0.9 : 0.7
@@ -690,7 +690,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       badge.opacity = a
       chevron.opacity = a
       CATransaction.commit()
-      // The letter's opacity in its colour (a fade by alphaValue rounds a level apart).
+      // The letter's opacity in its color (a fade by alphaValue rounds a level apart).
       initial.textColor = letterColor.opacity(Double(a))
     }
     private var letterColor: NSColor = .white
@@ -756,7 +756,7 @@ final class WorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
       popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: app.layout.sidebarOnRight ? .minX : .maxX)
       app.layout.showingLeftPanelPopover = true
       // `popoverFill`: the theme's background at the frame's glass fill, over the popover's arrow too. Kept up with the
-      // palette: read once as it opened, it kept the colours from before the new page's picture had given the palette
+      // palette: read once as it opened, it kept the colors from before the new page's picture had given the palette
       // its own (the fill 1 level off in light, 2 in dark, in every capture of it).
       fillObservation?.cancel()
       fillObservation = nil
@@ -831,15 +831,15 @@ final class WorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
 
   /// AppKit closing it (a click outside, the transient close): told as it starts, not once its fade ends: during the
   /// press, before the window gets it, so the release on the title or ⋯ sees `closedAt` (with the fade the release came
-  /// first, and a new workspace's toggle cleared its attribute instead of cancelling it).
+  /// first, and a new workspace's toggle cleared its attribute instead of canceling it).
   func popoverWillClose(_ notification: Notification) {
     guard popover != nil else { return }
     let closed = settings
     settings = nil
     popover = nil
     app.layout.showingLeftPanelPopover = false
-    // Closed by a click outside: the attribute goes too, and a new workspace nothing was put in is cancelled, before its
-    // settings hear they closed (`popoverClosed`: a cancelled workspace's go with it).
+    // Closed by a click outside: the attribute goes too, and a new workspace nothing was put in is canceled, before its
+    // settings hear they closed (`popoverClosed`: a canceled workspace's go with it).
     if let workspace = closed?.workspace, workspace.liveState.editingAttribute != nil {
       onClosedByClick?()
       WorkspaceSettings.closedByClickOutside(workspace, app: app)

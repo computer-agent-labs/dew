@@ -25,7 +25,7 @@ enum BarButtons {
   }
 
   /// Whether a built-in's rule lets it show now, in either bar: downloads while there are some. Agents already has its
-  /// chat in the centre. Elsewhere Ask Dew also shows with AI off, to open Settings › AI.
+  /// chat in the center. Elsewhere Ask Dew also shows with AI off, to open Settings › AI.
   static func applies(_ b: ButtonLayout.BuiltIn, app: AppState) -> Bool {
     switch b {
     // In a narrow window the sidebar floats and its toggle cannot leave Focus.
@@ -196,7 +196,7 @@ struct ButtonFold: Identifiable {
     var seen = Set<Int>()
     for keep in stride(from: items.count, through: 0, by: -1) {
       let (shown, folded) = ButtonLayout.fold(items, keep: keep)
-      // A space folding with its neighbour gives the same variant twice.
+      // A space folding with its neighbor gives the same variant twice.
       guard seen.insert(folded.count).inserted else { continue }
       out.append(ButtonFold(shown: shown, folded: folded))
       if dewAgentWords, shown.contains(.builtIn(.dewAgent)) { out.append(ButtonFold(shown: shown, folded: folded, compactDewAgent: true)) }

@@ -5,19 +5,19 @@ import AppKit
 import DewCore
 
 /// Liquid Glass frame: the frame around the cards and the sidebar on it show what's behind
-/// the window through glass filled with the frame colour (85 % in a dark window, 65 % in a light one), on macOS 26 with
-/// no setting; the solid frame colour in full screen and on macOS 15 (`AppState.forcesSolidFrame` here).
+/// the window through glass filled with the frame color (85 % in a dark window, 65 % in a light one), on macOS 26 with
+/// no setting; the solid frame color in full screen and on macOS 15 (`AppState.forcesSolidFrame` here).
 /// Focus mode's frame and the mini-windows are glass on the solid frame too. Read from window captures with a fixed stand-in desktop
 /// under the glass (`StandInDesktopView`), so the result doesn't depend on the real desktop, and it works on a hidden
 /// desktop in background mode.
 extension UISuites {
   func addLiquidGlassTests(_ s: E2ESuite) {
     // Not "full screen" in the name: background mode skips those (`E2EBackground`).
-    s.test("liquid glass: the frame and the sidebar show what's behind the window, with no setting; the solid frame is the frame colour",
+    s.test("liquid glass: the frame and the sidebar show what's behind the window, with no setting; the solid frame is the frame color",
            requires: [.shellDriver, .captures, .foreground]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
-      if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
+      if MaxGlass.drawsFlat { try ctx.skip("our flat color shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
       if MaxGlass.increasesContrast { try ctx.skip("Increase Contrast veils the glass (B's look): the Increase Contrast test checks it") }
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -52,7 +52,7 @@ extension UISuites {
       await ctx.sleep(0.8)
       ctx.expect(app.palette.glassFrame, "the frame is glass on macOS 26, with no setting")
       // Max glass's desktop-picture glass (F, `--dew-glass-backdrop=wallpaper`, its default) never shows what's
-      // behind the window: its frame glass is clear over the desktop picture, blurred and coloured once, in a layer under
+      // behind the window: its frame glass is clear over the desktop picture, blurred and colored once, in a layer under
       // everything in the window (`MaxGlassWallpaperView`). An in-window stand-in would sit on that picture and show sharp
       // through the clear glass, so F's arm takes the stand-in away and checks what F promises instead: the frame shows the
       // glazed desktop picture laid under it (`desktopPicture` below). Apple's glass and live glass keep the stand-in check.
@@ -71,24 +71,24 @@ extension UISuites {
       let expected = E2ECapture.Pixel(r: Int(frameColour.r * 255), g: Int(frameColour.g * 255), b: Int(frameColour.b * 255))
 
       for ((label, on), (_, off)) in zip(glass, solid) {
-        // `dominant` is quantised to steps of 8: a flat colour is within 4 of it, never closer than that by design.
+        // `dominant` is quantised to steps of 8: a flat color is within 4 of it, never closer than that by design.
         let onVaries = on.fractionDiffering(fromDominant: 6), offVaries = off.fractionDiffering(fromDominant: 6)
         let changed = on.fractionDiffering(from: off, by: 6)
         ctx.log("\(label): glass \(on.dominant) (\(String(format: "%.0f", onVaries * 100))% off it), solid \(off.dominant), expected \(expected); \(String(format: "%.0f", changed * 100))% changed")
         // The stand-in desktop's vertical stripes show through the glass, blurred, across the bottom margin.
         if label == "bottom margin", desktopPicture == nil {
-          ctx.expect(onVaries > 0.2, "\(label): on glass, the stripes behind the window show through", String(format: "%.1f%% off the dominant colour", onVaries * 100))
+          ctx.expect(onVaries > 0.2, "\(label): on glass, the stripes behind the window show through", String(format: "%.1f%% off the dominant color", onVaries * 100))
         }
         // F: checked against the desktop picture under the strip (`expectDesktopPictureFrame`): a picture of about the frame's
-        // colour there would leave the glass frame looking solid, rightly.
+        // color there would leave the glass frame looking solid, rightly.
         if desktopPicture == nil {
           ctx.expect(changed > 0.5, "\(label): the glass frame isn't the solid frame", String(format: "%.1f%% of pixels changed", changed * 100))
         }
-        ctx.expect(offVaries < 0.02, "\(label): solid, the frame is one flat colour", String(format: "%.1f%% off", offVaries * 100))
+        ctx.expect(offVaries < 0.02, "\(label): solid, the frame is one flat color", String(format: "%.1f%% off", offVaries * 100))
         // The inactive-window dim (a background-mode run) darkens the whole window a little; under the card, the
         // levitation shadow is still about 2 % there (up to 6 levels).
         let shadow = label == "bottom margin" ? 6 : 0
-        ctx.expect(off.dominant.close(to: expected, tolerance: (app.isKeyWindow ? 10 : 32) + shadow), "\(label): solid, the frame is the frame colour",
+        ctx.expect(off.dominant.close(to: expected, tolerance: (app.isKeyWindow ? 10 : 32) + shadow), "\(label): solid, the frame is the frame color",
                    "frame \(off.dominant), palette \(expected)")
       }
       if let desktopPicture {
@@ -101,16 +101,16 @@ extension UISuites {
                  "left \(left), right \(right)")
     }
 
-    // The fill, measured: two page colours of the same appearance (Magic) change the glass margin by fill × the change
-    // of the frame colour, and the solid frame by all of it (both dimmed alike in an inactive window); the stand-in
-    // behind is the same, so it cancels out. The colours go in as the shown page's own (its live state), so the app's
-    // palette updates keep them. Magic rounds page colours to very dark or light ones, and under a dark system shows a
+    // The fill, measured: two page colors of the same appearance (Magic) change the glass margin by fill × the change
+    // of the frame color, and the solid frame by all of it (both dimmed alike in an inactive window); the stand-in
+    // behind is the same, so it cancels out. The colors go in as the shown page's own (its live state), so the app's
+    // palette updates keep them. Magic rounds page colors to very dark or light ones, and under a dark system shows a
     // light page as the (dark) static background, so the light pair runs with the palette told the system is light.
-    s.test("liquid glass: the frame colour fills 85 % of the glass in a dark window, 65 % in a light one (measured)",
+    s.test("liquid glass: the frame color fills 85 % of the glass in a dark window, 65 % in a light one (measured)",
            requires: [.shellDriver, .captures, .fixtures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
-      if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
+      if MaxGlass.drawsFlat { try ctx.skip("our flat color shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
       if MaxGlass.increasesContrast { try ctx.skip("Increase Contrast veils the glass (B's look): the Increase Contrast test checks it") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -127,12 +127,12 @@ extension UISuites {
       try await ctx.clickRow(d, w, t["page"])
       let browser = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
       let tab = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap { app.library.tab(withID: $0) }, "page")
-      // The page's own colours arrive after it shows (its top is measured once it has settled): wait for them, so they
-      // don't replace the colours set below.
+      // The page's own colors arrive after it shows (its top is measured once it has settled): wait for them, so they
+      // don't replace the colors set below.
       try await ctx.waitUntil("the page's own top measured", timeout: 8) { browser.state.topEdgeSampled }
       await ctx.sleep(0.5)
 
-      /// The bottom margin's mean colour (0–255) with `colour` as the page's colour.
+      /// The bottom margin's mean color (0–255) with `colour` as the page's color.
       @MainActor func margin(_ colour: String, solid: Bool, dark: Bool) async throws -> [Double] {
         app.forcesSolidFrame = solid
         let rgba = RGBA(hex: colour)
@@ -140,12 +140,12 @@ extension UISuites {
         tab.liveState.themeColor = rgba
         tab.liveState.pageBackgroundColor = rgba
         let name = "\(colour) \(solid ? "solid" : "glass")"
-        try await ctx.waitUntil("\(name): the palette has the page colour", timeout: 3) { app.palette.appliedPage?.sampledTop == rgba }
+        try await ctx.waitUntil("\(name): the palette has the page color", timeout: 3) { app.palette.appliedPage?.sampledTop == rgba }
         await ctx.sleep(0.6)
         ctx.expect(app.palette.glassFrame == !solid, "\(name): the frame is \(solid ? "solid" : "glass")")
         ctx.expect(w.effectiveAppearance.isDark == dark, "\(name): the window is \(dark ? "dark" : "light")")
         let image = try ctx.unwrap(ctx.capture(w, "liquid-glass-fill-\(colour)-\(solid ? "solid" : "glass")"), "\(name): window capture")
-        ctx.expect(app.palette.appliedPage?.sampledTop == rgba, "\(name): the palette has this page colour when captured")
+        ctx.expect(app.palette.appliedPage?.sampledTop == rgba, "\(name): the palette has this page color when captured")
         let width = w.frame.width, scale = CGFloat(image.width) / width
         let region = try ctx.unwrap(E2ERegion(image, NSRect(x: width * 0.4, y: 2, width: width * 0.55, height: 4), windowHeight: w.frame.height,
                                               scale: scale), "\(name): bottom margin")
@@ -160,7 +160,7 @@ extension UISuites {
         // Least squares over the three channels: glass change ≈ fill × solid change.
         let measured = zip(glassChange, solidChange).map { $0 * $1 }.reduce(0, +) / solidChange.map { $0 * $0 }.reduce(0, +)
         ctx.log("\(label): glass change \(glassChange.map { Int($0.rounded()) }), solid change \(solidChange.map { Int($0.rounded()) }), fill \(String(format: "%.2f", measured))")
-        ctx.expect(abs(measured - fill) <= 0.08, "\(label) window: the frame colour fills \(Int(fill * 100)) % of the glass",
+        ctx.expect(abs(measured - fill) <= 0.08, "\(label) window: the frame color fills \(Int(fill * 100)) % of the glass",
                    String(format: "measured %.2f", measured))
       }
     }
@@ -169,7 +169,7 @@ extension UISuites {
            requires: [.shellDriver, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
-      if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
+      if MaxGlass.drawsFlat { try ctx.skip("our flat color shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
       if MaxGlass.increasesContrast { try ctx.skip("Increase Contrast veils the glass (B's look): the Increase Contrast test checks it") }
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -195,14 +195,14 @@ extension UISuites {
                                             scale: scale), "bottom margin")
       let varies = margin.fractionDiffering(fromDominant: 6)
       ctx.log("focus mode, solid frame: bottom margin \(margin.dominant), \(String(format: "%.0f", varies * 100))% off it")
-      ctx.expect(varies > 0.2, "the stripes behind the window show through focus mode's frame", String(format: "%.1f%% off the dominant colour", varies * 100))
+      ctx.expect(varies > 0.2, "the stripes behind the window show through focus mode's frame", String(format: "%.1f%% off the dominant color", varies * 100))
     }
 
     s.test("liquid glass: a mini-window's background is glass, light or dark",
            requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
-      if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
+      if MaxGlass.drawsFlat { try ctx.skip("our flat color shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
       if MaxGlass.increasesContrast { try ctx.skip("Increase Contrast veils the glass (B's look): the Increase Contrast test checks it") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -237,7 +237,7 @@ extension UISuites {
         let varies = margin.fractionDiffering(fromDominant: 6)
         ctx.log("\(frame): mini-window bottom margin \(margin.dominant), \(String(format: "%.0f", varies * 100))% off it")
         ctx.expect(varies > 0.2, "\(frame): the stripes behind the mini-window show through its background",
-                   String(format: "%.1f%% off the dominant colour", varies * 100))
+                   String(format: "%.1f%% off the dominant color", varies * 100))
       }
     }
 
@@ -251,7 +251,7 @@ extension UISuites {
     s.test("liquid glass: a mini-window over a playing video lies on the desktop picture with no live backdrop, live again once it pauses",
            requires: [.shellDriver, .fixtures, .realEngine, .captures, .foreground]) { ctx in
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
-      if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here: no live glass to spare") }
+      if MaxGlass.drawsFlat { try ctx.skip("our flat color shows here: no live glass to spare") }
       if MaxGlassBackdrop.shared.backdrop != .wallpaper { try ctx.skip("the desktop-picture backdrop only") }
       if ProcessInfo.processInfo.environment[MiniWindowVideoGlass.optOutVariable] == "1" {
         try ctx.skip("\(MiniWindowVideoGlass.optOutVariable)=1: live glass kept (the A/B)")
@@ -379,7 +379,7 @@ extension UISuites {
 
     // Dew's glass is ours alone. No layer in the window runs Apple's glass filter (`glassBackground`, what
     // SwiftUI's `glassEffect` and AppKit's glass views put on their backdrop), and the frame draws ours: the desktop
-    // picture or our live backdrop, or, where ours can't draw, our flat colour (the next test).
+    // picture or our live backdrop, or, where ours can't draw, our flat color (the next test).
     s.test("liquid glass: every glass in Dew's window is ours, never Apple's", requires: [.shellDriver]) { ctx in
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       let (_, w) = try await ctx.shell()
@@ -394,7 +394,7 @@ extension UISuites {
       ctx.expect(ours.contains(shown.shows), "the frame shows our glass (\(ours.joined(separator: " or ")))", shown.shows)
     }
 
-    // Increase Contrast on our glass: the frame's glass is Dew's fill over the veil (the flat grey at 70 %) over the
+    // Increase Contrast on our glass: the frame's glass is Dew's fill over the veil (the flat gray at 70 %) over the
     // desktop picture, measured against that model and against the plain one (no veil), and never Apple's glass. Runs
     // only with Increase Contrast on: the real setting on a test Mac, or the lab's `DEW_GLASS_TEST=increasecontrast`.
     s.test("liquid glass: with Increase Contrast our glass is veiled, never Apple's",
@@ -402,7 +402,7 @@ extension UISuites {
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       if !MaxGlass.increasesContrast { try ctx.skip("Increase Contrast is off on this Mac") }
-      if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here: no glass to veil (the flat test covers it)") }
+      if MaxGlass.drawsFlat { try ctx.skip("our flat color shows here: no glass to veil (the flat test covers it)") }
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previousScheme = app.preferences.colorScheme
@@ -463,7 +463,7 @@ extension UISuites {
         errVeiled /= n; errPlain /= n; spread /= n
         ctx.log(String(format: "%@: fill %.2f, veil %.0f/%.0f/%.0f at %.2f; glass off the veiled model by %.1f levels, off the plain one by %.1f (the two models %.1f apart)",
                        name, fill, veilRGB[0], veilRGB[1], veilRGB[2], alpha, errVeiled, errPlain, spread))
-        guard spread >= 3 else { ctx.log("\(name): the picture is about the veil's colour here: the two looks can't be told apart"); continue }
+        guard spread >= 3 else { ctx.log("\(name): the picture is about the veil's color here: the two looks can't be told apart"); continue }
         ctx.expect(errVeiled < errPlain * 0.5 && errVeiled <= 6, "\(name): the frame's glass is veiled (Dew's fill over the veil over the picture)",
                    String(format: "off the veiled model %.1f, the plain %.1f", errVeiled, errPlain))
       }
@@ -471,7 +471,7 @@ extension UISuites {
 
     // Mission Control's blur over the pages (`MissionControlBlurLayer`): a glass surface of its own, over
     // the page card. It must be ours (no Apple's glass filter, no system material), and it must blur: a busy page under
-    // it loses most of its fine contrast, so it never lies clear over the content. Over our flat colour it's the grey.
+    // it loses most of its fine contrast, so it never lies clear over the content. Over our flat color it's the gray.
     s.test("liquid glass: Mission Control's blur over the page is our glass, and blurs the page (never Apple's, never clear)",
            requires: [.shellDriver, .captures, .fixtures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
@@ -510,7 +510,7 @@ extension UISuites {
         ctx.expect(ours > 0, "the blur draws our backdrop (DewMaxGlass)", "\(ours) of our backdrop layers in the window")
       }
       ctx.log(String(format: "fine contrast over the page: %.2f without the blur, %.2f with it (%@)", off, on,
-                     MaxGlass.drawsFlat ? "flat colour" : "our glass"))
+                     MaxGlass.drawsFlat ? "flat color" : "our glass"))
       ctx.expect(off > 2, "the page under it is busy (a fair test)", String(format: "%.2f", off))
       ctx.expect(on < off * 0.6, "with the blur on, the page's fine detail is mostly gone: not clear over the content",
                  String(format: "%.2f → %.2f", off, on))
@@ -521,16 +521,16 @@ extension UISuites {
     }
 
     // Where our glass can't draw (Reduce Transparency; a macOS without the private classes ours needs) every glass is our
-    // flat colour, never Apple's glass and never an empty window: the frame's fill over grey 0.17 (dark) or 0.93 (light),
+    // flat color, never Apple's glass and never an empty window: the frame's fill over gray 0.17 (dark) or 0.93 (light),
     // in an opaque window. The lab proves the unsupported case with `DEW_GLASS_TEST=unsupported` (the product reads no
     // switch) and Reduce Transparency with `DEW_GLASS_TEST=reducetransparency` (the shared test Mac's setting is left
     // alone); a Mac with Reduce Transparency on runs it in the product.
-    s.test("liquid glass: where ours can't draw, the frame is our flat colour, never Apple's glass",
+    s.test("liquid glass: where ours can't draw, the frame is our flat color, never Apple's glass",
            requires: [.shellDriver, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       if !MaxGlass.drawsFlat {
-        try ctx.skip("our glass draws on this Mac: the flat colour shows only with Reduce Transparency or an unsupported macOS (the lab: DEW_GLASS_TEST=unsupported)")
+        try ctx.skip("our glass draws on this Mac: the flat color shows only with Reduce Transparency or an unsupported macOS (the lab: DEW_GLASS_TEST=unsupported)")
       }
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -546,7 +546,7 @@ extension UISuites {
         let name = "\(scheme.title) (\(reason))"
         let shown = try ctx.unwrap(MaxGlassWallpaperView.shown[w.windowNumber], "\(name): what the frame shows")
         ctx.log("\(name): window \(w.windowNumber) backdrop=\(shown.shows) (\(shown.why))")
-        ctx.expect(shown.shows == "solid" && shown.why == reason, "\(name): the frame shows our flat colour", "\(shown.shows) (\(shown.why))")
+        ctx.expect(shown.shows == "solid" && shown.why == reason, "\(name): the frame shows our flat color", "\(shown.shows) (\(shown.why))")
         ctx.expect(w.isOpaque, "\(name): the window is opaque (never an empty, see-through window)")
         let apple = UISuites.appleGlassLayers(in: w)
         ctx.expect(apple.isEmpty, "\(name): no layer in the window runs Apple's glass", apple.prefix(3).joined(separator: "; "))
@@ -556,7 +556,7 @@ extension UISuites {
         let width = w.frame.width, scale = CGFloat(image.width) / width
         let margin = try ctx.unwrap(E2ERegion(image, NSRect(x: width * 0.4, y: 1, width: width * 0.55, height: 2), windowHeight: w.frame.height,
                                               scale: scale), "\(name): bottom margin")
-        // The frame's fill over the flat grey: fill × frame colour + (1 − fill) × grey, in sRGB.
+        // The frame's fill over the flat gray: fill × frame color + (1 − fill) × gray, in sRGB.
         let frame = app.palette.background.srgbRGBA(for: w.effectiveAppearance)
         let grey = NSColor(cgColor: MaxGlass.flatColour(dark: dark))?.usingColorSpace(.sRGB)
         let g = Double(grey?.redComponent ?? (dark ? 0.17 : 0.93))
@@ -564,11 +564,11 @@ extension UISuites {
         func mix(_ c: Double) -> Int { Int(((fill * c + (1 - fill) * g) * 255).rounded()) }
         let expected = E2ECapture.Pixel(r: mix(Double(frame.r)), g: mix(Double(frame.g)), b: mix(Double(frame.b)))
         let varies = margin.fractionDiffering(fromDominant: 6)
-        ctx.log("\(name): bottom margin \(margin.dominant) (\(String(format: "%.1f", varies * 100))% off it), expected \(expected) (fill \(fill) over grey \(String(format: "%.3f", g)))")
-        ctx.expect(varies < 0.02, "\(name): the frame is one flat colour", String(format: "%.1f%% off", varies * 100))
+        ctx.log("\(name): bottom margin \(margin.dominant) (\(String(format: "%.1f", varies * 100))% off it), expected \(expected) (fill \(fill) over gray \(String(format: "%.3f", g)))")
+        ctx.expect(varies < 0.02, "\(name): the frame is one flat color", String(format: "%.1f%% off", varies * 100))
         // An inactive window (a background-mode run) is dimmed a little; the card's levitation shadow is ~2 % there.
         ctx.expect(margin.dominant.close(to: expected, tolerance: (app.isKeyWindow ? 10 : 32) + 6),
-                   "\(name): the frame is its fill over our flat grey", "frame \(margin.dominant), expected \(expected)")
+                   "\(name): the frame is its fill over our flat gray", "frame \(margin.dominant), expected \(expected)")
       }
     }
   }
@@ -619,8 +619,8 @@ extension UISuites {
   /// F's promise for the frame: it shows the glazed desktop picture laid under it, not what's behind the window. Checked
   /// in-process, with no capture of the screen: the window's own proof line says `backdrop=wallpaper` (and the proof file
   /// has it when the run keeps one), the window is opaque, and each frame strip of the window capture moves away from the
-  /// solid frame colour towards the laid picture's colour under that strip (glass − solid ≈ k × (picture − solid), k the
-  /// share of the picture the theme's fill lets through). With the left and right margins over different colours of the
+  /// solid frame color towards the laid picture's color under that strip (glass − solid ≈ k × (picture − solid), k the
+  /// share of the picture the theme's fill lets through). With the left and right margins over different colors of the
   /// picture, the glass shows them different too.
   @MainActor static func expectDesktopPictureFrame(_ ctx: E2EContext, _ w: NSWindow, _ desktop: (view: MaxGlassWallpaperView, layer: CALayer),
                                                   strips: [(String, NSRect)], glass: [(String, E2ERegion)], solid: [(String, E2ERegion)]) throws {
@@ -653,8 +653,8 @@ extension UISuites {
     }
     let contrast = (pp / n).squareRoot()
     guard contrast >= 12 else {
-      // The picture is the frame's colour there: glass and solid look alike, rightly; nothing to tell them by.
-      ctx.log(String(format: "F: the desktop picture is within %.0f levels of the frame colour under the strips: not compared", contrast))
+      // The picture is the frame's color there: glass and solid look alike, rightly; nothing to tell them by.
+      ctx.log(String(format: "F: the desktop picture is within %.0f levels of the frame color under the strips: not compared", contrast))
       return
     }
     let k = gp / pp, cosine = gp / max((gg * pp).squareRoot(), 1e-9)
@@ -664,9 +664,9 @@ extension UISuites {
       for c in 0..<3 { let r = (g[c] - f[c]) - k * (p[c] - f[c]); residual += r * r }
     }
     residual = (residual / n).squareRoot()
-    let fit = String(format: "k %.2f, cos %.2f, residual %.1f levels, picture %.0f levels off the frame colour", k, cosine, residual, contrast)
+    let fit = String(format: "k %.2f, cos %.2f, residual %.1f levels, picture %.0f levels off the frame color", k, cosine, residual, contrast)
     ctx.log("F: \(fit)")
-    ctx.expect(cosine > 0.8 && k > 0.15 && k < 1.1, "F: the glass frame takes its colour from the desktop picture laid under it", fit)
+    ctx.expect(cosine > 0.8 && k > 0.15 && k < 1.1, "F: the glass frame takes its color from the desktop picture laid under it", fit)
     // Different parts of the picture under the left and right margins: the glass shows them different too.
     let leftPicture = picture[2], rightPicture = picture[1]
     let apart = zip(leftPicture, rightPicture).map { abs($0 - $1) }.max() ?? 0
@@ -702,8 +702,8 @@ extension E2ERegion {
 }
 
 extension UISuites {
-  /// Mean absolute difference between horizontally neighbouring pixels (luma, 0–255) in `rect` (window points, bottom-left
-  /// origin) of a window capture: high over text, low over a blur or a flat colour.
+  /// Mean absolute difference between horizontally neighboring pixels (luma, 0–255) in `rect` (window points, bottom-left
+  /// origin) of a window capture: high over text, low over a blur or a flat color.
   @MainActor static func fineContrast(_ image: CGImage, _ rect: NSRect, windowHeight: CGFloat, scale: CGFloat) -> Double? {
     let crop = CGRect(x: rect.minX * scale, y: (windowHeight - rect.maxY) * scale, width: rect.width * scale, height: rect.height * scale).integral
     guard let part = image.cropping(to: crop), part.width > 2, part.height > 0 else { return nil }

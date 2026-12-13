@@ -116,7 +116,7 @@ final class DevServerTests: XCTestCase {
     XCTAssertNil(LoginEnvironment.parse(Data("no markers".utf8)), "a profile that didn't finish")
 
     let server = LoginEnvironment.forServer(login: env, port: 5173)
-    XCTAssertEqual(server["FORCE_COLOR"], "1", "colours on, though output goes to a file")
+    XCTAssertEqual(server["FORCE_COLOR"], "1", "colors on, though output goes to a file")
     XCTAssertEqual(server["PORT"], "5173")
     XCTAssertEqual(LoginEnvironment.forServer(login: ["PORT": "4000"], port: 5173)["PORT"], "4000", "the profile's own PORT wins")
     XCTAssertNotNil(LoginEnvironment.forServer(login: nil, port: nil)["PATH"], "a plain PATH when the shell didn't answer")
@@ -130,7 +130,7 @@ final class DevServerTests: XCTestCase {
     log.append("building 10%\rbuilding 50%\r")
     log.append("building 100%\n")
     log.append("line one\r\nline two\n")
-    log.append("half of \u{1B}[3")   // a colour code cut between two reads
+    log.append("half of \u{1B}[3")   // a color code cut between two reads
     log.append("1mred\u{1B}[0m\n")
     log.append(Data([0x63, 0x61, 0x66, 0xC3]))   // "caf" and the first byte of "é"
     log.append(Data([0xA9, 0x0A]))
@@ -138,7 +138,7 @@ final class DevServerTests: XCTestCase {
     XCTAssertEqual(log.shownLines.map(AnsiText.plain),
                    ["  ➜  Local: http://localhost:5173/", "building 100%", "line one", "line two", "half of red", "café", "unfinished"])
     XCTAssertEqual(AnsiText.runs(log.lines[0]), [AnsiText.Run("  "), AnsiText.Run("➜", .init(colour: 2)), AnsiText.Run("  Local: http://localhost:5173/")],
-                   "colours kept; clearing the screen, the cursor and the window title left out")
+                   "colors kept; clearing the screen, the cursor and the window title left out")
     XCTAssertEqual(AnsiText.runs(log.lines[4]).last, AnsiText.Run("red", .init(colour: 1)))
 
     var long = DevServerLog()
@@ -200,7 +200,7 @@ final class DevServerTests: XCTestCase {
     // The group empties; its id is then taken by an unrelated process leading a group of its own.
     XCTAssertEqual(members(&sweep, []), [])
     XCTAssertFalse(sweep.on, "given up once none is left")
-    XCTAssertEqual(members(&sweep, [20]), [], "the new group's leader is never counted, so never signalled")
+    XCTAssertEqual(members(&sweep, [20]), [], "the new group's leader is never counted, so never signaled")
     // A group whose only member started after Stop began, not a child of a known one: nothing, and the sweep is off.
     var reused = DevServerProcess.GroupSweep(on: true, began: began)
     XCTAssertEqual(members(&reused, [20]), [])
@@ -288,7 +288,7 @@ final class DevServerTests: XCTestCase {
     errno = 0
     XCTAssertEqual(kill(pid, 0), -1, "no zombie left")
     XCTAssertEqual(errno, ESRCH)
-    // A reused pid leading a group of its own (an app launchd started) is never signalled: here, a live process
+    // A reused pid leading a group of its own (an app launchd started) is never signaled: here, a live process
     // passed with a start time that isn't its own.
     let bystander = Process()
     bystander.executableURL = URL(fileURLWithPath: "/usr/bin/perl")

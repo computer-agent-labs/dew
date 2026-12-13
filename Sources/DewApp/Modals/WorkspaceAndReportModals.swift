@@ -23,7 +23,7 @@ enum WorkspaceAndReportModals {
 
   /// Where the layer puts one of these (nil: its own rule), given the layer's bounds, the top bar's height and the modal's
   /// top (`ModalLayout.topOffset`, plus the top bar when it adds it): the archived workspaces and the reports at their own
-  /// width and height, centred; the send sheet in the room its window has (`ReportSheetRoom`).
+  /// width and height, centered; the send sheet in the room its window has (`ReportSheetRoom`).
   static func frame(for content: NSView, in bounds: CGRect, topBarHeight: CGFloat, top: CGFloat) -> CGRect? {
     if let sheet = content as? ReportSheet {
       return sheet.frame(in: bounds, topBarHeight: topBarHeight, top: top - topBarHeight)

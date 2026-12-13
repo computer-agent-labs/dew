@@ -308,7 +308,7 @@ static std::string StdString(NSString* s) {
   return s.length ? std::string(s.UTF8String) : std::string();
 }
 
-/// The expectation `prompt` fulfils (taken out), if any (dew::extprompts::FitOf); expired ones go.
+/// The expectation `prompt` fulfills (taken out), if any (dew::extprompts::FitOf); expired ones go.
 static DewExpectedChromePrompt* TakeExpectation(DewChromeExtensionPrompt* prompt) {
   NSMutableArray<DewExpectedChromePrompt*>* expected = ExpectedChromePrompts();
   const double now = NSProcessInfo.processInfo.systemUptime;

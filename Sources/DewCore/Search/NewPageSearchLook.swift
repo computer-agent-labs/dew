@@ -80,8 +80,8 @@ public enum NewPageSearchLook {
     public func fieldTop(in area: CGRect) -> CGFloat { (area.minY + area.height * top).rounded() - Self.pad + fieldPad }
 
     /// The well and the bar's frame in the search's `area` (the pane under its band) for a bar `barHeight` tall
-    /// (`LazySearch.fittingHeight`): the well centred at `fieldTop` (or `top`, the answer strip's room), the bar the rows'
-    /// width (`listWidth`) centred on it, so the rows reach past the field the same both sides.
+    /// (`LazySearch.fittingHeight`): the well centered at `fieldTop` (or `top`, the answer strip's room), the bar the rows'
+    /// width (`listWidth`) centered on it, so the rows reach past the field the same both sides.
     public func frames(in area: CGRect, barHeight: CGFloat, top: CGFloat? = nil) -> (well: CGRect, bar: CGRect) {
       let column = columnWidth(in: area.width)
       let well = wellWidth(column: column), list = listWidth(column: column, in: area.width)
@@ -125,20 +125,20 @@ public enum NewPageSearchLook {
 }
 
 /// The New Page's typing frost. While the New Page's own search has something typed (`LazySearchModel.frostsItsNewPage`)
-/// the whole picture takes the glass's own frost (the same blur, sigma 26.5) under a wash of the picture's own colour
+/// the whole picture takes the glass's own frost (the same blur, sigma 26.5) under a wash of the picture's own color
 /// (`NewPageSearchContrast.pictureWash`) at `washOpacity`; the cards melt into it: the same frosted page under each, the
-/// picture's colour lifted toward white over it (`liftShare`, `liftLevel`) so the glass sits a step lighter than the page
+/// picture's color lifted toward white over it (`liftShare`, `liftLevel`) so the glass sits a step lighter than the page
 /// and its whole outline reads, their tight drop shadow down to `shadowShare`, the rim light kept, and in light a very
 /// light soft shadow all round (`halo`). Faded in and out on slowSmooth, a 0.15 s crossfade under Reduce Motion
 /// (design rule M7). At rest (nothing typed) the picture is clear and the cards are the raised glass with their full
 /// emboss.
 public enum TypingFrost {
-  /// The frosted sheet's wash: how much of the picture's colour lies over the blur.
+  /// The frosted sheet's wash: how much of the picture's color lies over the blur.
   public static let washOpacity = 0.75
   /// In dark, the typing tint is solved over the frosted picture under the cards only, this far round them in points for
   /// the blur's reach (`NewPageSearchContrast.typingRegion`).
   public static let cardsReach: CGFloat = 24
-  /// The card's step over the frosted page while typing, in points of wash: the page shows `washOpacity` of the colour,
+  /// The card's step over the frosted page while typing, in points of wash: the page shows `washOpacity` of the color,
   /// a card `washOpacity + cardStep`. Light 10 points (the edges come from the halo too); dark none.
   public static func cardStep(dark: Bool) -> Double { dark ? 0 : 0.10 }
   /// The card's own tint level over the washed page that makes the step: 1 − (1 − washOpacity − cardStep) / (1 − washOpacity).
@@ -164,13 +164,13 @@ public enum TypingFrost {
   /// the paler page; none in dark.
   public static func halo(dark: Bool) -> Halo? { dark ? nil : Halo(opacity: 0.10, blur: 5, drop: 1.5) }
 
-  /// The lifted tint: the card's tint colour is the picture's colour with its HSLuv lightness moved this share of the way
-  /// toward white, so the glass is a step lighter than the frosted page (its outline reads where more of the same colour
+  /// The lifted tint: the card's tint color is the picture's color with its HSLuv lightness moved this share of the way
+  /// toward white, so the glass is a step lighter than the frosted page (its outline reads where more of the same color
   /// would change nothing).
   public static func liftShare(dark: Bool) -> Double { dark ? 0.24 : 0.50 }
   /// The lifted tint's lowest level over the frosted page (light: the card's step, 0.40).
   public static func liftLevel(dark: Bool) -> Double { dark ? 0.30 : cardTintOpacity(dark: false) }
-  /// The typing tint's colour from the picture's `wash`.
+  /// The typing tint's color from the picture's `wash`.
   public static func tintColor(_ wash: RGBA, dark: Bool) -> RGBA { NewPageSearchContrast.shifted(wash, dark: false, by: liftShare(dark: dark)) }
   /// The typing tint's lowest level.
   public static func tintFloor(dark: Bool) -> Double { max(cardTintOpacity(dark: dark), liftLevel(dark: dark)) }
@@ -182,8 +182,8 @@ public enum TypingFrost {
 ///
 /// The glass (never solid, frosted enough to read): the picture stays sharp, and under each card the New Page's own
 /// picture blurred by 28 (the frost the page renders off the main thread), over it a tint of the palette's background
-/// (in Magic the picture's own colour), at the lowest level where every ink passes, then the emboss. The tint keeps the
-/// background's colour; only where that can't pass at the contrast gate's level is its lightness moved toward white
+/// (in Magic the picture's own color), at the lowest level where every ink passes, then the emboss. The tint keeps the
+/// background's color; only where that can't pass at the contrast gate's level is its lightness moved toward white
 /// (light) or black (dark), the least that passes, and only past full white or black is the level raised.
 ///
 /// The highlighted row: the raised key (design rule G14) on that glass, one level up (design rule G13) and still glass:
@@ -191,9 +191,9 @@ public enum TypingFrost {
 /// → a card's 0.80 leaves (35 % → 20 %). Dark lifts the tint 10 levels, as the floating panel's row does.
 ///
 /// The typing frost (`TypingFrost`): at rest the glass is gated over the clear picture's blur (`tint`). While something
-/// is typed the card's base is the frosted page (the blur, the picture's colour at 75 % over it; pending: that wash
-/// over the sharp picture), and its tint is that colour lifted toward white (`typingTint`), raised only as far as
-/// design rule C10 asks; in dark it is solved over the picture under the cards only, and the grey ink is brighter there
+/// is typed the card's base is the frosted page (the blur, the picture's color at 75 % over it; pending: that wash
+/// over the sharp picture), and its tint is that color lifted toward white (`typingTint`), raised only as far as
+/// design rule C10 asks; in dark it is solved over the picture under the cards only, and the gray ink is brighter there
 /// (`typingSecondaryInk`).
 ///
 /// Rows use the secondary ink (design rule C9), tuned here to 64 % (design rule C11: the ink at the spot).
@@ -205,10 +205,10 @@ public enum NewPageSearchContrast {
   /// Secondary ink and the placeholder: design rule C9's primary at 62 %, tuned to 64 % at this spot (design rule C11:
   /// tune the ink, never the glass).
   public static let secondaryInk = 0.64
-  /// The grey ink in dark on the page's glass while typing: the lowest that lets the glass meet the frosted page by it on
+  /// The gray ink in dark on the page's glass while typing: the lowest that lets the glass meet the frosted page by it on
   /// D10 aurora, under the primary's 85 % so the two still read apart.
   public static let brighterSecondaryInk = 0.75
-  /// The grey ink (secondary text and the placeholder) on the page's glass while typing, in this appearance.
+  /// The gray ink (secondary text and the placeholder) on the page's glass while typing, in this appearance.
   public static func typingSecondaryInk(dark: Bool) -> Double { dark ? brighterSecondaryInk : secondaryInk }
   /// Primary ink: `labelColor`'s 85 % (the search's icon too, so icons hold 4.5:1 where 3:1 is asked).
   public static let primaryInk = 0.85
@@ -228,10 +228,10 @@ public enum NewPageSearchContrast {
   /// (`tint(pending:)`), raised further only where that can't pass.
   public static func pendingOpacity(dark: Bool) -> Double { dark ? 0.88 : 0.80 }
 
-  /// The ink colour: black in light, white in dark.
+  /// The ink color: black in light, white in dark.
   public static func ink(dark: Bool) -> RGBA { dark ? RGBA(r: 1, g: 1, b: 1) : RGBA(r: 0, g: 0, b: 0) }
 
-  /// The glass's tint: a colour and how much of it lies over the frost.
+  /// The glass's tint: a color and how much of it lies over the frost.
   public struct Tint: Equatable, Sendable {
     public var color: RGBA
     public var opacity: Double
@@ -256,7 +256,7 @@ public enum NewPageSearchContrast {
   nonisolated(unsafe) private static var kept: [Key: Tint] = [:]
 
   /// The glass's tint on `look` with the palette's `background` (opaque, as the window resolves it), in light or dark: the
-  /// lowest level from `floor` to `start` where every ink passes over the background's own colour; else that colour's
+  /// lowest level from `floor` to `start` where every ink passes over the background's own color; else that color's
   /// lightness moved the least toward white or black that passes at `start`; else full white or black at the lowest level
   /// up to `ceiling`. `pending`: the same over the sharp picture (`sharp`) while the blur is worked out, from
   /// `pendingOpacity`. Kept per picture, appearance and background (a few ms the first time).
@@ -269,10 +269,10 @@ public enum NewPageSearchContrast {
   }
 
   /// The card's tint while something is typed (`TypingFrost`), over the frosted page (`typingBase`) that the picture's
-  /// colour `wash` (`pictureWash`) makes: that colour lifted (`TypingFrost.tintColor`) at its floor when every ink passes;
+  /// color `wash` (`pictureWash`) makes: that color lifted (`TypingFrost.tintColor`) at its floor when every ink passes;
   /// else, as `tint` solves it, the lowest level of it up to `start` (pending: `pendingOpacity`), its lightness moved, or
   /// white or black raised up to `ceiling`. Readability first, never solid. In dark it is solved over the picture under
-  /// `cards` (their union in a `size` pane) with the brighter grey ink; in light, and without cards, over the whole picture.
+  /// `cards` (their union in a `size` pane) with the brighter gray ink; in light, and without cards, over the whole picture.
   public static func typingTint(on look: NewPageBackdrop.Look, wash: RGBA, dark: Bool, pending: Bool = false,
                                 size: CGSize = paneSize, cards: CGRect? = nil) -> Tint {
     let region = dark ? cards.map { typingRegion(cards: $0, in: size) } : nil
@@ -286,7 +286,7 @@ public enum NewPageSearchContrast {
     }
   }
 
-  /// What lies under a card while something is typed: the frosted page, the picture's colour at the typing frost's wash
+  /// What lies under a card while something is typed: the frosted page, the picture's color at the typing frost's wash
   /// over the glass's blur (pending: over the sharp picture), sampled over `region` of a `size` pane (nil: the whole
   /// picture's).
   public static func typingBase(_ look: NewPageBackdrop.Look, wash: RGBA, pending: Bool = false, size: CGSize = paneSize,
@@ -339,11 +339,11 @@ public enum NewPageSearchContrast {
     func ok(_ tint: Tint) -> Bool { bases.allSatisfy { passes(base: $0, tint: tint, dark: dark, secondary: secondary) } }
     let levels = stride(from: low, through: high + 0.0001, by: 0.02).map { min($0, high) }
     let opaque = RGBA(r: background.r, g: background.g, b: background.b)
-    // The background's own colour, at the lowest level that passes.
+    // The background's own color, at the lowest level that passes.
     for level in levels where ok(Tint(color: opaque, opacity: level)) {
       return Tint(color: opaque, opacity: level)
     }
-    // Its lightness moved the least that passes at the contrast gate's level, then that colour's lowest level.
+    // Its lightness moved the least that passes at the contrast gate's level, then that color's lowest level.
     let extreme = shifted(opaque, dark: dark, by: 1)
     if ok(Tint(color: extreme, opacity: high)) {
       var lo = 0.0, hi = 1.0
@@ -384,7 +384,7 @@ public enum NewPageSearchContrast {
     base.map { RGBA(r: wash.r, g: wash.g, b: wash.b).composited(over: $0, opacity: opacity) }
   }
 
-  /// The typing frost's colour for `look` in light or dark: the picture's own colour as the Magic palette takes it (its
+  /// The typing frost's color for `look` in light or dark: the picture's own color as the Magic palette takes it (its
   /// background for that picture), whatever the theme; the picture's average where that is pure white or black (never
   /// an accent, never white or black). Kept per picture and appearance.
   @MainActor public static func pictureWash(on look: NewPageBackdrop.Look, dark: Bool) -> RGBA {
@@ -411,7 +411,7 @@ public enum NewPageSearchContrast {
 
   // MARK: The model
 
-  /// The frost under the glass in the search's room (the pane, unit square, y down, of a `size` pane): one colour per
+  /// The frost under the glass in the search's room (the pane, unit square, y down, of a `size` pane): one color per
   /// sampled spot. The blur is taken as the mean of the picture over the blur's reach (±2 sigma, 53 pt each way): a
   /// Gaussian never goes past its sharpest local mean, so this is the safe side.
   public static func frost(_ look: NewPageBackdrop.Look, size: CGSize = paneSize, region: CGRect = wholePicture, samples: Int = 16) -> [RGBA] {
@@ -469,7 +469,7 @@ public enum NewPageSearchContrast {
 
   /// The search's inks' lowest contrast over the glass `surfaces`: primary text (and the icons), secondary text, the
   /// highlighted row's text on its raised key (`raisedSurfaces` of `face`), and the placeholder in the carved well, the
-  /// grey ones at `secondary` (brighter while typing in dark).
+  /// gray ones at `secondary` (brighter while typing in dark).
   public static func lowest(over surfaces: [RGBA], dark: Bool, face: RGBA, secondary: Double = secondaryInk)
     -> (primary: Double, secondary: Double, highlighted: Double, well: Double) {
     let ink = ink(dark: dark)

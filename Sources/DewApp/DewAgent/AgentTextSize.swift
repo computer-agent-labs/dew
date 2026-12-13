@@ -28,7 +28,7 @@ extension NSView {
 }
 
 extension NSTextField {
-  /// Its attributed words, all in one font, take `font()` again at each Text size (their colours, strike and paragraph
+  /// Its attributed words, all in one font, take `font()` again at each Text size (their colors, strike and paragraph
   /// style kept): for a label whose words carry attributes of their own (never `track`ed, which would flatten them).
   func agentRefontOnTextSize(_ font: @escaping @MainActor () -> NSFont) {
     DewType.observe(self) { [weak self] in

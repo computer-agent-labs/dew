@@ -297,7 +297,7 @@ enum LayerMotion {
     fade(ghost, animation: animation, gated: gated)
   }
 
-  /// `view`'s layer tree as drawn now, at its window's scale and in its window's colour space; nil off screen or empty.
+  /// `view`'s layer tree as drawn now, at its window's scale and in its window's color space; nil off screen or empty.
   private static func still(of view: NSView) -> CGImage? {
     guard let window = view.window, let layer = view.layer, view.bounds.width >= 1, view.bounds.height >= 1 else { return nil }
     let scale = window.backingScaleFactor
@@ -338,7 +338,7 @@ enum LayerMotion {
     CATransaction.commit()
   }
 
-  /// A property that can't add (a colour, a transform's scale): from where it shows now to `value`, replacing a motion
+  /// A property that can't add (a color, a transform's scale): from where it shows now to `value`, replacing a motion
   /// already running (it restarts from the shown value without its speed).
   static func replace(_ layer: CALayer, _ keyPath: String, to value: Any, animation: Animation?, gated: Bool = true) {
     // Unchanged: a motion under way goes on (a layout pass with nothing new removed it, or restarted it without its speed).

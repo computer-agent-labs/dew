@@ -114,7 +114,7 @@ extension UISuites {
       _ = await backend.currencyRates.refreshIfDue(force: true)
       try await E2EAnswerCredit.check(ctx, w, app: app, system: system, text: "20 usd in eur", name: "usd-eur",
                                       credit: "Converted with rates from the European Central Bank, ", link: nil)
-      // HMRC's month: its credit links OGL v3.0, as the licence asks.
+      // HMRC's month: its credit links OGL v3.0, as the license asks.
       try await E2EAnswerCredit.check(ctx, w, app: app, system: system, text: "1000 twd in usd", name: "twd-usd",
                                       credit: "Converted with rates from HMRC's monthly exchange rates",
                                       link: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/")
@@ -123,7 +123,7 @@ extension UISuites {
 
     // In front: the credit's link takes a click only in the key window, and a background run's Dew never has one (its
     // clicks reach the credit, the link never opens).
-    s.test("lazy search: the credit's licence link opens as a Dew page; the bar closes and the row isn't chosen",
+    s.test("lazy search: the credit's license link opens as a Dew page; the bar closes and the row isn't chosen",
            timeout: 60, requires: [.shellDriver, .commandDriver, .foreground]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -273,7 +273,7 @@ extension UISuites {
 /// The ⓘ on a conversion's answer: pressed, its
 /// credit opens above the answer (the ⓘ stays where it is), the bar stays open and nothing is copied; pressed again, it
 /// closes. Captured closed and open, in
-/// light and dark. `link`: the licence link the credit must carry (OGL's for HMRC), nil for none; its click is
+/// light and dark. `link`: the license link the credit must carry (OGL's for HMRC), nil for none; its click is
 /// `checkLink`'s, with Dew in front.
 @MainActor
 enum E2EAnswerCredit {
@@ -298,9 +298,9 @@ enum E2EAnswerCredit {
       let row = try ctx.unwrap(model.answerRow, "the answer row")
       ctx.expect(row.credit?.hasPrefix(credit) == true, "\(text): the credit names its source: \(row.credit ?? "")")
       if let link {
-        ctx.expectEqual(row.creditLinks.map(\.url.absoluteString), [link], "\(text): the licence's link in the credit")
+        ctx.expectEqual(row.creditLinks.map(\.url.absoluteString), [link], "\(text): the license's link in the credit")
       } else {
-        ctx.expect(row.creditLinks.isEmpty, "\(text): no link where no licence asks for one")
+        ctx.expect(row.creditLinks.isEmpty, "\(text): no link where no license asks for one")
       }
       try await ctx.waitUntil("\(text): the ⓘ on screen", timeout: 3) { E2EViewFrames.frame("lazySearch.answer.creditButton", in: w) != nil }
       ctx.expect(E2EViewFrames.frame("lazySearch.answer.credit", in: w) == nil, "\(text): the credit closed at first")
@@ -326,7 +326,7 @@ enum E2EAnswerCredit {
     }
   }
 
-  /// The credit's licence link, with Dew in front (`clickLink`): the bar opened on `text`, its answer's ⓘ on screen.
+  /// The credit's license link, with Dew in front (`clickLink`): the bar opened on `text`, its answer's ⓘ on screen.
   static func checkLink(_ ctx: E2EContext, _ w: NSWindow, app: AppState, system: CommandSystem, text: String,
                         link: String) async throws {
     system.env.modals.dismiss()
@@ -381,7 +381,7 @@ enum E2EAnswerCredit {
 
   }
 
-  /// The credit's licence link, clicked where it's drawn: it opens as a Dew page and the bar closes, and the row isn't
+  /// The credit's license link, clicked where it's drawn: it opens as a Dew page and the bar closes, and the row isn't
   /// chosen (nothing copied).
   static func clickLink(_ ctx: E2EContext, _ w: NSWindow, app: AppState, system: CommandSystem, text: String,
                         link: String) async throws {
@@ -403,7 +403,7 @@ enum E2EAnswerCredit {
     let point = try ctx.unwrap(linkPoint(row.credit ?? "", links: row.creditLinks, in: frame), "where the link is drawn")
     NSPasteboard.general.clearContents()
     await E2EInput.click(at: point, in: w)
-    try await ctx.waitUntil("\(text): the licence opens as a Dew page", timeout: 5) {
+    try await ctx.waitUntil("\(text): the license opens as a Dew page", timeout: 5) {
       app.library.allTabs.contains { $0.url?.absoluteString == link }
     }
     ctx.expect(system.currentLazySearchModel == nil, "\(text): the bar closed for the page")

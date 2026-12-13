@@ -24,7 +24,7 @@ final class RemoveBadge: NSView {
   private let frameID: String
   private let disc = StillShapeLayer()
   private let glyph = StillLayer()
-  /// The disc and the glyph, scaled about the badge's centre as it comes and goes (`.transition(.scale…)`).
+  /// The disc and the glyph, scaled about the badge's center as it comes and goes (`.transition(.scale…)`).
   let content = StillLayer()
 
   init(identifier: String, label: String = "Remove") {
@@ -134,7 +134,7 @@ final class ButtonDragSurface: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
     guard bounds.contains(local) else { return nil }
-    // The − badge's disc (13 pt, centred at 8, 8: its 14 pt frame at 1, 1) clicks as the −, not a drag.
+    // The − badge's disc (13 pt, centered at 8, 8: its 14 pt frame at 1, 1) clicks as the −, not a drag.
     if hypot(local.x - 8, local.y - 8) < 6.5 { return nil }
     return self
   }
@@ -409,7 +409,7 @@ final class EditableDecor {
                           animation: arriving ? nil : motion)
       generation += 1
       if arriving, let layer = badge.layer {
-        // `.transition(.scale.combined(with: .opacity))`: from nothing at its centre, and clear.
+        // `.transition(.scale.combined(with: .opacity))`: from nothing at its center, and clear.
         if motion != nil {
           LayerMotion.set(layer, "opacity", to: 0, animation: nil)
           LayerMotion.set(badge.content, "transform.scale", to: 0, animation: nil)
@@ -423,7 +423,7 @@ final class EditableDecor {
       // way to finish (it removed the − at once: the title pill's, as customizing ended).
       if badge.superview != nil, self.editing {
         if let motion {
-          // Customizing ended with the button still here: `.transition(.scale.combined(with: .opacity))` to its centre.
+          // Customizing ended with the button still here: `.transition(.scale.combined(with: .opacity))` to its center.
           // The button went (folded, or taken out): the − goes with it, on the button's own `.opacity`.
           fadeOutBadge(motion, scaled: visible)
         } else {
@@ -454,7 +454,7 @@ final class EditableDecor {
     return badge
   }
 
-  /// The − goes on `motion`: faded (and scaled to its centre, `scaled`), out of the tree once the motion has run, unless
+  /// The − goes on `motion`: faded (and scaled to its center, `scaled`), out of the tree once the motion has run, unless
   /// it came back first. Timed, not on the fade's completion: a decor dropped with its button (or a layer not drawn)
   /// left the − in the tree for good.
   private func fadeOutBadge(_ motion: Animation, scaled: Bool) {
@@ -479,7 +479,7 @@ final class EditableDecor {
 /// the sidebar's row): the first of `ButtonFold.variants` that fits, its "…" listing the rest (a popover, Dew's own,
 /// `ButtonOverflowList`). A built-in in its own place is drawn by the bar's own button for it (`home`); anything
 /// else as `TopBarItemButton` (a built-in moved here runs its command; one of the person's own; a space). The top bar
-/// spaces its buttons evenly (8 pt apart, with the Downloads hairline centred in the 8 pt gap; 2026-12-07) and keeps
+/// spaces its buttons evenly (8 pt apart, with the Downloads hairline centered in the 8 pt gap; 2026-12-07) and keeps
 /// the packed strip's 1 pt Downloads hairline; the sidebar's row has its buttons 5 pt apart. While customizing it's laid out as at rest, every button editable, a
 /// drop area even when empty (a button wide), with its dashed outline.
 @MainActor
@@ -1066,7 +1066,7 @@ final class ButtonCluster: NSView {
         for item in group {
           lay(item)
           if item == .builtIn(.downloads), g < groups.count - 1 {
-            // 1 pt hairline centred in the button gap without changing button pitch.
+            // 1 pt hairline centered in the button gap without changing button pitch.
             downloadsDivider.isHidden = false
             let dividerX = Pixel.round(x + (gap - 1) / 2, scale: scale)
             downloadsDivider.frame = CGRect(x: dividerX, y: 5, width: 1, height: height - 10)
@@ -1119,7 +1119,7 @@ final class ButtonCluster: NSView {
       taggedAnchors = anchors
     }
     placeHeld()
-    // While customizing: the outline inside the buttons' own frame (28 pt, centred in the row; at least a button tall
+    // While customizing: the outline inside the buttons' own frame (28 pt, centered in the row; at least a button tall
     // when empty), not the row's (that was 1 px over and under the reference: a capture).
     let outlineHeight = min(height, contentHeight > 0 ? contentHeight : Metrics.topBarButtonHeight)
     YourButtons.outline(outline, in: CGRect(x: 0, y: (height - outlineHeight) / 2, width: bounds.width, height: outlineHeight),

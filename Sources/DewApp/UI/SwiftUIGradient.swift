@@ -5,10 +5,10 @@ import QuartzCore
 /// A gradient fill drawn exactly as SwiftUI draws one (`GraphicsContext.fill(_:with: .linearGradient /
 /// .radialGradient)`), byte for byte. SwiftUI renders through RenderBox
 /// (`RBDrawingLayer`), whose gradient shader dithers each channel with a 32 × 32 noise tile anchored at the layer's own
-/// origin, from colours SwiftUI resolves to linear and back. Core Graphics and `CAGradientLayer` can't make the same
+/// origin, from colors SwiftUI resolves to linear and back. Core Graphics and `CAGradientLayer` can't make the same
 /// bytes (no dither, or Core Animation's own one anchored to the window, from other values), so this draws with
 /// RenderBox itself: an `RBLayer` (the class SwiftUI's drawing layer is built on) whose display list gets one `RBShape`
-/// filled by one `RBFill` gradient, the calls SwiftUI makes for the fill, with the stop colours turned the way SwiftUI
+/// filled by one `RBFill` gradient, the calls SwiftUI makes for the fill, with the stop colors turned the way SwiftUI
 /// turns them. Checked (19 Nov 2026) against SwiftUI's own drawing of every New Page look and a 9-stop Custom
 /// one at four sizes: 0 of 19.1M pixels differ.
 ///
@@ -17,7 +17,7 @@ import QuartzCore
 /// later macOS): callers then keep their own drawing. Not main-actor bound: RenderBox may ask a layer for its display
 /// list off the main thread.
 enum SwiftUIGradient {
-  /// A stop: where along the gradient (0...1) and its colour's sRGB components as SwiftUI gets them (`Color(rgba:)`).
+  /// A stop: where along the gradient (0...1) and its color's sRGB components as SwiftUI gets them (`Color(rgba:)`).
   struct Stop: Equatable, Sendable {
     var location: Double
     var r, g, b, a: Double
@@ -82,7 +82,7 @@ enum SwiftUIGradient {
     layer.setNeedsDisplay()
   }
 
-  // MARK: Colours, as SwiftUI hands them to RenderBox
+  // MARK: Colors, as SwiftUI hands them to RenderBox
 
   /// One component on its way from SwiftUI's `Color` to RenderBox: `Color.Resolved` keeps it linear (its sRGB → linear,
   /// in Float), and SwiftUI hands a gradient's stops to RenderBox through `RBColorFromLinear`. Both measured bit for bit

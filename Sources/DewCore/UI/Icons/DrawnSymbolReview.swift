@@ -3,7 +3,7 @@ import Foundation
 
 /// What a drawing still gets wrong as an SF Symbol, measured, in words the drawer acts on (`dew symbol draw`'s notes). A
 /// drawer tends to stop early and judge its own drawing kindly, so the notes say what was measured: the size beside SF
-/// Symbols, the centre, how many separate parts, and gaps that close at 16 points or at a heavier weight. Uses only
+/// Symbols, the center, how many separate parts, and gaps that close at 16 points or at a heavier weight. Uses only
 /// CoreGraphics.
 public enum DrawnSymbolReview {
   /// SF Symbols' longer side at regular, in the canvas's units: circle 99.6, square 89.9, magnifyingglass 96, star 110.
