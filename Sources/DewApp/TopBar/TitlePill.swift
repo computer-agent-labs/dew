@@ -666,8 +666,8 @@ final class TitlePill: NSView {
       } else if self.shown.editing != wasEditing {
         // Customizing starting or ending (`customizeButtons`' and `done`'s `withAppAnimation(.fastSnap)`): the buttons'
         // glyphs shrink or grow, the −s and the outline come and go, on that curve, whichever of the bar's observations
-        // hears it first.
-        self.layoutMotion = AnimationPolicy.app(animation ?? .fastSnap)
+        // hears it first. That curve already plays at the app's length (design rule M1: the factor applies once).
+        self.layoutMotion = AnimationPolicy.app.enabled ? animation ?? AnimationPolicy.app(.fastSnap) : nil
       } else {
         self.needsLayout = true
         return
@@ -2733,7 +2733,8 @@ final class NavButton: NSView {
     let crossfade = scale != edit.scale
     edit = (scale, shift)
     let transform = CATransform3DScale(CATransform3DMakeTranslation(shift, 0, 0), scale, scale, 1)
-    guard crossfade, let motion = animation.flatMap({ AnimationPolicy.app($0) }), let root = layer, !isHidden else {
+    // `animation` already plays at the app's length (the pill's layout motion): as given (design rule M1).
+    guard crossfade, let motion = AnimationPolicy.app.enabled ? animation : nil, let root = layer, !isHidden else {
       LayerMotion.replace(editLayer, "transform", to: NSValue(caTransform3D: transform), animation: crossfade ? nil : animation)
       if crossfade { LayerMotion.set(editLayer, "opacity", to: 1, animation: nil) }
       return

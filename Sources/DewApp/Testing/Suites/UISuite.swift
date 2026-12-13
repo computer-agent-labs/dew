@@ -2358,6 +2358,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The sidebar on the right, the left one's mirror image (UIRightSidebarTests.swift)
       addRightSidebarTests(s)
+
+      // MARK: The top bar's controls over the sidebar's column as it opens from closed (UITopBarOpenMotionTests.swift)
+      addTopBarOpenMotionTests(s)
       // MARK: The sidebar as a strip at the top (UITopStripTests.swift, UITopStripFoldersTests.swift)
       addTopStripTests(s)
       addTopStripFolderTests(s)

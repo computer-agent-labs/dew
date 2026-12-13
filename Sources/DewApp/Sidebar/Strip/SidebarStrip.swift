@@ -594,7 +594,7 @@ final class StripRow: NSView {
     for cluster in [buttons, barButtons] {
       cluster.onChange = { [weak self] motion in
         guard let self else { return }
-        self.layoutMotion = motion.flatMap { AnimationPolicy.app($0) }
+        self.layoutMotion = motion
         self.needsLayout = true
         self.layoutSubtreeIfNeeded()
         self.layoutMotion = nil

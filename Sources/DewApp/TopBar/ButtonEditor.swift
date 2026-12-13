@@ -37,7 +37,8 @@ final class ButtonEditorLayer: NSView {
       self.editing = self.app.buttonEditing.isEditing
       // The pages under the shield take no hover either (RootView's `.onChange(of: isEditing)`).
       self.app.updateMouseShield()
-      self.panelMotion = animation ?? .fastSnap
+      // The change's curve already plays at the app's length; a change made outside one takes fastSnap at it, once.
+      self.panelMotion = animation ?? AnimationPolicy.app(.fastSnap)
       self.needsLayout = true
     })
     dragObservation = StateObservation(value: { [weak app] in app?.buttonEditing.drag }, changed: { [weak self] _ in
@@ -71,7 +72,7 @@ final class ButtonEditorLayer: NSView {
     super.layout()
     preview.frame = bounds
     guard let geometry else { return }
-    let motion = panelMotion.flatMap { AnimationPolicy.app($0) }
+    let motion = AnimationPolicy.app.enabled ? panelMotion : nil
     panelMotion = nil
     for (shield, shown) in [(mainShield, editing), (sideShield, editing && geometry.sideHole != nil)] {
       let arriving = shown && shield.isHidden

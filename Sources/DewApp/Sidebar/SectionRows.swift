@@ -192,7 +192,8 @@ final class SectionLabel: NSView {
     // the new, on the change's own curve (above); at once without one, or for a change the label wasn't laid out for while in a
     // window.
     let scale = window?.backingScaleFactor ?? 2
-    let motion = window == nil ? nil : changeMotion.flatMap { AnimationPolicy.app($0) }
+    // The change's own curve already plays at the app's length (design rule M1: the factor applies once).
+    let motion = window == nil || !AnimationPolicy.app.enabled ? nil : changeMotion
     changeMotion = nil
     if focused || glyph.contents == nil,
        let image = SymbolImages.image(symbol, pointSize: RowSize.symbol(12), weight: .semibold, color: color, appearance: appearance,

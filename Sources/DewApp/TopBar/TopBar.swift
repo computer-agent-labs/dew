@@ -289,10 +289,10 @@ final class TopBar: NSView {
   }
 
   /// "Your buttons" changed what a place shows: the bar laid out again at once, its buttons gliding on `motion` (the
-  /// layout's `.animationWrapper(.fastSnap, value: buttonLayout)`).
+  /// layout's `.animationWrapper(.fastSnap, value: buttonLayout)`, already at the app's length).
   private func relayout(_ motion: Animation?) {
     let was = layoutMotion
-    layoutMotion = motion.flatMap { AnimationPolicy.app($0) }
+    layoutMotion = motion
     needsLayout = true
     layoutSubtreeIfNeeded()
     layoutMotion = was
@@ -534,6 +534,8 @@ final class TopBar: NSView {
 
   /// The curve the next layout's moves run on (the shell's change), nil otherwise.
   private var layoutMotion: Animation?
+  /// The sidebar on screen (docked or the floating panel) in the geometry last laid out.
+  private var laidSidebarVisible = false
   /// Full screen as last laid out: a change moves the bar's insides on fastSnap.
   private var laidFullScreen = false
 
@@ -1159,6 +1161,7 @@ final class TopBar: NSView {
   override func layout() {
     super.layout()
     guard let geometry else { return }
+    defer { laidSidebarVisible = geometry.input.sidebarVisible }
     let s = shown
     let t = tints
     let rowTop = Self.rowTop(geometry)
@@ -1186,6 +1189,15 @@ final class TopBar: NSView {
     let inline = onRight && (rightColumnWidth == nil || heldUnderPanel)
     let home: ButtonsHome = !onRight ? .left : inline ? .inline : .sidebar
     let buttonsSlideHome = buttonsHome == .inline && home == .sidebar
+    // The right column's segment comes in with the docked sidebar. Opened from off screen with its buttons nowhere in
+    // sight (the top bar hidden, as in Focus), it slides in from past the window's edge with the sidebar, its controls at
+    // their places in it: the left segment's `.slide`, mirrored. Its buttons on screen on the page's row glide over and it
+    // shows at once; so it does coming back while it fades out, or from the floating panel.
+    let rightShows = geometry.showsTopBarSidebarSegment && rightColumnWidth != nil && !heldUnderPanel
+    let rightSlidesIn = rightShows && motion != nil && !laidSidebarVisible && sidebarSegment.isHidden
+      && !(buttonsHome == .inline && mainSegment.isLive)
+    // The column's segment arriving: what's laid out in it goes to its place at once, only the segment moving in.
+    let columnArriving = onRight ? rightSlidesIn : leftArriving
     if home != buttonsHome { fadeSidebarButtons(motion) { moveSidebarButtons(to: home) } }
     sidebarToggle.setAccessibilityLabel(s.toggleTitle)
     sidebarToggle.symbol = s.toggleSymbol
@@ -1288,6 +1300,7 @@ final class TopBar: NSView {
     // Only reserve room for the stoplights when they are in this header.
     let actionGap = Self.actionGap(geometry.input.sidebarWidth) - ((Self.topBarButtonGap - 2) * crowded).rounded()
     sidebarSegment.frame = bounds
+    layoutMotion = columnArriving ? nil : motion
     if buttonsHome == .sidebar, let width = rightColumnWidth {
       let colMinX = bounds.width - width
       put(sidebarChrome, CGRect(x: colMinX, y: 0, width: width, height: bounds.height))
@@ -1331,8 +1344,14 @@ final class TopBar: NSView {
         : (sidebarRow.isHidden ? width - Metrics.appMargin : sidebarRow.frame.minX - actionGap)
       Self.placePageActions(rightCluster, start: start, end: end, width: width, rowTop: rowTop, visible: showsMain, put: put)
     }
-    sidebarFade.show(sidebarSegment, geometry.showsTopBarSidebarSegment && rightColumnWidth != nil && !heldUnderPanel,
-                     animation: buttonsSlideHome ? nil : motion)
+    layoutMotion = motion
+    sidebarFade.show(sidebarSegment, rightShows, animation: buttonsSlideHome || rightSlidesIn ? nil : motion)
+    if rightSlidesIn, let layer = sidebarSegment.layer {
+      // As far as the sidebar comes (`Sidebar.place`'s hidden place, past the edge with its shadow), on its curve.
+      let slide = geometry.input.windowSize.width + Sidebar.shadowReach - geometry.dockedSidebarColumn.minX
+      LayerMotion.set(layer, "sublayerTransform.translation.x", to: slide, animation: nil)
+      LayerMotion.set(layer, "sublayerTransform.translation.x", to: 0, animation: motion)
+    }
     lights.zoomActive = (dockLightsInRightSidebar ? sidebarFade.isShown(sidebarSegment) : leftSegment.isLive && !geometry.topBarStoplightsInStrip) && !s.fullScreen
     // The page's row and the right-hand buttons: wiped from the top as they come and go (`TopBarWipe`). Leaving, they keep
     // their last layout under the wipe.
@@ -1756,7 +1775,9 @@ final class TopBarSegment: NSView {
     isShown = shown
     generation += 1
     let current = generation
-    let motion = motion.flatMap { AnimationPolicy.app($0) }
+    // The shell's motion already plays at the app's length (`withAppAnimation`, `AnimationPolicy.app`): as given, as the
+    // sidebar it comes with takes it (design rule M1: the factor applies once).
+    let motion = AnimationPolicy.app.enabled ? motion : nil
     if shown {
       // Turned back while leaving: from where it shows now (the additive motions sum), not from the away state at once.
       let leaving = !isHidden

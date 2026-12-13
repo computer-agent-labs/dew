@@ -104,7 +104,7 @@ final class PanelHeader: NSView {
     // The row's buttons glide to a new layout (a drop changes it outside `withAnimation`, `ButtonEditing.dragEnded`).
     row.onChange = { [weak self] motion in
       guard let self else { return }
-      self.layoutMotion = motion.flatMap { AnimationPolicy.app($0) }
+      self.layoutMotion = motion
       self.needsLayout = true
       self.layoutSubtreeIfNeeded()
       self.layoutMotion = nil

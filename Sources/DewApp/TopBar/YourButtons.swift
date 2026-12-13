@@ -566,7 +566,8 @@ final class ButtonCluster: NSView {
   var layoutMotion: Animation?
   /// Where drops land in this place (`setBarProbe`): itself, or the owner's (the sidebar's whole row, the toggle with it).
   weak var barProbe: NSView?
-  /// The layout changed what the cluster shows: the owner lays the bar out again, under `motion`.
+  /// The layout changed what the cluster shows: the owner lays the bar out again, under `motion` (already at the app's
+  /// length: as given).
   var onChange: ((Animation?) -> Void)?
   /// A tooltip shows only while this says so (the segment it's in is live).
   var tipsShowWhen: (() -> Bool)?
@@ -697,8 +698,11 @@ final class ButtonCluster: NSView {
     state = read()
     observation?.resync()
     guard state != old else { return }
-    let motion = animation ?? (state.layout != old.layout || state.editing != old.editing ? .fastSnap : nil)
-    rebuild(motion: motion.flatMap { AnimationPolicy.app($0) })
+    // The change's own curve already plays at the app's length (`withAppAnimation`); a new layout's fastSnap is put there
+    // here, once, and the owner's layout takes the motion as given (design rule M1: the factor applies once).
+    let motion = AnimationPolicy.app.enabled
+      ? animation ?? (state.layout != old.layout || state.editing != old.editing ? AnimationPolicy.app(.fastSnap) : nil) : nil
+    rebuild(motion: motion)
     needsLayout = true
     if notify { onChange?(motion) }
   }

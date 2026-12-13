@@ -134,7 +134,8 @@ final class WorkspaceSwitcherHUD: NSView {
     }
     // `.transition(.offset(x: -50).combined(with: .opacity))` under `.animationWrapper(.interactiveSpring(response: 0.2))`;
     // added or removed by the sidebar alone, the default opacity transition on its change's curve.
-    let motion = bySidebar ? shellMotion.flatMap { AnimationPolicy.app($0) } : AnimationPolicy.app(.interactiveSpring(response: 0.2))
+    // The shell's curve already plays at the app's length (design rule M1: the factor applies once).
+    let motion = bySidebar ? (AnimationPolicy.app.enabled ? shellMotion : nil) : AnimationPolicy.app(.interactiveSpring(response: 0.2))
     let shift: CGFloat = bySidebar ? 0 : state.onRight ? 50 : -50
     if visible {
       let coming = panel.isHidden

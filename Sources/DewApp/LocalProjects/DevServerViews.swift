@@ -354,13 +354,14 @@ final class DevServerDrawerLayer: NSView {
     return Shown(runID: run.id, phase: run.phase, starting: starting)
   }
 
+  /// `animation`: the change's own curve, already at the app's length (design rule M1: the factor applies once).
   private func apply(_ animation: Animation?) {
     let shown = read()
     guard let tab, shown.runID != nil, let run = app.localProjects.serverRun(for: tab.url) else {
       if let drawer {
         // Out on `.move(edge: .bottom).combined(with: .opacity)`.
         self.drawer = nil
-        let motion = AnimationPolicy.app(animation ?? .fastSnap)
+        let motion = AnimationPolicy.app.enabled ? animation ?? AnimationPolicy.app(.fastSnap) : nil
         LayerMotion.set(drawer, frame: drawer.frame.offsetBy(dx: 0, dy: drawer.frame.height), animation: motion)
         if let layer = drawer.layer { LayerMotion.set(layer, "opacity", to: 0, animation: motion) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { drawer.removeFromSuperview() }
@@ -380,7 +381,7 @@ final class DevServerDrawerLayer: NSView {
     let target = drawerFrame()
     LayerMotion.set(made, frame: target.offsetBy(dx: 0, dy: target.height), animation: nil)
     made.layer?.opacity = 0
-    let motion = AnimationPolicy.app(animation ?? .fastSnap)
+    let motion = AnimationPolicy.app.enabled ? animation ?? AnimationPolicy.app(.fastSnap) : nil
     LayerMotion.set(made, frame: target, animation: motion)
     if let layer = made.layer { LayerMotion.set(layer, "opacity", to: 1, animation: motion) }
   }
