@@ -2213,6 +2213,8 @@ final class UISuites: E2ESuiteProvider {
       addDrawnSymbolsTests(s)
       // The pinned extensions in the title pill, Ask Dew by Lazy Search (UITopBarExtensionsTests.swift)
       addTopBarExtensionsTests(s)
+      // The pages' rows cut at their cards' edges as a side page slides in and out (UITopBarPageCutTests.swift)
+      addTopBarPageCutTests(s)
       // An extension's Activate the extension key toggles its popup (UIExtensionActionKeyTests.swift)
       addExtensionActionKeyTests(s)
 

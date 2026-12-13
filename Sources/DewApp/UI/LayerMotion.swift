@@ -215,6 +215,25 @@ enum LayerMotion {
     layer.add(motion, forKey: "dew.path")
   }
 
+  /// Runs `done` once `animation` has played out on `layer`'s clock: a motion of nothing on its curve, in a transaction of
+  /// its own. A timer runs on the wall clock, which developer mode's Slow motion doesn't slow (it slows the window's
+  /// layers), so a timer of the motion's length ended a slowed motion early. With nothing to run (no animation, or
+  /// animations off while `gated`), at once.
+  static func after(_ animation: Animation?, on layer: CALayer, gated: Bool = true, _ done: @escaping @MainActor () -> Void) {
+    guard let animation = runs(animation, gated: gated) else { return done() }
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { MainActor.assumeIsolated { done() } }
+    let hold = animation.caAnimation(keyPath: "opacity", in: layer)
+    if let basic = hold as? CABasicAnimation {
+      basic.isAdditive = true
+      basic.fromValue = 0
+      basic.toValue = 0
+    }
+    serial &+= 1
+    layer.add(hold, forKey: "hold.\(serial)")
+    CATransaction.commit()
+  }
+
   /// A scalar property (opacity, corner radius…), additive like frames.
   static func set(_ layer: CALayer, _ keyPath: String, to value: CGFloat, animation: Animation?, gated: Bool = true) {
     let old = (layer.value(forKeyPath: keyPath) as? CGFloat) ?? value

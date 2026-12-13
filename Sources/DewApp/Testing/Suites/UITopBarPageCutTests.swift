@@ -1,0 +1,341 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+import QuartzCore
+
+/// The pages' rows in the top bar as a side page slides in and out: each row draws only inside its own page's card, its
+/// cut is that card's edge on every frame, and the pinned extensions, resting at the same place in either row, never
+/// move. Read frame by frame under the window's held animation clock (`captureMotion`): each card's edge (the main
+/// card's layer, the side card's host translation) and each row's cut (its pill's mask, or its whole pill) as drawn.
+/// The frames go to `artifacts/topbar-page-cut/<case>/`, the right end of the bar.
+private struct CutFrame {
+  /// The main card's right edge and the side card's left edge (nil: no side card on screen), window points.
+  var mainEdge: CGFloat
+  var sideEdge: CGFloat?
+  /// What each row can draw, left to right (nil: nothing: hidden, or cut to nothing), and whether a mask cuts it.
+  var main: ClosedRange<CGFloat>?
+  var mainMasked = false
+  var side: ClosedRange<CGFloat>?
+  var sideMasked = false
+  /// Each pinned icon's and the puzzle's left edge and opacity as drawn.
+  var pins: [String: (x: CGFloat, opacity: Double)] = [:]
+  /// An extension's side panel's title as drawn (nil: none in sight).
+  var title: ClosedRange<CGFloat>?
+  /// A row drawing two extensions clusters in sight at once (one handed off and one arriving in the same row).
+  var doubled = false
+  /// Clusters in sight of a workspace not in front.
+  var stray = 0
+}
+
+extension UISuites {
+  func addTopBarPageCutTests(_ s: E2ESuite) {
+    s.test("topbar page cut: as a side page opens and closes, each page's row draws only in its card and the pinned extensions hold still",
+           timeout: 240, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let model = try ctx.unwrap(app.extensions?.model, "extensions")
+      let panel = app.rightPanel
+      let savedLayout = app.preferences.buttonLayout
+      let savedPlacement = app.sidebarPlacement
+      let savedInSidebar = app.preferences.addressBarInSidebar
+      ctx.onCleanup {
+        if panel.isShowingOrOpening { panel.showing = false }
+        app.preferences.buttonLayout = savedLayout
+        app.sidebarPlacement = savedPlacement
+        app.setBoolPreference(.addressBarInSidebar, savedInSidebar)
+      }
+      app.preferences.buttonLayout = .standard
+      app.sidebarPlacement = .left
+      app.setBoolPreference(.addressBarInSidebar, false)
+      app.setLeftPanel(showing: true, floating: false)
+      let ids = try await ctx.workspace(d, "Page cut", tree: [("main", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      _ = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["main"], "main page"))
+      // Four pinned: three show in the main page's row, the fourth in the puzzle's menu.
+      let made = [try await ctx.probeExtension(),
+                  try await Self.madeExtension(ctx, name: "Reading List", symbol: "bookmark.fill", color: .systemOrange),
+                  try await Self.madeExtension(ctx, name: "Night Owl", symbol: "moon.fill", color: .systemPurple),
+                  try await Self.madeExtension(ctx, name: "Clip Notes", symbol: "paperclip", color: .systemGreen)]
+      for info in made {
+        try await ctx.waitUntil("Dew lists \(info.name)", timeout: 10) { model.installed.contains { $0.id == info.id } }
+        model.setPinned(info.id, in: workspace.id, pinned: true)
+      }
+      ctx.onCleanup { for info in made { model.setPinned(info.id, in: workspace.id, pinned: false) } }
+      if panel.isShowingOrOpening { panel.showing = false }
+      let content = try ctx.unwrap(w.contentView, "content view")
+      // The pointer off the bar: no hover plates, no tooltips.
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w)
+      let pinIDs = made.map { "extension.pinned.\(ids.ws).\($0.id)" } + ["extension.overflow.\(ids.ws)"]
+
+      @MainActor func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+      }
+      @MainActor func sample() -> CutFrame? {
+        guard let rootLayer = content.layer, let host = views(SideCardHostView.self, in: content).first else { return nil }
+        let root = rootLayer.presentation() ?? rootLayer
+        let cards = views(PageCard.self, in: content)
+        guard let main = cards.first(where: { !$0.isDescendant(of: host) }), let mainLayer = main.layer else { return nil }
+        let mainP = mainLayer.presentation() ?? mainLayer
+        var frame = CutFrame(mainEdge: mainP.convert(mainP.bounds, to: root).maxX)
+        if host.phase == .entering || host.phase == .leaving, let rest = host.given.place?.card, let hostLayer = host.layer {
+          // Sliding: where it rests, moved by the host's translation as drawn.
+          let shift = ((hostLayer.presentation() ?? hostLayer).value(forKeyPath: SideCardHostView.keyPath) as? NSNumber)
+            .map { CGFloat($0.doubleValue) } ?? 0
+          frame.sideEdge = host.convert(rest, to: content).minX + shift
+        } else if host.phase == .shown {
+          // At rest in the host, moved with the main card's edge (a sidebar coming or going, the divider): the handle's
+          // gutter past that edge as drawn, as the shell keeps it.
+          frame.sideEdge = frame.mainEdge + ShellGeometry.handleColumn
+        }
+        // The pages' rows in the top bar (not the sidebar's address, with the address in the sidebar).
+        for pill in views(TitlePill.self, in: content) where !pill.isHiddenOrHasHiddenAncestor && pill.window != nil && !pill.inSidebar {
+          guard let layer = pill.layer else { continue }
+          let p = layer.presentation() ?? layer
+          var drawn = p.convert(p.bounds, to: root)
+          if let mask = layer.mask {
+            let m = mask.presentation() ?? mask
+            drawn = p.convert(m.frame, to: root)
+          }
+          let range: ClosedRange<CGFloat>? = drawn.width > 0.5 && p.opacity > 0.01 ? drawn.minX...drawn.maxX : nil
+          if let range {
+            let inSight = views(ExtensionPillCluster.self, in: pill).filter { cluster in
+              guard !cluster.isHidden, let l = cluster.layer else { return false }
+              let c = l.presentation() ?? l
+              let r = c.convert(c.bounds, to: root)
+              return r.maxX > range.lowerBound + 1 && r.minX < range.upperBound - 1 && Double(c.opacity) > 0.05
+            }
+            if inSight.count > 1 { frame.doubled = true }
+            frame.stray += inSight.filter { $0.workspaceID != app.currentWorkspace?.id }.count
+          }
+          if pill.side {
+            frame.side = range
+            frame.sideMasked = layer.mask != nil
+          } else {
+            frame.main = range
+            frame.mainMasked = layer.mask != nil
+          }
+        }
+        if let (view, _) = UIAnchors.tagged("extension.sidePanel.title", in: w, pastLeftEdge: true), !view.isHiddenOrHasHiddenAncestor,
+           let first = view.layer {
+          let p = first.presentation() ?? first
+          var drawn = p.convert(p.bounds, to: root)
+          var opacity = Double(p.opacity)
+          var layer: CALayer? = first
+          while let l = layer, l !== rootLayer {
+            let lp = l.presentation() ?? l
+            if l !== first { opacity *= Double(lp.opacity) }
+            if let mask = l.mask {
+              let m = mask.presentation() ?? mask
+              drawn = drawn.intersection(lp.convert(m.frame, to: root))
+            }
+            layer = l.superlayer
+          }
+          frame.title = !drawn.isNull && drawn.width > 0.5 && opacity > 0.05 ? drawn.minX...drawn.maxX : nil
+        }
+        for id in pinIDs {
+          guard let (view, _) = UIAnchors.tagged(id, in: w, pastLeftEdge: true), var layer = view.layer else { continue }
+          let p = layer.presentation() ?? layer
+          var opacity = Double(p.opacity)
+          while let parent = layer.superlayer, parent !== rootLayer {
+            opacity *= Double((parent.presentation() ?? parent).opacity)
+            layer = parent
+          }
+          frame.pins[id] = (p.convert(p.bounds, to: root).minX, opacity)
+        }
+        return frame
+      }
+
+      /// One open or close, read at every frame from the rest before to the rest after. `turnBack`: done 50 ms in, while
+      /// the cards move (the same toggle again). `steadyPins`: the pinned icons rest at the same place both ways.
+      @MainActor func film(_ name: String, steadyPins: Bool = true, turnBack: (() -> Void)? = nil, _ action: () -> Void) async throws {
+        await ctx.sleep(0.6)
+        let before = sample()
+        var frames: [Int: CutFrame] = [:]
+        var turned = false
+        let barHeight = Metrics.topBarHeight + ShellGeometry.margin + 8
+        let rect = NSRect(x: max(0, content.bounds.width - 820), y: content.bounds.height - barHeight,
+                          width: min(820, content.bounds.width), height: barHeight)
+        try await ctx.captureMotion(w, "topbar-page-cut/\(name)", appearance: "light",
+                                    frames: E2EMotionFrames.every(25, through: 450), rect: rect, keep: { ms, _ in
+          frames[ms] = sample()
+          if ms == 50, !turned, let turnBack {
+            turned = true
+            turnBack()
+          }
+        }) { action() }
+        await ctx.sleep(0.8)
+        let after = sample()
+        func range(_ r: ClosedRange<CGFloat>?) -> String { r.map { String(format: "%.1f…%.1f", $0.lowerBound, $0.upperBound) } ?? "-" }
+        var lines = ["ms\tmain edge\tside edge\tmain row\tside row\textension title\t" + pinIDs.joined(separator: "\t")]
+        for (ms, f) in frames.sorted(by: { $0.key < $1.key }) {
+          let pins = pinIDs.map { f.pins[$0].map { String(format: "%.1f@%.2f", $0.x, $0.opacity) } ?? "-" }
+          lines.append("\(ms)\t" + String(format: "%.1f", f.mainEdge) + "\t" + (f.sideEdge.map { String(format: "%.1f", $0) } ?? "-")
+                       + "\t\(range(f.main))\(f.mainMasked ? " cut" : "")\t\(range(f.side))\(f.sideMasked ? " cut" : "")\t\(range(f.title))\t"
+                       + pins.joined(separator: "\t"))
+        }
+        let table = lines.joined(separator: "\n")
+        ctx.log("\(name):\n\(table)")
+        _ = ctx.attach(Data(table.utf8), name: "topbar-page-cut-\(name).tsv")
+
+        let windowRight = content.bounds.width
+        for (ms, f) in frames.sorted(by: { $0.key < $1.key }) {
+          // The main row draws nothing past its card's right edge.
+          if let main = f.main {
+            ctx.expect(main.upperBound <= f.mainEdge + 1, "\(name): the main page's row stays in its card",
+                       String(format: "%d ms: row to %.1f, card's edge %.1f", ms, main.upperBound, f.mainEdge))
+            // A row already in the bar is cut at its card's edge; one arriving (the main page's, from the sidebar's address)
+            // is laid out at its end at once, inside its card all the way.
+            if f.mainMasked, f.sideEdge != nil, before?.main != nil {
+              ctx.expect(abs(main.upperBound - f.mainEdge) <= 1, "\(name): the main page's row is cut at its card's edge",
+                         String(format: "%d ms: cut at %.1f, card's edge %.1f", ms, main.upperBound, f.mainEdge))
+            }
+          }
+          ctx.expect(!f.doubled, "\(name): no row draws two extensions clusters at once", "\(ms) ms")
+          if turnBack != nil, ms > 50 {
+            ctx.expect(f.stray == 0, "\(name): nothing of another workspace's extensions in sight", "\(ms) ms: \(f.stray)")
+          }
+          // An extension's side panel's title already there goes with its card the same way as it leaves. Coming in it's
+          // made after the side card's moving layout (its side view is heard after split screen), so it shows at its place.
+          if let title = f.title, before?.title != nil {
+            let edge = f.sideEdge ?? windowRight
+            ctx.expect(title.lowerBound >= edge - 1, "\(name): the extension's side panel title stays in its card",
+                       String(format: "%d ms: title from %.1f, card's edge %.1f", ms, title.lowerBound, edge))
+          }
+          // The side row draws nothing left of its card's left edge, or anything at all with its card off screen.
+          if let side = f.side {
+            let edge = f.sideEdge ?? windowRight
+            ctx.expect(side.lowerBound >= edge - 1, "\(name): the side page's row stays in its card",
+                       String(format: "%d ms: row from %.1f, card's edge %.1f", ms, side.lowerBound, edge))
+            if f.sideMasked, let sideEdge = f.sideEdge, side.lowerBound < windowRight {
+              ctx.expect(abs(side.lowerBound - sideEdge) <= 1, "\(name): the side page's row is cut at its card's edge",
+                         String(format: "%d ms: cut at %.1f, card's edge %.1f", ms, side.lowerBound, sideEdge))
+            }
+          }
+        }
+        guard steadyPins, let before, let after else { return }
+        for id in pinIDs {
+          guard let b = before.pins[id], let a = after.pins[id], b.opacity > 0.95, a.opacity > 0.95 else { continue }
+          ctx.expect(abs(b.x - a.x) <= 1, "\(name): \(id) rests at the same place in either row", "\(b.x) → \(a.x)")
+          for (ms, f) in frames.sorted(by: { $0.key < $1.key }) {
+            let now = f.pins[id]
+            ctx.expect(now.map { abs($0.x - b.x) <= 1 && $0.opacity > 0.95 } ?? false, "\(name): \(id) holds still",
+                       now.map { String(format: "%d ms: at %.1f (rest %.1f), opacity %.2f", ms, $0.x, b.x, $0.opacity) } ?? "\(ms) ms: not drawn")
+          }
+        }
+      }
+
+      // A side page, opened once to make it; then closed and opened with the main page focused.
+      let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                      displayInSideView: true), "side page")
+      try await ctx.waitUntil("the side page shows", timeout: 10) {
+        panel.showing && d.e2eBrowser(tabID: side.id.uuidString).map { !$0.state.isLoading && $0.state.url != nil } == true
+      }
+      workspace.liveState.focusedOn = .primary
+      // Wide enough that the side row holds as many pinned icons as the main row.
+      panel.dragDivider(to: 640)
+      panel.endDividerDrag()
+      try await film("side-page-close") { app.toggleSplitScreen() }
+      try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
+      try await film("side-page-open") { app.toggleSplitScreen() }
+      try await ctx.waitUntil("the side page shows again", timeout: 3) { panel.showing }
+      // Closed, and opened again 50 ms in, while the cards still move.
+      try await film("side-page-close-reopen", turnBack: { app.toggleSplitScreen() }) { app.toggleSplitScreen() }
+      try await ctx.waitUntil("the side page shows again", timeout: 3) { panel.showing }
+
+      // A side page narrow enough that its row fits fewer: the pinned icons wipe from one arrangement to the other, and
+      // still each row draws only in its card.
+      @MainActor func pinsShown() -> Int { pinIDs.dropLast().filter { (sample()?.pins[$0]?.opacity ?? 0) > 0.95 }.count }
+      var narrow: CGFloat?
+      for width in stride(from: RightPanelState.minWidth + 20, through: 520, by: 20) {
+        panel.dragDivider(to: width)
+        panel.endDividerDrag()
+        await ctx.sleep(0.4)
+        if pinsShown() < 3 {
+          narrow = width
+          break
+        }
+      }
+      try ctx.require(narrow != nil, "a side page width whose row fits fewer pinned icons")
+      try await film("narrow-side-page-close", steadyPins: false) { app.toggleSplitScreen() }
+      try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
+      try await film("narrow-side-page-open", steadyPins: false) { app.toggleSplitScreen() }
+      try await ctx.waitUntil("the side page shows again", timeout: 3) { panel.showing }
+      panel.dragDivider(to: 640)
+      panel.endDividerDrag()
+
+      // Another workspace, with a side page of its own, 50 ms into an open: what was handed off goes with the switch, so
+      // no row shows the first workspace's icons over the second's.
+      let other = try await ctx.workspace(d, "Page cut other", tree: [("main", [])], urls: [try ctx.fixture("/nav/b.html")])
+      let otherWS = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == other.ws }, "other workspace")
+      for info in made { model.setPinned(info.id, in: otherWS.id, pinned: true) }
+      ctx.onCleanup { for info in made { model.setPinned(info.id, in: otherWS.id, pinned: false) } }
+      await d.e2eSelectWorkspace(id: other.ws)
+      _ = try await ctx.readyBrowser(d, w, try ctx.unwrap(other["main"], "other main page"))
+      let otherSide = try ctx.unwrap(app.actions.createTab(in: otherWS, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                           displayInSideView: true), "other side page")
+      try await ctx.waitUntil("the other side page shows", timeout: 10) {
+        panel.showing && d.e2eBrowser(tabID: otherSide.id.uuidString).map { !$0.state.isLoading && $0.state.url != nil } == true
+      }
+      otherWS.liveState.focusedOn = .secondary
+      await d.e2eSelectWorkspace(id: ids.ws)
+      try await ctx.waitUntil("back on the first workspace", timeout: 4) { app.currentWorkspace === workspace }
+      if panel.isShowingOrOpening { app.toggleSplitScreen() }
+      try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
+      workspace.liveState.focusedOn = .secondary
+      try await film("workspace-switch-during-open", steadyPins: false, turnBack: { app.actions.goToWorkspace(otherWS) }) {
+        app.toggleSplitScreen()
+      }
+      await d.e2eSelectWorkspace(id: ids.ws)
+      try await ctx.waitUntil("back on the first workspace", timeout: 4) { app.currentWorkspace === workspace }
+
+      // The address in the sidebar: opening a side page brings the main page's row into the top bar (the sidebar's
+      // address then shows the focused page's), and each row still draws only in its card.
+      app.setBoolPreference(.addressBarInSidebar, true)
+      if panel.isShowingOrOpening { app.toggleSplitScreen() }
+      try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
+      await ctx.sleep(0.6)
+      try await film("address-in-sidebar-open", steadyPins: false) {
+        workspace.liveState.focusedOn = .secondary
+        app.toggleSplitScreen()
+      }
+      try await ctx.waitUntil("the side page shows again", timeout: 3) { panel.showing }
+      try await film("address-in-sidebar-close", steadyPins: false) { app.toggleSplitScreen() }
+      try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
+
+      // With the sidebar on the right too, split screen open: closing the sidebar (the top bar's segment hides with it)
+      // moves the main card's edge, but the side card stays, so the side row isn't wiped away; it's there when the
+      // sidebar comes back.
+      app.sidebarPlacement = .right
+      workspace.liveState.focusedOn = .secondary
+      app.toggleSplitScreen()
+      try await ctx.waitUntil("the side page shows again", timeout: 3) { panel.showing }
+      await ctx.sleep(0.6)
+      @MainActor func toggleSidebar() {
+        if !app.toggleSidebarFocusIfNeeded() { withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) } }
+      }
+      try await film("sidebar-right-closed-in-split", steadyPins: false) { toggleSidebar() }
+      toggleSidebar()
+      try await ctx.waitUntil("the side page's row is back with the sidebar", timeout: 4) {
+        E2EViewFrames.frame("topbar.side.titleArea", in: w) != nil
+      }
+      app.toggleSplitScreen()
+      try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
+      app.sidebarPlacement = .left
+      app.setBoolPreference(.addressBarInSidebar, false)
+      app.setLeftPanel(showing: true, floating: false)
+      await ctx.sleep(0.6)
+
+      // An extension's side panel instead of a page: its title over the side card is wiped by the card's edge as it slides
+      // out (it leaves the bar's rows as split screen ends, before the move). Coming in, it shows at its place.
+      try await film("extension-side-panel-open", steadyPins: false) { panel.showExtensionSidePanel("e2e-side-panel") }
+      try await ctx.waitUntil("the extension's side panel title shows", timeout: 3) {
+        E2EViewFrames.frame("extension.sidePanel.title", in: w) != nil
+      }
+      try await film("extension-side-panel-close", steadyPins: false) { panel.hideExtensionSidePanel() }
+      try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
+    }
+  }
+}

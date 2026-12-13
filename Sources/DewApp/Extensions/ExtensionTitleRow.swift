@@ -49,6 +49,16 @@ final class ExtensionPillCluster: NSView {
     ViewAnchors.untag(self)
   }
 
+  /// Handed to the other page's pill while the pages move: it stays as drawn, inert (no clicks, no anchors, no frames
+  /// reported, no popover), until its pill takes it out once the move is over.
+  func retire() {
+    observation?.cancel()
+    observation = nil
+    for view in icons.values { view.leave() }
+    puzzle?.leave()
+    ViewAnchors.untag(self)
+  }
+
   /// Every icon, the puzzle and the ghost (and any still fading out) gone at once: no frame reported, no popover left.
   private func removeChildren() {
     for view in icons.values { view.leave() }

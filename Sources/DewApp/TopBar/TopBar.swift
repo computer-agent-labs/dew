@@ -70,6 +70,9 @@ final class TopBar: NSView, WindowMoveHolding {
   private var panelWasShown = false
   /// The left segment's width as last laid out (its controls stay put while it leaves).
   private var laidLeftWidth: CGFloat = 0
+  /// The main card's right edge at the last layout (bar points): where a side card sliding in starts, the handle's gutter
+  /// past it (`SideCardHostView`), so the side row's cut starts at the same place.
+  private var laidMainMaxX: CGFloat?
   /// On the right, the page controls precede the sidebar toggle and Ask Dew. When the column is hidden
   /// the same controls sit inline at the right end of the page band.
   private let sidebarSegment = FlippedSegment()
@@ -717,6 +720,37 @@ final class TopBar: NSView, WindowMoveHolding {
     }
   }
   private var sidebarFadeToken = 0
+
+  /// A view of the side row that isn't a page's pill (an extension's side panel's title) cut at its card's left edge,
+  /// `from` (view points, at once; nil goes on from where it is) to `to` on `motion`, as a pill's `wipeRowClip` cuts it.
+  /// Uncut again once nothing moves it and the edge has passed its leading side.
+  private static func cutAtCardEdge(_ view: NSView, from: CGFloat?, to: CGFloat, motion: Animation?) {
+    guard let layer = view.layer else { return }
+    let mask: CALayer
+    if let current = layer.mask, current.name == "dew.cardEdge" {
+      mask = current
+    } else {
+      mask = CALayer()
+      mask.name = "dew.cardEdge"
+      mask.backgroundColor = NSColor.black.cgColor
+      mask.actions = ["bounds": NSNull(), "position": NSNull()]
+      // Uncut until told otherwise: a cut going away from where the view shows whole starts there.
+      LayerMotion.set(mask, frame: Self.cardEdgeCut(from ?? -40, in: view), animation: nil)
+      layer.mask = mask
+    }
+    if let from { LayerMotion.set(mask, frame: Self.cardEdgeCut(from, in: view), animation: nil) }
+    LayerMotion.set(mask, frame: Self.cardEdgeCut(to, in: view), animation: motion)
+    LayerMotion.after(motion, on: mask) { [weak layer, weak mask] in
+      guard let layer, let mask, layer.mask === mask, to <= 0,
+            !(mask.animationKeys() ?? []).contains(where: { $0.hasPrefix("dew.") }) else { return }
+      layer.mask = nil
+    }
+  }
+
+  /// Everything from `x` (view points) rightwards, with room above, below and past the end.
+  private static func cardEdgeCut(_ x: CGFloat, in view: NSView) -> CGRect {
+    CGRect(x: x, y: -40, width: max(0, view.bounds.width + 40 - x), height: view.bounds.height + 80)
+  }
 
   private func put(_ view: NSView, _ frame: CGRect) {
     LayerMotion.set(view, frame: frame, animation: layoutMotion)
@@ -1559,7 +1593,59 @@ final class TopBar: NSView, WindowMoveHolding {
       mainPill.externalHostsOverflow = false
       mainPill.isHidden = false
     }
+    let mainMaxX = geometry.mainCard.maxX - geometry.topBar.minX
+    let previousMainMaxX = laidMainMaxX ?? mainMaxX
+    laidMainMaxX = mainMaxX
+    // Each page's row is cut at its card's edges, on the shell's curve. While the cards' edge moves (a side card sliding
+    // in or out), the side row's buttons are uncovered and wiped at their places by its card's edge, not faded, and
+    // pinned extensions handed between the rows stay where they are under the old row's cut (`TitlePill.wipeRowClip`).
+    // With no edge moving (a side view turning into a page in an open panel), as before. Behind a Peek, at once.
+    // On the shell's own curve: a segment coming in lays its controls out at once (`layoutMotion` nil), and the side row is
+    // still uncovered by its card's edge as it comes.
+    let wipes = motion != nil && AnimationPolicy.app.enabled && !s.peek && abs(mainMaxX - previousMainMaxX) > 0.5
+    let edgeMotion: Animation? = wipes ? motion : nil
+    let clipVertical = max(0, min(rowTop, bounds.height - rowTop - rowHeight))
+    /// The side row and an extension's side panel's title as their card slides out: wiped where they rest by its left
+    /// edge (past the window's edge at least as far as the main card's edge moves), hidden once the move is over.
+    let windowRight = (superview?.bounds.width ?? bounds.width) - geometry.topBar.minX
+    let away = max(mainMaxX + ShellGeometry.handleColumn, windowRight)
+    // The side card going (split screen closing): what's over it goes with its edge. Otherwise, as before.
+    let sideCardGoes = wipes && geometry.sideCard == nil
+    func wipeSideRowAway(keepRow: Bool, keepTitle: Bool) {
+      if let sidePill, !keepRow, sidePill.rowFade.isShown(sidePill) {
+        let edge = away - sidePill.frame.minX
+        sidePill.wipeRowClip(from: nil, to: CGRect(x: edge, y: -clipVertical, width: max(0, sidePill.bounds.width - edge),
+                                                   height: rowHeight + 2 * clipVertical), motion: edgeMotion)
+        sidePill.rowFade.show(sidePill, false, animation: edgeMotion, fades: false)
+      }
+      if let title = extensionTitle, !keepTitle, title.fade.isShown(title.view) {
+        Self.cutAtCardEdge(title.view, from: previousMainMaxX + ShellGeometry.handleColumn - title.view.frame.minX,
+                           to: away - title.view.frame.minX, motion: edgeMotion)
+        title.fade.show(title.view, false, animation: edgeMotion, fades: false)
+      }
+    }
+    /// Extensions' side panel titles leaving (`updateRows` takes the title away as split screen ends, before this
+    /// layout): wiped by the side card's edge as it goes, else faded where they are; out of the view tree after.
+    func letTitlesGo() {
+      for leaving in leavingTitles {
+        let gone: () -> Void = { [weak view = leaving.view] in
+          DispatchQueue.main.async { MainActor.assumeIsolated { view?.removeFromSuperview() } }
+        }
+        if sideCardGoes, !leaving.view.isHidden {
+          Self.cutAtCardEdge(leaving.view, from: previousMainMaxX + ShellGeometry.handleColumn - leaving.view.frame.minX,
+                             to: away - leaving.view.frame.minX, motion: edgeMotion)
+          leaving.fade.show(leaving.view, false, animation: edgeMotion, fades: false, gone: gone)
+        } else {
+          // Hidden at once or once faded; taken out of the view tree after this layout, not during it.
+          leaving.fade.show(leaving.view, false, animation: leaving.view.isHidden ? nil : layoutMotion, gone: gone)
+        }
+      }
+      leavingTitles.removeAll()
+    }
     guard geometry.showsTopBarMainSegment else {
+      // The page's segment going with the side card (the address in the sidebar): the side row still goes with its card.
+      if sideCardGoes { wipeSideRowAway(keepRow: false, keepTitle: false) }
+      letTitlesGo()
       app.edgeReveal.rightFloatingControlsBand = nil
       return
     }
@@ -1578,7 +1664,6 @@ final class TopBar: NSView, WindowMoveHolding {
     var end = rightColumnWidth.map { bounds.width - $0 - (clusterInSidebar ? Self.cardInset : Self.rightBoundaryInset) }
       ?? floatingRightPanelMinX.map { $0 - Self.rightBoundaryInset }
       ?? (onRight ? inlineEnd : bounds.width - geometry.margin - Self.rightCardInset)
-    let mainMaxX = geometry.mainCard.maxX - geometry.topBar.minX
     let sideMinX = mainMaxX + ShellGeometry.handleColumn
     // With a Side page open and a floating right panel revealed, the panel can cover Side entirely (placing the page
     // buttons over Main) or leave only part of Side uncovered to its left. Budget and ink the group from the band that
@@ -1769,27 +1854,44 @@ final class TopBar: NSView, WindowMoveHolding {
     // the title are set outside layout (`updateRows`).
     let sideTab = split ? sidePill?.tab : nil
     // The side row's group comes and goes on `.transition(.opacity)` under the change's curve (split screen opening or
-    // closing); under a Peek at once. Leaving, it fades where it was, with what it last showed.
-    for leaving in leavingTitles {
-      // Hidden at once or once faded; taken out of the view tree after this layout, not during it.
-      leaving.fade.show(leaving.view, false, animation: leaving.view.isHidden ? nil : layoutMotion) { [weak view = leaving.view] in
-        DispatchQueue.main.async { MainActor.assumeIsolated { view?.removeFromSuperview() } }
+    // closing); behind a Peek it stays, under the row's cover. Leaving, it fades where it was, with what it last showed.
+    letTitlesGo()
+    let sideArriving = sidePill.map { split && sideTab != nil && !$0.rowFade.isShown($0) } ?? false
+    // Called back while its card slides out: its cut goes on from where it is.
+    let sideReversing = sideArriving && sidePill?.rowFade.leaving == true
+    if let sidePill {
+      let showSide = split && sideTab != nil
+      if sideCardGoes, !showSide {
+        wipeSideRowAway(keepRow: false, keepTitle: true)
+      } else {
+        sidePill.rowFade.show(sidePill, showSide, animation: wipes && showSide ? nil : layoutMotion)
       }
     }
-    leavingTitles.removeAll()
-    let sideArriving = sidePill.map { split && sideTab != nil && !$0.rowFade.isShown($0) } ?? false
-    if let sidePill { sidePill.rowFade.show(sidePill, split && sideTab != nil, animation: layoutMotion) }
     let titleArriving = extensionTitle.map { split && !$0.fade.isShown($0.view) } ?? false
-    if let title = extensionTitle { title.fade.show(title.view, split, animation: layoutMotion) }
+    if let title = extensionTitle {
+      let showTitle = split
+      // An extension's side panel's title over its side card goes with the card as the side row does: cut at the card's
+      // left edge as it slides, not faded where it rests.
+      if sideCardGoes, !showTitle {
+        wipeSideRowAway(keepRow: true, keepTitle: false)
+      } else {
+        title.fade.show(title.view, showTitle, animation: wipes && showTitle ? nil : layoutMotion)
+      }
+    }
     // Hand off workspace extensions cleanly (`false` before `true` so anchors never overlap).
     // Behind a Peek: not once the row's controls are hidden (`peekHid`), nor from the pill in the sidebar, which hides at
     // once (`pillPeekHidden`, below).
     let mainHostsExt = ((!split && mainPill.tab != nil) || mainHostsSplitExt) && !peekHid && !(s.peek && mainPill.inSidebar)
     let sideHostsExt = split && sideTab != nil && focusedAddress == nil && !splitSideStandalonePuzzle && !peekHid
+    // Handed off while the cards move: the old row's cluster stays where it is until its card's edge has wiped it.
+    mainPill.extensionsHandOff = edgeMotion
+    sidePill?.extensionsHandOff = edgeMotion
     if !mainHostsExt { mainPill.hostsExtensions = false }
     if !sideHostsExt { sidePill?.hostsExtensions = false }
     if mainHostsExt { mainPill.hostsExtensions = true }
     if sideHostsExt { sidePill?.hostsExtensions = true }
+    mainPill.extensionsHandOff = nil
+    sidePill?.extensionsHandOff = nil
 
     let mainStart = splitMainStart
     let mainEnd: CGFloat = {
@@ -1833,12 +1935,23 @@ final class TopBar: NSView, WindowMoveHolding {
         // Clamp side pill to its available clipped width so trailing controls are never clipped off-screen.
         let pillFrame = CGRect(x: start, y: rowTop, width: max(0, frame.width), height: rowHeight)
         sidePill.externalHostsPuzzle = splitSideStandalonePuzzle
-        sidePill.rowClip = CGRect(x: 0, y: 0, width: frame.width, height: rowHeight)
+        // From its card's left edge (the side card's, past the handle) to its end.
+        let cardEdge = sideMinX - start
+        let clip = CGRect(x: cardEdge, y: -clipVertical, width: max(0, frame.width - cardEdge), height: rowHeight + 2 * clipVertical)
+        if !(sideArriving && wipes) { sidePill.rowClip = clip }
         sidePill.ink = sideInk
         Self.look(sidePill, sideLook)
         if sideArriving {
           LayerMotion.set(sidePill, frame: pillFrame, animation: nil)
           sidePill.needsLayout = true
+          if wipes {
+            // Laid out at its places at once; its card's left edge, sliding in from the main card's old edge, reveals it.
+            // The cut first: the pill's own layout would set it to its end at once (called back mid-slide, it jumped).
+            let startEdge = previousMainMaxX + ShellGeometry.handleColumn - start
+            let from = CGRect(x: startEdge, y: clip.minY, width: max(0, clip.maxX - startEdge), height: clip.height)
+            sidePill.wipeRowClip(from: sideReversing ? nil : from, to: clip, motion: edgeMotion)
+            sidePill.layoutSubtreeIfNeeded()
+          }
         } else {
           put(sidePill, pillFrame)
         }
@@ -1855,9 +1968,11 @@ final class TopBar: NSView, WindowMoveHolding {
       mainPill.ink = mainInk
       Self.look(mainPill, mainLook)
       let rowStart = showsLeft ? leftWidth : cardLeft
+      // To its card's right edge: the edge that wipes a handed-off cluster as a side card opens, and reveals the one coming
+      // back as it closes. Nothing of the row is laid out past the right-hand buttons' start.
       let rowEnd = split ? min(mainMaxX, floatingRightPanelMinX != nil ? sideEndBeforeCluster : .infinity)
-        : (lightsOnly && stripHoldsButtons ? mainMaxX : right)
-      let vertical = max(0, min(rowTop, bounds.height - rowTop - rowHeight))
+        : (lightsOnly && stripHoldsButtons ? mainMaxX : max(right, mainMaxX))
+      let vertical = clipVertical
       mainPill.rowClip = CGRect(x: rowStart - start, y: -vertical, width: max(0, rowEnd - rowStart), height: rowHeight + 2 * vertical)
       // Clamp mainPill width to available clipped band room so the trailing puzzle is never right-clipped via rowClip.
       put(mainPill, CGRect(x: start, y: rowTop, width: max(0, end - start), height: rowHeight))
@@ -2148,8 +2263,9 @@ final class OpacityTransition {
   /// Shown, or on its way in (not gone, not leaving).
   func isShown(_ view: NSView) -> Bool { !view.isHidden && !leaving }
 
-  /// Shows or hides `view` under `animation`; `gone` runs once it's hidden.
-  func show(_ view: NSView, _ on: Bool, animation: Animation?, gone: (() -> Void)? = nil) {
+  /// Shows or hides `view` under `animation`; `gone` runs once it's hidden. `fades` false: leaving, it keeps its opacity
+  /// (something else hides it as it goes, its card's edge for a page's pill) and is hidden once `animation` is over.
+  func show(_ view: NSView, _ on: Bool, animation: Animation?, fades: Bool = true, gone: (() -> Void)? = nil) {
     guard on != isShown(view) else { return }
     generation += 1
     guard let layer = view.layer else {
@@ -2176,17 +2292,17 @@ final class OpacityTransition {
     }
     leaving = true
     let current = generation
-    CATransaction.begin()
-    CATransaction.setCompletionBlock { [weak self, weak view] in
-      MainActor.assumeIsolated {
-        guard let self, let view, self.generation == current, self.leaving else { return }
-        self.leaving = false
-        view.isHidden = true
-        // Whole again for its next arrival (which fades it from clear itself).
-        if let layer = view.layer { LayerMotion.set(layer, "opacity", to: 1, animation: nil) }
-        gone?()
-      }
+    let done: @MainActor () -> Void = { [weak self, weak view] in
+      guard let self, let view, self.generation == current, self.leaving else { return }
+      self.leaving = false
+      view.isHidden = true
+      // Whole again for its next arrival (which fades it from clear itself).
+      if let layer = view.layer { LayerMotion.set(layer, "opacity", to: 1, animation: nil) }
+      gone?()
     }
+    guard fades else { return LayerMotion.after(animation, on: layer, done) }
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { MainActor.assumeIsolated { done() } }
     LayerMotion.set(layer, "opacity", to: 0, animation: animation)
     CATransaction.commit()
   }

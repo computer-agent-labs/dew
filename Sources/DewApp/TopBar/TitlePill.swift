@@ -698,6 +698,12 @@ final class TitlePill: NSView {
     var s = Shown()
     s.reloadIcon = BarButtons.chosen(.reload, app: app)
     s.copyLinkIcon = BarButtons.chosen(.copyLink, app: app)
+    // Whether it has the pinned extensions is the top bar's call alone (`hostsExtensions`, set in its layout with the
+    // shell's move): a side pill losing its page as split screen closes keeps them until its card's edge has wiped them.
+    if hostsExtensions, !miniWindow, let extensions = app.extensions, let ws = app.currentWorkspace {
+      s.extensionWorkspace = ws.id
+      s.extensionPlaces = extensions.pillLayout(in: ws.id).places
+    }
     guard let tab else { return s }
     let live = tab.liveState
     s.tabID = tab.id
@@ -786,10 +792,6 @@ final class TitlePill: NSView {
         s.looks[.command(id)] = ButtonCluster.Look(icon: BarButtons.icon(id, row: env?.row(id)), enabled: !BarButtons.onSidePage(id, env: env).disabled)
       }
       s.foldable = ids.map(ButtonLayout.Item.command)
-    }
-    if hostsExtensions, !miniWindow, let extensions = app.extensions, let ws = app.currentWorkspace {
-      s.extensionWorkspace = ws.id
-      s.extensionPlaces = extensions.pillLayout(in: ws.id).places
     }
     return s
   }
@@ -1073,6 +1075,9 @@ final class TitlePill: NSView {
       if let cluster = extensionCluster {
         if cluster.workspaceID != ws { cluster.workspaceID = ws }
       } else if shown.extensionPlaces > 0, let cluster = ExtensionShellSlots.pillCluster(app: app, workspaceID: ws) {
+        // One handed off and taken back before its move ended (a close called back mid-open): the new one is at the same
+        // place, so the old one goes now rather than drawing the icons twice.
+        dropRetiredClusters()
         cluster.isHidden = true
         // Before Copy link among the pill's views, so VoiceOver reads them in that order.
         addSubview(cluster, positioned: .below, relativeTo: copyLink)
@@ -1081,9 +1086,22 @@ final class TitlePill: NSView {
     } else if let cluster = extensionCluster {
       // No page or handed off to the other pane in split screen: untag icons/puzzle immediately before removing.
       extensionCluster = nil
-      cluster.leave()
-      cluster.removeFromSuperview()
+      if let motion = extensionsHandOff, let layer = cluster.layer, window != nil, !isHidden, !cluster.isHidden {
+        // Handed off while the pages move: it stays where it is, inert, and this pill's cut (its card's edge) wipes it
+        // as it passes; the other pill's edge brings the new one in at its own place. Out once the move is over.
+        cluster.retire()
+        retiredClusters.append(cluster)
+        LayerMotion.after(motion, on: layer) { [weak self, weak cluster] in
+          cluster?.removeFromSuperview()
+          self?.retiredClusters.removeAll { $0 === cluster }
+        }
+      } else {
+        cluster.leave()
+        cluster.removeFromSuperview()
+      }
     }
+    // Another workspace in front while one handed off is still on its way out: its icons aren't this workspace's.
+    if let ws = app.currentWorkspace?.id, retiredClusters.contains(where: { $0.workspaceID != ws }) { dropRetiredClusters() }
     reload.symbol = shownLoading ? "xmark" : "arrow.clockwise"
     reload.chosen = shown.reloadIcon
     copyLink.chosen = shown.copyLinkIcon
@@ -1214,6 +1232,38 @@ final class TitlePill: NSView {
   /// Nil: not cut (a mini-window's pill).
   var rowClip: CGRect? { didSet { if rowClip != oldValue { needsLayout = true } } }
   private let rowClipMask = CALayer()
+  /// The shell's move while the top bar hands this pill's pinned extensions to the other page's pill (set around
+  /// `hostsExtensions` turning off): the cluster stays where it is until the move is over, under the row's cut.
+  var extensionsHandOff: Animation?
+  /// Clusters handed off and still on their way out under the row's cut (`retire`), until their move ends.
+  private var retiredClusters: [ExtensionPillCluster] = []
+
+  private func dropRetiredClusters() {
+    for cluster in retiredClusters { cluster.removeFromSuperview() }
+    retiredClusters.removeAll()
+  }
+
+  /// The row's cut moved by its card's edge on the shell's curve: from `from` (where the edge starts, at once; nil goes
+  /// on from where it is, as a reversal mid-move does) to `clip`. What's laid out stays where it is: the edge shows or
+  /// hides it as it passes.
+  func wipeRowClip(from: CGRect?, to clip: CGRect, motion: Animation?) {
+    guard let layer else { rowClip = clip; return }
+    placeRowClipMask(at: from ?? clip)
+    if let from { LayerMotion.set(rowClipMask, frame: from, animation: nil) }
+    rowClip = clip
+    layer.mask = rowClipMask
+    LayerMotion.set(rowClipMask, frame: clip, animation: motion)
+    if let motion, AnimationPolicy.app.enabled { holdRowClip(for: motion.duration) }
+  }
+
+  /// The cut's first frame, set at once (not moved to from nothing).
+  private func placeRowClipMask(at clip: CGRect) {
+    guard !rowClipPlaced else { return }
+    rowClipPlaced = true
+    rowClipMask.backgroundColor = NSColor.black.cgColor
+    rowClipMask.actions = ["bounds": NSNull(), "position": NSNull()]
+    LayerMotion.set(rowClipMask, frame: clip, animation: nil)
+  }
   /// The top bar lays the row out again when `minimumWidth` changes (back coming in, a page's own button showing).
   var onMinimumWidthChange: (() -> Void)?
   private var reportedMinimum: CGFloat?
@@ -2037,15 +2087,25 @@ final class TitlePill: NSView {
     }
     let moving = layoutMotion != nil && AnimationPolicy.app.enabled
     let cuts = !clip.contains(bounds)
-    if !rowClipPlaced {
-      rowClipPlaced = true
-      rowClipMask.backgroundColor = NSColor.black.cgColor
-      rowClipMask.actions = ["bounds": NSNull(), "position": NSNull()]
-      LayerMotion.set(rowClipMask, frame: clip, animation: nil)
-    }
+    placeRowClipMask(at: clip)
     if layer.mask === rowClipMask {
+      // Off only once nothing of the pill or its cut still moves: the hold above runs on the wall clock and gives up,
+      // and a slowed window (developer mode's Slow motion) is still moving then.
+      var stillMoving = [layer, rowClipMask].contains { ($0.animationKeys() ?? []).contains { $0.hasPrefix("dew.") } }
+      // A layout with no motion while the card's edge still carries the cut (the bar laid out again mid-slide, the row
+      // a little wider or narrower): the cut takes its new end and keeps sliding to it, rather than stopping there.
+      let keepsSliding = !moving && stillMoving
+      // Added to the root's own setting for its pass (a divider drag's), never cleared under it.
+      let leftRunning = LayerMotion.leavesMotionsRunning
+      LayerMotion.leavesMotionsRunning = leftRunning || keepsSliding
       LayerMotion.set(rowClipMask, frame: clip, animation: layoutMotion)
-      if !cuts, !moving, rowClipSettles == nil { layer.mask = nil }
+      LayerMotion.leavesMotionsRunning = leftRunning
+      stillMoving = stillMoving || keepsSliding
+      if !moving, !stillMoving {
+        // The move that handed a cluster off is over, or was cut short by a change with none: it's gone with it.
+        dropRetiredClusters()
+        if !cuts, rowClipSettles == nil { layer.mask = nil }
+      }
     } else if cuts || moving {
       layer.mask = rowClipMask
       LayerMotion.set(rowClipMask, frame: clip, animation: layoutMotion)
