@@ -95,13 +95,16 @@ public struct PasskeyCard: Equatable, Sendable {
       let dewPasskeys = state.mechanisms.contains { $0.isDewPasskey }
       card = PasskeyCard(icon: "person.badge.key.fill", title: dewPasskeys ? "Sign in to \(site)" : startTitle,
                          text: create ? "Where do you want to save it?" : dewPasskeys ? "Choose a passkey, or another way." : "Where is your passkey?",
-                         content: .mechanisms(dewFirst(state.mechanisms).map { mechanismRow($1, index: $0) }),
+                         content: .mechanisms(dewFirst(state.mechanisms).map { mechanismRow($1, index: $0, keyOnQR: state.securityKeyOnQR) }),
                          buttons: [cancel])
     case .selectPriorityMechanism:
       let priority = state.priorityMechanism.flatMap { state.mechanisms.indices.contains($0) ? state.mechanisms[$0] : nil }
-      let name = priority.map { mechanismRow($0, index: 0).title } ?? "your passkey"
+      let name = priority.map { mechanismRow($0, index: 0, keyOnQR: state.securityKeyOnQR).title } ?? "your passkey"
       // One of Dew's own passkeys: the account it signs in as.
-      let text = priority?.isDewPasskey == true ? "As \(literal(name))? Dew asks for Touch ID." : "With \(literal(name))?"
+      // The phone in the sentence's own words, not its row's title case.
+      let way = priority?.kind == .hybrid ? (state.securityKeyOnQR ? "a phone, tablet or security key" : "a phone or tablet")
+        : literal(name)
+      let text = priority?.isDewPasskey == true ? "As \(literal(name))? Dew asks for Touch ID." : "With \(way)?"
       card = PasskeyCard(icon: "person.badge.key.fill", title: create ? "Create a passkey for \(site)" : "Sign in to \(site)",
                          text: text,
                          buttons: [Button("Continue", .main, .priorityConfirm), Button("Other Ways", .secondary, .startOver), cancel])
@@ -242,10 +245,12 @@ public struct PasskeyCard: Equatable, Sendable {
     return all.filter { dew($0.element) }.map { ($0.offset, $0.element) } + all.filter { !dew($0.element) }.map { ($0.offset, $0.element) }
   }
 
-  static func mechanismRow(_ mechanism: PasskeyState.Mechanism, index: Int) -> Row {
+  /// `keyOnQR`: Chromium folded the security key into the phone's QR step (`securityKeyOnQR`), so the phone row
+  /// names it, as Chrome's does.
+  static func mechanismRow(_ mechanism: PasskeyState.Mechanism, index: Int, keyOnQR: Bool = false) -> Row {
     let action = PasskeyAction.mechanism(index)
     switch mechanism.kind {
-    case .hybrid: return Row(icon: "iphone", title: "iPhone, iPad or Android", action: action)
+    case .hybrid: return Row(icon: "iphone", title: keyOnQR ? "Phone, tablet or security key" : "Phone or tablet", action: action)
     case .usb: return Row(icon: "key.horizontal.fill", title: "Security key", action: action)
     case .icloud: return Row(icon: "key.fill", title: "Passwords", subtitle: "On this Mac", action: action)
     case .credential:

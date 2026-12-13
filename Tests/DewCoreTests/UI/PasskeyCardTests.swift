@@ -64,8 +64,13 @@ final class PasskeyCardTests: XCTestCase {
                              mechanisms: [.init(kind: .icloud, name: "iCloud Keychain"), .init(kind: .hybrid, name: "Use a phone"),
                                           .init(kind: .usb, name: "USB security key")])
     guard case .mechanisms(let rows) = PasskeyCard.card(for: state).content else { return XCTFail("a list") }
-    XCTAssertEqual(rows.map(\.title), ["Passwords", "iPhone, iPad or Android", "Security key"])
+    XCTAssertEqual(rows.map(\.title), ["Passwords", "Phone or tablet", "Security key"])
     XCTAssertEqual(rows.map(\.action), [.mechanism(0), .mechanism(1), .mechanism(2)])
+    // With Bluetooth on, Chromium folds the security key into the phone's QR step: the phone row names it.
+    let folded = PasskeyState(step: .mechanismSelection, rpID: "github.com", securityKeyOnQR: true,
+                              mechanisms: [.init(kind: .icloud), .init(kind: .hybrid)])
+    guard case .mechanisms(let foldedRows) = PasskeyCard.card(for: folded).content else { return XCTFail("a list") }
+    XCTAssertEqual(foldedRows.map(\.title), ["Passwords", "Phone, tablet or security key"])
   }
 
   func testTheSecurityKeyCardOffersThePhoneWhenThereIsOne() {
@@ -149,13 +154,18 @@ final class PasskeyCardTests: XCTestCase {
     let saveWhere = PasskeyCard.card(for: PasskeyState(step: .mechanismSelection, isCreate: true, rpID: "github.com",
                                                        mechanisms: [.init(kind: .hybrid), .init(kind: .usb), .init(kind: .internal)]))
     guard case .mechanisms(let ways) = saveWhere.content else { return XCTFail("a list") }
-    XCTAssertEqual(ways.map(\.title), ["Dew", "iPhone, iPad or Android", "Security key"])
+    XCTAssertEqual(ways.map(\.title), ["Dew", "Phone or tablet", "Security key"])
     XCTAssertEqual(ways.map(\.action), [.mechanism(2), .mechanism(0), .mechanism(1)])
     let signIn = PasskeyCard.card(for: PasskeyState(step: .mechanismSelection, rpID: "github.com", mechanisms: [.init(kind: .hybrid), dew]))
     guard case .mechanisms(let signInRows) = signIn.content else { return XCTFail("a list") }
     XCTAssertEqual(signInRows.map(\.action), [.mechanism(1), .mechanism(0)])
     let one = PasskeyCard.card(for: PasskeyState(step: .selectPriorityMechanism, rpID: "github.com", mechanisms: [dew], priorityMechanism: 0))
     XCTAssertEqual(one.text, "As octocat? Dew asks for Touch ID.")
+    // The phone as one way: the sentence says it in its own words, the key too when it works from the QR code.
+    var phone = PasskeyState(step: .selectPriorityMechanism, rpID: "github.com", mechanisms: [.init(kind: .hybrid)], priorityMechanism: 0)
+    XCTAssertEqual(PasskeyCard.card(for: phone).text, "With a phone or tablet?")
+    phone.securityKeyOnQR = true
+    XCTAssertEqual(PasskeyCard.card(for: phone).text, "With a phone, tablet or security key?")
 
     let excluded = PasskeyCard.card(for: PasskeyState(step: .keyAlreadyRegistered, isCreate: true, rpID: "github.com"), dew: .excluded)
     XCTAssertEqual(excluded.title, "Already saved in Dew")
