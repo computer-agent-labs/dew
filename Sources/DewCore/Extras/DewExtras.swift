@@ -19,9 +19,10 @@ public protocol DewCoreExtras: AnyObject, Sendable {
   @MainActor var agentWatchesNavigation: Bool { get }
   /// Whether `tab` (or a page it opened, `opener`) may go to `url` while a step watches.
   @MainActor func agentAllowsNavigation(_ tab: UUID, opener: UUID?, to url: URL) -> Bool
-  /// A Dew Agent chat's saved transcript as its finished turns' events, so another Mac draws the chat
-  /// (`BrowserLibrary.settleAgentThreadSync`).
-  @MainActor func mirrorDewAgentTurns(_ library: BrowserLibrary, _ thread: UUID, transcript: String)
+  /// A Dew Agent chat's finished turns as events, so another Mac draws the chat (`BrowserLibrary.settleAgentThreadSync`):
+  /// from `transcript` when its thread's row keeps one, else from wherever the chat itself is kept. Asked at every sync
+  /// round for each thread with no events yet, so an implementation that reads the chat reads it once.
+  @MainActor func mirrorDewAgentTurns(_ library: BrowserLibrary, _ thread: UUID, transcript: String?)
   /// The logo of a known agent by its caller key (`KnownAgent.logoAsset`), if Dew has one.
   func agentLogoTile(forCallerKey key: String) -> String?
   /// The library was read at launch, before anything shows it: a Dew Agent run Dew didn't save on its way out (a crash, a
@@ -36,7 +37,7 @@ public protocol DewCoreExtras: AnyObject, Sendable {
 public extension DewCoreExtras {
   @MainActor func removeChatFiles(_ id: UUID) {}
   func agentLogoTile(forCallerKey key: String) -> String? { nil }
-  @MainActor func mirrorDewAgentTurns(_ library: BrowserLibrary, _ thread: UUID, transcript: String) {}
+  @MainActor func mirrorDewAgentTurns(_ library: BrowserLibrary, _ thread: UUID, transcript: String?) {}
   @MainActor var agentWatchesNavigation: Bool { false }
   @MainActor func agentAllowsNavigation(_ tab: UUID, opener: UUID?, to url: URL) -> Bool { true }
   @MainActor func backendMade(_ backend: DewBackend) {}

@@ -81,8 +81,8 @@ extension BrowserLibrary {
         if $0.executionMacID == nil { $0.executionMacID = device }
         if $0.executionMacID == device, $0.executionMacName != deviceName { $0.executionMacName = deviceName }
       }
-      if thread.kind == .dewAgent, agentThreadEvents(thread.id).isEmpty, let transcript = thread.transcript {
-        DewExtras.core?.mirrorDewAgentTurns(self, thread.id, transcript: transcript)
+      if thread.kind == .dewAgent, agentThreadEvents(thread.id).isEmpty {
+        DewExtras.core?.mirrorDewAgentTurns(self, thread.id, transcript: thread.transcript)
       }
     }
   }
