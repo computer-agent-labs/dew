@@ -88,6 +88,11 @@
 #   --strict-foreground  don't run tests while a system alert (UserNotificationCenter/SecurityAgent) keeps the app
 #                   inactive (default: run; failures in that state are reported as ENV-BLOCKED)
 #   DEW_E2E_DEW_API=URL  the Dew server the app signs in to instead of the mock (the `sync-convex` runs)
+#   DEW_E2E_PROFILE_DIR=DIR  launch on DIR and keep it, with its preferences: a later run on the same DIR is the same Mac
+#                   again (the `sync-convex-cookies` runs, two Macs in turn). DIR is an absolute folder that is missing,
+#                   empty, or one this option made (its `.dew-e2e-kept-profile` mark), never a profile in use: never a
+#                   real profile. Only a launch on an empty DIR resets the app's state. Not with --profile. The caller
+#                   removes DIR.
 #   DEW_E2E_APP_ENV="A=1 B=2"  the app's environment (e.g. DEW_ENGINE_EXTENSION_BROAD_VOTER=1 for an A/B arm)
 #   DEW_E2E_AS_LAUNCHED=1  speed runs: no keep-showing switches and no probe extension, as a person's launch
 #   DEW_E2E_SCRATCH_ROOT=DIR  make the run's scratch folder and throwaway profile inside DIR (default /tmp). DIR is an
@@ -324,8 +329,11 @@ run_app() {
         "${keep_showing[@]}"
         "${probe_ext[@]}"
         "--dew-api=${DEW_E2E_DEW_API:-$FX_URL/mock-api}")
-  # A cloned real profile is never reset (that would wipe the data the run is meant to exercise).
-  (( reset )) && [[ -z "$DEW_E2E_REAL_PROFILE" ]] && args+=(--reset-state)
+  # A cloned real profile is never reset (that would wipe the data the run is meant to exercise), nor one kept from an
+  # earlier launch (DEW_E2E_PROFILE_DIR, anything in it but its mark: that Mac again).
+  local kept=0
+  [[ -n "${DEW_E2E_PROFILE_DIR:-}" && -n "$(print -l "$PROFILE"/*(N))" ]] && kept=1
+  (( reset )) && [[ -z "$DEW_E2E_REAL_PROFILE" ]] && (( ! kept )) && args+=(--reset-state)
   [[ -n "$DEW_E2E_REAL_PROFILE" ]] && args+=(--e2e-private)
   (( DEW_E2E_STRICT_FG )) || args+=(--e2e-allow-inactive)
   [[ -n "${DEW_E2E_FOREGROUND_TESTS:-}" ]] && args+=("--e2e-foreground=$DEW_E2E_FOREGROUND_TESTS")
@@ -752,6 +760,22 @@ if [[ -n "$SOURCE_PROFILE" ]]; then
   done
   log "real profile: private clone of $(basename "$SOURCE_PROFILE") (deleted afterwards)"
 fi
+# ---- a profile kept across runs (DEW_E2E_PROFILE_DIR): the same Mac again ----
+# Only a folder this option made (its mark) or an empty one: never a real profile, which would get test data, and a sync
+# suite's test account, with neither a reset nor a private run's guard. Never one an app has open.
+if [[ -n "${DEW_E2E_PROFILE_DIR:-}" ]]; then
+  [[ "$DEW_E2E_PROFILE_DIR" == /* && -z "$SOURCE_PROFILE" ]] || { log "DEW_E2E_PROFILE_DIR: an absolute folder, and not with --profile"; exit 2; }
+  kept_dir="${DEW_E2E_PROFILE_DIR:a}"
+  mkdir -p "$kept_dir" && chmod 700 "$kept_dir" || exit 2
+  if [[ ! -f "$kept_dir/.dew-e2e-kept-profile" && -n "$(print -l "$kept_dir"/*(DN))" ]]; then
+    log "DEW_E2E_PROFILE_DIR: $kept_dir isn't empty and wasn't made by this option (no .dew-e2e-kept-profile): refusing"; exit 2
+  fi
+  pgrep -f -- "--user-data-dir=$kept_dir" >/dev/null && { log "DEW_E2E_PROFILE_DIR: $kept_dir is open in an app; quit it first"; exit 2; }
+  : > "$kept_dir/.dew-e2e-kept-profile" || exit 2
+  rmdir "$PROFILE"
+  PROFILE="$kept_dir"
+  KEEP=1
+fi
 
 if (( BUILD )); then
   log "building $CONFIG…"
@@ -803,6 +827,8 @@ for (( pi = 1; pi <= ${#PHASES}; pi++ )); do
   [[ -z ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} ]] || print -r -- "$out" > "$DEW_E2E_DISPLAY_EVIDENCE_DIR/phase"
   DEW_E2E_PHASE_EXTRA="${PHASE_EXTRA[$spec]:-}" DEW_E2E_PHASE_KILL="${PHASE_KILL[$spec]:-0}" \
     "$ROOT/scripts/with-gui-lock.sh" $queue_mode "$0" --launch-phase "$spec" "$out" "$reset" ${${CONFIG:#Debug}:+--release}; prc=$?
+  # A kept profile's mark again: a launch's reset of an empty folder takes it with the rest.
+  [[ -n "${DEW_E2E_PROFILE_DIR:-}" && -d "$PROFILE" ]] && : > "$PROFILE/.dew-e2e-kept-profile"
   RESULTS+=("$out/results.json")
   # A failed launch outranks a later one that was only ENV-blocked (3).
   (( prc > RC && !(RC == 1 && prc == 3) || (RC == 3 && prc == 1) )) && RC=$prc

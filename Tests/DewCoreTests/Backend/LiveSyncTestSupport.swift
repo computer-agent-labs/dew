@@ -126,6 +126,23 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   var cookieSetsPushed: [(id: String, cleared: Bool)] { lock.withLock { _cookieSetsPushed } }
   private var _cookieSetsPushed: [(id: String, cleared: Bool)] = []
   private var cookieWipes: [String: Date] = [:]
+  /// When the server deleted the account's cookie sets (`clearCookies`), as `live.ts`'s `cookiesClearedAt`.
+  private var cookiesClearedAt: Double?
+  /// The devices that pushed, and those whose last push said they send cookie sets back (`X-Dew-Cookie-Restores`): as
+  /// `live.ts`'s `cookiesClearedFor`, answers say when the sets went only once every one does.
+  private var pushers: Set<String> = []
+  private var restorers: Set<String> = []
+  /// Whether answers say when the cookie sets went (`cookiesCleared`).
+  var saysCookiesCleared: Bool { lock.withLock { cookiesClearedAt != nil && pushers.isSubset(of: restorers) } }
+
+  /// The server deletes the account's cookie sets (no Mac syncs cookies, `live.ts`'s `clearCookies`): outright, with no
+  /// tombstones and no new sequence number, at `at` (ms).
+  func clearCookies(at: Double) {
+    lock.withLock {
+      rows = rows.filter { $0.value.collection != LiveSyncRecords.cookies }
+      cookiesClearedAt = at
+    }
+  }
 
   /// The account's sync format (`live.ts`, "Sync format"): a push or pull below it is refused with 426, and a push
   /// above it raises it.
@@ -368,6 +385,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
         defer { _losesNextPushAnswer = false }
         return _losesNextPushAnswer
       }
+      let restores = request.value(forHTTPHeaderField: "X-Dew-Cookie-Restores") == "1"
       let answer = lock.withLock {
         if let e = body["epoch"] as? Int, e != _epoch {
           return json(["error": ["code": "epoch_changed", "message": "reset", "epoch": _epoch]], 409)
@@ -378,6 +396,9 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
         if count > 500 { return json(["error": ["code": "bad_request", "message": "`changes` must be a list of at most 500."]], 400) }
         _pushes += 1
         let device = body["deviceId"] as? String ?? ""
+        pushers.insert(device)
+        if restores { restorers.insert(device) } else { restorers.remove(device) }
+        var echoes: [[String: Any]] = []
         let keyID = body["keyId"] as? String
         var rejected: [[String: Any]] = []
         let changes = body["changes"] as? [[String: Any]] ?? []
@@ -399,7 +420,16 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
             guard Self.isSealable(change, accountKey: accountKey), let keyID, keyID == accountKey else { reject(change, "invalid"); continue }
           }
           if wiped.contains(index) { reject(change, "stale"); continue }
-          if let reason = merge(change, device: device) { reject(change, reason); continue }
+          if let reason = merge(change, device: device) {
+            if reason == "echo" {
+              let set = change["set"] as? [String: [Any]] ?? [:]
+              echoes.append(["collection": collection, "id": change["id"] ?? "", "device": device, "deleted": false,
+                             "fields": set.mapValues { $0[0] }, "times": set.mapValues { $0[1] }])
+            } else {
+              reject(change, reason)
+            }
+            continue
+          }
           if Self.isAccountKey(change), rows["synckey/account"]?.fields["keyId"] as? String == (change["set"] as? [String: [Any]])?["keyId"]?.first as? String {
             encrypted = true
             sealedAccount = true
@@ -407,6 +437,10 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
           }
         }
         var answer = page(after: body["after"] as? Int ?? 0, limit: 500, pusher: device)
+        // As live.ts: echoes at the answer's cursor.
+        if answer["reset"] == nil, !echoes.isEmpty {
+          answer["records"] = (answer["records"] as? [[String: Any]] ?? []) + echoes.map { $0.merging(["seq": answer["cursor"] ?? 0]) { a, _ in a } }
+        }
         answer["rejected"] = rejected
         return json(answer)
       }
@@ -435,6 +469,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
       out["format"] = _accountFormat
       out["formats"] = known
     }
+    if let cookiesClearedAt, pushers.isSubset(of: restorers) { out["cookiesCleared"] = cookiesClearedAt }
     return out
   }
 
@@ -583,9 +618,18 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
       return nil
     }
     let set = (change["set"] as? [String: [Any]] ?? [:]).mapValues { (value: $0[0], time: ($0[1] as? NSNumber)?.doubleValue ?? 0) }
+    // As live.ts: once the account's cookie sets were deleted, an empty set over a site with none, based on none and not
+    // the person's Clear data, is answered as sent and not kept.
+    let emptySet = (set["cookies"]?.value as? [Any])?.isEmpty == true
+      || (Self.isSealedValue(set["cookies"]?.value) && set["empty"]?.value as? Bool == true)
+    if row == nil, cookiesClearedAt != nil, collection == "cookies", emptySet, ((change["base"] as? NSNumber)?.doubleValue ?? 0) <= 0,
+       change["cleared"] as? Bool != true { return "echo" }
     guard let row else {
-      // Only a whole record makes one (a patch of a pruned one is dropped).
-      if change["create"] as? Bool == true { write(set.mapValues(\.value), set.mapValues(\.time), nil) }
+      // Only a whole record makes one (a patch of a pruned one is dropped); but a cookie set, whole in its field, which
+      // the server deleted (`clearCookies`), is made again from a change of it.
+      if change["create"] as? Bool == true || (collection == "cookies" && set["cookies"] != nil) {
+        write(set.mapValues(\.value), set.mapValues(\.time), nil)
+      }
       return nil
     }
     if let deletedAt = row.deletedAt {

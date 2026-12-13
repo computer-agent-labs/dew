@@ -48,6 +48,9 @@ public struct LiveMetaRecord: Codable, Sendable, Equatable, FetchableRecord, Per
   public static let wireFormat = "wireFormat"
   /// The workspaces another Mac turned incognito, kept here unsynced (`LiveSyncState.detached`), comma-separated.
   public static let detached = "detached"
+  /// `LiveSyncState.cookiesCleared` (ms) and `cookiesLost` (a JSON list of keys).
+  public static let cookiesCleared = "cookiesCleared"
+  public static let cookiesLost = "cookiesLost"
   /// `LiveSyncState.historyKeys`, as JSON (nil: nothing known).
   public static let historyKeys = "historyKeys"
   /// `"<sets> <cursor>"`: how many of `AppDatabase.learnedRecordSets` the build that last moved the cursor knew, and the
@@ -126,6 +129,10 @@ public final class LiveSyncLedger {
       if let keys = (meta[LiveMetaRecord.historyKeys] ?? nil).flatMap({ try? decoder.decode(LiveSyncState.HistoryKeys.self, from: Data($0.utf8)) }) {
         state.historyKeys = keys
       }
+      state.cookiesCleared = (meta[LiveMetaRecord.cookiesCleared] ?? nil).flatMap { Double($0) }
+      if let lost = (meta[LiveMetaRecord.cookiesLost] ?? nil).flatMap({ try? decoder.decode(Set<String>.self, from: Data($0.utf8)) }) {
+        state.cookiesLost = lost
+      }
       for row in try LiveRecordRow.fetchAll(db) {
         if let base = row.base.flatMap({ try? decoder.decode(LiveSyncState.Base.self, from: Data($0.utf8)) }) { state.base[row.key] = base }
         if let pending = row.pending.flatMap({ try? decoder.decode(LiveSyncState.Pending.self, from: Data($0.utf8)) }) {
@@ -181,7 +188,7 @@ public final class LiveSyncLedger {
   public func mutate<T>(_ body: (inout LiveSyncState) -> (keys: Set<String>, result: T)) -> T {
     let epoch = state.epoch, cursor = state.cursor, joining = (state.joining, state.joinedFresh), detached = state.detached
     let reset = (state.resetHere, state.afterReset), joined = (state.commandsJoined, state.shelvesJoined, state.webextJoined, state.webextUnion, state.siteSearchJoined)
-    let historyKeys = state.historyKeys, wireFormat = state.wireFormat
+    let historyKeys = state.historyKeys, wireFormat = state.wireFormat, cookies = (state.cookiesCleared, state.cookiesLost)
     let unapplied = state.unapplied, shown = Set(state.shown.keys)
     let (keys, result) = body(&state)
     dirty.formUnion(keys)
@@ -189,7 +196,7 @@ public final class LiveSyncLedger {
     dirty.formUnion(shown.symmetricDifference(state.shown.keys))
     if state.epoch != epoch || state.cursor != cursor || (state.joining, state.joinedFresh) != joining || state.detached != detached
       || state.resetHere != reset.0 || state.afterReset != reset.1 || (state.commandsJoined, state.shelvesJoined, state.webextJoined, state.webextUnion, state.siteSearchJoined) != joined
-      || state.historyKeys != historyKeys || state.wireFormat != wireFormat {
+      || state.historyKeys != historyKeys || state.wireFormat != wireFormat || state.cookiesCleared != cookies.0 || state.cookiesLost != cookies.1 {
       metaDirty = true
     }
     return result
@@ -252,6 +259,8 @@ public final class LiveSyncLedger {
                      LiveMetaRecord(key: LiveMetaRecord.webextUnion, value: state.webextUnion ? "1" : nil),
                      LiveMetaRecord(key: LiveMetaRecord.siteSearchJoined, value: state.siteSearchJoined ? "1" : nil),
                      LiveMetaRecord(key: LiveMetaRecord.wireFormat, value: state.wireFormat == 0 ? nil : String(state.wireFormat)),
+                     LiveMetaRecord(key: LiveMetaRecord.cookiesCleared, value: state.cookiesCleared.map { String(Int($0)) }),
+                     LiveMetaRecord(key: LiveMetaRecord.cookiesLost, value: state.cookiesLost.isEmpty ? nil : json(state.cookiesLost.sorted())),
                      LiveMetaRecord(key: LiveMetaRecord.historyKeys,
                                     value: state.historyKeys == LiveSyncState.HistoryKeys() ? nil : json(state.historyKeys)),
                      LiveMetaRecord(key: LiveMetaRecord.learned, value: "\(learned) \(state.cursor)")]

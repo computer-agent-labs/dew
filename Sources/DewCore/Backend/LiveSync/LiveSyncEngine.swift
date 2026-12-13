@@ -40,6 +40,10 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
     /// Fields marked to go up again with the server's own value, sealed (encrypted sync's migration,
     /// `LiveSyncService.reseal`): kept when the model shows that same value (`diff`), which would otherwise drop them.
     public var resealing: Set<String>?
+    /// A cookie set the server deleted, going up again as it was (`LiveSyncEngine.restoreLostCookies`): the server's
+    /// value and time, `base` that time. Kept while the cookies here are still that set (`diff`, which would otherwise
+    /// drop it); a change here makes it an ordinary change.
+    public var restore: Bool?
 
     public var isEmpty: Bool { fields.isEmpty && delete == nil }
 
@@ -95,6 +99,12 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   public var siteSearchJoined = false
   /// The last sequence number pulled.
   public var cursor = 0
+  /// When the server last said it deleted the account's cookie sets (`LivePage.cookiesCleared`, ms), as this Mac saw it.
+  public var cookiesCleared: Double?
+  /// The cookie sets the server deleted that this Mac had (their keys): noted when it first saw that time
+  /// (`noteCookiesCleared`), each gone once its row comes again (`receive`) or it went up again
+  /// (`restoreLostCookies`). Kept across a relaunch; starts over with the epoch.
+  public var cookiesLost: Set<String> = []
   /// The sync format this Mac's records go up in, and its state's rows and changes are kept in (`LiveSyncFormat.wire`):
   /// 0 until the server says it knows format 1. At 0 the records are under the names before (`LiveSyncNames.wire`), as
   /// an older Dew's; once 1, the names before move as on a Mac updated from one (`LiveSyncNames`).
@@ -346,7 +356,9 @@ public enum LiveSyncEngine {
         var held = state.held[k]
         for (field, value) in fields {
           if let kept = held?[field] {
-            if kept == value { pending.drop(field); continue }
+            // What the engine stored of the server's set: not this Mac's change (but the server's set going up again,
+            // `restore`, stays).
+            if kept == value { if pending.restore != true { pending.drop(field) }; continue }
             held?[field] = nil
           }
           // Later than the value it replaces, whatever this Mac's clock says (a clock behind the other Mac's would lose).
@@ -357,6 +369,9 @@ public enum LiveSyncEngine {
               if let mine = pending.fields[field], mine.value != value {
                 pending.fields[field] = LiveSyncState.PendingField(value: value, time: max(now, (base!.times[field] ?? 0) + 1, mine.time + 1))
               }
+            } else if pending.restore == true, pending.fields[field]?.value == value {
+              // The set going up again as the server had it: still this Mac's.
+              continue
             } else {
               pending.drop(field)
             }
@@ -379,6 +394,8 @@ public enum LiveSyncEngine {
         pending.base = pending.isEmpty ? nil : pending.base ?? cookieTime(base)
         // Cookies again since the clear (or another set): no longer the person's clear.
         if !isEmptyCookieSet(pending) { pending.cleared = nil }
+        // Changed here since: an ordinary change, newer than the set it was going up again as.
+        if pending.restore == true, pending.fields.contains(where: { base?.fields[$0.key] != $0.value.value }) { pending.restore = nil }
       }
       state.pending[k] = pending.isEmpty ? nil : pending
       if before != (state.pending[k], state.held[k]) { changed.insert(k) }
@@ -429,6 +446,49 @@ public enum LiveSyncEngine {
   static func cookieTime(_ base: LiveSyncState.Base?) -> Double {
     guard let base, !base.isDeleted else { return 0 }
     return base.times[LiveCookies.field] ?? 0
+  }
+
+  /// The server says when it deleted the account's cookie sets (`LivePage.cookiesCleared`), which it does once none of
+  /// the account's Macs syncs cookies, with no tombstones, so this Mac's copy still has them. A time this Mac hasn't
+  /// seen: every set with cookies it has a row of is gone from the server (`cookiesLost`), each going up again as it was
+  /// at the next cookie check (`restoreLostCookies`) unless its row comes first. Before the rows of the answer that says
+  /// so are taken: a row there is the server's. A join only notes the time (its rows are the server's). Returns whether
+  /// the state changed.
+  @discardableResult
+  public static func noteCookiesCleared(_ cleared: Double?, state: inout LiveSyncState) -> Bool {
+    guard let cleared, cleared != state.cookiesCleared else { return false }
+    state.cookiesCleared = cleared
+    guard !state.joining else { return true }
+    let prefix = LiveSyncRecords.cookies + "/"
+    for (k, base) in state.base where k.hasPrefix(prefix) && !base.isDeleted {
+      if let set = base.fields[LiveCookies.field], set != .array([]) { state.cookiesLost.insert(k) }
+    }
+    return true
+  }
+
+  /// After a cookie check's `diff` (`local`: what it read): each set the server deleted (`cookiesLost`) that this Mac
+  /// still has as the server had it (or as the engine stored it, `held`) goes up again so: the server's value and time,
+  /// `base` that time, a change (no `create`). The server takes it when it has no set of the site; a newer one there
+  /// refuses it (stale) and comes here, and the same one is no change. So the account's sets are whole again for a new Mac and the phone, and an older set
+  /// never goes over a newer one. A site whose cookies changed here, or went, is already an ordinary change. One not read
+  /// this time (another Mac's set applied meanwhile, a profile not here) or not applied here yet waits. Returns the keys
+  /// whose state changed.
+  @discardableResult
+  public static func restoreLostCookies(_ local: [LiveRecordKey: LiveFields?], state: inout LiveSyncState) -> Set<String> {
+    var changed = Set<String>()
+    for k in state.cookiesLost {
+      guard let key = LiveRecordKey(string: k), let read = local[key], !state.unapplied.contains(k) else { continue }
+      state.cookiesLost.remove(k)
+      guard state.pending[k] == nil, let base = state.base[k], !base.isDeleted, let value = base.fields[LiveCookies.field],
+            let time = base.times[LiveCookies.field], read == base.fields || (state.held[k] != nil && read == state.held[k]) else { continue }
+      var pending = LiveSyncState.Pending()
+      pending.fields[LiveCookies.field] = .init(value: value, time: time)
+      pending.base = time
+      pending.restore = true
+      state.pending[k] = pending
+      changed.insert(k)
+    }
+    return changed
   }
 
   private static func note(_ field: String, _ value: LiveValue, in pending: inout LiveSyncState.Pending, now: Double) {
@@ -538,6 +598,13 @@ public enum LiveSyncEngine {
       let k = row.key.string
       state.cursor = max(state.cursor, row.seq)
       if !state.unapplied.contains(k), shown[k] == nil, let expected = expectedFields(k, state) { shown[k] = expected }
+      // A cookie set this Mac has already, as it applied it (another Mac sent it back after the server deleted it, or a
+      // download of everything): not applied again. The cookies here may have changed since, not read yet (Cookies or
+      // sync off); written, the site would get back cookies it replaced, and Google ends the session when it sees one.
+      let had = row.key.collection == LiveSyncRecords.cookies && !row.deleted && !state.unapplied.contains(k)
+        && !state.historyKeys.resealedCookies.contains(k) && state.base[k].map { !$0.isDeleted && $0.fields == row.fields && $0.times == row.times } == true
+      // The server has the set again (or knows it's gone): not this Mac's to send back.
+      state.cookiesLost.remove(k)
       state.base[k] = .init(fields: row.fields, times: row.times, deletedAt: row.deleted ? (row.deletedAt ?? 0) : nil, device: row.device)
       var pending = state.pending[k]
       if row.deleted {
@@ -574,7 +641,7 @@ public enum LiveSyncEngine {
                   mine.time >= rowTime {
           // The field's name before, on a row this Mac has a newer change of under its name now: that change stands.
           continue
-        } else {
+        } else if !had {
           apply[field] = value
         }
       }
@@ -645,6 +712,8 @@ public enum LiveSyncEngine {
       guard let pending = state.pending[k], pending == sent[k] else { continue }
       let expected = expectedFields(k, state)
       state.pending[k] = nil
+      // A set sent back as the server had it, taken as no change (the server has that very set): this Mac has it already.
+      if pending.restore == true { continue }
       guard let base = state.base[k] else { continue }
       if base.isDeleted { plan.deletes.insert(key) } else { plan.upserts[key] = base.fields }
       if state.unapplied.insert(k).inserted { state.shown[k] = expected }

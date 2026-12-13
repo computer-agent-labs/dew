@@ -386,7 +386,7 @@ public final class LiveSyncService: LiveSyncTap {
       let api = self.api, device = config.deviceID, epoch = ledger.state.epoch, cursor = ledger.state.cursor, format = wire
       withdrawal = Task {
         _ = try? await api.pushRecords(changes, deviceID: device, epoch: epoch, after: cursor, format: format, keyID: nil,
-                                       sealing: true, token: token)
+                                       sealing: true, restores: true, token: token)
       }
     }
     saveNow()
@@ -1461,11 +1461,12 @@ public final class LiveSyncService: LiveSyncTap {
       caughtUp = false
       let page = try await api.pushRecords(keys + requests + changes.map(sealOut) + visits.map(sealOut), deviceID: config.deviceID, epoch: ledger.state.epoch,
                                            after: ledger.state.cursor, format: wire, keyID: sealsRecords ? historyKey?.id : nil, sealing: true,
-                                           token: token)
+                                           restores: true, token: token)
       serverAnswers += 1
       guard same() else { return }
       noteSealed(page)
       noteFormat(page)
+      noteCookiesCleared(page)
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       if page.reset == true { try await redownload(token: token, same: same); return }
       noteSeal(page)
@@ -1566,12 +1567,13 @@ public final class LiveSyncService: LiveSyncTap {
       let requests = Array(keyRequests.outbox.prefix(100))
       guard !requests.isEmpty else { break }
       let page = try await api.pushRecords(requests, deviceID: config.deviceID, epoch: ledger.state.epoch, after: ledger.state.cursor,
-                                           format: wire, keyID: nil, sealing: true, token: token)
+                                           format: wire, keyID: nil, sealing: true, restores: true, token: token)
       serverAnswers += 1
       guard same() else { return }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       noteSealed(page)
       noteFormat(page)
+      noteCookiesCleared(page)
       noteSeal(page)
       keyRequests.sent(requests, rejected: (page.rejected ?? []).map(plainRejected))
       _ = try await take(page.records, cursor: page.more ? nil : page.cursor)
@@ -1666,7 +1668,8 @@ public final class LiveSyncService: LiveSyncTap {
     let emptiedRefused = stale.filter { k in
       k.hasPrefix(LiveSyncRecords.cookies + "/") && sent[k].map { LiveSyncEngine.isEmptyCookieSet($0) && $0.cleared != true } == true
     }
-    if emptiedRefused.count >= LiveCookies.wipeSites {
+    let wiped = emptiedRefused.count >= LiveCookies.wipeSites
+    if wiped {
       cookieRestores.formUnion(stale.filter { $0.hasPrefix(LiveSyncRecords.cookies + "/") })
     }
     // Readable changes refused because another Mac sealed the account while they were on their way: kept, held
@@ -1680,6 +1683,8 @@ public final class LiveSyncService: LiveSyncTap {
       for k in keys {
         if heldForKey.contains(k) { continue }
         if stale.contains(k), state.pending[k]?.cleared == true, sent[k]?.cleared != true { continue }
+        // A set going up again as the server had it, refused with a wipe: the server still has none, so it goes again.
+        if wiped, stale.contains(k), sent[k]?.restore == true { state.cookiesLost.insert(k) }
         if stale.contains(k), state.base[k]?.isDeleted == false, state.unapplied.insert(k).inserted {
           state.shown[k] = LiveSyncEngine.expectedFields(k, state)
         }
@@ -1710,6 +1715,7 @@ public final class LiveSyncService: LiveSyncTap {
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       noteSealed(page)
       noteFormat(page)
+      noteCookiesCleared(page)
       if page.reset == true {
         if ledger.state.joining { ledger.mutate { $0.cursor = 0; return [] }; cursor = 0; continue }
         try await redownload(token: token, same: same)
@@ -2000,12 +2006,15 @@ public final class LiveSyncService: LiveSyncTap {
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       noteSealed(page)
       noteFormat(page)
+      noteCookiesCleared(page)
       present.formUnion(try await take(page.records, cursor: nil))
       cursor = page.cursor
       if !page.more { break }
     }
-    // Without the account's key the sealed cookie sets can't be read: their absence here isn't a delete.
-    let gone = ledger.state.base.keys.filter { !present.contains($0) && ledger.state.pending[$0]?.create != true }
+    // Without the account's key the sealed cookie sets can't be read: their absence here isn't a delete. Nor is a cookie
+    // set the server says it deleted (`cookiesLost`): its row stays, and it goes up again with its own time
+    // (`LiveSyncEngine.restoreLostCookies`), not as a new set made now over a delete.
+    let gone = ledger.state.base.keys.filter { !present.contains($0) && ledger.state.pending[$0]?.create != true && !ledger.state.cookiesLost.contains($0) }
       .filter { key in !(needsHistoryKey && LiveSyncRecords.sealedFields.keys.contains { key.hasPrefix($0 + "/") }) }
       .compactMap(LiveRecordKey.init(string:))
     let missing = gone.map { LiveRow(collection: $0.collection, id: $0.id, seq: 0, device: "", deleted: true, deletedAt: 0) }
@@ -2315,6 +2324,16 @@ public final class LiveSyncService: LiveSyncTap {
     guard let ledger else { return }
     let format = LiveSyncFormat.wire(after: page, had: ledger.state.wireFormat)
     if format != ledger.state.wireFormat { useFormat(format) }
+  }
+
+  /// What the server says of its deletion of the account's cookie sets (`LiveSyncEngine.noteCookiesCleared`): before the
+  /// page's rows are taken.
+  private func noteCookiesCleared(_ page: DewAPIClient.LivePage) {
+    guard let ledger, page.cookiesCleared != nil, page.cookiesCleared != ledger.state.cookiesCleared else { return }
+    ledger.mutate { state -> Set<String> in
+      LiveSyncEngine.noteCookiesCleared(page.cookiesCleared, state: &state)
+      return []
+    }
   }
 
   private func useFormat(_ format: Int) {
@@ -3017,6 +3036,8 @@ public final class LiveSyncService: LiveSyncTap {
     // A site whose set changed while the cookies were read (another Mac's, applied meanwhile): read again next time.
     local = local.filter { key, _ in seen[key.string]?.times[LiveCookies.field] == ledger.state.base[key.string]?.times[LiveCookies.field] }
     ledger.mutate { LiveSyncEngine.diff(local, state: &$0, now: nowMS) }
+    // The sets the server deleted that this Mac still has as they were go up again so.
+    if !ledger.state.cookiesLost.isEmpty { ledger.mutate { LiveSyncEngine.restoreLostCookies(local, state: &$0) } }
     markCleared(read: Set(local.keys.map(\.string)), before: clearedBefore)
     if ledger.state.hasPending { schedulePush(urgent: false) }
     writeState()

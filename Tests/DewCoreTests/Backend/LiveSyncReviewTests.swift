@@ -351,6 +351,48 @@ final class LiveSyncReviewTests: XCTestCase {
     XCTAssertEqual(LiveSyncEngine.changes(state).first?.base, 100)
   }
 
+  /// A cookie set this Mac applied, coming again as it was (another Mac sent it back after the server deleted it): not
+  /// applied again, so cookies that changed here since and weren't read yet stay. A newer set is applied as before.
+  func testACookieSetThisMacHasAppliedIsNotAppliedAgain() {
+    var state = LiveSyncState()
+    let key = LiveRecordKey(LiveSyncRecords.cookies, "personal/shop.example")
+    func row(_ seq: Int, _ value: String, _ time: Double, _ device: String) -> LiveRow {
+      LiveRow(collection: key.collection, id: key.id, seq: seq, device: device, fields: [LiveCookies.field: .array([.string(value)])],
+              times: [LiveCookies.field: time])
+    }
+    _ = LiveSyncEngine.receive([row(1, "a", 100, "mac-b")], state: &state)
+    LiveSyncEngine.applied(LiveApplyResult(), planned: [key], local: [:], state: &state)
+    let again = LiveSyncEngine.receive([row(2, "a", 100, "mac-c")], state: &state)
+    XCTAssertNil(again.upserts[key])
+    XCTAssertFalse(state.unapplied.contains(key.string))
+    XCTAssertEqual(state.base[key.string]?.device, "mac-c", "the server's row as it is now")
+    let newer = LiveSyncEngine.receive([row(3, "b", 200, "mac-c")], state: &state)
+    XCTAssertEqual(newer.upserts[key]?[LiveCookies.field], .array([.string("b")]))
+  }
+
+  /// A set the server deleted whose cookies here are what the engine stored of it (`held`), not the set itself: it goes
+  /// back as the server had it all the same, and stays pending through the next checks until the server answers.
+  func testALostCookieSetTheEngineStoredOtherwiseGoesBackAsTheServerHadIt() {
+    var state = LiveSyncState()
+    let key = LiveRecordKey(LiveSyncRecords.cookies, "personal/shop.example")
+    let server: LiveFields = [LiveCookies.field: .array([.string("a")])]
+    let stored: LiveFields = [LiveCookies.field: .array([.string("a-as-stored")])]
+    _ = LiveSyncEngine.receive([LiveRow(collection: key.collection, id: key.id, seq: 1, device: "mac-b", fields: server,
+                                        times: [LiveCookies.field: 100])], state: &state)
+    var result = LiveApplyResult()
+    result.declined[key] = [LiveCookies.field]
+    LiveSyncEngine.applied(result, planned: [key], local: [key: stored], state: &state)
+    XCTAssertEqual(state.held[key.string], stored)
+    LiveSyncEngine.noteCookiesCleared(500, state: &state)
+    LiveSyncEngine.diff([key: stored], state: &state, now: 600)
+    XCTAssertEqual(LiveSyncEngine.restoreLostCookies([key: stored], state: &state), [key.string])
+    LiveSyncEngine.diff([key: stored], state: &state, now: 900)
+    let change = LiveSyncEngine.changes(state).first
+    XCTAssertEqual(change?.base, 100)
+    XCTAssertNil(change?.create)
+    XCTAssertEqual(state.pending[key.string]?.fields[LiveCookies.field], .init(value: .array([.string("a")]), time: 100))
+  }
+
   /// A heavy account's join: thousands of pages applied at once, quickly (the applier finds pages by id).
   func testAHeavyJoinIsAppliedQuickly() async throws {
     for i in 0..<40 {

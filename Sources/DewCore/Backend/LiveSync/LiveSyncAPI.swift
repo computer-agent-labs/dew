@@ -29,6 +29,9 @@ extension DewAPIClient {
     /// The highest sync format the server knows (it seals and scrubs that format's names); nil: 0, a server from before
     /// format 1. A Mac writes format 1's names only once a server says it knows them (`LiveSyncFormat.wire`).
     public var formats: Int?
+    /// When the server deleted the account's cookie sets (ms; nil: it didn't, or not every Mac sends them back yet): a
+    /// time this Mac hasn't seen means its sets are gone from the server (`LiveSyncEngine.noteCookiesCleared`).
+    public var cookiesCleared: Double?
 
     public struct Rejected: Decodable, Sendable, Equatable {
       public var collection: String?
@@ -43,7 +46,8 @@ extension DewAPIClient {
     }
 
     public init(epoch: Int, seq: Int, records: [LiveRow], more: Bool, cursor: Int, doorbell: Doorbell? = nil, reset: Bool? = nil,
-                rejected: [Rejected]? = nil, sealed: Bool? = nil, format: Int? = nil, formats: Int? = nil) {
+                rejected: [Rejected]? = nil, sealed: Bool? = nil, format: Int? = nil, formats: Int? = nil, cookiesCleared: Double? = nil) {
+      self.cookiesCleared = cookiesCleared
       self.sealed = sealed
       self.format = format
       self.formats = formats
@@ -64,9 +68,11 @@ extension DewAPIClient {
   /// server's minimum (`426 app_update_required`) throws `.appUpdateRequired`: that's the build, not the account's format.
   /// `keyID`: the account key the push's sealed records are sealed with; in a
   /// sealed epoch the server takes them only under the account's. `sealing`: the caller seals and opens records (the
-  /// Mac's `LiveSyncService`, the iOS app's records source), so it sends `sealingHeader`.
+  /// Mac's `LiveSyncService`, the iOS app's records source), so it sends `sealingHeader`. `restores`: the caller sends
+  /// its cookie sets back once the server says it deleted them, and doesn't apply again a set it has (the Mac's
+  /// `LiveSyncService`), so it sends `restoresHeader`: the server says so only once every Mac does.
   public func pushRecords(_ changes: [LiveChange], deviceID: String, epoch: Int?, after: Int, format: Int, keyID: String? = nil,
-                          sealing: Bool = false, token: String) async throws -> LivePage {
+                          sealing: Bool = false, restores: Bool = false, token: String) async throws -> LivePage {
     struct Body: Encodable {
       let deviceId: String; let epoch: Int?; let after: Int; let changes: [LiveChange]; let format: Int; let build: Int?; let keyId: String?
     }
@@ -74,6 +80,7 @@ extension DewAPIClient {
                                                                              format: format, build: LiveSyncFormat.build,
                                                                              keyId: keyID))
     if sealing { r.setValue("1", forHTTPHeaderField: Self.sealingHeader) }
+    if restores { r.setValue("1", forHTTPHeaderField: Self.restoresHeader) }
     r.timeoutInterval = 60
     do {
       return try Self.decode(LivePage.self, try await send(r))
@@ -105,6 +112,7 @@ extension DewAPIClient {
   /// The caller seals: the server answers a sealed account's records to a caller without it (an older Dew, the iOS app
   /// until it seals too) with `426 update_required` ("Update Dew to keep syncing.").
   nonisolated static let sealingHeader = "X-Dew-Sealing"
+  nonisolated static let restoresHeader = "X-Dew-Cookie-Restores"
 }
 
 /// The format of the records this Dew reads and writes, sent with every
