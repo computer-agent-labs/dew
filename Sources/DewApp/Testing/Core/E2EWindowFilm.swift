@@ -9,7 +9,7 @@ import ScreenCaptureKit
 /// before/after film of a flow that runs a minute or more, written to disk frame by frame as a JPEG, so memory stays
 /// flat. How it films, which `marks.txt` says (its first line, and another if the screen recording couldn't start):
 /// - A screen recording (ScreenCaptureKit) of the window's part of the display, with this process's windows only, at
-///   up to the screen's top refresh rate (60 or 120 frames a second: the window's screen's `maximumFramesPerSecond`),
+///   up to the screen's top refresh rate (the window's screen's `maximumFramesPerSecond`, up to 120 frames a second),
 ///   at the screen's resolution: what the screen showed, as ScreenCaptureKit hands it over.
 ///   That can be fewer frames than the screen drew, with nothing to say so (on a test Mac's screen, at times about half),
 ///   so a gap in a film is the app's only when its frame pacing (`E2EFrameTimer`) shows it too. The recording's queue
@@ -122,13 +122,17 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     let thread = Thread { [self] in
       var next = start
       while !isStopped, !isRecording, ProcessInfo.processInfo.systemUptime - start < seconds {
-        // kCGWindowListOptionOnScreenAboveWindow | kCGWindowListOptionIncludingWindow; kCGWindowImageBoundsIgnoreFraming.
-        // Alone: kCGWindowListOptionIncludingWindow, at the best resolution (1 << 3).
-        if let captured = (alone ? Self.createImage?(aloneRegion, 1 << 3, windowID, 1 << 0 | 1 << 3)
-                                 : Self.createImage?(region, 1 << 1 | 1 << 3, windowID, 1 << 0))?.takeRetainedValue(),
-           let jpeg = NSBitmapImageRep(cgImage: self.withInput(captured, at: ProcessInfo.processInfo.systemUptime))
-             .representation(using: .jpeg, properties: [.compressionFactor: 0.8]) {
-          save(jpeg, at: ProcessInfo.processInfo.systemUptime)
+        // Each frame's images let go of as it's written: this thread has no run loop to drain them, and a Retina window's
+        // frame is about 20 MB.
+        autoreleasepool {
+          // kCGWindowListOptionOnScreenAboveWindow | kCGWindowListOptionIncludingWindow; kCGWindowImageBoundsIgnoreFraming.
+          // Alone: kCGWindowListOptionIncludingWindow, at the best resolution (1 << 3).
+          if let captured = (alone ? Self.createImage?(aloneRegion, 1 << 3, windowID, 1 << 0 | 1 << 3)
+                                   : Self.createImage?(region, 1 << 1 | 1 << 3, windowID, 1 << 0))?.takeRetainedValue(),
+             let jpeg = NSBitmapImageRep(cgImage: self.withInput(captured, at: ProcessInfo.processInfo.systemUptime))
+               .representation(using: .jpeg, properties: [.compressionFactor: 0.8]) {
+            save(jpeg, at: ProcessInfo.processInfo.systemUptime)
+          }
         }
         next += 1 / fps
         let wait = next - ProcessInfo.processInfo.systemUptime
