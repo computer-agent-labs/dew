@@ -507,14 +507,15 @@ final class TopBar: NSView, WindowMoveHolding {
   /// With Reduce Motion a sidebar change comes with no `motion` and a `fade` (`Motion.sidebarChange`): every control is
   /// at its new place at once, and the segments that come or go with it crossfade instead of sliding or wiping.
   func place(_ geometry: ShellGeometry, motion: Animation?, fade: Animation? = nil) {
-    if motion == nil, fade == nil, geometry == self.geometry { return }
-    // A held hide (`fadeOutLeaving`) turned back, or over: what it faded is whole again, on the change's curve.
+    // A held hide (`fadeOutLeaving`) turned back, or over: what it faded is whole again, on the change's curve (before the
+    // same-geometry return below: turned back with no motion, the bar's geometry is the one it held).
     leftSegment.comeBack(fade ?? motion)
     mainSegment.comeBack(fade ?? motion)
     if sidebarSegmentFadedAway, let layer = sidebarSegment.layer {
       sidebarSegmentFadedAway = false
       LayerMotion.set(layer, "opacity", to: 1, animation: sidebarFade.isShown(sidebarSegment) ? fade ?? motion : nil)
     }
+    if motion == nil, fade == nil, geometry == self.geometry { return }
     self.geometry = geometry
     layoutMotion = motion
     layoutFade = fade

@@ -657,7 +657,11 @@ final class RootView: NSView {
       if held.to == geo { return }
       heldHide = nil
     }
-    if let fade, let previous = geometry, Self.cardsGrow(from: previous, to: geo) { return holdHide(to: geo, fade: fade) }
+    // Only at the same size: a resize that also hides the sidebar (into small-window mode) lays out at once, or the old
+    // layout would stand clipped in the new window.
+    if let fade, let previous = geometry, previous.input.windowSize == geo.input.windowSize, Self.cardsGrow(from: previous, to: geo) {
+      return holdHide(to: geo, fade: fade)
+    }
     let previousMainCard = geometry?.mainCard
     geometry = geo
     standInDesktop?.frame = bounds

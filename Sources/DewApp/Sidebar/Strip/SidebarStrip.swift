@@ -205,8 +205,11 @@ final class SidebarStrip: NSView {
 
   /// Only its rail and its panel take the pointer; the rest of the window's area it spans is the shell's.
   override func hitTest(_ point: NSPoint) -> NSView? {
-    let hit = super.hitTest(point)
-    return hit === self || hit === drawerClip ? nil : hit
+    guard let hit = super.hitTest(point), hit !== self, hit !== drawerClip else { return nil }
+    // Fading out with Reduce Motion (`EdgeFade`), where it still shows: no clicks, as a slide out takes none.
+    if panelFade.away != nil, hit.isDescendant(of: panel) { return nil }
+    if railFade.away != nil, hit.isDescendant(of: rail) { return nil }
+    return hit
   }
 
   /// Gone from the window (the sidebar back to a column): it holds nothing (`.onDisappear`).
