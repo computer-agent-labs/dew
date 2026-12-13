@@ -189,6 +189,15 @@ final class ShortcutsPage: NSView {
     recordingPopover.update(env: env, app: app, anchor: recordingAnchor())
   }
 
+  /// The override key's name in its picker.
+  static func overrideKeyTitle(_ key: OverrideModifier) -> String {
+    switch key {
+    case .function: return "fn (Globe)"
+    case .control: return "Control"
+    case .none: return "None"
+    }
+  }
+
   private func options() -> Settings.Group {
     let settings = env.settings
     let modes = ShortcutMappingMode.allCases
@@ -218,12 +227,21 @@ final class ShortcutsPage: NSView {
                                                   pick: { [env] in env.setShortcutPreference(clashes[$0]) }))
     clash.controlWidth = 260
     rows.append(clash)
-    rows.append(Settings.Row(title: "Use Control as the override key",
-                                 subtitle: settings.settings.overrideModifier == .control ? "Update any shortcuts of yours that use Control."
-                                   : "Use it if the Globe (fn) key doesn't work for you.",
-                                 control: .toggle(id: "Use control as override modifier", disabled: false, disabledValue: false,
-                                                  get: { settings.settings.overrideModifier == .control },
-                                                  set: { settings.settings.overrideModifier = $0 ? .control : .function })))
+    // Not in Classic with single-key shortcuts off: there's no override key there (`hasOverrideKey`), as the single-key
+    // row isn't in Modern.
+    if settings.settings.hasOverrideKey {
+      let keys = OverrideModifier.allCases
+      let subtitle: String
+      switch settings.settings.overrideModifier {
+      case .function: subtitle = "Hold it with a shortcut and Dew gets it."
+      case .control: subtitle = "Update any shortcuts of yours that use Control."
+      case .none: subtitle = "fn (Globe) and Control stay macOS's."
+      }
+      rows.append(Settings.Row(title: "Override key", subtitle: subtitle,
+                               control: .picker(id: "Override key", titles: keys.map(Self.overrideKeyTitle),
+                                                selected: { keys.firstIndex(of: settings.settings.overrideModifier) ?? 0 },
+                                                pick: { settings.settings.overrideModifier = keys[$0] })))
+    }
     return Settings.Group(title: nil, footer: nil, rows: rows)
   }
 

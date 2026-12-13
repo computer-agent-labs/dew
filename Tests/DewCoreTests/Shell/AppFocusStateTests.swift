@@ -124,6 +124,33 @@ final class AppFocusStateTests: ShellTestCase {
     XCTAssertEqual(scheduler.pendingCount, 0)
   }
 
+  /// A tap of the override key (the Globe key switching the input source: down for about 0.2 s) never peeks the sidebar
+  /// or dims; held past the delay it does both, until it's let go.
+  func testOverrideMode_aTapNeverShowsAHoldShowsPastTheDelay() {
+    let (focus, layout) = makeIsolatedFocus()
+    shortcutMode = .preferDew
+    layout.showLeftPanel = false
+
+    focus.overrideMode = true
+    scheduler.advance(by: .milliseconds(200))
+    XCTAssertFalse(layout.showLeftPanel, "tapped: no peek yet")
+    XCTAssertFalse(focus.overrideShowing, "tapped: no dim yet")
+    focus.overrideMode = false
+    scheduler.advance(by: .seconds(1))
+    XCTAssertFalse(layout.showLeftPanel, "a tap never peeks")
+    XCTAssertFalse(focus.overrideShowing, "a tap never dims")
+
+    focus.overrideMode = true
+    scheduler.advance(by: .milliseconds(250))
+    XCTAssertFalse(layout.showLeftPanel, "held 0.25 s: not yet")
+    scheduler.advance(by: .milliseconds(100))
+    XCTAssertTrue(layout.showLeftPanel, "held past the delay: it peeks")
+    XCTAssertTrue(focus.overrideShowing, "held past the delay: the page dims")
+    focus.overrideMode = false
+    XCTAssertFalse(layout.showLeftPanel, "let go: hidden again")
+    XCTAssertFalse(focus.overrideShowing, "let go: no dim")
+  }
+
   // MARK: - New: override delay
 
   func testOverrideReveal_waitsForTheDelay() {
@@ -132,7 +159,7 @@ final class AppFocusStateTests: ShellTestCase {
     layout.leftPanelWidth = 0
 
     focus.overrideMode = true
-    scheduler.advance(by: .milliseconds(79))
+    scheduler.advance(by: AppFocusState.defaultOverrideRevealDelay - .milliseconds(1))
     XCTAssertFalse(layout.showLeftPanel)
     XCTAssertTrue(focus.isOverrideRevealPending)
 

@@ -8,9 +8,10 @@ import Observation
 /// The toasts are returned as `Toast` values for the caller to post (nothing is shown from here).
 ///
 /// Override mode: holding the override modifier (default fn) while the effective shortcut mode is
-/// `.preferDew` reveals the sidebar after `overrideRevealDelay` (0.08 s); releasing restores the
-/// cached visibility. Releasing before the delay elapses cancels the reveal, and a cancelled reveal
-/// never runs (see `ShellScheduler`).
+/// `.preferDew` reveals the sidebar after `overrideRevealDelay` (0.3 s), and the page dims from then
+/// (`overrideShowing`); releasing restores the cached visibility. Releasing before the delay elapses
+/// cancels the reveal, and a cancelled reveal never runs (see `ShellScheduler`): a tap of the key (the
+/// Globe key switching the input source) shows nothing. The keys are Dew's from the press, without the delay.
 ///
 /// Not here: the per-workspace focus target (workspace live state owns it).
 @MainActor
@@ -31,8 +32,9 @@ public final class AppFocusState {
     }
   }
 
-  /// Delay before holding the override modifier reveals the sidebar.
-  public static let defaultOverrideRevealDelay: Duration = .milliseconds(80)
+  /// Delay before holding the override modifier reveals the sidebar and dims the page: past a tap (a key tapped is
+  /// down for about 0.1 to 0.2 s), soon enough for a deliberate hold.
+  public static let defaultOverrideRevealDelay: Duration = .milliseconds(300)
 
   /// The layout this state drives (sidebar reveal/hide, top-bar floating).
   @ObservationIgnored public let layout: LayoutState
@@ -150,17 +152,23 @@ public final class AppFocusState {
   /// Sidebar visibility before the override reveal (restored on release). `nil` when nothing to restore.
   public private(set) var overrideModeCache: Bool?
 
+  /// The override key has been held past `overrideRevealDelay` where it gives Dew the keys: the sidebar is out and the
+  /// page dims (`OverrideDim`). False from the release, and during a tap.
+  public private(set) var overrideShowing = false
+
   /// `true` while the override modifier is held.
   public var overrideMode: Bool = false {
     didSet {
       pendingOverrideReveal?.cancel()
       pendingOverrideReveal = nil
+      if overrideShowing { overrideShowing = false }
 
       if overrideMode {
         guard overrideGivesKeysProvider?() ?? (shortcutModeProvider?() == .preferDew) else { return }
         pendingOverrideReveal = scheduler.schedule(after: overrideRevealDelay) { [weak self] in
           guard let self else { return }
           pendingOverrideReveal = nil
+          overrideShowing = true
           overrideModeCache = overrideModeCache ?? layout.showLeftPanel
           layout.showLeftPanel = true
         }
