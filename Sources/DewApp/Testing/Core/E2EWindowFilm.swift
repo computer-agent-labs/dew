@@ -3,19 +3,22 @@
 #endif
 import AppKit
 import CoreMedia
+import ImageIO
 import ScreenCaptureKit
+import UniformTypeIdentifiers
 
 /// A long video of one of our windows with what floats over it (its child panels: a Tips card, a popover), for a
 /// before/after film of a flow that runs a minute or more, written to disk frame by frame as a JPEG, so memory stays
 /// flat. How it films, which `marks.txt` says (its first line, and another if the screen recording couldn't start):
 /// - A screen recording (ScreenCaptureKit) of the window's part of the display, with this process's windows only, at
 ///   up to the screen's top refresh rate (the window's screen's `maximumFramesPerSecond`, up to 120 frames a second),
-///   at the screen's resolution: what the screen showed, as ScreenCaptureKit hands it over.
-///   That can be fewer frames than the screen drew, with nothing to say so (on a test Mac's screen, at times about half),
-///   so a gap in a film is the app's only when its frame pacing (`E2EFrameTimer`) shows it too. The recording's queue
-///   only copies a frame; three others draw the input on it and write it (five at more than 60 frames a second). A
-///   frame that comes more than 8 frames' time after the screen showed it, or finds 12 frames still being written (and
-///   is dropped), marks `film: behind, frames may be missing` until `film: caught up`: those gaps are the film's own.
+///   at the screen's resolution: what the screen showed, as ScreenCaptureKit hands it over. On a Mac's own 120 Hz
+///   display that's nearly every frame it drew (a refresh with nothing new on screen has no frame), but a test Mac's
+///   virtual screen can give fewer, with nothing to say so, so a gap in a film is the app's only when its frame pacing
+///   (`E2EFrameTimer`) shows it too. The recording's queue copies a frame only once it's kept; other queues draw the
+///   input onto that copy and write it (3 at 60 Hz, up to 7 past it, as the Mac's cores allow). A frame that comes more
+///   than 8 frames' time after the screen showed it, or finds 12 frames still being written (and is dropped), marks
+///   `film: behind, frames may be missing` until `film: caught up`: those gaps are the film's own.
 ///   Only in a run in front (not background mode), not `alone`, when the run may capture the screen
 ///   (`E2ECapture.screenCaptureAllowed`: `--e2e-screen-capture` and the Screen Recording grant, checked without
 ///   asking). Window captures fill the moment before its first frame, and the whole film when the recording can't
@@ -67,8 +70,8 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
   private var behind = false
   private var droppedBehind = 0
   private let streamQueue = DispatchQueue(label: "e2e.window-film.stream", qos: .userInteractive)
-  /// Draws the input on recorded frames and writes them, three at a time, five on a screen past 60 Hz (`init`): one JPEG
-  /// of a Retina window takes about as long as a frame at 60 a second, and its input drawn over it as long again.
+  /// Draws the input on recorded frames and writes them, three at a time at 60 Hz, more past it (`init`): one JPEG of a
+  /// Retina window takes about as long as three or four frames at 120 a second.
   private let encoder: OperationQueue = {
     let queue = OperationQueue()
     queue.name = "e2e.window-film.encode"
@@ -112,7 +115,8 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     self.seconds = seconds
     rate = min(120, max(30, window.screen?.maximumFramesPerSecond ?? primary.maximumFramesPerSecond))
     super.init()
-    encoder.maxConcurrentOperationCount = rate > 60 ? 5 : 3
+    // Past 60 Hz up to 7 encoders, leaving the app three cores of its own: 7 kept up with 120 a second on a 10-core Mac.
+    encoder.maxConcurrentOperationCount = rate > 60 ? max(3, min(7, ProcessInfo.processInfo.activeProcessorCount - 3)) : 3
     let records = !alone && E2ECapture.screenCaptureAllowed
     let why = E2EBackground.enabled ? "a background run, the window alone" : alone ? "the window alone"
       : E2ECapture.screenCaptureSkipReason ?? ""
@@ -180,7 +184,9 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
       // The screen's pixels, as the window captures have them: a film's frames are all one size.
       config.width = Int((region.width * scale).rounded())
       config.height = Int((region.height * scale).rounded())
-      config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(rate))
+      // Half a refresh: each frame as the screen draws it. Asking for exactly one refresh made ScreenCaptureKit skip a frame
+      // that came a moment early, about one in seven at 120 Hz.
+      config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(2 * rate))
       config.queueDepth = 8
       config.showsCursor = false
       config.backgroundColor = CGColor.clear
@@ -235,8 +241,9 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     }
   }
 
-  /// A recorded frame: copied here, written by `encoder`, so this queue keeps up with the screen. A frame that comes
-  /// late, or that finds `pendingLimit` frames still being written (dropped), marks the film behind.
+  /// A recorded frame: copied here once it's kept, its input drawn and written by `encoder`, so this queue keeps up with
+  /// the screen. A frame that comes late, or that finds `pendingLimit` frames still being written (dropped, and never
+  /// copied), marks the film behind.
   func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
     guard type == .screen, sampleBuffer.isValid,
           let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
@@ -249,7 +256,6 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
       return
     }
     let lateBy = ProcessInfo.processInfo.systemUptime - time
-    guard let image = Self.copiedImage(buffer) else { return }
     let (take, first, fellBehind, caughtUp) = lock.withLock { () -> (FilmTake, Bool, Bool, Int?) in
       guard !stopped, !streamEnded else { return (.none, false, false, nil) }
       let first = !recording
@@ -283,10 +289,19 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     }
     if let caughtUp { mark("film: caught up (\(caughtUp) frame\(caughtUp == 1 ? "" : "s") dropped while behind)", at: time) }
     guard case .frame(let index) = take else { return }
+    guard let frame = FrameCopy(buffer) else {
+      lock.withLock {
+        pending -= 1
+        missing.insert(index)
+      }
+      return
+    }
     encoder.addOperation { [self] in
       let written = autoreleasepool { () -> Bool in
-        guard let jpeg = NSBitmapImageRep(cgImage: withInput(image, at: time))
-          .representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { return false }
+        // The input drawn straight onto the copy: no second full-size image while a click or key is on screen.
+        let input = input(at: time)
+        if !input.isEmpty, let context = frame.context() { draw(input, in: context, width: frame.width, at: time) }
+        guard let image = frame.image(), let jpeg = Self.jpeg(image) else { return false }
         return (try? jpeg.write(to: directory.appendingPathComponent(String(format: "frame-%05d.jpg", index)))) != nil
       }
       lock.withLock {
@@ -296,19 +311,13 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     }
   }
 
-  /// The frame's pixels, copied: the recording reuses its buffers once the handler returns, and the frame is written
-  /// later.
-  private static func copiedImage(_ buffer: CVPixelBuffer) -> CGImage? {
-    CVPixelBufferLockBaseAddress(buffer, .readOnly)
-    defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-    let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
-    let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
-    guard let base = CVPixelBufferGetBaseAddress(buffer), let space = CGColorSpace(name: CGColorSpace.sRGB),
-          let provider = CGDataProvider(data: Data(bytes: base, count: bytesPerRow * height) as CFData) else { return nil }
-    return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
-                   space: space,
-                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
-                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+  /// A recorded frame as a JPEG, encoded by ImageIO from the frame itself (no full-size conversion copy first, as
+  /// `NSBitmapImageRep` makes).
+  private static func jpeg(_ image: CGImage) -> Data? {
+    let data = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+    return CGImageDestinationFinalize(destination) ? data as Data : nil
   }
 
   /// A click now at `point` (the window's coordinates, from its bottom left).
@@ -329,19 +338,31 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
   private static let rippleTime: TimeInterval = 0.7
   private static let keyTime: TimeInterval = 1.1
 
-  /// The frame with the input of the moment drawn over it.
-  private func withInput(_ image: CGImage, at time: TimeInterval) -> CGImage {
+  /// The clicks and keys on screen at `time` (a click's ripple and a key's cap last a moment).
+  private func input(at time: TimeInterval) -> FilmInput {
     let (clicks, keys) = lock.withLock {
       (self.clicks.filter { time - $0.time >= 0 && time - $0.time < Self.rippleTime },
        self.keys.filter { time - $0.time >= 0 && time - $0.time < Self.keyTime })
     }
-    guard !clicks.isEmpty || !keys.isEmpty, size.width > 0,
+    return (clicks, keys, (clicks.isEmpty && keys.isEmpty) || size.width <= 0)
+  }
+
+  /// A window capture with the input of the moment drawn over it: a new image, the capture's own pixels untouched.
+  private func withInput(_ image: CGImage, at time: TimeInterval) -> CGImage {
+    let input = input(at: time)
+    guard !input.isEmpty,
           let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return image }
-    let scale = CGFloat(image.width) / size.width
     context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-    for click in clicks {
+    draw(input, in: context, width: image.width, at: time)
+    return context.makeImage() ?? image
+  }
+
+  /// `input` drawn into `context`, a frame `width` pixels wide (from its bottom left, as AppKit's coordinates).
+  private func draw(_ input: FilmInput, in context: CGContext, width: Int, at time: TimeInterval) {
+    let scale = CGFloat(width) / size.width
+    for click in input.clicks {
       // A dot where it landed, and a ring spreading out from it and fading.
       let t = CGFloat((time - click.time) / Self.rippleTime)
       let x = (click.point.x - origin.x) * scale, y = (click.point.y - origin.y) * scale
@@ -353,7 +374,7 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
       context.setLineWidth(3 * scale)
       context.strokeEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
     }
-    if let key = keys.last {
+    if let key = input.keys.last {
       // A dark key cap at the foot of the frame, the latest key on it.
       let t = (time - key.time) / Self.keyTime
       let alpha = t > 0.75 ? CGFloat((1 - t) / 0.25) : 1
@@ -363,14 +384,13 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
       let bounds = CTLineGetImageBounds(line, context)
       let padX = 18 * scale, padY = 12 * scale
       let w = max(bounds.width + 2 * padX, 56 * scale), h = 22 * scale + 2 * padY
-      let cap = CGRect(x: (CGFloat(image.width) - w) / 2, y: 28 * scale, width: w, height: h)
+      let cap = CGRect(x: (CGFloat(width) - w) / 2, y: 28 * scale, width: w, height: h)
       context.setFillColor(NSColor.black.withAlphaComponent(0.78 * alpha).cgColor)
       context.addPath(CGPath(roundedRect: cap, cornerWidth: 10 * scale, cornerHeight: 10 * scale, transform: nil))
       context.fillPath()
       context.textPosition = CGPoint(x: cap.midX - bounds.width / 2 - bounds.minX, y: cap.minY + padY + 5 * scale)
       CTLineDraw(line, context)
     }
-    return context.makeImage() ?? image
   }
 
   /// Something happened now (a press, a card on screen): written to `marks.txt` with its time in the film.
@@ -418,10 +438,15 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     let frames = all.enumerated().filter { !missing.contains($0.offset) }
     guard let last = frames.last else { return 0 }
     var list = "ffconcat version 1.0\n"
+    // Where the video is: each frame starts at its own time, or a millisecond after the last when two came at the same
+    // moment, and the next one goes back to its own time, so a frame that short never moves the rest.
+    var at = frames[0].element
     for (n, frame) in frames.enumerated() {
       // The last frame lasts until the film stopped: a recording takes a frame only when the screen changes.
       let next = n + 1 < frames.count ? frames[n + 1].element : max(end, frame.element + 1 / 60)
-      list += String(format: "file frame-%05d.jpg\noption framerate 600\nduration %.4f\n", frame.offset, max(0.001, next - frame.element))
+      let until = max(next, at + 0.001)
+      list += String(format: "file frame-%05d.jpg\noption framerate 600\nduration %.6f\n", frame.offset, until - at)
+      at = until
     }
     list += String(format: "file frame-%05d.jpg\noption framerate 600\n", last.offset)
     try list.write(to: directory.appendingPathComponent("frames.ffconcat"), atomically: true, encoding: .utf8)
@@ -432,6 +457,57 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     return frames.count
   }
 }
+
+/// A recorded frame's pixels, copied into memory of its own from the kernel and given back the moment its image is
+/// released (the recording reuses its buffers once the handler returns, and the frame is written later). A heap copy
+/// this size (about 20 MB for a Retina window) stays counted in the app's memory after it's freed until the allocator
+/// returns it, and at 120 frames a second those piled up to more than a gigabyte between its clean-ups.
+private struct FrameCopy: @unchecked Sendable {
+  let base: UnsafeMutableRawPointer
+  let size: Int
+  let width: Int
+  let height: Int
+  let bytesPerRow: Int
+
+  init?(_ buffer: CVPixelBuffer) {
+    CVPixelBufferLockBaseAddress(buffer, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+    width = CVPixelBufferGetWidth(buffer)
+    height = CVPixelBufferGetHeight(buffer)
+    bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+    size = bytesPerRow * height
+    guard let source = CVPixelBufferGetBaseAddress(buffer),
+          let copy = mmap(nil, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0), copy != MAP_FAILED else { return nil }
+    memcpy(copy, source, size)
+    base = copy
+  }
+
+  private static let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+
+  /// A context drawing straight onto the copy.
+  func context() -> CGContext? {
+    CGContext(data: base, width: width, height: height, bitsPerComponent: 8, bytesPerRow: bytesPerRow,
+              space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: Self.bitmapInfo)
+  }
+
+  /// The copy as an image, which owns it from here: unmapped when the image is released, or now if none can be made.
+  func image() -> CGImage? {
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let provider = CGDataProvider(dataInfo: nil, data: base, size: size, releaseData: { _, data, size in
+            _ = munmap(UnsafeMutableRawPointer(mutating: data), size)
+          }) else {
+      _ = munmap(base, size)
+      return nil
+    }
+    return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow, space: space,
+                   bitmapInfo: CGBitmapInfo(rawValue: Self.bitmapInfo), provider: provider, decode: nil, shouldInterpolate: false,
+                   intent: .defaultIntent)
+  }
+}
+
+/// The clicks and keys on screen at a moment, and whether there's nothing to draw.
+private typealias FilmInput = (clicks: [(time: TimeInterval, point: NSPoint)], keys: [(time: TimeInterval, label: String)],
+                               isEmpty: Bool)
 
 /// What became of a recorded frame: kept as the film's frame `n`, dropped (the film behind), or neither (stopped).
 private enum FilmTake { case none, dropped, frame(Int) }
