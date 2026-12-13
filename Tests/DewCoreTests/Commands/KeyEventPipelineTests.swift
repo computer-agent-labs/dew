@@ -340,6 +340,10 @@ final class KeyEventPipelineTests: XCTestCase {
     // Nothing in the page consumed it either: the post-dispatch pass must not run the single key.
     XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("d"), snapshot: popup(editable: true)))
     XCTAssertEqual(closedTabs(), 0)
+    // Chrome's reserved keys run before the popup's page, as before a page being typed in; the others go to it first.
+    XCTAssertEqual(press("l", .command, popup(editable: true)).down, .passThrough, "⌘L: the popup's page first")
+    XCTAssertEqual(press("t", .command, popup(editable: true)).down, .consume, "⌘T: reserved, before the popup's page")
+    XCTAssertEqual(env.lastExecutedCommandID, .newPage)
   }
 
   func testExtensionPopupWithoutAFocusedFieldKeepsAppShortcuts() {

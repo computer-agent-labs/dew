@@ -114,7 +114,7 @@ extension CommandTrackSuites {
       }
     }
 
-    s.test("extension popup: typing into its field is text, not Dew single-key shortcuts", timeout: 120, requires: web.union([.foreground])) { ctx in
+    s.test("extension popup: typing into its field is text, not Dew single-key shortcuts; ⌘A ⌘C ⌘X ⌘V ⌘Z ⇧⌘Z edit it", timeout: 150, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let extensions = try ctx.unwrap(system.extensions, "ExtensionsSystem wired")
@@ -171,9 +171,197 @@ extension CommandTrackSuites {
               ctx.log("popover: no marked text after setMarkedText; the Esc-during-composition check was skipped")
             }
           }
+        }
+
+        // The page's own browser hands a ⌘ key its field didn't take back to Dew, which sends it on to the Edit menu; the
+        // popup's browser has to do the same, or ⌘A / ⌘C / ⌘X / ⌘V / ⌘Z / ⇧⌘Z do nothing in its fields.
+        try await ctx.step("\(label): ⌘A ⌘C ⌘X ⌘V ⌘Z ⇧⌘Z edit its field") {
+          let popup = try ctx.unwrap(extensions.popup?.handle, "popup browser")
+          let savedClipboard = NSPasteboard.general.string(forType: .string)
+          defer { if let savedClipboard { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(savedClipboard, forType: .string) } }
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString("before", forType: .string)
+          try await ctx.focusField("q", in: popup, window: w)
+          _ = try await ctx.js(popup, """
+            (window.__keys = [], document.addEventListener('keydown', function (e) {
+              window.__keys.push((e.metaKey ? 'meta+' : '') + (e.shiftKey ? 'shift+' : '') + e.key)
+            }, true), true)
+            """)
+          let menuBefore = system.monitor.menuKeyEquivalents
+          let lastCommand = system.env.lastExecutedCommandID
+          @MainActor func field() async -> String? { try? await ctx.js(popup, "document.getElementById('q').value").string }
+          let text = try ctx.unwrap(await field(), "the field's text")
+
+          await E2EInput.press("a", modifiers: .command, in: w)
+          let selectedAll = await ctx.poll(timeout: 3) { @MainActor in
+            (try? await ctx.js(popup, "(function (q) { return q.selectionStart === 0 && q.selectionEnd === q.value.length && q.value.length > 0 })(document.getElementById('q'))").bool) == true
+          }
+          ctx.expect(selectedAll, "\(label): ⌘A selected the field's text")
+          await E2EInput.press("c", modifiers: .command, in: w)
+          let copied = await ctx.poll(timeout: 3) { @MainActor in NSPasteboard.general.string(forType: .string) == text }
+          ctx.expect(copied, "\(label): ⌘C copied it", NSPasteboard.general.string(forType: .string) ?? "nil")
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString("before", forType: .string)
+          await E2EInput.press("x", modifiers: .command, in: w)
+          let cut = await ctx.poll(timeout: 3) { @MainActor in await field() == "" && NSPasteboard.general.string(forType: .string) == text }
+          let afterCut = await field() ?? "nil"
+          ctx.expect(cut, "\(label): ⌘X cut it", "field \(afterCut), clipboard \(NSPasteboard.general.string(forType: .string) ?? "nil")")
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString("pasted", forType: .string)
+          await E2EInput.press("v", modifiers: .command, in: w)
+          let pasted = await ctx.poll(timeout: 3) { @MainActor in await field() == "pasted" }
+          let afterPaste = await field() ?? "nil"
+          ctx.expect(pasted, "\(label): ⌘V pasted into it", afterPaste)
+          await E2EInput.press("z", modifiers: .command, in: w)
+          let undone = await ctx.poll(timeout: 3) { @MainActor in await field() == "" }
+          let afterUndo = await field() ?? "nil"
+          ctx.expect(undone, "\(label): ⌘Z undid the paste", afterUndo)
+          await E2EInput.press("z", modifiers: [.command, .shift], in: w)
+          let redone = await ctx.poll(timeout: 3) { @MainActor in await field() == "pasted" }
+          let afterRedo = await field() ?? "nil"
+          ctx.expect(redone, "\(label): ⇧⌘Z redid it", afterRedo)
+
+          ctx.expect(system.env.lastExecutedCommandID == lastCommand, "\(label): no Dew command ran",
+                     system.env.lastExecutedCommandID?.rawValue ?? "nil")
+          ctx.expect(extensions.popup?.handle === popup, "\(label): the popup stayed open")
+          ctx.expect((w.firstResponder as? NSView)?.isDescendant(of: popup.view) ?? false, "\(label): the popup kept the keyboard",
+                     w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil")
+          let keys = (try? await ctx.js(popup, "JSON.stringify(window.__keys || [])").string) ?? "?"
+          ctx.log("\(label): keys the popup's page saw \(keys); Edit-menu key equivalents sent \(system.monitor.menuKeyEquivalents - menuBefore); first responder \(w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil")")
+        }
+
+        try await ctx.step("\(label): close it") {
           extensions.closePopup(returnToManager: false)
           try await ctx.waitUntil("\(label) closed", timeout: 5) { extensions.popup == nil }
         }
+      }
+    }
+
+    // Chrome's popup: the page has Esc first and the popup closes when it passes on it; a key that moves the keyboard to
+    // the window (⌘L to the address, ⌘F to the find bar) leaves it open, as Brave's does; Chrome's reserved keys (⌘T…) run
+    // before its page, docked too, which can't keep them. The centered popup, a modal, runs nothing behind it.
+    s.test("extension popup: Esc goes to its page first; ⌘L and ⌘F leave it open; ⌘T runs before its page; a centered one keeps to the Edit menu",
+           timeout: 120, requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let extensions = try ctx.unwrap(system.extensions, "ExtensionsSystem wired")
+      let probe = try await ctx.probeExtension()
+      try await ctx.waitUntil("probe in the extensions model", timeout: 10) { extensions.model.info(probe.id) != nil }
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      @MainActor func backToThePage() async throws {
+        if system.env.modals.modal != nil { system.env.modals.dismiss() }
+        await d.e2eSelectTab(id: tabID)
+        try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      }
+
+      /// The popup open at `placement`, its field focused, its page counting the keys it sees (`window.__keys`) and
+      /// canceling those `cancel` names.
+      @MainActor func openPopup(_ placement: ExtensionsSystem.Placement = .anchored, cancel: String) async throws -> any BrowserHandle {
+        if extensions.popup == nil { extensions.togglePopup(probe.id, placement: placement) }
+        try await ctx.waitUntil("popup open", timeout: 15) { extensions.popup?.placement == placement && extensions.popup?.handle != nil }
+        let popup = try ctx.unwrap(extensions.popup?.handle, "popup browser")
+        try await ctx.waitForJS(popup, "!!document.getElementById('q')", timeout: 10)
+        try await ctx.focusField("q", in: popup, window: w)
+        _ = try await ctx.js(popup, """
+          (window.__keys = [], window.__cancel = \(cancel), document.addEventListener('keydown', function (e) {
+            var key = (e.metaKey ? 'meta+' : '') + e.key
+            window.__keys.push(key)
+            if (window.__cancel.indexOf(key) >= 0) { window.__cancel.splice(window.__cancel.indexOf(key), 1); e.preventDefault() }
+          }, true), true)
+          """)
+        try await ctx.waitUntil("engine reports the popup's field focused", timeout: 5) { popup.state.isEditableFocused }
+        return popup
+      }
+
+      try await ctx.step("Esc: its page's first; the popover closes when the page passes on it") {
+        let popup = try await openPopup(cancel: "['Escape']")
+        await E2EInput.press(.escape, in: w)
+        await ctx.sleep(0.5)
+        ctx.expect(extensions.popup?.handle === popup, "an Esc the page took leaves the popover open")
+        let keys = (try? await ctx.js(popup, "JSON.stringify(window.__keys)").string) ?? "?"
+        ctx.expectEqual(keys, "[\"Escape\"]", "the page saw that Esc")
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("an Esc the page passed on closes the popover", timeout: 3) { extensions.popup == nil }
+      }
+
+      // A shortcut that takes the keyboard out of the popover leaves it open: Esc is then the address editor's or the find
+      // bar's, and the popover stays; the next Esc, on the page under it, closes it.
+      try await ctx.step("⌘L: the address editor takes the keyboard, the popover stays; Esc closes the editor, not the popover; a second Esc does") {
+        let popup = try await openPopup(cancel: "[]")
+        await E2EInput.press("l", modifiers: .command, in: w)
+        try await ctx.waitUntil("the address editor opens", timeout: 3) { system.env.modals.modal?.isLazySearch == true }
+        ctx.expectEqual(system.env.lastExecutedCommandID, .editActivePageLink, "⌘L ran its command")
+        try await ctx.waitUntil("the address editor has the keyboard", timeout: 3) {
+          if case .textField = system.resolver.snapshot(for: w).responder { return true }
+          return false
+        }
+        ctx.expect(extensions.popup?.handle === popup, "the popover stayed open")
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Esc closes the address editor", timeout: 3) { system.env.modals.modal == nil }
+        await ctx.sleep(0.3)
+        ctx.expect(extensions.popup?.handle === popup, "the popover stayed open after that Esc")
+        // The address editor gives the keyboard back to the page under the popover too: the next Esc is the popover's.
+        ctx.expectEqual(system.resolver.snapshot(for: w).responder, .webContent(.primary), "the page has the keyboard after the address editor closed")
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("a second Esc closes the popover", timeout: 3) { extensions.popup == nil }
+        try await backToThePage()
+      }
+
+      try await ctx.step("⌘F: the find bar takes the keyboard, the popover stays; Esc closes the find bar, not the popover; a second Esc does") {
+        let popup = try await openPopup(cancel: "[]")
+        await E2EInput.press("f", modifiers: .command, in: w)
+        try await ctx.waitUntil("the find field has the keyboard", timeout: 3) { system.resolver.snapshot(for: w).responder == .findField }
+        await ctx.sleep(0.3)
+        ctx.expect(extensions.popup?.handle === popup, "the popover stayed open")
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Esc closes the find bar", timeout: 3) { system.resolver.snapshot(for: w).responder != .findField }
+        await ctx.sleep(0.3)
+        ctx.expect(extensions.popup?.handle === popup, "the popover stayed open after that Esc")
+        // The find bar gives the keyboard back to the page under the popover as it closes: the next Esc is the popover's.
+        ctx.expectEqual(system.resolver.snapshot(for: w).responder, .webContent(.primary), "the page has the keyboard after the find bar closed")
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("a second Esc closes the popover", timeout: 3) { extensions.popup == nil }
+        try await backToThePage()
+      }
+
+      for (placement, label) in [(ExtensionsSystem.Placement.anchored, "popover"), (.side, "docked popup")] {
+        try await ctx.step("\(label): ⌘T runs before its page, which can't keep it") {
+          _ = try await openPopup(placement, cancel: "['meta+t']")
+          let tabs = d.e2eWorkspaces().flatMap(\.tabs).count
+          await E2EInput.press("t", modifiers: .command, in: w)
+          try await ctx.waitUntil("a new page opened though the popup's page canceled ⌘T", timeout: 3) {
+            d.e2eWorkspaces().flatMap(\.tabs).count == tabs + 1
+          }
+          ctx.expectEqual(system.env.lastExecutedCommandID, .newPage, "\(label): ⌘T ran New Page")
+          try await ctx.waitUntil("\(label) closed with the page change", timeout: 3) { extensions.popup == nil }
+          try await backToThePage()
+        }
+      }
+
+      // The centered popup is its window's modal: a key its page passed on reaches the Edit menu's own items only, never a
+      // Dew shortcut acting on the page behind it.
+      try await ctx.step("centered popup: ⌘W runs nothing behind it; ⌘A still selects its field") {
+        let popup = try await openPopup(.center, cancel: "[]")
+        await ctx.typeKeys("ab", in: w)
+        let tabs = d.e2eWorkspaces().flatMap(\.tabs).count
+        let lastCommand = system.env.lastExecutedCommandID
+        let menuBefore = system.monitor.menuKeyEquivalents
+        await E2EInput.press("w", modifiers: .command, in: w)
+        await ctx.sleep(0.5)
+        ctx.expectEqual(d.e2eWorkspaces().flatMap(\.tabs).count, tabs, "no page was closed")
+        ctx.expect(system.env.lastExecutedCommandID == lastCommand, "no Dew command ran", system.env.lastExecutedCommandID?.rawValue ?? "nil")
+        ctx.expect(extensions.popup?.handle === popup, "the centered popup stayed open")
+        await E2EInput.press("a", modifiers: .command, in: w)
+        let selectedAll = await ctx.poll(timeout: 3) { @MainActor in
+          (try? await ctx.js(popup, "(function (q) { return q.selectionStart === 0 && q.selectionEnd === q.value.length && q.value.length > 0 })(document.getElementById('q'))").bool) == true
+        }
+        ctx.expect(selectedAll, "⌘A selected the field's text")
+        let keys = (try? await ctx.js(popup, "JSON.stringify(window.__keys)").string) ?? "?"
+        let value = (try? await ctx.js(popup, "document.getElementById('q').value").string) ?? "?"
+        ctx.log("centered popup: keys its page saw \(keys); field \(value); Edit-menu key equivalents \(system.monitor.menuKeyEquivalents - menuBefore); modal \(system.env.modals.modal.map { String(describing: $0) } ?? "none"); first responder \(w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil")")
+        extensions.closePopup()
+        try await ctx.waitUntil("centered popup closed", timeout: 5) { extensions.popup == nil }
       }
     }
 

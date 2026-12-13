@@ -349,7 +349,8 @@ public final class CommandEnvironment {
   }
 
   /// Which mapping applies (strict), or `nil` (no Dew shortcuts; the key goes to
-  /// the responder). `overPageTyping`: a page's field being typed in doesn't count (Chrome's reserved shortcuts).
+  /// the responder). `overPageTyping`: a page's or an extension popup's field being typed in doesn't count (Chrome's
+  /// reserved shortcuts, which it runs before a popup's page as before a tab's).
   public func strictMappingState(_ snapshot: KeyboardFocusSnapshot, overPageTyping: Bool = false) -> ShortcutMappingState? {
     let override = keyboard.overrideMode
     let appFieldFocused: Bool = {
@@ -360,7 +361,7 @@ public final class CommandEnvironment {
     }()
     // Typing in a web view — a page or an extension popup — or in the find bar's field over a
     // page: no Dew shortcuts.
-    let webViewFocused = ((snapshot.isWebContent && !overPageTyping) || snapshot.responder == .extensionPopup) && snapshot.editableFocused
+    let webViewFocused = (snapshot.isWebContent || snapshot.responder == .extensionPopup) && !overPageTyping && snapshot.editableFocused
       || (snapshot.responder == .findField && !overPageTyping)
     if case .miniWindow(let tabID) = snapshot.window {
       // A sign-in popup or a Peek over the mini-window's page: its own commands, like the main window's.

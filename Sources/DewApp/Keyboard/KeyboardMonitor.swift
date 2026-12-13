@@ -360,6 +360,32 @@ final class KeyboardMonitor {
     return true
   }
 
+  /// A key a page under a modal of Dew's passed on (the centered extension popup, itself the window's modal): only the Edit
+  /// menu's own items take it (⌘A, ⌘C, ⌘X, ⌘V, ⌘Z, ⇧⌘Z…), never its submenus (Find) or a Dew shortcut, which would act
+  /// on the window behind the modal. The first pass for a key the monitors missed runs as for any page.
+  func handleEditMenuKeyEvent(_ event: NSEvent, isPreDispatch: Bool) -> Bool {
+    if isPreDispatch { return handleEngineKeyEvent(event, isPreDispatch: true) }
+    guard event.type == .keyDown, event.modifierFlags.contains(.command),
+          let edit = NSApp.mainMenu?.items.lazy.compactMap(\.submenu).first(where: { $0.title == "Edit" }) else { return false }
+    let modifiers: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
+    let flags = event.modifierFlags.intersection(modifiers)
+    // What ⌘ types (`characters`: QWERTY's letters on Dvorak with QWERTY ⌘) as AppKit's own matching takes it, or the key's
+    // letter.
+    let keys = Set([event.characters, event.charactersIgnoringModifiers].compactMap { $0?.lowercased() })
+    let ownItem = edit.items.contains { item in
+      guard !item.hasSubmenu, !item.keyEquivalent.isEmpty else { return false }
+      var mask = item.keyEquivalentModifierMask.intersection(modifiers)
+      if item.keyEquivalent != item.keyEquivalent.lowercased() { mask.insert(.shift) }
+      return mask == flags && keys.contains(item.keyEquivalent.lowercased())
+    }
+    guard ownItem else { return false }
+    MenuBarBuilder.offeringKeyEquivalent = true
+    defer { MenuBarBuilder.offeringKeyEquivalent = false }
+    guard edit.performKeyEquivalent(with: event) else { return false }
+    menuKeyEquivalents += 1
+    return true
+  }
+
   /// The event as the main menu should match it: ⌘ + a number-row key is ⌘ + its digit (`KeyEventPipeline.menuEvent`).
   private func menuEvent(_ event: NSEvent) -> NSEvent {
     guard event.type == .keyDown, let digitEvent = pipeline.menuEvent(KeyEvent(event)) else { return event }

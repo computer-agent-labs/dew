@@ -373,6 +373,12 @@ final class SidePanelPageDelegate: BrowserHandleDelegate {
     panels.refresh()
   }
 
+  /// The panel's keys go to Dew as a page's do, its fields' ⌘A / ⌘C / ⌘X / ⌘V / ⌘Z / ⇧⌘Z to the Edit menu (the popup's
+  /// `ExtensionPopupDelegate`).
+  func browser(_ browser: any BrowserHandle, handleKeyEvent event: NSEvent, isPreDispatch: Bool) -> Bool {
+    panels?.system?.commands.handleEngineKeyEvent(event, isPreDispatch: isPreDispatch) ?? false
+  }
+
   /// The camera or microphone: Dew's card on the page the panel is beside (the page in front, or the panel's own page).
   func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest) {
     guard let system = panels?.system else { request.respond(allowed: [], remember: false); return }

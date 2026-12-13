@@ -58,6 +58,10 @@ final class ExtensionsSystem {
   /// An extension's own request (more permissions, removing itself) shown in Dew's prompt; others wait their turn.
   private(set) var pendingPrompt: (any ExtensionPromptRequest)?
   @ObservationIgnored private var queuedPrompts: [any ExtensionPromptRequest] = []
+  /// The time of the last Esc the popover let through to its page with no input method composing
+  /// (`ExtensionAnchoredPopupLayer`): only that Esc closes it once the page passes on it (`ExtensionPopupDelegate`), never
+  /// one that ended a composition.
+  @ObservationIgnored var escapeToPopupPage: TimeInterval?
   /// Numbers the prompts shown, so two from one extension are two modals.
   @ObservationIgnored private var promptSerial = 0
   @ObservationIgnored private var promptShownAt = Date.distantPast
@@ -1175,6 +1179,27 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
   }
 
   func browserDidRequestClose(_ browser: any BrowserHandle) { system?.closePopup(returnToManager: true, refocusPage: true) }
+
+  /// The popup's keys go to Dew as a page's do: a ⌘ key its field didn't take reaches the Edit menu (⌘A, ⌘C, ⌘X, ⌘V, ⌘Z,
+  /// ⇧⌘Z), which nothing else hands it to (`KeyboardMonitor.handleEngineKeyEvent`), or runs Dew's shortcut; one that
+  /// takes the keyboard elsewhere (⌘L's address, ⌘F's find bar) leaves the popover open. The popover closes on an Esc its
+  /// page passed on, as Chrome's popup does. The centered popup is its window's modal: only the Edit menu's own items take
+  /// its keys, nothing behind it.
+  func browser(_ browser: any BrowserHandle, handleKeyEvent event: NSEvent, isPreDispatch: Bool) -> Bool {
+    guard let system, system.popup?.handle === browser else { return false }
+    let commands = system.commands
+    switch system.popup?.placement {
+    case .center?:
+      return commands.monitor.handleEditMenuKeyEvent(event, isPreDispatch: isPreDispatch)
+    case .anchored? where !isPreDispatch && event.type == .keyDown && event.keyCode == 53:
+      guard system.escapeToPopupPage == event.timestamp else { return false }
+      system.escapeToPopupPage = nil
+      system.closePopup(refocusPage: true)
+      return true
+    default:
+      return commands.handleEngineKeyEvent(event, isPreDispatch: isPreDispatch)
+    }
+  }
 
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision {
     // Old behavior: links from a popup open as a Dew tab in the current workspace and the popup closes.

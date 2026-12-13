@@ -1179,7 +1179,9 @@ struct ExtensionPopoverLayout: Equatable {
 
 /// `ExtensionAnchoredPopupLayer`: over the window (above the pages and the floating sidebar, under modals) while a popup
 /// hangs from its icon: the card, and a monitor that closes it on a click elsewhere in the window (the click still goes
-/// through) or Esc (not while an input method composes, nor while a modal or a dialog is up). Takes clicks on the card only.
+/// through), lets an Esc typed in its page go to the page first, which closes it when the page passes on it, and closes it
+/// on an Esc on the window or the page under it; a field's Esc stays the field's (not while an input method composes, nor
+/// while a modal or a dialog is up). Takes clicks on the card only.
 @MainActor
 final class ExtensionAnchoredPopupLayer: NSView {
   private let app: AppState
@@ -1336,11 +1338,26 @@ final class ExtensionAnchoredPopupLayer: NSView {
   private func handle(_ event: NSEvent) -> NSEvent? {
     // Esc is its only key: any other goes on before the window and modal checks (`DEW_KEY_PATH_FULL=1`: after them).
     if !KeyPathSwitch.full, event.type == .keyDown, event.keyCode != 53 { return event }
-    guard let window, event.window === window, let layout = layoutNow,
+    // The popover still shown, not only still drawn: closed (an Esc its page passed on, a page change), its card goes at
+    // the next layout pass and acts on nothing meanwhile.
+    guard let window, event.window === window, let layout = layoutNow, session != nil,
           !(system.env.modals.modal != nil || system.context.isShowingUIModal) else { return event }
     if event.type == .keyDown {
       guard event.keyCode == 53 else { return event }  // Esc
       if let input = window.firstResponder as? NSTextInputClient, input.hasMarkedText() { return event }
+      // In the popup's page, the page has it first (its own menus and dialogs close with it), as in Chrome, and the popover
+      // closes when the page passes on it (`ExtensionPopupDelegate`). In a field (the find bar ⌘F opened, DevTools, an
+      // extension's side panel) it is the field's, and the popover stays. With the keyboard on the window or the page under
+      // the popover (where the find bar and the address editor give it back as they close) it closes the popover, as in
+      // Chrome, whose popup keeps the keyboard.
+      if let handle = system.popup?.handle, (window.firstResponder as? NSView)?.isDescendant(of: handle.view) == true {
+        system.escapeToPopupPage = event.timestamp
+        return event
+      }
+      switch system.commands.resolver.snapshot(for: window).responder {
+      case .window, .webContent: break
+      default: return event
+      }
       system.closePopup(refocusPage: true)
       return nil
     }
