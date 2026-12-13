@@ -3115,7 +3115,7 @@ public final class TabRuntime {
   }
 
   /// The site's "User agent" setting: its user agent and client hints (the default row's when the site has none; nil = Dew).
-  /// Chrome / Edge carry the real full version of the engine's Chromium major (`SiteUserAgentVersions`).
+  /// Chrome carries the engine's own Chromium build; Edge its own build of the engine's major (`SiteUserAgentVersions`).
   public func userAgent(for url: URL?, isPrivate: Bool = false) -> UserAgentOverride? {
     let title = library.pagePreference(for: url, isPrivate: isPrivate)?.userAgent ?? library.defaultPagePreference.userAgent
     guard title != nil else { return nil }

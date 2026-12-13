@@ -230,22 +230,18 @@ public enum SiteUserAgent {
   }
 
   /// The UA client hints a real Chrome / Edge on this Mac, or Chrome on an Android phone (Mobile), sends at this Chromium
-  /// version; nil for Safari, which sends none. Full versions are the latest real builds of the engine's major
-  /// (`SiteUserAgentVersions`): Chrome's (for Mac, or for Android) for "Chromium", "Google Chrome" and the full version,
-  /// as Chrome reports one build for both; Edge's own for "Microsoft Edge" and the full version beside the engine's
-  /// Chromium build for "Chromium", as Edge does. A major the table lacks reports the engine's build.
+  /// version; nil for Safari, which sends none. Chrome and Mobile report the engine's own build for "Chromium", "Google
+  /// Chrome" and the full version, as Chrome reports one build for both. Edge reports its own build of the engine's major
+  /// (`SiteUserAgentVersions`) for "Microsoft Edge" and the full version, beside the engine's build for "Chromium", as
+  /// Edge does; a major the table lacks reports the engine's build.
   public static func metadata(for title: String?, chromiumFullVersion: String,
                               host: UserAgentHost = .current) -> UserAgentMetadata? {
     let major = Int(chromiumFullVersion.split(separator: ".").first ?? "") ?? fallbackChromeMajorVersion
     let brand: String, chromium: String, product: String
     switch title {
-    case "Chrome":
+    case "Chrome", "Mobile":
       brand = "Google Chrome"
-      chromium = SiteUserAgentVersions.chromeMac(major: major) ?? chromiumFullVersion
-      product = chromium
-    case "Mobile":
-      brand = "Google Chrome"
-      chromium = SiteUserAgentVersions.chromeAndroid(major: major) ?? chromiumFullVersion
+      chromium = chromiumFullVersion
       product = chromium
     case "Edge":
       brand = "Microsoft Edge"

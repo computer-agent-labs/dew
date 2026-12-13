@@ -63,9 +63,10 @@ final class SiteUserAgentTests: XCTestCase {
     XCTAssertEqual(SiteUserAgent.chromiumFullVersion(in: engine), "158.0.8127.18")
     XCTAssertNil(SiteUserAgent.chromiumFullVersion(in: "Mock engine"))
     typealias B = UserAgentMetadata.Brand
-    // Full versions: the latest real builds of the engine's major (`SiteUserAgentVersions`). Chrome reports one build for
-    // "Chromium" and itself; Edge its own beside the engine's Chromium build.
-    let chrome = try XCTUnwrap(SiteUserAgentVersions.chromeMac(major: 158)), edge = try XCTUnwrap(SiteUserAgentVersions.edgeMac(major: 158))
+    // Full versions: Chrome reports the engine's own build for "Chromium" and itself; Edge its own build of the engine's
+    // major (`SiteUserAgentVersions`) beside the engine's Chromium build.
+    let chrome = "158.0.8127.18", edge = try XCTUnwrap(SiteUserAgentVersions.edgeMac(major: 158))
+    XCTAssertNotEqual(edge, chrome, "Edge is numbered in its own series")
     for (title, brand, chromium, product) in [("Chrome", "Google Chrome", chrome, chrome), ("Edge", "Microsoft Edge", "158.0.8127.18", edge)] {
       let o = try XCTUnwrap(SiteUserAgent.override(for: title, engineVersion: engine, host: host), title)
       XCTAssertEqual(o.userAgent, SiteUserAgent.value(for: title, chromeMajorVersion: 158), title)
@@ -85,9 +86,10 @@ final class SiteUserAgentTests: XCTestCase {
     // Mobile: Chrome on an Android phone, whatever this Mac is.
     let mobile = try XCTUnwrap(SiteUserAgent.override(for: "Mobile", engineVersion: engine, host: host)?.metadata)
     XCTAssertEqual(mobile.brands, [B("Chromium", "158"), B("Not.A/Brand", "24"), B("Google Chrome", "158")])
-    let android = try XCTUnwrap(SiteUserAgentVersions.chromeAndroid(major: 158))
-    XCTAssertEqual(mobile.fullVersionList.last, B("Google Chrome", android), "Chrome for Android's own build of the major")
-    XCTAssertEqual(mobile.fullVersion, android)
+    XCTAssertEqual(mobile.fullVersionList,
+                   [B("Chromium", "158.0.8127.18"), B("Not.A/Brand", "24.0.0.0"), B("Google Chrome", "158.0.8127.18")],
+                   "the engine's own build, as Chrome for Mac")
+    XCTAssertEqual(mobile.fullVersion, "158.0.8127.18")
     XCTAssertTrue(mobile.mobile)
     XCTAssertEqual([mobile.platform, mobile.platformVersion, mobile.model, mobile.architecture, mobile.bitness],
                    ["Android", SiteUserAgent.mobileAndroidVersion, SiteUserAgent.mobileModel, "", ""],
@@ -110,16 +112,14 @@ final class SiteUserAgentTests: XCTestCase {
     }
   }
 
-  /// The version table: every build is a full four-part version of its own major (a major never borrows another's).
+  /// The Edge table: every build is a full four-part version of its own major (a major never borrows another's).
   func testVersionTableHoldsEachMajorsOwnBuilds() {
-    XCTAssertFalse(SiteUserAgentVersions.byMajor.isEmpty)
-    for (major, builds) in SiteUserAgentVersions.byMajor {
-      for build in [builds.edgeMac, builds.chromeMac, builds.chromeAndroid].compactMap({ $0 }) {
-        XCTAssertEqual(build.split(separator: ".").count, 4, "\(major): \(build)")
-        XCTAssertTrue(build.hasPrefix("\(major).0."), "\(major): \(build) is of its own major")
-      }
+    XCTAssertFalse(SiteUserAgentVersions.edgeMacByMajor.isEmpty)
+    for (major, build) in SiteUserAgentVersions.edgeMacByMajor {
+      XCTAssertEqual(build.split(separator: ".").count, 4, "\(major): \(build)")
+      XCTAssertTrue(build.hasPrefix("\(major).0."), "\(major): \(build) is of its own major")
     }
-    XCTAssertNil(SiteUserAgentVersions.of(158, "159.0.8154.59"), "another major's build is refused")
+    XCTAssertNil(SiteUserAgentVersions.of(158, "159.0.4402.43"), "another major's build is refused")
     XCTAssertNil(SiteUserAgentVersions.edgeMac(major: 1), "a major the table lacks")
   }
 
