@@ -2,6 +2,7 @@
 @testable import Dew
 #endif
 import AppKit
+import AuthenticationServices
 import DewCore
 import DewEngine
 import Security
@@ -229,7 +230,8 @@ extension UISuites {
       _ = try? await ctx.js(b, "(window.__abort.abort(), true)")
       try await ctx.waitUntil("the sign-in ends", timeout: 10) { shown() == nil && probe.newWindows().isEmpty }
 
-      // A create needs no passkey on the Mac: choosing Passwords brings up macOS's sheet to save one.
+      // A create needs no passkey on the Mac. With iCloud Keychain set up for passkeys, macOS's sheet comes first by
+      // itself (Chromium's choice); without it, as on a test Mac, Dew's save card does, and Passwords is another way.
       try await Self.startPasskeyRequest(ctx, b, "create", "navigator.credentials.create({signal: window.__abort.signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), timeout: 60000, rp: {name: 'Dew fixture'}, user: {id: crypto.getRandomValues(new Uint8Array(16)), name: 'e2e@example.com', displayName: 'E2E'}, pubKeyCredParams: [{type: 'public-key', alg: -7}], authenticatorSelection: {residentKey: 'required', userVerification: 'preferred'}}})")
       _ = await ctx.poll(timeout: 10, interval: 0.1) { sheet = probe.newWindows(); return !sheet.isEmpty || shown() != nil }
       if sheet.isEmpty, let create = shown() {
@@ -292,10 +294,19 @@ extension UISuites {
 }
 
 /// The app's own signature carries Apple's browser passkey capability, which Chromium needs for this Mac's passkeys.
-private func passkeyCapabilitySigned() -> Bool {
+func passkeyCapabilitySigned() -> Bool {
   guard let task = SecTaskCreateFromSelf(nil) else { return false }
   let key = "com.apple.developer.web-browser.public-key-credential" as CFString
   return SecTaskCopyValueForEntitlement(task, key, nil) as? Bool == true
+}
+
+/// Chromium sees this Mac as set up for iCloud Keychain passkeys (`IsICloudKeychainConfiguredForPasskeys`), so with
+/// 0067's update a create opens macOS's passkey sheet first: only with the capability (without it 0069 answers no),
+/// then Apple's device check on macOS 26.2 and later, or an iCloud account before.
+func macSetUpForSystemPasskeys() -> Bool {
+  guard passkeyCapabilitySigned() else { return false }
+  if #available(macOS 26.2, *) { return ASAuthorizationWebBrowserPublicKeyCredentialManager.isDeviceConfiguredForPasskeys }
+  return FileManager.default.ubiquityIdentityToken != nil
 }
 
 /// On-screen windows that weren't there when it was made: macOS's passkey sheet, Dew's own window (a sheet AppKit

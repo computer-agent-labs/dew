@@ -507,8 +507,13 @@ extension UISuites {
       }
 
       try await ctx.step("create: Dew's save card, Save, and the site checks a \"none\" attestation with an ES256 key") {
-        // As on a Mac with iCloud Keychain set up, where Chromium defaults a create to it (a way Dew doesn't list): the
-        // card still opens on Dew's Save, not on a phone's QR code. The hosts have no iCloud Keychain, so the pref stands in.
+        // On a Mac set up for iCloud Keychain passkeys, with the capability, a create opens macOS's passkey sheet
+        // first (0067's update), which this step can't answer.
+        if macSetUpForSystemPasskeys() {
+          try ctx.envBlocked("this Mac is set up for iCloud Keychain passkeys, so a create opens macOS's passkey sheet first")
+        }
+        // Where it isn't set up, Chromium still defaults a create to iCloud Keychain for google.com or when its pref
+        // says so; the pref stands in for both. The card still opens on Dew's Save, not on a phone's QR code.
         ctx.expect(DewEngineBootstrap.setChromiumPreference(ctx.engine, "webauthn.create_in_icloud_keychain", true, profile: .shared,
                                                             exempt: false), "Chromium's create-in-iCloud-Keychain default on")
         ctx.onCleanup {
