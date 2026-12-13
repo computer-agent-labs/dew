@@ -21,7 +21,8 @@ private struct ReduceMotionSample {
 /// sidebar (and what of the top bar goes with it) fades out on its own backdrop, the layout held, and only then does the
 /// card take its new size, so the sidebar's rows never draw over the page. A show during that fade turns it back. Every
 /// way it comes and goes: ⌘S, Focus, the edge reveal and its dismissal, and the pin from the reveal, on both sides, with
-/// the address on top and in the sidebar; the strip at the top (with and without its rail) and at the bottom; and a resize
+/// the address on top and in the sidebar; the strip at the top (with and without its rail) and at the bottom; the right
+/// panel (the side home and Downloads, opening and closing the same way, and a close turned back); and a resize
 /// into small-window mode, which hides the sidebar at a new size (laid out at once: no hold at the old size). Reduce
 /// Motion is the app's stand-in (`Motion.reduceMotionOverride`), so the system's setting stays as it is. Sampled from the
 /// presentation tree on every run-loop turn and every 4 ms, so a slide shows as places between the two ends. Runs what
@@ -40,6 +41,7 @@ extension UISuites {
       let (savedAddress, savedRow, savedFrame) = (app.preferences.addressBarInSidebar, app.preferences.enableWorkspaceRow, w.frame)
       ctx.onCleanup {
         Motion.reduceMotionOverride = nil
+        if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
         w.setFrame(savedFrame, display: true)
         app.setFocusMode(savedFocus)
         app.sidebarPlacement = savedPlacement
@@ -53,6 +55,7 @@ extension UISuites {
       }
       app.setFocusMode(false)
       app.setBoolPreference(.addressBarInSidebar, false)
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
       if w.frame.width < 1200 { w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: 1200, height: w.frame.height), display: true) }
 
       @MainActor func find<T: NSView>(_ type: T.Type, in view: NSView, depth: Int = 0) -> T? {
@@ -70,6 +73,7 @@ extension UISuites {
       // The main page's card: the first card in the root (the side page's sits in its own host further up).
       let card = try ctx.unwrap(find(PageCard.self, in: root), "the main page's card")
       let topBar = try ctx.unwrap(find(TopBar.self, in: root), "the top bar")
+      let sideHost = try ctx.unwrap(find(SideCardHostView.self, in: root), "the right panel's card host")
       // The left segment, the page row's and the right column's (`FlippedSegment`).
       let segments: [NSView] = all(TopBarSegment.self, in: topBar) + all(FlippedSegment.self, in: topBar)
       try ctx.require(segments.count >= 3, "the top bar's segments")
@@ -215,6 +219,40 @@ extension UISuites {
         ctx.capture(w, "reduce-motion-\(side)-docked")
       }
       app.setBoolPreference(.addressBarInSidebar, false)
+
+      // The right panel (⌘→: the side home; Downloads), the sidebar docked on the left: its card fades in where it rests
+      // while the main card takes its new width at once; closing, it fades out with the layout held, then the main card
+      // grows. ⌘→ again 50 ms into a close turns it back, the main card never moving.
+      app.sidebarPlacement = .left
+      app.setLeftPanel(showing: true, floating: false)
+      try await ctx.waitUntil("right panel: the sidebar is docked and shown", timeout: 3) { sidebar.isShownOnScreen }
+      chrome = [sideHost]
+      for downloads in [false, true] {
+        let name = downloads ? "Downloads" : "side home"
+        @MainActor func toggle() { if downloads { app.toggleSideView(.downloadManager) } else { app.toggleSplitScreen() } }
+        try await check("right panel, \(name): open", fades: true, { toggle() }, until: { sideHost.landed })
+        try await check("right panel, \(name): close", fades: true, { toggle() }, until: { sideHost.phase == .hidden })
+      }
+      app.toggleSplitScreen()
+      try await ctx.waitUntil("right panel turned back: open", timeout: 3) { sideHost.landed }
+      await settle()
+      let open = try ctx.unwrap(sample(), "right panel turned back: a sample before")
+      let (backAgain, _) = await follow {
+        app.toggleSplitScreen()
+        await ctx.sleep(0.05)
+        app.toggleSplitScreen()
+      }
+      await settle()
+      let reopened = try ctx.unwrap(sample(), "right panel turned back: a sample after")
+      ctx.log("right panel turned back: \(backAgain.count) samples, lowest opacity \(backAgain.compactMap(\.opacities.first).min() ?? 1)")
+      ctx.expect(sideHost.landed && reopened.opacities == [1] && near(reopened.places[0], open.places[0]),
+                 "right panel turned back: the panel ends open, whole, in place")
+      ctx.expect(backAgain.allSatisfy { near($0.card, open.card) }, "right panel turned back: the main card never moves",
+                 "\(backAgain.filter { !near($0.card, open.card) }.prefix(3).map { NSStringFromRect($0.card) })")
+      ctx.expect(backAgain.allSatisfy { near($0.places[0], open.places[0]) }, "right panel turned back: the panel never slides")
+      app.toggleSplitScreen()
+      try await ctx.waitUntil("right panel: closed again", timeout: 3) { sideHost.phase == .hidden }
+      chrome = [sidebar]
 
       // Narrowed into small-window mode, the docked sidebar hides at the new size: laid out at once, the card never past
       // the window's edge (no hold of the old layout at the new size).

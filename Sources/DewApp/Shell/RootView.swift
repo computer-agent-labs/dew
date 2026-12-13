@@ -98,9 +98,9 @@ final class RootView: NSView {
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
   private var geometry: ShellGeometry?
   private var nextMotion: Animation?
-  /// With Reduce Motion on, a change that shows, hides or docks the sidebar or toggles Focus moves nothing (`nextMotion`
-  /// nil) and crossfades on this instead: the sidebar or strip, and the top bar's segments that come and go with it
-  /// (`Motion.sidebarChange`, design rule M7).
+  /// With Reduce Motion on, a change that shows, hides or docks the sidebar, opens or closes the right panel, or toggles
+  /// Focus moves nothing (`nextMotion` nil) and crossfades on this instead: the sidebar or strip, the right panel's card,
+  /// and the top bar's segments that come and go with them (`Motion.sidebarChange`, design rule M7).
   private var nextFade: Animation?
   /// Reduce Motion's hide, the mirror of its show (design rule M7): a change that grows the cards (the docked sidebar or
   /// strip, or the top bar, going away) keeps the old layout while what leaves fades out on its own backdrop, then lays
@@ -768,7 +768,7 @@ final class RootView: NSView {
       }
     }
     // In and out by the slide: the main card's right edge moves by this much in this change, the card with it.
-    sideHost.update(shown: shown, motion: motion, mainMove: geo.mainCard.maxX - (previousMainCard ?? geo.mainCard).maxX)
+    sideHost.update(shown: shown, motion: motion, mainMove: geo.mainCard.maxX - (previousMainCard ?? geo.mainCard).maxX, fade: fade)
     // Behind a Peek, the side card's blur is its host's, so it slides with it (the modal layer's
     // `peekBlurred` keeps the main card, and hover mode's drop target); not while it's past the edge (hidden, parked).
     sideHost.showPeekBlur(peek && sideHost.phase != .hidden ? open?.sideCard : nil, cornerRadius: geo.cornerRadius)
@@ -881,8 +881,8 @@ final class RootView: NSView {
     new.mainCard.width > old.mainCard.width + 0.5 || new.mainCard.height > old.mainCard.height + 0.5
   }
 
-  /// Reduce Motion's hide (`heldHide`): the sidebar or strip and the top bar's segments that `geo` takes away fade out
-  /// where they show, nothing else changes, and once they're clear the root lays `geo` out at once. A safety turn ends it
+  /// Reduce Motion's hide (`heldHide`): the sidebar or strip, the right panel's card and the top bar's segments that `geo`
+  /// takes away fade out where they show, nothing else changes, and once they're clear the root lays `geo` out at once. A safety turn ends it
   /// if the fade's end never comes (a layer gone mid-fade), so nothing waits on it for long.
   private func holdHide(to geo: ShellGeometry, fade: Animation) {
     heldHideTurns &+= 1
@@ -897,6 +897,11 @@ final class RootView: NSView {
     CATransaction.setCompletionBlock { MainActor.assumeIsolated { release() } }
     topBar.fadeOutLeaving(geo, fade: fade)
     if let strip { strip.place(geo, motion: nil, fade: fade) } else { sidebar.place(geo, motion: nil, fade: fade) }
+    // The right panel closing: its card fades out where it rests, its page kept meanwhile, as its slide out keeps it.
+    if sideHost.onScreen, !(state.input.rightPanelWidth > 0 && !state.showHover && geo.sideCard != nil) {
+      if !sideCard.isHidden { sideCardLeaving = true }
+      sideHost.update(shown: false, motion: nil, mainMove: 0, fade: fade)
+    }
     CATransaction.commit()
     // Developer mode's slowest motion plays the fade in 1.5 s.
     DispatchQueue.main.asyncAfter(deadline: .now() + max(2, fade.duration * 4)) { MainActor.assumeIsolated { release() } }
@@ -1073,11 +1078,11 @@ final class RootView: NSView {
     return motion
   }
 
-  /// The change shows, hides or docks the sidebar, or turns Focus on or off: what Reduce Motion turns into a crossfade
-  /// (`Motion.sidebarChange`).
-  static func movesSidebar(old: ShellState, new: ShellState) -> Bool {
+  /// The change shows, hides or docks the sidebar, opens or closes the right panel, or turns Focus on or off: what Reduce
+  /// Motion turns into a crossfade (`Motion.sidebarChange`).
+  static func movesPanels(old: ShellState, new: ShellState) -> Bool {
     old.input.sidebarVisible != new.input.sidebarVisible || old.input.sidebarDocked != new.input.sidebarDocked
-      || old.focusMode != new.focusMode
+      || old.focusMode != new.focusMode || ImplicitKeys(old).rightPanelWidth != ImplicitKeys(new).rightPanelWidth
   }
 
   /// RootView's `ShellMotionKey`: what a shell motion changes (sidebar shown / docked, the split's width, the top bar
@@ -1194,10 +1199,11 @@ final class RootView: NSView {
       let now = CACurrentMediaTime()
       let widthMoved = ImplicitKeys(old).rightPanelWidth != ImplicitKeys(new).rightPanelWidth
       self.nextMotion = Self.implicitMotion(motion, flags: self.stateObservation?.flags ?? [], old: ImplicitKeys(old), new: ImplicitKeys(new))
-      // Reduce Motion: the sidebar's moves (shown, hidden, docked, Focus) become a crossfade, the cards at their places at
-      // once (design rule M7). Read on every change, so switching it in System Settings counts from the next one.
+      // Reduce Motion: the sidebar's and the right panel's moves (shown, hidden, docked, opened, closed, Focus) become a
+      // crossfade, the cards at their places at once (design rule M7). Read on every change, so switching it in System Settings counts from the next one.
       self.nextFade = nil
-      if Self.movesSidebar(old: old, new: new) {
+      // Not a divider drag between the cards: it follows the pointer (and springs on crossing the panel's minimum).
+      if Self.movesPanels(old: old, new: new), !(widthMoved && app.rightPanel.dividerDragging) {
         (self.nextMotion, self.nextFade) = Motion.sidebarChange(self.nextMotion, reduceMotion: Motion.reduceMotion)
       }
       if widthMoved, new.dividerCrossed { self.dividerSpringEnd = now + (self.nextMotion?.duration ?? 0) }

@@ -121,9 +121,9 @@ public extension Motion {
   /// Reduce Motion's stand-in for a move, as designed (design rule M7): a short crossfade where the thing ends.
   static let reducedFade = Animation.easeInOut(duration: 0.15)
 
-  /// A shell change that shows, hides or docks the sidebar, or turns Focus on or off, on `motion`: with Reduce Motion on,
-  /// nothing moves (`move` is nil, so the cards, the top bar's controls and the sidebar take their new places at once)
-  /// and the sidebar, and what comes and goes with it, crossfade where they end on `fade` (design rule M7). Otherwise
+  /// A shell change that shows, hides or docks the sidebar, opens or closes the right panel, or turns Focus on or off, on
+  /// `motion`: with Reduce Motion on, nothing moves (`move` is nil, so the cards, the top bar's controls, the sidebar and
+  /// the panel take their new places at once) and what comes and goes crossfades where it ends on `fade` (design rule M7). Otherwise
   /// `motion` as it was and no fade. No motion (animations off, or a change made without one) stays none either way.
   static func sidebarChange(_ motion: Animation?, reduceMotion: Bool) -> (move: Animation?, fade: Animation?) {
     guard reduceMotion, motion != nil else { return (motion, nil) }

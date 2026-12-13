@@ -158,8 +158,10 @@ final class SideCardHostView: NSView {
 
   /// Shows the card (sliding in from past the window's right edge beside the main card) or hides it (sliding out the same
   /// way) when the change is animated; else at once. `mainMove`: how far the main card's right edge moves in this change
-  /// (its model's new minus old): the slide covers the same distance on the same curve. From the root's layout pass.
-  func update(shown: Bool, motion: Animation?, mainMove: CGFloat) {
+  /// (its model's new minus old): the slide covers the same distance on the same curve. With Reduce Motion the change
+  /// comes with no `motion` and a `fade` (`Motion.sidebarChange`): it fades in or out where it rests instead
+  /// (`crossfade`). From the root's layout pass, or its held hide (`RootView.heldHide`).
+  func update(shown: Bool, motion: Animation?, mainMove: CGFloat, fade: Animation? = nil) {
     if shown, isHidden { isHidden = false }
     guard shown != onScreen else {
       if phase == .hidden {
@@ -169,6 +171,7 @@ final class SideCardHostView: NSView {
       return
     }
     generation &+= 1
+    if let fade, AnimationPolicy.app.enabled, given.place != nil { return crossfade(shown: shown, fade: fade) }
     // The shell's motion as the main card gets it (already at the app's length: never through the policy again, which
     // played the slide faster than the main card's edge on a close).
     guard let motion, AnimationPolicy.app.enabled, given.place != nil else { return finish(shown: shown, slid: false) }
@@ -197,6 +200,29 @@ final class SideCardHostView: NSView {
     CATransaction.commit()
   }
 
+  /// Reduce Motion (design rule M7): no slide. The card fades in or out where it rests, in the slide's phases (entering,
+  /// leaving: no clicks while it goes, its page kept), and `finish` ends it as it ends a slide. Turned back midway, it
+  /// fades back from where it is; a slide under way stops at the rest where the fade takes over.
+  private func crossfade(shown: Bool, fade: Animation) {
+    guard let layer else { return finish(shown: shown, slid: false) }
+    let wasMoving = phase == .entering || phase == .leaving
+    phase = shown ? .entering : .leaving
+    app?.sideCardSliding(out: !shown)
+    showShadow(false)
+    set(0, animation: nil)
+    if shown, !wasMoving { LayerMotion.set(layer, "opacity", to: 0, animation: nil) }
+    let generation = self.generation
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.generation == generation, self.phase == (shown ? .entering : .leaving) else { return }
+        self.finish(shown: shown, slid: true)
+      }
+    }
+    LayerMotion.set(layer, "opacity", to: shown ? 1 : 0, animation: fade)
+    CATransaction.commit()
+  }
+
   /// Out of the window: a slide under way ends where it was going.
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -208,6 +234,8 @@ final class SideCardHostView: NSView {
   private func finish(shown: Bool, slid: Bool) {
     let landing = shown && phase == .entering
     set(shown ? 0 : away, animation: nil)
+    // Whole again after a fade (`crossfade`), or one cut short.
+    if let layer { LayerMotion.set(layer, "opacity", to: 1, animation: nil) }
     phase = shown ? .shown : .hidden
     isHidden = !shown
     probe.isHidden = !shown
