@@ -9,6 +9,8 @@ private final class Sizes { var samples = 0; var off = 0; var seen = Set<String>
 /// Whether a menu began tracking (set from its notification, on the main thread).
 private final class MenuTracking: @unchecked Sendable { var began = false }
 
+/// What the pin's run-loop observer read: when, and the controls drawn then (`drawn(in:)`).
+private final class PinSamples { var list: [(time: TimeInterval, controls: [(id: String, frame: NSRect)])] = [] }
 private final class Moves { var worst: CGFloat = 0; var samples = 0; var parts: [String: CGPoint] = [:]; var drift: CGFloat = 0; var driftPart = "" }
 
 /// The floating sidebar comes out as a panel over the page instead of moving it (`SidebarContainer`,
@@ -776,6 +778,205 @@ extension UISuites {
         let settledButton = try ctx.unwrap(E2EViewFrames.frame("topbar.sidebarToggle", in: w), "the sidebar button")
         ctx.expect(onRight ? settledButton.minX > windowWidth - width : settledButton.maxX < width,
                    "\(way): the sidebar button is over the docked column", NSStringFromRect(settledButton))
+      }
+    }
+
+    // With the address in the sidebar, collapsing it enters Focus, and the edge shows it as a panel whose header also
+    // holds the page's buttons (Side Page), Ask Dew staying beside navigation. Pinning it from there (its button, or the
+    // shortcut's command) leaves Focus and docks it in place: the sidebar was already in sight, so every control in its
+    // top rows stays where it is, once each, for the whole glide; only the pin button's icon turns to collapse. Read on
+    // every run-loop turn from before the press until the dock has landed: the top bar buttons drawn there (no hidden view
+    // above them, their layers' presented opacity over 0.05), against where they are once landed. The bug this guards:
+    // the panel's header gave up the page's buttons the moment the dock began, so until it landed a second Ask Dew stood
+    // beside the stoplights in the pin button's place and Side Page slid along the row, then everything snapped back.
+    s.test("floating sidebar: pinning the hover-shown sidebar with the address in it keeps its top rows' controls in place (left or right, its button or the shortcut)",
+           timeout: 240, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let layout = app.layout
+      let ids = try await ctx.workspace(d, "Pin", tree: [("t", []), ("a", [])],
+                                        urls: [try ctx.fixture("/tab", ["n": "alpha"]), try ctx.fixture("/tab", ["n": "beta"])])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let (floating, shown, placement) = (layout.leftPanelFloatingEnabled, layout.showLeftPanel, app.sidebarPlacement)
+      let savedAddress = app.preferences.addressBarInSidebar
+      defer {
+        if app.focus.focusMode { app.setFocusMode(false) }
+        app.setBoolPreference(.addressBarInSidebar, savedAddress)
+        app.sidebarPlacement = placement
+        app.setLeftPanel(showing: shown, floating: floating)
+      }
+      let height = w.contentView?.bounds.height ?? w.frame.height
+      let windowWidth = w.contentView?.bounds.width ?? w.frame.width
+      let width = layout.savedLeftPanelWidth
+      let inset = ShellGeometry.floatingSidebarInset
+
+      @MainActor func view(_ matches: (NSView) -> Bool) -> NSView? {
+        var found: NSView?
+        func walk(_ v: NSView) {
+          if matches(v) { found = v; return }
+          for sub in v.subviews where found == nil { walk(sub) }
+        }
+        w.contentView.map(walk)
+        return found
+      }
+      let sidebar = try ctx.unwrap(view { $0 is Sidebar } as? Sidebar, "the sidebar's view")
+      let topBar = try ctx.unwrap(view { $0 is TopBar }, "the top bar's view")
+      @MainActor func still() -> Bool { !sidebar.isDockingInPlace && !shellMotionRuns(in: sidebar) && !shellMotionRuns(in: topBar) }
+      /// The top bar buttons the layout shows in `area` (window points, from the bottom-left): their ids and frames, left to
+      /// right, as the views have them (no hidden view above them, their layers' opacity over 0.05). Read from the views,
+      /// not the layers' presentation: the two can disagree for a turn (the landing's, the panel's header out at 50 pt down
+      /// read at its old opacity), and nothing then is drawn where either says.
+      @MainActor func drawn(in area: NSRect) -> [(id: String, frame: NSRect)] {
+        var found: [(id: String, frame: NSRect)] = []
+        func shows(_ v: NSView) -> Bool {
+          var opacity: Float = 1
+          var view: NSView? = v
+          while let current = view, current !== w.contentView {
+            if current.isHidden { return false }
+            opacity *= current.layer?.opacity ?? Float(current.alphaValue)
+            view = current.superview
+          }
+          return opacity > 0.05
+        }
+        func walk(_ v: NSView) {
+          if v.isHidden { return }
+          if let button = v as? TopBarButton {
+            let frame = button.convert(button.bounds, to: nil)
+            if area.intersects(frame), frame.width > 1, shows(button) {
+              found.append((button.accessibilityIdentifier(), frame))
+            }
+            return
+          }
+          for sub in v.subviews { walk(sub) }
+        }
+        w.contentView.map(walk)
+        return found.sorted { $0.frame.minX < $1.frame.minX }
+      }
+      @MainActor func describe(_ controls: [(id: String, frame: NSRect)]) -> String {
+        controls.map { String(format: "%@ %.0f,%.0f", $0.id.replacingOccurrences(of: "topbar.", with: ""), $0.frame.minX, height - $0.frame.maxY) }
+          .joined(separator: " | ")
+      }
+
+      let cases = [SidebarPlacement.right, .left].flatMap { side in ["button", "shortcut"].map { (side, $0) } }
+      for (side, how) in cases {
+        let file = "\(side.rawValue)-\(how)"
+        let way = "\(side.rawValue), \(how)"
+        let onRight = side == .right
+        func x(_ inFromEdge: CGFloat) -> CGFloat { onRight ? windowWidth - inFromEdge : inFromEdge }
+        // Docked, the address in it; then collapsed, which enters Focus.
+        if app.focus.focusMode { app.setFocusMode(false) }
+        if app.sidebarPlacement != side { app.sidebarPlacement = side }
+        app.setBoolPreference(.addressBarInSidebar, true)
+        app.setLeftPanel(showing: true, floating: false)
+        try await ctx.waitUntil("\(way): docked, the address in it", timeout: 4) {
+          app.showsSidebarAddress && layout.showLeftPanel && !layout.leftPanelFloatingEnabled && still()
+        }
+        env.run(.toggleLeftPanel)
+        try await ctx.waitUntil("\(way): collapsing enters Focus", timeout: 4) {
+          app.focus.focusMode && !layout.showLeftPanel && still()
+        }
+        // Shown as its edge shows it (after a 50 ms rest there).
+        for _ in 0..<3 where !layout.showLeftPanel {
+          await E2EInput.hover(to: NSPoint(x: x(0.5), y: height / 2), in: w)
+          try? await ctx.waitUntil("\(way): the edge reveals it", timeout: 0.6) { layout.showLeftPanel }
+        }
+        if !layout.showLeftPanel {
+          ctx.log("\(way): the edge didn't reveal it (the window isn't key?): shown as the edge does")
+          withAppAnimation(.fastSnap) { layout.showLeftPanel = true }
+          app.updateMouseShield()
+        }
+        // The pointer on the panel keeps it open.
+        await E2EInput.hover(to: NSPoint(x: x(inset + width / 2), y: height / 2), in: w)
+        try await ctx.waitUntil("\(way): the panel is in, its slide over", timeout: 3) {
+          layout.showLeftPanel && app.focus.focusMode && still()
+        }
+        let panelButton = try ctx.unwrap(view { $0.accessibilityIdentifier() == "topbar.sidebarToggle"
+          && sequence(first: $0, next: \.superview).contains { $0 is PanelHeader } }.map { $0.convert($0.bounds, to: nil) },
+          "\(way): the panel's pin button")
+        // The sidebar's two top rows (the stoplights' and navigation's), across the docked column and the panel.
+        let area = NSRect(x: onRight ? windowWidth - width - inset : 0, y: height - 96, width: width + inset, height: 96)
+        let before = drawn(in: area)
+        ctx.log("\(way): revealed: \(describe(before))")
+        ctx.expect(before.contains { $0.id == "topbar.sidebarToggle" }, "\(way): the pin button is in the panel's top row",
+                   describe(before))
+        ctx.capture(w, "pin-\(file)-revealed")
+
+        let stream = E2EWindowStream.isAvailable ? try? await E2EWindowStream.start(w, maxFrames: 150) : nil
+        if let stream {
+          ctx.onCleanup { _ = await stream.stop() }
+          try? await ctx.waitUntil("\(way): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
+        }
+        let taken = PinSamples()
+        // After Core Animation's commit in the same turn (its observer's order is 2000000), so the turn's changes are in.
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { _, _ in
+          MainActor.assumeIsolated { taken.list.append((ProcessInfo.processInfo.systemUptime, drawn(in: area))) }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        let t0 = ProcessInfo.processInfo.systemUptime
+        if how == "button" {
+          await E2EInput.click(at: NSPoint(x: panelButton.midX, y: panelButton.midY), in: w)
+        } else {
+          env.run(.toggleLeftPanel)
+        }
+        do {
+          try await ctx.waitUntil("\(way): pinned, out of Focus", timeout: 2) {
+            !app.focus.focusMode && layout.showLeftPanel && !layout.leftPanelFloatingEnabled
+          }
+          try await ctx.waitUntil("\(way): the dock's motion is over", timeout: 3) {
+            (onRight ? abs(sidebar.frame.maxX - windowWidth) : abs(sidebar.frame.minX)) <= 0.5 && still()
+          }
+          await ctx.sleep(0.1)
+        } catch {
+          CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+          throw error
+        }
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+        let samples = taken.list
+        let settled = drawn(in: area)
+        ctx.log("\(way): landed: \(describe(settled))")
+        ctx.capture(w, "pin-\(file)-landed")
+
+        // Each sample against the landed controls: the same ones, each within the 4 pt the column moves to the edge.
+        var lines: [String] = [], off: [String] = [], worst: CGFloat = 0
+        for (i, sample) in samples.enumerated() {
+          let ms = (sample.time - t0) * 1000
+          lines.append(String(format: "%7.1fms %@", ms, describe(sample.controls)))
+          let same = sample.controls.map(\.id).sorted() == settled.map(\.id).sorted()
+          var drift: CGFloat = 0
+          if same {
+            for id in Set(settled.map(\.id)) {
+              let now = sample.controls.filter { $0.id == id }.map(\.frame), end = settled.filter { $0.id == id }.map(\.frame)
+              for (a, b) in zip(now, end) { drift = max(drift, abs(a.midX - b.midX), abs(a.midY - b.midY)) }
+            }
+            worst = max(worst, drift)
+          }
+          if !same || drift > 4.5 { off.append(String(format: "#%d at %.0fms: %@", i, ms, describe(sample.controls))) }
+        }
+        ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "pin-\(file)-samples.txt", allowedWhenPrivate: true)
+        ctx.log(String(format: "%@: %d samples, %d off, largest drift %.1f pt", way, samples.count, off.count, worst))
+        ctx.expect(samples.count >= 10, "\(way): sampled through the dock", "\(samples.count)")
+        ctx.expect(settled.contains { $0.id == "topbar.sidebarToggle" }, "\(way): the collapse button is in the sidebar's top row",
+                   describe(settled))
+        ctx.expect(off.isEmpty, "\(way): its top rows' controls stay where they are, once each, from the press until it lands",
+                   "landed \(describe(settled)); \(off.count) of \(samples.count) samples off, first \(off.prefix(3).joined(separator: "; "))")
+
+        // What the window server showed: the sidebar's top corner on each frame (for a before/after look).
+        if let stream {
+          let frames = await stream.stop().filter { $0.contentScale == 1 && $0.time >= t0 - 0.05 }
+          let corner = NSRect(x: onRight ? windowWidth - width - inset - 40 : 0, y: 0, width: width + inset + 40, height: 100)
+          for (i, frame) in frames.enumerated() {
+            let scale = CGFloat(frame.image.width) / w.frame.width
+            if let part = frame.image.cropping(to: CGRect(x: corner.minX * scale, y: corner.minY * scale, width: corner.width * scale,
+                                                          height: corner.height * scale).integral),
+               let png = E2ECapture.pngData(part) {
+              ctx.attach(png, name: String(format: "pin-%@-%03d-%.0fms.png", file, i, (frame.time - t0) * 1000))
+            }
+          }
+        }
       }
     }
   }

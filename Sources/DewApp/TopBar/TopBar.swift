@@ -1191,8 +1191,11 @@ final class TopBar: NSView {
     sidebarToggle.symbol = s.toggleSymbol
     sidebarToggle.chosen = s.toggleIcon
     let dockLightsInRightSidebar = s.rightSidebarHoldsStoplights && buttonsHome == .sidebar && rightColumnWidth != nil
-    let panel = geometry.sidebarPanel != nil && s.addressInSidebar ? addressSidebar?.panelHeader : nil
-    let showsLeft = panel == nil && geometry.showsTopBarLeftSegment && !s.rightSidebarHoldsStoplights && !(onRight && s.fullScreen)
+    let floatingHeader = geometry.sidebarPanel != nil && s.addressInSidebar ? addressSidebar?.panelHeader : nil
+    // Docking in place, the panel's header is the one in sight until it lands (`heldUnderPanel`): it keeps the page's
+    // buttons and Ask Dew beside navigation as it showed them, so nothing in it moves or doubles while it glides.
+    let panel = floatingHeader ?? (heldUnderPanel && s.addressInSidebar ? addressSidebar?.panelHeader : nil)
+    let showsLeft = floatingHeader == nil && geometry.showsTopBarLeftSegment && !s.rightSidebarHoldsStoplights && !(onRight && s.fullScreen)
     let covered = (geometry.sidebarPanelShown || heldUnderPanel) && !onRight
     layoutMotion = leftArriving ? nil : motion
     var rowEnd: CGFloat = 0
