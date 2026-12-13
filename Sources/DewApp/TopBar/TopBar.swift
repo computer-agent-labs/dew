@@ -77,6 +77,8 @@ final class TopBar: NSView, WindowMoveHolding {
   private let sidebarFade = OpacityTransition()
   private enum ButtonsHome { case left, sidebar, inline }
   private var buttonsHome = ButtonsHome.left
+  /// The page's buttons on the page's row coming from or going to the strip (`holdButtonsInStrip`).
+  private let stripFade = OpacityTransition()
   /// The right sidebar's inline buttons are covered when the floating panel shows its own.
   private var inlineCovered = false
   /// Page-level controls (Focus, Downloads, Side Page) sit to the left of Ask Dew in a docked right sidebar.
@@ -181,6 +183,8 @@ final class TopBar: NSView, WindowMoveHolding {
     mainPill.onMinimumWidthChange = { [weak self] in self?.needsLayout = true }
     leftSegment.isHidden = true
     mainSegment.isHidden = true
+    // Behind a Peek, its row's controls hidden once faded out: laid out again so the page's extensions stop being hosted.
+    mainSegment.onContentHiddenByCover = { [weak self] in self?.needsLayout = true }
     for segment in [leftSegment, mainSegment] { segment.autoresizingMask = [.width, .height] }
     downloads.action = { [weak app] in app?.toggleSideView(.downloadManager) }
     leftChrome.setAccessibilityIdentifier("topbar.dragStrip.left")
@@ -330,6 +334,8 @@ final class TopBar: NSView, WindowMoveHolding {
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
     if inlineCovered, let hit, hit.isDescendant(of: sidebarToggle) || hit.isDescendant(of: sidebarRow) { return nil }
+    // Fading out to the strip: no clicks.
+    if stripFade.leaving, let hit, hit.isDescendant(of: rightCluster) { return nil }
     return hit === self ? nil : hit
   }
 
@@ -346,18 +352,31 @@ final class TopBar: NSView, WindowMoveHolding {
   private var rightClusterLive: Bool {
     if panelHost != nil { return geometry?.sidebarPanelShown == true }
     switch clusterHome {
-    case .left: return leftSegment.isLive
-    case .sidebar: return sidebarFade.isShown(sidebarSegment)
+    case .left: return leftSegment.isLive && !rightCluster.covered
+    case .sidebar: return sidebarFade.isShown(sidebarSegment) && !rightCluster.covered
     case .inline: return mainSegment.isLive
     }
   }
 
-  private func moveRightCluster(to home: ButtonsHome, panel: PanelHeader?) {
+  /// Between the bar's segments (each the whole bar, so one frame means the same place in all of them) it glides on as
+  /// laid out. To or from the floating panel's header, its frame is in the other one's coordinates: it's placed in the
+  /// new one at once, and its new home's own motion brings it. If it showed in its old home as the last layout left it,
+  /// it fades in at its new place on the change's curve `motion` (the header's own buttons may still be leaving that
+  /// place, its sidebar button gliding to beside the stoplights as the panel docks).
+  private func moveRightCluster(to home: ButtonsHome, panel: PanelHeader?, motion: Animation?) {
     guard home != clusterHome || panelHost !== panel else { return }
+    let otherSpace = panelHost !== panel
     clusterHome = home
     panelHost?.pageActions = nil
     panelHost = panel
     rightCluster.removeFromSuperview()
+    // Whole in its new home: a fade the old one ran (the strip's hand-off, a Peek's cover) ends there.
+    stripFade.show(rightCluster, true, animation: nil)
+    rightCluster.cover(false, motion: nil)
+    let fadesIn = otherSpace && tipsRightClusterLive && motion != nil
+    if otherSpace { rightCluster.rehomed = true }
+    if fadesIn { LayerMotion.set(rightCluster.layer!, "opacity", to: 0, animation: nil) }
+    LayerMotion.set(rightCluster.layer!, "opacity", to: 1, animation: fadesIn ? motion : nil)
     if let panel {
       panel.pageActions = rightCluster
       return
@@ -381,8 +400,18 @@ final class TopBar: NSView, WindowMoveHolding {
     }
   }
 
+  /// The sidebar's Ask Dew on its band (`ink`, `look`), or the sidebar's own while it sits beside the address's navigation
+  /// in the sidebar (`TitlePill.sidebarAgent`): moved there with the address, it kept the page band's ink until the
+  /// column's segment took over, drawn dim on the sidebar for the whole dock.
+  private func showSidebarDewAgent(_ s: Shown, ink: ToolbarInk?, look: NSAppearance?) {
+    let inSidebar = mainPill.sidebarAgent === sidebarDewAgent
+    Self.look(sidebarDewAgent, inSidebar ? nil : look)
+    DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: inSidebar ? nil : ink,
+                        appearance: inSidebar ? effectiveAppearance : look ?? effectiveAppearance)
+  }
+
   /// Configure Focus, Ask Dew, Downloads and Side Page symbols, ink and appearance for their current host band.
-  private func configureRightButtons(shown s: Shown, showsMain: Bool, ink: ToolbarInk?, look: NSAppearance?, motion: Animation?) {
+  private func configureRightButtons(shown s: Shown, ink: ToolbarInk?, look: NSAppearance?, motion: Animation?) {
     for button in [splitScreen, dewAgent, focusMode, downloads] {
       button.changeMotion = motion
       Self.look(button, look)
@@ -397,7 +426,7 @@ final class TopBar: NSView, WindowMoveHolding {
     splitScreen.isEnabled = s.hasWorkspace
     for button in [splitScreen, dewAgent, focusMode, downloads] { button.ink = ink }
     rightCluster.ink = ink
-    lookDownloads(shown: showsMain, ink: ink, look: look)
+    lookDownloads(ink: ink, look: look)
     for button in [splitScreen, dewAgent, focusMode, downloads] { button.changeMotion = nil }
     dewAgent.pulsing = s.rewording
   }
@@ -571,6 +600,8 @@ final class TopBar: NSView, WindowMoveHolding {
   private var layoutFade: Animation?
   /// Full screen as last laid out: a change moves the bar's insides on fastSnap.
   private var laidFullScreen = false
+  /// A Peek as last laid out: its coming or going fades the page's row and buttons on its spring.
+  private var laidPeek = false
 
   /// Keep the sidebar buttons' ink transition through the move, including the appearance update from AppKit.
   private func fadeSidebarButtons(_ motion: Animation?, _ change: () -> Void) {
@@ -884,6 +915,8 @@ final class TopBar: NSView, WindowMoveHolding {
         mainPill.sidebarNavigation.addSubview(sidebarDewAgent)
         sidebarDewAgent.isHidden = false
         mainPill.sidebarAgent = sidebarDewAgent
+        // In the sidebar's ink from the frame it shows there (not the band's it came from).
+        showSidebarDewAgent(shown, ink: nil, look: nil)
       } else {
         mainPill.sidebarAgent = nil
         sidebarDewAgent.removeFromSuperview()
@@ -934,9 +967,8 @@ final class TopBar: NSView, WindowMoveHolding {
   /// The row's top in the strip (TopBarView's `rowTop`).
   /// `DownloadsGlyph`: arrow.down.circle (a globe while the downloads show beside side pages), a progress bar under it
   /// while downloads run, in the accent the band's ink allows.
-  private func lookDownloads(shown: Bool, ink: ToolbarInk?, look: NSAppearance?) {
-    let has = shown && self.shown.hasDownloads
-    guard has else { return }
+  private func lookDownloads(ink: ToolbarInk?, look: NSAppearance?) {
+    guard shown.hasDownloads else { return }
     // A count of the downloads glyph's updates (perf harness, UIDownloadsGlyphTests): the glyph placed from what the
     // strip shows.
     DownloadsModel.glyphBodies += 1
@@ -1050,10 +1082,12 @@ final class TopBar: NSView, WindowMoveHolding {
       && room < 2 * Metrics.topBarButtonMaxWidth + Self.topBarButtonGap
     actions.showsOverflow = !pageOnly && width >= Self.wholeRowWidth
     let fitted = pageOnly ? actions.show(ButtonFold(shown: [.builtIn(.splitScreen)], folded: [])) : actions.fit(room: room)
-    actions.isHidden = !visible || fitted <= 0 || fitted > room
-    if !actions.isHidden {
+    let fits = visible && fitted > 0 && fitted <= room
+    // Hidden by a Peek's cover meanwhile, it stays hidden (`ButtonCluster.cover`), placed all the same.
+    actions.hiddenByLayout = !fits
+    if fits {
       let x = actions.hasLeadingSidePage ? start : end - fitted
-      put(actions, CGRect(x: x, y: rowTop, width: end - x, height: Metrics.topBarRowHeight))
+      actions.place(at: CGRect(x: x, y: rowTop, width: end - x, height: Metrics.topBarRowHeight), put: put)
       actions.layoutSubtreeIfNeeded()
     }
   }
@@ -1248,7 +1282,15 @@ final class TopBar: NSView, WindowMoveHolding {
     let lightsOnly = geometry.topBarLeftLightsOnly
     holdButtonsInStrip(geometry.stripHoldsTopBarButtons)
     let inStrip = stripHoldsButtons
-    let showsMain = !s.peek
+    // Behind a Peek the page's row and the page's buttons fade out on the Peek's own spring (its shadow's, `RootView`) and
+    // take no clicks from its first frame; as it closes they fade back in where they are. They used to hide at once.
+    let peekMotion = s.peek != laidPeek && AnimationPolicy.app.enabled
+      ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : nil
+    laidPeek = s.peek
+    mainSegment.setCovered(s.peek, motion: peekMotion, hidesContent: true)
+    // Its controls hidden once that fade ends (the next layout): the page's extensions stop being hosted, so no icon or
+    // puzzle reports a frame for a popup to hang from under the Peek. Hosted again as it comes back, under its fade in.
+    let peekHid = s.peek && mainSegment.contentHiddenByCover
     let dockClusterInRightSidebar = buttonsHome == .sidebar && rightColumnWidth != nil && !inStrip
     let dockLeft = sidebarVisible && s.addressInSidebar && !inStrip
     // Ease the margins down as room runs out. Crossing a single breakpoint made the lights jump under the pointer.
@@ -1257,7 +1299,7 @@ final class TopBar: NSView, WindowMoveHolding {
     let lightsInset = Self.stoplightsInset - ((Self.stoplightsInset - 12) * crowded).rounded()
     let lightsGap = Self.lightsGap - ((Self.lightsGap - Metrics.appMargin) * crowded).rounded()
     let rightLightsGap = 12 - ((12 - Metrics.appMargin) * crowded).rounded()
-    moveRightCluster(to: dockClusterInRightSidebar ? .sidebar : dockLeft ? .left : .inline, panel: panel)
+    moveRightCluster(to: dockClusterInRightSidebar ? .sidebar : dockLeft ? .left : .inline, panel: panel, motion: motion)
     moveLights(toRightSidebar: dockLightsInRightSidebar)
     switch buttonsHome {
     case .left: sidebarRow.editable = showsLeft && !covered && !lightsOnly
@@ -1290,9 +1332,8 @@ final class TopBar: NSView, WindowMoveHolding {
       sidebarToggle.ink = segmentInk
       Self.look(sidebarToggle, segmentLook)
       sidebarRow.ink = segmentInk
-      for view in [sidebarRow, sidebarDewAgent] as [NSView] { Self.look(view, segmentLook) }
-      DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: segmentInk,
-                         appearance: segmentLook ?? effectiveAppearance)
+      Self.look(sidebarRow, segmentLook)
+      showSidebarDewAgent(s, ink: segmentInk, look: segmentLook)
       sidebarRow.layoutMotion = layoutMotion
       rowEnd = Self.placeSidebarRow(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, x: x,
                                     rowTop: rowTop, width: geometry.topBarLeftSegmentWidth,
@@ -1318,9 +1359,12 @@ final class TopBar: NSView, WindowMoveHolding {
     }
     layoutMotion = motion
     let fade = layoutFade
+    // On the right it holds only the stoplights: when the right column (its docked header or the panel's) takes them, it
+    // goes at once as they show there, so no frame has two sets.
+    let lightsTaken = !showsLeft && onRight && s.rightSidebarHoldsStoplights
     // Reduce Motion: it crossfades in and out in place (design rule M7).
     leftSegment.show(showsLeft, way: fade != nil ? .fade : showsLeft ? (leftArrived ?? way) : leftLeaving, width: laidLeftWidth,
-                     motion: fade ?? motion)
+                     motion: lightsTaken ? nil : fade ?? motion)
     if !showsLeft { leftArrived = nil }
     // Covered by the panel fades on the change's curve only while it shows: one coming in or gone is at once covered or
     // not, so a handoff doesn't fade in twice. A segment leaving keeps the opacity it last showed with; one gone takes
@@ -1365,21 +1409,23 @@ final class TopBar: NSView, WindowMoveHolding {
     }
     rightCluster.sidePageLeads = onRight && (panel != nil || (!geometry.sidebarPanelShown && !heldUnderPanel))
     if let panel {
-      configureRightButtons(shown: s, showsMain: showsMain, ink: nil, look: nil, motion: nil)
+      configureRightButtons(shown: s, ink: nil, look: nil, motion: nil)
       DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil,
                           appearance: effectiveAppearance)
       panel.agentBesideNavigation = mainPill.sidebarAgent != nil
       panel.needsLayout = true
     } else if clusterHome != .inline {
-      configureRightButtons(shown: s, showsMain: showsMain, ink: nil, look: nil, motion: layoutMotion)
+      configureRightButtons(shown: s, ink: nil, look: nil, motion: layoutMotion)
       rightCluster.editable = true
       let width = geometry.input.sidebarWidth
       rightCluster.layoutMotion = layoutMotion
       let start = onRight ? bounds.width - width + Self.rightToggleInset : sidebarToggle.frame.maxX + actionGap
       let end = onRight ? sidebarToggle.frame.minX - Self.topBarButtonGap
         : (sidebarRow.isHidden ? width - Metrics.appMargin : sidebarRow.frame.minX - actionGap)
-      Self.placePageActions(rightCluster, start: start, end: end, width: width, rowTop: rowTop, visible: showsMain, put: put)
+      Self.placePageActions(rightCluster, start: start, end: end, width: width, rowTop: rowTop, visible: true, put: put)
     }
+    // In the left segment or the right column (the floating panel's header keeps them, as it did).
+    rightCluster.cover(s.peek && panel == nil && clusterHome != .inline, motion: peekMotion)
     layoutMotion = motion
     sidebarFade.show(sidebarSegment, rightShows, animation: fade ?? (buttonsSlideHome || rightSlidesIn ? nil : motion))
     if rightSlidesIn, let layer = sidebarSegment.layer {
@@ -1411,10 +1457,9 @@ final class TopBar: NSView, WindowMoveHolding {
     }
     layoutMotion = mainArriving ? nil : motion
     // Right-hand buttons: on the main band, or the side card's while split screen is open; 15 pt from the right edge.
-    // Behind a Peek, the page's row and the right-hand buttons hide at once and take no clicks, the band under them
-    // neither (no drag, no double-click zoom).
-    mainChrome.isHidden = !showsMain
-    rightChrome.isHidden = !showsMain
+    // Behind a Peek (covered, above) the band under them takes no drag or double-click zoom either.
+    mainChrome.isHidden = s.peek
+    rightChrome.isHidden = s.peek
     let sideInk = t.sideInk
     let sideLook = t.sideScheme?.appearance
     let split = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
@@ -1440,30 +1485,27 @@ final class TopBar: NSView, WindowMoveHolding {
     let inlineInk = split ? sideInk : mainInk
     let inlineLook = split ? sideLook : mainLook
     if !clusterInSidebar {
-      configureRightButtons(shown: s, showsMain: showsMain, ink: rightInk, look: rightLook, motion: layoutMotion)
+      configureRightButtons(shown: s, ink: rightInk, look: rightLook, motion: layoutMotion)
     }
     inlineCovered = false
     if buttonsHome == .inline, panel != nil {
       sidebarToggle.isHidden = true
       sidebarRow.isHidden = true
     } else if buttonsHome == .inline {
-      sidebarToggle.isHidden = !showsMain
+      sidebarToggle.isHidden = false
       inlineCovered = geometry.sidebarPanelShown || heldUnderPanel
       fadeSidebarButtons(layoutMotion) {
         sidebarToggle.ink = inlineInk
         sidebarRow.ink = inlineInk
-        for view in [sidebarToggle, sidebarRow, sidebarDewAgent] as [NSView] { Self.look(view, inlineLook) }
+        for view in [sidebarToggle, sidebarRow] as [NSView] { Self.look(view, inlineLook) }
       }
-      DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: inlineInk,
-                          appearance: inlineLook ?? effectiveAppearance)
+      showSidebarDewAgent(s, ink: inlineInk, look: inlineLook)
       sidebarRow.layoutMotion = layoutMotion
-      if showsMain, !heldUnderPanel {
+      if !heldUnderPanel {
         let toggleX = Self.placeRightSidebarInline(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, maxX: inlineEnd,
                                                    bandRoom: Self.bandRoom(savedWidth: s.savedSidebarWidth, fullScreen: s.fullScreen),
                                                    rowTop: rowTop, put: put)
         if floatingRightPanelMinX == nil { end = toggleX - Self.topBarButtonGap }
-      } else if !showsMain {
-        sidebarRow.isHidden = true
       }
       for view in [sidebarToggle, sidebarRow] as [NSView] {
         LayerMotion.set(view.layer!, "opacity", to: inlineCovered ? 0 : 1, animation: layoutMotion)
@@ -1483,13 +1525,13 @@ final class TopBar: NSView, WindowMoveHolding {
     let splitMainUsable = max(0, splitMainEnd - splitMainStart)
     let splitSideStart = sideMinX + Self.cardInset
     let splitSideBandWidth = max(0, end - mainMaxX)
-    let moveMainOverflowToSide = showsMain && split && mainPill.tab != nil && splitMainUsable + 0.5 < plate
+    let moveMainOverflowToSide = split && mainPill.tab != nil && splitMainUsable + 0.5 < plate
     // A right panel showing no page (the Extensions manager, Downloads, Ask Dew) leaves the page's pill the only one: it
     // keeps the pinned extensions, as it does with no panel open.
-    let mainHostsSplitExt = showsMain && split && splitSideTab == nil && mainPill.tab != nil
-    var splitSideStandalonePuzzle = showsMain && split && hasInstalledExt && !mainHostsSplitExt
+    let mainHostsSplitExt = split && splitSideTab == nil && mainPill.tab != nil
+    var splitSideStandalonePuzzle = split && hasInstalledExt && !mainHostsSplitExt
       && (splitSideTab == nil || floatingCoversSide || (splitSideBandWidth < 2 * plate + Self.groupGap + Self.cardInset))
-    let emptyWorkspacePuzzle = showsMain && !split && mainPill.tab == nil && hasInstalledExt && s.workspaceID != nil
+    let emptyWorkspacePuzzle = !split && mainPill.tab == nil && hasInstalledExt && s.workspaceID != nil
     func reservedWidth(standalonePuzzle: Bool) -> CGFloat {
       let slots = (standalonePuzzle ? 1 : 0) + (moveMainOverflowToSide ? 1 : 0)
       return slots > 0 ? CGFloat(slots) * plate + CGFloat(slots - 1) * plateGap + Self.groupGap : 0
@@ -1525,26 +1567,28 @@ final class TopBar: NSView, WindowMoveHolding {
       // If the uncovered Side band leaves less than a 28 pt plate for Side's pill, promote the puzzle to a standalone
       // slot before `rightCluster` (refitting `rightCluster` in docked split, while `mainEnd`/`rowEnd` below clamp Main
       // clear of the standalone slot when a floating right panel narrows Side).
-      if showsMain && split && !inStrip && hasInstalledExt && splitSideTab != nil && !splitSideStandalonePuzzle {
+      if split && !inStrip && hasInstalledExt && splitSideTab != nil && !splitSideStandalonePuzzle {
         let sideAfterCluster = end - clusterWidth - (moveMainOverflowToSide ? plate + Self.groupGap : 0)
         if sideAfterCluster - Self.groupGap - splitSideStart + 0.5 < plate {
           splitSideStandalonePuzzle = true
           clusterWidth = rightCluster.fit(room: max(0, clusterRoom(reserved: reservedWidth(standalonePuzzle: true))))
         }
       }
-      rightCluster.isHidden = !showsMain || inStrip
-      if showsMain, !inStrip {
+      // Given to the strip or taken back from it, as the strip slides in or out with its own set: fades out where it is, or
+      // in at its place, on the change's curve. It hid and showed at once.
+      stripFade.show(rightCluster, !inStrip, animation: layoutMotion)
+      if !inStrip {
         right = end - clusterWidth
         let nextFrame = CGRect(x: right, y: rowTop, width: clusterWidth, height: rowHeight)
         let sizeChanged = abs(rightCluster.frame.width - nextFrame.width) > 0.5 || abs(rightCluster.frame.height - nextFrame.height) > 0.5
-        put(rightCluster, nextFrame)
+        rightCluster.place(at: nextFrame, put: put)
         if sizeChanged || rightCluster.needsLayout || layoutMotion != nil {
           rightCluster.needsLayout = true
           rightCluster.layoutSubtreeIfNeeded()
         }
       }
     }
-    if let panelMinX = floatingRightPanelMinX, showsMain, !noTrailingCluster, clusterWidth > 0 {
+    if let panelMinX = floatingRightPanelMinX, !s.peek, !noTrailingCluster, clusterWidth > 0 {
       // Match the control row's real vertical bounds (and its horizontal bridge to the panel) so the blank window
       // margin above the controls does not cancel the panel's hide timer (2026-12-07).
       app.edgeReveal.rightFloatingControlsBand = CGRect(x: geometry.topBar.minX + right,
@@ -1556,7 +1600,7 @@ final class TopBar: NSView, WindowMoveHolding {
     }
     // Host standalone puzzle (empty workspace, non-tab side view in split, or extreme-narrow side band) and side-band main overflow.
     var sideEndBeforeCluster = right
-    let needsStandalonePuzzle = emptyWorkspacePuzzle || splitSideStandalonePuzzle
+    let needsStandalonePuzzle = (emptyWorkspacePuzzle || splitSideStandalonePuzzle) && !peekHid
     if needsStandalonePuzzle, let wsID = s.workspaceID, let extensions = app.extensions {
       if standalonePuzzle == nil || standalonePuzzleWS != wsID {
         standalonePuzzle?.leave()
@@ -1625,13 +1669,15 @@ final class TopBar: NSView, WindowMoveHolding {
       }
     }
     leavingTitles.removeAll()
-    let sideArriving = sidePill.map { showsMain && split && sideTab != nil && !$0.rowFade.isShown($0) } ?? false
-    if let sidePill { sidePill.rowFade.show(sidePill, showsMain && split && sideTab != nil, animation: layoutMotion) }
-    let titleArriving = extensionTitle.map { showsMain && split && !$0.fade.isShown($0.view) } ?? false
-    if let title = extensionTitle { title.fade.show(title.view, showsMain && split, animation: layoutMotion) }
+    let sideArriving = sidePill.map { split && sideTab != nil && !$0.rowFade.isShown($0) } ?? false
+    if let sidePill { sidePill.rowFade.show(sidePill, split && sideTab != nil, animation: layoutMotion) }
+    let titleArriving = extensionTitle.map { split && !$0.fade.isShown($0.view) } ?? false
+    if let title = extensionTitle { title.fade.show(title.view, split, animation: layoutMotion) }
     // Hand off workspace extensions cleanly (`false` before `true` so anchors never overlap).
-    let mainHostsExt = (showsMain && !split && mainPill.tab != nil) || mainHostsSplitExt
-    let sideHostsExt = showsMain && split && sideTab != nil && focusedAddress == nil && !splitSideStandalonePuzzle
+    // Behind a Peek: not once the row's controls are hidden (`peekHid`), nor from the pill in the sidebar, which hides at
+    // once (`pillPeekHidden`, below).
+    let mainHostsExt = ((!split && mainPill.tab != nil) || mainHostsSplitExt) && !peekHid && !(s.peek && mainPill.inSidebar)
+    let sideHostsExt = split && sideTab != nil && focusedAddress == nil && !splitSideStandalonePuzzle && !peekHid
     if !mainHostsExt { mainPill.hostsExtensions = false }
     if !sideHostsExt { sidePill?.hostsExtensions = false }
     if mainHostsExt { mainPill.hostsExtensions = true }
@@ -1657,7 +1703,7 @@ final class TopBar: NSView, WindowMoveHolding {
     sidePill?.externalHostsOverflow = false
 
     // Keep split panes in the same LocalProjectChip form: both full hash/branch if both fit, else both icon-only.
-    if showsMain && split, let sidePill, sideTab != nil, mainPill.hasProject && sidePill.hasProject {
+    if split, let sidePill, sideTab != nil, mainPill.hasProject && sidePill.hasProject {
       let bothFitWhole = mainPill.fitsWholeProject(in: max(0, mainEnd - mainStart)) && sidePill.fitsWholeProject(in: sideFrameWidth)
       let cap: ProjectFold = bothFitWhole ? .whole : .icon
       mainPill.maxProjectFold = cap
@@ -1667,7 +1713,7 @@ final class TopBar: NSView, WindowMoveHolding {
       sidePill?.maxProjectFold = .whole
     }
 
-    if showsMain && split {
+    if split {
       let start = splitSideStart
       let frame = CGRect(x: start, y: rowTop, width: sideFrameWidth, height: rowHeight)
       // Coming in, at its place at once (only its fade runs).
@@ -1690,8 +1736,10 @@ final class TopBar: NSView, WindowMoveHolding {
         }
       }
     }
-    mainPill.isHidden = !showsMain || mainPill.tab == nil
-    if showsMain {
+    // In the sidebar it isn't under the row's cover: hidden behind a Peek, as before.
+    let pillPeekHidden = s.peek && mainPill.inSidebar
+    mainPill.isHidden = pillPeekHidden || mainPill.tab == nil
+    if !pillPeekHidden {
       let start = mainStart
       let end = mainEnd
       mainPill.externalHostsPuzzle = false
@@ -1818,11 +1866,36 @@ final class TopBarSegment: NSView {
     LayerMotion.set(layer, "opacity", to: 1, animation: isShown ? motion : nil)
   }
 
-  /// Under the floating panel: faded out on the change's curve, and nothing in it takes the pointer.
-  func setCovered(_ covered: Bool, motion: Animation?) {
+  /// Its controls hidden by a cover that hides (`setCovered(_:motion:hidesContent:)`) once its fade out ended.
+  private(set) var contentHiddenByCover = false
+  /// That hiding happened: its host lays out again (what only a shown control should do, it stops doing).
+  var onContentHiddenByCover: (() -> Void)?
+  private var coverGeneration = 0
+
+  /// Under the floating panel, or behind a Peek: faded out on the change's curve, and nothing in it takes the pointer.
+  /// `hidesContent` (a Peek): once the fade out ends its controls are hidden too, so nothing that looks for a shown
+  /// control finds them (`UIAnchors`: Help's pointer, Tips); uncovered, they show at once and fade in.
+  func setCovered(_ covered: Bool, motion: Animation?, hidesContent: Bool = false) {
+    let changed = covered != self.covered
     self.covered = covered
+    if changed { coverGeneration += 1 }
+    let generation = coverGeneration
+    if !covered, contentHiddenByCover {
+      contentHiddenByCover = false
+      content.isHidden = false
+    }
     guard let layer else { return }
+    CATransaction.begin()
+    if covered, hidesContent, changed {
+      CATransaction.setCompletionBlock { [weak self] in
+        guard let self, self.covered, self.coverGeneration == generation, !self.contentHiddenByCover else { return }
+        self.contentHiddenByCover = true
+        self.content.isHidden = true
+        self.onContentHiddenByCover?()
+      }
+    }
     LayerMotion.set(layer, "opacity", to: covered ? 0 : 1, animation: motion)
+    CATransaction.commit()
   }
 
   /// Shows or hides it in `way` (`width`: its laid-out width, for `.moveLeading`), on `motion`.

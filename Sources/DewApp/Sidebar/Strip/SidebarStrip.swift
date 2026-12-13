@@ -493,6 +493,9 @@ final class StripRow: NSView, WindowMoveHolding {
   private let barDewAgent: TopBarButton
   private let barButtons: ButtonCluster
   private(set) var holdsBarButtons = false
+  /// The row draws the title row's buttons: while it holds them, and while it slides out past the edge after it held
+  /// them (they leave with it; the title row's set fades in meanwhile, `TopBar`). Laid out as it was, not given away.
+  private var drawsBarButtons = false
   /// The bottom strip: no stoplights, its dragged pill kept over it and its drawer.
   private var atBottom = false
   let pills: StripPills
@@ -1094,9 +1097,14 @@ final class StripRow: NSView, WindowMoveHolding {
       buttons.editable = shown
       for tip in toolTips { tip.showWhenChanged() }
     }
+    // Leaving, the row keeps drawing them as it was; back on screen it draws what it holds.
+    let draws = holdsBarButtons || (!shown && drawsBarButtons)
+    if draws != drawsBarButtons {
+      drawsBarButtons = draws
+      changed = true
+    }
     if holdsBarButtons != self.holdsBarButtons {
       self.holdsBarButtons = holdsBarButtons
-      changed = true
       // The title row's right-hand buttons: found and customized here while the strip has them.
       for (button, id) in [(focusMode, "topbar.focusMode"), (splitScreen, "topbar.splitScreen"), (downloads, "topbar.downloads")] {
         if holdsBarButtons { ViewAnchors.tag(button, id) } else { ViewAnchors.untag(button) }
@@ -1213,7 +1221,7 @@ final class StripRow: NSView, WindowMoveHolding {
       // strip's own buttons unfolded, so they never fold for favorites past six (those go behind "+N" first).
       let sixWell = FavoriteStripFit.wellWidth(places: min(favoriteTiles.count, FavoriteStripFit.alwaysShown), tile: tile.width,
                                                gap: gap, pad: pad)
-      let groups = [(holdsBarButtons && (!barButtons.state.items.isEmpty || barButtons.state.editing), barButtons),
+      let groups = [(drawsBarButtons && (!barButtons.state.items.isEmpty || barButtons.state.editing), barButtons),
                     (!buttons.state.items.isEmpty || buttons.state.editing, buttons)]
       let buttonsWidth = groups.reduce(CGFloat(0)) { sum, group in
         group.0 ? sum + Metrics.topBarPlateGap + group.1.unfoldedWidth : sum
@@ -1301,7 +1309,7 @@ final class StripRow: NSView, WindowMoveHolding {
       }
       return frame
     }
-    let showsBar = holdsBarButtons && (!barButtons.state.items.isEmpty || barButtons.state.editing)
+    let showsBar = drawsBarButtons && (!barButtons.state.items.isEmpty || barButtons.state.editing)
     barButtons.isHidden = !showsBar
     if showsBar {
       // As the title row draws them (`TopBar`'s right-hand buttons): focus mode's target while on, the side page's only

@@ -564,6 +564,27 @@ final class ButtonCluster: NSView {
   }
   /// The curve the next layout's moves run on (the bar's, or a change of the layout's).
   var layoutMotion: Animation?
+  /// Moved to or from the floating panel's header (the top bar's page buttons changing home, `TopBar.moveRightCluster`):
+  /// its next placement (`place(at:put:)`) puts it, and its buttons, where they end at once. Its frame was still in the
+  /// old home's coordinates, so a glide from it flew it across the window; its new home's own motion carries it instead.
+  var rehomed = false {
+    didSet {
+      guard rehomed else { return }
+      foldAtOnce = true
+      needsLayout = true
+    }
+  }
+  /// Its frame from its host: at once after a move to another view (`rehomed`), by `put` otherwise.
+  func place(at frame: CGRect, put: (NSView, CGRect) -> Void) {
+    guard rehomed else { return put(self, frame) }
+    rehomed = false
+    LayerMotion.set(self, frame: frame, animation: nil)
+    // A glide its old home started (unchanged frames leave motions running).
+    if let layer {
+      LayerMotion.stop(layer, "bounds.size")
+      LayerMotion.stop(layer, "position")
+    }
+  }
   /// Where drops land in this place (`setBarProbe`): itself, or the owner's (the sidebar's whole row, the toggle with it).
   weak var barProbe: NSView?
   /// The layout changed what the cluster shows: the owner lays the bar out again, under `motion` (already at the app's
@@ -652,7 +673,45 @@ final class ButtonCluster: NSView {
   override var isFlipped: Bool { true }
   override var mouseDownCanMoveWindow: Bool { false }
 
+  /// Faded out behind a Peek by its host (`TopBar`, `cover`): no clicks, no tooltips and not in the accessibility tree.
+  private(set) var covered = false
+  /// Hidden by `cover` once its fade out ended: nothing that looks for a shown control finds it (`UIAnchors`: Help's
+  /// pointer, Tips), however often its home lays it out meanwhile (`hiddenByLayout`).
+  private var hiddenByCover = false
+  private var coverGeneration = 0
+  /// Hidden by its home's layout: it doesn't fit there, or isn't shown (`TopBar.placePageActions`). Hidden while either
+  /// this or a cover says so.
+  var hiddenByLayout = false { didSet { isHidden = hiddenByLayout || hiddenByCover } }
+
+  /// Behind a Peek or not (its host's `TopBar.layout`, and at once when it moves home): faded on `motion`, then hidden
+  /// once the fade out ends; shown at once as it comes back, then faded in. The one writer of its layer's opacity while
+  /// covered: its home's move (`TopBar.moveRightCluster`) ends a cover at once before it sets its own fade.
+  func cover(_ on: Bool, motion: Animation?) {
+    guard on != covered else { return }
+    covered = on
+    coverGeneration += 1
+    let generation = coverGeneration
+    if !on, hiddenByCover {
+      hiddenByCover = false
+      isHidden = hiddenByLayout
+    }
+    guard let layer else { return }
+    CATransaction.begin()
+    if on {
+      CATransaction.setCompletionBlock { [weak self] in
+        guard let self, self.covered, self.coverGeneration == generation else { return }
+        self.hiddenByCover = true
+        self.isHidden = true
+      }
+    }
+    LayerMotion.set(layer, "opacity", to: on ? 0 : 1, animation: motion)
+    CATransaction.commit()
+  }
+
+  override func accessibilityChildren() -> [Any]? { covered ? [] : super.accessibilityChildren() }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
+    if covered { return nil }
     let hit = super.hitTest(point)
     // A button fading out takes no clicks.
     if let hit, fading.values.contains(where: { hit === $0.view || hit.isDescendant(of: $0.view) }) { return nil }

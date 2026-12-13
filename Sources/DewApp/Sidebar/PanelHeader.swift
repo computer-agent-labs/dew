@@ -246,12 +246,16 @@ final class PanelHeader: NSView, WindowMoveHolding {
     let reserve = pageActions == nil ? 0 : Metrics.topBarButtonMaxWidth + TopBar.topBarButtonGap
     if mirrored {
       let hasLights = shown.rightSidebarHoldsStoplights && !fullScreen
+      // Coming in (the column taking the window's stoplights from the top bar), at their place at once: from the frame
+      // they were last laid out at, they slid across the header over its sidebar button.
+      let lightsArriving = lights.isHidden
       lights.isHidden = !hasLights || isHiddenWhenOut
       var trailing: CGFloat?
       if hasLights {
         let size = lights.intrinsicContentSize
         let lightsX = bounds.width - TopBar.stoplightsInset - size.width
-        put(lights, CGRect(x: lightsX, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
+        let frame = CGRect(x: lightsX, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height)
+        if lightsArriving { LayerMotion.set(lights, frame: frame, animation: nil) } else { put(lights, frame) }
         trailing = lightsX - 12
       }
       DewAgentButton.show(dewAgent, active: shown.dewAgentActive, rewording: shown.rewording, ink: nil, appearance: effectiveAppearance)
