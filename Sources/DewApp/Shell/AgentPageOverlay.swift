@@ -848,12 +848,12 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
       addSubview(problemLabel)
     }
     // Skip first, Done at the end, as on Dew's cards.
-    let skip = AgentBannerButton(app: app, title: "Skip", main: false, tip: "Skip", shortcut: ["esc"]) { [weak self] in self?.answer(main: false) }
+    let skip = AgentBannerButton(app: app, title: "Skip", main: false, tip: "Skip") { [weak self] in self?.answer(main: false) }
     skip.setAccessibilityIdentifier("agent.question.cant")
     ViewAnchors.tag(skip, "agent.question.cant")
     buttons.append(skip)
     if !question.forPrompt {
-      let done = AgentBannerButton(app: app, title: "Done", main: true, tip: "Done", shortcut: ["return"]) { [weak self] in self?.answer(main: true) }
+      let done = AgentBannerButton(app: app, title: "Done", main: true, tip: "Done") { [weak self] in self?.answer(main: true) }
       done.setAccessibilityIdentifier("agent.question.done")
       ViewAnchors.tag(done, "agent.question.done")
       buttons.append(done)
@@ -1059,7 +1059,7 @@ final class AgentBannerButton: NSView {
     needsLayout = true
   }
 
-  init(app: AppState, title: String, main: Bool, tip: String, shortcut: [String], action: @escaping () -> Void) {
+  init(app: AppState, title: String, main: Bool, tip: String, action: @escaping () -> Void) {
     self.main = main
     self.action = action
     super.init(frame: .zero)
@@ -1074,7 +1074,7 @@ final class AgentBannerButton: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
-    self.tip = ToolTip(on: self, app: app, text: { tip }, shortcut: { shortcut })
+    self.tip = ToolTip(on: self, app: app, text: { tip })
   }
 
   @available(*, unavailable)
