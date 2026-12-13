@@ -1127,5 +1127,7 @@ final class AgentBannerButton: NSView {
     setPressed(false)
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
   }
+  /// Enabled to an assistive app (`NSView`'s own answer reads as dimmed); it's never disabled.
+  override func isAccessibilityEnabled() -> Bool { true }
   override func accessibilityPerformPress() -> Bool { action(); return true }
 }

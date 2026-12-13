@@ -29,9 +29,29 @@ extension UISuites {
       }
       try await Task.sleep(for: .milliseconds(700))
       _ = ctx.capture(w, "agent-point-captcha.png")
-      if let question = presence.question(on: tabID) { presence.resolve(question.id, .done(nil)) }
+      // To VoiceOver, the banner's Skip and Done are buttons with their words, enabled (not read as dimmed), and its
+      // press on Done answers.
+      @MainActor func axButton(_ id: String) -> NSView? {
+        func find(_ e: Any, _ depth: Int) -> NSView? {
+          guard depth < 60, let e = e as? NSAccessibilityProtocol, e.accessibilityRole()?.rawValue != "AXWebArea" else { return nil }
+          if let view = e as? NSView, view.accessibilityIdentifier() == id { return view }
+          return (e.accessibilityChildren() ?? []).lazy.compactMap { find($0, depth + 1) }.first
+        }
+        return find(w, 0)
+      }
+      for (id, words) in [("agent.question.cant", "Skip"), ("agent.question.done", "Done")] {
+        let button = axButton(id)
+        ctx.expect(button?.accessibilityRole() == .button && button?.accessibilityLabel() == words,
+                   "VoiceOver finds \(words) as a button", "\(button.map { "\($0.accessibilityRole()?.rawValue ?? "") \($0.accessibilityLabel() ?? "")" } ?? "none")")
+        ctx.expect(button?.isAccessibilityEnabled() == true, "VoiceOver reads \(words) as enabled")
+      }
+      if let done = axButton("agent.question.done") {
+        ctx.expect(done.accessibilityPerformPress(), "Done takes VoiceOver's press")
+      } else if let question = presence.question(on: tabID) {
+        presence.resolve(question.id, .done(nil))
+      }
       let answered = await asking.value
-      ctx.expect(answered.status == 0, "the person answered", answered.stderr)
+      ctx.expect(answered.status == 0 && answered.answer == "done", "the person answered with Done", answered.stderr)
       ctx.expect(presence.pointings(on: tabID).isEmpty, "its box went with the answer")
 
       // The next question at once, while the last banner is still fading out: the old one going doesn't take the new
