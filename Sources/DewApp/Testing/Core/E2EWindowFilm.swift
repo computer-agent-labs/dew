@@ -9,12 +9,13 @@ import ScreenCaptureKit
 /// before/after film of a flow that runs a minute or more, written to disk frame by frame as a JPEG, so memory stays
 /// flat. How it films, which `marks.txt` says (its first line, and another if the screen recording couldn't start):
 /// - A screen recording (ScreenCaptureKit) of the window's part of the display, with this process's windows only, at
-///   up to 60 frames a second, at the screen's resolution: what the screen showed, as ScreenCaptureKit hands it over.
+///   up to the screen's top refresh rate (60 or 120 frames a second: the window's screen's `maximumFramesPerSecond`),
+///   at the screen's resolution: what the screen showed, as ScreenCaptureKit hands it over.
 ///   That can be fewer frames than the screen drew, with nothing to say so (on a test Mac's screen, at times about half),
 ///   so a gap in a film is the app's only when its frame pacing (`E2EFrameTimer`) shows it too. The recording's queue
-///   only copies a frame; three others draw the input on it and write it. A frame that comes more than 8/60 s after the
-///   screen showed it, or finds 12 frames still being written (and is dropped), marks `film: behind, frames may be
-///   missing` until `film: caught up`: those gaps are the film's own.
+///   only copies a frame; three others draw the input on it and write it (five at more than 60 frames a second). A
+///   frame that comes more than 8 frames' time after the screen showed it, or finds 12 frames still being written (and
+///   is dropped), marks `film: behind, frames may be missing` until `film: caught up`: those gaps are the film's own.
 ///   Only in a run in front (not background mode), not `alone`, when the run may capture the screen
 ///   (`E2ECapture.screenCaptureAllowed`: `--e2e-screen-capture` and the Screen Recording grant, checked without
 ///   asking). Window captures fill the moment before its first frame, and the whole film when the recording can't
@@ -66,19 +67,20 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
   private var behind = false
   private var droppedBehind = 0
   private let streamQueue = DispatchQueue(label: "e2e.window-film.stream", qos: .userInteractive)
-  /// Draws the input on recorded frames and writes them, three at a time: one JPEG of a Retina window takes about as long
-  /// as a frame at 60 a second, and its input drawn over it as long again.
+  /// Draws the input on recorded frames and writes them, three at a time, five on a screen past 60 Hz (`init`): one JPEG
+  /// of a Retina window takes about as long as a frame at 60 a second, and its input drawn over it as long again.
   private let encoder: OperationQueue = {
     let queue = OperationQueue()
     queue.name = "e2e.window-film.encode"
-    queue.maxConcurrentOperationCount = 3
     queue.qualityOfService = .userInitiated
     return queue
   }()
-  /// Recorded frames waiting to be written at most (a Retina window's frame is about 20 MB copied), and how late a frame
-  /// may come before the film counts as behind.
+  /// Recorded frames waiting to be written at most, at any rate (a Retina window's frame is about 20 MB copied).
   private static let pendingLimit = 12
-  private static let lateLimit: TimeInterval = 8.0 / 60
+  /// The recording's frames a second at most: the screen's top refresh rate.
+  private let rate: Int
+  /// How late a frame may come before the film counts as behind: 8 frames' time.
+  private var lateLimit: TimeInterval { 8 / Double(rate) }
   private let finished = DispatchSemaphore(value: 0)
   private let directory: URL
   private let start: TimeInterval
@@ -108,7 +110,9 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     let start = ProcessInfo.processInfo.systemUptime
     self.start = start
     self.seconds = seconds
+    rate = min(120, max(30, window.screen?.maximumFramesPerSecond ?? primary.maximumFramesPerSecond))
     super.init()
+    encoder.maxConcurrentOperationCount = rate > 60 ? 5 : 3
     let records = !alone && E2ECapture.screenCaptureAllowed
     let why = E2EBackground.enabled ? "a background run, the window alone" : alone ? "the window alone"
       : E2ECapture.screenCaptureSkipReason ?? ""
@@ -172,7 +176,7 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
       // The screen's pixels, as the window captures have them: a film's frames are all one size.
       config.width = Int((region.width * scale).rounded())
       config.height = Int((region.height * scale).rounded())
-      config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+      config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(rate))
       config.queueDepth = 8
       config.showsCursor = false
       config.backgroundColor = CGColor.clear
@@ -247,7 +251,7 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
       recording = true
       let dropping = pending >= Self.pendingLimit
       var fellBehind = false, caughtUp: Int?
-      if dropping || lateBy > Self.lateLimit {
+      if dropping || lateBy > lateLimit {
         fellBehind = !behind
         behind = true
       } else if behind, pending < Self.pendingLimit / 2 {
@@ -266,7 +270,7 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
       pending += 1
       return (.frame(index), first, fellBehind, caughtUp)
     }
-    if first { mark("film: screen recording (ScreenCaptureKit, up to 60 frames a second) from here", at: time) }
+    if first { mark("film: screen recording (ScreenCaptureKit, up to \(rate) frames a second) from here", at: time) }
     if fellBehind {
       let why = if case .dropped = take { "dropped: \(Self.pendingLimit) still being written" }
         else { String(format: "%.0f ms after the screen showed it", lateBy * 1000) }
