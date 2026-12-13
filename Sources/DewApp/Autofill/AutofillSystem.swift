@@ -55,8 +55,12 @@ final class AutofillSystem {
         .map { Date(timeIntervalSinceNow: $0 - uptime) }
       return [click, self?.lastPersonTab[tabID]].compactMap { $0 }.max()
     }
+    // The logins' list asks the same: a touch picks only from a list the person opened.
+    passwords.controller.lastPersonFocusInput = { [weak self] tabID in self?.controller.lastPersonFocusInput(tabID) }
     controller.otherListVisible = { [weak passwords] tabID in passwords?.controller.suggestions[tabID]?.visible == true }
     controller.onRowAction = { [weak self] tabID, action in self?.perform(action, tabID: tabID) }
+    // A touch on the list's highlighted card: its proof is the yes, so the fill asks nothing more.
+    controller.onTouchedRowAction = { [weak self] tabID, action, proof in self?.perform(action, tabID: tabID, proof: proof) }
     controller.onPendingSave = { [weak self] tabID, _ in self?.presentPrompt(.saveAddress(tabID: tabID), tabID: tabID) }
     controller.onPendingCardSave = { [weak self] tabID, _ in self?.presentPrompt(.saveCardDetails(tabID: tabID), tabID: tabID) }
   }
@@ -126,7 +130,7 @@ final class AutofillSystem {
 
   // MARK: Rows
 
-  private func perform(_ action: AutofillController.RowAction, tabID: UUID) {
+  private func perform(_ action: AutofillController.RowAction, tabID: UUID, proof: TouchProof? = nil) {
     switch action {
     case .fill(let address):
       // Before the write: a fill that stops partway has still written to the page.
@@ -137,23 +141,36 @@ final class AutofillSystem {
         passwords?.context.showToast(ToastRequest(title: "No address form found", subtitle: "Click in the page's address field, then try again.",
                                                   icon: "house.fill", sentiment: .negative))
       }
+    // A pick in the list: a touch on its row already said yes (`proof`); ⏎ or a click asks in Dew's card.
     case .fillCard(let card, let target):
-      fill(card, tabID: tabID, target: target)
+      fill(card, tabID: tabID, target: target, proof: proof, inCard: proof == nil)
     case .manage(let kind):
       openSettings(kind)
     }
   }
 
   /// Touch ID / password, every time, then the card into the page's card form: the card field it was picked in
-  /// (`target`, fixed before Touch ID; the tab's card field now when nil, for the cards modal's "Fill").
-  func fill(_ card: SavedCard, tabID: UUID, target: AutofillController.FillTarget? = nil) {
+  /// (`target`, fixed before Touch ID; the tab's card field now when nil, for the cards modal's "Fill"). `proof`: a touch
+  /// on this card in the list already verified the person (once: a used proof asks as usual). `inCard`: a pick in the
+  /// list under a field, which asks for Touch ID in Dew's card where Touch ID can answer in Dew's view.
+  func fill(_ card: SavedCard, tabID: UUID, target: AutofillController.FillTarget? = nil, proof: TouchProof? = nil,
+            inCard: Bool = false) {
     guard let target = target ?? controller.cardFillTarget(tabID: tabID) else {
       passwords?.context.showToast(ToastRequest(title: "No card form found", subtitle: "Click in the page's card number field, then try again.",
                                                 icon: "creditcard.fill", sentiment: .negative))
       return
     }
     Task { @MainActor in
-      guard let passwords, await passwords.authenticateFillOrCopy(reason: "fill your \(card.displayName) on this page") else { return }
+      guard let passwords else { return }
+      // A touch on this card in the list was the yes; else ask, in Dew's card where it can.
+      let reason = "fill your \(card.displayName) on this page"
+      var allowed = proof?.take() == true
+      if !allowed, inCard, let asked = await passwords.askInCard(.card(card, reason: reason), tabID: tabID) {
+        guard asked else { return }
+        allowed = true
+      }
+      if !allowed { allowed = await passwords.authenticateFillOrCopy(reason: reason) }
+      guard allowed else { return }
       passwords.onPageFilled(tabID)
       do {
         try await controller.fillAndConfirm(tabID: tabID, card: card, target: target)

@@ -151,6 +151,7 @@ extension ModalPresenter.Modal {
     case .deviceChooser: return "to connect to a device (USB, HID, serial or Bluetooth)"
     case .fileAccess(let r): return DewPermissionPrompts.wants(fileAccess: r)
     case .passkey(let r): return r.state.isCreate ? "to create a passkey" : "to sign in with a passkey"
+    case .fillAsk: return "to fill a saved login or card"
     default: return nil
     }
   }

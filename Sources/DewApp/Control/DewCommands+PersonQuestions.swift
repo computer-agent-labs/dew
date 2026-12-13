@@ -64,6 +64,8 @@ extension DewCommands {
     switch asked.modal {
     case .deviceChooser, .fileAccess:
       throw Failure("dew dialog ask can't put a device chooser or a question about files to the person yet: they answer it in Dew (dew dialog deny turns it down)")
+    case .fillAsk:
+      throw Failure("a fill is the person's: they answer it in Dew with Touch ID; dew dialog dismiss cancels it")
     case .passkey:
       throw Failure("a passkey is the person's: they go on in Dew (with their phone or security key); dew dialog dismiss cancels it")
     default: break

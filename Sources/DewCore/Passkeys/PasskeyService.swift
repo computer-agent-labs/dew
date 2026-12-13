@@ -74,6 +74,12 @@ public struct PasskeyVerification: Sendable, Equatable {
   public func drop(owner: UUID) { approvals.removeAll { $0.owner == owner } }
 
   public var isEmpty: Bool { approvals.isEmpty }
+
+  /// `owner`'s approval is here still (not taken, dropped or expired).
+  public func holds(owner: UUID) -> Bool {
+    let now = now()
+    return approvals.contains { $0.owner == owner && $0.until > now }
+  }
 }
 
 /// Chromium's calls into Dew's authenticator (patch 0067's handler: `list`, `make`, `get`), as JSON in and out, bytes

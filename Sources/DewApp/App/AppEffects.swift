@@ -23,6 +23,8 @@ final class ModalPresenter {
     case fileAccess(any FileAccessQuestion)
     /// A site's passkey request with a phone or a security key (Chromium patch 0029).
     case passkey(any PasskeyRequest)
+    /// A fill picked in the list under a field, asking for Touch ID in Dew's card (`FillAsk`): only the person answers it.
+    case fillAsk(FillAsk)
     case popup(any BrowserHandle, sourceTabID: UUID)
     /// After an update, or What's New in the app menu (`WhatsNewModalView`): what the update card shows
     /// (`WhatsNewHistory.card(afterUpdateFrom:…)`, `menuCard`).
@@ -72,6 +74,7 @@ final class ModalPresenter {
       case .deviceChooser(let r): return "device.\(ObjectIdentifier(r).hashValue)"
       case .fileAccess(let r): return "files.\(ObjectIdentifier(r).hashValue)"
       case .passkey(let r): return "passkey.\(ObjectIdentifier(r).hashValue)"
+      case .fillAsk(let r): return "fill.\(ObjectIdentifier(r).hashValue)"
       case .popup(let b, _): return "popup.\(b.id.rawValue)"
       }
     }
@@ -192,6 +195,7 @@ final class ModalPresenter {
     case .deviceChooser(let request): request.onClose = { [weak self] in self?.remove(id: id) }
     case .permission(let request, _): request.onClose = { [weak self] in self?.remove(id: id) }
     case .fileAccess(let question): question.onClose = { [weak self] in self?.remove(id: id) }
+    case .fillAsk(let ask): ask.onClose = { [weak self] in self?.remove(id: id) }
     // A passkey the page got shows "Signed in" / "Passkey saved" for a moment first (its card reads `didSucceed`).
     case .passkey(let request):
       let key = ObjectIdentifier(request)
@@ -245,14 +249,16 @@ final class ModalPresenter {
     return taken
   }
 
-  /// A site's question (a permission, the camera or microphone, a device, files, a passkey, opening another app), asked
+  /// A site's question (a permission, the camera or microphone, a device, files, a passkey, opening another app, a fill
+  /// picked in its field's list), asked
   /// by a page with no pop-up of its up (a pop-up's questions are its opener's: they stay with the pop-up): it goes with
   /// the document that asked (`endPageQuestions()`), and a running job's page's goes back to the needs-you list when the
   /// page leaves the screen (`NeedsYou.holdQuestions(of:from:)`). Opening another app is one too: a card left
   /// up after its page navigated or closed would open the app the old page asked for.
   func isPageQuestion(_ modal: Modal) -> Bool {
     switch modal {
-    case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess, .passkey: break
+    // A fill's card goes with its page too: over the next page it would fill nothing (`FillAsk`).
+    case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess, .passkey, .fillAsk: break
     default: return false
     }
     guard let asker = askers[modal.id] else { return false }
@@ -394,6 +400,8 @@ final class ModalPresenter {
     case .deviceChooser(let r): r.dismiss()
     case .fileAccess(let r): r.respond(.dismiss)
     case .passkey(let r): r.perform(.cancel)
+    // No fill.
+    case .fillAsk(let r): r.finish(false)
     case .confirmation(let c): c.onDismiss?()
     case .popup, .whatsNew: break
     case .setupPreview(let model): model.onClose()
@@ -1314,6 +1322,11 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) {
     if let tab, turnedDownForJob(tab, "ask for the person's files") { fileAccess.respond(.dismiss); return }
     ask(.fileAccess(fileAccess), for: tab, asking: browser)
+  }
+
+  /// A fill picked in the list under a field asks for Touch ID in Dew's card over its page (`FillAsk`).
+  func present(fillAsk: FillAsk, for tab: BrowserTab, asking browser: (any BrowserHandle)?) {
+    ask(.fillAsk(fillAsk), for: tab, asking: browser)
   }
 
   /// A passkey card stays up while its page's request runs: Chromium closing it takes it down, from whichever window's

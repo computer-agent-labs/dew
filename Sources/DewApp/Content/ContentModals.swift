@@ -19,6 +19,8 @@ enum PagePromptCards {
       return FileAccessModal.card(app: app, question: question, onDismiss: dismiss)
     case .passkey(let request):
       return PasskeyModal(app: app, request: request, onDismiss: dismiss)
+    case .fillAsk(let ask):
+      return FillAskCard.card(app: app, ask: ask, onDismiss: dismiss)
     case .agentPermission(let question):
       // `AgentPermissionModalView` on `AgentDialogCard`: each question starts on this site, this session (`.id(question.id)`:
       // a new card per question).

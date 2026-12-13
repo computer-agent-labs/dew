@@ -1752,6 +1752,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     passwords.installPasskeyStore(engine: engine)
     // A sign-in no card of Chromium's showed asks for Touch ID in Dew's passkey card over its page, as Chromium's cards
     // show (`present(passkey:for:asking:)`).
+    // A fill picked in the list under a field asks for Touch ID in Dew's card over its page, as a passkey's question does.
+    passwords.presentFillAsk = { [weak app, weak passwords] ask, tabID in
+      guard let app, let tab = app.findTab(tabID) else { return false }
+      app.effects.present(fillAsk: ask, for: tab, asking: passwords?.browserForTab(tabID))
+      return true
+    }
     passwords.passkeyCards.presentQuestion = { [weak app] question, id in
       guard let app, let asker = app.runtime.asker(forBrowser: id), let host = app.runtime.host else { return false }
       host.present(passkey: question, for: asker.tab, asking: asker.browser)

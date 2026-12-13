@@ -42,6 +42,12 @@ public final class PasswordsController {
     public var passkeys: [PasskeyOffer] = []
     /// "Use a phone or security key" after them (the request can take a passkey from another device).
     public var offersOtherDevice = false
+    /// When the list last appeared: a touch doesn't pick a row for `touchDelay` after (`armTouch`).
+    public var shownAt: Date = .distantPast
+    /// The person focused its field: their own click or Tab just before (`lastPersonFocusInput`), or it's the field they
+    /// focused that way with no click or Tab of theirs since (the window back in front). A touch picks only from such a
+    /// list (`touchRow`): never one a page's or an agent's focus opened.
+    public var byPerson = false
 
     /// A one-time-code field: its rows are the logins with a code, and nothing else.
     public var isCode: Bool { field == .code }
@@ -116,9 +122,13 @@ public final class PasswordsController {
     public var rpID: String
     public var userName: String
     public var displayName: String
+    /// Kept in Dew's own store: a touch in the list can sign in with it. False for Apple Passwords' (iCloud Keychain),
+    /// which macOS asks for itself.
+    public var inDew: Bool
     public var id: Data { credentialID }
-    public init(credentialID: Data, rpID: String, userName: String, displayName: String = "") {
+    public init(credentialID: Data, rpID: String, userName: String, displayName: String = "", inDew: Bool = true) {
       self.credentialID = credentialID; self.rpID = rpID; self.userName = userName; self.displayName = displayName
+      self.inDew = inDew
     }
     public var accountName: String { userName.isEmpty ? displayName : userName }
   }
@@ -206,8 +216,22 @@ public final class PasswordsController {
   /// A row was chosen (click / ⏎): the app authenticates, then calls `fill(tabID:credential:)` — or opens the
   /// credentials modal / the import view.
   @ObservationIgnored public var onRowAction: (UUID, RowAction) -> Void = { _, _ in }
+  /// A row a touch picked in the list (`touched`): the app fills with the touch's proof instead of asking again.
+  @ObservationIgnored public var onTouchedRowAction: (UUID, RowAction, TouchProof) -> Void = { _, _, _ in }
   /// A save / update prompt is pending for a tab.
   @ObservationIgnored public var onPendingSave: (UUID, PendingSave) -> Void = { _, _ in }
+  /// How long a list shows before a touch may pick a row (a finger already on the sensor mustn't).
+  @ObservationIgnored public var touchDelay: TimeInterval = 0.5
+  /// When the person last clicked the tab's page or pressed Tab in it: the app's own events (a page, `dew key` or `dew ui`
+  /// can't make one); nil when they haven't.
+  @ObservationIgnored public var lastPersonFocusInput: (UUID) -> Date? = { _ in nil }
+  /// How soon after that click or Tab a field's focus counts as the person's.
+  @ObservationIgnored public var focusInputWindow: TimeInterval = 1
+  /// Per tab, the field the person last focused themselves, and when (`byPerson`).
+  @ObservationIgnored private var personFields: [UUID: (token: String, frameOrigin: String, field: PasswordsPageMessage.Field, fieldId: Int?, at: Date)] = [:]
+  /// Each tab's armed Touch ID row (`armTouch`), and the last arm's number.
+  @ObservationIgnored private var touchArms: [UUID: ListTouchArm] = [:]
+  @ObservationIgnored private var touchArmCount = 0
   /// Delay before a blur hides the list (lets a click on the popover land first).
   @ObservationIgnored public var blurDelay: Duration = .milliseconds(250)
   @ObservationIgnored public var now: () -> Date = Date.init
@@ -343,6 +367,7 @@ public final class PasswordsController {
         focusGeneration[tabID, default: 0] += 1
       }
       lastFocusedField[tabID] = (token: token, frameOrigin: frameOrigin, field: field, isCode: isCode, seq: seq, fieldId: fieldId)
+      let byPerson = personFocused(tabID: tabID, token: token, frameOrigin: frameOrigin, field: field, fieldId: fieldId)
       let dismissPriorPicker = {
         if let prev = self.suggestions[tabID] {
           if prev.token == token && prev.frameOrigin == frameOrigin {
@@ -372,6 +397,8 @@ public final class PasswordsController {
         devicePixelRatio: dpr, frameOffset: isMainFrame ? .zero : offsets[tabID]?[token], credentials: credentials,
         showsImportRow: !importedPasswords && !isCode, selectedIndex: previous?.token == token && previous?.visible == true ? previous!.selectedIndex : 0,
         visible: true, seq: seq)
+      suggestion.shownAt = previous?.token == token && previous?.visible == true ? previous!.shownAt : now()
+      suggestion.byPerson = byPerson
       suggestion.passkeys = passkeyRequest?.passkeys ?? []
       suggestion.offersOtherDevice = passkeyRequest.map { $0.otherDevice && !$0.passkeys.isEmpty } ?? false
       suggestions[tabID] = suggestion
@@ -564,8 +591,12 @@ public final class PasswordsController {
   // MARK: Suggestions
 
   /// Click on a row, or ⏎ on the highlighted one.
-  public func selectRow(tabID: UUID, index: Int) {
-    guard let suggestion = suggestions[tabID], suggestion.visible else { return }
+  public func selectRow(tabID: UUID, index: Int) { _ = pick(tabID: tabID, index: index, proof: nil) }
+
+  /// A pick: the person's click or ⏎ (`proof` nil: the app asks before it fills), or a touch on the armed row (`touched`).
+  /// True when a row was taken.
+  private func pick(tabID: UUID, index: Int, proof: TouchProof?) -> Bool {
+    guard let suggestion = suggestions[tabID], suggestion.visible else { return false }
     let action: RowAction
     let login = index - suggestion.firstCredentialRow
     if let passkey = suggestion.passkeys[safe: index] {
@@ -578,16 +609,17 @@ public final class PasswordsController {
       // Which fill a pick is travels with it: a list hidden since doesn't turn a later fill into a code fill.
       action = suggestion.isCode ? .fillCode(credential) : .fill(credential)
     } else if suggestion.isCode {
-      return
+      return false
     } else if login == suggestion.credentials.count {
       action = .moreCredentials(host: suggestion.pageHost, typedUsername: "")
     } else if suggestion.showsImportRow, login == suggestion.credentials.count + 1 {
       action = .importPasswords
     } else {
-      return
+      return false
     }
     hide(tabID: tabID, token: suggestion.token)
-    onRowAction(tabID, action)
+    if let proof { onTouchedRowAction(tabID, action, proof) } else { onRowAction(tabID, action) }
+    return true
   }
 
   // MARK: Passkey autofill
@@ -640,6 +672,7 @@ public final class PasswordsController {
     }
     suggestion.visible = false
     suggestions[tabID] = suggestion
+    touchArms[tabID] = nil
     sendListState(tabID)
   }
 
@@ -1180,6 +1213,8 @@ public final class PasswordsController {
     }
     cancelHide(tabID)
     suggestions[tabID] = nil
+    touchArms[tabID] = nil
+    personFields[tabID] = nil
     lastFocusedField[tabID] = nil
     focusGeneration[tabID] = nil
     passkeyRequests[tabID] = nil
@@ -1244,5 +1279,65 @@ public final class PasswordsController {
     let defaultPort = scheme == "https" ? 443 : 80
     if let port = url.port, port != defaultPort { return "\(scheme)://\(host):\(port)" }
     return "\(scheme)://\(host)"
+  }
+}
+
+// MARK: Touch ID in the list
+
+extension PasswordsController: ListTouchPicking {
+  /// A login, a one-time code, or a passkey of Dew's: rows a touch fills or signs in with. Not "Use a phone or security
+  /// key", More Passwords, the import row, or Apple Passwords' passkeys (macOS asks for those itself). Only in a list
+  /// the person opened (`Suggestion.byPerson`).
+  public func touchRow(tabID: UUID) -> ListTouchRow? {
+    guard isActive, let suggestion = suggestions[tabID], suggestion.visible, suggestion.byPerson,
+          suggestion.selectedIndex >= 0 else { return nil }
+    let index = suggestion.selectedIndex
+    if let passkey = suggestion.passkeys[safe: index] { return passkey.inDew ? .passkey(passkey.credentialID) : nil }
+    let login = index - suggestion.firstCredentialRow
+    guard login >= 0, let credential = suggestion.credentials[safe: login] else { return nil }
+    return suggestion.isCode ? .code(credential.id) : .login(credential.id)
+  }
+
+  public func touchArmableAt(tabID: UUID) -> Date? {
+    suggestions[tabID].map { $0.shownAt.addingTimeInterval(touchDelay) }
+  }
+
+  public func touchFocus(tabID: UUID) -> Int { focusGeneration[tabID] ?? 0 }
+
+  public func armTouch(tabID: UUID) -> ListTouchArm? {
+    guard let row = touchRow(tabID: tabID), let suggestion = suggestions[tabID],
+          now() >= suggestion.shownAt.addingTimeInterval(touchDelay) else { return nil }
+    touchArmCount += 1
+    let arm = ListTouchArm(tabID: tabID, token: suggestion.token, frameOrigin: suggestion.frameOrigin,
+                           focus: focusGeneration[tabID] ?? 0, row: row, id: touchArmCount)
+    touchArms[tabID] = arm
+    return arm
+  }
+
+  public func touched(_ arm: ListTouchArm) -> Bool {
+    // One check, on the main actor, before anything is read: the arm is the tab's own still, and its list, field, focus
+    // and highlighted row are as they were when it armed.
+    guard touchArms[arm.tabID] == arm else { return false }
+    touchArms[arm.tabID] = nil
+    guard let suggestion = suggestions[arm.tabID], suggestion.visible, suggestion.token == arm.token,
+          suggestion.frameOrigin == arm.frameOrigin, (focusGeneration[arm.tabID] ?? 0) == arm.focus,
+          touchRow(tabID: arm.tabID) == arm.row else { return false }
+    return pick(tabID: arm.tabID, index: suggestion.selectedIndex, proof: TouchProof())
+  }
+
+  public func disarmTouch(tabID: UUID) { touchArms[tabID] = nil }
+
+  /// The person focused this field (`Suggestion.byPerson`): their click or Tab just now, or the field they focused that
+  /// way, again, with no click or Tab since.
+  private func personFocused(tabID: UUID, token: String, frameOrigin: String, field: PasswordsPageMessage.Field, fieldId: Int?) -> Bool {
+    let now = now(), last = lastPersonFocusInput(tabID)
+    if let last, now.timeIntervalSince(last) <= focusInputWindow {
+      personFields[tabID] = (token, frameOrigin, field, fieldId, now)
+      return true
+    }
+    guard let person = personFields[tabID], person.token == token, person.frameOrigin == frameOrigin, person.field == field,
+          person.fieldId == fieldId else { return false }
+    // Any click or Tab since: the person moved on.
+    return last.map { $0 <= person.at } ?? true
   }
 }

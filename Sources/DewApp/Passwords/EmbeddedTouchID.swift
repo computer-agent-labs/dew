@@ -32,12 +32,17 @@ final class SystemEmbeddedTouchID: EmbeddedTouchID {
 
   static var isAvailable: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) }
 
+  /// macOS's Touch ID view as Dew shows it: its shake is Dew's (`DewAuthenticationView`).
+  static func systemView(context: LAContext, controlSize: NSControl.ControlSize) -> LAAuthenticationView {
+    DewAuthenticationView(context: context, controlSize: controlSize)
+  }
+
   private let context: LAContext
   let view: NSView
 
   private init(context: LAContext, controlSize: NSControl.ControlSize) {
     self.context = context
-    view = TouchIDGlyph(content: LAAuthenticationView(context: context, controlSize: controlSize),
+    view = TouchIDGlyph(content: Self.systemView(context: context, controlSize: controlSize),
                         size: TouchIDGlyph.size(for: controlSize))
   }
 
@@ -55,12 +60,18 @@ final class SystemEmbeddedTouchID: EmbeddedTouchID {
 }
 
 /// The Touch ID glyph, as macOS draws it in an `LAAuthenticationView` (its own colour; Dew doesn't tint it): 64 pt on
-/// the lock, 32 pt in the sign-in cards' Touch ID strip. `content` is the system's live glyph, or between waits and in
-/// E2E the `touchid` symbol drawn as the system's glyph looks.
+/// the lock, 32 pt in the sign-in cards' Touch ID strip and on the highlighted row of a field's list (`ListTouchID`).
+/// Always at its own size on screen: macOS's view cancels its wait at any other. `content` is the system's live glyph, or
+/// between waits and in E2E the `touchid` symbol drawn as the system's glyph looks.
 @MainActor
 final class TouchIDGlyph: NSView {
   let size: CGFloat
   private let content: NSView
+  /// Holds `content`: masked while a copy of macOS's glyph stands in for it (`standIn`), so one picture shows at a time.
+  /// A mask, not `isHidden` or `alphaValue`, which macOS's view reads as not shown and pauses its wait for.
+  private let holder = NSView()
+  /// macOS's own view's size, read once: asking it again (`fittingSize`) mid-animation re-solves its layout.
+  private var systemSize: CGSize?
 
   static func size(for controlSize: NSControl.ControlSize) -> CGFloat { controlSize == .small ? 32 : 64 }
 
@@ -69,11 +80,16 @@ final class TouchIDGlyph: NSView {
     self.size = size
     super.init(frame: CGRect(x: 0, y: 0, width: size, height: size))
     wantsLayer = true
-    // Design exception R4: the system's Touch ID glyph is round, and so is its clip, on the lock and in the sign-in
-    // cards (design rule X17).
-    layer?.cornerRadius = size / 2
-    layer?.masksToBounds = true
-    addSubview(content)
+    // Design exception R4: the system's Touch ID glyph is round, and so is Dew's own picture of it, clipped round, on the
+    // lock, in the sign-in cards and on a list's row (design rule X17). macOS's live view isn't clipped: it draws its
+    // own round glyph, and its animations (a finger it doesn't know) move past that circle, as in its own sheet.
+    if !(content is LAAuthenticationView) {
+      layer?.cornerRadius = size / 2
+      layer?.masksToBounds = true
+    }
+    holder.wantsLayer = true
+    addSubview(holder)
+    holder.addSubview(content)
     setAccessibilityElement(true)
     setAccessibilityRole(.image)
     setAccessibilityLabel("Touch ID")
@@ -93,15 +109,174 @@ final class TouchIDGlyph: NSView {
 
   override func layout() {
     super.layout()
-    // The system's view keeps its own size (its constraints undo another frame): centred, the slot's round clip keeps
-    // its middle. The stand-in fills the slot.
-    let natural = content is LAAuthenticationView ? content.fittingSize : .zero
-    let fit = natural.width > 0 && natural.height > 0 ? natural : bounds.size
-    content.frame = CGRect(x: (bounds.width - fit.width) / 2, y: (bounds.height - fit.height) / 2, width: fit.width,
-                           height: fit.height)
+    // The system's view keeps its own size (its constraints undo another frame): centred. The stand-in fills the slot.
+    // Set only when it changes: a layout pass while macOS animates leaves its view alone.
+    if content is LAAuthenticationView, systemSize == nil {
+      let natural = content.fittingSize
+      if natural.width > 0, natural.height > 0 { systemSize = natural }
+    }
+    let fit = systemSize ?? bounds.size
+    let frame = CGRect(x: (bounds.width - fit.width) / 2, y: (bounds.height - fit.height) / 2, width: fit.width, height: fit.height)
+    if holder.frame != bounds { holder.frame = bounds }
+    if content.frame != frame { content.frame = frame }
   }
 
+  /// What shows in the glyph's place while its live view paints its own (it starts empty).
+  enum Standing {
+    /// The live view.
+    case live
+    /// macOS's glyph as it last drew it: the copy shows and the live view is masked, so the glyph neither blinks out
+    /// nor shows twice.
+    case copy(NSImage)
+    /// Nothing of the glyph's: no copy yet (macOS hasn't drawn once), so the row keeps drawing ⏎ there (design rule M6).
+    case nothing
+  }
+
+  /// Shows `standing` in one change. The live view is masked, not hidden: macOS reads `isHidden` and `alphaValue` as not
+  /// shown and pauses its wait.
+  func show(_ standing: Standing) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    standingIn?.removeFromSuperview()
+    standingIn = nil
+    switch standing {
+    case .live:
+      holder.layer?.mask = nil
+    case .copy(let image):
+      let view = NSImageView(image: image)
+      view.imageScaling = .scaleNone
+      view.frame = bounds
+      addSubview(view, positioned: .above, relativeTo: holder)
+      standingIn = view
+      holder.layer?.mask = CALayer()
+    case .nothing:
+      holder.layer?.mask = CALayer()
+    }
+    CATransaction.commit()
+  }
+  private var standingIn: NSImageView?
+
+  /// Nothing of the glyph shows yet: whoever lays it out draws ⏎ in its place.
+  var showsNothing: Bool { standingIn == nil && holder.layer?.mask != nil }
+
+  /// The copy and the live view both show (the specs check never).
+  var showsTwoPictures: Bool { standingIn != nil && holder.layer?.mask == nil }
+
+  /// How much of the glyph its content (macOS's view, or the picture standing in for it) has drawn so far.
+  var contentInk: Int { SystemTouchIDLook.ink(drawnBy: content) }
+
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// macOS's Touch ID view with Dew's shake for a finger it doesn't know. macOS's own (the animation its view adds as
+/// `shake`) is a linear ±10 pt sweep, three times in 0.35 s, the same on a 32 pt glyph as on a large sheet: it reads as
+/// sliding side to side. Dew's is a damped spring (`DewShake`). Only the animation macOS adds under that key is swapped:
+/// should macOS name it otherwise, its own shake shows, unchanged.
+@MainActor
+final class DewAuthenticationView: LAAuthenticationView {
+  override func makeBackingLayer() -> CALayer { ShakeSwappingLayer() }
+
+  /// The view's layer: macOS's shake comes in as an animation keyed `shake`; Dew's goes in its place.
+  final class ShakeSwappingLayer: CALayer {
+    override init() { super.init() }
+    override init(layer: Any) { super.init(layer: layer) }
+    required init?(coder: NSCoder) { super.init(coder: coder) }
+
+    override func add(_ animation: CAAnimation, forKey key: String?) {
+      guard key == DewShake.key else { return super.add(animation, forKey: key) }
+      super.add(DewShake.animation(), forKey: key)
+    }
+  }
+}
+
+/// Dew's shake for a Touch ID glyph a finger it doesn't know touched: a few quick sideways swings, each smaller, settling
+/// in about 0.4 s, the motion of the shared spring (`Animation.spring`, design rule M1) kicked from rest, at most 4 pt.
+/// Under Reduce Motion, or with Allow Animations off, a short dip in opacity instead of any move (design rules M7, M1).
+/// Plays at the app's length (`Motion.duration`).
+enum DewShake {
+  /// The key macOS's Touch ID view adds its shake under.
+  static let key = "shake"
+  /// The furthest it swings, either side.
+  static let amplitude: CGFloat = 4
+  /// The spring: quick and lightly damped, so it swings a few times and settles in about 0.4 s.
+  static let spring = Animation.spring(response: 0.16, dampingFraction: 0.3)
+  static let length: Double = 0.4
+
+  static func animation() -> CAAnimation {
+    if Motion.reduceMotion || !Motion.animationsAllowed {
+      let dip = CAKeyframeAnimation(keyPath: "opacity")
+      dip.values = [1, 0.35, 1]
+      dip.keyTimes = [0, 0.5, 1]
+      dip.duration = Motion.duration(0.15)
+      return dip
+    }
+    let shake = CAKeyframeAnimation(keyPath: "position.x")
+    shake.values = offsets().map { $0 as NSNumber }
+    shake.calculationMode = .linear
+    shake.isAdditive = true
+    shake.duration = Motion.duration(length)
+    return shake
+  }
+
+  /// Where it is over `length`, 120 times a second: x(t) = a·e^(−ζω₀t)·sin(ω_d·t), the spring's motion from rest with a
+  /// kick, scaled so its first swing reaches `amplitude`; ends at 0.
+  static func offsets() -> [Double] {
+    guard case let .spring(mass, stiffness, damping) = spring.curve else { return [0] }
+    let w0 = (stiffness / mass).squareRoot()
+    let zeta = damping / (2 * (stiffness * mass).squareRoot())
+    let wd = w0 * (1 - zeta * zeta).squareRoot()
+    let peak = atan(wd / (zeta * w0)) / wd
+    let scale = Double(amplitude) / (exp(-zeta * w0 * peak) * sin(wd * peak))
+    let steps = Int(length * 120)
+    return (0...steps).map { i in
+      i == steps ? 0 : scale * exp(-zeta * w0 * Double(i) / 120) * sin(wd * Double(i) / 120)
+    }
+  }
+}
+
+
+/// macOS's own Touch ID glyph as its view last drew it during a wait, per size: a glyph that rests between waits looking
+/// exactly like the live one (art, size, colour, place). macOS draws nothing in its view outside a wait, so Dew's
+/// `touchid` symbol, the only other picture of it, differs from it in all four.
+@MainActor
+enum SystemTouchIDLook {
+  /// The latest kept at each size, and how much of it is glyph (`ink`).
+  private static var latest: [Int: (image: NSImage, ink: Int)] = [:]
+
+  /// Keeps what `glyph` (the live glyph of a wait going now, in a window) draws, once macOS has drawn it.
+  static func remember(_ glyph: TouchIDGlyph) {
+    // Not yet drawn (macOS fills its view a moment after the wait starts): keep the last one.
+    guard let (rep, ink) = drawing(of: glyph), ink > 20 else { return }
+    let image = NSImage(size: glyph.bounds.size)
+    image.addRepresentation(rep)
+    latest[Int(glyph.size)] = (image, ink)
+  }
+
+  /// The glyph as macOS last drew it at `size`, and its ink; nil until it has.
+  static func copy(size: CGFloat) -> (image: NSImage, ink: Int)? { latest[Int(size)] }
+
+  /// Forgets every copy (tests: a run's first wait, before macOS has drawn).
+  static func forget() { latest = [:] }
+
+  /// Pixels of glyph `view` draws, sampled every other one.
+  static func ink(drawnBy view: NSView) -> Int { drawing(of: view)?.1 ?? 0 }
+
+  private static func drawing(of view: NSView) -> (NSBitmapImageRep, Int)? {
+    guard view.window != nil, view.bounds.width > 0, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+    view.cacheDisplay(in: view.bounds, to: rep)
+    var ink = 0
+    for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+      for x in stride(from: 0, to: rep.pixelsWide, by: 2) where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 { ink += 1 }
+    }
+    return (rep, ink)
+  }
+
+  /// A glyph that draws `image` exactly where the live one draws.
+  static func glyph(_ image: NSImage, size: CGFloat) -> TouchIDGlyph {
+    let view = NSImageView(image: image)
+    view.imageScaling = .scaleNone
+    return TouchIDGlyph(content: view, size: size)
+  }
 }
 
 /// One Touch ID wait in a Dew view, the glyph's whole life there: Settings' lock and the sign-in cards share it. It
@@ -130,6 +305,10 @@ final class TouchIDWait {
   var onChange: (() -> Void)?
   /// Every arm while the view shows, with what it found.
   var onArmed: ((Armed) -> Void)?
+  /// A stop macOS answers while the view still shows starts one new wait (a quick switch away and back). False: it
+  /// doesn't, and the next wait starts only when the owner arms again or Dew comes back to the front (the list's, so a
+  /// wait macOS cancels isn't put up again and again).
+  var restartsAfterStop = true
   /// No wait while the system's sheet shows (Use password): the owner sets it around the sheet.
   var paused = false {
     didSet {
@@ -142,7 +321,25 @@ final class TouchIDWait {
   private(set) var usesTouchID = false
   /// Touch ID gave up while the view showed: the password until it shows anew.
   private(set) var passwordOnly = false
-  private var session: (any EmbeddedTouchID)?
+  private var session: (any EmbeddedTouchID)? {
+    didSet {
+      guard (session == nil) != (oldValue == nil) else { return }
+      Self.waits.removeAll { $0.wait == nil }
+      if session != nil, !Self.waits.contains(where: { $0.wait === self }) { Self.waits.append(WeakWait(self)) }
+      NotificationCenter.default.post(name: Self.liveChanged, object: nil)
+    }
+  }
+  /// Every wait that has waited, app-wide (weakly: one that goes counts no more). macOS answers one wait at a time, so
+  /// the list's (`ListTouchID`) holds off while another is going.
+  private static var waits: [WeakWait] = []
+  private final class WeakWait {
+    weak var wait: TouchIDWait?
+    init(_ wait: TouchIDWait) { self.wait = wait }
+  }
+  /// Posted when a wait starts or ends.
+  static let liveChanged = Notification.Name("TouchIDWait.liveChanged")
+  /// A wait other than this one is going.
+  var othersWaiting: Bool { Self.waits.contains { $0.wait !== self && $0.wait?.isWaiting == true } }
   private let restingGlyph: TouchIDGlyph
   private var restartsLeft = 1
   private let observers = Observers()
@@ -252,7 +449,7 @@ final class TouchIDWait {
         self.onChange?()
         // Waits again when Dew comes back to the front or the view shows again. A stop that answers after Dew is back
         // in front (a quick switch away and back) starts one new wait now.
-        if self.restartsLeft > 0, self.canWait {
+        if self.restartsAfterStop, self.restartsLeft > 0, self.canWait {
           self.restartsLeft -= 1
           self.arm()
         }
@@ -539,7 +736,9 @@ final class TouchIDCardPart: NSView, CornerPart {
     showPlacement(placement(width: bounds.width))
     well.frame = bounds
     let g = TouchIDGlyph.size(for: .small)
-    shown?.frame = CGRect(x: 12, y: ((bounds.height - g) / 2).rounded(), width: g, height: g)
+    // Only when it changes: the glyph is macOS's own view while it waits.
+    let glyphFrame = CGRect(x: 12, y: ((bounds.height - g) / 2).rounded(), width: g, height: g)
+    if shown?.frame != glyphFrame { shown?.frame = glyphFrame }
     let x = 12 + g + 10
     let l = link.fittingSize
     let t = ceil(label.intrinsicContentSize.height)

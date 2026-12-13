@@ -179,6 +179,11 @@ public final class AutofillController {
   @ObservationIgnored public var mainFrameURL: (UUID) -> URL? = { _ in nil }
   /// A row was chosen (click / ⏎): the app fills (`fill(tabID:address:)`) or opens Settings.
   @ObservationIgnored public var onRowAction: (UUID, RowAction) -> Void = { _, _ in }
+  /// A card a touch picked in the list (`touched`): the app fills with the touch's proof instead of asking again.
+  @ObservationIgnored public var onTouchedRowAction: (UUID, RowAction, TouchProof) -> Void = { _, _, _ in }
+  /// Each tab's armed Touch ID row (`armTouch`), and the last arm's number.
+  @ObservationIgnored private var touchArms: [UUID: ListTouchArm] = [:]
+  @ObservationIgnored private var touchArmCount = 0
   /// A save / update prompt is pending for a tab.
   @ObservationIgnored public var onPendingSave: (UUID, PendingSave) -> Void = { _, _ in }
   @ObservationIgnored public var onPendingCardSave: (UUID, PendingCardSave) -> Void = { _, _ in }
@@ -528,13 +533,18 @@ public final class AutofillController {
 
   /// Click on a row, or ⏎ on the highlighted one (the person's own: `handleKey`). Ignored in the list's first
   /// `acceptDelay`.
-  public func selectRow(tabID: UUID, index: Int) {
-    guard let suggestion = suggestions[tabID], suggestion.visible, now().timeIntervalSince(suggestion.shownAt) >= acceptDelay else { return }
+  public func selectRow(tabID: UUID, index: Int) { _ = pick(tabID: tabID, index: index, proof: nil) }
+
+  /// A pick: the person's click or ⏎ (`proof` nil: the app asks before it fills a card), or a touch on the armed card
+  /// (`touched`).
+  /// True when a row was taken.
+  private func pick(tabID: UUID, index: Int, proof: TouchProof?) -> Bool {
+    guard let suggestion = suggestions[tabID], suggestion.visible, now().timeIntervalSince(suggestion.shownAt) >= acceptDelay else { return false }
     let action: RowAction
     if let card = suggestion.cards[safe: index] {
       guard isActive, let pageURL = mainFrameURL(tabID), let pageOrigin = PasswordsController.originString(pageURL), isSecure(pageURL) else {
         hide(tabID: tabID, token: suggestion.token)
-        return
+        return false
       }
       action = .fillCard(card, makeCardFillTarget(tabID: tabID, suggestion: suggestion, pageOrigin: pageOrigin))
     } else if let address = suggestion.addresses[safe: index] {
@@ -542,10 +552,11 @@ public final class AutofillController {
     } else if index == suggestion.entryCount {
       action = .manage(suggestion.kind)
     } else {
-      return
+      return false
     }
     hide(tabID: tabID, token: suggestion.token)
-    onRowAction(tabID, action)
+    if let proof { onTouchedRowAction(tabID, action, proof) } else { onRowAction(tabID, action) }
+    return true
   }
 
   public func highlight(tabID: UUID, index: Int) {
@@ -570,6 +581,7 @@ public final class AutofillController {
     }
     suggestion.visible = false
     suggestions[tabID] = suggestion
+    touchArms[tabID] = nil
     sendListState(tabID)
   }
 
@@ -952,6 +964,7 @@ public final class AutofillController {
   public func tabDidNavigate(_ tabID: UUID) {
     cancelHide(tabID)
     suggestions[tabID] = nil
+    touchArms[tabID] = nil
     cardFrames[tabID] = nil
     opened[tabID] = nil
     lastFocusedField[tabID] = nil
@@ -967,4 +980,44 @@ public final class AutofillController {
     pendingCardSaves[tabID] = nil
     declinedCards[tabID] = nil
   }
+}
+
+// MARK: Touch ID in the list
+
+extension AutofillController: ListTouchPicking {
+  /// A card: a touch fills it. Addresses ask nothing, and Manage opens Settings, so a touch picks neither.
+  public func touchRow(tabID: UUID) -> ListTouchRow? {
+    guard isActive, let suggestion = suggestions[tabID], suggestion.visible, suggestion.kind == .card,
+          let card = suggestion.cards[safe: suggestion.selectedIndex] else { return nil }
+    return .card(card.id)
+  }
+
+  public func touchArmableAt(tabID: UUID) -> Date? {
+    suggestions[tabID].map { $0.shownAt.addingTimeInterval(acceptDelay) }
+  }
+
+  public func touchFocus(tabID: UUID) -> Int { focusGeneration[tabID] ?? 0 }
+
+  public func armTouch(tabID: UUID) -> ListTouchArm? {
+    guard let row = touchRow(tabID: tabID), let suggestion = suggestions[tabID],
+          now().timeIntervalSince(suggestion.shownAt) >= acceptDelay else { return nil }
+    touchArmCount += 1
+    let arm = ListTouchArm(tabID: tabID, token: suggestion.token, frameOrigin: suggestion.frameOrigin,
+                           focus: focusGeneration[tabID] ?? 0, row: row, id: touchArmCount)
+    touchArms[tabID] = arm
+    return arm
+  }
+
+  public func touched(_ arm: ListTouchArm) -> Bool {
+    // One check, on the main actor, before the card is read: the arm is the tab's own still, and its list, field, focus
+    // and highlighted card are as they were when it armed.
+    guard touchArms[arm.tabID] == arm else { return false }
+    touchArms[arm.tabID] = nil
+    guard let suggestion = suggestions[arm.tabID], suggestion.visible, suggestion.token == arm.token,
+          suggestion.frameOrigin == arm.frameOrigin, (focusGeneration[arm.tabID] ?? 0) == arm.focus,
+          touchRow(tabID: arm.tabID) == arm.row else { return false }
+    return pick(tabID: arm.tabID, index: suggestion.selectedIndex, proof: TouchProof())
+  }
+
+  public func disarmTouch(tabID: UUID) { touchArms[tabID] = nil }
 }

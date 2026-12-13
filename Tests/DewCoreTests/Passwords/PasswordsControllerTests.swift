@@ -73,6 +73,135 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(actions.last, .moreCredentials(host: "github.com", typedUsername: ""))
   }
 
+  /// Touch ID in the list: a touch picks only the row its wait was armed for, while that row is still the highlighted one
+  /// of the same list on the same field, and only once; never in the list's first half second, and never a row a touch
+  /// doesn't pick (Apple Passwords' passkey, More Passwords). Its proof fills once.
+  func testATouchPicksOnlyTheArmedRowStillHighlighted() throws {
+    let controller = makeController([(SavedCredential(host: "github.com", username: "octo"), "hunter2"),
+                                     (SavedCredential(host: "github.com", username: "amy"), "pw")])
+    var clock = Date(timeIntervalSince1970: 1_000)
+    controller.now = { clock }
+    // Every list here opened on the person's own click (`byPerson`; `testATouchPicksOnlyFromAFieldThePersonFocused`).
+    controller.lastPersonFocusInput = { _ in clock }
+    var touched: [PasswordsController.RowAction] = []
+    var proofs: [TouchProof] = []
+    controller.onTouchedRowAction = { _, action, proof in touched.append(action); proofs.append(proof) }
+    let dew = PasswordsController.PasskeyOffer(credentialID: Data([1]), rpID: "github.com", userName: "octocat")
+    let icloud = PasswordsController.PasskeyOffer(credentialID: Data([2]), rpID: "github.com", userName: "octo", inDew: false)
+    // The list shown anew (the page's passkey request again, as a pick ends it), past its first half second.
+    func reopen() {
+      controller.setPasskeyRequest(tabID: tab, passkeys: [dew, icloud], otherDevice: false)
+      focus(controller)
+      clock += 0.5
+    }
+    controller.setPasskeyRequest(tabID: tab, passkeys: [dew, icloud], otherDevice: false)
+    focus(controller)
+    // Rows: Dew's passkey, Apple Passwords' passkey, the two logins in the list's order, More Passwords.
+    let logins = try XCTUnwrap(controller.suggestions[tab]?.credentials)
+    XCTAssertEqual(logins.count, 2)
+    XCTAssertEqual(controller.touchRow(tabID: tab), .passkey(Data([1])))
+    XCTAssertNil(controller.armTouch(tabID: tab), "not in the list's first half second")
+    clock += 0.5
+    let passkey = try XCTUnwrap(controller.armTouch(tabID: tab))
+    XCTAssertTrue(controller.touched(passkey))
+    XCTAssertEqual(touched, [.usePasskey(dew)], "Dew's passkey, with the touch's proof")
+    XCTAssertFalse(controller.touched(passkey), "one pick per arm")
+
+    let rows: [(index: Int, row: ListTouchRow?)] = [(1, nil), (2, .login(logins[0].id)), (3, .login(logins[1].id)), (4, nil)]
+    reopen()
+    for (index, row) in rows {
+      controller.highlight(tabID: tab, index: index)
+      XCTAssertEqual(controller.touchRow(tabID: tab), row, "row \(index)")
+      XCTAssertEqual(controller.armTouch(tabID: tab) == nil, row == nil, "row \(index) arms only where a touch picks it")
+    }
+
+    // Armed on the first login, then the highlight moved to the second: the touch for the first picks nothing.
+    controller.highlight(tabID: tab, index: 2)
+    let first = try XCTUnwrap(controller.armTouch(tabID: tab))
+    controller.highlight(tabID: tab, index: 3)
+    XCTAssertFalse(controller.touched(first), "a row no longer highlighted")
+    // Back on the first: still nothing, the arm was spent; a new arm, then a newer one: only the newest picks.
+    controller.highlight(tabID: tab, index: 2)
+    XCTAssertFalse(controller.touched(first), "a spent arm")
+    let older = try XCTUnwrap(controller.armTouch(tabID: tab))
+    let newer = try XCTUnwrap(controller.armTouch(tabID: tab))
+    XCTAssertFalse(controller.touched(older), "an arm since replaced")
+    controller.disarmTouch(tabID: tab)
+    XCTAssertFalse(controller.touched(newer), "disarmed")
+    // The list hid, or the person moved to another field: nothing.
+    let hidden = try XCTUnwrap(controller.armTouch(tabID: tab))
+    controller.hide(tabID: tab)
+    XCTAssertFalse(controller.touched(hidden), "list hidden")
+    reopen()
+    let elsewhere = try XCTUnwrap(controller.armTouch(tabID: tab))
+    focus(controller, token: "tok9876543210")
+    XCTAssertFalse(controller.touched(elsewhere), "another field")
+    // Another page: nothing.
+    reopen()
+    let navigated = try XCTUnwrap(controller.armTouch(tabID: tab))
+    controller.tabDidNavigate(tab)
+    XCTAssertFalse(controller.touched(navigated), "another page")
+    XCTAssertEqual(touched.count, 1, "none of those filled")
+    XCTAssertTrue(actions.isEmpty, "nor asked")
+
+    // The highlighted login, armed and touched: its fill, and the proof holds for one fill only.
+    reopen()
+    controller.highlight(tabID: tab, index: 3)
+    let second = try XCTUnwrap(controller.armTouch(tabID: tab))
+    XCTAssertTrue(controller.touched(second))
+    XCTAssertEqual(touched.last, .fill(logins[1]))
+    XCTAssertEqual(controller.suggestions[tab]?.visible, false, "the list goes, as for a click")
+    XCTAssertEqual(proofs.last.map { [$0.take(), $0.take()] }, [true, false])
+  }
+
+  /// A touch picks only from a list on a field the person focused themselves (their click or Tab just before), or that
+  /// field again with no click or Tab of theirs since (the window back in front): never from one a page's or an agent's
+  /// focus opened, even in the same frame as the person's field, and the person's own focus counts from then on.
+  func testATouchPicksOnlyFromAFieldThePersonFocused() throws {
+    let controller = makeController()
+    var clock = Date(timeIntervalSince1970: 1_000)
+    var lastInput: Date?
+    controller.now = { clock }
+    controller.lastPersonFocusInput = { _ in lastInput }
+    func focus(_ field: String, id: Int) {
+      send(controller, #"{"type":"focus","token":"\#(token)","field":"\#(field)","rect":{"x":100,"y":200,"width":240,"height":30},"dpr":2,"empty":true,"typed":"","fieldId":\#(id)}"#)
+      clock += 0.5
+    }
+    func byPerson() -> Bool? { controller.suggestions[tab]?.byPerson }
+
+    lastInput = clock
+    focus("password", id: 1)
+    XCTAssertEqual(byPerson(), true, "the person's click")
+    XCTAssertNotNil(controller.touchRow(tabID: tab))
+    clock += 2
+    focus("username", id: 2)
+    XCTAssertEqual(byPerson(), false, "same frame, another field, moved by the page")
+    XCTAssertNil(controller.touchRow(tabID: tab), "no touch for it")
+    focus("password", id: 1)
+    XCTAssertEqual(byPerson(), true, "the person's field again, no click since (the window back)")
+    // The same field kind and id in another frame (a sub-frame of the page): not the person's field.
+    clock += 2
+    send(controller, #"{"type":"focus","token":"\#(token)","field":"password","rect":{"x":100,"y":200,"width":240,"height":30},"dpr":2,"empty":true,"typed":"","fieldId":1}"#,
+         origin: "https://login.github.com", main: false)
+    XCTAssertNotEqual(controller.suggestions[tab]?.frameOrigin, "https://github.com", "the sub-frame's list")
+    XCTAssertEqual(byPerson(), false, "another frame, same kind and id")
+    focus("password", id: 1)
+    XCTAssertEqual(byPerson(), true, "the person's own frame and field again")
+    lastInput = clock
+    clock += 2
+    focus("password", id: 1)
+    XCTAssertEqual(byPerson(), false, "a click elsewhere since, then the page focused it")
+
+    // A field the page focused (autofocus), then the person's click on another: theirs from then on.
+    controller.tabDidNavigate(tab)
+    lastInput = nil
+    focus("username", id: 3)
+    XCTAssertEqual(byPerson(), false, "autofocus")
+    lastInput = clock
+    focus("password", id: 4)
+    XCTAssertEqual(byPerson(), true, "the person's click on the password field")
+  }
+
   /// A page's passkey autofill request (patch 0067): its passkeys first, then "Use a phone or security key", then the
   /// logins; rows keep their actions; picking one ends the request; the next page has none.
   func testPasskeyRowsComeFirst() throws {

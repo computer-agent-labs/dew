@@ -3,6 +3,8 @@
 #endif
 import AppKit
 import DewCore
+import LocalAuthentication
+import LocalAuthenticationEmbeddedUI
 
 /// Address and card autofill end to end in the real app with the real engine (`scripts/run-e2e.sh "autofill*"`): fixture
 /// checkout and payment pages, the "Save address?" / "Save card?" prompts, the suggestions under a field, the fills
@@ -558,6 +560,437 @@ final class AutofillSuites: E2ESuiteProvider {
           ctx.capture(w, "autofill-card-frame-filled")
         }
       }
+
+      // Touch ID in the list (`ListTouchID`): the highlighted login or card shows the glyph in ⏎'s place and a touch
+      // fills it with no sheet; ⏎ and a click still ask. E2E has no sensor: the scripted stand-in answers each wait.
+      s.test("list touch: the highlighted login or card shows Touch ID in ⏎'s place and a touch fills it with no sheet; ↓ moves it, no touch fills nothing, Esc ends the wait, ⏎ asks in Dew's card, More Passwords keeps ⏎, Touch ID giving up brings ⏎ back",
+             timeout: 210, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        @MainActor func fillCardShows() -> Bool { if case .fillAsk? = app.cards.top { return true } else { return false } }
+        @MainActor func cardWaits(after started: Int) async throws {
+          try await ctx.waitUntil("Dew's fill card over the page, its strip waiting", timeout: 5) {
+            fillCardShows() && touchID.started > started && touchID.current?.isWaiting == true
+          }
+        }
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        let autofill = try ctx.unwrap(passwords.autofill, "AutofillSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore && autofill.controller.store is InMemoryAutofillStore,
+                        "E2E uses the in-memory stores (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive && autofill.controller.isActive }
+        let touchID = ScriptedTouchIDAuthenticator()
+        let original = passwords.authenticator
+        passwords.authenticator = touchID
+        // The run's first wait comes before macOS has drawn its glyph once.
+        SystemTouchIDLook.forget()
+        let url = try ctx.fixture("/passwords/login.html")
+        let host = try ctx.unwrap(url.host, "the page's host")
+        // A third login whose name runs past the row: the glyph mustn't crowd it.
+        let long = "e2e-cyd.with-a-name-much-longer-than-the-row@example.com"
+        for (user, password) in [("e2e-ann", "e2e-pass-ann"), ("e2e-bob", "e2e-pass-bob"), (long, "e2e-pass-long")] {
+          try passwords.controller.store.save(host: host, username: user, password: password, label: "")
+        }
+        passwords.controller.storeDidChange()
+        for card in autofill.controller.allCards() { autofill.delete(card) }
+        ctx.onCleanup {
+          passwords.authenticator = original
+          for user in ["e2e-ann", "e2e-bob", long] { try? passwords.controller.store.delete(host: host, username: user) }
+          passwords.controller.storeDidChange()
+          for card in autofill.controller.allCards() { autofill.delete(card) }
+        }
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("login page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+        try await ctx.waitUntil("login fields", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+        @MainActor func open() async throws {
+          _ = try await ctx.js(browser, "(function(){ ['u', 'p'].forEach(function (id) { var f = document.getElementById(id); f.value = ''; f.blur(); }); return true; })()")
+          await ctx.sleep(0.4)
+          try await clickInPage(ctx, browser, w, "document.getElementById('p')")
+          try await ctx.waitUntil("the logins' list", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+        }
+        @MainActor func waiting(row: Int, after started: Int) async throws {
+          try await ctx.waitUntil("the glyph on row \(row), its wait going", timeout: 5) {
+            ListTouchIDProbe.glyphRow(in: w) == row && touchID.started > started && touchID.current?.isWaiting == true
+          }
+        }
+        @MainActor func filled(_ user: String) async -> Bool {
+          await ctx.poll(timeout: 10) {
+            (try? await ctx.js(browser, "document.getElementById('u').value + '|' + document.getElementById('p').value").string) == "\(user)|e2e-pass-\(user.dropFirst(4))"
+          }
+        }
+
+        try await ctx.step("no Touch ID on this Mac: ⏎ on the highlighted row, as before; no wait") {
+          touchID.available = false
+          try await open()
+          await ctx.sleep(0.9)
+          ctx.expect(ListTouchIDProbe.glyphRow(in: w) == nil && touchID.started == 0, "⏎, no glyph, no wait")
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "list-touchid-login-before", always: true)
+          passwords.controller.hide(tabID: tab)
+          touchID.available = true
+        }
+
+        try await ctx.step("the first login: the glyph in ⏎'s place, its wait after the list's first half second; no touch, nothing filled") {
+          try await open()
+          try await waiting(row: 0, after: 0)
+          // The first wait, before macOS has drawn once: its view starts empty, so the row keeps ⏎ until it has painted.
+          ctx.expect(ListTouchIDProbe.slotDrawsSomething(in: w), "the slot isn't empty as the first wait starts")
+          try await ctx.waitUntil("the glyph once painted, ⏎ gone", timeout: 3) {
+            ListTouchIDProbe.glyphView(in: w)?.showsNothing == false && ListTouchIDProbe.slotDrawsSomething(in: w)
+          }
+          try ListTouchIDProbe.checkFits(ctx, in: w)
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "list-touchid-login-after", always: true)
+          await ctx.sleep(0.6)
+          let empty = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
+          ctx.expectEqual(empty.string, "", "no touch, no fill")
+          ctx.expect(touchID.sheetReasons.isEmpty, "nothing asked")
+        }
+
+        try await ctx.step("↓: the glyph moves to the next login at once, the same picture as the live one, a new wait for it; a touch fills that login with no sheet") {
+          let live = try ctx.unwrap(ListTouchIDProbe.glyphDrawing(in: w), "the live glyph's drawing")
+          let started = touchID.started
+          passwords.controller.highlight(tabID: tab, index: 1)
+          try await ctx.waitUntil("the glyph on the next row", timeout: 2) { ListTouchIDProbe.glyphRow(in: w) == 1 }
+          // Before its wait starts (the settle), the row shows the glyph at rest: it must draw what the live one drew.
+          ctx.expect(touchID.current?.isWaiting != true, "still settling: the glyph at rest")
+          let resting = try ctx.unwrap(ListTouchIDProbe.glyphDrawing(in: w), "the resting glyph's drawing")
+          ctx.expect(resting.matches(live), "the glyph at rest draws what the live one drew", "\(resting) vs \(live)")
+          try await waiting(row: 1, after: started)
+          // The new wait's view starts empty and paints a moment later, as macOS's does: the glyph doesn't blink out.
+          let starting = try ctx.unwrap(ListTouchIDProbe.glyphDrawing(in: w), "the glyph as its wait starts")
+          ctx.expect(starting.matches(live), "as the wait starts, the glyph still draws what the live one drew", "\(starting) vs \(live)")
+          // Until the live view has painted, its copy stands in for it; then the live view alone: never both at once
+          // (two translucent glyphs read redder).
+          var both = 0, samples = 0
+          let until = Date().addingTimeInterval(0.8)
+          while Date() < until {
+            if ListTouchIDProbe.glyphView(in: w)?.showsTwoPictures == true { both += 1 }
+            samples += 1
+            await ctx.sleep(0.02)
+          }
+          ctx.expectEqual(both, 0, "never the copy and the live glyph at once (\(samples) looks)")
+          touchID.touch(recognised: true)
+          let bob = await filled("e2e-bob")
+          ctx.expect(bob, "bob's login filled")
+          ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
+          try await ctx.waitUntil("the list goes", timeout: 5) { passwords.controller.suggestions[tab]?.visible != true }
+        }
+
+        try await ctx.step("a name longer than the row: it's cut short clear of the glyph, which keeps 10 pt above and below") {
+          try await open()
+          let started = touchID.started
+          passwords.controller.highlight(tabID: tab, index: 2)
+          try await waiting(row: 2, after: started)
+          try ListTouchIDProbe.checkFits(ctx, in: w)
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "list-touchid-login-long", always: true)
+          passwords.controller.hide(tabID: tab)
+        }
+
+        try await ctx.step("Esc: the list goes and its wait ends; nothing filled") {
+          let started = touchID.started
+          try await open()
+          try await waiting(row: 0, after: started)
+          let wait = try ctx.unwrap(touchID.current, "the wait")
+          passwords.controller.hide(tabID: tab)
+          try await ctx.waitUntil("the wait ended", timeout: 3) { !wait.isWaiting }
+          touchID.touch(recognised: true)
+          await ctx.sleep(0.5)
+          let empty = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
+          ctx.expectEqual(empty.string, "", "a touch after Esc fills nothing")
+        }
+
+        try await ctx.step("⏎ on a login: Dew's card over the page, its strip waits; a touch fills it, no macOS prompt") {
+          let started = touchID.started
+          try await open()
+          try await waiting(row: 0, after: started)
+          let sheets = touchID.sheetReasons.count, listWaits = touchID.started
+          passwords.controller.selectRow(tabID: tab, index: 0)
+          try await cardWaits(after: listWaits)
+          ctx.expect(passwords.controller.suggestions[tab]?.visible != true, "the list went")
+          let unfilled = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
+          ctx.expectEqual(unfilled.string, "", "nothing filled before the touch")
+          await ctx.sleep(0.4)
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "fill-card-login", always: true)
+          touchID.touch(recognised: true)
+          let ann = await filled("e2e-ann")
+          ctx.expect(ann, "ann's login filled")
+          ctx.expectEqual(touchID.sheetReasons.count, sheets, "no macOS prompt")
+          try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
+        }
+
+        try await ctx.step("Use Password on the card: macOS's prompt, and its yes fills") {
+          try await open()
+          let sheets = touchID.sheetReasons.count, started = touchID.started
+          passwords.controller.selectRow(tabID: tab, index: 1)
+          try await cardWaits(after: started)
+          let way = try await ctx.visibleControl("modal.fill.usePassword", in: w, "Use Password")
+          await E2EInput.click(at: NSPoint(x: way.midX, y: way.midY), in: w)
+          let bob = await filled("e2e-bob")
+          ctx.expect(bob, "bob's login filled")
+          ctx.expectEqual(touchID.sheetReasons.count, sheets + 1, "macOS's prompt asked once")
+          try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
+        }
+
+        try await ctx.step("Esc on the card: no fill and no prompt; a touch after it fills nothing") {
+          try await open()
+          let sheets = touchID.sheetReasons.count, started = touchID.started
+          passwords.controller.selectRow(tabID: tab, index: 0)
+          try await cardWaits(after: started)
+          let wait = try ctx.unwrap(touchID.current, "the card's wait")
+          app.cards.topList.dismiss()
+          try await ctx.waitUntil("the card and its wait went", timeout: 5) { app.cards.top == nil && !wait.isWaiting }
+          touchID.touch(recognised: true)
+          await ctx.sleep(0.6)
+          let empty = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
+          ctx.expectEqual(empty.string, "", "nothing filled")
+          ctx.expectEqual(touchID.sheetReasons.count, sheets, "no prompt")
+        }
+
+        // Dew going to the back blurs the field (its list closes); coming back focuses it again with no click of the
+        // person's, and the list opens anew on the same field: theirs still, so it waits for Touch ID again.
+        try await ctx.step("the list open again on the person's field with no click (Dew back in front): the glyph waits again, and a touch fills") {
+          let started = touchID.started
+          try await open()
+          try await waiting(row: 0, after: started)
+          // What the page sees as Dew goes to the back (the field's focus leaves the window: no other element takes it)
+          // and comes back (the same field's focus again): a background run's app is never in front, so the two focus
+          // events are sent to the field as the window would.
+          _ = try await ctx.js(browser, "(document.getElementById('p').dispatchEvent(new FocusEvent('focusout', {relatedTarget: null})), true)")
+          try await ctx.waitUntil("the list closes with the field's focus", timeout: 3) { passwords.controller.suggestions[tab]?.visible != true }
+          await ctx.sleep(0.3)
+          let again = touchID.started
+          _ = try await ctx.js(browser, "(document.getElementById('p').dispatchEvent(new FocusEvent('focusin', {bubbles: true})), true)")
+          try await ctx.waitUntil("the list opens again, no click", timeout: 5) { passwords.controller.suggestions[tab]?.visible == true }
+          try await waiting(row: 0, after: again)
+          touchID.touch(recognised: true)
+          let ann = await filled("e2e-ann")
+          ctx.expect(ann, "ann's login filled from the list opened again")
+        }
+
+        try await ctx.step("⏎ on a login, then the page reloads: the card goes with it, answered no, and nothing fills") {
+          try await open()
+          let started = touchID.started
+          passwords.controller.selectRow(tabID: tab, index: 0)
+          try await cardWaits(after: started)
+          browser.reload(ignoringCache: false)
+          try await ctx.waitUntil("the card goes with its page", timeout: 5) { !fillCardShows() }
+          try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+          touchID.touch(recognised: true)
+          await ctx.sleep(0.6)
+          let empty = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
+          ctx.expectEqual(empty.string, "", "nothing filled on the new page")
+        }
+
+        try await ctx.step("the person clicks one field and the page moves focus to another: no wait there") {
+          let started = touchID.started
+          try await open()
+          try await waiting(row: 0, after: started)
+          await ctx.sleep(1.3)
+          let moved = touchID.started
+          // A background run's page isn't focused, so a script's focus() fires no focus event: send the one it would.
+          _ = try await ctx.js(browser, "(function(){ var u = document.getElementById('u'); u.focus(); u.dispatchEvent(new FocusEvent('focusin', {bubbles: true})); return true; })()")
+          try await ctx.waitUntil("the list on the field the page focused", timeout: 5) {
+            passwords.controller.suggestions[tab]?.visible == true && passwords.controller.suggestions[tab]?.field == .username
+          }
+          await ctx.sleep(1.0)
+          ctx.expect(ListTouchIDProbe.glyphRow(in: w) == nil, "⏎, no glyph")
+          ctx.expect(touchID.started == moved || touchID.current?.isWaiting != true, "no wait for it")
+          passwords.controller.hide(tabID: tab)
+        }
+
+        try await ctx.step("on a new page the page focuses a field itself, then the person clicks another: that one waits") {
+          // A new page: no field of it is the person's yet.
+          _ = try await ctx.js(browser, "(window.__beforeReload = true)")
+          browser.reload(ignoringCache: false)
+          try await ctx.waitForJS(browser, "!window.__beforeReload && window.__ready === true", timeout: 15)
+          try await ctx.waitUntil("login fields", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+          await ctx.sleep(1.3)
+          // A background run's page isn't focused, so a script's focus() fires no focus event: send the one it would.
+          // The password field, autofocused: its list hangs under it, clear of the username field the person then clicks.
+          _ = try await ctx.js(browser, "(function(){ var p = document.getElementById('p'); p.focus(); p.dispatchEvent(new FocusEvent('focusin', {bubbles: true})); return true; })()")
+          try await ctx.waitUntil("the list on the autofocused field", timeout: 5) { passwords.controller.suggestions[tab]?.visible == true }
+          await ctx.sleep(0.9)
+          ctx.expect(ListTouchIDProbe.glyphRow(in: w) == nil, "autofocus: no glyph")
+          let started = touchID.started
+          try await clickInPage(ctx, browser, w, "document.getElementById('u')")
+          try await ctx.waitUntil("the list on the field the person clicked", timeout: 5) {
+            passwords.controller.suggestions[tab]?.visible == true && passwords.controller.suggestions[tab]?.field == .username
+          }
+          try await waiting(row: 0, after: started)
+          touchID.touch(recognised: true)
+          let ann = await filled("e2e-ann")
+          ctx.expect(ann, "the person's field: a touch fills")
+        }
+
+        try await ctx.step("no Touch ID in Dew: ⏎ asks with macOS's prompt, as before, and no card") {
+          touchID.available = false
+          try await open()
+          let sheets = touchID.sheetReasons.count
+          passwords.controller.selectRow(tabID: tab, index: 0)
+          let ann = await filled("e2e-ann")
+          ctx.expect(ann, "ann's login filled")
+          ctx.expectEqual(touchID.sheetReasons.count, sheets + 1, "macOS's prompt asked once")
+          ctx.expect(!fillCardShows(), "no card")
+          touchID.available = true
+        }
+
+        try await ctx.step("a one-time code's card says what it fills") {
+          let login = try ctx.unwrap(passwords.controller.allCredentials().first { $0.username == "e2e-ann" }, "ann's login")
+          let started = touchID.started
+          let ask = FillAsk.code(login, reason: "fill your one-time code")
+          ctx.expect(passwords.presentFillAsk(ask, tab), "shown over the page")
+          try await cardWaits(after: started)
+          await ctx.sleep(0.4)
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "fill-card-code", always: true)
+          app.cards.topList.dismiss()
+          let answer = await ask.answer()
+          ctx.expect(!answer, "Esc is no")
+        }
+
+        try await ctx.step("More Passwords keeps ⏎ and no wait; Touch ID giving up brings ⏎ back on a login") {
+          let started = touchID.started
+          try await open()
+          try await waiting(row: 0, after: started)
+          passwords.controller.highlight(tabID: tab, index: 3)
+          try await ctx.waitUntil("no glyph on More Passwords", timeout: 2) { ListTouchIDProbe.glyphRow(in: w) == nil }
+          try await ctx.waitUntil("no wait", timeout: 2) { touchID.current?.isWaiting != true }
+          let again = touchID.started
+          passwords.controller.highlight(tabID: tab, index: 0)
+          try await waiting(row: 0, after: again)
+          touchID.touch(recognised: false)
+          try await ctx.waitUntil("⏎ back: no glyph", timeout: 3) { ListTouchIDProbe.glyphRow(in: w) == nil }
+          passwords.controller.highlight(tabID: tab, index: 1)
+          await ctx.sleep(0.9)
+          ctx.expect(ListTouchIDProbe.glyphRow(in: w) == nil && touchID.current?.isWaiting != true, "not again in this list")
+          let empty = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
+          ctx.expectEqual(empty.string, "", "nothing filled")
+          passwords.controller.hide(tabID: tab)
+        }
+
+        try await ctx.step("a card: nothing highlighted as the list opens; highlighted, the glyph and its wait; a touch fills it with no sheet") {
+          let card = SavedCard(number: "4242424242424242", nickname: "Personal", expMonth: 4, expYear: 2028)
+          try autofill.controller.store.saveCard(card, secret: CardSecret(number: "4242424242424242", nameOnCard: "Jane Appleseed"))
+          autofill.controller.storeDidChange()
+          let payURL = try ctx.fixture("/autofill/e2e-payment.html")
+          let payID = await d.e2eCreateTab(url: payURL, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+          let pay = try ctx.unwrap(UUID(uuidString: payID), "tab id")
+          ctx.onCleanup { await d.e2eCloseTab(id: payID) }
+          try await ctx.waitUntil("payment page displayed", timeout: 10) { ctx.isDisplayed(d, w, payID) }
+          let page = try ctx.unwrap(d.e2eBrowser(tabID: payID), "page browser")
+          try await ctx.waitForJS(page, "window.__ready === true && !!window.__dewAutofill", timeout: 15)
+          await ctx.sleep(0.5)
+          // A cards' list opened anew (Touch ID is read once per list).
+          @MainActor func openCards() async throws {
+            _ = try await ctx.js(page, "(document.getElementById('num').blur(), true)")
+            await ctx.sleep(0.4)
+            var shown = false
+            for attempt in 1...2 where !shown {
+              try await clickInPage(ctx, page, w, "document.getElementById('num')")
+              shown = await ctx.poll(timeout: 5) { autofill.controller.suggestions[pay]?.visible == true }
+              ctx.log("click \(attempt) on #num: list \(shown)")
+            }
+            try await ctx.waitUntil("the cards' list", timeout: 5) { autofill.controller.suggestions[pay]?.visible == true }
+          }
+          // As before (no Touch ID in Dew): ⏎ on the highlighted card.
+          touchID.available = false
+          try await openCards()
+          await ctx.sleep(0.9)
+          ctx.expect(ListTouchIDProbe.glyphRow(in: w) == nil, "nothing highlighted: no glyph")
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "list-touchid-card-before", always: true) {
+            autofill.controller.highlight(tabID: pay, index: 0)
+            await ctx.sleep(0.3)
+          }
+          autofill.controller.hide(tabID: pay)
+          touchID.available = true
+          try await openCards()
+          await ctx.sleep(0.6)
+          let started = touchID.started
+          autofill.controller.highlight(tabID: pay, index: 0)
+          try await waiting(row: 0, after: started)
+          try ListTouchIDProbe.checkFits(ctx, in: w)
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "list-touchid-card-after", always: true)
+          let sheets = touchID.sheetReasons.count
+          touchID.touch(recognised: true)
+          let done = try await ctx.waitForJS(page, """
+            (function () { var v = function (id) { return document.getElementById(id).value; };
+              return v('num') === '4242424242424242' && v('holder') === 'Jane Appleseed' && v('cvc') === ''; })()
+            """, timeout: 10)
+          ctx.expect(done.truthy, "the card filled, security code empty")
+          ctx.expectEqual(touchID.sheetReasons.count, sheets, "no sheet")
+
+          // ⏎ on the card: Dew's card asks; a touch fills it, no macOS prompt.
+          _ = try await ctx.js(page, "(function(){ ['num', 'holder', 'cvc'].forEach(function (id) { var f = document.getElementById(id); f.value = ''; f.blur(); }); return true; })()")
+          await ctx.sleep(0.6)
+          var again = false
+          for _ in 1...2 where !again {
+            try await clickInPage(ctx, page, w, "document.getElementById('num')")
+            again = await ctx.poll(timeout: 5) { autofill.controller.suggestions[pay]?.visible == true }
+          }
+          try await ctx.waitUntil("the cards' list again", timeout: 5) { autofill.controller.suggestions[pay]?.visible == true }
+          autofill.controller.highlight(tabID: pay, index: 0)
+          await ctx.sleep(0.6)
+          let picked = touchID.started
+          autofill.controller.selectRow(tabID: pay, index: 0)
+          try await cardWaits(after: picked)
+          await ctx.sleep(0.4)
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "fill-card-card", always: true)
+          touchID.touch(recognised: true)
+          let refilled = try await ctx.waitForJS(page, "document.getElementById('num').value === '4242424242424242'", timeout: 10)
+          ctx.expect(refilled.truthy, "the card filled from Dew's card")
+          ctx.expectEqual(touchID.sheetReasons.count, sheets, "still no macOS prompt")
+          try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
+        }
+        // Every glyph touched sat on screen at the size macOS draws its own Touch ID view at (it cancels at any other).
+        ctx.expect(ScriptedTouchIDAuthenticator.systemSize(.small).width > 0, "macOS's view has a size to check against")
+        ctx.expect(touchID.sizeMismatches.isEmpty, "every touched glyph at macOS's own size", "\(touchID.sizeMismatches)")
+        // A finger macOS doesn't know: its view's shake is Dew's damped one, not macOS's linear ±10 pt sweep (made the way
+        // the app makes the view; never asked, so no prompt).
+        let shakeWindow = NSWindow(contentRect: CGRect(x: -4000, y: -4000, width: 120, height: 120), styleMask: [.borderless],
+                                   backing: .buffered, defer: false)
+        let systemView = SystemEmbeddedTouchID.systemView(context: LAContext(), controlSize: .small)
+        systemView.wantsLayer = true
+        systemView.frame = CGRect(x: 40, y: 40, width: 32, height: 32)
+        shakeWindow.contentView?.addSubview(systemView)
+        let reduceMotion = Motion.reduceMotionOverride, animationsAllowed = Motion.animationsAllowed
+        defer { Motion.reduceMotionOverride = reduceMotion; Motion.animationsAllowed = animationsAllowed }
+        Motion.reduceMotionOverride = true
+        systemView.layer?.add(CAKeyframeAnimation(keyPath: "position.x"), forKey: "shake")
+        ctx.expectEqual((systemView.layer?.animation(forKey: "shake") as? CAKeyframeAnimation)?.keyPath, "opacity",
+                        "under Reduce Motion, a dip in opacity, no move")
+        systemView.layer?.removeAllAnimations()
+        Motion.reduceMotionOverride = false
+        Motion.animationsAllowed = false
+        systemView.layer?.add(CAKeyframeAnimation(keyPath: "position.x"), forKey: "shake")
+        ctx.expectEqual((systemView.layer?.animation(forKey: "shake") as? CAKeyframeAnimation)?.keyPath, "opacity",
+                        "with Allow Animations off, a dip in opacity, no move")
+        systemView.layer?.removeAllAnimations()
+        Motion.animationsAllowed = true
+        let macOSShake = CAKeyframeAnimation(keyPath: "position.x")
+        macOSShake.values = [0, 10, -10, 10, 0]
+        macOSShake.isAdditive = true
+        macOSShake.duration = 0.35
+        systemView.layer?.add(macOSShake, forKey: "shake")
+        ListTouchIDProbe.checkShake(ctx, systemView.layer?.animation(forKey: "shake"), "as macOS adds it")
+        // macOS's own trigger, where this macOS has it (not public: the check alone calls it).
+        let trigger = NSSelectorFromString("_shakeAuthenticationView")
+        if systemView.responds(to: trigger) {
+          systemView.layer?.removeAllAnimations()
+          systemView.perform(trigger)
+          ListTouchIDProbe.checkShake(ctx, systemView.layer?.animation(forKey: "shake"), "macOS's own shake")
+        } else {
+          ctx.log("this macOS's Touch ID view has no _shakeAuthenticationView: checked as it adds the shake only")
+        }
+        // macOS's live view isn't clipped (its failure animation moves past its circle); Dew's own picture is, round.
+        let systemGlyph = TouchIDGlyph(content: LAAuthenticationView(context: LAContext(), controlSize: .small), size: 32)
+        ctx.expect(systemGlyph.layer?.masksToBounds == false, "macOS's live glyph isn't clipped")
+        ctx.expect(TouchIDGlyph.resting(size: 32).layer?.masksToBounds == true, "Dew's own glyph is, round")
+      }
     }]
   }
 }
@@ -582,5 +1015,122 @@ final class CountingAuthenticator: PasswordsAuthenticating {
   func authenticate(reason: String) async -> Bool {
     count += 1
     return true
+  }
+}
+
+/// Which row of the field's list on screen shows the Touch ID glyph (`ListTouchID`), counting from the first; nil when none
+/// does (⏎, or no list).
+@MainActor
+enum ListTouchIDProbe {
+  static func glyphRow(in window: NSWindow) -> Int? {
+    guard let root = window.contentView?.superview ?? window.contentView else { return nil }
+    var rows: [SuggestionList.RowView] = []
+    func walk(_ view: NSView) {
+      if let row = view as? SuggestionList.RowView { rows.append(row); return }
+      if let list = view as? SuggestionList, list.window == nil || (list.layer?.opacity ?? 1) == 0 { return }
+      view.subviews.forEach(walk)
+    }
+    walk(root)
+    return rows.firstIndex { row in row.subviews.contains { $0 is TouchIDGlyph && !$0.isHidden } }
+  }
+
+  /// What the glyph on a row draws: its ink's bounds in the glyph (pixels, alpha over 0.1) and how many pixels.
+  struct Drawing: CustomStringConvertible {
+    var bounds: CGRect
+    var ink: Int
+    func matches(_ other: Drawing) -> Bool {
+      abs(bounds.minX - other.bounds.minX) <= 1 && abs(bounds.minY - other.bounds.minY) <= 1
+        && abs(bounds.width - other.bounds.width) <= 1 && abs(bounds.height - other.bounds.height) <= 1
+        && abs(ink - other.ink) <= max(4, other.ink / 20)
+    }
+    var description: String { "ink \(ink) px in \(bounds)" }
+  }
+
+  static func glyphDrawing(in window: NSWindow) -> Drawing? {
+    guard let root = window.contentView?.superview ?? window.contentView else { return nil }
+    var glyph: NSView?
+    func walk(_ view: NSView) {
+      if glyph != nil { return }
+      if view is SuggestionList.RowView, let found = view.subviews.first(where: { $0 is TouchIDGlyph && !$0.isHidden }) {
+        glyph = found
+        return
+      }
+      view.subviews.forEach(walk)
+    }
+    walk(root)
+    guard let glyph, let rep = glyph.bitmapImageRepForCachingDisplay(in: glyph.bounds) else { return nil }
+    glyph.cacheDisplay(in: glyph.bounds, to: rep)
+    var minX = Int.max, minY = Int.max, maxX = -1, maxY = -1, ink = 0
+    for y in 0..<rep.pixelsHigh {
+      for x in 0..<rep.pixelsWide where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 {
+        ink += 1
+        minX = min(minX, x); minY = min(minY, y); maxX = max(maxX, x); maxY = max(maxY, y)
+      }
+    }
+    guard ink > 0 else { return Drawing(bounds: .zero, ink: 0) }
+    return Drawing(bounds: CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1), ink: ink)
+  }
+
+  /// The Touch ID glyph view on the highlighted row.
+  static func glyphView(in window: NSWindow) -> TouchIDGlyph? {
+    guard let root = window.contentView?.superview ?? window.contentView else { return nil }
+    var found: TouchIDGlyph?
+    func walk(_ view: NSView) {
+      if found != nil { return }
+      if view is SuggestionList.RowView, let glyph = view.subviews.first(where: { $0 is TouchIDGlyph }) as? TouchIDGlyph {
+        found = glyph
+        return
+      }
+      view.subviews.forEach(walk)
+    }
+    walk(root)
+    return found
+  }
+
+  /// The highlighted row's slot draws something: ⏎ while nothing of the glyph shows, else a glyph with ink in it.
+  static func slotDrawsSomething(in window: NSWindow) -> Bool {
+    guard let glyph = glyphView(in: window), let row = glyph.superview as? SuggestionList.RowView else { return false }
+    if glyph.showsNothing { return row.showsReturnKey }
+    return (glyphDrawing(in: window)?.ink ?? 0) > 0
+  }
+
+  /// A Touch ID view's shake: Dew's damped swings, at most 4 pt and dying away, never macOS's linear ±10 pt sweep.
+  static func checkShake(_ ctx: E2EContext, _ animation: CAAnimation?, _ what: String) {
+    guard let shake = animation as? CAKeyframeAnimation, let values = shake.values?.compactMap({ ($0 as? NSNumber)?.doubleValue }),
+          values.count > 2 else {
+      ctx.expect(false, "\(what): a shake", String(describing: animation))
+      return
+    }
+    let peak = values.map(abs).max() ?? 0
+    let tail = values.suffix(values.count / 3).map(abs).max() ?? 0
+    ctx.expect(peak <= 4.5 && peak > 1, "\(what): Dew's shake swings at most 4 pt", "peak \(peak), \(values.count) steps")
+    ctx.expect(tail < peak / 3, "\(what): and dies away", "last third up to \(tail)")
+  }
+
+  /// The glyph on the highlighted row: at macOS's own size on screen, 10 pt above and below it, and the row's words
+  /// ending clear of it (their labels may reach 2 pt past their ink).
+  static func checkFits(_ ctx: E2EContext, in window: NSWindow) throws {
+    guard let root = window.contentView?.superview ?? window.contentView else { throw E2EFailure(description: "no window content") }
+    var found: (row: NSView, glyph: NSView)?
+    func walk(_ view: NSView) {
+      if found != nil { return }
+      if view is SuggestionList.RowView, let glyph = view.subviews.first(where: { $0 is TouchIDGlyph && !$0.isHidden }) {
+        found = (view, glyph)
+        return
+      }
+      view.subviews.forEach(walk)
+    }
+    walk(root)
+    guard let found else { throw E2EFailure(description: "no glyph on a row") }
+    let row = found.row, glyph = found.glyph
+    let onScreen = glyph.convert(glyph.bounds, to: nil).size
+    let system = ScriptedTouchIDAuthenticator.systemSize(.small)
+    ctx.expect(abs(onScreen.width - system.width) < 0.5 && abs(onScreen.height - system.height) < 0.5,
+               "the glyph at macOS's own size", "\(onScreen) vs \(system)")
+    ctx.expect(glyph.frame.minY >= 10 - 0.5 && row.bounds.height - glyph.frame.maxY >= 10 - 0.5, "10 pt above and below",
+               "\(glyph.frame) in \(row.bounds)")
+    let words = row.subviews.compactMap { $0 as? NSTextField }.map(\.frame.maxX).max() ?? 0
+    ctx.expect(words <= glyph.frame.minX - ListTouchID.glyphGap + 2 + 0.5, "the words end clear of the glyph",
+               "words to \(words), glyph from \(glyph.frame.minX)")
   }
 }

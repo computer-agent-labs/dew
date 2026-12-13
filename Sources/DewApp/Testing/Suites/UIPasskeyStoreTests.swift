@@ -426,6 +426,9 @@ extension UISuites {
         ctx.expect(app.cards.top == nil, "no card")
         touchID.available = true
       }
+      // Every glyph touched sat on screen at the size macOS draws its own Touch ID view at (it cancels at any other).
+      ctx.expect(ScriptedTouchIDAuthenticator.systemSize(.small).width > 0, "macOS's view has a size to check against")
+      ctx.expect(touchID.sizeMismatches.isEmpty, "every touched glyph at macOS's own size", "\(touchID.sizeMismatches)")
     }
 
     s.test("prompts: Dew's own passkey store: a site creates a passkey, signs in from the card and the field's list, and checks each (patch 0067)",
@@ -694,6 +697,31 @@ extension UISuites {
         ctx.expectEqual(touchID.sheetReasons.count, sheets, "still no sheet")
         try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
       }
+
+      try await ctx.step("a touch on the passkey in the field's list signs in with UV: no card, no sheet") {
+        let before = touchID.started, sheets = touchID.sheetReasons.count
+        _ = try await ctx.js(b, "(delete window.__result.conditional, document.getElementById('conditional').click(), true)", userGesture: true)
+        try await ctx.waitUntil("the page's autofill request reaches Dew", timeout: 10) {
+          passwords.controller.passkeyRequests[tabID]?.passkeys.count == 1
+        }
+        try await clickInPage(ctx, b, w, "document.getElementById('username')")
+        try await ctx.waitUntil("the list shows the passkey", timeout: 5) {
+          passwords.controller.suggestions[tabID]?.visible == true && passwords.controller.suggestions[tabID]?.passkeys.count == 1
+        }
+        try await ctx.waitUntil("the list's Touch ID wait on the highlighted passkey", timeout: 5) {
+          touchID.started > before && touchID.current?.isWaiting == true && ListTouchIDProbe.glyphRow(in: w) == 0
+        }
+        ctx.expect(app.cards.top == nil, "no card: the list asks itself")
+        touchID.touch(recognised: true)
+        let r = try await ctx.waitForJS(b, "window.__result.conditional", timeout: 15)
+        ctx.expect(r["ok"].bool == true && r["uv"].bool == true && r["sameCredential"].bool == true && r["verified"].bool == true,
+                   "signed in from the list's touch, verified", r.brief())
+        ctx.expectEqual(touchID.sheetReasons.count, sheets, "no sheet")
+        ctx.expect(!shown("modal.passkey.step.selectPriorityMechanism") && app.cards.top == nil, "and no card")
+      }
+      // Every glyph touched sat on screen at the size macOS draws its own Touch ID view at (it cancels at any other).
+      ctx.expect(ScriptedTouchIDAuthenticator.systemSize(.small).width > 0, "macOS's view has a size to check against")
+      ctx.expect(touchID.sizeMismatches.isEmpty, "every touched glyph at macOS's own size", "\(touchID.sizeMismatches)")
     }
   }
 }

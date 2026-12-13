@@ -146,6 +146,50 @@ final class CardAutofillControllerTests: XCTestCase {
     XCTAssertThrowsError(try controller.fill(tabID: UUID(), card: visa, target: target))
   }
 
+  /// Touch ID in the cards' list: only a highlighted card arms (nothing is highlighted as it opens, and Manage isn't a
+  /// card), not in its first half second, and a touch picks it only while it's still highlighted in the same list.
+  func testATouchFillsOnlyTheArmedCardStillHighlighted() throws {
+    let controller = makeController()
+    var clock = Date(timeIntervalSince1970: 1_000)
+    controller.now = { clock }
+    controller.acceptDelay = 0.5
+    controller.lastPersonFocusInput = { _ in clock }
+    var touched: [AutofillController.RowAction] = []
+    controller.onTouchedRowAction = { _, action, _ in touched.append(action) }
+    func open() {
+      send(controller, #"{"type":"focus","token":"\#(token)","kind":"card","field":"cc-number","types":["cc-number","cc-exp"],"rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":true}"#)
+    }
+    open()
+    XCTAssertNil(controller.touchRow(tabID: tab), "nothing highlighted yet")
+    controller.handleKey(tabID: tab, key: .down)
+    XCTAssertEqual(controller.touchRow(tabID: tab), .card(visa.id))
+    XCTAssertNil(controller.armTouch(tabID: tab), "not in the list's first half second")
+    clock += 0.5
+    controller.handleKey(tabID: tab, key: .down)
+    XCTAssertNil(controller.armTouch(tabID: tab), "Manage cards isn't one a touch fills")
+    controller.handleKey(tabID: tab, key: .up)
+    let card = try XCTUnwrap(controller.armTouch(tabID: tab))
+    controller.handleKey(tabID: tab, key: .down)
+    XCTAssertFalse(controller.touched(card), "a card no longer highlighted")
+    controller.handleKey(tabID: tab, key: .up)
+    let hidden = try XCTUnwrap(controller.armTouch(tabID: tab))
+    controller.handleKey(tabID: tab, key: .escape)
+    XCTAssertFalse(controller.touched(hidden), "list hidden")
+    XCTAssertTrue(touched.isEmpty)
+    XCTAssertTrue(actions.isEmpty)
+
+    clock += 1
+    controller.lastPersonFocusInput = { _ in clock }
+    open()
+    controller.handleKey(tabID: tab, key: .down)
+    clock += 0.5
+    let again = try XCTUnwrap(controller.armTouch(tabID: tab))
+    XCTAssertTrue(controller.touched(again))
+    guard case .fillCard(let filled, _) = try XCTUnwrap(touched.last) else { return XCTFail("a card fill") }
+    XCTAssertEqual(filled, visa)
+    XCTAssertTrue(actions.isEmpty, "the touch's own fill, not a click's")
+  }
+
   func testCardPrompts() throws {
     let controller = makeController()
     submit(controller)

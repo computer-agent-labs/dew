@@ -62,6 +62,9 @@ final class PasswordsSystem {
 
   /// The engine browser of a tab (fills and list state are evaluated in its main frame).
   @ObservationIgnored var browserForTab: (UUID) -> (any BrowserHandle)? = { _ in nil }
+  /// Shows a fill's Touch ID ask as Dew's card over the tab's page (`FillAsk`); false when no page Dew shows has the tab
+  /// (a pop-up's own page): macOS's prompt asks instead.
+  @ObservationIgnored var presentFillAsk: (FillAsk, UUID) -> Bool = { _, _ in false }
   /// Dew fills the tab's page (a login, a one-time code, an address or a card), told just before the write: the page then
   /// holds what the person would lose, as if typed (`TabRuntime.notePageFilled`). Its script's own input events aren't
   /// trusted, so they don't say so.
@@ -144,6 +147,8 @@ final class PasswordsSystem {
       return self.urlForTab?(tabID) ?? self.context.tab(tabID)?.url
     }
     controller.onRowAction = { [weak self] tabID, action in self?.perform(action, tabID: tabID) }
+    // A touch on the list's highlighted row: its proof is the yes, so the fill asks nothing more.
+    controller.onTouchedRowAction = { [weak self] tabID, action, proof in self?.perform(action, tabID: tabID, proof: proof) }
     controller.onPendingSave = { [weak self] tabID, pending in self?.pendingSaveDidChange(tabID, pending) }
     passkeyService = makePasskeyService()
     observeDefaultPasswordManager()
@@ -255,12 +260,13 @@ final class PasswordsSystem {
 
   // MARK: Rows / fills
 
-  private func perform(_ action: PasswordsController.RowAction, tabID: UUID) {
+  private func perform(_ action: PasswordsController.RowAction, tabID: UUID, proof: TouchProof? = nil) {
     switch action {
+    // A pick in the list: a touch on its row already said yes (`proof`); ⏎ or a click asks in Dew's card.
     case .fill(let credential):
-      fill(credential, tabID: tabID)
+      fill(credential, tabID: tabID, proof: proof, inCard: proof == nil)
     case .fillCode(let credential):
-      fill(credential, tabID: tabID, code: true)
+      fill(credential, tabID: tabID, code: true, proof: proof, inCard: proof == nil)
     case let .moreCredentials(_, typed):
       credentialsFillPage = popupPages[tabID] != nil ? tabID : nil
       env.modals.present(.viewCredentials(host: "", username: typed.isEmpty ? nil : typed, action: fillAction(for: tabID)), keyboardShortcut: false)
@@ -270,7 +276,7 @@ final class PasswordsSystem {
         await SigmaOSPasswordImportFlow.presentImportSheet(env: self.env)
       }
     case .usePasskey(let passkey):
-      usePasskey(passkey, tabID: tabID)
+      usePasskey(passkey, tabID: tabID, proof: proof)
     case .passkeyFromAnotherDevice:
       _ = browserForTab(tabID)?.usePasskeyFromAnotherDevice()
     }
@@ -278,8 +284,10 @@ final class PasswordsSystem {
 
   /// Authenticates, then fills: the login, or (`code`, a pick on a one-time-code field's list) its
   /// current code. Captures the exact page origin, frame origin, and stream token before authentication so a replacement
-  /// frame promoted during Touch ID cannot receive the fill.
-  func fill(_ credential: SavedCredential, tabID: UUID, code: Bool = false) {
+  /// frame promoted during Touch ID cannot receive the fill. `proof`: a touch on this row in the list already verified
+  /// the person (once: a used proof asks as usual). `inCard`: a pick in the list under a field, which asks for Touch ID
+  /// in Dew's card over the page where Touch ID can answer in Dew's view, else with macOS's prompt.
+  func fill(_ credential: SavedCredential, tabID: UUID, code: Bool = false, proof: TouchProof? = nil, inCard: Bool = false) {
     guard let target = controller.passwordFillTarget(tabID: tabID, code: code) else {
       context.showToast(ToastRequest(title: "No login form found", subtitle: "Click in the page's username or password field, then try again.",
                                      icon: "key.fill", sentiment: .negative))
@@ -287,7 +295,15 @@ final class PasswordsSystem {
     }
     Task { @MainActor in
       let reason = code ? "fill your one-time code on \(credential.prettyHost)" : "fill your credentials from keychain on \(credential.prettyHost)"
-      guard await authenticateFillOrCopy(reason: reason) else { return }
+      // A touch on this row in the list was the yes; else ask, in Dew's card where it can.
+      var allowed = proof?.take() == true
+      if !allowed, inCard, let asked = await askInCard(code ? .code(credential, reason: reason) : .login(credential, reason: reason),
+                                                       tabID: tabID) {
+        guard asked else { return }
+        allowed = true
+      }
+      if !allowed { allowed = await authenticateFillOrCopy(reason: reason) }
+      guard allowed else { return }
       // Before the write: a fill that stops partway has still written to the page.
       onPageFilled(tabID)
       do {
@@ -379,6 +395,14 @@ final class PasswordsSystem {
     }
     showAuthenticationCanceled()
     return false
+  }
+
+  /// A fill picked in the list asks for Touch ID in Dew's card over its page (`FillAsk`): the touch, or macOS's prompt
+  /// from its Use Password, answers. nil where it can't ask there (Touch ID can't answer in Dew's view, or no page Dew
+  /// shows has the tab): the caller asks with macOS's prompt, as before.
+  func askInCard(_ ask: FillAsk, tabID: UUID) async -> Bool? {
+    guard authenticator.canUseEmbeddedTouchID, presentFillAsk(ask, tabID) else { return nil }
+    return await ask.answer()
   }
 
   private func showAuthenticationCanceled() {

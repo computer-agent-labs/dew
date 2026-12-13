@@ -97,6 +97,8 @@ final class SuggestionsOverlay: NSView {
     shown = model()
     guard let model = shown else {
       if let list {
+        // Gone with the list: a touch while it fades picks nothing.
+        list.touch?.stop()
         if case .passwords = source { UIAnchors.unregister(list, id: Self.passwordsProbeID) }
         Self.fadeOut(list, motion: motion)
       }
@@ -115,6 +117,9 @@ final class SuggestionsOverlay: NSView {
         view.choose = { [weak system] index in system?.controller.selectRow(tabID: tabID, index: index) }
         view.hover = { [weak system] index in system?.controller.highlight(tabID: tabID, index: index) }
         view.keepAlive = { [weak system] in system?.controller.cancelHide(tabID) }
+        // Only a list the person opened waits for a touch (`PasswordsController.Suggestion.byPerson`, per field).
+        view.touch = ListTouchID(host: view, picker: system.controller, tabID: tabID,
+                                 authenticator: { [weak system] in system?.authenticator })
       case .autofill(let system):
         view.choose = { [weak system] index in
           // The person's click: not `dew ui click` (an agent mustn't fill what it can then read).
@@ -123,11 +128,18 @@ final class SuggestionsOverlay: NSView {
         }
         view.hover = { [weak system] index in system?.controller.highlight(tabID: tabID, index: index) }
         view.keepAlive = { [weak system] in system?.controller.cancelHide(tabID) }
+        // The cards' list opens only for the person's own click or Tab (`AutofillController`).
+        if let passwords = system.passwords {
+          view.touch = ListTouchID(host: view, picker: system.controller, tabID: tabID,
+                                   authenticator: { [weak passwords] in passwords?.authenticator })
+        }
       }
+      view.touch?.onChange = { [weak self] in self?.sync() }
       addSubview(view)
       list = view
     }
-    list?.show(model.rows, trailing: model.trailing, selected: model.selected)
+    list?.touch?.update()
+    list?.show(model.rows, trailing: model.trailing, selected: model.selected, glyph: list?.touch?.glyph)
     needsLayout = true
   }
 
@@ -177,7 +189,8 @@ final class SuggestionsOverlay: NSView {
 /// `CredentialsListView` / `AutofillListView`: 300 pt, 8 pt in, on the panel glass filled with the accent (dark), r14;
 /// the rows scroll (at most 200 pt), then a divider and the last row 6 pt apart. A row: its icon (13 pt in a 16 pt box,
 /// primary at 80 %), 7 pt, its title (medium) over its subtitle (subheadline, secondary) 2 pt apart, ⏎ on the highlighted
-/// one, which sits on the ultra-dark surface (r6); 10 × 12 pt in. The ink is light on a dark accent and dark on a light
+/// one (or, where a touch picks it, the Touch ID glyph in ⏎'s place: `ListTouchID`), which sits on the ultra-dark surface
+/// (r6); 10 × 12 pt in. The ink is light on a dark accent and dark on a light
 /// one (the glass is nearly opaque). Hovering highlights; a click chooses.
 @MainActor
 final class SuggestionList: NSView {
@@ -195,6 +208,8 @@ final class SuggestionList: NSView {
   var choose: ((Int) -> Void)?
   var hover: ((Int) -> Void)?
   var keepAlive: (() -> Void)?
+  /// Touch ID on the highlighted row (`ListTouchID`); nil where the list has none.
+  var touch: ListTouchID?
   private let glass: PanelGlass
   /// Flipped, as the list: its frames (the rows' scroll at the top, the divider and the last row under them) are laid out
   /// top-down. A plain view would put the import row at the top and the logins under it, so a click on the first row
@@ -269,7 +284,8 @@ final class SuggestionList: NSView {
     return accent.preferredColorScheme(for: dark) == .dark ? dark : NSAppearance(named: .aqua)!
   }
 
-  func show(_ rows: [Row], trailing: Row?, selected: Int) {
+  /// `glyph`: the Touch ID glyph the highlighted row shows in ⏎'s place (a touch picks it); nil: ⏎.
+  func show(_ rows: [Row], trailing: Row?, selected: Int, glyph: TouchIDGlyph? = nil) {
     let scrollTo = selected != self.selected
     // The keys (or the page) moved the selection: the pointer takes it again once it moves, at its next row.
     if scrollTo, selected != rowHover.current {
@@ -288,7 +304,7 @@ final class SuggestionList: NSView {
       rowViews.append(view)
     }
     while rowViews.count > rows.count { rowViews.removeLast().removeFromSuperview() }
-    for (index, row) in rows.enumerated() { rowViews[index].show(row, selected: index == selected) }
+    for (index, row) in rows.enumerated() { rowViews[index].show(row, selected: index == selected, glyph: index == selected ? glyph : nil) }
     if let trailing {
       if trailingView == nil {
         let view = RowView(app: app)
@@ -350,6 +366,26 @@ final class SuggestionList: NSView {
     }
   }
 
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    super.viewWillMove(toWindow: newWindow)
+    touch?.hostWillMove(toWindow: newWindow)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    touch?.hostDidMoveToWindow()
+  }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    touch?.hostDidHide()
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    touch?.hostDidUnhide()
+  }
+
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
@@ -381,8 +417,12 @@ final class SuggestionList: NSView {
     private let title = wrappingLabel("", size: 13, weight: .medium, lines: 1)
     private let subtitle = wrappingLabel("", size: 11, color: .secondaryLabelColor, lines: 1)
     private var caps: [CALayer] = []
+    /// ⏎ is drawn on the row (the specs check the slot is never empty).
+    var showsReturnKey: Bool { !caps.isEmpty }
     private var row: Row?
     private var picked = false
+    /// The Touch ID glyph, in ⏎'s place on the highlighted row.
+    private var glyph: TouchIDGlyph?
     private var tracking: NSTrackingArea?
 
     init(app: AppState) {
@@ -414,8 +454,14 @@ final class SuggestionList: NSView {
 
     override var isFlipped: Bool { true }
 
-    func show(_ row: Row, selected: Bool) {
-      guard row != self.row || selected != picked else { return }
+    func show(_ row: Row, selected: Bool, glyph: TouchIDGlyph? = nil) {
+      guard row != self.row || selected != picked || glyph !== self.glyph else { return }
+      if glyph !== self.glyph {
+        // Moved to another row (or replaced): only this row's own copy goes.
+        if self.glyph?.superview === self { self.glyph?.removeFromSuperview() }
+        self.glyph = glyph
+        if let glyph, glyph.superview !== self { addSubview(glyph) }
+      }
       self.row = row
       picked = selected
       title.stringValue = row.title
@@ -443,7 +489,16 @@ final class SuggestionList: NSView {
       for cap in caps { cap.removeFromSuperlayer() }
       caps = []
       var right = bounds.width - 12
-      if picked, let host = layer, let drawn = Keycap.image("return", highlighted: true, size: 20, style: .text,
+      if picked, let glyph {
+        // A touch picks this row: the glyph in ⏎'s place (⏎ still picks it), 10 pt above and below it as in the cards'
+        // strip, and clear of the words. Before macOS has drawn it once, nothing of it shows: ⏎ is drawn there meanwhile.
+        let frame = CGRect(x: right - ListTouchID.glyphSize, y: ((bounds.height - ListTouchID.glyphSize) / 2).rounded(),
+                           width: ListTouchID.glyphSize, height: ListTouchID.glyphSize)
+        if glyph.frame != frame { glyph.frame = frame }
+      }
+      if picked, let glyph, !glyph.showsNothing {
+        right -= ListTouchID.glyphSize + ListTouchID.glyphGap
+      } else if picked, let host = layer, let drawn = Keycap.image("return", highlighted: true, size: 20, style: .text,
                                                                 // `.text` caps take no theme colour (no palette read here).
                                                                 colors: PaletteColors(), appearance: appearance, scale: scale) {
         right -= drawn.layout.width

@@ -140,7 +140,13 @@ use. No per-item biometric access control either: that makes items this-device-o
   `PasskeyService.recentStatus`).
 - **Autofill:** Dew's list under the sign-in field (`FieldSuggestions`): the
   page's passkeys first ("octocat · Passkey for github.com"), then "Use a phone or security key", then the logins. A
-  pick: Touch ID in Dew's card (above), and the page signs in. Only Dew's and Apple Passwords' passkeys are listed. Known limit: a password
+  pick: Touch ID in Dew's card (above), and the page signs in. On a Mac where Touch ID can answer in Dew's view, the
+  highlighted passkey of Dew's shows the Touch ID glyph in ⏎'s place (`ListTouchID`), and a touch signs in with it, no
+  card: the touch is kept for that one sign-in (`PasskeyPreApprovals`), as a card's first step is, and the store takes
+  it as the person verified. The list's controller picks only the row the wait was armed for, while it is still the
+  highlighted one (`ListTouchPicking`). A login, one-time code or card picked there with ⏎ or a click asks for Touch ID
+  in Dew's card over the page the same way (`FillAsk`), not macOS's prompt. Only Dew's and Apple Passwords' passkeys
+  are listed. Known limit: a password
   manager extension that answers passkeys itself (1Password, Bitwarden) replaces the page's `navigator.credentials`,
   so it takes the site's request, autofill and button alike, before Chromium (and Dew's store) sees it.
 - **Settings › Passwords:** a "Passkeys" section under the logins (same search; read once per change and at each

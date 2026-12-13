@@ -39,14 +39,23 @@ extension PasswordsSystem {
       return
     }
     let offers = passkeys.filter { $0.source == .dew || $0.source == .icloud }.map {
-      PasswordsController.PasskeyOffer(credentialID: $0.credentialID, rpID: $0.rpID, userName: $0.userName, displayName: $0.displayName)
+      PasswordsController.PasskeyOffer(credentialID: $0.credentialID, rpID: $0.rpID, userName: $0.userName, displayName: $0.displayName,
+                                       inDew: $0.source == .dew)
     }
     controller.setPasskeyRequest(tabID: tabID, passkeys: offers, otherDevice: otherDevice)
   }
 
-  /// A passkey picked in the list: the page's request goes on with it, and Dew's store asks for Touch ID.
-  func usePasskey(_ passkey: PasswordsController.PasskeyOffer, tabID: UUID) {
-    guard browserForTab(tabID)?.selectPasskey(credentialID: passkey.credentialID) == true else {
+  /// A passkey picked in the list: the page's request goes on with it, and Dew's store asks for Touch ID. `proof`: a
+  /// touch on this passkey in the list was the yes, kept for that one sign-in (`PasskeyPreApprovals`), so the store
+  /// takes it without a card.
+  func usePasskey(_ passkey: PasswordsController.PasskeyOffer, tabID: UUID, proof: TouchProof? = nil) {
+    let browser = browserForTab(tabID)
+    var approval: UUID?
+    if let browser, passkey.inDew, proof?.take() == true {
+      approval = passkeyCards.approveFromList(rpID: passkey.rpID, browser: browser.id, account: passkey.userName)
+    }
+    guard browser?.selectPasskey(credentialID: passkey.credentialID) == true else {
+      if let approval { passkeyCards.approvals.drop(owner: approval) }
       context.showToast(ToastRequest(title: "Couldn't sign in with the passkey", subtitle: "Reload the page and try again.",
                                      icon: "person.badge.key.fill", sentiment: .negative))
       return
@@ -120,10 +129,16 @@ struct CardPasskeyVerifier: PasskeyVerifying {
   func verify(reason: String) async -> Bool { await sheet.verify(reason: reason) }
 
   func verify(_ verification: PasskeyVerification) async -> Bool {
-    // The card's first step was touched for exactly this request (page, site, kind, account): that touch is the yes.
-    if let card = cards.takeApproval(verification) {
+    // The card's first step, or the list's row, was touched for exactly this request (page, site, kind, account): that
+    // touch is the yes.
+    switch cards.takeApproval(verification) {
+    case .card(let card):
       card.approvalTaken()
       return true
+    case .list:
+      return true
+    case nil:
+      break
     }
     guard let card = cards.take(verification) else {
       if let asked = await cards.askInOwnCard(verification, sheet: sheet) { return asked }
@@ -151,9 +166,13 @@ final class PasskeyCardHandOffs {
     var asked = false
   }
   private var entries: [Entry] = []
-  /// First-step touches, each for one request (`PasskeyPreApprovals`), by the card that took it.
+  /// First-step touches, each for one request (`PasskeyPreApprovals`), by the card that took it, or the list's.
   let approvals = PasskeyPreApprovals()
   private var approvers: [UUID: Weak] = [:]
+  /// Touches on a passkey in the list under a field (`approveFromList`): no card goes with them.
+  private var listApprovals: Set<UUID> = []
+  /// Whose touch answered the store's question (`takeApproval`).
+  enum Approver { case card(PasskeyModal), list }
   private final class Weak { weak var card: PasskeyModal?; init(_ card: PasskeyModal) { self.card = card } }
   /// How long after the yes the store's question may come.
   static let window: TimeInterval = 15
@@ -192,14 +211,27 @@ final class PasskeyCardHandOffs {
     approvals.approve(rpID: rpID, browser: browser, isCreate: isCreate, account: account, owner: card.token)
   }
 
-  /// The card whose first-step touch answers this question, once (nil: none matches, or its card went). From then on
-  /// the store's answer to that page is the card's.
-  func takeApproval(_ verification: PasskeyVerification) -> PasskeyModal? {
+  /// A touch on a passkey of Dew's in the list under a field, for that page's sign-in with `account` on `rpID`: the store's
+  /// question for it takes the touch as its yes, once, within `PasskeyPreApprovals.lifetime`. Its owner, to drop it.
+  @discardableResult
+  func approveFromList(rpID: String, browser: BrowserID, account: String) -> UUID {
+    let owner = UUID()
+    // Earlier ones the store never took (expired, dropped) go.
+    listApprovals = listApprovals.filter { approvals.holds(owner: $0) }
+    listApprovals.insert(owner)
+    approvals.approve(rpID: rpID, browser: browser, isCreate: false, account: account, owner: owner)
+    return owner
+  }
+
+  /// The touch that answers this question, once (nil: none matches, or its card went): a card's first step, from then on
+  /// the card the store's answer to that page shows in, or the list's.
+  func takeApproval(_ verification: PasskeyVerification) -> Approver? {
     guard let owner = approvals.take(verification) else { return nil }
+    if listApprovals.remove(owner) != nil { return .list }
     guard let card = approvers.removeValue(forKey: owner)?.card, let browser = verification.browser else { return nil }
     entries.append(Entry(card: card, rpID: verification.rpID, browser: browser, isCreate: verification.isCreate, at: Date(),
                          asked: true))
-    return card
+    return .card(card)
   }
 
   func add(_ card: PasskeyModal, rpID: String, browser: BrowserID, isCreate: Bool) {

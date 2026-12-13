@@ -181,7 +181,7 @@ extension DewCommands {
     // Picking a device gives the page's site the device.
     case .deviceChooser: origin = nil
     // Cancelling a site's passkey request acts on the page it's over.
-    case .passkey: origin = nil
+    case .passkey, .fillAsk: origin = nil
     case .confirmation, .popup, .whatsNew: return
     case .agentPermission, .agentSwitch, .agentFiles: throw agentQuestionIsOpen()
     case .setupPreview: throw setupPreviewIsOpen()

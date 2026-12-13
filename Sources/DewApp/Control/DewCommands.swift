@@ -1057,6 +1057,7 @@ extension DewCommands {
     case .passkey(let r):
       let s = r.state
       return "\(s.rpID.isEmpty ? "a page" : s.rpID) asks \(s.isCreate ? "to create a passkey" : "for a passkey") (\(s.step.rawValue)); only the person can go on, dew dialog dismiss cancels it"
+    case .fillAsk(let r): return "\(r.title): only the person can go on (Touch ID), dew dialog dismiss cancels it"
     case .fileAccess(let r): return "\(r.origin?.host ?? "a page") asks about files (\(r.kind.rawValue)): \(r.files.map(\.name).joined(separator: ", "))"
     case .popup(let b, _): return "popup \(b.state.url?.host ?? "")"
     case .whatsNew: return "What's new"
@@ -1955,6 +1956,10 @@ extension DewCommands {
           throw Failure("a passkey is the person's: they go on in Dew with their phone or security key (dew dialog dismiss cancels it)",
                         code: DewPermissionPrompts.personOnlyCode)
         }
+        if case .fillAsk = top {
+          throw Failure("a fill is the person's: they answer it in Dew with Touch ID (dew dialog dismiss cancels it)",
+                        code: DewPermissionPrompts.personOnlyCode)
+        }
         throw Failure(DewPermissionPrompts.personOnlyMessage(wants: wants, tab: asker), code: DewPermissionPrompts.personOnlyCode)
       case .ask: return try await askAboutPrompt(asked, wants: wants, args)
       case .deny where verb == "button":
@@ -1995,8 +2000,8 @@ extension DewCommands {
         guard let main = request.buttons.first(where: { $0.style == .main }) ?? request.buttons.first else { break }
         main.action()
       // A permission (a device chooser and a file question included) never gets here (`personOnly`).
-      case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch, .agentFiles,
-           .setupPreview:
+      case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey, .fillAsk, .httpAuth, .popup, .whatsNew, .agentPermission,
+           .agentSwitch, .agentFiles, .setupPreview:
         modals.present(top, for: asked.tabID)
         throw Failure("answer this one in the app (or dew dialog dismiss)")
       }
