@@ -50,6 +50,17 @@ final class ScriptedTouchIDAuthenticator: PasswordsAuthenticating {
     current?.liveLayer?.add(shake, forKey: DewShake.key)
   }
 
+  /// The card's Touch ID strip in `window` is the single "Use Password" row (Touch ID gave up): no glyph in it at all.
+  static func showsPasswordRow(in window: NSWindow?) -> Bool {
+    func find(_ view: NSView) -> TouchIDCardPart? {
+      if let part = view as? TouchIDCardPart, !part.isHiddenOrHasHiddenAncestor { return part }
+      return view.subviews.lazy.compactMap(find).first
+    }
+    func glyphs(_ view: NSView) -> Int { (view is TouchIDGlyph ? 1 : 0) + view.subviews.map(glyphs).reduce(0, +) }
+    guard let part = window?.contentView.flatMap(find) else { return false }
+    return part.gaveUp && glyphs(part) == 0
+  }
+
   /// A touch on the waiting glyph: false is Touch ID giving up (too many unknown fingers).
   func touch(recognised: Bool) {
     if let current, let mismatch = current.sizeMismatch() { sizeMismatches.append(mismatch) }

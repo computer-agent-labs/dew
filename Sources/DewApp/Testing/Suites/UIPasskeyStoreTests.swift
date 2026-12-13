@@ -278,13 +278,19 @@ extension UISuites {
         try await ctx.waitUntil("Signed in, then the card goes", timeout: 5) { app.cards.top == nil }
       }
 
-      try await ctx.step("a failed touch on the first step: the sheet asks at once; its no cancels the request") {
+      try await ctx.step("a failed touch on the first step: the strip becomes Use Password, no glyph, nothing opens; picked, the sheet asks; its no cancels the request") {
         touchID.passwordAnswer = false
         let request = try await present(save)
         try await firstStepWaits(6)
         touchID.touch(recognised: false)
+        try await ctx.waitUntil("the Use Password row", timeout: 5) { ScriptedTouchIDAuthenticator.showsPasswordRow(in: w) }
+        await ctx.sleep(0.6)
+        ctx.expectEqual(touchID.sheetReasons.count, 7, "nothing opens by itself")
+        ctx.expect(request.actions.isEmpty, "nothing answered yet")
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "passkey-store-card-gave-up", always: true)
+        try await press("modal.passkey.usePassword")
         try await ctx.waitUntil("the request canceled", timeout: 5) { request.actions == [.cancel] }
-        ctx.expectEqual(touchID.sheetReasons.count, 8, "the sheet asked at once")
+        ctx.expectEqual(touchID.sheetReasons.count, 8, "the sheet asked once, picked")
         try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
         ctx.expect(passwords.passkeyCards.approvals.isEmpty, "nothing approved")
         touchID.passwordAnswer = true
@@ -300,7 +306,7 @@ extension UISuites {
         ctx.expect(passwords.passkeyCards.approvals.isEmpty, "nothing approved")
       }
 
-      try await ctx.step("a pick among several of Dew's passkeys: the card asks when the store does; Touch ID gone by then asks with the sheet at once") {
+      try await ctx.step("a pick among several of Dew's passkeys: the card asks when the store does; Touch ID gone by then leaves the Use Password row, and picked, the sheet asks") {
         let request = try await present(signInList)
         ctx.expect(!shown("modal.passkey.touchID"), "no glyph on the list")
         try await press("modal.passkey.mechanism.0")
@@ -317,9 +323,14 @@ extension UISuites {
         try await press("modal.passkey.mechanism.0")
         try await ctx.waitUntil("the card's Touch ID step", timeout: 3) { shown("modal.passkey.step.touchID") }
         touchID.available = false
-        let gone = await store(again, create: false).value
+        let asking = store(again, create: false)
+        try await ctx.waitUntil("the Use Password row", timeout: 5) { ScriptedTouchIDAuthenticator.showsPasswordRow(in: w) }
+        await ctx.sleep(0.4)
+        ctx.expectEqual(touchID.sheetReasons.count, 8, "nothing opens by itself")
+        try await press("modal.passkey.usePassword")
+        let gone = await asking.value
         ctx.expect(gone, "the sheet's yes")
-        ctx.expectEqual(touchID.sheetReasons.count, 9, "the sheet asked at once")
+        ctx.expectEqual(touchID.sheetReasons.count, 9, "the sheet asked once, picked")
         passwords.passkeyCards.answered(rpID: site, browser: browser, status: .ok)
         try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
       }

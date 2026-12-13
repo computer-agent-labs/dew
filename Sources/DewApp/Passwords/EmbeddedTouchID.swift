@@ -528,25 +528,50 @@ final class TouchIDCardPart: NSView, CornerPart {
   private let belowFont: NSFont
   private var link: ModalTextButton { placement == .below ? belowLink : trailingLink }
   private let id: String
+  /// The trailing way's words ("Use Password"): the whole strip's once Touch ID gave up.
+  private let passwordWords: String
   /// What the touch does ("Save with Touch ID").
   var title: String {
-    get { label.stringValue }
+    get { touchTitle }
     set {
-      label.stringValue = newValue
+      touchTitle = newValue
+      if !gaveUp { label.stringValue = newValue }
       showPlacement(placement(width: bounds.width))
       needsLayout = true
     }
   }
+  private var touchTitle: String
+  /// Touch ID gave up while it asked (too many unknown fingers, locked out): the strip is a single "Use Password" row,
+  /// no glyph and no "with Touch ID", the card's default (⏎ or a click opens macOS's prompt). Nothing opens by itself.
+  private(set) var gaveUp = false {
+    didSet { if gaveUp != oldValue { showGivenUp() } }
+  }
+  /// ⏎ beside "Use Password" once Touch ID gave up, drawn as a card button's key (Cancel's esc: `PromptCard`'s caps).
+  private let returnKey = StillLayer()
+  private let keyMonitor = Monitor()
+  /// The row under the pointer, or held down (a card button's hover and press, design rule K2).
+  private var hovering = false
+  private var pressed = false
+  /// The row's hover tint over the well.
+  private let hoverTint = CALayer()
+
+  /// The key monitor's token, removed when it changes and in `deinit` (the strip going with its card).
+  private final class Monitor {
+    var token: Any? { didSet { if let oldValue { NSEvent.removeMonitor(oldValue) } } }
+    deinit { if let token { NSEvent.removeMonitor(token) } }
+  }
   private lazy var wait: TouchIDWait = {
     let wait = TouchIDWait(host: self, controlSize: .small)
-    wait.authenticator = { [weak self] in self?.continuation == nil ? nil : self?.authenticator }
+    // None once Touch ID gave up in this ask: the strip shown again (another tab and back) waits for nothing under the row.
+    wait.authenticator = { [weak self] in self?.continuation == nil || self?.gaveUp == true ? nil : self?.authenticator }
     wait.reason = { [weak self] in self?.reason ?? "" }
     wait.onRecognised = { [weak self] in self?.finish(true) }
-    wait.onGaveUp = { [weak self] in self?.askWithSheet() }
+    // After the last finger's shake (`TouchIDWait`'s hold): the password row, which asks only when the person picks it.
+    wait.onGaveUp = { [weak self] in self?.giveUp() }
     wait.onChange = { [weak self] in self?.showGlyph() }
-    // Touch ID can't answer now (a Touch ID keyboard unplugged, locked out): the sheet at once.
+    // Touch ID can't answer now (a Touch ID keyboard unplugged, locked out): the password row.
     wait.onArmed = { [weak self] armed in
-      if armed == .unavailable, self?.continuation != nil { self?.askWithSheet() }
+      if armed == .unavailable, self?.continuation != nil { self?.giveUp() }
     }
     return wait
   }()
@@ -573,6 +598,8 @@ final class TouchIDCardPart: NSView, CornerPart {
   init(app: AppState, id: String, title: String, password: String = "Use Password", below: String = "Or use password",
        placement: PasswordPlacement = .trailing) {
     self.id = id
+    passwordWords = password
+    touchTitle = title
     preferred = placement
     self.placement = placement
     well = AgentInsetCardWell(app: app)
@@ -595,6 +622,12 @@ final class TouchIDCardPart: NSView, CornerPart {
     }
     trailingLink.isHidden = placement == .below
     belowLink.isHidden = placement != .below
+    wantsLayer = true
+    hoverTint.cornerRadius = AgentInsetCardWell.cornerRadius
+    hoverTint.isHidden = true
+    returnKey.isHidden = true
+    layer?.addSublayer(hoverTint)
+    layer?.addSublayer(returnKey)
     ViewAnchors.tag(link, "\(id).usePassword")
     ViewAnchors.tag(self, "\(id).touchID")
     showLink()
@@ -626,12 +659,137 @@ final class TouchIDCardPart: NSView, CornerPart {
   /// Shows `placement`'s password way (its link takes the anchor).
   private func showPlacement(_ new: PasswordPlacement) {
     guard new != placement else { return }
-    ViewAnchors.untag(link, id: "\(id).usePassword")
+    if !gaveUp { ViewAnchors.untag(link, id: "\(id).usePassword") }
     placement = new
-    trailingLink.isHidden = new == .below
-    belowLink.isHidden = new != .below
-    ViewAnchors.tag(link, "\(id).usePassword")
+    trailingLink.isHidden = gaveUp || new == .below
+    belowLink.isHidden = gaveUp || new != .below
+    if !gaveUp { ViewAnchors.tag(link, "\(id).usePassword") }
     showLink()
+  }
+
+  /// Touch ID gave up while the card asks: the password row (after its last shake), unless the sheet is up already.
+  private func giveUp() {
+    guard continuation != nil, !sheetShows else { return }
+    gaveUp = true
+  }
+
+  /// The strip as the "Use Password" row, or back to Touch ID (a new ask): the row takes the password way's anchor.
+  private func showGivenUp() {
+    ViewAnchors.untag(link, id: "\(id).usePassword")
+    ViewAnchors.untag(self, id: "\(id).usePassword")
+    label.stringValue = gaveUp ? passwordWords : touchTitle
+    trailingLink.isHidden = gaveUp || placement == .below
+    belowLink.isHidden = gaveUp || placement != .below
+    returnKey.isHidden = !gaveUp
+    if !gaveUp { hovering = false; pressed = false }
+    ViewAnchors.tag(gaveUp ? self : link, "\(id).usePassword")
+    // VoiceOver: the row is one button, its words its label (the words and the key not read again), while it asks.
+    label.setAccessibilityElement(!gaveUp)
+    showAsButton()
+    watchReturn()
+    showGlyph()
+    showLink()
+    drawKey()
+  }
+
+  /// The row is a button only while its question is open.
+  private func showAsButton() {
+    let button = gaveUp && continuation != nil
+    setAccessibilityElement(button)
+    setAccessibilityRole(button ? .button : nil)
+    setAccessibilityLabel(button ? passwordWords : nil)
+  }
+
+  /// ⏎ in the label's ink at half strength, full while hovered, as a card button draws its key; the hover tint.
+  private func drawKey() {
+    guard gaveUp else { hoverTint.isHidden = true; return }
+    let ink = NSColor.labelColor.withAlphaComponent(hovering ? 1 : 0.5)
+    let scale = window?.backingScaleFactor ?? 2
+    if let image = SymbolImages.image(Keycap.symbol("return"), pointSize: 13, weight: .bold, color: ink,
+                                      appearance: effectiveAppearance, scale: scale) {
+      image.apply(to: returnKey)
+      returnKey.bounds.size = image.size
+    }
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      hoverTint.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
+    }
+    hoverTint.isHidden = !(hovering && continuation != nil && !sheetShows)
+    needsLayout = true
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    drawKey()
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    trackingAreas.forEach(removeTrackingArea)
+    // Pointer action: none — the hover look
+    addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+  }
+
+  // Pointer action: none — the hover look
+  override func mouseEntered(with event: NSEvent) {
+    hovering = gaveUp
+    drawKey()
+  }
+
+  // Pointer action: none — the hover look
+  override func mouseExited(with event: NSEvent) {
+    hovering = false
+    drawKey()
+  }
+
+  /// Pressed in: a card button's press (it goes down a little), the sheet on the release inside.
+  private func setPressed(_ on: Bool) {
+    guard pressed != on, let layer else { return }
+    pressed = on
+    let scale: CGFloat = on ? 0.98 : 1
+    let transform = PeekSpring.transform(scale: CGSize(width: scale, height: scale), of: layer, size: bounds.size)
+    LayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: transform),
+                        animation: AnimationPolicy.app(on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)))
+  }
+
+  /// ⏎ picks the "Use Password" row while it shows and the card takes the keys, never while the person types in a field
+  /// of Dew's (Dew Agent's message field beside its card).
+  private func watchReturn() {
+    keyMonitor.token = nil
+    guard gaveUp, window != nil else { return }
+    keyMonitor.token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, let window = self.window, event.window === window, event.keyCode == 36 || event.keyCode == 76,
+            event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+            self.gaveUp, self.continuation != nil, !self.sheetShows, !self.isHiddenOrHasHiddenAncestor else { return event }
+      if PageCardsLayerView.containing(self) != nil {
+        // A page's card: only the one that takes the keys, never while a field of Dew's has them.
+        guard PageCardsLayerView.takesKeys(self) else { return event }
+        if let editor = window.firstResponder as? NSTextView, editor.isEditable { return event }
+      } else if AgentAskCard.personIsTyping(in: window) {
+        // Dew Agent's card beside the pages: a key typed in a page or a field is the person's there.
+        return event
+      }
+      self.askWithSheet()
+      return nil
+    }
+  }
+
+  // Pointer action: none — a button (the Use Password row)
+  override func mouseDown(with event: NSEvent) {
+    guard gaveUp, continuation != nil, !sheetShows else { return super.mouseDown(with: event) }
+    setPressed(true)
+  }
+
+  // Pointer action: none — a button (the Use Password row)
+  override func mouseUp(with event: NSEvent) {
+    guard pressed else { return super.mouseUp(with: event) }
+    setPressed(false)
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { askWithSheet() }
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    guard gaveUp, continuation != nil else { return false }
+    askWithSheet()
+    return true
   }
   override var fittingSize: NSSize { NSSize(width: 240, height: height) }
 
@@ -662,6 +820,7 @@ final class TouchIDCardPart: NSView, CornerPart {
     self.sheet = sheet
     self.reason = reason
     asks += 1
+    gaveUp = false
     return await withCheckedContinuation { continuation in
       self.continuation = continuation
       showLink()
@@ -715,12 +874,25 @@ final class TouchIDCardPart: NSView, CornerPart {
     showLink()
   }
 
-  /// The password way: full ink while the card asks, dimmed outside an ask or while the sheet shows.
+  /// The password way: full ink while the card asks, dimmed outside an ask or while the sheet shows (the row too).
   private func showLink() {
-    for way in [trailingLink, belowLink] { way.alphaValue = continuation != nil && !sheetShows ? 1 : 0.5 }
+    let live: CGFloat = continuation != nil && !sheetShows ? 1 : 0.5
+    for way in [trailingLink, belowLink] { way.alphaValue = live }
+    guard gaveUp else { label.alphaValue = 1; return }
+    label.alphaValue = live
+    returnKey.opacity = Float(live)
+    showAsButton()
+    drawKey()
   }
 
   private func showGlyph() {
+    // No glyph once Touch ID gave up: neither macOS's nor Dew's picture of it.
+    guard !gaveUp else {
+      shown?.removeFromSuperview()
+      shown = nil
+      needsLayout = true
+      return
+    }
     let glyph: NSView = wait.glyph ?? resting
     needsLayout = true
     guard glyph !== shown else { return }
@@ -737,6 +909,7 @@ final class TouchIDCardPart: NSView, CornerPart {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     wait.hostDidMoveToWindow()
+    watchReturn()
     onShown?(window != nil)
   }
 
@@ -758,9 +931,20 @@ final class TouchIDCardPart: NSView, CornerPart {
     // Only when it changes: the glyph is macOS's own view while it waits.
     let glyphFrame = CGRect(x: 12, y: ((bounds.height - g) / 2).rounded(), width: g, height: g)
     if shown?.frame != glyphFrame { shown?.frame = glyphFrame }
+    let t = ceil(label.intrinsicContentSize.height)
+    if gaveUp {
+      // The row: its words where the glyph was, ⏎ 15 pt in from the end (a card button's key).
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      hoverTint.frame = bounds
+      let k = returnKey.bounds.size
+      returnKey.frame = CGRect(x: bounds.width - 15 - k.width, y: ((bounds.height - k.height) / 2).rounded(), width: k.width, height: k.height)
+      CATransaction.commit()
+      label.frame = CGRect(x: 12, y: ((bounds.height - t) / 2).rounded(), width: max(0, returnKey.frame.minX - 8 - 12), height: t)
+      return
+    }
     let x = 12 + g + 10
     let l = link.fittingSize
-    let t = ceil(label.intrinsicContentSize.height)
     switch placement {
     case .trailing:
       link.frame = CGRect(x: bounds.width - 12 - l.width, y: ((bounds.height - l.height) / 2).rounded(), width: l.width, height: l.height)

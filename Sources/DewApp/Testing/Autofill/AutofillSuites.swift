@@ -995,7 +995,7 @@ final class AutofillSuites: E2ESuiteProvider {
       // ⏎ typed in the field (the app in front), as the person does: the list goes as Dew's card shows and stays gone, so
       // one Touch ID glyph waits, the card's. A finger Touch ID doesn't know shakes the glyph that waits: the list's
       // alone, then the card's; the one that makes Touch ID give up still shakes before the card moves on.
-      s.test("list touch: ⏎ typed on a highlighted login closes the list for good, the card's glyph alone waits, a wrong finger shakes the glyph that waits",
+      s.test("list touch: ⏎ typed on a highlighted login closes the list for good, the card's glyph alone waits, a wrong finger shakes the glyph that waits, Use Password once Touch ID gives up",
              timeout: 90, requires: web.union([.foreground])) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -1118,6 +1118,12 @@ final class AutofillSuites: E2ESuiteProvider {
           touchID.touch(recognised: false)
           await ctx.sleep(0.15)
           ctx.expect(wait.view.window != nil && shakes(wait.liveLayer), "the glyph stays through its shake")
+          // Then the strip is one "Use Password" row, no glyph; nothing opens until the person picks it (⏎).
+          try await ctx.waitUntil("the Use Password row", timeout: 5) { ScriptedTouchIDAuthenticator.showsPasswordRow(in: w) }
+          await ctx.sleep(0.6)
+          ctx.expectEqual(touchID.sheetReasons.count, sheets, "nothing opens by itself")
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "fill-card-gave-up", always: true)
+          await E2EInput.press(.returnKey, in: w)
           let filled = await ctx.poll(timeout: 10) {
             (try? await ctx.js(browser, "document.getElementById('u').value").string) == "e2e-ann"
           }
@@ -1262,6 +1268,33 @@ final class AutofillSuites: E2ESuiteProvider {
           await ctx.sleep(0.6)
           ctx.expectEqual(copied(), nil, "nothing copied")
           ctx.expectEqual(touchID.sheetReasons.count, sheets, "no prompt")
+        }
+
+        try await ctx.step("Touch ID gives up on a copy's card: the Use Password row; another page and back keeps it with no new wait; picked, macOS's prompt, its yes copies") {
+          NSPasteboard.general.clearContents()
+          let sheets = touchID.sheetReasons.count, started = touchID.started
+          try await pickTop(.viewCredentials(host: "", username: nil, action: .copy))
+          _ = try await cardWaits(after: started)
+          touchID.touch(recognised: false)
+          try await ctx.waitUntil("the Use Password row", timeout: 5) { ScriptedTouchIDAuthenticator.showsPasswordRow(in: w) }
+          let other = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+          ctx.onCleanup { await d.e2eCloseTab(id: other) }
+          try await ctx.waitUntil("the other page", timeout: 10) { ctx.isDisplayed(d, w, other) }
+          let waits = touchID.started
+          await d.e2eSelectTab(id: tabID)
+          try await ctx.waitUntil("back: the row still", timeout: 10) {
+            ctx.isDisplayed(d, w, tabID) && ScriptedTouchIDAuthenticator.showsPasswordRow(in: w)
+          }
+          await ctx.sleep(0.6)
+          ctx.expectEqual(touchID.started, waits, "no new wait under the row")
+          ctx.expect(touchID.current?.isWaiting != true, "nothing waiting")
+          ctx.expectEqual(touchID.sheetReasons.count, sheets, "nothing opened by itself")
+          let row = try await ctx.visibleControl("modal.fill.usePassword", in: w, "the Use Password row")
+          await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
+          try await ctx.waitUntil("copied after macOS's prompt", timeout: 5) { copied() == "e2e-pass-ann" }
+          ctx.expectEqual(touchID.sheetReasons.count, sheets + 1, "macOS's prompt, once")
+          try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
+          await d.e2eCloseTab(id: other)
         }
 
         try await ctx.step("the key button's list: a fill asks in Dew's card; Use Password asks with macOS's prompt, and its yes fills") {
