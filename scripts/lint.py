@@ -110,6 +110,11 @@
 24. No code for Apple silicon alone: an `#if arch(arm64)` or `#if !arch(x86_64)` (or `#elseif`) in a Swift file under
    Sources/ has an `#else`, or an `arch(x86_64)` branch, in its chain, so the Intel build has its own code there rather
    than none. `#if !arch(arm64)` is fine.
+25. Every accessibility element the app makes answers enabled. A plain `NSAccessibilityElement` answers AXEnabled false
+   unless told, and VoiceOver reads it "dimmed" (a drawn view that answers nothing has no AXEnabled at all, which it
+   reads as nothing). An `NSAccessibilityElement()` or `NSAccessibilityElement.element(…)` is kept in a name that calls
+   `<name>.setAccessibilityEnabled(` in the same block, and a subclass overrides `isAccessibilityEnabled()` or calls
+   `setAccessibilityEnabled(` in its body, as ViewRectElement does. The harness is skipped.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -623,6 +628,73 @@ def label_dots(rel, lines):
                               'that means "in progress" goes through `Text` '
                               "or a toast's title instead"))
                 break
+    return found
+
+
+# 25. Accessibility elements answer enabled.
+ELEMENT_MADE = re.compile(r"\bNSAccessibilityElement\s*(\(\s*\)|\.element\s*\()")
+ELEMENT_NAMED = re.compile(r"\b(?:let|var)\s+(\w+)\s*(?::[^=]*)?=\s*NSAccessibilityElement\s*(\(\s*\)|\.element\s*\()")
+ELEMENT_SUBCLASS = re.compile(r"\bclass\s+\w+\s*:\s*NSAccessibilityElement\b")
+ENABLED_ANSWER = re.compile(r"\bfunc\s+isAccessibilityEnabled\s*\(\s*\)|(?<![\w.])(?:self\.)?setAccessibilityEnabled\(")
+
+
+def unquoted(code):
+    """A code line with its string literals emptied."""
+    return re.sub(r'"(?:\\.|[^"\\])*"', '""', code)
+
+
+def block_from(codes, i):
+    """Lines i… up to the end of the block line i sits in: until the braces close below line i's own depth."""
+    depth, out = 0, []
+    for j in range(i, len(codes)):
+        out.append(codes[j])
+        for c in codes[j]:
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+        if depth < 0:
+            break
+    return out
+
+
+def body_from(codes, i):
+    """Lines i… to the close of the first brace opened from line i (a type's body)."""
+    depth, opened, out = 0, False, []
+    for j in range(i, len(codes)):
+        out.append(codes[j])
+        for c in codes[j]:
+            if c == "{":
+                depth += 1
+                opened = True
+            elif c == "}":
+                depth -= 1
+        if opened and depth <= 0:
+            break
+    return out
+
+
+def element_enabled(rel, lines):
+    """An NSAccessibilityElement made, or subclassed, with no answer for enabled."""
+    if "/Testing/" in "/" + rel:
+        return []
+    codes = [unquoted(code_of(line)) for line in lines]
+    found = []
+    for i, code in enumerate(codes):
+        if ELEMENT_SUBCLASS.search(code):
+            if not any(ENABLED_ANSWER.search(c) for c in body_from(codes, i)):
+                found.append((rel, i + 1, lines[i].strip(WHITESPACES), "an accessibility element with no answer for "
+                              "enabled reads \"dimmed\": override `isAccessibilityEnabled()` (or subclass ViewRectElement)"))
+            continue
+        if not ELEMENT_MADE.search(code):
+            continue
+        named = ELEMENT_NAMED.search(code)
+        rest = block_from(codes, i)
+        if named and any(re.search(r"\b" + re.escape(named.group(1)) + r"\s*\.\s*setAccessibilityEnabled\(", c) for c in rest):
+            continue
+        found.append((rel, i + 1, lines[i].strip(WHITESPACES), "an accessibility element with no answer for enabled "
+                      "reads \"dimmed\": keep it in a name and call `<name>.setAccessibilityEnabled(…)` in the same block "
+                      "(or use ViewRectElement)"))
     return found
 
 
@@ -1292,6 +1364,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
         findings += swiftui_imports(rel, lines)
         findings += float16(rel, lines)
         findings += arm64_only(rel, lines)
+        findings += element_enabled(rel, lines)
         findings += text_size(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n

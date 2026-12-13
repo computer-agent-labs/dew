@@ -636,12 +636,24 @@ final class SwatchRow: NSView {
     perform()
   }
 
+  /// A button per dot, made once: an assistive app reads an element after this hands it over, so one made per request
+  /// is gone by then (an assistive app found the dots with no role).
+  private lazy var dotElements: [NSAccessibilityElement] = items.map { item in
+    let element = NSAccessibilityElement()
+    element.setAccessibilityRole(.button)
+    element.setAccessibilityLabel(item.title)
+    element.setAccessibilityParent(self)
+    // An element answers AXEnabled false unless told: VoiceOver would read every dot "dimmed". Dimmed only when it
+    // can't be picked, as its dot is drawn.
+    element.setAccessibilityEnabled(item.enabled)
+    return element
+  }
+
   override func accessibilityChildren() -> [Any]? {
-    items.enumerated().map { k, item in
-      let element = NSAccessibilityElement.element(withRole: .button, frame: NSAccessibility.screenRect(fromView: self, rect: dotRect(k)),
-                                                   label: item.title, parent: self) as AnyObject
-      return element
+    for (k, element) in dotElements.enumerated() {
+      element.setAccessibilityFrame(NSAccessibility.screenRect(fromView: self, rect: dotRect(k)))
     }
+    return dotElements
   }
 }
 

@@ -2283,6 +2283,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: An assistive app asking late reads the column's pages (UISidebarAccessibilityTests.swift)
       addSidebarAccessibilityTests(s)
 
+      // MARK: A menu's color row reads its dots enabled, dimmed only when they can't be picked (UIMenuSwatchTests.swift)
+      addMenuSwatchTests(s)
+
       // MARK: Folders and dividers of Main pages (UISidebarFolderTests.swift)
       addSidebarFolderTests(s)
 

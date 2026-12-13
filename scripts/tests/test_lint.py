@@ -446,6 +446,40 @@ class LintTests(unittest.TestCase):
                      'rows.append(Settings.Row(title: "Looking for agents…"))', 'TextButton(title: waiting ? "Reading…" : "Send")'):
             with self.subTest(code=code):
                 self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [])
+    # 25. Accessibility elements answer enabled.
+
+    def test_an_element_with_no_enabled_answer_fails(self):
+        cases = {
+            # Made and kept, never told.
+            "let e = NSAccessibilityElement()\n  e.setAccessibilityRole(.button)\n  return e": 2,
+            # The factory, inline: nothing can tell it.
+            "return [NSAccessibilityElement.element(withRole: .button, frame: r, label: t, parent: self) as AnyObject]": 2,
+            # Another element told, not this one; or told only in another block.
+            "let e = NSAccessibilityElement()\n  other.setAccessibilityEnabled(true)": 2,
+        }
+        for body, line in cases.items():
+            with self.subTest(body=body):
+                found = self.findings("DewApp/A.swift", f"func f() -> Any {{\n  {body}\n}}\n")
+                self.assertEqual([n for n, _ in found], [line])
+        sub = "final class Dot: NSAccessibilityElement {\n  override func accessibilityRole() -> NSAccessibility.Role? { .button }\n}\n"
+        self.assertEqual([n for n, _ in self.findings("DewApp/A.swift", sub)], [1])
+
+    def test_an_element_that_answers_enabled_is_fine(self):
+        for text in (
+            "func f() -> Any {\n  let e = NSAccessibilityElement()\n  e.setAccessibilityEnabled(item.enabled)\n  return e\n}\n",
+            "func f() -> Any {\n  let e = NSAccessibilityElement.element(withRole: .button, frame: r, label: t, parent: self) as! NSAccessibilityElement\n"
+            "  e.setAccessibilityEnabled(true)\n  return e\n}\n",
+            "final class Dot: NSAccessibilityElement {\n  override func isAccessibilityEnabled() -> Bool { true }\n}\n",
+            "final class Dot: NSAccessibilityElement {\n  init(x: Int) {\n    super.init()\n    setAccessibilityEnabled(true)\n  }\n}\n",
+            # A subclass that answers, a type in a declaration, a comment or a string: nothing made here.
+            "func f() -> Any { ViewRectElement() }\n", "var e: NSAccessibilityElement?\n",
+            "// an NSAccessibilityElement() reads dimmed\n", 'let s = "NSAccessibilityElement()"\n',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.findings("DewApp/A.swift", text), [])
+        # The harness's own elements aren't read.
+        self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift", "func f() -> Any { NSAccessibilityElement() }\n"), [])
+
     # 15. Clear glass, site by site (MaxGlassClearGlassListTests' scanner cases).
 
     def glass(self, text):
