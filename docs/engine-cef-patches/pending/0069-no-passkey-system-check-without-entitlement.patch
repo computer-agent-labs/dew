@@ -1,0 +1,288 @@
+diff --git a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc b/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
+index 69e527b..1b6f8e1 100644
+--- a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
++++ b/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
+@@ -426,7 +426,9 @@ void ChromeAuthenticatorRequestDelegate::RegisterProfilePrefs(
+           // is stored in preferences, which aren't available at this time while
+           // we're still registering them. Thus we assume that they are not.
+           /*is_active_profile_authenticator_user=*/false,
+-          IsICloudKeychainConfiguredForPasskeys(),
++          // Dew (patch 0069): each profile is made during startup or while
++          // someone waits for it, so its pref default never waits for macOS.
++          IsICloudKeychainConfiguredForPasskeysWithoutWaiting(),
+           /*request_is_for_google_com=*/false, /*preference=*/std::nullopt));
+ #endif
+ }
+diff --git a/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h b/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h
+index db006f7..0c3f447 100644
+--- a/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h
++++ b/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h
+@@ -18,6 +18,11 @@ class NativeWindow;
+ // whether iCloud Drive is available as an approximation.
+ bool IsICloudKeychainConfiguredForPasskeys();
+ 
++// Dew (patch 0069): like `IsICloudKeychainConfiguredForPasskeys`, but never
++// waits for macOS: before its first answer is in, false. For the default of a
++// pref, which only an unset settings toggle shows.
++bool IsICloudKeychainConfiguredForPasskeysWithoutWaiting();
++
+ struct ScopedICloudKeychainOverride {
+   virtual ~ScopedICloudKeychainOverride() = 0;
+ };
+diff --git a/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm b/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm
+index c80404c..1afe402 100644
+--- a/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm
++++ b/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm
+@@ -18,19 +18,55 @@
+ static bool g_override = false;
+ static bool g_override_value = false;
+ 
+-bool IsICloudKeychainConfiguredForPasskeys() {
+-  if (g_override) {
+-    return g_override_value;
++namespace {
++
++bool ICloudKeychainConfiguredForPasskeys(bool wait) {
++  // Dew (patch 0069): without the browser passkey entitlement
++  // (com.apple.developer.web-browser.public-key-credential) there is no
++  // iCloud Keychain discovery and no system passkey sheet. The answer decides
++  // whether a create starts with that sheet or with this Mac's own
++  // authenticator (`ShouldCreateInICloudKeychain`), so without the sheet
++  // false is the right answer, and macOS needn't be asked. With the
++  // entitlement, `isDeviceConfiguredForPasskeys` (macOS 26.2+), a synchronous
++  // XPC round trip to AuthenticationServices' agent, is asked off the UI
++  // thread and its answer kept (`icloud_keychain_sys.mm`).
++  if (!device::fido::icloud_keychain::IsSupported()) {
++    return false;
+   }
+   if (base::FeatureList::IsEnabled(
+           device::kWebAuthnICloudKeychainUseDeviceConfiguredForPasskeys)) {
+     if (@available(macOS 26.2, *)) {
+-      return device::fido::icloud_keychain::IsConfiguredForPasskeys();
++      return wait ? device::fido::icloud_keychain::IsConfiguredForPasskeys()
++                  : device::fido::icloud_keychain::
++                        IsConfiguredForPasskeysWithoutWaiting();
+     }
+   }
+   return [NSFileManager defaultManager].ubiquityIdentityToken != nil;
+ }
+ 
++}  // namespace
++
++// Dew (patch 0069): the embedder can see that the process skips macOS's
++// question (above) when the system passkey sheet is off.
++extern "C" __attribute__((visibility("default"))) bool
++dew_system_passkey_check_gate_v1() {
++  return true;
++}
++
++bool IsICloudKeychainConfiguredForPasskeys() {
++  if (g_override) {
++    return g_override_value;
++  }
++  return ICloudKeychainConfiguredForPasskeys(/*wait=*/true);
++}
++
++bool IsICloudKeychainConfiguredForPasskeysWithoutWaiting() {
++  if (g_override) {
++    return g_override_value;
++  }
++  return ICloudKeychainConfiguredForPasskeys(/*wait=*/false);
++}
++
+ ScopedICloudKeychainOverride::~ScopedICloudKeychainOverride() = default;
+ 
+ struct Override : public ScopedICloudKeychainOverride {
+diff --git a/device/fido/mac/icloud_keychain.h b/device/fido/mac/icloud_keychain.h
+index 546f8ee..b543387 100644
+--- a/device/fido/mac/icloud_keychain.h
++++ b/device/fido/mac/icloud_keychain.h
+@@ -48,6 +48,13 @@ COMPONENT_EXPORT(DEVICE_FIDO)
+ API_AVAILABLE(macos(26.2))
+ bool IsConfiguredForPasskeys();
+ 
++// Dew (patch 0069): like `IsConfiguredForPasskeys`, but never asks macOS on the
++// calling thread. Before the first answer is in it returns false and starts
++// asking in the background.
++COMPONENT_EXPORT(DEVICE_FIDO)
++API_AVAILABLE(macos(26.2))
++bool IsConfiguredForPasskeysWithoutWaiting();
++
+ }  // namespace fido::icloud_keychain
+ }  // namespace device
+ 
+diff --git a/device/fido/mac/icloud_keychain_sys.mm b/device/fido/mac/icloud_keychain_sys.mm
+index a56ffda..51ebb9b 100644
+--- a/device/fido/mac/icloud_keychain_sys.mm
++++ b/device/fido/mac/icloud_keychain_sys.mm
+@@ -6,13 +6,22 @@
+ 
+ #import <AuthenticationServices/AuthenticationServices.h>
+ 
++#include <atomic>
++
++#include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/no_destructor.h"
+ #include "base/strings/sys_string_conversions.h"
++#include "base/synchronization/lock.h"
+ #include "base/task/sequenced_task_runner.h"
++#include "base/task/thread_pool.h"
++#include "base/task/thread_pool/thread_pool_instance.h"
++#include "base/time/time.h"
++#include "base/timer/elapsed_timer.h"
+ #include "components/device_event_log/device_event_log.h"
+ #include "device/fido/large_blob.h"
++#include "device/fido/mac/icloud_keychain.h"
+ #include "device/fido/mac/icloud_keychain_internals.h"
+ #include "device/fido/public/features.h"
+ 
+@@ -225,6 +234,110 @@ - (void)setRequest:(device::CtapGetAssertionRequest)request {
+   return [[ASAuthorizationWebBrowserPublicKeyCredentialManager alloc] init];
+ }
+ 
++// Dew (patch 0069): `isDeviceConfiguredForPasskeys` is a synchronous XPC
++// round trip to AuthenticationServices' agent: on a Mac set up for passkeys a
++// few ms back to back, but tens to over a hundred ms for a call after an idle
++// gap. Its callers run on the UI thread, so its answer is kept here and asked
++// for off it:
++// - `IsConfiguredForPasskeysWithoutWaiting` (each profile's pref registration,
++//   during startup) never asks on the calling thread: it starts the first ask
++//   as a BEST_EFFORT task, so startup does no more than post it.
++// - `IsConfiguredForPasskeys` (a WebAuthn request, IsUVPAA) returns the kept
++//   answer. Before there is one it waits for the ask under way, or asks itself
++//   if none has started yet, so a request never gets a wrong answer. The ask
++//   doesn't need the UI thread, so the wait can't deadlock.
++// - A use of an answer older than `kConfiguredMaxAge` asks again in the
++//   background: after the person turns iCloud Keychain on or off, only the next
++//   request can see the old answer.
++// One ask at a time: `ConfiguredAskLock` is held for each. At most one ask is
++// posted at a time, so a slow ask never ties up more than one BEST_EFFORT
++// worker.
++enum class Configured : int { kUnknown, kNo, kYes };
++std::atomic<int> g_configured{static_cast<int>(Configured::kUnknown)};
++std::atomic<int64_t> g_configured_at_us{0};
++std::atomic<bool> g_configured_ask_posted{false};
++constexpr base::TimeDelta kConfiguredMaxAge = base::Seconds(5);
++
++base::Lock& ConfiguredAskLock() {
++  static base::NoDestructor<base::Lock> lock;
++  return *lock;
++}
++
++bool ConfiguredAnswerIsFresh() {
++  return g_configured.load() != static_cast<int>(Configured::kUnknown) &&
++         base::TimeTicks::Now() -
++                 (base::TimeTicks() +
++                  base::Microseconds(g_configured_at_us.load())) <
++             kConfiguredMaxAge;
++}
++
++API_AVAILABLE(macos(26.2))
++bool AskIfConfiguredForPasskeys() {
++  ConfiguredAskLock().AssertAcquired();
++  const base::ElapsedTimer timer;
++  const bool configured = [ASAuthorizationWebBrowserPublicKeyCredentialManager
++      isDeviceConfiguredForPasskeys];
++  const Configured answer = configured ? Configured::kYes : Configured::kNo;
++  g_configured_at_us.store(
++      (base::TimeTicks::Now() - base::TimeTicks()).InMicroseconds());
++  const int before = g_configured.exchange(static_cast<int>(answer));
++  if (before != static_cast<int>(answer)) {
++    FIDO_LOG(EVENT) << "iCloud Keychain " << (configured ? "is" : "isn't")
++                    << " set up for passkeys (asked in "
++                    << timer.Elapsed().InMilliseconds() << " ms)";
++  }
++  return configured;
++}
++
++API_AVAILABLE(macos(26.2))
++void AskIfConfiguredForPasskeysUnlessFresh() {
++  {
++    base::AutoLock lock(ConfiguredAskLock());
++    // A request may have asked while this task waited to run.
++    if (!ConfiguredAnswerIsFresh()) {
++      AskIfConfiguredForPasskeys();
++    }
++  }
++  // Only now: until the ask is done, a stale answer posts no second task.
++  g_configured_ask_posted.store(false);
++}
++
++API_AVAILABLE(macos(26.2))
++void AskIfConfiguredForPasskeysInTheBackground() {
++  if (!base::ThreadPoolInstance::Get() ||
++      g_configured_ask_posted.exchange(true)) {
++    return;
++  }
++  if (!base::ThreadPool::PostTask(
++          FROM_HERE,
++          {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
++           base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
++          base::BindOnce(&AskIfConfiguredForPasskeysUnlessFresh))) {
++    g_configured_ask_posted.store(false);
++  }
++}
++
++API_AVAILABLE(macos(26.2))
++bool KeptAnswerIfConfiguredForPasskeys(bool wait) {
++  const int known = g_configured.load();
++  if (known == static_cast<int>(Configured::kUnknown)) {
++    if (!wait) {
++      AskIfConfiguredForPasskeysInTheBackground();
++      return false;
++    }
++    base::AutoLock lock(ConfiguredAskLock());
++    const int now_known = g_configured.load();
++    if (now_known != static_cast<int>(Configured::kUnknown)) {
++      return now_known == static_cast<int>(Configured::kYes);
++    }
++    return AskIfConfiguredForPasskeys();
++  }
++  if (!ConfiguredAnswerIsFresh()) {
++    AskIfConfiguredForPasskeysInTheBackground();
++  }
++  return known == static_cast<int>(Configured::kYes);
++}
++
+ bool ProcessHasEntitlement() {
+   base::apple::ScopedCFTypeRef<SecTaskRef> task(SecTaskCreateFromSelf(nullptr));
+   if (!task) {
+@@ -270,8 +383,8 @@ bool IsAvailable() const override {
+ 
+   API_AVAILABLE(macos(26.2))
+   bool IsConfiguredForPasskeys() const override {
+-    return [ASAuthorizationWebBrowserPublicKeyCredentialManager
+-        isDeviceConfiguredForPasskeys];
++    // Dew (patch 0069): the kept answer (above).
++    return KeptAnswerIfConfiguredForPasskeys(/*wait=*/true);
+   }
+ 
+   AuthState GetAuthState() override {
+@@ -504,6 +617,14 @@ void Cleanup() {
+   return GetNativeSystemInterface();
+ }
+ 
++API_AVAILABLE(macos(26.2))
++bool IsConfiguredForPasskeysWithoutWaiting() {
++  if (scoped_refptr<SystemInterface>& test_interface = GetTestInterface()) {
++    return test_interface->IsConfiguredForPasskeys();
++  }
++  return KeptAnswerIfConfiguredForPasskeys(/*wait=*/false);
++}
++
+ API_AVAILABLE(macos(13.3))
+ void SetSystemInterfaceForTesting(  // IN-TEST
+     scoped_refptr<SystemInterface> sys_interface) {
+@@ -511,3 +632,10 @@ void SetSystemInterfaceForTesting(  // IN-TEST
+ }
+ 
+ }  // namespace device::fido::icloud_keychain
++
++// Dew (patch 0069): the embedder can see that macOS's passkey set-up answer is
++// kept, and asked for off the UI thread.
++extern "C" __attribute__((visibility("default"))) bool
++dew_system_passkey_check_cache_v1() {
++  return true;
++}

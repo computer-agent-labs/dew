@@ -20,7 +20,27 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
+Waiting now: an update of 0069 (Chromium doesn't ask macOS whether it's set up for passkeys while the system passkey
+sheet is off). With Apple's browser passkey capability, Chromium still asks `isDeviceConfiguredForPasskeys` (macOS 26.2
+and later) at each profile's pref registration, every WebAuthn request, and `isUserVerifyingPlatformAuthenticatorAvailable()`
+while Dew's store is off. That is a synchronous XPC round trip on the UI thread: on a Mac set up for passkeys, 3–5 ms
+back to back, 15–140 ms after an idle gap. The update keeps the answer in
+`device/fido/mac/icloud_keychain_sys.mm`, one ask at a time under a lock:
+- A profile's pref registration never asks on the UI thread (`IsICloudKeychainConfiguredForPasskeysWithoutWaiting`,
+  one changed call in `RegisterProfilePrefs`). The first one, during startup, posts the first ask as a BEST_EFFORT
+  thread-pool task, so launch adds only that post. The pref's default, which only an unset settings toggle shows, is
+  false until then.
+- A request or IsUVPAA uses the kept answer. Before there is one, it waits for the ask under way, or asks itself if the
+  task hasn't started, so it never gets a wrong answer and no second ask starts. The ask doesn't need the UI thread, so
+  the wait can't deadlock, and the lock lends the waiting thread's priority to the ask's.
+- A use of an answer older than 5 s asks again in the background, so after someone turns iCloud Keychain on or off,
+  only the next request can see the old answer.
+
+Without the capability nothing changes: 0069 still answers "not set up" without asking. Test system interfaces aren't
+cached. New marker export `dew_system_passkey_check_cache_v1`; the app doesn't depend on it. Five files, no BUILD
+change, nothing stored.
+
+`0026-COVERAGE.md` stays here, which code links to.
 
 On 2026-12-12: 0067's update (a new passkey opens macOS's passkey sheet first on a Mac set up for iCloud Keychain
 passkeys, Dew's save card elsewhere; no export changes) replaced its top-level patch, with the official 158 engine that
@@ -49,7 +69,6 @@ pages, `dew_extension_debugger_v1`) and 0076 (a site's "User agent" setting in t
 
 On 2026-12-04: 0067 (Dew's own passkey store, export `dew_passkeys_v1`) moved to the top level, with the official 158
 engine that holds it (`4C4C4469-5555-3144-A127-9ED743D7FD24`); its story is in `../README.md`.
-
 
 Before that, on 2026-12-04: 0069 (Chromium doesn't ask macOS whether it's set up for passkeys while the system passkey sheet is off,
 export `dew_system_passkey_check_gate_v1`) moved to the top level, with the official 158
