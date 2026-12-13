@@ -40,6 +40,16 @@ final class ScriptedTouchIDAuthenticator: PasswordsAuthenticating {
     return session
   }
 
+  /// A finger Touch ID doesn't know, short of giving up: macOS adds its shake to its live view (keyed `shake`), which Dew
+  /// swaps for its own (`DewAuthenticationView`); the wait goes on.
+  func wrongFinger() {
+    let shake = CAKeyframeAnimation(keyPath: "position.x")
+    shake.values = [0, 10, -10, 10, 0]
+    shake.isAdditive = true
+    shake.duration = 0.35
+    current?.liveLayer?.add(shake, forKey: DewShake.key)
+  }
+
   /// A touch on the waiting glyph: false is Touch ID giving up (too many unknown fingers).
   func touch(recognised: Bool) {
     if let current, let mismatch = current.sizeMismatch() { sizeMismatches.append(mismatch) }
@@ -68,15 +78,22 @@ final class ScriptedTouchIDAuthenticator: PasswordsAuthenticating {
     /// at rest that isn't a copy of the live one looks different here too. E2E has no sensor.
     /// Like macOS's, it starts empty and paints its glyph a moment after the wait starts (`paintDelay`).
     init(size: CGFloat) {
-      let image = NSImageView()
+      let image = LiveImage()
       picture = NSImage(systemSymbolName: "touchid", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: size * 0.55, weight: .bold).applying(.init(paletteColors: [.systemRed])))
       image.imageScaling = .scaleNone
+      image.wantsLayer = true
       self.image = image
       view = TouchIDGlyph(content: image, size: size)
     }
     private let image: NSImageView
     private let picture: NSImage?
+    /// The live glyph's own layer, where macOS's view takes its shake.
+    var liveLayer: CALayer? { image.layer }
+    /// As macOS's view in Dew: its layer swaps macOS's shake for Dew's.
+    private final class LiveImage: NSImageView {
+      override func makeBackingLayer() -> CALayer { DewAuthenticationView.ShakeSwappingLayer() }
+    }
     static let paintDelay: TimeInterval = 0.3
 
     func evaluate(reason: String) async -> EmbeddedTouchIDResult {

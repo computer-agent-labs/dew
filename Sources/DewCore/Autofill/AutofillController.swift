@@ -194,6 +194,10 @@ public final class AutofillController {
   @ObservationIgnored public var retryAfterFailedRead: TimeInterval = 60
   /// A row isn't taken until the list has shown this long (Chromium: 500 ms, `kIgnoreEarlyClicksOnSuggestionsDuration`).
   @ObservationIgnored public var acceptDelay: TimeInterval = 0.5
+  /// Whether a list may open on the tab now: false while one of its page's cards is up (Dew's fill card, a passkey card,
+  /// a site's question), which the person answers first; its field focused again under it (Dew back in front) opens
+  /// nothing.
+  @ObservationIgnored public var opensLists: (UUID) -> Bool = { _ in true }
   /// When the person last clicked the tab's page or pressed Tab in it: the app's own events (a page, `dew key` or `dew ui`
   /// can't make one); nil when they haven't.
   @ObservationIgnored public var lastPersonFocusInput: (UUID) -> Date? = { _ in nil }
@@ -337,7 +341,7 @@ public final class AutofillController {
       guard personOpens(tabID: tabID, token: token, frameOrigin: frameOrigin, field: field) else { return true }
       let addresses = kind == .address ? allAddresses().filter { !Self.value(of: $0, for: field).isEmpty } : []
       let cards = kind == .card ? allCards() : []
-      guard !addresses.isEmpty || !cards.isEmpty else {
+      guard !addresses.isEmpty || !cards.isEmpty, opensLists(tabID) else {
         dismissPriorPicker()
         return true
       }

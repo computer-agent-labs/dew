@@ -992,6 +992,140 @@ final class AutofillSuites: E2ESuiteProvider {
         ctx.expect(TouchIDGlyph.resting(size: 32).layer?.masksToBounds == true, "Dew's own glyph is, round")
       }
 
+      // ⏎ typed in the field (the app in front), as the person does: the list goes as Dew's card shows and stays gone, so
+      // one Touch ID glyph waits, the card's. A finger Touch ID doesn't know shakes the glyph that waits: the list's
+      // alone, then the card's; the one that makes Touch ID give up still shakes before the card moves on.
+      s.test("list touch: ⏎ typed on a highlighted login closes the list for good, the card's glyph alone waits, a wrong finger shakes the glyph that waits",
+             timeout: 90, requires: web.union([.foreground])) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+        let touchID = ScriptedTouchIDAuthenticator()
+        let original = passwords.authenticator
+        passwords.authenticator = touchID
+        let reduceMotion = Motion.reduceMotionOverride, animationsAllowed = Motion.animationsAllowed
+        Motion.reduceMotionOverride = false
+        Motion.animationsAllowed = true
+        let url = try ctx.fixture("/passwords/login.html")
+        let host = try ctx.unwrap(url.host, "the page's host")
+        for user in ["e2e-ann", "e2e-bob"] {
+          try passwords.controller.store.save(host: host, username: user, password: "e2e-pass-\(user.dropFirst(4))", label: "")
+        }
+        passwords.controller.storeDidChange()
+        ctx.onCleanup {
+          passwords.authenticator = original
+          Motion.reduceMotionOverride = reduceMotion
+          Motion.animationsAllowed = animationsAllowed
+          for user in ["e2e-ann", "e2e-bob"] { try? passwords.controller.store.delete(host: host, username: user) }
+          passwords.controller.storeDidChange()
+          passwords.managerUnlock.lock()
+        }
+        @MainActor func fillCardShows() -> Bool { if case .fillAsk? = app.cards.top { return true } else { return false } }
+        @MainActor func shakes(_ layer: CALayer?) -> Bool {
+          (layer?.animation(forKey: DewShake.key) as? CAKeyframeAnimation)?.keyPath == "position.x"
+        }
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("login page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+        try await ctx.waitUntil("login fields", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+
+        try await clickInPage(ctx, browser, w, "document.getElementById('u')")
+        try await ctx.waitUntil("the logins' list", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+        try await ctx.waitUntil("the glyph on the first login, its wait going", timeout: 5) {
+          ListTouchIDProbe.glyphRow(in: w) == 0 && touchID.current?.isWaiting == true
+        }
+
+        try await ctx.step("the list alone: a wrong finger shakes its glyph (Dew's shake), and it keeps waiting") {
+          let wait = try ctx.unwrap(touchID.current, "the list's wait")
+          touchID.wrongFinger()
+          ctx.expect(shakes(wait.liveLayer), "Dew's shake on the list's glyph")
+          ctx.expect(wait.isWaiting && ListTouchIDProbe.glyphRow(in: w) == 0, "still waiting")
+        }
+
+        try await ctx.step("⏎ typed: the list goes as the card shows and stays gone; only the card's glyph waits") {
+          _ = try await ctx.js(browser, """
+            (window.__ev = [], ['focusin', 'focusout'].forEach(function (t) { document.addEventListener(t, function (e) {
+              window.__ev.push(t + ':' + ((e.target && e.target.id) || '?') + '@' + Math.round(performance.now())); }, true); }),
+             ['focus', 'blur'].forEach(function (t) { window.addEventListener(t, function () {
+              window.__ev.push('window-' + t + '@' + Math.round(performance.now())); }); }), true)
+            """)
+          let listWait = try ctx.unwrap(touchID.current, "the list's wait")
+          let listWaits = touchID.started
+          await E2EInput.press(.returnKey, in: w)
+          var samples: [String] = []
+          var together: [String] = []
+          for i in 0..<40 {
+            let list = passwords.controller.suggestions[tab]?.visible == true
+            let listGlyph = ListTouchIDProbe.glyphRow(in: w) != nil
+            let card = fillCardShows()
+            let line = "\(i * 50) ms: list \(list), list glyph \(listGlyph), card \(card), waits \(touchID.started)"
+            samples.append(line)
+            if card && (list || listGlyph) { together.append(line) }
+            await ctx.sleep(0.05)
+          }
+          ctx.log(samples.joined(separator: "\n"))
+          ctx.log("page: " + ((try? await ctx.js(browser, "window.__ev.join(' ')").string) ?? "?"))
+          ctx.expect(fillCardShows(), "Dew's card shows")
+          ctx.expect(together.isEmpty, "never the list beside the card", together.joined(separator: "; "))
+          ctx.expect(!listWait.isWaiting, "the list's wait ended")
+          try await ctx.waitUntil("the card's wait going", timeout: 5) { touchID.started > listWaits && touchID.current?.isWaiting == true }
+          ctx.expectEqual(touchID.started, listWaits + 1, "one more wait: the card's alone")
+        }
+
+        // Dew going to the back and coming back (another app, macOS's prompt) with the card up: the field's focus leaves
+        // and comes back with no click, which opens the person's list again on its own; not under a card.
+        try await ctx.step("with the card up, the field's focus leaves and comes back (Dew back in front): the list stays closed") {
+          let waits = touchID.started
+          _ = try await ctx.js(browser, "(document.getElementById('u').dispatchEvent(new FocusEvent('focusout', {relatedTarget: null})), true)")
+          await ctx.sleep(0.3)
+          _ = try await ctx.js(browser, "(document.getElementById('u').dispatchEvent(new FocusEvent('focusin', {bubbles: true})), true)")
+          let opened = await ctx.poll(timeout: 1.5) {
+            passwords.controller.suggestions[tab]?.visible == true || ListTouchIDProbe.glyphRow(in: w) != nil
+          }
+          ctx.expect(!opened, "no list beside the card")
+          ctx.expect(fillCardShows(), "the card still up")
+          try await ctx.waitUntil("the card's wait going", timeout: 5) { touchID.current?.isWaiting == true }
+          ctx.log("waits since: \(touchID.started - waits)")
+          // A focus change under the card makes its fill stale (checked again when filling): a fresh pick for the next step.
+          app.cards.topList.dismiss()
+          try await ctx.waitUntil("the card gone", timeout: 5) { app.cards.top == nil }
+          try await clickInPage(ctx, browser, w, "document.getElementById('u')")
+          try await ctx.waitUntil("the logins' list", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+          try await ctx.waitUntil("its glyph waiting", timeout: 5) { ListTouchIDProbe.glyphRow(in: w) == 0 && touchID.current?.isWaiting == true }
+          let listWaits = touchID.started
+          await E2EInput.press(.returnKey, in: w)
+          try await ctx.waitUntil("a new card waiting", timeout: 5) {
+            fillCardShows() && touchID.started > listWaits && touchID.current?.isWaiting == true
+          }
+        }
+
+        try await ctx.step("the card: a wrong finger shakes its glyph; the one that makes Touch ID give up shakes too before macOS's prompt") {
+          let wait = try ctx.unwrap(touchID.current, "the card's wait")
+          touchID.wrongFinger()
+          ctx.expect(shakes(wait.liveLayer), "Dew's shake on the card's glyph")
+          ctx.expect(wait.isWaiting, "still waiting")
+          let sheets = touchID.sheetReasons.count
+          touchID.wrongFinger()
+          touchID.touch(recognised: false)
+          await ctx.sleep(0.15)
+          ctx.expect(wait.view.window != nil && shakes(wait.liveLayer), "the glyph stays through its shake")
+          let filled = await ctx.poll(timeout: 10) {
+            (try? await ctx.js(browser, "document.getElementById('u').value").string) == "e2e-ann"
+          }
+          ctx.expect(filled, "macOS's prompt's yes filled")
+          ctx.expectEqual(touchID.sheetReasons.count, sheets + 1, "then macOS's prompt, once")
+        }
+      }
+
       // The lists' own picks ask in Dew's card too (the list has closed by then): a fill from Search credentials or the
       // cards list over the page it fills, a copy of a password or card number over the window's page, read only after
       // the yes and copied concealed. Use Password and no Touch ID in Dew ask with macOS's prompt, as before.

@@ -222,6 +222,10 @@ public final class PasswordsController {
   @ObservationIgnored public var onPendingSave: (UUID, PendingSave) -> Void = { _, _ in }
   /// How long a list shows before a touch may pick a row (a finger already on the sensor mustn't).
   @ObservationIgnored public var touchDelay: TimeInterval = 0.5
+  /// Whether a list may open on the tab now: false while one of its page's cards is up (Dew's fill card, a passkey card,
+  /// a site's question), which the person answers first; its field focused again under it (Dew back in front) opens
+  /// nothing.
+  @ObservationIgnored public var opensLists: (UUID) -> Bool = { _ in true }
   /// When the person last clicked the tab's page or pressed Tab in it: the app's own events (a page, `dew key` or `dew ui`
   /// can't make one); nil when they haven't.
   @ObservationIgnored public var lastPersonFocusInput: (UUID) -> Date? = { _ in nil }
@@ -386,7 +390,7 @@ public final class PasswordsController {
       // button still opens every login and Import.
       let credentials = isCode ? credentials(forPageHost: frameHost).filter(hasOneTimeCode) : credentials(forPageHost: frameHost, typedUsername: typed)
       let passkeyRequest = isCode ? nil : passkeyRequests[tabID]
-      guard !credentials.isEmpty || passkeyRequest?.passkeys.isEmpty == false else {
+      guard !credentials.isEmpty || passkeyRequest?.passkeys.isEmpty == false, opensLists(tabID) else {
         dismissPriorPicker()
         return true
       }

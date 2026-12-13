@@ -179,6 +179,16 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertNil(controller.touchRow(tabID: tab), "no touch for it")
     focus("password", id: 1)
     XCTAssertEqual(byPerson(), true, "the person's field again, no click since (the window back)")
+    // The same, under one of the page's cards (Dew's fill card): no list until it's answered.
+    var underCard = true
+    controller.opensLists = { _ in !underCard }
+    controller.hide(tabID: tab)
+    focus("password", id: 1)
+    XCTAssertNotEqual(controller.suggestions[tab]?.visible, true, "no list under the page's card")
+    XCTAssertNil(controller.touchRow(tabID: tab), "and no touch")
+    underCard = false
+    focus("password", id: 1)
+    XCTAssertEqual(controller.suggestions[tab]?.visible, true, "the card answered: the field's focus opens it again")
     // The same field kind and id in another frame (a sub-frame of the page): not the person's field.
     clock += 2
     send(controller, #"{"type":"focus","token":"\#(token)","field":"password","rect":{"x":100,"y":200,"width":240,"height":30},"dpr":2,"empty":true,"typed":"","fieldId":1}"#,

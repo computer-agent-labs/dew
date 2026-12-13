@@ -392,6 +392,11 @@ final class AutofillControllerTests: XCTestCase {
     XCTAssertNil(controller.suggestions[tab], "no click yet")
     personInput = clock
     clock += 0.2
+    var underCard = true
+    controller.opensLists = { _ in !underCard }
+    focus(controller, field: "name")
+    XCTAssertNotEqual(controller.suggestions[tab]?.visible, true, "not under one of the page's cards")
+    underCard = false
     focus(controller, field: "name")
     XCTAssertEqual(controller.suggestions[tab]?.visible, true, "right after the click")
     controller.hide(tabID: tab)

@@ -1020,6 +1020,11 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// (`TabRuntime.isOverPeek`: a pop-up its page opened, an extension's window), in the Peek's, over it (in its page's it
   /// was under the Peek, out of sight and out of reach), going with what asked it (`ModalCards.askerGone`).
   func ask(_ modal: ModalPresenter.Modal, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
+    // A logins or cards list open on the page closes as its card shows: one question at a time, one Touch ID glyph.
+    if let tab {
+      app.passwords?.controller.hide(tabID: tab.id)
+      app.passwords?.autofill?.controller.hide(tabID: tab.id)
+    }
     guard let tab, let browser, app.runtime.isPeek(browser) || app.runtime.isOverPeek(browser) else {
       // Its id may be one a question asked over a Peek had (`ModalPresenter.forgetAskers`): this one is its page's.
       ModalPresenter.askedOverPeek[modal.id] = nil

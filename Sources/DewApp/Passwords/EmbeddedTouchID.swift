@@ -352,9 +352,16 @@ final class TouchIDWait {
     restingGlyph = TouchIDGlyph.resting(size: TouchIDGlyph.size(for: controlSize))
   }
 
-  /// The glyph to show: live while a wait is going, at rest between waits; nil when Touch ID isn't offered.
-  var glyph: TouchIDGlyph? { usesTouchID ? ((session?.view as? TouchIDGlyph) ?? restingGlyph) : nil }
+  /// The wait Touch ID just gave up on, kept showing through its shake (`DewShake.length`): macOS ends the wait together
+  /// with the finger it didn't know, so the glyph going at once would cut that finger's shake off.
+  private var holding: (any EmbeddedTouchID)?
+
+  /// The glyph to show: live while a wait is going (and through the last shake), at rest between waits; nil when Touch
+  /// ID isn't offered.
+  var glyph: TouchIDGlyph? { usesTouchID ? (((session ?? holding)?.view as? TouchIDGlyph) ?? restingGlyph) : nil }
   var isWaiting: Bool { session != nil }
+  /// The live glyph shows: a wait is going, or the one Touch ID gave up on is still shaking.
+  var showsLive: Bool { session != nil || holding != nil }
 
   // MARK: The host's life (call from the view's overrides)
 
@@ -412,7 +419,8 @@ final class TouchIDWait {
   /// Starts a wait while the view shows, unless one is going, the sheet is up, or Touch ID gave up. In the background
   /// the glyph rests until Dew comes to the front.
   func arm() {
-    guard session == nil, !paused, let host, let window = host.window, window.isVisible,
+    // Not while the wait Touch ID gave up on still shakes: its end decides what comes next.
+    guard session == nil, holding == nil, !paused, let host, let window = host.window, window.isVisible,
           !host.isHiddenOrHasHiddenAncestor else { return }
     guard !passwordOnly, let authenticator = authenticator(), authenticator.canUseEmbeddedTouchID else {
       setUses(false)
@@ -442,6 +450,11 @@ final class TouchIDWait {
         self.onChange?()
         self.onRecognised?()
       case .usePassword:
+        // The finger that made Touch ID give up shakes the glyph too: it stays for the shake, then the password.
+        self.holding = session
+        try? await Task.sleep(for: .seconds(Motion.duration(DewShake.length)))
+        guard self.holding === session else { return }
+        self.holding = nil
         self.passwordOnly = true
         self.setUses(false)
         self.onGaveUp?()
@@ -457,8 +470,14 @@ final class TouchIDWait {
     }
   }
 
-  /// Ends the wait in progress, if any.
+  /// Ends the wait in progress, if any. One Touch ID gave up on and still shaking ends as given up, with no password asked
+  /// (the view went, or Dew left the front).
   func stop() {
+    if holding != nil {
+      holding = nil
+      passwordOnly = true
+      setUses(false)
+    }
     guard let session else { return }
     self.session = nil
     session.stop()

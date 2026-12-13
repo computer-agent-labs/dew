@@ -74,7 +74,7 @@ final class ListTouchID {
   /// in front): a glyph there would promise a touch that does nothing.
   var glyph: TouchIDGlyph? {
     guard target != nil else { return nil }
-    if wait.isWaiting, let live = wait.glyph { return live }
+    if wait.showsLive, let live = wait.glyph { return live }
     if armed != nil { return nil }
     return restingGlyph
   }

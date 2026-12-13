@@ -1755,6 +1755,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // A fill picked in the list under a field asks for Touch ID in Dew's card over its page, as a passkey's question does.
     // A copy's card asks over the focused page.
     passwords.focusedPage = { [weak app] in app?.focusedTab?.id }
+    // No list under a page's card: the person answers the card first (Dew back in front refocuses the field under it).
+    let opensLists: (UUID) -> Bool = { tabID in PageCards.existingPresenter(for: tabID)?.current == nil }
+    passwords.controller.opensLists = opensLists
+    passwords.autofill?.controller.opensLists = opensLists
     passwords.presentFillAsk = { [weak app, weak passwords] ask, tabID in
       guard let app, let tab = app.findTab(tabID) else { return false }
       app.effects.present(fillAsk: ask, for: tab, asking: passwords?.browserForTab(tabID))
