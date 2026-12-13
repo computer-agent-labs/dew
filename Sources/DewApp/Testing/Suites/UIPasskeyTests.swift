@@ -217,6 +217,9 @@ final class StandInPasskey: PasskeyRequest {
                                        mechanisms: [.init(kind: .hybrid)])),
       ("03-choose", PasskeyState(step: .mechanismSelection, rpID: site,
                                  mechanisms: [.init(kind: .icloud), .init(kind: .hybrid), .init(kind: .usb)])),
+      // Bluetooth on: Chromium folds the security key into the phone's QR step, so it has no row of its own.
+      ("03b-save-where-key-on-qr", PasskeyState(step: .mechanismSelection, isCreate: true, rpID: site, securityKeyOnQR: true,
+                                               mechanisms: [.init(kind: .icloud), .init(kind: .hybrid), .init(kind: .internal)])),
       ("04-bluetooth-off", PasskeyState(step: .blePowerOnAutomatic, rpID: site, bluetoothOn: false, mechanisms: phoneAndKey)),
       ("05-bluetooth-permission", PasskeyState(step: .blePermissionMac, rpID: site, bluetoothOn: false)),
       ("06-connecting", PasskeyState(step: .cableV2Connecting, rpID: site)),
