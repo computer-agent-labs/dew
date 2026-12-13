@@ -115,7 +115,6 @@ final class TitlePill: NSView {
   var hasProject: Bool { shown.project != nil }
   /// In split screen, `TopBar` may host main overflow / puzzle on the side band when main card width cannot fit them.
   var externalHostsOverflow = false { didSet { if externalHostsOverflow != oldValue { needsLayout = true } } }
-  var externalHostsPuzzle = false { didSet { if externalHostsPuzzle != oldValue { needsLayout = true } } }
   /// Called when the overflow popover opens or closes so an externally hosted overflow button tracks `isOpen`.
   var onOverflowOpenChange: ((Bool) -> Void)?
   private var extraOverflowRows: [ButtonOverflowList.ExtraRow] = []
@@ -586,6 +585,7 @@ final class TitlePill: NSView {
       popover.close()
       return
     }
+    overflowAnchor = anchor
     let list = ButtonOverflowList(app: app, place: .titleBar, items: laidFold?.folded ?? [])
     list.extraRows = extraOverflowRows
     list.project = laidProject == .folded && listsProject ? tab : nil
@@ -602,6 +602,18 @@ final class TitlePill: NSView {
   }
 
   var isOverflowOpen: Bool { overflowPopover?.isShown == true }
+  /// What this pill's "…" last opened from: its own, or the top bar's side-band slot.
+  private weak var overflowAnchor: NSView?
+  /// The puzzle's list opened from the "…" ("Extensions", while the row is too narrow for the puzzle).
+  private var extensionsList: DewPopover?
+
+  /// The workspace's extensions, the puzzle's list, from where this pill's "…" opened (the "…" closes as its row runs).
+  private func showExtensionsList() {
+    guard let ws = shown.extensionWorkspace, let system = app.extensions,
+          let anchor = overflowAnchor ?? ownViews[.overflow], anchor.window != nil else { return }
+    extensionsList?.close()
+    extensionsList = ExtensionPillOverflowList.present(app: app, system: system, workspaceID: ws, from: anchor, delegate: nil).0
+  }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -1024,7 +1036,7 @@ final class TitlePill: NSView {
   /// into the puzzle first so split screen can keep both panes in the same chip form.
   func fitsWholeProject(in width: CGFloat) -> Bool {
     guard shown.project != nil else { return true }
-    return chosenStep(shown, width: width, maxInlinePins: 0, suppressExtensions: externalHostsPuzzle,
+    return chosenStep(shown, width: width, maxInlinePins: 0, suppressExtensions: false,
                       suppressOverflow: externalHostsOverflow, ignoreProjectCap: true).project == .whole
   }
 
@@ -1095,6 +1107,7 @@ final class TitlePill: NSView {
         // Before Copy link among the pill's views, so VoiceOver reads them in that order.
         addSubview(cluster, positioned: .below, relativeTo: copyLink)
         extensionCluster = cluster
+        extensionsFadeIn = extensionsHandOffFades ? extensionsHandOff : nil
       }
     } else if let cluster = extensionCluster {
       // No page or handed off to the other pane in split screen: untag icons/puzzle immediately before removing.
@@ -1104,9 +1117,17 @@ final class TitlePill: NSView {
         // as it passes; the other pill's edge brings the new one in at its own place. Out once the move is over.
         cluster.retire()
         retiredClusters.append(cluster)
-        LayerMotion.after(motion, on: layer) { [weak self, weak cluster] in
+        let gone: @MainActor () -> Void = { [weak self, weak cluster] in
           cluster?.removeFromSuperview()
           self?.retiredClusters.removeAll { $0 === cluster }
+        }
+        if extensionsHandOffFades {
+          CATransaction.begin()
+          CATransaction.setCompletionBlock { MainActor.assumeIsolated { gone() } }
+          LayerMotion.set(layer, "opacity", to: 0, animation: motion)
+          CATransaction.commit()
+        } else {
+          LayerMotion.after(motion, on: layer, gone)
         }
       } else {
         cluster.leave()
@@ -1255,6 +1276,12 @@ final class TitlePill: NSView {
     for cluster in retiredClusters { cluster.removeFromSuperview() }
     retiredClusters.removeAll()
   }
+  /// The hand-off has no card's edge to cut it (focus moving to the other page in split screen): the leaving cluster
+  /// fades out where it is and the arriving one fades in at its place, on `extensionsHandOff`, while both rows re-lay
+  /// out on it.
+  var extensionsHandOffFades = false
+  /// A cluster made by a fading hand-off: it fades in on that curve when it's first placed.
+  private var extensionsFadeIn: Animation?
 
   /// The row's cut moved by its card's edge on the shell's curve: from `from` (where the edge starts, at once; nil goes
   /// on from where it is, as a reversal mid-move does) to `clip`. What's laid out stays where it is: the edge shows or
@@ -1414,12 +1441,13 @@ final class TitlePill: NSView {
     var hideAddress = false
     var hideIdentity = false
     var suppressSituational = false
-    let suppressExtensions = externalHostsPuzzle
+    /// Too narrow for the puzzle as well: the pinned extensions and the puzzle are one "Extensions" row in this row's "…".
+    var foldsExtensions = false
     let suppressOverflow = externalHostsOverflow
     var forceOverflow = false
     var foldedNavExtras: [ButtonOverflowList.ExtraRow] = []
 
-    let hasExt = s.extensionPlaces > 0 && !externalHostsPuzzle
+    let hasExt = s.extensionPlaces > 0
     let wsID = s.extensionWorkspace
     func extPlaces(pins: Int) -> Int {
       guard hasExt, let wsID, let ext = app.extensions else { return 0 }
@@ -1428,7 +1456,8 @@ final class TitlePill: NSView {
     func fitCheck(pins: Int, back: Bool, fwd: Bool, leadReload: Bool, trailReloadOff: Bool,
                   copyLinkOff: Bool = false, forceMore: Bool, hideAddr: Bool, hideId: Bool = false,
                   hideSit: Bool, minTitle: CGFloat,
-                  noExt: Bool = suppressExtensions, noMore: Bool = suppressOverflow) -> (fits: Bool, step: (fold: ButtonFold?, project: ProjectFold)) {
+                  noExt: Bool = false, noMore: Bool = suppressOverflow) -> (fits: Bool, step: (fold: ButtonFold?, project: ProjectFold)) {
+      let noExt = noExt || foldsExtensions
       let step = chosenStep(s, width: bounds.width, maxInlinePins: pins, showBack: back, showForward: fwd,
                             showLeadingReload: leadReload, suppressExtensions: noExt, forceOverflow: forceMore,
                             suppressOverflow: noMore, suppressSituational: hideSit,
@@ -1506,6 +1535,16 @@ final class TitlePill: NSView {
         foldedNavExtras.append(.init(id: "\(tabKey):copyLink", icon: copyIcon, title: "Copy Link", disabled: false) { [weak self] in
           self?.copyLink.action?()
         })
+      }
+      // No room for the puzzle either (the pinned ones already folded into it): the extensions go into this row's "…" as
+      // one row, which opens the puzzle's list from it, before the address or Back go. They stay this page's.
+      if hasExt, !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
+                           trailReloadOff: suppressTrailingReload, copyLinkOff: suppressCopyLink, forceMore: forceOverflow,
+                           hideAddr: false, hideSit: false, minTitle: 32).fits {
+        foldsExtensions = true
+        forceOverflow = true
+        foldedNavExtras.append(.init(id: "\(tabKey):extensions", icon: .symbol(SymbolImages.extensionsPuzzleSymbol),
+                                     title: "Extensions", disabled: false) { [weak self] in self?.showExtensionsList() })
       }
       // Allow title down to 32 pt, then hide address (keeping identity badges) before folding Back into overflow.
       if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
@@ -1674,12 +1713,12 @@ final class TitlePill: NSView {
       cluster.maxInlinePins = maxInlinePins
     }
     let step = chosenStep(s, width: bounds.width, maxInlinePins: maxInlinePins, showBack: showBack, showForward: showForward,
-                          showLeadingReload: showLeadingReload, suppressExtensions: suppressExtensions, forceOverflow: forceOverflow,
+                          showLeadingReload: showLeadingReload, suppressExtensions: foldsExtensions, forceOverflow: forceOverflow,
                           suppressOverflow: suppressOverflow, suppressSituational: suppressSituational,
                           suppressTrailingReload: suppressTrailingReload, suppressCopyLink: suppressCopyLink)
     let fold = step.fold
     let buttons = rightButtons(fold, s, hovering: hoveringPill, project: step.project,
-                               suppressExtensions: suppressExtensions, forceOverflow: forceOverflow,
+                               suppressExtensions: foldsExtensions, forceOverflow: forceOverflow,
                                suppressOverflow: suppressOverflow, suppressSituational: suppressSituational,
                                suppressTrailingReload: suppressTrailingReload, suppressCopyLink: suppressCopyLink)
     laidFold = fold
@@ -1748,6 +1787,8 @@ final class TitlePill: NSView {
         cluster.isHidden = false
         let clusterFrame = CGRect(x: right, y: (height - 30) / 2, width: buttonWidth, height: 30)
         if arriving { LayerMotion.set(cluster, frame: clusterFrame, animation: nil) } else { put(cluster, clusterFrame) }
+        if arriving, let fade = extensionsFadeIn { LayerMotion.fadeIn(cluster, animation: fade) }
+        extensionsFadeIn = nil
         continue
       } else if let own = fixed[button] {
         let arriving = !own.isShown
@@ -2176,8 +2217,12 @@ final class TitlePill: NSView {
       LayerMotion.leavesMotionsRunning = leftRunning
       stillMoving = stillMoving || keepsSliding
       if !moving, !stillMoving {
-        // The move that handed a cluster off is over, or was cut short by a change with none: it's gone with it.
-        dropRetiredClusters()
+        // The move that handed a cluster off is over, or was cut short by a change with none: it's gone with it. One still
+        // on its own way out (a focus change's crossfade, which moves no cut) stays until its fade ends.
+        for cluster in retiredClusters where !(cluster.layer?.animationKeys() ?? []).contains(where: { $0.hasPrefix("dew.") }) {
+          cluster.removeFromSuperview()
+          retiredClusters.removeAll { $0 === cluster }
+        }
         if !cuts, rowClipSettles == nil { layer.mask = nil }
       }
     } else if cuts || moving {

@@ -860,22 +860,8 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
       popover.close()
       return
     }
-    let content = ExtensionPillOverflowList(app: app, system: system, workspaceID: workspaceID) { [weak self] in self?.popover?.close() }
-    let controller = NSViewController()
-    controller.view = content
-    let popover = DewPopover()
-    popover.behavior = .transient
-    content.appearanceChanged = { [weak popover] in popover?.appearance = $0 }
-    content.followAppearance()
-    popover.contentViewController = controller
-    popover.contentSize = content.fittingSize
-    content.sizeChanged = { [weak popover, weak content] in
-      guard let content else { return }
-      content.frame.size = content.fittingSize
-      popover?.contentSize = content.fittingSize
-    }
-    popover.delegate = self
-    popover.show(relativeTo: bounds, of: self, side: .bottom)
+    let (popover, content) = ExtensionPillOverflowList.present(app: app, system: system, workspaceID: workspaceID, from: self,
+                                                                delegate: self)
     self.popover = popover
     list = content
     placedAt = window.map { _ in convert(bounds, to: nil) }
@@ -897,6 +883,30 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
 /// add/manage tile (`AddExtensionTile`), on frosted theme glass. Wraps neatly at 4 columns (scrolling past 3 rows).
 @MainActor
 final class ExtensionPillOverflowList: NSView {
+  /// The list in a popover under `anchor`: the puzzle, or a page's "…" holding the extensions while its row is too
+  /// narrow for the puzzle (`TitlePill`). The popover closes itself when a tile is chosen.
+  @discardableResult
+  static func present(app: AppState, system: ExtensionsSystem, workspaceID: UUID, from anchor: NSView,
+                      delegate: NSPopoverDelegate?) -> (DewPopover, ExtensionPillOverflowList) {
+    let popover = DewPopover()
+    let content = ExtensionPillOverflowList(app: app, system: system, workspaceID: workspaceID) { [weak popover] in popover?.close() }
+    let controller = NSViewController()
+    controller.view = content
+    popover.behavior = .transient
+    content.appearanceChanged = { [weak popover] in popover?.appearance = $0 }
+    content.followAppearance()
+    popover.contentViewController = controller
+    popover.contentSize = content.fittingSize
+    content.sizeChanged = { [weak popover, weak content] in
+      guard let content else { return }
+      content.frame.size = content.fittingSize
+      popover?.contentSize = content.fittingSize
+    }
+    popover.delegate = delegate
+    popover.show(relativeTo: anchor.bounds, of: anchor, side: .bottom)
+    return (popover, content)
+  }
+
   private static let maxPerRow = 4
   private static let maxVisibleRows = 3
   private static let colGap: CGFloat = 8

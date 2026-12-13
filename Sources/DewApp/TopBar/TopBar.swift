@@ -73,6 +73,8 @@ final class TopBar: NSView, WindowMoveHolding {
   /// The main card's right edge at the last layout (bar points): where a side card sliding in starts, the handle's gutter
   /// past it (`SideCardHostView`), so the side row's cut starts at the same place.
   private var laidMainMaxX: CGFloat?
+  /// Which page's row had the pinned extensions at the last layout (true: the side page's; nil: neither).
+  private var laidPinsOnSide: Bool?
   /// On the right, the page controls precede the sidebar toggle and Ask Dew. When the column is hidden
   /// the same controls sit inline at the right end of the page band.
   private let sidebarSegment = FlippedSegment()
@@ -124,8 +126,6 @@ final class TopBar: NSView, WindowMoveHolding {
   private static let leftTipCount = 2
   /// Standalone extensions puzzle hosted in `mainSegment` when an empty workspace has no page (`mainPill.tab == nil`)
   /// or when an extreme-narrow split main card (< 44 pt) moves the puzzle to the side band before `rightCluster`.
-  private var standalonePuzzle: ExtensionPillOverflowButton?
-  private var standalonePuzzleWS: UUID?
   /// Main-page overflow trigger hosted on the side band before `rightCluster` when an extreme-narrow split main card
   /// (< 76 pt) cannot fit both main overflow and the puzzle; actions still target the main page.
   private var sideBandMainOverflow: TopBarButton?
@@ -236,7 +236,12 @@ final class TopBar: NSView, WindowMoveHolding {
     iconsWatch = CommandIconsWatch { [weak self] in self?.sidebarToggle.redrawIcon() }
     observation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
+      let was = self.shown
       self.shown = self.readShown()
+      // Focus moving between the pages in split screen (the same side page): the pinned extensions go to the focused
+      // page's row, and both rows re-lay out around them on the layout spring, their own buttons gliding.
+      let refocused = self.split && was.sideTab.tab != nil && was.sideTab == self.shown.sideTab
+        && was.focusedTab != self.shown.focusedTab && was.fullScreen == self.shown.fullScreen
       // The bands' tints as they are now too, so this layout (full screen's glide) has them as one pass did before
       // they had their own observation; that one then finds nothing new.
       self.tints = self.readTints()
@@ -244,6 +249,13 @@ final class TopBar: NSView, WindowMoveHolding {
       self.updateRows()
       // `.animationWrapper(.fastSnap, value: app.isFullScreen)` (the strip's and the left segment's): full screen taking the
       // stoplights away or bringing them back, the buttons after them and the page's row glide (PanelHeader's too).
+      if refocused {
+        self.layoutMotion = AnimationPolicy.app(.fastSnap)
+        self.needsLayout = true
+        self.layoutSubtreeIfNeeded()
+        self.layoutMotion = nil
+        return
+      }
       guard self.shown.fullScreen != self.laidFullScreen else { self.needsLayout = true; return }
       self.laidFullScreen = self.shown.fullScreen
       self.layoutMotion = AnimationPolicy.app(.fastSnap)
@@ -1632,7 +1644,6 @@ final class TopBar: NSView, WindowMoveHolding {
     if mainPill.inSidebar {
       sidePill?.hostsExtensions = false
       mainPill.hostsExtensions = true
-      mainPill.externalHostsPuzzle = false
       mainPill.externalHostsOverflow = false
       mainPill.isHidden = false
     }
@@ -1739,7 +1750,6 @@ final class TopBar: NSView, WindowMoveHolding {
     // jumps to the middle of the window; extreme-narrow guards keep overflow and puzzle reachable on the side band.
     let cardLeft = geometry.mainCard.minX - geometry.topBar.minX
     let plate = Metrics.topBarButtonMaxWidth
-    let plateGap = Metrics.topBarPlateGap
     let hasInstalledExt = s.hasInstalledExtensions && focusedAddress == nil
     let splitSideTab = split ? sidePill?.tab : nil
     let splitMainStart = lightsOnly
@@ -1750,23 +1760,20 @@ final class TopBar: NSView, WindowMoveHolding {
     let splitSideStart = sideMinX + Self.cardInset
     let splitSideBandWidth = max(0, end - mainMaxX)
     let moveMainOverflowToSide = split && mainPill.tab != nil && splitMainUsable + 0.5 < plate
-    // A right panel showing no page (the Extensions manager, Downloads, Ask Dew) leaves the page's pill the only one: it
-    // keeps the pinned extensions, as it does with no panel open.
-    let mainHostsSplitExt = split && splitSideTab == nil && mainPill.tab != nil
-    var splitSideStandalonePuzzle = split && hasInstalledExt && !mainHostsSplitExt
-      && (splitSideTab == nil || (splitSideBandWidth < 2 * plate + Self.groupGap + Self.cardInset))
-    let emptyWorkspacePuzzle = !split && mainPill.tab == nil && hasInstalledExt && s.workspaceID != nil
-    func reservedWidth(standalonePuzzle: Bool) -> CGFloat {
-      let slots = (standalonePuzzle ? 1 : 0) + (moveMainOverflowToSide ? 1 : 0)
-      return slots > 0 ? CGFloat(slots) * plate + CGFloat(slots - 1) * plateGap + Self.groupGap : 0
-    }
+    // The pinned extensions are the focused page's (a click on one acts on it): the side page's row has them while it has
+    // the focus, the main page's otherwise. A right panel showing no page (the Extensions manager, Downloads, Ask Dew)
+    // leaves the page's pill the only one: the main row keeps them. A row too narrow for them folds them into its "…"
+    // (`TitlePill`). With the address in the sidebar for both pages, the sidebar's address (`focusedAddress`) has them.
+    let sideFocused = splitSideTab != nil && s.focusedTab.tab === splitSideTab
+    let mainHostsSplitExt = split && mainPill.tab != nil && focusedAddress == nil && !sideFocused
+    // Room for the side-band slot of the main page's "…" (an extreme-narrow main page).
+    let reservedWidth: CGFloat = moveMainOverflowToSide ? plate + Self.groupGap : 0
     func clusterRoom(reserved: CGFloat) -> CGFloat {
       if split {
         return splitSideBandWidth - ShellGeometry.handleColumn - Self.cardInset - Self.groupGap - reserved - (s.splitShowsSide ? Self.sidePillReserve : 0)
       }
       let start = showsLeft ? leftWidth : 0
-      let emptyPuzzleW: CGFloat = emptyWorkspacePuzzle ? (plate + Self.groupGap) : 0
-      let minimum = mainPill.tab == nil ? emptyPuzzleW : (sidebarVisible ? Self.cardInset : 0) + Self.groupGap + s.mainPillMinimum + (split ? reserved : 0)
+      let minimum = mainPill.tab == nil ? 0 : (sidebarVisible ? Self.cardInset : 0) + Self.groupGap + s.mainPillMinimum + (split ? reserved : 0)
       return end - start - minimum
     }
     // A docked strip on screen has them (`stripHoldsTopBarButtons`), or a docked right sidebar holds them beside Ask Dew.
@@ -1777,17 +1784,7 @@ final class TopBar: NSView, WindowMoveHolding {
       rightCluster.editable = !inStrip
       rightCluster.showsOverflow = true
       rightCluster.layoutMotion = layoutMotion
-      clusterWidth = inStrip ? 0 : rightCluster.fit(room: max(0, clusterRoom(reserved: reservedWidth(standalonePuzzle: splitSideStandalonePuzzle))))
-      // If the uncovered Side band leaves less than a 28 pt plate for Side's pill, promote the puzzle to a standalone
-      // slot before `rightCluster` (refitting `rightCluster` in docked split, while `mainEnd`/`rowEnd` below clamp Main
-      // clear of the standalone slot when a floating right panel narrows Side).
-      if split && !inStrip && hasInstalledExt && splitSideTab != nil && !splitSideStandalonePuzzle {
-        let sideAfterCluster = end - clusterWidth - (moveMainOverflowToSide ? plate + Self.groupGap : 0)
-        if sideAfterCluster - Self.groupGap - splitSideStart + 0.5 < plate {
-          splitSideStandalonePuzzle = true
-          clusterWidth = rightCluster.fit(room: max(0, clusterRoom(reserved: reservedWidth(standalonePuzzle: true))))
-        }
-      }
+      clusterWidth = inStrip ? 0 : rightCluster.fit(room: max(0, clusterRoom(reserved: reservedWidth)))
       // Given to the strip or taken back from it, as the strip slides in or out with its own set: fades out where it is, or
       // in at its place, on the change's curve. It hid and showed at once.
       // Not while it's covered under the floating panel: hidden once its cover's fade ends, it read as not shown here and
@@ -1804,32 +1801,8 @@ final class TopBar: NSView, WindowMoveHolding {
         }
       }
     }
-    // Host standalone puzzle (empty workspace, non-tab side view in split, or extreme-narrow side band) and side-band main overflow.
+    // The main page's "…" in the side band (an extreme-narrow main page).
     var sideEndBeforeCluster = right
-    let needsStandalonePuzzle = (emptyWorkspacePuzzle || splitSideStandalonePuzzle) && !peekHid
-    if needsStandalonePuzzle, let wsID = s.workspaceID, let extensions = app.extensions {
-      if standalonePuzzle == nil || standalonePuzzleWS != wsID {
-        standalonePuzzle?.leave()
-        standalonePuzzle?.removeFromSuperview()
-        let p = ExtensionPillOverflowButton(app: app, system: extensions, workspaceID: wsID)
-        mainSegment.addSubview(p)
-        standalonePuzzle = p
-        standalonePuzzleWS = wsID
-      }
-      if let p = standalonePuzzle {
-        p.isHidden = false
-        p.ink = rightInk
-        Self.look(p, rightLook)
-        let px = sideEndBeforeCluster - (noTrailingCluster ? 0 : Self.groupGap) - plate
-        put(p, CGRect(x: px, y: rowTop + (rowHeight - Metrics.topBarButtonHeight) / 2, width: plate, height: Metrics.topBarButtonHeight))
-        sideEndBeforeCluster = px
-      }
-    } else if let p = standalonePuzzle {
-      p.leave()
-      p.removeFromSuperview()
-      standalonePuzzle = nil
-      standalonePuzzleWS = nil
-    }
     if moveMainOverflowToSide {
       let btn = sideBandMainOverflow ?? {
         let b = TopBarButton(symbol: "ellipsis", identifier: "topbar.overflow.titleBar.sideBand")
@@ -1845,7 +1818,7 @@ final class TopBar: NSView, WindowMoveHolding {
       btn.ink = rightInk
       btn.isOpen = mainPill.isOverflowOpen
       Self.look(btn, rightLook)
-      let gapBefore = splitSideStandalonePuzzle ? plateGap : (noTrailingCluster ? 0 : Self.groupGap)
+      let gapBefore: CGFloat = noTrailingCluster ? 0 : Self.groupGap
       let ox = sideEndBeforeCluster - gapBefore - plate
       put(btn, CGRect(x: ox, y: rowTop + (rowHeight - Metrics.topBarButtonHeight) / 2, width: plate, height: Metrics.topBarButtonHeight))
       sideEndBeforeCluster = ox
@@ -1895,16 +1868,24 @@ final class TopBar: NSView, WindowMoveHolding {
     // Behind a Peek: not once the row's controls are hidden (`peekHid`), nor from the pill in the sidebar, which hides at
     // once (`pillPeekHidden`, below).
     let mainHostsExt = ((!split && mainPill.tab != nil) || mainHostsSplitExt) && !peekHid && !(s.peek && mainPill.inSidebar)
-    let sideHostsExt = split && sideTab != nil && focusedAddress == nil && !splitSideStandalonePuzzle && !peekHid
-    // Handed off while the cards move: the old row's cluster stays where it is until its card's edge has wiped it.
-    mainPill.extensionsHandOff = edgeMotion
-    sidePill?.extensionsHandOff = edgeMotion
+    let sideHostsExt = split && sideTab != nil && focusedAddress == nil && !mainHostsSplitExt && !peekHid
+    // Handed off while the cards move: the old row's cluster stays where it is until its card's edge has wiped it. Focus
+    // moving to the other page has no edge: a crossfade on the layout spring both rows re-lay out on.
+    let pinsOnSide: Bool? = mainHostsExt || sideHostsExt ? sideHostsExt : nil
+    let fades = !wipes && layoutMotion != nil && split && laidPinsOnSide != nil && pinsOnSide != nil && laidPinsOnSide != pinsOnSide
+    laidPinsOnSide = pinsOnSide
+    mainPill.extensionsHandOff = wipes ? edgeMotion : fades ? layoutMotion : nil
+    sidePill?.extensionsHandOff = wipes ? edgeMotion : fades ? layoutMotion : nil
+    mainPill.extensionsHandOffFades = fades
+    sidePill?.extensionsHandOffFades = fades
     if !mainHostsExt { mainPill.hostsExtensions = false }
     if !sideHostsExt { sidePill?.hostsExtensions = false }
     if mainHostsExt { mainPill.hostsExtensions = true }
     if sideHostsExt { sidePill?.hostsExtensions = true }
     mainPill.extensionsHandOff = nil
     sidePill?.extensionsHandOff = nil
+    mainPill.extensionsHandOffFades = false
+    sidePill?.extensionsHandOffFades = false
 
     let mainStart = splitMainStart
     let mainEnd: CGFloat = {
@@ -1919,9 +1900,7 @@ final class TopBar: NSView, WindowMoveHolding {
     let sideTrailingGap: CGFloat = (noTrailingCluster && sideEndBeforeCluster == right) ? 0 : Self.groupGap
     let sideFrameWidth = max(0, sideEndBeforeCluster - sideTrailingGap - splitSideStart)
 
-    mainPill.externalHostsPuzzle = false
     mainPill.externalHostsOverflow = moveMainOverflowToSide
-    sidePill?.externalHostsPuzzle = splitSideStandalonePuzzle
     sidePill?.externalHostsOverflow = false
 
     // Keep split panes in the same LocalProjectChip form: both full hash/branch if both fit, else both icon-only.
@@ -1946,7 +1925,6 @@ final class TopBar: NSView, WindowMoveHolding {
       if let sidePill {
         // Clamp side pill to its available clipped width so trailing controls are never clipped off-screen.
         let pillFrame = CGRect(x: start, y: rowTop, width: max(0, frame.width), height: rowHeight)
-        sidePill.externalHostsPuzzle = splitSideStandalonePuzzle
         // From its card's left edge (the side card's, past the handle) to its end.
         let cardEdge = sideMinX - start
         let clip = CGRect(x: cardEdge, y: -clipVertical, width: max(0, frame.width - cardEdge), height: rowHeight + 2 * clipVertical)
@@ -1975,7 +1953,6 @@ final class TopBar: NSView, WindowMoveHolding {
     if !pillPeekHidden {
       let start = mainStart
       let end = mainEnd
-      mainPill.externalHostsPuzzle = false
       mainPill.externalHostsOverflow = moveMainOverflowToSide
       mainPill.ink = mainInk
       Self.look(mainPill, mainLook)
