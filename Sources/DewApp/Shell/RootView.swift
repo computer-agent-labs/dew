@@ -103,9 +103,9 @@ final class RootView: NSView {
   /// and the top bar's segments that come and go with them (`Motion.sidebarChange`, design rule M7).
   private var nextFade: Animation?
   /// Reduce Motion's hide, the mirror of its show (design rule M7): a change that grows the cards (the docked sidebar or
-  /// strip, or the top bar, going away) keeps the old layout while what leaves fades out on its own backdrop, then lays
-  /// the new one out at once. Laid out at once from the start, the cards covered the window's frame behind the docked
-  /// sidebar and its rows faded out over the page. The layout it's heading to, until the fade ends; a change to anything
+  /// strip, the right panel, or the top bar, going away) keeps the old layout while what leaves fades out on its own
+  /// backdrop, then lays the new one out at once. Laid out at once from the start, the cards covered the window's frame
+  /// behind the docked sidebar and its rows faded out over the page (and a closing panel's card over the widened one). The layout it's heading to, until the fade ends; a change to anything
   /// else meanwhile (a show turning it back, a resize) lays out at once and ends it.
   private var heldHide: (to: ShellGeometry, turn: Int)?
   private var heldHideTurns = 0

@@ -22,7 +22,8 @@ private struct ReduceMotionSample {
 /// card take its new size, so the sidebar's rows never draw over the page. A show during that fade turns it back. Every
 /// way it comes and goes: ⌘S, Focus, the edge reveal and its dismissal, and the pin from the reveal, on both sides, with
 /// the address on top and in the sidebar; the strip at the top (with and without its rail) and at the bottom; the right
-/// panel (the side home and Downloads, opening and closing the same way, and a close turned back); and a resize
+/// panel (the side home, Downloads and a real Side Page, opening and closing the same way, and a close turned back, the
+/// Side Page's page kept through its fade); and a resize
 /// into small-window mode, which hides the sidebar at a new size (laid out at once: no hold at the old size). Reduce
 /// Motion is the app's stand-in (`Motion.reduceMotionOverride`), so the system's setting stays as it is. Sampled from the
 /// presentation tree on every run-loop turn and every 4 ms, so a slide shows as places between the two ends. Runs what
@@ -31,7 +32,7 @@ extension UISuites {
   func addSidebarReduceMotionTests(_ s: E2ESuite) {
     s.test("sidebar: with Reduce Motion it crossfades in place and the page card snaps (⌘S, Focus, the reveal, the pin; left and right)",
            timeout: 240, requires: [.shellDriver, .fixtures]) { ctx in
-      let (_, w) = try await ctx.shell()
+      let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(app.preferences.enableAnimations, "animations enabled")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -252,6 +253,43 @@ extension UISuites {
       ctx.expect(backAgain.allSatisfy { near($0.places[0], open.places[0]) }, "right panel turned back: the panel never slides")
       app.toggleSplitScreen()
       try await ctx.waitUntil("right panel: closed again", timeout: 3) { sideHost.phase == .hidden }
+
+      // A real Side Page (a page attached beside the main one): its card fades with the host, its page kept in the window
+      // until the close's fade has ended, its open's two steps (the page, then the width) laid out at once.
+      let t = try await ctx.workspace(d, "Reduce side", tree: [("m", []), ("s", [])],
+                                      urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
+      try await ctx.clickRow(d, w, t["m"])
+      try await ctx.waitUntil("Side Page: the main page shows", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
+      let sideTab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["s"] }, "the side page")
+      @MainActor func sidePageInWindow() -> Bool { app.runtime.browser(for: sideTab)?.view.window === w }
+      app.actions.toggleTabInSideView(sideTab)
+      if !app.rightPanel.showing { app.effects.setSplitScreen(open: true) }
+      try await ctx.waitUntil("Side Page: it shows", timeout: 10) { sideHost.landed && app.displayedSecondaryTab === sideTab && sidePageInWindow() }
+      try await check("right panel, Side Page: close", fades: true, { app.toggleSplitScreen() }, until: { sideHost.phase == .hidden })
+      try await check("right panel, Side Page: open", fades: true, { app.toggleSplitScreen() },
+                      until: { sideHost.landed && app.displayedSecondaryTab === sideTab && sidePageInWindow() })
+      await settle()
+      let paired = try ctx.unwrap(sample(), "Side Page turned back: a sample before")
+      var keptMidFade: Bool?
+      let (sideBack, _) = await follow {
+        app.toggleSplitScreen()
+        await ctx.sleep(0.05)
+        // Mid-fade: still leaving, its page still in the window.
+        keptMidFade = sideHost.phase == .leaving && sidePageInWindow()
+        app.toggleSplitScreen()
+      }
+      await settle()
+      let rejoined = try ctx.unwrap(sample(), "Side Page turned back: a sample after")
+      ctx.log("Side Page turned back: \(sideBack.count) samples, lowest opacity \(sideBack.compactMap(\.opacities.first).min() ?? 1), "
+              + "kept mid-fade \(String(describing: keptMidFade))")
+      ctx.expect(keptMidFade == true, "Side Page: closing, its page stays in the window while the card fades")
+      ctx.expect(sideHost.landed && app.displayedSecondaryTab === sideTab && sidePageInWindow() && rejoined.opacities == [1],
+                 "Side Page turned back: open again, whole, its page shown")
+      ctx.expect(sideBack.allSatisfy { near($0.card, paired.card) }, "Side Page turned back: the main card never moves",
+                 "\(sideBack.filter { !near($0.card, paired.card) }.prefix(3).map { NSStringFromRect($0.card) })")
+      ctx.expect(sideBack.allSatisfy { near($0.places[0], paired.places[0]) }, "Side Page turned back: the card never slides")
+      app.toggleSplitScreen()
+      try await ctx.waitUntil("Side Page: closed again", timeout: 3) { sideHost.phase == .hidden }
       chrome = [sidebar]
 
       // Narrowed into small-window mode, the docked sidebar hides at the new size: laid out at once, the card never past
