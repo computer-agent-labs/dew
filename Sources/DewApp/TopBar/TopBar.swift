@@ -508,6 +508,13 @@ final class TopBar: NSView, WindowMoveHolding {
   /// at its new place at once, and the segments that come or go with it crossfade instead of sliding or wiping.
   func place(_ geometry: ShellGeometry, motion: Animation?, fade: Animation? = nil) {
     if motion == nil, fade == nil, geometry == self.geometry { return }
+    // A held hide (`fadeOutLeaving`) turned back, or over: what it faded is whole again, on the change's curve.
+    leftSegment.comeBack(fade ?? motion)
+    mainSegment.comeBack(fade ?? motion)
+    if sidebarSegmentFadedAway, let layer = sidebarSegment.layer {
+      sidebarSegmentFadedAway = false
+      LayerMotion.set(layer, "opacity", to: 1, animation: sidebarFade.isShown(sidebarSegment) ? fade ?? motion : nil)
+    }
     self.geometry = geometry
     layoutMotion = motion
     layoutFade = fade
@@ -539,6 +546,20 @@ final class TopBar: NSView, WindowMoveHolding {
     heldUnderPanel = false
     layoutSubtreeIfNeeded()
   }
+
+  /// Reduce Motion's hide with the shell's layout held (`RootView.heldHide`, design rule M7): the segments `geometry` takes
+  /// away fade out where they show, on `fade`, and nothing moves. The next `place` lays the bar out at once, hiding them
+  /// whole again, or brings them back if the hide was turned back.
+  func fadeOutLeaving(_ geometry: ShellGeometry, fade: Animation) {
+    if !geometry.showsTopBarLeftSegment { leftSegment.fadeAway(fade) }
+    if !geometry.showsTopBarMainSegment { mainSegment.fadeAway(fade) }
+    if !(geometry.showsTopBarSidebarSegment && geometry.topBarSidebarSegmentWidth != nil),
+       sidebarFade.isShown(sidebarSegment), let layer = sidebarSegment.layer {
+      sidebarSegmentFadedAway = true
+      LayerMotion.set(layer, "opacity", to: 0, animation: fade)
+    }
+  }
+  private var sidebarSegmentFadedAway = false
 
   /// The curve the next layout's moves run on (the shell's change), nil otherwise.
   private var layoutMotion: Animation?
@@ -1776,6 +1797,24 @@ final class TopBarSegment: NSView {
   func settle() {
     guard isShown, let layer = content.layer, layer.mask != nil, (cut.animationKeys() ?? []).isEmpty else { return }
     layer.mask = nil
+  }
+
+  /// Faded out by `fadeAway` while still shown (Reduce Motion's held hide).
+  private var fadedAway = false
+
+  /// Reduce Motion's held hide (`TopBar.fadeOutLeaving`): fades out where it shows, still shown; the next `show(false, …)`
+  /// hides it, whole again (`rest`).
+  func fadeAway(_ fade: Animation) {
+    guard isShown, let layer = content.layer else { return }
+    fadedAway = true
+    LayerMotion.set(layer, "opacity", to: 0, animation: fade)
+  }
+
+  /// A held hide turned back (still shown): whole again on `motion`; at once if it went meanwhile.
+  func comeBack(_ motion: Animation?) {
+    guard fadedAway, let layer = content.layer else { return }
+    fadedAway = false
+    LayerMotion.set(layer, "opacity", to: 1, animation: isShown ? motion : nil)
   }
 
   /// Under the floating panel: faded out on the change's curve, and nothing in it takes the pointer.

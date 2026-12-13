@@ -102,6 +102,13 @@ final class RootView: NSView {
   /// nil) and crossfades on this instead: the sidebar or strip, and the top bar's segments that come and go with it
   /// (`Motion.sidebarChange`, design rule M7).
   private var nextFade: Animation?
+  /// Reduce Motion's hide, the mirror of its show (design rule M7): a change that grows the cards (the docked sidebar or
+  /// strip, or the top bar, going away) keeps the old layout while what leaves fades out on its own backdrop, then lays
+  /// the new one out at once. Laid out at once from the start, the cards covered the window's frame behind the docked
+  /// sidebar and its rows faded out over the page. The layout it's heading to, until the fade ends; a change to anything
+  /// else meanwhile (a show turning it back, a resize) lays out at once and ends it.
+  private var heldHide: (to: ShellGeometry, turn: Int)?
+  private var heldHideTurns = 0
   /// Until when the spring of a divider drag's last crossing of the minimum runs (its settling time at the app's motion
   /// speed). The drag's resizes meanwhile are plain, but leave it running (`LayerMotion.leavesMotionsRunning`): a change
   /// without motion stops the cards' springs at their ends, and the drag's next event would cut the crossing's spring
@@ -645,6 +652,12 @@ final class RootView: NSView {
       pendingFocusHold = false
       if let motion = motion ?? fade { submitFocusHold(Self.focusMotionHold(motion)) }
     }
+    if let held = heldHide {
+      // Still fading out toward this layout: the old one stays, whatever else lays the root out meanwhile.
+      if held.to == geo { return }
+      heldHide = nil
+    }
+    if let fade, let previous = geometry, Self.cardsGrow(from: previous, to: geo) { return holdHide(to: geo, fade: fade) }
     let previousMainCard = geometry?.mainCard
     geometry = geo
     standInDesktop?.frame = bounds
@@ -857,6 +870,32 @@ final class RootView: NSView {
     keyDim.frame = bounds
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     step("noteShellLayout") { (window as? MainWindow)?.noteShellLayout() }
+  }
+
+  /// The main card takes more room in `new` than in `old`: what gave it up leaves (Reduce Motion's held hide).
+  static func cardsGrow(from old: ShellGeometry, to new: ShellGeometry) -> Bool {
+    new.mainCard.width > old.mainCard.width + 0.5 || new.mainCard.height > old.mainCard.height + 0.5
+  }
+
+  /// Reduce Motion's hide (`heldHide`): the sidebar or strip and the top bar's segments that `geo` takes away fade out
+  /// where they show, nothing else changes, and once they're clear the root lays `geo` out at once. A safety turn ends it
+  /// if the fade's end never comes (a layer gone mid-fade), so nothing waits on it for long.
+  private func holdHide(to geo: ShellGeometry, fade: Animation) {
+    heldHideTurns &+= 1
+    let turn = heldHideTurns
+    heldHide = (geo, turn)
+    let release: @MainActor () -> Void = { [weak self] in
+      guard let self, self.heldHide?.turn == turn else { return }
+      self.heldHide = nil
+      self.needsLayout = true
+    }
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { MainActor.assumeIsolated { release() } }
+    topBar.fadeOutLeaving(geo, fade: fade)
+    if let strip { strip.place(geo, motion: nil, fade: fade) } else { sidebar.place(geo, motion: nil, fade: fade) }
+    CATransaction.commit()
+    // Developer mode's slowest motion plays the fade in 1.5 s.
+    DispatchQueue.main.asyncAfter(deadline: .now() + max(2, fade.duration * 4)) { MainActor.assumeIsolated { release() } }
   }
 
   /// RootView's command modal layer: not while signed out, only in the active window (laid out below the top bar's
