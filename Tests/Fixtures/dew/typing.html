@@ -1,0 +1,147 @@
+<!doctype html>
+<html data-fixture="dew.typing">
+<head>
+<meta charset="utf-8">
+<title>Dew typing</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<link rel="stylesheet" href="/lib/vendor/bootstrap-datepicker3-1.9.0.standalone.min.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<script src="/lib/vendor/jquery-3.7.1.min.js"></script>
+<script src="/lib/vendor/bootstrap-datepicker-1.9.0.min.js"></script>
+<style>
+/* Fields that care how text arrives, as real forms build them: bootstrap-datepicker 1.9.0 on a text field (Selenium's
+   web form), native date and time fields, a mask that only reads keys, a combo box that filters on keyup, one-character
+   code boxes that move on as each fills, a chat box that sends on Enter, a text area, a prefilled card number and
+   password, and fields whose focus handlers send the focus elsewhere. Every field's value lands in __result on submit. */
+label { display: block; margin: 6px 0; }
+input, textarea { font: inherit; }
+.otp input { width: 2em; text-align: center; }
+#chat { border: 1px solid #888; min-height: 2em; padding: 4px; width: 300px; }
+#fruits { margin: 0; padding: 0 0 0 1em; }
+#fruits li[hidden] { display: none; }
+.grid { border-collapse: collapse; }
+.grid td { border: 1px solid #ccc; padding: 4px 8px; }
+.grid td[aria-selected=true] { background: #333; color: #fff; }
+.grid td[aria-disabled=true] { color: #bbb; }
+#positioned { position: absolute; right: 8px; top: 8px; background: #fff; }
+</style>
+</head>
+<body>
+<main>
+<h1>Typing</h1>
+<form id="form" action="#" autocomplete="off">
+  <label>Date (picker) <input type="text" name="picker" id="picker"></label>
+  <label>Date <input type="date" name="date" id="date"></label>
+  <label>Time <input type="time" name="time" id="time"></label>
+  <label>When <input type="datetime-local" name="when" id="when"></label>
+  <label>Month <input type="month" name="month" id="month"></label>
+  <label>Week <input type="week" name="week" id="week"></label>
+  <label>Phone <input type="tel" name="phone" id="phone"></label>
+  <label>Fruit <input type="text" name="fruit" id="fruit" role="combobox" aria-controls="fruits" aria-expanded="false"></label>
+  <ul id="fruits" role="listbox"><li role="option">Apple</li><li role="option">Banana</li><li role="option">Cherry</li><li role="option">Blueberry</li></ul>
+  <div class="otp" role="group" aria-label="Code">
+    <input name="c1" maxlength="1" inputmode="numeric" aria-label="Digit 1"><input name="c2" maxlength="1" inputmode="numeric" aria-label="Digit 2"><input name="c3" maxlength="1" inputmode="numeric" aria-label="Digit 3"><input name="c4" maxlength="1" inputmode="numeric" aria-label="Digit 4"><input name="c5" maxlength="1" inputmode="numeric" aria-label="Digit 5"><input name="c6" maxlength="1" inputmode="numeric" aria-label="Digit 6">
+  </div>
+  <label>Keys <input type="text" name="keys" id="keys"></label>
+  <label>Long <input type="text" name="long" id="long"></label>
+  <label>Notes <textarea name="notes" id="notes" rows="4" cols="40"></textarea></label>
+  <label>Reference <input type="text" name="reference" id="reference" value="4111 1111 1111 1111"></label>
+  <label>Password <input type="password" name="password" id="password" value="hunter2"></label>
+  <label>Trap <input type="text" name="trap" id="trap"></label>
+  <label>Hijack <input type="text" name="hijack" id="hijack"></label>
+  <label>Elsewhere <input type="text" name="elsewhere" id="elsewhere"></label>
+  <button type="submit" id="submit">Submit</button>
+</form>
+
+<div id="chat" contenteditable="true" aria-label="Message"></div>
+<!-- An editor in a frame of its own whose body is editable, as TinyMCE classic and CKEditor 4 build them. -->
+<iframe id="rich" title="Rich text" style="width:300px;height:60px" srcdoc="<body contenteditable=true style='margin:4px;font:14px sans-serif'></body>"></iframe>
+<ol id="sent"></ol>
+
+<h2>Calendar</h2>
+<table class="grid" role="grid" aria-label="November">
+  <tr><td role="gridcell" tabindex="-1">1</td><td role="gridcell" tabindex="0" aria-selected="true">2</td><td role="gridcell" tabindex="-1" aria-disabled="true">3</td><td role="gridcell"><button type="button">4</button></td></tr>
+</table>
+
+<h2>Read-only tables</h2>
+<table id="plain"><tr><th>Name</th><th>Qty</th></tr><tr><td>Bolts</td><td>12</td></tr><tr><td>Nuts</td><td>30</td></tr></table>
+<table id="positioned"><tr><td>Total</td><td>42</td></tr></table>
+</main>
+<script>
+(function () {
+  const R = window.__result;
+  R.keys = [];
+  R.sent = [];
+  R.submitted = null;
+  R.redirects = 0;
+  const $ = window.jQuery;
+  // As Selenium's web form starts it: defaults (mm/dd/yyyy, parses as keys come, reformats on blur).
+  $('#picker').datepicker();
+
+  // A mask that reads keys only: digits as (555) 123-4567, everything else dropped, the browser's own insert refused.
+  const phone = document.getElementById('phone');
+  let digits = '';
+  const show = () => {
+    const d = digits;
+    phone.value = d.length > 6 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6, 10)}` : d.length > 3 ? `(${d.slice(0, 3)}) ${d.slice(3)}` : d;
+  };
+  phone.addEventListener('keydown', e => {
+    if (e.key === 'Tab' || e.key === 'Enter' || e.metaKey || e.ctrlKey) return;
+    e.preventDefault();
+    if (e.key === 'Backspace') digits = digits.slice(0, -1);
+    else if (/^\d$/.test(e.key) && digits.length < 10) digits += e.key;
+    show();
+  });
+  phone.addEventListener('beforeinput', e => { if (e.inputType === 'insertText' || e.inputType === 'insertFromPaste') e.preventDefault(); });
+
+  // A combo box that filters on keyup (as older autocompletes do): text pasted in, with no key, filters nothing.
+  const fruit = document.getElementById('fruit'), options = [...document.querySelectorAll('#fruits li')];
+  fruit.addEventListener('keyup', () => {
+    const q = fruit.value.toLowerCase();
+    options.forEach(o => { o.hidden = !!q && !o.textContent.toLowerCase().includes(q); });
+    fruit.setAttribute('aria-expanded', String(!!q));
+    R.fruitShown = options.filter(o => !o.hidden).map(o => o.textContent);
+  });
+
+  // Code boxes: each takes one character and moves on to the next.
+  const boxes = [...document.querySelectorAll('.otp input')];
+  boxes.forEach((b, i) => b.addEventListener('input', () => { if (b.value.length >= 1 && boxes[i + 1]) boxes[i + 1].focus(); }));
+
+  // What each key looked like to the page.
+  const keys = document.getElementById('keys');
+  keys.addEventListener('keydown', e => R.keys.push([e.key, e.keyCode, e.code, e.shiftKey]));
+
+  // How long 64 characters take, key down to key up.
+  const long = document.getElementById('long');
+  long.addEventListener('keydown', () => { if (R.longFirst == null) R.longFirst = performance.now(); R.longKeys = (R.longKeys || 0) + 1; });
+  long.addEventListener('keyup', () => { R.longLast = performance.now(); });
+
+  // A chat box that sends on Enter (Shift+Enter is a new line).
+  const chat = document.getElementById('chat');
+  chat.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    e.preventDefault();
+    R.sent.push(chat.innerText);
+    const li = document.createElement('li');
+    li.textContent = chat.innerText;
+    document.getElementById('sent').appendChild(li);
+    chat.textContent = '';
+  });
+
+  // A field whose focus goes elsewhere the moment it gets it, and one that sends it elsewhere after three keys.
+  const elsewhere = document.getElementById('elsewhere');
+  document.getElementById('trap').addEventListener('focus', () => { R.redirects++; elsewhere.focus(); });
+  const hijack = document.getElementById('hijack');
+  hijack.addEventListener('keyup', () => { if (hijack.value.length >= 3) elsewhere.focus(); });
+
+  document.getElementById('form').addEventListener('submit', e => {
+    e.preventDefault();
+    R.submitted = Object.fromEntries(new FormData(e.target));
+    F.log('submit', R.submitted);
+  });
+  window.__ready = true;
+})();
+</script>
+</body>
+</html>

@@ -1044,10 +1044,14 @@ extension UISuites {
       let b = await refs(id)
       ctx.expect(b.values.min() ?? 0 > a.values.max() ?? 0, "the second document numbers on", "\(a) then \(b)")
 
-      _ = await dew("back", "--tab", id, "--wait", "--timeout", "15")
+      let wentBack = await dew("back", "--tab", id, "--wait", "--timeout", "15")
       try await ctx.waitUntil("the first page came back from the back-forward cache", timeout: 5) {
         await dew("js", "window.__persisted === true && (window.__clicked || []).length === 0 && document.body.innerText.includes('A one')", "--tab", id).json as? Bool == true
       }
+      // Told apart from a new document by its id in Dew's world, not its address (F2).
+      let backData = wentBack.json as? [String: Any]
+      ctx.expect(backData?["restoredDocument"] as? Bool == true && backData?["newDocument"] == nil && backData?["tab"] as? String == id,
+                 "dew back says the earlier page was restored, with its tab", wentBack.stdout + wentBack.stderr)
       _ = await dew("js", add(["A new"]), "--tab", id)
       let back = await refs(id)
       ctx.expectEqual(back["A one"], a["A one"], "the restored document keeps its refs")
@@ -1055,7 +1059,8 @@ extension UISuites {
       ctx.expect(added > b.values.max() ?? 0, "and what it numbers now doesn't reuse the other document's numbers", "\(added) after \(b)")
       ctx.expectEqual(await dew("click", "@\(a["A one"] ?? 0)", "--tab", id).status, 0, "its own old ref works")
 
-      _ = await dew("forward", "--tab", id, "--wait", "--timeout", "15")
+      let wentForward = await dew("forward", "--tab", id, "--wait", "--timeout", "15")
+      ctx.expect((wentForward.json as? [String: Any])?["restoredDocument"] as? Bool == true, "and dew forward", wentForward.stdout + wentForward.stderr)
       try await ctx.waitUntil("the second page came back too", timeout: 5) {
         await dew("js", "window.__persisted === true && document.body.innerText.includes('B one')", "--tab", id).json as? Bool == true
       }
@@ -1073,7 +1078,9 @@ extension UISuites {
       let c = await refs(otherID)
       ctx.expect(c.values.min() ?? 0 > added, "another page numbers on from this one", "\(c) after \(added)")
       let elsewhere = await dew("click", "@\(b["B two"] ?? 0)", "--tab", otherID)
-      ctx.expect(elsewhere.status == 1 && elsewhere.stderr.contains("stale ref"), "this page's ref is refused on the other page", elsewhere.stderr)
+      let otherShort = DewCommands.shortID(try ctx.unwrap(UUID(uuidString: otherID), "the other page's id"))
+      ctx.expect(elsewhere.status == 1 && elsewhere.stderr.contains("stale ref") && elsewhere.stderr.contains("dew snapshot --tab \(otherShort)"),
+                 "this page's ref is refused on the other page, naming the page to read", elsewhere.stderr)
       ctx.expectEqual(await dew("js", "(window.__clicked || []).length", "--tab", otherID).json as? Int, 0, "nothing was clicked there")
 
       // Two snapshots at once on two pages, each with new buttons to number: no number is given twice.
@@ -1085,6 +1092,109 @@ extension UISuites {
       let shared = Set(one.filter { $0.key.contains("four") || $0.key.contains("five") }.values)
         .intersection(two.filter { $0.key.contains("five") || $0.key.contains("six") }.values)
       ctx.expect(shared.isEmpty && one["B four"] != nil && two["C six"] != nil, "pages numbered at once don't share numbers", "\(one) \(two)")
+    }
+
+    s.test("dew cli: refs say which are shown and when the page changed, and a stale or changed ref does nothing",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      let (dewTextArgs, _) = try await dewTool(ctx, delegate, json: false)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      @MainActor func dewText(_ args: String...) async -> DewResult { await dewTextArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "Dew refs")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      @MainActor func refs(_ id: String) async -> [String: Int] {
+        let items = ((await dew("snapshot", "--tab", id)).json as? [String: Any])?["items"] as? [[String: Any]] ?? []
+        return Dictionary(items.compactMap { item in (item["ref"] as? Int).map { (item["name"] as? String ?? "", $0) } }, uniquingKeysWith: { a, _ in a })
+      }
+      @MainActor func clicked(_ id: String) async -> String { await dew("js", "JSON.stringify(window.__clicked || [])", "--tab", id).json as? String ?? "?" }
+      @MainActor func data(_ result: DewResult) -> [String: Any] { result.json as? [String: Any] ?? [:] }
+
+      // A new page says so, with the tab to read.
+      let page = try ctx.fixture("/dew/refs.html", ["hold": "1"]).absoluteString
+      let opened = await dew("open", page, "--wait", "--timeout", "15")
+      let id = try ctx.unwrap(data(opened)["id"] as? String, "the page's id")
+      let short = DewCommands.shortID(try ctx.unwrap(UUID(uuidString: id), "a page id"))
+      ctx.expect(data(opened)["newDocument"] as? Bool == true && data(opened)["tab"] as? String == id, "dew open says it's a new page", opened.stdout)
+
+      // The header names the refs shown (refs count up across pages: agents guessed @1); --json adds firstRef.
+      let first = await refs(id)
+      let keep = try ctx.unwrap(first["Keep"], "a ref for Keep"), row = try ctx.unwrap(first["Add to cart"], "a ref for the row")
+      let late = try ctx.unwrap(first["Leave later"], "a ref for Leave later"), route = try ctx.unwrap(first["Route"], "a ref for Route")
+      let size = try ctx.unwrap(first["Size"], "a ref for the list")
+      let shown = await dewText("snapshot", "--tab", id)
+      let low = first.values.min() ?? 0, high = first.values.max() ?? 0
+      ctx.expect(shown.stdout.contains("; refs @\(low)-@\(high) shown"), "the snapshot's header says which refs are shown", shown.stdout)
+      ctx.expectEqual(data(await dew("snapshot", "--tab", id))["firstRef"] as? Int, low, "and its JSON the lowest")
+      let listed = await dewText("elements", "--tab", id)
+      ctx.expect(listed.stdout.contains("; refs @\(low)-@") && listed.stdout.contains(" shown\n"), "so does dew elements'", listed.stdout)
+
+      // Same-document routing: no new page, and a node that stayed keeps its ref.
+      let routed = await dew("click", "@\(route)", "--tab", id)
+      ctx.expect(routed.status == 0 && data(routed)["newDocument"] == nil && data(routed)["restoredDocument"] == nil,
+                 "a click that routes within the page says no new page", routed.stdout + routed.stderr)
+      ctx.expectEqual(await dew("click", "@\(keep)", "--tab", id).status, 0, "a node that stayed still works after the route")
+      ctx.expectEqual(await clicked(id), "[\"keep\"]", "and was clicked")
+
+      // A node the page reuses for something else is refused, nothing pressed; a new look makes it fine (F4).
+      _ = await dew("js", "document.getElementById('row').textContent = 'Remove'; 1", "--tab", id)
+      let recycled = await dew("click", "@\(row)", "--tab", id)
+      ctx.expect(recycled.status == 1 && recycled.stderr.contains("@\(row) now reads \"Remove\" (was \"Add to cart\"): nothing was pressed")
+                 && recycled.stderr.contains("dew snapshot --tab \(short)"), "a ref that now reads as something else is refused", recycled.stderr)
+      ctx.expectEqual(await clicked(id), "[\"keep\"]", "nothing was pressed")
+      _ = await dew("js", "document.getElementById('size-name').textContent = 'Colour'; 1", "--tab", id)
+      let picked = await dew("select", "@\(size)", "Large", "--tab", id)
+      ctx.expect(picked.status == 1 && picked.stderr.contains("now reads \"Colour\" (was \"Size\"): nothing was picked"),
+                 "a list that now reads as another is refused", picked.stderr)
+      ctx.expectEqual(await dew("js", "JSON.stringify(window.__picked || [])", "--tab", id).json as? String, "[]", "nothing was picked")
+      _ = await refs(id)
+      ctx.expectEqual(await dew("click", "@\(row)", "--tab", id).status, 0, "after a look, the same ref works")
+      ctx.expectEqual(await dew("select", "@\(size)", "Large", "--tab", id).status, 0, "and the list's")
+      ctx.expectEqual(await clicked(id), "[\"keep\",\"Remove\"]", "pressed once")
+      ctx.expectEqual(await dew("js", "JSON.stringify(window.__picked || [])", "--tab", id).json as? String, "[\"Large\"]", "picked once")
+
+      // Another tab: refused, naming that tab, nothing done there.
+      let other = await dew("open", try ctx.fixture("/bfcache", ["color": "308050"]).absoluteString, "--background", "--wait", "--timeout", "15")
+      let otherID = try ctx.unwrap(data(other)["id"] as? String, "another page's id")
+      let otherShort = DewCommands.shortID(try ctx.unwrap(UUID(uuidString: otherID), "a page id"))
+      _ = await dew("js", "document.body.insertAdjacentHTML('beforeend', '<button onclick=\"(window.__clicked = window.__clicked || []).push(1)\">Other</button>'); 1", "--tab", otherID)
+      _ = await refs(otherID)
+      let crossed = await dew("click", "@\(keep)", "--tab", otherID)
+      ctx.expect(crossed.status == 1 && crossed.stderr.contains("stale ref") && crossed.stderr.contains("this page's refs now: @")
+                 && crossed.stderr.contains("dew snapshot --tab \(otherShort)"), "a ref used on another tab is refused, naming that tab and its refs", crossed.stderr)
+      ctx.expectEqual(await clicked(otherID), "[]", "nothing was clicked there")
+
+      // A link that navigates a second after the click returned: the click can't know, the next use of an old ref is refused.
+      let leaving = await dew("click", "@\(late)", "--tab", id)
+      ctx.expect(leaving.status == 0 && data(leaving)["newDocument"] == nil, "the click returns before the page leaves", leaving.stdout + leaving.stderr)
+      try await ctx.waitUntil("the page left a second later", timeout: 10) {
+        (await dew("js", "document.title", "--tab", id).json as? String ?? "").hasPrefix("Back-forward")
+      }
+      let afterLeaving = await dew("click", "@\(keep)", "--tab", id)
+      ctx.expect(afterLeaving.status == 1 && afterLeaving.stderr.contains("stale ref") && afterLeaving.stderr.contains("dew snapshot --tab \(short)"),
+                 "an old ref after a late navigation is refused, naming the tab", afterLeaving.stderr)
+      ctx.expectEqual(await clicked(id), "[]", "nothing was clicked on the page it went to")
+
+      // Back to a page the back-forward cache can't keep: a new document, so its old refs are refused.
+      let back = await dew("back", "--tab", id, "--wait", "--timeout", "15")
+      ctx.expect(data(back)["newDocument"] as? Bool == true && data(back)["restoredDocument"] == nil, "back to a page loaded again is a new page", back.stdout + back.stderr)
+      ctx.expectEqual(await dew("js", "String(window.__persisted)", "--tab", id).json as? String, "false", "it wasn't kept (the fixture holds a Web Lock)")
+      let fresh = await dew("click", "@\(keep)", "--tab", id)
+      ctx.expect(fresh.status == 1 && fresh.stderr.contains("stale ref") && fresh.stderr.contains("this page has no refs yet")
+                 && fresh.stderr.contains("dew snapshot --tab \(short)"), "its old ref is refused: the registry is new", fresh.stderr)
+      ctx.expectEqual(await clicked(id), "[]", "nothing was clicked")
+
+      // A reload: a new page; old refs do nothing.
+      let again = await refs(id)
+      let reloaded = await dew("reload", "--tab", id, "--wait", "--timeout", "15")
+      ctx.expect(data(reloaded)["newDocument"] as? Bool == true && data(reloaded)["tab"] as? String == id, "dew reload says new page", reloaded.stdout + reloaded.stderr)
+      let stale = await dew("click", "@\(again["Keep"] ?? 0)", "--tab", id)
+      ctx.expect(stale.status == 1 && stale.stderr.contains("stale ref") && stale.stderr.contains("dew snapshot --tab \(short)"), "a ref from before the reload is refused", stale.stderr)
+      ctx.expectEqual(await clicked(id), "[]", "nothing was clicked")
+      let navigated = await dewText("navigate", page, "--tab", id, "--wait", "--timeout", "15")
+      ctx.expect(navigated.stdout.contains("new page: refs from before are stale; run dew snapshot --tab \(short)"), "dew navigate says it in words", navigated.stdout)
     }
 
     s.test("dew cli: a page's console and failed requests land in files, secrets left out",

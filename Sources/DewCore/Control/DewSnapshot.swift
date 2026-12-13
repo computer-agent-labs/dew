@@ -2,7 +2,7 @@ import Foundation
 
 /// `dew snapshot`'s page model: what the page script found (`DewCommands.snapshotScript`), as lines
 /// an agent reads, and what changed since the last one. Controls carry a ref (`@3`), the same one `dew elements`,
-/// `click` and `type --into` use; `DewRefBook` says what a ref means.
+/// `click` and `type --into` use; `DewRefBook` (DewRefs.swift) says what a ref means.
 public struct DewSnapshot: Equatable, Sendable {
   public enum Kind: String, Sendable {
     case control, heading, landmark, text, frame
@@ -231,12 +231,26 @@ public struct DewSnapshot: Equatable, Sendable {
     items.map { String(repeating: "  ", count: $0.depth) + line($0) }.joined(separator: "\n")
   }
 
-  /// The lines above the items: the page, where it's scrolled, its refs, and its frames.
-  public var header: String {
+  /// The lowest and highest ref of what's shown (nil when none has one): `refs @52-@65 shown`, so an agent uses the
+  /// numbers printed beside the controls instead of guessing from @1 (refs count up across pages, `DewRefBook`).
+  public static func refRange(_ shown: [Item]) -> ClosedRange<Int>? {
+    let refs = shown.compactMap(\.ref)
+    guard let low = refs.min(), let high = refs.max() else { return nil }
+    return low...high
+  }
+
+  public static func rangeText(_ range: ClosedRange<Int>) -> String {
+    range.lowerBound == range.upperBound ? "refs @\(range.lowerBound) shown" : "refs @\(range.lowerBound)-@\(range.upperBound) shown"
+  }
+
+  /// The lines above the items: the page, where it's scrolled, the refs of what's `shown` (and that the listing was
+  /// `cut`), and its frames.
+  public func header(shown: [Item], cut: Bool = false) -> String {
     var lines = ["\(title) — \(url)"]
     let size = viewport.count == 2 ? "\(viewport[0])×\(viewport[1])" : "?"
     var where_ = all ? "the whole page (\(scrollHeight)px), viewport \(size) at \(scrollY)" : "viewport \(size), scrolled \(scrollY) of \(scrollHeight)px"
-    where_ += items.contains { $0.ref != nil } ? "; refs up to @\(nextRef - 1)" : "; no refs"
+    if let range = Self.refRange(shown) { where_ += "; " + Self.rangeText(range) }
+    if cut { where_ += " (cut to fit: see the end)" }
     lines.append(where_)
     let frames = items.filter { $0.kind == .frame }
     if !frames.isEmpty {
@@ -255,7 +269,7 @@ public struct DewSnapshot: Equatable, Sendable {
   /// The whole snapshot as text, at most about `maxChars` (the header and footer aren't counted).
   public func text(maxChars: Int) -> (text: String, kept: [Item], dropped: Int) {
     let (kept, dropped) = Self.fit(items, maxChars: maxChars)
-    var parts = [header, ""]
+    var parts = [header(shown: kept, cut: dropped > 0), ""]
     parts.append(kept.isEmpty ? (all ? "nothing on the page" : "nothing on screen (dew snapshot --all, or dew scroll)") : Self.render(kept))
     parts += footer(dropped: dropped, maxChars: maxChars)
     return (parts.joined(separator: "\n"), kept, dropped)
@@ -366,26 +380,37 @@ public struct DewSnapshot: Equatable, Sendable {
   }
 
   /// `--diff`'s answer: the changes against `previous`, or the whole snapshot when there's nothing to compare with.
-  public func diffText(against previous: DewSnapshot?, maxChars: Int) -> (text: String, diff: Diff?) {
+  /// `shown`: the controls its text gives with what they read as now (`shownInDiff`, or the kept items).
+  public func diffText(against previous: DewSnapshot?, maxChars: Int) -> (text: String, diff: Diff?, shown: [Item]) {
     guard let previous, previous.document == document else {
       let why = previous == nil ? "no earlier snapshot of this page, so here is all of it" : "the page navigated since the last snapshot, so here is all of it"
-      return (why + "\n" + text(maxChars: maxChars).text, nil)
+      let full = text(maxChars: maxChars)
+      return (why + "\n" + full.text, nil, full.kept)
     }
     let diff = Self.diff(from: previous, to: self)
-    var lines = [header, ""]
+    let rendered = Self.render(diff)
+    var body: [String] = []
+    var cut = 0
     if diff.isEmpty {
-      lines.append("no change since the last snapshot")
+      body.append("no change since the last snapshot")
     } else {
-      var body = Self.render(diff)
-      var total = 0, cut = 0
+      body = rendered
+      var total = 0
       for (index, line) in body.enumerated() {
         total += line.count + 1
         if total > maxChars { cut = body.count - index; body.removeLast(cut); break }
       }
-      lines += body
-      if cut > 0 { lines += ["", "left out \(cut) changes past \(maxChars) characters: --max-chars raises it"] }
+      if cut > 0 { body += ["", "left out \(cut) changes past \(maxChars) characters: --max-chars raises it"] }
     }
-    return (lines.joined(separator: "\n"), diff)
+    let shown = Self.shownInDiff(diff, lines: rendered.count - cut)
+    return (([header(shown: shown, cut: cut > 0), ""] + body).joined(separator: "\n"), diff, shown)
+  }
+
+  /// The controls a diff's first `lines` lines give with what they read as now (`render`'s order): added and changed
+  /// ones. What went or isn't shown is said as it was, so isn't counted as given.
+  public static func shownInDiff(_ diff: Diff, lines: Int) -> [Item] {
+    let given = diff.added + diff.changed.map(\.new)
+    return Array(given.prefix(max(0, lines)))
   }
 
   // MARK: Data
@@ -414,7 +439,8 @@ public struct DewSnapshot: Equatable, Sendable {
   public func data(kept: [Item], dropped: Int) -> [String: Any] {
     [
       "document": document, "url": url, "title": title, "viewport": viewport, "scrollY": scrollY, "scrollHeight": scrollHeight,
-      "all": all, "lastRef": nextRef - 1, "items": kept.map(Self.data), "leftOut": dropped,
+      // lastRef: the highest ref the document has given; firstRef: the lowest listed here (nil when none is).
+      "all": all, "lastRef": nextRef - 1, "firstRef": Self.refRange(kept).map { $0.lowerBound } as Any? ?? NSNull(), "items": kept.map(Self.data), "leftOut": dropped,
       "moreControls": moreControls, "untrusted": "names, values and text are the page's own words", "cost": (["ms": milliseconds, "nodes": visited] as [String: Any]).merging(engineCost.isEmpty ? [:] : ["engine": engineCost]) { a, _ in a },
     ]
   }
@@ -426,21 +452,6 @@ public struct DewSnapshot: Equatable, Sendable {
       "appeared": diff.appeared.map(data), "disappeared": diff.disappeared.map(data),
     ]
   }
-}
-
-/// What `@3` means. The page script keeps each document's refs (`DewCommands.refRegistry`). Every number is handed out
-/// once in the app: a document numbers on from the highest any page has given, so one that comes back from the
-/// back-forward cache doesn't reuse a number another document had, and a ref used on the wrong page names nothing there.
-/// So a ref from another document is refused as stale instead of acting on whatever has that number now.
-public struct DewRefBook: Equatable, Sendable {
-  /// One past the highest ref the page has given.
-  public private(set) var nextStart = 1
-
-  public init() {}
-
-  public mutating func saw(next: Int) { nextStart = max(nextStart, next) }
-
-  public func issued(_ ref: Int) -> Bool { ref < nextStart }
 }
 
 /// Whether a ref can be acted on, from what the page said about it (`DewCommands.refLookupScript`).
@@ -463,18 +474,22 @@ public enum DewRefCheck {
     public var passesThrough: Bool
     public var x: Double?
     public var y: Double?
+    /// The document's refs whose nodes are still in it, as `[first, last]` spans (`DewRefRegistry.liveSpans`): what a
+    /// refusal says to use instead.
+    public var live: [[Int]] = []
 
     public init(document: String?, next: Int = 1, owned: Bool = false, connected: Bool = false, visible: Bool = false, label: String = "",
-                coveredBy: String? = nil, passesThrough: Bool = false, x: Double? = nil, y: Double? = nil) {
+                coveredBy: String? = nil, passesThrough: Bool = false, x: Double? = nil, y: Double? = nil, live: [[Int]] = []) {
       self.document = document; self.next = next; self.owned = owned; self.connected = connected; self.visible = visible
-      self.label = label; self.coveredBy = coveredBy; self.passesThrough = passesThrough; self.x = x; self.y = y
+      self.label = label; self.coveredBy = coveredBy; self.passesThrough = passesThrough; self.x = x; self.y = y; self.live = live
     }
 
     public init(json: [String: Any]) {
       self.init(document: json["doc"] as? String, next: (json["next"] as? NSNumber)?.intValue ?? 1, owned: json["owned"] as? Bool ?? false,
                 connected: json["connected"] as? Bool ?? false, visible: json["visible"] as? Bool ?? false, label: json["label"] as? String ?? "",
                 coveredBy: json["cover"] as? String, passesThrough: json["through"] as? Bool ?? false,
-                x: (json["x"] as? NSNumber)?.doubleValue, y: (json["y"] as? NSNumber)?.doubleValue)
+                x: (json["x"] as? NSNumber)?.doubleValue, y: (json["y"] as? NSNumber)?.doubleValue,
+                live: (json["live"] as? [[NSNumber]])?.map { $0.map(\.intValue) }.filter { $0.count == 2 } ?? [])
     }
   }
 
@@ -483,27 +498,38 @@ public enum DewRefCheck {
     case refused(String)
   }
 
-  public static let again = "run dew snapshot again"
+  /// What to run to see the page's refs now. `tab`: what `--tab` takes for it.
+  public static func again(tab: String) -> String { "run dew snapshot --tab \(tab)" }
 
-  public static func verdict(ref: Int, facts: Facts, book: DewRefBook) -> Verdict {
-    let name = "@\(ref)"
-    let stale = Verdict.refused("stale ref: \(name) is from another document: another page's, or this one's before it navigated (\(again))")
-    guard facts.document != nil else {
-      return book.issued(ref) ? stale : .refused("no \(name) on this page: run dew snapshot (or dew elements) first")
-    }
-    guard facts.owned else {
-      return book.issued(ref) || ref < facts.next ? stale : .refused("no \(name) on this page: \(again)")
-    }
+  /// `@52-@65, @70`: at most `shown` spans, then `…`.
+  public static func spansText(_ spans: [[Int]], shown: Int = 6) -> String {
+    var parts = spans.prefix(shown).map { $0[0] == $0[1] ? "@\($0[0])" : "@\($0[0])-@\($0[1])" }
+    if spans.count > shown { parts.append("…") }
+    return parts.joined(separator: ", ")
+  }
+
+  /// What the page has instead: its refs now, or that it has none.
+  static func instead(_ facts: Facts) -> String {
+    guard facts.document != nil else { return "this page has no refs yet" }
+    return facts.live.isEmpty ? "this page has no refs now" : "this page's refs now: " + spansText(facts.live)
+  }
+
+  public static func verdict(ref: Int, facts: Facts, book: DewRefBook, tab: String) -> Verdict {
+    let name = "@\(ref)", look = again(tab: tab), instead = instead(facts)
+    let stale = Verdict.refused("stale ref: \(name) is from another document: another page's, or this one's before it navigated; \(instead) (\(look))")
+    let none = Verdict.refused("no \(name) on this page: \(instead) (\(look))")
+    guard facts.document != nil else { return book.issued(ref) ? stale : none }
+    guard facts.owned else { return book.issued(ref) || ref < facts.next ? stale : none }
     let what = facts.label.isEmpty ? name : "\(name) (\(facts.label))"
-    guard facts.connected else { return .refused("stale ref: \(what) is gone from the page (\(again))") }
-    guard facts.visible else { return .refused("\(what) is hidden now, so nothing was sent (\(again))") }
+    guard facts.connected else { return .refused("stale ref: \(what) is gone from the page; \(instead) (\(look))") }
+    guard facts.visible else { return .refused("\(what) is hidden now, so nothing was sent (\(look))") }
     if let cover = facts.coveredBy {
       if facts.passesThrough {
         return .refused("\(what) doesn't take clicks itself (pointer-events): a click there lands on \(cover), so nothing was sent")
       }
       return .refused("\(what) is covered by \(cover), so nothing was sent: that would have clicked it instead (dew snapshot shows what's on top)")
     }
-    guard let x = facts.x, let y = facts.y, x.isFinite, y.isFinite else { return .refused("\(what) has no point to click (\(again))") }
+    guard let x = facts.x, let y = facts.y, x.isFinite, y.isFinite else { return .refused("\(what) has no point to click (\(look))") }
     return .target(x: x, y: y, label: facts.label.isEmpty ? name : facts.label)
   }
 }

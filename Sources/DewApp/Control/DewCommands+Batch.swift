@@ -91,14 +91,24 @@ extension DewCommands {
       copy.timeout = deadline.timeIntervalSinceNow
       let stepRequest = copy
       let stepStarted = Date()
+      // What refs the step gives read as, kept once the batch has cut its answer (`deliver`).
+      let hold = ReadingsHold()
       let end = await run(within: deadline.timeIntervalSinceNow) { [self] in
-        argv[0].lowercased() == "sleep" ? await sleep(argv, json: request.json) : await handle(stepRequest)
+        await Self.$heldReadings.withValue(hold) {
+          argv[0].lowercased() == "sleep" ? await sleep(argv, json: request.json) : await handle(stepRequest)
+        }
       }
       var response: DewResponse
       switch end {
       case .done(let done):
         response = done
         if let maxChars, !step.ownMaxChars { response = capped(response, maxChars: maxChars, json: request.json, command: argv[0]) }
+        if response.exitCode == 0, let sent = hold.sent {
+          // Cut by the batch's cap (a window from the start of the step's answer as it went): what the cap sent of it.
+          let capped = response.stdout == done.stdout ? sent
+            : Self.sent(response, Output(done.stdout), window: DewOutputWindow(maxChars: maxChars ?? 0), json: request.json)
+          deliver(hold.readings, capped)
+        }
       case .outOfTime:
         response = DewResponse(exitCode: 6, stderr: "dew batch: its time ran out during this step (it had \(budget.formatted()) s: dew batch --timeout s)")
       case .cancelled: return DewResponse(exitCode: 1, stderr: "dew batch: stopped")
