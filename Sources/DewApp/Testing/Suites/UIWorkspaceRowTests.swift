@@ -172,6 +172,56 @@ extension UISuites {
       try await ctx.waitUntil("Esc closes it", timeout: 2) { !row.isVisible }
     }
 
+    // ⌘ held on after a ⌘ shortcut Dew takes isn't a hold: ⌘← hides the sidebar and it stays hidden. Dew's key monitor
+    // takes the keys it runs, and AppKit calls local monitors in no set order (it varies from launch to launch), so the
+    // hold's own monitor sees ⌘← only some of the time: here never, as ⌘← goes straight to the key pipeline while ⌘ goes
+    // through the app as a keyboard's would. Only the pipeline's word (`modifiersMadeAChord`) stops the hold. Let go and
+    // held afresh, ⌘ opens the row as before.
+    s.test("workspace row: ⌘ kept down after ⌘← opens nothing; ⌘ held afresh opens it", requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let layout = app.layout
+      let mode = system.env.shortcuts.mappingMode
+      ctx.onCleanup {
+        E2EInput.modifierTransitions(.command, down: false, in: w)
+        system.env.setMappingMode(mode)
+      }
+      system.env.setMappingMode(.modern)
+      let away = try awayFromSidebar(ctx, w)
+      await E2EInput.hover(to: away, in: w)
+      await ctx.sleep(0.3)
+
+      E2EInput.modifierTransitions(.command, down: true, in: w)
+      await ctx.sleep(0.12)
+      let snapshot = system.resolver.snapshot(for: w)
+      let keyDown = try ctx.unwrap(E2EInput.keyEvent(.keyDown, key: .leftArrow, modifiers: .command, in: w), "⌘← down")
+      ctx.expectEqual(system.pipeline.handleKeyDown(KeyEvent(keyDown), snapshot: snapshot), .consume, "Dew takes ⌘←")
+      let keyUp = try ctx.unwrap(E2EInput.keyEvent(.keyUp, key: .leftArrow, modifiers: .command, in: w), "⌘← up")
+      _ = system.pipeline.handleKeyUp(KeyEvent(keyUp), snapshot: snapshot)
+      try await ctx.waitUntil("⌘←: the sidebar hidden", timeout: 2) { !layout.showLeftPanel }
+      // Past the hold's 0.8 s from ⌘ going down, and the slide it would start; a frame every ~0.3 s for the brief.
+      var cameBack = false
+      for i in 0..<50 {
+        if layout.showLeftPanel || row.isVisible || app.sidebar.showWorkspaceNumbers { cameBack = true }
+        if i % 10 == 0 || i == 49 { _ = ctx.capture(w, String(format: "workspace-row-command-after-shortcut-%02d", i)) }
+        await ctx.sleep(0.03)
+      }
+      ctx.expect(!cameBack, "⌘ kept down after ⌘←: no sidebar, row or numbers")
+      E2EInput.modifierTransitions(.command, down: false, in: w)
+      await ctx.sleep(0.3)
+
+      // A fresh hold: the hidden sidebar slides in and the row opens; let go, both go.
+      E2EInput.modifierTransitions(.command, down: true, in: w)
+      try await ctx.waitUntil("⌘ held afresh: the sidebar slides in and the row opens", timeout: 3) {
+        layout.showLeftPanel && row.isInteractive && app.sidebar.showWorkspaceNumbers
+      }
+      E2EInput.modifierTransitions(.command, down: false, in: w)
+      try await ctx.waitUntil("let go: both go", timeout: 2) { !layout.showLeftPanel && !row.isVisible }
+    }
+
     s.test("workspace row: ⌘ held opens it with numbers, a hidden sidebar slides in first; a ⌘-click is no hold",
            requires: shell.union([.foreground])) { ctx in
       let (_, w) = try await ctx.shell()

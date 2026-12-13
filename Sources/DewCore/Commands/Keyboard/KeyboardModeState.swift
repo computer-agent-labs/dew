@@ -38,6 +38,11 @@ public final class KeyboardModeState {
   /// preloading when `⌥` / `⌘` / `⇧` changes while Lazy Search is open). Never observed by views.
   @ObservationIgnored public var onCommandPreloadModifiersChanged: (@MainActor () -> Void)?
   public internal(set) var currentModifiersTimestamp: TimeInterval = 0
+  /// A key went down while the modifiers now held were down (⌥⌫, ⌘←): they made a shortcut, so their release isn't the
+  /// first tap of a double-tap (two quick ⌥⌫, a word each, would lock ⌥ Replace in Lazy Search), and holding them on isn't
+  /// a hold (the workspace numbers and the ⌥ favorite badges wait for a fresh press). Cleared once all are let go. Set by
+  /// the key pipeline, which sees every key Dew handles, also one it takes before other monitors see it.
+  @ObservationIgnored public internal(set) var modifiersMadeAChord = false
   /// Current modifiers were held ≥ 0.8 s (long press).
   public internal(set) var modifiersLongPressed = false
   /// Current modifiers equal the previous non-empty flags pressed within 0.3 s (double tap).

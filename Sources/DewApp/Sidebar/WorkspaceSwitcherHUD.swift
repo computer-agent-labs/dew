@@ -13,6 +13,9 @@ import DewCore
 /// With the workspace row on (Settings › Advanced › Experimental), the ⌘ hold opens the row instead (sliding a hidden
 /// sidebar in, not the HUD: `WorkspaceRowController.commandHoldBegan`), and a click or drag with ⌘ down is a ⌘-click,
 /// not a hold: it cancels the hold, and the row's numbers, until ⌘ is let go.
+///
+/// A hold starts only from the modifier pressed on its own: once a key goes down with it (a shortcut, `madeAChord`), it
+/// holds nothing until it's let go. ⌘← hiding the sidebar, ⌘ kept down: the sidebar stays hidden.
 @MainActor
 final class CommandHoldMonitor {
   unowned let app: AppState
@@ -30,6 +33,12 @@ final class CommandHoldMonitor {
   private var rowMode: Bool { app.workspaceRow.isOn }
 
   init(app: AppState) { self.app = app }
+
+  /// A key went down with the modifiers held now (a shortcut Dew ran, ⌘← or ⌘;): holding them on isn't a hold until
+  /// they're let go. The key pipeline's word for it: a key Dew takes may never reach this monitor (`handle`), since the
+  /// first local monitor to take an event ends it for the rest, and AppKit calls them in no set order (it changes from
+  /// launch to launch).
+  private var madeAChord: Bool { app.commandSystem?.env.keyboard.modifiersMadeAChord ?? false }
 
   private var favoriteBadges: Set<Int> {
     get { app.commandSystem?.env.keyboard.favoriteBadgePlaces ?? [] }
@@ -149,7 +158,7 @@ final class CommandHoldMonitor {
       if event.type == .keyDown || !isHoldTrigger { return }
     }
     let shown = isWorkspaceHold ? app.sidebar.showWorkspaceNumbers : !favoriteBadges.isEmpty
-    guard holdTask == nil, !shown, !(isWorkspaceHold && commandBlockedUntilRelease) else { return }
+    guard holdTask == nil, !shown, !(isWorkspaceHold && commandBlockedUntilRelease), !madeAChord else { return }
     // Workspace row: not with a mouse button down (a drag, a click being made).
     if rowMode, isWorkspaceHold, NSEvent.pressedMouseButtons != 0 || app.sidebar.isDragging { return }
     holdFlags = flags
@@ -159,6 +168,7 @@ final class CommandHoldMonitor {
       do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
       guard let self, !Task.isCancelled, self.holdGeneration == generation else { return }
       self.holdTask = nil
+      guard !self.madeAChord else { return }
       if isWorkspaceHold {
         self.app.sidebar.showWorkspaceNumbers = true
         if self.rowMode { self.app.workspaceRow.commandHoldBegan() }

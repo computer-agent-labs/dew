@@ -58,9 +58,6 @@ public final class KeyEventPipeline {
   private let longPressTimer = DelayedAction()
   /// Returns once the modifier long-press timer's action has run or been dropped (tests).
   func longPressTimerSettled() async { await longPressTimer.settled() }
-  /// A key was pressed while the modifiers now held were down (⌥⌫): they made a shortcut, not a tap, so their release
-  /// isn't the first tap of a double-tap. Otherwise two quick ⌥⌫ (a word each) would lock ⌥ Replace in Lazy Search.
-  private var modifiersMadeAChord = false
   private let escapeUnfocus = DelayedAction()
   /// Returns once Esc's delayed leaving of a page's field has run or been dropped (tests).
   func escapeUnfocusSettled() async { await escapeUnfocus.settled() }
@@ -122,7 +119,7 @@ public final class KeyEventPipeline {
     // again), and the modifiers held with it don't count as a tap when let go. Held: what flagsChanged reported, not the
     // event's flags, which carry fn on every arrow (↓ to a row, then double-tap ⌘ still locks).
     keyboard.lastNonEmptyModifiers = nil
-    if !keyboard.currentModifiers.isEmpty { modifiersMadeAChord = true }
+    if !keyboard.currentModifiers.isEmpty { keyboard.modifiersMadeAChord = true }
     // 英数 / かな (`KeyCode.inputSourceKeys`) go to the input method, whatever has the keyboard: on a JIS keyboard
     // they type a space, which isn't Space (Lazy Search's empty field, Modern's Space on a page), nor a key to record.
     if event.switchesInputSource { return .passThrough }
@@ -875,10 +872,10 @@ public final class KeyEventPipeline {
     if !flags.isEmpty, let last = keyboard.lastNonEmptyModifiers {
       doubleTapped = last.flags == flags && abs(last.timestamp - timestamp) < env.timing.modifierDoubleTap
     }
-    if !keyboard.currentModifiers.isEmpty, !modifiersMadeAChord {
+    if !keyboard.currentModifiers.isEmpty, !keyboard.modifiersMadeAChord {
       keyboard.lastNonEmptyModifiers = (keyboard.currentModifiers, keyboard.currentModifiersTimestamp)
     }
-    if flags.isEmpty { modifiersMadeAChord = false }
+    if flags.isEmpty { keyboard.modifiersMadeAChord = false }
     keyboard.currentModifiers = flags
     keyboard.currentModifiersTimestamp = timestamp
     keyboard.modifiersDoubleTapped = doubleTapped

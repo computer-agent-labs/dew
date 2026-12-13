@@ -2968,6 +2968,17 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertTrue(env.keyboard.modifiersDoubleTapped)
     XCTAssertEqual(env.keyboard.modifierLockGestureCount, before + 1)
     flags([])
+    // A shortcut Dew takes (⌘← hides the sidebar) marks ⌘ as used, for the app's ⌘-hold too (its own key monitor may
+    // never see the key); letting go clears it, and a fresh ⌘ alone is unmarked.
+    flags(.command)
+    XCTAssertFalse(env.keyboard.modifiersMadeAChord, "⌘ alone")
+    XCTAssertEqual(pipeline.handleKeyDown(arrowDown(KeyCode.leftArrow, .command), snapshot: appChrome), .consume)
+    XCTAssertTrue(env.keyboard.modifiersMadeAChord, "⌘← taken, ⌘ still down")
+    flags([])
+    XCTAssertFalse(env.keyboard.modifiersMadeAChord, "let go")
+    flags(.command)
+    XCTAssertFalse(env.keyboard.modifiersMadeAChord, "held again")
+    flags([])
   }
 
   func testLongPressModifierIsALockGesture() async throws {
