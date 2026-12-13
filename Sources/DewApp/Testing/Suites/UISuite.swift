@@ -2209,6 +2209,8 @@ final class UISuites: E2ESuiteProvider {
       addDrawnSymbolsTests(s)
       // The pinned extensions in the title pill, Ask Dew by Lazy Search (UITopBarExtensionsTests.swift)
       addTopBarExtensionsTests(s)
+      // The top bar's buttons as the right panel slides in and out (UITopBarPanelMotionTests.swift)
+      addTopBarPanelMotionTests(s)
       // An extension's Activate the extension key toggles its popup (UIExtensionActionKeyTests.swift)
       addExtensionActionKeyTests(s)
 
