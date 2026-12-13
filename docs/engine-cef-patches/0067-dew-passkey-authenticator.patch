@@ -401,12 +401,12 @@ index f823fea..8d9b8ec 100644
            request_source, is_active_profile_authenticator_user,
            is_icloud_keychain_configured, rp_id == "google.com",
            GetICloudKeychainPref(prefs)));
-+  // Dew (patch 0067): with Dew's own passkey store, a create the site doesn't
-+  // steer to a phone or a security key goes to it (this Mac's authenticator)
-+  // first, never to iCloud Keychain, which Dew doesn't offer; with no iCloud
-+  // Keychain way listed, the controller fell through to the phone's QR code.
++  // Dew (patch 0067): with iCloud Keychain not set up for passkeys, a create
++  // the site doesn't steer to a phone or a security key starts in Dew's own
++  // store, where Chromium may still pick iCloud Keychain (google.com). Set up,
++  // Chromium's choice stands: Apple's sheet first, Dew's store another way.
 +#if BUILDFLAG(ENABLE_CEF)
-+  if (dew_webauthn::PasskeyStoreActive()) {
++  if (dew_webauthn::PasskeyStoreActive() && !is_icloud_keychain_configured) {
 +    dialog_controller_->set_should_create_in_icloud_keychain(false);
 +  }
 +#endif
