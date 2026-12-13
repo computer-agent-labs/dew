@@ -95,11 +95,11 @@ final class ThemePickerRow: NSView, ListRow {
   /// The setup's lines.
   static func detail(_ scheme: ColorSchemeSetting) -> String {
     switch scheme {
-    case .magic: return "Site colours"
+    case .magic: return "Site colors"
     case .light: return "Always light"
     case .dark: return "Always dark"
     case .system: return "Follows your Mac"
-    case .custom: return "Your own colours"
+    case .custom: return "Your own colors"
     }
   }
 

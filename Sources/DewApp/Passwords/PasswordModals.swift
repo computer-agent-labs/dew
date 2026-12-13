@@ -62,12 +62,25 @@ enum CredentialLists {
   static func credentials(env: CommandEnvironment, app: AppState, system: PasswordsSystem, host: String, username: String?,
                           action: CredentialsAction) -> NSView {
     let list = ModalSearchList(env: env, app: app, placeholder: "Search credentials", initialText: action == .copy || host.isEmpty ? nil : host,
-                                   iconName: "magnifyingglass", celebratingCompletion: true, primary: action != .fillSecondary,
-                                   options: credentialOptions(system: system, username: username, action: action))
+                                   iconName: "magnifyingglass", primary: action != .fillSecondary,
+                                   options: credentialOptions(system: system, username: username, action: action),
+                                   emptyText: { $0.isEmpty ? "No passwords saved" : "No passwords match" }, emptyIcon: .symbol("key.fill"),
+                                   emptyAction: openPasswords(env: env))
     // `options` is worked out again as `controller.revision` moves (a login saved, edited or deleted while it's open):
     // the rows follow, what's typed stays.
     follow(list, revision: { system.controller.revision }) { credentialOptions(system: system, username: username, action: action) }
     return list
+  }
+
+  /// Under "No passwords saved" or "No passwords match": Settings › Passwords & AutoFill, where logins are added, imported
+  /// and managed.
+  private static func openPasswords(env: CommandEnvironment) -> ModalOption {
+    ModalOption(title: "Open Passwords", subtitle: "Passwords & AutoFill in Settings", icon: .symbol("gearshape.fill")) {
+      Task { @MainActor in
+        env.autofillSection = .passwords
+        env.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: false)
+      }
+    }
   }
 
   private static func credentialOptions(system: PasswordsSystem, username: String?, action: CredentialsAction) -> [ModalOption] {
@@ -100,7 +113,9 @@ enum CredentialLists {
   /// card form, after Touch ID; "Add a card…" last.
   static func cards(env: CommandEnvironment, app: AppState, system: AutofillSystem, action: CredentialsAction) -> NSView {
     let list = ModalSearchList(env: env, app: app, placeholder: "Search cards", initialText: nil, iconName: "magnifyingglass",
-                                   celebratingCompletion: false, primary: action != .fillSecondary, options: cardOptions(system: system, action: action))
+                                   primary: action != .fillSecondary, options: cardOptions(system: system, action: action),
+                                   emptyText: { _ in "No cards match" }, emptyIcon: .symbol("creditcard.fill"),
+                                   emptyAction: addCard(system: system))
     // A card added (Add a card…) or removed while it's open shows: the list follows `controller.revision`.
     follow(list, revision: { system.controller.revision }) { cardOptions(system: system, action: action) }
     return list
@@ -122,10 +137,15 @@ enum CredentialLists {
         }
       }
     }
-    options.append(ModalOption(title: "Add a card", subtitle: "Saved on this Mac, filled after Touch ID", icon: .symbol("plus.circle.fill")) {
-      Task { @MainActor in system.env?.modals.present(.addNewCreditCard, keyboardShortcut: false) }
-    })
+    options.append(addCard(system: system))
     return options
+  }
+
+  /// Last in the list, and under "No cards match" when what's typed hides it.
+  private static func addCard(system: AutofillSystem) -> ModalOption {
+    ModalOption(title: "Add a card", subtitle: "Saved on this Mac, filled after Touch ID", icon: .symbol("plus.circle.fill")) {
+      Task { @MainActor in system.env?.modals.present(.addNewCreditCard, keyboardShortcut: false) }
+    }
   }
 
   /// The list's options again whenever `revision` moves, for as long as the list lives (value-compared).

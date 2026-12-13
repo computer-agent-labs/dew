@@ -9,8 +9,6 @@ struct ModalOption {
   var rightText: String?
   var icon: IconSpec
   var iconColor: NSColor?
-  var iconSize: CGFloat?
-  var applyCircleMask = true
   var shortcutLabels: [String]?
   var disabled = false
   /// What the highlighted row says while ⌥ is held, and what ⌥⏎ or an ⌥-click does instead (the shelf picker's "Also
@@ -26,14 +24,18 @@ struct ModalOption {
   }
 }
 
-/// The "icon + field + list" modal (Modals/Design/ModalSearchList.swift's `ModalSearchList`, in AppKit), on the panel glass
-/// (r14, its rim 1 pt in) with the panel outline: a 60 pt field row (its icon, 20 pt medium, 15 pt before the field; a
-/// fixed placeholder like "Free pages in" before what's typed, faded while it's empty), then the rows (at most 250 pt,
-/// 8 pt under them): each its icon in a 30 pt box, its title (14 pt, 10 pt in) and subtitle, at 70 % unless
-/// highlighted, its right text and key caps; the highlighted one on the hovered surface (r6, 8 pt in), pulsing 0.8 %
-/// for 0.1 s. Typing filters (key labels first, then titles, then subtitles); ↑/↓ move, ⏎ or a click chooses: the row's
-/// icon takes the field's place and its title the field, "Done 🎉" slides in for a modal that celebrates, and the modal
-/// closes after 0.3 s (0.5 s celebrating) before the row acts. Esc closes it. A hint pill can come above it.
+/// The "icon + field + list" modal (Modals/Design/ModalSearchList.swift's `ModalSearchList`, in AppKit), in Lazy Search's
+/// look (design rule K24): on the panel glass (r14, its rim 1 pt in) with the panel outline, Lazy Search's 60 pt header
+/// (its icon and field where `LazySearch.headerIconX` and `headerFieldX` put them, the field 18 pt; a fixed placeholder
+/// like "Free pages in" before what's typed, faded while it's empty), then Lazy Search's rows (`LazySearchRow`'s recipe,
+/// `LazySearch.rowHeight`): the icon in its 20 pt box, the 13 pt title and the subtitle after it in secondary ink on one
+/// line (it gives way first, design rule W10), the right text and the number keys at the end; the highlighted one on the
+/// raised glass key (`LazySearchRaisedRow`). The list ends on a whole row with 8 pt under it, at most `maxContentHeight`
+/// tall and never past the window (`offeredHeight`). With no rows the card is the header alone, or, when the list says
+/// what's missing (`emptyText`), that line in a row of its own (its icon, `emptyIcon`, and its words in secondary ink,
+/// not choosable) and under it the way on (`emptyAction`), a row like the others, so the list is never a dead end, as
+/// Lazy Search's isn't. Typing filters (key labels first, then titles, then subtitles); ↑/↓ move, ⏎ or a click chooses:
+/// the modal closes and the row acts at once, as Lazy Search's do. Esc closes it. A hint pill can come above it.
 ///
 /// Options under the field (`settingsView`, the tags' colours): shown on opening (`showSettingsOnOpen`), or as the
 /// highlighted row asks (`showSettingsOverride`), with a hairline under them; the field's icon in the highlighted row's
@@ -57,19 +59,15 @@ final class ModalSearchList: NSView {
   private let placeholder: String
   private let style: Style
   private let iconName: String?
-  private let celebrating: Bool
   private let primary: Bool
-  /// The highlighted row's `HoveredSurface`, drawn on the glass's fill (not in the scroll view, whose clip composited
-  /// its blend layers with nothing under them): at the row, inside the list's visible part.
-  private let highlightSurface = SurfaceLayer()
-  /// The highlight's blend layers, straight on this view's layer (no holder: in a holder they blended with nothing
-  /// under them and came out a dark tan in light, a light grey in dark; the dim's direct tone does the same, within ±2
-  /// of the reference capture).
-  private var highlightLayers: [CALayer] = []
-  private var highlightKey = ""
   private let maxContentHeight: CGFloat
   private var options: [ModalOption]
   private let searchOverride: ((String) -> [ModalOption])?
+  /// What the list says when it shows no row, for what's typed (nil: the header alone), with `emptyIcon`; and the row
+  /// offered under it then (`emptyAction`).
+  private let emptyText: ((String) -> String?)?
+  private let emptyIcon: IconSpec
+  private let emptyAction: ModalOption?
   private let cancelAction: (() -> Void)?
   private let iconColorOverride: ((ModalOption?) -> NSColor?)?
   private let showSettingsOverride: ((ModalOption?) -> Bool?)?
@@ -78,7 +76,8 @@ final class ModalSearchList: NSView {
   private var showSettings: Bool
   private var text: String
   private var highlight = 0
-  private var byMouse = false
+  /// A row was chosen: the modal is closing, and nothing more is chosen.
+  private var chosen = false
   /// `HighlightState`'s pointer: a hover takes the highlight only once the pointer has moved since the rows last changed
   /// under it (`RestingPointer`: the list appeared, the text changed, the keyboard scrolled it).
   private var pointer = RestingPointer()
@@ -88,9 +87,7 @@ final class ModalSearchList: NSView {
   /// pointer really moves (`RestingPointer`, the rule a row's enter follows too). From then on the highlight follows the
   /// rows under the pointer as they scroll.
   private lazy var hover: ScrollHover<Int> = ScrollHover(scroll, scrolled: { [weak self] sync in
-    guard let self else { return }
-    self.placeHighlight()
-    guard self.pointer.pointerMoved() else { return }
+    guard let self, self.pointer.pointerMoved() else { return }
     sync()
   }, row: { [weak self] sample in
     guard let self, let row = sample.row(in: self.rows) else { return nil }
@@ -98,7 +95,6 @@ final class ModalSearchList: NSView {
   }, changed: { [weak self] _, index in
     if let index { self?.hovered(index) }
   })
-  private var taskComplete: ModalOption?
   /// ⌥ is held: the highlighted row says what its ⌥ choice does (`optionRightText`). Watched only while a row has one.
   private var optionHeld = false {
     didSet { if optionHeld != oldValue { rows.forEach { $0.optionHeld = optionHeld } } }
@@ -109,10 +105,12 @@ final class ModalSearchList: NSView {
   private let headerIcon = StillLayer()
   private let fixed = Label(labelWithString: "")
   private var navigable: NavigableField!
-  private let done = Label(labelWithString: "Done 🎉")
   private let scroll = NSScrollView()
   private let list = FlippedList()
   private var rows: [Row] = []
+  /// The quiet line in the first row's place (`emptyText`): a row's icon and title, in secondary ink, never highlighted.
+  /// Made the first time it shows.
+  private var emptyRow: Row?
   private var hintView: HintPill?
   /// The palette's colours as last read (layout reads this copy), and the header's icon drawn from what it
   /// shows (placed by `layout()`, its frame from the icon box's leading edge and the row's middle).
@@ -122,101 +120,29 @@ final class ModalSearchList: NSView {
   /// The rows' remote icons as they load (`CommandImageCache` entries are observable), made again with each set of rows.
   private var iconObservation: StateObservation?
 
+  /// The room the modal layer leaves the card under its top, in the window (nil: not placed yet). The list stops 20 pt
+  /// short of the window's bottom.
+  var offeredHeight: CGFloat? {
+    didSet { if offeredHeight != oldValue { needsLayout = true } }
+  }
+  static let windowMargin: CGFloat = 20
+
   static let width: CGFloat = Metrics.modalWidthSkinny
-  /// A one-line row's height.
-  static let rowHeight: CGFloat = 60
+  /// Lazy Search's row, grown with Text size (`DewType.height`).
+  static var rowHeight: CGFloat { LazySearch.rowHeight }
 
-  /// A row's height (`ModalOptionRow`: 15 pt above and below the taller of the 30 pt icon and the text, the 14 pt title and
-  /// its subtitle 2 pt under it): 60 for one line, 66 with a subtitle.
-  static func optionRowHeight(_ option: ModalOption, textWidth: CGFloat = .greatestFiniteMagnitude) -> CGFloat {
-    let title = textHeight(option.title, width: textWidth)
-    let text = option.subtitle.map { title + 2 + textHeight($0, width: textWidth) } ?? title
-    return 15 + max(30, text) + 15
-  }
-
-  /// A 14 pt text's height wrapped at `width` with no line limit (one line: the font's line height, rounded up).
-  static func textHeight(_ string: String, width: CGFloat) -> CGFloat {
-    let font = DewType.font(14)
-    let line = ceil(font.ascender - font.descender + font.leading)
-    guard width < .greatestFiniteMagnitude / 2, !string.isEmpty else { return line }
-    let bounds = NSAttributedString(string: string, attributes: [.font: font, .paragraphStyle: wrapping])
-      .boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
-    return max(line, ceil(bounds.height))
-  }
-
-  /// The width `ModalOptionRow`'s title and subtitle wrap at in a row `rowWidth` wide: its 20 pt sides, the 30 pt icon,
-  /// the HStack's 10 pt spacings (after the icon, before the Spacer) and the text's own 10 pt leading padding; a right
-  /// text adds its second Spacer's 10 pt, its 10 pt and its 10 pt padding, the key caps 10 pt and their width.
-  static func textWidth(rowWidth: CGFloat, rightTextWidth: CGFloat?, capsWidth: CGFloat) -> CGFloat {
-    // A spacer keeps its minimum length (the system's 8 pt) even when the text wants the room: the notification row
-    // wraps at ~400 pt, between Help's 391 pt line that fits and its own 405 pt line that doesn't.
-    var w = rowWidth - 40 - 30 - 10 - 10 - 10 - 8
-    if let rightTextWidth { w -= 30 + 8 + rightTextWidth }
-    if capsWidth > 0 { w -= 10 + capsWidth }
-    return max(0, w)
-  }
-
-  /// Lines broken with the standard strategy, which pushes a word down rather than leave one alone on the last line
-  /// ("…appear in your / notification center", not "…your notification / center"). An NSTextField breaks greedily
-  /// unless told (the notification and colour scheme rows wrapped a word late).
-  static let wrapping: NSParagraphStyle = {
-    let p = NSMutableParagraphStyle()
-    p.lineBreakMode = .byWordWrapping
-    p.lineBreakStrategy = .standard
-    return p
-  }()
-
-  /// A right text's width (14 pt, one line).
-  static func rightTextWidth(_ string: String) -> CGFloat {
-    ceil(NSAttributedString(string: string, attributes: [.font: DewType.font(14)]).size().width)
-  }
-
-  /// An option's keys: the tips' glass keys (`HintGlassKey`, design rule K16: never the accent), 20 pt faces 4 pt
-  /// apart, in macOS's order (⌥⌘←).
-  static let keyHeight: CGFloat = 20
-  static let keySpacing: CGFloat = 4
-  static func glassKeys(_ labels: [String], appearance: NSAppearance, scale: CGFloat) -> [Keycap.Drawn] {
-    let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-    return ShortcutModifiers.menuOrdered(labels).compactMap { HintGlassKey.drawn($0, height: keyHeight, more: more, appearance: appearance, scale: scale) }
-  }
-
-  /// The option's keys' width (`glassKeys`).
-  static func capsWidth(_ option: ModalOption, colors: PaletteColors, appearance: NSAppearance, scale: CGFloat) -> CGFloat {
-    guard let labels = option.shortcutLabels, !labels.isEmpty else { return 0 }
-    // Measured, not drawn (`HintGlassKey.size`: the face `drawn` lays out).
-    return labels.reduce(0) { $0 + HintGlassKey.size(key: $1, height: keyHeight).width } + keySpacing * CGFloat(labels.count - 1)
-  }
-
-  /// Each shown row's top, and the rows' end last (`rows.count + 1` values), from `rebuild()`.
-  private var rowTops: [CGFloat] = [0]
-  /// The card width `rowTops` were measured at: the modal layer gives the card its own width (not `width`, the skinny
-  /// one), and the rows' wrapped heights follow it.
-  private var rowTopsWidth: CGFloat = 0
-
-  private func computeRowTops(_ options: [ModalOption], width: CGFloat) {
-    var tops: [CGFloat] = [0]
-    let appearance = effectiveAppearance
-    let scale = window?.backingScaleFactor ?? 2
-    for option in options {
-      let text = Self.textWidth(rowWidth: width, rightTextWidth: option.rightText.map(Self.rightTextWidth),
-                                capsWidth: Self.capsWidth(option, colors: colors, appearance: appearance, scale: scale))
-      tops.append(tops[tops.count - 1] + Self.optionRowHeight(option, textWidth: text))
-    }
-    rowTops = tops
-    rowTopsWidth = width
-  }
   private func rowFrame(_ k: Int, width: CGFloat) -> CGRect {
-    guard k + 1 < rowTops.count else { return CGRect(x: 0, y: CGFloat(k) * Self.rowHeight, width: width, height: Self.rowHeight) }
-    return CGRect(x: 0, y: rowTops[k], width: width, height: rowTops[k + 1] - rowTops[k])
+    CGRect(x: 0, y: CGFloat(k) * Self.rowHeight, width: width, height: Self.rowHeight)
   }
 
   /// Draws the rows again when a drawn icon's outline is made (`CommandIcons.changed`).
   private var iconsWatch: CommandIconsWatch?
 
   init(env: CommandEnvironment, app: AppState, fixedPlaceholder: String? = nil, placeholder: String = "", initialText: String? = nil,
-       style: Style = .standard, iconName: String? = nil, celebratingCompletion: Bool = false, primary: Bool = true, maxContentHeight: CGFloat = 250,
-       options: [ModalOption], searchOptionsOverride: ((String) -> [ModalOption])? = nil, hint: Hint? = nil, cancel: (() -> Void)? = nil,
-       iconColorOverride: ((ModalOption?) -> NSColor?)? = nil, showSettingsOnOpen: Bool = false,
+       style: Style = .standard, iconName: String? = nil, primary: Bool = true, maxContentHeight: CGFloat = 250,
+       options: [ModalOption], searchOptionsOverride: ((String) -> [ModalOption])? = nil, emptyText: ((String) -> String?)? = nil,
+       emptyIcon: IconSpec = .symbol("magnifyingglass"), emptyAction: ModalOption? = nil,
+       hint: Hint? = nil, cancel: (() -> Void)? = nil, iconColorOverride: ((ModalOption?) -> NSColor?)? = nil, showSettingsOnOpen: Bool = false,
        showSettingsOverride: ((ModalOption?) -> Bool?)? = nil, settingsView: NSView? = nil) {
     self.env = env
     self.app = app
@@ -224,11 +150,13 @@ final class ModalSearchList: NSView {
     self.placeholder = placeholder
     self.style = style
     self.iconName = iconName
-    celebrating = celebratingCompletion
     self.primary = primary
     self.maxContentHeight = maxContentHeight
     self.options = options
     searchOverride = searchOptionsOverride
+    self.emptyText = emptyText
+    self.emptyIcon = emptyIcon
+    self.emptyAction = emptyAction
     cancelAction = cancel
     self.iconColorOverride = iconColorOverride
     self.showSettingsOverride = showSettingsOverride
@@ -252,25 +180,15 @@ final class ModalSearchList: NSView {
     layer?.addSublayer(headerIcon)
     // Over the glass subview's layer (a sublayer of the view's own layer is drawn under its subviews').
     headerIcon.zPosition = 10
-    DewType.track(fixed, 20)
+    DewType.track(fixed, 18)
     addSubview(fixed)
     navigable = NavigableField(config())
     addSubview(navigable.field)
-    DewType.track(done, 14)
-    done.isHidden = true
-    addSubview(done)
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = false
     scroll.documentView = list
     addSubview(scroll)
-    // The highlighted row's ground on this view's own layer, over the glass (z 1) and under the rows (the scroll view at
-    // z 2), so its blend layers blend with the drawn glass. Inside the glass's fill it took the fill's 65 % / 85 % and was
-    // placed in the fill's space, below the rows: no row-1 highlight in any list (logged frame).
-    highlightSurface.zPosition = 1
-    scroll.wantsLayer = true
-    scroll.layer?.zPosition = 2
-    layer?.addSublayer(highlightSurface)
-    // A scroll places the highlight's ground again and reads the row under the pointer (`hover`).
+    // A scroll reads the row under the pointer (`hover`).
     _ = hover
     if let hint {
       let pill = HintPill(app: app, hint: hint)
@@ -289,7 +207,6 @@ final class ModalSearchList: NSView {
     paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       guard let self else { return }
       self.colors = colors
-      self.highlightKey = ""
       self.rebuild()
     }
     rebuild()
@@ -307,23 +224,16 @@ final class ModalSearchList: NSView {
     rebuild()
   }
 
-  /// The header's icon: the chosen option's once one is chosen, else the list's symbol in `iconColorOverride`'s colour
-  /// for the highlighted option (or primary). Drawn here, from `rebuild` and the highlight's moves, not in `layout()`.
+  /// The header's icon: the list's symbol in `iconColorOverride`'s colour for the highlighted option (else the label
+  /// colour), drawn as Lazy Search's magnifier is. Drawn here, from `rebuild` and the highlight's moves, not in `layout()`.
   private func drawHeader() {
-    let appearance = effectiveAppearance
+    guard let iconName else { headerDrawn = nil; return }
     let scale = window?.backingScaleFactor ?? 2
-    if let option = taskComplete {
-      headerDrawn = IconGlyph.draw(option.icon, .init(color: option.iconColor, fontSize: 20, weight: .medium, size: 20, height: 20),
-                                       cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale)
-        .map { ($0.image, scale, $0.frame.offsetBy(dx: 0, dy: -10)) }
-    } else if let iconName {
-      let options = searched
-      let color = iconColorOverride?(options.indices.contains(highlight) ? options[highlight] : nil) ?? .labelColor
-      headerDrawn = SymbolImages.image(iconName, pointSize: 20, weight: .medium, color: color, appearance: appearance, scale: scale)
-        .map { ($0.image, $0.scale, CGRect(x: 0, y: -$0.size.height / 2, width: $0.size.width, height: $0.size.height)) }
-    } else {
-      headerDrawn = nil
-    }
+    let options = searched
+    let color = iconColorOverride?(options.indices.contains(highlight) ? options[highlight] : nil) ?? .labelColor
+    headerDrawn = IconGlyph.draw(.symbol(iconName), .init(color: color, fontSize: 20, weight: .medium, size: 20, height: 20),
+                                 cache: nil, offline: false, appearance: effectiveAppearance, scale: scale)
+      .map { ($0.image, scale, $0.frame) }
   }
 
   @available(*, unavailable)
@@ -331,8 +241,15 @@ final class ModalSearchList: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// `ModalSearchList.filter`.
+  /// What's typed matches (`matched`), or the way on (`emptyAction`) while nothing does and the list says so.
   private var searched: [ModalOption] {
+    let result = matched
+    guard result.isEmpty, let emptyAction, emptyText?(text) != nil else { return result }
+    return [emptyAction]
+  }
+
+  /// `ModalSearchList.filter`.
+  private var matched: [ModalOption] {
     var result: [ModalOption] = []
     if text.isEmpty {
       result = options
@@ -364,11 +281,11 @@ final class ModalSearchList: NSView {
       if self.showSettingsOverride?(first) == false { self.showSettings = false }
       if moved, let forced = self.showSettingsOverride?(first) { self.showSettings = forced }
       self.rebuild()
-    }, fontSize: 20, insertionColor: primary ? colors.accent : colors.accentAlt, numberOfOptions: searched.count,
+    }, fontSize: 18, insertionColor: primary ? colors.accent : colors.accentAlt, numberOfOptions: searched.count,
     highlightedIndex: { [weak self] in self?.highlight ?? 0 }, setHighlightedIndex: { [weak self] index in
       guard let self else { return }
       self.setHighlight(index, byMouse: false)
-    }, choose: { [weak self] index in self?.choose(index) }, cancel: { [weak self] in self?.dismiss() }, disabled: taskComplete != nil)
+    }, choose: { [weak self] index in self?.choose(index) }, cancel: { [weak self] in self?.dismiss() }, disabled: chosen)
   }
 
   private func setHighlight(_ index: Int, byMouse mouse: Bool) {
@@ -376,7 +293,6 @@ final class ModalSearchList: NSView {
     let previous = highlight
     highlight = index
     for (k, row) in rows.enumerated() { row.setHighlighted(k == index) }
-    placeHighlight()
     if showSettingsOverride != nil || iconColorOverride != nil {
       let options = searched
       if let forced = showSettingsOverride?(options.indices.contains(index) ? options[index] : nil) { showSettings = forced }
@@ -414,44 +330,16 @@ final class ModalSearchList: NSView {
     if entered { hover.sync(at: windowPoint) } else { hover.left(at: windowPoint) }
   }
 
+  /// The row acts as Lazy Search's do: the modal closes, then the row's action runs, at once.
   private func choose(_ index: Int) {
     let options = searched
-    guard !options.isEmpty, taskComplete == nil else { return }
+    guard !options.isEmpty, !chosen else { return }
     let option = options[min(index, options.count - 1)]
     guard !option.disabled else { return }
     let action = ModalOption.optionHeld ? (option.optionAction ?? option.action) : option.action
-    taskComplete = option
-    text = option.title
-    navigable.update(config())
-    // The header's icon swaps on fastSnap (`.animationWrapper(.fastSnap, value: taskComplete != nil)`: a cross-fade).
-    if let duration = AnimationPolicy.app(.fastSnap)?.duration, duration > 0 {
-      let fade = CATransition()
-      fade.type = .fade
-      fade.duration = duration  // motion: the policy's fastSnap (at the app's length)
-      headerIcon.add(fade, forKey: "dew.headerSwap")
-    }
-    rebuild()
-    // "Done 🎉" comes in from the trailing edge (`.transition(.move(edge: .trailing))` on easeOut 0.1).
-    if celebrating {
-      done.wantsLayer = true
-      if let layer = done.layer, AnimationPolicy.app.enabled {
-        let slide = CABasicAnimation(keyPath: "transform.translation.x")
-        slide.fromValue = done.intrinsicContentSize.width + 10
-        slide.toValue = 0
-        slide.duration = Motion.duration(0.1)  // at the app's length
-        slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        layer.add(slide, forKey: "dew.done")
-      }
-    }
-    let delay = celebrating ? env.timing.modalCelebrateDelay : env.timing.modalChooseDelay
-    let modalID = env.modals.modalID
-    let env = self.env
-    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-      // Closed meanwhile (Esc, a click out) or replaced: the choice is dropped.
-      guard env.modals.modalID == modalID else { return }
-      env.modals.dismiss()
-      action()
-    }
+    chosen = true
+    env.modals.dismiss()
+    action()
   }
 
   /// `ModalSearchList`'s `.onAppear` / `.onDisappear`: only a list with an ⌥ choice watches the key, while it's shown.
@@ -481,8 +369,17 @@ final class ModalSearchList: NSView {
     rebuild()
   }
 
+  /// The line shown in the first row's place: what `emptyText` says for what's typed, while nothing matches.
+  private var emptyMessage: String? {
+    guard matched.isEmpty else { return nil }
+    return emptyText?(text)
+  }
+
+  /// The quiet line's row over the rows, while it shows.
+  private var emptyHeight: CGFloat { emptyMessage == nil ? 0 : Self.rowHeight }
+
   private func rebuild() {
-    let options = taskComplete == nil ? searched : []
+    let options = searched
     while rows.count < options.count {
       let row = Row(app: app)
       let k = rows.count
@@ -493,21 +390,39 @@ final class ModalSearchList: NSView {
       rows.append(row)
     }
     while rows.count > options.count { rows.removeLast().removeFromSuperview() }
-    // Before its first layout: the width the modal layer will give it (`ModalLayout.dimensions`, 548 for most).
-    computeRowTops(options, width: bounds.width > 0 ? bounds.width : ModalLayout.dimensions(for: env.modals.modal).width ?? Self.width)
     let cache = app.commandSystem?.imageCache
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
     for (k, (row, option)) in zip(rows, options).enumerated() {
-      row.show(option, highlighted: k == highlight, primary: primary, colors: colors, cache: cache)
+      row.show(option, highlighted: k == highlight, cache: cache, appearance: appearance, scale: scale)
       row.optionHeld = optionHeld
+    }
+    if let message = emptyMessage {
+      let row = emptyRow ?? Row(app: app)
+      if emptyRow == nil {
+        row.quiet = true
+        // Under the rows' scroll view in the subviews, so VoiceOver reads the line before the row offered under it.
+        addSubview(row, positioned: .below, relativeTo: scroll)
+        emptyRow = row
+      }
+      row.show(ModalOption(title: message, icon: emptyIcon, iconColor: .secondaryLabelColor, action: {}), highlighted: false,
+               cache: cache, appearance: appearance, scale: scale)
+      row.setAccessibilityRole(.staticText)
+      row.isHidden = false
+    } else {
+      emptyRow?.isHidden = true
     }
     // Follow the rows' remote icons as they load: draw the rows again when one comes, or when a look ends with none (a
     // page's row then shows the Dew mark, not the square for "still looking": `IconGlyph.remote` reads both).
+    // In dark mode its accent too, for the plate behind a near-black one (asked only then: asking starts its extraction).
     let urls = options.compactMap(\.icon.imageURL)
+    let dark = ColorMath.isDark(appearance)
     iconObservation?.cancel()
     iconObservation = urls.isEmpty || cache == nil ? nil : StateObservation(value: { [weak cache] () -> [String] in
       urls.map { url in
         let image = cache?.image(for: url, offline: false)
-        return "\(image.map { ObjectIdentifier($0).hashValue } ?? 0)|\(cache?.foundNothing(for: url) == true)"
+        let accent = dark && cache?.accentColor(for: url, offline: true) != nil
+        return "\(image.map { ObjectIdentifier($0).hashValue } ?? 0)|\(cache?.foundNothing(for: url) == true)|\(accent)"
       }
     }, changed: { [weak self] _ in self?.rebuild() })
     drawHeader()
@@ -516,11 +431,22 @@ final class ModalSearchList: NSView {
     needsLayout = true
   }
 
-  private var listHeight: CGFloat {
-    // `ModalOptionList`'s `.padding(.bottom, 8)` is inside what it measures: an empty list is 8 pt, not nothing (the edit
-    // pinned URL card, whose list is empty until the address changes, was 8 pt short).
-    guard taskComplete == nil else { return 0 }
-    return min((rowTops.last ?? 0) + 8, maxContentHeight)
+  /// The list as Lazy Search lays it out (`LazySearch.snappedMaxHeight`): its rows and 8 pt under them while they all fit,
+  /// else as many whole rows as fit in `maxContentHeight` less those 8 pt and in the window's room (`offeredHeight`, at
+  /// least one row), the 8 pt under the list (`capped`). The quiet line's row comes first while it shows (`emptyHeight`).
+  /// No rows: nothing, or the quiet line's row.
+  private var listLayout: (height: CGFloat, capped: Bool) {
+    let count = rows.count
+    let lead = emptyHeight
+    guard count > 0 else { return (lead == 0 ? 0 : lead + 8, false) }
+    var room = maxContentHeight
+    if let offeredHeight {
+      room = min(room, offeredHeight - hintHeight - LazySearch.headerHeight - settingsHeight - Self.windowMargin)
+    }
+    let all = CGFloat(count) * Self.rowHeight
+    guard lead + all > room - 8 else { return (lead + all + 8, false) }
+    let fits = max(1, Int(((room - lead - 8) / Self.rowHeight).rounded(.down)))
+    return (lead + CGFloat(fits) * Self.rowHeight, true)
   }
 
   private var hintHeight: CGFloat { hintView.map { $0.fittingSize.height + 6 } ?? 0 }
@@ -539,12 +465,14 @@ final class ModalSearchList: NSView {
   }
 
   override var fittingSize: NSSize {
-    NSSize(width: Self.width, height: hintHeight + 60 + settingsHeight + listHeight)
+    let list = listLayout
+    return NSSize(width: Self.width, height: hintHeight + LazySearch.headerHeight + settingsHeight + list.height + (list.capped ? 8 : 0))
   }
 
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
     var top: CGFloat = 0
     if let hintView {
       let size = hintView.fittingSize
@@ -556,104 +484,64 @@ final class ModalSearchList: NSView {
     outline.frame = bounds
     outline.path = Shapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
-    // The field row: 20.5 pt in; the icon in a 25 pt box (4 pt more in compact), 15 pt after it in standard.
-    var x = card.minX + 20.5 + (style == .compact ? 4 : 0)
-    let rowMid = card.minY + 30
+    // Lazy Search's header, in the card (Lazy Search lays it out 1 pt in, inside its rim): the icon in its 20 pt box,
+    // centred on the 60 pt band, on a pixel; the field 12 pt after the icon's 29 pt, 5 pt back.
+    let header = LazySearch.headerHeight
+    let rowMid = card.minY + header / 2
     headerIcon.isHidden = headerDrawn == nil
     if let drawn = headerDrawn {
+      let box = CGRect(x: card.minX + 1 + LazySearch.headerIconX(inset: style == .compact ? 4 : 0), y: rowMid - 10, width: 20, height: 20)
       headerIcon.contents = drawn.image
       headerIcon.contentsScale = drawn.scale
-      headerIcon.frame = drawn.frame.offsetBy(dx: x, dy: rowMid)
+      headerIcon.frame = drawn.frame.offsetBy(dx: Pixel.round(box.minX, scale: scale), dy: Pixel.round(box.minY, scale: scale))
     }
-    x += 25 + (style == .standard ? 15 : 0) + 12 - 5
-    // To the card's trailing edge: the field fills the row, and "Done 🎉" and the gear sit over it (checked
-    // 27 Nov: change-search-engine's field was 16 pt short of the reference capture's).
+    var x = card.minX + 1 + LazySearch.headerFieldX(inset: 0) - LazySearch.fieldPullback
+    // To the card's trailing edge: the field fills the row.
     let fieldEnd = card.maxX
     if let fixedPlaceholder {
       fixed.isHidden = false
       fixed.stringValue = fixedPlaceholder + (fixedPlaceholder.last == "#" ? "" : " ")
       fixed.textColor = text.isEmpty ? NSColor.secondaryLabelColor.opacity(0.5) : .labelColor
       let fs = fixed.intrinsicContentSize
-      fixed.frame = CGRect(x: x - 2, y: rowMid - fs.height / 2, width: fs.width, height: fs.height)
+      fixed.frame = Pixel.origin(CGRect(x: x - 2, y: rowMid - fs.height / 2, width: fs.width, height: fs.height), scale: scale)
       x += fs.width - 4
     } else {
       fixed.isHidden = true
     }
     let field = navigable.field
-    let fh = field.intrinsicContentSize.height
-    // By its alignment rect: its cell's own inset falls outside it. The rect's origin on a whole pixel, a half going
-    // right and down: the row's 20.5 pt start left it on a half and its words drew half a pixel left at 1x
-    // (change-search-engine, notifications).
-    let scale = window?.backingScaleFactor ?? 2
-    let fx = Pixel.round(x, scale: scale), fy = Pixel.round(rowMid - fh / 2, scale: scale)
-    field.frame = field.frame(forAlignmentRect: CGRect(x: fx, y: fy, width: max(0, fieldEnd - fx), height: fh))
-    done.isHidden = !(celebrating && taskComplete != nil)
-    if !done.isHidden {
-      let ds = done.intrinsicContentSize
-      done.frame = CGRect(x: card.maxX - 10 - ds.width + 2, y: rowMid - ds.height / 2, width: ds.width, height: ds.height)
-    }
+    let fh = ceil(field.intrinsicContentSize.height)
+    // By its alignment rect (its cell's own inset falls outside it), its origin on the pixel grid as Lazy Search's.
+    let fieldRect = CGRect(x: x, y: rowMid - fh / 2, width: max(0, fieldEnd - x), height: fh)
+    field.frame = Pixel.origin(field.frame(forAlignmentRect: fieldRect), scale: scale)
     // The options under the field, and a hairline (`Divider`) under them.
     if let settingsView {
       settingsView.isHidden = !showSettings
       settingsDivider.isHidden = !showSettings
       if showSettings {
         let h = settingsView.fittingSize.height
-        settingsView.frame = CGRect(x: card.minX, y: card.minY + 60, width: card.width, height: h)
+        settingsView.frame = CGRect(x: card.minX, y: card.minY + header, width: card.width, height: h)
         settingsDivider.backgroundColor = NSColor.separatorColor.cgColor(in: appearance)
-        settingsDivider.frame = CGRect(x: card.minX, y: card.minY + 60 + h, width: card.width, height: 1)
+        settingsDivider.frame = CGRect(x: card.minX, y: card.minY + header + h, width: card.width, height: 1)
       }
     }
-    // The rows, measured at the card's own width.
-    if card.width != rowTopsWidth {
-      computeRowTops(taskComplete == nil ? searched : [], width: card.width)
-      // The card's height follows its rows' (`listHeight`): the layer lays it out again at its new fitting size.
-      superview?.needsLayout = true
-    }
-    scroll.isHidden = taskComplete != nil
-    scroll.frame = CGRect(x: card.minX, y: card.minY + 60 + settingsHeight, width: card.width, height: listHeight)
-    list.frame = CGRect(x: 0, y: 0, width: card.width, height: (rowTops.last ?? 0) + 8)
+    let listTop = card.minY + header + settingsHeight
+    let height = listLayout.height
+    scroll.isHidden = rows.isEmpty
+    let lead = emptyHeight
+    if lead > 0 { emptyRow?.frame = CGRect(x: card.minX, y: listTop, width: card.width, height: lead) }
+    scroll.frame = CGRect(x: card.minX, y: listTop + lead, width: card.width, height: rows.isEmpty ? 0 : height - lead)
+    list.frame = CGRect(x: 0, y: 0, width: card.width, height: CGFloat(rows.count) * Self.rowHeight + 8)
     for (k, row) in rows.enumerated() { row.frame = rowFrame(k, width: card.width) }
     // Rows made, gone or moved under a still pointer: its row is read again once this pass is done.
     hover.syncSoon()
-    // The scroll view's clip takes its frame in the scroll view's own layout: placed before it, the highlight's visible
-    // part came out empty and the first row showed no highlight at rest.
-    scroll.layoutSubtreeIfNeeded()
-    placeHighlight()
-  }
-
-  /// The highlighted row's ground on the glass's fill, in `HoveredSurface`'s blend modes, its 6 pt corners on each layer
-  /// (a mask would composite them apart again).
-  private func placeHighlight() {
-    let appearance = effectiveAppearance
-    let shows = !scroll.isHidden && rows.indices.contains(highlight) && taskComplete == nil
-    highlightSurface.isHidden = true
-    for l in highlightLayers { l.isHidden = !shows }
-    guard shows else { return }
-    let tint = primary ? colors.accent : colors.accentAlt
-    let key = "\(tint.rgba(for: appearance))|\(appearance.name.rawValue)"
-    if key != highlightKey {
-      highlightKey = key
-      highlightLayers.forEach { $0.removeFromSuperlayer() }
-      highlightLayers = CommandSurfaces.hovered(tint: tint, appearance: appearance, raw: true)
-      for (k, l) in highlightLayers.enumerated() {
-        l.cornerRadius = 6
-        l.cornerCurve = .continuous
-        l.zPosition = 1 + CGFloat(k) * 0.01
-        l.name = k == 0 ? "pixel.list.highlight" : nil
-        layer?.addSublayer(l)
-      }
-    }
-    let row = rowFrame(highlight, width: list.bounds.width).insetBy(dx: 8, dy: 0)
-    let visible = list.convert(row, to: self).intersection(scroll.frame)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    for l in highlightLayers { l.frame = visible.isNull ? .zero : visible }
-    CATransaction.commit()
   }
 
   final class FlippedList: NSView { override var isFlipped: Bool { true } }
 
-  /// `ModalOptionRow`: 20 pt in, 15 above and below.
+  /// A list modal's row, Lazy Search's (`LazySearchRow`'s recipe, design rule K24): 45 pt, its glyph 16 pt in its 20 pt
+  /// box (a near-black favicon on the light plate in dark mode), the 13 pt title, the subtitle 5 pt after it in
+  /// secondary ink, and on the right, 16 apart: the right text, the number keys (`BarKeys`, quieter unless
+  /// highlighted). The highlight is the raised glass key (`LazySearchRaisedRow`), 8 pt in.
   final class Row: NSView {
     /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only
     /// brings the window forward); a background test run's posted press is no such click (`ActivatingPress`).
@@ -665,46 +553,45 @@ final class ModalSearchList: NSView {
     var onMove: (() -> Void)?
     var onClick: (() -> Void)?
     private let app: AppState
-    private let surface = SurfaceLayer()
+    /// The highlight (`LazySearchHighlight`), made the first time the row is highlighted.
+    private var raised: LazySearchRaisedRow?
+    private let plate = StillLayer()
     private let icon = StillLayer()
     private let title = Label(labelWithString: "")
     private let subtitle = Label(labelWithString: "")
     private let right = Label(labelWithString: "")
-    private var caps: [CALayer] = []
+    private let keys = BarKeys()
     private var option: ModalOption?
     private var highlighted = false
+    /// The list's quiet line (`emptyRow`): its title in secondary ink.
+    var quiet = false
     /// ⌥ held (the list's): the highlighted row shows its `optionRightText`.
     var optionHeld = false { didSet { if optionHeld != oldValue, highlighted { needsLayout = true } } }
-    private var primary = true
-    private var surfaceKey = ""
     private var tracking: NSTrackingArea?
-    /// The palette's colours and the option's icon as `show` last gave them (layout reads only these).
-    private var colors = PaletteColors()
-    private var iconDrawn: (image: CGImage, scale: CGFloat, frame: CGRect)?
+    /// The option's glyph and whether it sits on the plate, as `show` last drew them (layout reads only these).
+    private var iconDrawn: (drawn: IconGlyph.Drawn, scale: CGFloat, iconLike: Bool)?
+    private var showsPlate = false
+    private var appearanceShown: NSAppearance?
+    private var scaleShown: CGFloat = 2
 
     init(app: AppState) {
       self.app = app
       super.init(frame: .zero)
       wantsLayer = true
-      surface.masksToBounds = true
-      surface.cornerRadius = 6
-      surface.cornerCurve = .continuous
-      layer?.addSublayer(surface)
-      icon.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      LazySearchRow.stylePlate(plate)
+      plate.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+      layer?.addSublayer(plate)
+      icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
       layer?.addSublayer(icon)
+      layer?.addSublayer(keys.layer)
       for label in [title, subtitle, right] {
-        DewType.track(label, 14)
+        DewType.track(label, 13)
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
         addSubview(label)
       }
-      // `Text` with no line limit: the title and subtitle wrap at the row's text width (they were cut with "…").
-      for label in [title, subtitle] {
-        label.lineBreakMode = .byWordWrapping
-        label.maximumNumberOfLines = 0
-      }
       subtitle.textColor = .secondaryLabelColor
-      right.textColor = .secondaryLabelColor
+      right.textColor = .labelColor
     }
 
     @available(*, unavailable)
@@ -712,117 +599,94 @@ final class ModalSearchList: NSView {
 
     override var isFlipped: Bool { true }
 
-    func show(_ option: ModalOption, highlighted: Bool, primary: Bool, colors: PaletteColors, cache: CommandImageCache?) {
+    func show(_ option: ModalOption, highlighted: Bool, cache: CommandImageCache?, appearance: NSAppearance, scale: CGFloat) {
       self.option = option
-      self.primary = primary
       self.highlighted = highlighted
-      self.colors = colors
-      let scale = window?.backingScaleFactor ?? 2
-      let size = iconSize(option)
-      iconDrawn = IconGlyph.draw(option.icon, .init(color: option.iconColor, fontSize: size, size: 30, height: 30,
-                                                        imageCornerRadius: option.applyCircleMask ? 15 : nil),
-                                     cache: cache, offline: false, appearance: effectiveAppearance, scale: scale)
-        .map { ($0.image, scale, $0.frame) }
+      appearanceShown = appearance
+      scaleShown = scale
+      let iconLike = option.icon.isIconLike
+      iconDrawn = IconGlyph.draw(option.icon, LazySearchRow.iconStyle(iconLike: iconLike, color: option.iconColor),
+                                 cache: cache, offline: false, appearance: appearance, scale: scale)
+        .map { ($0, scale, iconLike) }
+      showsPlate = LazySearchRow.wantsPlate(option.icon, cache: cache, appearance: appearance)
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       setAccessibilityLabel(option.title)
+      setAccessibilitySelected(highlighted)
       needsLayout = true
     }
 
     func setHighlighted(_ on: Bool) {
       guard on != highlighted else { return }
       highlighted = on
+      setAccessibilitySelected(on)
       needsLayout = true
-      // The row pulses as it lights: 0.8 % for 0.1 s, on fastSnap.
-      guard on, let layer else { return }
-      let c = CGPoint(x: bounds.width * (0.5 - layer.anchorPoint.x), y: bounds.height * (0.5 - layer.anchorPoint.y))
-      var grown = CATransform3DMakeTranslation(c.x, c.y, 0)
-      grown = CATransform3DScale(grown, 1.008, 1.008, 1)
-      grown = CATransform3DTranslate(grown, -c.x, -c.y, 0)
-      LayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: grown), animation: AnimationPolicy.app(.fastSnap))
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-        guard let layer = self?.layer else { return }
-        LayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: CATransform3DIdentity), animation: AnimationPolicy.app(.fastSnap))
-      }
-    }
-
-    /// `ModalOptionRow.iconSize`: 27 pt for a lettered circle, 20 for other circles, else 16.
-    private func iconSize(_ option: ModalOption) -> CGFloat {
-      if let size = option.iconSize { return size }
-      let name: String?
-      switch option.icon {
-      case .symbol(let s): name = s
-      case .favicon(_, let fallback), .image(_, let fallback): name = fallback
-      default: name = nil
-      }
-      if let name, name.contains("circle.fill") {
-        let chars = Array(name)
-        return chars.count > 1 && chars[1] == "." ? 27 : 20
-      }
-      return 16
     }
 
     override func layout() {
       super.layout()
       guard let option else { return }
-      let appearance = effectiveAppearance
-      let scale = window?.backingScaleFactor ?? 2
-      surface.isHidden = true  // the list draws the highlighted row's ground on the glass (`placeHighlight`)
-      surface.frame = CGRect(x: 8, y: 0, width: bounds.width - 16, height: bounds.height)
-      let tint = primary ? colors.accent : colors.accentAlt
-      let key = "\(tint.rgba(for: appearance))|\(appearance.name.rawValue)"
-      if highlighted, key != surfaceKey {
-        surfaceKey = key
-        let flat = StillLayer()
-        flat.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
-        flat.backgroundColor = CommandSurfaces.hoveredColor(tint: tint, over: colors.background, appearance: appearance).cgColor
-        surface.show([flat])
+      let width = bounds.width, height = bounds.height
+      let appearance = appearanceShown ?? effectiveAppearance, scale = scaleShown
+      LazySearchRaisedRow.place(&raised, in: self, app: app, frame: LazySearchRow.keyFrame(width: width, height: height), on: highlighted)
+      var x = LazySearchRow.iconX
+      let box = LazySearchRow.iconBox
+      if let shown = iconDrawn {
+        let boxHeight = LazySearchRow.iconBoxHeight(iconLike: shown.iconLike)
+        let iconBox = CGRect(x: x, y: (height - boxHeight) / 2, width: box, height: boxHeight)
+        icon.isHidden = false
+        shown.drawn.apply(to: icon)
+        icon.contentsScale = shown.scale
+        icon.frame = shown.drawn.frame.offsetBy(dx: iconBox.minX, dy: iconBox.minY)
+        plate.isHidden = !showsPlate
+        plate.frame = CGRect(x: iconBox.midX - box / 2, y: iconBox.midY - box / 2, width: box, height: box)
+      } else {
+        icon.isHidden = true
+        plate.isHidden = true
       }
-      var x: CGFloat = 20
-      icon.isHidden = iconDrawn == nil
-      if let drawn = iconDrawn {
-        icon.contents = drawn.image
-        icon.contentsScale = drawn.scale
-        icon.frame = drawn.frame.offsetBy(dx: x, dy: (bounds.height - 30) / 2)
-      }
-      x += 30 + 10 + 10
-      var end = bounds.width - 20
-      for cap in caps { cap.removeFromSuperlayer() }
-      caps = []
-      if let labels = option.shortcutLabels, let host = layer {
-        // The glass keys (`glassKeys`), their face centred on the row less the side's room under it.
-        let drawn = ModalSearchList.glassKeys(labels, appearance: appearance, scale: scale)
-        let w = drawn.reduce(0) { $0 + $1.layout.width } + ModalSearchList.keySpacing * CGFloat(max(drawn.count - 1, 0))
+      x += box + LazySearchRow.textGap
+      // On the right, 16 apart, from the end: the number keys, then the right text.
+      var end = width - LazySearchRow.trailingInset
+      var placed = false
+      func slot(_ w: CGFloat) -> CGFloat {
+        if placed { end -= LazySearchRow.hintSpacing }
+        placed = true
         end -= w
-        _ = Keycap.place(drawn, in: &caps, parent: host, x: end, midY: (bounds.height - HintGlassKey.travel) / 2, scale: scale,
-                             spacing: ModalSearchList.keySpacing)
+        return end
+      }
+      if let labels = option.shortcutLabels, !labels.isEmpty {
+        keys.layer.isHidden = false
+        keys.update(ShortcutModifiers.menuOrdered(labels), emphasized: highlighted, appearance: appearance, scale: scale)
+        keys.place(at: CGPoint(x: slot(keys.size.width), y: (height - keys.size.height) / 2))
+      } else {
+        keys.layer.isHidden = true
       }
       if let rightText = highlighted && optionHeld ? (option.optionRightText ?? option.rightText) : option.rightText {
         right.isHidden = false
         right.stringValue = rightText
-        let rs = right.intrinsicContentSize
-        end -= rs.width - 4
-        right.frame = CGRect(x: end - 2, y: (bounds.height - rs.height) / 2, width: rs.width, height: rs.height)
-        end -= 10
+        let s = right.intrinsicContentSize
+        right.frame = CGRect(x: slot(s.width - 4) - 2, y: (height - s.height) / 2, width: s.width, height: s.height)
       } else {
         right.isHidden = true
       }
-      title.attributedStringValue = NSAttributedString(string: option.title, attributes: [
-        .font: DewType.font(14), .foregroundColor: NSColor.labelColor, .paragraphStyle: ModalSearchList.wrapping])
-      subtitle.isHidden = option.subtitle == nil
-      subtitle.attributedStringValue = NSAttributedString(string: option.subtitle ?? "", attributes: [
-        .font: DewType.font(14), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: ModalSearchList.wrapping])
-      let wrap = ModalSearchList.textWidth(rowWidth: bounds.width, rightTextWidth: option.rightText.map(ModalSearchList.rightTextWidth),
-                                               capsWidth: ModalSearchList.capsWidth(option, colors: colors, appearance: appearance, scale: scale))
-      let th = ModalSearchList.textHeight(option.title, width: wrap)
-      let sh = option.subtitle.map { ModalSearchList.textHeight($0, width: wrap) } ?? 0
-      let tw = min(ceil(title.intrinsicContentSize.width) - 4, wrap)
-      let sw = min(ceil(subtitle.intrinsicContentSize.width) - 4, wrap)
-      let textHeight = th + (option.subtitle == nil ? 0 : 2 + sh)
-      let top = (bounds.height - textHeight) / 2
-      title.frame = CGRect(x: x - 2, y: top, width: max(0, tw + 4), height: th)
-      subtitle.frame = CGRect(x: x - 2, y: top + th + 2, width: max(0, sw + 4), height: sh)
-      for label in [title, subtitle] { label.alphaValue = highlighted ? 1 : 0.7 }
+      if placed { end -= LazySearchRow.textGap }
+      // The title, then the subtitle in what's left (labels carry 2 pt of their own each side): the subtitle gives way.
+      title.stringValue = option.title
+      title.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.4) : quiet ? .secondaryLabelColor : .labelColor
+      let ts = title.intrinsicContentSize
+      let available = max(0, end - x)
+      title.frame = CGRect(x: x - 2, y: (height - ts.height) / 2, width: min(ts.width, available + 4), height: ts.height)
+      if let sub = option.subtitle, !sub.isEmpty {
+        subtitle.isHidden = false
+        subtitle.stringValue = sub
+        subtitle.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.4) : .secondaryLabelColor
+        let ss = subtitle.intrinsicContentSize
+        let sx = title.frame.maxX - 2 + LazySearchRow.subtitleGap - 2
+        subtitle.frame = CGRect(x: sx, y: (height - ss.height) / 2, width: max(0, min(ss.width, end - sx + 2)), height: ss.height)
+        subtitle.isHidden = subtitle.frame.width < 8
+      } else {
+        subtitle.isHidden = true
+      }
     }
 
     override func updateTrackingAreas() {
@@ -953,11 +817,11 @@ final class ModalSearchList: NSView {
 @MainActor
 enum ListModals {
   static func view(for modal: Modal, env: CommandEnvironment, app: AppState) -> NSView? {
-    let list = { (fixed: String?, placeholder: String, icon: String?, celebrating: Bool, primary: Bool, max: CGFloat, initial: String?,
+    let list = { (fixed: String?, placeholder: String, icon: String?, primary: Bool, max: CGFloat, initial: String?,
                   style: ModalSearchList.Style, options: [ModalOption], search: ((String) -> [ModalOption])?,
                   hint: ModalSearchList.Hint?) in
       ModalSearchList(env: env, app: app, fixedPlaceholder: fixed, placeholder: placeholder, initialText: initial, style: style, iconName: icon,
-                          celebratingCompletion: celebrating, primary: primary, maxContentHeight: max, options: options,
+                          primary: primary, maxContentHeight: max, options: options,
                           searchOptionsOverride: search, hint: hint)
     }
     switch modal {
@@ -975,7 +839,7 @@ enum ListModals {
       let current = env.context.currentWorkspaceID.map { [$0] } ?? []
       let others = all.filter { $0 != env.context.currentWorkspaceID }
       let icon = IconSpec.symbol("arrow.triangle.2.circlepath")
-      return list("Free pages in", "", "bolt.fill", true, true, 250, nil, .standard, [
+      return list("Free pages in", "", "bolt.fill", true, 250, nil, .standard, [
         ModalOption(title: "this workspace", icon: icon, shortcutLabels: ["1"]) { env.context.freeTabs(inWorkspaces: current) },
         ModalOption(title: "all other workspaces", icon: icon, shortcutLabels: ["2"]) { env.context.freeTabs(inWorkspaces: others) },
         ModalOption(title: "all workspaces", icon: icon, shortcutLabels: ["3"]) { env.context.freeTabs(inWorkspaces: all) },
@@ -983,7 +847,7 @@ enum ListModals {
     case .editPinnedUrl(let tabID):
       let tab = env.context.tab(tabID)
       let pinned = tab?.pinnedURL?.absoluteString ?? ""
-      return list(nil, "", "dew.pin", true, tab.map { !$0.isInSideView } ?? true, 250, tab?.pinnedURL?.absoluteString, .compact, [], { text in
+      return list(nil, "", "dew.pin", tab.map { !$0.isInSideView } ?? true, 250, tab?.pinnedURL?.absoluteString, .compact, [], { text in
         guard text != pinned else { return [] }
         return [ModalOption(title: "Save pinned URL", icon: .symbol("")) { env.context.editPinnedURL(tabID, urlString: text) }]
       }, ModalSearchList.Hint(title: "Reset this pinned page to the link below", icon: "📌", showAfter: 0.5, fadeInDuration: 0.5))
@@ -998,14 +862,14 @@ enum ListModals {
           if case .custom = engine { env.modals.present(.editCustomSearchEngine) } else { env.settings.settings.preferredSearchEngine = engine }
         }
       }
-      return list(nil, "Choose a search engine", "magnifyingglass", true, true, 250, nil, .standard, options, nil, nil)
+      return list(nil, "Choose a search engine", "magnifyingglass", true, 250, nil, .standard, options, nil, nil)
     case .editCustomSearchEngine:
       // `EditCustomSearchEngineModalView`: the custom engine's address, "%s" where the words go ("[searchTerms]" is read
       // as it); shown as Chrome writes it.
       var initial = ""
       if case .custom = env.settings.settings.preferredSearchEngine { initial = env.settings.settings.preferredSearchEngine.displaySubtitle }
       let placeholder = SearchEngine.google.searchURLTemplate.replacingOccurrences(of: SearchEngine.legacyPlaceholder, with: SearchEngine.placeholder)
-      return list(nil, placeholder, "magnifyingglass", true, true, 250, initial, .standard, [], { query in
+      return list(nil, placeholder, "magnifyingglass", true, 250, initial, .standard, [], { query in
         guard !query.isEmpty else {
           return [ModalOption(title: "Go back", icon: .symbol("arrowshape.turn.up.backward.fill")) { env.modals.present(.changeSearchEngine) }]
         }
@@ -1030,14 +894,14 @@ enum ListModals {
           if setting == .custom { env.context.showThemePicker() }
         }
       }
-      return list("Change color scheme to", "", "arrow.up.arrow.down", true, true, 250, nil, .standard, options, nil, nil)
+      return list("Change color scheme to", "", "arrow.up.arrow.down", true, 250, nil, .standard, options, nil, nil)
     case .changeNotificationSetting:
       let options = WebNotificationSetting.allCases.enumerated().map { index, setting in
         ModalOption(title: setting.title, subtitle: setting.text, icon: .symbol(setting.icon), shortcutLabels: ["\(index + 1)"]) {
           env.context.notificationSetting = setting
         }
       }
-      return list(nil, "Choose your notification settings", "bell.circle.fill", true, true, 250, nil, .standard, options, nil, nil)
+      return list(nil, "Choose your notification settings", "bell.circle.fill", true, 250, nil, .standard, options, nil, nil)
     case .workspaceMoveView(let target):
       return workspaceMove(target, env: env, list: list)
     case .pageProfileView(let target):
@@ -1051,10 +915,10 @@ enum ListModals {
           env.context.selectedTabIDs = []
         }
       }
-      return list("Change page profile to", "", "person.crop.circle", true, true, 250, nil, .standard, options, nil, nil)
+      return list("Change page profile to", "", "person.crop.circle", true, 250, nil, .standard, options, nil, nil)
     case .help:
       // "Your reports" says how many have news, following answers that come while Help is open.
-      let view = list(nil, "What are you looking for?", "questionmark.circle.fill", true, true, 500, nil, .standard, helpOptions(env: env), nil, nil)
+      let view = list(nil, "What are you looking for?", "questionmark.circle.fill", true, 500, nil, .standard, helpOptions(env: env), nil, nil)
       let observation = StateObservation(value: { [weak env] in env?.backend?.reports.unread ?? 0 }, changed: { [weak view, weak env] _ in
         guard let env else { return }
         view?.replaceOptions(helpOptions(env: env))
@@ -1077,12 +941,12 @@ enum ListModals {
     let reporting = env.backend != nil
     var rows: [(title: String, subtitle: String?, icon: String, run: @MainActor () -> Void)] = []
     if AppExtras.appChat != nil {
-      rows.append(("Ask how to do anything", "Dew Agent answers from Dew's own Help, and can change settings for you.",
+      rows.append(("Ask how to do anything", "Dew Agent answers, and can change settings.",
                    "questionmark.bubble.fill", { env.run(.askHowTo) }))
     }
     if reporting {
       rows.append(("Report a problem", "Tell the Dew team what went wrong.", "exclamationmark.bubble.fill", { env.run(.openFeedbackForm) }))
-      rows.append(("Dew is slow right now", "Catch what Dew is doing, and send it with a report.", "tortoise.fill", { env.run(.reportSlow) }))
+      rows.append(("Dew is slow right now", "Send a report of what Dew is doing.", "tortoise.fill", { env.run(.reportSlow) }))
       rows.append(("Suggest an idea", "Tell the Dew team what you'd like Dew to do.", "lightbulb.fill", { env.run(.suggestIdea) }))
       rows.append(("Your reports", reports, "tray.full.fill", { env.run(.showReports) }))
     }
@@ -1100,7 +964,7 @@ enum ListModals {
   /// "Create new workspace" (named after what's typed, its icon its first letter's circle or a favourite emoji; with
   /// nothing typed, named for its pages).
   private static func workspaceMove(_ target: ModalTarget, env: CommandEnvironment,
-                                    list: (String?, String, String?, Bool, Bool, CGFloat, String?, ModalSearchList.Style, [ModalOption],
+                                    list: (String?, String, String?, Bool, CGFloat, String?, ModalSearchList.Style, [ModalOption],
                                            ((String) -> [ModalOption])?, ModalSearchList.Hint?) -> ModalSearchList) -> NSView {
     let primary: Bool = {
       switch target {
@@ -1134,9 +998,9 @@ enum ListModals {
     }
     let createID = UUID()
     let favorites = ["🐵", "💼", "📖", "💻", "💬", "📆", "🧬", "❤️", "✉️", "🧭", "🦄", "🎲", "📈", "✅", "📝", "👀", "🥑", "🧠", "🚀", "😇"]
-    return list("Move page to", "", "arrow.up.arrow.down", true, primary, 250, nil, .standard, options, { text in
+    return list("Move page to", "", "arrow.up.arrow.down", primary, 250, nil, .standard, options, { text in
       if movesPractice { return [] }
-      return [ModalOption(id: createID, title: "Create new workspace", icon: .symbol("plus"), applyCircleMask: false, shortcutLabels: ["+"]) {
+      return [ModalOption(id: createID, title: "Create new workspace", icon: .symbol("plus"), shortcutLabels: ["+"]) {
         let newID: UUID?
         if text.isEmpty, movesPrivate {
           newID = env.context.createPrivateWorkspace()

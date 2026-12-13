@@ -478,8 +478,8 @@ public enum WebNotificationSetting: String, Sendable, CaseIterable, Codable {
   }
   public var text: String {
     switch self {
-    case .all: return "All approved notifications will appear in your notification center"
-    case .currentWorkspace: return "Only notifications related to the current workspace will be shown"
+    case .all: return "Every site you allowed can notify you"
+    case .currentWorkspace: return "Only from pages in this workspace"
     case .none: return "Block all web notifications on Dew"
     }
   }

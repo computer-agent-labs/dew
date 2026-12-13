@@ -2117,6 +2117,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: A click on a modal's card keeps it; only a click beside it is a click out (UIModalClickInsideTests.swift)
       addModalClickInsideTests(s)
+      // MARK: The list modals on Lazy Search's recipe (UIListModalTests.swift)
+      addListModalTests(s)
       // Esc in the private modals (Organize's quick card): the agents' tests' provider adds them
       s.addTests(at: "modals")
       // A click on Peek or between its buttons never reaches the layer that closes it (UIClickThroughTests.swift)

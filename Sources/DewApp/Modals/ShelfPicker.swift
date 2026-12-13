@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// Where saved pages go, on the second ⌘S (Modals/Screens/ShelfPickerModalView.swift's `ShelfPickerModalView`, in
-/// AppKit): the app's list modal (`ModalSearchList`) with the books' icon and the celebration on picking, its rows
+/// AppKit): the app's list modal (`ModalSearchList`) with the books' icon, its rows
 /// Unsorted, each shelf and the folders inside it as paths ("Recipes › Baking"), "Here" at the right of a place every page
 /// is in, then "Remove from Shelves" while any is on Shelves; typing filters them, and a name no shelf has offers
 /// "New shelf: <name>". A pick moves the pages there (and only there; when that takes them off other places, "Moved to …"
@@ -14,7 +14,7 @@ enum ShelfPicker {
     guard case .shelfPicker(let request) = modal else { return nil }
     let placeholder = request.pages.count > 1 ? "Pick a shelf for \(request.pages.count) pages" : "Pick a shelf, or type a new one's name"
     let list = ModalSearchList(env: env, app: app, placeholder: placeholder, iconName: "books.vertical.fill",
-                                   celebratingCompletion: true, options: options(request, env: env),
+                                   options: options(request, env: env),
                                    searchOptionsOverride: { text in newShelfOption(text, request: request, env: env) })
     list.setAccessibilityIdentifier("shelves.picker")
     // The options are read again whenever the shelves change while it's open (a page saved or a shelf made elsewhere):
@@ -42,7 +42,7 @@ enum ShelfPicker {
     var options = library.shelfPlaces.map { place -> ModalOption in
       // Where the pages are already, ⌥ adds nothing: the row keeps saying "Here".
       let isHere = here.contains(place.id)
-      return ModalOption(title: place.path, rightText: isHere ? "Here" : nil, icon: icon(place.icon), applyCircleMask: false,
+      return ModalOption(title: place.path, rightText: isHere ? "Here" : nil, icon: icon(place.icon),
                              optionRightText: isHere ? nil : "Also here", optionAction: {
         for page in pages { library.alsoPlacePage(url: page.url, title: page.title, in: place.id) }
       }) {
@@ -50,7 +50,7 @@ enum ShelfPicker {
       }
     }
     if pages.contains(where: { library.isShelved($0.url) }) {
-      options.append(ModalOption(title: "Remove from Shelves", icon: .symbol("trash"), applyCircleMask: false) {
+      options.append(ModalOption(title: "Remove from Shelves", icon: .symbol("trash")) {
         let ids = pages.flatMap { library.shelvedPages(for: $0.url).map(\.id) }
         env.context.removeFromShelves(ids, toastTitle: "Removed from Shelves", menuName: "Remove from Shelves", subtitle: subtitle(pages))
       })
@@ -70,7 +70,7 @@ enum ShelfPicker {
     guard !name.isEmpty,
           !library.shelfPlaces.contains(where: { $0.isShelf && $0.path.caseInsensitiveCompare(name) == .orderedSame }) else { return [] }
     let pages = request.pages
-    return [ModalOption(title: "New shelf: \(name)", icon: .symbol("plus"), applyCircleMask: false, optionRightText: "Also here",
+    return [ModalOption(title: "New shelf: \(name)", icon: .symbol("plus"), optionRightText: "Also here",
                             optionAction: {
       let shelf = library.addShelf(title: name)
       for page in pages { library.alsoPlacePage(url: page.url, title: page.title, in: shelf.id) }

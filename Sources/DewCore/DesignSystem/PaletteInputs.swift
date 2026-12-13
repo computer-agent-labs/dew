@@ -36,9 +36,9 @@ public enum ColorSchemeSetting: String, CaseIterable, Codable, Sendable {
   public var subtitle: String {
     switch self {
     case .light, .dark: return ""
-    case .system: return "Automatically switch between Light and Dark to match your system theme."
-    case .magic: return "Magically matches the active webpage. It was custom built by the Dew team to help you focus!"
-    case .custom: return "Your own colours, from the theme picker."
+    case .system: return "Switches between Light and Dark with your Mac."
+    case .magic: return "Matches the colors of the page you're on."
+    case .custom: return "Your own colors, from the theme picker."
     }
   }
 

@@ -48,7 +48,6 @@ enum ExtensionLauncher {
                                    shortcutLabels: env.shortcuts.keycaps(for: .toggleExtensionsManager)) {
       env.run(.toggleExtensionsManager)
     })
-    return ModalSearchList(env: env, app: app, placeholder: "Search active extensions", iconName: "star.fill", celebratingCompletion: false,
-                               options: options)
+    return ModalSearchList(env: env, app: app, placeholder: "Search active extensions", iconName: "star.fill", options: options)
   }
 }

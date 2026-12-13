@@ -477,6 +477,9 @@ final class ModalLayer: NSView {
       height = content.fittingSize.height
     } else if content is ModalSearchList || content is RenameTabModal || content is FavoritePickerView || content is PreferencesView
                 || content is SizedModal {
+      // A list modal's rows stop short of the window's bottom: it's offered the window's height less its top.
+      (content as? ModalSearchList)?.offeredHeight = bounds.height - ModalLayout.topOffset(for: modal, windowHeight: bounds.height)
+        - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       // The sign-in card gets the window's height less its top (the padding over it), and fits its texts to that.
       if let signIn = content as? SignInModal {
         signIn.maxHeight = bounds.height - ModalLayout.topOffset(for: modal, windowHeight: bounds.height)

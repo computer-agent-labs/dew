@@ -48,13 +48,12 @@ enum ExtensionDefaultChooser {
   static func list(env: CommandEnvironment, app: AppState, system: ExtensionsSystem, passwordManager: Bool) -> NSView {
     let choices = passwordManager ? system.passwordManagerChoices : system.adBlockerChoices
     let options = choices.enumerated().map { index, choice in
-      ModalOption(title: choice.title, subtitle: choice.subtitle, icon: choice.icon, iconSize: 23, applyCircleMask: choice.isExtension,
-                      shortcutLabels: ["\(index + 1)"]) { [weak system] in
+      ModalOption(title: choice.title, subtitle: choice.subtitle, icon: choice.icon, shortcutLabels: ["\(index + 1)"]) { [weak system] in
         if passwordManager { system?.setDefaultPasswordManager(choice.id) } else { system?.setDefaultAdBlocker(choice.id) }
       }
     }
     return ModalSearchList(env: env, app: app, placeholder: passwordManager ? "Choose a password manager" : "Choose an ad blocker",
-                               iconName: passwordManager ? "key.fill" : "shield.checkerboard", celebratingCompletion: true, options: options)
+                               iconName: passwordManager ? "key.fill" : "shield.checkerboard", options: options)
   }
 }
 

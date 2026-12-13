@@ -45,6 +45,10 @@ final class PixelModalsSuites: E2ESuiteProvider {
         let p = try await PixelModals(ctx)
         try await p.eachLook { try await p.sheets() }
       }
+      s.test("modals-lists", timeout: 900, requires: ui) { ctx in
+        let p = try await PixelModals(ctx)
+        try await p.lists()
+      }
     }]
   }
 }
@@ -470,6 +474,99 @@ final class PixelModals {
     await shot("confirm", "display-capture")
     await present(.clearTabs); await shot("confirm", "clear-tabs")
     await close()
+  }
+
+  // MARK: I. The list modals beside Lazy Search
+
+  /// Every list modal (the field and its choices: Search credentials and cards, Help, the search engine and a custom one,
+  /// the colour scheme, notifications, Free pages, Move page, the page's profile, the pinned address, the shelf picker,
+  /// the default password manager and ad blocker, the active extensions) and Rename page, with the credentials list empty, full, highlighted, typed
+  /// without a match and opened on a site, and the cards list at rest and typed without a match; and Lazy Search at
+  /// rest, typed and typed without a match next to them. Logins are saved only for the full list and deleted again after.
+  func lists() async throws {
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let passwords = try ctx.unwrap(app.passwords, "passwords")
+    let logins: [PasswordCSV.Row] = [
+      .init(host: "github.com", username: "jane@example.com", password: "correct-horse-1"),
+      .init(host: "apple.com", username: "jane.appleseed", password: "battery-staple-2"),
+      .init(host: "news.ycombinator.com", username: "jane", password: "hunter22-3"),
+      .init(host: "example.org", username: "j.appleseed@example.org", password: "tr0ub4dor-4"),
+    ]
+    let saved = Set(passwords.controller.allCredentials().map { "\($0.host) \($0.username)" })
+    ctx.onCleanup {
+      for login in logins where !saved.contains("\(login.host) \(login.username)") {
+        try? passwords.controller.store.delete(host: login.host, username: login.username)
+      }
+      passwords.controller.storeDidChange()
+    }
+    if let extensions = app.commandSystem?.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+      extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+    }
+    let notes = pages["notes"]
+    try await eachLook {
+      try await openBar(LazySearchRequest()); await shot("lists-lazysearch", "rest")
+      try await bar.type("roadmap"); await shot("lists-lazysearch", "typed")
+      try await bar.type("zqxj vkq"); await shot("lists-lazysearch", "none")
+      await close()
+      if passwords.controller.allCredentials().isEmpty {
+        await present(.viewCredentials(host: "", username: nil, action: .copy)); await shot("lists-credentials", "empty")
+        await typeInList("zq"); await shot("lists-credentials", "empty-typed")
+        await close()
+      } else {
+        ctx.log("credentials: \(passwords.controller.allCredentials().count) saved before the run, no empty capture")
+      }
+      _ = await passwords.importRows(logins)
+      passwords.controller.storeDidChange()
+      await ctx.sleep(0.5)
+      await present(.viewCredentials(host: "", username: nil, action: .copy)); await shot("lists-credentials", "full")
+      await keyDown(.downArrow); await shot("lists-credentials", "second-highlighted")
+      await typeInList("zqxj"); await shot("lists-credentials", "no-match")
+      await present(.viewCredentials(host: "github.com", username: nil, action: .fillPrimary)); await shot("lists-credentials", "on-site")
+      await present(.viewCardCredentials(action: .copy)); await shot("lists-cards", "rest")
+      await typeInList("zqxj"); await shot("lists-cards", "no-match")
+      let rest: [(String, Modal)] = [
+        ("lists-help", .help),
+        ("lists-search-engine", .changeSearchEngine),
+        ("lists-custom-search-engine", .editCustomSearchEngine),
+        ("lists-color-scheme", .changePreferredColorScheme),
+        ("lists-notifications", .changeNotificationSetting),
+        ("lists-free-pages", .clearTabs),
+        ("lists-password-manager", .chooseDefaultPasswordManager(source: .app)),
+        ("lists-ad-blocker", .chooseDefaultAdBlocker(source: .app)),
+        ("lists-extensions", .extensionLauncher),
+        ("lists-shelf-picker", .shelfPicker(ShelfPickerRequest(url: URL(string: "https://example.com/pixel/recipes")!, title: "Recipes"))),
+      ]
+      for (surface, modal) in rest {
+        await present(modal)
+        await shot(surface, "rest")
+      }
+      if let notes {
+        await present(.workspaceMoveView(.tab(notes))); await shot("lists-move-page", "rest")
+        await present(.pageProfileView(.tab(notes))); await shot("lists-page-profile", "rest")
+        await present(.renameTab(tabID: notes)); await shot("lists-rename-page", "rest")
+        await present(.editPinnedUrl(tabID: notes)); await shot("lists-pinned-address", "rest")
+      }
+      await close()
+      for login in logins where !saved.contains("\(login.host) \(login.username)") {
+        try? passwords.controller.store.delete(host: login.host, username: login.username)
+      }
+      passwords.controller.storeDidChange()
+    }
+  }
+
+  /// Replaces what's typed in the focused list modal's field with `text`.
+  private func typeInList(_ text: String) async {
+    guard let editor = window.firstResponder as? NSTextView else { return ctx.log("type \(text): no field editor") }
+    editor.selectAll(nil)
+    editor.insertText(text, replacementRange: editor.selectedRange())
+    await ctx.sleep(0.3)
+  }
+
+  /// A key pressed in the window (↓ to move a list's highlight).
+  private func keyDown(_ key: E2EInput.Key) async {
+    if let e = E2EInput.keyEvent(.keyDown, key: key, modifiers: [], in: window) { E2EInput.dispatch(e) }
+    if let e = E2EInput.keyEvent(.keyUp, key: key, modifiers: [], in: window) { E2EInput.dispatch(e) }
+    await ctx.sleep(0.2)
   }
 
   // MARK: H. Other command modals and sheets

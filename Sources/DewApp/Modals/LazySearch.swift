@@ -1740,9 +1740,7 @@ final class LazySearch: NSView {
       self.owner = owner
       super.init(frame: .zero)
       wantsLayer = true
-      plate.cornerRadius = 5
-      plate.cornerCurve = .continuous
-      plate.backgroundColor = NSColor.white.withAlphaComponent(0.85).cgColor
+      LazySearchRow.stylePlate(plate)
       layer?.addSublayer(plate)
       for l in [icon, chevron, subtitleIcon] {
         l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull(), "hidden": NSNull()]
@@ -1768,15 +1766,6 @@ final class LazySearch: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
-
-    /// sRGB relative luminance (0 black – 1 white), as `DarkFaviconPlate` reads it.
-    private static func luminance(_ color: NSColor, in appearance: NSAppearance) -> Double {
-      var rgb: NSColor?
-      appearance.performAsCurrentDrawingAppearance { rgb = color.usingColorSpace(.sRGB) }
-      guard let rgb else { return 1 }
-      func linear(_ c: CGFloat) -> Double { let c = Double(c); return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-      return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
-    }
 
     /// A search suggestion's title: when it starts with what was typed, the typed prefix stays regular secondary ink
     /// and the completed suffix is semibold primary ink; a spelling fix or non-prefix suggestion is semibold primary
@@ -1806,10 +1795,9 @@ final class LazySearch: NSView {
       self.option = option
       self.index = index
       let width = bounds.width, height = bounds.height
-      let dark = ColorMath.isDark(appearance)
       let secondarySelected = highlighted && option.secondaryAction != nil && context.useSecondaryAction
       // The highlight: the raised glass key (`LazySearchHighlight`, no modifier tint).
-      LazySearchRaisedRow.place(&raised, in: self, app: owner?.app, frame: CGRect(x: 8, y: 0, width: width - 16, height: height),
+      LazySearchRaisedRow.place(&raised, in: self, app: owner?.app, frame: LazySearchRow.keyFrame(width: width, height: height),
                                     on: highlighted)
       // The glyph: the secondary action's while it's chosen.
       let glyph = secondarySelected ? option.secondaryAction.flatMap { context.secondary[$0]?.icon } ?? option.icon : option.icon
@@ -1817,13 +1805,12 @@ final class LazySearch: NSView {
       case .dewAgent: .accentSide
       case nil: nil
       }
-      var x: CGFloat = 8 + 16
+      var x = LazySearchRow.iconX
       // The glyph's 20 pt box (17 tall for an icon-like one), grown with Text size as icons are (`DewType.icon`).
-      let box = DewType.icon(20), boxHeight = DewType.icon(glyph.isIconLike ? 17 : 20)
+      let box = LazySearchRow.iconBox, boxHeight = LazySearchRow.iconBoxHeight(iconLike: glyph.isIconLike)
       let iconBox = CGRect(x: x, y: (height - boxHeight) / 2, width: box, height: boxHeight)
       if let drawn = iconMemo.get([context.revision, glyph, option.iconTint, appearance.name, scale], {
-        IconGlyph.draw(glyph, .init(color: tint, fontSize: DewType.icon(16), size: box, height: boxHeight,
-                                        imageCornerRadius: 3, templateRendering: true, wantsAccent: context.isMagic),
+        IconGlyph.draw(glyph, LazySearchRow.iconStyle(iconLike: glyph.isIconLike, color: tint, wantsAccent: context.isMagic),
                            cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
       }) {
         icon.isHidden = false
@@ -1842,7 +1829,7 @@ final class LazySearch: NSView {
       let tile = CGRect(x: iconBox.midX - box / 2, y: iconBox.midY - box / 2, width: box, height: box)
       plate.frame = tile
       plate.isHidden = !plateMemo.get([context.revision, glyph, appearance.name], {
-        dark && glyph.imageURL.flatMap { cache.accentColor(for: $0, offline: true) }.map { Self.luminance($0, in: appearance) < 0.08 } == true
+        LazySearchRow.wantsPlate(glyph, cache: cache, appearance: appearance)
       })
       if case .asset(let name) = glyph, name.hasPrefix("agent-") {
         rim.isHidden = false
@@ -1852,12 +1839,12 @@ final class LazySearch: NSView {
       } else {
         rim.isHidden = true
       }
-      x += box + 12
+      x += box + LazySearchRow.textGap
       // The hints on the right, 16 apart, laid out from the end (the HStack's order backwards).
-      var end = width - 8 - 16
+      var end = width - LazySearchRow.trailingInset
       var placed = false
       func slot(_ w: CGFloat) -> CGFloat {
-        if placed { end -= 16 }
+        if placed { end -= LazySearchRow.hintSpacing }
         placed = true
         end -= w
         return end
@@ -1965,7 +1952,7 @@ final class LazySearch: NSView {
       } else {
         kind.isHidden = true
       }
-      end -= 12
+      end -= LazySearchRow.textGap
       // The title and the subtitle in what's left (labels carry 2 pt of their own each side).
       if option.isSearchSuggestion, !option.disabled {
         title.attributedStringValue = Self.suggestionTitle(option.title, typed: context.searchText, secondaryInk: barSecondaryInk)
@@ -1988,7 +1975,7 @@ final class LazySearch: NSView {
         subtitle.stringValue = sub
         subtitle.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.4) : barSecondaryInk
         let ss = subtitle.intrinsicContentSize
-        let sx = title.frame.maxX - 2 + 5 - 2
+        let sx = title.frame.maxX - 2 + LazySearchRow.subtitleGap - 2
         // Its icon 3 pt after it (`IconGlyph`, 12 pt in a 16 pt box, secondary): a workspace's, after its name.
         var iconRoom: CGFloat = 0
         subtitleIcon.isHidden = true
@@ -3588,6 +3575,52 @@ extension LazySearch {
 /// next shown).
 enum LazySearchRow {
   @MainActor static var forceHover = false
+
+  /// The row's recipe (design rule K24), by name, for the rows that follow it (the list modals, `ModalSearchList`): the
+  /// raised key 8 pt in from each side, the glyph's box 16 pt in from the key (16 pt glyph in a 20 pt box, 17 tall for an
+  /// icon-like one, grown with Text size), the text 12 pt after the box, a subtitle 5 pt after the title, the hints on
+  /// the right 16 apart and 16 pt in from the key, and 12 pt between the text and the hints.
+  static let keyInset: CGFloat = 8
+  static let iconX: CGFloat = keyInset + 16
+  static let textGap: CGFloat = 12
+  static let subtitleGap: CGFloat = 5
+  static let hintSpacing: CGFloat = 16
+  static let trailingInset: CGFloat = keyInset + 16
+  @MainActor static var iconBox: CGFloat { DewType.icon(20) }
+  @MainActor static func iconBoxHeight(iconLike: Bool) -> CGFloat { DewType.icon(iconLike ? 17 : 20) }
+
+  /// The raised key's frame in a row `width` × `height`.
+  static func keyFrame(width: CGFloat, height: CGFloat) -> CGRect {
+    CGRect(x: keyInset, y: 0, width: width - 2 * keyInset, height: height)
+  }
+
+  /// How a row's glyph is drawn: 16 pt in its box, an image's corners at 3 pt, a symbol in the template's ink.
+  @MainActor static func iconStyle(iconLike: Bool, color: NSColor?, wantsAccent: Bool = false) -> IconGlyph.Style {
+    .init(color: color, fontSize: DewType.icon(16), size: iconBox, height: iconBoxHeight(iconLike: iconLike), imageCornerRadius: 3,
+          templateRendering: true, wantsAccent: wantsAccent)
+  }
+
+  /// `DarkFaviconPlate`: the light plate behind a near-black favicon in dark mode, 20 pt at radius 5.
+  static func stylePlate(_ plate: CALayer) {
+    plate.cornerRadius = 5
+    plate.cornerCurve = .continuous
+    plate.backgroundColor = NSColor.white.withAlphaComponent(0.85).cgColor
+  }
+
+  /// A near-black favicon (its accent's luminance under 0.08) in dark mode: it sits on the plate (`stylePlate`).
+  @MainActor static func wantsPlate(_ glyph: IconSpec, cache: CommandImageCache?, appearance: NSAppearance) -> Bool {
+    ColorMath.isDark(appearance)
+      && glyph.imageURL.flatMap { cache?.accentColor(for: $0, offline: true) }.map { luminance($0, in: appearance) < 0.08 } == true
+  }
+
+  /// sRGB relative luminance (0 black – 1 white), as `DarkFaviconPlate` reads it.
+  private static func luminance(_ color: NSColor, in appearance: NSAppearance) -> Double {
+    var rgb: NSColor?
+    appearance.performAsCurrentDrawingAppearance { rgb = color.usingColorSpace(.sRGB) }
+    guard let rgb else { return 1 }
+    func linear(_ c: CGFloat) -> Double { let c = Double(c); return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+    return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+  }
 }
 
 /// `LazySearchView`'s switch (CommandBar/LazySearchView.swift), read from the same environment, and its height

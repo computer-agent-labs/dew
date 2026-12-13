@@ -47,8 +47,6 @@ public final class CommandEnvironment {
     public var blockedShortcutDoublePress: TimeInterval = 0.5
     public var modifierLongPress: TimeInterval = KeyboardModeState.longPressInterval
     public var modifierDoubleTap: TimeInterval = KeyboardModeState.doubleTapInterval
-    public var modalChooseDelay: TimeInterval = 0.3
-    public var modalCelebrateDelay: TimeInterval = 0.5
     /// A ⌘T this soon after Lazy Search opened by itself for a just-named workspace keeps it open
     /// (`newPageAfterNamingWorkspace`).
     public var newPageAfterNamingKeepsOpen: TimeInterval = 2
