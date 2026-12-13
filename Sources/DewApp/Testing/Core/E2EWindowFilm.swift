@@ -213,16 +213,17 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     }
   }
 
-  /// Stops the recording now, once, without waiting for ScreenCaptureKit to answer: no frame is taken after this.
+  /// Stops the recording now, once, without waiting for ScreenCaptureKit to answer: no frame is taken after this. Marked
+  /// only while the film runs; stopped even when `finish` has begun and not yet taken the stream.
   private func endRecording(_ why: String) {
-    let ending = lock.withLock { () -> (first: Bool, stream: SCStream?) in
-      guard !streamEnded else { return (false, nil) }
+    let ending = lock.withLock { () -> (mark: Bool, stream: SCStream?)? in
+      guard !streamEnded else { return nil }
       streamEnded = true
       defer { self.stream = nil }
       return (!stopped, self.stream)
     }
-    guard ending.first else { return }
-    mark(why)
+    guard let ending else { return }
+    if ending.mark { mark(why) }
     guard let stream = ending.stream else { return }
     Task { [self] in
       try? stream.removeStreamOutput(self, type: .screen)
@@ -405,6 +406,9 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
       DispatchQueue.global().async { self.encoder.waitUntilAllOperationsAreFinished(); c.resume() }
     }
+    // A film that ends behind says how many frames it dropped since: no later frame came to say it caught up.
+    let stillBehind = lock.withLock { behind ? droppedBehind : nil }
+    if let stillBehind { mark("film: still behind at its end (\(stillBehind) frame\(stillBehind == 1 ? "" : "s") dropped while behind)", at: end) }
     let (all, missing, marks) = lock.withLock { (self.times, self.missing, self.marks) }
     // A frame whose write failed is left out: the one before it lasts until the next.
     let frames = all.enumerated().filter { !missing.contains($0.offset) }
@@ -417,7 +421,9 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     }
     list += String(format: "file frame-%05d.jpg\noption framerate 600\n", last.offset)
     try list.write(to: directory.appendingPathComponent("frames.ffconcat"), atomically: true, encoding: .utf8)
-    let text = marks.map { String(format: "%7.2f  %@", $0.0 - start, $0.1) }.joined(separator: "\n") + "\n"
+    // In time order: a recording's marks carry its frame's time, which can be a moment before a mark added just ahead.
+    let ordered = marks.enumerated().sorted { ($0.element.0, $0.offset) < ($1.element.0, $1.offset) }.map(\.element)
+    let text = ordered.map { String(format: "%7.2f  %@", $0.0 - start, $0.1) }.joined(separator: "\n") + "\n"
     try text.write(to: directory.appendingPathComponent("marks.txt"), atomically: true, encoding: .utf8)
     return frames.count
   }
