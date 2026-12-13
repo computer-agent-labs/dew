@@ -388,6 +388,11 @@ final class LazySearch: NSView {
   static func headerIconX(inset: CGFloat) -> CGFloat { 20.5 + 4 - 1 + inset }
   static func headerFieldX(inset: CGFloat) -> CGFloat { 20.5 + 29 + 12 - 1 + inset }
   static let fieldPullback: CGFloat = 5
+  /// A page's icon in the header (Lazy Search's for a site, Rename page's): its favicon, or an 18 pt symbol, in the 20 pt
+  /// box with 3 pt corners on an image; `color` nil keeps the symbol's own.
+  static func headerPageIconStyle(color: NSColor? = nil) -> IconGlyph.Style {
+    .init(color: color, fontSize: 18, weight: .medium, size: 20, height: 20, imageCornerRadius: 3)
+  }
 
   /// The header's trailing chips, for a bar `clipWidth` wide (its clip's) and a header inset: where they end, whether a
   /// New Page's header has room for the Tab hint and the modifier chips, each chip's key, and where each lies, right to
@@ -724,7 +729,7 @@ final class LazySearch: NSView {
     // A mode's chip carries its icon: the field keeps the plain magnifier then.
     let headerSpec = showsModeChip ? nil : model.headerIcon
     let headerDrawn = headerSpec.flatMap { icon in
-      IconGlyph.draw(icon, .init(color: nil, fontSize: 18, weight: .medium, size: 20, height: 20, imageCornerRadius: 3),
+      IconGlyph.draw(icon, Self.headerPageIconStyle(),
                          cache: system.imageCache, offline: model.isPrivate, appearance: appearance, scale: scale)
     }
     if let drawn = headerDrawn ?? IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .labelColor, fontSize: 20, weight: .medium, size: 20, height: 20),

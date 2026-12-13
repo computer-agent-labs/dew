@@ -1030,27 +1030,27 @@ enum ListModals {
   }
 }
 
-/// Rename a page (Modals/Views/RenameTabModalView.swift's `RenameTabModalView`, in AppKit): one 60 pt field row on the
-/// theme's background (r14, the panel outline): the page's icon (25 pt, secondary while the field is empty) in a 31 pt
-/// well (the background a step lighter, r5), 12 pt before the field (20 pt light, the page's title as placeholder). ⏎
-/// renames it (trimmed), "Done 🎉" slides in, and the modal closes 0.5 s later; ⎋ closes it.
+/// Rename a page (Modals/Views/RenameTabModalView.swift's `RenameTabModalView`, in AppKit): one field row on the panel
+/// glass, as the list modals' and Lazy Search's (design rule K24): r14, its rim 1 pt in, the panel outline, Lazy Search's
+/// 60 pt header with the page's icon where Lazy Search puts a site's (`LazySearch.headerIconX`, its
+/// `headerPageIconStyle`, no well; secondary while the field is empty) and the 18 pt field after it (the page's title as
+/// placeholder). ⏎ renames it (trimmed) and the modal closes at once; ⎋ closes it.
 @MainActor
 final class RenameTabModal: NSView {
   private let env: CommandEnvironment
   private let app: AppState
   private let tabID: UUID
   private var text: String
-  private var taskComplete = false
-  private let well = StillLayer()
+  private var renamed = false
+  private let glass: PanelGlass
   private let icon = StillLayer()
   private let outline = StillShapeLayer()
-  private let done = Label(labelWithString: "Done 🎉")
   private var navigable: NavigableField!
-  /// The palette's colours and the page's icon as last read (`layout()` reads only these).
+  /// The palette's colors and the page's icon as last read (`layout()` reads only these).
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
   private var iconObservation: StateObservation?
-  private var iconDrawn: (image: CGImage, scale: CGFloat, frame: CGRect)?
+  private var iconDrawn: (drawn: IconGlyph.Drawn, scale: CGFloat, safari: Bool)?
 
   init(env: CommandEnvironment, app: AppState, tabID: UUID) {
     self.env = env
@@ -1058,30 +1058,29 @@ final class RenameTabModal: NSView {
     self.tabID = tabID
     text = env.context.tab(tabID)?.overriddenTitle ?? ""
     colors = PaletteColors(app.palette)
+    glass = PanelGlass(app: app)
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 14
-    layer?.cornerCurve = .continuous
-    for l in [well, icon] {
-      l.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
-      layer?.addSublayer(l)
-      l.zPosition = 10
-    }
-    well.cornerRadius = 5
-    well.cornerCurve = .continuous
+    glass.cornerRadius = 14
+    glass.rimInset = 1
+    addSubview(glass)
     outline.fillColor = nil
     outline.lineWidth = 1
     outline.zPosition = 5
     layer?.addSublayer(outline)
-    DewType.track(done, 14)
-    done.isHidden = true
-    addSubview(done)
+    icon.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
+    layer?.addSublayer(icon)
+    // Over the glass subview's layer (a sublayer of the view's own layer is drawn under its subviews').
+    icon.zPosition = 10
     navigable = NavigableField(config())
     addSubview(navigable.field)
     setAccessibilityIdentifier("modal.renameTab")
     paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
-      self?.colors = colors
-      self?.needsLayout = true
+      guard let self else { return }
+      self.colors = colors
+      // The caret in the new accent.
+      self.navigable.update(self.config())
+      self.needsLayout = true
     }
     // The page's icon as it loads or changes (its favicon, the cache's image of it).
     iconObservation = StateObservation(value: { [weak self] () -> Reads in
@@ -1096,17 +1095,16 @@ final class RenameTabModal: NSView {
     drawIcon()
   }
 
-  /// The page's icon (25 pt, secondary while the field is empty), drawn as it or the field's emptiness changes; placed by
-  /// `layout()`.
+  /// The page's icon as Lazy Search draws a site's (`LazySearch.headerPageIconStyle`; Safari's compass turned as there),
+  /// secondary while the field is empty, drawn as it or the field's emptiness changes; placed by `layout()`.
   private func drawIcon() {
     let tab = env.context.tab(tabID)
     let spec: IconSpec = tab?.faviconURL.map { .image($0, fallback: "safari") } ?? .symbol("safari")
     let scale = window?.backingScaleFactor ?? 2
-    // A symbol (`safari`, or a favicon's fallback) at the body size: 13 pt, centred in the 25 pt box (it was drawn at
-    // 25 pt).
-    iconDrawn = IconGlyph.draw(spec, .init(color: text.isEmpty ? .secondaryLabelColor : .labelColor, fontSize: NSFont.systemFontSize, size: 25, height: 25),
-                                   cache: app.commandSystem?.imageCache, offline: tab?.isPrivate == true, appearance: effectiveAppearance, scale: scale)
-      .map { ($0.image, scale, $0.frame) }
+    iconDrawn = IconGlyph.draw(spec, LazySearch.headerPageIconStyle(color: text.isEmpty ? .secondaryLabelColor : .labelColor),
+                               cache: app.commandSystem?.imageCache, offline: tab?.isPrivate == true, appearance: effectiveAppearance,
+                               scale: scale)
+      .map { ($0, scale, spec == .symbol("safari")) }
     needsLayout = true
   }
 
@@ -1124,7 +1122,7 @@ final class RenameTabModal: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
-  override var fittingSize: NSSize { NSSize(width: 548, height: 60) }
+  override var fittingSize: NSSize { NSSize(width: ModalSearchList.width, height: LazySearch.headerHeight) }
 
   private func config() -> NavigableField.Config {
     NavigableField.Config(placeholder: env.context.tab(tabID)?.title ?? "", text: { [weak self] in self?.text ?? "" }, setText: { [weak self] value in
@@ -1132,62 +1130,45 @@ final class RenameTabModal: NSView {
       let wasEmpty = self.text.isEmpty
       self.text = value
       if wasEmpty != value.isEmpty { self.drawIcon() }
-    }, fontSize: 20, fontWeight: .light, insertionColor: colors.accent, numberOfOptions: 1, wrapAround: false,
+    }, fontSize: 18, insertionColor: colors.accent, numberOfOptions: 1, wrapAround: false,
     highlightedIndex: { 0 }, setHighlightedIndex: { _ in }, allowComplete: false, choose: { [weak self] _ in self?.commit() },
-    cancel: { [weak self] in self?.env.modals.dismiss() }, disabled: taskComplete)
+    cancel: { [weak self] in self?.env.modals.dismiss() }, disabled: renamed)
   }
 
+  /// As a list modal's pick: the page is renamed and the modal closes at once.
   private func commit() {
-    guard !taskComplete else { return }
-    env.context.renameTab(tabID, title: text.trimmingCharacters(in: .whitespaces))
-    taskComplete = true
-    navigable.update(config())
-    done.isHidden = false
-    if let layer = done.layer ?? { done.wantsLayer = true; return done.layer }() {
-      let slide = CABasicAnimation(keyPath: "transform.translation.x")
-      slide.fromValue = 60
-      slide.toValue = 0
-      slide.duration = AnimationPolicy.app.enabled ? Motion.duration(0.1) : 0
-      slide.timingFunction = CAMediaTimingFunction(controlPoints: 0, 0, 0.58, 1)
-      layer.add(slide, forKey: "dew.done")
-    }
-    let modalID = env.modals.modalID
-    let env = self.env
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-      // Another modal opened meanwhile (⌘K) stays up.
-      if env.modals.modalID == modalID { env.modals.dismiss() }
-    }
-    needsLayout = true
+    guard !renamed else { return }
+    renamed = true
+    let title = text.trimmingCharacters(in: .whitespaces)
+    env.modals.dismiss()
+    env.context.renameTab(tabID, title: title)
   }
 
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let background = colors.background
-    layer?.backgroundColor = background.cgColor(in: appearance)
+    let scale = window?.backingScaleFactor ?? 2
+    glass.frame = bounds
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    // Lazy Search's header, 1 pt in as it lays it out inside its rim: the icon in its 20 pt box centered on the 60 pt
+    // band, on a pixel; the field 12 pt after the icon's 29 pt, 5 pt back, to the trailing edge.
     let mid = bounds.height / 2
-    well.frame = CGRect(x: 20.5, y: mid - 15.5, width: 31, height: 31)
-    well.backgroundColor = background.highlighted(.low).cgColor(in: appearance)
-    if let drawn = iconDrawn {
-      icon.contents = drawn.image
-      icon.contentsScale = drawn.scale
-      icon.frame = drawn.frame.offsetBy(dx: well.frame.midX - 12.5, dy: well.frame.midY - 12.5)
+    if let shown = iconDrawn {
+      let box = CGRect(x: 1 + LazySearch.headerIconX(inset: 0), y: mid - 10, width: 20, height: 20)
+      icon.setAffineTransform(.identity)
+      shown.drawn.apply(to: icon)
+      icon.contentsScale = shown.scale
+      icon.frame = shown.drawn.frame.offsetBy(dx: Pixel.round(box.minX, scale: scale), dy: Pixel.round(box.minY, scale: scale))
+      if shown.safari { icon.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
     }
-    // The field starts 8 pt after the well's 12 pt trailing padding and fills the row to the panel's trailing edge
-    // ("Done 🎉" sits over it); its origin on a whole pixel (checked 27 Nov: the field started 8.5 pt left of
-    // the reference capture's and ended 16 pt short, and at 1x its field editor, on a half point, grew a point each
-    // way and drew the words a pixel high).
-    let scale = window?.backingScaleFactor ?? 2
-    let x = Pixel.round(well.frame.maxX + 12 + 8, scale: scale)
-    let end = bounds.width
-    let fh = navigable.field.intrinsicContentSize.height
-    navigable.field.frame = navigable.field.frame(forAlignmentRect: CGRect(x: x, y: Pixel.round(mid - fh / 2, scale: scale),
-                                                                           width: max(0, end - x), height: fh))
-    let ds = done.intrinsicContentSize
-    done.frame = CGRect(x: bounds.width - 10 - ds.width + 2, y: mid - ds.height / 2, width: ds.width, height: ds.height)
+    let x = 1 + LazySearch.headerFieldX(inset: 0) - LazySearch.fieldPullback
+    let field = navigable.field
+    let fh = ceil(field.intrinsicContentSize.height)
+    // By its alignment rect (its cell's own inset falls outside it), its origin on the pixel grid as Lazy Search's.
+    field.frame = Pixel.origin(field.frame(forAlignmentRect: CGRect(x: x, y: mid - fh / 2, width: max(0, bounds.width - x), height: fh)),
+                               scale: scale)
   }
 }
 

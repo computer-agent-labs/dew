@@ -7,6 +7,7 @@ import DewCore
 /// The list modals (`ModalSearchList`: the field and its choices) on Lazy Search's recipe (design rule K24): with no
 /// rows the card is the field's band alone, or that band, its quiet line in a row's place and the way on under it; the list ends on a whole row and never runs
 /// past the window; the highlighted row is the raised glass key, moved by ↓; a pick closes the modal and acts at once.
+/// Rename page is the same bar: its field where the lists' is, and ⏎ renames the page and closes it at once.
 /// Presented through the command layer and driven by keys sent to the window, so it runs in the background.
 
 extension UISuites {
@@ -127,6 +128,38 @@ extension UISuites {
         try await ctx.waitUntil("closed and set", timeout: 0.25) {
           env.modals.modal == nil && env.context.notificationSetting == .currentWorkspace
         }
+      }
+
+      try await ctx.step("Rename page is the same bar, and ⏎ renames the page and closes it at once") {
+        let tab = try ctx.unwrap(UUID(uuidString: try ctx.unwrap(ids["t"], "tab")), "the page's id")
+        @MainActor func fieldX(_ view: NSView) -> CGFloat? {
+          view.subviews.compactMap { $0 as? NSTextField }.first { $0.isEditable && !$0.isHidden }?.frame.minX
+        }
+        @MainActor func rename() -> RenameTabModal? {
+          func find(_ view: NSView) -> RenameTabModal? {
+            if let modal = view as? RenameTabModal { return modal }
+            return view.subviews.lazy.compactMap(find).first
+          }
+          return w.contentView.flatMap(find)
+        }
+        let listX = fieldX(try await open(.changeNotificationSetting))
+        env.modals.dismiss()
+        await ctx.sleep(0.2)
+        env.modals.present(.renameTab(tabID: tab))
+        try await ctx.waitUntil("Rename page placed", timeout: 3) { (rename()?.frame.height ?? 0) > 0 && rename()?.window === w }
+        await ctx.sleep(0.3)
+        let modal = try ctx.unwrap(rename(), "Rename page")
+        ctx.expectEqual(modal.frame.height, header, "one field row, the header's height")
+        ctx.expectEqual(fieldX(modal), listX, "its field starts where the list modals' does")
+        let editor = try ctx.unwrap(w.firstResponder as? NSTextView, "the field has the keys")
+        editor.selectAll(nil)
+        editor.insertText("Trip plans", replacementRange: editor.selectedRange())
+        await E2EInput.press(.returnKey, in: w)
+        // It used to say "Done 🎉" and close 0.5 s later.
+        try await ctx.waitUntil("renamed and closed", timeout: 0.25) {
+          env.modals.modal == nil && env.context.tab(tab)?.overriddenTitle == "Trip plans"
+        }
+        env.context.renameTab(tab, title: "")
       }
     }
   }

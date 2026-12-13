@@ -480,9 +480,10 @@ final class PixelModals {
 
   /// Every list modal (the field and its choices: Search credentials and cards, Help, the search engine and a custom one,
   /// the colour scheme, notifications, Free pages, Move page, the page's profile, the pinned address, the shelf picker,
-  /// the default password manager and ad blocker, the active extensions) and Rename page, with the credentials list empty, full, highlighted, typed
-  /// without a match and opened on a site, and the cards list at rest and typed without a match; and Lazy Search at
-  /// rest, typed and typed without a match next to them. Logins are saved only for the full list and deleted again after.
+  /// the default password manager and ad blocker, the active extensions) and Rename page (at rest and typed), with the
+  /// credentials list empty, full, highlighted, typed without a match and opened on a site, and the cards list at rest
+  /// and typed without a match; and Lazy Search at rest, typed and typed without a match next to them. Logins are saved
+  /// only for the full list and deleted again after.
   func lists() async throws {
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let passwords = try ctx.unwrap(app.passwords, "passwords")
@@ -544,6 +545,7 @@ final class PixelModals {
         await present(.workspaceMoveView(.tab(notes))); await shot("lists-move-page", "rest")
         await present(.pageProfileView(.tab(notes))); await shot("lists-page-profile", "rest")
         await present(.renameTab(tabID: notes)); await shot("lists-rename-page", "rest")
+        await typeInList("Trip plans"); await shot("lists-rename-page", "typed")
         await present(.editPinnedUrl(tabID: notes)); await shot("lists-pinned-address", "rest")
       }
       await close()
