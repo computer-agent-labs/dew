@@ -103,7 +103,8 @@ enum CredentialLists {
             let tabID = action == .fillPopup ? system.credentialsFillPage
               : action == .fillPrimary ? system.context.primaryTabID : system.context.secondaryTabID
             guard let tabID else { return }
-            system.fill(credential, tabID: tabID)
+            // Asks in Dew's card over that page, as a pick in the list under a field does.
+            system.fill(credential, tabID: tabID, inCard: true)
           }
         }
       }
@@ -133,7 +134,7 @@ enum CredentialLists {
           let tabID = action == .fillPopup ? passwords.credentialsFillPage
             : action == .fillPrimary ? passwords.context.primaryTabID : passwords.context.secondaryTabID
           guard let tabID else { return }
-          system.fill(card, tabID: tabID)
+          system.fill(card, tabID: tabID, inCard: true)
         }
       }
     }

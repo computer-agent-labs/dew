@@ -1753,6 +1753,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // A sign-in no card of Chromium's showed asks for Touch ID in Dew's passkey card over its page, as Chromium's cards
     // show (`present(passkey:for:asking:)`).
     // A fill picked in the list under a field asks for Touch ID in Dew's card over its page, as a passkey's question does.
+    // A copy's card asks over the focused page.
+    passwords.focusedPage = { [weak app] in app?.focusedTab?.id }
     passwords.presentFillAsk = { [weak app, weak passwords] ask, tabID in
       guard let app, let tab = app.findTab(tabID) else { return false }
       app.effects.present(fillAsk: ask, for: tab, asking: passwords?.browserForTab(tabID))

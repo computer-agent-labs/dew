@@ -65,6 +65,8 @@ final class PasswordsSystem {
   /// Shows a fill's Touch ID ask as Dew's card over the tab's page (`FillAsk`); false when no page Dew shows has the tab
   /// (a pop-up's own page): macOS's prompt asks instead.
   @ObservationIgnored var presentFillAsk: (FillAsk, UUID) -> Bool = { _, _ in false }
+  /// The focused page of the main window (the side pane's when it has the keys): where a copy's card asks.
+  @ObservationIgnored var focusedPage: () -> UUID? = { nil }
   /// Dew fills the tab's page (a login, a one-time code, an address or a card), told just before the write: the page then
   /// holds what the person would lose, as if typed (`TabRuntime.notePageFilled`). Its script's own input events aren't
   /// trusted, so they don't say so.
@@ -285,8 +287,8 @@ final class PasswordsSystem {
   /// Authenticates, then fills: the login, or (`code`, a pick on a one-time-code field's list) its
   /// current code. Captures the exact page origin, frame origin, and stream token before authentication so a replacement
   /// frame promoted during Touch ID cannot receive the fill. `proof`: a touch on this row in the list already verified
-  /// the person (once: a used proof asks as usual). `inCard`: a pick in the list under a field, which asks for Touch ID
-  /// in Dew's card over the page where Touch ID can answer in Dew's view, else with macOS's prompt.
+  /// the person (once: a used proof asks as usual). `inCard`: a pick in the list under a field or in Search credentials,
+  /// which asks for Touch ID in Dew's card over the page where Touch ID can answer in Dew's view, else with macOS's prompt.
   func fill(_ credential: SavedCredential, tabID: UUID, code: Bool = false, proof: TouchProof? = nil, inCard: Bool = false) {
     guard let target = controller.passwordFillTarget(tabID: tabID, code: code) else {
       context.showToast(ToastRequest(title: "No login form found", subtitle: "Click in the page's username or password field, then try again.",
@@ -397,7 +399,7 @@ final class PasswordsSystem {
     return false
   }
 
-  /// A fill picked in the list asks for Touch ID in Dew's card over its page (`FillAsk`): the touch, or macOS's prompt
+  /// A fill picked in a list asks for Touch ID in Dew's card over its page (`FillAsk`): the touch, or macOS's prompt
   /// from its Use Password, answers. nil where it can't ask there (Touch ID can't answer in Dew's view, or no page Dew
   /// shows has the tab): the caller asks with macOS's prompt, as before.
   func askInCard(_ ask: FillAsk, tabID: UUID) async -> Bool? {
@@ -405,14 +407,25 @@ final class PasswordsSystem {
     return await ask.answer()
   }
 
+  /// A copy of a password or card number from its list: Dew's card over the key window's page (the list has closed): a
+  /// mini-window's, else the focused pane's, the one that takes the keys. Else `authenticateFillOrCopy`. No toast for a
+  /// no in the card: the person said it.
+  func authenticateCopy(_ ask: FillAsk) async -> Bool {
+    if let tabID = context.miniWindowTabID ?? focusedPage() ?? context.primaryTabID, let asked = await askInCard(ask, tabID: tabID) {
+      return asked
+    }
+    return await authenticateFillOrCopy(reason: ask.reason)
+  }
+
   private func showAuthenticationCanceled() {
     context.showToast(ToastRequest(title: "Authentication canceled", icon: "touchid", importance: .critical, sentiment: .negative))
   }
 
-  /// Copies the password to the clipboard.
+  /// Copies the password to the clipboard, read only after the yes.
   func copyPassword(_ credential: SavedCredential) {
     Task { @MainActor in
-      guard await authenticateFillOrCopy(reason: "copy your credentials for \(credential.prettyHost) to your clipboard"),
+      let reason = "copy your credentials for \(credential.prettyHost) to your clipboard"
+      guard await authenticateCopy(.copyPassword(credential, reason: reason)),
             let password = try? controller.store.password(host: credential.host, username: credential.username) else { return }
       context.copySecretToPasteboard(password)
       context.showToast(ToastRequest(title: "Password copied to clipboard", icon: "clipboard.fill", importance: .critical))

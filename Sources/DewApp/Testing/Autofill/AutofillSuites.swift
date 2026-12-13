@@ -991,6 +991,212 @@ final class AutofillSuites: E2ESuiteProvider {
         ctx.expect(systemGlyph.layer?.masksToBounds == false, "macOS's live glyph isn't clipped")
         ctx.expect(TouchIDGlyph.resting(size: 32).layer?.masksToBounds == true, "Dew's own glyph is, round")
       }
+
+      // The lists' own picks ask in Dew's card too (the list has closed by then): a fill from Search credentials or the
+      // cards list over the page it fills, a copy of a password or card number over the window's page, read only after
+      // the yes and copied concealed. Use Password and no Touch ID in Dew ask with macOS's prompt, as before.
+      s.test("lists ask in Dew's card: a pick in Search credentials or the cards list fills from it, a copy of a password or card number copies on a touch, Esc copies nothing, Use Password and no Touch ID ask with macOS's prompt",
+             timeout: 150, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        let autofill = try ctx.unwrap(passwords.autofill, "AutofillSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore && autofill.controller.store is InMemoryAutofillStore,
+                        "E2E uses the in-memory stores (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive && autofill.controller.isActive }
+        let touchID = ScriptedTouchIDAuthenticator()
+        let original = passwords.authenticator
+        passwords.authenticator = touchID
+        let url = try ctx.fixture("/passwords/login.html")
+        let host = try ctx.unwrap(url.host, "the page's host")
+        for user in ["e2e-ann", "e2e-bob"] {
+          try passwords.controller.store.save(host: host, username: user, password: "e2e-pass-\(user.dropFirst(4))", label: "")
+        }
+        passwords.controller.storeDidChange()
+        for card in autofill.controller.allCards() { autofill.delete(card) }
+        let card = SavedCard(number: "4242424242424242", nickname: "Personal", expMonth: 4, expYear: 2028)
+        try autofill.controller.store.saveCard(card, secret: CardSecret(number: "4242424242424242", nameOnCard: "Jane Appleseed"))
+        autofill.controller.storeDidChange()
+        ctx.onCleanup {
+          passwords.authenticator = original
+          for user in ["e2e-ann", "e2e-bob"] { try? passwords.controller.store.delete(host: host, username: user) }
+          passwords.controller.storeDidChange()
+          for card in autofill.controller.allCards() { autofill.delete(card) }
+          NSPasteboard.general.clearContents()
+          system.env.modals.dismiss()
+          // Without Touch ID in Dew a copy opens the lists' shared unlock: it mustn't answer a later test's prompt.
+          passwords.managerUnlock.lock()
+        }
+        @MainActor func cardShows() -> FillAsk? { if case .fillAsk(let ask)? = app.cards.top { return ask } else { return nil } }
+        @MainActor func cardWaits(after started: Int) async throws -> FillAsk {
+          try await ctx.waitUntil("Dew's card over the page, its strip waiting", timeout: 5) {
+            cardShows() != nil && touchID.started > started && touchID.current?.isWaiting == true
+          }
+          return try ctx.unwrap(cardShows(), "the card")
+        }
+        /// The list modal's top row, clicked as the person's pick (it closes the list, then acts).
+        @MainActor func pickTop(_ modal: Modal?) async throws {
+          if let modal { system.env.modals.present(modal, keyboardShortcut: false) }
+          @MainActor func list() -> ModalSearchList? {
+            func find(_ view: NSView) -> ModalSearchList? {
+              if let list = view as? ModalSearchList { return list }
+              return view.subviews.lazy.compactMap(find).first
+            }
+            return w.contentView.flatMap(find)
+          }
+          try await ctx.waitUntil("the list placed", timeout: 5) { (list()?.frame.height ?? 0) > 0 }
+          await ctx.sleep(0.4)
+          func rows(_ view: NSView) -> [ModalSearchList.Row] {
+            (view as? ModalSearchList.Row).map { [$0] } ?? view.subviews.flatMap(rows)
+          }
+          let shown = rows(try ctx.unwrap(list(), "the list")).filter { !$0.isHiddenOrHasHiddenAncestor }
+          let top = try ctx.unwrap(shown.max { $0.convert($0.bounds, to: nil).midY < $1.convert($1.bounds, to: nil).midY }, "a row")
+          let frame = top.convert(top.bounds, to: nil)
+          await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
+          try await ctx.waitUntil("the list closed", timeout: 5) { list() == nil }
+        }
+        @MainActor func copied() -> String? { NSPasteboard.general.string(forType: .string) }
+
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("login page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+        try await ctx.waitUntil("login fields", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+        @MainActor func filled(_ user: String) async -> Bool {
+          await ctx.poll(timeout: 10) {
+            (try? await ctx.js(browser, "document.getElementById('u').value + '|' + document.getElementById('p').value").string) == "\(user)|e2e-pass-\(user.dropFirst(4))"
+          }
+        }
+        @MainActor func clearLogin() async throws {
+          _ = try await ctx.js(browser, "(function(){ ['u', 'p'].forEach(function (id) { var f = document.getElementById(id); f.value = ''; f.blur(); }); return true; })()")
+          await ctx.sleep(0.4)
+        }
+
+        try await ctx.step("More Passwords' pick: Dew's card over the page, no fill before the touch; a touch fills, no macOS prompt") {
+          try await clearLogin()
+          try await clickInPage(ctx, browser, w, "document.getElementById('p')")
+          try await ctx.waitUntil("the logins' list", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+          let list = try ctx.unwrap(passwords.controller.suggestions[tab], "the list")
+          let more = list.firstCredentialRow + list.credentials.count
+          passwords.controller.selectRow(tabID: tab, index: more)
+          try await ctx.waitUntil("Search credentials", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "viewCredentials" }
+          let sheets = touchID.sheetReasons.count, started = touchID.started
+          try await pickTop(nil)
+          let ask = try await cardWaits(after: started)
+          ctx.expectEqual(ask.title, "Fill your login on \(host)", "the fill card")
+          let unfilled = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
+          ctx.expectEqual(unfilled.string, "", "nothing filled before the touch")
+          touchID.touch(recognised: true)
+          let ann = await filled("e2e-ann")
+          ctx.expect(ann, "ann's login filled")
+          ctx.expectEqual(touchID.sheetReasons.count, sheets, "no macOS prompt")
+          try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
+        }
+
+        try await ctx.step("Copy a password: Dew's card names it, nothing copied before the touch; a touch copies it concealed") {
+          NSPasteboard.general.clearContents()
+          let sheets = touchID.sheetReasons.count, started = touchID.started
+          try await pickTop(.viewCredentials(host: "", username: nil, action: .copy))
+          let ask = try await cardWaits(after: started)
+          ctx.expect(ask.copies && ask.title == "Copy your password for \(host)" && ask.line == "As e2e-ann.", "the copy card", "\(ask.title) / \(ask.line)")
+          ctx.expectEqual(copied(), nil, "nothing on the clipboard yet")
+          await ctx.sleep(0.4)
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "copy-card-password", always: true)
+          touchID.touch(recognised: true)
+          try await ctx.waitUntil("the password copied", timeout: 5) { copied() == "e2e-pass-ann" }
+          let types = NSPasteboard.general.types ?? []
+          ctx.expect(types.contains(.init("org.nspasteboard.ConcealedType")), "concealed", types.map(\.rawValue).joined(separator: ", "))
+          ctx.expectEqual(touchID.sheetReasons.count, sheets, "no macOS prompt")
+          try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
+        }
+
+        try await ctx.step("Esc on a copy's card: nothing copied, no prompt, no toast") {
+          NSPasteboard.general.clearContents()
+          let sheets = touchID.sheetReasons.count, started = touchID.started
+          try await pickTop(.viewCredentials(host: "", username: nil, action: .copy))
+          _ = try await cardWaits(after: started)
+          let wait = try ctx.unwrap(touchID.current, "the card's wait")
+          app.cards.topList.dismiss()
+          try await ctx.waitUntil("the card and its wait went", timeout: 5) { app.cards.top == nil && !wait.isWaiting }
+          touchID.touch(recognised: true)
+          await ctx.sleep(0.6)
+          ctx.expectEqual(copied(), nil, "nothing copied")
+          ctx.expectEqual(touchID.sheetReasons.count, sheets, "no prompt")
+        }
+
+        try await ctx.step("the key button's list: a fill asks in Dew's card; Use Password asks with macOS's prompt, and its yes fills") {
+          try await clearLogin()
+          try await clickInPage(ctx, browser, w, "document.getElementById('p')")
+          try await ctx.waitUntil("the logins' list", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+          passwords.controller.hide(tabID: tab)
+          let sheets = touchID.sheetReasons.count, started = touchID.started
+          try await pickTop(.viewCredentials(host: host, username: "e2e-bob", action: .fillPrimary))
+          _ = try await cardWaits(after: started)
+          let way = try await ctx.visibleControl("modal.fill.usePassword", in: w, "Use Password")
+          await E2EInput.click(at: NSPoint(x: way.midX, y: way.midY), in: w)
+          let bob = await filled("e2e-bob")
+          ctx.expect(bob, "bob's login filled")
+          ctx.expectEqual(touchID.sheetReasons.count, sheets + 1, "macOS's prompt asked once")
+          try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
+        }
+
+        try await ctx.step("no Touch ID in Dew: a copy asks with macOS's prompt, as before, and no card") {
+          NSPasteboard.general.clearContents()
+          passwords.managerUnlock.lock()
+          touchID.available = false
+          defer { touchID.available = true; passwords.managerUnlock.lock() }
+          let sheets = touchID.sheetReasons.count
+          try await pickTop(.viewCredentials(host: "", username: nil, action: .copy))
+          try await ctx.waitUntil("copied after macOS's prompt", timeout: 5) { copied() == "e2e-pass-ann" }
+          ctx.expectEqual(touchID.sheetReasons.count, sheets + 1, "macOS's prompt asked once")
+          ctx.expect(cardShows() == nil, "no card")
+        }
+
+        try await ctx.step("the cards list: Copy asks in Dew's card and a touch copies the number; Fill asks in it and a touch fills") {
+          let payURL = try ctx.fixture("/autofill/e2e-payment.html")
+          let payID = await d.e2eCreateTab(url: payURL, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+          let pay = try ctx.unwrap(UUID(uuidString: payID), "tab id")
+          ctx.onCleanup { await d.e2eCloseTab(id: payID) }
+          try await ctx.waitUntil("payment page displayed", timeout: 10) { ctx.isDisplayed(d, w, payID) }
+          let page = try ctx.unwrap(d.e2eBrowser(tabID: payID), "page browser")
+          try await ctx.waitForJS(page, "window.__ready === true && !!window.__dewAutofill", timeout: 15)
+          await ctx.sleep(0.5)
+          NSPasteboard.general.clearContents()
+          let sheets = touchID.sheetReasons.count
+          var started = touchID.started
+          try await pickTop(.viewCardCredentials(action: .copy))
+          let ask = try await cardWaits(after: started)
+          ctx.expect(ask.copies && ask.title == "Copy your card number", "the copy card", ask.title)
+          ctx.expectEqual(copied(), nil, "nothing on the clipboard yet")
+          await ctx.sleep(0.4)
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "copy-card-number", always: true)
+          touchID.touch(recognised: true)
+          try await ctx.waitUntil("the number copied", timeout: 5) { copied() == "4242424242424242" }
+          try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
+
+          var shown = false
+          for _ in 1...2 where !shown {
+            try await clickInPage(ctx, page, w, "document.getElementById('num')")
+            shown = await ctx.poll(timeout: 5) { autofill.controller.suggestions[pay]?.visible == true }
+          }
+          autofill.controller.hide(tabID: pay)
+          started = touchID.started
+          try await pickTop(.viewCardCredentials(action: .fillPrimary))
+          let fill = try await cardWaits(after: started)
+          ctx.expectEqual(fill.title, "Fill your card", "the fill card")
+          touchID.touch(recognised: true)
+          let done = try await ctx.waitForJS(page, "document.getElementById('num').value === '4242424242424242'", timeout: 10)
+          ctx.expect(done.truthy, "the card filled from Dew's card")
+          ctx.expectEqual(touchID.sheetReasons.count, sheets, "no macOS prompt")
+          try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
+        }
+      }
     }]
   }
 }

@@ -152,7 +152,7 @@ final class AutofillSystem {
   /// Touch ID / password, every time, then the card into the page's card form: the card field it was picked in
   /// (`target`, fixed before Touch ID; the tab's card field now when nil, for the cards modal's "Fill"). `proof`: a touch
   /// on this card in the list already verified the person (once: a used proof asks as usual). `inCard`: a pick in the
-  /// list under a field, which asks for Touch ID in Dew's card where Touch ID can answer in Dew's view.
+  /// list under a field or in the cards list, which asks for Touch ID in Dew's card where Touch ID can answer in Dew's view.
   func fill(_ card: SavedCard, tabID: UUID, target: AutofillController.FillTarget? = nil, proof: TouchProof? = nil,
             inCard: Bool = false) {
     guard let target = target ?? controller.cardFillTarget(tabID: tabID) else {
@@ -190,10 +190,11 @@ final class AutofillSystem {
     }
   }
 
-  /// Touch ID / password, then the card number on the clipboard.
+  /// Touch ID / password (in Dew's card where it can), then the card number, read only after the yes, on the clipboard.
   func copyNumber(_ card: SavedCard) {
     Task { @MainActor in
-      guard let passwords, await passwords.authenticateFillOrCopy(reason: "copy your \(card.displayName) number to your clipboard"),
+      let reason = "copy your \(card.displayName) number to your clipboard"
+      guard let passwords, await passwords.authenticateCopy(.copyNumber(card, reason: reason)),
             let secret = try? controller.store.cardSecret(id: card.id) else { return }
       passwords.context.copySecretToPasteboard(secret.number)
       passwords.context.showToast(ToastRequest(title: "Card number copied", icon: "clipboard.fill", importance: .critical))

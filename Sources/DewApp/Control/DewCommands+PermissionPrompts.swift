@@ -70,7 +70,7 @@ extension DewCommands {
       data["permissions"] = ["passkey"]
       data["step"] = s.step.rawValue
     case .fillAsk(let r):
-      data["kind"] = "fill"
+      data["kind"] = r.copies ? "copy" : "fill"
       data["title"] = r.title
     case .jsDialog: data["kind"] = "dialog"
     case .confirmation: data["kind"] = "confirmation"
