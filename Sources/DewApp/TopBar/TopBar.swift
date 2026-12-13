@@ -121,6 +121,10 @@ final class TopBar: NSView {
   /// or when an extreme-narrow split main card (< 44 pt) moves the puzzle to the side band before `rightCluster`.
   private var standalonePuzzle: ExtensionPillOverflowButton?
   private var standalonePuzzleWS: UUID?
+  /// The extensions' handoff between the pages' pills still under way (`ExtensionsHandoff`), to end if it's turned back.
+  private var extensionsHandoff: ExtensionsHandoff?
+  /// The side page's row's extensions as it lost its page (`updateRows`), for the next layout's handoff.
+  private var takenExtensions: ExtensionsHandoff.Taken?
   /// Main-page overflow trigger hosted on the side band before `rightCluster` when an extreme-narrow split main card
   /// (< 76 pt) cannot fit both main overflow and the puzzle; actions still target the main page.
   private var sideBandMainOverflow: TopBarButton?
@@ -874,6 +878,13 @@ final class TopBar: NSView {
       let pill = ensureSidePill()
       if pill.tab !== sideTab { pill.tab = sideTab }
     } else if let pill = sidePill, pill.tab != nil {
+      // Its row drops the extensions with its page: a still of them first, for the layout that hands them over.
+      // A handover still under way keeps its still (the row's own copy is held clear under it: a new still of that
+      // would be blank).
+      if pill.hostsExtensions, takenExtensions == nil {
+        takenExtensions = extensionsHandoff?.reclaim() ?? ExtensionsHandoff.take(pill, in: mainSegment.content)
+        extensionsHandoff = nil
+      }
       pill.tab = nil
     }
     // The side row: an extension's side panel's title over its side card (`ExtensionSidePanelTitle`).
@@ -1352,6 +1363,9 @@ final class TopBar: NSView {
     }
     guard geometry.showsTopBarMainSegment else {
       app.edgeReveal.rightFloatingControlsBand = nil
+      // Nothing to hand them to with the page's row gone: a still taken for it would wait over the bar.
+      takenExtensions?.still.removeFromSuperlayer()
+      takenExtensions = nil
       return
     }
     layoutMotion = mainArriving ? nil : motion
@@ -1577,10 +1591,24 @@ final class TopBar: NSView {
     // Hand off workspace extensions cleanly (`false` before `true` so anchors never overlap).
     let mainHostsExt = (showsMain && !split && mainPill.tab != nil) || mainHostsSplitExt
     let sideHostsExt = showsMain && split && sideTab != nil && focusedAddress == nil && !splitSideStandalonePuzzle
+    // Handed from one page's pill to the other's as the panel slides (`ExtensionsHandoff`): a still of them as they
+    // showed stays over the bar until the move ends, and the pill they go to fades its own in.
+    // Taken as the side page left its row (`updateRows`): that layout may come before the slide's, so it fades on the
+    // bar's own layout curve then.
+    let taken = takenExtensions
+    takenExtensions = nil
+    let handoffMotion = layoutMotion ?? taken.flatMap { _ in AnimationPolicy.app(.fastSnap) }
+    let from: TitlePill? = mainPill.hostsExtensions ? mainPill : sidePill?.hostsExtensions == true ? sidePill : nil
+    let handoff = ExtensionsHandoff.begin(from: from, to: mainHostsExt ? mainPill : sideHostsExt ? sidePill : nil,
+                                          in: mainSegment.content, motion: handoffMotion, taken: taken,
+                                          replacing: extensionsHandoff)
+    if let handoff { extensionsHandoff = handoff }
+    if handoff == nil, let taken { LayerMotion.fadeAway(taken.still, animation: handoffMotion) }
     if !mainHostsExt { mainPill.hostsExtensions = false }
     if !sideHostsExt { sidePill?.hostsExtensions = false }
     if mainHostsExt { mainPill.hostsExtensions = true }
     if sideHostsExt { sidePill?.hostsExtensions = true }
+    defer { handoff?.end(motion: handoffMotion, workspace: app.currentWorkspace?.id) }
 
     let mainStart = splitMainStart
     let mainEnd: CGFloat = {
@@ -1871,6 +1899,120 @@ final class TopBarSegment: NSView {
 
 /// The floating sidebar shows over it: no tooltip of its buttons through the panel (RootView's `dewToolTipUnderPanel`).
 extension TopBar: ToolTipUnderPanel {}
+
+/// The workspace's extensions (pinned icons and the puzzle) handed from one page's pill to the other's as the right
+/// panel slides in or out: from the main page's pill to the side page's as a side page opens, and back as it closes.
+/// Where they rest usually doesn't change (both pills end where the right-hand buttons begin), so nothing should show
+/// the change: a still of them as they showed stays over the bar at that place until the move ends, the new pill's own
+/// held clear beneath it (the side page's whole row fades in as it opens), and the two swap in one frame
+/// (`LayerMotion.handOver`). When the new pill shows them elsewhere or another set of them (a narrow side page fits
+/// fewer pinned icons), the still fades out where they were as the new ones fade in. With animations off the handoff
+/// is at once, as before.
+@MainActor
+final class ExtensionsHandoff {
+  /// A still of a pill's extensions as they showed, on the bar already: taken as the side page leaves its row (the row
+  /// drops them with its page, before the bar's layout hands them over).
+  struct Taken {
+    let still: CALayer
+    let frame: CGRect
+    let workspace: UUID?
+  }
+
+  private let taken: Taken
+  private let to: TitlePill?
+  private let bar: NSView
+  /// The new pill's extensions while they're held clear under the still (`handOver`).
+  private weak var held: CALayer?
+
+  private init(taken: Taken, to: TitlePill?, bar: NSView) {
+    self.taken = taken
+    self.to = to
+    self.bar = bar
+  }
+
+  /// A still of `pill`'s extensions where they show, put over the bar at once (nil when it shows none).
+  static func take(_ pill: TitlePill, in bar: NSView) -> Taken? {
+    guard let view = pill.extensionsView, let host = bar.layer, let still = LayerMotion.leavingStill(of: view) else { return nil }
+    // In the bar's points, which its layer's sublayers share (as `LayerMotion.fadeOut`'s still in its parent).
+    let frame = view.convert(view.bounds, to: bar)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    still.frame = frame
+    still.zPosition = 10_000
+    host.addSublayer(still)
+    CATransaction.commit()
+    return Taken(still: still, frame: frame, workspace: (view as? ExtensionPillCluster)?.workspaceID)
+  }
+
+  /// Before the pills' `hostsExtensions` change: the still of `from`'s extensions (`taken` already, or taken now where
+  /// they show). Nil when nothing changes hands, there's no move, or there's nothing to show. A handoff still under way
+  /// (`replacing`, turned back before its move ended) gives way first: a handover's still is kept as this one's (the
+  /// copy it held clear would draw blank in a still taken now, its hold still in the layer's presentation until the
+  /// layout commits); a crossfade's goes, and a still is taken of what shows.
+  static func begin(from: TitlePill?, to: TitlePill?, in bar: NSView, motion: Animation?, taken: Taken?,
+                    replacing: ExtensionsHandoff?) -> ExtensionsHandoff? {
+    guard from !== to else { return nil }
+    let kept = replacing?.reclaim()
+    let still = taken ?? kept
+    if taken != nil { kept?.still.removeFromSuperlayer() }
+    guard motion != nil, let still = still ?? from.flatMap({ take($0, in: bar) }) else {
+      still?.still.removeFromSuperlayer()
+      return nil
+    }
+    return ExtensionsHandoff(taken: still, to: to, bar: bar)
+  }
+
+  /// After the bar's layout: held where the pill they went to shows the same ones at the same place, else the still
+  /// fades out as they fade in. Another workspace's (a switch in the same change; `workspace` is the bar's now) are
+  /// never shown over this one's: the still goes at once.
+  func end(motion: Animation?, workspace: UUID?) {
+    if taken.workspace != workspace {
+      cancel()
+      return
+    }
+    to?.layoutSubtreeIfNeeded()
+    if let view = to?.extensionsView {
+      if let shows = (view as? ExtensionPillCluster)?.workspaceID, shows != taken.workspace {
+        cancel()
+        return
+      }
+      let now = view.convert(view.bounds, to: bar)
+      let frame = taken.frame
+      if abs(now.minX - frame.minX) <= 1, abs(now.maxX - frame.maxX) <= 1, abs(now.midY - frame.midY) <= 1 {
+        held = view.layer
+        LayerMotion.handOver(taken.still, to: view.layer, animation: motion)
+        return
+      }
+      LayerMotion.fadeIn(view, animation: motion)
+    }
+    LayerMotion.fadeAway(taken.still, animation: motion)
+  }
+
+  /// Turned back before its move ended: a handover's still, shown as it is again (its hold and the one on the copy under
+  /// it gone), for the handoff that follows; nil for a crossfade (cancelled: its still goes).
+  func reclaim() -> Taken? {
+    guard let held, taken.still.superlayer != nil else {
+      cancel()
+      return nil
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    LayerMotion.keepAfterHandOver(taken.still)
+    held.removeAnimation(forKey: LayerMotion.handOverKey)
+    CATransaction.commit()
+    self.held = nil
+    return taken
+  }
+
+  /// Ended before its move did: the still goes and the new pill's extensions show as they are.
+  func cancel() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    taken.still.removeFromSuperlayer()
+    held?.removeAnimation(forKey: LayerMotion.handOverKey)
+    CATransaction.commit()
+  }
+}
 
 /// `.transition(.opacity)` for a view shown and hidden in a layout: coming in, it fades from clear where it's laid out;
 /// going, it fades out where it is, taking no clicks (its asks `leaving`), and is then hidden. At once without an

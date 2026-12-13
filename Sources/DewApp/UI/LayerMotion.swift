@@ -271,6 +271,75 @@ enum LayerMotion {
     fade(ghost, animation: animation, gated: gated)
   }
 
+  /// A still of `view` as drawn now, for a fade out the caller also moves (`fadeAway`): not yet in any layer, its frame
+  /// the caller's to set. Nil off screen or empty.
+  static func leavingStill(of view: NSView) -> CALayer? {
+    still(of: view).map { ghostLayer($0, of: view) }
+  }
+
+  /// `ghost` (a `leavingStill`) faded out on `animation` and gone when its fade ends; at once without one (or with
+  /// animations off while `gated`).
+  static func fadeAway(_ ghost: CALayer, animation: Animation?, gated: Bool = true) {
+    guard let animation = runs(animation, gated: gated) else {
+      ghost.removeFromSuperlayer()
+      return
+    }
+    fade(ghost, animation: animation, gated: gated)
+  }
+
+  /// `handOver`'s holds, on the still and on the layer under it (a handoff turned back removes the layer's).
+  static let handOverKey = "dew.handOver"
+
+  /// `ghost` (a `leavingStill`) shown as it is while `animation` plays, over `layer` (the same thing, at the same place)
+  /// held clear meanwhile; when it ends, in one frame, `layer` shows and `ghost` goes: nothing shows the change, and the
+  /// two are never drawn over each other (a glyph drawn twice reads bolder). In the layers' own time. At once without an
+  /// animation (or with animations off while `gated`).
+  static func handOver(_ ghost: CALayer, to layer: CALayer?, animation: Animation?, gated: Bool = true) {
+    guard let animation = runs(animation, gated: gated), let curve = animation.caAnimation(keyPath: "opacity", in: ghost) as? CABasicAnimation else {
+      ghost.removeFromSuperlayer()
+      return
+    }
+    func hold(_ value: Float) -> CABasicAnimation {
+      let hold = CABasicAnimation(keyPath: "opacity")
+      hold.fromValue = value
+      hold.toValue = value
+      hold.duration = curve.duration  // motion: the curve as given; `speed` (below, from the policy) plays it at the app's length
+      hold.speed = curve.speed
+      hold.beginTime = curve.beginTime  // motion: the curve's own start (a delay on the layer's clock), not a length
+      // Held from the change's commit, not only once it begins: a frame drawn before then shows the still, never neither.
+      hold.fillMode = curve.fillMode
+      startsShown(hold)
+      return hold
+    }
+    // This handover's own: a still kept for another (`keepAfterHandOver`) isn't taken away when this one's hold goes.
+    let token = UUID().uuidString
+    ghost.setValue(token, forKey: handOverKey)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    CATransaction.setCompletionBlock { [weak ghost] in
+      MainActor.assumeIsolated {
+        if let ghost, ghost.value(forKey: handOverKey) as? String == token { ghost.removeFromSuperlayer() }
+      }
+    }
+    // The still's model is clear (it shows the hold until the move ends), the layer's full (clear under its hold,
+    // which overrides any fade it has under way).
+    ghost.opacity = 0
+    ghost.add(hold(1), forKey: handOverKey)
+    layer?.add(hold(0), forKey: handOverKey)
+    CATransaction.commit()
+  }
+
+  /// A `handOver`'s still kept as it shows, for another handover or fade: its hold goes (and with it the removal at the
+  /// hold's end), its model full again.
+  static func keepAfterHandOver(_ ghost: CALayer) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    ghost.setValue(nil, forKey: handOverKey)
+    ghost.removeAnimation(forKey: handOverKey)
+    ghost.opacity = 1
+    CATransaction.commit()
+  }
+
   /// A view's contents rebuilt by `change` (rows made again for another mode) on `animation`, fading what comes and
   /// goes: the new contents show at once, under a still of the old ones (the view's layer tree as drawn, its own fill
   /// included) that fades out over them. What is the same in both shows no change; what comes in shows through as the

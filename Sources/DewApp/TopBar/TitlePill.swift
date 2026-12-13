@@ -107,6 +107,9 @@ final class TitlePill: NSView {
   var miniWindow = false { didSet { if miniWindow != oldValue { refresh() } } }
   /// Whether this pill hosts the workspace's pinned extensions + puzzle (`mainPill` in single pane, `sidePill` in split).
   var hostsExtensions: Bool { didSet { if hostsExtensions != oldValue { refresh() } } }
+  /// The workspace's extensions as this pill shows them (pinned icons and the puzzle), nil while it has none: what the
+  /// top bar holds a still of as it hands them to the other pane's pill (`TopBar.ExtensionsHandoff`).
+  var extensionsView: NSView? { extensionCluster.flatMap { $0.isHidden || $0.frame.isEmpty ? nil : $0 } }
   /// Cap on `LocalProjectChip` expansion so left and right split panes always share the same chip form.
   var maxProjectFold: ProjectFold = .whole { didSet { if maxProjectFold != oldValue { needsLayout = true } } }
   /// Whether this pill currently has a local project chip.
@@ -1548,7 +1551,7 @@ final class TitlePill: NSView {
           maxInlinePins -= 1
         }
       }
-      cluster.maxInlinePins = maxInlinePins
+      cluster.setMaxInlinePins(maxInlinePins, motion: layoutMotion)
     }
     let step = chosenStep(s, width: bounds.width, maxInlinePins: maxInlinePins, showBack: showBack, showForward: showForward,
                           showLeadingReload: showLeadingReload, suppressExtensions: suppressExtensions, forceOverflow: forceOverflow,

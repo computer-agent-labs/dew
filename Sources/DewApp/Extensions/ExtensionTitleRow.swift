@@ -33,12 +33,16 @@ final class ExtensionPillCluster: NSView {
   private var _maxInlinePins: Int = ExtensionPillLayout.maxPlaces
   var maxInlinePins: Int {
     get { _maxInlinePins }
-    set {
-      let clamped = max(0, min(newValue, ExtensionPillLayout.maxPlaces))
-      guard clamped != _maxInlinePins else { return }
-      _maxInlinePins = clamped
-      sync()
-    }
+    set { setMaxInlinePins(newValue, motion: nil) }
+  }
+
+  /// `maxInlinePins` set as the pill lays out on `motion` (its width moving with the page's edge): the icons that fold
+  /// into the puzzle or unfold from it fade on it, as pins coming and going do; at once without one.
+  func setMaxInlinePins(_ value: Int, motion: Animation?) {
+    let clamped = max(0, min(value, ExtensionPillLayout.maxPlaces))
+    guard clamped != _maxInlinePins else { return }
+    _maxInlinePins = clamped
+    sync(motion: motion)
   }
 
   /// Tears down every icon, puzzle, ghost, observation and anchor before moving or removing the cluster.
