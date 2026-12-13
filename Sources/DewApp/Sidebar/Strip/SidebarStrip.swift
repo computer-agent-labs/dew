@@ -273,8 +273,14 @@ final class SidebarStrip: NSView {
       : point.x >= panelRect.minX && point.x <= panelRect.maxX && point.y >= panelRect.minY && point.y <= panelRect.maxY + slop
   }
 
-  /// Laid out from the shell's geometry, on its change's curve (called inside the root's layout: stored state only).
-  func place(_ geometry: ShellGeometry, motion: Animation?) {
+  /// With Reduce Motion, the strip's and the rail's crossfades where they show in place of their slides (design rule M7).
+  private let panelFade = EdgeFade()
+  private let railFade = EdgeFade()
+
+  /// Laid out from the shell's geometry, on its change's curve (called inside the root's layout: stored state only). With
+  /// Reduce Motion the change comes with no `motion` and a `fade` (`Motion.sidebarChange`): the strip and its rail
+  /// crossfade where they show instead of sliding.
+  func place(_ geometry: ShellGeometry, motion: Animation?, fade: Animation? = nil) {
     frame = CGRect(origin: .zero, size: geometry.input.windowSize)
     windowSize = geometry.input.windowSize
     defer { placeDrawer(); dropDown.reposition() }
@@ -294,10 +300,15 @@ final class SidebarStrip: NSView {
     dropDown.opensUp = atBottom
     let y = shown ? strip.minY : atBottom ? windowSize.height + reach : -(strip.maxY + reach)
     let target = CGRect(x: strip.minX, y: y, width: strip.width, height: strip.height)
-    if swapped && !shown {
-      LayerMotion.set(panel, frame: CGRect(x: target.minX, y: panel.frame.minY, width: target.width, height: target.height), animation: nil)
+    if let fade {
+      panelFade.move(panel, to: target, shown: shown, wasShown: isShownOnScreen, fade: fade)
+    } else {
+      panelFade.end(panel)
+      if swapped && !shown {
+        LayerMotion.set(panel, frame: CGRect(x: target.minX, y: panel.frame.minY, width: target.width, height: target.height), animation: nil)
+      }
+      LayerMotion.set(panel, frame: target, animation: motion)
     }
-    LayerMotion.set(panel, frame: target, animation: motion)
     let local = CGRect(origin: .zero, size: strip.size)
     let floating = !docked
     panelBackground.isHidden = !floating
@@ -317,7 +328,12 @@ final class SidebarStrip: NSView {
       let x = railShown ? railRect.minX : -(railRect.maxX + reach)
       let nextRailFrame = CGRect(x: x, y: railRect.minY, width: railRect.width, height: railRect.height)
       let railMoved = rail.frame != nextRailFrame
-      LayerMotion.set(rail, frame: nextRailFrame, animation: motion)
+      if let fade {
+        railFade.move(rail, to: nextRailFrame, shown: railShown, wasShown: rail.isShownOnScreen, fade: fade) { [weak rail] in rail?.frameMoved() }
+      } else {
+        railFade.end(rail)
+        LayerMotion.set(rail, frame: nextRailFrame, animation: motion)
+      }
       rail.isShownOnScreen = railShown
       if railMoved { rail.frameMoved() }
     } else {

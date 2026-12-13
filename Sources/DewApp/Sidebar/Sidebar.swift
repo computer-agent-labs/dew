@@ -121,14 +121,31 @@ final class Sidebar: NSView {
   private var heldHere = false
   private var slideOutGeneration = 0
   private static let slideKeyPath = "sublayerTransform.translation.x"
+  /// With Reduce Motion, the crossfade where it shows in place of the slide (design rule M7).
+  private let edgeFade = EdgeFade()
 
   /// Moves the sidebar to `target`. Sliding out, its frame stays where it shows and what's in it is translated past the
   /// edge on the render server (`sublayerTransform`); the frame goes there once the slide is over. Set past the edge at
   /// once, as the other motions here are, every label in it would draw blank for the whole slide (a view outside the
   /// window draws nothing: its `visibleRect` is empty) while the images kept theirs: closing would leave only icons.
-  /// Shown again mid-slide, it comes back from where it shows on the new motion.
-  private func move(to target: CGRect, shown: Bool, animation: Animation?) {
+  /// Shown again mid-slide, it comes back from where it shows on the new motion. With Reduce Motion (`fade`), it doesn't
+  /// slide: it fades in or out where it shows (`EdgeFade`).
+  private func move(to target: CGRect, shown: Bool, animation: Animation?, fade: Animation?) {
     guard let layer else { return LayerMotion.set(self, frame: target, animation: animation) }
+    if let fade {
+      // A slide still under way (Reduce Motion just turned on) stops where the fade takes over: in place to fade back in,
+      // past the edge if it goes on going.
+      if shown, slidingOut != nil {
+        slidingOut = nil
+        LayerMotion.set(layer, Self.slideKeyPath, to: 0, animation: nil)
+      } else if slidingOut != nil {
+        endSlideOut()
+      }
+      edgeFade.move(self, to: target, shown: shown, wasShown: wasShown, fade: fade) { [weak self] in self?.reportFrame() }
+      return
+    }
+    // A fade out under way (Reduce Motion just turned off) ends past the edge: the slide in starts from there.
+    edgeFade.end(self)
     if !shown, wasShown || slidingOut != nil {
       if let out = slidingOut, out.to == target { return }
       if let animation, AnimationPolicy.app.enabled, target.size == frame.size, target.minY == frame.minY {
@@ -191,9 +208,9 @@ final class Sidebar: NSView {
     reportFrame()
   }
 
-  /// Sliding out it takes no clicks: its frame still stands where it showed.
+  /// Sliding or fading out it takes no clicks: its frame still stands where it showed.
   override func hitTest(_ point: NSPoint) -> NSView? {
-    slidingOut == nil ? super.hitTest(point) : nil
+    slidingOut == nil && edgeFade.away == nil ? super.hitTest(point) : nil
   }
 
   private func setParked(_ parked: Bool) {
@@ -645,8 +662,9 @@ final class Sidebar: NSView {
   }
 
   /// Places the sidebar (SidebarContainer's body): docked, its column; floating, the panel; hidden, past the window's left
-  /// edge with its shadow, keeping the placement it had on screen.
-  func place(_ geometry: ShellGeometry, motion: Animation?) {
+  /// edge with its shadow, keeping the placement it had on screen. With Reduce Motion the change comes with no `motion`
+  /// and a `fade` (`Motion.sidebarChange`): the sidebar crossfades where it shows instead of sliding.
+  func place(_ geometry: ShellGeometry, motion: Animation?, fade: Animation? = nil) {
     let shown = geometry.input.sidebarVisible
     // Its side from the geometry it's laid out with (SidebarContainer's `onRight`).
     let onRight = geometry.input.sidebarOnRight
@@ -692,7 +710,7 @@ final class Sidebar: NSView {
     if holds {
       holdInPlace(frame, hidden: hidden)
     } else {
-      move(to: CGRect(x: x, y: frame.minY, width: frame.width, height: frame.height), shown: shown, animation: slide)
+      move(to: CGRect(x: x, y: frame.minY, width: frame.width, height: frame.height), shown: shown, animation: slide, fade: fade)
     }
     // Below the narrowest width the parts at their fixed sizes don't fit: the workspace row's corners, the favorites and
     // the title would stick out of the narrow column over the page while dragging it shut.

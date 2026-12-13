@@ -118,6 +118,18 @@ public extension Motion {
   @_disfavoredOverload
   static func scaled(_ animation: Animation?) -> Animation? { animation.map { scaled($0) } }
 
+  /// Reduce Motion's stand-in for a move, as designed (design rule M7): a short crossfade where the thing ends.
+  static let reducedFade = Animation.easeInOut(duration: 0.15)
+
+  /// A shell change that shows, hides or docks the sidebar, or turns Focus on or off, on `motion`: with Reduce Motion on,
+  /// nothing moves (`move` is nil, so the cards, the top bar's controls and the sidebar take their new places at once)
+  /// and the sidebar, and what comes and goes with it, crossfade where they end on `fade` (design rule M7). Otherwise
+  /// `motion` as it was and no fade. No motion (animations off, or a change made without one) stays none either way.
+  static func sidebarChange(_ motion: Animation?, reduceMotion: Bool) -> (move: Animation?, fade: Animation?) {
+    guard reduceMotion, motion != nil else { return (motion, nil) }
+    return (nil, scaled(reducedFade))
+  }
+
   /// `fastSnap` / `slowSmooth` rebuilt at the app's length (response × `factor`, still critically damped).
   static var fastSnap: Animation { spring(response: Animation.fastSnapResponse) }
   static var slowSmooth: Animation { spring(response: Animation.slowSmoothResponse) }

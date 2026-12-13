@@ -98,6 +98,10 @@ final class RootView: NSView {
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
   private var geometry: ShellGeometry?
   private var nextMotion: Animation?
+  /// With Reduce Motion on, a change that shows, hides or docks the sidebar or toggles Focus moves nothing (`nextMotion`
+  /// nil) and crossfades on this instead: the sidebar or strip, and the top bar's segments that come and go with it
+  /// (`Motion.sidebarChange`, design rule M7).
+  private var nextFade: Animation?
   /// Until when the spring of a divider drag's last crossing of the minimum runs (its settling time at the app's motion
   /// speed). The drag's resizes meanwhile are plain, but leave it running (`LayerMotion.leavesMotionsRunning`): a change
   /// without motion stops the cards' springs at their ends, and the drag's next event would cut the crossing's spring
@@ -629,6 +633,8 @@ final class RootView: NSView {
     let geo: ShellGeometry = geoMade
     let motion = nextMotion
     nextMotion = nil
+    let fade = nextFade
+    nextFade = nil
     // A divider drag's plain resize while its crossing's spring runs: that spring goes on under it (`dividerSpringEnd`).
     // Restored after, not cleared: another window's root laid out inside this pass leaves this one's as it was.
     let leftMotionsRunning = LayerMotion.leavesMotionsRunning
@@ -637,7 +643,7 @@ final class RootView: NSView {
     defer { LayerMotion.leavesMotionsRunning = leftMotionsRunning }
     if pendingFocusHold {
       pendingFocusHold = false
-      if let motion { submitFocusHold(Self.focusMotionHold(motion)) }
+      if let motion = motion ?? fade { submitFocusHold(Self.focusMotionHold(motion)) }
     }
     let previousMainCard = geometry?.mainCard
     geometry = geo
@@ -792,7 +798,7 @@ final class RootView: NSView {
     if let hole = geo.sideHole { sideDim.place(hole, cornerRadius: geo.cornerRadius, motion: motion) }
     // A floating panel docking in place keeps the top bar's left segment under it until it lands (`Sidebar`).
     topBar.heldUnderPanel = sidebar.holdsTopBarSegment(geo, motion: motion)
-    step("topBar") { topBar.place(geo, motion: motion) }
+    step("topBar") { topBar.place(geo, motion: motion, fade: fade) }
     if let agentEdges {
       agentEdges.glows.frame = bounds
       step("agentGlows") {
@@ -809,7 +815,7 @@ final class RootView: NSView {
       extensionMarkers.place(main: geo.mainCard, side: sideLanded ? geo.sideCard : nil, band: geo.toolbarBand, motion: motion)
     }
     step("sidebar") {
-      if let strip { strip.place(geo, motion: motion) } else { sidebar.place(geo, motion: motion) }
+      if let strip { strip.place(geo, motion: motion, fade: fade) } else { sidebar.place(geo, motion: motion, fade: fade) }
     }
     // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar (a strip has none).
     sidebarDivider.isHidden = geo.sidebarResizeEdge == nil || strip != nil
@@ -820,7 +826,8 @@ final class RootView: NSView {
     buttonEditor.frame = bounds
     buttonEditor.place(geo, sideLanded: sideLanded)
     // The HUD lays itself out in its own layout(): no nested layout inside Root's.
-    step("workspaceSwitcher") { workspaceSwitcher.place(frame: bounds, sidebarVisible: geo.input.sidebarVisible, motion: motion) }
+    // Its show and hide by the sidebar is a fade on the shell's curve: with Reduce Motion, on the crossfade's.
+    step("workspaceSwitcher") { workspaceSwitcher.place(frame: bounds, sidebarVisible: geo.input.sidebarVisible, motion: motion ?? fade) }
     step("welcomeCard") { placeWelcomeCard() }
     // Tips' layer: hidden while the sign-in or setup card is up.
     step("hintOverlay") { hintOverlay.place(frame: bounds, page: geo.mainCard, shown: !presence.showsWelcomeCard) }
@@ -1023,6 +1030,13 @@ final class RootView: NSView {
     return motion
   }
 
+  /// The change shows, hides or docks the sidebar, or turns Focus on or off: what Reduce Motion turns into a crossfade
+  /// (`Motion.sidebarChange`).
+  static func movesSidebar(old: ShellState, new: ShellState) -> Bool {
+    old.input.sidebarVisible != new.input.sidebarVisible || old.input.sidebarDocked != new.input.sidebarDocked
+      || old.focusMode != new.focusMode
+  }
+
   /// RootView's `ShellMotionKey`: what a shell motion changes (sidebar shown / docked, the split's width, the top bar
   /// shown, focus mode).
   struct MotionKey: Equatable {
@@ -1137,10 +1151,16 @@ final class RootView: NSView {
       let now = CACurrentMediaTime()
       let widthMoved = ImplicitKeys(old).rightPanelWidth != ImplicitKeys(new).rightPanelWidth
       self.nextMotion = Self.implicitMotion(motion, flags: self.stateObservation?.flags ?? [], old: ImplicitKeys(old), new: ImplicitKeys(new))
+      // Reduce Motion: the sidebar's moves (shown, hidden, docked, Focus) become a crossfade, the cards at their places at
+      // once (design rule M7). Read on every change, so switching it in System Settings counts from the next one.
+      self.nextFade = nil
+      if Self.movesSidebar(old: old, new: new) {
+        (self.nextMotion, self.nextFade) = Motion.sidebarChange(self.nextMotion, reduceMotion: Motion.reduceMotion)
+      }
       if widthMoved, new.dividerCrossed { self.dividerSpringEnd = now + (self.nextMotion?.duration ?? 0) }
       // Set by every change that moves something (a width, or anything with a motion), so a later one in the same turn
       // (a ⌘→ after a drag event) never inherits it; one that moves nothing leaves it as the change before set it.
-      if widthMoved || self.nextMotion != nil {
+      if widthMoved || self.nextMotion != nil || self.nextFade != nil {
         self.nextLeavesMotionsRunning = widthMoved && self.nextMotion == nil && app.rightPanel.dividerDragging && now < self.dividerSpringEnd
       }
       // RootView's `onChange(of: ShellMotionKey)`: the shell is about to move, so the window holds its cursor rects and
@@ -1156,7 +1176,7 @@ final class RootView: NSView {
             // back exactly).
             // The app: the hold starts now and is armed again right after the commit that starts the spring
             // (`pendingFocusHold`, `watchFocusHoldCommit`); the old switch keeps the old guess from now alone.
-            (self.window as? MainWindow)?.holdCursorRects(for: Self.focusMotionHold(self.nextMotion), tail: MainWindow.focusMotionTail)
+            (self.window as? MainWindow)?.holdCursorRects(for: Self.focusMotionHold(self.nextMotion ?? self.nextFade), tail: MainWindow.focusMotionTail)
             if !MainWindow.focusSettlesOld, self.window is MainWindow {
               self.pendingFocusHold = true
               self.watchFocusHoldCommit()

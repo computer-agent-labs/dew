@@ -101,6 +101,24 @@ final class MotionTests: XCTestCase {
     }
   }
 
+  /// A sidebar move under Reduce Motion: nothing moves, and what comes and goes crossfades in 0.15 s (design rule M7).
+  func testReduceMotionTurnsASidebarMoveIntoACrossfade() {
+    withMotion(reduce: true) {
+      let change = Motion.sidebarChange(AnimationPolicy.enabled(.fastSnap), reduceMotion: Motion.reduceMotion)
+      XCTAssertNil(change.move, "the cards and the sidebar take their places at once")
+      XCTAssertEqual(change.fade, .easeInOut(duration: 0.15))
+      XCTAssertEqual(change.fade?.duration ?? 0, 0.15, accuracy: 1e-12)
+      XCTAssertTrue(Motion.sidebarChange(nil, reduceMotion: true) == (nil, nil), "no motion (animations off): no fade either")
+      Motion.developerFactor = DeveloperSpeed.fourTimesSlower.lengthFactor
+      XCTAssertEqual(Motion.sidebarChange(.slowSmooth, reduceMotion: true).fade?.duration ?? 0, 0.6, accuracy: 1e-12,
+                     "developer mode's speed slows the fade too")
+    }
+    withMotion {
+      let snap = AnimationPolicy.enabled(.fastSnap)
+      XCTAssertTrue(Motion.sidebarChange(snap, reduceMotion: Motion.reduceMotion) == (snap, nil), "Reduce Motion off: the move as it was")
+    }
+  }
+
   /// Developer mode's Animation speed multiplies the app's length, Reduce Motion or not, keeps loops' periods, and
   /// changes nothing at Normal; it follows the preference, which reads Normal once developer mode is off.
   func testDeveloperAnimationSpeedMultipliesTheAppsLength() {

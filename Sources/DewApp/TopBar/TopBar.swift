@@ -503,15 +503,20 @@ final class TopBar: NSView, WindowMoveHolding {
   ///
   /// The same geometry with no motion lays nothing out again: every root layout forced the whole bar through a layout
   /// here, compared or not. What the bar shows changing marks it for layout itself (its observations).
-  func place(_ geometry: ShellGeometry, motion: Animation?) {
-    if motion == nil, geometry == self.geometry { return }
+  ///
+  /// With Reduce Motion a sidebar change comes with no `motion` and a `fade` (`Motion.sidebarChange`): every control is
+  /// at its new place at once, and the segments that come or go with it crossfade instead of sliding or wiping.
+  func place(_ geometry: ShellGeometry, motion: Animation?, fade: Animation? = nil) {
+    if motion == nil, fade == nil, geometry == self.geometry { return }
     self.geometry = geometry
     layoutMotion = motion
+    layoutFade = fade
     LayerMotion.set(self, frame: geometry.topBar, animation: motion)
     needsLayout = true
     // At once, under the change's curve, so the bar's insides move with it on every frame.
     layoutSubtreeIfNeeded()
     layoutMotion = nil
+    layoutFade = nil
   }
 
   /// Its layout resolves colours in its appearance (the downloads' tint, the divider, Dew Agent's): a new one lays it out
@@ -539,6 +544,9 @@ final class TopBar: NSView, WindowMoveHolding {
   private var layoutMotion: Animation?
   /// The sidebar on screen (docked or the floating panel) in the geometry last laid out.
   private var laidSidebarVisible = false
+  /// With Reduce Motion, the crossfade the next layout's segments come and go on in place of their moves (design rule
+  /// M7); its controls then move at once (`layoutMotion` nil).
+  private var layoutFade: Animation?
   /// Full screen as last laid out: a change moves the bar's insides on fastSnap.
   private var laidFullScreen = false
 
@@ -1287,12 +1295,15 @@ final class TopBar: NSView, WindowMoveHolding {
       leftLeaving = way
     }
     layoutMotion = motion
-    leftSegment.show(showsLeft, way: showsLeft ? (leftArrived ?? way) : leftLeaving, width: laidLeftWidth, motion: motion)
+    let fade = layoutFade
+    // Reduce Motion: it crossfades in and out in place (design rule M7).
+    leftSegment.show(showsLeft, way: fade != nil ? .fade : showsLeft ? (leftArrived ?? way) : leftLeaving, width: laidLeftWidth,
+                     motion: fade ?? motion)
     if !showsLeft { leftArrived = nil }
     // Covered by the panel fades on the change's curve only while it shows: one coming in or gone is at once covered or
     // not, so a handoff doesn't fade in twice. A segment leaving keeps the opacity it last showed with; one gone takes
     // it on its next arrival.
-    if showsLeft { leftSegment.setCovered(covered, motion: leftArriving ? nil : motion) }
+    if showsLeft { leftSegment.setCovered(covered, motion: leftArriving ? nil : fade ?? motion) }
     panelWasShown = covered
     // Under the panel or leaving, it stops asking for the system zoom button (`.nativeZoomButtonActive(!covered)`; a light
     // on its way out lets go at once), its tooltips, and accessibility: the panel's own header has them.
@@ -1348,7 +1359,7 @@ final class TopBar: NSView, WindowMoveHolding {
       Self.placePageActions(rightCluster, start: start, end: end, width: width, rowTop: rowTop, visible: showsMain, put: put)
     }
     layoutMotion = motion
-    sidebarFade.show(sidebarSegment, rightShows, animation: buttonsSlideHome || rightSlidesIn ? nil : motion)
+    sidebarFade.show(sidebarSegment, rightShows, animation: fade ?? (buttonsSlideHome || rightSlidesIn ? nil : motion))
     if rightSlidesIn, let layer = sidebarSegment.layer {
       // As far as the sidebar comes (`Sidebar.place`'s hidden place, past the edge with its shadow), on its curve.
       let slide = geometry.input.windowSize.width + Sidebar.shadowReach - geometry.dockedSidebarColumn.minX
@@ -1359,7 +1370,7 @@ final class TopBar: NSView, WindowMoveHolding {
     // The page's row and the right-hand buttons: wiped from the top as they come and go (`TopBarWipe`). Leaving, they keep
     // their last layout under the wipe.
     let wipe = TopBarSegment.wipeRange(fullScreen: s.fullScreen, edgeToEdge: geometry.input.edgeToEdge)
-    mainSegment.show(geometry.showsTopBarMainSegment, way: .wipe(wipe), width: bounds.width, motion: layoutMotion)
+    mainSegment.show(geometry.showsTopBarMainSegment, way: fade != nil ? .fade : .wipe(wipe), width: bounds.width, motion: fade ?? layoutMotion)
     tipsFollowSegments()
     for chrome in [leftChrome, mainChrome, rightChrome, sidebarChrome] {
       chrome.alwaysShowTopBar = s.alwaysShowTopBar
@@ -1698,6 +1709,8 @@ final class TopBarSegment: NSView {
     case moveLeading
     /// Taking over from the floating panel's header: fades in from `shift`; leaves with the docked sidebar's slide.
     case handoff(shift: CGFloat, slide: CGFloat)
+    /// Fades in and out where it is: Reduce Motion's way (design rule M7).
+    case fade
   }
 
   /// `TopBarWipe.range`: gone, where the band's edge rests without the bar (the card's margin and its 1 pt outline; 0 in
@@ -1837,6 +1850,8 @@ final class TopBarSegment: NSView {
       } else {
         shift = away * slide
       }
+    case .fade:
+      alpha = progress
     }
     LayerMotion.set(layer, "sublayerTransform.translation.x", to: shift - widths * width, animation: animation)
     LayerMotion.set(layer, "opacity", to: alpha, animation: animation)
