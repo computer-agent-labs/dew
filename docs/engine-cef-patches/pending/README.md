@@ -20,15 +20,11 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now: an update of 0067 (Dew's own passkey store). With the store on, the shipped 0067 turns off Chromium's
-iCloud Keychain default for every create (`set_should_create_in_icloud_keychain(false)` in
-`ChromeAuthenticatorRequestDelegate::ConfigureICloudKeychain`), so a new passkey starts on Dew's save card. The update
-turns it off only when the Mac isn't set up for iCloud Keychain passkeys (`!is_icloud_keychain_configured`: Apple's
-device check on macOS 26.2 and later; before 26.2, signed in to iCloud, as in Chrome). Set up, Chromium's choice stands,
-as in Chrome, and a create opens macOS's passkey sheet first, with Dew's store among the other ways. One condition and
-its comment in that hunk; no export changes, since the app doesn't depend on which way a create starts. Without Apple's
-browser passkey capability, 0069 answers "not set up", so such builds start on Dew's card either way. `0026-COVERAGE.md`
-stays here, which code links to.
+Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
+
+On 2026-12-12: 0067's update (a new passkey opens macOS's passkey sheet first on a Mac set up for iCloud Keychain
+passkeys, Dew's save card elsewhere; no export changes) replaced its top-level patch, with the official 158 engine that
+holds it (`4C4C445D-5555-3144-A188-68E9A82BB475`); see `../README.md`.
 
 On 2026-12-12: 0087 (a page asked before Dew leaves it, `dew_page_ask_before_unload_v1`) and 0094 (the
 floating video window's own minimize and close ask the app first, `dew_pip_window_ui_exit_proceed_v1`) moved to the top

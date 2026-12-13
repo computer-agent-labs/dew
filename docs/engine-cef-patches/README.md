@@ -449,7 +449,8 @@ and the app keeps the keys.
   `dew_webauthn_dialog.{h,cc}` (0029's): those exports, the `chromeProfileCreatePasskey` step and its action 11, a
   passkey row's `source` and `userId`, a create's `user`. `chrome_authenticator_request_delegate.cc` (0029's):
   `ConfigureDiscoveries` names the asking page (browser id, main frame) for the next discovery, so each call carries
-  it, and with the store on a create isn't steered to iCloud Keychain. `public_key_credential.cc` and
+  it, and with the store on a create isn't steered to iCloud Keychain on a Mac that isn't set up for its passkeys
+  (0067's update, below: set up, Chromium's choice stands). `public_key_credential.cc` and
   `authentication_credentials_container.cc` (0049's gate): `DEW_ENGINE_PASSKEY_STORE` lets passkey autofill through
   and keeps a conditional create refused (`conditionalCreate` false), as Dew makes no passkey without its card.
   Marker `dew_passkeys_v1`. Applies after 0029 and 0049. Without the exports the app keeps no passkeys and nothing
@@ -671,5 +672,21 @@ Neither changes a feature default or touches os_crypt, the cookie store's code o
   back to the app the person was in first, so no browser window comes forward as the float goes. Two exports:
   `dew_set_pip_window_ui_exit_hook_v1(hook)` and `dew_pip_window_ui_exit_proceed_v1(pause_video)`. One `.cc` file, no
   header. Without it the float closes at once, as before. Release engines have it from `4C4C444A` on.
+
+0067's update joined the 158 release engine (2026-12-12): engine `4C4C445D-5555-3144-A188-68E9A82BB475`
+(`cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_codecs_patched_official`), the same CEF and Chromium
+as `4C4C444A`, built `--official` with all 75 patches applied in name order: `4C4C444A`'s 74 unchanged, and 0067's
+update in place of its old version. It changes no feature default and touches neither os_crypt, the cookie store's
+code nor profile storage.
+
+- `0067-dew-passkey-authenticator.patch` (updated: which way a new passkey starts). With the store on, the old 0067
+  turned off Chromium's iCloud Keychain default for every create (`set_should_create_in_icloud_keychain(false)` in
+  `ChromeAuthenticatorRequestDelegate::ConfigureICloudKeychain`), so a new passkey started on Dew's save card. The
+  update turns it off only when the Mac isn't set up for iCloud Keychain passkeys (`!is_icloud_keychain_configured`:
+  Apple's device check on macOS 26.2 and later; before 26.2, signed in to iCloud, as in Chrome). Set up, Chromium's
+  choice stands, as in Chrome: a create opens macOS's passkey sheet first, and its Cancel brings back Dew's list of
+  ways, Dew's store first. One condition and its comment in that hunk; no export changes, since the app doesn't depend
+  on which way a create starts. Without Apple's browser passkey capability, 0069 answers "not set up", so such builds
+  start on Dew's card either way. Release engines have the update from `4C4C445D` on.
 
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.
