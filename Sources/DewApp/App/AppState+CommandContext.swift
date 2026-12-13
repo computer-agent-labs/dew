@@ -621,8 +621,8 @@ extension AppState: CommandContext {
     refreshDisplayedTabs()
   }
 
-  func setFocusMode(_ on: Bool) {
-    withFocusModeToggle { _ = focus.setFocusMode(on) }
+  func setFocusMode(_ on: Bool, curve: Animation) {
+    withFocusModeToggle(curve) { _ = focus.setFocusMode(on) }
   }
 
   func setTopBarShowing(_ showing: Bool) { withAppAnimation(.fastSnap) { layout.showTopBar = showing } }

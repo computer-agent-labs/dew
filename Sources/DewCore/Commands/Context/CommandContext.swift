@@ -211,8 +211,9 @@ public protocol CommandContext: AnyObject {
   func toggleSideView(_ kind: SideViewKind)
   /// Apply the focus-mode layout change (old focus-mode command body: entering caches whether the sidebar was docked,
   /// hides it and makes it floating; leaving restores it and hides the top bar) — `AppFocusState.setFocusMode`.
-  /// Don't post a toast: the command posts "Focus mode activated" / "Left Focus mode".
-  func setFocusMode(_ on: Bool)
+  /// Don't post a toast: the command posts "Focus mode activated" / "Left Focus mode". The shell moves on `curve`:
+  /// slowSmooth for Focus itself (`setFocusMode(_:)`), the sidebar toggle's fastSnap when it enters or leaves Focus.
+  func setFocusMode(_ on: Bool, curve: Animation)
   func setTopBarShowing(_ showing: Bool)
   /// Make the web view of `area` first responder. Returns whether focus is now on `area`.
   @discardableResult func setKeyboardFocus(_ area: FocusArea) -> Bool
@@ -540,17 +541,21 @@ public enum BackendAction: String, Sendable {
 }
 
 public extension CommandContext {
+  /// Focus mode on or off on its own curve (slowSmooth).
+  func setFocusMode(_ on: Bool) { setFocusMode(on, curve: .slowSmooth) }
+
   /// With the address in a docked sidebar, its collapse button doubles as Focus.
   /// A second press, including from a sidebar revealed on hover, restores the dock.
+  /// On the sidebar toggle's own curve (fastSnap), not Focus's: the sidebar slides as it does with the address on top.
   func toggleSidebarFocusIfNeeded() -> Bool {
     guard sidebarAddressSelected else { return false }
     let state = chrome
     guard !state.isSmallWindow else { return false }
     if state.focusMode {
-      setFocusMode(false)
+      setFocusMode(false, curve: .fastSnap)
       if chrome.leftPanelFloating { setLeftPanel(showing: true, floating: false) }
     } else if state.leftPanelShowing && !state.leftPanelFloating {
-      setFocusMode(true)
+      setFocusMode(true, curve: .fastSnap)
     } else {
       return false
     }

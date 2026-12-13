@@ -1006,10 +1006,11 @@ final class RootView: NSView {
 
   /// RootView's transaction for the shell: a changed value's implicit animation takes over the change's own (`fastSnap`
   /// for the sidebar shown or docked and the split's width; the inner one wins when several change), unless the change
-  /// disables animations; a focus-mode toggle keeps its slowSmooth over them all. A divider drag crossing the minimum
+  /// disables animations; a focus-mode toggle keeps its own curve over them all (`withFocusModeToggle`: slowSmooth, or the
+  /// sidebar toggle's fastSnap). A divider drag crossing the minimum
   /// (`ImplicitKeys.dividerCrossed`) takes the interactive spring, though the drag disables animations.
   static func implicitMotion(_ motion: Animation?, flags: AnimationTransaction.Flags, old: ImplicitKeys, new: ImplicitKeys) -> Animation? {
-    if flags.contains(.focusModeToggle) { return AnimationPolicy.app(.slowSmooth) }
+    if flags.contains(.focusModeToggle) { return motion }
     // Under the minimum the panel springs shut, back over it springs open to the pointer, on the design system's
     // interactive spring (keyed on the drag's mark: the change itself is a plain write, rule 12). The resizes that follow
     // are plain and leave it running (`dividerSpringEnd`).

@@ -181,8 +181,33 @@ extension UISuites {
       await E2EInput.click(at: nearTop, in: w)
       try await ctx.waitUntil("click edits the address", timeout: 3) { c.e2eIsCommandBarOpen }
       E2ECommandDriver.system?.env.modals.dismiss()
+      // A Focus toggle keeps its own curve over the shell's implicit ones (`RootView.implicitMotion`): the sidebar toggle's
+      // fastSnap, Focus's slowSmooth.
+      let docked = RootView.ImplicitKeys(RootView.ShellState(app))
+      var hidden = docked
+      hidden.sidebarVisible = false
+      for curve in [Animation.fastSnap, .slowSmooth] {
+        let motion = AnimationPolicy.app(curve)
+        ctx.expect(RootView.implicitMotion(motion, flags: .focusModeToggle, old: docked, new: hidden) == motion,
+                   "a Focus toggle keeps its own curve")
+      }
+      @MainActor func sidebarView(in view: NSView) -> Sidebar? {
+        if let sidebar = view as? Sidebar { return sidebar }
+        for sub in view.subviews { if let sidebar = sidebarView(in: sub) { return sidebar } }
+        return nil
+      }
+      let sidebar = try ctx.unwrap(w.contentView.flatMap { sidebarView(in: $0) }, "sidebar view")
       let toggle = try await ctx.visibleControl("topbar.sidebarToggle", in: w, "collapse sidebar")
       await E2EInput.click(at: CGPoint(x: toggle.midX, y: toggle.midY), in: w)
+      var stiffness: [CGFloat] = []
+      _ = await ctx.poll(timeout: 1, interval: 0.002) {
+        let layer = sidebar.layer
+        stiffness = (layer?.animationKeys() ?? []).compactMap { (layer?.animation(forKey: $0) as? CASpringAnimation)?.stiffness }
+        return !stiffness.isEmpty
+      }
+      let fastSnap = CGFloat(pow(2 * .pi / Animation.fastSnapResponse, 2))
+      ctx.expect(!stiffness.isEmpty && stiffness.allSatisfy { abs($0 - fastSnap) < 1 },
+                 "the sidebar slides into Focus on the sidebar toggle's fastSnap, as with the address on top", "\(stiffness)")
       await E2EInput.hover(to: CGPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
       try await ctx.waitUntil("collapse enters Focus without replacing the address above the page", timeout: 5) {
         app.focus.focusMode && app.showsSidebarAddress && !app.layout.showLeftPanel

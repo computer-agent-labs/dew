@@ -397,7 +397,7 @@ public final class PreviewCommandContext: CommandContext {
   }
   private var focusModeCache: Bool?
   /// Emulates `AppFocusState.setFocusMode` (sidebar cache/hide/restore, top bar hidden on exit).
-  public func setFocusMode(_ on: Bool) {
+  public func setFocusMode(_ on: Bool, curve: Animation) {
     guard chrome.focusMode != on else { return }
     chrome.focusMode = on
     if on {
@@ -411,7 +411,7 @@ public final class PreviewCommandContext: CommandContext {
       chrome.leftPanelShowing = cache
       chrome.topBarShowing = false
     }
-    record("setFocusMode(\(on))")
+    record(curve == .slowSmooth ? "setFocusMode(\(on))" : "setFocusMode(\(on), \(curve == .fastSnap ? "fastSnap" : "curve"))")
   }
   public func setTopBarShowing(_ showing: Bool) { chrome.topBarShowing = showing; record("setTopBarShowing(\(showing))") }
   @discardableResult public func setKeyboardFocus(_ area: FocusArea) -> Bool {

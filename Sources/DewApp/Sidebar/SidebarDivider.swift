@@ -346,7 +346,8 @@ final class SidebarDivider: NSView {
     // Only spring back from a rubber-banded edge. A normal release should stop at the pointer.
     if width == 0, app.sidebarCollapseEntersFocus {
       // Drop the drag width in the same transaction as the hide, so the saved width never flashes.
-      withFocusModeToggle {
+      // On the sidebar toggle's curve, as the toggle entering Focus (`toggleSidebarFocusIfNeeded`).
+      withFocusModeToggle(.fastSnap) {
         app.sidebar.liveResizeWidth = nil
         _ = app.focus.setFocusMode(true)
       }

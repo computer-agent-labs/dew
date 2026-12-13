@@ -210,6 +210,18 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertFalse(context.tabs[0].isPinned, "Quick pages cannot be locked")
   }
 
+  /// With the address in the sidebar the sidebar toggle enters and leaves Focus on its own curve (fastSnap), so the
+  /// sidebar slides as fast as with the address on top; Focus's own command keeps slowSmooth (logged without a curve).
+  func testSidebarToggleEntersFocusOnTheSidebarCurve() {
+    context.setBoolPreference(.addressBarInSidebar, true)
+    env.run(.toggleLeftPanel, keyboardShortcut: true)
+    XCTAssertEqual(context.log.last, "setFocusMode(true, fastSnap)", "collapsing the docked sidebar enters Focus")
+    env.run(.toggleLeftPanel, keyboardShortcut: true)
+    XCTAssertTrue(context.log.contains("setFocusMode(false, fastSnap)"), "the toggle leaves Focus on the same curve")
+    env.toggleFocusMode()
+    XCTAssertTrue(context.log.contains("setFocusMode(true)"), "Focus itself: slowSmooth")
+  }
+
   func testCategoriesAndSectionTitles() {
     XCTAssertEqual(Array(CommandCategory.allCases.prefix(2)), [.yours, .workspaces], "the person's own commands first")
     XCTAssertEqual(CommandCategory.sections([CommandCategory.pages, .workspaces, .pages], by: { $0 }).map(\.0), [.workspaces, .pages],
