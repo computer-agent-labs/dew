@@ -196,7 +196,7 @@ public struct CurrencyAcknowledgements: Equatable, Sendable {
     /// The licence link's words: the licence's name where the statement gives it (OGL v3.0's).
     public var licenceName: String {
       let ogl = "Open Government Licence v3.0"
-      return notice?.contains(ogl) == true ? ogl : "Licence"
+      return notice?.contains(ogl) == true ? ogl : "License"
     }
   }
 

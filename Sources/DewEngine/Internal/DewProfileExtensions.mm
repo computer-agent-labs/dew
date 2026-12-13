@@ -271,7 +271,7 @@ void CancelPendingWorkspaceRemovals() {
 
 void CancelWorkspaceRemovalsBackIn(NSSet<NSString*>* sharedIDs) {
   for (uint64_t job : g_pendingRemovals.TakeBackIn(sharedIDs)) {
-    Log("extensions: a workspace removal cancelled: its extension is back in the shared profile");
+    Log("extensions: a workspace removal canceled: its extension is back in the shared profile");
     NativeExtensionCancel(job);
   }
 }
@@ -819,7 +819,7 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
                 version:[self sharedProfilePath]
              completion:^(int status, NSString* result) {
                if (status == extmanager::kOperationCancelled) {
-                 [report addObject:[NSString stringWithFormat:@"keep %@ (%@): its removal was cancelled (the account changed, or "
+                 [report addObject:[NSString stringWithFormat:@"keep %@ (%@): its removal was canceled (the account changed, or "
                                                               "it's back in the shared profile)", name, identifier]];
                  next();
                  return;

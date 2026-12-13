@@ -611,7 +611,7 @@ final class ThemePickerContent: NSView {
         self.change(next)
         self.presetPage?(1)
       }
-      for (button, id, tip) in [(remove, "themePicker.remove", "Remove a colour"), (add, "themePicker.add", "Add a colour")] {
+      for (button, id, tip) in [(remove, "themePicker.remove", "Remove a color"), (add, "themePicker.add", "Add a color")] {
         button.setAccessibilityLabel(tip)
         button.setAccessibilityIdentifier(id)
         ViewAnchors.tag(button, id)
@@ -722,7 +722,7 @@ final class ThemePickerContent: NSView {
         probe.frame = CGRect(x: center.x - diameter / 2, y: center.y - diameter / 2, width: diameter, height: diameter)
         probe.setAccessibilityElement(true)
         probe.setAccessibilityRole(.image)
-        probe.setAccessibilityLabel(index == 0 ? "Main colour" : "Colour \(index + 1)")
+        probe.setAccessibilityLabel(index == 0 ? "Main color" : "Color \(index + 1)")
         probe.setAccessibilityIdentifier("themePicker.dot.\(index)")
       }
     }

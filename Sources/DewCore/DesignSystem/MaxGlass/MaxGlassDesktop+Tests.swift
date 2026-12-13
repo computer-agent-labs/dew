@@ -21,7 +21,7 @@ extension MaxGlassDesktop {
     let generic = srgb.usingColorSpace(.genericRGB) ?? srgb
     return Reading(source: .colour(red: Double(generic.redComponent), green: Double(generic.greenComponent),
                                    blue: Double(generic.blueComponent)),
-                   placement: nil, setting: "a test's solid colour")
+                   placement: nil, setting: "a test's solid color")
   }
 }
 

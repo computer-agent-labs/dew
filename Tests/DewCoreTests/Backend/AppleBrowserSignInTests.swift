@@ -90,7 +90,7 @@ final class AppleBrowserSignInTests: XCTestCase {
     guard case .failure(let error) = try XCTUnwrap(result), case .invalidInput(let message)? = error as? DewAPIError else {
       return XCTFail("expected a failure")
     }
-    XCTAssertEqual(message, "Apple sign-in was cancelled.")
+    XCTAssertEqual(message, "Apple sign-in was canceled.")
   }
 
   func testCancelAndTimeoutStopListening() async throws {

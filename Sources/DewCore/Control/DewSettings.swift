@@ -315,7 +315,7 @@ public enum DewSettings {
   /// card is never offered for JSON that can't be set, and compares as the setting does. A card shows it in words
   /// (`HelpSettingChange.word(_:key:)`); Dew Agent gets the JSON.
   static var themeColors: DewSetting {
-    var setting = DewSetting("theme-colors", section: "Appearance", title: "Personal theme colours", kind: .text,
+    var setting = DewSetting("theme-colors", section: "Appearance", title: "Personal theme colors", kind: .text,
                              keywords: "custom personal colour color hue accent gradient tint",
                              get: { $0.context.customTheme.json },
                              set: { env, value in

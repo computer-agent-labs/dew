@@ -61,8 +61,10 @@ public enum OrionImportReader {
   /// `favourites.plist`: `{id: {id, parentId, title, type: "folder" | "bookmark", url, index}}` under managed roots.
   /// The "Favorites" / "Bookmarks Bar" root → bar; the rest → other.
   public static func bookmarks(profile: URL) throws -> ImportedBookmarks {
+    // lint: spelling-ok Orion's own file name
     let data = try ImportFileAccess.readData(profile.appendingPathComponent("favourites.plist"))
     guard let root = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else {
+      // lint: spelling-ok Orion's own file name
       throw BrowserImportError.unreadable("favourites.plist is not a property list")
     }
     struct Entry { var id: String; var parent: String?; var title: String; var type: String; var url: String?; var index: Int }
@@ -87,6 +89,7 @@ public enum OrionImportReader {
     for top in topLevel {
       for container in children[top.id] ?? [] {
         let nodes = container.type == "folder" ? (children[container.id] ?? []).compactMap { node($0, depth: 1) } : [node(container, depth: 1)].compactMap { $0 }
+        // lint: spelling-ok Orion's own folder name
         if ["Favorites", "Favourites", "Bookmarks Bar"].contains(container.title) { bar += nodes } else { other += nodes }
       }
     }

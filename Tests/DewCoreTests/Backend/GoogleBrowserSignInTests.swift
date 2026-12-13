@@ -84,7 +84,7 @@ final class GoogleBrowserSignInTests: XCTestCase {
   }
 
   func testCancellingOnGooglesPageSaysSoAndAnythingElseFails() async throws {
-    for (error, expected) in [("cancelled", "Google sign-in was cancelled."), ("failed", "Google sign-in didn't finish. Try again, or continue with email.")] {
+    for (error, expected) in [("cancelled", "Google sign-in was canceled."), ("failed", "Google sign-in didn't finish. Try again, or continue with email.")] {
       let flow = GoogleBrowserSignIn(config: config)
       let answered = expectation(description: "answered")
       var result: Result<GoogleSignIn.Grant, any Error>?
@@ -145,7 +145,7 @@ final class GoogleBrowserSignInTests: XCTestCase {
     flow.cancel()
     await fulfillment(of: [answered], timeout: 5)
     guard case .failure(let failure) = try XCTUnwrap(result) else { return XCTFail("expected a failure") }
-    XCTAssertEqual(failure as? DewAPIError, .invalidInput("Google sign-in was cancelled."))
+    XCTAssertEqual(failure as? DewAPIError, .invalidInput("Google sign-in was canceled."))
     try await expectRefused(port: try port(page), "state=\(try XCTUnwrap(page["state"]))&code=c")
   }
 }

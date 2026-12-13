@@ -207,6 +207,7 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     for (i, step) in steps.enumerated() {
       let n = "\(id) step \(i + 1)"
       let anchor = Self.checked(step.point)
+      // lint: spelling-ok names `UIAnchors.catalogue`
       if UIAnchors.describe(anchor) == nil { problems.append("\(n) points at \(step.point), which isn't in UIAnchors.catalogue") }
       if writtenByDewAgent, let why = Self.personsOwn(anchor) { problems.append("\(n) points at \(step.point): \(why)") }
       if let open = step.open, !commands.contains(open) { problems.append("\(n) opens \(open), which isn't a command") }
@@ -324,6 +325,7 @@ public enum GuideCondition: Equatable, Sendable {
     switch self {
     case .shown(let anchor):
       let id = Guide.checked(anchor)
+      // lint: spelling-ok names `UIAnchors.catalogue`
       return UIAnchors.describe(id) == nil ? ["until shown(\(anchor)), which isn't in UIAnchors.catalogue"] : []
     case .settingChanged(let key):
       return settings.contains(key) ? [] : ["until setting.changed(\(key)), which isn't a setting"]

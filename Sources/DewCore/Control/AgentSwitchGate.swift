@@ -13,6 +13,7 @@ public struct AgentSwitchGate: Sendable, Equatable {
 
   /// What describes Dew and touches nothing of the person's: answered while off without asking, so `dew mcp` starting
   /// with its client (which reads the catalogue) or an agent's `dew help` doesn't bring up a question.
+  // lint: spelling-ok the `dew catalogue` command's name, which other programs call
   public static let answeredWhileOff: Set<String> = ["help", "version", "catalogue"]
 
   public enum Decision: Sendable, Equatable {

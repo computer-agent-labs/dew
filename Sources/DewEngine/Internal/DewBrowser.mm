@@ -3893,7 +3893,7 @@ id dew::QuietOcclusionCheckerForShutdown(void) {
   if (Ivar scheduled = class_getInstanceVariable(cls, "_occlusionStateUpdatesAreScheduled")) {
     *(BOOL*)((uint8_t*)(__bridge void*)checker + ivar_getOffset(scheduled)) = YES;
   } else {
-    Log("shutdown: occlusion checker's _occlusionStateUpdatesAreScheduled not found; only its queued update cancelled");
+    Log("shutdown: occlusion checker's _occlusionStateUpdatesAreScheduled not found; only its queued update canceled");
   }
   [NSObject cancelPreviousPerformRequestsWithTarget:checker
                                            selector:NSSelectorFromString(@"performOcclusionStateUpdates")

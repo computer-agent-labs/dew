@@ -47,7 +47,7 @@ final class AppleSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
     webView.load(URLRequest(url: config.appleAuthorizeRequestURL(nonceHash: nonce.hash)))
   }
 
-  func cancel() { finish(.failure(DewAPIError.invalidInput("Apple sign-in was cancelled."))) }
+  func cancel() { finish(.failure(DewAPIError.invalidInput("Apple sign-in was canceled."))) }
 
   private func finish(_ result: Result<AppleSignInResponse.Identity, any Error>) {
     guard let completion else { return }

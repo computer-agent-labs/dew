@@ -4,7 +4,7 @@ import Foundation
 ///
 /// A page prompt is a tab-modal alert: title = tab title or the site's second-level domain, icon = favicon (fallback
 /// `exclamationmark.circle.fill`). Permission prompts other than notifications and screen sharing follow the
-/// notification prompt's sentence ("This website would like to show alerts in Notification Centre.").
+/// notification prompt's sentence ("This website would like to show alerts in Notification Center.").
 public enum PromptCopy {
   public static let fallbackAlertTitle = "This website wants to tell you something."
   public static let fallbackAlertIcon = "exclamationmark.circle.fill"
@@ -38,7 +38,7 @@ public enum PromptCopy {
     case .microphone: return .init(icon: "mic.fill", label: "Use your microphone")
     case .screenCapture: return .init(icon: "rectangle.inset.filled.on.rectangle", label: "Share your screen")
     case .geolocation: return .init(icon: "location.fill", label: "Know your location")
-    case .notifications: return .init(icon: "bell.badge.fill", label: "Show alerts in Notification Centre")
+    case .notifications: return .init(icon: "bell.badge.fill", label: "Show alerts in Notification Center")
     case .clipboard: return .init(icon: "doc.on.clipboard.fill", label: "See text and images copied to the clipboard")
     case .midi: return .init(icon: "pianokeys", label: "Use your MIDI devices")
     case .idleDetection: return .init(icon: "hourglass", label: "Know when you're actively using this device")
@@ -83,7 +83,7 @@ public enum PromptCopy {
   /// Prompt sentence: the notification sentence for a single notification request, otherwise
   /// "This website would like to:" followed by the rows.
   public static func permissionText(for kinds: Set<PermissionKind>) -> String {
-    if kinds == [.notifications] { return "This website would like to show alerts in Notification Centre." }
+    if kinds == [.notifications] { return "This website would like to show alerts in Notification Center." }
     return "This website would like to:"
   }
 

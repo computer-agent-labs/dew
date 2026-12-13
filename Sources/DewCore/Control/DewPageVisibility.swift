@@ -127,7 +127,7 @@ public enum DewPageVisibility {
         const dark = /dark/.test(scheme) && (!/light/.test(scheme) || matchMedia('(prefers-color-scheme: dark)').matches);
         return dark ? [18, 18, 18, 1] : [255, 255, 255, 1];
       };
-      // The colour behind el's text, as its ancestors paint it, and the element that paints it ({c, from}); null under an
+      // The color behind el's text, as its ancestors paint it, and the element that paints it ({c, from}); null under an
       // image or gradient.
       const background = el => {
         if (backgrounds.has(el)) return backgrounds.get(el);
@@ -145,9 +145,9 @@ public enum DewPageVisibility {
         backgrounds.set(el, out);
         return out;
       };
-      // What else could be under some text than its ancestors' colour, decided by where boxes are and what colour they
+      // What else could be under some text than its ancestors' color, decided by where boxes are and what color they
       // paint, not by whether something is near: an image, video or background image under at least half of the text is a
-      // backdrop Dew can't see into; a box or ::before of a solid colour there is another colour the text may be read on.
+      // backdrop Dew can't see into; a box or ::before of a solid color there is another color the text may be read on.
       // The same answer whether the text is on screen or not.
       const MEDIA = new Set(['IMG', 'VIDEO', 'CANVAS', 'PICTURE', 'svg', 'IFRAME', 'OBJECT', 'EMBED']);
       const COVER = 0.5, ROW = 256, MAX_ROWS = 64;
@@ -169,8 +169,8 @@ public enum DewPageVisibility {
       const lifted = s => s.position !== 'static';
       const overlap = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
         * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
-      // Every box in the page that paints (media, a background image, a background colour), by 256 px rows of the page;
-      // made the first time some text looks the same colour as its background, so ordinary pages never pay for it.
+      // Every box in the page that paints (media, a background image, a background color), by 256 px rows of the page;
+      // made the first time some text looks the same color as its background, so ordinary pages never pay for it.
       let painters = null;
       const rowsOf = b => [Math.floor((b.top + sy) / ROW), Math.floor((b.bottom + sy) / ROW)];
       const paintersUnder = box => {
@@ -211,7 +211,7 @@ public enum DewPageVisibility {
         layers.set(el, out);
         return out;
       };
-      // Whether the text may be read on something under it rather than on its ancestors' colour (`behind`).
+      // Whether the text may be read on something under it rather than on its ancestors' color (`behind`).
       const readableOnSomething = (box, el, fill, behind) => {
         const area = (box.right - box.left) * (box.bottom - box.top);
         const saves = item => overlap(box, item.b) >= area * COVER
@@ -223,7 +223,7 @@ public enum DewPageVisibility {
         const from = behind.from;
         for (const item of paintersUnder(box)) {
           const e = item.e;
-          // Its ancestors' colours are `behind` already.
+          // Its ancestors' colors are `behind` already.
           if (e.contains(el)) continue;
           // A box that comes before the one painting the background, and isn't inside it, is under that background, unless
           // it's positioned and that box isn't: then it paints over that background, wherever it is in the page.
@@ -247,7 +247,7 @@ public enum DewPageVisibility {
       };
       const contrast = (a, b) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
       const shows = (fill, behind) => fill[3] >= MIN_ALPHA && (!behind || contrast(over(fill, behind), behind) >= MIN_CONTRAST);
-      // A text shadow draws the text too: in its own colour, so it counts when that colour shows.
+      // A text shadow draws the text too: in its own color, so it counts when that color shows.
       const shadowShows = (s, behind) => s.textShadow !== 'none'
         && (s.textShadow.match(/rgba?\([^)]*\)/g) || []).some(c => { const f = rgba(c); return f && shows(f, behind); });
 
@@ -268,7 +268,7 @@ public enum DewPageVisibility {
         const box = { left: l, top: t, right: r, bottom: b };
         if (state.area && outside(box, state.area)) return 'off-page';
         if (state.clip && outside(box, state.clip)) return 'clipped';
-        // Colour. Text clipped to its background (gradient text) draws with that background where its own colour is
+        // Color. Text clipped to its background (gradient text) draws with that background where its own color is
         // see-through; an image there can't be judged.
         const clipped = s.backgroundClip === 'text' || s.webkitBackgroundClip === 'text';
         if (clipped && s.backgroundImage !== 'none') return '';
@@ -279,7 +279,7 @@ public enum DewPageVisibility {
         if (shows(fill, behind && behind.c)) return '';
         if (shadowShows(s, behind && behind.c)) return '';
         if (fill[3] < MIN_ALPHA) return 'transparent';
-        // The colour behind looks the same as the text's: hidden, unless it's read on something else under it.
+        // The color behind looks the same as the text's: hidden, unless it's read on something else under it.
         if (!behind || readableOnSomething(box, el, fill, behind)) return '';
         return 'low-contrast';
       };

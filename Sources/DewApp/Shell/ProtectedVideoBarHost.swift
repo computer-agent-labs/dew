@@ -24,7 +24,7 @@ final class ProtectedVideoBarHost {
   static let stalledTitle = "This video isn't playing"
   static func stalledText(_ offer: ProtectedVideoFunnel.BarOffer) -> String {
     let other = offer.tryChromium ? "Load it in Chromium, or open" : offer.tryWebKit ? "Try it in WebKit, or open" : "Open"
-    return "Its licence hasn't come. \(other) it in another browser."
+    return "Its license hasn't come. \(other) it in another browser."
   }
   static let routingOffTitle = "This page is still in WebKit"
   static let routingOffText = "Loading it in Chromium would lose what you typed or sent here."

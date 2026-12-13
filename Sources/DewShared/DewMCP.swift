@@ -88,6 +88,7 @@ public final class DewMCPServer: @unchecked Sendable {
     let params = request["params"] as? JSON ?? [:]
     guard let id = request["id"] else {
       // Notifications need no answer: `initialized`, and anything newer, are noted and dropped.
+      // lint: spelling-ok MCP's own notification name
       if method == "notifications/cancelled", let requestID = params["requestId"] { cancel(requestID: requestID) }
       return nil
     }
@@ -400,7 +401,7 @@ public final class DewMCPServer: @unchecked Sendable {
     let heard = Heard(announce: announcer(meta: params["_meta"] as? JSON ?? [:], stateless: stateless))
     let response: DewResponse
     do {
-      guard !token.isCancelled else { throw Failure("cancelled") }
+      guard !token.isCancelled else { throw Failure("canceled") }
       response = try backend.run(request, timeout, token) { heard.add($0) }
     } catch let failure as Failure {
       return Self.toolError(heard.prefix + failure.message, code: failure.code, meaning: catalogue.exitMeaning(failure.code))

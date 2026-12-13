@@ -27,7 +27,7 @@ public enum DrawnSymbolReview {
     }
     let dx = box.midX - DrawnSymbolSVG.canvas / 2, dy = box.midY - DrawnSymbolSVG.canvas / 2
     if abs(dx) > maxOffCentre || abs(dy) > maxOffCentre {
-      out.append("It sits off centre: its middle is at \(Int(box.midX.rounded())),\(Int(box.midY.rounded())). Centre it on 60,60.")
+      out.append("It sits off center: its middle is at \(Int(box.midX.rounded())),\(Int(box.midY.rounded())). Center it on 60,60.")
     }
     let ink = Grid(regular)
     let pieces = ink.components()

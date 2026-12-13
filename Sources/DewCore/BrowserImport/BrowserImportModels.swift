@@ -618,7 +618,7 @@ public enum BrowserImportError: Error, Equatable, Sendable, CustomStringConverti
     case .keychainDenied: return "Keychain access was denied"
     case .unreadable(let reason): return reason
     case .unsupported: return "Not supported for this browser"
-    case .cancelled: return "Cancelled"
+    case .cancelled: return "Canceled"
     }
   }
 

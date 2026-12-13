@@ -17,8 +17,8 @@ enum MaxGlassRecipe {
       && (NSClassFromString("CABackdropLayer") as? NSObject.Type)?.instancesRespond(to: NSSelectorFromString("setWindowServerAware:")) == true
     let ok = found && !MaxGlass.tests.contains("unsupported")
     if !ok {
-      MaxGlass.log(found ? "unsupported forced (test switch); this run draws our flat colour"
-                   : "CABackdropLayer/CAFilter missing; this run draws our flat colour (unsupported)")
+      MaxGlass.log(found ? "unsupported forced (test switch); this run draws our flat color"
+                   : "CABackdropLayer/CAFilter missing; this run draws our flat color (unsupported)")
     }
     return ok
   }()

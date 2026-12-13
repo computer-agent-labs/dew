@@ -331,7 +331,7 @@ final class MaxGlassAerialTests: XCTestCase {
   /// another screen) waits behind the stand-in, the window opaque throughout.
   @MainActor func testADesktopChangeNeverShowsTheOldSpacesPicture() {
     typealias Change = MaxGlassWallpaper.DesktopChange
-    let moved = Change(inLayer: "aerial A", wanted: "colour Electric Blue", sameScreen: true, firstShow: false, visible: true)
+    let moved = Change(inLayer: "aerial A", wanted: "color Electric Blue", sameScreen: true, firstShow: false, visible: true)
     XCTAssertEqual(moved, .init(meanwhile: .standIn, waits: false), "no stale picture, no live glass, no main-thread wait")
     let look = Change(inLayer: "aerial A", wanted: "aerial A", sameScreen: true, firstShow: false, visible: true)
     XCTAssertEqual(look, .init(meanwhile: .old, waits: false))

@@ -373,7 +373,7 @@ extension Commands {
 
       // The theme picker, on Magic's HSLuv rails; switches to the Custom theme.
       CommandDefinition(.editTheme, persistedID: false, row: { env in
-        CommandRow(title: "Edit theme", subtitle: env.context.colorScheme == .custom ? "your colours" : nil, icon: .symbol("paintpalette.fill"),
+        CommandRow(title: "Edit theme", subtitle: env.context.colorScheme == .custom ? "your colors" : nil, icon: .symbol("paintpalette.fill"),
                    category: .settingsPrivacy, keywords: "settings preferences theme colour color custom gradient picker personalize appearance",
                    priority: .low)
       }) { inv in inv.context.showThemePicker() },

@@ -3506,7 +3506,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           importer.cancelImport(flow)
           try await ctx.waitUntil("stopped, said so", timeout: 10) { flow.problem != nil && flow.stage != .importing }
           ctx.expectEqual(flow.problem?.kind, .cancelled, "kind")
-          ctx.expectEqual(flow.problem?.message, "Import cancelled. Nothing was imported.", "message")
+          ctx.expectEqual(flow.problem?.message, "Import canceled. Nothing was imported.", "message")
           ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "shown in the import")
           await ctx.sleep(0.3)
           ctx.capture(w, "import-cancelled")

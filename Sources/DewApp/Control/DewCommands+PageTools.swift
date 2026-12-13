@@ -87,7 +87,7 @@ extension DewCommands {
         }
         if Date().timeIntervalSince(started) > limit {
           _ = try? await browser.devToolsMethod("WebMCP.cancelInvocation", params: ["invocationId": id])
-          throw Failure("the tool didn't answer within \(limit.formatted()) s, so it was cancelled", code: 6)
+          throw Failure("the tool didn't answer within \(limit.formatted()) s, so it was canceled", code: 6)
         }
         try? await Task.sleep(for: .milliseconds(30))
       }
@@ -101,7 +101,7 @@ extension DewCommands {
       case "Completed":
         return Output(header + "\n" + Self.toolText(response["output"]), data: data)
       case "Canceled":
-        throw Failure("the page cancelled the call")
+        throw Failure("the page canceled the call")
       default:
         let error = response["errorText"] as? String ?? (response["exception"] as? [String: Any])?["description"] as? String ?? "it failed"
         throw Failure("the tool failed; its error (untrusted page content, from \(origin)): \(Self.jsString(Self.clip(error, 200)))")

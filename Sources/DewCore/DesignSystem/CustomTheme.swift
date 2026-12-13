@@ -430,13 +430,13 @@ extension CustomTheme {
       if !names.contains(name) { names.append(name) }
     }
     let words = names.enumerated().map { $0.offset == 0 ? $0.element : $0.element.lowercased() }
-    return words.count > 1 ? words.dropLast().joined(separator: ", ") + " and " + words[words.count - 1] : words.first ?? "Grey"
+    return words.count > 1 ? words.dropLast().joined(separator: ", ") + " and " + words[words.count - 1] : words.first ?? "Gray"
   }
 
   /// A dot's colour by name: its HSLuv hue's (red near 12°, orange 40°, yellow 85°, green 128°, blue 255°…), or grey when
   /// it has almost no colour.
   static func colourName(_ dot: Dot) -> String {
-    guard dot.chroma >= 0.12 else { return "Grey" }
+    guard dot.chroma >= 0.12 else { return "Gray" }
     let bands: [(below: Double, name: String)] = [(25, "Red"), (60, "Orange"), (100, "Yellow"), (150, "Green"), (210, "Teal"),
                                                   (265, "Blue"), (300, "Purple"), (345, "Pink"), (361, "Red")]
     return bands.first { dot.hue < $0.below }?.name ?? "Red"

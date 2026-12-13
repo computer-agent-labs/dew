@@ -318,7 +318,7 @@ static float3 aces(float3 x) {
 }
 
 /// ACES per channel washes bright warm light out to cream; `tonemapHue` blends towards ACES on the luminance alone,
-/// which keeps the hue (so bright amber stays amber), kept in gamut by scaling the colour down rather than clipping it.
+/// which keeps the hue (so bright amber stays amber), kept in gamut by scaling the color down rather than clipping it.
 static float3 toneMap(float3 x, float hue, float soft) {
   float3 a = aces(x);
   if (hue <= 0.0) return a;
@@ -350,7 +350,7 @@ static float2 sunPosition(float t, constant float* P) {
   return mix(V2(sunFrom), V2(sunTo), k);
 }
 
-/// 0 at the horizon → 1 once the sun is `sunHighY` above it: drives its colour (deep orange → gold → white) and
+/// 0 at the horizon → 1 once the sun is `sunHighY` above it: drives its color (deep orange → gold → white) and
 /// strength, and how flattened its halo is.
 static float sunElevation(float2 sun, constant float* P) {
   return saturate((sun.y - V(horizonY)) / V(sunHighY));
@@ -376,7 +376,7 @@ static float3 sunrise(float2 q, float t, constant float* P) {
   float3 sky = mix(V3(skyHorizon), V3(skyTop), pow(sk, V(skyCurve)));
   sky *= mix(1.0, 1.0 - V(groundDark), smoothstep(0.0, -V(groundFade), above));
 
-  // The flat horizon glow: wide, low, centred under the sun; it spreads and lifts as the sun clears the horizon.
+  // The flat horizon glow: wide, low, centered under the sun; it spreads and lifts as the sun clears the horizon.
   float bx = (q.x - sun.x) / (V(bandWidth) * (1.0 + 0.6 * elev));
   float by = above / (V(bandHeight) * (1.0 + elev));
   float band = exp(-bx * bx - by * by);
@@ -696,7 +696,7 @@ static float3 glassColor(float2 q, float2 pl, float d, float t, PaneState ps, co
   float clear = max(V(dewClear) * dew, V(dewWipeClear) * wiped);
   float3 n = normalize(float3(-(slope + dn * dew * V(dewGlintTilt)), 1.0));
 
-  // Transmitted sunrise, bent by the surface (the dome and crests magnify), split into colours on steep slopes. A bead
+  // Transmitted sunrise, bent by the surface (the dome and crests magnify), split into colors on steep slopes. A bead
   // is a strong little lens: it shows the light behind it upside down, so the glow below lights its top.
   float2 off = slope * V(refract) - dn * V(dewLens) * dew;
   float disp = V(dispersion);
@@ -708,7 +708,7 @@ static float3 glassColor(float2 q, float2 pl, float d, float t, PaneState ps, co
   float3 c = through * V3(glassTint) * mix(V(transmit), V(dewTransmit), clear);
 
   // The darkened desktop right behind the glass: blurred, bent by the same surface (it's nearer, so less), and split
-  // into colours where the ripple is steep.
+  // into colors where the ripple is steep.
   base = 0.0;
   if (V(desktop) > 0.0) {
     float2 doff = off * V(desktopRefract);
@@ -899,7 +899,7 @@ kernel void glassIntro(texture2d<float, access::write> out [[texture(0)]],
     card = saturate(0.5 - cd * H) * (1.0 - sheet);
   }
   // The sheet gone, only the glow is left (and nothing else to work out).
-  // Premultiplied, over what's behind: in its own colour by `auraCover`, else added as light.
+  // Premultiplied, over what's behind: in its own color by `auraCover`, else added as light.
   float cover = V(auraRestCover) >= 0.0 ? mix(V(auraCover), V(auraRestCover), auraResting(t, P)) : V(auraCover);
   float glowAlpha = saturate(cover * max(glow.r, max(glow.g, glow.b)));
   if (sheet <= 0.0) {

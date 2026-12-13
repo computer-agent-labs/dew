@@ -105,7 +105,7 @@ enum PowerOffQuit {
       }
       // kAENoDispatch: send the reply, don't handle the event again.
       let resumed = AEResumeTheCurrentEvent(&entry.event, &entry.reply, nil, nil)
-      AppDelegate.quitLog.notice("quit: answered macOS's quit (\(describe(entry.reason), privacy: .public))\(cancelled ? ", cancelled" : ""): \(resumed)")
+      AppDelegate.quitLog.notice("quit: answered macOS's quit (\(describe(entry.reason), privacy: .public))\(cancelled ? ", canceled" : ""): \(resumed)")
     }
     held.removeAll()
   }

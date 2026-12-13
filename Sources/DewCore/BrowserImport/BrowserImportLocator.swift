@@ -161,6 +161,7 @@ public struct BrowserImportLocator: Sendable {
   func orionProfiles(root: URL) -> [ImportProfile] {
     let fm = FileManager.default
     func hasData(_ directory: URL) -> Bool {
+      // lint: spelling-ok Orion's own file name
       ["history", "favourites.plist", "browser_state.plist"].contains { fm.fileExists(atPath: directory.appendingPathComponent($0).path) }
     }
     var result: [ImportProfile] = []

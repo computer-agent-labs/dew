@@ -253,6 +253,7 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
     func add(_ unit: Dimension, _ words: [String]) { for word in words { names[word] = unit } }
     add(UnitLength.millimeters, ["mm", "millimeter", "millimeters", "millimetre", "millimetres"])
     add(UnitLength.centimeters, ["cm", "centimeter", "centimeters", "centimetre", "centimetres"])
+    // lint: spelling-ok words people type
     add(UnitLength.meters, ["m", "meter", "meters", "metre", "metres"])
     add(UnitLength.kilometers, ["km", "kilometer", "kilometers", "kilometre", "kilometres"])
     add(UnitLength.inches, ["in", "inch", "inches", "\""])
@@ -268,6 +269,7 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
     add(UnitTemperature.fahrenheit, ["f", "°f", "fahrenheit", "degrees f", "degrees fahrenheit"])
     add(UnitTemperature.kelvin, ["k", "kelvin"])
     add(UnitVolume.milliliters, ["ml", "milliliter", "milliliters", "millilitre", "millilitres"])
+    // lint: spelling-ok words people type
     add(UnitVolume.liters, ["l", "liter", "liters", "litre", "litres"])
     // The US customary cup (8 fl oz): what recipes mean. Foundation's `cups` is the 240 mL legal cup.
     add(UnitVolume(symbol: "cup", converter: UnitConverterLinear(coefficient: 0.2365882365)), ["cup", "cups"])

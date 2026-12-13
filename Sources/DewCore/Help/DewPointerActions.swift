@@ -271,7 +271,7 @@ public enum DewPointerActions {
     .init("account-menu", how: "Right-click your name in Settings › Account",
           does: "Change Name changes the name your Dew account goes by.", keywords: "account name change rename my name call me"),
     .init("theme-drag", how: "Drag in the theme picker",
-          does: "Moves a colour's dot on the canvas, sets the intensity on the wave, turns the grain knob.",
+          does: "Moves a color's dot on the canvas, sets the intensity on the wave, turns the grain knob.",
           settings: ["theme"], keywords: "theme colour color picker grain intensity"),
     .init("permission-drag", how: "Drag Dew's icon from a permission guide",
           does: "Drops Dew into that list in System Settings (like Full Disk Access).", keywords: "permission system settings full disk access drag"),

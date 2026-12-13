@@ -33,7 +33,7 @@ public final class AppleBrowserSignIn {
     }
   }
 
-  public func cancel() { fail("Apple sign-in was cancelled.") }
+  public func cancel() { fail("Apple sign-in was canceled.") }
 
   /// Safari couldn't be opened, for one.
   public func fail(_ message: String) { loopback.fail(message) }
@@ -45,8 +45,9 @@ extension AppleSignInResponse {
   static func parseBrowserReturn(requestLine: String, secret: String) -> Result<Identity, any Error>? {
     guard let fields = LoopbackSignIn<Identity>.fields(requestLine: requestLine, path: "/apple-return", secret: secret) else { return nil }
     guard let idToken = fields["id_token"], idToken.split(separator: ".").count == 3 else {
+      // lint: spelling-ok the sign-in page's error code
       let cancelled = fields["error"] == "cancelled"
-      return .failure(DewAPIError.invalidInput(cancelled ? "Apple sign-in was cancelled." : "Apple sign-in didn't finish. Try again, or continue with email."))
+      return .failure(DewAPIError.invalidInput(cancelled ? "Apple sign-in was canceled." : "Apple sign-in didn't finish. Try again, or continue with email."))
     }
     return .success(Identity(idToken: idToken, name: fields["user"].flatMap(name(fromUserJSON:))))
   }

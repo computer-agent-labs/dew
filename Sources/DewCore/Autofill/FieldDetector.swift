@@ -366,7 +366,7 @@ extension FieldDetector {
     };
   }
 
-  // --- autocomplete attributes (honoured before any heuristic, as in Chromium) ---------------------------------------
+  // --- autocomplete attributes (honored before any heuristic, as in Chromium) ---------------------------------------
   var AC_TYPES = {
     'username': 'username', 'current-password': 'current-password', 'new-password': 'new-password', 'one-time-code': 'one-time-code',
     'name': 'name', 'honorific-prefix': 'honorific-prefix', 'given-name': 'given-name', 'additional-name': 'additional-name',

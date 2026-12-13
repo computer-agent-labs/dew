@@ -174,7 +174,7 @@ uint64_t NativeExtensionOperate(NSString* profilePath,
   }
   call->Started(job);
   ArmDeadline(call, ^{
-    answer(extmanager::kOperationNotStarted, @"no answer from the engine (cancelled)");
+    answer(extmanager::kOperationNotStarted, @"no answer from the engine (canceled)");
   });
   return job;
 }

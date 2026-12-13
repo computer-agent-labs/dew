@@ -215,8 +215,8 @@ extension LazySearchLocalAnswer {
       let text = notice.hasSuffix(".") ? String(notice.dropLast()) : notice
       guard let url = side.source.licenseURL.flatMap(Self.licenceURL) else { return text }
       let licence = "Open Government Licence v3.0"
-      links.append(LazySearchLocalAnswer.CreditLink(words: text.contains(licence) ? licence : "licence", url: url))
-      return text.contains(licence) ? text : "\(text) (licence)"
+      links.append(LazySearchLocalAnswer.CreditLink(words: text.contains(licence) ? licence : "license", url: url))
+      return text.contains(licence) ? text : "\(text) (license)"
     }
     var answer = LazySearchLocalAnswer(kind: .currency, value: shown, question: question, copyText: copy,
                                        spoken: "\(shown), \(question). \(note).", note: note)

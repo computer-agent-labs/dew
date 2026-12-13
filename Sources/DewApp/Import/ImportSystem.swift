@@ -814,7 +814,7 @@ final class ImportSystem {
 
   /// What was cancelled when SigmaOS's passwords didn't come in: Touch ID, or the Mac's password without it.
   nonisolated static func touchIDCancelled() -> String {
-    canUseTouchID() ? "Touch ID was cancelled" : "your Mac's password prompt was cancelled"
+    canUseTouchID() ? "Touch ID was canceled" : "your Mac's password prompt was canceled"
   }
 
   /// The heads-up before the folder's Authorize panel. SigmaOS's container is another app's data: before macOS 27, macOS
@@ -1044,7 +1044,7 @@ final class ImportSystem {
   func cancelImport(_ flow: ImportFlow) {
     guard flow.stage == .importing else {
       stopWaitingForAccess(flow)
-      flow.problem = ImportProblem(kind: .cancelled, kinds: Array(flow.selectedTypes), message: "Import cancelled. Nothing was imported.")
+      flow.problem = ImportProblem(kind: .cancelled, kinds: Array(flow.selectedTypes), message: "Import canceled. Nothing was imported.")
       return
     }
     flow.cancelFlag?.cancel()
@@ -1270,7 +1270,7 @@ final class ImportSystem {
 
   /// The user closed the import while macOS was asking: say it stopped (never silently).
   private func showStopped(browser: ImportBrowser, reason: String?) {
-    showResultToast(ToastRequest(id: "browserImport.done", title: "Import from \(browser.displayName) cancelled",
+    showResultToast(ToastRequest(id: "browserImport.done", title: "Import from \(browser.displayName) canceled",
                                    subtitle: [reason, "Nothing was imported."].compactMap { $0 }.joined(separator: " "),
                                    icon: "xmark.circle.fill", importance: .critical, sentiment: .negative))
   }
@@ -1764,7 +1764,7 @@ struct ImportProblem: Equatable {
                   : "Your \(names(keychain)) weren't imported: the Keychain prompt was closed without allowing access. Try again and enter your Mac password.")
     } else if !cancelled.isEmpty {
       self.init(kind: .cancelled, kinds: cancelled, canContinueWithout: landed,
-                message: landed ? "Import stopped: your \(names(cancelled)) weren't imported." : "Import cancelled. Nothing was imported.")
+                message: landed ? "Import stopped: your \(names(cancelled)) weren't imported." : "Import canceled. Nothing was imported.")
     } else if !broken.isEmpty, browser == .sigmaOSAccount, case .unreadable(let reason)? = relevant[broken[0]], !reason.isEmpty {
       // Bringing it over failed with words of its own (`SigmaOSAccountSource.message`). Only that refusal has a reason:
       // a failed merge after it has none, and says it couldn't be read.

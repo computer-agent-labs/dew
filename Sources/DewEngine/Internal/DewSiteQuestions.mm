@@ -147,7 +147,7 @@ NSMapTable<NSNumber*, DewDeviceChooserRequest*>* Choosers() {
   if (!_finished) {
     _finished = YES;
     Exports().chooserCancel(_identifier, false);
-    Log("device chooser %d: cancelled", _identifier);
+    Log("device chooser %d: canceled", _identifier);
   }
 }
 

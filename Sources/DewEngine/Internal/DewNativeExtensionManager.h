@@ -169,7 +169,7 @@ inline NSString* _Nullable OperationError(int status, NSString* _Nullable error)
     case kOperationProfileGone:
       return @"profile gone";
     case kOperationCancelled:
-      return @"cancelled: no answer in time";
+      return @"canceled: no answer in time";
     default:
       return error.length ? error : @"extension management unavailable";
   }

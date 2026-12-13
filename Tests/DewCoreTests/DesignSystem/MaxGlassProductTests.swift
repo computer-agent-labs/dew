@@ -204,7 +204,7 @@ final class MaxGlassProductTests: XCTestCase {
       (.file(URL(fileURLWithPath: home)), "picture"),
       (.image(URL(fileURLWithPath: home), index: 2, look: "dark"), "picture"),
       (.aerial(URL(fileURLWithPath: home), name: "Golden Gate"), "Aerial"),
-      (.colour(red: 0, green: 0, blue: 1), "colour"),
+      (.colour(red: 0, green: 0, blue: 1), "color"),
       (.unreadable("unreadable file: picture \(home)"), "fallback: Dew couldn't read your desktop picture"),
     ]
     for (source, kind) in sources {

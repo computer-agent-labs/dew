@@ -185,7 +185,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         await ctx.sleep(0.1)
         ctx.expectEqual(answers.count, 1, "queued callback after cancellation is ignored")
         if case .failure(let error) = answers.first {
-          ctx.expectEqual(error as? DewAPIError, .invalidInput("Google sign-in was cancelled."), "cancellation is preserved")
+          ctx.expectEqual(error as? DewAPIError, .invalidInput("Google sign-in was canceled."), "cancellation is preserved")
         } else { ctx.expect(false, "cancellation must win over the late callback") }
       }
 

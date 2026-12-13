@@ -7,6 +7,7 @@ extension DewCommands {
   /// Not offered to agents as MCP tools, and refused to a call through `dew mcp`: `help`, `catalogue` and `skill` describe
   /// the tools themselves (and `skill` writes into the person's agent settings); `quit` and `focus` take the browser or the
   /// screen from the person; `connect`, `disconnect` and `reply` are for an agent's own shell.
+  // lint: spelling-ok the `dew catalogue` command's name, which other programs call
   static let notAgentTools: Set<String> = ["help", "catalogue", "skill", "connect", "disconnect", "quit", "focus", "reply"]
 
   /// Set for the whole of a request that came through `dew mcp`, so what runs other commands (`run`, `press`, a batch's

@@ -7,4 +7,4 @@ Apply makes the whole change at once; Edit in chat, or type what to change, lets
 
 Put it back, under the chat's answer (or ⌘Z right after, the toast's Undo, or [[command:putBackSetup]] any time that week), undoes all of it for a week, keeping anything they changed since. It's also offered after an import, on the last onboarding card.
 
-When someone asks how to organise Dew or tidy everything up, tell them to run [[command:setUpWithDew]] from the command bar. Only they can start it (it sends their pages to Dew Agent), so don't try to run it, and don't reorganise the browser from this chat. The same goes for [[command:putBackSetup]].
+When someone asks how to organize Dew or tidy everything up, tell them to run [[command:setUpWithDew]] from the command bar. Only they can start it (it sends their pages to Dew Agent), so don't try to run it, and don't reorganize the browser from this chat. The same goes for [[command:putBackSetup]].

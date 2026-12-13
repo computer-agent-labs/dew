@@ -199,7 +199,7 @@ enum WebKitPageScripts {
         stalls.set(el, { arm, end });
         arm();
       };
-      // Encrypted media with no key yet waits from its proof (a refused licence often never reaches `waitingforkey`).
+      // Encrypted media with no key yet waits from its proof (a refused license often never reaches `waitingforkey`).
       for (const t of ['encrypted', 'webkitneedkey', 'waitingforkey'])
         document.addEventListener(t, e => { if (e.isTrusted && isMedia(e.target)) watchStall(e.target); }, true);
       // The first edit (the funnel's unsaved-input check): typed, pasted, cut or dropped by the person. Conservative: any

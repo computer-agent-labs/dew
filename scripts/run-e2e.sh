@@ -586,7 +586,7 @@ run_app() {
     const engineText = fs.existsSync(engineLog) ? fs.readFileSync(engineLog, "utf8") : "";
     const skippedShutdown = engineText.includes("skipping CefShutdown");
     // Counts only: retain proof that the extension-download shutdown guard ran without copying private engine logs.
-    const cancelled = [...engineText.matchAll(/shutdown: cancelling (\d+) pending Web Store downloads/g)]
+    const cancelled = [...engineText.matchAll(/shutdown: cancell?ing (\d+) pending Web Store downloads/g)]
       .reduce((sum, match) => sum + Number(match[1]), 0);
     const focus = [...engineText.matchAll(/background-install focus: automatic=[01] parent=[A-Za-z0-9_]+ sheet=[A-Za-z0-9_]+ parentOwner=[01] sheetOwner=[01] guarded=[01]/g)].map(m => m[0]);
     fs.writeFileSync(out + "/shutdown-diagnostics.json", JSON.stringify({cancelledWebStoreDownloads: cancelled, backgroundInstallFocus: focus}, null, 1));

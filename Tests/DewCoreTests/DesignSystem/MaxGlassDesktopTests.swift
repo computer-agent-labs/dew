@@ -44,7 +44,7 @@ final class MaxGlassDesktopTests: XCTestCase {
   func testNamedColourWithoutASwatchFallsBack() {
     let store: [String: Any] = ["Displays": [display: entry("com.apple.wallpaper.choice.color",
                                                             config: ["type": "systemColor", "systemColor": ["gold2": [:]]])]]
-    XCTAssertEqual(resolve(store), .unreadable("colour gold2"))
+    XCTAssertEqual(resolve(store), .unreadable("color gold2"))
   }
 
   func testCustomColourIsFlat() {

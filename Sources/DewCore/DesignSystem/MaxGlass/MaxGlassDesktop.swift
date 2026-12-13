@@ -39,8 +39,8 @@ public enum MaxGlassDesktop {
       case let .file(url): "picture \(url.path)"
       case let .image(url, index, look): "picture \(url.path) image \(index) (\(look))"
       case let .aerial(url, name): "aerial \(name) \(url.path) first frame"
-      case let .swatch(url): "colour \(url.deletingPathExtension().lastPathComponent)"
-      case let .colour(r, g, b): String(format: "colour %.6f %.6f %.6f", r, g, b)
+      case let .swatch(url): "color \(url.deletingPathExtension().lastPathComponent)"
+      case let .colour(r, g, b): String(format: "color %.6f %.6f %.6f", r, g, b)
       case let .unreadable(why): "unreadable: \(why)"
       }
     }
@@ -51,7 +51,7 @@ public enum MaxGlassDesktop {
       switch self {
       case .file, .image: "picture"
       case .aerial: "Aerial"
-      case .swatch, .colour: "colour"
+      case .swatch, .colour: "color"
       case let .unreadable(why): "fallback: " + MaxGlassDesktop.plainReason(why)
       }
     }
@@ -74,7 +74,7 @@ public enum MaxGlassDesktop {
         url.deletingPathExtension().lastPathComponent + (look == "as set" ? "" : ", \(look)")
       case let .aerial(_, name): "the \(name) Aerial"
       case let .swatch(url): url.deletingPathExtension().lastPathComponent
-      case .colour: "a custom colour"
+      case .colour: "a custom color"
       case let .unreadable(why): MaxGlassDesktop.plainReason(why)
       }
     }
@@ -165,8 +165,8 @@ public enum MaxGlassDesktop {
     if why.hasPrefix("picture look unreadable") { return "Dew can't tell which look of your desktop picture macOS shows" }
     if why.hasPrefix("unreadable file: aerial") { return "Dew couldn't read the Aerial's video" }
     if why.hasPrefix("unreadable file") { return "Dew couldn't read your desktop picture" }
-    if why.hasPrefix("unreadable colour") || why.hasPrefix("colour") || why == "custom colour" {
-      return "Dew couldn't read your desktop colour"
+    if why.hasPrefix("unreadable color") || why.hasPrefix("color") || why == "custom color" {
+      return "Dew couldn't read your desktop color"
     }
     if why.hasPrefix("aerial follows light and dark") { return "your desktop is an Aerial that changes with light and dark" }
     if why.hasPrefix("aerial not downloaded") { return "your desktop is an Aerial macOS hasn't downloaded yet" }
@@ -574,10 +574,10 @@ public enum MaxGlassDesktop {
     case "com.apple.wallpaper.choice.color":
       if let name = (config["systemColor"] as? [String: Any])?.keys.first {
         let path = "\(solidColours)/\(title(name)).png"
-        return mac.fileExists(path) ? .swatch(URL(fileURLWithPath: path)) : .unreadable("colour \(name)")
+        return mac.fileExists(path) ? .swatch(URL(fileURLWithPath: path)) : .unreadable("color \(name)")
       }
       if let rgb = customColour(options) { return .colour(red: rgb.0, green: rgb.1, blue: rgb.2) }
-      return .unreadable("custom colour")
+      return .unreadable("custom color")
     case "com.apple.wallpaper.choice.image":
       if files.count > 1 { return .unreadable("several pictures") }
       // The file is in the choice's files, or in its configuration's `url` (a stock picture set through System Events).

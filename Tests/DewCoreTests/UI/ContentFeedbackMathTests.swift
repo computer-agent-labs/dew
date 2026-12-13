@@ -198,7 +198,7 @@ final class ContentFeedbackMathTests: XCTestCase {
   }
 
   func testPermissionCopy() {
-    XCTAssertEqual(PromptCopy.permissionText(for: [.notifications]), "This website would like to show alerts in Notification Centre.")
+    XCTAssertEqual(PromptCopy.permissionText(for: [.notifications]), "This website would like to show alerts in Notification Center.")
     XCTAssertEqual(PromptCopy.permissionText(for: [.geolocation]), "This website would like to:")
     XCTAssertEqual(PromptCopy.rows(for: [PermissionKind.microphone, .camera]).map(\.icon), ["camera.fill", "mic.fill"])
     XCTAssertEqual(PromptCopy.permissionIcon(for: [.geolocation]), "location.fill")

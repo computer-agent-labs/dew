@@ -102,6 +102,7 @@ public enum DewWire {
 
   /// The app's catalogue (`dew catalogue`), saved in the profile at each launch, so `dew mcp` can list the tools of a Dew
   /// that isn't running without starting it.
+  // lint: spelling-ok the file name other programs read
   public static let catalogueFileName = "dew-catalogue.json"
 
   /// The defaults key of Settings › AI "Allow agents" (`Preferences.allowCommandLineControl`).

@@ -378,6 +378,7 @@ public struct BrowserImporter: Sendable {
     case (.firefox, .cookies): return exists("cookies.sqlite")
     case (.firefox, .session): return FirefoxImportReader.sessionFile(profile: profile.directory) != nil
     case (.orion, .history): return exists("history")
+    // lint: spelling-ok Orion's own file name
     case (.orion, .bookmarks): return exists("favourites.plist")
     case (.orion, .session): return exists("browser_state.plist")
     case (.safari, .history): return exists("History.db")

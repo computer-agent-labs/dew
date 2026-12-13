@@ -181,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     MaxGlass.log(MaxGlass.arm)   // the glass's arm, for every perf result (MaxGlass.swift)
     #if DEW_MAX_GLASS_LAB   // the lab's keys and strict exit; the product has neither
     if MaxGlass.strict, MaxGlass.mode == .own, !MaxGlass.isSupported {
-      MaxGlass.log("VOID: our glass was asked for, and this macOS draws our flat colour (unsupported)")
+      MaxGlass.log("VOID: our glass was asked for, and this macOS draws our flat color (unsupported)")
       fflush(stderr)
       _exit(78)
     }

@@ -53,7 +53,7 @@ final class GoogleBrowserSignInWindow: NSObject, NSWindowDelegate, BrowserHandle
     browser.load(url)
   }
 
-  func cancel() { finish(.failure(DewAPIError.invalidInput("Google sign-in was cancelled."))) }
+  func cancel() { finish(.failure(DewAPIError.invalidInput("Google sign-in was canceled."))) }
 
   private func finish(_ result: Result<URL, any Error>) {
     guard let completion else { return }

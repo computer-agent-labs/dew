@@ -21,12 +21,12 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
   private let document = UnpackedFlipped()
   private let title = UnpackedText.wrapping("Acknowledgements", size: 26, weight: .bold)
   private let intro = UnpackedText.wrapping(
-    "Dew is built on open-source software and public data. Their licences ask that these notices go with it.",
+    "Dew is built on open-source software and public data. Their licenses ask that these notices go with it.",
     size: 14, color: .secondaryLabelColor)
   private let filterBox = AckBox(radius: 9, edge: 0.08)
   private let filterIcon = StillLayer()
   private let filter = NSTextField()
-  /// "This build of Dew has no list of its licences." or "Nothing here matches …" under the list.
+  /// "This build of Dew has no list of its licenses." or "Nothing here matches …" under the list.
   private let note = UnpackedText.wrapping("", size: 13.5, color: .secondaryLabelColor)
 
   // What the page shows (`layout()` reads only these, set outside it).
@@ -68,7 +68,7 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
     NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification,
                                            object: scroll.contentView)
     addSubview(scroll)
-    filter.placeholderString = "Filter by name or licence"
+    filter.placeholderString = "Filter by name or license"
     filter.isBordered = false
     filter.drawsBackground = false
     filter.focusRingType = .none
@@ -177,7 +177,7 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
     let showsRates = Acknowledgements.words(query).isEmpty || !rates.isEmpty
     items = Self.items(sections, rates: showsRates ? rates : nil, open: open, pieces: pieces)
     if loaded && data == nil {
-      note.stringValue = "This build of Dew has no list of its licences."
+      note.stringValue = "This build of Dew has no list of its licenses."
       note.isHidden = false
     } else if !query.isEmpty && sections.isEmpty && rates.isEmpty {
       note.stringValue = "Nothing here matches “\(query)”."

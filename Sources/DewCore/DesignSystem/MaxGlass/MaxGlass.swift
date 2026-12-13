@@ -103,6 +103,7 @@ public enum MaxGlass {
   private static let fillAsked: String? = value("--dew-glass-fill=")
 
   /// `--dew-glass-colour=` (`DEW_GLASS_COLOUR`), as given (`MaxGlassColour.launchConstants` reads it).
+  // lint: spelling-ok the launch flag scripts pass
   static let colourAsked: String? = value("--dew-glass-colour=")
 
   #if DEW_MAX_GLASS_LAB
@@ -139,7 +140,7 @@ public enum MaxGlass {
   /// The colour part of `arm`: `colour=<set showing now>`, and the value given when it doesn't parse.
   private static var colourLabel: String {
     let ignored = colourAsked.flatMap { MaxGlassColour.Constants.parse($0) == nil ? "(\"\($0)\" ignored)" : nil } ?? ""
-    return " colour=\(MaxGlassColour.constants.rawValue)" + ignored
+    return " color=\(MaxGlassColour.constants.rawValue)" + ignored
   }
 
   /// The backdrop part of `arm`: the one asked for and (in lab builds) the main screen's desktop (each window then logs
@@ -312,7 +313,7 @@ public enum MaxGlassToast {
     case "apple":
       return ("Glass: Apple's", line("As in the release", speed(.apple)))
     case "plain":
-      return ("Glass: plain frame", "No glass: Dew's own frame colour")
+      return ("Glass: plain frame", "No glass: Dew's own frame color")
     case "solid":
       return ("Glass: solid", "Because Reduce Transparency is on")
     default:
@@ -355,7 +356,7 @@ public enum MaxGlassColourSet {
   /// The next set; `window`: the active main window, for the log line's name (`title(window:)`).
   public static func next(window: Int? = nil) {
     MaxGlassColour.use(MaxGlassColour.constants.next)
-    MaxGlass.log("colour=\(code) (\(title(window: window)), switched)")
+    MaxGlass.log("color=\(code) (\(title(window: window)), switched)")
     NotificationCenter.default.post(name: didChange, object: nil)
   }
   #endif

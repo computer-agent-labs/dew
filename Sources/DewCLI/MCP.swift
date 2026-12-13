@@ -38,6 +38,7 @@ struct CatalogueSource: Sendable {
     return try decode(target.run(request, timeout: timeout))
   }
 
+  // lint: spelling-ok the `dew catalogue` command's name, which other programs call
   var request: DewRequest { DewRequest.fromTool(["catalogue"], cwd: FileManager.default.currentDirectoryPath, json: true) }
 
   func decode(_ response: DewResponse) throws -> DewCatalogue {
@@ -74,9 +75,9 @@ func serveMCP(target: DewTarget, timeout: TimeInterval) -> Never {
   let backend = DewMCPServer.Backend(
     catalogue: { way in try source.fetch(way) },
     run: { request, timeout, cancel, heard in
-      guard !cancel.isCancelled else { throw DewMCPServer.Failure("cancelled") }
+      guard !cancel.isCancelled else { throw DewMCPServer.Failure("canceled") }
       let fd = try target.connectOrLaunch()
-      guard cancel.attach(fd) else { close(fd); throw DewMCPServer.Failure("cancelled") }
+      guard cancel.attach(fd) else { close(fd); throw DewMCPServer.Failure("canceled") }
       defer { cancel.detach(); close(fd) }
       return try target.send(request, over: fd, timeout: timeout, heard: heard)
     },

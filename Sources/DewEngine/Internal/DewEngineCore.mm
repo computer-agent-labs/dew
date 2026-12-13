@@ -3957,7 +3957,7 @@ static NSString* const kWebStoreLabelScript =
   if (!directory) {
     // Not executing the callback cancels the download once it's released.
     [_downloads removeObjectForKey:key];
-    dew::Log("download %u: cancelled (no folder chosen)", itemID);
+    dew::Log("download %u: canceled (no folder chosen)", itemID);
     return;
   }
   NSURL* dest = [self uniqueDestinationIn:directory name:name];
@@ -4053,7 +4053,7 @@ static NSString* const kWebStoreLabelScript =
       int pct = item->GetPercentComplete();
       if (item->IsComplete() || item->IsCanceled() || item->IsInterrupted() || pct == 0 || pct == 100) {
         dew::Log("download %u (Web Store package): %s %d%% %lld bytes%s", item->GetId(),
-                item->IsComplete() ? "complete" : item->IsCanceled() ? "cancelled" : item->IsInterrupted() ? "interrupted" : "in progress",
+                item->IsComplete() ? "complete" : item->IsCanceled() ? "canceled" : item->IsInterrupted() ? "interrupted" : "in progress",
                 pct, item->GetReceivedBytes(),
                 item->IsInterrupted() ? [NSString stringWithFormat:@" reason=%d", (int)item->GetInterruptReason()].UTF8String : "");
       }
@@ -4115,7 +4115,7 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
     }
     _downloadCancellationDrained = _webStoreDownloads.empty();
     if (!_downloadCancellationDrained) {
-      dew::Log("shutdown: cancelling %zu pending Web Store downloads before closing browser tabs", _webStoreDownloads.size());
+      dew::Log("shutdown: canceling %zu pending Web Store downloads before closing browser tabs", _webStoreDownloads.size());
       for (const auto& entry : _webStoreDownloads) { entry.second->Cancel(); }
       _webStoreDownloads.clear();
       __weak DewEngineCore* weakSelf = self;

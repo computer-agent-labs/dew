@@ -40,6 +40,7 @@ extension DewCommands {
 
   /// What a stopped caller may still run: nothing that acts. `catalogue` is how `dew mcp` lists its tools, so a stopped
   /// agent's server still starts, and its calls say they're stopped (exit 10).
+  // lint: spelling-ok the `dew catalogue` command's name, which other programs call
   static let allowedWhileStopped: Set<String> = ["help", "version", "status", "catalogue"]
 
   /// What the agents' marks, questions and panel need of the app: showing a page, whether one is still open, and the

@@ -347,7 +347,7 @@ public final class DewAccount {
 
   /// A sign-in provider (Apple, Google) failed before reaching the server. Cancelling isn't a failure.
   public func reportSignInFailure(_ error: any Error) {
-    signInStep = Self.message(error).hasSuffix("was cancelled.") ? .idle : .failed(Self.signInFailureMessage(error))
+    signInStep = Self.message(error).hasSuffix("was canceled.") ? .idle : .failed(Self.signInFailureMessage(error))
   }
 
   /// Not while a code is being checked: its answer belongs to the address on screen, and it may already have signed in.

@@ -960,7 +960,7 @@ final class DownloadsSide: NSView {
         // Its toast goes after a while: the row still says it, else it read as a finished file.
         return ("Couldn't download", true, false)
       case .cancelled:
-        return ("Cancelled", false, false)
+        return ("Canceled", false, false)
       case .paused:
         return ("Paused", false, false)
       case .inProgress:

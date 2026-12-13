@@ -105,8 +105,8 @@ public enum MaxGlassWallpaper {
     watchScreens()
     var entry = book.value(wanted)
     guard let canvas = Canvas(source, size: screen.frame.size, backingScale: scale, placement: placement, space: space) else {
-      for key in [wanted, wanted.otherLook] where !book.contains(key) { _ = book.land(key, .failed("unreadable colour: \(source)")) }
-      return (.undrawable, .unreadable("unreadable colour: \(source)"), 0, nil)
+      for key in [wanted, wanted.otherLook] where !book.contains(key) { _ = book.land(key, .failed("unreadable color: \(source)")) }
+      return (.undrawable, .unreadable("unreadable color: \(source)"), 0, nil)
     }
     // Read before `begin` puts it in flight: only a glaze already under way is worth waiting for.
     let underWay = book.inFlight.contains(wanted)
@@ -600,7 +600,7 @@ public enum MaxGlassWallpaper {
       hasher.combine(base); hasher.combine(dark); hasher.combine(key); hasher.combine(drawn)
     }
     var description: String {
-      "screen \(base.screen) \(Int(base.size.width))×\(Int(base.size.height)) pt \(dark ? "dark" : "light") \(key ? "key" : "non-key") colour=\(colour.rawValue)"
+      "screen \(base.screen) \(Int(base.size.width))×\(Int(base.size.height)) pt \(dark ? "dark" : "light") \(key ? "key" : "non-key") color=\(colour.rawValue)"
     }
   }
 

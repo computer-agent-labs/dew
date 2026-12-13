@@ -306,7 +306,7 @@ void OnStoreRequest(int token, const char* kind, const char* json) {
 }
 
 void OnStoreCancel(int token) {
-  Log("passkey store: call %d cancelled", token);
+  Log("passkey store: call %d canceled", token);
   if (g_storeCancel) {
     g_storeCancel(token);
   }

@@ -834,6 +834,7 @@ extension DewCommands {
       // `handle` runs it: it answers with every step's output and its own exit status.
       throw Failure("batch runs from handle")
     },
+    // lint: spelling-ok the `dew catalogue` command's name, which other programs call
     Command(name: "catalogue", usage: "catalogue", summary: "The commands as JSON, for dew mcp.") { dew, _ in try dew.catalogueOutput() },
     // Agents' skill, and connecting the ones on this Mac (DewCommands+Skill.swift, DewCommands+Connect.swift).
     Command(name: "skill", usage: "skill [print | install [claude | codex]… [--project] [--force] | agents-md]",

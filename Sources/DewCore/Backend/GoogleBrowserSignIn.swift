@@ -46,7 +46,7 @@ public final class GoogleBrowserSignIn {
   @discardableResult
   public func take(_ url: URL) -> Bool { loopback.take(url) }
 
-  public func cancel() { fail("Google sign-in was cancelled.") }
+  public func cancel() { fail("Google sign-in was canceled.") }
 
   public func fail(_ message: String) { loopback.fail(message) }
 }
@@ -57,8 +57,9 @@ extension GoogleSignIn {
   static func parseBrowserReturn(requestLine: String, secret: String) -> Result<String, any Error>? {
     guard let fields = LoopbackSignIn<String>.fields(requestLine: requestLine, path: "/google-return", secret: secret) else { return nil }
     guard let code = fields["code"], !code.isEmpty, fields["error"] == nil else {
+      // lint: spelling-ok the sign-in page's error code
       let cancelled = fields["error"] == "cancelled"
-      return .failure(DewAPIError.invalidInput(cancelled ? "Google sign-in was cancelled." : "Google sign-in didn't finish. Try again, or continue with email."))
+      return .failure(DewAPIError.invalidInput(cancelled ? "Google sign-in was canceled." : "Google sign-in didn't finish. Try again, or continue with email."))
     }
     return .success(code)
   }

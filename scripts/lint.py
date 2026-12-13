@@ -96,6 +96,12 @@
    Sources/DewCore/Persistence/AppDatabase.swift) is in `AppDatabase.learnedRecordSets`, in the same order: a set left
    off is never applied again after an older build ran on the data (LiveSyncLedger.applyLearnedAgain), with nothing to
    say so. Checked on the file itself, wherever it is (a root without it has nothing to check).
+22. American spelling in what people read: no string literal outside the harness (Sources/DewApp/Testing), and no Help
+   page line but its `keywords:`, holds a British spelling ("colour", "cancelled", "centre", "grey", "licence",
+   "catalogue", "organise"…: SPELLINGS). A literal that also holds the American form passes (search words that list
+   both), and so do outside names as their owners write them (SPELLING_NAMES: the Open Government Licence). A stored key,
+   wire value or outside file name that must stay says why with `// lint: spelling-ok <why>` on its line or in the
+   comment lines right above it.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -879,6 +885,203 @@ def text_size(rel, lines):
     return found
 
 
+# 22. American spelling. A British spelling is a whole word in any case; SPELLINGS says how to make the American one
+# from it (lowercase in, lowercase out: `american` puts the case back).
+OUR_STEMS = ("colo|behavio|favo|hono|flavo|neighbo|labo|humo|rumo|savo|vapo|endeavo|armo|odo|harbo|vigo|rigo|clamo|"
+             "parlo|splendo|tumo|demeano|cando|ardo|fervo|savio|valo")
+IZE_STEMS = ("organ|recogn|custom|personal|summar|priorit|optim|minim|maxim|synchron|author|initial|apolog|real|"
+             "visual|categor|final|normal|memor|util|special|standard|critic|sanit|local|capital|material|familiar|"
+             "character|symbol|central|digit|item|mobil|neutral|penal|stabil|token|vector|serial|random|anonym|"
+             "steril|harmon|jeopard|legitim|modern|monet|patron|public|scrutin|sympath|theor|trivial")
+LL_STEMS = ("cancel|travel|label|model|signal|level|marshal|total|tunnel|channel|fuel|quarrel|unravel|counsel|jewel|"
+            "dial|equal|rival|panel|pedal|shovel|funnel|libel|marvel|parcel|pencil|enamel|duel|bevel|yodel")
+RE_ENDS = {"re": "er", "res": "ers", "red": "ered", "ring": "ering"}
+UE_ENDS = {"e": "", "es": "s", "ed": "ed", "ing": "ing"}
+WORDS = {"whilst": "while", "amongst": "among", "judgement": "judgment", "judgements": "judgments", "learnt": "learned",
+         "spelt": "spelled", "enrolment": "enrollment", "enrolments": "enrollments", "fulfil": "fulfill",
+         "fulfils": "fulfills", "fulfilment": "fulfillment", "artefact": "artifact", "artefacts": "artifacts",
+         "tyre": "tire", "tyres": "tires", "kerb": "curb", "kerbs": "curbs", "storey": "story", "storeys": "stories",
+         "cheque": "check", "cheques": "checks", "aeroplane": "airplane", "aeroplanes": "airplanes",
+         "jewellery": "jewelry", "skilful": "skillful", "skilfully": "skillfully", "wilful": "willful",
+         "wilfully": "willfully", "instalment": "installment", "instalments": "installments", "ageing": "aging",
+         "speciality": "specialty", "cosy": "cozy", "programme": "program", "programmes": "programs",
+         "licence": "license", "licences": "licenses", "licenced": "licensed", "defence": "defense",
+         "defences": "defenses", "offence": "offense", "offences": "offenses"}
+SPELLINGS = [
+    (r"((?:un|dis|mis)?(?:" + OUR_STEMS + r"))ur(\w*)", lambda m: m[1] + "r" + m[2]),
+    (r"((?:un|re|de)?(?:" + IZE_STEMS + r"))is(e|ed|es|ing|er|ers|able|ation|ations)", lambda m: m[1] + "iz" + m[2]),
+    (r"((?:para|ana|cata)ly)s(e|ed|er|ers|ing)", lambda m: m[1] + "z" + m[2]),
+    (r"((?:epi)?(?:cent|met|lit|theat|fib|calib|somb|lust))(re|res|red|ring)", lambda m: m[1] + RE_ENDS[m[2]]),
+    (r"grey(s|ed|ing|er|est|ish|ness|scale)?", lambda m: "gray" + (m[1] or "")),
+    (r"((?:" + LL_STEMS + r"))l(ed|ing|er|ers|or|ors)", lambda m: m[1] + m[2]),
+    (r"(catalog|dialog|analog)u(e|es|ed|ing)", lambda m: m[1] + UE_ENDS[m[2]]),
+    (r"manoeuvr(e|es|ed|ing|able)", lambda m: "maneuver" + {"e": "", "es": "s"}.get(m[1], m[1].lstrip("e"))),
+    (r"scepti(c|cs|cal|cally|cism)", lambda m: "skepti" + m[1]),
+    (r"practis(e|ed|es|ing)", lambda m: "practic" + m[1]),
+    (r"mould(s|ed|ing|y)?", lambda m: "mold" + (m[1] or "")),
+    (r"plough(s|ed|ing)?", lambda m: "plow" + (m[1] or "")),
+    (r"focuss(ed|es|ing)", lambda m: "focus" + m[1]),
+    ("(" + "|".join(sorted(WORDS, key=len, reverse=True)) + ")", lambda m: WORDS[m[1]]),
+]
+SPELLING_FIXES = [(re.compile(p), fix) for p, fix in SPELLINGS]
+BRITISH = re.compile(r"(?i)\b(?:" + "|".join(p for p, _ in SPELLINGS) + r")\b")
+# Outside names that keep their own spelling, as their owners write them.
+SPELLING_NAMES = re.compile(r"Open Government Licence|National Theatre|Digital Theatre|EndeavourOS")
+SPELLING_MARK = "lint: spelling-ok"
+
+
+def american(word):
+    """The American spelling of a British `word` BRITISH matched, in its case (`Colour` → `Color`)."""
+    low = word.lower()
+    for pattern, fix in SPELLING_FIXES:
+        m = pattern.fullmatch(low)
+        if m:
+            out = fix(m)
+            break
+    else:
+        return word
+    if word.isupper() and len(word) > 1:
+        return out.upper()
+    return out[0].upper() + out[1:] if word[0].isupper() else out
+
+
+def british_words(text):
+    """The British words in `text` (outside names left out), each once, that `text` doesn't also hold in American
+    (a search keyword list that says both is fine)."""
+    text = SPELLING_NAMES.sub("", text)
+    low = text.lower()
+    out = []
+    for m in BRITISH.finditer(text):
+        word = m.group(0)
+        if re.search(r"\b" + re.escape(american(word).lower()) + r"\b", low) is None and word not in out:
+            out.append(word)
+    return out
+
+
+def swift_literals(text):
+    """(line, first line, text) for each piece of string-literal text in Swift source, 0-based lines: one piece per
+    line of a literal, interpolations (`\\(…)`) left out but literals inside them read too. `first line` is the line
+    the literal starts on. Comments, nested block comments too, aren't read."""
+    out, buf = [], []
+    stack = [["code", 0, 0, 0]]  # kind, #s, open parens (code) or first line (a literal)
+    i, n, line = 0, len(text), 0
+
+    def flush():
+        if buf:
+            out.append((line, stack[-1][3], "".join(buf)))
+            buf.clear()
+
+    while i < n:
+        top, c = stack[-1], text[i]
+        if top[0] == "code":
+            if text.startswith("//", i):
+                j = text.find("\n", i)
+                i = n if j < 0 else j
+                continue
+            if text.startswith("/*", i):
+                depth, j = 1, i + 2
+                while j < n and depth:
+                    if text.startswith("/*", j):
+                        depth, j = depth + 1, j + 2
+                    elif text.startswith("*/", j):
+                        depth, j = depth - 1, j + 2
+                    else:
+                        j += 1
+                line += text.count("\n", i, j)
+                i = j
+                continue
+            if c in '#"':
+                m = re.compile(r'(#*)("""|")').match(text, i)
+                if m:
+                    stack.append(["mstr" if m.group(2) == '"""' else "str", len(m.group(1)), 0, line])
+                    i = m.end()
+                    if stack[-1][0] == "mstr" and text.startswith("\n", i):
+                        line, i = line + 1, i + 1
+                    continue
+            elif c == "(":
+                top[2] += 1
+            elif c == ")":
+                if len(stack) > 1 and top[2] == 0:
+                    stack.pop()
+                    i += 1
+                    continue
+                top[2] -= 1
+            elif c == "\n":
+                line += 1
+            i += 1
+            continue
+        closing = ('"""' if top[0] == "mstr" else '"') + "#" * top[1]
+        if text.startswith(closing, i):
+            flush()
+            stack.pop()
+            i += len(closing)
+            continue
+        escape = "\\" + "#" * top[1]
+        if text.startswith(escape, i):
+            j = i + len(escape)
+            if text.startswith("(", j):
+                flush()
+                stack.append(["code", 0, 0, 0])
+                i = j + 1
+                continue
+            if text.startswith("\n", j):  # a multi-line literal's line that goes on (`\` at its end)
+                flush()
+                line += 1
+            else:
+                buf.append(" ")  # `\n`, `\"`: not a letter of a word
+            i = j + 1
+            continue
+        if c == "\n":
+            flush()
+            line += 1
+            if top[0] == "str":  # an unclosed literal: read on as code
+                stack.pop()
+            i += 1
+            continue
+        buf.append(c)
+        i += 1
+    return out
+
+
+def spelling_marked(lines, at, first):
+    """Whether line `at` or the comment lines right above line `first` carry `// lint: spelling-ok`."""
+    if SPELLING_MARK in lines[at]:
+        return True
+    above = first - 1
+    if SPELLING_MARK in lines[first]:
+        return True
+    while above >= 0 and lines[above].strip(WHITESPACES).startswith("//"):
+        if SPELLING_MARK in lines[above]:
+            return True
+        above -= 1
+    return False
+
+
+def british_spelling(rel, lines):
+    """Rule 22: a British spelling in a string literal outside the harness, or in a Help page's text."""
+    why = ("British spelling {words}: say {american} (American spelling, like the rest of Dew). An outside name keeps "
+           f"its own; a stored key, wire value or file name that must stay says why with `// {SPELLING_MARK} <why>`")
+    found = []
+    if rel.endswith(".md"):
+        for i, line in enumerate(lines):
+            words = [] if OLD_NAME_KEYWORDS.match(line) else british_words(line)
+            if words:
+                found.append((rel, i + 1, line.strip(WHITESPACES), why.format(
+                    words=", ".join(words), american=", ".join(american(w) for w in words))))
+        return found
+    if rel.startswith(HARNESS_ROOT):
+        return []
+    seen = set()
+    for at, first, text in swift_literals("\n".join(lines)):
+        words = british_words(text)
+        if not words or at in seen or spelling_marked(lines, at, first):
+            continue
+        seen.add(at)
+        found.append((rel, at + 1, lines[at].strip(WHITESPACES), why.format(
+            words=", ".join(words), american=", ".join(american(w) for w in words))))
+    return found
+
+
 def load_known(root):
     """Counter of (path, code line) from scripts/lint-known.txt and, when the checkout has it,
     Private/scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a comment. Each entry covers one
@@ -926,6 +1129,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
         findings += glass_cuts(rel, lines)
         findings += old_style_name(rel, lines)
         findings += label_dots(rel, lines)
+        findings += british_spelling(rel, lines)
         n, found = motion(rel, lines)
         lengths += n
         strict += found
@@ -936,7 +1140,10 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
         findings += found
     for tree in trees:
         for rel in text_files(tree):
-            findings += old_style_name(rel, read_lines(os.path.join(tree, rel)))
+            text_lines = read_lines(os.path.join(tree, rel))
+            findings += old_style_name(rel, text_lines)
+            if rel.endswith(".md"):
+                findings += british_spelling(rel, text_lines)
     if own or glass_lists is not None:
         strict += clear_glass(texts, glass_lists)
     for tests_dir in (TESTS_DIR, "Private/" + TESTS_DIR):
@@ -1066,7 +1273,7 @@ def main(argv=None):
                                                  "Release leaves out, no SwiftUI, "
                                                  "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
                                                  "never called Traditional, no label ending in an ellipsis, every clear-glass site listed, "
-                                                 "every animation length through Motion, no brand font outside Private/).")
+                                                 "every animation length through Motion, no brand font outside Private/, American spelling).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)
