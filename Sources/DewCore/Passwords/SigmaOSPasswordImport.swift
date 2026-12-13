@@ -44,7 +44,7 @@ public enum SigmaOSPasswordImport {
   }
 
   /// The SigmaOS login count used to gate the import UI, bounded so a stuck helper can never hold the password import
-  /// sheet (which serves every source) or the "Bring over your SigmaOS data?" offer from opening. `fetch` — the helper
+  /// sheet (which serves every source) from opening. `fetch` — the helper
   /// count — runs in a task that is NOT awaited past `seconds` (`withDeadline`), so a count stuck in a blocking socket
   /// read can't hold the caller; past the deadline the answer is nil (unknown). The abandoned fetch tears itself down
   /// on its own: the helper read has its own short socket timeouts and its launcher kills the helper. A nil straight

@@ -131,7 +131,7 @@ public enum SigmaOSDumpReader {
       stats.tags = tags.count
       stats.pagePreferences = preferences.count
       let snapshot = SigmaOSSnapshot(
-        // One marker per cloud session: bringing the same one over again is "Already imported".
+        // Which cloud session this is (its time).
         sourceStoreUUID: "sigmaos-cloud:\(time)", userID: uuid(userData?["userId"]),
         currentWorkspaceID: workspaces.contains { $0.id == current && !$0.isArchived } ? current : nil,
         workspaces: workspaces, history: history, tags: tags, pagePreferences: preferences,

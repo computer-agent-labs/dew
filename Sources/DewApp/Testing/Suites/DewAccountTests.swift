@@ -1429,7 +1429,6 @@ final class DewAccountSuites: E2ESuiteProvider {
         env.modals.dismiss()
       }
 
-      s.addTests(at: "accountInformation")
       addSetupTests(s)
       addSigmaOSMoveTests(s)
     }]

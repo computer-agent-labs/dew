@@ -103,8 +103,6 @@ final class SigmaOSDumpReaderTests: XCTestCase {
     XCTAssertEqual(summary.historyItems, 1)
     XCTAssertEqual(summary.visits, 2)
     XCTAssertEqual(library.workspaces.first { $0.id == work }?.primaryTab?.title, "A1")
-    XCTAssertTrue(try service.apply(cloud.snapshot).alreadyImported, "the same cloud session twice")
-    XCTAssertFalse(try service.apply(try SigmaOSDumpReader.read(data(dump(time: 1_790_000_100))).snapshot).alreadyImported, "a newer one is another")
   }
 
   func testOnlyPagesDewOpensComeFromACloudSession() throws {

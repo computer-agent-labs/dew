@@ -33,32 +33,14 @@ public final class DewBackend {
   public var signInAsk: SignInAsk?
   /// Shows a toast (title, subtitle, SF Symbol, negative?).
   @ObservationIgnored public var toast: ((_ title: String, _ subtitle: String?, _ icon: String, _ negative: Bool) -> Void)?
-  /// SigmaOS is on this Mac (its container exists; nothing in it is read). The app turns this off for automated runs,
-  /// which never read the installed SigmaOS; tests set it.
-  @ObservationIgnored public var sigmaOSInstalled: () -> Bool = { SigmaOSApp.isInstalled() }
-  /// "Bring over your SigmaOS data" may be offered (Settings › Account's row, the SigmaOS account check, the passwords
-  /// sheet's SigmaOS source). The app turns it off for dev copies and test runs (`LaunchOptions.offersSigmaOSData`);
-  /// tests of the row turn it on.
+  /// SigmaOS's data may be offered (the SigmaOS account check, the passwords sheet's SigmaOS source). The app turns it
+  /// off for dev copies and test runs (`LaunchOptions.offersSigmaOSData`); tests that need it turn it on.
   @ObservationIgnored public var offersSigmaOSData = true
   /// How many SigmaOS logins this Mac has, as the keychain helper last counted them (`SigmaOSPasswordImporter.count`,
   /// no secrets read): nil until counted, or when the count couldn't be taken (treated as unknown). The import sheet
-  /// offers the SigmaOS source, and Settings › Account's row names saved passwords, only when this is above 0. Counted lazily
-  /// just before the sheet shows, never at startup; a dev copy or test run sets it from a scenario.
+  /// offers the SigmaOS source only when this is above 0. Counted lazily just before the sheet shows, never at startup;
+  /// a dev copy or test run sets it from a scenario.
   @ObservationIgnored public var sigmaOSPasswordCount: Int?
-  /// This profile already has SigmaOS's local data (an earlier "Import from SigmaOS"), from the app.
-  @ObservationIgnored public var sigmaOSDataImported: () -> Bool = { false }
-  /// That import also read SigmaOS's login stores (an import macOS kept them from didn't), from the app.
-  @ObservationIgnored public var sigmaOSLoginsImported: () -> Bool = { false }
-  /// Imports SigmaOS's local data into this profile (the app's "Import from SigmaOS", which reports its own progress),
-  /// returning once it's done, cookies included.
-  @ObservationIgnored public var importSigmaOSData: (() async -> Void)?
-  /// Lets Dew read SigmaOS's container on this Mac: macOS 27 keeps it from Dew (another team's app), and
-  /// the app asks for its folder once (the Authorize panel), unless Dew may read it already. False when the user closed
-  /// the panel or macOS still keeps it (the app said so). Nil (tests): readable.
-  @ObservationIgnored public var allowReadingSigmaOS: (() async -> Bool)?
-  /// Brings SigmaOS's saved passwords over through its keychain helper (the app's `SigmaOSPasswordImportFlow`: Touch ID,
-  /// the helper, then Dew's store), reporting its own result. Runs once a bring-over finished without being cancelled.
-  @ObservationIgnored public var importSigmaOSPasswords: (() async -> Void)?
 
   /// `defaults`: the Mac's (the sign-in, whoever it is for); `accountDefaults`: the open account's own (Dew Agent's
   /// settings), the same where the Mac's data isn't divided by account.
@@ -109,44 +91,12 @@ public final class DewBackend {
     openURL = nil
     presentSignIn = nil
     toast = nil
-    importSigmaOSData = nil
-    allowReadingSigmaOS = nil
-    importSigmaOSPasswords = nil
   }
 
   /// The sign-in, saying what needs the account (`SignInAsk`: AI or Sync).
   public func askToSignIn(for ask: SignInAsk?) {
     signInAsk = ask
     presentSignIn?()
-  }
-
-  /// "Bring it over" (Settings › Account), for SigmaOS on this Mac only: what's left of it, its data into this profile
-  /// and, in Dew's own build, the account's half (`DewCoreExtras.bringOverSigmaOSProfile`), each reporting
-  /// its own result.
-  public func bringOverSigmaOS() async {
-    guard sigmaOSInstalled() else { return }
-    // The data step first (the local store + sign-in). Saved passwords come after it, through
-    // the SigmaOS password import's helper, unless the person cancelled the data step (the Authorize panel).
-    if await bringOverSigmaOSLocal() { await importSigmaOSPasswords?() }
-  }
-
-  /// The installed path's data + the account's half. Returns false only when the person closed the Authorize panel
-  /// (backed out of the whole bring-over), so the caller then brings no passwords either.
-  private func bringOverSigmaOSLocal() async -> Bool {
-    func wantsProfile() -> Bool { DewExtras.core?.sigmaOSProfileWanted(self) == true }
-    // Data already fully in and no profile to bring: nothing for this half, but passwords may still come over.
-    guard !sigmaOSDataImported() || wantsProfile() else { return true }
-    // Both halves read SigmaOS's container: one Authorize first, and the account's half only after the data is in
-    // (read at once, it fails while macOS keeps the folder). The keychain the password helper reads needs no Authorize,
-    // but closing the panel still backs out of it all.
-    if let allowReadingSigmaOS, !(await allowReadingSigmaOS()) { return false }
-    // The data half runs again, once, for an import that came without the logins (macOS kept their stores, and the
-    // account's half failed too): until a login import has read its stores (`sigmaOSLoginsImported`), so
-    // a login removed in Dew since isn't brought back on every try. The store isn't merged twice (`SigmaOSImportService`'s
-    // marker) and logins Dew has win (`ChromiumCookieRules`).
-    if !sigmaOSDataImported() || (wantsProfile() && !sigmaOSLoginsImported()) { await importSigmaOSData?() }
-    if wantsProfile() { await DewExtras.core?.bringOverSigmaOSProfile(self) }
-    return true
   }
 
   /// An image's "Set as Profile Photo", said in a toast: the photo shows only in

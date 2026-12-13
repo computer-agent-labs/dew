@@ -63,36 +63,8 @@ final class SigmaOSImportServiceTests: XCTestCase {
     XCTAssertEqual(library.pagePreference(for: URL(string: "https://meet.google.com/x"))?.camera, .always)
     XCTAssertNil(library.pagePreference(for: URL(string: "https://meet.google.com/x"))?.popOutSetting, "a site's mini-window switch isn't brought over")
 
-    let again = try service.apply(s)
-    XCTAssertTrue(again.alreadyImported)
-    XCTAssertEqual(library.allTabs.count, 3)
-  }
-
-  /// A Mac that imported under an earlier build: its marks move to today's keys at a launch, once, so the same store
-  /// still says "Already imported" and the logins and passwords aren't read again. A mark already under today's key stays.
-  func testEarlierBuildsMarksMoveToTodaysKeysOnce() throws {
-    let db = try AppDatabase.inMemory()
-    let earlier = standIns(SigmaOSImportService.earlierMarks)
-    let values: [(String, String)] = [(try XCTUnwrap(earlier[AppStateKey.sigmaOSImportMarker]), "STORE-1"),
-                                      (try XCTUnwrap(earlier[AppStateKey.sigmaOSLoginsMarker]), "1"),
-                                      (try XCTUnwrap(earlier[AppStateKey.sigmaOSPasswordsMarker]), "1"), (AppStateKey.sigmaOSLoginsMarker, "kept")]
-    try db.writer.write { db in for (key, value) in values { try AppStateRecord(key: key, value: value).upsert(db) } }
-    func state() throws -> [String: String?] {
-      try db.writer.read { db in Dictionary(uniqueKeysWithValues: try AppStateRecord.fetchAll(db).map { ($0.key, $0.value) }) }
-    }
-
-    try SigmaOSImportService.moveEarlierMarks(in: db, appState: state())
-    XCTAssertEqual(try state(), [AppStateKey.sigmaOSImportMarker: "STORE-1", AppStateKey.sigmaOSLoginsMarker: "kept",
-                                AppStateKey.sigmaOSPasswordsMarker: "1"])
-    let library = BrowserLibrary()
-    XCTAssertTrue(try SigmaOSImportService(library: library, database: db).apply(snapshot()).alreadyImported)
-
-    // Once: a later launch finds no earlier key and writes nothing; one today's builds wrote since isn't overwritten.
-    try db.writer.write { db in try AppStateRecord(key: AppStateKey.sigmaOSImportMarker, value: "STORE-2").upsert(db) }
-    try SigmaOSImportService.moveEarlierMarks(in: db, appState: state())
-    try SigmaOSImportService.moveEarlierMarks(in: db)
-    XCTAssertEqual(try state()[AppStateKey.sigmaOSImportMarker], "STORE-2")
-    XCTAssertEqual(try state().count, 3)
+    try service.apply(s)
+    XCTAssertEqual(library.allTabs.count, 3, "run again, nothing is added twice")
   }
 
   /// SigmaOS's own pages come over as the import maps them: a kept New Page as Dew's `dew://newpage` (its query goes),
@@ -128,9 +100,9 @@ final class SigmaOSImportServiceTests: XCTestCase {
     XCTAssertFalse(library.workspaces.contains { $0.title == "+" })
   }
 
-  /// Setup's rows tick SigmaOS's parts apart: history alone brings no workspace, page or site setting, and leaves the
-  /// store unmarked, so the workspaces still come with a later import; the counts before match what the merge brings.
-  func testPartsBringOnlyWhatIsTickedAndOnlyAllOfItMarksTheStore() throws {
+  /// Setup's rows tick SigmaOS's parts apart: history alone brings no workspace, page or site setting, so the workspaces
+  /// still come with a later import; the counts before match what the merge brings.
+  func testPartsBringOnlyWhatIsTicked() throws {
     let db = try AppDatabase.inMemory()
     let library = BrowserLibrary()
     let service = SigmaOSImportService(library: library, database: db)
@@ -148,31 +120,19 @@ final class SigmaOSImportServiceTests: XCTestCase {
     XCTAssertTrue(library.workspaces.isEmpty)
     XCTAssertTrue(library.shelves.isEmpty)
     XCTAssertTrue(library.pagePreferences.isEmpty, "no site settings")
-    XCTAssertNil(try db.writer.read { db in try AppStateRecord.fetchOne(db, key: AppStateKey.sigmaOSImportMarker) })
 
     let rest = try service.apply(s, parts: [.workspaces, .tags])
-    XCTAssertFalse(rest.alreadyImported)
     XCTAssertEqual([rest.workspaces + rest.archivedWorkspaces, rest.tabs, rest.pinnedPages, rest.sidePages, rest.shelves],
                    [counts.workspaces, counts.pages, counts.pinnedPages, counts.sidePages, counts.tags])
     XCTAssertEqual(rest.historyItems, 0, "history isn't brought twice")
     XCTAssertEqual(library.shelves.map(\.title), ["Read"])
 
-    try service.apply(s)
-    XCTAssertTrue(try service.apply(s).alreadyImported, "only a whole import marks the store")
-
-    // A store with no tags, its workspaces and history ticked: the empty kind wasn't ticked (counted none), and the
-    // import still brings the store whole, so it's marked.
-    var untagged = snapshot()
-    untagged.sourceStoreUUID = "NO-TAGS"
-    let none = SigmaOSImportCounts(untagged)
-    XCTAssertEqual(none.tags, 0)
-    let parts = SigmaOSImportService.Parts.forImport(ticked: [.session, .history], counts: none.kinds)
-    XCTAssertEqual(parts, .all)
-    let fresh = SigmaOSImportService(library: BrowserLibrary(), database: try AppDatabase.inMemory())
-    XCTAssertFalse(try fresh.apply(untagged, parts: parts).alreadyImported)
-    XCTAssertTrue(try fresh.apply(untagged).alreadyImported, "a whole store marked, its empty kind included")
+    // The kinds ticked, and a kind that counted none, which still runs (a store's site settings and link rules come with
+    // the workspaces part even without pages).
     XCTAssertEqual(SigmaOSImportService.Parts.forImport(ticked: [.session], counts: [.session: 2, .bookmarks: 0, .history: 3]),
-                   [.workspaces, .tags], "history unticked with some: not whole, no marker")
+                   [.workspaces, .tags], "tags counted none: they run too; history unticked with some doesn't")
+    XCTAssertEqual(SigmaOSImportService.Parts.forImport(ticked: [], counts: [.session: 0, .bookmarks: 1, .history: 1]), [.workspaces],
+                   "no pages to tick: the workspaces part still runs")
   }
 
   func testSharedWithMePagesGoToTheTopOfJunkDrawerAndRestoreTheCurrentWorkspace() throws {
@@ -359,7 +319,7 @@ final class SigmaOSImportServiceTests: XCTestCase {
     let first = try service.apply(source)
     let firstShared = try XCTUnwrap(first.extensions.workspaces.first { $0.active == [ubol] }).id
 
-    let again = try service.apply(source, force: true)
+    let again = try service.apply(source)
     let work = sigmaOSTestUUID(10)
     XCTAssertEqual(again.extensions.workspaces.first { $0.id == work }?.made, false, "Work, found again by its id")
     let shared = try XCTUnwrap(again.extensions.workspaces.first { $0.active == [ubol] && $0.made })
@@ -374,9 +334,9 @@ final class SigmaOSImportServiceTests: XCTestCase {
     XCTAssertEqual(SigmaOSImportService.extensionPlaces(source, in: library).workspaces.map(\.id).contains(work), true)
   }
 
-  /// The same history brought again under another marker (the cloud session after the local store, a store without its
-  /// metadata) adds no visits and no counts; a newer copy with one more visit adds that one and its share of the counts.
-  func testHistoryBroughtAgainUnderAnotherMarkerIsNotDoubled() throws {
+  /// The same history brought again (the cloud session after the local store, an import run again) adds no visits and no
+  /// counts; a newer copy with one more visit adds that one and its share of the counts.
+  func testHistoryBroughtAgainIsNotDoubled() throws {
     let db = try AppDatabase.inMemory()
     let library = BrowserLibrary()
     let service = SigmaOSImportService(library: library, database: db)
@@ -386,9 +346,7 @@ final class SigmaOSImportServiceTests: XCTestCase {
     s.history = [SigmaOSHistoryItem(id: UUID(), url: "https://a.com", overriddenTitle: nil, faviconURL: nil, visitCountScore: 200,
                                     visitCount: 2, lastVisitTime: visits[1].time, visits: visits, tagIDs: [])]
     try service.apply(s)
-    s.sourceStoreUUID = "sigmaos-cloud:1"
     let again = try service.apply(s)
-    XCTAssertFalse(again.alreadyImported)
     XCTAssertEqual(again.visits, 0, "every visit was already here")
     var item = try db.writer.read { db in try HistoryItemRecord.fetchOne(db) }
     XCTAssertEqual(item?.visitCount, 2)
@@ -400,7 +358,6 @@ final class SigmaOSImportServiceTests: XCTestCase {
     s.history[0].visitCount = 3
     s.history[0].visitCountScore = 300
     s.history[0].lastVisitTime = newer
-    s.sourceStoreUUID = "sigmaos-cloud:2"
     XCTAssertEqual(try service.apply(s).visits, 1, "only the new visit")
     item = try db.writer.read { db in try HistoryItemRecord.fetchOne(db) }
     XCTAssertEqual(item?.visitCount, 3)
@@ -408,8 +365,7 @@ final class SigmaOSImportServiceTests: XCTestCase {
     XCTAssertEqual(item?.lastVisitAt?.timeIntervalSince1970 ?? 0, newer.timeIntervalSince1970, accuracy: 0.001)
   }
 
-  /// An item with counts but no visits (the store's visits unreadable) brought again under another marker adds none of
-  /// its counts again.
+  /// An item with counts but no visits (the store's visits unreadable) brought again adds none of its counts again.
   func testCountsWithoutVisitsBroughtAgainAreNotDoubled() throws {
     let db = try AppDatabase.inMemory()
     let service = SigmaOSImportService(library: BrowserLibrary(), database: db)
@@ -417,8 +373,7 @@ final class SigmaOSImportServiceTests: XCTestCase {
     s.history = [SigmaOSHistoryItem(id: UUID(), url: "https://a.com", overriddenTitle: nil, faviconURL: nil, visitCountScore: 200,
                                     visitCount: 4, lastVisitTime: Date(timeIntervalSince1970: 1_793_600_000), visits: [], tagIDs: [])]
     try service.apply(s)
-    s.sourceStoreUUID = "sigmaos-cloud:1"
-    XCTAssertFalse(try service.apply(s).alreadyImported)
+    try service.apply(s)
     let item = try db.writer.read { db in try HistoryItemRecord.fetchOne(db) }
     XCTAssertEqual(item?.visitCount, 4)
     XCTAssertEqual(item?.visitCountScore, 200)
@@ -505,19 +460,5 @@ final class SigmaOSImportServiceTests: XCTestCase {
       }
     }
     print("SigmaOS import smoke: workspaces=\(summary.workspaces) archived=\(summary.archivedWorkspaces) tabs=\(summary.tabs) history=\(summary.historyItems) visits=\(summary.visits)")
-  }
-
-  func testTheSummarySaysWhatCameOverInSingularsForOne() {
-    var s = SigmaOSImportService.Summary()
-    s.workspaces = 1
-    s.tabs = 1
-    s.historyItems = 1
-    XCTAssertEqual(s.text(logins: 1), "1 workspace, 1 page, 1 history item and 1 signed-in site.")
-    XCTAssertEqual(s.text(), "1 workspace, 1 page and 1 history item.", "no signed-in sites to bring: not mentioned")
-    s.workspaces = 2
-    s.archivedWorkspaces = 1
-    s.tabs = 0
-    s.historyItems = 12
-    XCTAssertEqual(s.text(logins: 5), "3 workspaces, 0 pages, 12 history items and 5 signed-in sites.")
   }
 }

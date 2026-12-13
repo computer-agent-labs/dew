@@ -16,8 +16,7 @@ import Foundation
 
 /// Everything imported from one SigmaOS store, for one `UserData` row (one signed-in account).
 public struct SigmaOSSnapshot: Sendable, Codable, Equatable {
-  /// `NSStoreUUID` of the source store (`Z_METADATA`). Record it with the imported data so a re-run
-  /// updates instead of duplicating.
+  /// `NSStoreUUID` of the source store (`Z_METADATA`), or the cloud session's time: which store this is.
   public var sourceStoreUUID: String?
   /// Backend user UUID (`UserData.userId`). Also the directory name of the user's WebKit data store
   /// (`Documents/DataStores/<userId>/`), which holds the cookies to import.

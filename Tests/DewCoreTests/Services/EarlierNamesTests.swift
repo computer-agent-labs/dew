@@ -54,7 +54,7 @@ final class EarlierNamesTests: XCTestCase {
 
   /// Every table's earlier names are SHA-256 digests in lowercase hex, never the names themselves.
   func testEarlierNamesAreKnownOnlyByTheirDigests() {
-    let tables = [EarlierNames.commandIDsByDigest, EarlierNames.agentSwitches, EarlierNames.migrationIDs, SigmaOSImportService.earlierMarks]
+    let tables = [EarlierNames.commandIDsByDigest, EarlierNames.agentSwitches, EarlierNames.migrationIDs]
     let digests = tables.flatMap(\.keys) + Array(EarlierNames.seals.keys)
       + [EarlierNames.incognitoIcon, EarlierNames.builtInExtensionChoice, EarlierNames.nativeHostImportedFromKey, EarlierNames.agentID, EarlierNames.agentName, EarlierNames.agentReportColumn, EarlierNames.agentRunJournalTable]
     let hex = CharacterSet(charactersIn: "0123456789abcdef")

@@ -5,8 +5,8 @@ import Foundation
 /// SigmaOS is sandboxed, so its data lives in its container:
 /// `~/Library/Containers/<bundleId>/Data/Library/Application Support/SigmaOS/Model.sqlite`
 /// (+ `-wal`, `-shm`). macOS keeps another team's container from Dew (macOS 27.2: every read fails with
-/// "Operation not permitted", with no prompt); the app then asks for `dataDirectoryToRead()` in the Authorize panel
-/// (`SigmaOSImportFlow.allowReading`). This type only knows the paths.
+/// "Operation not permitted", with no prompt); the import then asks for `dataDirectoryToRead()` in the Authorize panel
+/// (`BrowserImportLocator.dataDirectory`, the import's folder panel). This type only knows the paths.
 ///
 /// Never open the live store: SigmaOS may be running. Copy it (with its WAL) first and read the
 /// copy with `SigmaOSStoreReader`.

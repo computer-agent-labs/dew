@@ -28,18 +28,3 @@ public struct DewMagicLink: Equatable, Sendable {
     return parse(url, apiBase: apiBase)
   }
 }
-
-/// The SigmaOS installed on this Mac: where its sandbox keeps its preferences. Nothing in them is read here.
-public enum SigmaOSApp {
-  /// Release, then debug bundle.
-  public static let bundleIDs = ["com.sigmaos.sigmaos.macos", "com.SigmaOS.SigmaOS"]
-
-  /// Whether SigmaOS has left preferences on this Mac (no read of their contents, so no permission prompt).
-  public static func isInstalled(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
-    bundleIDs.contains { FileManager.default.fileExists(atPath: home.appendingPathComponent("Library/Containers/\($0)").path) }
-  }
-
-  public static func preferencesURL(bundleID: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
-    home.appendingPathComponent("Library/Containers/\(bundleID)/Data/Library/Preferences/\(bundleID).plist")
-  }
-}

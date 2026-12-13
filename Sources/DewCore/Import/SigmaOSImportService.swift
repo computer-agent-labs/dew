@@ -3,8 +3,8 @@ import GRDB
 
 /// Maps a `SigmaOSSnapshot` (a SigmaOS Core Data store) into Dew's model + history.
 ///
-/// Best-effort and idempotent: UUIDs are preserved, workspaces/tabs that already exist are skipped, and the source
-/// store UUID is recorded so a re-run doesn't duplicate. The special "Shared with me" workspace is imported only when it
+/// Best-effort and idempotent: UUIDs are preserved, workspaces/tabs that already exist are skipped, and history visits
+/// already here aren't added again, so a re-run doesn't duplicate. The special "Shared with me" workspace is imported only when it
 /// has pages (as Dew's inbox). Cookies are handled separately (engine `setCookies`).
 @MainActor
 public struct SigmaOSImportService {
@@ -19,7 +19,8 @@ public struct SigmaOSImportService {
     public static let all: Parts = [.workspaces, .tags, .history]
 
     /// What an import of the `ticked` kinds brings (`session`: workspaces, `bookmarks`: tags, `history`), plus every part
-    /// whose kind counted none: merging it brings nothing, and a store otherwise brought whole still gets its marker.
+    /// whose kind counted none: it still runs, so a store's site settings and link rules (with the workspaces part) come
+    /// over even when it has no pages to tick.
     public static func forImport(ticked: Set<ImportDataType>, counts: [ImportDataType: Int]) -> Parts {
       let kinds: [(ImportDataType, Parts)] = [(.session, .workspaces), (.bookmarks, .tags), (.history, .history)]
       var parts: Parts = []
@@ -41,21 +42,9 @@ public struct SigmaOSImportService {
     public var visits = 0
     public var pagePreferences = 0
     public var skippedExisting = 0
-    public var alreadyImported = false
     /// Where SigmaOS had its extensions on and pinned, for this Mac's extensions to take
     /// (`ExtensionsModel.takeSigmaOSPlaces`): with the workspaces, under the ids this import gave them.
     public var extensions = SigmaOSExtensionPlaces()
-
-    /// What came over, for the toast: "1 workspace, 2 pages, 3 history items and 1 signed-in site." `logins`: the count
-    /// of signed-in sites (the cookie import), nil when there were none to bring. Saved passwords are a separate step
-    /// with its own summary (`SigmaOSPasswordImport`), not part of this line.
-    public func text(logins: Int? = nil) -> String {
-      func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) " + (n == 1 ? one : many) }
-      var parts = [count(workspaces + archivedWorkspaces, "workspace", "workspaces"), count(tabs, "page", "pages"),
-                   count(historyItems, "history item", "history items")]
-      if let logins { parts.append(count(logins, "signed-in site", "signed-in sites")) }
-      return parts.dropLast().joined(separator: ", ") + " and " + parts.last! + "."
-    }
   }
 
   public let library: BrowserLibrary
@@ -87,42 +76,6 @@ public struct SigmaOSImportService {
     return (all, byID)
   }
 
-  /// The keys earlier builds kept the SigmaOS import's marks under in `appState`, by digest (`EarlierNames.digest`), each
-  /// with the key that holds it now.
-  static let earlierMarks = [
-    "d1774dee7e9507ba66047240b4a13d105c9308dcf042c2079cb0ab00e5f2269d": AppStateKey.sigmaOSImportMarker,
-    "9e877c67f7cb36fa98b6983670c5b7caba5ebfc90d89bac25fbb8ab2562ac7dd": AppStateKey.sigmaOSLoginsMarker,
-    "a33dc97e0a52343241e6917583a5d9285c0173abe66b2b5962bf254d9aa4f3b2": AppStateKey.sigmaOSPasswordsMarker,
-  ]
-
-  /// Moves the SigmaOS import's marks from the keys earlier builds used to today's (`earlierMarks`), at a launch: a Mac
-  /// that imported before still finds them, so Set Up doesn't offer the import again, "Bring it over" doesn't read the
-  /// logins again and the passwords helper doesn't ask for Touch ID again. A mark already under today's key stays; the
-  /// earlier key goes, so it runs once. `appState`: the rows the launch already read, if it did; with none of the earlier
-  /// keys among them, nothing is written.
-  public static func moveEarlierMarks(in database: AppDatabase, appState: [String: String?]? = nil) throws {
-    if let appState, !appState.keys.contains(where: { EarlierNames.now($0, in: earlierMarks) != nil }) { return }
-    try database.writer.write { db in
-      for earlier in try String.fetchAll(db, sql: "SELECT key FROM appState") {
-        guard let now = EarlierNames.now(earlier, in: earlierMarks) else { continue }
-        try db.execute(sql: "INSERT OR IGNORE INTO appState (key, value) SELECT ?, value FROM appState WHERE key = ?",
-                       arguments: [now, earlier])
-        try db.execute(sql: "DELETE FROM appState WHERE key = ?", arguments: [earlier])
-      }
-    }
-  }
-
-  /// Records that a login import read every SigmaOS login store it found (`AppStateKey.sigmaOSLoginsMarker`).
-  public static func markLoginsRead(in database: AppDatabase) async {
-    try? await database.writer.write { db in try AppStateRecord(key: AppStateKey.sigmaOSLoginsMarker, value: "1").upsert(db) }
-  }
-
-  /// Records that this profile has brought SigmaOS's saved passwords over (`AppStateKey.sigmaOSPasswordsMarker`), so
-  /// the auto path (riding "Bring it over") doesn't ask for Touch ID again on a later bring-over.
-  public static func markSigmaOSPasswordsBroughtOver(in database: AppDatabase) async {
-    try? await database.writer.write { db in try AppStateRecord(key: AppStateKey.sigmaOSPasswordsMarker, value: "1").upsert(db) }
-  }
-
   /// SigmaOS's quick workspaces are ordinary workspaces now, except an unused one no site names: the "+" a window was
   /// left on, which goes.
   nonisolated static func dropsUnusedQuickWorkspace(_ lw: SigmaOSWorkspace, snapshot: SigmaOSSnapshot) -> Bool {
@@ -130,17 +83,10 @@ public struct SigmaOSImportService {
       && !snapshot.pagePreferences.contains { $0.openIn == lw.id.uuidString }
   }
 
-  /// Applies the snapshot. `force` re-imports even when this source store was imported before. `parts`: what to bring
-  /// (all of it by default); the store is marked as imported only when all of it came.
+  /// Applies the snapshot. `parts`: what to bring (all of it by default).
   @discardableResult
-  public func apply(_ snapshot: SigmaOSSnapshot, force: Bool = false, parts: Parts = .all) throws -> Summary {
+  public func apply(_ snapshot: SigmaOSSnapshot, parts: Parts = .all) throws -> Summary {
     var summary = Summary()
-    if !force, let marker = snapshot.sourceStoreUUID,
-       let existing = try database.writer.read({ db in try AppStateRecord.fetchOne(db, key: AppStateKey.sigmaOSImportMarker)?.value }),
-       existing == marker {
-      summary.alreadyImported = true
-      return summary
-    }
 
     let existingTabIDs = Set(library.allTabs.map(\.id) + library.archivedWorkspaces.flatMap(\.tabs).map(\.id) + library.allFavorites.map(\.id))
     // Where SigmaOS's Shared with me went: Junk drawer, or the id an incognito one got (for the window it was left on).
@@ -236,7 +182,6 @@ public struct SigmaOSImportService {
 
     let history = snapshot.history
     let tags = snapshot.tags
-    let marker = parts == .all ? snapshot.sourceStoreUUID : nil
     let counts = try database.writer.write { db -> (Int, Int) in
       var items = 0, visits = 0
       let now = Date()
@@ -245,8 +190,7 @@ public struct SigmaOSImportService {
         var item = stored
           ?? HistoryItemRecord(id: nil, url: h.url, title: nil, overriddenTitle: nil, faviconURL: nil, visitCountScore: 0, visitCount: 0, lastVisitAt: nil)
         // The visits to bring: a time a corrupt store can't have is left out, and so is a visit already here (the same
-        // history brought before under another marker: the cloud session after the local store or the other way round,
-        // a store without its metadata, `force`).
+        // history brought before: the cloud session after the local store or the other way round, an import run again).
         var known = Set<String>()
         if let id = stored?.id {
           let rows = try Row.fetchCursor(db, sql: "SELECT visitedAt FROM historyVisit WHERE itemId = ?", arguments: [id])
@@ -274,7 +218,6 @@ public struct SigmaOSImportService {
           visits += 1
         }
       }
-      if let marker { try AppStateRecord(key: AppStateKey.sigmaOSImportMarker, value: marker).upsert(db) }
       return (items, visits)
     }
     summary.historyItems = counts.0

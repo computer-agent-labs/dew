@@ -64,8 +64,8 @@
 #   --glass-lab    the developer-only glass lab (`make build GLASS=lab`, in build/DerivedData-maxglass; every build
 #                  draws our own glass, the lab also reads its switches), named "Glass Lab" unless --title says
 #                  otherwise. App args `--dew-glass=…` pick its arm (MaxGlass.swift). `--max-glass` is its old name.
-#   --sigmaos-offer  show Settings › Account's "Bring over your SigmaOS data" as the real app does. Dev copies never do otherwise: it
-#                  would copy this Mac's real SigmaOS workspaces, history and logins into the dev profile.
+#   --sigmaos-offer  offer SigmaOS's data as the real app does (the passwords sheet's SigmaOS source, setup's SigmaOS
+#                  account). Dev copies never do otherwise: it would copy this Mac's real SigmaOS data into the dev profile.
 #   --search-from-any-app  start with "Search from anywhere" on (⌥⌘N from another app, a system-wide key). Dev copies
 #                  start with it off (Settings › Shortcuts turns it on): macOS gives the key to every app that asks, so a
 #                  copy would take ⌥⌘N from the Dew in front.

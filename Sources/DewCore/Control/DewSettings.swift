@@ -683,7 +683,6 @@ public enum DewSettings {
     "preferences.find.password-manager": "passwords are the person's",
     "preferences.find.fill-cards-addresses": "cards and addresses are the person's, as passwords are",
     "preferences.find.sign-in": "the account is the person's",
-    "preferences.find.import-sigmaos": "the account is the person's",
     "preferences.find.restore-version": "it replaces the sidebar and Shelves",
     "preferences.find.delete-account": "the account is the person's",
     "preferences.find.reset-account": "the account is the person's, and it deletes what's synced",

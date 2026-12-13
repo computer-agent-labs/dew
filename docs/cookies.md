@@ -19,7 +19,7 @@ fixtures are synthetic.
 | Chromium → model | `BrowserEngine.allCookies(profile:)` | `DewEngineCore allCookiesForProfile…` (CefCookieManager::VisitAllCookies) |
 | flush | `BrowserEngine.flushCookies(profile:)` | CefCookieManager::FlushStore |
 | where stores are | `WebKitCookieStores`, `SigmaOSStoreLocator`, `SigmaOSCookieImportPlan` | |
-| SigmaOS import | `SigmaOSCookieImportPlan` + `SigmaOSCookieImporter` (`Import/SigmaOSCookieImport.swift`), `SigmaOSImportFlow` | counts only |
+| SigmaOS import | `SigmaOSCookieImportPlan` + `SigmaOSCookieImporter` (`Import/SigmaOSCookieImport.swift`), `ImportSystem+SigmaOS.swift` | counts only |
 | live sync | `LiveCookies`: `CookieRecord` ↔ one record per profile and site (`LiveCookieValue`), then `ChromiumCookieRules.prepare` and `importCookies` (`LiveCookies.apply`) | persistent cookies only; never a partitioned one (Limitations) |
 
 Readers describe the source faithfully; target-specific changes happen only in `ChromiumCookieRules`,
@@ -127,35 +127,26 @@ creation) and the flags exactly as CFNetwork does (unit test compares with WebKi
 
 ## Running the import
 
-- UI: the import window's SigmaOS row ("Import from Browser", the last row when SigmaOS is installed) imports workspaces, pages and history, then the cookies
-  of the account store and every separate-cookies workspace (toast: "… · N cookies").
+- UI: setup's import step and the import window's SigmaOS row ("Import from Browser", the last row when SigmaOS is
+  installed) import workspaces, pages and history, then the cookies of the account store and every separate-cookies
+  workspace (the page counts the signed-in sites).
 - **SigmaOS's folder, kept by macOS.** macOS keeps a sandboxed app's container from apps of another team, and SigmaOS
   is another team's app, so on macOS 27.2 every read of the store, its sidecars and the cookie stores fails with
   "Operation not permitted", with no prompt (`fileExists` still answers). The import used to fall back to an open panel
   on `Model.sqlite` that listed all three files: a picked file opens only itself, so `Model.sqlite` failed on its
   sidecars ("Dew couldn't open that file."), `-wal` wasn't a database, and once all three had been picked it worked,
-  without the logins, which no pick reached. Now (`SigmaOSImportFlow.allowReading`): when Dew can't list the
-  container's `Data`, the Authorize panel (`ImportFolderPanel`, "Click **Authorize** to import from SigmaOS") on `Data`;
-  one pick lets Dew read everything in it from then on (a relaunch, files SigmaOS writes later). Closed: the import ends
-  quietly; authorized but still kept: "Couldn't read your SigmaOS data". "Bring it over" asks first
-  (`DewBackend.allowReadingSigmaOS`), then runs the data import. Already readable (granted before): no panel.
+  without the logins, which no pick reached. Now, when Dew can't list the container's `Data`
+  (`BrowserImportLocator.dataDirectory`, `SigmaOSStoreLocator.dataDirectoryToRead`), the import shows the Authorize
+  panel (`ImportFolderPanel`, "Click **Authorize** to import from SigmaOS") on `Data`; one pick lets Dew read everything
+  in it from then on (a relaunch, files SigmaOS writes later). Closed, or authorized but still kept: the page says Dew
+  needs the folder, with Try again. Already readable (granted before): no panel (`SigmaOSFolderAccess`).
   Probed in a SIP-on macOS 27.2 VM with real clicks: Authorize on the container itself returns OK and grants nothing; on
-  `…/Application Support/SigmaOS` it opens the store but not the cookie stores; on `Data`, all of it. E2E `account/…
-  SigmaOS's folder kept by macOS*`; unit `SigmaOSOfferTests`, `SigmaOSStoreLocatorTests.testDataDirectoryToRead`.
-  The store isn't merged twice (`SigmaOSImportService`'s marker: "Already imported"), and logins Dew has win. A login
-  import that has read every store it found sets `AppStateKey.sigmaOSLoginsMarker`; the import window's SigmaOS row
-  ("Import from Browser") brings the logins again on request.
+  `…/Application Support/SigmaOS` it opens the store but not the cookie stores; on `Data`, all of it. E2E `account/setup:
+  SigmaOS here comes right after the default browser*`; unit `SigmaOSStoreLocatorTests.testDataDirectoryToRead`.
+  An import run again adds nothing twice (`SigmaOSImportService` skips what's here), and logins Dew has win. The
+  import window's SigmaOS row ("Import from Browser") brings the logins again on request.
   Checked on macOS 27.2 only; on 15 and 26 the first listing may raise macOS's "access data from other apps" prompt
   first (the old file panel relied on a pick there too).
-- `--ui-import-sigmaos=<Model.sqlite>`: the same, from a given store. This and the `--ui-import-sigmaos-cookies…` switches
-  below are test harness switches: they work in Debug and ReleaseE2E builds only, never in Release (what ships).
-- `--ui-import-sigmaos-cookies=<container Data dir>` (e.g. `~/Library/Containers/com.sigmaos.sigmaos.macos/Data`):
-  cookies only, into the profile given by `--user-data-dir` (whose workspaces were imported before). Reads a private
-  copy of `Data/Library/Application Support/SigmaOS/Model.sqlite` for the account and the separate-cookies workspaces,
-  imports, writes counts to `<user data dir>/sigmaos-cookie-import.json`, logs one `SigmaOS cookie import: …` line to
-  Dew's import log (subsystem `com.dewbrowser.macos`, category `import`) and prints `SIGMAOS-COOKIES …`, and toasts the
-  summary. Add `--ui-import-sigmaos-cookies-quit` to quit when
-  done (the quit flow flushes Chromium's store) so the next launch loads pages with the cookies.
 - Reading SigmaOS's container needs the macOS "access data from other apps" consent for the (stably signed) app build.
 - The profile must not be open in another instance (Chromium's profile lock and the app's database), and the import
   must run with the same `--use-mock-keychain` setting as that profile's normal launches: Chromium encrypts cookie

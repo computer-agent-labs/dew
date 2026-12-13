@@ -411,12 +411,6 @@
     },
     {
       "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
-      "id" : "preferences.find.import-sigmaos",
-      "name" : "Bring over your SigmaOS data",
-      "place" : "Settings › Account"
-    },
-    {
-      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
       "id" : "preferences.find.restore-version",
       "name" : "Restore a previous version",
       "place" : "Settings › Account"

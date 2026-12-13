@@ -98,8 +98,7 @@ extension ImportSystem {
         return true
       }
 
-      // Workspaces, tags and history: one merge of the parts ticked, and of those with none (nothing to merge, but the
-      // store brought whole is still marked as brought).
+      // Workspaces, tags and history: one merge of the parts ticked, and of those that counted none (`forImport`).
       var counts: [ImportDataType: Int] = [:]
       for type in [ImportDataType.session, .bookmarks, .history] { counts[type] = flow.kind(of: type)?.count }
       let parts = SigmaOSImportService.Parts.forImport(ticked: types, counts: counts)
@@ -112,7 +111,7 @@ extension ImportSystem {
         flow.handle(.reading(first))
         await Task.yield()
         do {
-          let s = try SigmaOSImportService(library: library, database: database).apply(snapshot, force: true, parts: parts)
+          let s = try SigmaOSImportService(library: library, database: database).apply(snapshot, parts: parts)
           if parts.contains(.workspaces) { places = s.extensions.madeNow }
           if parts.contains(.workspaces) {
             summary.workspaces = s.workspaces + s.archivedWorkspaces
@@ -150,16 +149,12 @@ extension ImportSystem {
         if let engine, let data = read.dataDirectory {
           var profiles: [UUID: ProfileKind] = [:]
           for workspace in library.workspaces + library.archivedWorkspaces { profiles[workspace.id] = workspace.persistentProfile }
-          // Marked read only when every workspace with logins of its own has its profile here (Workspaces ticked now
-          // or before): a store left out for want of one can still come over later.
-          let allPlaced = !snapshot.workspaces.contains { $0.separateCookies && !$0.isPrivate && profiles[$0.id] == nil }
           let plan = await Task.detached(priority: .userInitiated) {
             SigmaOSCookieImportPlan.make(containerDataDirectory: data, userID: snapshot.userID, sigmaOSWorkspaces: snapshot.workspaces,
                                          libraryProfiles: profiles)
           }.value
           let sites = await Task.detached(priority: .userInitiated) { SigmaOSImportScanner.signedInSites(in: plan) }.value
           let result = await SigmaOSCookieImporter(engine: engine).run(plan)
-          if result.unreadableStores == 0, allPlaced { await SigmaOSImportService.markLoginsRead(in: database) }
           if !plan.sources.isEmpty, result.unreadableStores == plan.sources.count {
             summary.failures[.cookies] = .unreadable("SigmaOS's logins couldn't be read")
           } else {
@@ -277,7 +272,7 @@ extension ImportSystem {
         for type in merged { summary.failures[type] = .cancelled }
       } else if !merged.isEmpty {
         do {
-          let s = try SigmaOSImportService(library: library, database: database).apply(cloud.snapshot, force: true, parts: parts)
+          let s = try SigmaOSImportService(library: library, database: database).apply(cloud.snapshot, parts: parts)
           // No extensions come with the account's session: places for the ones here, on the workspaces made now.
           if parts.contains(.workspaces) { commands.extensions?.takeSigmaOSPlaces(s.extensions.madeNow) }
           if parts.contains(.workspaces) {

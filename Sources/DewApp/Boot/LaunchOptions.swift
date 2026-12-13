@@ -211,8 +211,8 @@ struct LaunchOptions: Sendable {
   /// and a relaunch of someone's Dew on its default profile with test switches still asks.
   var letsAgentsInUnasked: Bool { TestLaunch.letsAgentsIn(ownProfile: usesOwnProfile) }
 
-  /// "Bring over your SigmaOS data" (Settings › Account's row) is offered: always in someone's own app;
-  /// in a dev copy or test run only with `--sigmaos-offer`, since bringing it over copies the Mac's real SigmaOS
+  /// SigmaOS's data may be offered (the passwords sheet's SigmaOS source, the SigmaOS account check): always in someone's
+  /// own app; in a dev copy or test run only with `--sigmaos-offer`, since bringing it over copies the Mac's real SigmaOS
   /// workspaces, history and logins into the dev profile.
   var offersSigmaOSData: Bool { !isDevOrTestLaunch || sigmaOSOffer }
 

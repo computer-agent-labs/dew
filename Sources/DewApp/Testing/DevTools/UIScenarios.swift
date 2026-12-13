@@ -119,19 +119,6 @@ enum UIScenarios {
   /// `sigmaosfolder`'s stand-in home for SigmaOS's container (a folder of its own in the home folder).
   static let sigmaOSStandInHome = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Dew Scenario", isDirectory: true)
 
-  /// The data-step toasts that sit on screen after "Bring it over" has brought SigmaOS's data across — the state the
-  /// passwords step (Touch ID, its progress and result, or a cancel) then stacks onto. Titles/icons match the real
-  /// toasts: `SigmaOSImportFlow`'s "Imported from SigmaOS", and in Dew's own build the profile one it adds after it
-  /// (posted via `backend.toast` as `.accent`); posted sticky here so one capture catches the whole stack.
-  @MainActor static func postSigmaOSDataToasts(_ app: AppState) {
-    app.isKeyWindow = true  // the toast layer shows only while the window looks key
-    app.toasts.post(Toast(id: "ui.toast.sigmaos.data", title: "Imported from SigmaOS",
-                          text: "9 workspaces, 142 pages, 870 history items and 58 signed-in sites.",
-                          icon: "checkmark.circle.fill", iconColorRole: .success, sticky: true))
-    guard DewExtras.hasPrivateFeatures else { return }
-    app.toasts.post(Toast(id: "ui.toast.sigmaos.profile", title: "Brought over your SigmaOS profile", text: "",
-                          icon: "person.crop.circle.badge.checkmark", iconColorRole: .accent, sticky: true))
-  }
   static var importWindowBefore: (window: NSWindow, frame: NSRect)?
   /// The page `visitname*` / `hindsight*` found the shown tab on, for after.
   static var visitNameTabURL: URL?
@@ -338,7 +325,7 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, certdate, certdatedark, certdateclock, certdateclockdark, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sigmaospwfail, sigmaospwfailmodal, sigmaospwnone, sigmaosbringover, sigmaosimporting, sigmaosimported, sigmaostouchid, sigmaospwprogress, sigmaospwdone, sigmaoscancel, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
+    case main, themed, hover, split, floating, drag, error, certdate, certdatedark, certdateclock, certdateclockdark, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sigmaospwfailmodal, sigmaostouchid, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, anywhereclash, anywhereclashdark, anywhererefused, anywhererefuseddark, find, newpage, dark, confirm, downloads, downloadsstates, downloadsstatesdark, downloadshover, downloadshoverdark, downloadsempty, downloadsemptydark, flaggeddownload, flaggeddownloaddark, quitdownloads, extensions, extensionsdark, extensionsempty, extensionsscroll, extensionswide, extensionsnopm, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia, setupsigmaos, setupprofiles, setupblocker,
@@ -517,15 +504,15 @@ enum UIScenarios {
         let step: (index: Int, count: Int)? = self == .folderguide ? nil : (second ? 2 : 1, 2)
         var prompt = ImportFolderPanel.Prompt(line: "Click **Authorize** to import your \(names)", step: step)
         if self == .sigmaosfolder {
-          // SigmaOS's import (`SigmaOSImportFlow.allowReading`): its container's Data folder, here a stand-in with
-          // SigmaOS's layout under the home folder, so the panel's columns read like a real one (the snapshot host has
-          // no SigmaOS; the reset removes it).
+          // SigmaOS's import (setup's and the import window's, `ImportSystem.authorizeFolders`): its container's Data
+          // folder, here a stand-in with SigmaOS's layout under the home folder, so the panel's columns read like a real
+          // one (the snapshot host has no SigmaOS; the reset removes it).
           let home = UIScenarios.sigmaOSStandInHome
           folder = SigmaOSStoreLocator(homeDirectory: home).containerDataDirectory(bundleID: SigmaOSStoreLocator.releaseBundleID)
           for sub in ["Library/Application Support/SigmaOS", "Documents/DataStores", "Library/Preferences"] {
             try? FileManager.default.createDirectory(at: folder.appendingPathComponent(sub), withIntermediateDirectories: true)
           }
-          prompt = SigmaOSImportFlow.folderPrompt
+          prompt = ImportFolderPanel.Prompt(line: "Click **Authorize** to import from SigmaOS", step: nil)
         }
         Task { @MainActor in _ = await ImportFolderPanel.authorize(folder, prompt: prompt) }
         try? await Task.sleep(for: .milliseconds(1500))
@@ -707,16 +694,6 @@ enum UIScenarios {
                               text: AppServices.saveFailureToast(.diskFull).text, icon: "exclamationmark.triangle.fill",
                               iconColorRole: .failure, sticky: true))
         try? await Task.sleep(for: .milliseconds(600))
-      case .sigmaospwfail:
-        // The failure toast (`SigmaOSPasswordImportFlow.present`, toast path): one plain line, no helper jargon, and
-        // the "Try again" pill that reruns the bring-over (design rule K27). Light.
-        app.isKeyWindow = true  // the toast layer is shown only while the window looks key
-        app.toasts.post(Toast(id: "ui.toast.sigmaospw.fail",
-                              title: SigmaOSPasswordImport.readFailure.title,
-                              text: SigmaOSPasswordImport.readFailure.text,
-                              icon: "exclamationmark.triangle.fill", iconColorRole: .failure, sticky: true,
-                              action: Toast.Action(title: "Try again", plain: true) {}))
-        try? await Task.sleep(for: .milliseconds(600))
       case .sigmaospwfailmodal:
         // The same failure as the import sheet's modal: "Try again" (main action) and "Done". Light.
         app.commandSystem?.env.modals.present(.sensitiveOperation(SensitiveOperation(
@@ -726,68 +703,17 @@ enum UIScenarios {
           buttons: [ModalButton(title: "Try again", style: .mainAction) {},
                     ModalButton(title: "Done", style: .cancelAction) {}])))
         try? await Task.sleep(for: .milliseconds(600))
-      case .sigmaospwnone:
-        // Nothing on this Mac (`SigmaOSPasswordImport.summary(found: 0)`): the calm neutral toast, no iCloud line. Light.
-        app.isKeyWindow = true  // the toast layer is shown only while the window looks key
-        let none = SigmaOSPasswordImport.summary(found: 0, saved: 0, kept: 0, failed: 0)
-        app.toasts.post(Toast(id: "ui.toast.sigmaospw.none", title: none.title, text: none.text,
-                              icon: "key", iconColorRole: .accentAlt, sticky: true))
-        try? await Task.sleep(for: .milliseconds(600))
-      case .sigmaosimporting, .sigmaosimported, .sigmaosbringover, .sigmaospwprogress, .sigmaospwdone, .sigmaoscancel:
-        // The "Bring it over" flow for a new user with SigmaOS installed (`DewBackend.bringOverSigmaOS`), after the
-        // Authorize panel (`sigmaosfolder`): the data import runs, then the profile, then the passwords (Touch ID in
-        // `sigmaostouchid`). The toasts arrive one after another, the newest in front; the stack overlaps its cards, so
-        // one capture reads only the newest. Each scenario here is a moment in that sequence, posting the toasts that
-        // stand at it, so the newest (the one in front, the readable one) is the toast that moment is about — together
-        // the scenarios walk every toast the flow shows. Light.
-        app.preferences.colorScheme = .light
-        app.updatePalette()
-        app.isKeyWindow = true  // the toast layer shows only while the window looks key
-        switch self {
-        case .sigmaosimporting:
-          // Step 2: the data import running (`SigmaOSImportFlow.importCopy`), before any result.
-          app.toasts.post(Toast(id: "sigmaos.import", title: "Importing from SigmaOS…", text: "",
-                                icon: "square.and.arrow.down", iconColorRole: .accent, sticky: true))
-        case .sigmaosimported:
-          // Step 3a: the data import done — its counts (`SigmaOSImportFlow`, the "Imported from SigmaOS" toast).
-          app.toasts.post(Toast(id: "ui.toast.sigmaos.data", title: "Imported from SigmaOS",
-                                text: "9 workspaces, 142 pages, 870 history items and 58 signed-in sites.",
-                                icon: "checkmark.circle.fill", iconColorRole: .success, sticky: true))
-        case .sigmaosbringover:
-          // Step 3b: the profile brought over, right after the data counts (`DewCoreExtras.bringOverSigmaOSProfile`): its
-          // toast arrives on top of the data one, which sits behind it.
-          UIScenarios.postSigmaOSDataToasts(app)
-        case .sigmaospwprogress:
-          // Step 5a: passwords coming over after Touch ID (`SigmaOSPasswordImportFlow`), its toast on top of the data ones.
-          UIScenarios.postSigmaOSDataToasts(app)
-          app.toasts.post(Toast(id: "ui.toast.sigmaos.passwords", title: "Bringing over your SigmaOS passwords…", text: "",
-                                icon: "key.fill", iconColorRole: .accent, sticky: true))
-        case .sigmaospwdone:
-          // Step 5b: the saved-passwords summary (`SigmaOSPasswordImport.summary`), the last toast, on top of the data ones.
-          UIScenarios.postSigmaOSDataToasts(app)
-          let brought = SigmaOSPasswordImport.summary(found: 36, saved: 24, kept: 12, failed: 0)
-          app.toasts.post(Toast(id: "ui.toast.sigmaos.passwords", title: brought.title, text: brought.text,
-                                icon: "checkmark.circle.fill", iconColorRole: .success, sticky: true))
-        case .sigmaoscancel:
-          // Step 6: Cancel on Touch ID (`PasswordsSystem.authenticate`) — the data toasts stay, no passwords come over.
-          UIScenarios.postSigmaOSDataToasts(app)
-          app.toasts.post(Toast(id: "ui.toast.sigmaos.cancel", title: "Authentication canceled", text: "",
-                                icon: "touchid", iconColorRole: .failure, sticky: true))
-        default: break
-        }
-        try? await Task.sleep(for: .milliseconds(700))
       case .sigmaostouchid:
-        // Step 4: the real macOS authentication sheet before passwords come over — Touch ID on a Mac that has it, the
+        // The real macOS authentication sheet before passwords come over — Touch ID on a Mac that has it, the
         // password sheet on one that doesn't (the capture host has none, so it shows the password version). Drives the
         // real `LAContext` with the shipping reason (`SigmaOSPasswordImportFlow.passwordAuthReason`) so macOS draws its
         // own sheet; never the helper or the keychain. Needs a foreground run with screen capture
         // (`--e2e-screen-capture`): the sheet is a system (SecurityAgent) window, so `<name>-screen.png` has it and
-        // `<name>.png` is Dew (the data toasts) behind it; `<name>-window.txt` is the sheet's window number, for an
+        // `<name>.png` is Dew behind it; `<name>-window.txt` is the sheet's window number, for an
         // outside `screencapture -l`. Cancelled after the capture (`context.invalidate()`) so the run can quit.
         app.preferences.colorScheme = .light
         app.updatePalette()
         app.isKeyWindow = true
-        UIScenarios.postSigmaOSDataToasts(app)
         try? await Task.sleep(for: .milliseconds(400))
         let authContext = LAContext()
         Task { _ = try? await authContext.evaluatePolicy(.deviceOwnerAuthentication,
@@ -2857,8 +2783,7 @@ enum UIScenarios {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
-      case .sigmaospwfail, .sigmaospwfailmodal, .sigmaospwnone, .sigmaosbringover,
-           .sigmaosimporting, .sigmaosimported, .sigmaostouchid, .sigmaospwprogress, .sigmaospwdone, .sigmaoscancel:
+      case .sigmaospwfailmodal, .sigmaostouchid:
         // Clear the summary toasts and dismiss any modal so neither leaks into the next scene's capture.
         app.toasts.clearAll()
         app.toasts.isHovered = false
@@ -2866,8 +2791,7 @@ enum UIScenarios {
         app.backend?.sigmaOSPasswordCount = nil
         // The light scenarios restore the default dark palette so a later scene isn't captured light.
         switch self {
-        case .sigmaosbringover, .sigmaosimporting, .sigmaosimported, .sigmaostouchid,
-             .sigmaospwprogress, .sigmaospwdone, .sigmaoscancel:
+        case .sigmaostouchid:
           app.preferences.colorScheme = .magic
           app.updatePalette()
         default: break

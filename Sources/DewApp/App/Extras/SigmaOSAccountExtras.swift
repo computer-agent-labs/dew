@@ -5,14 +5,10 @@ extension AppExtras {
   static var sigmaOSAccount: (any SigmaOSAccountExtras)? { object as? any SigmaOSAccountExtras }
 }
 
-/// Setup's "SigmaOS account" source (`ImportBrowser.sigmaOSAccount`) and the account's half of "Bring it over"
-/// (`DewCoreExtras.bringOverSigmaOSProfile`), which Dew's own build adds. Without them (nil) setup never lists the
-/// source, and "Bring it over" brings SigmaOS's data on this Mac only.
+/// Setup's "SigmaOS account" source (`ImportBrowser.sigmaOSAccount`), which Dew's own build adds. Without it (nil) setup
+/// never lists the source.
 @MainActor
 protocol SigmaOSAccountExtras: AnyObject {
-  /// A profile's backend is being wired (`AppDelegate.installBackend`). `automated`: a test run, which never reads the
-  /// installed SigmaOS.
-  func backendInstalled(_ backend: DewBackend, automated: Bool)
   /// The importer was made: the source setup's import step lists (`ImportSystem.sigmaOSAccount`).
   func importerMade(_ importer: ImportSystem, app: AppState)
   /// The account was refreshed: just signed in, or a check-in.

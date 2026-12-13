@@ -234,7 +234,6 @@ public enum SettingsSearch {
     SettingsSearchEntry(anchor: "preferences.find.sign-in", label: "Sign in to Dew", tab: .account,
                         subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.",
                         keywords: "login account"),
-    SettingsSearchEntry(anchor: "preferences.find.import-sigmaos", label: "Bring over your SigmaOS data", tab: .account, keywords: "import"),
     SettingsSearchEntry(anchor: "preferences.find.restore-version", label: "Restore a previous version", tab: .account,
                         subtitle: "Your sidebar and Shelves, up to 7 days back.", keywords: "version history undo backup rewind"),
     // Plan & usage: only while billing is on for the account (`shownNow`).
@@ -328,15 +327,13 @@ public enum SettingsSearch {
   }
 
   /// Whether the page shows `entry`'s row now, for a row only some states show: Sign in to Dew while signed out, Reset
-  /// account, Delete account and Restore a previous version while signed in, Bring over your SigmaOS data while signed
-  /// in with some to bring.
+  /// account, Delete account and Restore a previous version while signed in.
   /// The rest always show (or show their switch).
   public static func shownNow(_ entry: SettingsSearchEntry, env: CommandEnvironment) -> Bool {
     let signedIn = env.backend.map { $0.account.isSignedIn && $0.account.profile != nil } ?? false
     switch entry.anchor {
     case "preferences.find.sign-in": return !signedIn
     case "preferences.find.reset-account", "preferences.find.delete-account", "preferences.find.restore-version": return signedIn
-    case "preferences.find.import-sigmaos": return signedIn && env.backend.map(SigmaOSOffer.hasSomethingToBringOver) == true
     case "preferences.find.reset-buttons": return !env.context.buttonLayout.placesAreStandard
     case "preferences.find.reset-icons": return !env.context.buttonLayout.icons.isEmpty
     case "preferences.find.buy-credits", "preferences.find.auto-top-up", "preferences.find.manage-billing":

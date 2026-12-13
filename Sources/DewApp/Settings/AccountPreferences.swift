@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 import UniformTypeIdentifiers
 
-/// Settings › Account (`AccountPreferencesView`, in AppKit): signed in, who you are with "Log out" on the same row, "Bring
-/// over your SigmaOS data" while there is some, the check-in's last error with "Retry"; signed out, "Sign in to Dew".
+/// Settings › Account (`AccountPreferencesView`, in AppKit): signed in, who you are with "Log out" on the same row, the
+/// check-in's last error with "Retry"; signed out, "Sign in to Dew".
 /// Then Sync (`SyncSettingsGroups`): the auto-sync tiles and, signed in, when this Mac last synced with "Sync now" and
 /// "Restore a previous version" (`VersionHistorySettings`); last,
 /// signed in, "Delete account" (`DELETE /v1/me`, after a confirmation).
@@ -77,19 +77,6 @@ enum AccountPreferences {
     var groups = [Settings.Group(title: nil, footer: nil, rows: [
       Settings.Row(title: profile.name, custom: { _ in (profileRow, 60) }),
     ])]
-    if SigmaOSOffer.hasSomethingToBringOver(backend) {
-      groups.append(Settings.Group(title: nil, footer: nil, rows: [
-        // The subtitle names saved passwords only when the helper has already counted some on this Mac (warmed by
-        // the import sheet); until then it under-promises rather than name passwords that might not be here.
-        // "Bring over" itself counts fresh at the moment it runs, so it brings whatever is actually there even when this
-        // warm count is a stale 0 (e.g. iCloud Keychain was still syncing when the warm count ran).
-        Settings.Row(title: "Bring over your SigmaOS data",
-                         subtitle: SigmaOSOffer.message(hasPasswords: (backend.sigmaOSPasswordCount ?? 0) > 0),
-                         control: .button(title: "Bring over", prominent: false, id: "account.importSigmaOS") {
-                           Task { await backend.bringOverSigmaOS() }
-                         }, controlFrameID: "account.importSigmaOS"),
-      ]))
-    }
     // Only after an error, so an hourly check-in doesn't resize the tab; a retry shows its progress in the same row.
     if account.lastError != nil {
       let title = account.isCheckingIn ? "Checking your account…" : "Couldn't check your account"

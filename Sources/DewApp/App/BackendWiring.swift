@@ -186,19 +186,8 @@ extension AppDelegate {
     backend.reports.onNotice = { [weak backend] report in
       backend?.toast?(ReportsStore.noticeTitle(report, currentBuild: AppVersion.build()), "Open it in Help › Your reports.", "tray.full.fill", false)
     }
-    // Automated runs never look at the installed SigmaOS (tests say whether it's there).
-    if Self.isAutomatedRun { backend.sigmaOSInstalled = { false } }
-    AppExtras.sigmaOSAccount?.backendInstalled(backend, automated: Self.isAutomatedRun)
     // Dev copies and test runs don't offer it: it would copy the Mac's real SigmaOS data into their profile.
     backend.offersSigmaOSData = options.offersSigmaOSData
-    backend.sigmaOSDataImported = { [weak app] in app?.hasImportedSigmaOSData ?? false }
-    backend.sigmaOSLoginsImported = { [weak app] in app?.hasImportedSigmaOSLogins ?? false }
-    backend.importSigmaOSData = { [weak app] in if let app { await SigmaOSImportFlow.importData(app: app) } }
-    backend.allowReadingSigmaOS = { [weak app] in
-      guard let app else { return false }
-      return await SigmaOSImportFlow.allowReadingForBringOver(app: app)
-    }
-    backend.importSigmaOSPasswords = { [weak app] in if let app { await SigmaOSPasswordImportFlow.bringOverIfNeeded(app: app) } }
     var askedForName = false
     backend.account.onMissingName = { [weak env] in
       guard !askedForName, let env, env.modals.modal == nil else { return }

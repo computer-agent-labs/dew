@@ -140,17 +140,6 @@ final class DewMagicLinkTests: XCTestCase {
   }
 }
 
-final class SigmaOSAppTests: XCTestCase {
-  func testInstalledWhenItsContainerIsThere() throws {
-    let home = FileManager.default.temporaryDirectory.appendingPathComponent("sigmaos-home-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: home) }
-    let url = SigmaOSApp.preferencesURL(bundleID: "com.sigmaos.sigmaos.macos", home: home)
-    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    XCTAssertTrue(SigmaOSApp.isInstalled(home: home), "its container is there")
-    XCTAssertFalse(SigmaOSApp.isInstalled(home: home.appendingPathComponent("nobody")))
-  }
-}
-
 final class DewTokenStoreTests: XCTestCase {
   func testFileStoreRoundTripAndPermissions() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("tok-\(UUID().uuidString)/dew-account.token")
