@@ -7,7 +7,9 @@ import AppKit
 /// as the window server has it (`CGWindowListCreateImage`, like `E2EScreenSampler`: no Screen Recording permission for
 /// our own windows, and nothing of other apps or the desktop) at `fps`, and `finish` writes the frames, with a dot where
 /// the posted pointer was (posted events don't move the real cursor, and a window capture has none), for ffmpeg to make
-/// a video of.
+/// a video of. Its films are window captures throughout: while the window changes size, a capture can pair the window's
+/// new content with its old frame, a jump the screen never showed (`E2EWindowFilm`, in front with screen capture, films
+/// what the screen showed).
 /// Off unless asked for: `DEW_E2E_RECORD_VIDEO=1` in the app's environment (`DEW_E2E_APP_ENV` for `run-e2e.sh`).
 final class E2EVideoRecorder: @unchecked Sendable {
   static var isRequested: Bool { ProcessInfo.processInfo.environment["DEW_E2E_RECORD_VIDEO"] == "1" }

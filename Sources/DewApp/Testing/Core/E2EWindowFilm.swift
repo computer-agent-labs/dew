@@ -9,11 +9,16 @@ import ScreenCaptureKit
 /// before/after film of a flow that runs a minute or more, written to disk frame by frame as a JPEG, so memory stays
 /// flat. How it films, which `marks.txt` says (its first line, and another if the screen recording couldn't start):
 /// - A screen recording (ScreenCaptureKit) of the window's part of the display, with this process's windows only, at
-///   up to 60 frames a second, at the screen's resolution: what the screen showed, each frame it changed. Only in a
-///   run in front (not background mode), not `alone`, when the run may capture the screen
+///   up to 60 frames a second, at the screen's resolution: what the screen showed, as ScreenCaptureKit hands it over.
+///   That can be fewer frames than the screen drew, with nothing to say so (on a test Mac's screen, at times about half),
+///   so a gap in a film is the app's only when its frame pacing (`E2EFrameTimer`) shows it too. The recording's queue
+///   only copies a frame; three others draw the input on it and write it. A frame that comes more than 8/60 s after the
+///   screen showed it, or finds 12 frames still being written (and is dropped), marks `film: behind, frames may be
+///   missing` until `film: caught up`: those gaps are the film's own.
+///   Only in a run in front (not background mode), not `alone`, when the run may capture the screen
 ///   (`E2ECapture.screenCaptureAllowed`: `--e2e-screen-capture` and the Screen Recording grant, checked without
 ///   asking). Window captures fill the moment before its first frame, and the whole film when the recording can't
-///   start.
+///   start. The recording stops at the film's `seconds` even without `finish` (a test that failed before it).
 /// - Otherwise window captures (`CGWindowListCreateImage`, as `E2EVideoRecorder`; no Screen Recording permission for
 ///   our own windows) from a background thread, at `fps`: the window and the windows above it at the screen's
 ///   resolution, or in background mode and with `alone` the window by itself at its backing scale (a background run's
@@ -52,7 +57,28 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
   private var recording = false
   private var frameCount = 0
   private var stream: SCStream?
+  /// The recording takes no more frames: stopped at the film's longest, by `finish`, or given up on as it started.
+  private var streamEnded = false
+  /// Recorded frames copied and not yet written, frames whose write failed (left out of the list), and whether the film
+  /// is behind (a frame came late or was dropped) with how many it dropped since.
+  private var pending = 0
+  private var missing = Set<Int>()
+  private var behind = false
+  private var droppedBehind = 0
   private let streamQueue = DispatchQueue(label: "e2e.window-film.stream", qos: .userInteractive)
+  /// Draws the input on recorded frames and writes them, three at a time: one JPEG of a Retina window takes about as long
+  /// as a frame at 60 a second, and its input drawn over it as long again.
+  private let encoder: OperationQueue = {
+    let queue = OperationQueue()
+    queue.name = "e2e.window-film.encode"
+    queue.maxConcurrentOperationCount = 3
+    queue.qualityOfService = .userInitiated
+    return queue
+  }()
+  /// Recorded frames waiting to be written at most (a Retina window's frame is about 20 MB copied), and how late a frame
+  /// may come before the film counts as behind.
+  private static let pendingLimit = 12
+  private static let lateLimit: TimeInterval = 8.0 / 60
   private let finished = DispatchSemaphore(value: 0)
   private let directory: URL
   private let start: TimeInterval
@@ -98,7 +124,7 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
                                  : Self.createImage?(region, 1 << 1 | 1 << 3, windowID, 1 << 0))?.takeRetainedValue(),
            let jpeg = NSBitmapImageRep(cgImage: self.withInput(captured, at: ProcessInfo.processInfo.systemUptime))
              .representation(using: .jpeg, properties: [.compressionFactor: 0.8]) {
-          save(jpeg, at: ProcessInfo.processInfo.systemUptime, recorded: false)
+          save(jpeg, at: ProcessInfo.processInfo.systemUptime)
         }
         next += 1 / fps
         let wait = next - ProcessInfo.processInfo.systemUptime
@@ -113,14 +139,13 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
   private var isStopped: Bool { lock.withLock { stopped } }
   private var isRecording: Bool { lock.withLock { recording } }
 
-  /// Writes a frame as the film's next, unless the film has stopped, or the screen recording has taken over from the
-  /// window captures (`recorded`: it's the recording's).
-  private func save(_ jpeg: Data, at time: TimeInterval, recorded: Bool) {
+  /// Writes a window capture as the film's next frame, unless the film has stopped or the screen recording has taken
+  /// over.
+  private func save(_ jpeg: Data, at time: TimeInterval) {
     lock.withLock {
-      guard !stopped, recorded || !recording else { return }
+      guard !stopped, !recording else { return }
       guard (try? jpeg.write(to: directory.appendingPathComponent(String(format: "frame-%05d.jpg", frameCount)))) != nil else { return }
       frameCount += 1
-      // A recorded frame's time is when the screen showed it, which can be a moment before the last window capture.
       times.append(max(time, times.last ?? time))
     }
   }
@@ -159,49 +184,122 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
         return
       }
       guard lock.withLock({ () -> Bool in
-        guard !stopped else { return false }
+        guard !stopped, !streamEnded else { return false }
         self.stream = stream
         return true
       }) else { return }
-      let started = await withTimeout(5) { try await stream.startCapture() }
+      let started = await withTimeout(5) { [self] in
+        try await stream.startCapture()
+        // Started after the film had finished, or after the wait below gave up on it (whose stop came too early for it):
+        // stopped here.
+        if lock.withLock({ stopped || streamEnded }) { try? await stream.stopCapture() }
+      }
       if case .finished = started {
-        // Started after the film had finished (whose stop came too early for it): stopped here.
-        if isStopped { try? await stream.stopCapture() }
+        // At the film's longest the recording stops, even if `finish` never comes (a test that failed before it).
+        let left = max(0, start + seconds - ProcessInfo.processInfo.systemUptime)
+        streamQueue.asyncAfter(deadline: .now() + left) { [weak self] in
+          self?.endRecording("film: the screen recording stopped at the film's longest, \(Int(self?.seconds ?? 0)) s")
+        }
         return
       }
-      lock.withLock { self.stream = nil }
+      lock.withLock { self.stream = nil; streamEnded = true }
       try? stream.removeStreamOutput(self, type: .screen)
       Task { try? await stream.stopCapture() }
       mark("film: no screen recording (its start \(started.isTimeout ? "timed out" : "failed")); window captures throughout")
     }
   }
 
+  /// Stops the recording now, once, without waiting for ScreenCaptureKit to answer: no frame is taken after this.
+  private func endRecording(_ why: String) {
+    let ending = lock.withLock { () -> (first: Bool, stream: SCStream?) in
+      guard !streamEnded else { return (false, nil) }
+      streamEnded = true
+      defer { self.stream = nil }
+      return (!stopped, self.stream)
+    }
+    guard ending.first else { return }
+    mark(why)
+    guard let stream = ending.stream else { return }
+    Task { [self] in
+      try? stream.removeStreamOutput(self, type: .screen)
+      try? await stream.stopCapture()
+    }
+  }
+
+  /// A recorded frame: copied here, written by `encoder`, so this queue keeps up with the screen. A frame that comes
+  /// late, or that finds `pendingLimit` frames still being written (dropped), marks the film behind.
   func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
     guard type == .screen, sampleBuffer.isValid,
           let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
           let info = attachments.first, let raw = info[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
-          let buffer = sampleBuffer.imageBuffer, let image = Self.image(buffer) else { return }
+          let buffer = sampleBuffer.imageBuffer else { return }
     // When the screen showed it, on `systemUptime`'s clock (the host's).
     let time = CMTimeGetSeconds(sampleBuffer.presentationTimeStamp)
-    guard time - start < seconds, let jpeg = NSBitmapImageRep(cgImage: withInput(image, at: time))
-      .representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { return }
-    let first = lock.withLock { () -> Bool in
-      defer { recording = true }
-      return !recording && !stopped
+    guard time - start < seconds else {
+      endRecording("film: the screen recording stopped at the film's longest, \(Int(seconds)) s")
+      return
     }
-    if first { mark("film: screen recording (ScreenCaptureKit, up to 60 frames a second) from here") }
-    save(jpeg, at: time, recorded: true)
+    let lateBy = ProcessInfo.processInfo.systemUptime - time
+    guard let image = Self.copiedImage(buffer) else { return }
+    let (take, first, fellBehind, caughtUp) = lock.withLock { () -> (FilmTake, Bool, Bool, Int?) in
+      guard !stopped, !streamEnded else { return (.none, false, false, nil) }
+      let first = !recording
+      recording = true
+      let dropping = pending >= Self.pendingLimit
+      var fellBehind = false, caughtUp: Int?
+      if dropping || lateBy > Self.lateLimit {
+        fellBehind = !behind
+        behind = true
+      } else if behind, pending < Self.pendingLimit / 2 {
+        behind = false
+        caughtUp = droppedBehind
+        droppedBehind = 0
+      }
+      if dropping {
+        droppedBehind += 1
+        return (.dropped, first, fellBehind, caughtUp)
+      }
+      let index = frameCount
+      frameCount += 1
+      // A recorded frame's time is when the screen showed it, which can be a moment before the last window capture.
+      times.append(max(time, times.last ?? time))
+      pending += 1
+      return (.frame(index), first, fellBehind, caughtUp)
+    }
+    if first { mark("film: screen recording (ScreenCaptureKit, up to 60 frames a second) from here", at: time) }
+    if fellBehind {
+      let why = if case .dropped = take { "dropped: \(Self.pendingLimit) still being written" }
+        else { String(format: "%.0f ms after the screen showed it", lateBy * 1000) }
+      mark("film: behind, frames may be missing (a frame \(why))", at: time)
+    }
+    if let caughtUp { mark("film: caught up (\(caughtUp) frame\(caughtUp == 1 ? "" : "s") dropped while behind)", at: time) }
+    guard case .frame(let index) = take else { return }
+    encoder.addOperation { [self] in
+      let written = autoreleasepool { () -> Bool in
+        guard let jpeg = NSBitmapImageRep(cgImage: withInput(image, at: time))
+          .representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { return false }
+        return (try? jpeg.write(to: directory.appendingPathComponent(String(format: "frame-%05d.jpg", index)))) != nil
+      }
+      lock.withLock {
+        pending -= 1
+        if !written { missing.insert(index) }
+      }
+    }
   }
 
-  private static func image(_ buffer: CVPixelBuffer) -> CGImage? {
+  /// The frame's pixels, copied: the recording reuses its buffers once the handler returns, and the frame is written
+  /// later.
+  private static func copiedImage(_ buffer: CVPixelBuffer) -> CGImage? {
     CVPixelBufferLockBaseAddress(buffer, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+    let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+    let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
     guard let base = CVPixelBufferGetBaseAddress(buffer), let space = CGColorSpace(name: CGColorSpace.sRGB),
-          let context = CGContext(data: base, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer),
-                                  bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-    else { return nil }
-    return context.makeImage()
+          let provider = CGDataProvider(data: Data(bytes: base, count: bytesPerRow * height) as CFData) else { return nil }
+    return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
+                   space: space,
+                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
   }
 
   /// A click now at `point` (the window's coordinates, from its bottom left).
@@ -268,7 +366,10 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
 
   /// Something happened now (a press, a card on screen): written to `marks.txt` with its time in the film.
   func mark(_ what: String) {
-    let time = ProcessInfo.processInfo.systemUptime
+    mark(what, at: ProcessInfo.processInfo.systemUptime)
+  }
+
+  private func mark(_ what: String, at time: TimeInterval) {
     lock.withLock { marks.append((time, what)) }
   }
 
@@ -286,26 +387,40 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     }
     // The recording takes no frame once stopped; its stop is left after a few seconds if ScreenCaptureKit doesn't answer
     // (as on a host), and a frame being written as it stopped is waited for.
-    if let stream = lock.withLock({ self.stream }) {
+    let stream = lock.withLock { () -> SCStream? in
+      streamEnded = true
+      defer { self.stream = nil }
+      return self.stream
+    }
+    if let stream {
       try? stream.removeStreamOutput(self, type: .screen)
       _ = await withTimeout(3) { try await stream.stopCapture() }
-      await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in streamQueue.async { c.resume() } }
     }
-    let (times, marks) = lock.withLock { (self.times, self.marks) }
-    guard !times.isEmpty else { return 0 }
+    // A frame being copied as it stopped, then every recorded frame still being written.
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in streamQueue.async { c.resume() } }
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+      DispatchQueue.global().async { self.encoder.waitUntilAllOperationsAreFinished(); c.resume() }
+    }
+    let (all, missing, marks) = lock.withLock { (self.times, self.missing, self.marks) }
+    // A frame whose write failed is left out: the one before it lasts until the next.
+    let frames = all.enumerated().filter { !missing.contains($0.offset) }
+    guard let last = frames.last else { return 0 }
     var list = "ffconcat version 1.0\n"
-    for (i, time) in times.enumerated() {
+    for (n, frame) in frames.enumerated() {
       // The last frame lasts until the film stopped: a recording takes a frame only when the screen changes.
-      let next = i + 1 < times.count ? times[i + 1] : max(end, time + 1 / 60)
-      list += String(format: "file frame-%05d.jpg\noption framerate 600\nduration %.4f\n", i, max(0.001, next - time))
+      let next = n + 1 < frames.count ? frames[n + 1].element : max(end, frame.element + 1 / 60)
+      list += String(format: "file frame-%05d.jpg\noption framerate 600\nduration %.4f\n", frame.offset, max(0.001, next - frame.element))
     }
-    list += String(format: "file frame-%05d.jpg\noption framerate 600\n", times.count - 1)
+    list += String(format: "file frame-%05d.jpg\noption framerate 600\n", last.offset)
     try list.write(to: directory.appendingPathComponent("frames.ffconcat"), atomically: true, encoding: .utf8)
     let text = marks.map { String(format: "%7.2f  %@", $0.0 - start, $0.1) }.joined(separator: "\n") + "\n"
     try text.write(to: directory.appendingPathComponent("marks.txt"), atomically: true, encoding: .utf8)
-    return times.count
+    return frames.count
   }
 }
+
+/// What became of a recorded frame: kept as the film's frame `n`, dropped (the film behind), or neither (stopped).
+private enum FilmTake { case none, dropped, frame(Int) }
 
 /// ScreenCaptureKit's list, handed out of a bounded wait (`withTimeout`).
 private final class FilmListedContent: @unchecked Sendable { var content: SCShareableContent? }
