@@ -65,7 +65,7 @@ static double TopSampleReuseForSeconds() {
 }
 // A top that can (images, video, canvas, animations): verified this often while the page is shown at its top.
 static constexpr double kTopSampleDynamicRefresh = 5;
-// Measurement only: DEW_ENGINE_NO_TOP_SAMPLE=1 takes no top-colour captures.
+// Measurement only: DEW_ENGINE_NO_TOP_SAMPLE=1 takes no top-color captures.
 static const bool kNoTopSample = getenv("DEW_ENGINE_NO_TOP_SAMPLE") != nullptr;
 // Kill switch (patch 0037): DEW_ENGINE_NO_NATIVE_TOP_COPY=1 forces full-viewport CDP Page.captureScreenshot instead
 // of Viz's 4-DIP CopyFromSurface top-strip copy.
@@ -1366,7 +1366,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   NSUInteger _topSampleGeometryDiscards;
   NSUInteger _topSampleScrollDiscards;
   double _topStripAnalysisMicros;  // off-main decode + analysis, cumulative
-  // The page's last picture (a small JPEG made off the main thread from the top-colour captures) and its address: kept
+  // The page's last picture (a small JPEG made off the main thread from the top-color captures) and its address: kept
   // after a crash, shown behind the crash card's frost (`lastPictureData`).
   NSData* _lastPictureData;
   NSURL* _lastPictureURL;
@@ -3363,7 +3363,7 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
       [browser.delegate browserPageWidthFitMotionEnded:browser];
     }
     if (browser->_topSampleWanted) {
-      [browser pumpTopSample];  // a top-colour capture held through the slide
+      [browser pumpTopSample];  // a top-color capture held through the slide
     } else {
       [browser pumpThumbnailIfNeeded];
     }
@@ -6405,7 +6405,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   }
 }
 
-// MARK: Main content (additive: none of this touches isLoading, progress, the error or the top-colour sampling)
+// MARK: Main content (additive: none of this touches isLoading, progress, the error or the top-color sampling)
 
 /// Ends a pending main-frame navigation; returns DewStateFieldContent if there was one.
 - (DewStateFields)endPendingNavigation {
@@ -9701,7 +9701,7 @@ static BOOL IsStatelessDevToolsMethod(NSString* method) {
                      }
                      id value = r[@"value"];
                      if (!value) {
-                       // Non-serialisable (DOM node, function...): report its description as a JSON string.
+                       // Non-serializable (DOM node, function...): report its description as a JSON string.
                        NSString* desc = r[@"description"] ?: type ?: @"";
                        NSData* enc = [NSJSONSerialization dataWithJSONObject:@[ desc ] options:0 error:nil];
                        NSString* arr = [[NSString alloc] initWithData:enc encoding:NSUTF8StringEncoding];

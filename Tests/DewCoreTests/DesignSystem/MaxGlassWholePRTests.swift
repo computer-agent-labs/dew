@@ -84,11 +84,11 @@ final class MaxGlassWholePRTests: XCTestCase {
     return CGSize(width: columns.count, height: rows.count)
   }
 
-  func testACentredPictureIsLaidOutAtItsOwnScreensScale() throws {
+  func testACenteredPictureIsLaidOutAtItsOwnScreensScale() throws {
     // A 200×100 px picture, centered on a 400×200 pt screen laid out at 0.5 px a point (a 200×100 px canvas).
     let picture = try solidImage(width: 200, height: 100)
     func laid(scale: CGFloat) throws -> CGSize {
-      let canvas = MaxGlassWallpaper.Canvas(what: .colour(CGColor(gray: 0, alpha: 1)), size: CGSize(width: 400, height: 200),
+      let canvas = MaxGlassWallpaper.Canvas(what: .color(CGColor(gray: 0, alpha: 1)), size: CGSize(width: 400, height: 200),
                                             space: srgb, scaling: .scaleNone, backingScale: scale)
       return try redSize(try XCTUnwrap(MaxGlassWallpaper.layOut(picture, canvas: canvas)))
     }
@@ -100,14 +100,14 @@ final class MaxGlassWholePRTests: XCTestCase {
       XCTAssertEqual(size.height, expected.height, accuracy: 1, "scale \(scale)")
     }
     // A canvas made for a screen takes that screen's scale, and the cache tells the two apart.
-    let source = MaxGlassDesktop.Source.colour(red: 1, green: 0, blue: 0)
+    let source = MaxGlassDesktop.Source.color(red: 1, green: 0, blue: 0)
     for scale: CGFloat in [1, 2] {
       let canvas = try XCTUnwrap(MaxGlassWallpaper.Canvas(source, size: CGSize(width: 400, height: 200), backingScale: scale,
                                                           placement: .fill, space: srgb))
       XCTAssertEqual(canvas.backingScale, scale)
     }
     func base(_ scale: CGFloat) -> MaxGlassWallpaper.Base {
-      MaxGlassWallpaper.Base(screen: 1, source: "centre", file: nil, size: CGSize(width: 400, height: 200), scale: scale,
+      MaxGlassWallpaper.Base(screen: 1, source: "center", file: nil, size: CGSize(width: 400, height: 200), scale: scale,
                              space: "sRGB")
     }
     XCTAssertNotEqual(base(1), base(2))

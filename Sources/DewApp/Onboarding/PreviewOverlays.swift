@@ -412,7 +412,7 @@ final class PreviewDock: NSView {
   /// Over Dew's tile, for E2E (`setup.preview.dockIcon`), never hit.
   private let iconProbe = PreviewFlipped()
   /// Its neighbors, by bundle id.
-  private static let neighbours = ["com.apple.finder", "com.apple.mail", "com.apple.MobileSMS", "com.apple.iCal", "com.apple.Notes"]
+  private static let neighbors = ["com.apple.finder", "com.apple.mail", "com.apple.MobileSMS", "com.apple.iCal", "com.apple.Notes"]
   private static let tile: CGFloat = 76
   private static let gap: CGFloat = 2
 
@@ -436,7 +436,7 @@ final class PreviewDock: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let choice = AppIconController.Choice(rawValue: icon) ?? .dew
-    let apps = Self.neighbours.compactMap { SetupAppIcon.image(at: NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)) }
+    let apps = Self.neighbors.compactMap { SetupAppIcon.image(at: NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)) }
     let tile = Self.tile, gap = Self.gap
     // The tiles, then the divider (1 pt, 8 pt either side) and Dew's.
     let tilesWidth = CGFloat(apps.count) * (tile + gap) + 8 + 1 + 8 + gap + tile

@@ -13,12 +13,12 @@ extension DewCommands {
   static var profile: (url: URL, isOwn: Bool) = (DewWire.defaultProfile(bundleIdentifier: Bundle.main.bundleIdentifier), true)
 
   static func thisDew() -> DewConnect.Dew {
-    let catalogue = catalogue()
+    let catalog = catalog()
     let app = Bundle.main.bundleURL
     return DewConnect.Dew(tool: DewInstaller.tool(inApp: app), app: app, profile: profile.isOwn ? nil : profile.url,
                           isProduction: Bundle.main.bundleIdentifier == DewWire.productionBundleIdentifier,
-                          skill: DewAgentGuide.skillCopy(in: profile.url), skillText: DewAgentGuide.skill(catalogue),
-                          toolCount: catalogue.commands.filter(\.isTool).count)
+                          skill: DewAgentGuide.skillCopy(in: profile.url), skillText: DewAgentGuide.skill(catalog),
+                          toolCount: catalog.commands.filter(\.isTool).count)
   }
 
   /// The skill's one copy, which `dew connect` links agents to: rewritten at each launch, so it's this Dew's. Then the

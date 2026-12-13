@@ -27,17 +27,17 @@ import Observation
 /// - `--dew-glass-fill=<α>` or `=<dark>,<light>`: how much of the theme's frame color fills the frame's glass, for every
 ///   style alike (Apple's, live and desktop picture), in place of Dew's 85 % dark / 65 % light (`Palette.glassFillOpacity`),
 ///   so a compare is glass against glass at one fill. Incognito keeps its Ink fill.
-/// - `--dew-glass-colour=c3|c2|c1|old`: the color constants the glass starts with (`MaxGlassColour.Constants`;
-///   default `c3` (`c2` plus the desktop picture's two blurs); `old` also by `--dew-glass-test=oldcolour`). ⌃⌥⌘C
-///   cycles them while Dew runs (`MaxGlassColourSet`), so they can be compared by eye in one copy.
+/// - `--dew-glass-color=c3|c2|c1|old`: the color constants the glass starts with (`MaxGlassColor.Constants`;
+///   default `c3` (`c2` plus the desktop picture's two blurs); `old` also by `--dew-glass-test=oldcolor`). ⌃⌥⌘C
+///   cycles them while Dew runs (`MaxGlassColorSet`), so they can be compared by eye in one copy.
 /// Each is also read from the environment (`DEW_GLASS=system`, `DEW_GLASS_SCALE`, `DEW_GLASS_FILTER`, `DEW_GLASS_BACKDROP`,
-/// `DEW_GLASS_FILL`, `DEW_GLASS_COLOUR`; `open --env`), as the measuring rig sets its switches; a launch argument wins over
+/// `DEW_GLASS_FILL`, `DEW_GLASS_COLOR`; `open --env`), as the measuring rig sets its switches; a launch argument wins over
 /// the environment.
 ///
 /// Lab and product: every switch above, the keys, toasts, strict and proof are the lab's,
 /// compiled only with `DEW_MAX_GLASS_LAB` (`GLASS=lab`). The product (plain `make build`) reads no argument or
 /// environment variable here: our glass, the desktop picture, color set c3, all fixed. Lab-only too: ⌃⌥⌘G /
-/// ⌃⌥⌘C's `MaxGlassBackdrop.next()` and `MaxGlassColourSet.next(window:)`, `MaxGlassCloseTrace`, the toast and `MaxGlassCensus`'s start. Still compiled into
+/// ⌃⌥⌘C's `MaxGlassBackdrop.next()` and `MaxGlassColorSet.next(window:)`, `MaxGlassCloseTrace`, the toast and `MaxGlassCensus`'s start. Still compiled into
 /// the product, but unreachable there (each reads a switch that is off or empty): `MaxGlass.tests`' readers, `proofFile`'s
 /// writer and `MaxGlassWallpaper.voids` (pure, kept for its tests). The product logs the kind of desktop only, never a
 /// picture's path (`MaxGlassDesktop.Source.logged`). Debug builds of both (never Release) also have the E2E's
@@ -102,9 +102,8 @@ public enum MaxGlass {
   public static let fill: Fill? = fillAsked.flatMap(Fill.parse)
   private static let fillAsked: String? = value("--dew-glass-fill=")
 
-  /// `--dew-glass-colour=` (`DEW_GLASS_COLOUR`), as given (`MaxGlassColour.launchConstants` reads it).
-  // lint: spelling-ok the launch flag scripts pass
-  static let colourAsked: String? = value("--dew-glass-colour=")
+  /// `--dew-glass-color=` (`DEW_GLASS_COLOR`), as given (`MaxGlassColor.launchConstants` reads it).
+  static let colorAsked: String? = value("--dew-glass-color=")
 
   #if DEW_MAX_GLASS_LAB
   /// The lab's AppKit blur materials (`MaxGlassMaterial`) are ours in the `own` arm (unless it shows Apple's glass now: a
@@ -119,7 +118,7 @@ public enum MaxGlass {
   @MainActor public static var arm: String {
     let flat = MaxGlassRecipe.isSupported ? "" : " flat=unsupported"
     return "DewMaxGlass=1 build=\(build) glass=\(mode.rawValue)\(flat) scale=\(scale) filter=\(filter.rawValue)" + backdropLabel
-      + fillLabel + colourLabel + (strict ? " strict=1" : "")
+      + fillLabel + colorLabel + (strict ? " strict=1" : "")
       + (tests.isEmpty ? "" : " test=" + tests.sorted().joined(separator: ","))
   }
 
@@ -137,10 +136,10 @@ public enum MaxGlass {
     return fillAsked.map { " fill=\"\($0)\"(ignored)" } ?? ""
   }
 
-  /// The color part of `arm`: `colour=<set showing now>`, and the value given when it doesn't parse.
-  private static var colourLabel: String {
-    let ignored = colourAsked.flatMap { MaxGlassColour.Constants.parse($0) == nil ? "(\"\($0)\" ignored)" : nil } ?? ""
-    return " color=\(MaxGlassColour.constants.rawValue)" + ignored
+  /// The color part of `arm`: `color=<set showing now>`, and the value given when it doesn't parse.
+  private static var colorLabel: String {
+    let ignored = colorAsked.flatMap { MaxGlassColor.Constants.parse($0) == nil ? "(\"\($0)\" ignored)" : nil } ?? ""
+    return " color=\(MaxGlassColor.constants.rawValue)" + ignored
   }
 
   /// The backdrop part of `arm`: the one asked for and (in lab builds) the main screen's desktop (each window then logs
@@ -185,7 +184,7 @@ public enum MaxGlass {
   /// - `dumplaid`: every desktop laid out (before blur and color) saved next to the proof file (`MaxGlassWallpaper`);
   /// - `allspaces`: main windows show on every Space (they follow a Space switch, as a window carried along does);
   /// - `noprewarm`: other Spaces' desktops aren't glazed ahead (`MaxGlassWallpaperView.prewarmSpaces`; the A/B);
-  /// - `oldcolour`: the glass starts in the color set `old` (as `--dew-glass-colour=old`);
+  /// - `oldcolor`: the glass starts in the color set `old` (as `--dew-glass-color=old`);
   /// - `spatial`: live glass's second backdrop while `c3` shows (trial only, `MaxGlassSpatial.liveTrial`);
   /// - `unsupported`: the run behaves as on a macOS without the private classes (`MaxGlassRecipe.isSupported` false):
   ///   our flat color everywhere, for the fallback's proof;
@@ -202,7 +201,7 @@ public enum MaxGlass {
   public static var drawsFlat: Bool { MaxGlassRecipe.drawsFlat }
 
   /// The flat color itself (`MaxGlassRecipe.reducedFill`): gray 0.17 in a dark window, 0.93 in a light one.
-  public static func flatColour(dark: Bool) -> CGColor { MaxGlassRecipe.reducedFill(dark: dark) }
+  public static func flatColor(dark: Bool) -> CGColor { MaxGlassRecipe.reducedFill(dark: dark) }
 
   /// Reduce Transparency (Accessibility › Display), as our glass reads it; the lab's `reducetransparency` test switch
   /// turns it on for this run alone.
@@ -329,33 +328,33 @@ public enum MaxGlassToast {
 #endif
 
 /// The color constants showing now, switchable while the app runs (⌃⌥⌘C, `next()`): c3 → c2 → c1 → old → c3
-/// (`MaxGlassColour.Constants`). Every live glass re-applies its chain (`MaxGlassView`) and every desktop picture is
+/// (`MaxGlassColor.Constants`). Every live glass re-applies its chain (`MaxGlassView`) and every desktop picture is
 /// glazed again off the main thread in the new set (`MaxGlassWallpaper`: the window keeps its picture until the new one
 /// lands, and the laid-out desktop is reused; c3 ↔ c2 reuses the non-key picture, `Key.drawn`). Nothing runs per frame.
 @MainActor
-public enum MaxGlassColourSet {
-  public static let didChange = Notification.Name("MaxGlassColourSetDidChange")
+public enum MaxGlassColorSet {
+  public static let didChange = Notification.Name("MaxGlassColorSetDidChange")
 
   /// `c3`, `c2`, `c1` or `old`.
-  public static var code: String { MaxGlassColour.constants.rawValue }
+  public static var code: String { MaxGlassColor.constants.rawValue }
   /// "1 new", "2 flat fit", "3 first fit" or "4 old"; c3 where main window `window` (the active one) doesn't
   /// show the desktop picture: "1 new: same as 2 in this style". What it shows is its proof line's (a desktop that
   /// can't be drawn falls back to live glass); no line yet (no window, or it hasn't drawn), the style asked for.
   public static func title(window: Int?) -> String {
     let shown = window.flatMap { MaxGlassWallpaperView.shown[$0]?.shows }
-    return title(MaxGlassColour.constants, shows: shown ?? MaxGlassBackdrop.shared.backdrop.rawValue)
+    return title(MaxGlassColor.constants, shows: shown ?? MaxGlassBackdrop.shared.backdrop.rawValue)
   }
 
   /// A set's toast name for what a window shows (`MaxGlassWallpaperView.Shown.shows`): c3 differs from c2 only on the
   /// desktop picture, so over live, Apple's, plain or solid glass its toast says it looks the same as 2.
-  static func title(_ set: MaxGlassColour.Constants, shows: String) -> String {
+  static func title(_ set: MaxGlassColor.Constants, shows: String) -> String {
     set == .run4Spatial && shows != MaxGlass.Backdrop.wallpaper.rawValue ? "1 new: same as 2 in this style" : set.title
   }
 
   #if DEW_MAX_GLASS_LAB   // the lab's ⌃⌥⌘C; the product's color set is fixed (c3)
   /// The next set; `window`: the active main window, for the log line's name (`title(window:)`).
   public static func next(window: Int? = nil) {
-    MaxGlassColour.use(MaxGlassColour.constants.next)
+    MaxGlassColor.use(MaxGlassColor.constants.next)
     MaxGlass.log("color=\(code) (\(title(window: window)), switched)")
     NotificationCenter.default.post(name: didChange, object: nil)
   }

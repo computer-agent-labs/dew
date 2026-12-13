@@ -169,13 +169,14 @@ extension UISuites {
                          + "headers at 200, 300 and 420 pt") {
         // A finished one again, so Downloads shows Clear all on Back's line.
         app.downloads.start(text)
-        try await Self.checkBackCentred(ctx, app: app, in: w)
+        try await Self.checkBackCentered(ctx, app: app, in: w)
       }
     }
   }
 }
 
 extension UISuites {
+  // lint: spelling-ok the captures' names, which baselines look up
   /// The ✕ (Downloads, Extensions, Ask Dew; `SidePanelHeader.chatCloseFrame`) or Back (‹, or "‹ Back") beside the title in
   /// each right panel header: its middle (the ✕'s box, the chevron's ink, or Back's words' capitals) on the middle of the
   /// title's capitals, the ✕s of all three at one place in from the panel's edge, and Clear all's and "+"'s on the same
@@ -185,8 +186,9 @@ extension UISuites {
   /// panel (`AskDewPanel`, a build without Dew Agent) stands in Extensions' place for its turn. In a 2x run the window
   /// goes to the Retina screen first (`PixelScreen.moveToTwoX`).
   @MainActor
-  static func checkBackCentred(_ ctx: E2EContext, app: AppState, in w: NSWindow) async throws {
+  static func checkBackCentered(_ ctx: E2EContext, app: AppState, in w: NSWindow) async throws {
     try await PixelScreen.moveToTwoX(w, ctx)
+    // lint: spelling-ok an E2E capture or suite name, which baselines and briefs look up
     ctx.log("back-centred: backing scale \(w.backingScaleFactor)")
     let panel = app.rightPanel
     let (wasWidth, wasScheme) = (panel.width, app.preferences.colorScheme)
@@ -197,7 +199,7 @@ extension UISuites {
     }
     /// The shown header's ✕ or Back, its title (the label beside it reading `title`) and the controls on the title's
     /// line (Downloads' Clear all, Extensions' "+"), in the window: each one's middle, up from the window's bottom.
-    func centres(_ title: String) -> BackCentres? {
+    func centers(_ title: String) -> BackCenters? {
       let backs: [(NSView, CGFloat)] = UIScenarios.views(of: DewCloseButton.self, in: w.contentView).map { ($0, DewCloseButton.side / 2) }
       for (back, backMiddle) in backs where !back.isHiddenOrHasHiddenAncestor && back.bounds.width > 0 {
         guard let host = back.superview,
@@ -211,7 +213,7 @@ extension UISuites {
           if let words = view as? BasicButton, let middle = words.capitalsMiddle { others.append(("Clear all", line(words, middle))) }
           if let glyph = view as? ModalGlyphButton, glyph.symbol == "plus" { others.append(("+", line(glyph, glyph.inkMiddle))) }
         }
-        return BackCentres(back: line(back, backMiddle), title: line(label, titleMiddle), others: others,
+        return BackCenters(back: line(back, backMiddle), title: line(label, titleMiddle), others: others,
                        panel: host.convert(host.bounds, to: nil), titleFrame: label.convert(label.bounds, to: nil), backView: back)
       }
       return nil
@@ -227,7 +229,7 @@ extension UISuites {
           app.updatePalette()
           await ctx.sleep(0.4)
         }
-        let found = centres(title)
+        let found = centers(title)
         ctx.expect(found != nil, "\(name)'s Back and title found at \(Int(width)) (\(look))")
         guard let found else { continue }
         ctx.expect(abs(found.back - found.title) < 0.5, "\(name): Back centered on the title at \(Int(width)) (\(look))",
@@ -249,9 +251,11 @@ extension UISuites {
                      "\(name): its target no smaller than the header's icon buttons", "\(found.backView.bounds.size)")
           ctx.expect(found.backView.accessibilityLabel() == "Close", "\(name): \"Close\" to VoiceOver")
         }
+        // lint: spelling-ok an E2E capture or suite name, which baselines and briefs look up
         ctx.log("back-centred-\(name)-\(Int(width))-\(look): panel \(found.panel), Back's line \(found.back), the title's \(found.title), "
                 + "others \(found.others.map { "\($0.0) \($0.1)" }), title frame \(found.titleFrame), Back frame "
                 + "\(found.backView.convert(found.backView.bounds, to: nil))")
+        // lint: spelling-ok an E2E capture or suite name, which baselines and briefs look up
         if scheme != nil { _ = ctx.capture(w, "back-centred-\(name)-\(Int(width))-\(look)") }
       }
     }
@@ -286,9 +290,9 @@ extension UISuites {
   }
 }
 
-/// A right panel header's middles, up from the window's bottom (`checkBackCentred`).
+/// A right panel header's middles, up from the window's bottom (`checkBackCentered`).
 @MainActor
-private struct BackCentres {
+private struct BackCenters {
   var back: CGFloat
   var title: CGFloat
   var others: [(String, CGFloat)]

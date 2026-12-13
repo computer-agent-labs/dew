@@ -60,7 +60,7 @@ public struct AccountDataFolders: Sendable {
   /// - The profile lock, the session token (automated runs and dev copies) and the Mac's settings (`--settings-in-profile`).
   /// - `dew` command line control, which is the Mac's whoever is signed in: the answers given to agents
   ///   (`agent-grants.json`, with its seal: `AgentGrantStore.sealFileNames`), the copy of Dew's agent skill (`agent-skills/`), what `dew connect` replaced in agents'
-  ///   settings (`agent-backups/`), the commands' catalog for `dew mcp` while Dew is closed (`dew-catalogue.json`) and
+  ///   settings (`agent-backups/`), the commands' catalog for `dew mcp` while Dew is closed (`dew-catalog.json`, and its old name until it's deleted) and
   ///   the socket (`dew.sock`). Unlisted, every launch swept them into `Left over/`, and "Always allow" answers were gone
   ///   at each relaunch. The agents' prompt keys Dew may have pressed (`outside-prompt-presses.json`) too.
   /// - Which Chromium last opened the Mac's data (`EngineDataMarker`, `Engine.json`): read before this sweep, by a build
@@ -71,7 +71,7 @@ public struct AccountDataFolders: Sendable {
   ///   folders must stay where Continue looks for them.
   public static let machineItems: Set<String> = Set<String>([directoryName, leftOverDirectoryName, ProfileLock.fileName, tokenFileName,
                                                  settingsFileName, ".DS_Store", AgentGrantStore.fileName,
-                                                 DewWire.catalogueFileName, DewWire.socketName, EngineDataMarker.fileName,
+                                                 DewWire.catalogFileName, DewWire.oldCatalogFileName, DewWire.socketName, EngineDataMarker.fileName,
                                                  AnalyticsClient.queueFileName, DewAgentGuide.skillCopyFolder,
                                                  DewAgentGuide.agentBackupsFolder] + agentItemNames)
     .union(AgentGrantStore.sealFileNames)

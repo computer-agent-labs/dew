@@ -207,7 +207,7 @@ final class TabRemovalUseCaseTests: XCTestCase {
 
   /// A page back by its neighbors (`PageSpot`): right after the one that was above it, wherever that is now; a subpage
   /// under its parent after the sibling above it; a subpage whose parent is gone, where its parent was.
-  func testPutBackByNeighbours() {
+  func testPutBackByNeighbors() {
     let y = tab("y"); tab("y1", parent: y); let r = tab("r"); let z = tab("z")
     var spot = PageSpot(of: r, in: workspace)
     workspace.removeFromTabs(r)
@@ -233,7 +233,7 @@ final class TabRemovalUseCaseTests: XCTestCase {
     // the hairline, the split screen's first (it has no line). With Classic sidebar on: the bottom, or the top when it was first.
     func close(_ pages: BrowserTab...) { for page in pages { page.liveState.pendingDeletion = true; workspace.removeFromTabs(page) } }
     func putBack(_ page: BrowserTab, _ spot: PageSpot) { page.liveState.pendingDeletion = false; workspace.put(page, at: spot) }
-    let neighboursClosed = {
+    let neighborsClosed = {
       let l = self.tab("L"); l.pinned = true
       let a = self.tab("a"); let b = self.tab("b"); let c = self.tab("c"); self.tab("d")
       let spot = PageSpot(of: b, in: self.workspace)
@@ -248,7 +248,7 @@ final class TabRemovalUseCaseTests: XCTestCase {
       putBack(a, spot)
     }
     let rows: [(label: String, classic: Bool, run: () -> Void, expected: [String])] = [
-      ("Main, its neighbors closed too: first under the hairline", false, neighboursClosed, ["L", "b", "d"]),
+      ("Main, its neighbors closed too: first under the hairline", false, neighborsClosed, ["L", "b", "d"]),
       ("Side, its neighbors closed too: the split screen's first", false, {
         let m = self.tab("m"); self.tab("s0"); let s1 = self.tab("s1"); let s2 = self.tab("s2"); let s3 = self.tab("s3")
         self.tab("s4")
@@ -258,7 +258,7 @@ final class TabRemovalUseCaseTests: XCTestCase {
         putBack(s2, spot)
       }, ["m", "s2", "s0", "s4"]),
       ("Main, it was first, a locked page above the hairline since: first under it", false, wasFirst, ["L", "a", "c"]),
-      ("Classic sidebar, its neighbors closed too: the bottom", true, neighboursClosed, ["L", "d", "b"]),
+      ("Classic sidebar, its neighbors closed too: the bottom", true, neighborsClosed, ["L", "d", "b"]),
       ("Classic sidebar, it was first: the top", true, wasFirst, ["a", "L", "c"]),
     ]
     defer { PinnedSection.isEnabled = true }

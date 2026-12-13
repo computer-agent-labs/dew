@@ -33,7 +33,9 @@ final class AgentSwitchGateTests: XCTestCase {
 
   func testWhatDescribesDewIsAnsweredWhileOff() {
     let gate = AgentSwitchGate()
-    for argv in [[], ["help"], ["HELP"], ["version"], ["catalogue"], ["js", "--help"], ["click", "-h"], ["tabs", "--help"]] {
+    // The catalog's old name: a `dew mcp` from before the update gets its restart answer, never a question.
+    // lint: spelling-ok the catalog's old name
+    for argv in [[], ["help"], ["HELP"], ["version"], ["catalog"], ["catalogue"], ["js", "--help"], ["click", "-h"], ["tabs", "--help"]] {
       XCTAssertEqual(gate.decide(argv, isOn: false, asks: true, now: now), .run, "\(argv)")
       XCTAssertEqual(gate.decide(argv, isOn: false, asks: false, now: now), .run, "\(argv) in a Dew that doesn't ask")
     }

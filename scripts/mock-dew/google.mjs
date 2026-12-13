@@ -52,7 +52,7 @@ export function createGoogleRoutes(ctx) {
       g.counts.favicons += 1;
       const domain = (q.get('domain') || '').toLowerCase();
       if (!domain || domain.includes('missing') || g.missingFavicons.includes(domain)) return send(res, 404, 'not found');
-      return send(res, 200, png(colourFor(domain)), {'Content-Type': 'image/png'});
+      return send(res, 200, png(colorFor(domain)), {'Content-Type': 'image/png'});
     }
     if (path === '/__google/favicon.ico') {
       google().counts.favicons += 1;
@@ -62,7 +62,7 @@ export function createGoogleRoutes(ctx) {
   };
 }
 
-function colourFor(text) {
+function colorFor(text) {
   let h = 2166136261;
   for (const c of text) h = Math.imul(h ^ c.codePointAt(0), 16777619) >>> 0;
   return [h & 0xff, (h >>> 8) & 0xff, (h >>> 16) & 0xff];

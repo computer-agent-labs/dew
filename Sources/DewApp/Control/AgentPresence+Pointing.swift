@@ -12,7 +12,7 @@ extension AgentPresence {
     var text: String?
     /// Who drew it, in the session's color.
     var agent: String
-    var colour: AgentColour?
+    var color: AgentColor?
     /// The element's (or area's) box in the top document's CSS pixels; nil while it isn't on the page (removed, hidden).
     var rect: CGRect?
     /// Where what follows the element on its line ends (a heading's "[edit]"), CSS pixels like `rect`; nil when nothing does.

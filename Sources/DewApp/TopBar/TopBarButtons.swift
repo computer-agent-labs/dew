@@ -121,7 +121,7 @@ enum BarButtons {
   }
 
   /// The glyph a built-in shows away from its own place, as it is now: focus mode's target while on, reload's stop while
-  /// loading, the full-colour mark while chat is open.
+  /// loading, the full-color mark while chat is open.
   static func liveIcon(_ b: ButtonLayout.BuiltIn, app: AppState) -> IconSpec {
     let icon = ownLiveIcon(b, app: app)
     // The person's icon (`ChosenGlyph`): drawn as the person's own commands' are here.

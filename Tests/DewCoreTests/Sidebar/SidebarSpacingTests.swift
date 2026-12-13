@@ -22,8 +22,8 @@ final class SidebarSpacingTests: XCTestCase {
       XCTAssertEqual(spacing.pillInset, spacing.pillInset.rounded(), "\(spacing): integer pill inset")
       XCTAssertEqual(spacing.rowPitch, spacing.pillHeight + spacing.pillGap, "\(spacing)")
 
-      // Tidy/Clear actions bar sits at exact 1.0× rowPitch centre-to-centre across pinned pages, New Page, and pages,
-      // and Title → Hairline keeps the exact same 1.0× rowPitch centre-to-centre.
+      // Tidy/Clear actions bar sits at exact 1.0× rowPitch center-to-center across pinned pages, New Page, and pages,
+      // and Title → Hairline keeps the exact same 1.0× rowPitch center-to-center.
       let actionsRoomBelow = spacing.actionsToFirstPage - spacing.pillInset
       XCTAssertEqual(actionsRoomBelow + 22 + actionsRoomBelow, spacing.rowPitch,
                      "\(spacing): Tidy/Clear row matches 1.0× rowPitch")

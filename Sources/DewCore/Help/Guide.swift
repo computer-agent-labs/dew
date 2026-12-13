@@ -2,7 +2,7 @@ import Foundation
 
 /// A guide: Dew pointing at its own controls, step by step, and waiting for the person to do each step. Only Dew Agent
 /// plays them: its Show me. The
-/// bundled ones are `Resources/Help/guide-<id>.json`; each step names a UI anchor (`UIAnchors.catalogue`), maybe a
+/// bundled ones are `Resources/Help/guide-<id>.json`; each step names a UI anchor (`UIAnchors.catalog`), maybe a
 /// command that first brings it on screen, a note, and the condition Dew checks to move on.
 public struct Guide: Codable, Sendable, Equatable, Identifiable {
   public var id: String
@@ -24,7 +24,7 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   public var run: String?
 
   public struct Step: Codable, Sendable, Equatable {
-    /// The anchor it points at: an id from `UIAnchors.catalogue`, where `{front}` is the page in front's id
+    /// The anchor it points at: an id from `UIAnchors.catalog`, where `{front}` is the page in front's id
     /// (`tabRow.lock.{front}`).
     public var point: String
     /// A command run first (one the person sees happen, that brings the anchor on screen: Settings at a section, a
@@ -161,7 +161,7 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     return anchor(point, front: "00000000-0000-0000-0000-000000000000") ?? point
   }
 
-  /// What's wrong with the guide in this build, empty when nothing: every anchor is in `UIAnchors.catalogue`, every
+  /// What's wrong with the guide in this build, empty when nothing: every anchor is in `UIAnchors.catalog`, every
   /// command and condition exists, every note fits and has no link. Dew checks a guide before it plays (the bundled ones
   /// in a unit test, so a rename breaks the build, not a guide).
   /// `writtenByDewAgent`: a guide Dew Agent wrote, whose `open`s must only show something (`showingCommands`).
@@ -207,8 +207,7 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     for (i, step) in steps.enumerated() {
       let n = "\(id) step \(i + 1)"
       let anchor = Self.checked(step.point)
-      // lint: spelling-ok names `UIAnchors.catalogue`
-      if UIAnchors.describe(anchor) == nil { problems.append("\(n) points at \(step.point), which isn't in UIAnchors.catalogue") }
+      if UIAnchors.describe(anchor) == nil { problems.append("\(n) points at \(step.point), which isn't in UIAnchors.catalog") }
       if writtenByDewAgent, let why = Self.personsOwn(anchor) { problems.append("\(n) points at \(step.point): \(why)") }
       if let open = step.open, !commands.contains(open) { problems.append("\(n) opens \(open), which isn't a command") }
       if writtenByDewAgent, let open = step.open, !Self.showingCommands.contains(open) || DewAgentPolicy.isPersonOnly(CommandID(open)) {
@@ -325,8 +324,7 @@ public enum GuideCondition: Equatable, Sendable {
     switch self {
     case .shown(let anchor):
       let id = Guide.checked(anchor)
-      // lint: spelling-ok names `UIAnchors.catalogue`
-      return UIAnchors.describe(id) == nil ? ["until shown(\(anchor)), which isn't in UIAnchors.catalogue"] : []
+      return UIAnchors.describe(id) == nil ? ["until shown(\(anchor)), which isn't in UIAnchors.catalog"] : []
     case .settingChanged(let key):
       return settings.contains(key) ? [] : ["until setting.changed(\(key)), which isn't a setting"]
     default: return []

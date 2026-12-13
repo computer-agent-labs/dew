@@ -220,7 +220,7 @@ extension ExtensionsSystem {
   }
 
   private static func name(_ id: String, model: ExtensionsModel) -> String {
-    model.info(id)?.name ?? ExtensionDefaults.catalogueNames[id] ?? "The extension"
+    model.info(id)?.name ?? ExtensionDefaults.catalogNames[id] ?? "The extension"
   }
 }
 

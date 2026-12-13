@@ -59,7 +59,7 @@ final class NewPageSearchContrastTests: XCTestCase {
         out.append(Case(name: "\(name) Magic", look: gradient, dark: dark, background: background(.magic, look: gradient, dark: dark)))
       }
     }
-    for preset in CustomTheme.colourPresets + CustomTheme.gradientPresets {
+    for preset in CustomTheme.colorPresets + CustomTheme.gradientPresets {
       for dark in [false, true] {
         let theme = CustomTheme.default.taking(preset)
         let look = theme.newPageLook(dark: dark)

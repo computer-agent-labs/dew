@@ -287,7 +287,7 @@ final class EmptyDropArea: NSView {
     let stackTop = area.midY - (iconHeight + ts.height) / 2
     // On whole pixels; the text's own origin (2 pt inside the label's frame) is the rounded one.
     if showsIcon, let size = glyph.bounds.size as CGSize? {
-      glyph.frame = Pixel.centred(size, on: CGPoint(x: area.midX, y: stackTop + (iconHeight - 10) / 2), scale: scale)
+      glyph.frame = Pixel.centered(size, on: CGPoint(x: area.midX, y: stackTop + (iconHeight - 10) / 2), scale: scale)
     }
     // The whole wrapping width (its lines centered in it): framed at the measured width, the cell wrapped its first line
     // again a hair narrower (Quick's "yet." went to the second line).

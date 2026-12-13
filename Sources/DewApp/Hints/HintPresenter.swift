@@ -37,8 +37,8 @@ final class HintPresenter {
 
     /// The ring's and the line's color: the accent, or the tour step's.
     @MainActor
-    func colour(_ palette: Palette) -> NSColor {
-      if case .tour(let model) = self { model.step.colour(palette) } else { palette.accent }
+    func color(_ palette: Palette) -> NSColor {
+      if case .tour(let model) = self { model.step.color(palette) } else { palette.accent }
     }
 
     /// The same drawing: what the card shows, but whether it's mastered (the ✓ plays on the card that's up).
@@ -614,7 +614,7 @@ final class HintPresenter {
             area = CGRect(x: area.minX, y: area.minY, width: side.minX - 8 - area.minX, height: area.height)
           }
         }
-        return HintCardLayout.centred(body: body, bounds: bounds, page: area).rounded()
+        return HintCardLayout.centered(body: body, bounds: bounds, page: area).rounded()
       }
       if case .tour(let model) = content, model.step == .askDew, model.needsAI {
         // Beside where its button comes once AI is on: the sidebar's row (its default place), else the top bar's end.
@@ -622,7 +622,7 @@ final class HintPresenter {
         return (inRow ? HintCardLayout.underSidebarRow(body: body, bounds: bounds, page: page)
                       : HintCardLayout.underTopBarEnd(body: body, bounds: bounds, page: page)).rounded()
       }
-      return content.isTour ? HintCardLayout.centredLow(body: body, bounds: bounds, page: page).rounded() : nil
+      return content.isTour ? HintCardLayout.centeredLow(body: body, bounds: bounds, page: page).rounded() : nil
     }
     let inSidebar = frame.maxX <= page.minX + 4
     // Top-bar and bottom-bar buttons take a card under (or over) them, its tip dead on the button; sidebar rows and

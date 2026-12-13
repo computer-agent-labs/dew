@@ -45,10 +45,10 @@ public enum SettingsJump {
   /// Scrolls `view`'s page so its top sits `scrollFraction` down the visible part (no further than the page goes), then
   /// marks it. False when the view isn't in a scroll view or window.
   @discardableResult
-  public static func reveal(_ view: NSView, colour: NSColor, animated: Bool) -> Bool {
+  public static func reveal(_ view: NSView, color: NSColor, animated: Bool) -> Bool {
     guard view.window != nil else { return false }
     scroll(to: view)
-    mark(view, colour: colour, animated: animated)
+    mark(view, color: color, animated: animated)
     return true
   }
 
@@ -69,11 +69,11 @@ public enum SettingsJump {
   }
 
   /// The brackets on `view`'s frame, in its scroll view's document (so they scroll with the row), or over the view.
-  public static func mark(_ view: NSView, colour: NSColor, animated: Bool) {
+  public static func mark(_ view: NSView, color: NSColor, animated: Bool) {
     current?.removeFromSuperview()
     let host = view.enclosingScrollView?.documentView ?? view.superview ?? view
     let frame = view.convert(view.bounds, to: host)
-    let mark = SettingsJumpMark(frame: frame, colour: colour)
+    let mark = SettingsJumpMark(frame: frame, color: color)
     host.addSubview(mark, positioned: .above, relativeTo: nil)
     current = mark
     mark.run(hold: hold, fade: animated ? fade : 0)
@@ -112,7 +112,7 @@ final class SettingsJumpMark: NSView {
   private let shape = CAShapeLayer()
   private let fill = CAShapeLayer()
 
-  init(frame: NSRect, colour: NSColor) {
+  init(frame: NSRect, color: NSColor) {
     super.init(frame: frame)
     wantsLayer = true
     identifier = NSUserInterfaceItemIdentifier("settings.search.mark")
@@ -120,9 +120,9 @@ final class SettingsJumpMark: NSView {
     let radius = min(10, frame.height / 2)
     let bounds = CGRect(origin: .zero, size: frame.size)
     fill.path = CGPath(roundedRect: bounds.insetBy(dx: 1.25, dy: 1.25), cornerWidth: radius, cornerHeight: radius, transform: nil)
-    fill.fillColor = colour.withAlphaComponent(0.06).cgColor
+    fill.fillColor = color.withAlphaComponent(0.06).cgColor
     shape.path = SettingsJump.bracketPath(in: bounds, radius: radius)
-    shape.strokeColor = colour.cgColor
+    shape.strokeColor = color.cgColor
     shape.fillColor = nil
     shape.lineWidth = 2.5
     shape.lineCap = .round

@@ -950,8 +950,8 @@ enum CommandDialogs {
     case .quitting:
       // The glass keys with what to do beside them, then only what quitting stops; no empty button row.
       return PromptCard(app: app, title: "Quitting Dew?", iconSpec: .symbol("👋"), titleKeys: ["command", "Q"],
-                            titleKeysLabel: AlertCatalogue.quittingKeysLabel,
-                            text: AlertCatalogue.quittingStops(activeDownloads: env.context.activeDownloadCount,
+                            titleKeysLabel: AlertCatalog.quittingKeysLabel,
+                            text: AlertCatalog.quittingStops(activeDownloads: env.context.activeDownloadCount,
                                                                dewAgentChats: env.context.dewAgentRunningChatCount,
                                                                agents: env.context.agentsAtRestart), buttons: [],
                             keyRowAlways: false, identifier: "modal.dialog")
@@ -972,7 +972,7 @@ enum CommandDialogs {
                               ModalButton(title: deny.title, style: .cancelAction, action: deny.injecting { [env] in env.modals.dismiss() }.action),
                             ], modals: env.modals), keyRowAlways: false, identifier: "modal.dialog")
     case .deleteWorkspace(let selection):
-      let copy = AlertCatalogue.deleteWorkspace(selection, context: env.context)
+      let copy = AlertCatalog.deleteWorkspace(selection, context: env.context)
       return PromptCard(app: app, title: "Are you sure?", iconSpec: .symbol("trash.fill"), iconColor: .mildDanger, text: copy.text,
                             buttons: buttons([
                               ModalButton(title: copy.mainTitle, style: .mildDanger) { [env] in deleteWorkspaces(selection, env: env) },

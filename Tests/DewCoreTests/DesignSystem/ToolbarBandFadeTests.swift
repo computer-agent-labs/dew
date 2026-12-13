@@ -12,7 +12,7 @@ final class ToolbarBandFadeTests: XCTestCase {
     XCTAssertLessThan(ToolbarBandFade.skipDistance, ToolbarBandFade.fadeDistance)
   }
 
-  func testDistanceIsCIE76OnTheSRGBColours() {
+  func testDistanceIsCIE76OnTheSRGBColors() {
     XCTAssertEqual(ToolbarBandFade.distance([rgba("FFCC00")], [rgba("FFCC00")]), 0, accuracy: 1e-12)
     // Two 8-bit steps of green on #ffcc00: about 1.19.
     XCTAssertEqual(ToolbarBandFade.distance([rgba("FFCC00")], [rgba("FFCA00")]), 1.188, accuracy: 0.01)
@@ -23,7 +23,7 @@ final class ToolbarBandFadeTests: XCTestCase {
                    ToolbarBandFade.distance([rgba("FFCC00")], [rgba("336699")]), accuracy: 1e-12)
   }
 
-  func testOneEightBitStepOfAnyGreyIsNotSkipped() {
+  func testOneEightBitStepOfAnyGrayIsNotSkipped() {
     // The skip is for jitter in the measured means, under one 8-bit step: a page changing its color by one step is drawn.
     for v in stride(from: 0, through: 254, by: 1) {
       let a = RGBA(r: Double(v) / 255, g: Double(v) / 255, b: Double(v) / 255)

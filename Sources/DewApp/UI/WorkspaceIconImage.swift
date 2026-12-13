@@ -22,7 +22,7 @@ enum WorkspaceIconImage {
     /// glyph's own width, not the box's), on a pixel (an ink middle can be a quarter point at 2x). Centering the box and
     /// snapping the glyph inside it put an odd-width glyph half a point over, a pixel right on screen (measured:
     /// house.fill, 21 pt, in the workspace title's 25 pt column). Nil for anything else.
-    func ownWidthMinX(centredOn midX: CGFloat) -> CGFloat? {
+    func ownWidthMinX(centeredOn midX: CGFloat) -> CGFloat? {
       symbol.map { Pixel.round(midX - (symbolInkMiddle?.x ?? $0.size.width / 2) - symbolOrigin.x, scale: scale) }
     }
 
@@ -189,7 +189,7 @@ enum WorkspaceIconImage {
     case .symbol(let name):
       guard var image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: fontSize, weight: weight)) else { return nil }
-      // Monochrome, in one foreground color (a one-colour palette filled a symbol's cut-outs).
+      // Monochrome, in one foreground color (a one-color palette filled a symbol's cut-outs).
       image.isTemplate = true
       if let maxGlyphWidth, image.size.width > maxGlyphWidth {
         // Too wide: fitted at 6 pt less by SwiftUI's rule for a resizable symbol (`.aspectRatio(contentMode: .fit)`):

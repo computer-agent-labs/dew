@@ -25,11 +25,11 @@ final class TabRowPillTests: XCTestCase {
     XCTAssertEqual(pill(), TabRowPill(fill: .none, isEmbossed: false))
   }
 
-  func testTheOtherPageOnScreenIsGreyAndEmbossed() {
+  func testTheOtherPageOnScreenIsGrayAndEmbossed() {
     // Focus on the side page: the main page.
-    XCTAssertEqual(pill(primary: true), TabRowPill(fill: .grey, isEmbossed: true))
+    XCTAssertEqual(pill(primary: true), TabRowPill(fill: .gray, isEmbossed: true))
     // Focus on the main page: the side page while the split screen shows it.
-    XCTAssertEqual(pill(secondary: true, sideShown: true), TabRowPill(fill: .grey, isEmbossed: true))
+    XCTAssertEqual(pill(secondary: true, sideShown: true), TabRowPill(fill: .gray, isEmbossed: true))
   }
 
   func testTheAgentsHubLightsOnlyThePageWithTheKeyboard() {
@@ -46,8 +46,8 @@ final class TabRowPillTests: XCTestCase {
     XCTAssertEqual(pill(active: true, secondary: true, sideShown: false, agentsHub: true), TabRowPill(fill: .none, isEmbossed: false))
   }
 
-  func testTheSidePageWithTheSplitScreenClosedKeepsItsGreyFlat() {
-    XCTAssertEqual(pill(secondary: true, sideShown: false), TabRowPill(fill: .grey, isEmbossed: false))
+  func testTheSidePageWithTheSplitScreenClosedKeepsItsGrayFlat() {
+    XCTAssertEqual(pill(secondary: true, sideShown: false), TabRowPill(fill: .gray, isEmbossed: false))
   }
 
   func testTheMainPageUnderAnOpenFavoriteShowsNothing() {
@@ -60,7 +60,7 @@ final class TabRowPillTests: XCTestCase {
   }
 
   func testAnotherWorkspacesList() {
-    XCTAssertEqual(pill(active: true, primary: true, current: false), TabRowPill(fill: .grey, isEmbossed: true))
+    XCTAssertEqual(pill(active: true, primary: true, current: false), TabRowPill(fill: .gray, isEmbossed: true))
     XCTAssertEqual(pill(active: true, primary: true, current: false, hovered: true), TabRowPill(fill: .tint, isEmbossed: true))
     XCTAssertEqual(pill(current: false, hovered: true), TabRowPill(fill: .tint, isEmbossed: false))
     // Its side page isn't on screen.
@@ -130,14 +130,14 @@ final class TabRowPillTests: XCTestCase {
     }
 
     XCTAssertEqual(of(main), TabRowPill(fill: .tint, isEmbossed: true))
-    XCTAssertEqual(of(side), TabRowPill(fill: .grey, isEmbossed: true))
-    XCTAssertEqual(of(side, sideShown: false), TabRowPill(fill: .grey, isEmbossed: false))
+    XCTAssertEqual(of(side), TabRowPill(fill: .gray, isEmbossed: true))
+    XCTAssertEqual(of(side, sideShown: false), TabRowPill(fill: .gray, isEmbossed: false))
     XCTAssertEqual(of(page), TabRowPill(fill: .none, isEmbossed: false))
-    XCTAssertEqual(of(elsewhere), TabRowPill(fill: .grey, isEmbossed: true))
+    XCTAssertEqual(of(elsewhere), TabRowPill(fill: .gray, isEmbossed: true))
 
     ws.liveState.focusedOn = .secondary
     XCTAssertEqual(of(side), TabRowPill(fill: .tint, isEmbossed: true))
-    XCTAssertEqual(of(main), TabRowPill(fill: .grey, isEmbossed: true))
+    XCTAssertEqual(of(main), TabRowPill(fill: .gray, isEmbossed: true))
     // Side attached to main: one row for both, which keeps its tint with the side page in front.
     side.attachedToID = main.id
     XCTAssertEqual(of(main), TabRowPill(fill: .tint, isEmbossed: true))
@@ -146,6 +146,6 @@ final class TabRowPillTests: XCTestCase {
     ws.liveState.focusedOn = .primary
     library.activeFavorite = Fixture.tab("https://applet.com", in: other)
     XCTAssertEqual(of(main), TabRowPill(fill: .none, isEmbossed: false))
-    XCTAssertEqual(of(side), TabRowPill(fill: .grey, isEmbossed: true))
+    XCTAssertEqual(of(side), TabRowPill(fill: .gray, isEmbossed: true))
   }
 }

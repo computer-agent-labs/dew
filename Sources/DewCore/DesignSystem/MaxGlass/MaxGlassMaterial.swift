@@ -31,24 +31,24 @@ public enum MaxGlassMaterial: Sendable, Equatable {
   }
 
   func recipe(dark: Bool) -> Recipe {
-    func grey(_ v: CGFloat, _ a: CGFloat = 1) -> CGColor { CGColor(srgbRed: v, green: v, blue: v, alpha: a) }
+    func gray(_ v: CGFloat, _ a: CGFloat = 1) -> CGColor { CGColor(srgbRed: v, green: v, blue: v, alpha: a) }
     let lightFill = CGColor(srgbRed: 0.9646, green: 0.9648, blue: 0.9646, alpha: 1)
     switch self {
     case .fullScreenUI:
       return Recipe(scale: 0.125, saturation: dark ? 1.8 : 1.9, blurRadius: 30,
-                    fill: dark ? grey(0.1569, 0.5) : lightFill.copy(alpha: 0.48), tone: dark ? grey(0.095) : grey(0.96),
+                    fill: dark ? gray(0.1569, 0.5) : lightFill.copy(alpha: 0.48), tone: dark ? gray(0.095) : gray(0.96),
                     toneBlend: dark ? "lightenBlendMode" : "darkenBlendMode")
     case .popover:
       return Recipe(scale: 0.125, saturation: 2, blurRadius: 30,
-                    fill: dark ? grey(0.1569, 0.6) : lightFill.copy(alpha: 0.6), tone: dark ? grey(0.11) : grey(0.945),
+                    fill: dark ? gray(0.1569, 0.6) : lightFill.copy(alpha: 0.6), tone: dark ? gray(0.11) : gray(0.945),
                     toneBlend: dark ? "lightenBlendMode" : "darkenBlendMode")
     case .regular:
       return Recipe(scale: 0.25, saturation: 2, blurRadius: 60, saturateFirst: true, normalize: false,
-                    fill: dark ? grey(0.1569, 0.6) : lightFill.copy(alpha: 0.6), tone: dark ? grey(0.11) : grey(0.945),
+                    fill: dark ? gray(0.1569, 0.6) : lightFill.copy(alpha: 0.6), tone: dark ? gray(0.11) : gray(0.945),
                     toneBlend: dark ? "lightenBlendMode" : "darkenBlendMode")
     case let .blurOnly(radius, toned):
       return Recipe(scale: 0.125, saturation: nil, blurRadius: radius, normalize: false, fill: nil,
-                    tone: toned ? grey(0.5, 0.3) : nil, toneBlend: toned ? "lightenBlendMode" : nil)
+                    tone: toned ? gray(0.5, 0.3) : nil, toneBlend: toned ? "lightenBlendMode" : nil)
     }
   }
 }

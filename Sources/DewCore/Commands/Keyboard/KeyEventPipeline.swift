@@ -692,12 +692,12 @@ public final class KeyEventPipeline {
     // happen there either. The rule is Dew's own, as if nothing were typed in. The centered pop-up, itself a modal, is the
     // exception where it's in front: its extension's key closes it. In another window (the main window, the pop-up in a
     // mini-window) every key works as there.
-    var centred: String?
-    if case .extensionPopup(let id) = env.modals.modal { centred = id }
+    var centered: String?
+    if case .extensionPopup(let id) = env.modals.modal { centered = id }
     let appKeys = env.strictMappingState(KeyboardFocusSnapshot(window: snapshot.window, responder: .window))
     let open = appKeys == .app || appKeys == .popout
-    guard open || centred != nil else { return nil }
-    let shortcuts = extensions.actionShortcuts.filter { open || $0.extensionID == centred }
+    guard open || centered != nil else { return nil }
+    let shortcuts = extensions.actionShortcuts.filter { open || $0.extensionID == centered }
     guard !shortcuts.isEmpty else { return nil }
     for tier in matchTiers(event, keys: keys) {
       guard let hit = shortcuts.first(where: { tier.matches($0.shortcut, shortcutFlags: $0.shortcut.modifiers, eventFlags: flags) }) else {

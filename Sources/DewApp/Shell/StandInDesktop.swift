@@ -114,17 +114,17 @@ final class StandInDesktop: NSView {
                               [0.6808289885520935, 0.5364578366279602, 0.32505324482917786], [0.91, 0.25, 0.18]]
     guard let ext = CGColorSpace(name: CGColorSpace.extendedSRGB) else { return ([], []) }
     let steps = 64
-    let colour = { (c: [CGFloat]) in CGColor(colorSpace: ext, components: c + [1]) ?? CGColor(gray: 0, alpha: 1) }
+    let color = { (c: [CGFloat]) in CGColor(colorSpace: ext, components: c + [1]) ?? CGColor(gray: 0, alpha: 1) }
     guard let blend = blendSpace else {
-      return (seven.map(colour), (0..<seven.count).map { NSNumber(value: Double($0) / Double(seven.count - 1)) })
+      return (seven.map(color), (0..<seven.count).map { NSNumber(value: Double($0) / Double(seven.count - 1)) })
     }
-    let inBlend = seven.map { colour($0).converted(to: blend, intent: .defaultIntent, options: nil)?.components ?? $0 + [1] }
+    let inBlend = seven.map { color($0).converted(to: blend, intent: .defaultIntent, options: nil)?.components ?? $0 + [1] }
     var colors: [CGColor] = [], locations: [NSNumber] = []
     for segment in 0..<(seven.count - 1) {
       for step in (segment == 0 ? 0 : 1)...steps {
         let t = CGFloat(step) / CGFloat(steps), a = inBlend[segment], b = inBlend[segment + 1]
         let mixed = CGColor(colorSpace: blend, components: (0..<3).map { a[$0] + (b[$0] - a[$0]) * t } + [1])
-        colors.append(mixed?.converted(to: ext, intent: .defaultIntent, options: nil) ?? colour(seven[segment]))
+        colors.append(mixed?.converted(to: ext, intent: .defaultIntent, options: nil) ?? color(seven[segment]))
         locations.append(NSNumber(value: Double((CGFloat(segment) + t) / CGFloat(seven.count - 1))))
       }
     }

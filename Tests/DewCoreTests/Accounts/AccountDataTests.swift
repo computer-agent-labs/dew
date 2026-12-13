@@ -75,7 +75,7 @@ final class AccountDataTests: XCTestCase {
   /// Dew's) stays.
   func testTheCommandLineControlsFilesStayInTheRoot() throws {
     try writeLegacyProfile()
-    let control = [AgentGrantStore.fileName, DewWire.catalogueFileName, DewWire.socketName,
+    let control = [AgentGrantStore.fileName, DewWire.catalogFileName, DewWire.socketName,
                    AnalyticsClient.queueFileName] + AgentGrantStore.sealFileNames.sorted()
     for name in control { try write(name, "kept") }
     // Dew's own build's agent items (outside agents' presses, No project chats' folders) and the skill's copies and
@@ -99,7 +99,7 @@ final class AccountDataTests: XCTestCase {
     _ = try launch(nil)
     _ = try launch(nil)
     XCTAssertEqual(read(AgentGrantStore.fileName, in: root), "always allow")
-    XCTAssertEqual(read(DewWire.catalogueFileName, in: root), "kept")
+    XCTAssertEqual(read(DewWire.catalogFileName, in: root), "kept")
     XCTAssertEqual(read(DewWire.socketName, in: root), "kept")
     for item in extraItems { XCTAssertEqual(read(item, in: root), "kept", "\(item) stays where Dew's own build looks for it") }
     XCTAssertEqual(read("newer-dew.json", in: root), "a newer Dew's", "an item this build doesn't know stays")

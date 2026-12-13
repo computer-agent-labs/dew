@@ -838,9 +838,9 @@ extension UISuites {
       app.actions.goToTab(red)
       _ = try await ctx.readyBrowser(d, w, red.id.uuidString, fixtureReady: false)
       await ctx.sleep(0.5)
-      let redColour = try ctx.unwrap(RGBA(hex: "FF0000"), "red")
-      red.liveState.pageTopColor = redColour
-      red.liveState.themeColor = redColour
+      let redColor = try ctx.unwrap(RGBA(hex: "FF0000"), "red")
+      red.liveState.pageTopColor = redColor
+      red.liveState.themeColor = redColor
       await d.e2eSelectWorkspace(id: trees[0].ws)
       try await ctx.waitUntil("first workspace shown", timeout: 5) { app.currentWorkspace === spaces[0] && app.displayedPrimaryTab == nil }
       await ctx.sleep(0.8)
@@ -1030,7 +1030,7 @@ extension UISuites {
         w.setFrame(original, display: true)
       }
       @MainActor func index() -> Int? { app.currentWorkspace.flatMap { list.firstIndex(of: $0) } }
-      @MainActor func pageCentre() -> NSPoint {
+      @MainActor func pageCenter() -> NSPoint {
         let content = w.contentView?.bounds ?? .zero
         let edge = app.layout.showLeftPanel ? max(0, app.sidebar.frameInWindow?.maxX ?? 0) : 0
         return NSPoint(x: (edge + content.width) / 2, y: content.height / 2)
@@ -1042,7 +1042,7 @@ extension UISuites {
       }
       @MainActor func check(_ name: String) async throws {
         try await middle()
-        let p = pageCentre()
+        let p = pageCenter()
         let frame = app.sidebar.frameInWindow
         ctx.log("\(name): sidebar \(String(describing: frame)) shown \(app.layout.showLeftPanel) page center \(p)")
         if !app.layout.showLeftPanel {
@@ -1096,7 +1096,7 @@ extension UISuites {
       let switches = app.library.workspaceSwitchCount
       await workspaceSwipeGesture(ctx, w, at: onList, dx: Array(repeating: -20, count: 6), gap: 0.008)
       try ctx.require(row.swipe.isActive, "the flick is settling", "no swipe on screen")
-      let p = pageCentre()
+      let p = pageCenter()
       E2EInput.scroll(dx: 6, dy: 0, at: p, in: w, phase: NSEvent.Phase(rawValue: 1))
       // Posted events arrive on the next turns of the run loop; the spring takes a third of a second to land.
       await ctx.sleep(0.04)
@@ -1570,10 +1570,10 @@ extension UISuites {
         // The 35 pt cell leaves 3.5 pt on each side of the 28 pt tile: whole pixels on a Retina screen, but a 1x one
         // (a test Mac's) puts the tile on a whole point, 3 on one side and 4 on the other. Within half a pixel, then.
         let scale = w.backingScaleFactor
-        let offCentre = (x: tile.midX - button.midX, y: tile.midY - button.midY)
-        ctx.log("\(ws.displayTitle)'s tile \(tile) in its cell \(button), \(offCentre) off center at \(scale)x")
-        ctx.expect(abs(offCentre.x) <= 0.5 / scale + 0.01 && abs(offCentre.y) <= 0.5 / scale + 0.01,
-                   "centered in its cell (within half a pixel)", "\(offCentre) at \(scale)x")
+        let offCenter = (x: tile.midX - button.midX, y: tile.midY - button.midY)
+        ctx.log("\(ws.displayTitle)'s tile \(tile) in its cell \(button), \(offCenter) off center at \(scale)x")
+        ctx.expect(abs(offCenter.x) <= 0.5 / scale + 0.01 && abs(offCenter.y) <= 0.5 / scale + 0.01,
+                   "centered in its cell (within half a pixel)", "\(offCenter) at \(scale)x")
         previousMaxX = button.maxX
       }
       // The last workspace's row is below the rows in view; with it current, the row opens scrolled to it.
@@ -1659,12 +1659,12 @@ extension UISuites {
                    "recent button does not take the row tile's anchor")
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-recent-workspace")
         // Its tiles' menu on a right-click, and its name in a tooltip above while the pointer rests on it.
-        let centre = NSPoint(x: recent.midX, y: recent.midY)
-        ctx.expect(UISuites.contextMenu(at: centre, in: w).map { !$0.items.isEmpty } == true, "a right-click on it has the workspace's menu")
+        let center = NSPoint(x: recent.midX, y: recent.midY)
+        ctx.expect(UISuites.contextMenu(at: center, in: w).map { !$0.items.isEmpty } == true, "a right-click on it has the workspace's menu")
         @MainActor func tooltip() -> ToolTipWindow? {
           w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
         }
-        await E2EInput.hover(to: centre, in: w)
+        await E2EInput.hover(to: center, in: w)
         try await ctx.waitUntil("resting on it shows Back to Home", timeout: 3) {
           tooltip()?.rows.first?.title.hasPrefix("Back to \(homeWS.displayTitle)") == true
         }

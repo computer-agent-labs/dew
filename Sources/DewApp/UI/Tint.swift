@@ -12,7 +12,7 @@ enum Tint {
   }
 
   /// `symbol` (an SF Symbol image, its configuration applied) in `color` as an image of its own, its alignment rect
-  /// kept: for a symbol drawn somewhere that takes an image (a text attachment, a button). A one-colour palette
+  /// kept: for a symbol drawn somewhere that takes an image (a text attachment, a button). A one-color palette
   /// configuration (`.applying(.init(paletteColors: [color]))`) puts a see-through color's alpha on the glyph twice (a
   /// 50 % ink came out at about 25 %); this draws it once.
   static func image(_ symbol: NSImage, color: NSColor) -> NSImage {

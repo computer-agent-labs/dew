@@ -5,7 +5,7 @@ import DewCore
 /// Core Graphics): the box round its target (6 % fill, 2.5 pt brackets) and the dart on its point, white-edged.
 @MainActor
 enum AgentCursorDrawing {
-  static func draw(_ cursor: AgentPresence.Cursor, colour: NSColor, on image: CGImage) -> CGImage? {
+  static func draw(_ cursor: AgentPresence.Cursor, color: NSColor, on image: CGImage) -> CGImage? {
     let width = image.width, height = image.height
     guard cursor.viewSize.width > 0, let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -18,10 +18,10 @@ enum AgentCursorDrawing {
     if let box = cursor.target {
       let frame = AgentPointingLayout.box(box), radius = min(8, frame.height / 2, frame.width / 2)
       context.addPath(CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
-      context.setFillColor(colour.withAlphaComponent(0.06).cgColor)
+      context.setFillColor(color.withAlphaComponent(0.06).cgColor)
       context.fillPath()
       context.addPath(AgentShapes.brackets(in: frame, radius: radius))
-      context.setStrokeColor(colour.cgColor)
+      context.setStrokeColor(color.cgColor)
       context.setLineWidth(2.5)
       context.setLineCap(.round)
       context.setLineJoin(.round)
@@ -30,7 +30,7 @@ enum AgentCursorDrawing {
     if let tip = cursor.point {
       let arrow = AgentShapes.dart(at: tip)
       context.addPath(arrow)
-      context.setFillColor(colour.cgColor)
+      context.setFillColor(color.cgColor)
       context.fillPath()
       context.addPath(arrow)
       context.setStrokeColor(NSColor.white.cgColor)

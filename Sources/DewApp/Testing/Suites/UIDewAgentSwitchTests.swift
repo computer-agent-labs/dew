@@ -59,7 +59,7 @@ extension UISuites {
       }
 
       // What only describes Dew answers without asking (`dew mcp` reads the catalog as its client starts).
-      for args in [["version"], ["catalogue"], ["tabs", "--help"]] {
+      for args in [["version"], ["catalog"], ["tabs", "--help"]] {
         ctx.expectEqual(await dewArgs(args).status, 0, "dew \(args.joined(separator: " ")) while off")
       }
       ctx.expect(!permissions.hasOpenQuestion, "nothing asked for help and the catalog")
@@ -137,7 +137,7 @@ extension UISuites {
         }
         return (w.contentView?.superview).flatMap(find)
       }
-      let centred = Task { @MainActor in await permissions.askToTurnOn(for: claude, notice: { _ in }) }
+      let centered = Task { @MainActor in await permissions.askToTurnOn(for: claude, notice: { _ in }) }
       try await ctx.waitUntil("the ask as a card over the window", timeout: 5) { cardShown() != nil }
       let card = try ctx.unwrap(cardShown(), "the agent's card over the window")
       await ctx.sleep(0.4)  // its fade in
@@ -150,7 +150,7 @@ extension UISuites {
       ctx.expect(permissions.switchQuestion != nil, "Esc doesn't answer the card while it's out of sight")
       ctx.expectEqual(permissions.gate, gate, "and starts no quiet")
       await E2EInput.press(.escape, in: w)
-      ctx.expectEqual(await centred.value, .denied, "shown again, Esc is Not now")
+      ctx.expectEqual(await centered.value, .denied, "shown again, Esc is Not now")
     }
   }
 }

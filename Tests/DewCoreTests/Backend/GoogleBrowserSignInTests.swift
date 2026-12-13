@@ -84,6 +84,7 @@ final class GoogleBrowserSignInTests: XCTestCase {
   }
 
   func testCancellingOnGooglesPageSaysSoAndAnythingElseFails() async throws {
+    // lint: spelling-ok the sign-in page's error code
     for (error, expected) in [("cancelled", "Google sign-in was canceled."), ("failed", "Google sign-in didn't finish. Try again, or continue with email.")] {
       let flow = GoogleBrowserSignIn(config: config)
       let answered = expectation(description: "answered")

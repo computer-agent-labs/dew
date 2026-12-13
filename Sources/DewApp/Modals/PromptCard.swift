@@ -350,9 +350,9 @@ final class PromptCard: NSView {
     let out = NSMutableAttributedString(string: String(title[..<range.lowerBound]), attributes: [.font: font])
     out.append(NSAttributedString(attachment: attachment))
     out.append(NSAttributedString(string: String(title[range.upperBound...]), attributes: [.font: font]))
-    let centred = NSMutableParagraphStyle()
-    centred.alignment = .center
-    out.addAttribute(.paragraphStyle, value: centred, range: NSRange(location: 0, length: out.length))
+    let centered = NSMutableParagraphStyle()
+    centered.alignment = .center
+    out.addAttribute(.paragraphStyle, value: centered, range: NSRange(location: 0, length: out.length))
     return out
   }
 
@@ -596,14 +596,14 @@ final class PromptCard: NSView {
   /// column, as the field did; only on one line is it its own width. Measured: the two-line titles ("Change
   /// default / search engine", "An update / was found!") matched the reference framed across the column and drew 0.5 px
   /// right at their widest line's width, while the one-line "Send page" and every body text needed the widest line.
-  static func centredTextFrame(_ text: NSAttributedString?, column: CGFloat, centre: CGFloat, y: CGFloat, height: CGFloat,
+  static func centeredTextFrame(_ text: NSAttributedString?, column: CGFloat, center: CGFloat, y: CGFloat, height: CGFloat,
                                wrapsFillColumn: Bool = false) -> CGRect {
-    let whole = CGRect(x: centre - column / 2 - 2, y: y, width: column + 4, height: height)
+    let whole = CGRect(x: center - column / 2 - 2, y: y, width: column + 4, height: height)
     guard let text, text.length > 0, let widest = widestLine(text, width: column) else { return whole }
     if wrapsFillColumn, lineCount(text, width: column) > 1 { return whole }
     let w = min(ceil(widest - 0.001), column)
     let margin = ceil((column - w) / 2)
-    return CGRect(x: centre - w / 2 - 2 - margin, y: y, width: w + 4 + 2 * margin, height: height)
+    return CGRect(x: center - w / 2 - 2 - margin, y: y, width: w + 4 + 2 * margin, height: height)
   }
 
   /// How many lines `text` takes at `width` (`widestLine`'s breaking).
@@ -791,7 +791,7 @@ final class PromptCard: NSView {
       // The room past the column: to the right of a leading title (its words stay put), both sides of a centered one.
       title.frame = inlineIcon ? CGRect(x: 18 + Self.inlineIconRoom, y: y + inlineRow(m.title).title, width: titleColumn + 4 + titleRoom, height: m.title)
         : leading ? CGRect(x: 18, y: y, width: tw + 4 + titleRoom, height: m.title)
-        : Self.centredTextFrame(wraps ? title.attributedStringValue : nil, column: tw, centre: bounds.width / 2, y: y,
+        : Self.centeredTextFrame(wraps ? title.attributedStringValue : nil, column: tw, center: bounds.width / 2, y: y,
                                 height: m.title, wrapsFillColumn: true).insetBy(dx: -titleRoom / 2, dy: 0)
       y += (inlineIcon ? inlineRow(m.title).height : m.title) + (keyRowAlways || !titleKeys.isEmpty ? 8 : 0)
     }
@@ -823,7 +823,7 @@ final class PromptCard: NSView {
       y += textTop
       let textRoom = Self.room(text, column: tw)
       text.frame = leading ? CGRect(x: 18, y: y, width: tw + 4 + textRoom, height: m.text)
-        : Self.centredTextFrame(text.attributedStringValue, column: tw, centre: bounds.width / 2, y: y, height: m.text)
+        : Self.centeredTextFrame(text.attributedStringValue, column: tw, center: bounds.width / 2, y: y, height: m.text)
           .insetBy(dx: -textRoom / 2, dy: 0)
       y += m.text + (contentSpacing == nil ? 18 : 0)
     }

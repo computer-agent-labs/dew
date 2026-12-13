@@ -1371,7 +1371,7 @@ extension UISuites {
       /// app's window in front; then back to tab, watched from just before the press.
       /// `automatic`: Automatic Picture in Picture on (as by default), the window minimized by ⌘M, which floats the video by
       /// itself, rather than the page's own float.
-      @MainActor func backToTabCase(_ what: String, minimised: Bool, finderInFront: Bool, automatic: Bool = false) async throws {
+      @MainActor func backToTabCase(_ what: String, minimized: Bool, finderInFront: Bool, automatic: Bool = false) async throws {
         try await backToDew()
         if automatic {
           controller.isArmed = true
@@ -1383,7 +1383,7 @@ extension UISuites {
           p.browser.togglePictureInPicture()
           try await ctx.waitUntil("\(what): the page's own float", timeout: 6) { floatUp() }
           await ctx.sleep(0.6)
-          if minimised {
+          if minimized {
             p.w.miniaturize(nil)
             try await ctx.waitUntil("\(what): the window minimized", timeout: 5) { p.w.isMiniaturized }
           } else {
@@ -1459,14 +1459,14 @@ extension UISuites {
         try await ctx.waitUntil("\(what): the float gone before the next case", timeout: 5) { !floatUp() }
       }
 
-      try await backToTabCase("on screen, another app in front", minimised: false, finderInFront: false)
-      try await backToTabCase("minimized, another app in front", minimised: true, finderInFront: false)
+      try await backToTabCase("on screen, another app in front", minimized: false, finderInFront: false)
+      try await backToTabCase("minimized, another app in front", minimized: true, finderInFront: false)
       if finder != nil {
-        try await backToTabCase("minimized, Finder in front", minimised: true, finderInFront: true)
+        try await backToTabCase("minimized, Finder in front", minimized: true, finderInFront: true)
       } else {
         ctx.log("no Finder: its case is left out")
       }
-      try await backToTabCase("floated by ⌘M, another app in front", minimised: true, finderInFront: false, automatic: true)
+      try await backToTabCase("floated by ⌘M, another app in front", minimized: true, finderInFront: false, automatic: true)
     }
 
     s.test("auto picture in picture: Settings › Pages & Links has its switch, on by default", requires: [.shellDriver]) { ctx in

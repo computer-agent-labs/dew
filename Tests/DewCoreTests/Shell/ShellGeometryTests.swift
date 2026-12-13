@@ -6,7 +6,7 @@ final class ShellGeometryTests: XCTestCase {
   private let size = CGSize(width: 1440, height: 900)
 
   /// Peek: a card over the page hole, in from its left, top and bottom, its buttons on its right.
-  func testPeekCardIsCentredOverThePageWithItsButtonsOnTheRight() {
+  func testPeekCardIsCenteredOverThePageWithItsButtonsOnTheRight() {
     let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true))
     let (card, buttons) = g.peek
     let page = ShellGeometry.peekShrunk(g.mainCard)

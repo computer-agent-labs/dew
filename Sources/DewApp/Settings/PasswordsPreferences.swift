@@ -857,7 +857,7 @@ final class PasswordsLock: NSView {
     let wait = TouchIDWait(host: self, controlSize: .regular)
     wait.authenticator = { [weak self] in self?.authenticator() }
     wait.reason = { [weak self] in self?.reason ?? "" }
-    wait.onRecognised = { [weak self] in self?.touchIDUnlocked?() }
+    wait.onRecognized = { [weak self] in self?.touchIDUnlocked?() }
     wait.onChange = { [weak self] in self?.showWayIn() }
     wait.onArmed = { [weak self] armed in
       guard let self else { return }

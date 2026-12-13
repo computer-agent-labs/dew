@@ -8,7 +8,7 @@ import Foundation
 public enum DrawnSymbolReview {
   /// SF Symbols' longer side at regular, in the canvas's units: circle 99.6, square 89.9, magnifyingglass 96, star 110.
   public static let sizes: ClosedRange<CGFloat> = 85...112
-  public static let maxOffCentre: CGFloat = 5
+  public static let maxOffCenter: CGFloat = 5
   public static let maxParts = 6
   /// A gap under this (units) closes at 16 points: about a point.
   public static let minGap: CGFloat = 6
@@ -26,7 +26,7 @@ public enum DrawnSymbolReview {
       out.append("It's large beside SF Symbols: \(Int(longer.rounded())) units on its longer side; most are 90 to 105.")
     }
     let dx = box.midX - DrawnSymbolSVG.canvas / 2, dy = box.midY - DrawnSymbolSVG.canvas / 2
-    if abs(dx) > maxOffCentre || abs(dy) > maxOffCentre {
+    if abs(dx) > maxOffCenter || abs(dy) > maxOffCenter {
       out.append("It sits off center: its middle is at \(Int(box.midX.rounded())),\(Int(box.midY.rounded())). Center it on 60,60.")
     }
     let ink = Grid(regular)
@@ -71,7 +71,7 @@ public enum DrawnSymbolReview {
       cells = bytes.map { $0 > 127 }
     }
 
-    /// Separate pieces of ink (4-neighbour).
+    /// Separate pieces of ink (4-neighbor).
     func components() -> Int { count(where: { $0 }, skipBorder: false) }
 
     /// Pieces of background the ink closes in (not reaching the grid's edge).

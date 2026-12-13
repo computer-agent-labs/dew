@@ -215,7 +215,7 @@ final class ShortcutHintTests: XCTestCase {
 
   /// A row's fixed shortcut is labeled once: under a custom table swapping W and Z, Classic's "Mark mini-window as
   /// done" shows ⌘Z, the key that works (Done's ⌘W, moved), not ⌘W (labeled twice).
-  func testARowsFixedShortcutIsLabelledOnce() throws {
+  func testARowsFixedShortcutIsLabeledOnce() throws {
     let env = CommandEnvironment(context: PreviewCommandContext.sample(), settingsPersistence: InMemorySettingsPersistence())
     env.setMappingMode(.classic)
     env.shortcuts.customLayoutTables = KeyboardLayouts.parseCustom(Data(#"{"always": {"w": "z", "z": "w"}}"#.utf8))

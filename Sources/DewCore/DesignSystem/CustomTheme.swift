@@ -14,7 +14,7 @@ import Foundation
 /// - every dot of a gradient shares that lightness and colorfulness, and the gradient runs round the HSLuv hue circle
 ///   (not through gray), so two dots can't clash or mix to mud;
 /// - the accent is the main dot at full HSLuv saturation and an accent lightness, like Magic's `roundedToAccent`; a
-///   near-grey main dot keeps Dew's mandarin.
+///   near-gray main dot keeps Dew's mandarin.
 public struct CustomTheme: Codable, Hashable, Sendable {
   /// ◐ / ☀️ / 🌙: follow the Mac, always light, always dark.
   public enum Appearance: String, Codable, CaseIterable, Sendable {
@@ -124,7 +124,7 @@ public struct CustomTheme: Codable, Hashable, Sendable {
   }
 
   /// A dot's frame color. Yellows (round 87°) sit up to 4 points lighter in a light frame, where they'd turn khaki;
-  /// cool and near-grey dots a little lighter too (`lightLift`).
+  /// cool and near-gray dots a little lighter too (`lightLift`).
   public func frameColor(_ dot: Dot, dark: Bool) -> RGBA { frameColor(dot, dark: dark, shift: 0) }
 
   /// The widest the frame's lightness gets, the gradient's run included: light 79…95, dark 12…23.
@@ -143,7 +143,7 @@ public struct CustomTheme: Codable, Hashable, Sendable {
                                     lightness: min(Self.darkBand.upperBound, max(Self.darkBand.lowerBound, lightness))))
     }
     let calm = min(95, frameLightness(dark: false) + 4 * Self.bump(dot.hue, center: 87, width: 25) + Self.lightLift(dot))
-    // The bold end's darker frame: yellows (round 87°) give up half of it, where they'd turn mustard, and near-greys
+    // The bold end's darker frame: yellows (round 87°) give up half of it, where they'd turn mustard, and near-grays
     // most of it (a gray has no color to show for it: Paper and Stone at full only went dingy).
     let drop = 6 * bold * (1 - 0.5 * Self.bump(dot.hue, center: 87, width: 35)) * min(1, dot.chroma / 0.35)
     let lightness = min(Self.lightBand.upperBound, max(Self.lightBand.lowerBound, calm - drop + shift))
@@ -157,7 +157,7 @@ public struct CustomTheme: Codable, Hashable, Sendable {
   }
 
   /// How much lighter a dot's light frame sits than the intensity alone gives: cool hues (blues round 245°) up to 3
-  /// points and near-greys up to 2.5, as a cool or gray pastel at the band's middle reads as a dull gray next to a
+  /// points and near-grays up to 2.5, as a cool or gray pastel at the band's middle reads as a dull gray next to a
   /// white page (it brightens Sky, Stone and Mist).
   static func lightLift(_ dot: Dot) -> Double {
     3 * bump(dot.hue, center: 245, width: 60) + 2.5 * max(0, 1 - dot.chroma / 0.35)
@@ -323,7 +323,7 @@ extension CustomTheme {
   }
 
   /// One color each, round the hue circle.
-  public static let colourPresets: [Preset] = [
+  public static let colorPresets: [Preset] = [
     Preset(name: "Blush", theme: CustomTheme(dots: [Dot(hue: 0, chroma: 0.6)])),
     Preset(name: "Mandarin", theme: CustomTheme(dots: [Dot(hue: 40, chroma: 0.8)])),
     Preset(name: "Butter", theme: CustomTheme(dots: [Dot(hue: 72, chroma: 0.7)])),
@@ -344,7 +344,7 @@ extension CustomTheme {
     Preset(name: "Orchard", theme: CustomTheme(dots: [Dot(hue: 12, chroma: 0.65), Dot(hue: 70, chroma: 0.7), Dot(hue: 130, chroma: 0.5)])),
   ]
 
-  /// Quiet ones: near-greys, warm and cool.
+  /// Quiet ones: near-grays, warm and cool.
   public static let quietPresets: [Preset] = [
     Preset(name: "Paper", theme: CustomTheme(dots: [Dot(hue: 70, chroma: 0.12)])),
     Preset(name: "Stone", theme: CustomTheme(dots: [Dot(hue: 60, chroma: 0.15), Dot(hue: 230, chroma: 0.15)])),
@@ -353,7 +353,7 @@ extension CustomTheme {
   ]
 
   /// The picker's pages of swatches, 7 at most each.
-  public static let presetPages: [[Preset]] = [colourPresets, gradientPresets, quietPresets]
+  public static let presetPages: [[Preset]] = [colorPresets, gradientPresets, quietPresets]
 
   /// The page `theme` shows first: the one with its preset, else the gradients for a gradient, else the colors.
   public static func presetPage(for theme: CustomTheme) -> Int {
@@ -389,7 +389,7 @@ extension CustomTheme {
       ("Sunrise", "D15-eclipse"), ("Peach sky", "D6-wisps"), ("Meadow", "D21-glitch"), ("Tide", "D17-twin-moons"),
       ("Dusk", "D9-mountains"), ("Aurora", "D10-aurora"), ("Orchard", "D18-ringed-planet"), ("Mandarin", "D12-planet"),
     ]
-    let presets = colourPresets + gradientPresets
+    let presets = colorPresets + gradientPresets
     return scenes.compactMap { name, scene -> (preset: Preset, scene: String)? in
       guard let preset = presets.first(where: { $0.name == name }) else { return nil }
       return (preset: preset, scene: scene)
@@ -412,21 +412,21 @@ extension CustomTheme {
   /// The theme in words, for a card that changes it (`HelpSettingChange.word(_:key:)`): its colors by name, main
   /// first ("Blue and pink"), how strong, and its look ("Blue and pink, 55% strong, follows the Mac").
   public var summary: String {
-    let colours = colourNames
+    let colors = colorNames
     let look: String
     switch appearance {
     case .auto: look = "follows the Mac"
     case .light: look = "always light"
     case .dark: look = "always dark"
     }
-    return "\(colours), \(Int((intensity * 100).rounded()))% strong, \(look)"
+    return "\(colors), \(Int((intensity * 100).rounded()))% strong, \(look)"
   }
 
   /// Its colors by name, main first: "Blue and pink".
-  public var colourNames: String {
+  public var colorNames: String {
     var names: [String] = []
     for dot in dots {
-      let name = Self.colourName(dot)
+      let name = Self.colorName(dot)
       if !names.contains(name) { names.append(name) }
     }
     let words = names.enumerated().map { $0.offset == 0 ? $0.element : $0.element.lowercased() }
@@ -435,7 +435,7 @@ extension CustomTheme {
 
   /// A dot's color by name: its HSLuv hue's (red near 12°, orange 40°, yellow 85°, green 128°, blue 255°…), or gray when
   /// it has almost no color.
-  static func colourName(_ dot: Dot) -> String {
+  static func colorName(_ dot: Dot) -> String {
     guard dot.chroma >= 0.12 else { return "Gray" }
     let bands: [(below: Double, name: String)] = [(25, "Red"), (60, "Orange"), (100, "Yellow"), (150, "Green"), (210, "Teal"),
                                                   (265, "Blue"), (300, "Purple"), (345, "Pink"), (361, "Red")]

@@ -1,4 +1,4 @@
-// The top-colour sampler's backoff while a page's top keeps changing (DewBrowser). Header-only
+// The top-color sampler's backoff while a page's top keeps changing (DewBrowser). Header-only
 // so the engine's unit tests run it without the framework.
 #pragma once
 

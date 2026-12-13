@@ -43,7 +43,7 @@ extension DewCommands {
     // The person's clicks while they have the page are theirs, on Dew's own controls too (`AgentInput.outside`).
     let end = await AgentInput.outside {
       await presence.waitWhilePaused(page.id, key: caller?.key ?? .anonymous, label: caller?.label ?? "dew",
-                                     colour: caller?.colour, limit: Self.pausedWaitLimit)
+                                     color: caller?.color, limit: Self.pausedWaitLimit)
     }
     try Task.checkCancellation()
     switch end {
@@ -93,7 +93,7 @@ extension DewCommands {
   /// can see, in a window.
   func agentActing<T>(on page: TabSummary, _ browser: any BrowserHandle, _ body: () async throws -> T) async rethrows -> T {
     guard let caller = DewCaller.current, browser.view.window != nil else { return try await body() }
-    presence.agentActing(on: page.id, view: browser.view, key: caller.key, label: caller.label, colour: caller.colour)
+    presence.agentActing(on: page.id, view: browser.view, key: caller.key, label: caller.label, color: caller.color)
     defer { presence.agentDone(on: page.id) }
     return try await body()
   }
@@ -113,7 +113,7 @@ extension DewCommands {
     facts.pageFrame = browser.dockedPageRect
     let tip = facts.point.map { AgentCursorGeometry.viewPoint($0, facts: facts, viewWidth: size.width) }
     presence.point(on: page.id, AgentPresence.Cursor(kind: kind, point: tip, target: AgentCursorGeometry.highlight(facts, viewSize: size),
-                                                     viewSize: size, colour: caller.colour, label: caller.label, serial: 0))
+                                                     viewSize: size, color: caller.color, label: caller.label, serial: 0))
   }
 
   /// What the page says about the element an input is about to reach (`AgentCursorGeometry.PageFacts`), asked in Dew's

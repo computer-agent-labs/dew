@@ -1276,11 +1276,11 @@ final class HintEngineTests: XCTestCase {
   // MARK: - The catalog
 
   func testAHintWithoutAKeyPointsAtItsControlOrStaysAway() {
-    let overview = HintCatalogue.definition(.overview)!.copy
+    let overview = HintCatalog.definition(.overview)!.copy
     XCTAssertTrue(overview.text(hasKey: true)!.contains("{keys}"))
     XCTAssertFalse(overview.text(hasKey: false)!.contains("{keys}"))
-    XCTAssertNil(HintCatalogue.definition(.doneKey)!.copy.text(hasKey: false), "a hint about a key has nothing to say without one")
-    let tidy = HintCatalogue.definition(.tidy)!.copy
+    XCTAssertNil(HintCatalog.definition(.doneKey)!.copy.text(hasKey: false), "a hint about a key has nothing to say without one")
+    let tidy = HintCatalog.definition(.tidy)!.copy
     XCTAssertTrue(tidy.text(hasKey: true)!.contains("{keys}"))
     XCTAssertFalse(tidy.text(hasKey: false)!.contains("{keys}"))
     for step in TourStep.allCases {
@@ -1289,24 +1289,24 @@ final class HintEngineTests: XCTestCase {
   }
 
   func testEveryHintIsWellFormed() {
-    let ids = HintCatalogue.all.map(\.id)
+    let ids = HintCatalog.all.map(\.id)
     XCTAssertEqual(Set(ids).count, ids.count, "ids are unique")
-    let bannedAIIcons = HintCatalogue.bannedAIIcons
+    let bannedAIIcons = HintCatalog.bannedAIIcons
     for icon in bannedAIIcons {
-      XCTAssertEqual(HintCatalogue.sanitizedIcon(icon, fallback: "keyboard"), "keyboard", "banned dynamic icon \(icon) must be sanitized")
+      XCTAssertEqual(HintCatalog.sanitizedIcon(icon, fallback: "keyboard"), "keyboard", "banned dynamic icon \(icon) must be sanitized")
     }
-    XCTAssertEqual(HintCatalogue.sanitizedIcon("terminal"), "terminal")
-    for definition in HintCatalogue.all {
+    XCTAssertEqual(HintCatalog.sanitizedIcon("terminal"), "terminal")
+    for definition in HintCatalog.all {
       XCTAssertFalse(definition.copy.icon.isEmpty, "\(definition.id): every tip must have an icon")
       XCTAssertFalse(bannedAIIcons.contains(definition.copy.icon), "\(definition.id): banned AI sparkle/star/wand icon \(definition.copy.icon)")
       XCTAssertFalse(definition.copy.title.isEmpty)
       XCTAssertFalse(definition.copy.title.contains("\u{2014}"), "\(definition.id): em dashes are banned in tip titles")
       // Short enough to stay a hint: a long card reads as a dialog.
-      XCTAssertLessThanOrEqual(definition.copy.title.count, HintCatalogue.titleLimit, "\(definition.id): \(definition.copy.title)")
+      XCTAssertLessThanOrEqual(definition.copy.title.count, HintCatalog.titleLimit, "\(definition.id): \(definition.copy.title)")
       XCTAssertFalse(definition.copy.title.contains("\n"), "\(definition.id): a title is one line")
       for body in [definition.copy.body, definition.copy.bodyWithoutKey].compactMap({ $0 }) {
-        let visible = HintCatalogue.plainText(body)
-        XCTAssertLessThanOrEqual(visible.count, HintCatalogue.bodyLimit, "\(definition.id): \(visible)")
+        let visible = HintCatalog.plainText(body)
+        XCTAssertLessThanOrEqual(visible.count, HintCatalog.bodyLimit, "\(definition.id): \(visible)")
         XCTAssertFalse(visible.contains("\u{2014}"), "\(definition.id): em dashes are banned in tip copy")
         XCTAssertLessThanOrEqual(sentenceCount(visible), 2, "\(definition.id): two sentences at most: \(visible)")
       }
@@ -1322,10 +1322,10 @@ final class HintEngineTests: XCTestCase {
     for id in [HintID.askDew, .tourSkipped] {
       for avail in [AskDewAvailability.ready(panelOpen: false), .ready(panelOpen: true), .aiOff, .unavailable] {
         for hasKey in [true, false] {
-          let resolved = HintCatalogue.dewAgentTipCopy(for: id, availability: avail, hasKey: hasKey)!
-          let visible = HintCatalogue.plainText(resolved.body)
-          XCTAssertLessThanOrEqual(resolved.title.count, HintCatalogue.titleLimit, "\(id) \(avail): \(resolved.title)")
-          XCTAssertLessThanOrEqual(visible.count, HintCatalogue.bodyLimit, "\(id) \(avail): \(visible)")
+          let resolved = HintCatalog.dewAgentTipCopy(for: id, availability: avail, hasKey: hasKey)!
+          let visible = HintCatalog.plainText(resolved.body)
+          XCTAssertLessThanOrEqual(resolved.title.count, HintCatalog.titleLimit, "\(id) \(avail): \(resolved.title)")
+          XCTAssertLessThanOrEqual(visible.count, HintCatalog.bodyLimit, "\(id) \(avail): \(visible)")
           XCTAssertFalse(visible.contains("\u{2014}"), "\(id) \(avail)")
           XCTAssertLessThanOrEqual(sentenceCount(visible), 2, "\(id) \(avail): \(visible)")
           XCTAssertEqual(resolved.body.contains("{keys}"), resolved.usesKey, "\(id) \(avail)")
@@ -1333,14 +1333,14 @@ final class HintEngineTests: XCTestCase {
       }
     }
     for row in [true, false] {
-      XCTAssertFalse(HintCatalogue.workspaceTipBody(row: row, recent: false).contains("last workspace"), "no button back: not named")
-      let body = HintCatalogue.workspaceTipBody(row: row)
-      XCTAssertLessThanOrEqual(body.count, HintCatalogue.bodyLimit)
+      XCTAssertFalse(HintCatalog.workspaceTipBody(row: row, recent: false).contains("last workspace"), "no button back: not named")
+      let body = HintCatalog.workspaceTipBody(row: row)
+      XCTAssertLessThanOrEqual(body.count, HintCatalog.bodyLimit)
       XCTAssertLessThanOrEqual(sentenceCount(body), 2)
       XCTAssertFalse(body.contains("\u{2014}"))
       XCTAssertFalse(body.contains("+"), "+ is at the sidebar bottom and has its own tip")
     }
-    XCTAssertEqual(HintCatalogue.definition(.workspace)?.copy.title, "Your workspaces vs Dew’s")
+    XCTAssertEqual(HintCatalog.definition(.workspace)?.copy.title, "Your workspaces vs Dew’s")
     for step in TourStep.allCases {
       for cohort in [TourCohort.fresh, .imported] {
         let copy = TourScript.copy(step, cohort: cohort)
@@ -1350,8 +1350,8 @@ final class HintEngineTests: XCTestCase {
         for away in [false, true] { XCTAssertFalse(copy.text(hasKey: false, away: away).contains("{keys"), "\(step)") }
       }
     }
-    XCTAssertEqual(HintCatalogue.titleLimit, 26)
-    XCTAssertEqual(HintCatalogue.bodyLimit, 110)
+    XCTAssertEqual(HintCatalog.titleLimit, 26)
+    XCTAssertEqual(HintCatalog.bodyLimit, 110)
     XCTAssertEqual(TourScript.bodyLimit, 150)
     // Sort with Dew showing onboarding's setup at its longest (the most pages and capped bookmarks, the longest reason
     // a setup toast gives), and the last card with it waiting.
@@ -1360,7 +1360,7 @@ final class HintEngineTests: XCTestCase {
       TourScript.copy(.dewAgentSetup, cohort: .imported, setup: SetupCounts(pages: 10_000, bookmarks: 7_200), setupRun: $0)
     } + [TourScript.copy(.finale, cohort: .imported, setupWaits: true)]
     for copy in shown {
-      XCTAssertLessThanOrEqual(copy.title.count, HintCatalogue.titleLimit, copy.title)
+      XCTAssertLessThanOrEqual(copy.title.count, HintCatalog.titleLimit, copy.title)
       XCTAssertLessThanOrEqual(copy.body.count, TourScript.bodyLimit, copy.body)
     }
     for step in TourStep.allCases {
@@ -1374,7 +1374,7 @@ final class HintEngineTests: XCTestCase {
                                              dewAgentAvailability: avail, hasPracticePages: hasPractice,
                                              awayInQuick: awayInQuick, quickInOtherWindow: quickElsewhere,
                                              otherLocalWorkspace: quickElsewhere)
-                  XCTAssertLessThanOrEqual(copy.title.count, HintCatalogue.titleLimit, copy.title)
+                  XCTAssertLessThanOrEqual(copy.title.count, HintCatalog.titleLimit, copy.title)
                   for body in [copy.body, copy.bodyWithoutKey, copy.bodyWithoutControl ?? "", copy.bodyAway ?? "", copy.bodyAwayWithoutKey ?? "", copy.bodyDemo ?? "",
                                copy.bodyWithoutKey2 ?? ""] {
                     XCTAssertLessThanOrEqual(body.replacingOccurrences(of: "{more}", with: "⋯").replacingOccurrences(of: "{done}", with: "✓").count, TourScript.bodyLimit, body)
@@ -1415,7 +1415,7 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(parts.map(\.anchor), [.sidebarPinned, .sidebarPages, .sidebarSide], "not the applets: setup teaches them")
     XCTAssertEqual((0..<TourStep.sidebarParts(pinned: false)).map { TourScript.sidebarPart($0, pinned: false).anchor }, [.sidebarPages, .sidebarSide])
     for part in parts {
-      XCTAssertLessThanOrEqual(part.title.count, HintCatalogue.titleLimit, part.title)
+      XCTAssertLessThanOrEqual(part.title.count, HintCatalog.titleLimit, part.title)
       XCTAssertLessThanOrEqual(part.body.count, TourScript.bodyLimit, part.body)
       XCTAssertNil(part.command, "nothing to press: Next")
     }
@@ -1465,7 +1465,7 @@ final class HintEngineTests: XCTestCase {
       XCTAssertNil(beat1.command)
       XCTAssertEqual(beat1.anchor, .workspaceRow)
       XCTAssertTrue(beat1.body.contains("{more}"), beat1.body)
-      XCTAssertLessThanOrEqual(HintCatalogue.plainText(beat1.body).count, TourScript.bodyLimit, beat1.body)
+      XCTAssertLessThanOrEqual(HintCatalog.plainText(beat1.body).count, TourScript.bodyLimit, beat1.body)
     }
     for row in [true, false] {
       let hop = TourScript.copy(.workspaces, cohort: .fresh, row: row, rowOpen: true)
@@ -1473,8 +1473,8 @@ final class HintEngineTests: XCTestCase {
       XCTAssertEqual(hop.anchor, .workspaceRow)
       XCTAssertTrue(hop.body.contains(Workspace.quickTitle), hop.body)
       XCTAssertEqual(hop.body.contains("{more}"), !row, "only column mode names {more} on Beat 2")
-      XCTAssertLessThanOrEqual(HintCatalogue.plainText(hop.body).count, TourScript.bodyLimit, hop.body)
-      XCTAssertLessThanOrEqual(HintCatalogue.plainText(hop.bodyWithoutKey).count, TourScript.bodyLimit, hop.bodyWithoutKey)
+      XCTAssertLessThanOrEqual(HintCatalog.plainText(hop.body).count, TourScript.bodyLimit, hop.body)
+      XCTAssertLessThanOrEqual(HintCatalog.plainText(hop.bodyWithoutKey).count, TourScript.bodyLimit, hop.bodyWithoutKey)
       XCTAssertFalse(hop.body.contains("+"), "no + button in the top workspace row")
       let inQuick = TourScript.copy(.workspaces, cohort: .fresh, row: row, awayInQuick: true)
       XCTAssertEqual(inQuick.title, Workspace.quickTitle)
@@ -1488,20 +1488,20 @@ final class HintEngineTests: XCTestCase {
           XCTAssertLessThanOrEqual(text.count, TourScript.bodyLimit, text)
         }
       }
-      let tipBody = HintCatalogue.workspaceTipBody(row: row)
+      let tipBody = HintCatalog.workspaceTipBody(row: row)
       XCTAssertTrue(tipBody.contains(row ? "workspace name" : "sidebar"), tipBody)
-      XCTAssertLessThanOrEqual(HintCatalogue.plainText(tipBody).count, HintCatalogue.bodyLimit, tipBody)
+      XCTAssertLessThanOrEqual(HintCatalog.plainText(tipBody).count, HintCatalog.bodyLimit, tipBody)
     }
     XCTAssertTrue(TourScript.copy(.split, cohort: .fresh).body.contains("drag this page to the right side"), "the words")
     XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh).body.hasPrefix("Give each project its own workspace"))
     XCTAssertEqual(TourScript.copy(.askDew, cohort: .fresh).anchor, .dewAgentButton)
     XCTAssertEqual(TourScript.copy(.done, cohort: .fresh).anchor, .practiceDoneButton)
     // ✓ hidden from page rows: the Mark pages done tip names the row's menu, never a ✓, within its limit.
-    let tipNoDone = HintCatalogue.markDoneWithoutButton
+    let tipNoDone = HintCatalog.markDoneWithoutButton
     for text in [tipNoDone.text(hasKey: true), tipNoDone.text(hasKey: false)].compactMap({ $0 }) {
       XCTAssertFalse(text.contains("{done}"), text)
       XCTAssertTrue(text.contains("Mark as done"), text)
-      XCTAssertLessThanOrEqual(HintCatalogue.plainText(text).count, HintCatalogue.bodyLimit, text)
+      XCTAssertLessThanOrEqual(HintCatalog.plainText(text).count, HintCatalog.bodyLimit, text)
     }
     XCTAssertNotNil(tipNoDone.text(hasKey: false), "it shows without a key too")
     // ✓ hidden from page rows: the card rings the practice row and asks for its menu's Mark as done, or the key.
@@ -1815,7 +1815,7 @@ final class HintEngineTests: XCTestCase {
       (.tourSkipped, ["a"], ["command", "option", "a"]),
     ]
     for (id, modernKeys, tradKeys) in expected {
-      let def = try XCTUnwrap(HintCatalogue.definition(id))
+      let def = try XCTUnwrap(HintCatalog.definition(id))
       let cmd = try XCTUnwrap(def.command, "\(id) must bind a live CommandID")
       XCTAssertTrue(def.copy.staticKeys.isEmpty, "\(id) must use live command keycaps, not hardcoded staticKeys")
       let shownTrad: CommandID = cmd == .lazySearch ? .newPage : cmd

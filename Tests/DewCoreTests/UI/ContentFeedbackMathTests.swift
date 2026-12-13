@@ -65,25 +65,25 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(ToastPlacement.areas([.init(frame: composer, group: "chat"), .init(frame: side, group: "side")]).count, 2)
   }
 
-  func testToastPlacementCentresOnTheHubsComposer() {
+  func testToastPlacementCentersOnTheHubsComposer() {
     // The hub: a sidebar on the left, so its composer's column is right of the window's middle. The cards center on it,
     // clear of it.
     let window = CGSize(width: 1400, height: 900)
     let composer = CGRect(x: 420, y: 790, width: 760, height: 96)
-    let hub = ToastPlacement.regions([.init(frame: composer, group: "chat", centres: true)])
-    let centre = ToastPlacement.centreX(in: window, areas: hub)
-    XCTAssertEqual(centre, composer.midX)
+    let hub = ToastPlacement.regions([.init(frame: composer, group: "chat", centers: true)])
+    let center = ToastPlacement.centerX(in: window, areas: hub)
+    XCTAssertEqual(center, composer.midX)
     let cards = ToastPlacement.cardsFrame(in: window, cardsHeight: 70,
-                                          lift: ToastPlacement.lift(in: window, cardsHeight: 70, avoiding: hub.map(\.frame), centreX: centre),
-                                          centreX: centre)
+                                          lift: ToastPlacement.lift(in: window, cardsHeight: 70, avoiding: hub.map(\.frame), centerX: center),
+                                          centerX: center)
     XCTAssertEqual(cards.midX, composer.midX, accuracy: 1e-9)
     XCTAssertEqual(cards.maxY, composer.minY - 13, accuracy: 1e-9)
     // A composer elsewhere (Dew Agent's side panel, a page's): the window's middle, as before.
-    XCTAssertNil(ToastPlacement.centreX(in: window, areas: ToastPlacement.regions([.init(frame: composer)])))
+    XCTAssertNil(ToastPlacement.centerX(in: window, areas: ToastPlacement.regions([.init(frame: composer)])))
     // Its chips in the same area center it too; a composer at the window's edge keeps the cards inside it.
-    XCTAssertEqual(ToastPlacement.regions([.init(frame: composer, group: "chat"), .init(frame: composer, group: "chat", centres: true)]).first?.centres, true)
-    let edge = ToastPlacement.regions([.init(frame: CGRect(x: 1200, y: 790, width: 180, height: 96), centres: true)])
-    XCTAssertEqual(ToastPlacement.centreX(in: window, areas: edge), 1400 - 175 - 8)
+    XCTAssertEqual(ToastPlacement.regions([.init(frame: composer, group: "chat"), .init(frame: composer, group: "chat", centers: true)]).first?.centers, true)
+    let edge = ToastPlacement.regions([.init(frame: CGRect(x: 1200, y: 790, width: 180, height: 96), centers: true)])
+    XCTAssertEqual(ToastPlacement.centerX(in: window, areas: edge), 1400 - 175 - 8)
   }
 
   func testNeedsYouCardsSitTopRightUnderTheTopBarAndClearOfComposers() {

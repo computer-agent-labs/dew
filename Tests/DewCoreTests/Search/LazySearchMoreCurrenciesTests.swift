@@ -51,7 +51,7 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
     return text.runs.compactMap { run in run.link.map { "\(String(text[run.range].characters)) → \($0.absoluteString)" } }
   }
 
-  func testTheServersWordsAreLiteralAndOnlyAWebLicenceIsLinked() throws {
+  func testTheServersWordsAreLiteralAndOnlyAWebLicenseIsLinked() throws {
     var odd = rates
     odd.sources?["hmrc"]?.name = "HMRC's [rates](https://example.com) at www.example.com and https://bücher.example/ü"
     odd.sources?["hmrc"]?.notice = "Contains *public* information licensed under the Open Government Licence v3.0."

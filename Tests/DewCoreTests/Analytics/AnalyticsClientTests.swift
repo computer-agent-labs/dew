@@ -556,9 +556,9 @@ final class AnalyticsClientTests: XCTestCase {
       .encryptionTurnedOn(from: "settings"), .encryptionFinished(seconds: 40), .syncKeyJoined(method: "icloud"),
       .updateNoWayUp(fromBuild: "200", floor: 280),
     ]
-    XCTAssertEqual(Set(made.map(\.name)), Set(AnalyticsEvent.baseCatalogue.map(\.name)), "the list and the events are the same")
+    XCTAssertEqual(Set(made.map(\.name)), Set(AnalyticsEvent.baseCatalog.map(\.name)), "the list and the events are the same")
     // With the private side's events, when this build has them (`DewExtras`).
-    let listed = AnalyticsEvent.catalogue.map(\.name)
+    let listed = AnalyticsEvent.catalog.map(\.name)
     XCTAssertEqual(listed.count, Set(listed).count, "each once")
     // Setup's "What Dew shares": every event in one of its groups, once.
     let grouped = AnalyticsDisclosure.sent.flatMap(\.events)
@@ -570,7 +570,7 @@ final class AnalyticsClientTests: XCTestCase {
 
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let page = try String(contentsOf: root.appendingPathComponent("docs/analytics.md"), encoding: .utf8)
-    for entry in AnalyticsEvent.baseCatalogue {
+    for entry in AnalyticsEvent.baseCatalog {
       XCTAssertTrue(page.contains("| `\(entry.name)` | \(entry.when.capitalizingFirstLetter()) | \(entry.carries.capitalizingFirstLetter()) |"),
                     "docs/analytics.md doesn't have \(entry.name)'s line as the code has it")
     }

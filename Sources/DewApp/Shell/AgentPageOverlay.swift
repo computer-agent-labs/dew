@@ -169,11 +169,11 @@ final class AgentPageOverlay: NSView {
     appearance = look.appearance
     // The marker: not beside a question (the page is the person's then), beside a notice.
     if let mark = marks.shownMark, shown.markersHidden == 0, !onEdge {
-      let colour = AgentPageColour.of(mark.key, mark.colour, else: look.accent)
+      let color = AgentPageColor.of(mark.key, mark.color, else: look.accent)
       if let marker {
-        marker.update(mark: mark, colour: colour, paused: marks.paused, look: look)
+        marker.update(mark: mark, color: color, paused: marks.paused, look: look)
       } else {
-        let view = AgentMarkerLabel(app: app, tabID: tab.id, mark: mark, colour: colour, paused: marks.paused, look: look)
+        let view = AgentMarkerLabel(app: app, tabID: tab.id, mark: mark, color: color, paused: marks.paused, look: look)
         ViewAnchors.tag(view, "agent.marker.page.\(tab.id.uuidString)")
         addSubview(view)
         marker = view
@@ -485,14 +485,14 @@ final class AgentEdgeLabels: NSView {
     let y = AgentEdgeLabel.top(of: card)
     var marker: AgentMarkerLabel?
     if let mark {
-      let colour = AgentPageColour.of(mark.key, mark.colour, else: look.accent)
+      let color = AgentPageColor.of(mark.key, mark.color, else: look.accent)
       let view = previous?.marker ?? {
-        let view = AgentMarkerLabel(app: app, tabID: tabID, mark: mark, colour: colour, paused: marks.paused, look: look, dense: true)
+        let view = AgentMarkerLabel(app: app, tabID: tabID, mark: mark, color: color, paused: marks.paused, look: look, dense: true)
         addSubview(view)
         fade(view, in: true, motion: motion)
         return view
       }()
-      view.update(mark: mark, colour: colour, paused: marks.paused, look: look)
+      view.update(mark: mark, color: color, paused: marks.paused, look: look)
       // `ViewThatFits`: the name (not beside a notice), then the dot and Stop with Paused, then without it.
       let tries: [(showsName: Bool, showsPaused: Bool)] = (noticeQuestion == nil ? [(true, true)] : []) + [(false, true), (false, false)]
       for (i, t) in tries.enumerated() {
@@ -552,18 +552,18 @@ final class AgentEdgeLabels: NSView {
   }
 }
 
-/// An agent's color on a page (`AgentPresence.colour(of:_:else:)`): its session's; Dew Agent's purple; else `fallback`.
+/// An agent's color on a page (`AgentPresence.color(of:_:else:)`): its session's; Dew Agent's purple; else `fallback`.
 @MainActor
-enum AgentPageColour {
-  static func of(_ key: AgentCallerKey?, _ colour: AgentColour?, else fallback: NSColor) -> NSColor {
+enum AgentPageColor {
+  static func of(_ key: AgentCallerKey?, _ color: AgentColor?, else fallback: NSColor) -> NSColor {
     if let key, DewCaller.isDewAgent(key) { return .dewAgent }
-    return colour?.color ?? fallback
+    return color?.color ?? fallback
   }
 
   /// `AgentBannerButtonStyle.ink`: white on a deep color, near-black on a light one.
-  static func ink(_ colour: AgentColour) -> NSColor {
+  static func ink(_ color: AgentColor) -> NSColor {
     func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-    let (r, g, b) = colour.rgb
+    let (r, g, b) = color.rgb
     let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
     return 1.05 / (luminance + 0.05) >= 3 ? .white : NSColor.black.withAlphaComponent(0.85)
   }
@@ -577,7 +577,7 @@ final class AgentMarkerLabel: NSView {
   private let app: AppState
   let tabID: UUID
   private(set) var mark: AgentPresence.PageMark
-  private var colour: NSColor
+  private var color: NSColor
   /// The page is paused (the person has it) and the palette's look, from its overlay's observation.
   private var paused: Bool
   private var look: MarkerLook
@@ -595,12 +595,12 @@ final class AgentMarkerLabel: NSView {
   private var fontSize: CGFloat { dense ? 11 : 11.5 }
 
   /// `anchor`: its page in anchors when that isn't `tabID`'s (a pop-up's or Peek's, `popup-<id>`: `AgentPopupMarker`).
-  init(app: AppState, tabID: UUID, mark: AgentPresence.PageMark, colour: NSColor, paused: Bool, look: MarkerLook,
+  init(app: AppState, tabID: UUID, mark: AgentPresence.PageMark, color: NSColor, paused: Bool, look: MarkerLook,
        dense: Bool = false, anchor: String? = nil) {
     self.app = app
     self.tabID = tabID
     self.mark = mark
-    self.colour = colour
+    self.color = color
     self.paused = paused
     self.look = look
     self.dense = dense
@@ -608,7 +608,7 @@ final class AgentMarkerLabel: NSView {
     let size: CGFloat = dense ? 11 : 11.5
     stop = MarkerWordButton(app: app, title: "Stop", size: size, color: .alertRed,
                                tip: { "Stop \(mark.label): its next commands are refused until you resume it" })
-    resume = MarkerWordButton(app: app, title: "Resume agent", size: size, color: colour,
+    resume = MarkerWordButton(app: app, title: "Resume agent", size: size, color: color,
                                  tip: { "Hand this page back to \(mark.label): its next step goes ahead" })
     super.init(frame: .zero)
     wantsLayer = true
@@ -639,7 +639,7 @@ final class AgentMarkerLabel: NSView {
     setAccessibilityIdentifier("agent.marker")
     ViewAnchors.tag(self, "agent.marker.\(anchor)")
     name.stringValue = mark.label
-    resume.label.textColor = colour
+    resume.label.textColor = color
   }
 
   @available(*, unavailable)
@@ -669,14 +669,14 @@ final class AgentMarkerLabel: NSView {
     return AccessibilityFixes.identified(accessibilityIdentifier(), children)
   }
 
-  func update(mark: AgentPresence.PageMark, colour: NSColor, paused: Bool, look: MarkerLook) {
-    guard mark != self.mark || colour != self.colour || paused != self.paused || look != self.look else { return }
+  func update(mark: AgentPresence.PageMark, color: NSColor, paused: Bool, look: MarkerLook) {
+    guard mark != self.mark || color != self.color || paused != self.paused || look != self.look else { return }
     self.mark = mark
-    self.colour = colour
+    self.color = color
     self.paused = paused
     self.look = look
     if name.stringValue != mark.label { name.stringValue = mark.label }
-    resume.label.textColor = colour
+    resume.label.textColor = color
     needsLayout = true
   }
 
@@ -709,7 +709,7 @@ final class AgentMarkerLabel: NSView {
     appearance = look.appearance
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    glass.colour = colour
+    glass.color = color
     glass.frame = bounds
     name.isHidden = !showsName
     pausedText.isHidden = !(paused && showsPaused)
@@ -721,14 +721,14 @@ final class AgentMarkerLabel: NSView {
     var x = padding
     for (piece, width) in pieces {
       if let layer = piece as? CALayer, layer === dot {
-        if paused, let image = SymbolImages.image("pause.fill", pointSize: 8, weight: .bold, color: colour, appearance: appearance, scale: scale) {
+        if paused, let image = SymbolImages.image("pause.fill", pointSize: 8, weight: .bold, color: color, appearance: appearance, scale: scale) {
           dot.backgroundColor = nil
           dot.cornerRadius = 0
           image.apply(to: dot)
           dot.contentsGravity = .center
         } else {
           dot.contents = nil
-          dot.backgroundColor = colour.cgColor(in: appearance)
+          dot.backgroundColor = color.cgColor(in: appearance)
           dot.cornerRadius = 3.5
         }
         dot.frame = CGRect(x: x, y: mid - 3.5, width: 7, height: 7)
@@ -791,10 +791,10 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
   /// One semibold line on the card (who needs you is its header): the message in the body's medium weight.
   private static var messageFont: NSFont { DewType.font(14, weight: .medium) }
 
-  private var colour: NSColor { AgentPageColour.of(question.key, question.colour, else: look.accent) }
+  private var color: NSColor { AgentPageColor.of(question.key, question.color, else: look.accent) }
   private var ink: NSColor {
     if DewCaller.isDewAgent(question.key) { return .white }
-    return question.colour.map(AgentPageColour.ink) ?? look.background
+    return question.color.map(AgentPageColor.ink) ?? look.background
   }
 
   init(app: AppState, question: AgentPresence.Question, reply text: String, look: MarkerLook,
@@ -953,7 +953,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
 
   /// The header row's height: the hand (12 pt semibold) and the label side by side, as tall as the taller.
   private func headerHeight(scale: CGFloat) -> CGFloat {
-    let hand = SymbolImages.image("hand.raised.fill", pointSize: 12, weight: .semibold, color: colour, appearance: effectiveAppearance, scale: scale)
+    let hand = SymbolImages.image("hand.raised.fill", pointSize: 12, weight: .semibold, color: color, appearance: effectiveAppearance, scale: scale)
     return max(ceil(header.intrinsicContentSize.height), hand?.size.height ?? 0)
   }
 
@@ -978,7 +978,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
     appearance = look.appearance
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    glass.colour = colour
+    glass.color = color
     glass.frame = bounds
     let inner = max(0, bounds.width - 32)
     var y: CGFloat = 16
@@ -986,7 +986,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
     let rowH = headerHeight(scale: scale)
     let headerH = Pixel.round(y + rowH, scale: scale) - y
     var x: CGFloat = 16
-    if let image = SymbolImages.image("hand.raised.fill", pointSize: 12, weight: .semibold, color: colour, appearance: appearance, scale: scale) {
+    if let image = SymbolImages.image("hand.raised.fill", pointSize: 12, weight: .semibold, color: color, appearance: appearance, scale: scale) {
       image.apply(to: hand)
       hand.frame = CGRect(x: x, y: Pixel.round(y + (rowH - image.size.height) / 2, scale: scale), width: image.size.width, height: image.size.height)
       x += image.size.width + 7
@@ -1020,7 +1020,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
     for button in buttons.reversed() {
       let w = button.fittingSize.width
       right -= w
-      button.colour = colour
+      button.color = color
       button.ink = ink
       button.frame = CGRect(x: right, y: y, width: w, height: AgentBannerButton.height)
       right -= 8
@@ -1050,7 +1050,7 @@ final class AgentBannerButton: NSView {
   private var pressed = false
   private var tracking: NSTrackingArea?
   private var tip: ToolTip?
-  var colour: NSColor = .controlAccentColor { didSet { if colour != oldValue { needsLayout = true } } }
+  var color: NSColor = .controlAccentColor { didSet { if color != oldValue { needsLayout = true } } }
   var ink: NSColor = .white { didSet { if ink != oldValue { needsLayout = true } } }
 
   /// A color equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
@@ -1090,7 +1090,7 @@ final class AgentBannerButton: NSView {
     // Skip in the label's own color on a neutral fill, as the agents' dialogs draw their way out: over
     // the agent's tinted glass a see-through gray read as switched off.
     let dark = ColorMath.isDark(appearance)
-    fill.backgroundColor = main ? colour.withAlphaComponent(hovering ? 1 : 0.92).cgColor(in: appearance)
+    fill.backgroundColor = main ? color.withAlphaComponent(hovering ? 1 : 0.92).cgColor(in: appearance)
       : (dark ? NSColor.black.withAlphaComponent(hovering ? 0.4 : 0.3) : NSColor.white.withAlphaComponent(hovering ? 0.9 : 0.75)).cgColor(in: appearance)
     label.textColor = main ? ink : NSColor.labelColor
     let s = label.intrinsicContentSize

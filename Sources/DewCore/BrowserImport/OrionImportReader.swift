@@ -1,6 +1,7 @@
 import Foundation
 import GRDB
 
+// lint: spelling-ok Orion's own file name
 /// Readers for an Orion profile folder (`~/Library/Application Support/Orion/Defaults`): `history` (SQLite),
 /// `favourites.plist` (bookmarks) and `browser_state.plist` (open windows). Orion is WebKit: its cookies live in
 /// WebKit's own store and aren't imported.
@@ -58,6 +59,7 @@ public enum OrionImportReader {
   /// handed out again.
   static func lastingID(_ id: String) -> String? { UUID(uuidString: id) != nil ? id : nil }
 
+  // lint: spelling-ok Orion's own file name
   /// `favourites.plist`: `{id: {id, parentId, title, type: "folder" | "bookmark", url, index}}` under managed roots.
   /// The "Favorites" / "Bookmarks Bar" root → bar; the rest → other.
   public static func bookmarks(profile: URL) throws -> ImportedBookmarks {

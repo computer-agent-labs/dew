@@ -1093,7 +1093,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
 // MARK: - Page view
 
-/// Native stand-in for web content: white page, theme-coloured header strip, big title, URL, three clickable "links".
+/// Native stand-in for web content: white page, theme-colored header strip, big title, URL, three clickable "links".
 @MainActor
 final class MockPageView: NSView {
   weak var handle: MockBrowserHandle?

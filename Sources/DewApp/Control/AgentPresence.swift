@@ -21,7 +21,7 @@ final class AgentPresence {
   struct PageMark: Equatable {
     var key: AgentCallerKey
     var label: String
-    var colour: AgentColour?
+    var color: AgentColor?
     /// Commands on it now.
     var running: Int
     /// With none running: when the marker goes (the last command's end + `linger`).
@@ -33,7 +33,7 @@ final class AgentPresence {
     var key: AgentCallerKey
     var id: AgentCallerKey { key }
     var label: String
-    var colour: AgentColour?
+    var color: AgentColor?
     var lastActive: Date
     var running: Int
   }
@@ -59,7 +59,7 @@ final class AgentPresence {
     let message: String
     let key: AgentCallerKey
     let label: String
-    let colour: AgentColour?
+    let color: AgentColor?
     let allowsReply: Bool
     /// Put for a page's permission question (`dew dialog ask`): that question's own buttons answer it, so the banner has
     /// Can't only.
@@ -199,10 +199,10 @@ final class AgentPresence {
   }
 
   /// A command started: its caller shows in the panel.
-  func began(_ key: AgentCallerKey, label: String, colour: AgentColour?, id: UUID, stop: @escaping @MainActor () -> Void) {
-    var agent = agents[key] ?? Agent(key: key, label: label, colour: colour, lastActive: Date(), running: 0)
+  func began(_ key: AgentCallerKey, label: String, color: AgentColor?, id: UUID, stop: @escaping @MainActor () -> Void) {
+    var agent = agents[key] ?? Agent(key: key, label: label, color: color, lastActive: Date(), running: 0)
     agent.label = label
-    agent.colour = colour
+    agent.color = color
     agent.lastActive = Date()
     agent.running += 1
     agents[key] = agent
@@ -212,23 +212,23 @@ final class AgentPresence {
   }
 
   /// The command acts on this page: it shows the marker until the command ends (and `linger` after).
-  func touched(_ tabID: UUID, by key: AgentCallerKey, label: String, colour: AgentColour?) {
-    var mark = marks[tabID] ?? PageMark(key: key, label: label, colour: colour, running: 0)
+  func touched(_ tabID: UUID, by key: AgentCallerKey, label: String, color: AgentColor?) {
+    var mark = marks[tabID] ?? PageMark(key: key, label: label, color: color, running: 0)
     mark.key = key
     mark.label = label
-    mark.colour = colour
+    mark.color = color
     mark.running += 1
     marks[tabID] = mark
   }
 
   /// The command acts in this pop-up or Peek: its marker shows on the pop-up's card until the command ends (and `linger`
   /// after).
-  func touched(popup browser: BrowserID, opener: UUID?, by key: AgentCallerKey, label: String, colour: AgentColour?) {
+  func touched(popup browser: BrowserID, opener: UUID?, by key: AgentCallerKey, label: String, color: AgentColor?) {
     if let opener { popupOpeners[browser] = opener }
-    var mark = popupMarks[browser] ?? PageMark(key: key, label: label, colour: colour, running: 0)
+    var mark = popupMarks[browser] ?? PageMark(key: key, label: label, color: color, running: 0)
     mark.key = key
     mark.label = label
-    mark.colour = colour
+    mark.color = color
     mark.running += 1
     popupMarks[browser] = mark
   }
@@ -337,7 +337,7 @@ final class AgentPresence {
     changePointings { $0.ended(keys) }
     UIPointPlayer.shared.clear(keys)
     stopTakeovers(of: keys, .stopped)
-    if agents[key] == nil { agents[key] = Agent(key: key, label: key.description, colour: nil, lastActive: Date(), running: 0) }
+    if agents[key] == nil { agents[key] = Agent(key: key, label: key.description, color: nil, lastActive: Date(), running: 0) }
     onChange?()
   }
 
@@ -350,7 +350,7 @@ final class AgentPresence {
   /// A session that ended leaves the panel, with the rows of the runs that used it. A stop on it stays on those runs:
   /// archiving a stopped session's workspace doesn't let its agent go, and each such run keeps a row (made now if it
   /// never had one of its own, under that agent's name) so Resume is still there.
-  func forget(_ key: AgentCallerKey, colour: AgentColour? = nil) {
+  func forget(_ key: AgentCallerKey, color: AgentColor? = nil) {
     let row = agents.removeValue(forKey: key)
     if case .session(let id) = key {
       let runs = links.removeValue(forKey: id) ?? [:]
@@ -360,7 +360,7 @@ final class AgentPresence {
         if !stopped.contains(run) {
           agents[run] = nil
         } else if agents[run] == nil {
-          agents[run] = Agent(key: run, label: name, colour: colour ?? row?.colour, lastActive: row?.lastActive ?? Date(), running: 0)
+          agents[run] = Agent(key: run, label: name, color: color ?? row?.color, lastActive: row?.lastActive ?? Date(), running: 0)
         }
       }
     }
@@ -374,14 +374,14 @@ final class AgentPresence {
   // MARK: Questions
 
   /// Puts a question on a page and waits for the person's answer, the timeout, or the caller going away (cancellation).
-  func ask(tabID: UUID, message: String, key: AgentCallerKey, label: String, colour: AgentColour?, allowsReply: Bool,
+  func ask(tabID: UUID, message: String, key: AgentCallerKey, label: String, color: AgentColor?, allowsReply: Bool,
            forPrompt: Bool = false, opensChat: (@MainActor (AppState?) -> Void)? = nil, questionID: UUID = UUID(),
            timeout: TimeInterval) async -> Answer {
     return await withTaskCancellationHandler {
       await withCheckedContinuation { (continuation: CheckedContinuation<Answer, Never>) in
         // Checked and put in one go, before anything awaits: a second question can't slip in between.
         guard questions[tabID] == nil else { return continuation.resume(returning: .busy) }
-        let question = Question(id: questionID, tabID: tabID, message: message, key: key, label: label, colour: colour, allowsReply: allowsReply,
+        let question = Question(id: questionID, tabID: tabID, message: message, key: key, label: label, color: color, allowsReply: allowsReply,
                                 forPrompt: forPrompt, opensChat: opensChat, continuation: continuation)
         questions[tabID] = question
         onChange?()

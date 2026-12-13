@@ -272,9 +272,9 @@ struct MiniWindowCornerProbe {
     let off = max(abs(frame.minX - page.minX), abs(frame.minY - page.minY), abs(frame.maxX - page.maxX), abs(frame.maxY - page.maxY))
     ctx.expect(off <= 1, "\(name): the placeholder is in the page's place", "\(NSStringFromRect(frame)), the page at \(NSStringFromRect(page))")
     let sampled = try ctx.unwrap(samples(window, rect: frame, name), "\(name): a picture of the main window")
-    let colour = sampled[0].edge
+    let color = sampled[0].edge
     for s in sampled {
-      ctx.expect(s.edge.close(to: colour), "\(name): the placeholder shows along its \(s.label) edge", "\(s.edge) (\(colour) at its top left)")
+      ctx.expect(s.edge.close(to: color), "\(name): the placeholder shows along its \(s.label) edge", "\(s.edge) (\(color) at its top left)")
       if rounded.contains(s.label) {
         ctx.expect(!s.corner.close(to: s.edge), "\(name): the placeholder's \(s.label) corner is rounded", "\(s.corner) (its own \(s.edge))")
       }

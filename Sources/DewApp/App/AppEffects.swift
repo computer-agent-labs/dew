@@ -85,7 +85,7 @@ final class ModalPresenter {
   /// Every question this presenter owns, oldest first: the centered ones (`stack`) and the corner ones (`corner`).
   private(set) var all: [Modal] = [] {
     didSet {
-      centredChanged()
+      centeredChanged()
       // A question no list holds any more (answered, ended): its placement goes. One that moved to another list keeps
       // it, whichever side of the move came first.
       let gone = oldValue.map(\.id).filter { id in !Self.anyHolds(id) }
@@ -121,7 +121,7 @@ final class ModalPresenter {
   /// The ids of the questions shown at the window's top right instead of centered: decided as each is presented
   /// (`showsInCorner`).
   private var cornerIDs: Set<String> = [] {
-    didSet { centredChanged() }
+    didSet { centeredChanged() }
   }
   /// The centered cards, oldest first: what the modal layer draws, its backdrop, mouse shield and keys read.
   var stack: [Modal] { all.filter { !cornerIDs.contains($0.id) } }
@@ -130,14 +130,14 @@ final class ModalPresenter {
   /// The centered card on top: a corner card is never "the" modal (no dim, no key handling).
   var current: Modal? { all.last { !cornerIDs.contains($0.id) } }
   /// A centered card showed at the last change of `all` or `cornerIDs` (`onShownChange`).
-  @ObservationIgnored private var centredShown = false
+  @ObservationIgnored private var centeredShown = false
 
   /// The last centered card went, however it went (answered, dismissed, taken with its page, moved to the corner as its
   /// pop-up closed): `onShownChange(false)`. Corner cards take no keyboard, so they count for nothing.
-  private func centredChanged() {
+  private func centeredChanged() {
     let now = all.contains { !cornerIDs.contains($0.id) }
-    if centredShown, !now { onShownChange?(false) }
-    centredShown = now
+    if centeredShown, !now { onShownChange?(false) }
+    centeredShown = now
   }
   /// The page each question was asked for (by modal id; a popup's is its `sourceTabID`): `dew` answers a page's question
   /// with the page in reach, and a page's site questions end with its document (`endPageQuestions()`).

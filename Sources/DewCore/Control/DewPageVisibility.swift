@@ -119,7 +119,7 @@ public enum DewPageVisibility {
       };
       const over = (c, under) => [0, 1, 2].map(i => c[i] * c[3] + under[i] * (1 - c[3])).concat(1);
       const painted = s => { const c = rgba(s.backgroundColor); return s.backgroundImage !== 'none' || (!!c && c[3] > 0.05); };
-      // The window's own colour: dark when the page asks for it (CSS or <meta name=color-scheme>; the meta tag doesn't show
+      // The window's own color: dark when the page asks for it (CSS or <meta name=color-scheme>; the meta tag doesn't show
       // in the root's computed style) and, for "light dark", when the Mac is dark.
       const canvas = () => {
         let scheme = style(root).colorScheme || 'normal';

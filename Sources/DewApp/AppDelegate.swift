@@ -2478,7 +2478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       Self.updatingMarkCleared = true
       DewWire.clearUpdating(profile: options.resolvedUserDataDirectory)
     }
-    DewCommands.saveCatalogue(in: options.resolvedUserDataDirectory)
+    DewCommands.saveCatalog(in: options.resolvedUserDataDirectory)
     // Connect's and the agents' skill: which Dew this is, its skill file saved, and its plain copies kept current.
     DewCommands.profile = (options.resolvedUserDataDirectory, isOwn: options.userDataDirectory == nil)
     DewConnectModel.thisDew = { DewCommands.thisDew() }
@@ -2721,7 +2721,7 @@ private final class SidePanelWindowBox {
 extension AppDelegate {
   /// The max glass lab: ⌃⌥⌘G cycles the frame's backdrop (wallpaper, live, plain) while Dew runs, to
   /// compare them by eye; a toast names the one now showing and what it measured. ⌃⌥⌘C cycles the glass's color
-  /// constants (c3 → c2 → c1 → old, `MaxGlassColourSet`) the same way, with a toast naming the set.
+  /// constants (c3 → c2 → c1 → old, `MaxGlassColorSet`) the same way, with a toast naming the set.
   func installMaxGlassBackdropKey() {
     _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       nonisolated(unsafe) let e = event
@@ -2733,8 +2733,8 @@ extension AppDelegate {
           if e.isARepeat { return true }
           // Named for what the active window really shows (c3 draws as c2 where it doesn't show the desktop picture).
           let window = self?.appState?.activeApp.window?.windowNumber
-          MaxGlassColourSet.next(window: window)
-          let toast = Toast(title: MaxGlassColourSet.title(window: window), text: MaxGlassColourSet.code,
+          MaxGlassColorSet.next(window: window)
+          let toast = Toast(title: MaxGlassColorSet.title(window: window), text: MaxGlassColorSet.code,
                             icon: "paintpalette", keys: ["control", "option", "command", "c"], keysLabel: "Next")
           _ = self?.appState?.activeApp.toasts.post(toast)
           return true

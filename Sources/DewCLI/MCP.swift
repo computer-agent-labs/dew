@@ -19,37 +19,36 @@ final class MCPOutput: @unchecked Sendable {
   }
 }
 
-/// The app's catalog (`dew catalogue`): from the running Dew, else the one it saved in its profile when it last started
-/// (`DewWire.catalogueFileName`), so a client that starts with Dew closed (Claude Desktop starts its servers with itself)
+/// The app's catalog (`dew catalog`): from the running Dew, else the one it saved in its profile when it last started
+/// (`DewWire.catalogFileName`), so a client that starts with Dew closed (Claude Desktop starts its servers with itself)
 /// gets the tools without Dew starting. Only a profile Dew has never run on starts it, to ask.
-struct CatalogueSource: Sendable {
+struct CatalogSource: Sendable {
   var target: DewTarget
   var timeout: TimeInterval
 
-  var savedFile: URL { target.profile.appendingPathComponent(DewWire.catalogueFileName) }
+  var savedFile: URL { target.profile.appendingPathComponent(DewWire.catalogFileName) }
 
-  func fetch(_ way: DewMCPServer.CatalogueWay) throws -> DewCatalogue {
+  func fetch(_ way: DewMCPServer.CatalogWay) throws -> DewCatalog {
     if way == .current, let fd = target.connectSocket() {
       defer { close(fd) }
       return try decode(target.send(request, over: fd, timeout: timeout))
     }
-    if let data = try? Data(contentsOf: savedFile), let saved = try? JSONDecoder().decode(DewCatalogue.self, from: data) { return saved }
+    if let data = try? Data(contentsOf: savedFile), let saved = try? JSONDecoder().decode(DewCatalog.self, from: data) { return saved }
     guard way == .current else { throw DewMCPServer.Failure("Dew hasn't saved its commands here yet", code: 3) }
     return try decode(target.run(request, timeout: timeout))
   }
 
-  // lint: spelling-ok the `dew catalogue` command's name, which other programs call
-  var request: DewRequest { DewRequest.fromTool(["catalogue"], cwd: FileManager.default.currentDirectoryPath, json: true) }
+  var request: DewRequest { DewRequest.fromTool(["catalog"], cwd: FileManager.default.currentDirectoryPath, json: true) }
 
-  func decode(_ response: DewResponse) throws -> DewCatalogue {
+  func decode(_ response: DewResponse) throws -> DewCatalog {
     guard response.exitCode == 0 else {
       if response.exitCode == 2 { throw DewMCPServer.Failure("this Dew is older than dew mcp: update it", code: 1) }
       throw DewMCPServer.Failure(response.stderr, code: response.exitCode)
     }
-    guard let catalogue = try? JSONDecoder().decode(DewCatalogue.self, from: Data(response.stdout.utf8)) else {
+    guard let catalog = try? JSONDecoder().decode(DewCatalog.self, from: Data(response.stdout.utf8)) else {
       throw DewMCPServer.Failure("couldn't read Dew's list of commands", code: 1)
     }
-    return catalogue
+    return catalog
   }
 }
 
@@ -71,9 +70,9 @@ struct CatalogueSource: Sendable {
 }
 
 func serveMCP(target: DewTarget, timeout: TimeInterval) -> Never {
-  let source = CatalogueSource(target: target, timeout: timeout)
+  let source = CatalogSource(target: target, timeout: timeout)
   let backend = DewMCPServer.Backend(
-    catalogue: { way in try source.fetch(way) },
+    catalog: { way in try source.fetch(way) },
     run: { request, timeout, cancel, heard in
       guard !cancel.isCancelled else { throw DewMCPServer.Failure("canceled") }
       let fd = try target.connectOrLaunch()

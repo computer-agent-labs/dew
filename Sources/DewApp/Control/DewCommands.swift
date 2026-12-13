@@ -179,6 +179,12 @@ final class DewCommands {
     var argv = request.argv
     guard !argv.isEmpty else { return DewResponse(stdout: helpText()) }
     let name = argv.removeFirst().lowercased()
+    // A `dew mcp` started before `dew catalog` had its name still asks by the old one, and reads exit 2 as an older
+    // Dew. Not an alias: it says what's true, which that `dew mcp` shows as it is.
+    // lint: spelling-ok the command's old name, as a `dew mcp` started before the update sends it
+    if name == "catalogue" {
+      return DewResponse(exitCode: 1, stderr: "dew mcp is older than this Dew: restart it (restart your AI app)")
+    }
     guard let command = Self.commands.first(where: { $0.name == name }) ?? Self.aliases[name].flatMap({ alias in
       Self.commands.first { $0.name == alias }
     }) else {
@@ -834,8 +840,7 @@ extension DewCommands {
       // `handle` runs it: it answers with every step's output and its own exit status.
       throw Failure("batch runs from handle")
     },
-    // lint: spelling-ok the `dew catalogue` command's name, which other programs call
-    Command(name: "catalogue", usage: "catalogue", summary: "The commands as JSON, for dew mcp.") { dew, _ in try dew.catalogueOutput() },
+    Command(name: "catalog", usage: "catalog", summary: "The commands as JSON, for dew mcp.") { dew, _ in try dew.catalogOutput() },
     // Agents' skill, and connecting the ones on this Mac (DewCommands+Skill.swift, DewCommands+Connect.swift).
     Command(name: "skill", usage: "skill [print | install [claude | codex]… [--project] [--force] | agents-md]",
             summary: "The skill that teaches Claude Code and Codex to use dew: prints it, installs it (~/.claude/skills, ~/.agents/skills; the project's with --project), or prints lines for an AGENTS.md.") { dew, args in try dew.skill(args) },
@@ -1900,7 +1905,7 @@ extension DewCommands {
       }
       for presenter in windows {
         let mine = open.filter { $0.presenter === presenter }
-        if let centred = mine.first(where: { $0.presenter.current?.id == $0.modal.id }) { return centred }
+        if let centered = mine.first(where: { $0.presenter.current?.id == $0.modal.id }) { return centered }
         if let corner = mine.first(where: { inCorner($0) && (verb != "ask" || askable($0)) }) { return corner }
       }
       return verb == "ask" ? open.first(where: inCorner) : nil

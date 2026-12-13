@@ -54,7 +54,7 @@ enum StoplightGlass {
     let top = max(rgb.max() ?? 1, 0.001)
     return rgb.map { top * pow($0 / top, 2) }
   }
-  private static func grey(_ level: CGFloat) -> [CGFloat] { [level, level, level] }
+  private static func gray(_ level: CGFloat) -> [CGFloat] { [level, level, level] }
 
   /// Stops from the top of the light (0) to its bottom (1).
   private typealias Stops = [(at: CGFloat, rgb: [CGFloat], alpha: CGFloat)]
@@ -90,11 +90,11 @@ enum StoplightGlass {
       let face: [CGFloat] = [0.847, 0.847, 0.890]
       return Recipe(face: [(0, face, 0.36), (0.3, face, 0.40), (0.5, face, 0.37), (0.62, face, 0.33), (0.75, face, 0.30),
                            (1, face, 0.31)],
-                    rimInner: (grey(0.41), 0.18), rimOuter: (grey(0.38), 0.48), rimOnSides: true, shadow: nil, glow: nil)
+                    rimInner: (gray(0.41), 0.18), rimOuter: (gray(0.38), 0.48), rimOnSides: true, shadow: nil, glow: nil)
     case (nil, true):
-      let face = grey(0.92)
+      let face = gray(0.92)
       return Recipe(face: [(0, face, 0.20), (0.4, face, 0.20), (0.55, face, 0.18), (0.75, face, 0.16), (1, face, 0.16)],
-                    rimInner: (grey(0.75), 0.41), rimOuter: (grey(0.72), 0.94), rimOnSides: false, shadow: nil, glow: nil)
+                    rimInner: (gray(0.75), 0.41), rimOuter: (gray(0.72), 0.94), rimOnSides: false, shadow: nil, glow: nil)
     }
   }
 
@@ -115,7 +115,7 @@ enum StoplightGlass {
     let light = CGRect(x: margin, y: margin, width: diameter, height: diameter)
     let circle = CGPath(ellipseIn: light, transform: nil)
     let radius = diameter / 2
-    let centre = CGPoint(x: light.midX, y: light.midY)
+    let center = CGPoint(x: light.midX, y: light.midY)
 
     // The shadow: the light's shape cast down a little and blurred, kept outside the light (the face lets what's under
     // it through). A shadow's offset and blur are in pixels, up, whatever the drawing's scale and flip.
@@ -136,12 +136,12 @@ enum StoplightGlass {
     ctx.clip()
     // The face, top to bottom.
     ctx.drawLinearGradient(gradient(recipe.face.map { ($0.at, color($0.rgb, $0.alpha)) }),
-                           start: CGPoint(x: centre.x, y: light.minY), end: CGPoint(x: centre.x, y: light.maxY),
+                           start: CGPoint(x: center.x, y: light.minY), end: CGPoint(x: center.x, y: light.maxY),
                            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     // The glow: wider than tall (0.45 of the light across each way, 0.3 up and down), flat in its middle.
     if let glow = recipe.glow {
       ctx.saveGState()
-      ctx.translateBy(x: centre.x, y: light.minY + glow.at * diameter)
+      ctx.translateBy(x: center.x, y: light.minY + glow.at * diameter)
       ctx.scaleBy(x: 1, y: 0.3 / 0.45)
       let white = [CGFloat](repeating: 1, count: 3)
       ctx.drawRadialGradient(gradient([(0, color(white, glow.strength)), (0.5, color(white, glow.strength * 0.8)), (1, color(white, 0))]),
@@ -153,15 +153,15 @@ enum StoplightGlass {
     let inner = recipe.rimInner, outer = recipe.rimOuter
     ctx.drawRadialGradient(gradient([(0, color(inner.rgb, 0)), (0.2, color(inner.rgb, inner.alpha)), (0.5, color(inner.rgb, inner.alpha)),
                                      (0.5, color(outer.rgb, outer.alpha)), (1, color(outer.rgb, outer.alpha))]),
-                           startCenter: centre, startRadius: radius - 1, endCenter: centre, endRadius: radius,
+                           startCenter: center, startRadius: radius - 1, endCenter: center, endRadius: radius,
                            options: [.drawsAfterEndLocation])
     ctx.setBlendMode(.destinationIn)
     let shown = CGColor(gray: 0, alpha: 1), hidden = CGColor(gray: 0, alpha: 0)
     let fade = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.genericGrayGamma2_2), colors: [shown, shown, hidden, hidden, shown, shown] as CFArray,
                           locations: [0, 0.08, 0.28, 0.72, 0.92, 1])!
     let (from, to) = recipe.rimOnSides
-      ? (CGPoint(x: light.minX, y: centre.y), CGPoint(x: light.maxX, y: centre.y))
-      : (CGPoint(x: centre.x, y: light.minY), CGPoint(x: centre.x, y: light.maxY))
+      ? (CGPoint(x: light.minX, y: center.y), CGPoint(x: light.maxX, y: center.y))
+      : (CGPoint(x: center.x, y: light.minY), CGPoint(x: center.x, y: light.maxY))
     ctx.drawLinearGradient(fade, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     ctx.endTransparencyLayer()
     ctx.restoreGState()

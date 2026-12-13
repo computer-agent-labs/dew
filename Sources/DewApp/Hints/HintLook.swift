@@ -74,7 +74,7 @@ enum HintLook {
   enum Entrance: String, CaseIterable { case settle, rise, fade }
   enum TargetCue: String { case none, tint }
   enum Route: String { case corners, curve }
-  enum StepColour: String { case steps, accent }
+  enum StepColor: String { case steps, accent }
   enum Quiet: String { case now, light, small }
 
   static let titleFace: TitleFace = argument("-hintTitle").flatMap(TitleFace.init) ?? .display
@@ -85,7 +85,7 @@ enum HintLook {
   static let targetCue: TargetCue = argument("-hintTargetCue").flatMap(TargetCue.init) ?? .tint
   static let live = argument("-hintLive", flag: true) != nil
   static let route: Route = argument("-hintRoute").flatMap(Route.init) ?? .corners
-  static let stepColour: StepColour = argument("-hintStepColour").flatMap(StepColour.init) ?? .accent
+  static let stepColor: StepColor = argument("-hintStepColour").flatMap(StepColor.init) ?? .accent
   static let quiet: Quiet = argument("-hintQuiet").flatMap(Quiet.init) ?? .light
   static let tourTitle: CGFloat = number("-hintTourTitle") ?? 22
   static let padding: CGFloat = number("-hintPadding") ?? 20

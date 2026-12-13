@@ -1,13 +1,13 @@
 import AppKit
 import DewCore
 
-/// `dew catalogue` and `dew skill`: what agents learn about `dew` from the app itself (`DewCommands.catalogue`).
+/// `dew catalog` and `dew skill`: what agents learn about `dew` from the app itself (`DewCommands.catalog`).
 extension DewCommands {
-  /// `dew catalogue`: always JSON, for `dew mcp`.
-  func catalogueOutput() throws -> Output {
+  /// `dew catalog`: always JSON, for `dew mcp`.
+  func catalogOutput() throws -> Output {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    let data = try encoder.encode(Self.catalogue())
+    let data = try encoder.encode(Self.catalog())
     let text = String(decoding: data, as: UTF8.self)
     return Output(text, data: (try? JSONSerialization.jsonObject(with: data)) ?? text)
   }
@@ -18,13 +18,13 @@ extension DewCommands {
   /// `dew skill` prints the skill; `skill install [claude | codex]… [--project] [--force]` writes it; `skill agents-md`
   /// prints the lines for an `AGENTS.md`.
   func skill(_ args: DewArguments) throws -> Output {
-    let catalogue = Self.catalogue()
+    let catalog = Self.catalog()
     let verb = args.positionals.first?.lowercased() ?? "print"
     switch verb {
     case "print", "show":
-      return Output(DewAgentGuide.skill(catalogue), data: ["skill": DewAgentGuide.skill(catalogue)])
+      return Output(DewAgentGuide.skill(catalog), data: ["skill": DewAgentGuide.skill(catalog)])
     case "agents-md", "agents", "agents.md":
-      return Output(DewAgentGuide.agentsSnippet(catalogue), data: ["text": DewAgentGuide.agentsSnippet(catalogue)])
+      return Output(DewAgentGuide.agentsSnippet(catalog), data: ["text": DewAgentGuide.agentsSnippet(catalog)])
     case "install":
       let home = Self.skillHomeOverride ?? FileManager.default.homeDirectoryForCurrentUser
       var agents: [DewAgentGuide.Agent] = []
@@ -36,7 +36,7 @@ extension DewCommands {
       }
       if agents.isEmpty { agents = DewAgentGuide.agentsPresent(home: home) }
       let project = args.has("project") ? DewAgentGuide.projectRoot(from: cwd) : nil
-      let text = DewAgentGuide.skill(catalogue)
+      let text = DewAgentGuide.skill(catalog)
       let dew = Self.thisDew()
       var lines: [String] = [], written: [[String: Any]] = [], refused = false
       for agent in agents {

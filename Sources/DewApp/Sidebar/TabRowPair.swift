@@ -369,7 +369,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     let iconX: CGFloat = PairTile.gap / 2 + 8
     let faviconSide = RowSize.favicon
     if favicon.size != faviconSide { favicon.size = faviconSide }
-    favicon.frame = Pixel.centred(CGSize(width: faviconSide, height: faviconSide), on: CGPoint(x: iconX + faviconSide / 2, y: h / 2),
+    favicon.frame = Pixel.centered(CGSize(width: faviconSide, height: faviconSide), on: CGPoint(x: iconX + faviconSide / 2, y: h / 2),
                                   scale: scale)
     let textX = iconX + faviconSide + Metrics.tabPadding
     // The title up to the buttons' row (`HStack(spacing: 4)`) less the spacer's 5 pt.

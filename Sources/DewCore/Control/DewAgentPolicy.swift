@@ -1,7 +1,7 @@
 import Foundation
 
 /// What a call through `dew mcp` can't make Dew do, where Dew's own commands and keys are concerned (the commands
-/// themselves are held in `DewCommands+Catalogue.swift`). By rule where a name says it, so a command added
+/// themselves are held in `DewCommands+Catalog.swift`). By rule where a name says it, so a command added
 /// later can't slip through: everything under `settings.`, what deletes, clears, imports, resets or migrates, the
 /// person's own commands (`tweak.`, `UserCommands`), and every Hindsight command (what Dew keeps of the person's reading
 /// is theirs to forget, pause, show or export; reading it is the `memory` grant's, later).

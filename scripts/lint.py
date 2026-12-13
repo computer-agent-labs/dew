@@ -96,12 +96,13 @@
    Sources/DewCore/Persistence/AppDatabase.swift) is in `AppDatabase.learnedRecordSets`, in the same order: a set left
    off is never applied again after an older build ran on the data (LiveSyncLedger.applyLearnedAgain), with nothing to
    say so. Checked on the file itself, wherever it is (a root without it has nothing to check).
-22. American spelling in what people read: no string literal outside the harness (Sources/DewApp/Testing), and no Help
-   page line but its `keywords:`, holds a British spelling ("colour", "cancelled", "centre", "grey", "licence",
-   "catalogue", "organise"…: SPELLINGS). A literal that also holds the American form passes (search words that list
-   both), and so do outside names as their owners write them (SPELLING_NAMES: the Open Government Licence). A stored key,
-   wire value or outside file name that must stay says why with `// lint: spelling-ok <why>` on its line or in the
-   comment lines right above it.
+22. American spelling everywhere in Swift: no name, comment or string literal under Sources/ (the harness too) or
+   Tests/, and no Help page line but its `keywords:`, holds a British spelling ("colour", "cancelled", "centre",
+   "grey", "licence", "catalogue", "organise"…: SPELLINGS). Names keep Apple's "cancelled" (`Task.isCancelled`,
+   `URLError.cancelled`), and a name in backticks in a comment is read as one. A literal that also holds the American
+   form passes (search words that list both), and so do outside names as their owners write them (SPELLING_NAMES: the
+   Open Government Licence). A stored key, wire value, outside file name or E2E capture name that must stay says why
+   with `// lint: spelling-ok <why>` on its line or in the comment lines right above it.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -117,6 +118,7 @@ Tests: python3 -m unittest discover -s scripts/tests
 """
 import argparse
 import collections
+import functools
 import os
 import re
 import subprocess
@@ -925,8 +927,19 @@ SPELLINGS = [
 ]
 SPELLING_FIXES = [(re.compile(p), fix) for p, fix in SPELLINGS]
 BRITISH = re.compile(r"(?i)\b(?:" + "|".join(p for p, _ in SPELLINGS) + r")\b")
+# What every British spelling holds, as plain text: a file with none of these, in any case, has nothing for rule 22 to
+# read (a regex over every position of every file took most of `make lint`'s time).
+BRITISH_PARTS = tuple(sorted({s + "ur" for s in OUR_STEMS.split("|")} | {s + "is" for s in IZE_STEMS.split("|")}
+                             | {s + "l" for s in LL_STEMS.split("|")} | {"lys", "grey", "catalogu", "dialogu", "analogu"}
+                             | {s + "r" for s in ("cent", "met", "lit", "theat", "fib", "calib", "somb", "lust")}
+                             | {"manoeuvr", "scepti", "practis", "mould", "plough", "focuss"} | set(WORDS)))
+
+
+def has_british_part(text):
+    low = text.lower()
+    return any(part in low for part in BRITISH_PARTS)
 # Outside names that keep their own spelling, as their owners write them.
-SPELLING_NAMES = re.compile(r"Open Government Licence|National Theatre|Digital Theatre|EndeavourOS")
+SPELLING_NAMES = re.compile(r"Open Government Licence|open-government-licence|National Theatre|Digital Theatre|EndeavourOS")
 SPELLING_MARK = "lint: spelling-ok"
 
 
@@ -945,38 +958,54 @@ def american(word):
     return out[0].upper() + out[1:] if word[0].isupper() else out
 
 
-def british_words(text):
-    """The British words in `text` (outside names left out), each once, that `text` doesn't also hold in American
-    (a search keyword list that says both is fine)."""
+def british_words(text, both_pass=True):
+    """The British words in `text` (outside names left out), each once; with `both_pass`, not those `text` also holds
+    in American (a search keyword list that says both is fine)."""
+    if not has_british_part(text):
+        return []
     text = SPELLING_NAMES.sub("", text)
     low = text.lower()
     out = []
     for m in BRITISH.finditer(text):
         word = m.group(0)
-        if re.search(r"\b" + re.escape(american(word).lower()) + r"\b", low) is None and word not in out:
+        if (not both_pass or re.search(r"\b" + re.escape(american(word).lower()) + r"\b", low) is None) and word not in out:
             out.append(word)
     return out
 
 
-def swift_literals(text):
-    """(line, first line, text) for each piece of string-literal text in Swift source, 0-based lines: one piece per
-    line of a literal, interpolations (`\\(…)`) left out but literals inside them read too. `first line` is the line
-    the literal starts on. Comments, nested block comments too, aren't read."""
-    out, buf = [], []
+# Runs swift_pieces copies as they are: in code, up to a comment, string, parenthesis or line's start; in a literal, up
+# to its end, an escape or the line's end.
+CODE_PLAIN = re.compile(r'[^/#"()\n]*')
+STRING_PLAIN = re.compile(r'[^"\\\n#]*')
+
+
+def swift_pieces(text):
+    """(line, first line, kind, text) for each piece of Swift source, 0-based lines: `literal` (one piece per line of
+    a string literal, interpolations (`\\(…)`) left out but read as code), `comment` (a `//` comment, or a line of a
+    block comment, nested ones too) and `code` (the rest of a line). `first line` is the line a literal starts on (a
+    piece's own line otherwise)."""
+    out, buf, code = [], [], []
     stack = [["code", 0, 0, 0]]  # kind, #s, open parens (code) or first line (a literal)
     i, n, line = 0, len(text), 0
 
     def flush():
         if buf:
-            out.append((line, stack[-1][3], "".join(buf)))
+            out.append((line, stack[-1][3], "literal", "".join(buf)))
             buf.clear()
+
+    def flush_code():
+        if code:
+            out.append((line, line, "code", "".join(code)))
+            code.clear()
 
     while i < n:
         top, c = stack[-1], text[i]
         if top[0] == "code":
             if text.startswith("//", i):
                 j = text.find("\n", i)
-                i = n if j < 0 else j
+                j = n if j < 0 else j
+                out.append((line, line, "comment", text[i:j]))
+                i = j
                 continue
             if text.startswith("/*", i):
                 depth, j = 1, i + 2
@@ -987,6 +1016,8 @@ def swift_literals(text):
                         depth, j = depth - 1, j + 2
                     else:
                         j += 1
+                for k, part in enumerate(text[i:j].split("\n")):
+                    out.append((line + k, line + k, "comment", part))
                 line += text.count("\n", i, j)
                 i = j
                 continue
@@ -995,7 +1026,9 @@ def swift_literals(text):
                 if m:
                     stack.append(["mstr" if m.group(2) == '"""' else "str", len(m.group(1)), 0, line])
                     i = m.end()
+                    code.append(" ")
                     if stack[-1][0] == "mstr" and text.startswith("\n", i):
+                        flush_code()
                         line, i = line + 1, i + 1
                     continue
             elif c == "(":
@@ -1007,8 +1040,16 @@ def swift_literals(text):
                     continue
                 top[2] -= 1
             elif c == "\n":
+                flush_code()
                 line += 1
+                i += 1
+                continue
+            code.append(c)
             i += 1
+            m = CODE_PLAIN.match(text, i)
+            if m.end() > i:
+                code.append(m.group(0))
+                i = m.end()
             continue
         closing = ('"""' if top[0] == "mstr" else '"') + "#" * top[1]
         if text.startswith(closing, i):
@@ -1022,10 +1063,12 @@ def swift_literals(text):
             if text.startswith("(", j):
                 flush()
                 stack.append(["code", 0, 0, 0])
+                code.append(" ")
                 i = j + 1
                 continue
             if text.startswith("\n", j):  # a multi-line literal's line that goes on (`\` at its end)
                 flush()
+                flush_code()
                 line += 1
             else:
                 buf.append(" ")  # `\n`, `\"`: not a letter of a word
@@ -1033,6 +1076,7 @@ def swift_literals(text):
             continue
         if c == "\n":
             flush()
+            flush_code()
             line += 1
             if top[0] == "str":  # an unclosed literal: read on as code
                 stack.pop()
@@ -1040,6 +1084,39 @@ def swift_literals(text):
             continue
         buf.append(c)
         i += 1
+        m = STRING_PLAIN.match(text, i)
+        if m.end() > i:
+            buf.append(m.group(0))
+            i = m.end()
+    flush()
+    flush_code()
+    return out
+
+
+def swift_literals(text):
+    """(line, first line, text) for each piece of string-literal text in Swift source (`swift_pieces`)."""
+    return [(at, first, piece) for at, first, kind, piece in swift_pieces(text) if kind == "literal"]
+
+
+# Names in code keep Apple's "cancelled" (`Task.isCancelled`, `URLError.cancelled`, `CancellationError`) beside them;
+# what people read says "canceled".
+CODE_KEEPS = re.compile(r"(?i)^cancell(ed|ing)$")
+IDENT_PART = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+")
+
+
+@functools.lru_cache(maxsize=None)
+def british_part(part):
+    """Whether a name's part is a British spelling a name may not keep (names repeat: asked once each)."""
+    return bool(BRITISH.fullmatch(part)) and not CODE_KEEPS.match(part)
+
+
+def british_names(code):
+    """The British parts of the names in a piece of code (`maxGlassColour` → `Colour`), Apple's "cancelled" left out."""
+    out = []
+    for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", code):
+        for part in IDENT_PART.findall(m.group(0)):
+            if british_part(part) and part not in out:
+                out.append(part)
     return out
 
 
@@ -1058,25 +1135,35 @@ def spelling_marked(lines, at, first):
 
 
 def british_spelling(rel, lines):
-    """Rule 22: a British spelling in a string literal outside the harness, or in a Help page's text."""
+    """Rule 22: a British spelling in Swift (a name, a comment, a string literal), or in a Help page's text."""
     why = ("British spelling {words}: say {american} (American spelling, like the rest of Dew). An outside name keeps "
            f"its own; a stored key, wire value or file name that must stay says why with `// {SPELLING_MARK} <why>`")
     found = []
     if rel.endswith(".md"):
         for i, line in enumerate(lines):
-            words = [] if OLD_NAME_KEYWORDS.match(line) else british_words(line)
+            words = [] if OLD_NAME_KEYWORDS.match(line) else british_words(line, both_pass=False)
             if words:
                 found.append((rel, i + 1, line.strip(WHITESPACES), why.format(
                     words=", ".join(words), american=", ".join(american(w) for w in words))))
         return found
-    if rel.startswith(HARNESS_ROOT):
+    text = "\n".join(lines)
+    if not has_british_part(text):
         return []
-    seen = set()
-    for at, first, text in swift_literals("\n".join(lines)):
-        words = british_words(text)
-        if not words or at in seen or spelling_marked(lines, at, first):
+    by_line = {}
+    for at, first, kind, piece in swift_pieces(text):
+        if kind == "code":
+            words = british_names(piece)
+        elif kind == "comment":  # a name in backticks is code's, the rest prose
+            words = british_words(re.sub(r"`[^`]*`", " ", piece), both_pass=False)
+            words += [w for w in british_names(" ".join(re.findall(r"`([^`]*)`", piece))) if w not in words]
+        else:
+            words = british_words(piece)
+        if not words or spelling_marked(lines, at, first):
             continue
-        seen.add(at)
+        got = by_line.setdefault(at, [])
+        got += [w for w in words if w not in got]
+    for at in sorted(by_line):
+        words = by_line[at]
         found.append((rel, at + 1, lines[at].strip(WHITESPACES), why.format(
             words=", ".join(words), american=", ".join(american(w) for w in words))))
     return found
@@ -1149,7 +1236,9 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
     for tests_dir in (TESTS_DIR, "Private/" + TESTS_DIR):
         tests = os.path.join(root, tests_dir)
         for rel in (swift_files(tests) if os.path.isdir(tests) else []):
-            findings += swiftui_imports("../" + tests_dir + "/" + rel, read_lines(os.path.join(tests, rel)))
+            test_lines = read_lines(os.path.join(tests, rel))
+            findings += swiftui_imports("../" + tests_dir + "/" + rel, test_lines)
+            findings += british_spelling("../" + tests_dir + "/" + rel, test_lines)
     problems = []
     if own:
         problems += [f"{rel} is gone: take it off MOTION_INTRO_FILES (rule 16)" for rel in MOTION_INTRO_FILES if rel not in texts]

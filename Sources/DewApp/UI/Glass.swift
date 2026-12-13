@@ -222,7 +222,7 @@ final class MaxGlassSurfaceView: NSView {
       veil?.isHidden = true
     } else {
       clip.layer?.backgroundColor = nil
-      if let colour = look?.veil {
+      if let color = look?.veil {
         let layer = veil ?? {
           let layer = CALayer()
           layer.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(),
@@ -234,7 +234,7 @@ final class MaxGlassSurfaceView: NSView {
           return layer
         }()
         layer.cornerCurve = circularCorners ? .circular : .continuous
-        layer.backgroundColor = colour
+        layer.backgroundColor = color
         layer.isHidden = false
       } else {
         veil?.isHidden = true

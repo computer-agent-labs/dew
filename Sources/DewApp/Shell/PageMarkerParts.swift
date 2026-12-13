@@ -44,7 +44,7 @@ final class MarkerGlass: NSView {
   private let palette: Palette
   /// Drawn still (a page's screenshot): solid, no glass.
   private let still: Bool
-  var colour: NSColor = .clear { didSet { if colour != oldValue { needsLayout = true } } }
+  var color: NSColor = .clear { didSet { if color != oldValue { needsLayout = true } } }
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   private var glass: GlassView?
   private let fill = GlassFillView()
@@ -116,7 +116,7 @@ final class MarkerGlass: NSView {
     }
     tint.frame = bounds
     tint.cornerRadius = cornerRadius
-    tint.backgroundColor = colour.withAlphaComponent(colour.alphaComponent * 0.25).cgColor(in: appearance)
+    tint.backgroundColor = color.withAlphaComponent(color.alphaComponent * 0.25).cgColor(in: appearance)
     emboss.update(rect: bounds, cornerRadius: cornerRadius, dark: dark, isOn: true)
     emboss.light.zPosition = 5
   }
@@ -130,7 +130,7 @@ final class MarkerGlass: NSView {
     let fill = background.rgba(for: appearance)
     let fillOpacity = glass != nil ? Palette.glassFillOpacity(dark: dark) : 1
     let page = dark ? RGBA(r: 0, g: 0, b: 0) : RGBA(r: 1, g: 1, b: 1)
-    let tint = colour.rgba(for: appearance)
+    let tint = color.rgba(for: appearance)
     let surfaces = [page, RGBA(r: fill.r, g: fill.g, b: fill.b)].map { backdrop in
       tint.composited(over: fill.composited(over: backdrop, opacity: fillOpacity), opacity: 0.25)
     }
@@ -195,7 +195,7 @@ final class MarkerWordButton: NSView {
   override func accessibilityChildren() -> [Any]? { AccessibilityFixes.withoutTexts(super.accessibilityChildren() ?? []) }
 }
 
-extension AgentColour {
+extension AgentColor {
   /// The light or dark value, as the drawing's appearance is.
   var color: NSColor {
     let light = rgb, dark = darkRGB

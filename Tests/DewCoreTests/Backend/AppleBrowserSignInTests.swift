@@ -85,6 +85,7 @@ final class AppleBrowserSignInTests: XCTestCase {
     var result: Result<AppleSignInResponse.Identity, any Error>?
     let page = try await start(flow) { result = $0; answered.fulfill() }
     let (state, port) = try state(of: page)
+    // lint: spelling-ok the sign-in page's error code
     _ = try await visit(port: port, "state=\(state)&error=cancelled")
     await fulfillment(of: [answered], timeout: 5)
     guard case .failure(let error) = try XCTUnwrap(result), case .invalidInput(let message)? = error as? DewAPIError else {
@@ -124,6 +125,7 @@ final class AppleBrowserSignInTests: XCTestCase {
     let (state, port) = try state(of: try XCTUnwrap(URLComponents(url: try XCTUnwrap(page), resolvingAgainstBaseURL: false)))
     _ = try await visit(port: port, "state=\(port).not-the-secret&id_token=evil.b.c")
     XCTAssertEqual(returns, 0)
+    // lint: spelling-ok the sign-in page's error code
     _ = try await visit(port: port, "state=\(state)&error=cancelled")
     await fulfillment(of: [answered], timeout: 5)
 

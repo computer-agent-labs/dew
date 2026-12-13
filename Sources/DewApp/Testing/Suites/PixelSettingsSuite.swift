@@ -664,6 +664,7 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           let row = SwatchRow(title: "Color", items: ProfileColor.allCases.map { color in
             .swatch(color.title, color: WorkspaceSettings.ProfileButton.color(color), checked: color == work.color) {}
           })
+          // lint: spelling-ok an E2E capture or suite name, which baselines and briefs look up
           px.attachView(row, name: "profiles-two/colour-row/\(look.name)", dark: look.name == "dark")
         }
       }

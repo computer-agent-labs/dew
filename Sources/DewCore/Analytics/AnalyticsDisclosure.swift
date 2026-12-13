@@ -1,7 +1,7 @@
 import Foundation
 
 /// "Share usage stats" in a few lines, for people (Setup's "What Dew shares"): what Dew sends, grouped
-/// from `AnalyticsEvent.catalogue`, and what it never sends. docs/analytics.md is the whole list. Every event of the
+/// from `AnalyticsEvent.catalog`, and what it never sends. docs/analytics.md is the whole list. Every event of the
 /// catalog is in exactly one group (`AnalyticsClientTests`), so a new event can't go unsaid here.
 public enum AnalyticsDisclosure {
   public struct Group: Identifiable, Sendable {
@@ -31,7 +31,7 @@ public enum AnalyticsDisclosure {
     // are the private side's (`DewExtras`).
     Group(symbol: DewMark.symbol, title: "Dew Agent and agents", detail: "usage, not chats",
           sentence: "How often you use Dew Agent and agents, and if a question finished. Never what you send them.",
-          events: (DewExtras.core?.analyticsCatalogue.map(\.name) ?? []) + ["agent_active_day"]),
+          events: (DewExtras.core?.analyticsCatalog.map(\.name) ?? []) + ["agent_active_day"]),
     Group(symbol: "list.bullet", title: "Setup and sign-in", detail: "steps you finished",
           sentence: "Which setup steps you finished, how you signed in, and how many things an import brought over.", events: [
       "setup_page_shown", "setup_finished", "default_browser_set", "import_finished", "signed_in", "signed_out",

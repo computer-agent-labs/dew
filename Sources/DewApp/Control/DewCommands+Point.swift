@@ -73,7 +73,7 @@ extension DewCommands {
     let text = try note.map { try Self.checked(AgentPointing.text($0, limit: AgentPointing.noteLimit, what: "note")) }
       ?? label.map { try Self.checked(AgentPointing.text($0, limit: AgentPointing.labelLimit, what: "label")) }
     return AgentPresence.Pointing(style: note == nil ? .box : args.has("arrow") ? .arrow : .note, text: text, agent: Self.author(caller),
-                                  colour: caller?.colour, rect: nil, innerWidth: 1, noteAt: noteAt)
+                                  color: caller?.color, rect: nil, innerWidth: 1, noteAt: noteAt)
   }
 
   /// Who a note says it's from: the session or the agent, never "dew" (a note from a terminal or a program Dew doesn't

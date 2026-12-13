@@ -29,7 +29,7 @@ final class TokensTests: XCTestCase {
     XCTAssertEqual(NSFont(name: DewFont.pixelPostScriptName, size: 9)?.fontName, DewFont.pixelPostScriptName)
   }
 
-  func testAnimationPolicyHonoursPreference() {
+  func testAnimationPolicyHonorsPreference() {
     XCTAssertNotNil(AnimationPolicy.enabled(.fastSnap))
     XCTAssertNil(AnimationPolicy.disabled(.slowSmooth))
     XCTAssertNil(AnimationPolicy.enabled(.instant))

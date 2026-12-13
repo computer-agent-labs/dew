@@ -124,7 +124,7 @@ final class DevServerTests: XCTestCase {
 
   // MARK: The log
 
-  func testTheLogKeepsColoursAndShowsAProgressLineOnce() {
+  func testTheLogKeepsColorsAndShowsAProgressLineOnce() {
     var log = DevServerLog()
     log.append("\u{1B}[2J\u{1B}[H\u{1B}]0;vite\u{7}  \u{1B}[32m➜\u{1B}[39m  Local: http://localhost:5173/\n")
     log.append("building 10%\rbuilding 50%\r")
@@ -137,9 +137,9 @@ final class DevServerTests: XCTestCase {
     log.append("unfinished")
     XCTAssertEqual(log.shownLines.map(AnsiText.plain),
                    ["  ➜  Local: http://localhost:5173/", "building 100%", "line one", "line two", "half of red", "café", "unfinished"])
-    XCTAssertEqual(AnsiText.runs(log.lines[0]), [AnsiText.Run("  "), AnsiText.Run("➜", .init(colour: 2)), AnsiText.Run("  Local: http://localhost:5173/")],
+    XCTAssertEqual(AnsiText.runs(log.lines[0]), [AnsiText.Run("  "), AnsiText.Run("➜", .init(color: 2)), AnsiText.Run("  Local: http://localhost:5173/")],
                    "colors kept; clearing the screen, the cursor and the window title left out")
-    XCTAssertEqual(AnsiText.runs(log.lines[4]).last, AnsiText.Run("red", .init(colour: 1)))
+    XCTAssertEqual(AnsiText.runs(log.lines[4]).last, AnsiText.Run("red", .init(color: 1)))
 
     var long = DevServerLog()
     long.append(String(repeating: "x\n", count: DevServerLog.limit + 10))
@@ -147,10 +147,10 @@ final class DevServerTests: XCTestCase {
     XCTAssertEqual(long.dropped, 10, "the oldest lines go")
   }
 
-  func testTerminalColours() {
+  func testTerminalColors() {
     XCTAssertEqual(AnsiText.runs("\u{1B}[1;91mERR\u{1B}[22m soft\u{1B}[38;5;208m orange\u{1B}[m plain"), [
-      AnsiText.Run("ERR", .init(colour: 9, bold: true)), AnsiText.Run(" soft", .init(colour: 9)),
-      AnsiText.Run(" orange", .init(colour: 208)), AnsiText.Run(" plain"),
+      AnsiText.Run("ERR", .init(color: 9, bold: true)), AnsiText.Run(" soft", .init(color: 9)),
+      AnsiText.Run(" orange", .init(color: 208)), AnsiText.Run(" plain"),
     ])
     XCTAssertEqual(AnsiText.plain("\u{1B}[2mdim\u{1B}[0m"), "dim")
   }

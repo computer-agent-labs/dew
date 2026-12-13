@@ -21,7 +21,7 @@ enum UnseenRowFade {
   /// once. A row's first look (a fresh row) isn't one.
   struct IconLook {
     let page: UUID
-    let grey: Bool
+    let gray: Bool
     let fadeSeconds: Double?
   }
 

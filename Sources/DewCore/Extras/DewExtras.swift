@@ -29,8 +29,8 @@ public protocol DewCoreExtras: AnyObject, Sendable {
   @MainActor func libraryRead(_ library: BrowserLibrary, in database: AppDatabase) throws
   /// Whether billing is on for the backend's account (Plan & usage's rows show in Settings' search).
   @MainActor func billingIsOn(_ backend: DewBackend) -> Bool
-  /// The usage events the private side sends, for the list of everything Dew sends (`AnalyticsEvent.catalogue`).
-  var analyticsCatalogue: [AnalyticsEvent.CatalogueEntry] { get }
+  /// The usage events the private side sends, for the list of everything Dew sends (`AnalyticsEvent.catalog`).
+  var analyticsCatalog: [AnalyticsEvent.CatalogEntry] { get }
 }
 
 public extension DewCoreExtras {
@@ -45,7 +45,7 @@ public extension DewCoreExtras {
   @MainActor func restorePageReport(_ json: String) -> (any PageReport)? { nil }
   @MainActor func libraryRead(_ library: BrowserLibrary, in database: AppDatabase) throws {}
   @MainActor func billingIsOn(_ backend: DewBackend) -> Bool { false }
-  var analyticsCatalogue: [AnalyticsEvent.CatalogueEntry] { [] }
+  var analyticsCatalog: [AnalyticsEvent.CatalogEntry] { [] }
 }
 
 public enum DewExtras {

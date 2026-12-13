@@ -30,7 +30,7 @@ final class CommandRegistryTests: XCTestCase {
 
   // MARK: Registry shape
 
-  func testRegistryCoversTheCatalogue() {
+  func testRegistryCoversTheCatalog() {
     let registry = CommandRegistry.standard
     let rows = env.paletteCommands()
     XCTAssertGreaterThanOrEqual(registry.definitions.count, 170, "every command")
@@ -109,7 +109,7 @@ final class CommandRegistryTests: XCTestCase {
 
   /// On a page that can't be pinned (a New Page, `PinnedSection.canPin`), Pin page is grayed out, with nothing said, and
   /// Pin or unpin page's key does nothing.
-  func testPinPageIsGreyedOutAndItsKeyDoesNothingOnAPageThatCantBePinned() {
+  func testPinPageIsGrayedOutAndItsKeyDoesNothingOnAPageThatCantBePinned() {
     func row(_ id: CommandID) -> CommandRow? { env.paletteCommands().first { $0.id == id }?.row }
     context.primaryTabID = context.tabs[0].id
     context.tabs[0].isPinned = false

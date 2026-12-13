@@ -63,7 +63,7 @@ enum HintScenarios {
     case "hintcard", "hintnarrow":
       // Any hint of the catalog by its id (`-hintScenarioHint`); a compact one in the sidebar footer.
       let hint = HintLook.scenarioHint ?? .overview
-      if HintCatalogue.definition(hint)?.style == .compact {
+      if HintCatalog.definition(hint)?.style == .compact {
         hints.showForScenario(compact: hint, in: app)
       } else {
         hints.showForScenario(card: hints.cardModel(hint, token: token, window: number))

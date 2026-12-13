@@ -187,7 +187,7 @@ public enum ExtensionDefaults {
   /// well-used Chrome Web Store managers that work on a Mac. Each is the vendor's own listing,
   /// a password manager first (not a security suite that also keeps passwords), with 20,000 users or more (the store's
   /// counts on 2026-12-04, beside each). Installing one asks at once whether to make it the default, as the pickers' do
-  /// (`ExtensionsSystem.handleNewlyInstalledDefaultCandidate`), by its short name (`catalogueNames`); once it's the
+  /// (`ExtensionsSystem.handleNewlyInstalledDefaultCandidate`), by its short name (`catalogNames`); once it's the
   /// default, Settings shows it as any other installed one (`otherPasswordManagerChoice`). Not here: Apple's iCloud
   /// Passwords, which doesn't work in Dew yet, and Enpass (100K), which is in `passwordManagers` and listed on a Mac with
   /// its app (`listedOnlyWithApp`).
@@ -209,7 +209,7 @@ public enum ExtensionDefaults {
   /// Dew's own catalog name for extensions it knows ("Dashlane", not the store name "Dashlane — Password Manager"),
   /// the extension's own name otherwise. These are the extensions the app lists itself (password managers, ad
   /// blockers) and two more whose tiles keep their short names.
-  public static let catalogueNames: [String: String] = {
+  public static let catalogNames: [String: String] = {
     var names: [String: String] = [
       "kbfnbcaeplbcioakkpcpgfkobkghlhen": "Grammarly",
       "eimadpbcbfnmbkopoojfekhnkhdbieeh": "Dark Reader",
@@ -219,7 +219,7 @@ public enum ExtensionDefaults {
   }()
 
   public static func displayName(id: String, installedName: String) -> String {
-    catalogueNames[id] ?? installedName
+    catalogNames[id] ?? installedName
   }
 
   public static let adBlockers: [KnownExtension] = [

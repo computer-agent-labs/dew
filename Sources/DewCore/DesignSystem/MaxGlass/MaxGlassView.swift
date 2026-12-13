@@ -204,8 +204,8 @@ public final class MaxGlassView: NSView {
     for name in MaxGlassKeyLook.appNotifications {
       NotificationCenter.default.addObserver(self, selector: #selector(keyStateChanged), name: name, object: nil)
     }
-    // ⌃⌥⌘C (`MaxGlassColourSet`): the chain again in the new color set, once.
-    NotificationCenter.default.addObserver(self, selector: #selector(colourSetChanged), name: MaxGlassColourSet.didChange,
+    // ⌃⌥⌘C (`MaxGlassColorSet`): the chain again in the new color set, once.
+    NotificationCenter.default.addObserver(self, selector: #selector(colorSetChanged), name: MaxGlassColorSet.didChange,
                                            object: nil)
   }
 
@@ -232,7 +232,7 @@ public final class MaxGlassView: NSView {
     } ?? [])
   }
 
-  @objc private func colourSetChanged() { applyRecipe() }
+  @objc private func colorSetChanged() { applyRecipe() }
 
   @objc private func displayOptionsChanged() {
     reduceTransparency = MaxGlassRecipe.drawsFlat

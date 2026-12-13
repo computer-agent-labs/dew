@@ -487,7 +487,7 @@ enum PixelSidebarRow {
   /// compared. Logs only; captures are unchanged.
   static func logLayers(_ ctx: E2EContext, _ view: NSView, _ label: String) {
     guard ProcessInfo.processInfo.environment["DEW_PX_LAYERDUMP"] == "1", let root = view.layer else { return }
-    func colour(_ c: CGColor?) -> String {
+    func color(_ c: CGColor?) -> String {
       guard let c else { return "-" }
       return (c.components ?? []).map { String(format: "%.4f", $0) }.joined(separator: ",") + "@" + (c.colorSpace?.name as String? ?? "?")
     }
@@ -500,8 +500,8 @@ enum PixelSidebarRow {
       if let d = l.delegate { s += " d=\(type(of: d))" }
       s += String(format: " f=(%.2f,%.2f %.2fx%.2f) op=%.4f", f.minX, f.minY, f.width, f.height, l.opacity)
       s += " grp=\(l.allowsGroupOpacity) hid=\(l.isHidden) clip=\(l.masksToBounds)"
-      if l.backgroundColor != nil { s += " bg=\(colour(l.backgroundColor))" }
-      if let sh = l as? CAShapeLayer { s += " fill=\(colour(sh.fillColor))" }
+      if l.backgroundColor != nil { s += " bg=\(color(l.backgroundColor))" }
+      if let sh = l as? CAShapeLayer { s += " fill=\(color(sh.fillColor))" }
       if let cf = l.compositingFilter { s += " comp=\(cf)" }
       if let fs = l.filters, !fs.isEmpty { s += " filters=\(fs)" }
       if let fs = l.backgroundFilters, !fs.isEmpty { s += " bgfilters=\(fs.count)" }

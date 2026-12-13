@@ -466,9 +466,9 @@ extension UISuites {
       let n = try await ctx.workspace(d, "Row controls next", tree: [("p", ["c"]), ("q", [])])
       let p = try ctx.unwrap(UUID(uuidString: n["p"]).flatMap(app.library.tab(withID:)), "page p")
       let q = try ctx.unwrap(UUID(uuidString: n["q"]).flatMap(app.library.tab(withID:)), "page q")
-      let neighbour = try ctx.unwrap(p.workspace, "the neighbor workspace")
+      let neighbor = try ctx.unwrap(p.workspace, "the neighbor workspace")
       app.actions.goToTab(p)
-      try await ctx.waitUntil("p shown in its workspace", timeout: 5) { neighbour.primaryTab === p }
+      try await ctx.waitUntil("p shown in its workspace", timeout: 5) { neighbor.primaryTab === p }
       await d.e2eSelectWorkspace(id: t.ws)
       try await ctx.waitUntil("the test's workspace current", timeout: 5) { app.currentWorkspace === space }
       let controller = try ctx.unwrap(app.workspaceRow, "workspace row controller")
@@ -476,7 +476,7 @@ extension UISuites {
       @MainActor func copies() -> [TabRow] {
         var out: [TabRow] = []
         @MainActor func walk(_ view: NSView) {
-          if let row = view as? TabRow, row.tab.workspace === neighbour { out.append(row) }
+          if let row = view as? TabRow, row.tab.workspace === neighbor { out.append(row) }
           for sub in view.subviews { walk(sub) }
         }
         if let swipe = controller.swipe.view { walk(swipe) }

@@ -633,7 +633,7 @@ final class WorkspaceOverviewTests: XCTestCase {
 
   /// 21 cards 280 pt wide, 14 apart, 28 pt in at each end, in a strip 1,124 pt wide: the window's card centered, the
   /// strip clamped at its ends, and the cards in view there.
-  func testTheStripOpensCentredOnThisWorkspacesCardClampedAtItsEnds() {
+  func testTheStripOpensCenteredOnThisWorkspacesCardClampedAtItsEnds() {
     func open(_ current: Int, count: Int = 21, width: CGFloat = 1124) -> WorkspaceOverview.StripOpening {
       WorkspaceOverview.stripOpening(count: count, current: current, stripWidth: width, inset: 28, cardWidth: 280, spacing: 14)
     }

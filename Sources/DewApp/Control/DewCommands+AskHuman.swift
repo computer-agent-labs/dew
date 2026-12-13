@@ -26,7 +26,7 @@ extension DewCommands {
     if let target = args[option: "point"] {
       try refuseUnderErrorCard(summary)
       try await requireAgentAccess(to: summary)
-      let spec = AgentPresence.Pointing(style: .box, text: nil, agent: Self.author(caller), colour: caller.colour, rect: nil, innerWidth: 1,
+      let spec = AgentPresence.Pointing(style: .box, text: nil, agent: Self.author(caller), color: caller.color, rect: nil, innerWidth: 1,
                                         fromQuestion: true)
       _ = try await place(target, spec, id: "ask", page: summary, browser: try await browser(summary), key: caller.key, life: nil,
                           question: questionID, scroll: true)
@@ -114,7 +114,7 @@ extension DewCommands {
       notification = id
       Task { await Self.notify(id: id, title: "\(caller.label) needs you", body: message, tabID: summary.id, questionID: questionID) }
     }
-    let answer = await presence.ask(tabID: summary.id, message: message, key: caller.key, label: caller.label, colour: caller.colour,
+    let answer = await presence.ask(tabID: summary.id, message: message, key: caller.key, label: caller.label, color: caller.color,
                                     allowsReply: allowsReply, forPrompt: forPrompt, opensChat: forPrompt ? nil : Self.opensChat,
                                     questionID: questionID, timeout: timeout)
     if let thread { extras?.noteThreadAnswer(self, thread, questionID: questionID, answer: answer) }

@@ -1822,7 +1822,7 @@ final class FolderLayoutTests: XCTestCase {
   /// ⇧→ then ⇧← (a round trip): back right after the page that was above it in its folder, wherever that page is now;
   /// with that one gone from the folder, right before the one below; with neither, first if it was first, as the place
   /// a drag-in or a move without a trip takes (above) is the end.
-  func testAFolderPageBackFromItsRoundTripGoesBetweenItsNeighbours() {
+  func testAFolderPageBackFromItsRoundTripGoesBetweenItsNeighbors() {
     let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d"); let mail = tab("mail")
     let work = folder("Work"); let home = folder("Home")
     put(a, in: work); put(b, in: work); put(c, in: work); put(d, in: work); put(mail, in: home)

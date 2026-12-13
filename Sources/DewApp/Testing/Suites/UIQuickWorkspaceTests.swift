@@ -236,7 +236,7 @@ extension UISuites {
       }
       ctx.expect(quick.tabs.isEmpty && !commands.e2eIsCommandBarOpen, "landing makes no page and opens no Lazy Search")
 
-      @MainActor func swipeNeighbours() throws -> [Workspace?] {
+      @MainActor func swipeNeighbors() throws -> [Workspace?] {
         let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe")
         let both = [row.swipe.previous, row.swipe.next]
         row.debugSwipe(token, amount: 0, complete: true)   // let go where it began
@@ -245,7 +245,7 @@ extension UISuites {
       var offered = 0
       for workspace in app.library.visibleWorkspacesInThisWindow where workspace !== quick {
         app.actions.goToWorkspace(workspace)
-        if try swipeNeighbours().contains(where: { $0 === quick }) { offered += 1 }
+        if try swipeNeighbors().contains(where: { $0 === quick }) { offered += 1 }
         try await ctx.waitUntil("the swipe lets go", timeout: 3) { !row.swipe.isActive }
       }
       ctx.expect(offered >= 1, "a swipe has the empty Quick beside it, as ⌘↓ / ⌘↑ do (\(offered) neighbors)")

@@ -335,8 +335,8 @@ extension UISuites {
         await settle()
         @MainActor func hits(_ view: NSView) -> Bool {
           guard let superview = view.superview else { return false }
-          let centre = superview.convert(NSPoint(x: view.frame.midX, y: view.frame.midY), to: strip.superview)
-          return strip.hitTest(centre).map { $0.isDescendant(of: view) } ?? false
+          let center = superview.convert(NSPoint(x: view.frame.midX, y: view.frame.midY), to: strip.superview)
+          return strip.hitTest(center).map { $0.isDescendant(of: view) } ?? false
         }
         try ctx.require(chrome.allSatisfy { hits($0) }, "\(name): shown, it takes clicks")
         env.run(.toggleLeftPanel)

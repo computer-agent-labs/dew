@@ -262,7 +262,7 @@ extension UISuites {
       await ctx.sleep(0.5)
       // Dew's card in the mini-window's page: its emoji and accent button color the middle of the page, where Chromium's
       // gray error page (and the pale page before it) has nothing colorful. Counted on the window's own capture.
-      @MainActor func colourfulPoints(_ image: CGImage?) -> Int {
+      @MainActor func colorfulPoints(_ image: CGImage?) -> Int {
         guard let image else { return -1 }
         let scale = CGFloat(image.width) / mini.frame.width
         var count = 0
@@ -274,12 +274,12 @@ extension UISuites {
         }
         return count
       }
-      let pageBefore = colourfulPoints(E2ECapture.windowImage(mini))
+      let pageBefore = colorfulPoints(E2ECapture.windowImage(mini))
       app.runtime.navigate(miniTab, to: try ctx.unwrap(URL(string: "chrome://managed-user-profile-notice"), "managed-user-profile-notice"))
       try await fails("in a mini-window", mb, miniTab, host: "managed-user-profile-notice")
       ctx.expect(ErrorPageContent.showsInMiniWindow(code: code, engine: .chromium), "the mini-window draws Dew's card for it")
       await ctx.sleep(1)  // the card's spring-in
-      let withCard = colourfulPoints(ctx.capture(mini, "blocked page card mini-window"))
+      let withCard = colorfulPoints(ctx.capture(mini, "blocked page card mini-window"))
       ctx.log("mini-window: \(pageBefore) colorful points on the page before, \(withCard) with the card")
       ctx.expect(pageBefore >= 0 && pageBefore < 5 && withCard >= 20, "Dew's card shows in the mini-window",
                  "\(pageBefore) before, \(withCard) with the card")

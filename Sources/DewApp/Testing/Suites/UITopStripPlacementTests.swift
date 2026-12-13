@@ -203,8 +203,8 @@ extension UISuites {
         E2EViewFrames.frame("strip.dropSlot", in: t.w) != nil
       }
       let slot = try r.frame("strip.dropSlot")
-      let empty = try r.pill(t.folder.id), neighbour = try r.pill(first.id)
-      ctx.expect(slot.minX >= empty.maxX - 1 && slot.maxX <= neighbour.minX + 1,
+      let empty = try r.pill(t.folder.id), neighbor = try r.pill(first.id)
+      ctx.expect(slot.minX >= empty.maxX - 1 && slot.maxX <= neighbor.minX + 1,
                  "the header's slot stands between the empty folder and the first loose page")
       await drag.release(hold: 0)
       try await ctx.waitUntil("the page lands immediately after the empty folder", timeout: 2) {

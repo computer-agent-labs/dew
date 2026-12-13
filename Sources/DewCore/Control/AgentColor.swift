@@ -3,7 +3,7 @@ import Foundation
 /// An agent's color: the marker on the pages it drives, and in Dew's own build its session's workspace icon (a colored
 /// dot, since workspaces have no color of their own). The palette, in its order: amaranth, hexflame, persimmon,
 /// sunrise, sky and poison, each with a light and a dark value (sunrise: a softer amber, one for both).
-public enum AgentColour: Int, Codable, CaseIterable, Sendable {
+public enum AgentColor: Int, Codable, CaseIterable, Sendable {
   case amaranth, hexflame, persimmon, sunrise, sky, poison
 
   /// The workspace's icon: the nearest colored circle.

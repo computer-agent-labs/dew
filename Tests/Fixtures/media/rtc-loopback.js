@@ -22,11 +22,11 @@ window.RTCLoopback = {
     // Local ICE gathering can beat the other peer's asynchronous remote-description setup.
     // Keep those candidates rather than dropping them on InvalidStateError.
     const pending1 = [], pending2 = [];
-    const signalled = [];
+    const signaled = [];
     function relay(peer, pending, candidate, key) {
       candidate = RTCLoopback.loopbackCandidate(candidate);
       if (!candidate) return;
-      signalled.push(candidate.candidate.split(' ').slice(4, 6).join(':'));
+      signaled.push(candidate.candidate.split(' ').slice(4, 6).join(':'));
       if (!peer.remoteDescription) { pending.push(candidate); return; }
       peer.addIceCandidate(candidate).catch(function (err) { report(key, F.errorString(err)); });
     }
@@ -79,7 +79,7 @@ window.RTCLoopback = {
             s.pair = (local ? local.address + ':' + local.port : '?') + '>' + (remote ? remote.address + ':' + remote.port : '?');
           }
         });
-        s.signalled = signalled.slice();
+        s.signaled = signaled.slice();
         return s;
       },
       close: function () { pc1.close(); pc2.close(); }

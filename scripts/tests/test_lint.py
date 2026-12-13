@@ -555,17 +555,29 @@ class LintTests(unittest.TestCase):
         text = 'let s = """\n  One line, \\\n  then a colour.\n  """\n'
         self.assertEqual(self.findings("DewApp/A.swift", text), [(3, "then a colour.")])
 
-    def test_code_comments_interpolations_outside_names_and_both_spellings_are_fine(self):
-        for code in ('let colour = theme.colour  // the colour', '/* a grey box */', 'Text("\\(colours.count) dots")',
-                     'keywords: "colour color theme"', 'let n = "Open Government Licence v3.0"', 'let c = "Color"',
-                     'let s = "cancellation"', 'let k = "user_cancelled_authorize"'):
+    def test_a_british_name_or_comment_fails_in_sources_the_harness_and_tests(self):
+        for code in ('let colour = theme.color', 'func applyColours() {}', 'struct MaxGlassColour {}', '// a grey box',
+                     '/* centred */', 'Text("\\(theme.colour) dots")', '// set by `colourAsked`', 'let LICENCE_NAME = 1'):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [(2, code)])
+        self.write("Sources/DewApp/A.swift", "")
+        self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift", '  s.test("the colour") { _ in }\n'),
+                         [(1, 's.test("the colour") { _ in }')])
+        self.write("Tests/DewCoreTests/ATests.swift", "func testGreyRows() {}\n")
+        new = lint.lint(self.root, min_files=0, min_marks=-1)[0]
+        self.assertIn(("../Tests/DewCoreTests/ATests.swift", 1), [(rel, line) for rel, line, _, _ in new])
+
+    def test_apples_cancelled_in_names_outside_names_and_both_spellings_are_fine(self):
+        for code in ('guard !Task.isCancelled else { return }', 'case .cancelled: stop()  // `.cancelled`, Apple\'s',
+                     'var cancelling = false', 'keywords: "colour color theme"', 'let n = "Open Government Licence v3.0"',
+                     'let c = "Color"', 'let s = "cancellation"', 'let k = "user_cancelled_authorize"',
+                     'let u = "https://example.gov.uk/doc/open-government-licence/version/3/"'):
             with self.subTest(code=code):
                 self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [])
 
-    def test_a_marked_line_or_the_harness_is_fine(self):
+    def test_a_marked_line_is_fine(self):
         self.assertEqual(self.findings("DewApp/A.swift", 'let a = "cancelled"  // lint: spelling-ok ACP\'s value\n'), [])
         self.assertEqual(self.findings("DewApp/A.swift", '// lint: spelling-ok ACP\'s value\n// more\nlet a = "cancelled"\n'), [])
-        self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift", 's.test("the colour") { _ in }\n'), [])
         self.assertEqual(self.findings("DewApp/A.swift", '// lint: spelling-ok why\n\nlet a = "cancelled"\n'), [(3, 'let a = "cancelled"')])
 
     def test_a_help_page_line_but_its_keywords(self):

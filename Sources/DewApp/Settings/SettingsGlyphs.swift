@@ -48,9 +48,9 @@ extension SpecialWorkspaceGlyph {
 
   /// A card of two lines, turned `degrees` about its middle.
   private static func card(_ x: CGFloat, _ y: CGFloat, _ degrees: CGFloat) -> (body: CGPath, holes: [CGPath]) {
-    let centre = pt(x + 3.8, y + 5.2)
+    let center = pt(x + 3.8, y + 5.2)
     let lines = [S.capsule(x + 1.8, y + 2.4, x + 5.8, y + 2.4, 1.2), S.capsule(x + 1.8, y + 4.6, x + 4.6, y + 4.6, 1.2)]
-    return (S.rect(x, y, 7.6, 10.4, 1.4, rotated: degrees), lines.map { S.rotated($0, degrees, about: centre) })
+    return (S.rect(x, y, 7.6, 10.4, 1.4, rotated: degrees), lines.map { S.rotated($0, degrees, about: center) })
   }
 
   /// Box of pages: two pages stand in a box (the All workspaces box's idea); they pop up out of it.

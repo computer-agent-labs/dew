@@ -256,14 +256,14 @@ extension BrowserActions {
   func detachEmptyFolderAnchors(from root: BrowserTab) {
     guard PinnedSection.isEnabled, let workspace = root.workspace, !workspace.folders.isEmpty else { return }
     let entries = FolderLayout.entries(of: workspace)
-    func neighbour(_ other: FolderLayout.Entry) -> Bool {
+    func neighbor(_ other: FolderLayout.Entry) -> Bool {
       !other.families.isEmpty && !PinnedSection.holds(other) && !other.families.contains { $0.root === root }
     }
     for (i, entry) in entries.enumerated() {
       guard case .folder(let folder, _) = entry, !folder.isPinned, entry.families.isEmpty else { continue }
       guard folder.anchor.before == root.id || folder.anchor.after == root.id else { continue }
-      folder.setAnchor(FolderAnchor(before: entries[(i + 1)...].first(where: neighbour)?.families.first?.root.id,
-                                    after: entries[..<i].last(where: neighbour)?.families.last?.root.id))
+      folder.setAnchor(FolderAnchor(before: entries[(i + 1)...].first(where: neighbor)?.families.first?.root.id,
+                                    after: entries[..<i].last(where: neighbor)?.families.last?.root.id))
     }
   }
 

@@ -422,7 +422,7 @@ extension ButtonLayout {
 }
 
 extension ButtonLayout.BuiltIn {
-  /// The guide anchor (`UIAnchors.catalogue`) its button carries wherever it sits: in its own place, moved to another
+  /// The guide anchor (`UIAnchors.catalog`) its button carries wherever it sits: in its own place, moved to another
   /// (the title pill, the sidebar's row, the top bar) or folded into a "…" (the "…" carries it then). Nil: guides don't
   /// point at it.
   @MainActor public var anchorID: String? { Self.anchored[self] }

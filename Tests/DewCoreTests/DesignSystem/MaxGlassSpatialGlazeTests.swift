@@ -67,22 +67,22 @@ final class MaxGlassSpatialGlazeTests: XCTestCase {
 
   /// A blurred solid is the same solid, so the glazed picture is the cubes' flat color (`flat`, the stand-in a solid
   /// desktop shows while it glazes) within 2 of 255, in dark (one cube after the mix) and light (a cube per blur).
-  func testASolidColourGlazesToItsFlatColour() throws {
+  func testASolidColorGlazesToItsFlatColor() throws {
     var pastTheCube = 0
     for dark in [true, false] {
       let look = picture(dark: dark)
       for solid in solids {
         let input = try image(32, 32) { _, _ in solid }
-        let made = try XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: true, colour: .run4Spatial, space: space,
+        let made = try XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: true, color: .run4Spatial, space: space,
                                                          context: renderer))
         XCTAssertEqual([made.width, made.height], [32, 32])
         let got = try rgb(bytes(made), 16, 16, width: 32)
-        let colour = SIMD3<Double>(Double(solid.x), Double(solid.y), Double(solid.z)) / 255
-        let want = look.flat(colour)
+        let color = SIMD3<Double>(Double(solid.x), Double(solid.y), Double(solid.z)) / 255
+        let want = look.flat(color)
         for c in 0..<3 {
           XCTAssertEqual(got[c], want[c], accuracy: 2.0 / 255, "dark \(dark) \(solid) channel \(c)")
         }
-        let cubed = look.cubes.map { MaxGlassSpatial.lookUp($0, colour) }
+        let cubed = look.cubes.map { MaxGlassSpatial.lookUp($0, color) }
         if !dark, cubed.contains(where: { simd_reduce_min($0) < 0 || simd_reduce_max($0) > 1 }) { pastTheCube += 1 }
       }
     }
@@ -109,7 +109,7 @@ final class MaxGlassSpatialGlazeTests: XCTestCase {
           : MaxGlassSpatial.lookUp(look.cubes[0], (1 - w) * blurred[0] + w * blurred[1])
         return simd_clamp(out, .zero, .one)
       }
-      let made = try XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: true, colour: .run4Spatial, space: space,
+      let made = try XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: true, color: .run4Spatial, space: space,
                                                          context: renderer))
       let got = try bytes(made)
       var swapped = 0.0
@@ -127,21 +127,21 @@ final class MaxGlassSpatialGlazeTests: XCTestCase {
   @MainActor func testC3NonKeyIsC2ByteForByte() throws {
     let input = try varied()
     for dark in [true, false] {
-      let c3 = try XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: false, colour: .run4Spatial, space: space,
+      let c3 = try XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: false, color: .run4Spatial, space: space,
                                                          context: renderer))
-      let c2 = try XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: false, colour: .run4, space: space,
+      let c2 = try XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: false, color: .run4, space: space,
                                                          context: renderer))
       XCTAssertEqual(try bytes(c3), try bytes(c2), "dark \(dark)")
-      let c3Key = try XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: true, colour: .run4Spatial, space: space,
+      let c3Key = try XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: true, color: .run4Spatial, space: space,
                                                          context: renderer))
-      let c2Key = try XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: true, colour: .run4, space: space,
+      let c2Key = try XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: true, color: .run4, space: space,
                                                          context: renderer))
       XCTAssertNotEqual(try bytes(c3Key), try bytes(c2Key), "dark \(dark): the key look takes the two blurs")
     }
     let base = MaxGlassWallpaper.Base(screen: 1, source: "test", file: nil, size: CGSize(width: 64, height: 40),
                                       scale: 2, space: "sRGB")
-    func key(_ key: Bool, _ set: MaxGlassColour.Constants) -> MaxGlassWallpaper.Key {
-      MaxGlassWallpaper.Key(base: base, dark: true, key: key, colour: set)
+    func key(_ key: Bool, _ set: MaxGlassColor.Constants) -> MaxGlassWallpaper.Key {
+      MaxGlassWallpaper.Key(base: base, dark: true, key: key, color: set)
     }
     XCTAssertEqual(key(false, .run4Spatial), key(false, .run4))
     XCTAssertEqual(Set([key(false, .run4Spatial), key(false, .run4)]).count, 1)
@@ -171,12 +171,12 @@ final class MaxGlassSpatialGlazeTests: XCTestCase {
   func testTheAppRendererDrawsAsTheDefaultFormat() throws {
     let input = try varied()
     let plain = CIContext(options: [.workingColorSpace: space, .outputColorSpace: space, .cacheIntermediates: false])
-    for set in [MaxGlassColour.Constants.run4Spatial, .run4] {
+    for set in [MaxGlassColor.Constants.run4Spatial, .run4] {
       for dark in [true, false] {
         for key in [true, false] {
-          let shared = try bytes(XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: key, colour: set, space: space,
+          let shared = try bytes(XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: key, color: set, space: space,
                                                                    context: renderer)))
-          let other = try bytes(XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: key, colour: set, space: space,
+          let other = try bytes(XCTUnwrap(MaxGlassWallpaper.glaze(input, dark: dark, key: key, color: set, space: space,
                                                                   context: plain)))
           let most = zip(shared, other).map { abs(Int($0) - Int($1)) }.max() ?? 0
           XCTAssertLessThanOrEqual(most, 1, "\(set.rawValue) dark \(dark) key \(key)")

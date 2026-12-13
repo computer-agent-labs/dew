@@ -38,12 +38,12 @@ enum PublicGradient {
         let row = base + y * bytesPerRow
         let tileRow = (y & 31) * 32
         for x in 0..<width {
-          let colour = plan.colour(x: x, y: y)
+          let color = plan.color(x: x, y: y)
           let d = tileRow + (x & 31)
           let p = row + x * 4
-          p[0] = write(colour.r, tile.r[d])
-          p[1] = write(colour.g, tile.g[d])
-          p[2] = write(colour.b, tile.b[d])
+          p[0] = write(color.r, tile.r[d])
+          p[1] = write(color.g, tile.g[d])
+          p[2] = write(color.b, tile.b[d])
           p[3] = 255
         }
       }
@@ -56,8 +56,8 @@ enum PublicGradient {
 
   /// The color plus its dither offset, in half, written as 8 bits (the half × 255 is exact in Float).
   @inline(__always)
-  private static func write(_ colour: Float16, _ dither: Float16) -> UInt8 {
-    let o = Float(Float16(Float(colour) + Float(dither)))
+  private static func write(_ color: Float16, _ dither: Float16) -> UInt8 {
+    let o = Float(Float16(Float(color) + Float(dither)))
     return UInt8(max(0, min(255, (o * 255).rounded(.toNearestOrEven))))
   }
 
@@ -103,7 +103,7 @@ enum PublicGradient {
     }
 
     @inline(__always)
-    func colour(x: Int, y: Int) -> (r: Float16, g: Float16, b: Float16) {
+    func color(x: Int, y: Int) -> (r: Float16, g: Float16, b: Float16) {
       let px = Double(x) + 0.5, py = Double(y) + 0.5
       let gx = Float(ax * px + bx * py + cx)
       let t: Float
@@ -121,18 +121,18 @@ enum PublicGradient {
 
     /// The shader's stop lookup for every half t in 0...1.
     static func table(_ stops: [SwiftUIGradient.Stop]) -> [(r: Float16, g: Float16, b: Float16)] {
-      let colours = stops.map { stop in
+      let colors = stops.map { stop in
         (Float16(SwiftUIGradient.renderBoxComponent(stop.r)), Float16(SwiftUIGradient.renderBoxComponent(stop.g)),
          Float16(SwiftUIGradient.renderBoxComponent(stop.b)))
       }
-      let last = Float16(Float(colours.count - 1))
+      let last = Float16(Float(colors.count - 1))
       var lut = [(r: Float16, g: Float16, b: Float16)](repeating: (0, 0, 0), count: 0x3C01)
       for bits in 0...0x3C00 {
         let t = Float16(bitPattern: UInt16(bits))
         let u = Float16(Float(t) * Float(last))
-        let i = min(Int(Float(u)), colours.count - 1)
+        let i = min(Int(Float(u)), colors.count - 1)
         let f = u - Float16(Float(i))
-        let a = colours[i], b = colours[min(i + 1, colours.count - 1)]
+        let a = colors[i], b = colors[min(i + 1, colors.count - 1)]
         lut[bits] = (mixed(a.0, b.0, f), mixed(a.1, b.1, f), mixed(a.2, b.2, f))
       }
       return lut

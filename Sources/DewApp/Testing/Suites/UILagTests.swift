@@ -1252,15 +1252,15 @@ extension LagInput {
     try await painted(ctx, d, w, title, "rgb(220, 0, 0)").0
   }
 
-  /// A fixture page painted `colour` (CSS) in a new workspace, shown in the main pane: its view and browser.
+  /// A fixture page painted `color` (CSS) in a new workspace, shown in the main pane: its view and browser.
   static func painted(_ ctx: E2EContext, _ d: any E2EShellDriving, _ w: NSWindow, _ title: String,
-                      _ colour: String) async throws -> (NSView, any BrowserHandle) {
+                      _ color: String) async throws -> (NSView, any BrowserHandle) {
     let t = try await ctx.workspace(d, title, tree: [("r", [])], urls: [try ctx.fixture("/theme/none.html")])
     let id = t["r"]
     try await ctx.clickRow(d, w, id)
     let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false)
     _ = try await ctx.waitForJS(b, "document.readyState === 'complete' && !!document.body", timeout: 10)
-    _ = try await ctx.js(b, "(document.body.innerHTML = '', document.documentElement.style.background = document.body.style.background = '\(colour)', true)")
+    _ = try await ctx.js(b, "(document.body.innerHTML = '', document.documentElement.style.background = document.body.style.background = '\(color)', true)")
     await ctx.sleep(0.5)
     return (b.view, b)
   }

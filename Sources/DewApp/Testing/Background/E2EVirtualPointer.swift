@@ -326,7 +326,7 @@ enum E2EVirtualPointer {
   }
 
   /// Whether the caller is Chromium. It reads `occlusionState` too (`WebContentsViewCocoa`, its occlusion checker) and
-  /// paces its pages by it: told they're on screen on a desktop that isn't, the page's top-colour captures came fewer
+  /// paces its pages by it: told they're on screen on a desktop that isn't, the page's top-color captures came fewer
   /// (`ui/unified top bar timing: a header that keeps changing…` failed 19 of 40 against main's 5 of 36).
   nonisolated static func calledFromChromium() -> Bool {
     for address in Thread.callStackReturnAddresses.prefix(8) {

@@ -1761,7 +1761,7 @@ final class ImportFolderGuide {
   private static let buttonRow: CGFloat = 56
   /// The Authorize button's center, from the panel's right edge (macOS 26's open panel), and the arrow's, from the
   /// strip's (its padding and half its width): the arrow goes right under (or over) the button.
-  private static let authorizeCentre: CGFloat = 65, arrowCentre: CGFloat = 14 + 11
+  private static let authorizeCenter: CGFloat = 65, arrowCenter: CGFloat = 14 + 11
 
   /// Under Authorize, a gap below the panel, the arrow under the button's center; with no room on the screen below,
   /// inside the panel just above its buttons, pointing down at them. As wide as its line on one line, unless the panel
@@ -1774,7 +1774,7 @@ final class ImportFolderGuide {
     let down = visible.map { below - size(width: nil, pointsDown: false).height < $0.minY } ?? false
     var size = size(width: nil, pointsDown: down)
     if size.width > maxWidth { size = self.size(width: maxWidth, pointsDown: down) }
-    let maxX = min(panel.frame.maxX - Self.authorizeCentre + Self.arrowCentre, panel.frame.maxX - Self.inset)
+    let maxX = min(panel.frame.maxX - Self.authorizeCenter + Self.arrowCenter, panel.frame.maxX - Self.inset)
     let x = max(maxX - size.width, panel.frame.minX + Self.inset)
     let y = down ? panel.frame.minY + Self.buttonRow : below - size.height
     strip.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)

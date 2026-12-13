@@ -314,7 +314,7 @@ final class MaxGlassAerialTests: XCTestCase {
   /// Each Space keeps its own desktop: the Golden Gate Aerial on one, a color on another.
   func testEachSpaceReadsItsOwnDesktop() {
     let other = "015891A8-EC9D-4A5D-9C2F-000000000002"
-    let video = "\(userVideos)/\(sunset.id).mov", swatch = "\(MaxGlassDesktop.solidColours)/Electric Blue.png"
+    let video = "\(userVideos)/\(sunset.id).mov", swatch = "\(MaxGlassDesktop.solidColors)/Electric Blue.png"
     let store: [String: Any] = [
       "Spaces": [space: ["Default": entry("com.apple.wallpaper.choice.aerials", config: ["assetID": sunset.id])],
                  other: ["Default": entry("com.apple.wallpaper.choice.color", config: ["type": "systemColor", "systemColor": ["electricBlue": [:]]])]],
@@ -349,8 +349,8 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertEqual(Change(inLayer: fit.desktop, wanted: fill.desktop, sameScreen: true, firstShow: false, visible: true).meanwhile,
                    .standIn)
     // An Aerial or a color isn't placed: its desktop doesn't depend on the placement read.
-    XCTAssertEqual(MaxGlassDesktop.Reading(source: .colour(red: 0, green: 0, blue: 1), placement: nil).desktop,
-                   MaxGlassDesktop.Reading(source: .colour(red: 0, green: 0, blue: 1), placement: .fill).desktop)
+    XCTAssertEqual(MaxGlassDesktop.Reading(source: .color(red: 0, green: 0, blue: 1), placement: nil).desktop,
+                   MaxGlassDesktop.Reading(source: .color(red: 0, green: 0, blue: 1), placement: .fill).desktop)
   }
 
   /// A desktop being drawn is still the desktop-picture backdrop: its line says stand-in, the window stays
@@ -416,13 +416,13 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertEqual(memo.hidden(display: display, space: other, storeOnly: goldenGate, storePlacement: nil).0,
                    .unreadable("another Space, not seen yet; the settings were behind"))
     // The hidden Space's own entry changed since: not what was seen any more, and the file can't be trusted.
-    let colour = MaxGlassDesktop.Source.colour(red: 0, green: 0, blue: 1)
-    if case .unreadable = memo.hidden(display: display, space: space, storeOnly: colour, storePlacement: nil).0 {} else {
+    let color = MaxGlassDesktop.Source.color(red: 0, green: 0, blue: 1)
+    if case .unreadable = memo.hidden(display: display, space: space, storeOnly: color, storePlacement: nil).0 {} else {
       XCTFail("a changed entry on a Mac whose file is behind is never trusted")
     }
     // Where the file agrees with the system, a Space never seen gets its entry.
     memo.showing(display: display, space: space, source: goldenGate, storeOnly: goldenGate, placement: .fill)
-    XCTAssertEqual(memo.hidden(display: display, space: other, storeOnly: colour, storePlacement: nil).0, colour)
+    XCTAssertEqual(memo.hidden(display: display, space: other, storeOnly: color, storePlacement: nil).0, color)
     // A Space gone is forgotten.
     memo.keep(display: display, spaces: [other])
     XCTAssertFalse(memo.hidden(display: display, space: space, storeOnly: goldenGate, storePlacement: nil).2)
@@ -478,7 +478,7 @@ final class MaxGlassAerialTests: XCTestCase {
 
   /// The color around a Fit or Center picture keeps a Display P3 color sRGB can't hold: extended sRGB,
   /// components past 0…1, not clamped.
-  @MainActor func testTheSurroundColourIsNotClampedToSRGB() {
+  @MainActor func testTheSurroundColorIsNotClampedToSRGB() {
     let p3Green = NSColor(displayP3Red: 0, green: 1, blue: 0, alpha: 1)
     let placement = MaxGlassDesktop.Placement([.imageScaling: NSNumber(value: NSImageScaling.scaleProportionallyUpOrDown.rawValue),
                                                .allowClipping: NSNumber(value: false), .fillColor: p3Green])
@@ -487,19 +487,19 @@ final class MaxGlassAerialTests: XCTestCase {
     // As drawn: filled as `layOut` fills a Display P3 screen's canvas, it's P3 green, not the clamped sRGB
     // green (about 117, 251, 75 in P3).
     let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
-    let pixel = drawn(MaxGlassWallpaper.surroundColour(around, in: p3), in: p3)
+    let pixel = drawn(MaxGlassWallpaper.surroundColor(around, in: p3), in: p3)
     XCTAssertLessThanOrEqual(pixel[0], 2, "red ≈ 0: \(pixel)")
     XCTAssertGreaterThanOrEqual(pixel[1], 253, "green ≈ 1: \(pixel)")
     XCTAssertLessThanOrEqual(pixel[2], 2, "blue ≈ 0: \(pixel)")
     // No surround: black.
-    XCTAssertEqual(drawn(MaxGlassWallpaper.surroundColour(nil, in: p3), in: p3), [0, 0, 0, 255])
+    XCTAssertEqual(drawn(MaxGlassWallpaper.surroundColor(nil, in: p3), in: p3), [0, 0, 0, 255])
   }
 
-  /// `colour` filled into a 1×1 8-bit canvas in `space`, as `MaxGlassWallpaper.layOut` fills the screen's canvas: RGBA.
-  private func drawn(_ colour: CGColor, in space: CGColorSpace) -> [UInt8] {
+  /// `color` filled into a 1×1 8-bit canvas in `space`, as `MaxGlassWallpaper.layOut` fills the screen's canvas: RGBA.
+  private func drawn(_ color: CGColor, in space: CGColorSpace) -> [UInt8] {
     guard let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-          let image = { ctx.setFillColor(colour); ctx.fill(CGRect(x: 0, y: 0, width: 1, height: 1)); return ctx.makeImage() }(),
+          let image = { ctx.setFillColor(color); ctx.fill(CGRect(x: 0, y: 0, width: 1, height: 1)); return ctx.makeImage() }(),
           let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return [] }
     return (0..<4).map { bytes[$0] }
   }
@@ -513,10 +513,10 @@ final class MaxGlassAerialTests: XCTestCase {
     let frame = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? darkFrame : lightFrame }
     let fill = MaxGlassWallpaper.FrameFill(background: frame, gradient: nil)
     func standIn(_ name: NSAppearance.Name, _ fill: MaxGlassWallpaper.FrameFill) -> [CGFloat] {
-      var colour: CGColor?
-      NSAppearance(named: name)!.performAsCurrentDrawingAppearance { colour = MaxGlassWallpaper.standInFill(fill) }
+      var color: CGColor?
+      NSAppearance(named: name)!.performAsCurrentDrawingAppearance { color = MaxGlassWallpaper.standInFill(fill) }
       let srgb = CGColorSpace(name: CGColorSpace.extendedSRGB)!
-      return colour?.converted(to: srgb, intent: .defaultIntent, options: nil)?.components ?? []
+      return color?.converted(to: srgb, intent: .defaultIntent, options: nil)?.components ?? []
     }
     for (name, want, dark) in [(NSAppearance.Name.aqua, lightFrame, false), (.darkAqua, darkFrame, true)] {
       let got = standIn(name, fill)
@@ -528,10 +528,10 @@ final class MaxGlassAerialTests: XCTestCase {
       // The frame's fill over it, at the glass's opacity for that look: the solid frame color, unchanged.
       let a = Palette.glassFillOpacity(dark: dark)
       XCTAssertEqual(a * Double(want.redComponent) + (1 - a) * Double(got[0]), Double(want.redComponent), accuracy: 0.002)
-      let grey = NSColor.windowBackgroundColor
-      var greyRed: CGFloat = -1
-      NSAppearance(named: name)!.performAsCurrentDrawingAppearance { greyRed = grey.usingColorSpace(.extendedSRGB)?.redComponent ?? -1 }
-      XCTAssertNotEqual(Double(got[0]), Double(greyRed), accuracy: 0.01, "not AppKit's window gray")
+      let gray = NSColor.windowBackgroundColor
+      var grayRed: CGFloat = -1
+      NSAppearance(named: name)!.performAsCurrentDrawingAppearance { grayRed = gray.usingColorSpace(.extendedSRGB)?.redComponent ?? -1 }
+      XCTAssertNotEqual(Double(got[0]), Double(grayRed), accuracy: 0.01, "not AppKit's window gray")
     }
     // A Custom theme's gradient: the mean of its stops, opaque.
     let top = NSColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: 1), bottom = NSColor(srgbRed: 0.6, green: 0.2, blue: 0.0, alpha: 1)
@@ -577,7 +577,7 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertNil(MaxGlassDesktop.placementByStore(store: set, display: display, space: space))
     XCTAssertTrue(MaxGlassDesktop.Source.file(sonoma).placed)
     XCTAssertFalse(MaxGlassDesktop.Source.aerial(sonoma, name: "x").placed)
-    XCTAssertFalse(MaxGlassDesktop.Source.colour(red: 0, green: 0, blue: 0).placed)
+    XCTAssertFalse(MaxGlassDesktop.Source.color(red: 0, green: 0, blue: 0).placed)
     // The fill color counts only where the picture may not cover the screen.
     XCTAssertEqual(MaxGlassDesktop.Placement(scaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, clips: true,
                                              surround: [1, 0, 0, 1]), .fill)
@@ -593,7 +593,7 @@ final class MaxGlassAerialTests: XCTestCase {
   func testTheFirstFrameIsFrameZero() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("first-frame-\(UUID().uuidString).mov")
     defer { try? FileManager.default.removeItem(at: url) }
-    try Self.writeVideo(url, colours: [(1, 0, 0), (0, 0, 1)], size: CGSize(width: 256, height: 144))
+    try Self.writeVideo(url, colors: [(1, 0, 0), (0, 0, 1)], size: CGSize(width: 256, height: 144))
     let done = expectation(description: "decoded")
     let result = Box()
     DispatchQueue.global(qos: .userInitiated).async {
@@ -604,7 +604,7 @@ final class MaxGlassAerialTests: XCTestCase {
     wait(for: [done], timeout: 20)
     let image = try XCTUnwrap(result.image, "frame 0 decoded")
     XCTAssertLessThanOrEqual(max(image.width, image.height), 128, "no bigger than asked")
-    let (r, g, b) = try XCTUnwrap(Self.centre(image))
+    let (r, g, b) = try XCTUnwrap(Self.center(image))
     XCTAssertGreaterThan(r, 0.7, "frame 0 is the red one, not frame 1 (blue)")
     XCTAssertLessThan(b, 0.3)
     XCTAssertLessThan(g, 0.3)
@@ -613,7 +613,7 @@ final class MaxGlassAerialTests: XCTestCase {
 
   private final class Box: @unchecked Sendable { var image: CGImage?; var missing = false }
 
-  private static func centre(_ image: CGImage) -> (Double, Double, Double)? {
+  private static func center(_ image: CGImage) -> (Double, Double, Double)? {
     guard let space = CGColorSpace(name: CGColorSpace.sRGB),
           let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -624,7 +624,7 @@ final class MaxGlassAerialTests: XCTestCase {
   }
 
   /// A short H.264 video, one solid color per frame at 10 fps.
-  private static func writeVideo(_ url: URL, colours: [(Double, Double, Double)], size: CGSize) throws {
+  private static func writeVideo(_ url: URL, colors: [(Double, Double, Double)], size: CGSize) throws {
     let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
       AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height)])
@@ -635,7 +635,7 @@ final class MaxGlassAerialTests: XCTestCase {
     writer.add(input)
     XCTAssertTrue(writer.startWriting())
     writer.startSession(atSourceTime: .zero)
-    for (i, (r, g, b)) in colours.enumerated() {
+    for (i, (r, g, b)) in colors.enumerated() {
       while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.01) }
       var buffer: CVPixelBuffer?
       CVPixelBufferCreate(nil, Int(size.width), Int(size.height), kCVPixelFormatType_32BGRA,

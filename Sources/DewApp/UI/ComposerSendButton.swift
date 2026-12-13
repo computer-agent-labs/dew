@@ -15,7 +15,7 @@ enum ComposerDraw {
       return
     }
     s.apply(to: layer)
-    layer.frame = CGRect(origin: s.origin(centredIn: box, scale: scale), size: s.size)
+    layer.frame = CGRect(origin: s.origin(centeredIn: box, scale: scale), size: s.size)
   }
 }
 

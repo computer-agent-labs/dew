@@ -139,7 +139,7 @@ extension SpecialWorkspaceGlyph {
   /// E6 · Lens over the pad: a magnifier sweeps over a pad of sticky notes and the top note flutters.
   static var lensOverPad: SpringGlyphDesign {
     SpringGlyphDesign(parts: [
-      Part("back", [S.centred(12.6, 10.6, 11.6, 11.6, 2.2, rotated: 8)]),
+      Part("back", [S.centered(12.6, 10.6, 11.6, 11.6, 2.2, rotated: 8)]),
       Part("front", [sticky], holes: [S.capsule(8, 9.6, 14.4, 9.6, 1.3), S.capsule(8, 12.4, 12.4, 12.4, 1.3)], round: 1.6,
            motion: M(dy: -1.2, degrees: -8, pivot: pt(5.6, 6.4)), delay: 0.1, bounce: 0.5),
       Part("curl", [curl], round: 0.8, motion: M(pivot: pt(12.4, 13.6), scale: both(1.3)), delay: 0.16, parent: "front"),
@@ -155,7 +155,7 @@ extension SpecialWorkspaceGlyph {
     let dashes = ends.map { e in S.capsule(e.0, e.1, e.2, e.3, 1.4) }
     return SpringGlyphDesign(parts: [
       Part("folder", dashes),
-      Part("page", [S.centred(9.6, 11.2, 6.2, 7.6, 1.3)], holes: [S.capsule(8, 10.2, 11.2, 10.2, 1.2)],
+      Part("page", [S.centered(9.6, 11.2, 6.2, 7.6, 1.3)], holes: [S.capsule(8, 10.2, 11.2, 10.2, 1.2)],
            motion: M(dx: -1.6, dy: -4.4, degrees: -16, pivot: pt(9.6, 11.2)), delay: 0.14, duration: 0.44, bounce: 0.45),
       Part("lens", [S.circle(14.6, 15, 4.3), S.capsule(17.6, 18, 20.4, 20.8, 2.2)], holes: [S.circle(14.6, 15, 2.6)],
            motion: M(dx: -2.4, dy: -2, degrees: -10, pivot: pt(14.6, 15)), duration: 0.46, bounce: 0.4),
@@ -170,7 +170,7 @@ extension SpecialWorkspaceGlyph {
       Part("head", [S.rect(5.4, 8, 13.2, 11.6, 4)], motion: M(degrees: -8, pivot: pt(12, 19.6)), duration: 0.42, bounce: 0.35),
       Part("earL", [S.rect(2.6, 11.4, 2.2, 4.6, 1.1)], motion: M(dy: -1, degrees: -14, pivot: pt(3.7, 15.8)), delay: 0.1, bounce: 0.6, parent: "head"),
       Part("earR", [S.rect(19.2, 11.4, 2.2, 4.6, 1.1)], motion: M(dy: -1, degrees: 14, pivot: pt(20.3, 15.8)), delay: 0.14, bounce: 0.6, parent: "head"),
-      Part("eyes", [S.centred(9.5, 12.8, 2.2, 3, 1.1), S.centred(14.5, 12.8, 2.2, 3, 1.1)], cut: true,
+      Part("eyes", [S.centered(9.5, 12.8, 2.2, 3, 1.1), S.centered(14.5, 12.8, 2.2, 3, 1.1)], cut: true,
            motion: M(pivot: pt(12, 13.2), scale: CGSize(width: 1, height: 0.4)), delay: 0.1, duration: 0.3, parent: "head"),
       Part("mouth", [S.capsule(10.8, 16.2, 13.2, 16.2, 1.1)], cut: true, motion: M(pivot: pt(12, 16.2), scale: CGSize(width: 1.45, height: 1)),
            delay: 0.12, parent: "head"),

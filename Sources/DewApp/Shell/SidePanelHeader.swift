@@ -25,7 +25,7 @@ enum SidePanelHeader {
   /// The middle of `title`'s capitals (its first line's), down from the same top as `titleTop`: the line a Back, an icon
   /// or words beside it center on (design rule S6: one line through the middle of the words also cuts through the middle
   /// of what sits beside them).
-  static func centreLine(of title: NSTextField, titleTop: CGFloat) -> CGFloat {
+  static func centerLine(of title: NSTextField, titleTop: CGFloat) -> CGFloat {
     titleTop + title.firstBaselineOffsetFromTop - (title.font ?? titleFont).capHeight / 2
   }
 

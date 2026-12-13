@@ -56,7 +56,7 @@ final class DewSyncSuites: E2ESuiteProvider {
         await ctx.sleep(0.4)
         ctx.capture(w, "preferences-syncing")
 
-        // The third tile is a greyed-out "Incognito · Never synced"; no Private Browsing tile shows.
+        // The third tile is a grayed-out "Incognito · Never synced"; no Private Browsing tile shows.
         ctx.expect(E2EViewFrames.frame("preferences.sync.tile.Private Browsing", in: w) == nil, "no Private Browsing tile")
         ctx.expect(E2EViewFrames.frame("preferences.sync.tile.Incognito", in: w) != nil, "the Incognito tile says it never syncs")
         let row = env.registry[.editAutoSyncPreferences]?.row?(env)

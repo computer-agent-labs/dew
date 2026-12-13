@@ -670,8 +670,8 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           app.preferences.localProjects = localProjects
         }
         // The page's own color (/drm/plain.html: #123456), low in the page where it has no text.
-        let pageColour = E2ECapture.Pixel(hex: "#123456")
-        @MainActor func pageColourShows(_ b: any BrowserHandle) -> E2ECapture.Pixel? {
+        let pageColor = E2ECapture.Pixel(hex: "#123456")
+        @MainActor func pageColorShows(_ b: any BrowserHandle) -> E2ECapture.Pixel? {
           E2ECapture.pixel(in: b.view, at: NSPoint(x: 40, y: 40))
         }
         // Open in Chromium on every card but a bad host's (Chromium couldn't reach it either, `WebKitRouting.notOfferedOn`).
@@ -685,8 +685,8 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           ctx.expectEqual(E2EViewFrames.frame("content.errorPage.openInChromium", in: mini) != nil, offersChromium,
                           "Open in Chromium on the card (\(name))")
           let b = try ctx.unwrap(app.runtime.browser(for: tab), "browser (\(name))")
-          let shown = pageColourShows(b)
-          ctx.expect(shown.map { !$0.close(to: pageColour) } ?? false, "the card covers the page WebKit kept (\(name))",
+          let shown = pageColorShows(b)
+          ctx.expect(shown.map { !$0.close(to: pageColor) } ?? false, "the card covers the page WebKit kept (\(name))",
                      "\(shown.map(String.init(describing:)) ?? "no capture")")
           await UISuites.captureLightAndDark(ctx, app, mini, "webkit-mini-window-card-\(name)")
         }
@@ -698,8 +698,8 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit (\(name))")
           try await ctx.waitUntil("the page loaded (\(name))", timeout: 20) { !b.state.isLoading && b.state.documentURL != nil }
           await ctx.sleep(0.5)
-          let before = pageColourShows(b)
-          ctx.expect(before.map { $0.close(to: pageColour) } ?? false, "the page shows first (\(name))", "\(before.map(String.init(describing:)) ?? "no capture")")
+          let before = pageColorShows(b)
+          ctx.expect(before.map { $0.close(to: pageColor) } ?? false, "the page shows first (\(name))", "\(before.map(String.init(describing:)) ?? "no capture")")
           b.load(target)
           try await cardShows(tab, mini, name, offersChromium: name != "bad-host")
           app.actions.removeTab(tab, canUndo: false)

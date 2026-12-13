@@ -1039,9 +1039,9 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(press("q", .command, page).down, .consume)
     XCTAssertEqual(env.modals.modal, .quitting)
     XCTAssertEqual(terminated, 0, "not at once: the card says the downloads will stop")
-    let stop = try XCTUnwrap(AlertCatalogue.downloadsStop(2))
-    XCTAssertTrue(AlertCatalogue.quittingStops(activeDownloads: 2)?.contains(stop) == true, "the card says the downloads will stop")
-    XCTAssertNil(AlertCatalogue.quittingStops(activeDownloads: 0), "and only while some run")
+    let stop = try XCTUnwrap(AlertCatalog.downloadsStop(2))
+    XCTAssertTrue(AlertCatalog.quittingStops(activeDownloads: 2)?.contains(stop) == true, "the card says the downloads will stop")
+    XCTAssertNil(AlertCatalog.quittingStops(activeDownloads: 0), "and only while some run")
     XCTAssertEqual(pipeline.handleKeyDown(down("q", .command), snapshot: page), .consume)
     XCTAssertEqual(terminated, 1, "the second ⌘Q quits")
   }
@@ -1057,11 +1057,11 @@ final class KeyEventPipelineTests: XCTestCase {
       (.init(stop: 1), false, "1 agent will stop."),
       (.init(), true, nil),
     ]
-    for (agents, restart, words) in rows { XCTAssertEqual(AlertCatalogue.agentsAfter(agents, restart: restart), words) }
-    XCTAssertEqual(AlertCatalogue.quittingStops(activeDownloads: 0, dewAgentChats: 3, agents: .init(carryOn: 3)),
+    for (agents, restart, words) in rows { XCTAssertEqual(AlertCatalog.agentsAfter(agents, restart: restart), words) }
+    XCTAssertEqual(AlertCatalog.quittingStops(activeDownloads: 0, dewAgentChats: 3, agents: .init(carryOn: 3)),
                    "3 agents can carry on when you open Dew again.", "the setting on: by bucket")
-    XCTAssertEqual(AlertCatalogue.quittingStops(activeDownloads: 0, dewAgentChats: 3), AlertCatalogue.dewAgentStops(3), "off: as before")
-    XCTAssertNil(AlertCatalogue.quittingStops(activeDownloads: 0, dewAgentChats: 3, agents: .init()), "on, none cut off: nothing to say")
+    XCTAssertEqual(AlertCatalog.quittingStops(activeDownloads: 0, dewAgentChats: 3), AlertCatalog.dewAgentStops(3), "off: as before")
+    XCTAssertNil(AlertCatalog.quittingStops(activeDownloads: 0, dewAgentChats: 3, agents: .init()), "on, none cut off: nothing to say")
   }
 
   // MARK: Lazy Search field

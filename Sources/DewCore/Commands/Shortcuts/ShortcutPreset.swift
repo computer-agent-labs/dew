@@ -282,7 +282,7 @@ public extension BrowserShortcutTable {
         let browsers = Set(row.keys.compactMap(DewKeys.parse))
         // A single key says so, as Help's catalog does: "L" alone reads as a key missing its ⌘.
         func shown(_ shortcut: Shortcut) -> String {
-          store.glyphs(for: shortcut) + (HelpCatalogue.singleKey(shortcut).map { ", \($0)" } ?? "")
+          store.glyphs(for: shortcut) + (HelpCatalog.singleKey(shortcut).map { ", \($0)" } ?? "")
         }
         let here = own.isEmpty ? "no shortcut here"
           : "here " + own.map(shown).joined(separator: " or ") + (own.contains(where: browsers.contains) ? " (the same)" : "")

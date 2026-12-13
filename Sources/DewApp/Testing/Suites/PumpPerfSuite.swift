@@ -101,7 +101,7 @@ final class PumpPerfSuites: E2ESuiteProvider {
         _ = await ctx.poll(timeout: 20) { loaders.allSatisfy { !$0.state.isLoading && $0.state.url != nil } }
         await ctx.sleep(1.5)
         func rgba(_ hex: Int) -> RGBA { RGBA(r: Double(hex >> 16 & 0xff) / 255, g: Double(hex >> 8 & 0xff) / 255, b: Double(hex & 0xff) / 255) }
-        let colours: [(css: String, rgba: RGBA)] = [("#0b2a6f", rgba(0x0b2a6f)), ("#6f0b2a", rgba(0x6f0b2a)),
+        let colors: [(css: String, rgba: RGBA)] = [("#0b2a6f", rgba(0x0b2a6f)), ("#6f0b2a", rgba(0x6f0b2a)),
                                                      ("#0b6f2a", rgba(0x0b6f2a)), ("#111111", rgba(0x111111))]
         var change = 0
         for round in 0..<4 {
@@ -111,7 +111,7 @@ final class PumpPerfSuites: E2ESuiteProvider {
           var missed = 0
           for _ in 0..<4 {
             change += 1
-            let target = colours[change % colours.count]
+            let target = colors[change % colors.count]
             if loaded {
               for b in loaders { b.reload(ignoringCache: true) }
               await ctx.sleep(0.15)

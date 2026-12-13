@@ -29,7 +29,7 @@ final class TintBitmapTests: XCTestCase {
     return (image, Array(pixels[covered..<covered + 4]))
   }
 
-  func testMandarinSymbolKeepsItsDisplayP3Colour() throws {
+  func testMandarinSymbolKeepsItsDisplayP3Color() throws {
     let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
     var mandarin = BrandColor.mandarin.nsColor
     Appearances.light.performAsCurrentDrawingAppearance { mandarin = BrandColor.mandarin.nsColor.usingColorSpace(.extendedSRGB)! }
@@ -57,11 +57,11 @@ final class TintBitmapTests: XCTestCase {
   /// left them in pixels, half as wide).
   func testShadowsStayInPointsAt2x() throws {
     let points = CGSize(width: 30, height: 20), wide = 60, high = 40
-    let grey = try XCTUnwrap(NSColor(white: 0.4, alpha: 1).usingColorSpace(.extendedSRGB))
+    let gray = try XCTUnwrap(NSColor(white: 0.4, alpha: 1).usingColorSpace(.extendedSRGB))
     func cap() {
       guard let cg = NSGraphicsContext.current?.cgContext else { return }
       cg.setShadow(offset: CGSize(width: 0, height: -1), blur: 4, color: CGColor(gray: 0, alpha: 0.5))
-      grey.setFill()
+      gray.setFill()
       NSBezierPath(roundedRect: CGRect(x: 8, y: 6, width: 14, height: 8), xRadius: 2, yRadius: 2).fill()
     }
     let old = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: wide, pixelsHigh: high, bitsPerSample: 8,
@@ -72,7 +72,7 @@ final class TintBitmapTests: XCTestCase {
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: old)
     cap()
     NSGraphicsContext.restoreGraphicsState()
-    let image = try XCTUnwrap(TintBitmap.image(pixelsWide: wide, pixelsHigh: high, points: points, inks: [grey], draw: cap))
+    let image = try XCTUnwrap(TintBitmap.image(pixelsWide: wide, pixelsHigh: high, points: points, inks: [gray], draw: cap))
     func bytes(_ image: CGImage) -> [UInt8] {
       var out = [UInt8](repeating: 0, count: wide * high * 4)
       out.withUnsafeMutableBytes { buffer in

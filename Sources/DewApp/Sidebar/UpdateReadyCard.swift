@@ -484,8 +484,8 @@ final class UpdateReadyCard: NSView {
     if retries { return "Try again" }
     let version = app.readyUpdateVersion ?? ""
     // With "Continue agents after restarts" on: what becomes of each agent working; off, Dew Agent's chats stop.
-    let agents = app.agentsAtRestart.map { AlertCatalogue.agentsAfter($0, restart: true) }
-      ?? AlertCatalogue.dewAgentStops(app.library.dewAgentRunningThreadCount)
+    let agents = app.agentsAtRestart.map { AlertCatalog.agentsAfter($0, restart: true) }
+      ?? AlertCatalog.dewAgentStops(app.library.dewAgentRunningThreadCount)
     return ["Restart to get version \(version).", agents].compactMap { $0 }.joined(separator: " ")
   }
 

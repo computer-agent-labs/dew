@@ -44,7 +44,7 @@ public final class Palette {
   }
 
   /// Whether the system appearance is dark. Update it
-  /// from `NSApp.effectiveAppearance`; it affects the page-colour rules.
+  /// from `NSApp.effectiveAppearance`; it affects the page-color rules.
   public var systemIsDark: Bool {
     didSet { if oldValue != systemIsDark { updatePageState(); recompute() } }
   }

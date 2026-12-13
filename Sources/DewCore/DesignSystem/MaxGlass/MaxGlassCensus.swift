@@ -144,8 +144,8 @@ public enum MaxGlassCensus {
     for later in order[end...] where !later.hidden && later.opacity >= 0.999 {
       guard let over = later.visibleFrame, over.contains(frame.insetBy(dx: 0.5, dy: 0.5)) else { continue }
       let layer = later.layer
-      let solidColour = layer.backgroundColor.map { $0.alpha >= 0.999 } ?? false
-      guard layer.isOpaque || solidColour, layer.cornerRadius == 0 || !layer.masksToBounds, layer.mask == nil else { continue }
+      let solidColor = layer.backgroundColor.map { $0.alpha >= 0.999 } ?? false
+      guard layer.isOpaque || solidColor, layer.cornerRadius == 0 || !layer.masksToBounds, layer.mask == nil else { continue }
       return "\(NSStringFromClass(type(of: layer))) \(owner(of: layer))"
     }
     return nil

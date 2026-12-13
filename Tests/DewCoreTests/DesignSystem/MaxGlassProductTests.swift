@@ -15,7 +15,7 @@ final class MaxGlassProductTests: XCTestCase {
     ("--dew-glass=", "--dew-glass=offall", "DEW_GLASS"),
     ("--dew-glass-backdrop=", "--dew-glass-backdrop=apple", "DEW_GLASS_BACKDROP"),
     ("--dew-glass-backdrop=", "--dew-glass-backdrop=live", "DEW_GLASS_BACKDROP"),
-    ("--dew-glass-colour=", "--dew-glass-colour=old", "DEW_GLASS_COLOUR"),
+    ("--dew-glass-color=", "--dew-glass-color=old", "DEW_GLASS_COLOR"),
     ("--dew-glass-scale=", "--dew-glass-scale=0.25", "DEW_GLASS_SCALE"),
     ("--dew-glass-filter=", "--dew-glass-filter=apple", "DEW_GLASS_FILTER"),
     ("--dew-glass-fill=", "--dew-glass-fill=0.5", "DEW_GLASS_FILL"),
@@ -30,7 +30,7 @@ final class MaxGlassProductTests: XCTestCase {
   /// Never Apple's glass, supported or not: where the private classes are missing, or Reduce Transparency is on, every
   /// glass is our flat color (gray 0.17 dark, 0.93 light). `MaxGlassView` passes `drawsFlat` to the recipe as its
   /// "reduce transparency", so both cases draw what this checks.
-  func testWhereOursCantDrawItIsOurFlatColour() {
+  func testWhereOursCantDrawItIsOurFlatColor() {
     XCTAssertTrue(MaxGlassRecipe.drawsFlat(reduceTransparency: false, supported: false))
     XCTAssertTrue(MaxGlassRecipe.drawsFlat(reduceTransparency: true, supported: true))
     XCTAssertFalse(MaxGlassRecipe.drawsFlat(reduceTransparency: false, supported: true))
@@ -41,7 +41,7 @@ final class MaxGlassProductTests: XCTestCase {
       MaxGlassRecipe.apply(to: backdrop, tone: tone, dark: dark, reduceTransparency: true)
       XCTAssertNil(backdrop.filters, "dark \(dark)")
       XCTAssertEqual(tone.backgroundColor, MaxGlassRecipe.reducedFill(dark: dark), "dark \(dark)")
-      XCTAssertEqual(MaxGlass.flatColour(dark: dark), MaxGlassRecipe.reducedFill(dark: dark))
+      XCTAssertEqual(MaxGlass.flatColor(dark: dark), MaxGlassRecipe.reducedFill(dark: dark))
       XCTAssertEqual(tone.backgroundColor?.components?.first ?? -1, dark ? 0.17 : 0.93, accuracy: 1e-6)
       XCTAssertEqual(tone.backgroundColor?.alpha, 1)   // opaque: never an empty or see-through glass
     }
@@ -50,7 +50,7 @@ final class MaxGlassProductTests: XCTestCase {
 
   /// Glass over the desktop goes clear only over the picture (or the plain frame), never over the flat color: there
   /// each glass draws the flat color itself, opaque, so nothing under it reads through.
-  @MainActor func testGlassIsNeverClearOverTheFlatColour() {
+  @MainActor func testGlassIsNeverClearOverTheFlatColor() {
     XCTAssertTrue(MaxGlassWallpaper.clearsOverDesktop(shows: "wallpaper"))
     XCTAssertTrue(MaxGlassWallpaper.clearsOverDesktop(shows: "plain"))
     XCTAssertFalse(MaxGlassWallpaper.clearsOverDesktop(shows: "solid"))
@@ -189,8 +189,8 @@ final class MaxGlassProductTests: XCTestCase {
   func testTheProductIsOurGlassOnTheDesktopPictureInC3() {
     XCTAssertEqual(MaxGlass.mode, .own)   // never Apple's: where ours can't draw, our flat color
     XCTAssertEqual(MaxGlass.initialBackdrop, .wallpaper)
-    XCTAssertEqual(MaxGlassColour.launchConstants, .run4Spatial)
-    XCTAssertEqual(MaxGlassColour.launchConstants.rawValue, "c3")
+    XCTAssertEqual(MaxGlassColor.launchConstants, .run4Spatial)
+    XCTAssertEqual(MaxGlassColor.launchConstants.rawValue, "c3")
     XCTAssertEqual(MaxGlass.filter, .own)
     XCTAssertEqual(MaxGlass.scale, 0.5)
     XCTAssertNil(MaxGlass.fill)
@@ -204,7 +204,7 @@ final class MaxGlassProductTests: XCTestCase {
       (.file(URL(fileURLWithPath: home)), "picture"),
       (.image(URL(fileURLWithPath: home), index: 2, look: "dark"), "picture"),
       (.aerial(URL(fileURLWithPath: home), name: "Golden Gate"), "Aerial"),
-      (.colour(red: 0, green: 0, blue: 1), "color"),
+      (.color(red: 0, green: 0, blue: 1), "color"),
       (.unreadable("unreadable file: picture \(home)"), "fallback: Dew couldn't read your desktop picture"),
     ]
     for (source, kind) in sources {
@@ -217,7 +217,7 @@ final class MaxGlassProductTests: XCTestCase {
     XCTAssertFalse(MaxGlass.strict)
     XCTAssertNil(MaxGlass.proofFile)
     XCTAssertTrue(MaxGlass.tests.isEmpty)
-    XCTAssertNil(MaxGlass.colourAsked)
+    XCTAssertNil(MaxGlass.colorAsked)
   }
   #endif
 }

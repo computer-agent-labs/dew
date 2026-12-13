@@ -14,12 +14,12 @@ final class ChromiumKeyRedispatchTests: XCTestCase {
     type.init(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.borderless], backing: .buffered, defer: true)
   }
 
-  func testRecognisesChromiumWindows() {
+  func testRecognizesChromiumWindows() {
     XCTAssertTrue(ChromiumKeyRedispatch.isCommandDispatchingWindow(window(FakeChromeWindow.self)))
     XCTAssertFalse(ChromiumKeyRedispatch.isCommandDispatchingWindow(window(NSWindow.self)))
   }
 
-  func testRedispatchOfADeliveredKeyToAChromeWindowIsRecognised() {
+  func testRedispatchOfADeliveredKeyToAChromeWindowIsRecognized() {
     let chrome = window(FakeChromeWindow.self), dew = window(NSWindow.self)
     XCTAssertTrue(ChromiumKeyRedispatch.isRedispatch(type: .keyDown, eventWindow: chrome, keyWindow: dew, alreadyDelivered: true))
     XCTAssertTrue(ChromiumKeyRedispatch.isRedispatch(type: .keyUp, eventWindow: chrome, keyWindow: dew, alreadyDelivered: true))

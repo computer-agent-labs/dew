@@ -509,7 +509,7 @@ enum GlyphShape {
   }
 
   /// A rounded rectangle by its center.
-  static func centred(_ cx: CGFloat, _ cy: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat, rotated degrees: CGFloat = 0) -> CGPath {
+  static func centered(_ cx: CGFloat, _ cy: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat, rotated degrees: CGFloat = 0) -> CGPath {
     rect(cx - w / 2, cy - h / 2, w, h, r, rotated: degrees)
   }
 
@@ -530,9 +530,9 @@ enum GlyphShape {
   /// A band `width` wide along a circle of radius `r`, from one angle to another (degrees, clockwise from 3 o'clock).
   static func band(_ cx: CGFloat, _ cy: CGFloat, _ r: CGFloat, _ width: CGFloat, from a1: CGFloat, to a2: CGFloat) -> CGPath {
     let p = CGMutablePath()
-    let centre = CGPoint(x: cx, y: cy)
-    p.addArc(center: centre, radius: r + width / 2, startAngle: a1 * .pi / 180, endAngle: a2 * .pi / 180, clockwise: false)
-    p.addArc(center: centre, radius: r - width / 2, startAngle: a2 * .pi / 180, endAngle: a1 * .pi / 180, clockwise: true)
+    let center = CGPoint(x: cx, y: cy)
+    p.addArc(center: center, radius: r + width / 2, startAngle: a1 * .pi / 180, endAngle: a2 * .pi / 180, clockwise: false)
+    p.addArc(center: center, radius: r - width / 2, startAngle: a2 * .pi / 180, endAngle: a1 * .pi / 180, clockwise: true)
     p.closeSubpath()
     return p
   }

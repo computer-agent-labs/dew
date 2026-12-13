@@ -299,7 +299,7 @@ final class MaxGlassPictureBookTests: XCTestCase {
   /// Two screens with their own color spaces (a MacBook and an external display) queue their batches interleaved
   /// (A, B, A, B: every screen's likely look first): each space keeps its own renderer while its batches are pending, so
   /// 2 setups, not one at every switch, and each is released when its own last batch is done.
-  func testTwoColourSpacesInterleavedSetUpOneRendererEach() {
+  func testTwoColorSpacesInterleavedSetUpOneRendererEach() {
     let (r, made) = renderers()
     let order = [sRGB, p3, sRGB, p3]
     for space in order { r.enqueue(space: space) }
@@ -318,7 +318,7 @@ final class MaxGlassPictureBookTests: XCTestCase {
   }
 
   /// A space's renderer goes when its own batches are done, while another space's still pending keeps its own.
-  func testAColourSpaceDoneReleasesOnlyItsRenderer() {
+  func testAColorSpaceDoneReleasesOnlyItsRenderer() {
     let (r, made) = renderers()
     r.enqueue(space: sRGB); r.enqueue(space: p3); r.enqueue(space: p3)
     r.batch(space: p3, needed: true) { _, _ in }
@@ -365,7 +365,7 @@ final class MaxGlassPictureBookTests: XCTestCase {
     let base1 = MaxGlassWallpaper.Base(screen: 1, source: "picture /a.heic", file: stamp1,
                                        size: CGSize(width: 1512, height: 982), scale: 2,
                                        space: MaxGlassWallpaper.spaceID(p3))
-    let key1 = MaxGlassWallpaper.Key(base: base1, dark: true, key: false, colour: .run4Spatial)
+    let key1 = MaxGlassWallpaper.Key(base: base1, dark: true, key: false, color: .run4Spatial)
 
     XCTAssertNil(cache.load(for: key1, colorSpace: p3))
     cache.save(image, for: key1)
@@ -377,19 +377,19 @@ final class MaxGlassPictureBookTests: XCTestCase {
     // Screen displayID changes don't invalidate; c3 non-key shares c2 non-key.
     let diffScreen = MaxGlassWallpaper.Key(
       base: MaxGlassWallpaper.Base(screen: 99, source: base1.source, file: stamp1, size: base1.size, scale: base1.scale, space: base1.space),
-      dark: true, key: false, colour: .run4)
+      dark: true, key: false, color: .run4)
     XCTAssertNotNil(cache.load(for: diffScreen, colorSpace: p3), "same desktop on another displayID and c3/c2 non-key share the cache entry")
 
     // Any change to file stamp, dark, key, size, scale, or color space misses.
     let diffStamp = MaxGlassWallpaper.Key(
       base: MaxGlassWallpaper.Base(screen: 1, source: base1.source, file: stamp2, size: base1.size, scale: base1.scale, space: base1.space),
-      dark: true, key: false, colour: .run4Spatial)
+      dark: true, key: false, color: .run4Spatial)
     XCTAssertNil(cache.load(for: diffStamp, colorSpace: p3))
     XCTAssertNil(cache.load(for: key1.otherLook, colorSpace: p3))
-    XCTAssertNil(cache.load(for: MaxGlassWallpaper.Key(base: base1, dark: false, key: false, colour: .run4Spatial), colorSpace: p3))
+    XCTAssertNil(cache.load(for: MaxGlassWallpaper.Key(base: base1, dark: false, key: false, color: .run4Spatial), colorSpace: p3))
 
     // Corrupt / truncated files fail gracefully.
-    let corruptKey = MaxGlassWallpaper.Key(base: base1, dark: false, key: true, colour: .run4Spatial)
+    let corruptKey = MaxGlassWallpaper.Key(base: base1, dark: false, key: true, color: .run4Spatial)
     try Data("MGWPCCH1\0\0\0\0bad".utf8).write(to: cache.fileURL(for: corruptKey))
     XCTAssertNil(cache.load(for: corruptKey, colorSpace: p3))
     try? FileManager.default.removeItem(at: cache.fileURL(for: corruptKey))
@@ -400,7 +400,7 @@ final class MaxGlassPictureBookTests: XCTestCase {
     try FileManager.default.createDirectory(at: pruneDir, withIntermediateDirectories: true)
     let pruneCache = MaxGlassWallpaper.DiskCache(directory: pruneDir, maxFiles: 2)
     let key2 = key1.otherLook
-    let key3 = MaxGlassWallpaper.Key(base: base1, dark: false, key: false, colour: .run4Spatial)
+    let key3 = MaxGlassWallpaper.Key(base: base1, dark: false, key: false, color: .run4Spatial)
     pruneCache.save(image, for: key1)
     try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -30)], ofItemAtPath: pruneCache.fileURL(for: key1).path)
     pruneCache.save(image, for: key2)

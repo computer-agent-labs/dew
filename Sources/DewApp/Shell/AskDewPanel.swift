@@ -132,8 +132,8 @@ final class AskDewPanel: NSView {
     let ts = title.intrinsicContentSize
     let titleLine = max(ceil(ts.height), line)
     let head = SidePanelHeader.headerRows(titleTop: 15, titleLine: titleLine, back: DewCloseButton.side, icons: 0)
-    let centreLine = SidePanelHeader.centreLine(of: title, titleTop: inner.minY + head.titleTop)
-    close.frame = SidePanelHeader.chatCloseFrame(in: inner, on: centreLine, scale: scale)
+    let centerLine = SidePanelHeader.centerLine(of: title, titleTop: inner.minY + head.titleTop)
+    close.frame = SidePanelHeader.chatCloseFrame(in: inner, on: centerLine, scale: scale)
     let available = max(0, inner.width - 2 * (15 + DewCloseButton.side + 8))
     let textWidth = min(ceil(ts.width) - 4, available)
     let tx = (inner.minX + (inner.width - textWidth) / 2).rounded(.down)

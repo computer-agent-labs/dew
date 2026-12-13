@@ -71,6 +71,7 @@ final class BrowserImportRealDataSmokeTests: XCTestCase {
     case .keychainDenied: return "keychainDenied"
     case .unreadable: return "unreadable"
     case .unsupported: return "unsupported"
+    // lint: spelling-ok the state's name, as its case (`.cancelled`, Apple's spelling)
     case .cancelled: return "cancelled"
     }
   }

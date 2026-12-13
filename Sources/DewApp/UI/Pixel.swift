@@ -17,7 +17,7 @@ enum Pixel {
   }
 
   /// `size` centered on `center`, its origin on a pixel.
-  static func centred(_ size: CGSize, on center: CGPoint, scale: CGFloat) -> CGRect {
+  static func centered(_ size: CGSize, on center: CGPoint, scale: CGFloat) -> CGRect {
     origin(CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height), scale: scale)
   }
 

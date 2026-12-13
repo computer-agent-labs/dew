@@ -460,13 +460,13 @@ final class GuideMarkWindow: NSPanel {
     return NSRect(x: frame.minX + model.box.minX, y: frame.maxY - model.box.maxY, width: model.box.width, height: model.box.height)
   }
 
-  /// `box` in screen coordinates, in `colour` (Dew Agent's for guides, the agent's for its points).
-  func show(box: NSRect, done: Bool, colour: NSColor = GuideMarkModel.dewAgent) {
+  /// `box` in screen coordinates, in `color` (Dew Agent's for guides, the agent's for its points).
+  func show(box: NSRect, done: Bool, color: NSColor = GuideMarkModel.dewAgent) {
     let r = box.insetBy(dx: -GuideMarkWindow.outset, dy: -GuideMarkWindow.outset)
     let newBox = CGRect(x: r.minX - frame.minX, y: frame.maxY - r.maxY, width: r.width, height: r.height)
     if model.box != newBox { model.box = newBox }
     if model.done != done { model.done = done }
-    if model.colour != colour { model.colour = colour }
+    if model.color != color { model.color = color }
   }
 }
 
@@ -504,7 +504,7 @@ final class GuideMarkModel {
   var box: CGRect = .zero
   var done = false
   /// The box's color.
-  var colour: NSColor = GuideMarkModel.dewAgent
+  var color: NSColor = GuideMarkModel.dewAgent
 }
 
 @MainActor @Observable
@@ -561,7 +561,7 @@ final class GuideMarkView: NSView {
   private struct Shown: Equatable {
     var box: CGRect = .zero
     var done = false
-    var colour: NSColor = GuideMarkModel.dewAgent
+    var color: NSColor = GuideMarkModel.dewAgent
   }
   private var shown = Shown()
   private var observation: StateObservation?
@@ -605,7 +605,7 @@ final class GuideMarkView: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-  private func read() -> Shown { Shown(box: model.box, done: model.done, colour: model.colour) }
+  private func read() -> Shown { Shown(box: model.box, done: model.done, color: model.color) }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -614,11 +614,11 @@ final class GuideMarkView: NSView {
 
   override func layout() {
     super.layout()
-    let colour = shown.colour.cgColor(in: effectiveAppearance)
+    let color = shown.color.cgColor(in: effectiveAppearance)
     let box = shown.box
     let radius = min(8, box.height / 2)
     let local = CGRect(origin: .zero, size: box.size)
-    let glow = shown.colour.withAlphaComponent(0.35).cgColor(in: effectiveAppearance)
+    let glow = shown.color.withAlphaComponent(0.35).cgColor(in: effectiveAppearance)
     let fillOpacity: CGFloat = shown.done ? 0.18 : 0.06
     mark.frame = box
     fill.frame = local
@@ -633,11 +633,11 @@ final class GuideMarkView: NSView {
       brackets.shadowPath = corners.copy(strokingWithWidth: brackets.lineWidth, lineCap: .round, lineJoin: .round, miterLimit: 10)
         .normalized()
     }
-    fill.fillColor = shown.colour.withAlphaComponent(fillOpacity).cgColor(in: effectiveAppearance)
+    fill.fillColor = shown.color.withAlphaComponent(fillOpacity).cgColor(in: effectiveAppearance)
     fill.shadowColor = glow
     fill.shadowOpacity = Float(fillOpacity)
     brackets.shadowColor = glow
-    brackets.strokeColor = colour
+    brackets.strokeColor = color
   }
 }
 
@@ -929,8 +929,8 @@ final class GuideCardGlass: NSView {
     didSet { if notch?.edge != oldValue?.edge || notch?.offset != oldValue?.offset { needsLayout = true } }
   }
   /// The tint's and hairline's color: Dew Agent's for guides, the agent's on its point's card (`UIPointCardView`).
-  var colour: NSColor = GuideMarkModel.dewAgent {
-    didSet { if colour != oldValue { needsLayout = true } }
+  var color: NSColor = GuideMarkModel.dewAgent {
+    didSet { if color != oldValue { needsLayout = true } }
   }
   private let outerShadow = StillLayer()
   private let shadowMask = StillShapeLayer()
@@ -1044,8 +1044,8 @@ final class GuideCardGlass: NSView {
     glass.cornerRadius = Metrics.tabRowCornerRadius
     fill.fillColor = background.copy(alpha: background.alpha * Palette.glassFillOpacity(dark: dark))
     // `AgentPointGlass.tint` (a selected page row's tint).
-    tint.fillColor = colour.withAlphaComponent(0.25).cgColor(in: appearance)
-    edge.strokeColor = colour.withAlphaComponent(dark ? 0.5 : 0.35).cgColor(in: appearance)
+    tint.fillColor = color.withAlphaComponent(0.25).cgColor(in: appearance)
+    edge.strokeColor = color.withAlphaComponent(dark ? 0.5 : 0.35).cgColor(in: appearance)
     outerShadow.shadowOpacity = dark ? 0.45 : 0.14
   }
 }

@@ -173,7 +173,7 @@ extension DewCommands {
 
 extension DewCommands {
   /// `ErrorPage`'s: the palette's background, and Go back's accent (the side view's on a side page).
-  static func warningColours(_ palette: Palette, side: Bool) -> AgentErrorCard.Readout.Colours {
-    AgentErrorCard.Readout.Colours(background: palette.background, accent: side ? palette.accentAlt : palette.accent)
+  static func warningColors(_ palette: Palette, side: Bool) -> AgentErrorCard.Readout.Colors {
+    AgentErrorCard.Readout.Colors(background: palette.background, accent: side ? palette.accentAlt : palette.accent)
   }
 }

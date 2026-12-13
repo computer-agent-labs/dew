@@ -1072,7 +1072,7 @@ final class StripPills: NSView {
       if let rendered = SymbolImages.image(symbol, pointSize: 12, weight: .semibold, color: color, appearance: effectiveAppearance,
                                            scale: scale) {
         let box = CGRect(x: label.frame.maxX + Self.gap, y: 0, width: Self.symbolBox, height: bounds.height)
-        glyph.frame = CGRect(origin: rendered.origin(centredIn: box, scale: scale), size: rendered.size)
+        glyph.frame = CGRect(origin: rendered.origin(centeredIn: box, scale: scale), size: rendered.size)
         rendered.apply(to: glyph)
         glyph.isHidden = false
       } else {
@@ -1203,7 +1203,7 @@ final class StripDropTile: NSView {
     let size: CGFloat = label == nil ? 11 : 12
     if let rendered = SymbolImages.image(symbol, pointSize: size, weight: .semibold, color: ink, appearance: appearance, scale: scale) {
       let box = label == nil ? bounds : CGRect(x: 10, y: 0, width: 12, height: bounds.height)
-      glyph.frame = CGRect(origin: rendered.origin(centredIn: box, scale: scale), size: rendered.size)
+      glyph.frame = CGRect(origin: rendered.origin(centeredIn: box, scale: scale), size: rendered.size)
       rendered.apply(to: glyph)
       glyph.isHidden = false
     } else {

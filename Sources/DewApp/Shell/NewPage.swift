@@ -140,7 +140,7 @@ final class NewPage: NSView {
   private var drawsWithRenderBox: Bool { !(gradient is StillLayer) }
   /// The `Canvas` fill's exact bytes: through RenderBox, or the public route's own shader.
   private var drawsExactGradient: Bool { drawsWithRenderBox || GradientPath.chosen == .public }
-  /// The dithered picture (`look.picture`), over the gradient's layer while the look has one: nearest-neighbour both ways
+  /// The dithered picture (`look.picture`), over the gradient's layer while the look has one: nearest-neighbor both ways
   /// (`.interpolation(.none)`), aspect fill in the box the backdrop reaches, its edges on device pixels (`filledFrame`).
   private let picture = StillLayer()
   /// The frost's veil (`NewPageFrost`), over the picture or gradient while `frosted`.
@@ -646,7 +646,7 @@ final class NewPage: NSView {
     let reach = drawsExactGradient ? reachUp : 0
     if let drawn, drawn.look == look, drawn.size == size, drawn.scale == scale, drawn.reach == reach { return }
     if let art = look.picture {
-      // The picture, nearest-neighbour and aspect-filled, in the box the backdrop reaches: up past the card as the
+      // The picture, nearest-neighbor and aspect-filled, in the box the backdrop reaches: up past the card as the
       // gradient does (clipped to the card).
       gradient.contents = nil
       let box = pictureBox(size)

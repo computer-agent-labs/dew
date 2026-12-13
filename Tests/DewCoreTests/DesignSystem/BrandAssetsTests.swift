@@ -16,7 +16,7 @@ final class BrandAssetsTests: XCTestCase {
     assertHex(NSColor.brandOrange.rgba(for: Appearances.dark), "F79C6D", tolerance: 0)
   }
 
-  func testDisplayP3BrandColoursKeepP3Components() {
+  func testDisplayP3BrandColorsKeepP3Components() {
     // Theme maths reads the raw P3 components (old getRed behavior)...
     assertHex(Swatch.mandarin.rgba(for: Appearances.light), "F75C00", tolerance: 0)
     assertHex(Swatch.mandarin.rgba(for: Appearances.dark), "FF9957", tolerance: 0)
@@ -41,7 +41,7 @@ final class BrandAssetsTests: XCTestCase {
     assertHex(alt.rgba(for: Appearances.light), "9B77FF")
   }
 
-  func testFixedCatalogColoursIgnoreTheAppearanceTheyAreDrawnIn() {
+  func testFixedCatalogColorsIgnoreTheAppearanceTheyAreDrawnIn() {
     // `nsColor(dark:)`: one appearance's value, the same whatever the view's appearance (the sign-in spark, incognito's tag).
     let lightMandarin = BrandColor.mandarin.nsColor(dark: false)
     assertHex(lightMandarin.rgba(for: Appearances.dark), "F75C00", tolerance: 0)

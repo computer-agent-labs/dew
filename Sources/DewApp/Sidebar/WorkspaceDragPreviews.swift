@@ -133,7 +133,7 @@ final class WorkspaceDragPreview: NSView {
     guard let image else { return }
     let box = CGRect(x: tile.maxX - 2 - 12, y: tile.minY + 2, width: 12, height: 12)
     // Centered in the box on whole pixels.
-    let origin = image.origin(centredIn: box, scale: scale)
+    let origin = image.origin(centeredIn: box, scale: scale)
     for l in [corner, cornerGlow, cornerHalo] {
       l.contents = image.image
       l.contentsScale = scale

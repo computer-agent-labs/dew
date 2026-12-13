@@ -2,7 +2,7 @@ import AppKit
 import ImageIO
 
 /// What a screen's desktop really shows, for the app's wallpaper glass (`MaxGlassWallpaper`). `NSWorkspace`'s
-/// `desktopImageURL` only knows picture files: for a solid-colour wallpaper (System Settings › Wallpaper › Colors) and
+/// `desktopImageURL` only knows picture files: for a solid-color wallpaper (System Settings › Wallpaper › Colors) and
 /// for wallpapers macOS draws itself (dynamic, Aerials, Sequoia…) it hands back the stock
 /// `/System/Library/CoreServices/DefaultDesktop.heic` instead (an Electric Blue desktop came out as the stock
 /// coast photo). So the choice is read from the wallpaper's own settings file
@@ -31,7 +31,7 @@ public enum MaxGlassDesktop {
     /// A named solid color: its swatch file's color fills the screen.
     case swatch(URL)
     /// A custom solid color (generic RGB components), filling the screen.
-    case colour(red: Double, green: Double, blue: Double)
+    case color(red: Double, green: Double, blue: Double)
     case unreadable(String)
 
     public var description: String {
@@ -40,18 +40,18 @@ public enum MaxGlassDesktop {
       case let .image(url, index, look): "picture \(url.path) image \(index) (\(look))"
       case let .aerial(url, name): "aerial \(name) \(url.path) first frame"
       case let .swatch(url): "color \(url.deletingPathExtension().lastPathComponent)"
-      case let .colour(r, g, b): String(format: "color %.6f %.6f %.6f", r, g, b)
+      case let .color(r, g, b): String(format: "color %.6f %.6f %.6f", r, g, b)
       case let .unreadable(why): "unreadable: \(why)"
       }
     }
 
-    /// The kind of desktop alone (`picture`, `Aerial`, `colour`, or `fallback: <why, in plain words>`): never a file's
+    /// The kind of desktop alone (`picture`, `Aerial`, `color`, or `fallback: <why, in plain words>`): never a file's
     /// path, which holds the home folder.
     public var kind: String {
       switch self {
       case .file, .image: "picture"
       case .aerial: "Aerial"
-      case .swatch, .colour: "color"
+      case .swatch, .color: "color"
       case let .unreadable(why): "fallback: " + MaxGlassDesktop.plainReason(why)
       }
     }
@@ -74,7 +74,7 @@ public enum MaxGlassDesktop {
         url.deletingPathExtension().lastPathComponent + (look == "as set" ? "" : ", \(look)")
       case let .aerial(_, name): "the \(name) Aerial"
       case let .swatch(url): url.deletingPathExtension().lastPathComponent
-      case .colour: "a custom color"
+      case .color: "a custom color"
       case let .unreadable(why): MaxGlassDesktop.plainReason(why)
       }
     }
@@ -83,7 +83,7 @@ public enum MaxGlassDesktop {
     public var file: URL? {
       switch self {
       case let .file(url), let .image(url, _, _), let .aerial(url, _), let .swatch(url): url
-      case .colour, .unreadable: nil
+      case .color, .unreadable: nil
       }
     }
 
@@ -92,7 +92,7 @@ public enum MaxGlassDesktop {
     public var placed: Bool {
       switch self {
       case .file, .image: true
-      case .aerial, .swatch, .colour, .unreadable: false
+      case .aerial, .swatch, .color, .unreadable: false
       }
     }
   }
@@ -181,7 +181,7 @@ public enum MaxGlassDesktop {
   }
 
   public static let stockPicture = "/System/Library/CoreServices/DefaultDesktop.heic"
-  public static let solidColours = "/System/Library/Desktop Pictures/Solid Colors"
+  public static let solidColors = "/System/Library/Desktop Pictures/Solid Colors"
   public static let storeURL = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store/Index.plist")
   /// Where macOS keeps the desktop pictures it downloads on demand (System Settings › Wallpaper's pictures with a
@@ -513,7 +513,7 @@ public enum MaxGlassDesktop {
       // It stays live glass, as any rotating desktop.
       if let store, case let .unreadable(why) = pick(store: store, display: display, space: space, workspaceURL: nil, mac: mac),
          rotates(why) { return .unreadable(why) }
-      return named.path.hasPrefix(solidColours + "/") ? .swatch(named) : .file(named)
+      return named.path.hasPrefix(solidColors + "/") ? .swatch(named) : .file(named)
     }
     let source = pick(store: store, display: display, space: space, workspaceURL: workspaceURL, mac: mac)
     // What the system says it shows: a real picture file, or nothing it names (the stock stand-in, or none).
@@ -527,9 +527,9 @@ public enum MaxGlassDesktop {
     case let .file(url) where url.standardizedFileURL.path != shown.path,
          let .image(url, _, _) where url.standardizedFileURL.path != shown.path:
       return .unreadable("the system shows \(shown.lastPathComponent)")
-    case .swatch, .colour:
+    case .swatch, .color:
       // A color shows as the stock stand-in or its own swatch, never as another picture.
-      if !shown.path.hasPrefix(solidColours) { return .unreadable("the system shows \(shown.lastPathComponent)") }
+      if !shown.path.hasPrefix(solidColors) { return .unreadable("the system shows \(shown.lastPathComponent)") }
       return source
     case .aerial:
       // An Aerial shows as the stock stand-in; a real picture named means the settings are behind.
@@ -573,10 +573,10 @@ public enum MaxGlassDesktop {
     switch provider {
     case "com.apple.wallpaper.choice.color":
       if let name = (config["systemColor"] as? [String: Any])?.keys.first {
-        let path = "\(solidColours)/\(title(name)).png"
+        let path = "\(solidColors)/\(title(name)).png"
         return mac.fileExists(path) ? .swatch(URL(fileURLWithPath: path)) : .unreadable("color \(name)")
       }
-      if let rgb = customColour(options) { return .colour(red: rgb.0, green: rgb.1, blue: rgb.2) }
+      if let rgb = customColor(options) { return .color(red: rgb.0, green: rgb.1, blue: rgb.2) }
       return .unreadable("custom color")
     case "com.apple.wallpaper.choice.image":
       if files.count > 1 { return .unreadable("several pictures") }
@@ -937,7 +937,7 @@ public enum MaxGlassDesktop {
   }
 
   /// `values.customColor.color._0.color.components`: red, green, blue (generic RGB).
-  private static func customColour(_ options: [String: Any]) -> (Double, Double, Double)? {
+  private static func customColor(_ options: [String: Any]) -> (Double, Double, Double)? {
     var node: Any? = options
     for key in ["values", "customColor", "color", "_0", "color"] { node = (node as? [String: Any])?[key] }
     guard let c = ((node as? [String: Any])?["components"] as? [NSNumber])?.map(\.doubleValue), c.count >= 3 else { return nil }

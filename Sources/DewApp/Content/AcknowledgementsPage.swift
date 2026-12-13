@@ -508,7 +508,7 @@ final class AckDisclosure: AckLine {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       g.apply(to: chevron)
-      let frame = Pixel.centred(g.size, on: CGPoint(x: 14 + g.size.width / 2, y: bounds.midY), scale: scale)
+      let frame = Pixel.centered(g.size, on: CGPoint(x: 14 + g.size.width / 2, y: bounds.midY), scale: scale)
       chevron.setAffineTransform(.identity)
       chevron.bounds = CGRect(origin: .zero, size: g.size)
       chevron.position = CGPoint(x: frame.midX, y: frame.midY)
@@ -734,8 +734,8 @@ final class AckCurrency: AckLine {
           var links: [AckLink] = []
           if let page = source.page { links.append(AckLink(title: "Their page", size: 12.5, color: accent) { link(page) }) }
           if let terms = source.terms { links.append(AckLink(title: "Terms of use", size: 12.5, color: accent) { link(terms) }) }
-          if let licence = source.licence {
-            links.append(AckLink(title: source.licenceName, size: 12.5, color: accent) { link(licence) })
+          if let license = source.license {
+            links.append(AckLink(title: source.licenseName, size: 12.5, color: accent) { link(license) })
           }
           let details = AckStack(texts: texts, links: [links])
           ViewAnchors.tag(details, "acknowledgements.rates.\(source.id)")

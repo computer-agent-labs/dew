@@ -104,15 +104,15 @@ final class MaxGlassChildPanelTests: XCTestCase {
     }
   }
 
-  func testTheRimsColourPerAppearance() {
+  func testTheRimsColorPerAppearance() {
     // The stroke's inner half (all that shows) is one device pixel: 1 pt at 1×, 0.5 pt at 2× (Apple's at 2×).
     XCTAssertEqual(MaxGlassRim.lineWidth(displayScale: 1), 2)
     XCTAssertEqual(MaxGlassRim.lineWidth(displayScale: 2), 1)
     XCTAssertEqual(MaxGlassRim.lineWidth(displayScale: 3), 2.0 / 3, accuracy: 1e-9)
-    XCTAssertEqual(MaxGlassRim.colour(dark: false).white, 0)
-    XCTAssertEqual(MaxGlassRim.colour(dark: false).alpha, 0.25)
-    XCTAssertEqual(MaxGlassRim.colour(dark: true).white, 1)
-    XCTAssertEqual(MaxGlassRim.colour(dark: true).alpha, 0.14)
+    XCTAssertEqual(MaxGlassRim.color(dark: false).white, 0)
+    XCTAssertEqual(MaxGlassRim.color(dark: false).alpha, 0.25)
+    XCTAssertEqual(MaxGlassRim.color(dark: true).white, 1)
+    XCTAssertEqual(MaxGlassRim.color(dark: true).alpha, 0.14)
   }
 
   /// The rim view (`MaxGlassRimView`, over the tooltips', hover card's and folder peek's glass): one device pixel on the
@@ -131,7 +131,7 @@ final class MaxGlassChildPanelTests: XCTestCase {
       context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
       try XCTUnwrap(view.layer).render(in: context)
       let px = try pixels(try XCTUnwrap(context.makeImage()))
-      let (white, alpha) = MaxGlassRim.colour(dark: dark)
+      let (white, alpha) = MaxGlassRim.color(dark: dark)
       let label = "dark \(dark)"
       let edge = px(0, 10 * scale)    // left edge, halfway down
       XCTAssertEqual(Double(edge.a) / 255, Double(alpha), accuracy: 0.03, label)

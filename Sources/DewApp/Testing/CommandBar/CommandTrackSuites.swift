@@ -1611,7 +1611,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
 
         try await ctx.step("a recognized finger opens the list, still no sheet") {
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
           ctx.expect(passwords.managerUnlocked, "the shared unlock is open")
           ctx.expect(!shown("passwords.lock.touchID"), "the lock is gone")
@@ -1628,7 +1628,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
 
         try await ctx.step("a failed touch: Touch ID gives up, Unlock (the password) is the way in, still locked") {
-          touchID.touch(recognised: false)
+          touchID.touch(recognized: false)
           _ = try await ctx.visibleControl("passwords.lock.unlock", in: w, "Unlock", timeout: 5)
           ctx.expect(!shown("passwords.lock.touchID") && !shown("passwords.lock.usePassword"), "no glyph after Touch ID gave up")
           ctx.expectEqual(lockSentence(), PasswordsLock.passwordText, "the sentence offers only the Mac's password")
@@ -1676,7 +1676,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           passwords.managerUnlock.lock()
           _ = try await ctx.visibleControl("passwords.lock.touchID", in: w, "the Cards lock's Touch ID glyph", timeout: 5)
           try await ctx.waitUntil("a Touch ID wait on Cards", timeout: 5) { touchID.started == 5 && touchID.current?.isWaiting == true }
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           try await ctx.waitUntil("the Cards lock gone", timeout: 5) { passwords.managerUnlocked && !shown("passwords.lock.touchID") }
           let passwordsTab = try await ctx.visibleControl("autofill.section.passwords", in: w, "the Passwords tab")
           await E2EInput.click(at: NSPoint(x: passwordsTab.midX, y: passwordsTab.midY), in: w)
@@ -3509,6 +3509,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(flow.problem?.message, "Import canceled. Nothing was imported.", "message")
           ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "shown in the import")
           await ctx.sleep(0.3)
+          // lint: spelling-ok an E2E capture or suite name, which baselines and briefs look up
           ctx.capture(w, "import-cancelled")
         }
       }

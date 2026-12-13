@@ -143,8 +143,8 @@ final class SidebarRecentWorkspaceButton: NSView {
     super.layout()
     let cell = WorkspaceRowSlots.cell
     // As the buttons beside it: 28 pt centered in the 35 pt cell, x on the window's pixel grid.
-    let centred = CGRect(x: (bounds.width - cell) / 2, y: (bounds.height - cell) / 2, width: cell, height: cell)
-    tileBox.frame = CGRect(x: PixelSnap.snap(centred, in: self).minX, y: centred.minY, width: cell, height: cell)
+    let centered = CGRect(x: (bounds.width - cell) / 2, y: (bounds.height - cell) / 2, width: cell, height: cell)
+    tileBox.frame = CGRect(x: PixelSnap.snap(centered, in: self).minX, y: centered.minY, width: cell, height: cell)
     tile?.frame = tileBox.bounds
     if tile == nil { layoutPlaceholder() }
     queueRegister()

@@ -73,8 +73,8 @@ extension UISuites {
         let pill = w.convertToScreen(row).insetBy(dx: 0, dy: RowSize.pillInset)
         let screen = w.screen?.visibleFrame ?? w.frame
         let room = w.frame.intersection(screen).insetBy(dx: 0, dy: PageHoverCardMetrics.screenMargin)
-        let centred = pill.midY - layout.card.height / 2
-        if centred >= room.minY, centred + layout.card.height <= room.maxY {
+        let centered = pill.midY - layout.card.height / 2
+        if centered >= room.minY, centered + layout.card.height <= room.maxY {
           ctx.expect(abs(layout.card.midY - pill.midY) <= 1, "\(label): halfway down its row", "card \(layout.card) pill \(pill)")
         } else {
           ctx.expect(abs(layout.card.maxY - pill.maxY) <= 1 || layout.card.minY <= screen.minY + PageHoverCardMetrics.screenMargin + 1,

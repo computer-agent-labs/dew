@@ -81,7 +81,7 @@ final class AgentCursorOverlay: NSView {
       return
     }
     ViewAnchors.tag(self, "agent.cursor.\(tab.id.uuidString)")
-    let colour: NSColor = shown.key.map(DewCaller.isDewAgent) == true ? .dewAgent : cursor.colour.map(\.color) ?? shown.look.accent
+    let color: NSColor = shown.key.map(DewCaller.isDewAgent) == true ? .dewAgent : cursor.color.map(\.color) ?? shown.look.accent
     let fresh = shownSerial != cursor.serial
     shownSerial = cursor.serial
     if let target = cursor.target {
@@ -91,7 +91,7 @@ final class AgentCursorOverlay: NSView {
         box = b
       }
       ViewAnchors.tag(box!, "agent.cursor.box.\(tab.id.uuidString)")
-      box?.show(target, colour: colour, fresh: fresh)
+      box?.show(target, color: color, fresh: fresh)
     } else {
       box?.removeFromSuperview()
       box = nil
@@ -103,7 +103,7 @@ final class AgentCursorOverlay: NSView {
         pointer = p
       }
       ViewAnchors.tag(pointer!, "agent.cursor.pointer.\(tab.id.uuidString)")
-      pointer?.show(tip: tip, colour: colour, background: shown.look.background, label: cursor.label, serial: cursor.serial,
+      pointer?.show(tip: tip, color: color, background: shown.look.background, label: cursor.label, serial: cursor.serial,
                     presses: cursor.kind == .click)
     } else {
       pointer?.stop()
@@ -149,26 +149,26 @@ final class AgentTargetBox: NSView {
 
   private var moves: Bool { AnimationPolicy.app.enabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-  func show(_ target: CGRect, colour: NSColor, fresh: Bool) {
+  func show(_ target: CGRect, color: NSColor, fresh: Bool) {
     let appearance = effectiveAppearance
     let frame = AgentCursorBox.frame(target)
     let radius = AgentCursorBox.radius(frame)
     self.frame = frame
     let local = CGRect(origin: .zero, size: frame.size)
     Shapes.fill(fill, local, radius: radius)
-    fill.backgroundColor = colour.withAlphaComponent(0.06).cgColor
+    fill.backgroundColor = color.withAlphaComponent(0.06).cgColor
     let path = AgentShapes.brackets(in: local, radius: radius)
     brackets.frame = local
     brackets.path = path
-    brackets.strokeColor = colour.cgColor
-    brackets.shadowColor = colour.withAlphaComponent(0.35).cgColor
+    brackets.strokeColor = color.cgColor
+    brackets.shadowColor = color.withAlphaComponent(0.35).cgColor
     brackets.shadowOpacity = 1
     brackets.shadowRadius = 4
     brackets.shadowOffset = .zero
     edge.frame = local
     edge.path = path
     edge.strokeColor = NSColor.black.withAlphaComponent(0.4).cgColor
-    edge.isHidden = !AgentShapes.needsLightEdge(colour, appearance: appearance)
+    edge.isHidden = !AgentShapes.needsLightEdge(color, appearance: appearance)
     guard fresh, let layer else { return }
     // In, with a slight settle.
     layer.opacity = 1
@@ -270,15 +270,15 @@ final class AgentPointer: NSView {
   }
 
   /// `background`: the palette's, under the tag's tint.
-  func show(tip new: CGPoint, colour: NSColor, background: NSColor, label: String, serial newSerial: Int, presses: Bool) {
+  func show(tip new: CGPoint, color: NSColor, background: NSColor, label: String, serial newSerial: Int, presses: Bool) {
     let appearance = effectiveAppearance
     // The dart.
     let path = AgentShapes.dart(at: .zero)
     dart.path = path
-    dart.fillColor = colour.cgColor
+    dart.fillColor = color.cgColor
     dartEdge.path = path
     dartEdge.strokeColor = NSColor.black.withAlphaComponent(0.4).cgColor
-    dartEdge.isHidden = !AgentShapes.needsLightEdge(colour, appearance: appearance)
+    dartEdge.isHidden = !AgentShapes.needsLightEdge(color, appearance: appearance)
     glyph.bounds = CGRect(origin: .zero, size: AgentShapes.dartSize)
     // The tag under it.
     name.stringValue = label
@@ -288,9 +288,9 @@ final class AgentPointer: NSView {
     tagGlass.frame = CGRect(origin: .zero, size: tagSize)
     tagGlass.backgroundColor = background.cgColor(in: appearance)
     tagTint.frame = tagGlass.frame
-    tagTint.backgroundColor = colour.withAlphaComponent(0.25).cgColor
+    tagTint.backgroundColor = color.withAlphaComponent(0.25).cgColor
     dot.frame = CGRect(x: 8, y: 7, width: 6, height: 6)
-    dot.backgroundColor = colour.cgColor
+    dot.backgroundColor = color.cgColor
     name.frame = CGRect(x: 8 + 6 + 5 - 2, y: (20 - ns.height) / 2, width: ns.width, height: ns.height)
     let size = CGSize(width: max(AgentShapes.dartSize.width, 9 + tagSize.width), height: AgentShapes.dartSize.height + 1 + 2 + 20)
     tagView.frame = CGRect(x: 9, y: AgentShapes.dartSize.height + 1 + 2, width: tagSize.width, height: tagSize.height)

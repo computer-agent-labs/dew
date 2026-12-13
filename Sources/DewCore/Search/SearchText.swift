@@ -57,7 +57,7 @@ public extension String {
   }
 }
 
-/// Pre-tokenised search target: tokenization happens once per candidate, not once per keystroke.
+/// Pre-tokenized search target: tokenization happens once per candidate, not once per keystroke.
 public struct SearchTokens: Sendable, Hashable {
   public let tokens: [Substring]
 

@@ -180,7 +180,7 @@ final class VerticalStack: NSView, WidthMeasured {
   /// Each row's height at a width (nil: its `fittingSize`).
   var heightOf: ((NSView, CGFloat) -> CGFloat)?
   /// Rows narrower than the stack: centered, at their fitting width.
-  var centred: Set<ObjectIdentifier> = []
+  var centered: Set<ObjectIdentifier> = []
 
   init(_ rows: [NSView], spacing: CGFloat) {
     self.rows = rows
@@ -222,7 +222,7 @@ final class VerticalStack: NSView, WidthMeasured {
     var y: CGFloat = 0
     for row in shown {
       let h = height(of: row, width: bounds.width)
-      if centred.contains(ObjectIdentifier(row)) {
+      if centered.contains(ObjectIdentifier(row)) {
         let w = min(bounds.width, row.fittingSize.width)
         row.frame = CGRect(x: ((bounds.width - w) / 2).rounded(), y: y, width: w, height: h)
       } else {
@@ -284,19 +284,19 @@ final class ClosureAction: NSObject {
 func markdownLabel(_ text: String, font: NSFont? = nil, color: NSColor = .secondaryLabelColor,
                     alignment: NSTextAlignment = .left) -> NSAttributedString {
   let font = font ?? DewType.font(13)
-  let centred = NSMutableAttributedString(attributedString: PromptCard.markdown(text))
+  let centered = NSMutableAttributedString(attributedString: PromptCard.markdown(text))
   let paragraph = NSMutableParagraphStyle()
   paragraph.alignment = alignment
-  let whole = NSRange(location: 0, length: centred.length)
-  centred.addAttribute(.paragraphStyle, value: paragraph, range: whole)
-  centred.addAttribute(.foregroundColor, value: color, range: whole)
-  centred.enumerateAttribute(.font, in: whole) { value, range, _ in
+  let whole = NSRange(location: 0, length: centered.length)
+  centered.addAttribute(.paragraphStyle, value: paragraph, range: whole)
+  centered.addAttribute(.foregroundColor, value: color, range: whole)
+  centered.enumerateAttribute(.font, in: whole) { value, range, _ in
     let traits = (value as? NSFont)?.fontDescriptor.symbolicTraits ?? []
     // `font` is already at the size (`DewType.font`): only its weight changes here.
     var resized = NSFont.systemFont(ofSize: font.pointSize, weight: traits.contains(.bold) ? .bold : .regular)  // text-size: already scaled
     if traits.contains(.italic) { resized = NSFontManager.shared.convert(resized, toHaveTrait: .italicFontMask) }
-    centred.addAttribute(.font, value: resized, range: range)
+    centered.addAttribute(.font, value: resized, range: range)
   }
-  return centred
+  return centered
 }
 

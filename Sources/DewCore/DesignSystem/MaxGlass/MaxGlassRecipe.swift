@@ -32,9 +32,9 @@ enum MaxGlassRecipe {
 
   /// One appearance's glass: a gaussian blur, a color matrix (each output channel = r, g, b weights + bias), then a
   /// curve per channel (`curves`: a cubic Bézier through 4 values at 0, ⅓, ⅔ and 1, decoded on the test Mac), in the
-  /// gamma-encoded values Core Animation filters work in. Fitted against Apple's glass over a 136-colour test pattern
+  /// gamma-encoded values Core Animation filters work in. Fitted against Apple's glass over a 136-color test pattern
   /// (look-fit runs 2 and 4, a test Mac, macOS 27.0): error after Dew's fill at most 3.4 (light) and
-  /// 6.1 (dark, one saturated patch) of 255, mean 0.5 and 1.3. The wallpaper glass uses `MaxGlassColour`'s finer fit.
+  /// 6.1 (dark, one saturated patch) of 255, mean 0.5 and 1.3. The wallpaper glass uses `MaxGlassColor`'s finer fit.
   struct Face: Sendable {
     /// The gaussian's sigma, in points (`gaussianBlur`'s `inputRadius` is in the layer's points, whatever its scale).
     var blurRadius: Double
@@ -42,9 +42,9 @@ enum MaxGlassRecipe {
     var curves: [[Double]]
   }
   /// The face for a look (`MaxGlassKeyLook`): run 4's (a color rig, 15 Nov: fitted on Apple's glass over
-  /// flat colors, one color behind the whole frame panel, key and non-key, `MaxGlassColour.Run4`), or the ones
-  /// before it with `--dew-glass-test=oldcolour` (one face per appearance, the same key or not).
-  static func face(dark: Bool, key: Bool, _ set: MaxGlassColour.Constants = MaxGlassColour.constants) -> Face {
+  /// flat colors, one color behind the whole frame panel, key and non-key, `MaxGlassColor.Run4`), or the ones
+  /// before it with `--dew-glass-test=oldcolor` (one face per appearance, the same key or not).
+  static func face(dark: Bool, key: Bool, _ set: MaxGlassColor.Constants = MaxGlassColor.constants) -> Face {
     switch (set.maps, dark, key) {
     case (.run4Spatial, _, _): preconditionFailure("maps is never c3")
     case (.before, false, _): Before.lightFace
@@ -62,7 +62,7 @@ enum MaxGlassRecipe {
 
   /// Run 4's first fit (`c1`), exact on flat colors: only the light key look differs from `Run4`'s.
   enum Run4Exact {
-    static let lightKeyFace = Face(blurRadius: MaxGlassColour.lightBlur,
+    static let lightKeyFace = Face(blurRadius: MaxGlassColor.lightBlur,
                              matrix: [[0.57008, -0.6323, -0.00337, 0.56677],
                                       [0.16039, 0.70855, -0.00471, 0.14017],
                                       [-0.08195, -0.49574, 0.4929, 0.72499]],
@@ -75,7 +75,7 @@ enum MaxGlassRecipe {
   }
 
   enum Run4 {
-    static let lightKeyFace = Face(blurRadius: MaxGlassColour.lightBlur,
+    static let lightKeyFace = Face(blurRadius: MaxGlassColor.lightBlur,
                              matrix: [[0.5559, -0.69979, 0.00125, 0.5322],
                                       [0.22547, 0.68951, -0.03843, 0.09768],
                                       [-0.18615, -0.49786, 0.54628, 0.72113]],
@@ -83,11 +83,11 @@ enum MaxGlassRecipe {
                                       [0.03988, 0.3258, 0.74323, 0.96654],
                                       [0.01003, 0.421, 0.63552, 0.90176]])
     /// The light key look's frame-size lift, refitted as a full matrix in its stage. Held to `before`'s mean error and
-    /// murk on run 1's patches (`MaxGlassColour.Run4`).
+    /// murk on run 1's patches (`MaxGlassColor.Run4`).
     static let lightKeyAfter: [[Double]]? = [[1.46014, 0.72249, -0.0193, -0.2498],
                                            [-0.39595, 0.50427, -0.02234, 0.69936],
                                            [0.08469, 0.80957, 2.05137, -0.99161]]
-    static let lightNonKeyFace = Face(blurRadius: MaxGlassColour.lightBlur,
+    static let lightNonKeyFace = Face(blurRadius: MaxGlassColor.lightBlur,
                              matrix: [[0.95274, -0.42525, -0.04188, 0.45898],
                                       [-0.11412, 0.59534, -0.03905, 0.49654],
                                       [-0.10626, -0.34548, 0.84618, 0.55273]],
@@ -100,7 +100,7 @@ enum MaxGlassRecipe {
     /// frame.
     static let darkKeyFace = Before.darkFace
     static let darkKeyAfter: [[Double]]? = nil
-    static let darkNonKeyFace = Face(blurRadius: MaxGlassColour.darkBlur,
+    static let darkNonKeyFace = Face(blurRadius: MaxGlassColor.darkBlur,
                              matrix: [[0.62947, -0.61419, -0.02177, 0.42277],
                                       [0.12318, 0.38359, 0.07891, 0.0821],
                                       [-0.13525, -0.47158, 0.61181, 0.40855]],
@@ -113,18 +113,18 @@ enum MaxGlassRecipe {
                                            [-0.017, 0.73579, 1.51661, -0.48284]]
   }
 
-  /// Before run 4: fitted against Apple's glass over a 136-colour test pattern (look-fit runs 2 and 4, a
+  /// Before run 4: fitted against Apple's glass over a 136-color test pattern (look-fit runs 2 and 4, a
   /// test Mac, macOS 27.0): error after Dew's fill at most 3.4 (light) and 6.1 (dark, one saturated patch) of 255, mean
   /// 0.5 and 1.3.
   enum Before {
-    static let lightFace = Face(blurRadius: MaxGlassColour.lightBlur,
+    static let lightFace = Face(blurRadius: MaxGlassColor.lightBlur,
                                 matrix: [[0.7083, -0.29546, -0.03637, 0.5612],
                                         [-0.118, 0.56239, -0.04294, 0.5404],
                                         [-0.09397, -0.29148, 0.75687, 0.49343]],
                                 curves: [[0.3011, 0.04512, 0.72309, 1],
                                         [0, 0.35136, 0.66719, 0.99011],
                                         [0.34937, 0, 0.94606, 1]])
-    static let darkFace = Face(blurRadius: MaxGlassColour.darkBlur,
+    static let darkFace = Face(blurRadius: MaxGlassColor.darkBlur,
                                matrix: [[0.80068, -0.42865, -0.04032, 0.24434],
                                        [-0.08612, 0.45445, -0.02188, 0.22431],
                                        [-0.12461, -0.42291, 0.85843, 0.26498]],
@@ -190,11 +190,11 @@ enum MaxGlassRecipe {
   /// The color matrix after the curves, if any (one stage fewer without). Before run 4: the light frame-size lift in a
   /// key window, the dark saturation step in a window that isn't key. Run 4: the same stages, a full matrix in each (light key, dark non-key), none in the
   /// others.
-  static func afterCurves(dark: Bool, key: Bool, _ set: MaxGlassColour.Constants = MaxGlassColour.constants) -> [[Double]]? {
+  static func afterCurves(dark: Bool, key: Bool, _ set: MaxGlassColor.Constants = MaxGlassColor.constants) -> [[Double]]? {
     switch (set.maps, dark, key) {
     case (.run4Spatial, _, _): preconditionFailure("maps is never c3")
-    case (.before, false, true): MaxGlassColour.liftMatrix(MaxGlassColour.Before.lightLift)
-    case (.before, true, false): MaxGlassColour.saturationMatrix(Before.nonKeyDarkSaturationLive)
+    case (.before, false, true): MaxGlassColor.liftMatrix(MaxGlassColor.Before.lightLift)
+    case (.before, true, false): MaxGlassColor.saturationMatrix(Before.nonKeyDarkSaturationLive)
     case (.before, _, _): nil
     case (.run4, false, true): Run4.lightKeyAfter
     case (.run4, false, false): Run4.lightNonKeyAfter
@@ -326,7 +326,7 @@ enum MaxGlassRecipe {
   }
 }
 
-/// Whether a glass takes the key look or the non-key one (`MaxGlassColour`): key in the key window, and in the main
+/// Whether a glass takes the key look or the non-key one (`MaxGlassColor`): key in the key window, and in the main
 /// window while the app is active (a panel of its own being key keeps it); not key in any other window, or in every
 /// window once the app is in the background. Apple's non-key look was measured with the app active and the glass's
 /// window neither key nor main.
@@ -399,7 +399,7 @@ enum MaxGlassRim {
   static let darkAlpha: CGFloat = 0.14
 
   /// The line's color: black in light glass, white in dark.
-  static func colour(dark: Bool) -> (white: CGFloat, alpha: CGFloat) { dark ? (1, darkAlpha) : (0, lightAlpha) }
+  static func color(dark: Bool) -> (white: CGFloat, alpha: CGFloat) { dark ? (1, darkAlpha) : (0, lightAlpha) }
 
   /// Drawn on our own glass: always in the product. In the lab, not on Apple's (`system`, or ⌃⌥⌘G's `apple`), which
   /// has its own, nor in the off arms, which have no glass (APPLE-ARM).

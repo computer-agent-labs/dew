@@ -223,7 +223,7 @@ final class Toasts: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// The cards' and Clear all's colors resolve in the window's appearance, which a colour-scheme switch changes after
+  /// The cards' and Clear all's colors resolve in the window's appearance, which a color-scheme switch changes after
   /// the palette (the observation restyles them in the old one): restyle in the new one, at once.
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -295,7 +295,7 @@ final class Toasts: NSView {
   }
 
   /// Over the Agents hub's composer: its column's middle (nil elsewhere: the window's).
-  private var centreX: CGFloat? { ToastPlacement.centreX(in: bounds.size, areas: areas, width: Self.width) }
+  private var centerX: CGFloat? { ToastPlacement.centerX(in: bounds.size, areas: areas, width: Self.width) }
 
   private func update(animated: Bool) {
     let glass = colors.glassFrame
@@ -318,7 +318,7 @@ final class Toasts: NSView {
         inserted.append(toast.id)
         return card
       }()
-      card.show(toast, colors: colors, appearance: appearance, overFrostedPicture: centreX != nil)
+      card.show(toast, colors: colors, appearance: appearance, overFrostedPicture: centerX != nil)
     }
     let ids = toasts.map(\.id)
     let removed = order.filter { !ids.contains($0) }
@@ -330,11 +330,11 @@ final class Toasts: NSView {
     let clearRow: CGFloat = clearAll.fittingSize.height
     let stackHeight = clearRow + 5 + frames.height
     let room = glass ? Self.glassShadowRoom : 0
-    // Up so its cards cover no composer, centered on the hub's (`ToastStackView.lift`, `centreX`).
-    let centre = centreX
+    // Up so its cards cover no composer, centered on the hub's (`ToastStackView.lift`, `centerX`).
+    let center = centerX
     let lift = areas.isEmpty ? 0 : ToastPlacement.lift(in: bounds.size, cardsHeight: stackHeight, avoiding: areas.map(\.frame),
-                                                       width: width, margin: Self.bottomMargin, centreX: centre)
-    let clipFrame = CGRect(x: ((centre ?? bounds.width / 2) - width / 2).rounded() - Self.clipMargin,
+                                                       width: width, margin: Self.bottomMargin, centerX: center)
+    let clipFrame = CGRect(x: ((center ?? bounds.width / 2) - width / 2).rounded() - Self.clipMargin,
                            y: bounds.height - Self.bottomMargin - lift - stackHeight - Self.clipMargin,
                            width: width + 2 * Self.clipMargin, height: stackHeight + Self.clipMargin + room)
     let countSpring = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: toasts.count <= 1 ? 0.55 : 0.8))
@@ -1134,7 +1134,7 @@ final class Toasts: NSView {
       case .accentAlt: palette.accentAlt
       }
       if let symbol = SymbolImages.image(toast.icon, pointSize: 16, weight: .semibold, color: iconColor, appearance: appearance, scale: scale) {
-        // Dew Agent's full-colour mark, as it is (never cut out of the ink: it came out an orange square).
+        // Dew Agent's full-color mark, as it is (never cut out of the ink: it came out an orange square).
         if symbol.isPicture {
           icon.mask = nil
           icon.backgroundColor = nil
@@ -1277,7 +1277,7 @@ final class Toasts: NSView {
       let x: CGFloat = 18
       var y: CGFloat = 15
       let rowHeight = titleRowHeight
-      let iconFrame = Pixel.centred(icon.bounds.size, on: CGPoint(x: x + icon.bounds.width / 2, y: y + rowHeight / 2),
+      let iconFrame = Pixel.centered(icon.bounds.size, on: CGPoint(x: x + icon.bounds.width / 2, y: y + rowHeight / 2),
                                         scale: window?.backingScaleFactor ?? 2)
       icon.position = CGPoint(x: iconFrame.midX, y: iconFrame.midY)
       let ds = dismiss.fittingSize

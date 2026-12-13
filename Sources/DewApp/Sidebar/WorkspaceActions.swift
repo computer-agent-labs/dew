@@ -614,13 +614,13 @@ final class WorkspaceActions: NSView {
           }
         }
         // The 15 pt box on whole pixels, the picture where the glyph put it in the box (its ink centered, on a pixel).
-        let box = Pixel.centred(CGSize(width: 15, height: 15), on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+        let box = Pixel.centered(CGSize(width: 15, height: 15), on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
         glyph.position = CGPoint(x: box.minX + glyphOffset.x + glyph.bounds.width / 2, y: box.minY + glyphOffset.y + glyph.bounds.height / 2)
         glyph.opacity = hovering ? 0.9 : 0.65
       } else {
         chip.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)
         // On whole pixels (at 5.5, 3.5 pt the broom was blurred).
-        let box = Pixel.centred(CGSize(width: 15, height: 15), on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
+        let box = Pixel.centered(CGSize(width: 15, height: 15), on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
         glyph.isHidden = sweeping
         if sweeping {
           sweep.show(frame: box) { [weak self] image in self?.tinted(image, NSColor.labelColor.opacity(0.9), size: 15) }

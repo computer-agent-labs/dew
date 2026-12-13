@@ -580,7 +580,7 @@ final class SplitHome: NSView {
 ///
 /// A row is on the Extensions panel's tile (`ExtensionManagerTile.fill`, r8): the file's icon (32 pt), its name (13
 /// medium, struck through when canceled, two lines at most) and one line under it: when it started, how much has come
-/// in while it runs, "Paused", "Cancelled", the name Dew Agent replaced (struck through), or a failure or Safe
+/// in while it runs, "Paused", "Canceled", the name Dew Agent replaced (struck through), or a failure or Safe
 /// Browsing's warning in the failure color. A running one has its 3 pt bar under the words; a flagged one's tile is
 /// tinted in the failure color. A finished one takes the pointer: hovered, its tile brightens, and a click opens it (a
 /// PDF in a Dew page, anything else in its Mac app); its magnifying glass (the row icon button, shown on hover) shows
@@ -717,7 +717,7 @@ final class DownloadsSide: NSView {
     // Ask Dew's list's header (`SidePanelHeader.headerRows`): 1 pt in, the ✕ where Ask Dew's is
     // (`SidePanelHeader.chatCloseFrame`), the title 15 pt down; the tiles 10 pt under the header. Its rows are as tall as
     // with the list's icon buttons, so the title doesn't move when the panel goes from one to the other. The ✕ and Clear
-    // all's capitals sit on the middle of the title's capitals (`SidePanelHeader.centreLine`); Clear all mirrors the ✕'s
+    // all's capitals sit on the middle of the title's capitals (`SidePanelHeader.centerLine`); Clear all mirrors the ✕'s
     // 15 pt at the end; the title is centered on the panel.
     // Design exception K25: the ✕ on the left, as Ask Dew's (`chatCloseFrame`); Clear all keeps the right. Esc doesn't
     // close the panel from here yet (it didn't go back before either).
@@ -730,11 +730,11 @@ final class DownloadsSide: NSView {
     let titleLine = max(ceil(ts.height), line)
     let head = SidePanelHeader.headerRows(titleTop: 15, titleLine: titleLine, back: bs.height, icons: SidePanelHeader.listIconsHeight)
     let headerHeight = head.height
-    let centreLine = SidePanelHeader.centreLine(of: title, titleTop: inner.minY + head.titleTop)
-    close.frame = SidePanelHeader.chatCloseFrame(in: inner, on: centreLine, scale: scale)
+    let centerLine = SidePanelHeader.centerLine(of: title, titleTop: inner.minY + head.titleTop)
+    close.frame = SidePanelHeader.chatCloseFrame(in: inner, on: centerLine, scale: scale)
     // Only while there's something to clear (a running download stays).
     clear.isHidden = !entries.contains { !$0.shown.isActive }
-    clear.frame = CGRect(x: inner.maxX - 15 - cs.width, y: SidePanelHeader.top(middle: clear.capitalsMiddle ?? cs.height / 2, on: centreLine, scale: scale),
+    clear.frame = CGRect(x: inner.maxX - 15 - cs.width, y: SidePanelHeader.top(middle: clear.capitalsMiddle ?? cs.height / 2, on: centerLine, scale: scale),
                          width: cs.width, height: cs.height)
     let available = max(0, inner.width - 2 * (15 + max(bs.width, cs.width) + 8))
     let textWidth = min(ceil(ts.width) - 4, available)
@@ -1049,7 +1049,7 @@ final class DownloadsSide: NSView {
       } else if let arrow = SymbolImages.image("arrow.down.circle", imageHeight: Self.iconSize - 4, color: .secondaryLabelColor,
                                                appearance: appearance, scale: scale) {
         icon.image = NSImage(cgImage: arrow.image, size: arrow.size)
-        icon.frame = Pixel.centred(arrow.size, on: CGPoint(x: slot.midX, y: slot.midY), scale: scale)
+        icon.frame = Pixel.centered(arrow.size, on: CGPoint(x: slot.midX, y: slot.midY), scale: scale)
       }
       name.frame = CGRect(x: textX - 2, y: textTop, width: textWidth + 4, height: ns.height)
       detail.frame = CGRect(x: textX - 2, y: textTop + ns.height, width: min(ds.width, textWidth + 4), height: ds.height)

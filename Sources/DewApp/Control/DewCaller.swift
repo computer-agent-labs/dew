@@ -17,7 +17,7 @@ final class DewCaller {
   var sessionRecord: (any Sendable)?
   /// The color of the caller's marker, pointer and questions: its session's (`AgentSessionDetails`), else the app's
   /// accent.
-  var colour: AgentColour? { (sessionRecord as? any AgentSessionDetails)?.colour }
+  var color: AgentColor? { (sessionRecord as? any AgentSessionDetails)?.color }
   /// Its session's own name (`dew session start <name>`).
   var sessionName: String? { (sessionRecord as? any AgentSessionDetails)?.name }
   /// The session `DEW_SESSION` in the caller's environment names (not a `--session` argument): the only one a person
@@ -141,8 +141,8 @@ final class DewCaller {
   }
 }
 
-/// What the app's own code reads of a caller's session record (`DewCaller.colour`, `sessionName`).
+/// What the app's own code reads of a caller's session record (`DewCaller.color`, `sessionName`).
 protocol AgentSessionDetails {
-  var colour: AgentColour { get }
+  var color: AgentColor { get }
   var name: String { get }
 }

@@ -727,11 +727,11 @@ extension UISuites {
       }
       let fig = try ctx.unwrap(window.standardWindowButton(.zoomButton), "\(name): the fig light's button")
       let light = fig.convert(fig.bounds, to: nil)
-      let centre = NSPoint(x: light.midX, y: light.midY)
+      let center = NSPoint(x: light.midX, y: light.midY)
       let content = try ctx.unwrap(window.contentView, "\(name): content view")
-      ctx.expect(content.hitTest(content.superview?.convert(centre, from: nil) ?? centre) === fig, "\(name): the fig light's button is what the pointer finds there")
+      ctx.expect(content.hitTest(content.superview?.convert(center, from: nil) ?? center) === fig, "\(name): the fig light's button is what the pointer finds there")
 
-      await E2EInput.hover(to: centre, in: window)
+      await E2EInput.hover(to: center, in: window)
       let opened = await ctx.poll(timeout: 4) { !menuWindows().isEmpty }
       ctx.expect(opened, "\(name): hovering the fig light opens macOS's window menu")
       let bounds = menuWindows().first.flatMap { ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } }
@@ -743,8 +743,8 @@ extension UISuites {
                  "menu \(bounds.map { NSStringFromRect($0) } ?? "nil")")
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: window)
       _ = await ctx.poll(timeout: 3) { menuWindows().isEmpty }
-      await E2EInput.hover(to: centre, in: window)
-      await E2EInput.click(at: centre, in: window)
+      await E2EInput.hover(to: center, in: window)
+      await E2EInput.click(at: center, in: window)
       try await ctx.waitUntil("\(name): the fig light's click goes full screen", timeout: 8) { window.styleMask.contains(.fullScreen) }
       await ctx.sleep(1.5)
       let zoom = try ctx.unwrap(window.titleBarZoomButton, "\(name): the title bar's zoom button")
@@ -867,7 +867,7 @@ extension UISuites {
       let surface = try ctx.unwrap(surfaces().first { !$0.isHiddenOrHasHiddenAncestor }, "the shown fig light's button")
       let button = try ctx.unwrap(surface.systemButton, "the system's zoom button inside it")
       let light = surface.convert(surface.bounds, to: nil)
-      let centre = NSPoint(x: light.midX, y: light.midY)
+      let center = NSPoint(x: light.midX, y: light.midY)
       ctx.expect(button.isEnabled, "shown, the button is enabled")
       ctx.expect(inAccessibilityTree(button), "shown, the button is in the window's accessibility tree")
 
@@ -880,7 +880,7 @@ extension UISuites {
       ctx.expect(!button.isEnabled, "hidden, the button is disabled")
       ctx.expect(!inAccessibilityTree(button), "hidden, the button isn't in the window's accessibility tree")
       // The button tracks the pointer itself (`ThemeWidgetView`): hidden, its hover must open no window menu.
-      await E2EInput.hover(to: centre, in: w)
+      await E2EInput.hover(to: center, in: w)
       let openedBehind = await ctx.poll(timeout: 2) { !menuWindows().isEmpty }
       ctx.expect(!openedBehind, "hovering the fig light behind the command bar opens no window menu")
       await E2EInput.hover(to: away, in: w)
@@ -893,7 +893,7 @@ extension UISuites {
       ctx.expect(button.isEnabled, "shown again, the button is enabled again")
       ctx.expect(inAccessibilityTree(button), "shown again, the button is in the accessibility tree again")
       // And works as before: its hover opens the window menu.
-      await E2EInput.hover(to: centre, in: w)
+      await E2EInput.hover(to: center, in: w)
       let opened = await ctx.poll(timeout: 4) { !menuWindows().isEmpty }
       ctx.expect(opened, "shown again, hovering the fig light opens macOS's window menu")
       await E2EInput.hover(to: away, in: w)
@@ -938,7 +938,7 @@ extension UISuites {
         return await ctx.poll(timeout: 3) { w.frame != before }
       }
       // The Window ▸ Zoom item as the menu bar validates it (the target AppKit finds for its nil-targeted action), so a
-      // greyed-out item would show here: `performZoom(nil)` above skips menu validation.
+      // grayed-out item would show here: `performZoom(nil)` above skips menu validation.
       @MainActor func zoomItemEnabled() -> Bool? {
         func find(_ menu: NSMenu) -> NSMenuItem? {
           for item in menu.items {

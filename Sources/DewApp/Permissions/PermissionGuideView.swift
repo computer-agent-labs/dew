@@ -407,8 +407,8 @@ final class PermissionGuideView: NSView {
     let dots = step.map { StepDots(index: $0.index, count: $0.count, accent: accent) }
     let half = Self.lineIcon / 2
     return GuideLine(icon: iconView, iconSize: iconSize, text: PermissionGuideContent.markdown(text, size: 13.5, color: .labelColor),
-                         dots: dots, leading: overRow ? DewRowLayout.iconCentre - half : 0,
-                         spacing: overRow ? DewRowLayout.nameLeading - DewRowLayout.iconCentre - half : 9)
+                         dots: dots, leading: overRow ? DewRowLayout.iconCenter - half : 0,
+                         spacing: overRow ? DewRowLayout.nameLeading - DewRowLayout.iconCenter - half : 9)
   }
 
   /// Dew's action buttons side by side across the column, to the line's right edge (a narrower pair left a blank band
@@ -502,7 +502,7 @@ private extension SystemPermission {
 /// whole points.
 @MainActor
 enum GuideGlyph {
-  static func centred(_ size: CGSize, in bounds: CGRect, scale: CGFloat) -> CGRect {
+  static func centered(_ size: CGSize, in bounds: CGRect, scale: CGFloat) -> CGRect {
     CGRect(x: bounds.minX + Pixel.round((bounds.width - size.width) / 2, scale: scale),
            y: bounds.minY + Pixel.round((bounds.height - size.height) / 2, scale: scale),
            width: size.width, height: size.height)
@@ -950,7 +950,7 @@ final class GuideBackButton: NSView {
     if let image = SymbolImages.image("chevron.left", pointSize: 12, weight: .semibold, color: .secondaryLabelColor,
                                      appearance: appearance, scale: scale) {
       image.apply(to: glyph)
-      glyph.frame = GuideGlyph.centred(image.size, in: bounds, scale: scale)
+      glyph.frame = GuideGlyph.centered(image.size, in: bounds, scale: scale)
     }
   }
 
@@ -1061,7 +1061,7 @@ final class NudgingArrow: NSView {
     if let image = SymbolImages.image(pointsDown ? "arrowshape.down.fill" : "arrowshape.up.fill", pointSize: 19, weight: .semibold,
                                      color: accent, appearance: effectiveAppearance, scale: scale) {
       image.apply(to: glyph)
-      glyph.frame = GuideGlyph.centred(image.size, in: bounds, scale: scale)
+      glyph.frame = GuideGlyph.centered(image.size, in: bounds, scale: scale)
     }
   }
 }
@@ -1158,8 +1158,8 @@ final class SuccessBadge: NSView {
     if let image = SymbolImages.image("checkmark", pointSize: size * 0.5, weight: .heavy, color: .white, appearance: appearance,
                                      scale: scale) {
       image.apply(to: glyph)
-      // The centered image rounded to a pixel (`GuideGlyph.centred`; unrounded, the check sat 0.24 px left at 1x).
-      glyph.frame = GuideGlyph.centred(image.size, in: box, scale: scale)
+      // The centered image rounded to a pixel (`GuideGlyph.centered`; unrounded, the check sat 0.24 px left at 1x).
+      glyph.frame = GuideGlyph.centered(image.size, in: box, scale: scale)
     }
     for (i, dot) in dots.enumerated() {
       dot.fillColor = (i.isMultiple(of: 2) ? accent : accent.opacity(0.6)).cgColor(in: appearance)
@@ -1247,7 +1247,7 @@ enum DewRowLayout {
   static let iconSpacing: CGFloat = 10
   static let height: CGFloat = 42
   /// The icon's center and the name's leading edge, from the row's.
-  static var iconCentre: CGFloat { padding + iconSize / 2 }
+  static var iconCenter: CGFloat { padding + iconSize / 2 }
   static var nameLeading: CGFloat { padding + iconSize + iconSpacing }
 }
 

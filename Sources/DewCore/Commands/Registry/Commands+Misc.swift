@@ -222,7 +222,7 @@ extension Commands {
       CommandDefinition(.resetAccount, persistedID: false, fixedRow: {
         CommandRow(title: "Reset account", icon: .symbol("sun.and.horizon.fill"), category: .migration, keywords: "clear restart delete fresh", priority: .low)
       }) { inv in
-        // Reset account's own dialog (`AlertCatalogue.resetAccount`), as Settings shows it: the app knows the key.
+        // Reset account's own dialog (`AlertCatalog.resetAccount`), as Settings shows it: the app knows the key.
         inv.context.performBackendAction(.resetAccount)
       },
     ]

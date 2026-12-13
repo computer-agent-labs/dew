@@ -100,10 +100,12 @@ public enum DewWire {
     return until > now && until <= now.addingTimeInterval(updatingFor + 30) ? until : nil
   }
 
-  /// The app's catalog (`dew catalogue`), saved in the profile at each launch, so `dew mcp` can list the tools of a Dew
+  /// The app's catalog (`dew catalog`), saved in the profile at each launch, so `dew mcp` can list the tools of a Dew
   /// that isn't running without starting it.
-  // lint: spelling-ok the file name other programs read
-  public static let catalogueFileName = "dew-catalogue.json"
+  public static let catalogFileName = "dew-catalog.json"
+  /// Its name before `dew catalog` had its own: the next save deletes it (`DewCommands.saveCatalog`).
+  // lint: spelling-ok the file's old name, deleted
+  public static let oldCatalogFileName = "dew-catalogue.json"
 
   /// The defaults key of Settings › AI "Allow agents" (`Preferences.allowCommandLineControl`).
   public static let commandLineControlKey = "allowCommandLineControl"

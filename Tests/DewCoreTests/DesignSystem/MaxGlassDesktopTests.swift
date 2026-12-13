@@ -22,10 +22,10 @@ final class MaxGlassDesktopTests: XCTestCase {
     return linked ? ["Linked": part, "Type": "linked"] : ["Desktop": part, "Idle": [:], "Type": "individual"]
   }
 
-  private func colour(_ name: String, set: Date? = nil) -> [String: Any] {
+  private func color(_ name: String, set: Date? = nil) -> [String: Any] {
     entry("com.apple.wallpaper.choice.color", config: ["type": "systemColor", "systemColor": [name: [:]]], set: set)
   }
-  private func swatch(_ title: String) -> String { "\(MaxGlassDesktop.solidColours)/\(title).png" }
+  private func swatch(_ title: String) -> String { "\(MaxGlassDesktop.solidColors)/\(title).png" }
 
   private func resolve(_ store: [String: Any]?, space: String? = nil, workspace: URL? = nil, images: Int = 1,
                        existing: Set<String> = []) -> MaxGlassDesktop.Source {
@@ -33,24 +33,24 @@ final class MaxGlassDesktopTests: XCTestCase {
                             fileExists: { existing.contains($0) }, imageCount: { _ in images })
   }
 
-  func testNamedColourIsItsSwatchNotTheStockPicture() {
-    let swatch = "\(MaxGlassDesktop.solidColours)/Electric Blue.png"
+  func testNamedColorIsItsSwatchNotTheStockPicture() {
+    let swatch = "\(MaxGlassDesktop.solidColors)/Electric Blue.png"
     let store: [String: Any] = ["AllSpacesAndDisplays": "$null",
                                 "Displays": [display: entry("com.apple.wallpaper.choice.color",
                                                             config: ["type": "systemColor", "systemColor": ["electricBlue": [:]]])]]
     XCTAssertEqual(resolve(store, existing: [swatch]), .swatch(URL(fileURLWithPath: swatch)))
   }
 
-  func testNamedColourWithoutASwatchFallsBack() {
+  func testNamedColorWithoutASwatchFallsBack() {
     let store: [String: Any] = ["Displays": [display: entry("com.apple.wallpaper.choice.color",
                                                             config: ["type": "systemColor", "systemColor": ["gold2": [:]]])]]
     XCTAssertEqual(resolve(store), .unreadable("color gold2"))
   }
 
-  func testCustomColourIsFlat() {
+  func testCustomColorIsFlat() {
     let options: [String: Any] = ["values": ["customColor": ["color": ["_0": ["color": ["components": [0.18, 0.71, 0.98, 1.0]]]]]]]
     let store: [String: Any] = ["Displays": [display: entry("com.apple.wallpaper.choice.color", config: ["type": "customColor"], options: options)]]
-    XCTAssertEqual(resolve(store), .colour(red: 0.18, green: 0.71, blue: 0.98))
+    XCTAssertEqual(resolve(store), .color(red: 0.18, green: 0.71, blue: 0.98))
   }
 
   func testStillPictureIsItsFileAndADynamicOneFallsBack() {
@@ -69,7 +69,7 @@ final class MaxGlassDesktopTests: XCTestCase {
     let other = URL(fileURLWithPath: "/Users/me/Pictures/forest.jpg")
     XCTAssertEqual(resolve(picture, workspace: other), .file(other))
     XCTAssertEqual(resolve(picture), .file(URL(string: file)!), "the stock stand-in names nothing")
-    let blue: [String: Any] = ["Displays": [display: colour("electricBlue")]]
+    let blue: [String: Any] = ["Displays": [display: color("electricBlue")]]
     XCTAssertEqual(resolve(blue, workspace: other, existing: [swatch("Electric Blue")]), .file(other))
     XCTAssertEqual(resolve(blue, workspace: URL(fileURLWithPath: swatch("Electric Blue")), existing: [swatch("Electric Blue")]),
                    .swatch(URL(fileURLWithPath: swatch("Electric Blue"))))
@@ -90,7 +90,7 @@ final class MaxGlassDesktopTests: XCTestCase {
   }
 
   func testMalformedEntriesAreUnreadable() {
-    let blue = colour("electricBlue")
+    let blue = color("electricBlue")
     XCTAssertEqual(resolve(["AllSpacesAndDisplays": ["Desktop": "malformed", "Idle": [:]], "SystemDefault": blue],
                            existing: [swatch("Electric Blue")]), .unreadable("unknown entry String"))
     XCTAssertEqual(resolve(["AllSpacesAndDisplays": 7, "SystemDefault": blue], existing: [swatch("Electric Blue")]),
@@ -100,15 +100,15 @@ final class MaxGlassDesktopTests: XCTestCase {
   /// The dates as the settings file stores them: through a real property list, not built in the test.
   func testDatesSurviveAPropertyList() throws {
     let old = Date(timeIntervalSince1970: 1_731_933_812), newer = Date(timeIntervalSince1970: 1_755_763_998)
-    let store: [String: Any] = ["Spaces": [space: ["Default": colour("yellow", set: old)]],
-                                "Displays": [display: colour("electricBlue", set: newer)]]
+    let store: [String: Any] = ["Spaces": [space: ["Default": color("yellow", set: old)]],
+                                "Displays": [display: color("electricBlue", set: newer)]]
     let data = try PropertyListSerialization.data(fromPropertyList: store, format: .binary, options: 0)
     let read = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
     XCTAssertEqual(resolve(read, space: space, existing: [swatch("Electric Blue"), swatch("Yellow")]),
                    .swatch(URL(fileURLWithPath: swatch("Electric Blue"))))
     // The same date: the most specific (this Space's).
-    let tied: [String: Any] = ["Spaces": [space: ["Default": colour("yellow", set: newer)]],
-                               "Displays": [display: colour("electricBlue", set: newer)]]
+    let tied: [String: Any] = ["Spaces": [space: ["Default": color("yellow", set: newer)]],
+                               "Displays": [display: color("electricBlue", set: newer)]]
     let tiedData = try PropertyListSerialization.data(fromPropertyList: tied, format: .binary, options: 0)
     let tiedRead = try XCTUnwrap(PropertyListSerialization.propertyList(from: tiedData, format: nil) as? [String: Any])
     XCTAssertEqual(resolve(tiedRead, space: space, existing: [swatch("Electric Blue"), swatch("Yellow")]),
@@ -124,8 +124,8 @@ final class MaxGlassDesktopTests: XCTestCase {
 
   func testEqualDatesGoToTheMostSpecificSetting() {
     let blue = swatch("Electric Blue"), yellow = swatch("Yellow")
-    var store: [String: Any] = ["Displays": [display: colour("electricBlue")],
-                                "Spaces": [space: ["Displays": [display: colour("yellow")]]],
+    var store: [String: Any] = ["Displays": [display: color("electricBlue")],
+                                "Spaces": [space: ["Displays": [display: color("yellow")]]],
                                 "SystemDefault": entry("com.apple.wallpaper.choice.sequoia")]
     XCTAssertEqual(resolve(store, space: space, existing: [blue, yellow]), .swatch(URL(fileURLWithPath: yellow)))
     XCTAssertEqual(resolve(store, space: nil, existing: [blue, yellow]), .swatch(URL(fileURLWithPath: blue)))
@@ -135,14 +135,14 @@ final class MaxGlassDesktopTests: XCTestCase {
 
   /// A real Mac: its current Space still holds a violet custom color from 2024, the screen's Electric Blue is from
   /// 2025, and Electric Blue is what its desktop shows.
-  func testTheNewestSettingWinsOverAnOlderSpaceColour() {
+  func testTheNewestSettingWinsOverAnOlderSpaceColor() {
     let old = Date(timeIntervalSince1970: 1_731_933_812), newer = Date(timeIntervalSince1970: 1_755_763_998)
     let violet: [String: Any] = ["values": ["customColor": ["color": ["_0": ["color": ["components": [0.53, 0.33, 1.0, 1.0]]]]]]]
-    let spaceColour = entry("com.apple.wallpaper.choice.color", config: ["type": "customColor"], options: violet, set: old)
+    let spaceColor = entry("com.apple.wallpaper.choice.color", config: ["type": "customColor"], options: violet, set: old)
     let store: [String: Any] = ["AllSpacesAndDisplays": "$null",
-                                "Spaces": [space: ["Default": spaceColour, "Displays": [display: spaceColour]]],
-                                "Displays": [display: colour("electricBlue", set: newer)],
-                                "SystemDefault": colour("electricBlue", set: newer)]
+                                "Spaces": [space: ["Default": spaceColor, "Displays": [display: spaceColor]]],
+                                "Displays": [display: color("electricBlue", set: newer)],
+                                "SystemDefault": color("electricBlue", set: newer)]
     XCTAssertEqual(resolve(store, space: space, existing: [swatch("Electric Blue")]),
                    .swatch(URL(fileURLWithPath: swatch("Electric Blue"))))
   }
@@ -173,25 +173,25 @@ final class MaxGlassDesktopTests: XCTestCase {
   /// The system's default counts only when nothing else applies: a macOS update may give it a new date.
   func testANewerSystemDefaultDoesntBeatTheScreensOwnSetting() {
     let file = "file:///System/Library/Desktop%20Pictures/Sequoia.heic"
-    let store: [String: Any] = ["Displays": [display: colour("electricBlue", set: Date(timeIntervalSince1970: 1_700_000_000))],
+    let store: [String: Any] = ["Displays": [display: color("electricBlue", set: Date(timeIntervalSince1970: 1_700_000_000))],
                                 "SystemDefault": entry("com.apple.wallpaper.choice.image", files: [["relative": file]],
                                                        set: Date(timeIntervalSince1970: 1_790_000_000))]
     XCTAssertEqual(resolve(store, existing: [swatch("Electric Blue")]), .swatch(URL(fileURLWithPath: swatch("Electric Blue"))))
-    let alone: [String: Any] = ["SystemDefault": colour("electricBlue", set: Date(timeIntervalSince1970: 1_790_000_000))]
+    let alone: [String: Any] = ["SystemDefault": color("electricBlue", set: Date(timeIntervalSince1970: 1_790_000_000))]
     XCTAssertEqual(resolve(alone, existing: [swatch("Electric Blue")]), .swatch(URL(fileURLWithPath: swatch("Electric Blue"))))
   }
 
   /// Dates on some settings and not others: no basis to pick, so unreadable, never a silent "most specific".
   func testDatesOnSomeSettingsOnlyAreUnreadable() {
-    let store: [String: Any] = ["Spaces": [space: ["Default": colour("yellow")]],
-                                "Displays": [display: colour("electricBlue", set: Date(timeIntervalSince1970: 1_755_763_998))]]
+    let store: [String: Any] = ["Spaces": [space: ["Default": color("yellow")]],
+                                "Displays": [display: color("electricBlue", set: Date(timeIntervalSince1970: 1_755_763_998))]]
     XCTAssertEqual(resolve(store, space: space, existing: [swatch("Electric Blue"), swatch("Yellow")]),
                    .unreadable("setting dates missing"))
   }
 
   func testAScreenSaverOnlySettingDoesntCount() {
     let store: [String: Any] = ["AllSpacesAndDisplays": ["Idle": [:], "Type": "individual"],
-                                "Displays": [display: colour("electricBlue")]]
+                                "Displays": [display: color("electricBlue")]]
     XCTAssertEqual(resolve(store, existing: [swatch("Electric Blue")]), .swatch(URL(fileURLWithPath: swatch("Electric Blue"))))
   }
 
@@ -229,7 +229,7 @@ final class MaxGlassDesktopTests: XCTestCase {
   func testEachDisplayReadsItsOwnDesktop() {
     let second = "9A1B2C3D-0000-4000-8000-00000000D15B"
     let file = "file:///Users/me/Pictures/coast.jpg"
-    let store: [String: Any] = ["Displays": [display: colour("electricBlue"),
+    let store: [String: Any] = ["Displays": [display: color("electricBlue"),
                                              second: entry("com.apple.wallpaper.choice.image", files: [["relative": file]])]]
     let blue = swatch("Electric Blue")
     XCTAssertEqual(MaxGlassDesktop.resolve(store: store, display: display, space: nil, workspaceURL: stock,
@@ -240,13 +240,13 @@ final class MaxGlassDesktopTests: XCTestCase {
                                            fileExists: { $0 == blue }, imageCount: { _ in 1 }),
                    .file(URL(string: file)!))
     // A display with no entry of its own and no screen-wide one: no guess from the other display.
-    XCTAssertEqual(MaxGlassDesktop.resolve(store: ["Displays": [display: colour("electricBlue")]], display: second, space: nil,
+    XCTAssertEqual(MaxGlassDesktop.resolve(store: ["Displays": [display: color("electricBlue")]], display: second, space: nil,
                                            workspaceURL: stock, fileExists: { $0 == blue }, imageCount: { _ in 1 }),
                    .unreadable("no desktop choice"))
   }
 
   func testAnEntryItCantReadNeverFallsThroughToAnOlderOne() {
-    let swatch = "\(MaxGlassDesktop.solidColours)/Electric Blue.png"
+    let swatch = "\(MaxGlassDesktop.solidColors)/Electric Blue.png"
     let store: [String: Any] = ["Displays": [display: ["Type": "linked"]],
                                 "SystemDefault": entry("com.apple.wallpaper.choice.color",
                                                        config: ["type": "systemColor", "systemColor": ["electricBlue": [:]]])]
@@ -260,7 +260,7 @@ final class MaxGlassDesktopTests: XCTestCase {
     XCTAssertEqual(resolve(nil, workspace: real, images: 3), .unreadable("no wallpaper settings"))
   }
 
-  func testColourNamesBecomeSwatchFileNames() {
+  func testColorNamesBecomeSwatchFileNames() {
     XCTAssertEqual(MaxGlassDesktop.title("electricBlue"), "Electric Blue")
     XCTAssertEqual(MaxGlassDesktop.title("turquoiseGreen"), "Turquoise Green")
     XCTAssertEqual(MaxGlassDesktop.title("yellow"), "Yellow")

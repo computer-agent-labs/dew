@@ -260,7 +260,7 @@ extension UISuites {
 
   /// How far `image` is from `reference` (the same size), in gray levels: the mean and the largest difference.
   static func difference(_ image: CGImage, _ reference: CGImage) -> (mean: Double, largest: Int)? {
-    guard image.width == reference.width, image.height == reference.height, let a = grey(image), let b = grey(reference),
+    guard image.width == reference.width, image.height == reference.height, let a = gray(image), let b = gray(reference),
           !a.isEmpty else { return nil }
     var (sum, largest) = (0, 0)
     for i in a.indices {
@@ -271,7 +271,7 @@ extension UISuites {
     return (Double(sum) / Double(a.count), largest)
   }
 
-  private static func grey(_ image: CGImage) -> [UInt8]? {
+  private static func gray(_ image: CGImage) -> [UInt8]? {
     let (wd, ht) = (image.width, image.height)
     guard wd > 0, ht > 0, let context = CGContext(data: nil, width: wd, height: ht, bitsPerComponent: 8, bytesPerRow: wd,
                                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)

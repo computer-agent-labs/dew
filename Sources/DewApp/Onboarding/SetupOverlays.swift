@@ -105,7 +105,7 @@ private final class SetupThumbWindow: SetupDecor {
   /// The Custom theme's grain over its gradient (`CustomThemeSwatch`: `ThemeGrain().opacity(theme.grainOpacity)`, the tile at
   /// 2×, tiled).
   private let grainLayer = SetupLayers.quiet(StillLayer())
-  /// The tile repeated over `size` at the screen's `scale`, one tile pixel to one screen pixel at 2×, nearest-neighbour
+  /// The tile repeated over `size` at the screen's `scale`, one tile pixel to one screen pixel at 2×, nearest-neighbor
   /// so the specks stay crisp.
   private static func tiledGrain(size: CGSize, scale: CGFloat) -> CGImage? {
     guard let tile = ThemeGrain.tile, size.width > 0, size.height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),

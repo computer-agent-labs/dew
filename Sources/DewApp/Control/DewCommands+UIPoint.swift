@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// `dew point --ui`: an agent points at one of Dew's own controls, by its
-/// anchor (`UIAnchors.catalogue`), drawn by `UIPointPlayer`. It never opens anything to reach it: a control that isn't on
+/// anchor (`UIAnchors.catalog`), drawn by `UIPointPlayer`. It never opens anything to reach it: a control that isn't on
 /// screen is answered with where it is and the command that shows it. A bare `dew point --ui` lists the anchors.
 extension DewCommands {
   func pointAtUI(_ args: DewArguments) async throws -> Output {
@@ -51,10 +51,10 @@ extension DewCommands {
     }
     // Never Dew's accent or a name that passes for Dew's (`UIPointing`): an agent's box is plainly the agent's.
     let isDewAgent = DewCaller.isDewAgent(key)
-    let colour = isDewAgent ? GuideMarkModel.dewAgent : UIPointing.colour(caller?.colour).color
+    let color = isDewAgent ? GuideMarkModel.dewAgent : UIPointing.color(caller?.color).color
     let agent = UIPointing.shownName(Self.author(caller), isDewAgent: isDewAgent)
     switch UIPointPlayer.shared.put(key, in: window, anchor: anchor, text: text, note: note != nil, agent: agent,
-                                    colour: colour, life: life) {
+                                    color: color, life: life) {
     case .full: throw Failure("\(UIPointing.perWindow) things are pointed out in that window already")
     case .placed(let replaced):
       var line = "pointed out \(anchor)\(text.map { " \"\($0)\"" } ?? "") for \(Int(life)) s"
@@ -89,7 +89,7 @@ extension DewCommands {
   /// Every anchor an agent may point at, with its line and whether it's on screen in `window` now.
   func listUIAnchors(in window: AppState) -> Output {
     let main = window.window
-    let entries = UIAnchors.pointableCatalogue
+    let entries = UIAnchors.pointableCatalog
     var lines: [String] = []
     var rows: [[String: Any]] = []
     for entry in entries {

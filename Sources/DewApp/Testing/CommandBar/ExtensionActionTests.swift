@@ -58,13 +58,13 @@ extension CommandTrackSuites {
         return (a?.badgeText ?? "", a?.icon, a?.badgeBackground, E2EViewFrames.frame(badgeID, in: w) != nil)
       }
       /// The center pixel's color of the icon the button shows (the probe draws solid colors).
-      func centre(_ image: NSImage?) -> RGBA? {
+      func center(_ image: NSImage?) -> RGBA? {
         guard let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let rep = Optional(NSBitmapImageRep(cgImage: cg)), let c = rep.colorAt(x: cg.width / 2, y: cg.height / 2)?.usingColorSpace(.sRGB)
         else { return nil }
         return RGBA(r: c.redComponent, g: c.greenComponent, b: c.blueComponent, a: c.alphaComponent)
       }
-      // The probe's solid colors come back through PNG and colour-space conversion: check which channel leads.
+      // The probe's solid colors come back through PNG and color-space conversion: check which channel leads.
       func isRed(_ c: RGBA?) -> Bool { c.map { $0.r > 0.7 && $0.r > $0.g + 0.35 && $0.r > $0.b + 0.35 } ?? false }
       func isGreen(_ c: RGBA?) -> Bool { c.map { $0.g > 0.45 && $0.g > $0.r + 0.2 && $0.g > $0.b + 0.2 } ?? false }
       func near(_ a: RGBA?, _ r: Double, _ g: Double, _ b: Double) -> Bool {
@@ -148,7 +148,7 @@ extension CommandTrackSuites {
         ctx.expectEqual(r["badge"].string, "12", "Chrome kept the badge for the tab")
         try await waitShown("badge \"12\" and the red icon on the button", on: firstPage) {
           let s = shown()
-          return s.badge == "12" && s.onScreen && isRed(centre(s.icon))
+          return s.badge == "12" && s.onScreen && isRed(center(s.icon))
         }
         ctx.expect(near(shown().background, 0x15 / 255.0, 0x65 / 255.0, 0xc0 / 255.0), "the badge is the color the extension set",
                    "\(String(describing: shown().background))")
@@ -166,7 +166,7 @@ extension CommandTrackSuites {
         try await waitShown("no badge, not the first page's icon", on: secondPage) {
           let s = shown()
           // The default icon (the manifest's, set by path in the first step), not the first page's red one.
-          return s.badge.isEmpty && !s.onScreen && !isRed(centre(s.icon))
+          return s.badge.isEmpty && !s.onScreen && !isRed(center(s.icon))
         }
       }
 
@@ -174,13 +174,13 @@ extension CommandTrackSuites {
         _ = try await setAction(secondPage, scope: "global", icon: "#43a047", badge: "on", textColor: "#ffeb3b")
         try await waitShown("\"on\" and the green icon on the second page", on: secondPage) {
           let s = shown()
-          return s.badge == "on" && s.onScreen && isGreen(centre(s.icon))
+          return s.badge == "on" && s.onScreen && isGreen(center(s.icon))
         }
         ctx.expect(shown().background == nil, "no color set by default: Dew's default badge color")
         await d.e2eSelectTab(id: first)
         try await waitShown("back on the first page: its own \"12\" and red icon", on: firstPage) {
           let s = shown()
-          return s.badge == "12" && isRed(centre(s.icon))
+          return s.badge == "12" && isRed(center(s.icon))
         }
       }
 
@@ -188,7 +188,7 @@ extension CommandTrackSuites {
         firstPage.load(try ctx.fixture("/extension/page.html", ["tab": "first", "step": "navigated"]))
         try await waitShown("the default \"on\" and the green icon", on: firstPage, timeout: 10) {
           let s = shown()
-          return s.badge == "on" && isGreen(centre(s.icon))
+          return s.badge == "on" && isGreen(center(s.icon))
         }
       }
 
@@ -213,7 +213,7 @@ extension CommandTrackSuites {
       try await ctx.step("turned off and on in Chrome (as a workspace switch does): it starts from its manifest, the badge goes") {
         _ = try await setAction(firstPage, scope: "tab", icon: "#e53935", badge: "7")
         try await waitShown("badge \"7\" on the first page", on: firstPage) {
-          shown().badge == "7" && shown().onScreen && isRed(centre(shown().icon))
+          shown().badge == "7" && shown().onScreen && isRed(center(shown().icon))
         }
         expectOnCorner("7")
         await captureButton("extension-button-one-character")
@@ -222,7 +222,7 @@ extension CommandTrackSuites {
         resetByChrome = true
         try await extensions.controller.setEnabled(probe.id, enabled: true)
         try await waitShown("no badge, not the red icon", on: firstPage) {
-          shown().badge.isEmpty && !shown().onScreen && !isRed(centre(shown().icon))
+          shown().badge.isEmpty && !shown().onScreen && !isRed(center(shown().icon))
         }
       }
     }

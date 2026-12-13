@@ -3,7 +3,7 @@ import Foundation
 // Port of the HSLuv reference implementation (hsluv.org, snapshot rev4) as shipped by
 // HSLuvSwift (github.com/hsluv/hsluv-swift, `Sources/HSLuvSwift/{Constant,Math}.swift`),
 // used for every theme computation. The maths is kept 1:1 (same constants, same gamut-bound
-// construction, same grey/black/white disambiguation) so quantised colors come out
+// construction, same gray/black/white disambiguation) so quantised colors come out
 // bit-for-bit like HSLuvSwift's. Pure value maths: nonisolated and Sendable.
 //
 // MIT License, Copyright (c) 2015 Alexei Boronine / Clay Smith (HSLuv, HSLuvSwift).

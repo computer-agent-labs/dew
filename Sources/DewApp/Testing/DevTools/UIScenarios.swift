@@ -630,7 +630,7 @@ enum UIScenarios {
       case .main:
         if let t = ws?.primaryTabs.dropFirst(1).first { app.actions.goToTab(t) }
       case .themed:
-        // A page with a colored top (the mock engine's theme-colour header): the URL row's band takes its color.
+        // A page with a colored top (the mock engine's theme-color header): the URL row's band takes its color.
         if let t = ws?.primaryTabs.first(where: { $0.url.map(MockPage.hasThemeColor) == true }) { app.actions.goToTab(t) }
         try? await Task.sleep(for: .milliseconds(400))
       case .hover:
@@ -1146,7 +1146,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(400))
         for character in "pull" { UIScenarios.postKey(String(character), window: window) }
       case .syncprefs:
-        // Settings › Account › Sync: Workspaces & Pages and Cookies (the third tile is a greyed-out
+        // Settings › Account › Sync: Workspaces & Pages and Cookies (the third tile is a grayed-out
         // "Incognito · Never synced", 6B).
         app.commandSystem?.env.modals.present(.accountPreferences(.account))
         try? await Task.sleep(for: .milliseconds(500))

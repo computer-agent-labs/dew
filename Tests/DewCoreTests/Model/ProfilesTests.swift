@@ -162,7 +162,7 @@ final class ProfilesTests: XCTestCase {
     XCTAssertEqual(library.workspaces.filter(\.isQuick).count, 1)
   }
 
-  func testRenamingAndColours() {
+  func testRenamingAndColors() {
     let work = actions.createProfile(name: "Work")
     let other = actions.createProfile(name: "Work")
     XCTAssertEqual(other.name, "Work 2")

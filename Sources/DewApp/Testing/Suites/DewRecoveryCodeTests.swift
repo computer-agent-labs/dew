@@ -132,7 +132,7 @@ final class DewRecoveryCodeSuites: E2ESuiteProvider {
         modals.dismiss()
         let epoch = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["epoch"].int
         await AgentInput.during {
-          app.resetAccountOperation(newKey: false) { _ in }.buttons.first { $0.title == AlertCatalogue.ResetCopy.confirm }?.action()
+          app.resetAccountOperation(newKey: false) { _ in }.buttons.first { $0.title == AlertCatalog.ResetCopy.confirm }?.action()
         }
         ctx.expect(AgentInput.refused?.contains("Only you") == true, "an agent's Reset account is refused", AgentInput.refused ?? "")
         AgentInput.refused = nil
@@ -152,7 +152,7 @@ final class DewRecoveryCodeSuites: E2ESuiteProvider {
         _ = try await ctx.visibleControl("reset.newKey", in: w, "the locked switch")
         if case .sensitiveOperation(let op)? = modals.modal {
           ctx.expect(op.option?.isOn == true && op.option?.locked == true, "on and locked")
-          ctx.expect(op.option?.lines.first == AlertCatalogue.ResetCopy.noKeyHere, "and why")
+          ctx.expect(op.option?.lines.first == AlertCatalog.ResetCopy.noKeyHere, "and why")
         } else {
           ctx.expect(false, "Reset account's dialog")
         }

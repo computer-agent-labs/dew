@@ -1142,7 +1142,7 @@ final class StripRow: NSView, WindowMoveHolding {
     let spacing: CGFloat = 6
     chrome.isHidden = floating
     chrome.frame = bounds
-    func centred(_ size: CGSize) -> CGFloat { ((height - size.height) / 2).rounded() }
+    func centered(_ size: CGSize) -> CGFloat { ((height - size.height) / 2).rounded() }
     // At the top, where the band has them: 15 pt in on the docked strip; on the floating panel, where the card's band has
     // them (23 pt in), so they don't jump as it comes. None at the bottom (the title row has them).
     lights.isHidden = s.fullScreen || atBottom
@@ -1154,7 +1154,7 @@ final class StripRow: NSView, WindowMoveHolding {
     } else {
       x = floating ? TopBar.cardStoplightsInset - ShellGeometry.floatingSidebarInset : TopBar.stoplightsInset
       let size = lights.intrinsicContentSize
-      put(lights, CGRect(x: x, y: centred(size), width: size.width, height: size.height))
+      put(lights, CGRect(x: x, y: centered(size), width: size.width, height: size.height))
       x += size.width + 4 + spacing
     }
     let workspaces = showsWorkspaces && s.workspace != nil
@@ -1181,9 +1181,9 @@ final class StripRow: NSView, WindowMoveHolding {
       var size = chip.intrinsicContentSize
       let content = size.width
       size.width += chip.grownBy
-      put(chip, CGRect(x: x, y: centred(size), width: size.width, height: size.height))
+      put(chip, CGRect(x: x, y: centered(size), width: size.width, height: size.height))
       if chip.grownBy > 0 {
-        tidyFrame = CGRect(x: x + content + StripWorkspaceChip.dividerSize.width + 4, y: centred(pair),
+        tidyFrame = CGRect(x: x + content + StripWorkspaceChip.dividerSize.width + 4, y: centered(pair),
                            width: pair.width, height: pair.height)
       }
       x += size.width + (favorites ? 12 : 8)
@@ -1195,7 +1195,7 @@ final class StripRow: NSView, WindowMoveHolding {
     if favoritesCellShown {
       x += 4
       let size = CGSize(width: favoritesCell.fittingWidth, height: 30)
-      let rect = CGRect(x: x, y: centred(size), width: size.width, height: size.height)
+      let rect = CGRect(x: x, y: centered(size), width: size.width, height: size.height)
       if favoritesCellArriving { favoritesCell.frame = rect } else { put(favoritesCell, rect) }
       favoritesCell.show(lit: s.overFavorites, accent: s.accent, cornerRadius: Metrics.tabRowCornerRadius)
       drag.favoritesCellTarget = rect
@@ -1224,7 +1224,7 @@ final class StripRow: NSView, WindowMoveHolding {
                                        tile: tile.width, gap: gap)
       let count = CGFloat(fit.places)
       let well = CGSize(width: 2 * pad + count * tile.width + (count - 1) * gap, height: tile.height + 2 * pad)
-      let wellRect = CGRect(x: x, y: centred(well), width: well.width, height: well.height)
+      let wellRect = CGRect(x: x, y: centered(well), width: well.width, height: well.height)
       favoritesWell.cornerRadius = Metrics.tabRowCornerRadius
       for view in favoriteTiles where view.cornerRadius != Metrics.tabRowCornerRadius - pad { view.cornerRadius = Metrics.tabRowCornerRadius - pad }
       put(favoritesWell, wellRect)
@@ -1280,7 +1280,7 @@ final class StripRow: NSView, WindowMoveHolding {
     var allSize = allPages.intrinsicContentSize
     allSize.width = full
     end -= allSize.width
-    put(allPages, CGRect(x: end, y: centred(allSize), width: allSize.width, height: allSize.height))
+    put(allPages, CGRect(x: end, y: centered(allSize), width: allSize.width, height: allSize.height))
     // A cluster before `end`: the pills keep at least two even pills' room before it gives it up.
     // Use the shared 4 pt plate gap (`Metrics.topBarPlateGap`) so every trailing button (Ask Dew, Focus, Downloads,
     // Side Page, All Pages) shares one uniform 32 pt pitch in both fitting and placement.
@@ -1341,7 +1341,7 @@ final class StripRow: NSView, WindowMoveHolding {
     pills.needsLayout = true
     pills.layoutSubtreeIfNeeded()
     let used = pills.isHidden ? 0 : min(pills.usedWidth, pillsWidth)
-    put(newPage, CGRect(x: x + used + (used > 0 ? 2 : 0), y: centred(plusSize), width: plusSize.width, height: plusSize.height))
+    put(newPage, CGRect(x: x + used + (used > 0 ? 2 : 0), y: centered(plusSize), width: plusSize.width, height: plusSize.height))
     drag.mainCreateTarget = s.workspace == nil ? nil : newPage.frame
     if !createOutline.layer.isHidden { showCreateTarget(true) }
     // In the chip's capsule: where it comes in, at once; moving with the row while it shows; left where it was as it
@@ -1355,12 +1355,12 @@ final class StripRow: NSView, WindowMoveHolding {
     }
     #endif
     tidyClear.reveal(tidyOn)
-    placeDropTargets(s, centred: centred)
+    placeDropTargets(s, centered: centered)
   }
 
   /// While a page is dragged: "Favorite" and "Pin" at the strip's end (from its end inward), over its buttons, which give
   /// way under them; the drag hears where they are (`StripDrag.favoritesTarget`, `pinTarget`).
-  private func placeDropTargets(_ s: Shown, centred: (CGSize) -> CGFloat) {
+  private func placeDropTargets(_ s: Shown, centered: (CGSize) -> CGFloat) {
     // From the strip's own row the favorites' and the Pinned section's own places take it (`favoritesCell`, the well,
     // `StripPills`' pin cell); these only where those can't.
     // (Favorite only with no well to take it: a well with tiles in it is the place itself, lit, and one place is offered,
@@ -1379,7 +1379,7 @@ final class StripRow: NSView, WindowMoveHolding {
       tile.isHidden = !shown
       guard shown else { return nil }
       let size = CGSize(width: tile.fittingWidth, height: 30)
-      let frame = CGRect(x: end - size.width, y: centred(size), width: size.width, height: size.height)
+      let frame = CGRect(x: end - size.width, y: centered(size), width: size.width, height: size.height)
       tile.frame = frame
       tile.show(lit: lit, accent: s.accent, cornerRadius: Metrics.tabRowCornerRadius)
       end = frame.minX - 6
@@ -1926,7 +1926,7 @@ final class StripWorkspaceChip: NSView {
     let chevronX = content - Self.chevronInset - chevronW
     if let symbol = SymbolImages.image("chevron.down", pointSize: 9, weight: .bold, color: .secondaryLabelColor, appearance: appearance,
                                       scale: scale) {
-      chevron.frame = CGRect(origin: symbol.origin(centredIn: CGRect(x: chevronX, y: 0, width: chevronW, height: bounds.height), scale: scale),
+      chevron.frame = CGRect(origin: symbol.origin(centeredIn: CGRect(x: chevronX, y: 0, width: chevronW, height: bounds.height), scale: scale),
                              size: symbol.size)
       symbol.apply(to: chevron)
     }

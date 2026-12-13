@@ -4,7 +4,7 @@ import Foundation
 /// what a guide is checked against before it plays.
 ///
 /// An id's part in `<…>` varies: `tabRow.lock.<page>` is `tabRow.lock.` and a page's id. Each is tagged with `.uiAnchor`
-/// (on in every build); `.e2eFrame` tags are for E2E tests only. `UIAnchorCatalogueTests` checks both ways against the
+/// (on in every build); `.e2eFrame` tags are for E2E tests only. `UIAnchorCatalogTests` checks both ways against the
 /// sources: each entry here is still tagged, and each `.uiAnchor` is described here, so a renamed control breaks the
 /// build, not a guide.
 extension UIAnchors {
@@ -102,7 +102,7 @@ extension UIAnchors {
     }
   }
 
-  /// Each setting's control by key (the AI features' switches are `place(for:)`'s). `UIAnchorCatalogueTests` checks
+  /// Each setting's control by key (the AI features' switches are `place(for:)`'s). `UIAnchorCatalogTests` checks
   /// each label is in the sources and the E2E (`ui/anchors`) opens each section and finds the rows that always show.
   public static let settingPlaces: [String: SettingPlace] = [
     "downloads-folder": SettingPlace("Save downloads to", .general),
@@ -234,11 +234,11 @@ extension UIAnchors {
     return map
   }()
 
-  public static var catalogue: [Entry] { shellAnchors + settingAnchors }
+  public static var catalog: [Entry] { shellAnchors + settingAnchors }
 
   /// What `id` is, if guides may point at it.
   public static func describe(_ id: String) -> String? {
-    catalogue.first { $0.matches(id) }?.description
+    catalog.first { $0.matches(id) }?.description
   }
 
   /// The control's name as the person reads it: a setting's label on screen, or the start of its line here, each up to
@@ -289,7 +289,7 @@ extension UIAnchors {
   /// agent on the switch that lets agents in would nudge the person its way.
   public static let notPointable: Set<String> = ["settings.command-line"]
 
-  /// What only the person answers, by its tag's start: none of these is ever an anchor (`UIAnchorCatalogueTests`), so no
+  /// What only the person answers, by its tag's start: none of these is ever an anchor (`UIAnchorCatalogTests`), so no
   /// agent can point at one. A page's and an agent's permission questions, Dew Agent's question cards and the guide card's
   /// Do it for me, Setup's preview, a report's Send.
   public static let personOnlyPrefixes = ["promptModal.", "agentPermission.", "agent.question", "dewAgent.agent.question", "dewAgent.help.",
@@ -348,8 +348,8 @@ extension UIAnchors {
 
   /// The catalog entries agents may point at: a pattern entry by its kind (`tabRow.done.<page>` isn't, `tabRow.lock.`
   /// is), a section's row by its name.
-  public static var pointableCatalogue: [Entry] {
-    catalogue.filter { isPointable($0.isPattern ? $0.prefix + "x" : $0.id) }
+  public static var pointableCatalog: [Entry] {
+    catalog.filter { isPointable($0.isPattern ? $0.prefix + "x" : $0.id) }
   }
 
   /// Anchors that were renamed, old id to new, kept a release or so: an agent naming the old one gets the new one. Lazy
@@ -382,7 +382,7 @@ extension UIAnchors {
       }
       return row[b.count]
     }
-    let ids: [String] = pointableCatalogue.map(\.id)
+    let ids: [String] = pointableCatalog.map(\.id)
     let scored: [(id: String, score: Int)] = ids.map { (id: $0, score: distance($0)) }
     let sorted = scored.sorted { a, b in a.score != b.score ? a.score < b.score : a.id < b.id }
     return sorted.prefix(count).map(\.id)

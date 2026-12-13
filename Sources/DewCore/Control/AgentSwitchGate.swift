@@ -12,9 +12,10 @@ public struct AgentSwitchGate: Sendable, Equatable {
   public static let laterQuietPeriod: TimeInterval = 24 * 60 * 60
 
   /// What describes Dew and touches nothing of the person's: answered while off without asking, so `dew mcp` starting
-  /// with its client (which reads the catalog) or an agent's `dew help` doesn't bring up a question.
-  // lint: spelling-ok the `dew catalogue` command's name, which other programs call
-  public static let answeredWhileOff: Set<String> = ["help", "version", "catalogue"]
+  /// with its client (which reads the catalog) or an agent's `dew help` doesn't bring up a question. The catalog's old
+  /// name too: a `dew mcp` started before the update is told to restart (`DewCommands.handle`), not asked about.
+  // lint: spelling-ok the catalog's old name, as a `dew mcp` started before the update sends it
+  public static let answeredWhileOff: Set<String> = ["help", "version", "catalog", "catalogue"]
 
   public enum Decision: Sendable, Equatable {
     /// The switch is on, or the request is one Dew answers anyway.
@@ -72,7 +73,7 @@ public struct AgentSwitchGate: Sendable, Equatable {
     return .ask
   }
 
-  /// `dew`, `dew help`, `dew version`, `dew catalogue`, and any command's `--help`, read as `DewCommands.handle` reads
+  /// `dew`, `dew help`, `dew version`, `dew catalog`, and any command's `--help`, read as `DewCommands.handle` reads
   /// it: by the same parser, so a `--help` that is an option's value (`--tab --help`) isn't help.
   public static func isAnsweredWhileOff(_ argv: [String]) -> Bool {
     guard let name = argv.first?.lowercased() else { return true }

@@ -2,15 +2,15 @@ import simd
 import XCTest
 @testable import DewCore
 
-/// Max glass's color constants and key look (`MaxGlassColour`, `MaxGlassRecipe`, `MaxGlassKeyLook`): run 4's
-/// constants by default, and `--dew-glass-test=oldcolour` (`.before`) exactly the formulas before run 4 (the key map
+/// Max glass's color constants and key look (`MaxGlassColor`, `MaxGlassRecipe`, `MaxGlassKeyLook`): run 4's
+/// constants by default, and `--dew-glass-test=oldcolor` (`.before`) exactly the formulas before run 4 (the key map
 /// lifted 0.065 in light, a non-key window's dark glass saturated 1.085, the light one without the lift), and the four
 /// color sets ⌃⌥⌘C cycles (c3, c2, c1, old).
 /// Runs with `make test` (and the lab's `make test GLASS=lab`).
 final class MaxGlassKeyLookTests: XCTestCase {
   private let samples: [SIMD3<Double>] = [[0, 0, 0], [1, 1, 1], [0.5, 0.5, 0.5], [0.9, 0.2, 0.1], [0.1, 0.6, 0.3],
                                           [0.2, 0.3, 0.95], [0.7, 0.7, 0.2], [0.35, 0.1, 0.5], [0.95, 0.73, 0.27]]
-  private typealias C = MaxGlassColour
+  private typealias C = MaxGlassColor
 
   private func chroma(_ v: SIMD3<Double>) -> Double {
     let luma = 0.2126 * v.x + 0.7152 * v.y + 0.0722 * v.z
@@ -41,11 +41,11 @@ final class MaxGlassKeyLookTests: XCTestCase {
   }
 
   func testC3IsTheDefault() {
-    XCTAssertEqual(C.constants, .run4Spatial)   // unit tests run without --dew-glass-test=oldcolour
+    XCTAssertEqual(C.constants, .run4Spatial)   // unit tests run without --dew-glass-test=oldcolor
     XCTAssertEqual(C.constants.maps, .run4)     // drawing c2's maps
   }
 
-  func testOldColourIsExactlyTheMapBefore() {
+  func testOldColorIsExactlyTheMapBefore() {
     for c in samples {
       for dark in [false, true] {
         for key in [false, true] {
@@ -57,7 +57,7 @@ final class MaxGlassKeyLookTests: XCTestCase {
     XCTAssertEqual(C.Before.nonKeyDarkSaturationPicture, 1.085)
   }
 
-  func testOldColourLiveChainIsTheChainBefore() {
+  func testOldColorLiveChainIsTheChainBefore() {
     XCTAssertEqual(MaxGlassRecipe.afterCurves(dark: false, key: true, .before), [[1, 0, 0, 0.065], [0, 1, 0, 0.065], [0, 0, 1, 0.065]])
     XCTAssertNil(MaxGlassRecipe.afterCurves(dark: true, key: true, .before))
     XCTAssertNil(MaxGlassRecipe.afterCurves(dark: false, key: false, .before))
@@ -107,11 +107,11 @@ final class MaxGlassKeyLookTests: XCTestCase {
     XCTAssertEqual(C.channel(dark: true, key: false).matrix, C.Run4.darkNonKey.matrix)
   }
 
-  func testSaturationKeepsGreysAndScalesColour() {
+  func testSaturationKeepsGraysAndScalesColor() {
     let m = C.saturationMatrix(1.075)
     for row in m { XCTAssertEqual(row[0] + row[1] + row[2], 1, accuracy: 1e-12); XCTAssertEqual(row[3], 0) }
-    let grey = SIMD3<Double>(repeating: 0.4)
-    XCTAssertEqual(simd_distance(C.affine(grey, m), grey), 0, accuracy: 1e-12)
+    let gray = SIMD3<Double>(repeating: 0.4)
+    XCTAssertEqual(simd_distance(C.affine(gray, m), gray), 0, accuracy: 1e-12)
     let c = SIMD3<Double>(0.5, 0.3, 0.2)
     XCTAssertEqual(chroma(C.affine(c, m)), 1.075 * chroma(c), accuracy: 1e-12)
     XCTAssertEqual(C.saturationMatrix(1), [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]])
@@ -136,9 +136,9 @@ final class MaxGlassKeyLookTests: XCTestCase {
     XCTAssertNotEqual(C.cube(size: size, dark: false, key: true, .run4), C.cube(size: size, dark: false, key: true, .before))
   }
 
-  // MARK: The color sets (⌃⌥⌘C, `--dew-glass-colour=`)
+  // MARK: The color sets (⌃⌥⌘C, `--dew-glass-color=`)
 
-  func testColourSetParsing() {
+  func testColorSetParsing() {
     XCTAssertEqual(C.Constants.parse("c3"), .run4Spatial)
     XCTAssertEqual(C.Constants.parse(" C3 "), .run4Spatial)
     XCTAssertEqual(C.Constants.parse("c2"), .run4)
@@ -152,18 +152,18 @@ final class MaxGlassKeyLookTests: XCTestCase {
     XCTAssertEqual(C.Constants.launch(asked: "c2", tests: []), .run4)
     XCTAssertEqual(C.Constants.launch(asked: "c1", tests: []), .run4Exact)
     XCTAssertEqual(C.Constants.launch(asked: "old", tests: []), .before)
-    XCTAssertEqual(C.Constants.launch(asked: nil, tests: ["oldcolour"]), .before)   // --dew-glass-test=oldcolour = old
-    XCTAssertEqual(C.Constants.launch(asked: "c2", tests: ["oldcolour"]), .run4)    // the color argument wins
-    XCTAssertEqual(C.Constants.launch(asked: "c3", tests: ["oldcolour"]), .run4Spatial)
+    XCTAssertEqual(C.Constants.launch(asked: nil, tests: ["oldcolor"]), .before)   // --dew-glass-test=oldcolor = old
+    XCTAssertEqual(C.Constants.launch(asked: "c2", tests: ["oldcolor"]), .run4)    // the color argument wins
+    XCTAssertEqual(C.Constants.launch(asked: "c3", tests: ["oldcolor"]), .run4Spatial)
     XCTAssertEqual(C.Constants.launch(asked: "nonsense", tests: []), .run4Spatial)
-    XCTAssertEqual(C.Constants.launch(asked: "nonsense", tests: ["oldcolour", "closetrace"]), .before)
+    XCTAssertEqual(C.Constants.launch(asked: "nonsense", tests: ["oldcolor", "closetrace"]), .before)
     // --dew-glass-test=spatial (live glass's trial backdrop) doesn't pick a set: c3 stays the default, c2 still asked.
     XCTAssertEqual(C.Constants.launch(asked: nil, tests: ["spatial"]), .run4Spatial)
     XCTAssertEqual(C.Constants.launch(asked: "c2", tests: ["spatial"]), .run4)
     XCTAssertEqual(C.launchConstants, .run4Spatial)   // unit tests run with neither argument
   }
 
-  func testColourSetCycle() {
+  func testColorSetCycle() {
     XCTAssertEqual(C.Constants.run4Spatial.next, .run4)
     XCTAssertEqual(C.Constants.run4.next, .run4Exact)
     XCTAssertEqual(C.Constants.run4Exact.next, .before)
@@ -175,13 +175,13 @@ final class MaxGlassKeyLookTests: XCTestCase {
     XCTAssertEqual(Set(C.Constants.allCases.map(\.title)).count, C.Constants.allCases.count, "each set's toast names it")
   }
 
-  @MainActor func testColourToastSaysC3IsC2OutsideTheDesktopPicture() {
-    for set in C.Constants.allCases { XCTAssertEqual(MaxGlassColourSet.title(set, shows: "wallpaper"), set.title) }
+  @MainActor func testColorToastSaysC3IsC2OutsideTheDesktopPicture() {
+    for set in C.Constants.allCases { XCTAssertEqual(MaxGlassColorSet.title(set, shows: "wallpaper"), set.title) }
     // Another style, or the desktop picture's style where the window's desktop can't be drawn (live glass) or Reduce
     // Transparency is on (solid): what the window shows decides.
     for shows in ["live", "apple", "plain", "solid"] {
-      XCTAssertNotEqual(MaxGlassColourSet.title(.run4Spatial, shows: shows), C.Constants.run4Spatial.title, "says it draws as c2 here")
-      for set in [C.Constants.run4, .run4Exact, .before] { XCTAssertEqual(MaxGlassColourSet.title(set, shows: shows), set.title) }
+      XCTAssertNotEqual(MaxGlassColorSet.title(.run4Spatial, shows: shows), C.Constants.run4Spatial.title, "says it draws as c2 here")
+      for set in [C.Constants.run4, .run4Exact, .before] { XCTAssertEqual(MaxGlassColorSet.title(set, shows: shows), set.title) }
     }
   }
 
@@ -220,14 +220,14 @@ final class MaxGlassKeyLookTests: XCTestCase {
       }
     }
     XCTAssertEqual(C.map([0.9, 0.2, 0.1], dark: false, key: true, .before), beforeMap([0.9, 0.2, 0.1], dark: false, key: true))
-    // c2, c1 and old draw three different key looks (c3's per-colour maps are c2's).
+    // c2, c1 and old draw three different key looks (c3's per-color maps are c2's).
     for dark in [false, true] {
       let looks = [C.Constants.run4, .run4Exact, .before].map { C.cube(size: 3, dark: dark, key: true, $0) }
       XCTAssertEqual(Set(looks).count, 3, "dark \(dark)")
     }
   }
 
-  /// c3 = c2 + the desktop picture's two blurs: live glass (every look) and the per-colour maps are c2's exactly, so
+  /// c3 = c2 + the desktop picture's two blurs: live glass (every look) and the per-color maps are c2's exactly, so
   /// its pixels can't change; only the desktop picture's key look takes `MaxGlassSpatial.picture`.
   func testC3IsC2PlusTheDesktopPicturesTwoBlurs() {
     XCTAssertEqual(C.Constants.allCases.map(\.maps), [.run4, .run4, .run4Exact, .before])

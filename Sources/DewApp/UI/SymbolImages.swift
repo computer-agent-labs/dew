@@ -12,12 +12,12 @@ enum SymbolImages {
     let scale: CGFloat
     /// The ink's alpha, which `image`'s alpha carries on top of the glyph's coverage.
     var inkAlpha: CGFloat = 1
-    /// A full-colour picture, not a glyph to tint: Dew Agent's mark (`DewMark.drawsMark`). Shown as it is, never as a mask.
+    /// A full-color picture, not a glyph to tint: Dew Agent's mark (`DewMark.drawsMark`). Shown as it is, never as a mask.
     var isPicture = false
 
     /// Where the symbol's frame goes when it's centered in `container` (points, y down), on a pixel at `scale`: a bitmap
     /// started on a half point is resampled over two pixels at 1x, soft.
-    func origin(centredIn container: CGRect, scale: CGFloat) -> CGPoint {
+    func origin(centeredIn container: CGRect, scale: CGFloat) -> CGPoint {
       CGPoint(x: Pixel.round(container.midX - size.width / 2, scale: scale), y: Pixel.round(container.midY - size.height / 2, scale: scale))
     }
 
@@ -296,7 +296,7 @@ enum SymbolImages {
     if name == Self.extensionsPuzzleSymbol {
       return renderExtensionsPuzzle(pointSize: pointSize, color: resolved, appearance: appearance, scale: scale)
     }
-    // Monochrome: one color over the whole glyph, its cut-outs left clear (a one-colour palette painted every layer:
+    // Monochrome: one color over the whole glyph, its cut-outs left clear (a one-color palette painted every layer:
     // `questionmark.circle.fill` came out a plain disc with no "?").
     guard let symbol = symbolImage(name, pointSize: pointSize, weight: weight) else { return nil }
     symbol.isTemplate = true
@@ -402,7 +402,7 @@ enum ViewAnchors {
   /// stay (a view can carry two), and so do ids from the same place in the same run-loop turn (a loop giving one view
   /// several ids).
   ///
-  /// An id Help's guides may point at (`UIAnchors.catalogue`): tagged under one, the view is tagged in every build, as
+  /// An id Help's guides may point at (`UIAnchors.catalog`): tagged under one, the view is tagged in every build, as
   /// `anchor` does.
   ///
   /// A setup button keeps the id in every build as its `focusKey`: a list made again gives the focus to the new view
@@ -414,8 +414,8 @@ enum ViewAnchors {
   }
 
   /// The catalog's ids and its patterns' fixed parts, read once.
-  private static let catalogued: (ids: Set<String>, prefixes: [String]) = {
-    let entries = UIAnchors.catalogue
+  private static let cataloged: (ids: Set<String>, prefixes: [String]) = {
+    let entries = UIAnchors.catalog
     return (Set(entries.filter { !$0.isPattern }.map(\.id)), entries.filter(\.isPattern).map(\.prefix))
   }()
 
@@ -438,10 +438,10 @@ enum ViewAnchors {
 
   /// `id` is one Help's guides may point at (`UIAnchors.Entry.matches`).
   static func isAnchor(_ id: String) -> Bool {
-    catalogued.ids.contains(id) || catalogued.prefixes.contains { id.hasPrefix($0) && id.count > $0.count }
+    cataloged.ids.contains(id) || cataloged.prefixes.contains { id.hasPrefix($0) && id.count > $0.count }
   }
 
-  /// Tags `view` under `id` in every build (`.uiAnchor`: what Help's guides may point at, `UIAnchors.catalogue`); none with
+  /// Tags `view` under `id` in every build (`.uiAnchor`: what Help's guides may point at, `UIAnchors.catalog`); none with
   /// `--ui-anchors=off`. Ids, reuse and places as `tag`'s.
   static func anchor(_ view: NSView, _ id: String, fileID: StaticString = #fileID, line: UInt = #line) {
     guard UIAnchors.enabled else { return }

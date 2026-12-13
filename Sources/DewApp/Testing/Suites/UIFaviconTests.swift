@@ -69,7 +69,7 @@ extension UISuites {
       ctx.expectEqual(status, 403, "the icon can't be fetched without the page's cookie")
       let entry = FaviconLoader.shared.entry(for: icon)
       try await ctx.waitUntil("its icon, from the disk cache", timeout: 3) { entry.image != nil }
-      let iconPixel = entry.image.flatMap(Self.centrePixel)
+      let iconPixel = entry.image.flatMap(Self.centerPixel)
       ctx.expect(iconPixel?.close(to: .init(hex: "16a34a"), tolerance: 24) == true, "the page's own icon", "\(String(describing: iconPixel))")
 
       // The favorite that draws its icon (a data: URL): its tile shows it at once, without loading the favorite.
@@ -94,7 +94,7 @@ extension UISuites {
   }
 
   /// The color at the center of an icon.
-  @MainActor private static func centrePixel(_ image: NSImage) -> E2ECapture.Pixel? {
+  @MainActor private static func centerPixel(_ image: NSImage) -> E2ECapture.Pixel? {
     guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
     return E2ECapture.pixel(cgImage, atTopLeftPoint: CGPoint(x: cgImage.width / 2, y: cgImage.height / 2), scale: 1)
   }

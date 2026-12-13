@@ -132,7 +132,7 @@ extension PromptCard {
       let w = bounds.width
       answer.frame = CGRect(x: 0, y: 0, width: max(0, w - 32), height: bounds.height)
       arrow.frame = CGRect(x: w - 32, y: 0, width: 32, height: bounds.height)
-      answer.titleCentre = stacked ? max((w - 32) / 2, min(w / 2, w - 32 - 32 - answer.titleWidth / 2)) : nil
+      answer.titleCenter = stacked ? max((w - 32) / 2, min(w / 2, w - 32 - 32 - answer.titleWidth / 2)) : nil
       line.frame = CGRect(x: w - 32, y: 8, width: 1, height: max(0, bounds.height - 16))
       // White on the main button's fill; the label's color, faint, on a quiet one, where white vanishes.
       line.backgroundColor = spec.role == .mainAction ? NSColor.white.withAlphaComponent(0.45).cgColor
@@ -186,7 +186,7 @@ extension PromptCard {
       private var pressed = false
       var held = false { didSet { if held != oldValue { needsLayout = true; changed?() } } }
       /// Where its title's middle goes, from its leading edge (nil: its own middle).
-      var titleCentre: CGFloat? { didSet { if titleCentre != oldValue { needsLayout = true } } }
+      var titleCenter: CGFloat? { didSet { if titleCenter != oldValue { needsLayout = true } } }
       /// Pressed or held open: its raised key goes flat.
       var isDown: Bool { pressed || held }
       /// Its press or hold changed (the raised key follows).
@@ -261,8 +261,8 @@ extension PromptCard {
         label.textColor = ink
         let s = label.intrinsicContentSize
         let room = bounds.width - 2 * inset
-        let centre = titleCentre ?? bounds.width / 2
-        label.frame = CGRect(x: max(inset, centre - (s.width - 4) / 2) - 2, y: (bounds.height - s.height) / 2,
+        let center = titleCenter ?? bounds.width / 2
+        label.frame = CGRect(x: max(inset, center - (s.width - 4) / 2) - 2, y: (bounds.height - s.height) / 2,
                              width: min(s.width, room + 4), height: s.height)
         if let symbol, let g = SymbolImages.image(symbol, pointSize: 11, weight: .bold, color: ink, appearance: appearance,
                                                  scale: window?.backingScaleFactor ?? 2) {

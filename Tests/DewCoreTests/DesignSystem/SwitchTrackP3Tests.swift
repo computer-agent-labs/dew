@@ -46,7 +46,7 @@ final class SwitchTrackP3Tests: XCTestCase {
     return (c.prefix(3).map { Int(($0 * 255).rounded()) }, c[3])
   }
 
-  func testAClippedAccentGetsItsP3ColourBackAtEachFillsAlpha() throws {
+  func testAClippedAccentGetsItsP3ColorBackAtEachFillsAlpha() throws {
     for (dark, want) in [(false, [247, 92, 0]), (true, [255, 153, 87])] {
       let t = try track(mandarin, dark: dark)
       let shade = t.shade.backgroundColor, knob = t.knob.backgroundColor

@@ -6,7 +6,7 @@ import DewCore
 
 /// Magic theme: the palette follows the displayed page's sampled top color as soon as the engine reports
 /// it. The sample is taken after the page shows, so a page without `<meta name="theme-color">` must not have to wait
-/// for a tab switch or a theme-colour change.
+/// for a tab switch or a theme-color change.
 extension UISuites {
   func addMagicPaletteTests(_ s: E2ESuite) {
     s.test("magic: the palette takes a page's sampled top color without a tab switch",

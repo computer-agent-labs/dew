@@ -815,7 +815,7 @@ final class PreviewWindow: NSView {
     let window = spec.shownWindowSize
     let height = ShellGeometry.stripHeight
     let g = d.group("strip", in: base.content, frame: CGRect(x: 0, y: edge == .top ? 0 : window.height - height, width: window.width, height: height))
-    func centred(_ h: CGFloat) -> CGFloat { ((height - h) / 2).rounded() }
+    func centered(_ h: CGFloat) -> CGFloat { ((height - h) / 2).rounded() }
     let spacing: CGFloat = 6
     let radius = Metrics.tabRowCornerRadius
     // After the stoplights (at the top), else on the cards' edge.
@@ -825,7 +825,7 @@ final class PreviewWindow: NSView {
     let name = d.text(spec.title, size: 13, weight: .semibold, color: t.text)
     let chevron = d.symbol("chevron.down", size: 9, weight: .bold, color: t.icon)
     let chipWidth = StripWorkspaceChip.tileInset + 22 + 6 + (name?.size.width ?? 0) + 6 + (chevron?.size.width ?? 0) + StripWorkspaceChip.chevronInset
-    let chipFrame = CGRect(x: x, y: centred(30), width: chipWidth, height: 30)
+    let chipFrame = CGRect(x: x, y: centered(30), width: chipWidth, height: 30)
     let chip = d.group("strip.chip", in: g, frame: chipFrame)
     let chipLocal = CGRect(origin: .zero, size: chipFrame.size)
     d.shape("strip.chip.fill", in: chip, frame: chipLocal, path: Shapes.continuous(chipLocal, radius: radius), fill: PreviewFavoriteEmboss.fill(dark: t.dark))
@@ -844,7 +844,7 @@ final class PreviewWindow: NSView {
     if !favorites.isEmpty {
       let pad: CGFloat = 4, gap: CGFloat = 6, place = StripFavoriteTile.wellSize
       let count = CGFloat(favorites.count)
-      let well = CGRect(x: x, y: centred(place.height + 2 * pad), width: 2 * pad + count * place.width + (count - 1) * gap,
+      let well = CGRect(x: x, y: centered(place.height + 2 * pad), width: 2 * pad + count * place.width + (count - 1) * gap,
                         height: place.height + 2 * pad)
       PreviewCarvedCard.draw("strip.well", in: g, frame: well, fill: t.folderCard, cornerRadius: radius, d: d)
       for (i, icon) in favorites.enumerated() {
@@ -882,19 +882,19 @@ final class PreviewWindow: NSView {
     }
     for (i, icon) in pinned.enumerated() {
       let at = advance(36)
-      PreviewFavicon.draw("strip.pinned.\(i)", icon, in: g, origin: CGPoint(x: at + (36 - Metrics.faviconSize) / 2, y: centred(Metrics.faviconSize)), d: d)
+      PreviewFavicon.draw("strip.pinned.\(i)", icon, in: g, origin: CGPoint(x: at + (36 - Metrics.faviconSize) / 2, y: centered(Metrics.faviconSize)), d: d)
     }
     if !pinned.isEmpty {
       // The Pinned section's line: a 1 × 18 rule (primary 12 %) in its 9 pt place.
       let at = advance(9)
-      let rule = d.group("strip.pinnedRule", in: g, frame: CGRect(x: at + 4, y: centred(18), width: 1, height: 18))
+      let rule = d.group("strip.pinnedRule", in: g, frame: CGRect(x: at + 4, y: centered(18), width: 1, height: 18))
       d.layers.color(rule, "backgroundColor", d.cg(t.text.withAlphaComponent(t.text.alphaComponent * 0.12)))
     }
     for (i, pill) in pills.enumerated() {
       let w = pill.shown ? shownWidth : even
       // Past the room the row scrolls in the app: the picture shows what fits.
       guard x + (first ? 0 : 4) + w <= pillsEnd else { break }
-      let frame = CGRect(x: advance(w), y: centred(30), width: w, height: 30)
+      let frame = CGRect(x: advance(w), y: centered(30), width: w, height: 30)
       stripPill("strip.pill.\(i)", pill, frame: frame, in: g, d, t)
     }
     let used = x - pillsX

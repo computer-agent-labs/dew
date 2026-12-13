@@ -377,7 +377,7 @@ extension UISuites {
         try await ctx.waitUntil("the row is pouring out", timeout: 3) { row.isVisible }
         await E2EInput.hover(to: rig.away, in: w)
         var held: [(Double, NSRect, CGPath?)] = []
-        var colours: [Double: [Double]] = [:]
+        var colors: [Double: [Double]] = [:]
         for t in times {
           view.dripHeldAt = t
           await ctx.sleep(0.5)
@@ -385,7 +385,7 @@ extension UISuites {
           let path = shape(at: t)
           if path == nil { ctx.log("pour \(t): no drip source (the whole rect is sampled)") }
           held.append((t, rect, path))
-          colours[t] = try median(rect, path: path)
+          colors[t] = try median(rect, path: path)
           self.keepWindow(ctx, w, name: "glass-pour-pour-\(look)-\(Int(t * 100))")
           self.keepCrop(ctx, w, rect, name: "glass-pour-row-\(look)-pour-\(Int(t * 100))")
         }
@@ -398,7 +398,7 @@ extension UISuites {
         // The rest look over the same pixels each held frame covered (its shape is the whole row).
         for (t, rect, path) in held {
           let rest = try median(rect, path: path)
-          let pour = colours[t] ?? []
+          let pour = colors[t] ?? []
           let g = gap(pour, rest)
           let line = String(format: "pour %.2f s, %@: inside the shape %@, at rest %@, gap %.0f (tolerance %.0f)", t, scheme.title,
                             text(pour), text(rest), g, tolerance)
@@ -449,15 +449,15 @@ extension UISuites {
           await E2EInput.hover(to: rig.away, in: w)
           await ctx.sleep(0.6)
           let r = try Self.rowRect(rig)
-          let rowColour = try median(r.insetBy(dx: 4, dy: 4), path: nil)
-          let frameColour = try median(NSRect(x: 1, y: r.minY, width: max(2, r.minX - 14), height: r.height), path: nil)
+          let rowColor = try median(r.insetBy(dx: 4, dy: 4), path: nil)
+          let frameColor = try median(NSRect(x: 1, y: r.minY, width: max(2, r.minX - 14), height: r.height), path: nil)
           self.keepWindow(ctx, w, name: "glass-pour-c2-picture-hidden-\(look)")
           self.keepCrop(ctx, w, r, name: "glass-pour-row-\(look)-c2")
           try await Self.closeRow(rig)
           wall.isHidden = false
           await ctx.sleep(0.4)
           let line = String(format: "picture view hidden, %@: row %@, frame beside it %@, gap %.0f", scheme.title,
-                            text(rowColour), text(frameColour), gap(rowColour, frameColour))
+                            text(rowColor), text(frameColor), gap(rowColor, frameColor))
           ctx.log(line)
           lines.append(line)
         } else {

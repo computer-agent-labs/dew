@@ -675,7 +675,7 @@ final class AutofillSuites: E2ESuiteProvider {
             await ctx.sleep(0.02)
           }
           ctx.expectEqual(both, 0, "never the copy and the live glyph at once (\(samples) looks)")
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           let bob = await filled("e2e-bob")
           ctx.expect(bob, "bob's login filled")
           ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
@@ -699,7 +699,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let wait = try ctx.unwrap(touchID.current, "the wait")
           passwords.controller.hide(tabID: tab)
           try await ctx.waitUntil("the wait ended", timeout: 3) { !wait.isWaiting }
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           await ctx.sleep(0.5)
           let empty = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
           ctx.expectEqual(empty.string, "", "a touch after Esc fills nothing")
@@ -717,7 +717,7 @@ final class AutofillSuites: E2ESuiteProvider {
           ctx.expectEqual(unfilled.string, "", "nothing filled before the touch")
           await ctx.sleep(0.4)
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "fill-card-login", always: true)
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           let ann = await filled("e2e-ann")
           ctx.expect(ann, "ann's login filled")
           ctx.expectEqual(touchID.sheetReasons.count, sheets, "no macOS prompt")
@@ -745,7 +745,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let wait = try ctx.unwrap(touchID.current, "the card's wait")
           app.cards.topList.dismiss()
           try await ctx.waitUntil("the card and its wait went", timeout: 5) { app.cards.top == nil && !wait.isWaiting }
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           await ctx.sleep(0.6)
           let empty = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
           ctx.expectEqual(empty.string, "", "nothing filled")
@@ -768,7 +768,7 @@ final class AutofillSuites: E2ESuiteProvider {
           _ = try await ctx.js(browser, "(document.getElementById('p').dispatchEvent(new FocusEvent('focusin', {bubbles: true})), true)")
           try await ctx.waitUntil("the list opens again, no click", timeout: 5) { passwords.controller.suggestions[tab]?.visible == true }
           try await waiting(row: 0, after: again)
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           let ann = await filled("e2e-ann")
           ctx.expect(ann, "ann's login filled from the list opened again")
         }
@@ -781,7 +781,7 @@ final class AutofillSuites: E2ESuiteProvider {
           browser.reload(ignoringCache: false)
           try await ctx.waitUntil("the card goes with its page", timeout: 5) { !fillCardShows() }
           try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           await ctx.sleep(0.6)
           let empty = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
           ctx.expectEqual(empty.string, "", "nothing filled on the new page")
@@ -823,7 +823,7 @@ final class AutofillSuites: E2ESuiteProvider {
             passwords.controller.suggestions[tab]?.visible == true && passwords.controller.suggestions[tab]?.field == .username
           }
           try await waiting(row: 0, after: started)
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           let ann = await filled("e2e-ann")
           ctx.expect(ann, "the person's field: a touch fills")
         }
@@ -863,7 +863,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let again = touchID.started
           passwords.controller.highlight(tabID: tab, index: 0)
           try await waiting(row: 0, after: again)
-          touchID.touch(recognised: false)
+          touchID.touch(recognized: false)
           try await ctx.waitUntil("⏎ back: no glyph", timeout: 3) { ListTouchIDProbe.glyphRow(in: w) == nil }
           passwords.controller.highlight(tabID: tab, index: 1)
           await ctx.sleep(0.9)
@@ -916,7 +916,7 @@ final class AutofillSuites: E2ESuiteProvider {
           try ListTouchIDProbe.checkFits(ctx, in: w)
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "list-touchid-card-after", always: true)
           let sheets = touchID.sheetReasons.count
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           let done = try await ctx.waitForJS(page, """
             (function () { var v = function (id) { return document.getElementById(id).value; };
               return v('num') === '4242424242424242' && v('holder') === 'Jane Appleseed' && v('cvc') === ''; })()
@@ -940,7 +940,7 @@ final class AutofillSuites: E2ESuiteProvider {
           try await cardWaits(after: picked)
           await ctx.sleep(0.4)
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "fill-card-card", always: true)
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           let refilled = try await ctx.waitForJS(page, "document.getElementById('num').value === '4242424242424242'", timeout: 10)
           ctx.expect(refilled.truthy, "the card filled from Dew's card")
           ctx.expectEqual(touchID.sheetReasons.count, sheets, "still no macOS prompt")
@@ -1115,7 +1115,7 @@ final class AutofillSuites: E2ESuiteProvider {
           ctx.expect(wait.isWaiting, "still waiting")
           let sheets = touchID.sheetReasons.count
           touchID.wrongFinger()
-          touchID.touch(recognised: false)
+          touchID.touch(recognized: false)
           await ctx.sleep(0.15)
           ctx.expect(wait.view.window != nil && shakes(wait.liveLayer), "the glyph stays through its shake")
           // Then the strip is one "Use Password" row, no glyph; nothing opens until the person picks it (⏎).
@@ -1232,7 +1232,7 @@ final class AutofillSuites: E2ESuiteProvider {
           ctx.expectEqual(ask.title, "Fill your login on \(host)", "the fill card")
           let unfilled = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
           ctx.expectEqual(unfilled.string, "", "nothing filled before the touch")
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           let ann = await filled("e2e-ann")
           ctx.expect(ann, "ann's login filled")
           ctx.expectEqual(touchID.sheetReasons.count, sheets, "no macOS prompt")
@@ -1248,7 +1248,7 @@ final class AutofillSuites: E2ESuiteProvider {
           ctx.expectEqual(copied(), nil, "nothing on the clipboard yet")
           await ctx.sleep(0.4)
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "copy-card-password", always: true)
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           try await ctx.waitUntil("the password copied", timeout: 5) { copied() == "e2e-pass-ann" }
           let types = NSPasteboard.general.types ?? []
           ctx.expect(types.contains(.init("org.nspasteboard.ConcealedType")), "concealed", types.map(\.rawValue).joined(separator: ", "))
@@ -1264,7 +1264,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let wait = try ctx.unwrap(touchID.current, "the card's wait")
           app.cards.topList.dismiss()
           try await ctx.waitUntil("the card and its wait went", timeout: 5) { app.cards.top == nil && !wait.isWaiting }
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           await ctx.sleep(0.6)
           ctx.expectEqual(copied(), nil, "nothing copied")
           ctx.expectEqual(touchID.sheetReasons.count, sheets, "no prompt")
@@ -1275,7 +1275,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let sheets = touchID.sheetReasons.count, started = touchID.started
           try await pickTop(.viewCredentials(host: "", username: nil, action: .copy))
           _ = try await cardWaits(after: started)
-          touchID.touch(recognised: false)
+          touchID.touch(recognized: false)
           try await ctx.waitUntil("the Use Password row", timeout: 5) { ScriptedTouchIDAuthenticator.showsPasswordRow(in: w) }
           let other = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
           ctx.onCleanup { await d.e2eCloseTab(id: other) }
@@ -1343,7 +1343,7 @@ final class AutofillSuites: E2ESuiteProvider {
           ctx.expectEqual(copied(), nil, "nothing on the clipboard yet")
           await ctx.sleep(0.4)
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "copy-card-number", always: true)
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           try await ctx.waitUntil("the number copied", timeout: 5) { copied() == "4242424242424242" }
           try await ctx.waitUntil("the card goes", timeout: 5) { app.cards.top == nil }
 
@@ -1357,7 +1357,7 @@ final class AutofillSuites: E2ESuiteProvider {
           try await pickTop(.viewCardCredentials(action: .fillPrimary))
           let fill = try await cardWaits(after: started)
           ctx.expectEqual(fill.title, "Fill your card", "the fill card")
-          touchID.touch(recognised: true)
+          touchID.touch(recognized: true)
           let done = try await ctx.waitForJS(page, "document.getElementById('num').value === '4242424242424242'", timeout: 10)
           ctx.expect(done.truthy, "the card filled from Dew's card")
           ctx.expectEqual(touchID.sheetReasons.count, sheets, "no macOS prompt")

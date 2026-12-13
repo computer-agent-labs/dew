@@ -3,7 +3,7 @@ import AppKit
 extension AgentErrorCard.Readout {
   /// The page area's colors the card is drawn in (`ErrorPageView`'s / `ErrorPage`'s): the palette's background
   /// and the main button's accent.
-  public struct Colours {
+  public struct Colors {
     public var background: NSColor
     public var accent: NSColor
     public init(background: NSColor, accent: NSColor) { self.background = background; self.accent = accent }
@@ -14,13 +14,13 @@ extension AgentErrorCard.Readout {
   /// others quiet: a certificate warning's Continue anyway, Open in Chromium…), drawn here rather than captured, so
   /// it's the same for a page in no window and on both engines. `size` in points; text colors as `appearance` gives
   /// them.
-  public func picture(size: CGSize, scale: CGFloat = 2, appearance: NSAppearance, colours: Colours) -> CGImage? {
+  public func picture(size: CGSize, scale: CGFloat = 2, appearance: NSAppearance, colors: Colors) -> CGImage? {
     var image: CGImage?
-    appearance.performAsCurrentDrawingAppearance { image = draw(size: size, scale: scale, colours: colours) }
+    appearance.performAsCurrentDrawingAppearance { image = draw(size: size, scale: scale, colors: colors) }
     return image
   }
 
-  private func draw(size: CGSize, scale: CGFloat, colours: Colours) -> CGImage? {
+  private func draw(size: CGSize, scale: CGFloat, colors: Colors) -> CGImage? {
     let width = max(Int((size.width * scale).rounded()), 1), height = max(Int((size.height * scale).rounded()), 1)
     guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
@@ -30,16 +30,16 @@ extension AgentErrorCard.Readout {
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
     defer { NSGraphicsContext.current = previous }
 
-    let background = colours.background
+    let background = colors.background
     let primary = NSColor.labelColor
     let secondary = NSColor.secondaryLabelColor
     background.setFill()
     CGRect(origin: .zero, size: size).fill()
 
-    let centred = NSMutableParagraphStyle()
-    centred.alignment = .center
-    func attributed(_ text: String, _ font: NSFont, _ colour: NSColor) -> NSAttributedString {
-      NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: colour, .paragraphStyle: centred])
+    let centered = NSMutableParagraphStyle()
+    centered.alignment = .center
+    func attributed(_ text: String, _ font: NSFont, _ color: NSColor) -> NSAttributedString {
+      NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: centered])
     }
     let column = min(600, max(size.width - 48, 1))
     func measured(_ text: NSAttributedString) -> CGFloat {
@@ -76,7 +76,7 @@ extension AgentErrorCard.Readout {
       let labelSize = label.size()
       let frame = CGRect(x: (size.width - buttonWidth) / 2, y: top - buttonHeight, width: buttonWidth, height: buttonHeight)
       // Its own button in the accent; the others quiet, on a shade of the background (`.cancelOn(background)`).
-      (index == 0 ? colours.accent : background.blended(withFraction: 0.06, of: .labelColor) ?? background).setFill()
+      (index == 0 ? colors.accent : background.blended(withFraction: 0.06, of: .labelColor) ?? background).setFill()
       NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6).fill()
       label.draw(at: CGPoint(x: frame.midX - labelSize.width / 2, y: frame.midY - labelSize.height / 2))
       top -= buttonHeight + 10

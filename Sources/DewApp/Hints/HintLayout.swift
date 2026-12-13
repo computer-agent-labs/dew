@@ -263,7 +263,7 @@ enum HintCardLayout {
   }
 
   /// The walkthrough's last card: in the middle of the page (its payoff), inside `b`.
-  static func centred(body: CGSize, bounds b: CGRect, page: CGRect) -> HintPlacement {
+  static func centered(body: CGSize, bounds b: CGRect, page: CGRect) -> HintPlacement {
     let area = page.width >= body.width && page.height >= body.height ? page : b
     let x = max(min(area.midX - body.width / 2, b.maxX - body.width), b.minX)
     let y = max(min(area.midY - body.height / 2, b.maxY - body.height), b.minY)
@@ -297,7 +297,7 @@ enum HintCardLayout {
     return HintPlacement(card: CGRect(x: x, y: y, width: body.width, height: body.height))
   }
 
-  static func centredLow(body: CGSize, bounds b: CGRect, page: CGRect) -> HintPlacement {
+  static func centeredLow(body: CGSize, bounds b: CGRect, page: CGRect) -> HintPlacement {
     let area = page.width >= body.width ? page : b
     let x = max(min(area.midX - body.width / 2, b.maxX - body.width), b.minX)
     let y = max(min(area.maxY - 56 - body.height, b.maxY - body.height), b.minY)

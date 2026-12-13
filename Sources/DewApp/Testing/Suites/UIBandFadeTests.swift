@@ -51,7 +51,7 @@ extension UISuites {
         ShellPerfCounters.enabled = false
         ShellPerfCounters.reset()
       }
-      var colours: [RGBA] = [try ctx.unwrap(shown(), "the page's first sampled top")]
+      var colors: [RGBA] = [try ctx.unwrap(shown(), "the page's first sampled top")]
       for hex in small + [big] {
         let before = tab.liveState.toolbarAppearance
         _ = try await ctx.js(b, "setTop('\(hex)')")
@@ -59,12 +59,12 @@ extension UISuites {
           tab.liveState.toolbarAppearance != before && shown() != nil
         }
         await ctx.sleep(0.4)   // past a fade (0.2 s), and a resample of the same color if one comes
-        colours.append(try ctx.unwrap(shown(), "the page's sampled top after \(hex)"))
+        colors.append(try ctx.unwrap(shown(), "the page's sampled top after \(hex)"))
       }
       let steps = ShellPerfCounters.bandSteps[id] ?? [:]
       ShellPerfCounters.enabled = false
       let fades = steps[.fade] ?? 0, snaps = steps[.snap] ?? 0, skips = steps[.skip] ?? 0
-      let measured = zip(colours, colours.dropFirst()).map { distance($0, $1) }
+      let measured = zip(colors, colors.dropFirst()).map { distance($0, $1) }
       ctx.log("band steps: \(fades) crossfade(s), \(snaps) at once, \(skips) left as drawn; measured ΔE76 "
               + measured.map { String(format: "%.2f", $0) }.joined(separator: ", "))
 
@@ -72,7 +72,7 @@ extension UISuites {
       try ctx.require(measured.dropLast().allSatisfy { $0 <= ToolbarBandFade.fadeDistance && $0 >= ToolbarBandFade.skipDistance },
                       "each small step measured between ΔE76 \(ToolbarBandFade.skipDistance) and \(ToolbarBandFade.fadeDistance)")
       try ctx.require((measured.last ?? 0) > ToolbarBandFade.fadeDistance, "the big step measured past ΔE76 2")
-      let lastSmall = colours[colours.count - 2], last = colours[colours.count - 1]
+      let lastSmall = colors[colors.count - 2], last = colors[colors.count - 1]
       try ctx.require(lastSmall.prefersLightScheme == last.prefersLightScheme
                         && ToolbarInk(backgrounds: [lastSmall], isDark: !lastSmall.prefersLightScheme).strong
                           == ToolbarInk(backgrounds: [last], isDark: !last.prefersLightScheme).strong,

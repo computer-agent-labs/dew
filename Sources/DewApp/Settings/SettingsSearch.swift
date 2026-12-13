@@ -87,7 +87,7 @@ final class SettingsSearchPage: NSView {
       empty.font = Settings.titleFont
       empty.textColor = Settings.secondaryText
       empty.alignment = .center
-      return [Settings.Group(title: nil, footer: nil, rows: [custom(Centred(empty), id: "search.empty")])]
+      return [Settings.Group(title: nil, footer: nil, rows: [custom(Centered(empty), id: "search.empty")])]
     }
     let tabs = PreferencesCategory.allCases.filter { tab in results.contains { $0.tab.isSameTab(as: tab) } }
     return tabs.map { tab in
@@ -97,7 +97,7 @@ final class SettingsSearchPage: NSView {
   }
 
   /// A label centered in its row.
-  private final class Centred: NSView {
+  private final class Centered: NSView {
     let label: NSTextField
     init(_ label: NSTextField) {
       self.label = label

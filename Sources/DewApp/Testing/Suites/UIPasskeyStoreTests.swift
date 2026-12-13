@@ -202,7 +202,7 @@ extension UISuites {
         ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
         await ctx.sleep(0.5)
         ctx.capture(w, "passkey-card-first-step-save")
-        touchID.touch(recognised: true)
+        touchID.touch(recognized: true)
         try await ctx.waitUntil("Save went to Chromium", timeout: 3) { request.actions == [.createPasskeyAccept] }
         let ok = await store(request, create: true).value
         ctx.expect(ok, "the touch is this request's yes (UV)")
@@ -217,7 +217,7 @@ extension UISuites {
       try await ctx.step("the touch answers its own request once: another page, another account and a second question get the sheet") {
         let request = try await present(save)
         try await firstStepWaits(2)
-        touchID.touch(recognised: true)
+        touchID.touch(recognized: true)
         try await ctx.waitUntil("Save went to Chromium", timeout: 3) { request.actions == [.createPasskeyAccept] }
         let otherPage = await store(request, create: true, from: BrowserID(9999)).value
         let otherAccount = await store(nil, create: true, account: "hubot@example.com").value
@@ -237,7 +237,7 @@ extension UISuites {
       try await ctx.step("a touch whose request never reaches the store approves nothing; Esc drops a touch") {
         let request = try await present(save)
         try await firstStepWaits(3)
-        touchID.touch(recognised: true)
+        touchID.touch(recognized: true)
         try await ctx.waitUntil("Save went to Chromium", timeout: 3) { request.actions == [.createPasskeyAccept] }
         clock = clock.addingTimeInterval(PasskeyPreApprovals.lifetime)
         _ = await store(request, create: true).value
@@ -247,7 +247,7 @@ extension UISuites {
 
         let canceled = try await present(save)
         try await firstStepWaits(4)
-        touchID.touch(recognised: true)
+        touchID.touch(recognized: true)
         try await ctx.waitUntil("Save went to Chromium", timeout: 3) { canceled.actions == [.createPasskeyAccept] }
         app.cards.topList.dismiss()
         try await ctx.waitUntil("the card goes and holds nothing", timeout: 5) { app.cards.top == nil && !PasskeyModal.holdsAny }
@@ -282,7 +282,7 @@ extension UISuites {
         touchID.passwordAnswer = false
         let request = try await present(save)
         try await firstStepWaits(6)
-        touchID.touch(recognised: false)
+        touchID.touch(recognized: false)
         try await ctx.waitUntil("the Use Password row", timeout: 5) { ScriptedTouchIDAuthenticator.showsPasswordRow(in: w) }
         await ctx.sleep(0.6)
         ctx.expectEqual(touchID.sheetReasons.count, 7, "nothing opens by itself")
@@ -313,7 +313,7 @@ extension UISuites {
         try await ctx.waitUntil("the card's Touch ID step", timeout: 3) { shown("modal.passkey.step.touchID") }
         let asked = store(request, create: false)
         try await ctx.waitUntil("a Touch ID wait in the card", timeout: 5) { touchID.started == 8 && touchID.current?.isWaiting == true }
-        touchID.touch(recognised: true)
+        touchID.touch(recognized: true)
         let ok = await asked.value
         ctx.expect(ok, "the touch")
         passwords.passkeyCards.answered(rpID: site, browser: browser, status: .ok)
@@ -392,7 +392,7 @@ extension UISuites {
         _ = try await storeQuestionWaits()
         await ctx.sleep(0.5)
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, "passkey-store-question-card", always: true)
-        touchID.touch(recognised: true)
+        touchID.touch(recognized: true)
         let ok = await asked.value
         ctx.expect(ok, "the touch is the sign-in's yes (UV)")
         ctx.expectEqual(touchID.sheetReasons.count, sheets, "no sheet")
@@ -661,7 +661,7 @@ extension UISuites {
         await ctx.sleep(0.5)
         ctx.expectEqual(touchID.started, 1, "one wait for the card, however Chromium updates it (no glyph made twice)")
         ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
-        touchID.touch(recognised: true)
+        touchID.touch(recognized: true)
         let r = try await ctx.waitForJS(b, "window.__result.create", timeout: 15)
         ctx.expect(r["ok"].bool == true && r["uv"].bool == true, "created, verified", r.brief())
         ctx.expectEqual(passwords.allPasskeys().count, 1, "Dew keeps it")
@@ -701,7 +701,7 @@ extension UISuites {
         try await ctx.waitUntil("Dew's card for the store's question", timeout: 10) { shown("modal.passkey.step.selectPriorityMechanism") }
         try await ctx.waitUntil("a Touch ID wait in the card", timeout: 10) { touchID.started > before && touchID.current?.isWaiting == true }
         ctx.expect(touchID.sheetReasons.count == sheets, "no sheet while the card asks", "\(touchID.sheetReasons)")
-        touchID.touch(recognised: true)
+        touchID.touch(recognized: true)
         let r = try await ctx.waitForJS(b, "window.__result.conditional", timeout: 15)
         ctx.expect(r["ok"].bool == true && r["uv"].bool == true && r["sameCredential"].bool == true && r["verified"].bool == true,
                    "signed in from the list, verified", r.brief())
@@ -723,7 +723,7 @@ extension UISuites {
           touchID.started > before && touchID.current?.isWaiting == true && ListTouchIDProbe.glyphRow(in: w) == 0
         }
         ctx.expect(app.cards.top == nil, "no card: the list asks itself")
-        touchID.touch(recognised: true)
+        touchID.touch(recognized: true)
         let r = try await ctx.waitForJS(b, "window.__result.conditional", timeout: 15)
         ctx.expect(r["ok"].bool == true && r["uv"].bool == true && r["sameCredential"].bool == true && r["verified"].bool == true,
                    "signed in from the list's touch, verified", r.brief())

@@ -93,8 +93,8 @@ extension UISuites {
       // From the top of the window down (its frame view, where the card is), the page's center is still the page: the
       // card and the blur over the content take no clicks.
       if let page, let frameView = w.contentView?.superview {
-        let centre = page.convert(NSPoint(x: page.bounds.midX, y: page.bounds.midY), to: nil)
-        let hit = frameView.hitTest(centre)
+        let center = page.convert(NSPoint(x: page.bounds.midX, y: page.bounds.midY), to: nil)
+        let hit = frameView.hitTest(center)
         ctx.expect(hit.map { $0 === page || $0.isDescendant(of: page) } ?? false,
                    "a click at the page's center reaches the page, not the overlay or its blur", hit.map { "\(type(of: $0))" } ?? "nil")
       }

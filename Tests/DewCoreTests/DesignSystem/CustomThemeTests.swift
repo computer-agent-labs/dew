@@ -48,9 +48,9 @@ final class CustomThemeTests: XCTestCase {
       XCTAssertGreaterThan(full.frameColor(dark: true).hsluv.lightness, calm.frameColor(dark: true).hsluv.lightness + 5, "hue \(hue)")
     }
     // A gray stays gray and as light as the calm band, and the new page stays calm.
-    let grey = CustomTheme(dots: [.init(hue: 40, chroma: 0)], intensity: 1).frameColor(dark: false).hsluv
-    XCTAssertLessThan(grey.saturation, 1)
-    XCTAssertGreaterThanOrEqual(grey.lightness, 85.5)
+    let gray = CustomTheme(dots: [.init(hue: 40, chroma: 0)], intensity: 1).frameColor(dark: false).hsluv
+    XCTAssertLessThan(gray.saturation, 1)
+    XCTAssertGreaterThanOrEqual(gray.lightness, 85.5)
     let page = CustomTheme(dots: [.init(hue: 40, chroma: 0.8)], intensity: 1).newPageColors(dark: false)
     XCTAssert(page.allSatisfy { $0.hsluv.lightness >= 88 }, "\(page.map(\.hex))")
   }
@@ -67,7 +67,7 @@ final class CustomThemeTests: XCTestCase {
     }
   }
 
-  func testGradientsRunRoundTheHueCircleNotThroughGrey() {
+  func testGradientsRunRoundTheHueCircleNotThroughGray() {
     // Complementary dots (the worst case for an sRGB blend): every sample keeps the dots' colorfulness.
     let theme = CustomTheme(dots: [.init(hue: 40, chroma: 0.8), .init(hue: 220, chroma: 0.8)], intensity: 0.7)
     let ends = [theme.frameColor(theme.dots[0], dark: false), theme.frameColor(theme.dots[1], dark: false)].map(\.hpluv.pastelSaturation)
@@ -92,7 +92,7 @@ final class CustomThemeTests: XCTestCase {
     XCTAssertEqual(try XCTUnwrap(CustomTheme(dots: [.init(hue: 250, chroma: 0.8)]).accent(dark: false)).hsluv.lightness, 62, accuracy: 0.5)
   }
 
-  func testCoolAndNearGreyLightFramesSitLighter() {
+  func testCoolAndNearGrayLightFramesSitLighter() {
     func light(_ hue: Double, _ chroma: Double) -> Double {
       CustomTheme(dots: [.init(hue: hue, chroma: chroma)]).frameColor(dark: false).hpluv.lightness
     }
@@ -108,7 +108,7 @@ final class CustomThemeTests: XCTestCase {
     XCTAssertEqual(dark(245, 0.15), dark(25, 0.6), accuracy: 0.3)
   }
 
-  func testTheAccentIsVividAndAGreyThemeKeepsMandarin() {
+  func testTheAccentIsVividAndAGrayThemeKeepsMandarin() {
     let theme = CustomTheme(dots: [.init(hue: 250, chroma: 0.6)])
     let accent = try! XCTUnwrap(theme.accent(dark: false))
     XCTAssertGreaterThanOrEqual(accent.hsluv.saturation, 78)
@@ -163,7 +163,7 @@ final class CustomThemeTests: XCTestCase {
     XCTAssertEqual(CustomTheme.presetPage(for: CustomTheme.quietPresets[1].theme), 2)
     XCTAssertEqual(Set(presets.map(\.name)).count, presets.count)
     XCTAssertEqual(Set(presets.map(\.theme.dots)).count, presets.count)
-    XCTAssert(CustomTheme.colourPresets.allSatisfy { !$0.theme.isGradient })
+    XCTAssert(CustomTheme.colorPresets.allSatisfy { !$0.theme.isGradient })
     XCTAssert(CustomTheme.gradientPresets.allSatisfy { $0.theme.isGradient })
   }
 

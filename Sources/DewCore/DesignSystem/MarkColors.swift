@@ -1,10 +1,10 @@
 import Foundation
 
-// An extension's marker color on the pages it controls, from the agents' palette (`AgentColour`).
+// An extension's marker color on the pages it controls, from the agents' palette (`AgentColor`).
 
-public extension AgentColour {
+public extension AgentColor {
   /// A color that stays with `key` (an extension's id): the same one at every launch, spread over the palette.
-  static func steady(for key: String) -> AgentColour {
+  static func steady(for key: String) -> AgentColor {
     // FNV-1a: Swift's own hash changes with each launch.
     var hash: UInt64 = 0xcbf2_9ce4_8422_2325
     for byte in key.utf8 {

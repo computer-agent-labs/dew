@@ -633,7 +633,7 @@ extension UISuites {
     let presence = AgentPresence.shared
     let questionID = UUID()
     let asking = Task { @MainActor in
-      await presence.ask(tabID: tab.id, message: "Sign in, then press Done", key: .agent("e2e-order"), label: "E2E Agent", colour: nil,
+      await presence.ask(tabID: tab.id, message: "Sign in, then press Done", key: .agent("e2e-order"), label: "E2E Agent", color: nil,
                          allowsReply: false, questionID: questionID, timeout: 60)
     }
     ctx.onCleanup { presence.resolve(questionID, .withdrawn); asking.cancel() }

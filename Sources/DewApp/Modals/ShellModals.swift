@@ -313,7 +313,7 @@ class ShellModalLayer: NSView {
         }
         questionBackdrop.frame = bounds
         questionBackdrop.showTone(effectiveAppearance, hole: .zero)
-        placeCentred(stub, popup: false)
+        placeCentered(stub, popup: false)
       }
     } else {
       blurs.forEach { $0.removeFromSuperview() }; blurs = []
@@ -324,12 +324,12 @@ class ShellModalLayer: NSView {
         popups.show(front: handle, sourceTabID: sourceID)
         return
       }
-      placeCentred(stub, popup: modal.isPopup)
+      placeCentered(stub, popup: modal.isPopup)
     }
   }
 
   /// A card centered in the layer (a pop-up's half the top bar lower).
-  private func placeCentred(_ card: NSView?, popup: Bool) {
+  private func placeCentered(_ card: NSView?, popup: Bool) {
     let size = card?.fittingSize ?? .zero
     card?.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(),
                          y: ((bounds.height - size.height) / 2 + (popup ? Metrics.topBarHeight / 2 : 0)).rounded(),
@@ -1167,7 +1167,7 @@ final class PeekButtons: NSView {
                                     cache: nil, offline: true, appearance: appearance, scale: scale) {
         drawn.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
-        let frame = Pixel.centred(drawn.frame.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+        let frame = Pixel.centered(drawn.frame.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
         glyph.position = CGPoint(x: frame.midX, y: frame.midY)
       } else if let image = SymbolImages.image(symbol, pointSize: 14, weight: .semibold, color: .labelColor, appearance: appearance,
                                                scale: scale) {
@@ -1175,7 +1175,7 @@ final class PeekButtons: NSView {
         glyph.bounds = CGRect(origin: .zero, size: image.size)
         // Centered with its top-left on a whole pixel (centered exactly, the glyph fell between pixels
         // and came out soft, half a pixel off).
-        let frame = Pixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+        let frame = Pixel.centered(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
         glyph.position = CGPoint(x: frame.midX, y: frame.midY)
       }
     }

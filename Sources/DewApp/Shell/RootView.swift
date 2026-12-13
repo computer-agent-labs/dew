@@ -565,7 +565,7 @@ final class RootView: NSView {
   /// The picture's view goes in once the root is in its window, on the next turn of the main loop, under everything
   /// (the stand-in desktops go over it). Made in `init`, it reached its window inside AppKit's `setContentView`, and
   /// its first refresh made the window opaque with the system's window color right there: AppKit then painted that
-  /// color over the whole shell (measured 2026-11-15: every desktop-picture capture a plain white or dark-grey
+  /// color over the whole shell (measured 2026-11-15: every desktop-picture capture a plain white or dark-gray
   /// window; `clearbg` and `seethrough` drew).
   private var maxGlassWallpaperPending = false
   private func installMaxGlassWallpaperSoon() {
@@ -727,7 +727,7 @@ final class RootView: NSView {
       if sideShowsPage { sideViews.releaseAfterCommit() }
       if sideShowsPage {
         sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, peek: peek,
-                       motion: cardComes || bySlide ? nil : motion, neighbour: sideBySide ? geo.mainCard : nil)
+                       motion: cardComes || bySlide ? nil : motion, neighbor: sideBySide ? geo.mainCard : nil)
         if cardComes { Self.fadeIn(sideCard, motion: bySlide ? nil : motion) }
         sideShadow = Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(card) : card, cornerRadius: geo.cornerRadius)
       } else {
@@ -752,7 +752,7 @@ final class RootView: NSView {
       // the resize for a run-loop turn (120 pt off the gutter, UIRightPanelClipTests' resized opening).
       if sideCard.isHidden, let open, let card = open.sideCard, let content = open.sideContent, sideCard.cardInRoot != card {
         sideCard.place(card: card, content: content, cornerRadius: open.cornerRadius, band: open.toolbarBand, peek: false,
-                       motion: nil, neighbour: nil)
+                       motion: nil, neighbor: nil)
       }
       if state.keepsSideClosed, sideViews.holdsKeptSheet {
         // Closed (or hover mode, a page dragged with it closed) on the kept cheat sheet: it stays in the window,
@@ -802,7 +802,7 @@ final class RootView: NSView {
     if shown || sideHost.landed { sideHost.showShadow(sideShadow, main: mainShadow, animation: shadowMotion) }
     step("mainCard") {
       mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
-                     peek: peek, motion: motion, neighbour: sideBySide ? geo.sideCard : nil, geometryInput: geo.input)
+                     peek: peek, motion: motion, neighbor: sideBySide ? geo.sideCard : nil, geometryInput: geo.input)
     }
     // RootView's override dims: only in the active window with the command system, over each hole, clipped to the cards'
     // radius, on the shell's motion.
@@ -917,7 +917,7 @@ final class RootView: NSView {
         // Under the not-key dim: the dim lies over the command modals, after the backdrop's blend layers (seen in the
         // reference layer tree with a popover open over the import sheet). Under the toasts in the toast layer arm,
         // since the dim is; over them in `DEW_TOASTS_IN_ROOT`, where the toasts are in the root, under the modals. Put
-        // under the toasts alone, the backdrop's colour-burn and luminosity layers blended over the dim: an inactive
+        // under the toasts alone, the backdrop's color-burn and luminosity layers blended over the dim: an inactive
         // window with a sheet up came out 2 levels darker on the page and 4-8 on the sidebar.
         addSubview(layer, positioned: .below, relativeTo: keyDim)
         modalLayer = layer

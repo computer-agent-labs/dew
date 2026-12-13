@@ -131,7 +131,7 @@ happened, not the time it was sent.
 
 ## Adding an event
 
-1. Add its function and its `baseCatalogue` line in `Sources/DewCore/Analytics/AnalyticsEvents.swift`. Values are words from
+1. Add its function and its `baseCatalog` line in `Sources/DewCore/Analytics/AnalyticsEvents.swift`. Values are words from
    a fixed list, numbers or yes/no: never text a person wrote.
 2. Add its line to the table above.
 3. Call `Analytics.capture(...)` where it happens.

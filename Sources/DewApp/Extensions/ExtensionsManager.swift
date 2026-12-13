@@ -381,15 +381,15 @@ final class ExtensionsManager: NSView {
       super.layout()
       let scale = window?.backingScaleFactor ?? 2
       // Downloads' header (`DownloadsSide.layout`): 1 pt in, the ✕ where Ask Dew's is (`SidePanelHeader.chatCloseFrame`),
-      // "+" 15 pt in at the end, both on the middle of the title's capitals (`SidePanelHeader.centreLine`).
+      // "+" 15 pt in at the end, both on the middle of the title's capitals (`SidePanelHeader.centerLine`).
       // Design exception K25: the ✕ on the left, as Ask Dew's (`chatCloseFrame`); "+" keeps the right. Esc doesn't close
       // the panel from here yet (it didn't go back before either).
       let inner = bounds.insetBy(dx: 1, dy: 1)
       let head = rows(bounds.width)
-      let centreLine = SidePanelHeader.centreLine(of: title, titleTop: inner.minY + head.titleTop)
-      closeButton.frame = SidePanelHeader.chatCloseFrame(in: inner, on: centreLine, scale: scale)
+      let centerLine = SidePanelHeader.centerLine(of: title, titleTop: inner.minY + head.titleTop)
+      closeButton.frame = SidePanelHeader.chatCloseFrame(in: inner, on: centerLine, scale: scale)
       let p = plus.glyphSize
-      plus.frame = CGRect(x: inner.maxX - 15 - p.width, y: SidePanelHeader.top(middle: plus.inkMiddle, on: centreLine, scale: scale), width: p.width,
+      plus.frame = CGRect(x: inner.maxX - 15 - p.width, y: SidePanelHeader.top(middle: plus.inkMiddle, on: centerLine, scale: scale), width: p.width,
                           height: p.height)
       let lit = showInfo || infoHovered
       infoButton.show(symbol: "questionmark.circle\(lit ? ".fill" : "")", color: lit ? .information : NSColor.secondaryLabelColor.opacity(0.7),
@@ -1808,14 +1808,14 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
     let item = NSDraggingItem(pasteboardWriter: info.id as NSString)
     let image = NSImage(size: bounds.size)
     // The dragged picture is the tile in its colors, without the zone's gray.
-    let grey = grayscale
+    let gray = grayscale
     grayscale = 0
     layoutSubtreeIfNeeded()
     if let rep = bitmapImageRepForCachingDisplay(in: bounds) {
       cacheDisplay(in: bounds, to: rep)
       image.addRepresentation(rep)
     }
-    grayscale = grey
+    grayscale = gray
     item.setDraggingFrame(bounds, contents: image)
     dragBegan?()
     // Pointer action: extension-drag

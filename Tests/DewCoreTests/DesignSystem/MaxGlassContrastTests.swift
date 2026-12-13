@@ -35,7 +35,7 @@ final class MaxGlassContrastTests: XCTestCase {
     XCTAssertEqual(veil.components?.first ?? -1, 0.17, accuracy: 1e-6)   // Reduce Transparency's dark color
   }
 
-  func testWithReduceTransparencyTheFlatColourKeepsTheEdgeAndTakesNoVeil() throws {
+  func testWithReduceTransparencyTheFlatColorKeepsTheEdgeAndTakesNoVeil() throws {
     for dark in [false, true] {
       let c = try XCTUnwrap(MaxGlassRecipe.contrast(increase: true, dark: dark, reduceTransparency: true))
       XCTAssertNil(c.veil, "dark \(dark): the glass is the flat color already")

@@ -15,7 +15,7 @@ import Foundation
 ///
 /// Algorithm (publicsuffix.org): an exception rule wins; otherwise the matching rule with the most labels; otherwise
 /// "*" (the last label). The registrable domain is the public suffix plus one label. Hosts are compared in ASCII
-/// (IDNA) form: rules and hosts with non-ASCII labels are lowercased, NFC-normalised and Punycode-encoded.
+/// (IDNA) form: rules and hosts with non-ASCII labels are lowercased, NFC-normalized and Punycode-encoded.
 public final class PublicSuffixList: Sendable {
   /// Multi-tenant hosting domains missing from the list (checked absent in the 2026-10-07 list).
   public static let hostingAdditions = ["wordpress.com", "wpcomstaging.com", "substack.com", "tumblr.com", "medium.com",

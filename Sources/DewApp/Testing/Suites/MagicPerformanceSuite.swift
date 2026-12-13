@@ -62,7 +62,7 @@ final class MagicPerformanceSuites: E2ESuiteProvider {
           (() => {
           let tick = 0;
           window.__dewMagicTheme = setInterval(() => {
-            // Distinct hues avoid aliasing a two-colour toggle with the observer's 250 ms cadence.
+            // Distinct hues avoid aliasing a two-color toggle with the observer's 250 ms cadence.
             document.getElementById('band').style.background = `hsl(${(++tick * 17) % 360} 75% 45%)`;
           }, 80); return true;
           })()

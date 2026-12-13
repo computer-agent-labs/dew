@@ -127,7 +127,7 @@ extension AppState {
       return
     }
     if !confirmed, activeDownloadCount > 0, let modals = commandSystem?.env.modals {
-      modals.present(.sensitiveOperation(AlertCatalogue.logOut(activeDownloads: activeDownloadCount, logOut: { [weak self] in
+      modals.present(.sensitiveOperation(AlertCatalog.logOut(activeDownloads: activeDownloadCount, logOut: { [weak self] in
         modals.dismiss()
         self?.logOutOfDew(confirmed: true)
       }, cancel: { modals.dismiss() })))
@@ -137,7 +137,7 @@ extension AppState {
     showToast(ToastRequest(title: "Logged out of Dew", subtitle: "Your workspaces and pages stay on this Mac.", icon: "hand.wave.fill"))
   }
 
-  /// Reset account's dialog (`AlertCatalogue.resetAccount`), from the command bar and the recovery code page: the same
+  /// Reset account's dialog (`AlertCatalog.resetAccount`), from the command bar and the recovery code page: the same
   /// one Settings shows over itself (`resetAccountOperation`).
   func askResetAccount(newKey: Bool = false) {
     guard let modals = commandSystem?.env.modals else { return }
@@ -148,14 +148,14 @@ extension AppState {
   /// (`LiveSyncService.resetKeepsKey`): no switch on a readable account; "Also make a new key" off on a Mac whose key the
   /// server has confirmed as the account's, on and locked on any other (none, not confirmed yet, or a sealed account's
   /// new epoch with no key sent yet).
-  func resetKey(newKey: Bool) -> AlertCatalogue.ResetKey {
+  func resetKey(newKey: Bool) -> AlertCatalog.ResetKey {
     guard let live = liveSync, let keeps = live.resetKeepsKey else { return .readable }
     return keeps ? .here(newKey: newKey) : .notHere
   }
 
   /// Reset account's dialog; `show` shows it again when its switch changes.
   func resetAccountOperation(newKey: Bool, show: @escaping @MainActor (SensitiveOperation) -> Void) -> SensitiveOperation {
-    AlertCatalogue.resetAccount(resetKey(newKey: newKey), reset: { [weak self] newKey in
+    AlertCatalog.resetAccount(resetKey(newKey: newKey), reset: { [weak self] newKey in
       // The person's alone: deleting the account's synced data, and maybe its key, isn't an agent's to confirm.
       if AgentInput.isActive {
         AgentInput.refused = "Only you can reset your Dew account."

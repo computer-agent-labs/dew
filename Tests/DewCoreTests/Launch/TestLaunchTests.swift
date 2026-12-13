@@ -91,7 +91,7 @@ final class TestLaunchTests: XCTestCase {
                                     appActive: false), "background mode: held, as before")
   }
 
-  func testSkipOnboardingIsHonouredOnlyOffTheRealAppsID() {
+  func testSkipOnboardingIsHonoredOnlyOffTheRealAppsID() {
     let arguments = ["Dew", "--skip-onboarding"]
     XCTAssertFalse(DevLaunch.skipsOnboarding(arguments, isProduction: true), "the real app always onboards")
     XCTAssertTrue(DevLaunch.skipsOnboarding(arguments, isProduction: false))

@@ -77,7 +77,7 @@ final class ToolbarAppearanceTests: XCTestCase {
 
   func testHardSplitIsRejected() {
     let e = edge(Array(repeating: RGBA(hex: "3F0E40")!, count: 20) + Array(repeating: RGBA(hex: "FFFFFF")!, count: 44))
-    XCTAssertNil(e.toolbarAppearance(), "a sidebar-coloured block beside white is two colors, not a ramp")
+    XCTAssertNil(e.toolbarAppearance(), "a sidebar-colored block beside white is two colors, not a ramp")
   }
 
   func testDetailAlongTheTopIsRejected() {
@@ -114,7 +114,7 @@ final class ToolbarAppearanceTests: XCTestCase {
     XCTAssertNil(PageTopEdge(columns: [], leading: nil, trailing: nil).toolbarAppearance())
   }
 
-  func testScrollbarGutterCarriesTheNearestColourOver() throws {
+  func testScrollbarGutterCarriesTheNearestColorOver() throws {
     let e = edge(slack, end: 0.99)
     guard case .gradient(let stops)? = e.toolbarAppearance() else { return XCTFail() }
     XCTAssertLessThanOrEqual(stops.count, 8, "no extra stops for the gutter")

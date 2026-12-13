@@ -57,7 +57,7 @@ enum UnseenRowFadeE2E {
 
   /// A page row's icon taking a new look, and the fade it got (nil: at once), where the renderer records it
   /// (`iconLooks`).
-  struct IconLook { var page: UUID; var grey: Bool; var fadeSeconds: Double? }
+  struct IconLook { var page: UUID; var gray: Bool; var fadeSeconds: Double? }
 
   /// `TabRowIcon`'s fade, `.easeInOut(duration: 0.5)`, as it plays: at the app's motion length (`Motion.duration`, 0.75 of
   /// it by default; the policy's animations run at `Motion.speed`).
@@ -65,20 +65,20 @@ enum UnseenRowFadeE2E {
 
   /// The fade played on `page`'s row among `looks`: it grayed, and each graying was the half-second fade.
   static func faded(_ page: UUID, _ looks: ArraySlice<IconLook>) -> Bool {
-    let greys = looks.filter { $0.page == page && $0.grey }
-    return !greys.isEmpty && greys.allSatisfy { abs(($0.fadeSeconds ?? 0) - fadeSeconds) < 0.05 }
+    let grays = looks.filter { $0.page == page && $0.gray }
+    return !grays.isEmpty && grays.allSatisfy { abs(($0.fadeSeconds ?? 0) - fadeSeconds) < 0.05 }
   }
 
   /// `page`'s row grayed at once among `looks`: it grayed, never on a fade.
-  static func greyedAtOnce(_ page: UUID, _ looks: ArraySlice<IconLook>) -> Bool {
-    let greys = looks.filter { $0.page == page && $0.grey }
-    return !greys.isEmpty && greys.allSatisfy { $0.fadeSeconds == nil }
+  static func grayedAtOnce(_ page: UUID, _ looks: ArraySlice<IconLook>) -> Bool {
+    let grays = looks.filter { $0.page == page && $0.gray }
+    return !grays.isEmpty && grays.allSatisfy { $0.fadeSeconds == nil }
   }
 
   static func describe(_ page: UUID, _ looks: ArraySlice<IconLook>) -> String {
     let mine = looks.filter { $0.page == page }
     guard !mine.isEmpty else { return "no new look" }
-    return mine.map { "\($0.grey ? "grey" : "colour") \($0.fadeSeconds.map { String(format: "%.2f s", $0) } ?? "at once")" }
+    return mine.map { "\($0.gray ? "gray" : "color") \($0.fadeSeconds.map { String(format: "%.2f s", $0) } ?? "at once")" }
       .joined(separator: ", ")
   }
 
@@ -222,7 +222,7 @@ enum UnseenRowFadeE2E {
       if old {
         ctx.expect(pages.allSatisfy { faded($0.id, looks) }, "old arm: each freed page's icon faded on the half-second fade", detail)
       } else {
-        ctx.expect(pages.allSatisfy { greyedAtOnce($0.id, looks) }, "the rows took their new look without the fade", detail)
+        ctx.expect(pages.allSatisfy { grayedAtOnce($0.id, looks) }, "the rows took their new look without the fade", detail)
       }
     }
     let next = try page("f0")
@@ -262,6 +262,6 @@ extension UnseenRowFadeE2E {
   }
 
   static var iconLooks: [IconLook] {
-    (UnseenRowFade.iconLooksForTesting ?? []).map { IconLook(page: $0.page, grey: $0.grey, fadeSeconds: $0.fadeSeconds) }
+    (UnseenRowFade.iconLooksForTesting ?? []).map { IconLook(page: $0.page, gray: $0.gray, fadeSeconds: $0.fadeSeconds) }
   }
 }

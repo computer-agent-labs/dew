@@ -108,14 +108,14 @@ public enum DewAgentGuide {
   }
 
   /// The exit statuses the catalog knows, in order: "0 done · 1 failed …".
-  static func exitStatuses(_ catalogue: DewCatalogue) -> String {
-    let known = catalogue.exitStatuses.compactMap { key, meaning in Int32(key).map { ($0, meaning) } }.sorted { $0.0 < $1.0 }
+  static func exitStatuses(_ catalog: DewCatalog) -> String {
+    let known = catalog.exitStatuses.compactMap { key, meaning in Int32(key).map { ($0, meaning) } }.sorted { $0.0 < $1.0 }
     return (["0 done"] + known.map { "\($0.0) \($0.1)" }).joined(separator: " · ")
   }
 
   /// The Claude Code / Codex skill.
-  public static func skill(_ catalogue: DewCatalogue) -> String {
-    let features = Features(catalogue.commands)
+  public static func skill(_ catalog: DewCatalog) -> String {
+    let features = Features(catalog.commands)
     let look = features.snapshot
       ? "`dew snapshot` shows the page for an agent (`dew snapshot --help` says how); `dew elements` numbers the links, buttons and fields on screen (`@1`, `@2`…), and `--all` takes in those off screen."
       : "`dew elements` numbers the links, buttons and fields on screen (`@1`, `@2`…); `--all` takes in those off screen."
@@ -133,13 +133,13 @@ public enum DewAgentGuide {
       person += " `dew point <target> \"label\"` points something out to them on the page (a box, a note, an arrow: `dew point --help`)."
       if features.pointUI { person += " `dew point --ui <control>` points at one of Dew's own controls (`dew point --ui` lists them)." }
     }
-    if catalogue.exitStatuses["7"] != nil {
+    if catalog.exitStatuses["7"] != nil {
       person += " The first time you read or act on a site, or use its tools, Dew asks the person whether you may: exit 7 means they said no (don't retry; ask them in your chat), exit 8 that they haven't answered yet (ask them to answer Dew's question, then try again)."
     }
-    if catalogue.exitStatuses["10"] != nil {
+    if catalog.exitStatuses["10"] != nil {
       person += " The person can stop you from Dew: exit 10 means they did (don't retry; ask them in your chat). Exit 11 means they answered `ask-human` with Can't, and 12 that a question to them is still open."
     }
-    if catalogue.exitStatuses["15"] != nil {
+    if catalog.exitStatuses["15"] != nil {
       person += " A page's permission (the camera, notifications…) is the person's to allow, in Dew: exit 15 means you tried to (`dew dialog ask` puts it to them; exit 11 means they said no)."
     }
     let prompts = features.askPrompts
@@ -162,16 +162,16 @@ public enum DewAgentGuide {
       `dew tabs --all` lists every page, and `--tab <id>` reads any of the person's at any time.\(features.inPlace ? " The person's pages are theirs to change. A command that would change one (click, type, key, press, select, scroll, js, navigate, reload) first copies it into your chat (the same address and sign-ins; not its back history, nor anything typed into it) and acts on the copy. Its answer says so, with the copy's id (`copied` in `--json`), and the copy is your page in front from then on. The person's page's id still reads their page, so name the copy by its id (or leave out `--tab`), and look again before acting by number: refs don't carry over to the copy. `dew back` and `dew forward` on a page of theirs you have no copy of are refused (a copy has no history), and `dew close` leaves their pages open.\n\nPass `--in-place` to act on the person's page itself only when they asked you to work in that page, or when the work needs what only that open page has: a half-filled form, a checkout step, a page reached through clicks that a fresh load won't reproduce." : "")
 
       """ : ""
-    let reference = catalogue.commands.filter(\.isTool).map { "- `dew \($0.usage)`: \($0.summary)" }.joined(separator: "\n")
-    let personOnly = catalogue.commands.flatMap { command in command.personOnly.map { "`\(command.name) \($0)`" } }
-      + catalogue.commands.filter { !$0.isTool && $0.name == "quit" }.map { "`\($0.name)`" }
+    let reference = catalog.commands.filter(\.isTool).map { "- `dew \($0.usage)`: \($0.summary)" }.joined(separator: "\n")
+    let personOnly = catalog.commands.flatMap { command in command.personOnly.map { "`\(command.name) \($0)`" } }
+      + catalog.commands.filter { !$0.isTool && $0.name == "quit" }.map { "`\($0.name)`" }
     return """
       ---
       name: dew
       description: Use the Dew browser from the shell with the `dew` command, to open pages, read them, click and type by number, wait for pages to load, take screenshots and answer dialogs. Use it when a task needs a real browser (checking a site, trying a local web app, a page that needs the person's sign-in) and Dew is installed.
       metadata:
         \(marker)
-        dew-version: "\(catalogue.version)"
+        dew-version: "\(catalog.version)"
       ---
 
       # Dew
@@ -180,7 +180,7 @@ public enum DewAgentGuide {
       screen. Their sign-ins are there, so act as carefully as you would at their keyboard: don't buy, send, post or \
       delete anything they didn't ask for.
 
-      Written by Dew \(catalogue.version). Dew keeps the copies it installed up to date; if `dew --version` is newer, run \
+      Written by Dew \(catalog.version). Dew keeps the copies it installed up to date; if `dew --version` is newer, run \
       `dew skill install` again (with `--project` for a repository's copy).
 
       ## The loop
@@ -218,7 +218,7 @@ public enum DewAgentGuide {
 
       ## Exit statuses
 
-      \(exitStatuses(catalogue))
+      \(exitStatuses(catalog))
 
       ## This Dew's commands
 
@@ -228,8 +228,8 @@ public enum DewAgentGuide {
   }
 
   /// A few lines for a project's `AGENTS.md` (or `CLAUDE.md`).
-  public static func agentsSnippet(_ catalogue: DewCatalogue) -> String {
-    let features = Features(catalogue.commands)
+  public static func agentsSnippet(_ catalog: DewCatalog) -> String {
+    let features = Features(catalog.commands)
     let look = features.snapshot ? "`dew snapshot` or `dew elements` (it numbers what can be clicked or typed into: `@3`),"
       : "`dew elements` (it numbers what can be clicked or typed into: `@3`),"
     let copies = features.inPlace
@@ -241,7 +241,7 @@ public enum DewAgentGuide {
       Use the `dew` command to drive the Dew browser (the person's own, running in the background; their sign-ins are \
       there).\(copies) The loop: `dew open <url> --wait`, \(look) `dew click @3 --wait`, `dew type "text" --into @2 --submit`, then check with `dew text` or \
       `dew screenshot` (prints a PNG's path). Put `--wait` on the action that loads a page. `dew help` lists every \
-      command and `dew <command> --help` explains one. Exit statuses: \(exitStatuses(catalogue)). `dew connect` gives \
+      command and `dew <command> --help` explains one. Exit statuses: \(exitStatuses(catalog)). `dew connect` gives \
       each agent on this Mac Dew's skill.
 
       """

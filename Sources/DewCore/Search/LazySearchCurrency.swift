@@ -213,10 +213,10 @@ extension LazySearchLocalAnswer {
     let linked = cited.compactMap { side -> String? in
       guard let notice = side.source.notice else { return nil }
       let text = notice.hasSuffix(".") ? String(notice.dropLast()) : notice
-      guard let url = side.source.licenseURL.flatMap(Self.licenceURL) else { return text }
-      let licence = "Open Government Licence v3.0"
-      links.append(LazySearchLocalAnswer.CreditLink(words: text.contains(licence) ? licence : "license", url: url))
-      return text.contains(licence) ? text : "\(text) (license)"
+      guard let url = side.source.licenseURL.flatMap(Self.licenseURL) else { return text }
+      let license = "Open Government Licence v3.0"
+      links.append(LazySearchLocalAnswer.CreditLink(words: text.contains(license) ? license : "license", url: url))
+      return text.contains(license) ? text : "\(text) (license)"
     }
     var answer = LazySearchLocalAnswer(kind: .currency, value: shown, question: question, copyText: copy,
                                        spoken: "\(shown), \(question). \(note).", note: note)
@@ -227,7 +227,7 @@ extension LazySearchLocalAnswer {
   }
 
   /// A license's address for its link: http or https with a host only.
-  static func licenceURL(_ text: String) -> URL? {
+  static func licenseURL(_ text: String) -> URL? {
     guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
           url.host?.isEmpty == false else { return nil }
     return url

@@ -268,7 +268,7 @@ final class AgentsPanelRow: NSView {
     let appearance = effectiveAppearance
     status.stringValue = shownStatus
     dot.backgroundColor = shownStopped ? NSColor.secondaryLabelColor.opacity(0.5).cgColor(in: appearance)
-      : AgentPageColour.of(agent.key, agent.colour, else: .controlAccentColor).cgColor
+      : AgentPageColor.of(agent.key, agent.color, else: .controlAccentColor).cgColor
     status.textColor = shownStopped ? .alertRed : .secondaryLabelColor
     let mid = bounds.height / 2
     dot.frame = CGRect(x: 10 + 4, y: mid - 4.5, width: 9, height: 9)

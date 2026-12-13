@@ -1,7 +1,7 @@
 import Foundation
 
 /// Every event Dew sends (docs/analytics.md lists them for people; `AnalyticsEventsTests` keeps the two the same).
-/// Add one here, with its line in `catalogue` and in the doc, and call `Analytics.capture` where it happens.
+/// Add one here, with its line in `catalog` and in the doc, and call `Analytics.capture` where it happens.
 public extension AnalyticsEvent {
   // MARK: The app's life
 
@@ -252,18 +252,18 @@ public struct AnalyticsWho: Sendable, Equatable {
 
 public extension AnalyticsEvent {
   /// One line of the public list.
-  struct CatalogueEntry: Sendable {
+  struct CatalogEntry: Sendable {
     public let name: String
     public let when: String
     public let carries: String
   }
 
-  /// Every event name, when it is sent and what it carries: the browser's own (`baseCatalogue`, docs/analytics.md's
+  /// Every event name, when it is sent and what it carries: the browser's own (`baseCatalog`, docs/analytics.md's
   /// table) and what the private side adds (`DewExtras`), listed with its code.
-  static var catalogue: [CatalogueEntry] { baseCatalogue + (DewExtras.core?.analyticsCatalogue ?? []) }
+  static var catalog: [CatalogEntry] { baseCatalog + (DewExtras.core?.analyticsCatalog ?? []) }
 
   /// The browser's own events: docs/analytics.md's table.
-  static let baseCatalogue: [CatalogueEntry] = [
+  static let baseCatalog: [CatalogEntry] = [
     .init(name: "app_launched", when: "Dew starts", carries: "whether it's this Mac's first launch"),
     .init(name: "active_day", when: "the first time Dew is in front each day",
           carries: "the \"who\" snapshot: counts of workspaces, pages, pinned pages, folders, favorites, extensions, tweaks, profiles and shortcuts you changed; default browser or not; search engine; theme; shortcut style; high refresh rate; link previews; and whether sync, agents, AI, Hindsight, animations, hints, page previews, suggestions and nightly updates are on"),

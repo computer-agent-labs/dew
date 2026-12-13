@@ -277,10 +277,10 @@ public enum NewPageSearchContrast {
                                 size: CGSize = paneSize, cards: CGRect? = nil) -> Tint {
     let region = dark ? cards.map { typingRegion(cards: $0, in: size) } : nil
     let place = region.map { r in "\(Int(size.width))x\(Int(size.height))@\(r.minX),\(r.minY),\(r.width),\(r.height)" } ?? "all"
-    let colour = TypingFrost.tintColor(wash, dark: dark)
+    let color = TypingFrost.tintColor(wash, dark: dark)
     let low = TypingFrost.tintFloor(dark: dark)
     return cached(Key(look: lookKey(look), dark: dark, background: wash.hex, pending: pending, typing: true, place: place)) {
-      solve(bases: [typingBase(look, wash: wash, pending: pending, size: size, region: region)], background: colour,
+      solve(bases: [typingBase(look, wash: wash, pending: pending, size: size, region: region)], background: color,
             dark: dark, low: low, high: max(low, pending ? pendingOpacity(dark: dark) : start(dark: dark)),
             secondary: typingSecondaryInk(dark: dark))
     }
@@ -370,10 +370,10 @@ public enum NewPageSearchContrast {
     return Tint(color: extreme, opacity: level)
   }
 
-  /// `colour` with its HSLuv lightness moved `share` of the way to white (light) or black (dark), hue and saturation kept.
-  public static func shifted(_ colour: RGBA, dark: Bool, by share: Double) -> RGBA {
-    guard share > 0 else { return colour }
-    var hsl = colour.hsluv
+  /// `color` with its HSLuv lightness moved `share` of the way to white (light) or black (dark), hue and saturation kept.
+  public static func shifted(_ color: RGBA, dark: Bool, by share: Double) -> RGBA {
+    guard share > 0 else { return color }
+    var hsl = color.hsluv
     hsl.lightness = dark ? hsl.lightness * (1 - share) : hsl.lightness + (100 - hsl.lightness) * share
     let moved = RGBA(hsluv: hsl)
     return RGBA(r: min(1, max(0, moved.r)), g: min(1, max(0, moved.g)), b: min(1, max(0, moved.b)))
@@ -394,12 +394,12 @@ public enum NewPageSearchContrast {
     palette.apply(wallpaper: look.wallpaperColors, showsWallpaper: true)
     let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()
     let c = palette.background.rgba(for: appearance)
-    var colour = RGBA(r: c.r, g: c.g, b: c.b)
-    let lightness = colour.hsluv.lightness
-    if lightness > 99 || lightness < 1, let average = look.wallpaperColors.average { colour = RGBA(r: average.r, g: average.g, b: average.b) }
+    var color = RGBA(r: c.r, g: c.g, b: c.b)
+    let lightness = color.hsluv.lightness
+    if lightness > 99 || lightness < 1, let average = look.wallpaperColors.average { color = RGBA(r: average.r, g: average.g, b: average.b) }
     if washes.count > 64 { washes.removeAll() }
-    washes[key] = colour
-    return colour
+    washes[key] = color
+    return color
   }
   @MainActor private static var washes: [String: RGBA] = [:]
 

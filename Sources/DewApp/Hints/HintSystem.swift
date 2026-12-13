@@ -1001,17 +1001,17 @@ final class HintSystem {
     if let hint, hint == .askDew || hint == .tourSkipped {
       let keys = command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? []
       let avail = askDewAvailability(in: targetApp)
-      guard let resolved = HintCatalogue.dewAgentTipCopy(for: hint, availability: avail, hasKey: !keys.isEmpty) else { return nil }
+      guard let resolved = HintCatalog.dewAgentTipCopy(for: hint, availability: avail, hasKey: !keys.isEmpty) else { return nil }
       return (resolved.title, resolved.body, resolved.usesKey ? keys : [])
     }
     if hint == .workspace {
       let row = targetApp.map(rowIsOn) ?? true
-      return (copy.title, HintCatalogue.workspaceTipBody(row: row, recent: targetApp?.recentWorkspace != nil), [])
+      return (copy.title, HintCatalog.workspaceTipBody(row: row, recent: targetApp?.recentWorkspace != nil), [])
     }
     // Mark pages done with ✓ hidden from page rows: the row's menu, not a ✓ that isn't there.
     var copy = copy
     if hint == .markDone, let targetApp, !PageRowLayout(targetApp.preferences.buttonLayout).shows(.pageDone) {
-      copy = HintCatalogue.markDoneWithoutButton
+      copy = HintCatalog.markDoneWithoutButton
     }
     let keys = !copy.staticKeys.isEmpty ? copy.staticKeys : (command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? [])
     var title = copy.title
@@ -1068,7 +1068,7 @@ final class HintSystem {
 
   private func present(_ presentation: HintPresentation) {
     let token = presentation.token
-    guard let definition = HintCatalogue.definition(presentation.hint, in: engine.catalogue),
+    guard let definition = HintCatalog.definition(presentation.hint, in: engine.catalog),
           let app = keyApp, let window = app.window, !app.isClosed else {
       return send(.notPresented(token: token))
     }
@@ -1116,7 +1116,7 @@ final class HintSystem {
       let rawIcon = (presentation.hint == .shortcut || presentation.hint == .dewWay)
         ? (effectiveCommand.flatMap { commandIcon($0) } ?? definition.copy.icon)
         : definition.copy.icon
-      let icon = HintCatalogue.sanitizedIcon(rawIcon, fallback: definition.copy.icon)
+      let icon = HintCatalog.sanitizedIcon(rawIcon, fallback: definition.copy.icon)
       presentCompact(token: token, hint: presentation.hint, icon: icon, title: wording.title, text: wording.text, keys: wording.keys, in: app)
     case .card:
       if presentation.hint == .markDone, let active = app.currentWorkspace?.primaryTab, !active.pinned {
@@ -1141,9 +1141,9 @@ final class HintSystem {
   /// to sit beside, or nothing to say without a key its command hasn't got. (UI scenarios build theirs here too.)
   func cardModel(_ hint: HintID, command: CommandID? = nil, token: Int, window: Int) -> HintCardModel? {
     let targetApp = services?.windows.open.first { $0.window?.windowNumber == window } ?? keyApp
-    guard let definition = HintCatalogue.definition(hint, in: engine.catalogue), let anchor = definition.anchor,
+    guard let definition = HintCatalog.definition(hint, in: engine.catalog), let anchor = definition.anchor,
           let wording = words(definition.copy, command: command ?? definition.command, hint: hint, app: targetApp) else { return nil }
-    return HintCardModel(token: token, hint: hint, icon: HintCatalogue.sanitizedIcon(definition.copy.icon), title: wording.title,
+    return HintCardModel(token: token, hint: hint, icon: HintCatalog.sanitizedIcon(definition.copy.icon), title: wording.title,
                          body: HintText.withoutKeys(wording.text), bodyParts: HintText.parts(wording.text, keys: wording.keys),
                          keys: wording.keys, anchor: anchor, windowNumber: window, mastered: false)
   }
@@ -1270,13 +1270,13 @@ final class HintSystem {
       if compact == nil { footerCard = nil }
       return
     }
-    guard let definition = HintCatalogue.definition(hint, in: engine.catalogue), let window = app.window else { return }
+    guard let definition = HintCatalog.definition(hint, in: engine.catalog), let window = app.window else { return }
     let command: CommandID? = definition.command ?? (hint == .shortcut ? .toggleExtensionsManager : hint == .dewWay ? .copyLinkMainPage : nil)
     guard let wording = words(definition.copy, command: command, hint: hint, app: app) else { return }
     let rawIcon = (hint == .shortcut || hint == .dewWay)
       ? (command.flatMap { commandIcon($0) } ?? definition.copy.icon)
       : definition.copy.icon
-    let icon = HintCatalogue.sanitizedIcon(rawIcon, fallback: definition.copy.icon)
+    let icon = HintCatalog.sanitizedIcon(rawIcon, fallback: definition.copy.icon)
     footerCard = footerCardModel(token: -2, hint: hint, icon: icon, title: wording.title, text: wording.text,
                                  keys: wording.keys, windowNumber: window.windowNumber)
   }
@@ -1376,7 +1376,7 @@ final class HintSystem {
   }
 
   private func contextualModel(_ id: HintID) -> HintCardModel? {
-    guard let definition = HintCatalogue.definition(id, in: engine.catalogue),
+    guard let definition = HintCatalog.definition(id, in: engine.catalog),
           let wording = words(definition.copy, command: definition.command) else { return nil }
     return HintCardModel(token: -1, hint: id, icon: definition.copy.icon, title: wording.title,
                          body: HintText.withoutKeys(wording.text), bodyParts: HintText.parts(wording.text, keys: wording.keys),
@@ -3318,7 +3318,7 @@ enum HintText {
 
   /// The sentence with its placeholders and emphasis markers cut out and gaps closed ("Press and type…").
   static func withoutKeys(_ text: String) -> String {
-    var out = HintCatalogue.plainText(text).replacingOccurrences(of: "{keys2}", with: "").replacingOccurrences(of: "{keys}", with: "")
+    var out = HintCatalog.plainText(text).replacingOccurrences(of: "{keys2}", with: "").replacingOccurrences(of: "{keys}", with: "")
       .replacingOccurrences(of: "{more}", with: "⋯").replacingOccurrences(of: "{done}", with: "✓")
     while out.contains("  ") { out = out.replacingOccurrences(of: "  ", with: " ") }
     for mark in [",", ".", ":", ";"] { out = out.replacingOccurrences(of: " \(mark)", with: mark) }

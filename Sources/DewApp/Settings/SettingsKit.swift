@@ -1112,7 +1112,7 @@ final class SettingsRowView: NSView {
 
   /// A centered child's top on the pixel grid: half a pixel goes up (a 20 pt switch in a 53 pt row is 16 pt down, not
   /// 16.5; frames read 19 Nov).
-  private func snapCentre(_ v: CGFloat) -> CGFloat {
+  private func snapCenter(_ v: CGFloat) -> CGFloat {
     let scale = window?.backingScaleFactor ?? 2
     return ((v * scale) - 0.5).rounded(.up) / scale
   }
@@ -1195,12 +1195,12 @@ final class SettingsRowView: NSView {
     }
     if row.sideButtonAfter, let side {
       let s = SettingsButton.size(side)
-      SettingsButton.place(side, at: CGPoint(x: end - s.width, y: snapCentre((rowHeight - s.height) / 2)))
+      SettingsButton.place(side, at: CGPoint(x: end - s.width, y: snapCenter((rowHeight - s.height) / 2)))
       end = side.frame.minX - 8
     }
     if let control {
       let s = controlSize
-      let placed = CGRect(x: end - s.width, y: snapCentre((rowHeight - s.height) / 2), width: s.width, height: s.height)
+      let placed = CGRect(x: end - s.width, y: snapCenter((rowHeight - s.height) / 2), width: s.width, height: s.height)
       LazyPopUp.place(control, alignment: placed)
       if let button = control as? StandardButton, let label = button.content.subviews.first as? NSTextField {
         let ls = label.intrinsicContentSize
@@ -1210,7 +1210,7 @@ final class SettingsRowView: NSView {
       if let infoButton {
         // 10 pt before the switch, centered on it.
         let side = SettingsInfoButton.side
-        infoButton.frame = CGRect(x: placed.minX - SettingsInfoButton.gap - side, y: snapCentre((rowHeight - side) / 2), width: side, height: side)
+        infoButton.frame = CGRect(x: placed.minX - SettingsInfoButton.gap - side, y: snapCenter((rowHeight - side) / 2), width: side, height: side)
         end = infoButton.frame.minX - 12
       }
       if case .button = row.control, value.superview === self {
@@ -1222,14 +1222,14 @@ final class SettingsRowView: NSView {
     }
     if let side, !row.sideButtonAfter {
       let s = SettingsButton.size(side)
-      SettingsButton.place(side, at: CGPoint(x: end - s.width, y: snapCentre((rowHeight - s.height) / 2)))
+      SettingsButton.place(side, at: CGPoint(x: end - s.width, y: snapCenter((rowHeight - s.height) / 2)))
       end = side.frame.minX - 12
     }
     title.textColor = .labelColor
     if !row.warning { subtitle.textColor = Settings.secondaryText }
     let ts = title.intrinsicContentSize
     for (index, icon) in leadingIcons.enumerated() {
-      icon.frame = CGRect(x: 14 + row.indent + CGFloat(index) * 14, y: snapCentre((rowHeight - 20) / 2), width: 20, height: 20)
+      icon.frame = CGRect(x: 14 + row.indent + CGFloat(index) * 14, y: snapCenter((rowHeight - 20) / 2), width: 20, height: 20)
     }
     let lead = textStart
     let textWidth = max(0, end - lead - spacerGap)
@@ -1237,9 +1237,9 @@ final class SettingsRowView: NSView {
     let offset = beside ? ts.width + 6 : 0
     let ss = subtitle.isHidden ? .zero : subtitleSize(textWidth - offset)
     let block = ts.height + (subtitle.isHidden || beside ? 0 : 3 + ss.height)
-    let top = snapCentre((rowHeight - block) / 2)
+    let top = snapCenter((rowHeight - block) / 2)
     title.frame = CGRect(x: lead - 2, y: top, width: min(ts.width, textWidth + 4), height: ts.height)
-    let detailY = beside ? snapCentre((rowHeight - ss.height) / 2) : top + ts.height + 3
+    let detailY = beside ? snapCenter((rowHeight - ss.height) / 2) : top + ts.height + 3
     subtitle.frame = CGRect(x: lead + offset - 2, y: detailY, width: textWidth + 4 - offset, height: ss.height)
     if let strip {
       let sw = bounds.width - 28 - row.indent

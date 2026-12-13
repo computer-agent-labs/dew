@@ -748,13 +748,13 @@ final class IncognitoNewPage: NSView {
     if let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 194, color: InkGlass.text.withAlphaComponent(0.07),
                                       appearance: effectiveAppearance, scale: scale) {
       drawn.apply(to: hat)
-      var centre = CGPoint(x: area.midX, y: area.midY - 24)
+      var center = CGPoint(x: area.midX, y: area.midY - 24)
       if searchHost != nil {
         let spec = NewPageSearchLook.spec
         let fieldCardBottom = spec.fieldTop(in: area) + spec.fieldHeight + spec.fieldPad
-        centre.y = ((fieldCardBottom + line.frame.minY) / 2).rounded()
+        center.y = ((fieldCardBottom + line.frame.minY) / 2).rounded()
       }
-      hat.frame = Pixel.centred(drawn.size, on: centre, scale: scale)
+      hat.frame = Pixel.centered(drawn.size, on: center, scale: scale)
     }
   }
 }

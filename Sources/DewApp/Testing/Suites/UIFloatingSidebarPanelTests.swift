@@ -170,15 +170,15 @@ extension UISuites {
         ctx.expect(p.minX < cardBefore.minX && p.maxX > cardBefore.minX, "\(mode): the panel lies over the page card's left edge")
 
         let after = try ctx.unwrap(ctx.capture(w, "floating-panel-\(focusMode ? "focus" : "collapsed")-shown"), "\(mode): capture")
-        let underColour = try band(after, x: under, "under the panel"), besideColour = try band(after, x: beside, "beside the panel")
-        ctx.log("\(mode): under the panel \(underColour), beside it \(besideColour)")
-        ctx.expect(!underColour.close(to: red, tolerance: 60), "\(mode): the panel covers the page's band", "\(underColour)")
+        let underColor = try band(after, x: under, "under the panel"), besideColor = try band(after, x: beside, "beside the panel")
+        ctx.log("\(mode): under the panel \(underColor), beside it \(besideColor)")
+        ctx.expect(!underColor.close(to: red, tolerance: 60), "\(mode): the panel covers the page's band", "\(underColor)")
         if focusMode {
           // Holding the override key also dims the page.
-          ctx.expect(besideColour.r > 100 && besideColour.r > 3 * max(besideColour.g, besideColour.b),
-                     "\(mode): beside the panel the page shows, dimmed while the key is held", "\(besideColour)")
+          ctx.expect(besideColor.r > 100 && besideColor.r > 3 * max(besideColor.g, besideColor.b),
+                     "\(mode): beside the panel the page shows, dimmed while the key is held", "\(besideColor)")
         } else {
-          ctx.expect(besideColour.close(to: red, tolerance: 40), "\(mode): beside the panel the page shows as before", "\(besideColour)")
+          ctx.expect(besideColor.close(to: red, tolerance: 40), "\(mode): beside the panel the page shows as before", "\(besideColor)")
         }
 
         // A click on the panel stays in the sidebar; beside it, the page takes it.

@@ -19,7 +19,7 @@ final class UIPointPlayer {
   typealias Book = UIPointBook<AgentCallerKey, ObjectIdentifier>
 
   private(set) var book = Book()
-  private struct Look { var agent: String; var colour: NSColor }
+  private struct Look { var agent: String; var color: NSColor }
   private var looks: [AgentCallerKey: Look] = [:]
   private final class WeakApp { weak var app: AppState?; init(_ app: AppState) { self.app = app } }
   private var apps: [ObjectIdentifier: WeakApp] = [:]
@@ -47,15 +47,15 @@ final class UIPointPlayer {
   // MARK: Up and down
 
   /// Puts `key`'s point up in `app`'s window, in place of its last.
-  func put(_ key: AgentCallerKey, in app: AppState, anchor: String, text: String?, note: Bool, agent: String, colour: NSColor,
+  func put(_ key: AgentCallerKey, in app: AppState, anchor: String, text: String?, note: Bool, agent: String, color: NSColor,
            life: TimeInterval) -> Book.Put {
     let window = ObjectIdentifier(app)
     let result = book.put(Book.Entry(key: key, window: window, anchor: anchor, text: text, note: note, until: Date().addingTimeInterval(life)))
     guard case .placed = result else { return result }
     apps[window] = WeakApp(app)
-    looks[key] = Look(agent: agent, colour: colour)
+    looks[key] = Look(agent: agent, color: color)
     holds[key] = nil
-    drawings[key]?.model.update(agent: agent, text: text, note: note, colour: colour)
+    drawings[key]?.model.update(agent: agent, text: text, note: note, color: color)
     // VoiceOver hears it: the box isn't read out.
     let name = UIAnchors.name(anchor) ?? anchor
     NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
@@ -224,14 +224,14 @@ final class UIPointPlayer {
   }
 
   private func draw(_ entry: Book.Entry, at box: NSRect, over window: NSWindow, in main: NSWindow) {
-    let look = looks[entry.key] ?? Look(agent: "An agent", colour: UIPointing.colour(nil).color)
+    let look = looks[entry.key] ?? Look(agent: "An agent", color: UIPointing.color(nil).color)
     guard let app = apps[entry.window]?.app else { return }
     let drawing: Drawing
     if let existing = drawings[entry.key] {
       drawing = existing
     } else {
       let model = UIPointCardModel()
-      model.update(agent: look.agent, text: entry.text, note: entry.note, colour: look.colour)
+      model.update(agent: look.agent, text: entry.text, note: entry.note, color: look.color)
       drawing = Drawing(mark: GuideMarkWindow(), card: UIPointCardPanel(model: model, palette: app.palette), model: model)
       drawings[entry.key] = drawing
     }
@@ -248,7 +248,7 @@ final class UIPointPlayer {
     let moved = shown[entry.key] != box || !drawing.card.isVisible || avoided[entry.key] != avoid
     shown[entry.key] = box
     avoided[entry.key] = avoid
-    DewUIPointer.showMark(drawing.mark, over: window, box: box, done: false, colour: look.colour)
+    DewUIPointer.showMark(drawing.mark, over: window, box: box, done: false, color: look.color)
     guard moved else { return }
     let (frame, notch) = DewUIPointer.card(size: drawing.card.fittingSize, near: box, in: main, avoid: avoid)
     if drawing.model.notch?.edge != notch?.edge || drawing.model.notch?.offset != notch?.offset { drawing.model.notch = notch }
@@ -288,15 +288,15 @@ final class UIPointCardModel {
   var agent = ""
   var text: String?
   var note = false
-  /// The card's color (`UIPointing.colour`).
-  var colour: NSColor = UIPointing.colour(nil).color
+  /// The card's color (`UIPointing.color`).
+  var color: NSColor = UIPointing.color(nil).color
   var notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)?
 
-  func update(agent: String, text: String?, note: Bool, colour: NSColor) {
+  func update(agent: String, text: String?, note: Bool, color: NSColor) {
     if self.agent != agent { self.agent = agent }
     if self.text != text { self.text = text }
     if self.note != note { self.note = note }
-    if self.colour != colour { self.colour = colour }
+    if self.color != color { self.color = color }
   }
 }
 
@@ -323,7 +323,7 @@ final class UIPointCardView: NSView {
     var agent = ""
     var text: String?
     var note = false
-    var colour: NSColor = GuideMarkModel.dewAgent
+    var color: NSColor = GuideMarkModel.dewAgent
     /// `UIPointCardModel.notch`, apart (a tuple isn't Equatable): the edge, nil without one, and how far along it.
     var notchEdge: GuideCardPlacement.Edge?
     var notchOffset: CGFloat = 0
@@ -378,7 +378,7 @@ final class UIPointCardView: NSView {
   override func accessibilityChildren() -> [Any]? { [] }
 
   private func read() -> Shown {
-    Shown(agent: model.agent, text: model.text, note: model.note, colour: model.colour, notchEdge: model.notch?.edge,
+    Shown(agent: model.agent, text: model.text, note: model.note, color: model.color, notchEdge: model.notch?.edge,
           notchOffset: model.notch?.offset ?? 0)
   }
 
@@ -386,14 +386,14 @@ final class UIPointCardView: NSView {
   private func apply() {
     let tag = shown.note || shown.text == nil ? shown.agent : "\(shown.agent) · \(shown.text ?? "")"
     header.setIfChanged(NSAttributedString(string: tag, attributes: [
-      .font: DewType.font(shown.note ? 11 : 12, weight: .semibold), .foregroundColor: shown.colour]))
+      .font: DewType.font(shown.note ? 11 : 12, weight: .semibold), .foregroundColor: shown.color]))
     let showsBody = shown.note && shown.text != nil
     body.isHidden = !showsBody
     if showsBody {
       body.setIfChanged(NSAttributedString(string: shown.text ?? "", attributes: [
         .font: DewType.font(13), .foregroundColor: NSColor.labelColor]))
     }
-    glass.colour = shown.colour
+    glass.color = shown.color
     glass.notch = shown.notchEdge.map { ($0, shown.notchOffset) }
     needsLayout = true
   }
@@ -479,7 +479,7 @@ final class UIPointCardView: NSView {
     let top = o + vPad
     // The dot and the name, centered on each other.
     dot.frame = CGRect(x: x, y: top + (p.headerHeight - Self.dotSize) / 2, width: Self.dotSize, height: Self.dotSize)
-    dot.backgroundColor = shown.colour.cgColor(in: effectiveAppearance)
+    dot.backgroundColor = shown.color.cgColor(in: effectiveAppearance)
     let headerSize = header.intrinsicContentSize
     let textX = x + Self.dotSize + Self.dotGap
     header.frame = CGRect(x: textX - 2, y: top + (p.headerHeight - headerSize.height) / 2,

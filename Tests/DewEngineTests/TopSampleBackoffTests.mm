@@ -1,4 +1,4 @@
-// The top-colour sampler's backoff on a busy top (Sources/DewEngine/Internal/DewTopSampleBackoff.h).
+// The top-color sampler's backoff on a busy top (Sources/DewEngine/Internal/DewTopSampleBackoff.h).
 #import <XCTest/XCTest.h>
 
 #include "DewTopSampleBackoff.h"

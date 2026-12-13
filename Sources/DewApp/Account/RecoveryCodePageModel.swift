@@ -156,7 +156,7 @@ final class RecoveryCodePageModel {
   /// switch is on and locked there, with the same words).
   static let resetLine = "Reset your account: Dew deletes your synced data from its server, and your other Macs join again. What's on each Mac stays. This Mac doesn't have your key, so resetting makes a new one."
   /// The button that asks (design rule W2: no "…" on a label; the dialog's own button says the same).
-  static let resetTitle = AlertCatalogue.ResetCopy.confirm
+  static let resetTitle = AlertCatalog.ResetCopy.confirm
   static let wrongCode = "That code doesn't open this account's data. Check it and try again."
   static let noCode = "This account has no recovery code yet. Make one on a Mac that has your synced data."
 }

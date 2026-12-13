@@ -16,7 +16,7 @@ extension AgentPresence {
     var target: CGRect?
     /// The page view's size then (`dew screenshot --page --cursor` scales by it).
     var viewSize: CGSize
-    var colour: AgentColour?
+    var color: AgentColor?
     var label: String
     /// Counts up on every point, so the box shows again for the same element.
     var serial: Int
@@ -25,7 +25,7 @@ extension AgentPresence {
   /// Who acts on a page, for its marker.
   struct Actor {
     var label: String
-    var colour: AgentColour?
+    var color: AgentColor?
   }
 
   /// How a wait on a paused page ended.
@@ -46,9 +46,9 @@ extension AgentPresence {
   }
 
   /// An agent's input command on a page begins: the page is watched for the person's own use (`AgentTakeoverWatch`).
-  func agentActing(on tabID: UUID, view: NSView, key: AgentCallerKey, label: String, colour: AgentColour?) {
+  func agentActing(on tabID: UUID, view: NSView, key: AgentCallerKey, label: String, color: AgentColor?) {
     takeover.agentBegan(on: tabID, key: key)
-    actors[tabID, default: [:]][key] = Actor(label: label, colour: colour)
+    actors[tabID, default: [:]][key] = Actor(label: label, color: color)
     pageViews[tabID] = WeakView(view: view)
     takeoverWatch.update()
   }
@@ -73,10 +73,10 @@ extension AgentPresence {
 
   /// Waits while the person has the page, up to `limit`, as `key` (nothing when the page is the agent's). Returns at once
   /// (`.stopped`) on cancellation.
-  func waitWhilePaused(_ tabID: UUID, key: AgentCallerKey, label: String, colour: AgentColour?, limit: TimeInterval) async -> PauseEnd {
+  func waitWhilePaused(_ tabID: UUID, key: AgentCallerKey, label: String, color: AgentColor?, limit: TimeInterval) async -> PauseEnd {
     guard isPaused(tabID) else { return .handedBack }
     let id = UUID()
-    actors[tabID, default: [:]][key] = Actor(label: label, colour: colour)
+    actors[tabID, default: [:]][key] = Actor(label: label, color: color)
     takeover.beginWaiting(on: tabID, key: key)
     defer { takeover.endWaiting(on: tabID, key: key) }
     let timer = Task { @MainActor [weak self] in
@@ -146,7 +146,7 @@ extension AgentPresence {
   /// agent's last command.
   private func showPausedMarker(_ tabID: UUID) {
     guard let key = pauses[tabID], marks[tabID]?.key != key, let actor = actors[tabID]?[key] else { return }
-    marks[tabID] = PageMark(key: key, label: actor.label, colour: actor.colour, running: marks[tabID]?.running ?? 0)
+    marks[tabID] = PageMark(key: key, label: actor.label, color: actor.color, running: marks[tabID]?.running ?? 0)
   }
 
   /// Ends what has run out, and what's on pages that closed.

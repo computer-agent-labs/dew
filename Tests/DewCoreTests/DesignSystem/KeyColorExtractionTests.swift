@@ -14,7 +14,7 @@ final class KeyColorExtractionTests: XCTestCase {
     return context.makeImage()!
   }
 
-  func testWallpaperColoursFromKeyColours() throws {
+  func testWallpaperColorsFromKeyColors() throws {
     let colors = KeyColorExtraction.colors(of: makeImage())
     let accent = try XCTUnwrap(colors.accent)
     // Most colorful cluster (orange); adjusted to HSLuv S 100, L kept in 55...65 else 65.
@@ -32,7 +32,7 @@ final class KeyColorExtractionTests: XCTestCase {
   }
 
   /// The scoped software renderer (new-page wallpaper: no GPU caches outlive the call) gives the shared contexts' colors.
-  func testScopedSoftwareRendererGivesTheSameColours() {
+  func testScopedSoftwareRendererGivesTheSameColors() {
     let shared = KeyColorExtraction.colors(of: makeImage())
     let software = KeyColorExtraction.colors(of: makeImage(), renderer: .scopedSoftware)
     for (a, b) in [(shared.average, software.average), (shared.accent, software.accent), (shared.neutral, software.neutral),
@@ -121,7 +121,7 @@ final class KeyColorExtractionTests: XCTestCase {
   }
 
   /// Small favicons (≤ 200 px) skip upscaling and still return accurate cluster and accent colors from the single render.
-  func testSmallFaviconExtractsKeyColoursWithoutUpscaling() throws {
+  func testSmallFaviconExtractsKeyColorsWithoutUpscaling() throws {
     let context = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -143,7 +143,7 @@ final class KeyColorExtractionTests: XCTestCase {
   }
 
   /// Colors from a pair made again are the same as from the first.
-  func testColoursAreTheSameAfterTheContextsWereMadeAgain() {
+  func testColorsAreTheSameAfterTheContextsWereMadeAgain() {
     let first = KeyColorExtraction.colors(of: makeImage())
     let made = KeyColorExtraction.shared.made
     KeyColorExtraction.shared.letGoIfIdle()

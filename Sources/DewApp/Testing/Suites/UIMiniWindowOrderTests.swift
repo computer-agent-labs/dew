@@ -530,8 +530,8 @@ extension UISuites {
       if clickable.first(where: { $0.rect.contains(point) })?.number == number { return (point, "") }
     }
   }
-  let centre = CGPoint(x: rect.midX, y: rect.midY)
-  return (nil, "it \(rect); at its center: " + clickable.filter { $0.rect.contains(centre) }.prefix(4).map { "\($0.owner) layer \($0.layer) \($0.rect)" }.joined(separator: ", "))
+  let center = CGPoint(x: rect.midX, y: rect.midY)
+  return (nil, "it \(rect); at its center: " + clickable.filter { $0.rect.contains(center) }.prefix(4).map { "\($0.owner) layer \($0.layer) \($0.rect)" }.joined(separator: ", "))
 }
 
 /// Finder's front window's bounds (global, top-left).

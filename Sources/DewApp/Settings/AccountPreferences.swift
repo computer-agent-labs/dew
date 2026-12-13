@@ -112,10 +112,10 @@ enum AccountPreferences {
     let modals = env.modals
     // Over Settings: Settings stays, on Account, signed out or not (it closed, and Cancel opened it again).
     if let sheets = PreferencesView.sheets(for: env) {
-      sheets.ask("logOut", AlertCatalogue.logOut(activeDownloads: env.context.activeDownloadCount, logOut: { account.logOut() }, cancel: {}))
+      sheets.ask("logOut", AlertCatalog.logOut(activeDownloads: env.context.activeDownloadCount, logOut: { account.logOut() }, cancel: {}))
       return
     }
-    modals.present(.sensitiveOperation(AlertCatalogue.logOut(activeDownloads: env.context.activeDownloadCount, logOut: {
+    modals.present(.sensitiveOperation(AlertCatalog.logOut(activeDownloads: env.context.activeDownloadCount, logOut: {
       account.logOut()
       modals.dismiss()
     }, cancel: { modals.present(.accountPreferences(.account)) })))
@@ -174,7 +174,7 @@ enum AccountPreferences {
     // Over Settings, as Log out: Settings stays on Account, signed out once it's done. Its switch shows it again in place.
     if let sheets = PreferencesView.sheets(for: env) {
       func ask(_ removeHere: Bool) {
-        sheets.ask("deleteAccount", AlertCatalogue.deleteAccount(email: profile.email, activeDownloads: downloads, removeHere: removeHere,
+        sheets.ask("deleteAccount", AlertCatalog.deleteAccount(email: profile.email, activeDownloads: downloads, removeHere: removeHere,
                                                                  delete: { deleteAccount(account, env: env, removeHere: $0) },
                                                                  changed: { ask($0) }, cancel: {}))
       }
@@ -182,7 +182,7 @@ enum AccountPreferences {
       return
     }
     func present(_ removeHere: Bool) {
-      modals.present(.sensitiveOperation(AlertCatalogue.deleteAccount(email: profile.email, activeDownloads: downloads, removeHere: removeHere, delete: {
+      modals.present(.sensitiveOperation(AlertCatalog.deleteAccount(email: profile.email, activeDownloads: downloads, removeHere: removeHere, delete: {
         modals.present(.accountPreferences(.account))
         deleteAccount(account, env: env, removeHere: $0)
       }, changed: { present($0) }, cancel: { modals.present(.accountPreferences(.account)) })))
@@ -647,7 +647,7 @@ final class CopyField: NSView {
   }
 }
 
-/// The auto-sync tiles (`AutoSyncGrid` with `PrefGridTile`): Workspaces & Pages, Cookies, and a greyed-out Incognito
+/// The auto-sync tiles (`AutoSyncGrid` with `PrefGridTile`): Workspaces & Pages, Cookies, and a grayed-out Incognito
 /// ("Never synced", 45 %), in a row of three 10 pt apart. A tile: its icon (28 pt), title (14 pt medium) and text
 /// (light, gray), 10 pt in and 15 pt above and below, on the theme's background at 70 % with the accent at 40 % when
 /// chosen (20 % while hovered), r10.
@@ -899,7 +899,7 @@ final class AutoSyncGrid: NSView {
       }
       if let symbol {
         // Centered in the 28 pt line, on a pixel.
-        icon.frame = CGRect(origin: symbol.origin(centredIn: CGRect(x: 0, y: 15, width: bounds.width, height: 28), scale: scale),
+        icon.frame = CGRect(origin: symbol.origin(centeredIn: CGRect(x: 0, y: 15, width: bounds.width, height: 28), scale: scale),
                             size: symbol.size)
         symbol.apply(to: icon)
       } else {

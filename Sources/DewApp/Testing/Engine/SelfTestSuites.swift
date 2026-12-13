@@ -80,7 +80,7 @@ extension SelfTestRunner {
     return ok ? Date().timeIntervalSince(t0) * 1000 : nil
   }
 
-  // Captures are colour-managed (display profile), so compare dominant channels rather than exact values.
+  // Captures are color-managed (display profile), so compare dominant channels rather than exact values.
   /// Microphone capture needs this build's macOS permission (CoreAudio input); without it the engine refuses the mic.
   var micBlocked: Bool { DewEngineBootstrap.systemMediaPermissions()["microphone"] != "authorized" }
   func micCheck(_ name: String, _ ok: Bool, _ detail: String) {

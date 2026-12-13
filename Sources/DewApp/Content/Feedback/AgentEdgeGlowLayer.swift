@@ -36,7 +36,7 @@ final class AgentGlowLayerView: NSView {
   static let breathKey = "agentGlow.breath"
   /// The one layer that draws: the glow's picture, its opacity breathing.
   let glow = CALayer()
-  private var colour: NSColor?
+  private var color: NSColor?
   private var cornerRadius: CGFloat = -1
   private var breathes: Bool?
   private var drawn: AgentGlowPicture.Key?
@@ -85,8 +85,8 @@ final class AgentGlowLayerView: NSView {
     redrawIfNeeded()
   }
 
-  func update(colour: NSColor, cornerRadius: CGFloat, breathes: Bool) {
-    self.colour = colour
+  func update(color: NSColor, cornerRadius: CGFloat, breathes: Bool) {
+    self.color = color
     self.cornerRadius = cornerRadius
     redrawIfNeeded()
     guard self.breathes != breathes else { return }
@@ -98,18 +98,18 @@ final class AgentGlowLayerView: NSView {
   /// The picture again when what it shows changed: color, corner, scale, or (only along a side too short for the stretched
   /// picture, in whole points) size.
   private func redrawIfNeeded() {
-    guard let colour, cornerRadius >= 0, bounds.width > 0, bounds.height > 0 else { return }
+    guard let color, cornerRadius >= 0, bounds.width > 0, bounds.height > 0 else { return }
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-    var resolved = colour.cgColor
-    effectiveAppearance.performAsCurrentDrawingAppearance { resolved = colour.cgColor }
+    var resolved = color.cgColor
+    effectiveAppearance.performAsCurrentDrawingAppearance { resolved = color.cgColor }
     let side = AgentGlowPicture.side(cornerRadius)
     // Each axis on its own: a long side stretches, a short one is drawn at its own length (rounded up to a whole point, so
     // a resize within the point draws nothing new).
     let stretchesX = bounds.width >= side, stretchesY = bounds.height >= side
     let size = CGSize(width: stretchesX ? side : ceil(bounds.width), height: stretchesY ? side : ceil(bounds.height))
-    let key = AgentGlowPicture.Key(colour: resolved, cornerRadius: cornerRadius, scale: scale, size: size)
+    let key = AgentGlowPicture.Key(color: resolved, cornerRadius: cornerRadius, scale: scale, size: size)
     guard key != drawn || drawnStretch?.x != stretchesX || drawnStretch?.y != stretchesY,
-          let image = AgentGlowPicture.image(key, colour: resolved) else { return }
+          let image = AgentGlowPicture.image(key, color: resolved) else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     glow.contents = image
@@ -159,9 +159,9 @@ final class AgentGlowLayerView: NSView {
     var width: CGFloat
     var height: CGFloat
 
-    init(colour: CGColor, cornerRadius: CGFloat, scale: CGFloat, size: CGSize) {
-      components = colour.components ?? []
-      space = (colour.colorSpace?.name as String?) ?? ""
+    init(color: CGColor, cornerRadius: CGFloat, scale: CGFloat, size: CGSize) {
+      components = color.components ?? []
+      space = (color.colorSpace?.name as String?) ?? ""
       self.cornerRadius = cornerRadius
       self.scale = scale
       width = size.width
@@ -182,12 +182,12 @@ final class AgentGlowLayerView: NSView {
   /// No color management: the blur works on the pixels as drawn, as a Core Animation blur filter does.
   private static let context = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
 
-  static func image(_ key: Key, colour: CGColor) -> CGImage? {
+  static func image(_ key: Key, color: CGColor) -> CGImage? {
     if let hit = cache[key] { return hit }
     // One 8-bit space for every color (palette colors come in extended sRGB, which an 8-bit bitmap doesn't take): Display
     // P3 holds every sRGB color as it is.
     let space = CGColorSpace(name: CGColorSpace.displayP3)!
-    guard let colour = colour.converted(to: space, intent: .defaultIntent, options: nil) else { return nil }
+    guard let color = color.converted(to: space, intent: .defaultIntent, options: nil) else { return nil }
     let size = CGSize(width: key.width, height: key.height)
     let rect = CGRect(origin: .zero, size: size)
     let pixelsWide = Int(ceil(size.width * key.scale)), pixelsHigh = Int(ceil(size.height * key.scale))
@@ -201,7 +201,7 @@ final class AgentGlowLayerView: NSView {
     // The band: SwiftUI's `strokeBorder` (the shape inset by half the line, stroked), at the color's full opacity.
     guard let band = canvas() else { return nil }
     band.addPath(cardPath(rect, cornerRadius: key.cornerRadius, inset: AgentGlowLook.lineWidth / 2))
-    band.setStrokeColor(colour)
+    band.setStrokeColor(color)
     band.setLineWidth(AgentGlowLook.lineWidth)
     band.strokePath()
     guard let bandImage = band.makeImage() else { return nil }

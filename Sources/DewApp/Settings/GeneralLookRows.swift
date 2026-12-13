@@ -1005,7 +1005,7 @@ final class SettingsChoiceCheck: NSView {
   private let app: AppState
   private let disc = SetupLayers.quiet(StillShapeLayer())
   private let glyph = SetupLayers.quiet(StillLayer())
-  /// The accent disc and the background-coloured tick, as the card last had them.
+  /// The accent disc and the background-colored tick, as the card last had them.
   var colors = SettingsChoiceColors() { didSet { if colors != oldValue { needsLayout = true } } }
 
   init(app: AppState) {
@@ -1148,7 +1148,7 @@ final class LookSwatch: NSView {
     needsLayout = true
   }
 
-  /// `ThemeGrain`'s tile repeated over `size` at `scale`, one tile pixel to one screen pixel at 2×, nearest-neighbour.
+  /// `ThemeGrain`'s tile repeated over `size` at `scale`, one tile pixel to one screen pixel at 2×, nearest-neighbor.
   private static func tiledGrain(size: CGSize, scale: CGFloat) -> CGImage? {
     guard let tile = ThemeGrain.tile, size.width > 0, size.height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
           let context = CGContext(data: nil, width: Int(ceil(size.width * scale)), height: Int(ceil(size.height * scale)),

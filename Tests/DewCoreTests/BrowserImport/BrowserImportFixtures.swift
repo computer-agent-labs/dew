@@ -455,7 +455,7 @@ struct BrowserImportFixtureHome {
         INSERT INTO visits (HISTORY_ITEM_ID, VISIT_TIME) VALUES (1, '2026-05-27 10:00:00'), (1, '2026-05-27 11:30:00'), (2, '2026-05-27 12:00:00');
         """)
     }
-    let favourites: [String: Any] = [
+    let favorites: [String: Any] = [
       "0": ["id": "0", "title": "", "type": "folder", "index": 0, "unmodifiable": "managed"],
       "1": ["id": "1", "parentId": "0", "title": "Favorites", "type": "folder", "index": 0, "unmodifiable": "managed"],
       "2": ["id": "2", "parentId": "0", "title": "Bookmarks", "type": "folder", "index": 1, "unmodifiable": "managed"],
@@ -463,7 +463,8 @@ struct BrowserImportFixtureHome {
       "11": ["id": "11", "parentId": "2", "title": "Reading", "type": "folder", "index": 0],
       "12": ["id": "12", "parentId": "11", "title": "Essay", "type": "bookmark", "url": "https://essay.example.com/", "index": 0],
     ]
-    try write(PropertyListSerialization.data(fromPropertyList: favourites, format: .binary, options: 0), to: "\(profile)/favourites.plist")
+    // lint: spelling-ok Orion's own file name
+    try write(PropertyListSerialization.data(fromPropertyList: favorites, format: .binary, options: 0), to: "\(profile)/favourites.plist")
     let state: [[String: Any]] = [
       ["windowName": "", "isPrivate": false, "tabStates": [
         ["url": "https://kagi.example.com/", "title": "Kagi", "isPinned": true],

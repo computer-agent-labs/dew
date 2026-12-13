@@ -177,18 +177,18 @@ public enum ToastPlacement {
     public var frame: CGRect
     public var group: String?
     /// The stack centers on it (the Agents hub's composer, over its frosted picture).
-    public var centres: Bool
-    public init(frame: CGRect, group: String? = nil, centres: Bool = false) {
+    public var centers: Bool
+    public init(frame: CGRect, group: String? = nil, centers: Bool = false) {
       self.frame = frame
       self.group = group
-      self.centres = centres
+      self.centers = centers
     }
   }
 
   /// An area a toast keeps clear of, and whether the stack centers on it (any of its marks does).
   public struct Area: Equatable, Sendable {
     public var frame: CGRect
-    public var centres: Bool
+    public var centers: Bool
   }
 
   /// The areas a toast keeps clear of: each group's frames as one (their union), the others each on its own; empty
@@ -198,10 +198,10 @@ public enum ToastPlacement {
     var grouped: [String: Area] = [:]
     for avoid in avoids where avoid.frame.width > 0 && avoid.frame.height > 0 {
       if let group = avoid.group {
-        grouped[group] = grouped[group].map { Area(frame: $0.frame.union(avoid.frame), centres: $0.centres || avoid.centres) }
-          ?? Area(frame: avoid.frame, centres: avoid.centres)
+        grouped[group] = grouped[group].map { Area(frame: $0.frame.union(avoid.frame), centers: $0.centers || avoid.centers) }
+          ?? Area(frame: avoid.frame, centers: avoid.centers)
       } else {
-        alone.append(Area(frame: avoid.frame, centres: avoid.centres))
+        alone.append(Area(frame: avoid.frame, centers: avoid.centers))
       }
     }
     return alone + grouped.keys.sorted().compactMap { grouped[$0] }
@@ -211,34 +211,34 @@ public enum ToastPlacement {
 
   /// The stack's center when an area it centers on shows (the hub's composer): that area's middle, the one under the
   /// window's center else the widest, kept so `width` stays `margin` inside the window. Nil: the window's center.
-  public static func centreX(in size: CGSize, areas: [Area], width: CGFloat = 350,
+  public static func centerX(in size: CGSize, areas: [Area], width: CGFloat = 350,
                              margin: CGFloat = ToastStackLayout.margin) -> CGFloat? {
-    let centring = areas.filter(\.centres).map(\.frame)
+    let centering = areas.filter(\.centers).map(\.frame)
     let middle = size.width / 2
-    guard let area = centring.first(where: { $0.minX <= middle && middle <= $0.maxX }) ?? centring.max(by: { $0.width < $1.width })
+    guard let area = centering.first(where: { $0.minX <= middle && middle <= $0.maxX }) ?? centering.max(by: { $0.width < $1.width })
     else { return nil }
     let half = width / 2 + margin
     guard size.width >= 2 * half else { return middle }
     return min(max(area.midX, half), size.width - half)
   }
 
-  /// The stack's cards: `width` wide, centered on `centreX` (else the window), their bottom `margin` above the window's
+  /// The stack's cards: `width` wide, centered on `centerX` (else the window), their bottom `margin` above the window's
   /// bottom, moved up by `lift`.
   public static func cardsFrame(in size: CGSize, cardsHeight: CGFloat, lift: CGFloat = 0, width: CGFloat = 350,
-                                margin: CGFloat = ToastStackLayout.margin + 5, centreX: CGFloat? = nil) -> CGRect {
-    CGRect(x: (centreX ?? size.width / 2) - width / 2, y: size.height - margin - lift - cardsHeight, width: width, height: cardsHeight)
+                                margin: CGFloat = ToastStackLayout.margin + 5, centerX: CGFloat? = nil) -> CGRect {
+    CGRect(x: (centerX ?? size.width / 2) - width / 2, y: size.height - margin - lift - cardsHeight, width: width, height: cardsHeight)
   }
 
   /// How far the stack moves up so its cards cover none of `avoiding` (composers' frames, top-left origin, the window's
   /// coordinates): their bottom `margin` above the top of the highest one they'd cover (the gap they keep from the
   /// window's bottom). 0 when they cover none.
   public static func lift(in size: CGSize, cardsHeight: CGFloat, avoiding: [CGRect], width: CGFloat = 350,
-                          margin: CGFloat = ToastStackLayout.margin + 5, centreX: CGFloat? = nil) -> CGFloat {
+                          margin: CGFloat = ToastStackLayout.margin + 5, centerX: CGFloat? = nil) -> CGFloat {
     guard cardsHeight > 0 else { return 0 }
     var lift: CGFloat = 0
     // Moved up past one, it can meet another above it: one round each at most.
     for _ in 0...avoiding.count {
-      let cards = cardsFrame(in: size, cardsHeight: cardsHeight, lift: lift, width: width, margin: margin, centreX: centreX)
+      let cards = cardsFrame(in: size, cardsHeight: cardsHeight, lift: lift, width: width, margin: margin, centerX: centerX)
       let covered = avoiding.filter { $0.width > 0 && $0.height > 0 && $0.intersects(cards) }
       guard let top = covered.map(\.minY).min() else { return lift }
       lift = max(lift, size.height - top)

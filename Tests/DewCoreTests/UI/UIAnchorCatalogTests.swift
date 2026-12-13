@@ -1,11 +1,11 @@
 import XCTest
 @testable import DewCore
 
-/// `UIAnchors.catalogue`: its descriptions, what agents may point at, every setting's place (or where it's changed
+/// `UIAnchors.catalog`: its descriptions, what agents may point at, every setting's place (or where it's changed
 /// instead), renames and closest names. That the AppKit app's controls carry these anchors on screen is the E2E's
 /// (`ui/anchors`).
 @MainActor
-final class UIAnchorCatalogueTests: XCTestCase {
+final class UIAnchorCatalogTests: XCTestCase {
   static var repositoryRoot: URL {
     URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent()
@@ -107,7 +107,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
           let fixed = literal.range(of: "\\(").map { String(literal[..<$0.lowerBound]) } ?? literal
           found += 1
           // A pattern built from a name (`"tabRow.\(name).\(id)"`) is described when an entry's fixed part starts with its.
-          let described = UIAnchors.catalogue.contains { entry in
+          let described = UIAnchors.catalog.contains { entry in
             entry.isPattern ? fixed != literal && entry.prefix.hasPrefix(fixed) : fixed == literal && literal == entry.id
           }
           XCTAssertTrue(described, "\(literal) (\(file.url.lastPathComponent)) is anchored in every build with no description in the catalog (or make it a tag)")
@@ -119,7 +119,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
 
   func testDescriptionsAreOneShortLineEach() {
     var seen = Set<String>()
-    for entry in UIAnchors.catalogue {
+    for entry in UIAnchors.catalog {
       XCTAssertTrue(seen.insert(entry.id).inserted, "\(entry.id) is in the catalog twice")
       XCTAssertFalse(entry.description.isEmpty, entry.id)
       XCTAssertFalse(entry.description.contains("\n"), entry.id)
@@ -160,7 +160,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
   /// What agents may point at (`dew point --ui`): never a control only the person answers, nor the switch that lets
   /// agents in.
   func testAgentsNeverPointAtWhatOnlyThePersonAnswers() {
-    for entry in UIAnchors.catalogue {
+    for entry in UIAnchors.catalog {
       for prefix in UIAnchors.personOnlyPrefixes {
         XCTAssertFalse(entry.prefix.hasPrefix(prefix), "\(entry.id) is an anchor, but only the person answers \(prefix)…")
       }
@@ -184,7 +184,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
       let key = String(entry.id.dropFirst("settings.".count))
       XCTAssertEqual(UIAnchors.isPointable(entry.id), DewSettings.helpAccess(key) == .card, "\(entry.id): pointable only if Help may change it")
     }
-    for entry in UIAnchors.catalogue where Guide.personsOwn(entry.isPattern ? entry.prefix + "x" : entry.id) != nil {
+    for entry in UIAnchors.catalog where Guide.personsOwn(entry.isPattern ? entry.prefix + "x" : entry.id) != nil {
       XCTAssertFalse(UIAnchors.isPointable(entry.isPattern ? entry.prefix + "x" : entry.id), "\(entry.id): kept off guides, so off agents' points")
     }
     let page = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
@@ -199,7 +199,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     XCTAssertTrue(UIAnchors.isPointable("preferences.category.Shortcuts"))
     XCTAssertTrue(UIAnchors.isPointable("settings.theme"))
     XCTAssertTrue(UIAnchors.isPointable("settings.tidy-instructions"), "How Tidy sorts: Help may change it, so agents may point at its row")
-    let listed = Set(UIAnchors.pointableCatalogue.map(\.id))
+    let listed = Set(UIAnchors.pointableCatalog.map(\.id))
     XCTAssertFalse(listed.contains("sidebar.cleanUp") || listed.contains("tabRow.done.<page>") || listed.contains("settings.ai"), "not listed either")
     XCTAssertFalse(UIAnchors.closest("settings.a").contains("settings.ai"), "nor offered for a typo")
   }
@@ -227,7 +227,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     XCTAssertNil(UIAnchors.whereIs("settings.expert-mode").shows)
     XCTAssertNil(UIAnchors.whereIs("commandBar.field").shows)
     // Each `dew settings open` it names opens that section.
-    for entry in UIAnchors.catalogue {
+    for entry in UIAnchors.catalog {
       guard let shows = UIAnchors.whereIs(entry.id.replacingOccurrences(of: "<", with: "").replacingOccurrences(of: ">", with: "")).shows,
             let word = shows.split(separator: " ").dropFirst(3).first else { continue }
       XCTAssertTrue(PreferencesCategory.allCases.contains { $0.name.lowercased().hasPrefix(String(word)) }, "\(entry.id): \(shows)")

@@ -151,7 +151,7 @@ final class MainWindow: StaysClosedWindow {
   /// with a short tail after each layout. The motion's last frame ends it, not a guess: the old first guess, 1.4 s,
   /// came before the hold followed the layouts and kept the shell "moving" ~0.8 s after the screen had
   /// stopped (nothing changes on screen then; the pointer's shape, the title bar's drag regions, the pages' hidden
-  /// engine windows and their top-colour capture all waited for it). A 0.1 s tail lets a frame up to 0.1 s late through
+  /// engine windows and their top-color capture all waited for it). A 0.1 s tail lets a frame up to 0.1 s late through
   /// on a busy Mac; a later one only rebuilds the cursor rects early (a cost, never a look). `DEW_FOCUS_SETTLE_OLD=1`:
   /// the old 1.4 s guess and 0.25 s tail.
   static let focusSettlesOld = ProcessInfo.processInfo.environment["DEW_FOCUS_SETTLE_OLD"] == "1"

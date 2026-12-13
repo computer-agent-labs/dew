@@ -354,7 +354,7 @@ const char kPageWidthFit[] = R"JS(
 
 // Measurement only (renderers get the app's environment): DEW_ENGINE_NO_PAGE_SCRIPTS=1 adds none
 // of Dew's user scripts, focus reports or edit / media / color observers to pages (the DOM-loaded report, the print
-// hold and extension popups' shim stay). Without the color observer the top-colour capture may wait for scroll state
+// hold and extension popups' shim stay). Without the color observer the top-color capture may wait for scroll state
 // it never gets. Each of these leaves out one of them:
 // DEW_ENGINE_NO_COLOR_OBSERVER=1, DEW_ENGINE_NO_EDIT_OBSERVER=1, DEW_ENGINE_NO_MEDIA_OBSERVER=1,
 // DEW_ENGINE_NO_FOCUS_REPORTS=1, and DEW_ENGINE_SKIP_SCRIPTS=name[,name] the user scripts named (dew-passwords,

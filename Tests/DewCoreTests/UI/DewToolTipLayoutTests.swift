@@ -24,7 +24,7 @@ final class DewToolTipLayoutTests: XCTestCase {
 
   // MARK: Each side, with room
 
-  func testBelowIsUnderTheControlAndCentred() {
+  func testBelowIsUnderTheControlAndCentered() {
     let anchor = CGRect(x: 700, y: 850, width: 28, height: 28)
     let layout = place(anchor, .below)
     XCTAssertEqual(layout.side, .below)
@@ -33,7 +33,7 @@ final class DewToolTipLayoutTests: XCTestCase {
     XCTAssertEqual(layout.bubble.size, body)
   }
 
-  func testAboveIsOverTheControlAndCentred() {
+  func testAboveIsOverTheControlAndCentered() {
     let anchor = CGRect(x: 100, y: 20, width: 80, height: 24)
     let layout = place(anchor, .above)
     XCTAssertEqual(layout.side, .above)
@@ -178,7 +178,7 @@ final class DewToolTipLayoutTests: XCTestCase {
     XCTAssertNil(placed(CGRect(x: 390, y: 100, width: 20, height: 36), .trailing, lane: row, body: CGSize(width: 390, height: 35), screen: narrow))
   }
 
-  func testBelowAControlInARowClearsTheRowAndStaysCentredOnTheControl() {
+  func testBelowAControlInARowClearsTheRowAndStaysCenteredOnTheControl() {
     let row = CGRect(x: 8, y: 500, width: 240, height: 36)
     let button = CGRect(x: 190, y: 506, width: 24, height: 24)
     let layout = place(button, .below, lane: row)
@@ -206,7 +206,7 @@ final class DewToolTipLayoutTests: XCTestCase {
 
   // MARK: Which screen
 
-  func testTheScreenIsTheOneHoldingTheControlsCentre() {
+  func testTheScreenIsTheOneHoldingTheControlsCenter() {
     let main = (frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: CGRect(x: 0, y: 0, width: 1440, height: 875))
     let second = (frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080), visible: CGRect(x: 1440, y: 0, width: 1920, height: 1055))
     let fallback = CGRect(x: 0, y: 0, width: 1, height: 1)

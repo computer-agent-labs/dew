@@ -630,7 +630,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
 
   private func confirmLink(_ account: DewAccount, email address: String) -> NSView {
     var rows = step("Sign in to Dew?", "A sign-in link for **\(address)** was opened. Only continue if you asked for this link.")
-    if app.accountData?.signInOpensOtherData(email: address) == true, let line = AlertCatalogue.downloadsStop(app.activeDownloadCount) {
+    if app.accountData?.signInOpensOtherData(email: address) == true, let line = AlertCatalog.downloadsStop(app.activeDownloadCount) {
       rows.append(.init(TextRow(line, size: 14, color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
     }
     let confirm = SignInButton(kind: .primary, title: "Sign in as \(address)") { [weak self] in

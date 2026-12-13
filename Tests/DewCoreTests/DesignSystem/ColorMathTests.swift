@@ -74,7 +74,7 @@ final class ColorMathTests: XCTestCase {
 
   // MARK: roundedToHPLuv
 
-  func testRoundedToHPLuvQuantisesDarkColours() {
+  func testRoundedToHPLuvQuantisesDarkColors() {
     // FFCC99: a saturated light color (HSLuv S > 70, L < 90) is forced dark too (old quirk).
     for hex in ["202124", "1A1A1A", "3B5998", "336699", "FF6600", "FF0000", "FFCC99"] {
       let rounded = RGBA(hex: hex)!.roundedToHPLuv()
@@ -84,7 +84,7 @@ final class ColorMathTests: XCTestCase {
     XCTAssertEqual(RGBA(hex: "FF0000")!.roundedToHPLuv().hsluv.lightness, 15, accuracy: 0.01)
   }
 
-  func testRoundedToHPLuvQuantisesLightColours() {
+  func testRoundedToHPLuvQuantisesLightColors() {
     for hex in ["808080", "E8F0FE", "F5F5F5", "AABBCC", "D0C8B0"] {
       let rounded = RGBA(hex: hex)!.roundedToHPLuv()
       XCTAssertGreaterThanOrEqual(rounded.hsluv.lightness, 84.99, hex)
@@ -104,7 +104,7 @@ final class ColorMathTests: XCTestCase {
 
   // MARK: roundedToAccent
 
-  func testRoundedToAccentRejectsGreys() {
+  func testRoundedToAccentRejectsGrays() {
     for hex in ["FFFFFF", "000000", "808080", "F5F5F5", "1A1A1A", "202124", "E8F0FE"] {
       XCTAssertNil(RGBA(hex: hex)!.roundedToAccent(), hex)
     }

@@ -1514,7 +1514,7 @@ final class TabRow: NSView {
       switch pill.fill {
       case .tint: return opaque ? base : neutralPage ?? base.opacity(0.25)
       case .hover: return neutral ? frameHighlight : base.opacity(0.25 * 2 / 3)
-      case .grey: return frameHighlight
+      case .gray: return frameHighlight
       case .none: return .clear
       }
     }
@@ -1676,7 +1676,7 @@ final class TabRow: NSView {
       // rows with `.none` pill fill draw no palette color, so Magic color flips never wake them.
       let needsAccent = pill.fill == .tint || pill.fill == .hover || activeInList || highlighted || dragged || renaming
         || attachTarget || pair != nil
-      let needsHighlight = pill.fill == .hover || pill.fill == .grey || row.pressed || pair != nil
+      let needsHighlight = pill.fill == .hover || pill.fill == .gray || row.pressed || pair != nil
       magicScheme = common?.magicScheme ?? (app.preferences.colorScheme == .magic)
       if needsAccent {
         if let inputs {
@@ -2153,7 +2153,7 @@ final class TabRow: NSView {
     // On whole pixels, a half going down (12.5 pt goes to 13; unrounded, Core Animation drew it a pixel higher).
     let faviconSide = RowSize.favicon
     if favicon.size != faviconSide { favicon.size = faviconSide }
-    favicon.frame = Pixel.centred(CGSize(width: faviconSide, height: faviconSide), on: CGPoint(x: slot.midX, y: slot.midY),
+    favicon.frame = Pixel.centered(CGSize(width: faviconSide, height: faviconSide), on: CGPoint(x: slot.midX, y: slot.midY),
                                   scale: window?.backingScaleFactor ?? 2)
     layoutFaviconLook()
     layoutRenameIcon(slot: slot, appearance: appearance)
@@ -2522,7 +2522,7 @@ final class TabRow: NSView {
       // Tests: the opacity motion this change added to the icon's layer, as Core Animation has it.
       let added = (layer.animationKeys() ?? []).filter { $0.hasPrefix("dew.opacity") && !keysBefore.contains($0) }
       let seconds = added.compactMap { layer.animation(forKey: $0) }.map { $0.duration / Double($0.speed == 0 ? 1 : $0.speed) }.max()
-      UnseenRowFade.iconLooksForTesting?.append(.init(page: tab.id, grey: !active, fadeSeconds: seconds))
+      UnseenRowFade.iconLooksForTesting?.append(.init(page: tab.id, gray: !active, fadeSeconds: seconds))
     }
   }
 
@@ -2766,7 +2766,7 @@ final class TabRow: NSView {
         return icon
       }()
       let side = RowSize.favicon + 2
-      icon.frame = Pixel.centred(CGSize(width: side, height: side), on: CGPoint(x: slot.midX, y: slot.midY),
+      icon.frame = Pixel.centered(CGSize(width: side, height: side), on: CGPoint(x: slot.midX, y: slot.midY),
                                  scale: window?.backingScaleFactor ?? 2)
       // The new folder's glyph, folder and plus, in the accent.
       icon.show(icon: nil, fallback: "folder.fill.badge.plus", tint: shown.accent, open: false)

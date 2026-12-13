@@ -292,6 +292,7 @@ extension UISuites {
       model.highlightedIndex = try ctx.unwrap(model.flatOptions.firstIndex(where: isPageRow), "its row")
       try await ctx.waitUntil("its address completes in gray", timeout: 5) { !model.ghostText.completion.isEmpty }
       ctx.expect(model.tabTarget == nil, "no tab key on a site with no search of its own")
+      // lint: spelling-ok an E2E capture or suite name, which baselines and briefs look up
       ctx.capture(w, "lazy-search-tab-grey-address")
       await E2EInput.press(.tab, in: w)
       try? await ctx.waitUntil("Tab: the address is filled in", timeout: 3) { model.searchText.hasPrefix("\(tag).com") }

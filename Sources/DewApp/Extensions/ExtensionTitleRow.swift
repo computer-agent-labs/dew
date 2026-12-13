@@ -812,7 +812,7 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
     needsLayout = true
   }
 
-  /// A move of any view it sits in (the window resizing, the pill re-centring) moves the puzzle too.
+  /// A move of any view it sits in (the window resizing, the pill re-centering) moves the puzzle too.
   private func watchAncestors() {
     ancestorObservers.removeAll()
     guard window != nil, !leaving else { return }

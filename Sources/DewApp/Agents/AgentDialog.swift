@@ -252,7 +252,7 @@ enum AgentDialogs {
         ], personOnly: only, raised: !inline)
       }
       // Every site chosen: the title says what would be granted.
-      card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.colour(for: question.agent),
+      card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.color(for: question.agent),
                 title: AgentPermissionModalView.title(question, everySite: wide), notice: AgentPermissionModalView.noticeText(question),
                 text: AgentPermissionModalView.allowsText(question, everySite: wide), list: nil, buttons: buttons,
                 footnote: AgentPermissionModalView.durationText(question), extra: extra)
@@ -268,7 +268,7 @@ enum AgentDialogs {
       PromptCard.Button(title: AgentFileQuestion.sendTitle(question.files.count), role: .mainAction, shortcutEnabled: false) { answer(true) },
       PromptCard.Button(title: "Don't allow", role: .cancelAction, shortcutEnabled: !inline) { answer(false) },
     ]
-    card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.colour(for: question.agent), title: question.title,
+    card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.color(for: question.agent), title: question.title,
               notice: nil, text: nil, list: AgentFileModalView.listed(question), buttons: buttons, footnote: nil, extra: nil)
     return card
   }
@@ -280,7 +280,7 @@ enum AgentDialogs {
       PromptCard.Button(title: AgentSwitchModalView.turnOn, role: .mainAction, shortcutEnabled: false) { answer(true) },
       PromptCard.Button(title: "Not now", role: .cancelAction) { answer(false) },
     ]
-    card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.colour(for: question.agent),
+    card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.color(for: question.agent),
               title: AgentSwitchQuestion.title(question.agent), notice: AgentPermissionModalView.signerText(question.agent), text: AgentSwitchModalView.text, list: nil, buttons: buttons,
               footnote: nil, extra: nil)
     return card
@@ -449,18 +449,18 @@ final class AgentDialogCard: SizedModal {
     listWell.isHidden = list == nil
     hasHeading = list?.heading != nil
     if let list {
-      func add(_ words: String, size: CGFloat, grey: Bool, middle: Bool) {
+      func add(_ words: String, size: CGFloat, gray: Bool, middle: Bool) {
         let label = Label(labelWithString: words)
         DewType.track(label, size)
-        label.textColor = grey ? .secondaryLabelColor : .labelColor
+        label.textColor = gray ? .secondaryLabelColor : .labelColor
         label.lineBreakMode = middle ? .byTruncatingMiddle : .byTruncatingTail
         label.maximumNumberOfLines = 1
         addSubview(label)
         listLabels.append(label)
       }
-      if let heading = list.heading { add(heading, size: 12, grey: true, middle: false) }
-      for item in list.items { add(item, size: 13, grey: false, middle: true) }
-      if let more = list.more { add(more, size: 12, grey: true, middle: false) }
+      if let heading = list.heading { add(heading, size: 12, gray: true, middle: false) }
+      for item in list.items { add(item, size: 13, gray: false, middle: true) }
+      if let more = list.more { add(more, size: 12, gray: true, middle: false) }
       ViewAnchors.tag(listLabels.first ?? self, "agentDialog.list")
     }
     decline?.removeFromSuperview()
@@ -630,7 +630,7 @@ final class AgentDialogCard: SizedModal {
       if let glyph = SymbolImages.image(name, pointSize: DewType.icon(15), weight: .medium, color: iconColor ?? accent, appearance: appearance, scale: scale) {
         iconLayer.contents = glyph.image
         iconLayer.contentsScale = scale
-        iconLayer.frame = Pixel.centred(glyph.size, on: CGPoint(x: tile.midX, y: tile.midY), scale: scale)
+        iconLayer.frame = Pixel.centered(glyph.size, on: CGPoint(x: tile.midX, y: tile.midY), scale: scale)
       }
     }
     y += th

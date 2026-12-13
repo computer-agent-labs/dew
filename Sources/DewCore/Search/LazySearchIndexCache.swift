@@ -2,7 +2,7 @@ import Foundation
 
 /// Tokenized history titles/hosts and history-derived indexes kept across Lazy Search presentations.
 /// Opening the bar then only redoes work for what changed: entries whose
-/// title changed are re-tokenised, and the O(history) derived lists are rebuilt only when the history array itself
+/// title changed are re-tokenized, and the O(history) derived lists are rebuilt only when the history array itself
 /// changed (see `ArrayIdentity`).
 @MainActor
 public final class LazySearchIndexCache {
@@ -68,23 +68,23 @@ public final class LazySearchIndexCache {
   }
 
   /// History array whose entries all have current tokens in `table` (skips the O(n) title check when unchanged).
-  private var tokenisedHistory = ArrayIdentity<HistoryEntry>()
+  private var tokenizedHistory = ArrayIdentity<HistoryEntry>()
 
   /// Tokenizes missing / retitled entries synchronously.
   public func update(_ entries: [HistoryEntry]) {
-    guard !tokenisedHistory.matches(entries) else { return }
+    guard !tokenizedHistory.matches(entries) else { return }
     for entry in entries {
       let title = entry.displayTitle
       if table[entry.id]?.title != title {
         table[entry.id] = Cached(title: title, tokens: LazySearchRanking.CandidateTokens(title: title, url: entry.url))
       }
     }
-    tokenisedHistory = ArrayIdentity(entries)
+    tokenizedHistory = ArrayIdentity(entries)
   }
 
   /// Tokenizes missing / retitled entries off the main actor (finding them too), then merges.
   public func prewarm(_ entries: [HistoryEntry]) async {
-    guard !tokenisedHistory.matches(entries) else { return }
+    guard !tokenizedHistory.matches(entries) else { return }
     let known = table
     let computed = await Task.detached(priority: .utility) {
       entries.compactMap { entry -> (UUID, Cached)? in
@@ -95,7 +95,7 @@ public final class LazySearchIndexCache {
     }.value
     for (id, cached) in computed where table[id]?.title != cached.title { table[id] = cached }
     // Every entry now has the tokens of its current title (candidates still compare titles before using a token).
-    tokenisedHistory = ArrayIdentity(entries)
+    tokenizedHistory = ArrayIdentity(entries)
   }
 
   /// Builds everything a presentation derives from `history` (tokens, ranked domains, positions, candidates) off the main
@@ -135,7 +135,7 @@ public final class LazySearchIndexCache {
     builtForTests?()
     guard generation == reloads else { return }
     for (id, cached) in built.retitled where table[id]?.title != cached.title { table[id] = cached }
-    tokenisedHistory = ArrayIdentity(history)
+    tokenizedHistory = ArrayIdentity(history)
     if built.isSorted { sortedHistory = ArrayIdentity(history) }
     domainCache = (ArrayIdentity(history), hour, built.fingerprint, built.domains, built.domainSet, built.domainAppIDs)
     positions = built.positions
@@ -178,7 +178,7 @@ public final class LazySearchIndexCache {
 
   /// Every list a capture derives from `history` is built for it already.
   public func isIndexed(_ history: [HistoryEntry]) -> Bool {
-    tokenisedHistory.matches(history) && positions != nil && positionsHistory.matches(history)
+    tokenizedHistory.matches(history) && positions != nil && positionsHistory.matches(history)
       && allCandidates != nil && allCandidatesHistory.matches(history)
   }
 

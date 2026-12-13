@@ -153,17 +153,17 @@ final class AccountSwitchTests: XCTestCase {
   // MARK: Downloads in progress (logging out mentions them)
 
   func testLogOutSaysTheDownloadsInProgressWillStopOnlyWhenThereAreAny() {
-    let none = AlertCatalogue.logOut(activeDownloads: 0, logOut: {}, cancel: {})
+    let none = AlertCatalog.logOut(activeDownloads: 0, logOut: {}, cancel: {})
     XCTAssertEqual(none.message, "You won't lose your workspaces and pages. Log back in at any time.", "unchanged with none")
-    let one = AlertCatalogue.logOut(activeDownloads: 1, logOut: {}, cancel: {})
+    let one = AlertCatalog.logOut(activeDownloads: 1, logOut: {}, cancel: {})
     XCTAssertEqual(one.message, "You won't lose your workspaces and pages. Log back in at any time.\n\nThe download in progress will stop.")
-    let three = AlertCatalogue.logOut(activeDownloads: 3, logOut: {}, cancel: {})
+    let three = AlertCatalog.logOut(activeDownloads: 3, logOut: {}, cancel: {})
     XCTAssertTrue(three.message.hasSuffix("The 3 downloads in progress will stop."))
   }
 
   func testLogOutsButtonsRunWhatTheyAreGiven() {
     var loggedOut = 0, cancelled = 0
-    let operation = AlertCatalogue.logOut(activeDownloads: 2, logOut: { loggedOut += 1 }, cancel: { cancelled += 1 })
+    let operation = AlertCatalog.logOut(activeDownloads: 2, logOut: { loggedOut += 1 }, cancel: { cancelled += 1 })
     XCTAssertEqual(operation.buttons.map(\.title), ["Log out", "Cancel"])
     operation.buttons[0].action()
     operation.buttons[1].action()

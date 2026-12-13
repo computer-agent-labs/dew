@@ -4,7 +4,7 @@ import Foundation
 import Observation
 
 /// Auto-sync's switches: Workspaces & Pages (with it, everything live sync carries) and Cookies; none = off (the
-/// default). The grid turns Workspaces & Pages on whenever Cookies is. Incognito never syncs, which a greyed-out tile
+/// default). The grid turns Workspaces & Pages on whenever Cookies is. Incognito never syncs, which a grayed-out tile
 /// says (`AutoSyncGrid`). Kept on each Mac (`Keys`), never synced: one Mac can stop syncing while the others go on.
 public struct AutoSyncOptions: OptionSet, Sendable, Hashable {
   public let rawValue: Int
@@ -12,7 +12,7 @@ public struct AutoSyncOptions: OptionSet, Sendable, Hashable {
 
   public static let session = AutoSyncOptions(rawValue: 1 << 0)
   public static let cookies = AutoSyncOptions(rawValue: 1 << 1)
-  /// The grid's selectable tiles, in order (a greyed-out "Incognito · Never synced" follows them).
+  /// The grid's selectable tiles, in order (a grayed-out "Incognito · Never synced" follows them).
   public static let tiles: [AutoSyncOptions] = [.session, .cookies]
 
   /// "Session", "Cookies".

@@ -6,7 +6,7 @@ import DewCore
 // (`DewCommands.showsRecoveryCode`), macOS asked to leave the window out of other apps' captures while the code is on
 // screen. Its parts, per the design rules: `PromptCard.ActionButton` (paired ones one width, design rule K3), carved
 // wells (`AgentInsetCardWell`) for the code and the fields, failures in `NSColor.alert` (design rule K27), Reset
-// account asking in its dialog (`AlertCatalogue.resetAccount`).
+// account asking in its dialog (`AlertCatalog.resetAccount`).
 
 /// The page: in a scroll view, a column up to 520 pt wide, 32 pt in at the sides, 56 pt down, centered.
 @MainActor

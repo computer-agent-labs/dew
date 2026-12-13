@@ -6,7 +6,7 @@ import Foundation
 /// exactly what the app shows.
 public enum DrawnSymbolPreview {
   /// Beside it at real size when the place gives none: the top bar's own glyphs.
-  public static let defaultNeighbours = ["circle.circle", "arrow.down.circle", "rectangle.split.2x1", "magnifyingglass"]
+  public static let defaultNeighbors = ["circle.circle", "arrow.down.circle", "rectangle.split.2x1", "magnifyingglass"]
 
   static let paper = CGColor(srgbRed: 1, green: 252 / 255, blue: 250 / 255, alpha: 1)
   static let night = CGColor(srgbRed: 0x15 / 255, green: 0x17 / 255, blue: 0x1E / 255, alpha: 1)
@@ -14,8 +14,8 @@ public enum DrawnSymbolPreview {
   static let darkInk = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.85)
 
   /// What the drawer sees (PNG, 760 × 380 px): left, the drawing large on the 120-unit grid with the guide circle (100)
-  /// and square (90); right, at 16 points (2x) beside `neighbours`, then at 32 points beside the first two of them.
-  public static func drawer(_ outline: CGPath, neighbours: [String] = defaultNeighbours, weight: NSFont.Weight = .regular) -> Data? {
+  /// and square (90); right, at 16 points (2x) beside `neighbors`, then at 32 points beside the first two of them.
+  public static func drawer(_ outline: CGPath, neighbors: [String] = defaultNeighbors, weight: NSFont.Weight = .regular) -> Data? {
     let width = 760, height = 380
     guard let ctx = context(width, height) else { return nil }
     ctx.setFillColor(paper)
@@ -42,10 +42,10 @@ public enum DrawnSymbolPreview {
     // Real sizes, 2 px a point: 16 pt along y 130 (points), 32 pt along y 60.
     for (pointSize, y, pitch, count) in [(CGFloat(16), CGFloat(130), CGFloat(28), 6), (32, 60, 48, 3)] {
       var x: CGFloat = 200
-      drawSymbol(outline, in: ctx, centre: CGPoint(x: x, y: y), pointSize: pointSize, scale: 2, ink: lightInk.cgColor)
-      for name in neighbours.prefix(count - 1) {
+      drawSymbol(outline, in: ctx, center: CGPoint(x: x, y: y), pointSize: pointSize, scale: 2, ink: lightInk.cgColor)
+      for name in neighbors.prefix(count - 1) {
         x += pitch
-        drawSF(name, in: ctx, centre: CGPoint(x: x, y: y), pointSize: pointSize, weight: weight, scale: 2, ink: lightInk)
+        drawSF(name, in: ctx, center: CGPoint(x: x, y: y), pointSize: pointSize, weight: weight, scale: 2, ink: lightInk)
       }
     }
     return png(ctx)
@@ -63,22 +63,22 @@ public enum DrawnSymbolPreview {
       for (j, item) in items.enumerated() {
         let c = CGPoint(x: 8 + pitch * (CGFloat(j) + 0.5), y: y0 + band / 2)
         if let item {
-          drawSF(item, in: ctx, centre: c, pointSize: pointSize, weight: weight, scale: scale, ink: ink)
+          drawSF(item, in: ctx, center: c, pointSize: pointSize, weight: weight, scale: scale, ink: ink)
         } else {
-          drawSymbol(outline, in: ctx, centre: c, pointSize: pointSize, scale: scale, ink: ink.cgColor)
+          drawSymbol(outline, in: ctx, center: c, pointSize: pointSize, scale: scale, ink: ink.cgColor)
         }
       }
     }
     return png(ctx)
   }
 
-  /// The outline at `pointSize`, its ink box centered on `centre` (points, y up), its top left on a pixel.
-  static func drawSymbol(_ outline: CGPath, in ctx: CGContext, centre: CGPoint, pointSize: CGFloat, scale: CGFloat, ink: CGColor) {
+  /// The outline at `pointSize`, its ink box centered on `center` (points, y up), its top left on a pixel.
+  static func drawSymbol(_ outline: CGPath, in ctx: CGContext, center: CGPoint, pointSize: CGFloat, scale: CGFloat, ink: CGColor) {
     let k = pointSize / 100
     let box = outline.boundingBoxOfPath
     let w = box.width * k, h = box.height * k
-    let left = ((centre.x - w / 2) * scale).rounded() / scale
-    let top = ((centre.y + h / 2) * scale).rounded() / scale
+    let left = ((center.x - w / 2) * scale).rounded() / scale
+    let top = ((center.y + h / 2) * scale).rounded() / scale
     var t = CGAffineTransform(translationX: left * scale, y: top * scale).scaledBy(x: k * scale, y: -k * scale)
       .translatedBy(x: -box.minX, y: -box.minY)
     guard let placed = outline.copy(using: &t) else { return }
@@ -89,12 +89,12 @@ public enum DrawnSymbolPreview {
     ctx.restoreGState()
   }
 
-  static func drawSF(_ name: String, in ctx: CGContext, centre: CGPoint, pointSize: CGFloat, weight: NSFont.Weight, scale: CGFloat,
+  static func drawSF(_ name: String, in ctx: CGContext, center: CGPoint, pointSize: CGFloat, weight: NSFont.Weight, scale: CGFloat,
                      ink: NSColor) {
     guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
       .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)) else { return }
     let s = image.size
-    let rect = CGRect(x: ((centre.x - s.width / 2) * scale).rounded(), y: ((centre.y - s.height / 2) * scale).rounded(),
+    let rect = CGRect(x: ((center.x - s.width / 2) * scale).rounded(), y: ((center.y - s.height / 2) * scale).rounded(),
                       width: s.width * scale, height: s.height * scale)
     let tinted = NSImage(size: s, flipped: false) { r in
       image.draw(in: r)

@@ -87,7 +87,7 @@ final class AgentPointOverlay: NSView {
     var seen = Set<String>()
     for entry in entries {
       seen.insert(entry.id)
-      let colour = AgentPageColour.of(entry.key, entry.item.colour, else: look.accent)
+      let color = AgentPageColor.of(entry.key, entry.item.color, else: look.accent)
       let fresh = views[entry.id]?.serial != entry.serial
       if fresh {
         views[entry.id]?.removeFromSuperview()
@@ -97,7 +97,7 @@ final class AgentPointOverlay: NSView {
       }
       guard let view = views[entry.id] else { continue }
       view.frame = bounds
-      view.show(entry.item, colour: colour, spot: placed[entry.id]?.frame, away: placed[entry.id]?.away ?? false,
+      view.show(entry.item, color: color, spot: placed[entry.id]?.frame, away: placed[entry.id]?.away ?? false,
                 banner: clear["question"], edgeAlong: along[entry.id], viewSize: size, appearing: fresh && moves)
     }
     for (id, view) in views where !seen.contains(id) {
@@ -207,27 +207,27 @@ final class AgentPointingView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   /// Lays it out afresh (a new layout of the page's pointings); `appearing` fades it in and draws its arrow.
-  func show(_ entry: AgentPresence.Pointing, colour: NSColor, spot: CGRect?, away: Bool, banner: CGRect?, edgeAlong: CGFloat?,
+  func show(_ entry: AgentPresence.Pointing, color: NSColor, spot: CGRect?, away: Bool, banner: CGRect?, edgeAlong: CGFloat?,
             viewSize: CGSize, appearing: Bool) {
     subviews.forEach { $0.removeFromSuperview() }
     layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
     let appearance = effectiveAppearance
-    let lightEdge = AgentShapes.needsLightEdge(colour, appearance: appearance)
+    let lightEdge = AgentShapes.needsLightEdge(color, appearance: appearance)
     if let rect = entry.rect {
       let box = AgentPointingLayout.box(AgentCursorGeometry.viewRect(rect, facts: entry.facts, viewWidth: viewSize.width))
       if let edge = AgentPointingLayout.offView(box, view: viewSize) {
-        edgeSign(edge, text: entry.text ?? entry.agent, colour: colour, lightEdge: lightEdge, along: edgeAlong, viewSize: viewSize)
+        edgeSign(edge, text: entry.text ?? entry.agent, color: color, lightEdge: lightEdge, along: edgeAlong, viewSize: viewSize)
       } else {
         let note = Self.noteFrame(entry, box: box, spot: spot, viewSize: viewSize)
         let tag = Self.tagFrame(entry, box: box, spot: spot, viewSize: viewSize)
         let from = entry.fromQuestion ? banner : note ?? tag
         if let from, entry.style == .arrow || entry.fromQuestion || away,
            let arrow = AgentPointingLayout.arrow(from: from, to: box, facingSide: !entry.fromQuestion) {
-          drawArrow(arrow, colour: colour, lightEdge: lightEdge, viewSize: viewSize, draws: appearing)
+          drawArrow(arrow, color: color, lightEdge: lightEdge, viewSize: viewSize, draws: appearing)
         }
-        drawBox(box, colour: colour, lightEdge: lightEdge)
-        if let tag, let text = entry.text { addTag(text, colour: colour, frame: tag) }
-        if let note, let text = entry.text { addNote(text, site: entry.site, colour: colour, frame: note) }
+        drawBox(box, color: color, lightEdge: lightEdge)
+        if let tag, let text = entry.text { addTag(text, color: color, frame: tag) }
+        if let note, let text = entry.text { addNote(text, site: entry.site, color: color, frame: note) }
       }
     }
     // The whole of it fades in once, on a 0.2 s ease-out.
@@ -259,24 +259,24 @@ final class AgentPointingView: NSView {
 
   /// Corner brackets (2.5 pt, round), a thin dark edge under them on a light page when the color is light, a faint fill
   /// (5 %) and a soft light of the color (35 %, radius 4).
-  private func drawBox(_ box: CGRect, colour: NSColor, lightEdge: Bool) {
+  private func drawBox(_ box: CGRect, color: NSColor, lightEdge: Bool) {
     let radius = min(8, box.height / 2)
     let holder = StillLayer()
     holder.frame = box
-    holder.shadowColor = colour.cgColor
+    holder.shadowColor = color.cgColor
     holder.shadowOpacity = 0.35
     holder.shadowRadius = 4
     holder.shadowOffset = .zero
     let local = CGRect(origin: .zero, size: box.size)
     let fill = StillLayer()
     Shapes.fill(fill, local, radius: radius)
-    fill.backgroundColor = colour.withAlphaComponent(0.05).cgColor
+    fill.backgroundColor = color.withAlphaComponent(0.05).cgColor
     holder.addSublayer(fill)
     let brackets = AgentShapes.brackets(in: local, radius: radius)
     if lightEdge {
       holder.addSublayer(stroke(brackets, color: NSColor.black.withAlphaComponent(0.4).cgColor, width: 2.5 + 1.5))
     }
-    holder.addSublayer(stroke(brackets, color: colour.cgColor, width: 2.5))
+    holder.addSublayer(stroke(brackets, color: color.cgColor, width: 2.5))
     layer?.addSublayer(holder)
     let probe = NSView(frame: box)
     addSubview(probe)
@@ -297,8 +297,8 @@ final class AgentPointingView: NSView {
   // MARK: Tag and note
 
   /// "● Your work email": a dot and the label on the agent's glass.
-  private func addTag(_ text: String, colour: NSColor, frame: CGRect) {
-    let view = AgentPointLabel(palette: palette, still: still, colour: colour, text: NSAttributedString(string: text, attributes: [.font: Self.tagFont, .foregroundColor: NSColor.labelColor]),
+  private func addTag(_ text: String, color: NSColor, frame: CGRect) {
+    let view = AgentPointLabel(palette: palette, still: still, color: color, text: NSAttributedString(string: text, attributes: [.font: Self.tagFont, .foregroundColor: NSColor.labelColor]),
                                    lines: 1, padding: 10, vertical: 0)
     view.frame = frame
     addSubview(view)
@@ -306,11 +306,11 @@ final class AgentPointingView: NSView {
   }
 
   /// A note: the site first in the secondary color, then the text; up to four lines.
-  private func addNote(_ text: String, site: String?, colour: NSColor, frame: CGRect) {
+  private func addNote(_ text: String, site: String?, color: NSColor, frame: CGRect) {
     let shown = NSMutableAttributedString()
     if let site { shown.append(NSAttributedString(string: "\(site) · ", attributes: [.font: Self.noteFont, .foregroundColor: NSColor.secondaryLabelColor])) }
     shown.append(NSAttributedString(string: text, attributes: [.font: Self.noteFont, .foregroundColor: NSColor.labelColor]))
-    let view = AgentPointLabel(palette: palette, still: still, colour: colour, text: shown, lines: 4, padding: Self.notePadding, vertical: 7)
+    let view = AgentPointLabel(palette: palette, still: still, color: color, text: shown, lines: 4, padding: Self.notePadding, vertical: 7)
     view.frame = frame
     addSubview(view)
     ViewAnchors.tag(view, "agent.point.note.\(tabID.uuidString).\(id)")
@@ -334,7 +334,7 @@ final class AgentPointingView: NSView {
 
   /// A 4 pt felt-tip line in the color (fading in from its start when only its end shows) with an open head; one layer
   /// of ink at 90 %, a soft shadow; the dark edge under it for a light color on a light page. Draws in over 0.35 s.
-  private func drawArrow(_ arrow: AgentPointingLayout.Arrow, colour: NSColor, lightEdge: Bool, viewSize: CGSize, draws: Bool) {
+  private func drawArrow(_ arrow: AgentPointingLayout.Arrow, color: NSColor, lightEdge: Bool, viewSize: CGSize, draws: Bool) {
     let (line, head) = Self.arrowPaths(arrow)
     let end = arrow.end
     let size = CGSize(width: max(1, viewSize.width), height: max(1, viewSize.height))
@@ -360,7 +360,7 @@ final class AgentPointingView: NSView {
     // The ink: a gradient from the start (clear when it fades in) to the end, through the line's stroke.
     let ink = StillGradientLayer()
     ink.frame = group.bounds
-    ink.colors = [colour.withAlphaComponent(arrow.fades ? 0 : 1).cgColor, colour.cgColor, colour.cgColor]
+    ink.colors = [color.withAlphaComponent(arrow.fades ? 0 : 1).cgColor, color.cgColor, color.cgColor]
     ink.locations = [0, arrow.fades ? 0.35 : 0, 1]
     ink.startPoint = CGPoint(x: arrow.start.x / size.width, y: arrow.start.y / size.height)
     ink.endPoint = CGPoint(x: end.x / size.width, y: end.y / size.height)
@@ -369,7 +369,7 @@ final class AgentPointingView: NSView {
     ink.mask = mask
     group.addSublayer(ink)
     lines.append(mask)
-    let headInk = stroke(head, color: colour.cgColor, width: Self.arrowWidth)
+    let headInk = stroke(head, color: color.cgColor, width: Self.arrowWidth)
     group.addSublayer(headInk)
     heads.append(headInk)
     layer?.addSublayer(group)
@@ -394,14 +394,14 @@ final class AgentPointingView: NSView {
                                         viewSize: CGSize) -> CGRect {
     let width = ceil(edgeSignWidth(text)), height = edgeSignHeight
     let inset: CGFloat = 22, at = along ?? edge.along
-    let centre: CGPoint
+    let center: CGPoint
     switch edge.edge {
-    case .top: centre = CGPoint(x: at, y: inset)
-    case .bottom: centre = CGPoint(x: at, y: viewSize.height - inset)
-    case .left: centre = CGPoint(x: AgentPointingLayout.margin + width / 2, y: at)
-    case .right: centre = CGPoint(x: viewSize.width - AgentPointingLayout.margin - width / 2, y: at)
+    case .top: center = CGPoint(x: at, y: inset)
+    case .bottom: center = CGPoint(x: at, y: viewSize.height - inset)
+    case .left: center = CGPoint(x: AgentPointingLayout.margin + width / 2, y: at)
+    case .right: center = CGPoint(x: viewSize.width - AgentPointingLayout.margin - width / 2, y: at)
     }
-    return CGRect(x: centre.x - width / 2, y: centre.y - height / 2, width: width, height: height)
+    return CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
   }
 
   /// The dart's turn toward the edge (it points up-left unturned).
@@ -415,13 +415,13 @@ final class AgentPointingView: NSView {
   }
 
   /// The label at the edge the box went past, on the agent's glass, with a small copy of the pointer's dart turned to it.
-  private func edgeSign(_ edge: (edge: AgentPointingLayout.Edge, along: CGFloat), text: String, colour: NSColor, lightEdge: Bool,
+  private func edgeSign(_ edge: (edge: AgentPointingLayout.Edge, along: CGFloat), text: String, color: NSColor, lightEdge: Bool,
                         along: CGFloat?, viewSize: CGSize) {
     let height = Self.edgeSignHeight
     let sign = NSView(frame: Self.edgeSignFrame(edge, text: text, along: along, viewSize: viewSize))
     sign.wantsLayer = true
     let glass = MarkerGlass(palette: palette, still: still)
-    glass.colour = colour
+    glass.color = color
     glass.frame = sign.bounds
     sign.addSubview(glass)
     // The dart (18 pt, pointing up-left) turned to the edge, at 62 %, in a 12 pt square 9 pt in.
@@ -434,7 +434,7 @@ final class AgentPointingView: NSView {
     if lightEdge { dart.addSublayer(stroke(path, color: NSColor.black.withAlphaComponent(0.4).cgColor, width: AgentShapes.dartEdge + 1.5)) }
     let fill = StillShapeLayer()
     fill.path = path
-    fill.fillColor = colour.cgColor
+    fill.fillColor = color.cgColor
     dart.addSublayer(fill)
     dart.addSublayer(stroke(path, color: NSColor.white.cgColor, width: AgentShapes.dartEdge))
     sign.layer?.addSublayer(dart)
@@ -461,9 +461,9 @@ final class AgentPointLabel: NSView {
   private let vertical: CGFloat
   private let lines: Int
 
-  init(palette: Palette, still: Bool, colour: NSColor, text: NSAttributedString, lines: Int, padding: CGFloat, vertical: CGFloat) {
+  init(palette: Palette, still: Bool, color: NSColor, text: NSAttributedString, lines: Int, padding: CGFloat, vertical: CGFloat) {
     glass = MarkerGlass(palette: palette, still: still)
-    glass.colour = colour
+    glass.color = color
     label = lines == 1 ? Label(labelWithAttributedString: text) : WrapLabel(wrappingLabelWithString: "")
     if lines > 1 { label.attributedStringValue = text }
     label.maximumNumberOfLines = lines
@@ -474,7 +474,7 @@ final class AgentPointLabel: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(glass)
-    dot.backgroundColor = colour.cgColor
+    dot.backgroundColor = color.cgColor
     dot.cornerRadius = 3.5
     layer?.addSublayer(dot)
     dot.zPosition = 10
@@ -538,8 +538,8 @@ enum AgentPointDrawing {
     appearance.performAsCurrentDrawingAppearance {
       let painter = Painter(context: context, scale: scale, appearance: appearance, background: look.background)
       for entry in entries {
-        let colour = AgentPageColour.of(entry.key, entry.item.colour, else: look.accent)
-        painter.paint(entry.item, colour: colour, spot: placed[entry.id]?.frame, away: placed[entry.id]?.away ?? false,
+        let color = AgentPageColor.of(entry.key, entry.item.color, else: look.accent)
+        painter.paint(entry.item, color: color, spot: placed[entry.id]?.frame, away: placed[entry.id]?.away ?? false,
                       edgeAlong: along[entry.id], viewSize: viewSize)
       }
     }
@@ -555,12 +555,12 @@ enum AgentPointDrawing {
     let appearance: NSAppearance
     let background: NSColor
 
-    func paint(_ entry: AgentPresence.Pointing, colour: NSColor, spot: CGRect?, away: Bool, edgeAlong: CGFloat?, viewSize: CGSize) {
+    func paint(_ entry: AgentPresence.Pointing, color: NSColor, spot: CGRect?, away: Bool, edgeAlong: CGFloat?, viewSize: CGSize) {
       guard let rect = entry.rect else { return }
-      let lightEdge = AgentShapes.needsLightEdge(colour, appearance: appearance)
+      let lightEdge = AgentShapes.needsLightEdge(color, appearance: appearance)
       let box = AgentPointingLayout.box(AgentCursorGeometry.viewRect(rect, facts: entry.facts, viewWidth: viewSize.width))
       if let edge = AgentPointingLayout.offView(box, view: viewSize) {
-        edgeSign(edge, text: entry.text ?? entry.agent, colour: colour, lightEdge: lightEdge, along: edgeAlong, viewSize: viewSize)
+        edgeSign(edge, text: entry.text ?? entry.agent, color: color, lightEdge: lightEdge, along: edgeAlong, viewSize: viewSize)
         return
       }
       let note = AgentPointingView.noteFrame(entry, box: box, spot: spot, viewSize: viewSize)
@@ -569,12 +569,12 @@ enum AgentPointDrawing {
       let from = entry.fromQuestion ? nil : note ?? tag
       if let from, entry.style == .arrow || away,
          let arrow = AgentPointingLayout.arrow(from: from, to: box, facingSide: true) {
-        self.arrow(arrow, colour: colour, lightEdge: lightEdge)
+        self.arrow(arrow, color: color, lightEdge: lightEdge)
       }
-      self.box(box, colour: colour, lightEdge: lightEdge)
+      self.box(box, color: color, lightEdge: lightEdge)
       if let tag, let text = entry.text {
         label(NSAttributedString(string: text, attributes: [.font: AgentPointingView.tagFont, .foregroundColor: NSColor.labelColor]),
-              in: tag, colour: colour, lines: 1, padding: 10, vertical: 0)
+              in: tag, color: color, lines: 1, padding: 10, vertical: 0)
       }
       if let note, let text = entry.text {
         let shown = NSMutableAttributedString()
@@ -582,29 +582,29 @@ enum AgentPointDrawing {
           shown.append(NSAttributedString(string: "\(site) · ", attributes: [.font: AgentPointingView.noteFont, .foregroundColor: NSColor.secondaryLabelColor]))
         }
         shown.append(NSAttributedString(string: text, attributes: [.font: AgentPointingView.noteFont, .foregroundColor: NSColor.labelColor]))
-        label(shown, in: note, colour: colour, lines: 4, padding: AgentPointingView.notePadding, vertical: 7)
+        label(shown, in: note, color: color, lines: 4, padding: AgentPointingView.notePadding, vertical: 7)
       }
     }
 
     /// Corner brackets (2.5 pt, round) with the thin dark edge under them for a light color on a light page, the faint
     /// fill (5 %) and the color's soft light (35 %, radius 4).
-    private func box(_ box: CGRect, colour: NSColor, lightEdge: Bool) {
+    private func box(_ box: CGRect, color: NSColor, lightEdge: Bool) {
       let radius = min(8, box.height / 2)
       context.saveGState()
-      context.setShadow(offset: .zero, blur: 4 * scale, color: colour.withAlphaComponent(0.35).cgColor)
+      context.setShadow(offset: .zero, blur: 4 * scale, color: color.withAlphaComponent(0.35).cgColor)
       context.beginTransparencyLayer(auxiliaryInfo: nil)
       context.addPath(Shapes.continuous(box, radius: radius))
-      context.setFillColor(colour.withAlphaComponent(0.05).cgColor)
+      context.setFillColor(color.withAlphaComponent(0.05).cgColor)
       context.fillPath()
       let brackets = AgentShapes.brackets(in: box, radius: radius)
       if lightEdge { stroke(brackets, NSColor.black.withAlphaComponent(0.4).cgColor, width: 2.5 + 1.5) }
-      stroke(brackets, colour.cgColor, width: 2.5)
+      stroke(brackets, color.cgColor, width: 2.5)
       context.endTransparencyLayer()
       context.restoreGState()
     }
 
     /// The 4 pt felt-tip line (fading in from its start when only its end shows) with its open head, the ink at 90 %.
-    private func arrow(_ arrow: AgentPointingLayout.Arrow, colour: NSColor, lightEdge: Bool) {
+    private func arrow(_ arrow: AgentPointingLayout.Arrow, color: NSColor, lightEdge: Bool) {
       let (line, head) = AgentPointingView.arrowPaths(arrow)
       let width = AgentPointingView.arrowWidth
       context.saveGState()
@@ -622,21 +622,21 @@ enum AgentPointDrawing {
       context.setLineJoin(.round)
       context.replacePathWithStrokedPath()
       context.clip()
-      let colours = [colour.withAlphaComponent(arrow.fades ? 0 : 1).cgColor, colour.cgColor, colour.cgColor] as CFArray
+      let colors = [color.withAlphaComponent(arrow.fades ? 0 : 1).cgColor, color.cgColor, color.cgColor] as CFArray
       let locations: [CGFloat] = [0, arrow.fades ? 0.35 : 0, 1]
-      if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colours, locations: locations) {
+      if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: locations) {
         context.drawLinearGradient(gradient, start: arrow.start, end: arrow.end, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
       }
       context.restoreGState()
-      stroke(head, colour.cgColor, width: width)
+      stroke(head, color.cgColor, width: width)
       context.endTransparencyLayer()
       context.restoreGState()
     }
 
     /// A tag's or note's body: the solid agent glass (the palette's background, the color at 25 % over it), a 7 pt dot
     /// in the color by the first line, the text 7 pt after it (one line centered, or up to `lines` from the top).
-    private func label(_ text: NSAttributedString, in frame: CGRect, colour: NSColor, lines: Int, padding: CGFloat, vertical: CGFloat) {
-      glass(frame, colour: colour)
+    private func label(_ text: NSAttributedString, in frame: CGRect, color: NSColor, lines: Int, padding: CGFloat, vertical: CGFloat) {
+      glass(frame, color: color)
       let font = (text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil) ?? DewType.font(12)
       let textX = frame.minX + padding + 7 + 7
       let width = max(0, frame.maxX - padding - textX)
@@ -652,15 +652,15 @@ enum AgentPointDrawing {
         let baseline = frame.minY + vertical + ceil(font.ascender)
         dot = CGRect(x: frame.minX + padding, y: baseline - 7 + 0.5, width: 7, height: 7)
       }
-      context.setFillColor(colour.cgColor)
+      context.setFillColor(color.cgColor)
       context.fillEllipse(in: dot)
     }
 
     /// The label at the edge the box went past, on the solid glass, with the small dart turned to the edge.
-    private func edgeSign(_ edge: (edge: AgentPointingLayout.Edge, along: CGFloat), text: String, colour: NSColor, lightEdge: Bool,
+    private func edgeSign(_ edge: (edge: AgentPointingLayout.Edge, along: CGFloat), text: String, color: NSColor, lightEdge: Bool,
                           along: CGFloat?, viewSize: CGSize) {
       let frame = AgentPointingView.edgeSignFrame(edge, text: text, along: along, viewSize: viewSize)
-      glass(frame, colour: colour)
+      glass(frame, color: color)
       context.saveGState()
       context.translateBy(x: frame.minX + 9 + AgentPointingView.edgeMark / 2, y: frame.midY)
       context.rotate(by: AgentPointingView.edgeDartDegrees(edge.edge) * .pi / 180)
@@ -669,7 +669,7 @@ enum AgentPointDrawing {
       let dart = AgentShapes.dart(at: .zero)
       if lightEdge { stroke(dart, NSColor.black.withAlphaComponent(0.4).cgColor, width: AgentShapes.dartEdge + 1.5) }
       context.addPath(dart)
-      context.setFillColor(colour.cgColor)
+      context.setFillColor(color.cgColor)
       context.fillPath()
       stroke(dart, NSColor.white.cgColor, width: AgentShapes.dartEdge)
       context.restoreGState()
@@ -682,13 +682,13 @@ enum AgentPointDrawing {
     }
 
     /// `MarkerGlass` still: the palette's background, solid, the color at a quarter of its alpha over it.
-    private func glass(_ frame: CGRect, colour: NSColor) {
+    private func glass(_ frame: CGRect, color: NSColor) {
       let path = Shapes.continuous(frame, radius: Metrics.tabRowCornerRadius)
       context.addPath(path)
       context.setFillColor(background.cgColor(in: appearance))
       context.fillPath()
       context.addPath(path)
-      context.setFillColor(colour.withAlphaComponent(colour.alphaComponent * 0.25).cgColor)
+      context.setFillColor(color.withAlphaComponent(color.alphaComponent * 0.25).cgColor)
       context.fillPath()
     }
 

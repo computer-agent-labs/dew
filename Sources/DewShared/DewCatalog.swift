@@ -1,9 +1,9 @@
 import Foundation
 
-/// The running app's commands as data (`dew catalogue`), for what describes them to agents: `dew mcp`'s tools and
+/// The running app's commands as data (`dew catalog`), for what describes them to agents: `dew mcp`'s tools and
 /// `dew skill`'s text. The app builds it from its own command table, so a command added there shows
 /// up as a tool with nothing else to change: its options come from its usage line (`options(inUsage:…)`).
-public struct DewCatalogue: Codable, Sendable, Equatable {
+public struct DewCatalog: Codable, Sendable, Equatable {
   /// Dew's version, as `dew version` says it.
   public var version: String
   public var commands: [DewCommandInfo]
@@ -83,7 +83,7 @@ public struct DewOptionInfo: Codable, Sendable, Equatable {
 
 // MARK: Reading a usage line
 
-extension DewCatalogue {
+extension DewCatalog {
   /// The options a usage line names, in order: `[--tab <page>]` takes a value, `[--wait]` doesn't. `valueOptions` and
   /// `switchOptions` (`DewArguments`') settle it where the line alone can't.
   public static func options(inUsage usage: String, valueOptions: Set<String> = [], switchOptions: Set<String> = []) -> [DewOptionInfo] {

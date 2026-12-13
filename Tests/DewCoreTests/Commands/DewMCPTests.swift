@@ -20,48 +20,48 @@ final class DewMCPTests: XCTestCase {
 
   static func info(_ name: String, readOnly: Bool = false, image: Bool = false, personOnly: [String] = [], isTool: Bool = true) -> DewCommandInfo {
     let usage = usages[name] ?? name
-    return DewCommandInfo(name: name, usage: usage, summary: "\(name) summary", options: DewCatalogue.options(inUsage: usage),
-                          takesArguments: DewCatalogue.takesArguments(usage: usage), isTool: isTool, personOnly: personOnly,
+    return DewCommandInfo(name: name, usage: usage, summary: "\(name) summary", options: DewCatalog.options(inUsage: usage),
+                          takesArguments: DewCatalog.takesArguments(usage: usage), isTool: isTool, personOnly: personOnly,
                           readOnly: readOnly, image: image)
   }
 
   // MARK: Usage lines
 
   func testOptionsComeFromTheUsageLine() {
-    XCTAssertEqual(DewCatalogue.options(inUsage: Self.usages["click"]!), [
+    XCTAssertEqual(DewCatalog.options(inUsage: Self.usages["click"]!), [
       DewOptionInfo(name: "tab", value: "<page>"), DewOptionInfo(name: "right"), DewOptionInfo(name: "double"),
       DewOptionInfo(name: "wait"), DewOptionInfo(name: "timeout", value: "s"),
     ])
-    XCTAssertEqual(DewCatalogue.options(inUsage: Self.usages["tabs"]!), [DewOptionInfo(name: "workspace", value: "<ws>"), DewOptionInfo(name: "all")])
-    XCTAssertEqual(DewCatalogue.options(inUsage: Self.usages["screenshot"]!).map(\.name), ["tab", "page", "window", "full"])
-    XCTAssertEqual(DewCatalogue.options(inUsage: Self.usages["type"]!).first, DewOptionInfo(name: "into", value: "<@n | css>"))
-    XCTAssertEqual(DewCatalogue.options(inUsage: Self.usages["ui"]!), [DewOptionInfo(name: "at", value: "x,y")])
-    XCTAssertEqual(DewCatalogue.options(inUsage: "status"), [])
+    XCTAssertEqual(DewCatalog.options(inUsage: Self.usages["tabs"]!), [DewOptionInfo(name: "workspace", value: "<ws>"), DewOptionInfo(name: "all")])
+    XCTAssertEqual(DewCatalog.options(inUsage: Self.usages["screenshot"]!).map(\.name), ["tab", "page", "window", "full"])
+    XCTAssertEqual(DewCatalog.options(inUsage: Self.usages["type"]!).first, DewOptionInfo(name: "into", value: "<@n | css>"))
+    XCTAssertEqual(DewCatalog.options(inUsage: Self.usages["ui"]!), [DewOptionInfo(name: "at", value: "x,y")])
+    XCTAssertEqual(DewCatalog.options(inUsage: "status"), [])
     // A command another change adds reads the same way.
-    XCTAssertEqual(DewCatalogue.options(inUsage: "wait [--tab <page>] [--settled] [--timeout s]").map(\.name), ["tab", "settled", "timeout"])
+    XCTAssertEqual(DewCatalog.options(inUsage: "wait [--tab <page>] [--settled] [--timeout s]").map(\.name), ["tab", "settled", "timeout"])
   }
 
   func testTheArgumentParsersListsSettleWhatTheLineCant() {
-    let options = DewCatalogue.options(inUsage: "go [--tab] [--quiet thing]", valueOptions: ["tab"], switchOptions: ["quiet"])
+    let options = DewCatalog.options(inUsage: "go [--tab] [--quiet thing]", valueOptions: ["tab"], switchOptions: ["quiet"])
     XCTAssertEqual(options, [DewOptionInfo(name: "tab", value: "<tab>"), DewOptionInfo(name: "quiet")])
-    XCTAssertEqual(DewCatalogue.options(inUsage: "js <script | -> [--tab <page>] [--help]").map(\.name), ["tab"], "help isn't an argument")
+    XCTAssertEqual(DewCatalog.options(inUsage: "js <script | -> [--tab <page>] [--help]").map(\.name), ["tab"], "help isn't an argument")
   }
 
   func testWhetherACommandTakesWords() {
-    XCTAssertTrue(DewCatalogue.takesArguments(usage: Self.usages["click"]!))
-    XCTAssertTrue(DewCatalogue.takesArguments(usage: Self.usages["workspaces"]!))
-    XCTAssertTrue(DewCatalogue.takesArguments(usage: "close [<page>…]"))
-    XCTAssertTrue(DewCatalogue.takesArguments(usage: "modal [close]"))
-    XCTAssertFalse(DewCatalogue.takesArguments(usage: Self.usages["tabs"]!))
-    XCTAssertFalse(DewCatalogue.takesArguments(usage: Self.usages["reload"]!))
-    XCTAssertFalse(DewCatalogue.takesArguments(usage: "status"))
+    XCTAssertTrue(DewCatalog.takesArguments(usage: Self.usages["click"]!))
+    XCTAssertTrue(DewCatalog.takesArguments(usage: Self.usages["workspaces"]!))
+    XCTAssertTrue(DewCatalog.takesArguments(usage: "close [<page>…]"))
+    XCTAssertTrue(DewCatalog.takesArguments(usage: "modal [close]"))
+    XCTAssertFalse(DewCatalog.takesArguments(usage: Self.usages["tabs"]!))
+    XCTAssertFalse(DewCatalog.takesArguments(usage: Self.usages["reload"]!))
+    XCTAssertFalse(DewCatalog.takesArguments(usage: "status"))
   }
 
-  func testAnOlderCatalogueStillReads() throws {
+  func testAnOlderCatalogStillReads() throws {
     let json = #"{"version": "1", "instructions": "", "commands": [{"name": "status"}]}"#
-    let catalogue = try JSONDecoder().decode(DewCatalogue.self, from: Data(json.utf8))
-    XCTAssertEqual(catalogue.commands.first?.isTool, true)
-    XCTAssertEqual(catalogue.commands.first?.usage, "status")
+    let catalog = try JSONDecoder().decode(DewCatalog.self, from: Data(json.utf8))
+    XCTAssertEqual(catalog.commands.first?.isTool, true)
+    XCTAssertEqual(catalog.commands.first?.usage, "status")
   }
 
   // MARK: Tools
@@ -118,7 +118,7 @@ final class DewMCPTests: XCTestCase {
     // A picture's JSON is short; a budget of its own has its own default, and no offset.
     XCTAssertEqual(try DewMCPServer.argv(for: Self.info("screenshot", image: true), arguments: [:]), ["screenshot"])
     let usage = "snapshot [--tab <page>] [--all] [--diff] [--max-chars n]"
-    let snapshot = DewCommandInfo(name: "snapshot", usage: usage, summary: "", options: DewCatalogue.options(inUsage: usage), takesArguments: false,
+    let snapshot = DewCommandInfo(name: "snapshot", usage: usage, summary: "", options: DewCatalog.options(inUsage: usage), takesArguments: false,
                                   ownBudget: true)
     XCTAssertEqual(try DewMCPServer.argv(for: snapshot, arguments: [:]), ["snapshot"])
     XCTAssertEqual(try DewMCPServer.argv(for: snapshot, arguments: ["max_chars": 4000]), ["snapshot", "--max-chars", "4000"])
@@ -129,8 +129,8 @@ final class DewMCPTests: XCTestCase {
 
   func testABatchTakesItsStepsAsData() throws {
     let usage = "batch [<file> | -] [--keep-going] [--timeout s] [--max-chars n]"
-    let batch = DewCommandInfo(name: "batch", usage: usage, summary: "", options: DewCatalogue.options(inUsage: usage),
-                               takesArguments: DewCatalogue.takesArguments(usage: usage))
+    let batch = DewCommandInfo(name: "batch", usage: usage, summary: "", options: DewCatalog.options(inUsage: usage),
+                               takesArguments: DewCatalog.takesArguments(usage: usage))
     let schema = try XCTUnwrap(DewMCPServer.tool(batch)["inputSchema"] as? [String: Any])
     let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
     XCTAssertEqual(Set(properties.keys), ["steps", "keep_going", "timeout", "max_chars", "json"], "no args, and options in snake case")
@@ -168,22 +168,22 @@ final class DewMCPTests: XCTestCase {
     /// Notifications the server wrote.
     var notified: [[String: Any]] = []
     /// How the catalog was asked for.
-    var ways: [DewMCPServer.CatalogueWay] = []
+    var ways: [DewMCPServer.CatalogWay] = []
     /// Runs while the catalog is being got (a cancel arriving then).
-    var whileGettingCatalogue: () -> Void = {}
+    var whileGettingCatalog: () -> Void = {}
   }
 
-  func server(_ recorder: Recorder = Recorder(), catalogue: DewCatalogue? = nil) -> DewMCPServer {
-    let catalogue = catalogue ?? DewCatalogue(version: "test", commands: [
+  func server(_ recorder: Recorder = Recorder(), catalog: DewCatalog? = nil) -> DewMCPServer {
+    let catalog = catalog ?? DewCatalog(version: "test", commands: [
       Self.info("click"), Self.info("status", readOnly: true), Self.info("settings", personOnly: ["set"]),
       Self.info("screenshot", readOnly: true, image: true), DewCommandInfo(name: "quit", usage: "quit", summary: "Quits Dew.", options: [],
                                                                            takesArguments: false, isTool: false),
     ], instructions: "Use Dew.", exitStatuses: ["1": "failed", "6": "a wait timed out"])
     let backend = DewMCPServer.Backend(
-      catalogue: { way in
+      catalog: { way in
         recorder.ways.append(way)
-        recorder.whileGettingCatalogue()
-        return catalogue
+        recorder.whileGettingCatalog()
+        return catalog
       },
       run: { request, timeout, _, heard in
         recorder.requests.append(request)
@@ -292,9 +292,9 @@ final class DewMCPTests: XCTestCase {
     recorder.answer = { _ in
       DewResponse(exitCode: 7, stderr: "dew click: the person didn't allow Claude Code to control github.com. Don't retry: ask them to allow it\n")
     }
-    let catalogue = DewCatalogue(version: "test", commands: [Self.info("click")], instructions: "",
+    let catalog = DewCatalog(version: "test", commands: [Self.info("click")], instructions: "",
                                  exitStatuses: ["7": "the person didn't allow this agent on this site: don't retry, ask them in your chat"])
-    let server = server(recorder, catalogue: catalogue)
+    let server = server(recorder, catalog: catalog)
     _ = server.handle(request(1, "initialize", ["protocolVersion": "2025-11-25"]))
     let answer = try XCTUnwrap(result(server.handle(request(2, "tools/call", ["name": "click", "arguments": ["args": ["@2"]]]))))
     XCTAssertEqual(answer["isError"] as? Bool, true)
@@ -302,7 +302,7 @@ final class DewMCPTests: XCTestCase {
     XCTAssertTrue(text.contains("Don't retry: ask them to allow it\n(exit 7: the person didn't allow this agent on this site"), text)
   }
 
-  func testTheCatalogueIsAskedForOnlyWhenNeeded() throws {
+  func testTheCatalogIsAskedForOnlyWhenNeeded() throws {
     let recorder = Recorder()
     let server = server(recorder)
     _ = server.handle(request(1, "initialize", ["protocolVersion": "2025-11-25"]))
@@ -316,10 +316,10 @@ final class DewMCPTests: XCTestCase {
     XCTAssertEqual(recorder.ways.last, .current, "a command it doesn't know: asked again (Dew may have been updated)")
   }
 
-  func testACancelWhileTheCatalogueIsComingStopsTheCall() throws {
+  func testACancelWhileTheCatalogIsComingStopsTheCall() throws {
     let recorder = Recorder()
     let server = server(recorder)
-    recorder.whileGettingCatalogue = { server.cancel(requestID: 1) }
+    recorder.whileGettingCatalog = { server.cancel(requestID: 1) }
     _ = server.handle(request(1, "tools/call", ["name": "click", "arguments": ["args": ["@1"]]], modern: true))
     XCTAssertTrue(recorder.requests.isEmpty, "the click never went")
     XCTAssertTrue(server.finished(requestID: 1), "and its answer isn't sent")
@@ -539,6 +539,7 @@ final class DewMCPTests: XCTestCase {
     XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair), 0)
     defer { close(pair[0]); close(pair[1]) }
     XCTAssertTrue(token.attach(pair[0]))
+    // lint: spelling-ok MCP's own notification name
     XCTAssertNil(server.handle(["jsonrpc": "2.0", "method": "notifications/cancelled", "params": ["requestId": 7, "reason": "user"]]))
     XCTAssertTrue(token.isCancelled)
     var byte: UInt8 = 0

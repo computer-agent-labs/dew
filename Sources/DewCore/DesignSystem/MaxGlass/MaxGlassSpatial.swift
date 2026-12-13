@@ -79,7 +79,7 @@ enum MaxGlassSpatial {
       return out.cropped(to: input.extent)
     }
 
-    /// A flat color's glazed color (a blurred flat color is itself): what a solid-colour desktop shows.
+    /// A flat color's glazed color (a blurred flat color is itself): what a solid-color desktop shows.
     func flat(_ rgb: SIMD3<Double>) -> SIMD3<Double> {
       let looked = cubes.map { MaxGlassSpatial.lookUp($0, rgb) }
       let out = separate ? (1 - weight) * looked[0] + weight * looked[1] : looked[0]
@@ -93,7 +93,7 @@ enum MaxGlassSpatial {
                                     cubes: MaxGlassSpatialMaps.lightPictureCubes)
 
   /// The desktop picture's two-blur look, in color set `c3` (`twoBlurPicture`) with the key look.
-  static func picture(dark: Bool, key: Bool, _ set: MaxGlassColour.Constants) -> Picture? {
+  static func picture(dark: Bool, key: Bool, _ set: MaxGlassColor.Constants) -> Picture? {
     guard set.twoBlurPicture, key else { return nil }
     return dark ? darkPicture : lightPicture
   }
@@ -153,7 +153,7 @@ enum MaxGlassSpatial {
                                   maps: MaxGlassSpatialMaps.lightLiveMaps)
 
   /// Live glass's two backdrops, with the trial's switch (`liveTrial`), `c3` showing and the key look.
-  static func live(dark: Bool, key: Bool, _ set: MaxGlassColour.Constants = MaxGlassColour.constants) -> Live? {
+  static func live(dark: Bool, key: Bool, _ set: MaxGlassColor.Constants = MaxGlassColor.constants) -> Live? {
     guard liveTrial, set.twoBlurPicture, key else { return nil }
     return dark ? darkLive : lightLive
   }

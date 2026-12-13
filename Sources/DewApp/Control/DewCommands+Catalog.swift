@@ -4,11 +4,10 @@ import DewCore
 /// What agents learn about `dew` from the app itself: the catalog `dew mcp` makes its tools from, and
 /// the skill `dew skill install` writes. Both come from `commands`, so a command added there reaches them as it is.
 extension DewCommands {
-  /// Not offered to agents as MCP tools, and refused to a call through `dew mcp`: `help`, `catalogue` and `skill` describe
+  /// Not offered to agents as MCP tools, and refused to a call through `dew mcp`: `help`, `catalog` and `skill` describe
   /// the tools themselves (and `skill` writes into the person's agent settings); `quit` and `focus` take the browser or the
   /// screen from the person; `connect`, `disconnect` and `reply` are for an agent's own shell.
-  // lint: spelling-ok the `dew catalogue` command's name, which other programs call
-  static let notAgentTools: Set<String> = ["help", "catalogue", "skill", "connect", "disconnect", "quit", "focus", "reply"]
+  static let notAgentTools: Set<String> = ["help", "catalog", "skill", "connect", "disconnect", "quit", "focus", "reply"]
 
   /// Set for the whole of a request that came through `dew mcp`, so what runs other commands (`run`, `press`, a batch's
   /// steps) is held to the same.
@@ -132,27 +131,31 @@ extension DewCommands {
   /// Answer with a picture: `--json` names its file (`symbol draw`'s too: `symbol list` has none, and answers in words).
   static let imageCommands: Set<String> = ["screenshot", "symbol"]
 
-  static func catalogue() -> DewCatalogue {
+  static func catalog() -> DewCatalog {
     let commands = Self.commands.map { command in
       DewCommandInfo(name: command.name, usage: command.usage, summary: command.summary,
-                     options: DewCatalogue.options(inUsage: command.usage, valueOptions: DewArguments.valueOptions,
+                     options: DewCatalog.options(inUsage: command.usage, valueOptions: DewArguments.valueOptions,
                                                    switchOptions: DewArguments.switchOptions).filter { !notToolOptions.contains($0.name) },
-                     takesArguments: DewCatalogue.takesArguments(usage: command.usage), isTool: !notAgentTools.contains(command.name),
+                     takesArguments: DewCatalog.takesArguments(usage: command.usage), isTool: !notAgentTools.contains(command.name),
                      readOnly: readOnlyCommands.contains(command.name),
                      image: imageCommands.contains(command.name), ownBudget: commandsWithOwnBudget.contains(command.name))
     }
-    return DewCatalogue(version: AppVersion.diagnostic(), commands: commands, instructions: DewAgentGuide.mcpInstructions(commands),
+    return DewCatalog(version: AppVersion.diagnostic(), commands: commands, instructions: DewAgentGuide.mcpInstructions(commands),
                         exitStatuses: Dictionary(uniqueKeysWithValues: exitStatuses.map { (String($0.key), $0.value) }))
   }
 
-  /// Saves the catalog in the profile (`DewWire.catalogueFileName`), so `dew mcp` lists this Dew's tools while it's closed
+  /// Saves the catalog in the profile (`DewWire.catalogFileName`), so `dew mcp` lists this Dew's tools while it's closed
   /// without starting it. At each launch: an update changes it. Only in a build with `dew mcp` (`CommandLineExtras`).
-  static func saveCatalogue(in profile: URL) {
+  static func saveCatalog(in profile: URL) {
     guard AppExtras.commandLine != nil else { return }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    guard let data = try? encoder.encode(catalogue()) else { return }
-    let file = profile.appendingPathComponent(DewWire.catalogueFileName)
-    Task.detached(priority: .utility) { try? data.write(to: file, options: .atomic) }
+    guard let data = try? encoder.encode(catalog()) else { return }
+    let file = profile.appendingPathComponent(DewWire.catalogFileName)
+    let old = profile.appendingPathComponent(DewWire.oldCatalogFileName)
+    Task.detached(priority: .utility) {
+      try? data.write(to: file, options: .atomic)
+      try? FileManager.default.removeItem(at: old)
+    }
   }
 }

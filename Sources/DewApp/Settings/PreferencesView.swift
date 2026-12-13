@@ -521,7 +521,7 @@ final class PreferencesView: NSView {
     endSearch(unfocus: true)
     if !selected.isSameTab(as: tab) { select(tab) }
     guard !entry.isTab else { return }
-    let colour = app.palette.accent
+    let color = app.palette.accent
     let animated = env.context.boolPreference(.enableAnimations)
     // The new tab's page is laid out on the next turns: look for the row for up to half a second, while the person
     // hasn't moved on (typed again, picked another tab or result).
@@ -529,7 +529,7 @@ final class PreferencesView: NSView {
     func attempt(_ left: Int) {
       guard let window, SettingsJump.isLatest(me), search.text.isEmpty, selected.isSameTab(as: tab) else { return }
       if let found = SettingsJump.target(chain, in: window) {
-        SettingsJump.reveal(found.view, colour: colour, animated: animated)
+        SettingsJump.reveal(found.view, color: color, animated: animated)
         if FullKeyboardAccess.shared.isOn, let stop = SettingsPage.firstKeyStop(in: found.view) {
           window.makeFirstResponder(stop)
         }
@@ -1185,9 +1185,9 @@ enum GeneralPreferences {
     func confirm(_ edit: ButtonEdit, icons: Int?) {
       let reset: @MainActor () -> Void = { [weak app] in if let app { DewCommands.resetButtons(edit, app: app) } }
       if let sheets = PreferencesView.sheets(for: env) {
-        sheets.ask(edit == .reset ? "resetButtons" : "resetIcons", AlertCatalogue.resetButtons(icons: icons, reset: reset, cancel: {}))
+        sheets.ask(edit == .reset ? "resetButtons" : "resetIcons", AlertCatalog.resetButtons(icons: icons, reset: reset, cancel: {}))
       } else {
-        env.modals.present(.sensitiveOperation(AlertCatalogue.resetButtons(icons: icons, reset: reset, cancel: {})))
+        env.modals.present(.sensitiveOperation(AlertCatalog.resetButtons(icons: icons, reset: reset, cancel: {})))
       }
     }
     var rows: [Settings.Row] = []
@@ -1260,9 +1260,9 @@ enum GeneralPreferences {
                                               guard mode != ctx.highRefreshRate else { return }
                                               guard !ctx.setHighRefreshRate(mode) else { return }
                                               if let sheets = PreferencesView.sheets(for: env) {
-                                                sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
+                                                sheets.ask("preferencesChanged", AlertCatalog.preferencesChangedQuestion(env: env))
                                               } else {
-                                                env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
+                                                env.modals.present(.modalAlert(AlertCatalog.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
                                               }
                                             })),
           Settings.Row(title: "Hardware video on YouTube",
@@ -1313,7 +1313,7 @@ enum GeneralPreferences {
                                           if on {
                                             // Over Settings, which stays open on this page (it closed for good when the alert
                                             // replaced it). The page reads the switch again when the question closes.
-                                            let alert = AlertCatalogue.pinnedAtTheTop(context: ctx)
+                                            let alert = AlertCatalog.pinnedAtTheTop(context: ctx)
                                             if let sheets = PreferencesView.sheets(for: env) {
                                               sheets.ask("lockedAtTheTop", alert) { sheets.reloadPage() }
                                             } else {

@@ -70,7 +70,7 @@ final class SidebarRowButton: NSView {
       }
     }
     // The glyph's box on whole pixels, the picture where the glyph put it in the box (its ink centered, on a pixel).
-    let box = Pixel.centred(CGSize(width: side - 10, height: side - 10), on: CGPoint(x: cell.midX, y: cell.midY), scale: scale)
+    let box = Pixel.centered(CGSize(width: side - 10, height: side - 10), on: CGPoint(x: cell.midX, y: cell.midY), scale: scale)
     glyph.position = CGPoint(x: box.minX + glyphOffset.x + glyph.bounds.width / 2, y: box.minY + glyphOffset.y + glyph.bounds.height / 2)
     glyph.opacity = hovering ? 1 : 0.5
   }

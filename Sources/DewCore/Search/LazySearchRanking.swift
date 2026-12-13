@@ -47,7 +47,7 @@ public enum LazySearchRanking {
     public let hasOverriddenTitle: Bool
     public let isInCurrentWorkspace: Bool
     public let isOpenTab: Bool
-    /// Pre-tokenised lowercased title / host (built once per session for speed).
+    /// Pre-tokenized lowercased title / host (built once per session for speed).
     public let titleTokens: SearchTokens
     public let hostTokens: SearchTokens
     /// Lowercased title and site as UTF-8, for the inside-a-word match (`memmem`, not a Swift substring search per word).

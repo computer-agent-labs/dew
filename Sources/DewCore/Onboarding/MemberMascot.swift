@@ -125,7 +125,7 @@ public enum MemberMascot {
     ("cloudy-planet", "Puff", "Cloudy planet"),
     ("crossed-rings", "Loopy", "Planet with crossed rings"),
     ("ice-giant", "Teal", "Ice giant"),
-    ("grey-moon", "Pumice", "Gray moon"),  // lint: spelling-ok its id, the asset's name
+    ("gray-moon", "Pumice", "Gray moon"),
     ("three-moons", "Trio", "Planet with three moons"),
     ("moon-flag", "Claim", "Moon with a flag"),
     ("blood-moon", "Ruby", "Blood moon"),

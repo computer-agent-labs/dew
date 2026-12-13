@@ -669,7 +669,7 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
         // page's).
         var background: NSColor?
         w.effectiveAppearance.performAsCurrentDrawingAppearance {
-          background = DewCommands.warningColours(app.palette, side: false).background.usingColorSpace(.sRGB)
+          background = DewCommands.warningColors(app.palette, side: false).background.usingColorSpace(.sRGB)
         }
         let near = background.map { abs($0.redComponent - corner.redComponent) < 0.02 && abs($0.greenComponent - corner.greenComponent) < 0.02
           && abs($0.blueComponent - corner.blueComponent) < 0.02 } ?? false

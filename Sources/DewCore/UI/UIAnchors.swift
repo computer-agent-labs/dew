@@ -7,7 +7,7 @@ import AppKit
 /// every build, any other for E2E tests only, under `--e2e`. Either installs a background `NSView` that takes no clicks
 /// and doesn't affect layout; the view's window frame is read only when asked.
 /// Several live views may carry one id (e.g. a row rendered twice during an animation): the one in the requested window,
-/// on screen, wins. The ids guides may name, and what each is, are `UIAnchors.catalogue`.
+/// on screen, wins. The ids guides may name, and what each is, are `UIAnchors.catalog`.
 ///
 /// `uiAnchor`s are on in every build (this was `E2EViewFrames`, under `--e2e` only). `--ui-anchors=off` (or
 /// the older `--e2e-frames=off`) leaves them out, for measuring their cost and for perf runs that compare against builds

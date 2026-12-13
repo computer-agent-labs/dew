@@ -28,10 +28,10 @@ extension AppState {
     }
   }
 
-  /// The dialog's operation (`AlertCatalogue.turnOnEncryption`; its buttons close it). Its Turn on is the person's alone.
+  /// The dialog's operation (`AlertCatalog.turnOnEncryption`; its buttons close it). Its Turn on is the person's alone.
   func encryptionOperation(from: String) -> SensitiveOperation {
     let older = EncryptionOffer.olderMacsLine(liveSync?.encryption?.olderMacs ?? [])
-    return AlertCatalogue.turnOnEncryption(olderMacs: older, turnOn: { [weak self] in
+    return AlertCatalog.turnOnEncryption(olderMacs: older, turnOn: { [weak self] in
       if AgentInput.refuse(EncryptionOffer.agentRefusal) { return }
       self?.turnOnEncryption(from: from)
     }, cancel: {})

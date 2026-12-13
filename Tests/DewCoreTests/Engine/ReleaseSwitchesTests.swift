@@ -43,7 +43,7 @@ final class ReleaseSwitchesTests: XCTestCase {
   /// Someone's own Dew relaunched with `--dew-api` (or the mock keychain…) by another program reads none of them: only a
   /// test run with the released app's id does, and any copy with another id.
   func testTheReleasedAppsIDReadsTestRunSwitchesOnlyInATestRun() {
-    let cases: [(isProduction: Bool, harness: Bool, ownProfile: Bool, honours: Bool, why: String)] = [
+    let cases: [(isProduction: Bool, harness: Bool, ownProfile: Bool, honors: Bool, why: String)] = [
       (true, false, false, false, "released Dew on its own profile"),
       (true, false, true, false, "released Dew with --user-data-dir: no harness, never"),
       (true, true, false, false, "a build with the harness on the default profile"),
@@ -52,8 +52,8 @@ final class ReleaseSwitchesTests: XCTestCase {
       (false, true, true, true, "a dev copy's own E2E run"),
     ]
     for c in cases {
-      XCTAssertEqual(ReleaseSwitches.honoursTestRunSwitches(isProduction: c.isProduction, harness: c.harness,
-                                                           ownProfile: c.ownProfile), c.honours, c.why)
+      XCTAssertEqual(ReleaseSwitches.honorsTestRunSwitches(isProduction: c.isProduction, harness: c.harness,
+                                                           ownProfile: c.ownProfile), c.honors, c.why)
     }
     // What the runners pass (scripts/run-e2e.sh, run-perf.sh; IntroLaunchTests' copies), named for the log.
     let runner = ["Dew", "--use-mock-keychain", "--user-data-dir=/tmp/p", "--e2e=ui/x", "--fixtures-url=http://127.0.0.1:1",

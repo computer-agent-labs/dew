@@ -189,12 +189,12 @@ public struct CurrencyAcknowledgements: Equatable, Sendable {
     public var terms: URL?
     /// The statement its license asks for (OGL v3.0's), and the license.
     public var notice: String?
-    public var licence: URL?
+    public var license: URL?
     /// What its terms ask Dew to say, in Dew's words.
     public var lines: [String]
 
     /// The license link's words: the license's name where the statement gives it (OGL v3.0's).
-    public var licenceName: String {
+    public var licenseName: String {
       let ogl = "Open Government Licence v3.0"
       return notice?.contains(ogl) == true ? ogl : "License"
     }
@@ -219,7 +219,7 @@ public struct CurrencyAcknowledgements: Equatable, Sendable {
     guard let rates else { self.init(sources: [], pegs: []); return }
     var sources: [Source] = [Source(
       id: rates.source, name: rates.sourceName, currencies: rates.rates.keys.sorted(), page: rates.sourceURL.flatMap(Self.webURL),
-      terms: rates.source == "ecb" ? Self.ecbTerms : nil, notice: nil, licence: nil,
+      terms: rates.source == "ecb" ? Self.ecbTerms : nil, notice: nil, license: nil,
       lines: rates.source == "ecb" ? ["The ECB publishes its reference rates for information purposes only. Dew calculates its conversions from them."] : [])]
     var pegs: [Peg] = []
     let byKey = Dictionary(grouping: (rates.currencySources ?? [:]).keys, by: { rates.currencySources?[$0] ?? "" })
@@ -233,7 +233,7 @@ public struct CurrencyAcknowledgements: Equatable, Sendable {
       let url = source.url.flatMap(Self.webURL)
       sources.append(Source(
         id: key, name: Self.capitalized(source.name), currencies: codes.sorted(), page: key == "nbk" ? nil : url,
-        terms: key == "nbk" ? url : nil, notice: source.notice, licence: source.licenseURL.flatMap(Self.webURL),
+        terms: key == "nbk" ? url : nil, notice: source.notice, license: source.licenseURL.flatMap(Self.webURL),
         lines: key == "hmrc" ? ["HMRC doesn't endorse Dew or its use of the rates."] : []))
     }
     self.init(sources: sources, pegs: pegs.sorted { $0.name < $1.name })

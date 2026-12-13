@@ -104,7 +104,7 @@ public extension LiveSyncRecords {
   /// one (no copy and no `on` this build reads). A workspace kept here (`kept`) keeps this Mac's place.
   nonisolated static func syncedExtension(_ fields: LiveFields, over current: SyncedExtension?, id: String,
                                           kept: (String) -> Bool = { _ in false }) -> SyncedExtension? {
-    var synced = current ?? SyncedExtension(name: ExtensionDefaults.catalogueNames[id] ?? id)
+    var synced = current ?? SyncedExtension(name: ExtensionDefaults.catalogNames[id] ?? id)
     if let name = fields["name"]?.string, !name.isEmpty { synced.name = name }
     if let raw = fields["on"] {
       guard let on = raw.string.flatMap(SyncedExtension.On.init(rawValue:)) else { return current }

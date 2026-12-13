@@ -93,8 +93,8 @@ public struct DewToolTipLayout: Equatable, Sendable {
   /// The visible frame of the screen the control is on: the one holding its center (a window can span two displays),
   /// else `fallback` (the window's screen).
   public static func screen(for anchor: CGRect, screens: [(frame: CGRect, visible: CGRect)], fallback: CGRect?) -> CGRect? {
-    let centre = CGPoint(x: anchor.midX, y: anchor.midY)
-    return screens.first { $0.frame.contains(centre) }?.visible ?? fallback
+    let center = CGPoint(x: anchor.midX, y: anchor.midY)
+    return screens.first { $0.frame.contains(center) }?.visible ?? fallback
   }
 }
 

@@ -174,7 +174,7 @@ public struct BrowserState: Equatable, Sendable {
   /// The same capture measured column by column (the unified top bar's band continues it); nil until measured and when
   /// the strip wasn't measurable.
   public var pageTopEdge: PageTopEdge?
-  /// A painted top-colour capture of the current document has been analyzed (a nil `pageTopColor` / `pageTopEdge` then
+  /// A painted top-color capture of the current document has been analyzed (a nil `pageTopColor` / `pageTopEdge` then
   /// means "not uniform / not smooth" rather than "not sampled yet").
   public var topEdgeSampled: Bool = false
   /// The sampled top showed only the window's default background while the page was loading (it cleared its own and

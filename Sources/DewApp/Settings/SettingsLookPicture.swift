@@ -495,7 +495,7 @@ final class SettingsLookPicture: NSView {
   }
 
   /// The Custom theme's grain over `size` at `scale` (`SetupThumbWindow`'s, whose copy is private): the tile repeated,
-  /// one tile pixel to one screen pixel at 2×, nearest-neighbour so the specks stay crisp.
+  /// one tile pixel to one screen pixel at 2×, nearest-neighbor so the specks stay crisp.
   static func tiledGrain(size: CGSize, scale: CGFloat) -> CGImage? {
     guard let tile = ThemeGrain.tile, size.width > 0, size.height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
           let context = CGContext(data: nil, width: Int(ceil(size.width * scale)), height: Int(ceil(size.height * scale)),

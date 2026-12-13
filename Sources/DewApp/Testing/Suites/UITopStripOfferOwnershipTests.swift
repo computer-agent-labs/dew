@@ -530,6 +530,7 @@ extension UISuites {
           }
           mouse.release(at: space.convert(release, to: nil))
           try await self.finishStripProof(t, ctx: ctx)
+          // lint: spelling-ok an E2E capture or suite name, which baselines and briefs look up
           if PixelScreen.wantsTwoX { ctx.capture(t.w, "a17-neighbour-\(placement)-\(theme)") }
           let expected = before.main.filter { $0 != source.id }.flatMap { $0 == c.id ? [$0, source.id] : [$0] }
           ctx.expectEqual(t.workspace.primaryTabs.map(\.id), expected, "the direct release at (67, 14) puts X after C")

@@ -63,7 +63,7 @@ public enum MaxGlassWallpaper {
   enum Picture {
     /// Made: show it.
     case ready(CGImage)
-    /// Being made off the main thread (`didGlaze` follows). `standIn` is the exact glazed color of a solid-colour
+    /// Being made off the main thread (`didGlaze` follows). `standIn` is the exact glazed color of a solid-color
     /// desktop, for a window that has nothing of this screen's to show meanwhile; nil for a picture.
     case glazing(standIn: CGColor?)
     /// The desktop can't be drawn exactly: the window shows live glass.
@@ -99,7 +99,7 @@ public enum MaxGlassWallpaper {
     let scale = screen.backingScaleFactor
     let wanted = Key(base: Base(screen: screen.displayID, source: source.placed ? "\(source) \(placement)" : "\(source)",
                                 file: file, size: screen.frame.size, scale: scale, space: spaceID(space)),
-                     dark: dark, key: key, colour: MaxGlassColour.constants)
+                     dark: dark, key: key, color: MaxGlassColor.constants)
     book.cap = cap(screens: NSScreen.screens.count, looks: Set(screenLooks.values).count)
     book.want(wanted, by: viewer, ahead: ahead)
     watchScreens()
@@ -120,7 +120,7 @@ public enum MaxGlassWallpaper {
     case let .picture(image)?: return (.ready(image), source, waited, wanted.base)
     case let .failed(why)?: return (.undrawable, .unreadable(why), waited, wanted.base)
     case nil:
-      return (.glazing(standIn: standIn(source, dark: dark, key: key, colour: wanted.colour, space: space)), source, waited,
+      return (.glazing(standIn: standIn(source, dark: dark, key: key, color: wanted.color, space: space)), source, waited,
               wanted.base)
     }
   }
@@ -151,11 +151,11 @@ public enum MaxGlassWallpaper {
   /// the frame. A color desktop keeps its exact glazed color instead (`standIn`).
   static func standInFill(_ fill: FrameFill) -> CGColor {
     let extended = CGColorSpace(name: CGColorSpace.extendedSRGB)!
-    let colours = (fill.gradient?.isEmpty == false ? fill.gradient! : [fill.background])
+    let colors = (fill.gradient?.isEmpty == false ? fill.gradient! : [fill.background])
       .compactMap { $0.cgColor.converted(to: extended, intent: .defaultIntent, options: nil)?.components }
       .filter { $0.count >= 3 }
-    guard !colours.isEmpty else { return CGColor(gray: 0.5, alpha: 1) }
-    let mean = (0..<3).map { i in colours.map { $0[i] }.reduce(0, +) / CGFloat(colours.count) }
+    guard !colors.isEmpty else { return CGColor(gray: 0.5, alpha: 1) }
+    let mean = (0..<3).map { i in colors.map { $0[i] }.reduce(0, +) / CGFloat(colors.count) }
     return CGColor(colorSpace: extended, components: mean + [1]) ?? CGColor(gray: 0.5, alpha: 1)
   }
 
@@ -387,7 +387,7 @@ public enum MaxGlassWallpaper {
     for screen in screens where plan.want.contains(where: { $0.screen == screen.displayID }) {
       places[screen.displayID] = (screen, MaxGlassDesktop.locate(screen, in: displays))
     }
-    let common = "\(MaxGlassColour.constants.rawValue) \(MaxGlassDesktop.macIsDark) \(MaxGlassDesktop.storeStamp()) "
+    let common = "\(MaxGlassColor.constants.rawValue) \(MaxGlassDesktop.macIsDark) \(MaxGlassDesktop.storeStamp()) "
       + places.values.sorted { $0.screen.displayID < $1.screen.displayID }.map { located in
         let screen = located.screen
         return "\(screen.displayID):\(located.place.current ?? "-"):\(screen.frame.size):\(screen.backingScaleFactor):"
@@ -586,13 +586,13 @@ public enum MaxGlassWallpaper {
     let base: Base
     let dark: Bool
     let key: Bool
-    /// The color set it's glazed in (`MaxGlassColourSet`): a switch asks for new pictures, from the same laid-out desktop
+    /// The color set it's glazed in (`MaxGlassColorSet`): a switch asks for new pictures, from the same laid-out desktop
     /// (c3 ↔ c2 reuses the non-key picture: `drawn`).
-    let colour: MaxGlassColour.Constants
-    var otherLook: Key { Key(base: base, dark: dark, key: !key, colour: colour) }
+    let color: MaxGlassColor.Constants
+    var otherLook: Key { Key(base: base, dark: dark, key: !key, color: color) }
     /// The set whose pixels it has: `c3` draws its non-key look as `c2` (byte for byte), so the two share one picture
     /// (and one glaze: a switch between them glazes only the key look again).
-    nonisolated var drawn: MaxGlassColour.Constants { key || !colour.twoBlurPicture ? colour : colour.maps }
+    nonisolated var drawn: MaxGlassColor.Constants { key || !color.twoBlurPicture ? color : color.maps }
     nonisolated static func == (a: Key, b: Key) -> Bool {
       a.base == b.base && a.dark == b.dark && a.key == b.key && a.drawn == b.drawn
     }
@@ -600,7 +600,7 @@ public enum MaxGlassWallpaper {
       hasher.combine(base); hasher.combine(dark); hasher.combine(key); hasher.combine(drawn)
     }
     var description: String {
-      "screen \(base.screen) \(Int(base.size.width))×\(Int(base.size.height)) pt \(dark ? "dark" : "light") \(key ? "key" : "non-key") color=\(colour.rawValue)"
+      "screen \(base.screen) \(Int(base.size.width))×\(Int(base.size.height)) pt \(dark ? "dark" : "light") \(key ? "key" : "non-key") color=\(color.rawValue)"
     }
   }
 
@@ -903,11 +903,11 @@ public enum MaxGlassWallpaper {
   /// The color around a Fit or Center picture (`Placement.surround`, extended sRGB, black when none) in the screen's
   /// space, as `layOut` fills it. Built in extended sRGB: a Display P3 color past sRGB keeps its components outside
   /// 0…1 and draws as itself, not clamped to the nearest sRGB color. Any thread.
-  nonisolated static func surroundColour(_ around: [Double]?, in space: CGColorSpace) -> CGColor {
+  nonisolated static func surroundColor(_ around: [Double]?, in space: CGColorSpace) -> CGColor {
     let around = (around ?? [0, 0, 0, 1]).map { CGFloat($0) }
     guard around.count == 4, let extended = CGColorSpace(name: CGColorSpace.extendedSRGB),
-          let colour = CGColor(colorSpace: extended, components: around) else { return CGColor(gray: 0, alpha: 1) }
-    return colour.converted(to: space, intent: .defaultIntent, options: nil) ?? colour
+          let color = CGColor(colorSpace: extended, components: around) else { return CGColor(gray: 0, alpha: 1) }
+    return color.converted(to: space, intent: .defaultIntent, options: nil) ?? color
   }
 
   /// The pictures made, kept per screen, source, appearance, key look and color set (`c3` and `c2` share the non-key
@@ -931,7 +931,7 @@ public enum MaxGlassWallpaper {
 
   /// What a glaze is made from, read on the main thread (the screen, the desktop's placement), used off it.
   struct Canvas: @unchecked Sendable {
-    enum What { case picture(URL, index: Int?), video(URL), swatch(URL), colour(CGColor) }
+    enum What { case picture(URL, index: Int?), video(URL), swatch(URL), color(CGColor) }
     let what: What
     let size: CGSize
     let space: CGColorSpace
@@ -957,10 +957,10 @@ public enum MaxGlassWallpaper {
       case let .image(file, index, _): what = .picture(file, index: index)
       case let .aerial(file, _): what = .video(file)
       case let .swatch(file): what = .swatch(file)
-      case let .colour(r, g, b):
+      case let .color(r, g, b):
         let generic = NSColorSpace.genericRGB.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let colour = CGColor(colorSpace: generic, components: [r, g, b, 1]) else { return nil }
-        what = .colour(colour)
+        guard let color = CGColor(colorSpace: generic, components: [r, g, b, 1]) else { return nil }
+        what = .color(color)
       case .unreadable:
         return nil
       }
@@ -974,7 +974,7 @@ public enum MaxGlassWallpaper {
         scaling = NSImageScaling(rawValue: placement.scaling) ?? .scaleProportionallyUpOrDown
         clips = placement.clips
       }
-      surround = MaxGlassWallpaper.surroundColour(placement.surround, in: space)
+      surround = MaxGlassWallpaper.surroundColor(placement.surround, in: space)
       self.backingScale = backingScale
     }
 
@@ -1002,9 +1002,9 @@ public enum MaxGlassWallpaper {
           .flatMap { MaxGlassWallpaper.layOut($0, canvas: self) }
       case let .swatch(file):
         // A solid color fills the whole screen, whatever the picture placement says.
-        return MaxGlassWallpaper.swatchColour(file).flatMap { MaxGlassWallpaper.solid($0, on: size, space: space) }
-      case let .colour(colour):
-        return MaxGlassWallpaper.solid(colour, on: size, space: space)
+        return MaxGlassWallpaper.swatchColor(file).flatMap { MaxGlassWallpaper.solid($0, on: size, space: space) }
+      case let .color(color):
+        return MaxGlassWallpaper.solid(color, on: size, space: space)
       }
     }
   }
@@ -1037,18 +1037,18 @@ public enum MaxGlassWallpaper {
         // before disk-cache lookup / `noteCacheMiss` so frame 0 gets the 1×1 CGImage immediately with zero disk stat,
         // zero CIContext, zero half-res bitmap, and a single swatch read per batch.
         if !dumpsLaid {
-          let baseSolidColour: CGColor?
+          let baseSolidColor: CGColor?
           switch canvas.what {
-          case let .colour(c): baseSolidColour = c
-          case let .swatch(file): baseSolidColour = swatchColour(file)
-          default: baseSolidColour = nil
+          case let .color(c): baseSolidColor = c
+          case let .swatch(file): baseSolidColor = swatchColor(file)
+          default: baseSolidColor = nil
           }
-          if case .colour = canvas.what {
+          if case .color = canvas.what {
             renderers.batch(space: canvas.space, needed: false) { _, _ in }
             for key in keys {
               let began = DispatchTime.now()
-              let made = baseSolidColour
-                .flatMap { glazedSolidColour($0, dark: key.dark, key: key.key, colour: key.colour, space: canvas.space) }
+              let made = baseSolidColor
+                .flatMap { glazedSolidColor($0, dark: key.dark, key: key.key, color: key.color, space: canvas.space) }
                 .flatMap { solidPixel($0, space: canvas.space) }
               let timing = Timing(layOut: 0, setup: 0, glaze: milliseconds(since: began), onMain: Thread.isMainThread)
               deliver(key, made.map(Entry.picture) ?? .failed(failed), timing)
@@ -1059,8 +1059,8 @@ public enum MaxGlassWallpaper {
             renderers.batch(space: canvas.space, needed: false) { _, _ in }
             for key in keys {
               let began = DispatchTime.now()
-              let made = baseSolidColour
-                .flatMap { glazedSolidColour($0, dark: key.dark, key: key.key, colour: key.colour, space: canvas.space) }
+              let made = baseSolidColor
+                .flatMap { glazedSolidColor($0, dark: key.dark, key: key.key, color: key.color, space: canvas.space) }
                 .flatMap { solidPixel($0, space: canvas.space) }
               let timing = Timing(layOut: 0, setup: 0, glaze: milliseconds(since: began), onMain: Thread.isMainThread)
               deliver(key, made.map(Entry.picture) ?? .failed(failed), timing)
@@ -1099,7 +1099,7 @@ public enum MaxGlassWallpaper {
           for key in missed {
             let began = DispatchTime.now()
             let made = laid.flatMap { laid in
-              context.flatMap { glaze(laid, dark: key.dark, key: key.key, colour: key.colour, space: canvas.space, context: $0) }
+              context.flatMap { glaze(laid, dark: key.dark, key: key.key, color: key.color, space: canvas.space, context: $0) }
             }
             let first = key == missed[0]
             let timing = Timing(layOut: first ? layOutMs : 0, setup: first ? setupMs : 0, glaze: milliseconds(since: began),
@@ -1164,7 +1164,7 @@ public enum MaxGlassWallpaper {
         if misses.contains(key) {
           // On any cold disk-cache miss (image, Aerial, or solid color): building Core Image's first CIContext takes
           // ~60 ms and heavy HEIC/Aerial glazes take 250-400 ms, while frame 0 already has an opaque stand-in (and
-          // pixel-exact CPU stand-in for solid colours/swatches). Wake immediately so the first frame paints with
+          // pixel-exact CPU stand-in for solid colors/swatches). Wake immediately so the first frame paints with
           // zero main-thread wait, then swap in the picture when `didGlaze` lands. Warm disk-cache hits never mark a
           // miss and land in ~3-12 ms.
           break
@@ -1227,44 +1227,44 @@ public enum MaxGlassWallpaper {
   /// Keys whose background glaze failed once (`landed`).
   private static var retried: Set<Key> = []
 
-  /// A solid-colour desktop's glazed color, worked out on the CPU (a blurred solid is the same solid): what a window
+  /// A solid-color desktop's glazed color, worked out on the CPU (a blurred solid is the same solid): what a window
   /// with nothing to show yet fills with while its picture is made, so it doesn't change when the picture lands (within
   /// the cube's interpolation, under one 8-bit step). nil for a picture.
-  nonisolated private static func standIn(_ source: MaxGlassDesktop.Source, dark: Bool, key: Bool, colour set: MaxGlassColour.Constants,
+  nonisolated private static func standIn(_ source: MaxGlassDesktop.Source, dark: Bool, key: Bool, color set: MaxGlassColor.Constants,
                                           space: CGColorSpace) -> CGColor? {
-    let colour: CGColor?
+    let color: CGColor?
     switch source {
-    case let .swatch(file): colour = swatchColour(file)
-    case let .colour(r, g, b):
+    case let .swatch(file): color = swatchColor(file)
+    case let .color(r, g, b):
       let generic = NSColorSpace.genericRGB.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-      colour = CGColor(colorSpace: generic, components: [r, g, b, 1])
-    default: colour = nil
+      color = CGColor(colorSpace: generic, components: [r, g, b, 1])
+    default: color = nil
     }
-    return colour.flatMap { glazedSolidColour($0, dark: dark, key: key, colour: set, space: space) }
+    return color.flatMap { glazedSolidColor($0, dark: dark, key: key, color: set, space: space) }
   }
 
-  /// Glazed color of a pre-read solid `colour` in `space` (CPU-exact for uniform solids).
-  nonisolated private static func glazedSolidColour(_ colour: CGColor, dark: Bool, key: Bool, colour set: MaxGlassColour.Constants,
+  /// Glazed color of a pre-read solid `color` in `space` (CPU-exact for uniform solids).
+  nonisolated private static func glazedSolidColor(_ color: CGColor, dark: Bool, key: Bool, color set: MaxGlassColor.Constants,
                                                     space: CGColorSpace) -> CGColor? {
-    guard let c = colour.converted(to: space, intent: .defaultIntent, options: nil)?.components, c.count >= 3 else {
+    guard let c = color.converted(to: space, intent: .defaultIntent, options: nil)?.components, c.count >= 3 else {
       return nil
     }
     let rgb = SIMD3(Double(c[0]), Double(c[1]), Double(c[2]))
-    let out = MaxGlassSpatial.picture(dark: dark, key: key, set)?.flat(rgb) ?? MaxGlassColour.map(rgb, dark: dark, key: key, set)
+    let out = MaxGlassSpatial.picture(dark: dark, key: key, set)?.flat(rgb) ?? MaxGlassColor.map(rgb, dark: dark, key: key, set)
     return CGColor(colorSpace: space, components: [CGFloat(out.x), CGFloat(out.y), CGFloat(out.z), 1])
   }
 
   /// A 1×1 CGImage of one color in `space`, for solid/swatch desktop glazes (`CALayer.contentsGravity = .resize`).
-  nonisolated private static func solidPixel(_ colour: CGColor, space: CGColorSpace) -> CGImage? {
+  nonisolated private static func solidPixel(_ color: CGColor, space: CGColorSpace) -> CGImage? {
     guard let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    ctx.setFillColor(colour.converted(to: space, intent: .defaultIntent, options: nil) ?? colour)
+    ctx.setFillColor(color.converted(to: space, intent: .defaultIntent, options: nil) ?? color)
     ctx.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
     return ctx.makeImage()
   }
 
   /// A named color's swatch file's color (its first pixel). Any thread.
-  nonisolated private static func swatchColour(_ url: URL) -> CGColor? {
+  nonisolated private static func swatchColor(_ url: URL) -> CGColor? {
     guard let image = CGImageSourceCreateWithURL(url as CFURL, nil).flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }),
           let space = CGColorSpace(name: CGColorSpace.sRGB),
           let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
@@ -1275,19 +1275,19 @@ public enum MaxGlassWallpaper {
   }
 
   /// A screen-sized canvas of one color, at `resolution`. Any thread.
-  nonisolated private static func solid(_ colour: CGColor, on size: CGSize, space: CGColorSpace) -> CGImage? {
+  nonisolated private static func solid(_ color: CGColor, on size: CGSize, space: CGColorSpace) -> CGImage? {
     let width = Int(size.width * resolution), height = Int(size.height * resolution)
     guard width > 0, height > 0,
           let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    ctx.setFillColor(colour.converted(to: space, intent: .defaultIntent, options: nil) ?? colour)
+    ctx.setFillColor(color.converted(to: space, intent: .defaultIntent, options: nil) ?? color)
     ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
     return ctx.makeImage()
   }
 
-  /// The color cubes, per color set, appearance and key look (`MaxGlassColour`'s fit sampled 17 steps a channel):
-  /// [dark][key]. Each set's four are made the first time a glaze needs that set (⌃⌥⌘C, `MaxGlassColourSet`), once.
-  nonisolated private static func cubes(_ set: MaxGlassColour.Constants) -> [Bool: [Bool: Data]] {
+  /// The color cubes, per color set, appearance and key look (`MaxGlassColor`'s fit sampled 17 steps a channel):
+  /// [dark][key]. Each set's four are made the first time a glaze needs that set (⌃⌥⌘C, `MaxGlassColorSet`), once.
+  nonisolated private static func cubes(_ set: MaxGlassColor.Constants) -> [Bool: [Bool: Data]] {
     switch set.maps {
     case .run4Spatial, .run4: cubesRun4
     case .run4Exact: cubesRun4Exact
@@ -1297,11 +1297,11 @@ public enum MaxGlassWallpaper {
   nonisolated private static let cubesRun4 = makeCubes(.run4)
   nonisolated private static let cubesRun4Exact = makeCubes(.run4Exact)
   nonisolated private static let cubesBefore = makeCubes(.before)
-  nonisolated private static func makeCubes(_ set: MaxGlassColour.Constants) -> [Bool: [Bool: Data]] {
-    [false: [true: MaxGlassColour.cube(size: 17, dark: false, key: true, set),
-             false: MaxGlassColour.cube(size: 17, dark: false, key: false, set)],
-     true: [true: MaxGlassColour.cube(size: 17, dark: true, key: true, set),
-            false: MaxGlassColour.cube(size: 17, dark: true, key: false, set)]]
+  nonisolated private static func makeCubes(_ set: MaxGlassColor.Constants) -> [Bool: [Bool: Data]] {
+    [false: [true: MaxGlassColor.cube(size: 17, dark: false, key: true, set),
+             false: MaxGlassColor.cube(size: 17, dark: false, key: false, set)],
+     true: [true: MaxGlassColor.cube(size: 17, dark: true, key: true, set),
+            false: MaxGlassColor.cube(size: 17, dark: true, key: false, set)]]
   }
 
   /// An Aerial's still: its video's first frame, exactly (no tolerance), upright, scaled to fit `maximumSize` (nil:
@@ -1404,12 +1404,12 @@ public enum MaxGlassWallpaper {
   }
 
   /// Our glass's blur and color, once, with Core Image, in the screen's own (gamma-encoded) color space, where the
-  /// fit was made: the gaussian, then `MaxGlassColour`'s mapping as a color cube (in color set `c3` with the key
+  /// fit was made: the gaussian, then `MaxGlassColor`'s mapping as a color cube (in color set `c3` with the key
   /// look, `MaxGlassSpatial`'s two blurs and their cubes instead). Any thread; never called on the
   /// main one by the app (the color rig calls it directly). `context`: a renderer for `space` (`makeContext`; the app's
   /// is `renderers`'), safe to share between threads; the picture made doesn't need it afterwards.
   nonisolated static func glaze(_ image: CGImage, dark: Bool, key: Bool,
-                                colour set: MaxGlassColour.Constants = MaxGlassColour.constants,
+                                color set: MaxGlassColor.Constants = MaxGlassColor.constants,
                                 space: CGColorSpace, context: CIContext) -> CGImage? {
     let input = CIImage(cgImage: image)
     if let spatial = MaxGlassSpatial.picture(dark: dark, key: key, set) {
@@ -1417,14 +1417,14 @@ public enum MaxGlassWallpaper {
       return context.createCGImage(spatial.glaze(input, resolution: resolution, space: space), from: input.extent,
                                    format: .RGBA8, colorSpace: space)
     }
-    let sigma = (dark ? MaxGlassColour.darkBlur : MaxGlassColour.lightBlur) * resolution
+    let sigma = (dark ? MaxGlassColor.darkBlur : MaxGlassColor.lightBlur) * resolution
     let blurred = input.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: sigma])
-    let coloured = blurred.applyingFilter("CIColorCubeWithColorSpace", parameters: [
+    let colored = blurred.applyingFilter("CIColorCubeWithColorSpace", parameters: [
       "inputCubeDimension": 17,
       "inputCubeData": cubes(set)[dark]![key]!,
       "inputColorSpace": space,
     ]).cropped(to: input.extent)
-    return context.createCGImage(coloured, from: input.extent, format: .RGBA8, colorSpace: space)
+    return context.createCGImage(colored, from: input.extent, format: .RGBA8, colorSpace: space)
   }
 }
 
@@ -1761,7 +1761,7 @@ public final class MaxGlassWallpaperView: NSView {
       })
     }
     for name in [NSApplication.didChangeScreenParametersNotification, NSApplication.didBecomeActiveNotification,
-                 MaxGlassBackdrop.didChange, MaxGlassColourSet.didChange] {
+                 MaxGlassBackdrop.didChange, MaxGlassColorSet.didChange] {
       observers.add(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.refresh() }
       })
@@ -2199,7 +2199,7 @@ public final class MaxGlassWallpaperView: NSView {
   /// look, the color set, the settings file or the list of Spaces changed since the last time.
   private func prewarmSpaces(screen: NSScreen, place: MaxGlassDesktop.Where, dark: Bool, reading: MaxGlassDesktop.Reading) {
     guard !MaxGlass.tests.contains("noprewarm") else { return }
-    let signature = "\(screen.displayID) \(dark) \(MaxGlassColour.constants.rawValue) \(MaxGlassDesktop.macIsDark) "
+    let signature = "\(screen.displayID) \(dark) \(MaxGlassColor.constants.rawValue) \(MaxGlassDesktop.macIsDark) "
       + "\(followsMac.map(String.init) ?? "-") "
       + "\(reading.desktop) \(firstShow) \(MaxGlassDesktop.storeStamp()) \(place.space ?? "-") \(place.current ?? "-") "
       + place.spaces.joined(separator: ",")
@@ -2233,11 +2233,11 @@ public final class MaxGlassWallpaperView: NSView {
   /// The frame's fill, opaque, in the window's look (`MaxGlassWallpaper.standInFill`): the stand-in for a picture being
   /// drawn. Before the root hands the theme over (`frameFill` nil), the window's plain color.
   private func frameStandIn() -> CGColor {
-    var colour = CGColor(gray: 0.5, alpha: 1)
+    var color = CGColor(gray: 0.5, alpha: 1)
     effectiveAppearance.performAsCurrentDrawingAppearance {
-      colour = frameFill.map { MaxGlassWallpaper.standInFill($0) } ?? NSColor.windowBackgroundColor.cgColor
+      color = frameFill.map { MaxGlassWallpaper.standInFill($0) } ?? NSColor.windowBackgroundColor.cgColor
     }
-    return colour
+    return color
   }
 
   /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from the app's root (`RootView`). A

@@ -143,7 +143,7 @@ extension UISuites {
       await ctx.sleep(1.0)
       // A confirmation over Settings as it is today ("Preferences changed"), closed unanswered.
       if let sheets = PreferencesView.sheets(for: env) {
-        sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
+        sheets.ask("preferencesChanged", AlertCatalog.preferencesChangedQuestion(env: env))
         await ctx.sleep(1.0)
         ctx.capture(w, "settings-neutral/8-confirmation")
         sheets.closeSheet()
@@ -1107,6 +1107,7 @@ extension UISuites {
       ctx.expect(await ctx.poll(timeout: 3, interval: 0.1) { sample()?.icon.close(to: green, tolerance: 24) == true }, "in color while off",
                  "\(String(describing: last))")
       ctx.expect(page.liveState.loadState == .notLoaded, "…without loading the page")
+      // lint: spelling-ok an E2E capture or suite name, which baselines and briefs look up
       ctx.capture(w, "preferences-icons-colour")
       try await clickSwitch(expecting: true)
       ctx.expect(await ctx.poll(timeout: 3, interval: 0.1) { faded() }, "faded again while on", "\(String(describing: last))")

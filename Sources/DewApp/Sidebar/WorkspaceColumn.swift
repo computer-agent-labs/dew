@@ -867,7 +867,7 @@ final class WorkspaceColumn: NSView {
       let box = CGRect(x: bounds.maxX - 2 - 12, y: 2, width: 12, height: 12)
       // Centered in the box on whole pixels (the transforms below turn about its position, so it's set as one).
       let size = drawn?.size ?? .zero
-      let origin = drawn?.origin(centredIn: box, scale: scale) ?? CGPoint(x: box.midX, y: box.midY)
+      let origin = drawn?.origin(centeredIn: box, scale: scale) ?? CGPoint(x: box.midX, y: box.midY)
       for l in [corner, cornerGlow, cornerHalo] {
         l.contents = drawn?.image
         l.contentsScale = scale
@@ -1159,7 +1159,7 @@ final class NewWorkspaceTile: NSView {
       symbol.apply(to: glyph)
       // On whole pixels (at a half pixel it was blurred over two), at the bitmap's own pixel size.
       let pixels = CGSize(width: (symbol.size.width * scale).rounded(.up) / scale, height: (symbol.size.height * scale).rounded(.up) / scale)
-      glyph.frame = Pixel.centred(pixels, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+      glyph.frame = Pixel.centered(pixels, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
       glyph.opacity = Float(inkAlpha) * (showHover || shown.pulse ? 1 : 0.5)
     }
   }

@@ -154,7 +154,7 @@ extension DewCommands {
       let appearance = view?.window?.effectiveAppearance ?? NSApp.effectiveAppearance
       let side = (try? browserTab(summary))?.displayInSideView == true
       guard let image = errorCardReadout(warning, on: summary).picture(size: size, appearance: appearance,
-                                                                                colours: Self.warningColours(app.palette, side: side)) else {
+                                                                                colors: Self.warningColors(app.palette, side: side)) else {
         throw Failure("couldn't draw the page's \(warning.isCertificate ? "certificate warning" : "error card")")
       }
       return image
@@ -870,7 +870,7 @@ extension DewCommands {
     var image = image
     var drew: [String] = []
     if let cursor = presence.pointed[summary.id],
-       let drawn = AgentCursorDrawing.draw(cursor, colour: cursor.colour?.color ?? .controlAccentColor, on: image) {
+       let drawn = AgentCursorDrawing.draw(cursor, color: cursor.color?.color ?? .controlAccentColor, on: image) {
       image = drawn
       drew.append("the agent's pointer")
     }

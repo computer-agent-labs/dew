@@ -47,8 +47,8 @@ final class PixelGapsSuites: E2ESuiteProvider {
           ("spinner-locked-pages", .spinner(.migratingPinnedPages)),
           ("clear-tabs", .clearTabs),
           // Its 22 pt title is 218.5 pt wide: one line in a 220 pt column (the AppKit card measured 216).
-          ("preferences-changed", .sensitiveOperation(AlertCatalogue.preferencesChangedQuestion(env: env))),
-          ("preferences-changed-alert", .modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: nil), large: false)),
+          ("preferences-changed", .sensitiveOperation(AlertCatalog.preferencesChangedQuestion(env: env))),
+          ("preferences-changed-alert", .modalAlert(AlertCatalog.preferencesChanged(env: env, laterReturnsTo: nil), large: false)),
         ]
         for look in PixelKit.looks {
           for (name, modal) in modals { await g.modal(modal, name, look) }

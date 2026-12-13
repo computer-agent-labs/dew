@@ -481,7 +481,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
       return
     }
     layer.isHidden = false
-    layer.frame = CGRect(origin: rendered.origin(centredIn: box, scale: scale), size: rendered.size)
+    layer.frame = CGRect(origin: rendered.origin(centeredIn: box, scale: scale), size: rendered.size)
     rendered.apply(to: layer)
   }
 
@@ -828,7 +828,7 @@ enum StripPillSymbols {
       return
     }
     layer.isHidden = false
-    layer.frame = CGRect(origin: rendered.origin(centredIn: box, scale: scale), size: rendered.size)
+    layer.frame = CGRect(origin: rendered.origin(centeredIn: box, scale: scale), size: rendered.size)
     rendered.apply(to: layer)
   }
 }

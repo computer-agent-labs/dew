@@ -77,13 +77,13 @@ final class UpdatesTests: XCTestCase {
     XCTAssertEqual(AppVersion.display(info: info), "0.0.4")
     XCTAssertEqual(AppVersion.diagnostic(info: info), "0.0.4 (5)")  // engineers' places keep it
     // With a published build's label (the version and its attempt): shown beside the version; a malformed one isn't.
-    var labelled = info
-    labelled["DewReleaseLabel"] = "0.0.4.2"
-    XCTAssertEqual(AppVersion.display(info: labelled), "0.0.4 (0.0.4.2)")
-    XCTAssertEqual(AppVersion.diagnostic(info: labelled), "0.0.4 (0.0.4.2, build 5)")
+    var labeled = info
+    labeled["DewReleaseLabel"] = "0.0.4.2"
+    XCTAssertEqual(AppVersion.display(info: labeled), "0.0.4 (0.0.4.2)")
+    XCTAssertEqual(AppVersion.diagnostic(info: labeled), "0.0.4 (0.0.4.2, build 5)")
     for wrong in ["0.0.3.2", "0.0.4", "0.0.4.", "0.0.4.x", "0.0.4.+2", "0.0.4.0", "$(DEW_RELEASE_LABEL)", ""] {
-      labelled["DewReleaseLabel"] = wrong
-      XCTAssertEqual(AppVersion.display(info: labelled), "0.0.4", wrong)
+      labeled["DewReleaseLabel"] = wrong
+      XCTAssertEqual(AppVersion.display(info: labeled), "0.0.4", wrong)
     }
     XCTAssertEqual(AppVersion.build(info: info), 5)
   }

@@ -75,7 +75,7 @@ final class ProtectedPlaybackTests: XCTestCase {
     let r = try XCTUnwrap(ProtectedPlaybackReport.decode(#"{"kind":"key-status","keySystem":"com.widevine.alpha","status":"output-restricted","usable":0,"trusted":true}"#))
     XCTAssertEqual(r.kind, .keyStatus)
     XCTAssertEqual(r.usable, 0)
-    XCTAssertNil(ProtectedPlaybackReport.decode(#"{"kind":"no-licence"}"#), "an unknown kind (\"no license seen\" never fires)")
+    XCTAssertNil(ProtectedPlaybackReport.decode(#"{"kind":"no-license"}"#), "an unknown kind (\"no license seen\" never fires)")
     XCTAssertNil(ProtectedPlaybackReport.decode(String(repeating: " ", count: 5000)))
   }
 

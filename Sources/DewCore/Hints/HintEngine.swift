@@ -57,7 +57,7 @@ public struct HintPacing: Sendable, Equatable {
 /// profile, gives it the time, and does what its effects say. It never looks at a clock, a file or a view.
 public struct HintEngine: Sendable {
   public private(set) var ledger: HintLedger
-  public let catalogue: [HintDefinition]
+  public let catalog: [HintDefinition]
   public var pacing: HintPacing
   private let calendar: Calendar
 
@@ -88,9 +88,9 @@ public struct HintEngine: Sendable {
   private var pendingLookedLost = false
   private var pendingLinkArrival = false
 
-  public init(catalogue: [HintDefinition] = HintCatalogue.all, ledger: HintLedger = HintLedger(), pacing: HintPacing = HintPacing(),
+  public init(catalog: [HintDefinition] = HintCatalog.all, ledger: HintLedger = HintLedger(), pacing: HintPacing = HintPacing(),
               calendar: Calendar = .current) {
-    self.catalogue = catalogue; self.ledger = ledger; self.pacing = pacing; self.calendar = calendar
+    self.catalog = catalog; self.ledger = ledger; self.pacing = pacing; self.calendar = calendar
   }
 
   /// The hint on screen (or about to be), if any.
@@ -293,7 +293,7 @@ public struct HintEngine: Sendable {
     ledger.tour.step = nil
     ledger.tour.launchesWithoutProgress = 0
     ledger.tourEndedActive = ledger.activeSeconds
-    if queueReceipt, let def = HintCatalogue.definition(.tourSkipped, in: catalogue),
+    if queueReceipt, let def = HintCatalog.definition(.tourSkipped, in: catalog),
        ledger.records[HintID.tourSkipped.rawValue]?.retired == nil {
       chances[.tourSkipped] = Chance(openedAt: now, command: def.command, fromNet: false, bypassesQuiet: true)
     }
@@ -353,7 +353,7 @@ public struct HintEngine: Sendable {
     if ledger.tour.isActive {
       // Retain at most one confusion or link arrival across the tour so it surfaces after quiet.
       if signal == .lookedLost {
-        if let def = HintCatalogue.definition(.askDew, in: catalogue),
+        if let def = HintCatalog.definition(.askDew, in: catalog),
            ledger.records[def.id.rawValue]?.retired == nil,
            !retireIfMastered(def, now: now, effects: &effects) {
           pendingLookedLost = true
@@ -361,7 +361,7 @@ public struct HintEngine: Sendable {
         return
       }
       if signal == .linkArrivedInJunkDrawer {
-        if let def = HintCatalogue.definition(.linksInJunkDrawer, in: catalogue),
+        if let def = HintCatalog.definition(.linksInJunkDrawer, in: catalog),
            ledger.records[def.id.rawValue]?.retired == nil,
            !retireIfMastered(def, now: now, effects: &effects) {
           pendingLinkArrival = true
@@ -383,19 +383,19 @@ public struct HintEngine: Sendable {
     // If a confusion event or a link's arrival happens during `quietAfterTour`, defer one chance until quiet ends
     // so it doesn't silently expire after 120s while quiet holds tips back.
     if !ledger.tour.isActive, inQuietAfterTour {
-      if signal == .lookedLost, let def = HintCatalogue.definition(.askDew, in: catalogue),
+      if signal == .lookedLost, let def = HintCatalog.definition(.askDew, in: catalog),
          ledger.records[def.id.rawValue]?.retired == nil,
          !retireIfMastered(def, now: now, effects: &effects) {
         pendingLookedLost = true
       }
-      if signal == .linkArrivedInJunkDrawer, let def = HintCatalogue.definition(.linksInJunkDrawer, in: catalogue),
+      if signal == .linkArrivedInJunkDrawer, let def = HintCatalog.definition(.linksInJunkDrawer, in: catalog),
          ledger.records[def.id.rawValue]?.retired == nil,
          !retireIfMastered(def, now: now, effects: &effects) {
         pendingLinkArrival = true
       }
     }
 
-    for definition in catalogue {
+    for definition in catalog {
       guard ledger.records[definition.id.rawValue]?.retired == nil else { continue }
       // Did what it teaches: retired, shown or not.
       if definition.mastery.contains(signal), retireIfMastered(definition, now: now, effects: &effects) { continue }
@@ -409,7 +409,7 @@ public struct HintEngine: Sendable {
     guard !ledger.tour.isActive, ledger.setupFinished, context.tipsOn, !inQuietAfterTour else { return }
     if pendingLookedLost {
       pendingLookedLost = false
-      if let def = HintCatalogue.definition(.askDew, in: catalogue) {
+      if let def = HintCatalog.definition(.askDew, in: catalog) {
         let record = ledger.records[def.id.rawValue] ?? HintRecord()
         if record.retired == nil, !retireIfMastered(def, now: now, effects: &effects),
            (record.notBefore ?? .distantPast) <= now,
@@ -419,7 +419,7 @@ public struct HintEngine: Sendable {
       }
     }
     if pendingLinkArrival {
-      if let def = HintCatalogue.definition(.linksInJunkDrawer, in: catalogue) {
+      if let def = HintCatalog.definition(.linksInJunkDrawer, in: catalog) {
         let record = ledger.records[def.id.rawValue] ?? HintRecord()
         if record.retired != nil || retireIfMastered(def, now: now, effects: &effects) {
           pendingLinkArrival = false
@@ -439,7 +439,7 @@ public struct HintEngine: Sendable {
   /// (`masteryCommands`).
   private mutating func commandRan(_ id: CommandID, context: HintContext, now: Date, effects: inout [HintEffect]) {
     var counted = false
-    for definition in catalogue where definition.masteryCommands.contains(id) || definition.onCommands.contains(id) {
+    for definition in catalog where definition.masteryCommands.contains(id) || definition.onCommands.contains(id) {
       if !counted { ledger.totals[Self.commandKey(id), default: 0] += 1; counted = true }
       guard ledger.records[definition.id.rawValue]?.retired == nil else { continue }
       if definition.masteryCommands.contains(id), retireIfMastered(definition, now: now, effects: &effects) { continue }
@@ -490,7 +490,7 @@ public struct HintEngine: Sendable {
   private mutating func openSafetyNets(context: HintContext, now: Date, effects: inout [HintEffect]) {
     guard pacing.safetyNets, ledger.setupFinished, !ledger.tour.isActive, let since = ledger.tourEndedActive else { return }
     let used = ledger.activeSeconds - since
-    for definition in catalogue {
+    for definition in catalog {
       guard let byUse = definition.byUse, used >= byUse, chances[definition.id] == nil, showing?.hint != definition.id,
             pending?.hint != definition.id, (netCooldowns[definition.id] ?? .distantPast) <= now
       else { continue }
@@ -741,13 +741,13 @@ public struct HintEngine: Sendable {
   public static let stripWithdrawing: HintBusy = withdrawing.subtracting([.typing, .media, .inactive])
 
   private func withdrawing(_ hint: HintID) -> HintBusy {
-    HintCatalogue.definition(hint, in: catalogue)?.style == .compact ? Self.stripWithdrawing : Self.withdrawing
+    HintCatalog.definition(hint, in: catalog)?.style == .compact ? Self.stripWithdrawing : Self.withdrawing
   }
 
   /// What holds this hint back right now: the busy moments, less the ones it's about (a hint about the video that
   /// just began isn't held back by the video).
   private func busy(_ context: HintContext, for hint: HintID) -> HintBusy {
-    context.busy.subtracting(HintCatalogue.definition(hint, in: catalogue)?.ignores ?? [])
+    context.busy.subtracting(HintCatalog.definition(hint, in: catalog)?.ignores ?? [])
   }
 
   private func mayShowAtAll(_ context: HintContext) -> Bool {
@@ -780,7 +780,7 @@ public struct HintEngine: Sendable {
   /// busy bit, like Pop out during media), then highest priority, then oldest.
   private func bestChance(context: HintContext, now: Date) -> (HintDefinition, Chance)? {
     let candidates = chances.compactMap { id, chance -> (HintDefinition, Chance)? in
-      guard let definition = HintCatalogue.definition(id, in: catalogue),
+      guard let definition = HintCatalog.definition(id, in: catalog),
             paceAllows(context, now: now, bypassesQuiet: chance.bypassesQuiet),
             mayShow(definition, chance: chance, context: context, now: now)
       else { return nil }
@@ -799,7 +799,7 @@ public struct HintEngine: Sendable {
   private mutating func arbitrate(context: HintContext, now: Date, effects: inout [HintEffect]) {
     // 1. The card that's up, when the moment stopped being right (or Reduce hints turned on for a shortcut nudge).
     if let card = showing {
-      let reducedOut = context.reduceHints && HintCatalogue.definition(card.hint, in: catalogue)?.showsWhenReduced == false
+      let reducedOut = context.reduceHints && HintCatalog.definition(card.hint, in: catalog)?.showsWhenReduced == false
       if !mayShowAtAll(context) || reducedOut {
         takeDown(mastered: false, blameless: true, now: now, effects: &effects)
       } else if !busy(context, for: card.hint).intersection(withdrawing(card.hint)).isEmpty {
@@ -815,12 +815,12 @@ public struct HintEngine: Sendable {
 
     // 2. The hint that was waiting for things to settle.
     if let waiting = pending {
-      guard let chance = chances[waiting.hint], let definition = HintCatalogue.definition(waiting.hint, in: catalogue),
+      guard let chance = chances[waiting.hint], let definition = HintCatalog.definition(waiting.hint, in: catalog),
             mayShow(definition, chance: chance, context: context, now: now), showing == nil,
             chance.command == waiting.command, paceAllows(context, now: now, bypassesQuiet: chance.bypassesQuiet)
       else {
         pending = nil
-        if let waitingChance = chances[waiting.hint], let def = HintCatalogue.definition(waiting.hint, in: catalogue),
+        if let waitingChance = chances[waiting.hint], let def = HintCatalog.definition(waiting.hint, in: catalog),
            !mayShow(def, chance: waitingChance, context: context, now: now) {
           // Keep the chance alive while its anchor/state might still come back within chanceLifetime, unless retired.
           let record = storedRecord(def.id, waitingChance.command)
@@ -858,7 +858,7 @@ public struct HintEngine: Sendable {
       // hidden anchors wait silently for `.contextChanged` instead of polling every 5 s while idle.
       let anyAnchorVisible = chances.contains { id, chance in
         guard paceAllows(context, now: now, bypassesQuiet: chance.bypassesQuiet),
-              let def = catalogue.first(where: { $0.id == id }) else { return false }
+              let def = catalog.first(where: { $0.id == id }) else { return false }
         return def.anchor.map { context.visibleAnchors.contains($0) } ?? true
       }
       if anyAnchorVisible { effects.append(.wake(after: pacing.retry)) }

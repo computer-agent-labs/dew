@@ -113,8 +113,8 @@ final class DownloadLocationTests: XCTestCase {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     preferences.downloadsFolder = folder
-    let neighbour = folder.appendingPathComponent("keep.txt")
-    try Data("mine".utf8).write(to: neighbour)
+    let neighbor = folder.appendingPathComponent("keep.txt")
+    try Data("mine".utf8).write(to: neighbor)
 
     // Stands in for the engine that couldn't cancel: the browser is only refused once its download is complete.
     var item: MockDownloadItem?
@@ -125,7 +125,7 @@ final class DownloadLocationTests: XCTestCase {
     for _ in 0..<100 where item?.state != .completed { try await Task.sleep(for: .milliseconds(10)) }
     XCTAssertEqual(item?.state, .completed)
     XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "the refused download's file is gone")
-    XCTAssertTrue(FileManager.default.fileExists(atPath: neighbour.path), "nothing else in the folder is touched")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: neighbor.path), "nothing else in the folder is touched")
     XCTAssertFalse(host.updates.contains { $0.0 == .completed }, "the app never hears it completed")
   }
 }

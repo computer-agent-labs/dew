@@ -116,15 +116,15 @@ extension UISuites {
 
       /// The shell takes its colors from the page shown (its sampled top, its favicon) a moment after it shows, later on a
       /// busy Mac: rows captured before they settle compare one tint with another, not one button with the other.
-      var armColours: [PageColors?] = []
-      @MainActor func settledColours(_ arm: String) async throws {
+      var armColors: [PageColors?] = []
+      @MainActor func settledColors(_ arm: String) async throws {
         var last = app.palette.appliedPage, since = ProcessInfo.processInfo.systemUptime
         try await ctx.waitUntil("the page's colors settled in the shell (\(arm))", timeout: 10) {
           let now = app.palette.appliedPage
           if now != last { last = now; since = ProcessInfo.processInfo.systemUptime }
           return now?.sampledTop != nil && ProcessInfo.processInfo.systemUptime - since >= 0.5
         }
-        armColours.append(last)
+        armColors.append(last)
       }
 
       /// The four states, drawn with the old button (`old`) or the tap one.
@@ -142,7 +142,7 @@ extension UISuites {
         await E2EInput.hover(to: away, in: w)
         try await ctx.waitUntil("no row hovered (\(arm))", timeout: 2) { hoveredID() == nil }
         await ctx.sleep(0.6)
-        try await settledColours(arm)
+        try await settledColors(arm)
         // The rows really drew with this arm's button (a row that didn't draw again would compare one button with itself).
         let drawn = TabRow.pillStylesDrawn ?? [:]
         ctx.expect(drawn[old, default: 0] >= 3 && drawn[!old] == nil, "the rows drew the \(arm) button only", "\(drawn)")
@@ -174,8 +174,8 @@ extension UISuites {
 
       let old = try await draw(old: true)
       let new = try await draw(old: false)
-      ctx.expect(armColours.count == 2 && armColours[0] == armColours[1], "both buttons drawn under the same page colors",
-                 "\(armColours)")
+      ctx.expect(armColors.count == 2 && armColors[0] == armColors[1], "both buttons drawn under the same page colors",
+                 "\(armColors)")
       for state in ["plain", "selected", "hovered", "loading"] {
         let a = try ctx.unwrap(old[state], "old \(state)"), b = try ctx.unwrap(new[state], "new \(state)")
         guard ctx.expect(a.width == b.width && a.height == b.height, "the \(state) row is the same size with both buttons",

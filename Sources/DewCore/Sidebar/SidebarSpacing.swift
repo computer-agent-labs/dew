@@ -9,7 +9,7 @@ import Foundation
 /// hierarchy across every chrome transition:
 /// - Inside a group (page ↔ page, hovered open folder pill → its card): `6 pt` (`~4 pt` clear after shadow)
 /// - Under a header (workspace title → first page or Main, Main/Side → first row): `~25 pt` baseline-to-cap (`~14 pt` to a selected pill)
-/// - Across the 22 pt Tidy/Clear actions bar: exact `1.0× rowPitch` centre-to-centre (`36 pt` / `40 pt`) everywhere
+/// - Across the 22 pt Tidy/Clear actions bar: exact `1.0× rowPitch` center-to-center (`36 pt` / `40 pt`) everywhere
 /// - Exiting a carved folder card: `12 pt` Default / `14 pt` Spacious outer bottom margin so the card's solid edge behaves
 ///   identically to a plain row's text exit (`~25.5 pt` to next sibling, `~30 pt` to Tidy/Clear, `~32.5 pt` to Side)
 /// - Entering a major boundary (Favorites → title `~32 pt`, Main → Side `~32.5–33.5 pt`): clearly wider than header-to-content

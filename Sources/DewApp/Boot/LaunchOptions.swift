@@ -4,7 +4,7 @@ import DewCore
 /// Command-line options understood by Dew (owned by the host; add flags via the host).
 struct LaunchOptions: Sendable {
   /// Use Chromium's mock keychain (dev/test; avoids blocking Keychain prompts). A test-run switch: the released app's id
-  /// reads it only in a test run (`honoursTestRunSwitches`).
+  /// reads it only in a test run (`honorsTestRunSwitches`).
   var useMockKeychain = false
   /// Run Chromium's GPU thread in-process so window captures include web content (E2E only). It runs GPU code in the
   /// browser process, outside the GPU sandbox: never in a build without the harness (`TestLaunch.isCompiled`).
@@ -145,8 +145,8 @@ struct LaunchOptions: Sendable {
 
   /// Whether this launch reads the test-run switches (`ReleaseSwitches.testRunOnly`): a copy with another bundle id, or a
   /// test run with the released app's id (a build with the harness, on a profile of its own).
-  var honoursTestRunSwitches: Bool {
-    ReleaseSwitches.honoursTestRunSwitches(isProduction: Self.isProductionIdentity, harness: TestLaunch.isCompiled,
+  var honorsTestRunSwitches: Bool {
+    ReleaseSwitches.honorsTestRunSwitches(isProduction: Self.isProductionIdentity, harness: TestLaunch.isCompiled,
                                            ownProfile: usesOwnProfile)
   }
 
@@ -154,7 +154,7 @@ struct LaunchOptions: Sendable {
   /// session token, the history key, the seals' keys and Chromium's data key, and its data stays in the account's folder
   /// and goes to no other server.
   private mutating func gateTestRunSwitches(_ arguments: [String]) {
-    guard !honoursTestRunSwitches else { return }
+    guard !honorsTestRunSwitches else { return }
     ignoredTestRunSwitches = ReleaseSwitches.testRunSwitches(in: arguments)
     dewAPIBase = nil
     useMockKeychain = false
@@ -185,13 +185,13 @@ struct LaunchOptions: Sendable {
   static var isProductionIdentity: Bool { Bundle.main.bundleIdentifier == productionBundleIdentifier }
 
   /// A dev copy or a test run, not someone's own app: another bundle id, an E2E run or the engine harness, a mock
-  /// backend (`--dew-api`, read only where `honoursTestRunSwitches`), or a dev instance that keeps itself in the
+  /// backend (`--dew-api`, read only where `honorsTestRunSwitches`), or a dev instance that keeps itself in the
   /// background (`--no-activate`, background mode). With the released app's id that last counts only in a test run: it
   /// mutes agents' asks (no Dock bounce or notification, `AgentPermissions.drawsAttention`) and needs-you notifications,
   /// so someone's own Dew relaunched with `--no-activate` stays in the background but asks as loudly as ever.
   var isDevOrTestLaunch: Bool {
     !Self.isProductionIdentity || e2eSuite != nil || engineHarness || dewAPIBase != nil
-      || (AppActivation.neverActivates && honoursTestRunSwitches)
+      || (AppActivation.neverActivates && honorsTestRunSwitches)
   }
 
   /// Whether this launch's profile is a folder of its own (`--user-data-dir` elsewhere): neither this bundle id's default

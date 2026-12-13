@@ -85,8 +85,8 @@ final class SidebarBottomWorkspaceButton: NSView {
     // 28 pt centered in the 35 pt cell is 3.5 pt in. Across, the tile goes on the window's pixel grid (a half going
     // right): unsnapped, Quick's ⚡️ sat 0.35 px left of the reference capture. Down, it belongs where the unsnapped
     // frame is (measured: snapped, it went 0.6 px low), so only x is snapped.
-    let centred = CGRect(x: (bounds.width - cell) / 2, y: (bounds.height - cell) / 2, width: cell, height: cell)
-    tileBox.frame = CGRect(x: PixelSnap.snap(centred, in: self).minX, y: centred.minY, width: cell, height: cell)
+    let centered = CGRect(x: (bounds.width - cell) / 2, y: (bounds.height - cell) / 2, width: cell, height: cell)
+    tileBox.frame = CGRect(x: PixelSnap.snap(centered, in: self).minX, y: centered.minY, width: cell, height: cell)
     tile.frame = tileBox.bounds
     queueRegister()
   }

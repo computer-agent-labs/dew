@@ -88,7 +88,7 @@ public enum ProtectedPlaybackClassifier {
   /// page routed to WebKit to Chromium by itself, but isn't saved, so a license that was only
   /// slow costs one visit. 15 s, not Chromium's 10: without `update` a slow license can't be told from a refused one, so
   /// the wait is 7.5 times the slowest exchange measured (2 s). Not 20: WebKit fails the element itself with a media
-  /// error about 20 s into an unanswered key wait (the refused-licence E2E on a physical M2, macOS 27: 20.4 s after the
+  /// error about 20 s into an unanswered key wait (the refused-license E2E on a physical M2, macOS 27: 20.4 s after the
   /// page opened, 23 Nov), and that explicit error is saved; at 20 s the two race and the error won. A license that
   /// comes later than that can't play in WebKit anyway, so waiting longer saves no working player.
   public static let webKitKeyWaitSeconds: Double = 15

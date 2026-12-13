@@ -504,9 +504,9 @@ public enum FolderLayout {
     for (i, entry) in entries.enumerated() {
       guard case .folder(let folder, let sections) = entry else { continue }
       let above = PinnedSection.holds(entry)
-      func neighbour(_ other: Entry) -> Bool { !other.families.isEmpty && PinnedSection.holds(other) == above }
-      folder.setAnchor(FolderAnchor(before: entries[(i + 1)...].first(where: neighbour)?.families.first?.root.id,
-                                    after: entries[..<i].last(where: neighbour)?.families.last?.root.id))
+      func neighbor(_ other: Entry) -> Bool { !other.families.isEmpty && PinnedSection.holds(other) == above }
+      folder.setAnchor(FolderAnchor(before: entries[(i + 1)...].first(where: neighbor)?.families.first?.root.id,
+                                    after: entries[..<i].last(where: neighbor)?.families.last?.root.id))
       folder.setDividerOrder(sections.compactMap(\.divider))
       for (j, section) in sections.enumerated() {
         guard let divider = section.divider else { continue }
@@ -581,7 +581,7 @@ public enum FolderLayout {
       guard sections.indices.contains(next) else { return .join(nil) }
       return .join(sections[next].membership(in: folder))
     case .page:
-      guard let neighbour = entries[safe: up ? at - 1 : at + 1], case .folder(let folder, let sections) = neighbour else { return nil }
+      guard let neighbor = entries[safe: up ? at - 1 : at + 1], case .folder(let folder, let sections) = neighbor else { return nil }
       // Not across the hairline: a page under it never goes into a pinned folder above it, nor a pinned page into a
       // folder under it (`BrowserActions.moveTabUp` stops there).
       guard PinnedSection.isPinned(folder) == PinnedSection.holds(entries[at]) else { return nil }

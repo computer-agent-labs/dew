@@ -19,7 +19,7 @@ extension MaxGlassDesktop {
   public static func solidForTests(red: Double, green: Double, blue: Double) -> Reading {
     let srgb = NSColor(srgbRed: red / 255, green: green / 255, blue: blue / 255, alpha: 1)
     let generic = srgb.usingColorSpace(.genericRGB) ?? srgb
-    return Reading(source: .colour(red: Double(generic.redComponent), green: Double(generic.greenComponent),
+    return Reading(source: .color(red: Double(generic.redComponent), green: Double(generic.greenComponent),
                                    blue: Double(generic.blueComponent)),
                    placement: nil, setting: "a test's solid color")
   }

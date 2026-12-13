@@ -51,7 +51,7 @@ extension UISuites {
         read.invalidate()
         safety.invalidate()
         ctx.expect(shot.opened, "\(capture): the Edit menu showed on screen")
-        ctx.log("\(capture): Undo is “\(shot.title)”, \(shot.enabled ? "enabled" : "greyed out")")
+        ctx.log("\(capture): Undo is “\(shot.title)”, \(shot.enabled ? "enabled" : "grayed out")")
         return (shot.title, shot.enabled)
       }
 

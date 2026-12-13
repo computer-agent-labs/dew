@@ -55,8 +55,8 @@ FILES = {
     "Tests/DewCoreTests/Help/DewPointerActionsTests.swift": "import XCTest\nfinal class DewPointerActionsTests: XCTestCase {}\n",
     "Tests/DewCoreTests/Help/HelpShortcutLiveTests.swift": (
         "import XCTest\nfinal class HelpShortcutLiveTests: XCTestCase {}\n"),
-    "Tests/DewCoreTests/UI/UIAnchorCatalogueTests.swift": (
-        "import XCTest\nfinal class UIAnchorCatalogueTests: XCTestCase {\n"
+    "Tests/DewCoreTests/UI/UIAnchorCatalogTests.swift": (
+        "import XCTest\nfinal class UIAnchorCatalogTests: XCTestCase {\n"
         "  static var repositoryRoot: URL { URL(fileURLWithPath: #filePath) }\n}\n"),
     # Passwords: a script built from another file's source string, a matcher a leftover-pages file calls.
     "Sources/DewCore/Autofill/FieldDetector.swift": 'public enum FieldDetector {\n  public static let source = "x"\n}\n',

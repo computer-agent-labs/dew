@@ -85,11 +85,11 @@ final class AgentPopupMarker: NSView {
       PageMarkerSpace.shared.setPopupAgentEnd(nil, for: handle.id)
       return
     }
-    let colour = AgentPageColour.of(mark.key, mark.colour, else: shown.look.accent)
+    let color = AgentPageColor.of(mark.key, mark.color, else: shown.look.accent)
     if let label {
-      label.update(mark: mark, colour: colour, paused: shown.paused, look: shown.look)
+      label.update(mark: mark, color: color, paused: shown.paused, look: shown.look)
     } else {
-      let made = AgentMarkerLabel(app: app, tabID: opener, mark: mark, colour: colour, paused: shown.paused, look: shown.look, dense: true,
+      let made = AgentMarkerLabel(app: app, tabID: opener, mark: mark, color: color, paused: shown.paused, look: shown.look, dense: true,
                                   anchor: anchor)
       made.setAccessibilityLabel("\(mark.label) controls this \(app.runtime.isPeek(handle) ? "Peek" : "pop-up")")
       addSubview(made)

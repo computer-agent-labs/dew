@@ -1136,18 +1136,18 @@ final class CornerAgentList: NSView, CornerPart {
     well.cornerCurve = .continuous
     well.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(well)
-    func add(_ words: String, size: CGFloat, grey: Bool, middle: Bool) {
+    func add(_ words: String, size: CGFloat, gray: Bool, middle: Bool) {
       let label = Label(labelWithString: words)
       DewType.track(label, size)
-      label.textColor = grey ? .secondaryLabelColor : .labelColor
+      label.textColor = gray ? .secondaryLabelColor : .labelColor
       label.lineBreakMode = middle ? .byTruncatingMiddle : .byTruncatingTail
       label.maximumNumberOfLines = 1
       addSubview(label)
       labels.append(label)
     }
-    if let heading = list.heading { add(heading, size: 12, grey: true, middle: false) }
-    for item in list.items { add(item, size: 13, grey: false, middle: true) }
-    if let more = list.more { add(more, size: 12, grey: true, middle: false) }
+    if let heading = list.heading { add(heading, size: 12, gray: true, middle: false) }
+    for item in list.items { add(item, size: 13, gray: false, middle: true) }
+    if let more = list.more { add(more, size: 12, gray: true, middle: false) }
   }
 
   @available(*, unavailable)

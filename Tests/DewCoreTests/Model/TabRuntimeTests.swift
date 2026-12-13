@@ -376,7 +376,7 @@ final class TabRuntimeTests: XCTestCase {
 
   /// Unified top bar: the card's band takes the page's top color, and keeps the previous page's while the next loads
   /// (the engine clears its colors at every load start; the band would flash on every link).
-  func testToolbarColourFollowsThePageAndOutlivesTheNextLoad() async {
+  func testToolbarColorFollowsThePageAndOutlivesTheNextLoad() async {
     let tab = openTab("https://theme.test/")
     let themed = MockPage.themeColor(for: URL(string: "https://theme.test/")!)
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(themed), "the page's top color")
@@ -462,7 +462,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header))
   }
 
-  func testAColourReportAfterASameDocumentNavigationIsntRememberedForThePreviousPage() async throws {
+  func testAColorReportAfterASameDocumentNavigationIsntRememberedForThePreviousPage() async throws {
     let holds = holdScheduler()
     let tab = openTab("https://app.test/a")
     let browser = mock(tab)
@@ -480,7 +480,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white))
   }
 
-  func testACaptureAndALaterReportDeliveredTogetherRememberTheCapturesColours() async throws {
+  func testACaptureAndALaterReportDeliveredTogetherRememberTheCapturesColors() async throws {
     let holds = holdScheduler()
     let tab = openTab("https://app.test/a")
     let browser = mock(tab)

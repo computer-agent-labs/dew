@@ -93,7 +93,7 @@ final class PasswordsSystem {
 
   /// E2E runs (`--e2e…`), `--passwords-test-store` and copies with another bundle id: an in-memory store (the real
   /// Keychain is never touched). With the released app's id, `--passwords-test-store` counts only in a test run
-  /// (`LaunchOptions.honoursTestRunSwitches`). Only automated runs (`--e2e…`, `--ui-…`) skip Touch ID (`AllowingAuthenticator`): a copy
+  /// (`LaunchOptions.honorsTestRunSwitches`). Only automated runs (`--e2e…`, `--ui-…`) skip Touch ID (`AllowingAuthenticator`): a copy
   /// with another bundle id (a try copy) asks as a release build does, as its passkeys do.
   static var usesTestStore: Bool {
     !LaunchOptions.isProductionIdentity

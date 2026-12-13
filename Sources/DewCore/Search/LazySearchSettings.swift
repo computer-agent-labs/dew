@@ -65,7 +65,7 @@ public enum LazySearchSettings {
   static let offWords: Set<String> = ["off", "disable", "hide"]
   static let actionWords: Set<String> = onWords.union(offWords).union(["turn", "switch", "set", "change", "toggle", "go", "mode", "to"])
 
-  /// Pre-tokenised setting metadata built once instead of calling `HelpCatalogue.words` on every keystroke.
+  /// Pre-tokenized setting metadata built once instead of calling `HelpCatalog.words` on every keystroke.
   private struct IndexedSetting {
     let order: Int
     let setting: DewSetting
@@ -81,16 +81,16 @@ public enum LazySearchSettings {
     var values: [String] = []
     if case .choice(let choices) = setting.kind { values = choices }
     let keyWords = setting.key.replacingOccurrences(of: "-", with: " ")
-    let titleWords = HelpCatalogue.words("\(setting.title) \(keyWords)")
+    let titleWords = HelpCatalog.words("\(setting.title) \(keyWords)")
     let alias = aliases[setting.key] ?? ""
-    let otherWords = HelpCatalogue.words("\(setting.section) \(alias) \(values.joined(separator: " "))")
+    let otherWords = HelpCatalog.words("\(setting.section) \(alias) \(values.joined(separator: " "))")
     return IndexedSetting(order: order, setting: setting, titleWords: titleWords, otherWords: otherWords,
                           reduces: setting.title.lowercased().hasPrefix("reduce"))
   }
 
   /// The settings matching `text`, at most `limit`, best first (most of the title's own words).
   public static func rows(for text: String, env: CommandEnvironment, limit: Int = 2) -> [Row] {
-    let typed = HelpCatalogue.words(text)
+    let typed = HelpCatalog.words(text)
     let words = typed.filter { !actionWords.contains($0) }
     guard !words.isEmpty, words.joined().count >= 3 else { return [] }
     // "on" and "off" are among Help's stop words: read them from the text as typed.

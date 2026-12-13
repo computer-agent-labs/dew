@@ -498,7 +498,7 @@ final class WorkspaceRowTitle: NSView {
       glyph = CGRect(x: column.midX - w / 2, y: Self.iconBoxTop(drawn, inkMid: inkMid, on: nameMiddleY), width: w, height: box)
       var place = drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY)
       // A symbol: its own frame centered in the column (`SidebarIconView(ignoreSizeForIcons:)`).
-      if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
+      if let x = drawn.ownWidthMinX(centeredOn: column.midX) { place.origin.x = x }
       iconUnsnapped = place
       Self.place(icon, onWindowPixels(place))
     }

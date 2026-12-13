@@ -11,7 +11,7 @@ when it ships none. Proc-macro crates are listed, conservatively, but what only 
 
 Writes Licenses/convex-mobile-rs.json. Run it again whenever project.yml's ConvexMobile pin moves: the
 build (scripts/generate-acknowledgements.py) refuses a file made for another version. The commit is the one Convex
-Swift's "Update native libconvexmobile" commit names (docs/dependencies.md, "Licences"). Needs git, cargo and network
+Swift's "Update native libconvexmobile" commit names (docs/dependencies.md, "Licenses"). Needs git, cargo and network
 access (crates.io, GitHub); nothing it downloads is built or run (`cargo metadata` and `cargo fetch` only).
 """
 import argparse
@@ -27,7 +27,7 @@ OUT = os.path.join(ROOT, 'Licenses', 'convex-mobile-rs.json')
 REPO = 'https://github.com/get-convex/convex-mobile'
 TARGET = 'aarch64-apple-darwin'
 # A crate's own license files, by name.
-LICENCE_PREFIXES = ('LICEN', 'COPYING', 'NOTICE', 'COPYRIGHT', 'UNLICENSE')
+LICENSE_PREFIXES = ('LICEN', 'COPYING', 'NOTICE', 'COPYRIGHT', 'UNLICENSE')
 # Standard texts, for a crate that names its license but ships no file (uniffi's crates: MPL-2.0).
 SPDX_TEXT = 'https://raw.githubusercontent.com/spdx/license-list-data/main/text/{}.txt'
 
@@ -36,8 +36,8 @@ def run(args, cwd):
   return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
-def licence_files(directory):
-  names = sorted(f for f in os.listdir(directory) if f.upper().startswith(LICENCE_PREFIXES)
+def license_files(directory):
+  names = sorted(f for f in os.listdir(directory) if f.upper().startswith(LICENSE_PREFIXES)
                  and os.path.isfile(os.path.join(directory, f)))
   texts = []
   for name in names:
@@ -79,7 +79,7 @@ def main():
     crate = os.path.join(checkout, 'rust')
     run(['cargo', 'fetch', '--locked', '--target', TARGET], crate)
     meta = json.loads(run(['cargo', 'metadata', '--format-version', '1', '--locked', '--filter-platform', TARGET], crate))
-    repo_licence = licence_files(checkout)
+    repo_license = license_files(checkout)
 
     packages = {p['id']: p for p in meta['packages']}
     nodes = {n['id']: n for n in meta['resolve']['nodes']}
@@ -107,16 +107,16 @@ def main():
 
     for node in sorted(shipped, key=lambda i: (packages[i]['name'].lower(), packages[i]['version'])):
       p = packages[node]
-      found = licence_files(os.path.dirname(p['manifest_path']))
-      licence = p.get('license')
+      found = license_files(os.path.dirname(p['manifest_path']))
+      license = p.get('license')
       if node == root:
-        found, licence = found or repo_licence, licence or 'Apache-2.0'
+        found, license = found or repo_license, license or 'Apache-2.0'
       if not found:
-        found = [standard_text(spdx, cache) for spdx in spdx_ids(licence)]
+        found = [standard_text(spdx, cache) for spdx in spdx_ids(license)]
       if not found:
-        sys.exit(f"{p['name']} {p['version']}: no licence file and no licence named")
+        sys.exit(f"{p['name']} {p['version']}: no license file and no license named")
       crates.append({
-        'name': p['name'], 'version': p['version'], 'license': licence or '',
+        'name': p['name'], 'version': p['version'], 'license': license or '',
         'homepage': p.get('repository') or p.get('homepage') or f"https://crates.io/crates/{p['name']}",
         'texts': [text_id(t) for t in found],
       })
@@ -126,7 +126,7 @@ def main():
   with open(args.out, 'w', encoding='utf-8') as f:
     json.dump(data, f, ensure_ascii=False, indent=1)
     f.write('\n')
-  print(f'{len(crates)} crates, {len(texts)} licence texts → {os.path.relpath(args.out, ROOT)}')
+  print(f'{len(crates)} crates, {len(texts)} license texts → {os.path.relpath(args.out, ROOT)}')
 
 
 if __name__ == '__main__':

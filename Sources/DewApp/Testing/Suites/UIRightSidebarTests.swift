@@ -60,7 +60,7 @@ extension UISuites {
               !layer.isHidden else { return nil }
         return cluster.convert(layer.frame, to: nil)
       }
-      @MainActor func expectDownloadsDividerCentred(_ label: String, before next: String = "splitScreen") {
+      @MainActor func expectDownloadsDividerCentered(_ label: String, before next: String = "splitScreen") {
         guard let dl = button("downloads"), let following = button(next) else {
           ctx.expect(false, "\(label): downloads and \(next) frames found for divider check")
           return
@@ -122,7 +122,7 @@ extension UISuites {
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c14-left-downloads-divider")
       ctx.expectEqual(symbol("splitScreen"), "panel.side.closed", "left: plus opens a side page")
       checkEvenSpacing(["focusMode", "downloads", "splitScreen"], label: "left docked")
-      expectDownloadsDividerCentred("left docked")
+      expectDownloadsDividerCentered("left docked")
       // Person's own chosen icon still wins over the default split icon.
       _ = app.preferences.buttonLayout.setIcon(.emoji("🚀"), for: .toggleRightPanel)
       try await ctx.waitUntil("chosen icon wins on Side Page", timeout: 3) {
@@ -147,7 +147,7 @@ extension UISuites {
       }
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c-right-placement-docked")
       checkRightOrder("right docked", docked: true)
-      expectDownloadsDividerCentred("right docked", before: "sidebarToggle")
+      expectDownloadsDividerCentered("right docked", before: "sidebarToggle")
       ctx.expect(!handleShows(), "the closed Side Page handle leaves the right sidebar's divider free")
 
       app.layout.leftPanelWidth = Metrics.sidebarMinWidth
@@ -165,7 +165,7 @@ extension UISuites {
       await ctx.sleep(0.6)
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c-right-placement-hidden")
       checkRightOrder("right hidden", docked: false)
-      expectDownloadsDividerCentred("right hidden", before: "sidebarToggle")
+      expectDownloadsDividerCentered("right hidden", before: "sidebarToggle")
       let hiddenCard = try ctx.unwrap(mainCard(), "page card with right sidebar hidden")
 
       // Floating right sidebar panel revealed by real right-edge hover: page buttons stay visible to the left of the
@@ -197,7 +197,7 @@ extension UISuites {
         let order = frames.sorted { $0.1.minX < $1.1.minX }.map { $0.0 }
         ctx.expectEqual(order, names, "right floating: Focus, Downloads, Side Page, sidebar toggle, then Ask Dew")
         checkEvenSpacing(["focusMode", "downloads", "splitScreen"], label: "right floating")
-        expectDownloadsDividerCentred("right floating")
+        expectDownloadsDividerCentered("right floating")
         // Move pointer onto the newly exposed Side Page button, pause past the 100 ms hide timer, and click it.
         await E2EInput.hover(to: NSPoint(x: split.midX, y: split.midY), in: w)
         await ctx.sleep(0.35)

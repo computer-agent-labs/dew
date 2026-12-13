@@ -139,7 +139,7 @@ public final class ManualScheduler: ShellScheduler {
     return work
   }
 
-  /// Advances virtual time, running every due, non-cancelled action in (due time, schedule order).
+  /// Advances virtual time, running every due, non-canceled action in (due time, schedule order).
   /// Actions scheduled by running actions also run if they fall due within the window.
   public func advance(by duration: Duration) {
     let target = now + max(duration, .zero)

@@ -558,7 +558,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       if let image = SymbolImages.image("questionmark.circle.fill", pointSize: 13, color: NSColor.secondaryLabelColor.opacity(0.5),
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: glyph)
-        glyph.frame = Pixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
+        glyph.frame = Pixel.centered(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
       }
     }
   }
@@ -659,7 +659,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       let slot = CGRect(x: badge.frame.maxX + 5 + wordsWidth + 5, y: 0, width: chevronWidth, height: bounds.height)
       if let chevronSymbol {
         // Centered, on a pixel (`Rendered.origin`).
-        chevron.frame = CGRect(origin: chevronSymbol.origin(centredIn: slot, scale: window?.backingScaleFactor ?? 2), size: chevronSymbol.size)
+        chevron.frame = CGRect(origin: chevronSymbol.origin(centeredIn: slot, scale: window?.backingScaleFactor ?? 2), size: chevronSymbol.size)
       } else {
         chevron.position = CGPoint(x: slot.midX, y: slot.midY)
       }

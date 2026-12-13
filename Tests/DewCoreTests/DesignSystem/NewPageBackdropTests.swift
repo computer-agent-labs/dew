@@ -38,7 +38,7 @@ final class NewPageBackdropTests: XCTestCase {
     XCTAssertEqual(glow.position(of: CGPoint(x: 800, y: 1100 - 900), in: box), 1, accuracy: 1e-9)
   }
 
-  func testColoursMixInSRGBAndCarryOnPastTheEnds() throws {
+  func testColorsMixInSRGBAndCarryOnPastTheEnds() throws {
     let look = NewPageBackdrop.lavenderSky.light
     XCTAssertEqual(look.color(at: 0).hex, "E5DEF8")
     XCTAssertEqual(look.color(at: 1).hex, "D8E7F1")

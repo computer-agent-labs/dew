@@ -34,7 +34,7 @@ final class PageHoverCardTests: XCTestCase {
     XCTAssertEqual(b.card.midY, subPage.midY)
   }
 
-  func testWithNoRoomInTheWindowToCentreItItsTopIsLevelWithTheRows() throws {
+  func testWithNoRoomInTheWindowToCenterItItsTopIsLevelWithTheRows() throws {
     // A row near the window's top: centered, the card would stick out above the window.
     let high = CGRect(x: pill.minX, y: window.maxY - 60, width: pill.width, height: pill.height)
     let layout = try XCTUnwrap(PageHoverCardLayout.place(size: size, pill: high, sidebar: sidebar, window: window, screen: screen))

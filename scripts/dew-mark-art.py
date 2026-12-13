@@ -55,8 +55,8 @@ def art(tile_path, shape):
     tile = np.asarray(Image.open(tile_path).convert("RGB"), dtype=float)
     fill = tile[TILE // 2, 40]  # the tile's flat color, left of the art
     a = shape[..., None]
-    colour = np.clip((tile - (1 - a) * fill) / np.maximum(a, 1e-3), 0, 255)
-    pixels = np.dstack([colour, shape * 255]).round().astype(np.uint8)
+    color = np.clip((tile - (1 - a) * fill) / np.maximum(a, 1e-3), 0, 255)
+    pixels = np.dstack([color, shape * 255]).round().astype(np.uint8)
     return Image.fromarray(pixels, "RGBA").crop(CROP)
 
 

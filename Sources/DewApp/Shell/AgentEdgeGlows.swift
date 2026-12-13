@@ -52,7 +52,7 @@ final class AgentEdgeGlows: NSView {
   /// What the glows show (it reads the agents' marks and questions, the pages' places, a Peek, the accent).
   private func readGlows() -> Glows {
     let main = app.displayedPrimaryTab, side = app.displayedSecondaryTab
-    return Glows(main: colour(for: main), mainTab: main?.id, side: colour(for: side), sideTab: side?.id)
+    return Glows(main: color(for: main), mainTab: main?.id, side: color(for: side), sideTab: side?.id)
   }
 
   /// Where the cards are (the shell's geometry), in this view's coordinates, under the shell's motion.
@@ -61,21 +61,21 @@ final class AgentEdgeGlows: NSView {
     refresh(motion: motion)
   }
 
-  private func colour(for tab: BrowserTab?) -> NSColor? {
+  private func color(for tab: BrowserTab?) -> NSColor? {
     let presence = AgentPresence.shared
     guard !ModalLayerPeek.peekShown(app), let tab, let mark = presence.marks[tab.id], presence.questions[tab.id] == nil,
           presence.pauses[tab.id] == nil, presence.markersHidden == 0, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow
     else { return nil }
     if DewCaller.isDewAgent(mark.key) { return .dewAgent }
-    return mark.colour.map(\.color) ?? app.palette.accent
+    return mark.color.map(\.color) ?? app.palette.accent
   }
 
   private func refresh(motion: Animation?) {
-    main.show(colour: glows.main, card: cards.main, cornerRadius: cards.radius, animation: motion)
+    main.show(color: glows.main, card: cards.main, cornerRadius: cards.radius, animation: motion)
     main.report(glows.main == nil ? nil : glows.mainTab)
-    let sideColour = cards.side == nil ? nil : glows.side
-    side.show(colour: sideColour, card: cards.side ?? .zero, cornerRadius: cards.radius, animation: motion)
-    side.report(sideColour == nil ? nil : glows.sideTab)
+    let sideColor = cards.side == nil ? nil : glows.side
+    side.show(color: sideColor, card: cards.side ?? .zero, cornerRadius: cards.radius, animation: motion)
+    side.report(sideColor == nil ? nil : glows.sideTab)
     updateVisibility()
   }
 
@@ -98,7 +98,7 @@ final class AgentEdgeGlow: NSView {
   private var picture: AgentGlowLayerView?
   /// The kind of the glow showing or fading out: true, the shared layer; false, the band; nil, none.
   private var drawsPicture: Bool?
-  private var shownColour: NSColor?
+  private var shownColor: NSColor?
   /// The page whose `agent.glow.<page>` it reports: only while it shows.
   private var reported: UUID?
   var onHiddenChanged: (() -> Void)?
@@ -134,12 +134,12 @@ final class AgentEdgeGlow: NSView {
     if let tab { ViewAnchors.tag(self, "agent.glow.\(tab.uuidString)") }
   }
 
-  /// Shows the glow in `colour` round `card` (nil: none), fading only under `animation` (the change's, or the shell's).
-  func show(colour: NSColor?, card: CGRect, cornerRadius: CGFloat, animation: Animation?) {
+  /// Shows the glow in `color` round `card` (nil: none), fading only under `animation` (the change's, or the shell's).
+  func show(color: NSColor?, card: CGRect, cornerRadius: CGFloat, animation: Animation?) {
     guard let layer else { return }
     frame = card
     let local = CGRect(origin: .zero, size: card.size)
-    if colour != nil, drawsPicture == nil { start(picture: !AgentGlowDrawing.swiftUI) }
+    if color != nil, drawsPicture == nil { start(picture: !AgentGlowDrawing.swiftUI) }
     if drawsPicture == false {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -152,14 +152,14 @@ final class AgentEdgeGlow: NSView {
       CATransaction.commit()
       // The band's blur only while a glow shows (nothing costly at rest): on before it fades in, off once it has faded
       // out.
-      if colour != nil { setBlur(true) }
+      if color != nil { setBlur(true) }
     }
     // Its picture is drawn again only when the color, corner, scale or a short side's whole points change.
     picture?.frame = local
-    guard let colour else {
-      let fading = shownColour != nil
+    guard let color else {
+      let fading = shownColor != nil
       // Cleared before the fade's completion can run (with no animation it runs as the transaction commits).
-      shownColour = nil
+      shownColor = nil
       CATransaction.begin()
       // Only when this call starts the fade-out: a later call (each root layout) adds no animation, so its completion
       // would run at once, mid-fade.
@@ -167,7 +167,7 @@ final class AgentEdgeGlow: NSView {
         fadingOut = animation != nil && AnimationPolicy.app.enabled
         CATransaction.setCompletionBlock { [weak self] in
           MainActor.assumeIsolated {
-            if let self, self.shownColour == nil {
+            if let self, self.shownColor == nil {
               self.stop()
               if self.fadingOut {
                 self.fadingOut = false
@@ -190,19 +190,19 @@ final class AgentEdgeGlow: NSView {
     onHiddenChanged?()
     LayerMotion.set(layer, "opacity", to: 1, animation: animation)
     if let picture {
-      shownColour = colour
+      shownColor = color
       // Still under Reduce Motion, with animations off, or held for the perf E2E's same-look capture.
-      picture.update(colour: colour, cornerRadius: cornerRadius, breathes: moves && !AgentGlowDrawing.stillForTests)
+      picture.update(color: color, cornerRadius: cornerRadius, breathes: moves && !AgentGlowDrawing.stillForTests)
       return
     }
-    if shownColour != colour {
-      shownColour = colour
-      band.strokeColor = colour.withAlphaComponent(AgentGlowLook.brightOpacity).cgColor
+    if shownColor != color {
+      shownColor = color
+      band.strokeColor = color.withAlphaComponent(AgentGlowLook.brightOpacity).cgColor
       band.removeAnimation(forKey: "breathe")
       if moves, !AgentGlowDrawing.stillForTests {
         let breathe = CABasicAnimation(keyPath: "strokeColor")
-        breathe.fromValue = colour.withAlphaComponent(AgentGlowLook.brightOpacity).cgColor
-        breathe.toValue = colour.withAlphaComponent(AgentGlowLook.dimOpacity).cgColor
+        breathe.fromValue = color.withAlphaComponent(AgentGlowLook.brightOpacity).cgColor
+        breathe.toValue = color.withAlphaComponent(AgentGlowLook.dimOpacity).cgColor
         breathe.duration = AgentGlowLook.breathDuration  // motion: as designed — an endless breath (its period isn't a move)
         breathe.autoreverses = true
         breathe.repeatCount = .infinity

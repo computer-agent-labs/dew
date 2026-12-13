@@ -68,11 +68,11 @@ final class LagWalkthroughSuites: E2ESuiteProvider {
           // Three colored fixture pages (and a side one) in a workspace of the walkthrough's own.
           let t = try await ctx.workspace(d, "Walkthrough \(tag)", tree: [("red", []), ("green", []), ("blue", []), ("side", [])],
                                           urls: Array(repeating: try ctx.fixture("/theme/none.html"), count: 4))
-          for (name, colour) in [("red", "rgb(220, 0, 0)"), ("green", "rgb(0, 170, 60)"), ("blue", "rgb(30, 80, 220)"), ("side", "rgb(240, 180, 0)")] {
+          for (name, color) in [("red", "rgb(220, 0, 0)"), ("green", "rgb(0, 170, 60)"), ("blue", "rgb(30, 80, 220)"), ("side", "rgb(240, 180, 0)")] {
             try await ctx.clickRow(d, w, t[name])
             let b = try await ctx.readyBrowser(d, w, t[name], fixtureReady: false)
             _ = try await ctx.waitForJS(b, "document.readyState === 'complete' && !!document.body", timeout: 10)
-            _ = try await ctx.js(b, "(document.body.innerHTML = '<h1 style=\"font: 48px -apple-system; color: white; margin: 40px\">\(name)</h1>', document.documentElement.style.background = document.body.style.background = '\(colour)', true)")
+            _ = try await ctx.js(b, "(document.body.innerHTML = '<h1 style=\"font: 48px -apple-system; color: white; margin: 40px\">\(name)</h1>', document.documentElement.style.background = document.body.style.background = '\(color)', true)")
           }
           try await ctx.clickRow(d, w, t["red"])
           await ctx.sleep(0.6)

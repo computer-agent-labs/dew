@@ -368,7 +368,7 @@ final class SignInAccountRow: NSView {
     }
     if let glyph {
       glyph.apply(to: avatar)
-      avatar.frame = CGRect(origin: glyph.origin(centredIn: slot, scale: scale), size: glyph.size)
+      avatar.frame = CGRect(origin: glyph.origin(centeredIn: slot, scale: scale), size: glyph.size)
     }
     let s: CGFloat = pressed ? 0.985 : 1
     if let layer { layer.transform = SignInReveal.transform(scale: s, dx: 0, dy: 0, of: layer) }

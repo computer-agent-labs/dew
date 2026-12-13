@@ -201,7 +201,7 @@ enum Keycap {
         let s = ink.size()
         ink.draw(at: CGPoint(x: pixel(inner.midX - s.width / 2), y: pixel(inner.midY - s.height / 2)))
       } else if let glyph {
-        // One color over the whole symbol: the symbol's shape filled with the ink (a one-colour palette configuration
+        // One color over the whole symbol: the symbol's shape filled with the ink (a one-color palette configuration
         // drew ⌘ and ⌥ faint gray on the cap, the letter beside them full ink).
         let s = glyph.size
         let r = CGRect(x: -s.width / 2, y: -s.height / 2, width: s.width, height: s.height)
@@ -321,7 +321,7 @@ enum Keycap {
       case .symbol(let name):
         flush()
         // `Text(Image(systemName:))` in the run: the symbol at the text's size and weight, on its baseline.
-        // In the run's color once (`Tint.image`): a one-colour palette put a see-through ink's alpha on it twice.
+        // In the run's color once (`Tint.image`): a one-color palette put a see-through ink's alpha on it twice.
         if let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
           .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: fontSize, weight: .semibold)) {
           let image = Tint.image(symbol, color: resolved)

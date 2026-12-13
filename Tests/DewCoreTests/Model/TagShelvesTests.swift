@@ -18,7 +18,7 @@ final class TagShelvesTests: XCTestCase {
     return library.shelfChildren(of: id).map(\.displayTitle)
   }
 
-  func testEachTagBecomesAShelfInOrderWithItsPagesAndColour() {
+  func testEachTagBecomesAShelfInOrderWithItsPagesAndColor() {
     let work = tag("Work", "red", 1), read = tag("Reading", "teal", 0), quick = tag("Quick", "quick", 2)
     let source = TagShelves.Source(tags: [work, read, quick], pages: [
       TagShelves.Page(url: "https://docs.example.com/a", title: "Spec", lastVisit: t0, tagIDs: [work.id, read.id]),

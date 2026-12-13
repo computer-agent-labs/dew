@@ -432,7 +432,7 @@ final class FolderRow: NSView {
     }
     // The icon at the favicons' size + 2, centered on whole pixels (it was a pixel high).
     let side = RowSize.favicon + 2
-    icon.frame = Pixel.centred(CGSize(width: side, height: side), on: CGPoint(x: column.midX, y: column.midY),
+    icon.frame = Pixel.centered(CGSize(width: side, height: side), on: CGPoint(x: column.midX, y: column.midY),
                                    scale: window?.backingScaleFactor ?? 2)
     if let laidOutLandings, shown.landings > laidOutLandings, FolderDropIn.plays(app) {
       let hold = Motion.duration(0.32)
@@ -1335,7 +1335,7 @@ class TabActionButton: NSView {
       glyph.contents = nil
       glyph.bounds = CGRect(x: 0, y: 0, width: side, height: side)
       // Centered, then lowered to put its handle's middle on the title's (`KeepMarkGlyph.rowDrop`).
-      let placed = Pixel.centred(glyph.bounds.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+      let placed = Pixel.centered(glyph.bounds.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
       glyph.position = CGPoint(x: placed.midX, y: placed.midY + Pixel.round(KeepMarkGlyph.rowDrop, scale: scale))
       if managesTransform { glyph.setAffineTransform(.identity) }
       movingGlyph.place(glyph.bounds, ink: NSColor.labelColor.opacity(0.6), appearance: appearance, scale: scale)
@@ -1350,7 +1350,7 @@ class TabActionButton: NSView {
       if let drawn = IconGlyph.draw(iconSpec, style, cache: nil, offline: true, appearance: appearance, scale: scale) {
         drawn.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
-        let placed = Pixel.centred(drawn.frame.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+        let placed = Pixel.centered(drawn.frame.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
         glyph.position = CGPoint(x: placed.midX, y: placed.midY)
       } else {
         glyph.contents = nil
@@ -1364,7 +1364,7 @@ class TabActionButton: NSView {
       glyph.bounds = CGRect(origin: .zero, size: image.size)
       // Centered on whole pixels: its frame (before any turn or squash, applied about the frame's center afterwards) at
       // a rounded origin; at a half pixel it drew a pixel off and blurred (the row's ⋯ and ✓, a folder's caret).
-      let placed = Pixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
+      let placed = Pixel.centered(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
       glyph.position = CGPoint(x: placed.midX, y: placed.midY)
       if managesTransform { glyph.setAffineTransform(CGAffineTransform(rotationAngle: rotation).scaledBy(x: mirrored ? -1 : 1, y: 1)) }
       LayerMotion.set(glyph, "opacity", to: lit ? 1 : 0.85, animation: hoverMotion)

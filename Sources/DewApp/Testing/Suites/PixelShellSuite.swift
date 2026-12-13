@@ -12,7 +12,7 @@ import MachO
 /// nothing about the looks itself; a capture that didn't come is a "missing" row in the diff.
 ///
 /// Fixed so every run draws the same: the window's frame (1200×760 at one place on the screen), the workspace's title
-/// (no random suffix), solid-colour fixture pages (`/tab?n=`), carets hidden in pages, and the pointer parked on the
+/// (no random suffix), solid-color fixture pages (`/tab?n=`), carets hidden in pages, and the pointer parked on the
 /// page's middle for every state that isn't a hover.
 final class PixelShellSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
@@ -322,7 +322,7 @@ enum PixelShell {
 
   /// Every backdrop layer in `window` (its glass's), with what decides what a capture shows of it: to tell two runs'
   /// glass apart in the log (the mini-window's glass captures differently). Also what reaches RenderBox
-  /// for a 33-stop gradient fill (the New Page's): its call, centre/points, radius, flags and the stops' colors as
+  /// for a 33-stop gradient fill (the New Page's): its call, center/points, radius, flags and the stops' colors as
   /// Float bits, and the display list's transforms around it. Hooks RBFill / RBDisplayList once per run; lines go to
   /// `renderBoxLines`.
   nonisolated(unsafe) static var renderBoxLines: [String] = []

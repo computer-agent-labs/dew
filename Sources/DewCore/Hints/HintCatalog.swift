@@ -176,7 +176,7 @@ public struct HintDefinition: Sendable, Equatable {
 /// someone who took it. Copy leads with the user takeaway (what the feature does and why it matters) followed by
 /// the action, in two short sentences at most. Short enough to stay a tip: a title is one line of `titleLimit`
 /// characters at most, a body `bodyLimit`.
-public enum HintCatalogue {
+public enum HintCatalog {
   public static let titleLimit = 26
   public static let bodyLimit = 110
   /// Strips inline `**…**` emphasis markers so copy-length checks and plain-text surfaces measure visible characters.
@@ -464,8 +464,8 @@ public enum HintCatalogue {
                      body: "Trigger {commandLower} with a single key in Dew mode. Press {keys}.")),
   ]
 
-  public static func definition(_ id: HintID, in catalogue: [HintDefinition] = all) -> HintDefinition? {
-    catalogue.first { $0.id == id }
+  public static func definition(_ id: HintID, in catalog: [HintDefinition] = all) -> HintDefinition? {
+    catalog.first { $0.id == id }
   }
 
   /// Unified title, body, and key-usage selection for Dew Agent-backed compact tips (`.askDew`, `.tourSkipped`) across
@@ -642,7 +642,7 @@ public enum TourScript {
   public static let quickEmptyPill = "This is \(Workspace.quickTitle), for loose pages and links. Esc takes you back."
   /// Pill shown over Lazy Search while `.workspaces` hops into Junk drawer when Esc will stay there (pages already there).
   public static let quickOccupiedPill = "This is \(Workspace.quickTitle), for loose pages and links. Esc closes search."
-  /// A step's words at their longest: more than a hint's (`HintCatalogue.bodyLimit`), since a step says what the thing
+  /// A step's words at their longest: more than a hint's (`HintCatalog.bodyLimit`), since a step says what the thing
   /// is for before what to do.
   public static let bodyLimit = 150
 

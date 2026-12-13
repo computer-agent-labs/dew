@@ -197,7 +197,7 @@ final class SettingsSearchTests: XCTestCase {
 /// every searched label and subtitle is still written there (a renamed row fails here).
 @MainActor
 final class SettingsSearchSourceTests: XCTestCase {
-  static var root: URL { UIAnchorCatalogueTests.repositoryRoot }
+  static var root: URL { UIAnchorCatalogTests.repositoryRoot }
 
   /// The row titles written as literals: `Settings.Row(title: "…"` under Sources/DewApp, each with its file.
   static func titles() -> [(title: String, file: String)] {
@@ -235,7 +235,7 @@ final class SettingsSearchSourceTests: XCTestCase {
 
   /// Each searched label and subtitle is written in the Settings sources (so the list shows what the screen does).
   func testEverySearchedWordIsOnScreen() {
-    let text = UIAnchorCatalogueTests.sourceFiles.filter {
+    let text = UIAnchorCatalogTests.sourceFiles.filter {
       $0.url.path.contains("/UI/Preferences/") || $0.url.path.contains("/DewApp/") || $0.url.path.contains("/DewAgent/AIControls.swift")
         // Preview in the mini-window first: one title for its two rows (`LinkPreviewMode.settingTitle`).
         || $0.url.path.hasSuffix("/Model/LinkRule.swift")

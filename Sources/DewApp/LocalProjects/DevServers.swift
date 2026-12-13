@@ -442,7 +442,7 @@ enum DevServerLook {
     }
   }
 
-  static func colour(_ phase: DevServers.Phase) -> NSColor {
+  static func color(_ phase: DevServers.Phase) -> NSColor {
     switch phase {
     case .running: return .systemGreen
     case .stopping: return .systemOrange
@@ -470,7 +470,7 @@ enum DevServerLook {
     (0.5, 0.5, 0.5), (1, 0.5, 0.5), (0.55, 0.92, 0.55), (1, 0.9, 0.5), (0.6, 0.75, 1), (0.9, 0.62, 1), (0.55, 0.92, 0.96), (1, 1, 1),
   ]
 
-  /// The 16 terminal colors, the 256-colour cube and its grays.
+  /// The 16 terminal colors, the 256-color cube and its grays.
   nonisolated static func ansi(_ index: Int) -> NSColor {
     if index < 16 {
       let (r, g, b) = ansiBase[max(0, index)]
@@ -490,9 +490,9 @@ enum DevServerLook {
     let out = NSMutableAttributedString()
     let bold = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
     for run in AnsiText.runs(line) {
-      var colour = run.style.colour.map(ansi) ?? text
-      if run.style.dim { colour = colour.withAlphaComponent(0.55) }
-      var attributes: [NSAttributedString.Key: Any] = [.font: run.style.bold ? bold : font, .foregroundColor: colour]
+      var color = run.style.color.map(ansi) ?? text
+      if run.style.dim { color = color.withAlphaComponent(0.55) }
+      var attributes: [NSAttributedString.Key: Any] = [.font: run.style.bold ? bold : font, .foregroundColor: color]
       if run.style.underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
       out.append(NSAttributedString(string: run.text, attributes: attributes))
     }

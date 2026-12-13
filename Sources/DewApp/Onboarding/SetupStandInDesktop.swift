@@ -17,7 +17,7 @@ final class SetupStandInDesktop: NSView {
   /// (a capture of the Dew Agent setup). Shrunk with Core Animation's plain linear filter (`minificationFilter`
   /// linear), no mipmaps (probed on macOS 27 at 2x); with mipmaps (trilinear) the picture's grain came out smoothed,
   /// ±1 level in most of the window's pixels. Handed over as the file's own decoded picture (its CGImage, Display P3,
-  /// 8-bit), so Core Animation colour-matches it to the display itself: AppKit's `layerContents` (and any picture
+  /// 8-bit), so Core Animation color-matches it to the display itself: AppKit's `layerContents` (and any picture
   /// redrawn into sRGB, the display's space or half floats first) came out about half a level off in each channel
   /// (R −0.44, G +0.35, B −0.63) in 91 % of the wallpaper's pixels; the CGImage is within one level in 99.7 % with no
   /// bias (probed on macOS 27, 2x).

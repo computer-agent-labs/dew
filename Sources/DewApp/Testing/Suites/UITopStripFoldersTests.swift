@@ -492,9 +492,9 @@ extension UISuites {
       let (app, w, folder) = (t.app, t.w, t.folder)
       @MainActor func folderPill() -> NSRect? { E2EViewFrames.frame("strip.pill.\(folder.id.uuidString)", in: w) }
       // The page before the folder shown: the row scrolls to the shown pill, and 40 pages overflow it.
-      let neighbour = try ctx.unwrap(t.workspace.primaryTabs.filter { $0.parent == nil && FolderLayout.folder(of: $0) == nil }.dropFirst(3).first,
+      let neighbor = try ctx.unwrap(t.workspace.primaryTabs.filter { $0.parent == nil && FolderLayout.folder(of: $0) == nil }.dropFirst(3).first,
                                      "the page before the folder")
-      app.actions.goToTab(neighbour)
+      app.actions.goToTab(neighbor)
       try await ctx.waitUntil("the folder's pill in view", timeout: 3) { folderPill() != nil }
       // The strip's row (its scroll view), and the folder's pill scrolled to its middle: at the row's end it sits under the
       // top bar's buttons.

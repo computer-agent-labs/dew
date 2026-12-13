@@ -46,13 +46,13 @@ extension UISuites {
       }
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       try ctx.require(settled, "the highlighted row is distinguishable and stable", "\(String(describing: active)) vs \(String(describing: normal))")
-      let activeColour = active!
+      let activeColor = active!
       /// Top-left y of the highlighted row's center in `image` (pixels matching the highlight color), or nil.
-      @MainActor func highlightCentre(_ image: CGImage) -> CGFloat? {
+      @MainActor func highlightCenter(_ image: CGImage) -> CGFloat? {
         var hits: [CGFloat] = []
         var y = topY(old) - 30
         while y < topY(target) + 160 {
-          if let p = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale), p.close(to: activeColour, tolerance: 8) { hits.append(y) }
+          if let p = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale), p.close(to: activeColor, tolerance: 8) { hits.append(y) }
           y += 2
         }
         return hits.isEmpty ? nil : hits.reduce(0, +) / CGFloat(hits.count)
@@ -105,7 +105,7 @@ extension UISuites {
       var yAfter: CGFloat?
       let atNewPlace = await ctx.poll(timeout: 2, interval: 0.05) {
         guard let image = E2ECapture.windowImage(w) else { return false }
-        yAfter = highlightCentre(image)
+        yAfter = highlightCenter(image)
         return yAfter.map { abs($0 - topY(now)) <= 6 } ?? false
       }
       ctx.expect(atNewPlace, "on screen the row ends at its new place", "highlight center \(String(describing: yAfter)), expected \(topY(now))")

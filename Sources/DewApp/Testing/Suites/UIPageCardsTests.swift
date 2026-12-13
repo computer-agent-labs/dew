@@ -411,9 +411,9 @@ extension UISuites {
                    "left \(grow.minXs.min() ?? 0)…\(grow.minXs.max() ?? 0), right \(grow.maxXs.min() ?? 0)…\(grow.maxXs.max() ?? 0)")
         ctx.expect(abs(side.view.frame.width - narrow) < 0.5, "the side page is at its narrow width", "\(side.view.frame.width), was \(narrow)")
         let fill = container.layer?.backgroundColor
-        let pageColour = side.view.layer?.backgroundColor ?? side.state.pageBackgroundColor?.nsColor.cgColor
-        ctx.expect(fill != nil && pageColour != nil && fill == pageColour, "the pane past the page shows the page's own fill",
-                   "fill \(String(describing: fill)), page \(String(describing: pageColour))")
+        let pageColor = side.view.layer?.backgroundColor ?? side.state.pageBackgroundColor?.nsColor.cgColor
+        ctx.expect(fill != nil && pageColor != nil && fill == pageColor, "the pane past the page shows the page's own fill",
+                   "fill \(String(describing: fill)), page \(String(describing: pageColor))")
         let card = try ctx.unwrap(UIAnchors.frame("contentModal.card", in: w), "the alert's card")
         let paneFrame = container.convert(container.bounds, to: nil)
         ctx.expect(abs(card.width - Metrics.modalWidthSkinny) <= 1, "the card at its own width", "\(card.width)")

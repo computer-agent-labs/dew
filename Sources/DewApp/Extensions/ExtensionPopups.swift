@@ -165,7 +165,7 @@ final class ExtensionIcon: NSView {
       let pixels = CGSize(width: (fit.width * scale).rounded(), height: (fit.height * scale).rounded())
       // Drawn at its pixels (`.interpolation(.high)`), then grayed when it needs the person's OK: left to the layer to
       // shrink (trilinear), the icon came out softer, its ring blurred.
-      if let image = greyed(picture, pixels: pixels, amount: amount) {
+      if let image = grayed(picture, pixels: pixels, amount: amount) {
         icon.contents = image
       } else {
         icon.contents = picture.layerContents(forContentsScale: scale)
@@ -179,15 +179,15 @@ final class ExtensionIcon: NSView {
       // Centered on whole pixels of the WINDOW: rounded in this view's own space, an icon in a
       // view on a half point (the manager's tiles) sat half a pixel right, both its sides blended (read as ~2 px bigger
       // and softer), and a pixel low.
-      icon.frame = TextPixels.snapped(Pixel.centred(fit, on: CGPoint(x: box.midX, y: box.midY), scale: scale), in: self)
+      icon.frame = TextPixels.snapped(Pixel.centered(fit, on: CGPoint(x: box.midX, y: box.midY), scale: scale), in: self)
     } else if let glyph = SymbolImages.image("puzzlepiece.extension.fill", pointSize: size * (showsApproval ? 0.85 : 1), weight: .semibold,
                                             color: fallbackColor ?? .labelColor, appearance: appearance, scale: scale) {
-      icon.contents = amount > 0 ? greyed(glyph.image, id: ObjectIdentifier(glyph.image), amount: amount) : glyph.image
+      icon.contents = amount > 0 ? grayed(glyph.image, id: ObjectIdentifier(glyph.image), amount: amount) : glyph.image
       icon.contentsScale = glyph.scale
       icon.contentsGravity = .resize
       icon.cornerRadius = 0
       icon.masksToBounds = false
-      icon.frame = TextPixels.snapped(Pixel.centred(glyph.size, on: CGPoint(x: box.midX, y: box.midY), scale: scale), in: self)
+      icon.frame = TextPixels.snapped(Pixel.centered(glyph.size, on: CGPoint(x: box.midX, y: box.midY), scale: scale), in: self)
     }
     icon.opacity = needsYou ? 0.6 : 1
     badge.isHidden = !needsYou
@@ -224,7 +224,7 @@ final class ExtensionIcon: NSView {
   private var badgeScale: CGFloat?
 
   /// `picture` at `pixels`, grayed by `amount`, made again only when the picture, the amount or its pixels change.
-  private func greyed(_ picture: NSImage, pixels: CGSize, amount: CGFloat) -> CGImage? {
+  private func grayed(_ picture: NSImage, pixels: CGSize, amount: CGFloat) -> CGImage? {
     let key = Baked(source: ObjectIdentifier(picture), amount: amount, pixels: pixels)
     if let baked, baked.key == key { return baked.image }
     guard let source = Self.drawn(picture, pixels: pixels) else { return nil }
@@ -234,7 +234,7 @@ final class ExtensionIcon: NSView {
   }
 
   /// A drawn picture (the puzzle piece) grayed by `amount`, made again only when it or the amount change.
-  private func greyed(_ source: CGImage, id: ObjectIdentifier, amount: CGFloat) -> CGImage {
+  private func grayed(_ source: CGImage, id: ObjectIdentifier, amount: CGFloat) -> CGImage {
     let key = Baked(source: id, amount: amount, pixels: CGSize(width: source.width, height: source.height))
     if let baked, baked.key == key { return baked.image }
     let image = Grayscale.image(source, amount: amount) ?? source

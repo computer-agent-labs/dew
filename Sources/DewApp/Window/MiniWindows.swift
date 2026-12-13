@@ -208,11 +208,11 @@ final class MiniWindowRegistry {
         return header.width > 1 && header.height > 1
       }
     }
-    let centred = Self.centeredOrigin(for: size, on: screen)
-    var origin = centred
+    let centered = Self.centeredOrigin(for: size, on: screen)
+    var origin = centered
     while taken(origin) {
       let next = NSPoint(x: min(origin.x + 20, max(visible.minX, visible.maxX - size.width)), y: max(origin.y - 44, visible.minY))
-      guard next != origin else { return centred }
+      guard next != origin else { return centered }
       origin = next
     }
     return origin

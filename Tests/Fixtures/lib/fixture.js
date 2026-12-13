@@ -1,7 +1,7 @@
 // Shared helpers for Dew E2E fixture pages.
 //
 // Conventions every fixture follows (the in-app runner and CDP validators rely on them):
-//   window.__result   plain object with the page's observable results (JSON-serialisable)
+//   window.__result   plain object with the page's observable results (JSON-serializable)
 //   window.__events   ordered log of {t, type, detail}
 //   window.__ready    true once the page finished its own setup
 //   window.__loadId   random per document load (detects reloads: must stay stable across UI moves)

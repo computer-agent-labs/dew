@@ -197,7 +197,7 @@ final class KeyboardLayoutTests: XCTestCase {
 
   // MARK: Named cases
 
-  func testDvorakCommandTIsTheKeyLabelledT() throws {
+  func testDvorakCommandTIsTheKeyLabeledT() throws {
     for mode in [ShortcutMappingMode.modern, .classic] {
       let dvorak = try rig("com.apple.keylayout.Dvorak", mode: mode)
       let t = try XCTUnwrap(key(dvorak, "t", .command))

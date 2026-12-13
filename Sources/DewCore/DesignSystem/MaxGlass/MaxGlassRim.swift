@@ -114,7 +114,7 @@ public final class MaxGlassRimView: NSView {
     }
     if widthChanged { line.lineWidth = MaxGlassRim.lineWidth(displayScale: scale) }
     if strokeChanged {
-      let (white, alpha) = MaxGlassRim.colour(dark: dark)
+      let (white, alpha) = MaxGlassRim.color(dark: dark)
       line.strokeColor = CGColor(gray: white, alpha: alpha)
     }
   }

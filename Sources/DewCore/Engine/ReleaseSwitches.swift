@@ -45,7 +45,7 @@ public enum ReleaseSwitches {
   /// site data becomes a fixed one), the account's pages kept outside its folder (`account-data`), usage analytics with
   /// the account's id sent to the project `DEW_POSTHOG_KEY` names (`analytics`), and passwords, passkeys and
   /// AutoFill kept in memory with no Touch ID (`passwords-test-store`). A copy with the released app's bundle id reads
-  /// them only in a test run (`honoursTestRunSwitches`); `LaunchOptions` leaves them out otherwise and logs it.
+  /// them only in a test run (`honorsTestRunSwitches`); `LaunchOptions` leaves them out otherwise and logs it.
   public static let testRunOnly: Set<String> = ["dew-api", "use-mock-keychain", "account-data", "analytics",
                                                 "passwords-test-store"]
 
@@ -53,7 +53,7 @@ public enum ReleaseSwitches {
   /// the released app's id (`isProduction`) only in a test run: a build with the test harness (`harness`,
   /// `TestLaunch.isCompiled`) on a profile of its own (`ownProfile`, `TestLaunch.isProfileOfItsOwn`), as the E2E, UI
   /// scenario, self-test and perf runners launch it. Released Dew has no harness, so it never does.
-  public static func honoursTestRunSwitches(isProduction: Bool, harness: Bool, ownProfile: Bool) -> Bool {
+  public static func honorsTestRunSwitches(isProduction: Bool, harness: Bool, ownProfile: Bool) -> Bool {
     !isProduction || (harness && ownProfile)
   }
 

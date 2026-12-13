@@ -27,7 +27,7 @@ import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MIN_CHROMIUM = 300
-LICENCE_PREFIXES = ('LICEN', 'COPYING', 'NOTICE', 'COPYRIGHT')
+LICENSE_PREFIXES = ('LICEN', 'COPYING', 'NOTICE', 'COPYRIGHT')
 # What a package's license file says first, for the row's subtitle.
 KNOWN = [('Apache License', 'Apache-2.0'), ('MIT License', 'MIT'), ('Permission is hereby granted, free of charge', 'MIT'),
          ('Redistribution and use in source and binary forms', 'BSD'), ('Mozilla Public License', 'MPL-2.0')]
@@ -62,10 +62,10 @@ def chromium(cef, texts):
     body = product.group(1)
     title = re.search(r'<span class="title">(.*?)</span>', body, re.S)
     homepage = re.search(r'<span class="homepage"><a href="(.*?)"', body, re.S)
-    licence = re.search(r'<div class="license">\s*<pre>(.*?)</pre>', body + '</div>', re.S)
-    if not title or not licence:
+    license = re.search(r'<div class="license">\s*<pre>(.*?)</pre>', body + '</div>', re.S)
+    if not title or not license:
       continue
-    entry = {'name': html.unescape(title.group(1)).strip(), 'texts': [texts.add(html.unescape(licence.group(1)))]}
+    entry = {'name': html.unescape(title.group(1)).strip(), 'texts': [texts.add(html.unescape(license.group(1)))]}
     if homepage:
       entry['homepage'] = html.unescape(homepage.group(1))
     entries.append(entry)
@@ -91,7 +91,7 @@ def cef_entry(cef, texts):
   return entry
 
 
-def licence_name(text):
+def license_name(text):
   head = text[:600]
   for words, name in KNOWN:
     if words in head:
@@ -112,15 +112,15 @@ def packages(source_packages, texts):
     version = dep['state'].get('checkoutState', {}).get('version') or dep['state'].get('version') or ''
     versions[identity] = version
     checkout = os.path.join(source_packages, 'checkouts', dep['subpath'])
-    files = sorted(f for f in os.listdir(checkout) if f.upper().startswith(LICENCE_PREFIXES)) if os.path.isdir(checkout) else []
+    files = sorted(f for f in os.listdir(checkout) if f.upper().startswith(LICENSE_PREFIXES)) if os.path.isdir(checkout) else []
     if not files:
-      fail(f'the Swift package {identity} has no licence file in {checkout}')
+      fail(f'the Swift package {identity} has no license file in {checkout}')
     found = []
     for name in files:
       with open(os.path.join(checkout, name), encoding='utf-8', errors='replace') as f:
         found.append(f.read())
     location = ref.get('location', '')
-    entry = {'name': PACKAGE_NAMES.get(identity, identity), 'version': version, 'license': licence_name(found[0]),
+    entry = {'name': PACKAGE_NAMES.get(identity, identity), 'version': version, 'license': license_name(found[0]),
              'homepage': location[:-4] if location.endswith('.git') else location, 'texts': [texts.add(t) for t in found]}
     if identity == 'grdb.swift':
       entry['note'] = "Zetetic's SQLCipher build of GRDB."
@@ -136,7 +136,7 @@ def rust(path, convex_version, texts):
          'library: remove the file (and its section) along with the package')
   if data['convexSwift'] != convex_version:
     fail(f"{os.path.relpath(path, ROOT)} is for Convex Swift {data['convexSwift']}, the build has {convex_version}: "
-         'run scripts/generate-convex-rust-licenses.py (docs/dependencies.md, "Licences")')
+         'run scripts/generate-convex-rust-licenses.py (docs/dependencies.md, "Licenses")')
   remap = [texts.add(t) for t in data['texts']]
   return [{'name': c['name'], 'version': c['version'], 'license': c['license'], 'homepage': c['homepage'],
            'texts': [remap[i] for i in c['texts']]} for c in data['crates']]
@@ -184,7 +184,7 @@ def main():
     f.write(data)
   os.replace(tmp, args.out)
   counts = ', '.join(f"{s['id']} {len(s['entries'])}" for s in sections)
-  print(f'Acknowledgements: {counts}; {len(texts.texts)} licence texts, {len(data) // 1024} KB')
+  print(f'Acknowledgements: {counts}; {len(texts.texts)} license texts, {len(data) // 1024} KB')
 
 
 if __name__ == '__main__':

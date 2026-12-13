@@ -253,16 +253,16 @@ extension EngineSuites {
       let serial = br.state.topEdgeSample?.serial ?? 0
       br.handle.setVisible(true)
       br.handle.activate()
-      var measured = false, otherColour: RGBA?
+      var measured = false, otherColor: RGBA?
       let shownAt = Date()
       while Date().timeIntervalSince(shownAt) < 3.5 {
         if (br.state.topEdgeSample?.serial ?? 0) > serial { measured = true }
-        if let c = br.state.pageTopColor, !isRed(c) { otherColour = c }
-        if let c = br.state.themeColor, !isRed(c) { otherColour = c }
+        if let c = br.state.pageTopColor, !isRed(c) { otherColor = c }
+        if let c = br.state.themeColor, !isRed(c) { otherColor = c }
         await ctx.sleep(0.05)
       }
       ctx.expect(!measured, "nothing is measured before the page's new document commits")
-      ctx.expect(otherColour == nil, "Magic's colors never take the empty document's", otherColour?.hex ?? "")
+      ctx.expect(otherColor == nil, "Magic's colors never take the empty document's", otherColor?.hex ?? "")
       try await ctx.waitForOwnSiteLoad(br, red)
       ctx.metric("discard.slow_restore_ms", Date().timeIntervalSince(shownAt) * 1000, unit: "ms")
       try await ctx.waitUntil("a new measurement of the loaded page, red", timeout: 10) {

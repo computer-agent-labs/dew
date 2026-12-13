@@ -14,7 +14,7 @@ import Foundation
 ///   With the split screen closed, the chat.
 public struct TabRowPill: Equatable, Sendable {
   public enum Fill: Equatable, Sendable {
-    case none, tint, hover, grey
+    case none, tint, hover, gray
   }
 
   public var fill: Fill
@@ -50,10 +50,10 @@ extension TabRowPill {
       if isActive || isDragPlaceholder || hovered {
         fill = !isActive && hovered ? .hover : .tint
       } else {
-        fill = inPane ? .grey : .none
+        fill = inPane ? .gray : .none
       }
     } else {
-      fill = hovered ? .tint : isActive ? .grey : .none
+      fill = hovered ? .tint : isActive ? .gray : .none
     }
     isEmbossed = !isDragPlaceholder
       && (isActive || inCurrent && (hovered || (isPrimary && !favorite) || (isSecondary && sideShown())))

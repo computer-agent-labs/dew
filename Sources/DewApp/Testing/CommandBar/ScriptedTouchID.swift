@@ -62,9 +62,9 @@ final class ScriptedTouchIDAuthenticator: PasswordsAuthenticating {
   }
 
   /// A touch on the waiting glyph: false is Touch ID giving up (too many unknown fingers).
-  func touch(recognised: Bool) {
+  func touch(recognized: Bool) {
     if let current, let mismatch = current.sizeMismatch() { sizeMismatches.append(mismatch) }
-    current?.answer(recognised ? .unlocked : .usePassword)
+    current?.answer(recognized ? .unlocked : .usePassword)
   }
 
   /// The size macOS lays out its own Touch ID view at for `controlSize` (an `LAAuthenticationView` made, never asked:

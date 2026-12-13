@@ -661,7 +661,7 @@ final class AccountDataSuites: E2ESuiteProvider {
         signedInEnv.modals.present(.accountPreferences(.account))
         let delete = try await ctx.visibleControl("account.delete", in: accountWindow, "Delete account", scrollingIn: "preferences.account.list")
         await E2EInput.click(at: NSPoint(x: delete.midX, y: delete.midY), in: accountWindow)
-        let removeHere = try await ctx.visibleControl("account.delete.removeHere", in: accountWindow, AlertCatalogue.DeleteAccountCopy.removeHere, timeout: 3)
+        let removeHere = try await ctx.visibleControl("account.delete.removeHere", in: accountWindow, AlertCatalog.DeleteAccountCopy.removeHere, timeout: 3)
         await E2EInput.click(at: NSPoint(x: removeHere.midX, y: removeHere.midY), in: accountWindow)
         try await ctx.waitUntil("the switch is on", timeout: 3) {
           (SettingsStills.view("account.delete.removeHere", in: accountWindow) as? NSSwitch)?.state == .on

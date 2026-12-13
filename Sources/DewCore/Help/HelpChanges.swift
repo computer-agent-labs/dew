@@ -128,11 +128,11 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   /// and pink") when that's all it changed (the colors, and Theme to Personal with them); else how many and which
   /// ("4 settings: Theme, High refresh rate (120 FPS), App icon, Personal theme colors"). Each value is on the card.
   public static func cardLine(_ changes: [HelpSettingChange]) -> String {
-    if Set(changes.map(\.key)) == ["theme", "theme-colors"], let colours = changes.first(where: { $0.key == "theme-colors" }) {
+    if Set(changes.map(\.key)) == ["theme", "theme-colors"], let colors = changes.first(where: { $0.key == "theme-colors" }) {
       func names(_ json: String) -> String {
-        (try? JSONDecoder().decode(CustomTheme.self, from: Data(json.utf8))).map(\.colourNames) ?? word(json)
+        (try? JSONDecoder().decode(CustomTheme.self, from: Data(json.utf8))).map(\.colorNames) ?? word(json)
       }
-      return "\(colours.section) › Personal theme: \(names(colours.from)) → \(names(colours.to))"
+      return "\(colors.section) › Personal theme: \(names(colors.from)) → \(names(colors.to))"
     }
     if let first = changes.first, first.item != nil, changes.allSatisfy({ $0.key == first.key && $0.item != nil }) {
       let names = DewSettings.itemNames[first.key]?.many ?? "items"
@@ -149,7 +149,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
       if now == from { return true }
       return now == to && (try? DewSettings.setItem(key, item, to: from, env: env)) != nil
     }
-    let now = DewSettings.setting(key).map { HelpCatalogue.current($0, env) }
+    let now = DewSettings.setting(key).map { HelpCatalog.current($0, env) }
     if now == from { return true }
     return now == to && (try? DewSettings.set(key, to: from, env: env)) != nil
   }

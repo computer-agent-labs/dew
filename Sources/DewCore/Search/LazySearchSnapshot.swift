@@ -1,7 +1,7 @@
 import Foundation
 
 /// Everything Lazy Search reads from the app, captured once per presentation (old: per-keystroke Core Data fetches on a
-/// private context). History is pre-sorted and pre-tokenised, so a keystroke only scans prepared candidates.
+/// private context). History is pre-sorted and pre-tokenized, so a keystroke only scans prepared candidates.
 public struct LazySearchSnapshot: Sendable {
   public struct CommandRowSnapshot: Sendable {
     public var id: CommandID

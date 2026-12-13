@@ -44,43 +44,43 @@ extension UISuites {
         let seen = await pointer(at: p, label)
         ctx.expectEqual(seen, wanted, what)
       }
-      let centre = NSPoint(x: page().midX, y: page().midY)
+      let center = NSPoint(x: page().midX, y: page().midY)
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       ctx.onCleanup { env.modals.dismiss() }
 
       // Settings over the page, opened with the page's hidden pointer showing: the arrow over its empty middle, the hand
       // on its tabs, the page's own pointer once it's gone.
-      await expectPointer(at: centre, "the page", "invisible", "the page hides its pointer")
+      await expectPointer(at: center, "the page", "invisible", "the page hides its pointer")
       env.modals.present(.accountPreferences(.general))
       try await ctx.waitUntil("Settings shows", timeout: 5) { app.isAnyModalShowing }
       await ctx.sleep(0.8)
-      await expectPointer(at: centre, "Settings' middle", "arrow", "Settings' empty middle shows the arrow")
-      await expectPointer(at: NSPoint(x: centre.x, y: page().minY + page().height * 0.3), "Settings, lower", "arrow", "and lower down")
+      await expectPointer(at: center, "Settings' middle", "arrow", "Settings' empty middle shows the arrow")
+      await expectPointer(at: NSPoint(x: center.x, y: page().minY + page().height * 0.3), "Settings, lower", "arrow", "and lower down")
       let tab = try await ctx.visibleControl("preferences.category.Advanced", in: w, "Settings' Advanced tab")
       await expectPointer(at: NSPoint(x: tab.midX, y: tab.midY), "a Settings tab", "hand", "its tabs show the hand")
       _ = ctx.capture(w, "cursor-hover-settings")
       env.modals.dismiss()
       try await ctx.waitUntil("Settings goes", timeout: 5) { !app.isAnyModalShowing }
       await ctx.sleep(0.5)
-      await expectPointer(at: centre, "the page after Settings", "invisible", "the page's own (hidden) pointer is back")
+      await expectPointer(at: center, "the page after Settings", "invisible", "the page's own (hidden) pointer is back")
 
       // Any modal over the page, not only Settings: Lazy Search.
       env.modals.present(.lazySearch(LazySearchRequest(filter: .command)))
       try await ctx.waitUntil("Lazy Search shows", timeout: 5) { app.isAnyModalShowing }
       await ctx.sleep(0.8)
-      await expectPointer(at: centre, "Lazy Search over the page", "arrow", "Lazy Search over the page shows the arrow")
+      await expectPointer(at: center, "Lazy Search over the page", "arrow", "Lazy Search over the page shows the arrow")
       _ = ctx.capture(w, "cursor-hover-lazy-search")
       env.modals.dismiss()
       try await ctx.waitUntil("Lazy Search goes", timeout: 5) { !app.isAnyModalShowing }
       await ctx.sleep(0.5)
-      await expectPointer(at: centre, "the page after Lazy Search", "invisible", "and the page's own after it")
+      await expectPointer(at: center, "the page after Lazy Search", "invisible", "and the page's own after it")
 
       // A cross-site navigation while Settings is up gives the page a new page view, which the shield doesn't know until it
       // next changes: Chromium's own check of what's under the pointer keeps it under Settings (a guard).
       env.modals.present(.accountPreferences(.general))
       try await ctx.waitUntil("Settings shows again", timeout: 5) { app.isAnyModalShowing }
       await ctx.sleep(0.8)
-      await expectPointer(at: centre, "Settings, before the navigation", "arrow", "Settings shows the arrow before the navigation")
+      await expectPointer(at: center, "Settings, before the navigation", "arrow", "Settings shows the arrow before the navigation")
       let pageViewBefore = Self.renderWidgetView(in: browser.view)
       var other = try ctx.unwrap(URLComponents(url: try ctx.fixture("/cursor/hover.html", ["site": "2"]), resolvingAgainstBaseURL: false),
                                  "fixture address")
@@ -90,17 +90,17 @@ extension UISuites {
       _ = try await ctx.waitForJS(browser, "location.hostname === '\(otherHost)' && window.__ready === true", timeout: 15)
       await ctx.sleep(0.5)
       ctx.log("the navigation gave the page a new page view: \(Self.renderWidgetView(in: browser.view) !== pageViewBefore)")
-      await expectPointer(at: centre, "Settings over the navigated page", "arrow", "Settings over the navigated page shows the arrow")
+      await expectPointer(at: center, "Settings over the navigated page", "arrow", "Settings over the navigated page shows the arrow")
       env.modals.dismiss()
       try await ctx.waitUntil("Settings goes after the navigation", timeout: 5) { !app.isAnyModalShowing }
       await ctx.sleep(0.5)
-      await expectPointer(at: centre, "the navigated page", "invisible", "the navigated page's own pointer after Settings")
+      await expectPointer(at: center, "the navigated page", "invisible", "the navigated page's own pointer after Settings")
 
       // The floating sidebar out from the edge: its panel's empty part over the page shows the arrow.
       app.setLeftPanel(showing: false, floating: true)
       await ctx.sleep(0.8)
-      await expectPointer(at: centre, "the page, floating sidebar", "invisible", "the page hides its pointer")
-      _ = await pointer(at: NSPoint(x: 0.5, y: centre.y), "the edge")
+      await expectPointer(at: center, "the page, floating sidebar", "invisible", "the page hides its pointer")
+      _ = await pointer(at: NSPoint(x: 0.5, y: center.y), "the edge")
       try await ctx.waitUntil("the floating sidebar comes out", timeout: 3) { app.layout.showLeftPanel }
       await ctx.sleep(0.5)
       let panel = NSPoint(x: 120, y: page().minY + page().height * 0.3)
@@ -110,8 +110,8 @@ extension UISuites {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = false }
       await ctx.sleep(0.6)
       let before = await moves()
-      _ = await pointer(at: centre, "the page, the sidebar away")
-      await expectPointer(at: NSPoint(x: centre.x + 30, y: centre.y + 10), "the page, moved", "invisible",
+      _ = await pointer(at: center, "the page, the sidebar away")
+      await expectPointer(at: NSPoint(x: center.x + 30, y: center.y + 10), "the page, moved", "invisible",
                           "the page's own pointer once the sidebar is away")
       let after = await moves()
       ctx.expect(after > before, "the page gets the pointer's moves once the sidebar is away", "\(after) after \(before)")

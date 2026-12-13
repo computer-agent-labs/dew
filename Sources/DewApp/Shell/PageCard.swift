@@ -180,7 +180,7 @@ final class PageCard: NSView {
   private var haloObservation: StateObservation?
   /// What the halo shows, read by its observation (outside layout).
   private var haloInputs = HaloInputs()
-  /// The other card in split screen, in this card's space, while the cards sit side by side (PaneCard's `neighbour`): the
+  /// The other card in split screen, in this card's space, while the cards sit side by side (PaneCard's `neighbor`): the
   /// halo is cut out over it.
   private var haloAvoid: CGRect?
   /// The toolbar band: the page's top color over the page's top, with its faint divider (PaneCard's `ToolbarBandFill`).
@@ -638,9 +638,9 @@ final class PageCard: NSView {
 
   /// Lays the card out (PaneCard's frame maths): `card` and `content` in the root's coordinates; `peek`, a Peek is open.
   /// Called in the root's layout pass: reads only what the card stored.
-  /// `neighbour`: the other card in the root's coordinates while the two sit side by side (the halo is cut out over it).
+  /// `neighbor`: the other card in the root's coordinates while the two sit side by side (the halo is cut out over it).
   func place(card: CGRect, content: CGRect, cornerRadius: CGFloat, band: CGFloat, peek: Bool, motion: Animation?,
-             neighbour: CGRect? = nil, geometryInput: ShellGeometry.Input? = nil) {
+             neighbor: CGRect? = nil, geometryInput: ShellGeometry.Input? = nil) {
     if let geometryInput { lastPlacedGeometryInput = geometryInput }
     self.peek = peek
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
@@ -706,7 +706,7 @@ final class PageCard: NSView {
     if let halo {
       // The clip's size, at the card's place (PaneTypingHalo's frame); the other card in its space.
       LayerMotion.set(halo, frame: inside, animation: motion)
-      haloAvoid = neighbour.map { $0.offsetBy(dx: -clip.minX, dy: -clip.minY) }
+      haloAvoid = neighbor.map { $0.offsetBy(dx: -clip.minX, dy: -clip.minY) }
       updateHalo()
     }
     container.cutBack(by: peekInset, cornerRadius: contentRadius)

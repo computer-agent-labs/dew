@@ -923,12 +923,12 @@ final class LazySearchModelTests: XCTestCase {
     // highlighted after each Tab, its next gray piece showing, with no arrow keys in between.
     model.searchText = "notes.quietsite.net/"
     model.highlightedIndex = try XCTUnwrap(model.flatOptions.firstIndex { $0.title == "Intro" })
-    for (filled, grey) in [("notes.quietsite.net/Guide/", "Intro.html"), ("notes.quietsite.net/Guide/Intro.html", "")] {
+    for (filled, gray) in [("notes.quietsite.net/Guide/", "Intro.html"), ("notes.quietsite.net/Guide/Intro.html", "")] {
       XCTAssertFalse(model.handleTab())
       model.acceptGhostCompletion()
       XCTAssertEqual(model.searchText, filled)
       XCTAssertEqual(model.selectedOption?.title, "Intro", "the page stays highlighted after Tab fills in \(filled)")
-      XCTAssertEqual(model.ghostText.completion, grey)
+      XCTAssertEqual(model.ghostText.completion, gray)
     }
     // Typing (or deleting) puts the highlight back on the first row, Go to.
     model.searchText = "notes.quietsite.net/Guide/Intro.htm"

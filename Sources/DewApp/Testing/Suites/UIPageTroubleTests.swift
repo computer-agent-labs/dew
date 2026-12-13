@@ -361,7 +361,7 @@ extension UISuites {
       let stuck = try ctx.fixture("/stuck/index.html")
       try await load(ctx, b, stuck)
       try await ctx.waitUntil("a picture of the page", timeout: 10) { b.lastPicture?.url?.path == stuck.path }
-      // The band takes the page's dark header (#24292f) from a top-colour capture, which can come after the picture: the
+      // The band takes the page's dark header (#24292f) from a top-color capture, which can come after the picture: the
       // band before it is the previous page's.
       try await ctx.waitUntil("the band takes the page's header color", timeout: 10) {
         if case .solid(let c)? = tab.liveState.toolbarAppearance { return c.r < 0.2 && c.g < 0.2 && c.b < 0.25 }

@@ -22,8 +22,8 @@ public enum UIPointing {
 
   /// The color an agent's point is drawn in over Dew's own chrome: its own, never Dew's accent (an agent with none gets
   /// amaranth), and never one that passes for Dew Agent's (hexflame is nearly Dew Agent's fig: amaranth instead). Dew Agent's own
-  /// points are Dew Agent's color (`AgentPresence.colour`).
-  public static func colour(_ own: AgentColour?) -> AgentColour {
+  /// points are Dew Agent's color (`AgentPresence.color`).
+  public static func color(_ own: AgentColor?) -> AgentColor {
     guard let own, own != .hexflame else { return .amaranth }
     return own
   }

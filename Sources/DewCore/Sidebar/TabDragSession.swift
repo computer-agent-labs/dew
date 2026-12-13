@@ -155,9 +155,9 @@ public final class TabDragSession {
     if let list = tab.workspace?.tabList(for: tab), let i = list.firstIndex(of: tab) {
       let membership = FolderLayout.membership(of: tab)
       let pinned = PinnedSection.contains(tab)
-      let neighbour: (BrowserTab) -> Bool = { !self.selectedSet.contains(ObjectIdentifier($0)) && PinnedSection.contains($0) == pinned }
-      let below = list.dropFirst(i + 1).first(where: neighbour)
-      let above = list.prefix(i).last(where: neighbour)
+      let neighbor: (BrowserTab) -> Bool = { !self.selectedSet.contains(ObjectIdentifier($0)) && PinnedSection.contains($0) == pinned }
+      let below = list.dropFirst(i + 1).first(where: neighbor)
+      let above = list.prefix(i).last(where: neighbor)
       // With a folder without pages between the page and the one below, that one's slot would show the page under the
       // folder (a slot's page has the dragged pages right next to it, `FolderLayout.Away`): the one above's, else no
       // slot, the page in its place.

@@ -65,10 +65,12 @@ extension UISuites {
       let framedRef = try ctx.unwrap(lists.first { $0["value"] as? String == "Vanilla" }?["ref"] as? Int, "the framed list's ref")
       let framed = await dew(["select", "@\(framedRef)", "Chocolate", "--tab", id], env)
       ctx.expect(framed.status == 0, "dew select by ref in a frame", framed.stderr)
-      let flavour = try await rect(dew, env, id, "(() => { const f = document.querySelector('#same'), r = f.contentDocument.querySelector('#flavour').getBoundingClientRect(), o = f.getBoundingClientRect(); return [o.left + r.left, o.top + r.top, r.width, r.height]; })()")
-      try expectBox(ctx, page, flavour, "the list in a frame, by ref")
-      let flavourValue = await dew(["js", "document.querySelector('#same').contentDocument.querySelector('#flavour').value", "--tab", id], env).json as? String
-      ctx.expectEqual(flavourValue, "Chocolate", "picked in the frame")
+      // lint: spelling-ok the fixture page's element id
+      let flavor = try await rect(dew, env, id, "(() => { const f = document.querySelector('#same'), r = f.contentDocument.querySelector('#flavour').getBoundingClientRect(), o = f.getBoundingClientRect(); return [o.left + r.left, o.top + r.top, r.width, r.height]; })()")
+      try expectBox(ctx, page, flavor, "the list in a frame, by ref")
+      // lint: spelling-ok the fixture page's element id
+      let flavorValue = await dew(["js", "document.querySelector('#same').contentDocument.querySelector('#flavour').value", "--tab", id], env).json as? String
+      ctx.expectEqual(flavorValue, "Chocolate", "picked in the frame")
 
       // Zoomed to 150 %: the box still sits on the button.
       let browser = try ctx.unwrap(page.app.runtime.browser(for: page.tab), "the page's browser")

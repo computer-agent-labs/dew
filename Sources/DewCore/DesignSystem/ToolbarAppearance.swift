@@ -1,6 +1,6 @@
 import Foundation
 
-/// A measurement of the rendered page's top edge, the strip the toolbar band meets (unified top bar): the engine's top-colour
+/// A measurement of the rendered page's top edge, the strip the toolbar band meets (unified top bar): the engine's top-color
 /// capture split into columns across the page's width. Raw numbers only; `toolbarAppearance()` decides what the band can
 /// show. The Magic palette keeps using the engine's dominant top color (`BrowserState.pageTopColor`).
 public struct PageTopEdge: Equatable, Sendable {
@@ -44,7 +44,7 @@ public struct PageTopEdge: Equatable, Sendable {
 
   /// Limits for an edge the band can continue, so the top bar blends with gradient page tops. They accept smooth ramps
   /// such as Slack's header and reject
-  /// text, logos, photos, hard two-colour splits and lines along the top, which keep the existing fallback.
+  /// text, logos, photos, hard two-color splits and lines along the top, which keep the existing fallback.
   enum Limits {
     /// A column's own variation (sRGB, 0...1): noise and dither pass, detail doesn't.
     static let columnDeviation = 3.0 / 255
@@ -52,7 +52,7 @@ public struct PageTopEdge: Equatable, Sendable {
     /// First pixel row against last, per channel.
     static let topToBottom = 3.0 / 255
     /// Neighboring columns (CIE76 ΔE): a ramp changes gradually; an edge between two colors doesn't.
-    static let neighbourDifference = 8.0
+    static let neighborDifference = 8.0
     /// A column against the midpoint of its neighbors (ΔE): no kinks.
     static let curvature = 3.0
     /// Stops the band may draw, and how far (ΔE) their interpolation may stray from any measured point.
@@ -78,7 +78,7 @@ public struct PageTopEdge: Equatable, Sendable {
     }
     points.append((end, trailing))
     let labs = points.map(\.color.lab)
-    for i in 1..<labs.count where ColorMath.deltaE(labs[i - 1], labs[i]) > Limits.neighbourDifference { return nil }
+    for i in 1..<labs.count where ColorMath.deltaE(labs[i - 1], labs[i]) > Limits.neighborDifference { return nil }
     for i in 1..<(points.count - 1) {
       let mid = points[i - 1].color.mixed(with: points[i + 1].color, fraction: 0.5)
       if ColorMath.deltaE(labs[i], mid.lab) > Limits.curvature { return nil }

@@ -103,9 +103,9 @@ enum StripListCarry {
     let carried = Set(session.selectedTabs.map(ObjectIdentifier.init))
     let pinned = PinnedSection.contains(page)
     let membership = FolderLayout.membership(of: page)
-    let neighbour: (BrowserTab) -> Bool = { !carried.contains(ObjectIdentifier($0)) && PinnedSection.contains($0) == pinned }
-    let below = list.dropFirst(i + 1).first(where: neighbour)
-    let above = list.prefix(i).last(where: neighbour)
+    let neighbor: (BrowserTab) -> Bool = { !carried.contains(ObjectIdentifier($0)) && PinnedSection.contains($0) == pinned }
+    let below = list.dropFirst(i + 1).first(where: neighbor)
+    let above = list.prefix(i).last(where: neighbor)
     var slot: DropSlot?
     if let below, !emptyFolder(between: page, and: below) {
       slot = DropSlot(tab: below, above: true, membership: membership, pinned: pinned)

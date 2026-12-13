@@ -13,7 +13,7 @@ import DewCore
 ///   composites the same. Core Text rounds the baseline up to a whole device pixel (the same on
 ///   macOS 26 and 27), so the ½ pt this once added didn't show at 1x but put the words a device pixel high at 2x.
 /// - **The layer:** the words' own frame (`Text`'s, the label's minus its 2 pt padding each side), anchor at its top-left,
-///   at `centre + k × (origin − centre)` with a scale `k` transform, `centre` being the button label's center (the whole
+///   at `center + k × (origin − center)` with a scale `k` transform, `center` being the button label's center (the whole
 ///   box), linear filters, not opaque.
 ///
 /// Measured against SwiftUI's bouncy `Text`: 1 px of 30,488 over 7 cases (13/11 pt, 38/60/100 %, secondary)
@@ -36,9 +36,9 @@ final class RestScaledWords {
   }
 
   /// `text` at `size` pt (system font) in `color`, in the words' own `frame` (the parent layer's coordinates), scaled
-  /// at rest about `centre` (the button label's center, same coordinates). `animation`: the curve a move to a new place
+  /// at rest about `center` (the button label's center, same coordinates). `animation`: the curve a move to a new place
   /// runs on (the top bar's pill moving its words with a shell change); nil: there at once.
-  func update(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, frame: CGRect, centre: CGPoint,
+  func update(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, frame: CGRect, center: CGPoint,
               appearance: NSAppearance, scale: CGFloat, animation: Animation? = nil) {
     let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
     let resolved = color.cgColor(in: appearance).converted(to: srgb, intent: .defaultIntent, options: nil) ?? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
@@ -48,17 +48,17 @@ final class RestScaledWords {
       layer.contentsScale = scale
       drawn = (text, size, weight.rawValue, resolved, box, scale)
     }
-    place(frame: CGRect(origin: frame.origin, size: box), centre: centre, animation: animation)
+    place(frame: CGRect(origin: frame.origin, size: box), center: center, animation: animation)
   }
 
-  /// Puts the words' layer at `frame` (its picture's box), scaled at rest about `centre`, without redrawing it: also while
+  /// Puts the words' layer at `frame` (its picture's box), scaled at rest about `center`, without redrawing it: also while
   /// it's hidden, so a move that shows it again runs from where the last layout had it, not from an old place.
-  func place(frame: CGRect, centre: CGPoint, animation: Animation? = nil) {
+  func place(frame: CGRect, center: CGPoint, animation: Animation? = nil) {
     let k = Self.restScale
     layer.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
     // The anchor is the top-left corner, so the layer's frame origin is its position. Set without a curve, a move with the
     // shell put the words at their new place in the pill at once while the pill's other parts moved there.
-    let position = CGPoint(x: centre.x + k * (frame.minX - centre.x), y: centre.y + k * (frame.minY - centre.y))
+    let position = CGPoint(x: center.x + k * (frame.minX - center.x), y: center.y + k * (frame.minY - center.y))
     LayerMotion.set(layer, frame: CGRect(origin: position, size: frame.size), animation: animation)
   }
 

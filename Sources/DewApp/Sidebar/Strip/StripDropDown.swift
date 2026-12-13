@@ -1017,7 +1017,7 @@ final class StripPagesList: NSView {
       glyph.isHidden = false
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      glyph.frame = CGRect(origin: rendered.origin(centredIn: bounds, scale: scale), size: rendered.size)
+      glyph.frame = CGRect(origin: rendered.origin(centeredIn: bounds, scale: scale), size: rendered.size)
       rendered.apply(to: glyph)
       CATransaction.commit()
     }
@@ -1373,7 +1373,7 @@ final class StripPagesList: NSView {
         let scale = window?.backingScaleFactor ?? 2
         if let rendered = SymbolImages.image("dew.pin.fill", pointSize: 10, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
           let box = CGRect(x: trailing - rendered.size.width, y: 0, width: rendered.size.width, height: bounds.height)
-          pin.frame = CGRect(origin: rendered.origin(centredIn: box, scale: scale), size: rendered.size)
+          pin.frame = CGRect(origin: rendered.origin(centeredIn: box, scale: scale), size: rendered.size)
           rendered.apply(to: pin)
           trailing = box.minX - 9
         }

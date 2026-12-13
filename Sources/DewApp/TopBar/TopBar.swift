@@ -91,7 +91,7 @@ final class TopBar: NSView, WindowMoveHolding {
   /// Uniform gap between adjacent top bar buttons (32 pt center to center for 28 pt plates).
   static let topBarButtonGap: CGFloat = Metrics.topBarPlateGap
   /// Equal halves of `topBarButtonGap` on each side of the page/sidebar boundary when the sidebar is on the right,
-  /// keeping Side Page and the sidebar toggle at the same centre-to-centre pitch as the page buttons.
+  /// keeping Side Page and the sidebar toggle at the same center-to-center pitch as the page buttons.
   static let rightBoundaryInset: CGFloat = topBarButtonGap / 2
   static let rightToggleInset: CGFloat = Metrics.appMargin
   /// Space between the rightmost card's trailing edge and the right-hand cluster when no right sidebar sits beside it
@@ -106,7 +106,7 @@ final class TopBar: NSView, WindowMoveHolding {
   /// Gap between stoplights and the sidebar toggle (16 pt, on the 4 pt ladder).
   static let lightsGap: CGFloat = 16
   /// Uniform gap between trailing top-bar controls so Copy Link, extensions, Focus, Side Page, and the right sidebar
-  /// toggle all share one even 32 pt centre-to-centre pitch (`28 pt` plate + `4 pt` gap).
+  /// toggle all share one even 32 pt center-to-center pitch (`28 pt` plate + `4 pt` gap).
   static let groupGap: CGFloat = Metrics.topBarPlateGap
   /// The stoplights on the window's frame (over a docked sidebar, the floating panel docking): the close light's center
   /// `Metrics.stoplightCenterInset` from the window's edge (19 pt to its edge on macOS 26, 20 on 15), kept fixed so

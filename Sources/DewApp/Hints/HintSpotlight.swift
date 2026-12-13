@@ -268,7 +268,7 @@ final class HintSpotlightView: NSView {
       plate.isHidden = false
       plate.frame = bounds
       plate.path = Shapes.continuousAsSwiftUI(target, radius: min(placement.targetRadius, target.height / 2))
-      plate.fillColor = content.colour(palette).opacity(fill).cgColor(in: appearance)
+      plate.fillColor = content.color(palette).opacity(fill).cgColor(in: appearance)
       // motion: the tip cards' timing is hand-tuned (card, then circle, then arrow), and paced by the tour's own waits
       LayerMotion.set(plate, "opacity", to: stage == .shown || stage == .mastered ? 1 : 0,
                           animation: animated ? .easeOut(duration: 0.2) : nil, gated: false)
@@ -281,21 +281,21 @@ final class HintSpotlightView: NSView {
     let marks = thin ? placement.line != nil || placement.target != nil : placement.line != nil && placement.target != nil
     // (Not while the card waits for the window or is on its way to the next step: they draw once it has landed.)
     if placement.plate == nil, marks, !away {
-      let colour = content.colour(palette)
+      let color = content.color(palette)
       func build(keepsProgress: Bool) {
         if thin {
-          buildThinConnector(line: placement.line, target: placement.target, radius: placement.targetRadius, colour: colour,
+          buildThinConnector(line: placement.line, target: placement.target, radius: placement.targetRadius, color: color,
                              appearance: appearance, keepsProgress: keepsProgress)
         } else if let line = placement.line, let target = placement.target {
           // The open workspace list is a tall block: the circle hugs it.
           let hug: Bool = { if case .tour(let model) = content { return model.anchor == .workspaceRow && model.rowOpen && WorkspaceRowLayout.shared.isList }; return false }()
-          buildConnector(line: line, target: target, colour: colour, appearance: appearance, dark: dark, hug: hug, keepsProgress: keepsProgress)
+          buildConnector(line: line, target: target, color: color, appearance: appearance, dark: dark, hug: hug, keepsProgress: keepsProgress)
         }
       }
       if presenter.connectorSerial != drawnSerial {
         drawnSerial = presenter.connectorSerial
         build(keepsProgress: false)
-      } else if placement != shownPlacement || colour != shownContent?.colour(palette) {
+      } else if placement != shownPlacement || color != shownContent?.color(palette) {
         // The card moved (a resize, the sidebar): its circle and arrow follow at once, as drawn as they were.
         build(keepsProgress: true)
       }
@@ -379,7 +379,7 @@ final class HintSpotlightView: NSView {
 
   /// The group: the circle's pieces, the line and the head's two strokes, at 90 % with the marker's soft shadow; drawn
   /// in after `lead` (or whole, `keepsProgress`, where it already was).
-  private func buildConnector(line: HintLine, target: CGRect, colour: NSColor, appearance: NSAppearance, dark: Bool, hug: Bool = false,
+  private func buildConnector(line: HintLine, target: CGRect, color: NSColor, appearance: NSAppearance, dark: Bool, hug: Bool = false,
                               keepsProgress: Bool = false) {
     let wasDrawn = keepsProgress && drawn
     let opacity = connector?.opacity ?? 0
@@ -392,7 +392,7 @@ final class HintSpotlightView: NSView {
     group.shadowColor = NSColor.black.cgColor
     group.shadowOpacity = Float(dark ? 0.4 : 0.16)
     group.shadowRadius = 1.5
-    let ink = colour.cgColor(in: appearance)
+    let ink = color.cgColor(in: appearance)
     let circle = HandCircle(around: target, within: bounds, hug: hug)
     let arrow = HintMarker.arrow(line, landingOn: circle)
     var circlePieces: [(CAShapeLayer, [CGFloat], [CGFloat])] = []
@@ -486,7 +486,7 @@ final class HintSpotlightView: NSView {
   /// ends, drawn out of the card over 0.3 s; then the ring round the control (`HintRingShape`, `HintLook.ringWidth`),
   /// concentric with it, drawn both ways from where the line meets it over 0.22 s, starting 0.06 s before the line ends.
   /// No shadow. Whole and faded in with Reduce Motion or animations off.
-  private func buildThinConnector(line: HintLine?, target: CGRect?, radius: CGFloat, colour: NSColor, appearance: NSAppearance,
+  private func buildThinConnector(line: HintLine?, target: CGRect?, radius: CGFloat, color: NSColor, appearance: NSAppearance,
                                   keepsProgress: Bool) {
     let wasDrawn = keepsProgress && drawn
     let opacity = connector?.opacity ?? 0
@@ -496,13 +496,13 @@ final class HintSpotlightView: NSView {
     group.frame = bounds
     group.allowsGroupOpacity = true
     group.opacity = keepsProgress ? opacity : 0
-    let ink = colour.cgColor(in: appearance)
+    let ink = color.cgColor(in: appearance)
     var lineLayer: CAShapeLayer?
     if let line {
       let shape = CAShapeLayer()
       shape.path = Self.linePath(line)
       shape.fillColor = nil
-      shape.strokeColor = colour.opacity(HintLook.lineOpacity).cgColor(in: appearance)
+      shape.strokeColor = color.opacity(HintLook.lineOpacity).cgColor(in: appearance)
       shape.lineWidth = 1.5
       shape.lineCap = .round
       shape.lineJoin = .round
@@ -517,7 +517,7 @@ final class HintSpotlightView: NSView {
         // A breath of the color inside, as the ring closes.
         let fill = CAShapeLayer()
         fill.path = Shapes.continuousAsSwiftUI(target, radius: r)
-        fill.fillColor = colour.opacity(0.08).cgColor(in: appearance)
+        fill.fillColor = color.opacity(0.08).cgColor(in: appearance)
         group.addSublayer(fill)
       }
       // The ring as a line of points starting opposite where the line meets it, so its drawn part (centered on 0.5)
@@ -738,10 +738,10 @@ final class HintSpotlightView: NSView {
     guard let host = layer, bounds.width > 0 else { return }
     onActiveChanged?(true)
     let dark = ColorMath.isDark(effectiveAppearance)
-    let colour = NSColor.white.withAlphaComponent(dark ? 0.12 : 0.45).cgColor
+    let color = NSColor.white.withAlphaComponent(dark ? 0.12 : 0.45).cgColor
     let width = max(188, bounds.width * 0.2)
     let band = CAGradientLayer()
-    band.colors = [NSColor.clear.cgColor, colour, NSColor.clear.cgColor]
+    band.colors = [NSColor.clear.cgColor, color, NSColor.clear.cgColor]
     band.locations = [0, 0.5, 1]
     band.startPoint = CGPoint(x: 0, y: 0.5)
     band.endPoint = CGPoint(x: 1, y: 0.5)

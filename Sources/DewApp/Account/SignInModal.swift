@@ -356,7 +356,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
   /// says so, nil when it doesn't switch or nothing downloads.
   private func downloadsStop(for email: String) -> String? {
     guard app.accountData?.signInOpensOtherData(email: email) == true else { return nil }
-    return AlertCatalogue.downloadsStop(app.activeDownloadCount)
+    return AlertCatalog.downloadsStop(app.activeDownloadCount)
   }
 
   private func confirmLink(_ account: DewAccount, email address: String) -> SignInColumn {
@@ -626,7 +626,7 @@ protocol SignInModalPiece: NSView {
 /// leading lines at their own width (`.block`).
 @MainActor
 private final class SignInModalText: NSView, SignInModalPiece {
-  enum Mode { case line, centred, block }
+  enum Mode { case line, centered, block }
 
   private let label: NSTextField
   private let mode: Mode
@@ -659,7 +659,7 @@ private final class SignInModalText: NSView, SignInModalPiece {
     label = mode == .line ? Label(labelWithString: "") : WrapLabel(wrappingLabelWithString: "")
     super.init(frame: .zero)
     label.isSelectable = false
-    label.alignment = mode == .centred ? .center : .left
+    label.alignment = mode == .centered ? .center : .left
     if mode == .line {
       label.lineBreakMode = .byTruncatingTail
       label.maximumNumberOfLines = 1
@@ -669,13 +669,13 @@ private final class SignInModalText: NSView, SignInModalPiece {
   }
 
   convenience init(_ string: String, font: NSFont, color: NSColor, mode: Mode) {
-    self.init(SignInModalText.rich([(string, false)], font: font, color: color, centred: mode == .centred), mode: mode)
+    self.init(SignInModalText.rich([(string, false)], font: font, color: color, centered: mode == .centered), mode: mode)
   }
 
   /// Runs of text, the bold ones in the bold face (`**…**` in a `LocalizedStringKey`).
-  static func rich(_ runs: [(String, Bool)], font: NSFont, color: NSColor, centred: Bool) -> NSAttributedString {
+  static func rich(_ runs: [(String, Bool)], font: NSFont, color: NSColor, centered: Bool) -> NSAttributedString {
     let paragraph = NSMutableParagraphStyle()
-    paragraph.alignment = centred ? .center : .left
+    paragraph.alignment = centered ? .center : .left
     paragraph.lineBreakMode = .byWordWrapping
     let out = NSMutableAttributedString()
     for (text, bold) in runs {
@@ -700,7 +700,7 @@ private final class SignInModalText: NSView, SignInModalPiece {
       // cell's, which put every row under the welcome card's title a pixel high).
       let font = (text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil) ?? label.font ?? DewType.font(13)
       return CGSize(width: min(width, s.width - 4), height: max(ceil(s.height), ceil(font.ascender - font.descender + font.leading)))
-    case .centred:
+    case .centered:
       label.preferredMaxLayoutWidth = width
       return CGSize(width: width, height: ceil(label.intrinsicContentSize.height))
     case .block where compressed:
@@ -723,8 +723,8 @@ private final class SignInModalText: NSView, SignInModalPiece {
     if compressed { label.frame = CGRect(x: -4, y: 0, width: bounds.width + 8, height: bounds.height) }
     // Centered lines: framed as wide as the widest line, centered, on the pixel grid, else every line sat half a pixel
     // left whenever that width counts up to an odd number.
-    if mode == .centred, !compressed {
-      label.frame = PromptCard.centredTextFrame(label.attributedStringValue, column: bounds.width, centre: bounds.width / 2, y: 0,
+    if mode == .centered, !compressed {
+      label.frame = PromptCard.centeredTextFrame(label.attributedStringValue, column: bounds.width, center: bounds.width / 2, y: 0,
                                                     height: bounds.height)
     }
   }
@@ -748,7 +748,7 @@ final class SignInModalLabel: NSView, SignInModalPiece {
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
     text.isSelectable = false
-    text.attributedStringValue = SignInModalText.rich([(message, false)], font: font, color: color, centred: false)
+    text.attributedStringValue = SignInModalText.rich([(message, false)], font: font, color: color, centered: false)
     addSubview(text)
   }
 

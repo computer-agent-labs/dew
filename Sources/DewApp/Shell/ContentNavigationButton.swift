@@ -37,10 +37,10 @@ final class ContentNavigationButton: NSView {
   private var pending: DispatchWorkItem?
   /// The palette's colors it's drawn in, read outside layout; a change lays it out again (it followed the palette only
   /// when something else laid it out).
-  private var colours = Colours(accent: .clear, accentAlt: .clear, background: .clear)
+  private var colors = Colors(accent: .clear, accentAlt: .clear, background: .clear)
   private var observation: StateObservation?
 
-  private struct Colours: Equatable {
+  private struct Colors: Equatable {
     var accent: NSColor
     var accentAlt: NSColor
     var background: NSColor
@@ -66,16 +66,16 @@ final class ContentNavigationButton: NSView {
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
     Pointer.button(self)
-    observation = StateObservation(value: { [weak self] in self?.readColours() }, changed: { [weak self] _ in
+    observation = StateObservation(value: { [weak self] in self?.readColors() }, changed: { [weak self] _ in
       guard let self else { return }
-      self.colours = self.readColours()
+      self.colors = self.readColors()
       self.needsLayout = true
     })
-    colours = readColours()
+    colors = readColors()
   }
 
-  private func readColours() -> Colours {
-    Colours(accent: app.palette.accent, accentAlt: app.palette.accentAlt, background: app.palette.background)
+  private func readColors() -> Colors {
+    Colors(accent: app.palette.accent, accentAlt: app.palette.accentAlt, background: app.palette.background)
   }
 
   @available(*, unavailable)
@@ -97,7 +97,7 @@ final class ContentNavigationButton: NSView {
   }
 
   private func colors(appearance: NSAppearance) -> (background: NSColor, text: NSColor) {
-    let palette = colours
+    let palette = colors
     let hover: HighlightAmount? = hovering ? .low : nil
     switch style {
     case .main: return (palette.accent.highlighted(hover), palette.background)

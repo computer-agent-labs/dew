@@ -442,7 +442,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
                                      scale: scale) {
       image.apply(to: plus)
       // Centered on whole pixels (it was a pixel high), where a page's favicon is.
-      plus.frame = Pixel.centred(image.size, on: CGPoint(x: Metrics.tabContentInset + RowSize.favicon / 2, y: pill.midY), scale: scale)
+      plus.frame = Pixel.centered(image.size, on: CGPoint(x: Metrics.tabContentInset + RowSize.favicon / 2, y: pill.midY), scale: scale)
     }
     if label.stringValue != title { label.stringValue = title }
     label.textColor = .secondaryLabelColor

@@ -54,7 +54,7 @@ final class AcknowledgementsTests: XCTestCase {
   /// Pieces put back together, each after its separator, are the text.
   private func joined(_ chunks: [Acknowledgements.Chunk]) -> String { chunks.map { $0.separator + $0.text }.joined() }
 
-  func testALongLicenceComesInPiecesThatGoBackTogether() {
+  func testALongLicenseComesInPiecesThatGoBackTogether() {
     // As long as ScreenAI's (721,000 characters): paragraphs of lines, some lines longer than a piece.
     var paragraphs: [String] = []
     for p in 0..<600 {
@@ -131,8 +131,8 @@ final class AcknowledgementsTests: XCTestCase {
     XCTAssertEqual(hmrc.name, "HMRC's monthly exchange rates")
     XCTAssertEqual(hmrc.currencies, ["ARS", "TWD"])
     XCTAssertEqual(hmrc.notice, "Contains public sector information licensed under the Open Government Licence v3.0.", "OGL's statement")
-    XCTAssertEqual(hmrc.licence?.absoluteString, "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/")
-    XCTAssertEqual(hmrc.licenceName, "Open Government Licence v3.0")
+    XCTAssertEqual(hmrc.license?.absoluteString, "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/")
+    XCTAssertEqual(hmrc.licenseName, "Open Government Licence v3.0")
     XCTAssertEqual(hmrc.lines, ["HMRC doesn't endorse Dew or its use of the rates."], "OGL: no implied endorsement")
     let nbk = try XCTUnwrap(page.sources.first { $0.id == "nbk" })
     XCTAssertEqual(nbk.name, "The National Bank of Kazakhstan", "capitalized as a heading")

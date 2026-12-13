@@ -263,8 +263,8 @@ public enum WorkspaceOverview {
     let content = inset * 2 + CGFloat(count) * cardWidth + CGFloat(count - 1) * spacing
     let room = max(0, content - stripWidth)
     let index = min(max(current, 0), count - 1)
-    let centre = inset + CGFloat(index) * pitch + cardWidth / 2
-    let offset = min(max(0, centre - stripWidth / 2), room)
+    let center = inset + CGFloat(index) * pitch + cardWidth / 2
+    let offset = min(max(0, center - stripWidth / 2), room)
     return StripOpening(offset: offset, inView: inView(count: count, offset: offset, stripWidth: stripWidth, inset: inset,
                                                        cardWidth: cardWidth, spacing: spacing), room: room)
   }

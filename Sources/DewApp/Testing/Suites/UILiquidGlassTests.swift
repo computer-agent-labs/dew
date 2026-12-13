@@ -67,8 +67,8 @@ extension UISuites {
       await ctx.sleep(0.8)
       ctx.expect(!app.palette.glassFrame, "the solid frame")
       let solid = try strips("solid")
-      let frameColour = app.palette.background.srgbRGBA(for: w.effectiveAppearance)
-      let expected = E2ECapture.Pixel(r: Int(frameColour.r * 255), g: Int(frameColour.g * 255), b: Int(frameColour.b * 255))
+      let frameColor = app.palette.background.srgbRGBA(for: w.effectiveAppearance)
+      let expected = E2ECapture.Pixel(r: Int(frameColor.r * 255), g: Int(frameColor.g * 255), b: Int(frameColor.b * 255))
 
       for ((label, on), (_, off)) in zip(glass, solid) {
         // `dominant` is quantised to steps of 8: a flat color is within 4 of it, never closer than that by design.
@@ -132,19 +132,19 @@ extension UISuites {
       try await ctx.waitUntil("the page's own top measured", timeout: 8) { browser.state.topEdgeSampled }
       await ctx.sleep(0.5)
 
-      /// The bottom margin's mean color (0–255) with `colour` as the page's color.
-      @MainActor func margin(_ colour: String, solid: Bool, dark: Bool) async throws -> [Double] {
+      /// The bottom margin's mean color (0–255) with `color` as the page's color.
+      @MainActor func margin(_ color: String, solid: Bool, dark: Bool) async throws -> [Double] {
         app.forcesSolidFrame = solid
-        let rgba = RGBA(hex: colour)
+        let rgba = RGBA(hex: color)
         tab.liveState.pageTopColor = rgba
         tab.liveState.themeColor = rgba
         tab.liveState.pageBackgroundColor = rgba
-        let name = "\(colour) \(solid ? "solid" : "glass")"
+        let name = "\(color) \(solid ? "solid" : "glass")"
         try await ctx.waitUntil("\(name): the palette has the page color", timeout: 3) { app.palette.appliedPage?.sampledTop == rgba }
         await ctx.sleep(0.6)
         ctx.expect(app.palette.glassFrame == !solid, "\(name): the frame is \(solid ? "solid" : "glass")")
         ctx.expect(w.effectiveAppearance.isDark == dark, "\(name): the window is \(dark ? "dark" : "light")")
-        let image = try ctx.unwrap(ctx.capture(w, "liquid-glass-fill-\(colour)-\(solid ? "solid" : "glass")"), "\(name): window capture")
+        let image = try ctx.unwrap(ctx.capture(w, "liquid-glass-fill-\(color)-\(solid ? "solid" : "glass")"), "\(name): window capture")
         ctx.expect(app.palette.appliedPage?.sampledTop == rgba, "\(name): the palette has this page color when captured")
         let width = w.frame.width, scale = CGFloat(image.width) / width
         let region = try ctx.unwrap(E2ERegion(image, NSRect(x: width * 0.4, y: 2, width: width * 0.55, height: 4), windowHeight: w.frame.height,
@@ -152,10 +152,10 @@ extension UISuites {
         return region.meanRGB
       }
 
-      for (label, colours, dark, fill) in [("dark", ("1F3B6E", "6E1F2E"), true, 0.85), ("light", ("5A8FB8", "C46A6A"), false, 0.65)] {
+      for (label, colors, dark, fill) in [("dark", ("1F3B6E", "6E1F2E"), true, 0.85), ("light", ("5A8FB8", "C46A6A"), false, 0.65)] {
         app.palette.systemIsDark = dark ? systemIsDark : false
-        let glassA = try await margin(colours.0, solid: false, dark: dark), glassB = try await margin(colours.1, solid: false, dark: dark)
-        let solidA = try await margin(colours.0, solid: true, dark: dark), solidB = try await margin(colours.1, solid: true, dark: dark)
+        let glassA = try await margin(colors.0, solid: false, dark: dark), glassB = try await margin(colors.1, solid: false, dark: dark)
+        let solidA = try await margin(colors.0, solid: true, dark: dark), solidB = try await margin(colors.1, solid: true, dark: dark)
         let glassChange = zip(glassA, glassB).map { $0 - $1 }, solidChange = zip(solidA, solidB).map { $0 - $1 }
         // Least squares over the three channels: glass change ≈ fill × solid change.
         let measured = zip(glassChange, solidChange).map { $0 * $1 }.reduce(0, +) / solidChange.map { $0 * $0 }.reduce(0, +)
@@ -447,10 +447,10 @@ extension UISuites {
         // picture alone (no veil). The glass must match the veiled one, and clearly better than the plain one.
         let dark = w.effectiveAppearance.isDark
         let fill = app.palette.frameGlassFillOpacity(dark: dark)
-        let veilColour = MaxGlass.contrastVeil(dark: dark)
-        let veil = NSColor(cgColor: veilColour.copy(alpha: 1) ?? veilColour)?.usingColorSpace(.sRGB)
+        let veilColor = MaxGlass.contrastVeil(dark: dark)
+        let veil = NSColor(cgColor: veilColor.copy(alpha: 1) ?? veilColor)?.usingColorSpace(.sRGB)
         let veilRGB = [veil?.redComponent, veil?.greenComponent, veil?.blueComponent].map { Double($0 ?? 0) * 255 }
-        let alpha = Double(veilColour.alpha)
+        let alpha = Double(veilColor.alpha)
         var errVeiled = 0.0, errPlain = 0.0, spread = 0.0, n = 0.0
         for i in strips.indices {
           for c in 0..<3 {
@@ -558,8 +558,8 @@ extension UISuites {
                                               scale: scale), "\(name): bottom margin")
         // The frame's fill over the flat gray: fill × frame color + (1 − fill) × gray, in sRGB.
         let frame = app.palette.background.srgbRGBA(for: w.effectiveAppearance)
-        let grey = NSColor(cgColor: MaxGlass.flatColour(dark: dark))?.usingColorSpace(.sRGB)
-        let g = Double(grey?.redComponent ?? (dark ? 0.17 : 0.93))
+        let gray = NSColor(cgColor: MaxGlass.flatColor(dark: dark))?.usingColorSpace(.sRGB)
+        let g = Double(gray?.redComponent ?? (dark ? 0.17 : 0.93))
         let fill = app.palette.frameGlassFillOpacity(dark: dark)
         func mix(_ c: Double) -> Int { Int(((fill * c + (1 - fill) * g) * 255).rounded()) }
         let expected = E2ECapture.Pixel(r: mix(Double(frame.r)), g: mix(Double(frame.g)), b: mix(Double(frame.b)))

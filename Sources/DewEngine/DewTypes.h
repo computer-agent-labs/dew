@@ -168,7 +168,7 @@ typedef NS_ENUM(NSInteger, DewDownloadDanger) {
 };
 
 NS_SWIFT_UI_ACTOR
-/// The page's top edge measured column by column from the top-colour capture (`PageTopEdge` in the engine contract): the
+/// The page's top edge measured column by column from the top-color capture (`PageTopEdge` in the engine contract): the
 /// unified top bar's band continues it. Immutable; equal measurements compare equal.
 @interface DewTopEdge : NSObject
 /// `columnCount` × 11 floats, sRGB 0...1: mean r g b, first-row r g b, last-row r g b, RMS deviation (channel that varies

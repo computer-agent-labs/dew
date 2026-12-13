@@ -958,7 +958,7 @@ extension DewAccountSuites {
       var controls = ["themePicker.canvas", "themePicker.intensity", "themePicker.grain", "themePicker.add",
                       "themePicker.appearance.light", "themePicker.appearance.dark", "setup.primary", "setup.look.others", "setup.back"]
       // The first page of presets (the default theme is a color).
-      controls += CustomTheme.colourPresets.prefix(3).map { "themePicker.preset.\($0.name)" }
+      controls += CustomTheme.colorPresets.prefix(3).map { "themePicker.preset.\($0.name)" }
       for id in controls {
         let control = try await ctx.visibleControl(id, in: w, id)
         // Its middle and a point 2 pt in from its corner: a control's own parts (a dot, a glyph, a label) never move it.

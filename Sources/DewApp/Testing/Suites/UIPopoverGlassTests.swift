@@ -614,7 +614,7 @@ enum PopoverGlassProbe {
 final class PopoverGlassStripes: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func draw(_ dirtyRect: NSRect) {
-    let colours: [NSColor] = [NSColor(srgbRed: 0.85, green: 0.15, blue: 0.2, alpha: 1),
+    let colors: [NSColor] = [NSColor(srgbRed: 0.85, green: 0.15, blue: 0.2, alpha: 1),
                               NSColor(srgbRed: 0.1, green: 0.3, blue: 0.85, alpha: 1),
                               NSColor(srgbRed: 0.95, green: 0.8, blue: 0.1, alpha: 1)]
     let band: CGFloat = 5
@@ -626,7 +626,7 @@ final class PopoverGlassStripes: NSView {
       path.line(to: NSPoint(x: x + band + bounds.height, y: bounds.height))
       path.line(to: NSPoint(x: x + bounds.height, y: bounds.height))
       path.close()
-      colours[i % colours.count].setFill()
+      colors[i % colors.count].setFill()
       path.fill()
       x += band
       i += 1

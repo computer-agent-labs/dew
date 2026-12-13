@@ -3,15 +3,15 @@ import simd
 
 /// How Apple's Liquid Glass maps the color behind it, in the display's (gamma-encoded) color space: the desktop
 /// picture's color cube is built from `map`. Run 4's constants (`Run4`, `c2`; its first fit `Run4Exact`, `c1`) are
-/// fitted over flat colors; the ones before (`Before`, `old`, `--dew-glass-test=oldcolour`) over a 136-colour patch
+/// fitted over flat colors; the ones before (`Before`, `old`, `--dew-glass-test=oldcolor`) over a 136-color patch
 /// pattern (`Constants`). The blur before it: a gaussian of 12.9 pt
 /// (light) / 12.4 pt (dark), fitted through the 12 Nov curves from a step edge.
-enum MaxGlassColour {
+enum MaxGlassColor {
   static let lightBlur = 12.9
   static let darkBlur = 12.4
 
   /// Which constants the glass draws with, for comparing by eye (⌃⌥⌘C cycles them while the app runs,
-  /// `MaxGlassColourSet`; `--dew-glass-colour=c3|c2|c1|old` picks the first):
+  /// `MaxGlassColorSet`; `--dew-glass-color=c3|c2|c1|old` picks the first):
   /// - `run4Spatial` (`c3`, the default): `c2`, except the desktop picture's key look, which
   ///   blurs as Apple's does, a sharp core plus a wide tail, each with its own fitted cube (`MaxGlassSpatial.picture`;
   ///   the spatial trial: it passes the color gate at fills 0.85 / 0.6 / 0.4 in dark and costs nothing per frame).
@@ -19,11 +19,11 @@ enum MaxGlassColour {
   /// - `run4` (`c2`): run 4's, fitted over flat colors, the key looks also held to `before`'s mean error and
   ///   murk on run 1's patches;
   /// - `run4Exact` (`c1`): run 4's first fit, exact on flat colors; only its key looks differ from `c2`'s;
-  /// - `before` (`old`, also `--dew-glass-test=oldcolour`): the ones before run 4.
+  /// - `before` (`old`, also `--dew-glass-test=oldcolor`): the ones before run 4.
   enum Constants: String, Sendable, CaseIterable {
     case run4Spatial = "c3", run4 = "c2", run4Exact = "c1", before = "old"
 
-    /// The set whose per-colour maps (live chains, cubes, flat colors) this one draws with: `c3` has `c2`'s.
+    /// The set whose per-color maps (live chains, cubes, flat colors) this one draws with: `c3` has `c2`'s.
     var maps: Constants { self == .run4Spatial ? .run4 : self }
 
     /// The desktop picture's key look takes the two blurs (`MaxGlassSpatial.picture`): `c3` only.
@@ -34,10 +34,10 @@ enum MaxGlassColour {
       Constants(rawValue: text.trimmingCharacters(in: .whitespaces).lowercased())
     }
 
-    /// The set a launch starts with: `--dew-glass-colour=` when it parses, else `old` for `--dew-glass-test=oldcolour`,
+    /// The set a launch starts with: `--dew-glass-color=` when it parses, else `old` for `--dew-glass-test=oldcolor`,
     /// else `c3`.
     static func launch(asked: String?, tests: Set<String>) -> Constants {
-      asked.flatMap(parse) ?? (tests.contains("oldcolour") ? .before : .run4Spatial)
+      asked.flatMap(parse) ?? (tests.contains("oldcolor") ? .before : .run4Spatial)
     }
 
     /// What ⌃⌥⌘C steps to: c3 → c2 → c1 → old → c3.
@@ -62,10 +62,10 @@ enum MaxGlassColour {
     }
   }
 
-  static let launchConstants = Constants.launch(asked: MaxGlass.colourAsked, tests: MaxGlass.tests)
+  static let launchConstants = Constants.launch(asked: MaxGlass.colorAsked, tests: MaxGlass.tests)
 
   /// The set showing now: read from any thread (a background glaze takes its set from its picture's key instead),
-  /// changed only on the main thread (`MaxGlassColourSet.next`).
+  /// changed only on the main thread (`MaxGlassColorSet.next`).
   static var constants: Constants { current.value }
   @MainActor static func use(_ set: Constants) { current.value = set }
 
@@ -222,8 +222,8 @@ enum MaxGlassColour {
     static let darkNonKey = Run4.darkNonKey
   }
 
-  /// The constants before run 4 (`--dew-glass-test=oldcolour`). From captures of `glassEffect(.regular)` over a
-  /// 136-colour test pattern (125 colors + an 11-step gray ramp, 80 pt patches; a test Mac, macOS 27.0, Display P3,
+  /// The constants before run 4 (`--dew-glass-test=oldcolor`). From captures of `glassEffect(.regular)` over a
+  /// 136-color test pattern (125 colors + an 11-step gray ramp, 80 pt patches; a test Mac, macOS 27.0, Display P3,
   /// 2026-11-12), in the display's (gamma-encoded) values. Light: an affine
   /// matrix, then a curve per channel; key windows lifted 0.065 after it (the frame-size lift: both our arms read 6 of
   /// 255 darker than Apple's under Dew's 65 % fill in the app's sidebar). Dark: an affine matrix, then every channel

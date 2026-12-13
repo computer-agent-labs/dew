@@ -3,7 +3,7 @@ import Foundation
 import CoreImage
 import Metal
 
-/// Key-colour extraction for wallpapers and favicons: Lanczos downscale to fit 200pt, `CIKMeans` (3 passes,
+/// Key-color extraction for wallpapers and favicons: Lanczos downscale to fit 200pt, `CIKMeans` (3 passes,
 /// non-perceptual), `CIAreaAverage`. Rendered components are read raw into the theme maths.
 /// Synchronous and CPU/GPU bound: call off the main actor. The Core Image contexts are shared while in use
 /// (`CIContext` is thread-safe; creating one — and its Metal device — per call cost more than the extraction itself),
@@ -206,7 +206,7 @@ public enum KeyColorExtraction {
     CIContext(options: [.workingColorSpace: NSNull(), .useSoftwareRenderer: true, .cacheIntermediates: false])
   }
 
-  /// The shared key-colours context's options on the software renderer.
+  /// The shared key-colors context's options on the software renderer.
   private static func softwareKeyColorsContext() -> CIContext? {
     guard let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
     return CIContext(options: [.workingColorSpace: colorSpace, .outputColorSpace: colorSpace, .useSoftwareRenderer: true, .cacheIntermediates: false])

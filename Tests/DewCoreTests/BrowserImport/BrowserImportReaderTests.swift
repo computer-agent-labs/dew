@@ -304,7 +304,7 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertNil(decryptor.decrypt(Data("v20xxxxxxxxxxxxxxxx".utf8), hostKey: ".example.com"))
   }
 
-  func testChromeSessionHonoursOrderSelectionPinsAndClosures() throws {
+  func testChromeSessionHonorsOrderSelectionPinsAndClosures() throws {
     try fixture.makeChrome()
     let file = try XCTUnwrap(ChromeSessionParser.latestSessionFile(profile: fixture.url("Library/Application Support/Google/Chrome/Default")))
     let windows = try XCTUnwrap(ChromeSessionParser.parse(Data(contentsOf: file)))

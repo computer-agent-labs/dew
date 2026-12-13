@@ -164,8 +164,8 @@ final class NowPlayingNotesView: NSView {
   private static func p(_ x: CGFloat, _ y: CGFloat, in box: CGSize) -> CGPoint { CGPoint(x: x - box.width / 2, y: box.height / 2 - y) }
 
   /// A note's head: an oval tipped up to the right.
-  private static func head(at centre: CGPoint, radii: CGSize) -> CGPath {
-    var tipped = CGAffineTransform(translationX: centre.x, y: centre.y).rotated(by: 22 * .pi / 180)
+  private static func head(at center: CGPoint, radii: CGSize) -> CGPath {
+    var tipped = CGAffineTransform(translationX: center.x, y: center.y).rotated(by: 22 * .pi / 180)
     return CGPath(ellipseIn: CGRect(x: -radii.width, y: -radii.height, width: radii.width * 2, height: radii.height * 2), transform: &tipped)
   }
 

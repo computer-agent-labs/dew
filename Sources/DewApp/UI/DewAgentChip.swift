@@ -234,12 +234,12 @@ final class DewAgentChip: NSView {
     guard let remove else { return }
     let hit = DewAgentChipRemoveBadge.hitSide
     let inward = Self.pictureRadius * (1 - 1 / 2.squareRoot())
-    let centre = CGPoint(x: bounds.maxX - inward, y: inward)
-    let box = CGRect(x: centre.x - hit / 2, y: centre.y - hit / 2, width: hit, height: hit)
+    let center = CGPoint(x: bounds.maxX - inward, y: inward)
+    let box = CGRect(x: center.x - hit / 2, y: center.y - hit / 2, width: hit, height: hit)
       .intersection(bounds.insetBy(dx: -Self.pictureGap, dy: -Self.pictureGap))
     remove.isHidden = removeLocked || !(hovering || hasKeyboard)
     remove.frame = box
-    remove.plateCentre = CGPoint(x: centre.x - box.minX, y: centre.y - box.minY)
+    remove.plateCenter = CGPoint(x: center.x - box.minX, y: center.y - box.minY)
   }
 
   override func updateTrackingAreas() {
@@ -386,7 +386,7 @@ final class DewAgentChipRemoveBadge: NSView {
   static let plateSide: CGFloat = 16
   static let hitSide: CGFloat = 24
   /// Where the plate's center is in the badge (the chip's corner): the hit box is trimmed at the chip's side.
-  var plateCentre = CGPoint(x: 12, y: 12) { didSet { needsLayout = true } }
+  var plateCenter = CGPoint(x: 12, y: 12) { didSet { needsLayout = true } }
   private let plate = CAShapeLayer()
   private let glyph = StillLayer()
   private let action: () -> Void
@@ -420,7 +420,7 @@ final class DewAgentChipRemoveBadge: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let side = Self.plateSide
-    let box = CGRect(x: plateCentre.x - side / 2, y: plateCentre.y - side / 2, width: side, height: side)
+    let box = CGRect(x: plateCenter.x - side / 2, y: plateCenter.y - side / 2, width: side, height: side)
     plate.frame = bounds
     plate.path = Shapes.continuous(box, radius: 5)
     let dark = ColorMath.isDark(appearance)

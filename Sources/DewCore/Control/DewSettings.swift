@@ -29,7 +29,7 @@ public struct DewSetting {
   /// A text setting's own check (`DewSettings.check`): the value as kept, or why not. Without it, any text but none.
   public var clean: (@Sendable (String) throws -> String)?
   /// Words it's asked for by that its title and section don't say, as `CommandRow.keywords`: Help's search
-  /// (`HelpCatalogue`) weighs them below the title.
+  /// (`HelpCatalog`) weighs them below the title.
   public var keywords: String
   /// A choice's other spellings, lowercased, and the choice each stands for (`DewSettings.check`): a name the choice had
   /// before, which people, Dew Agent and scripts may still use. Never listed or shown; the value set is the choice's own.
@@ -460,7 +460,7 @@ public enum DewSettings {
                              set: { env, value in
                                let mode = highRefreshRateNames.first { $0.0 == value }?.1 ?? .pluggedIn
                                guard mode != env.context.highRefreshRate, !env.context.setHighRefreshRate(mode) else { return }
-                               env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: nil), large: false))
+                               env.modals.present(.modalAlert(AlertCatalog.preferencesChanged(env: env, laterReturnsTo: nil), large: false))
                              })
     setting.choiceAliases = highRefreshRateAliases
     return setting
@@ -647,7 +647,7 @@ public enum DewSettings {
   /// The Settings window's rows with no setting here, so neither Dew Agent nor `dew settings` can change them, and why, by
   /// their anchor in Settings' search (`SettingsSearch.entries`). A row added to Settings is a setting here or on this
   /// list (a test checks it): Dew Agent must not miss a switch because nobody added it.
-  public static let notInCatalogue: [String: String] = [
+  public static let notInCatalog: [String: String] = [
     // Done another way.
     "preferences.find.default-browser": "macOS asks the person; the Set as default browser command asks it",
     "preferences.find.buttons": "Dew Agent's buttons tool changes them",

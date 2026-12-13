@@ -139,10 +139,10 @@ public struct PageHoverCardLayout: Equatable, Sendable {
       return nil
     }
     let room = window.intersection(screen).insetBy(dx: 0, dy: margin)
-    let centred = pill.midY - size.height / 2
+    let centered = pill.midY - size.height / 2
     let y: CGFloat
-    if centred >= room.minY, centred + size.height <= room.maxY {
-      y = centred
+    if centered >= room.minY, centered + size.height <= room.maxY {
+      y = centered
     } else {
       let top = min(pill.maxY, screen.maxY - margin)
       y = max(top - size.height, screen.minY + margin)

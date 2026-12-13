@@ -157,7 +157,7 @@ final class FrameBackground: NSView {
       accent.cornerRadius = 0
       accent.backgroundColor = look.accent.opacity(0.35).cgColor(in: effectiveAppearance)
       // The opacity on the layer, not in the color: the frame fill's opacity (`ThemeFrameFill`) is a view's, which
-      // rounds the way a layer's does. The color carrying it (right for `shape.fill(colour.opacity(a))`) put every
+      // rounds the way a layer's does. The color carrying it (right for `shape.fill(color.opacity(a))`) put every
       // dark frame 1 level off (1x: sidebar-column dark 243,060 → 12,016,787 px).
       LayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : (dark ? look.darkFill : look.lightFill), animation: motion)
       LayerMotion.set(accent, "opacity", to: focusGlass ? 1 : 0, animation: motion)

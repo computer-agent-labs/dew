@@ -33,7 +33,7 @@ final class SidebarHoverTests: XCTestCase {
 
   // MARK: Geometry
 
-  func testThePillIsCentredInTheRowAndASubPageStartsAfterItsIndicator() {
+  func testThePillIsCenteredInTheRowAndASubPageStartsAfterItsIndicator() {
     for spacing in SidebarSpacing.allCases {
       DewSidebarSpacing.apply(spacing)
       let row = CGRect(x: 0, y: 80, width: 250, height: spacing.rowPitch)

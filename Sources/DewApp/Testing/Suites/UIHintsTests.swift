@@ -3243,7 +3243,7 @@ extension UISuites {
         return (HintText.spoken(model.bodyParts), model.keys)
       }
       @MainActor func compact(_ hint: HintID, _ command: CommandID? = nil) -> [String]? {
-        guard let definition = HintCatalogue.definition(hint) else { return nil }
+        guard let definition = HintCatalog.definition(hint) else { return nil }
         return hints.words(definition.copy, command: command ?? definition.command, hint: hint)?.keys
       }
       @MainActor func tourCard(_ step: TourStep) async throws -> (said: String, keys: [String])? {
@@ -3434,7 +3434,7 @@ extension UISuites {
         app.preferences.colorScheme = dark ? .dark : .light
         app.updatePalette()
         await ctx.sleep(0.5)
-        for (idx, def) in HintCatalogue.all.enumerated() where !skipInRegularWorkspace.contains(def.id) {
+        for (idx, def) in HintCatalog.all.enumerated() where !skipInRegularWorkspace.contains(def.id) {
           tok += 1
           let num = String(format: "%02d", idx + 1)
           let name = "tip-\(mode)-\(num)-\(def.id.rawValue)"

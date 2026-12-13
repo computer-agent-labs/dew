@@ -52,7 +52,7 @@ final class WorkspaceSwipeView: NSView {
   private var displayLink: CADisplayLink?
   private var observation: StateObservation?
   private var scheme: ColorScheme?
-  /// The neighbors that should be waiting (`neighbours`), kept by `sync` from the observation: `layout()` places the
+  /// The neighbors that should be waiting (`neighbors`), kept by `sync` from the observation: `layout()` places the
   /// previews from these only.
   private var wanted: [Int: Workspace] = [:]
   var isCompositing: Bool { layer?.masksToBounds == true }
@@ -82,7 +82,7 @@ final class WorkspaceSwipeView: NSView {
     strip.clipsToBounds = false
     viewport.addSubview(strip)
     // The neighbors follow the current workspace and the list; the previews take a new look (light / dark) at once.
-    wanted = neighbours
+    wanted = neighbors
     observation = StateObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.app.workspaceRow.isOn
@@ -109,7 +109,7 @@ final class WorkspaceSwipeView: NSView {
 
   /// Offsets from the current workspace to the ones that should be waiting. 0: the current workspace's own preview, parked
   /// out of sight behind the real column; after a switch it is the one just left, so a switch builds one preview, not two.
-  private var neighbours: [Int: Workspace] {
+  private var neighbors: [Int: Workspace] {
     guard app.workspaceRow.isOn, let current = app.currentWorkspace else { return [:] }
     // Where a swipe steps: every workspace with a tile, Junk drawer and Agents too (`visibleWorkspacesInThisWindow`).
     let list = app.library.visibleWorkspacesInThisWindow
@@ -120,7 +120,7 @@ final class WorkspaceSwipeView: NSView {
   }
 
   private func sync() {
-    wanted = neighbours
+    wanted = neighbors
     let scheme = app.palette.resolvedColorScheme
     if self.scheme != scheme {
       self.scheme = scheme
@@ -213,7 +213,7 @@ final class WorkspaceSwipeView: NSView {
   private func warmOne() {
     guard !bounds.isEmpty, window != nil else { return }
     guard swipe?.isActive != true, canWarm else { scheduleWarmup(); return }
-    let wanted = neighbours
+    let wanted = neighbors
     // The next ones first, then the current one's (the next switch's "just left"), then the far ones.
     func rank(_ k: Int) -> Int { k == 0 ? 1 : abs(k) == 1 ? 0 : 2 }
     guard let pick = wanted.filter({ previews[$0.value.id] == nil }).min(by: { rank($0.key) < rank($1.key) }) else { return }
@@ -250,7 +250,7 @@ final class WorkspaceSwipeView: NSView {
   /// refreshes it leaves have run. Read from what's built, so nothing is kept for it on the build path.
   var previewsSettledForTesting: Bool {
     guard observation?.pendingForTesting != true else { return false }
-    var ids = Set(neighbours.values.map(\.id))
+    var ids = Set(neighbors.values.map(\.id))
     if let cover { ids.insert(cover.id) }
     // A preview waiting for a live resize's size is not settled either.
     return Set(previews.keys) == ids && previews.values.allSatisfy { $0.settledForTesting } && !previewsNeedSize
@@ -375,7 +375,7 @@ final class WorkspaceSwipeView: NSView {
     layoutSubtreeIfNeeded()
     // The neighbors as of now: a swipe caught on its way switches workspace and begins again in the same turn, before
     // the observation (`sync`) has caught up, which placed the old workspace's neighbors (Home where Reading belonged).
-    wanted = neighbours
+    wanted = neighbors
     placePreviews()
     // The previews the swipe can bring on screen (every neighbor, and a landed one standing in) read what they show now
     // and observe while it runs (their draw-only rows wait off screen without observing), laid out before the first
@@ -478,7 +478,7 @@ final class WorkspaceSwipeView: NSView {
     self.cover = nil
     // Off screen again, unless a swipe under way shows it (its end takes it off then).
     if displayLink == nil { cover.host.rowsLive = false }
-    let k = neighbours.first(where: { $0.value.id == id })?.key
+    let k = neighbors.first(where: { $0.value.id == id })?.key
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     live.isHidden = false
@@ -516,7 +516,7 @@ final class WorkspaceSwipeView: NSView {
     handingOff = false
     pending = [:]
     // As in `begin`: a landing switched workspace this turn; the old neighbors flashed for a few frames before.
-    wanted = neighbours
+    wanted = neighbors
     placePreviews()
     // Off screen again: their rows keep what they drew and stop observing, but a landed one standing in.
     for (id, preview) in previews where cover?.id != id { preview.rowsLive = false }
@@ -1205,7 +1205,7 @@ final class WorkspaceColumnPreview: NSView {
         let top = WorkspaceRowTitle.iconBoxTop(drawn, inkMid: inkMid, on: line)
         var place = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: top)
         // A symbol: its own frame centered in the column (`SidebarIconView(ignoreSizeForIcons:)`).
-        if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
+        if let x = drawn.ownWidthMinX(centeredOn: column.midX) { place.origin.x = x }
         icon.frame = place
       }
     }

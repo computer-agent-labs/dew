@@ -4,7 +4,7 @@ import Foundation
 /// Alert/confirmation copy used outside dedicated modal views.
 /// Copy is kept as is, quirks included.
 @MainActor
-public enum AlertCatalogue {
+public enum AlertCatalog {
   /// "Preferences changed" — High refresh rate on an engine without patch 0027 (third-party cookies apply at once).
   public static func preferencesChanged(env: CommandEnvironment, laterReturnsTo category: PreferencesCategory?) -> ModalContent {
     ModalContent(title: "Preferences changed", icon: .symbol("arrow.clockwise"), text: "Restart Dew for your changes to take effect.", buttons: [

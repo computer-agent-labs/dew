@@ -38,10 +38,9 @@ extension DewCommands {
   private var agents: (any CommandLineExtras)? { AppExtras.commandLine }
   var presence: AgentPresence { AgentPresence.shared }
 
-  /// What a stopped caller may still run: nothing that acts. `catalogue` is how `dew mcp` lists its tools, so a stopped
+  /// What a stopped caller may still run: nothing that acts. `catalog` is how `dew mcp` lists its tools, so a stopped
   /// agent's server still starts, and its calls say they're stopped (exit 10).
-  // lint: spelling-ok the `dew catalogue` command's name, which other programs call
-  static let allowedWhileStopped: Set<String> = ["help", "version", "status", "catalogue"]
+  static let allowedWhileStopped: Set<String> = ["help", "version", "status", "catalog"]
 
   /// What the agents' marks, questions and panel need of the app: showing a page, whether one is still open, and the
   /// menu bar's Agents item. Through the delegate, never `self`: the app's one `DewCommands` lives on the delegate
@@ -102,19 +101,19 @@ extension DewCommands {
   func run(as caller: DewCaller, _ body: @escaping @MainActor () async -> DewResponse) async -> DewResponse {
     if let agents { return await agents.run(self, as: caller, body) }
     if let outer = DewCaller.current, outer !== caller { caller.enclosing = outer }
-    return await markedRun(as: caller, colour: nil, body)
+    return await markedRun(as: caller, color: nil, body)
   }
 
   /// Runs a command as its caller: in the panel while it runs, its pages marked. Stop answers at once (exit 10) and cancels
   /// it, without waiting for what it's waiting on (a script `Runtime.terminateExecution` is ending, say).
-  func markedRun(as caller: DewCaller, colour: AgentColour?, _ body: @escaping @MainActor () async -> DewResponse) async -> DewResponse {
+  func markedRun(as caller: DewCaller, color: AgentColor?, _ body: @escaping @MainActor () async -> DewResponse) async -> DewResponse {
     let id = UUID()
     let reply = OneReply()
     let task = Task { @MainActor in
       let response = await DewCaller.$current.withValue(caller) { await body() }
       reply.send(response)
     }
-    presence.began(caller.startKey, label: caller.label, colour: colour, id: id) {
+    presence.began(caller.startKey, label: caller.label, color: color, id: id) {
       // A script it's running in a page now ends; nothing is sent to a page it isn't running one in.
       if let browser = caller.evaluating { Task { _ = try? await browser.devToolsMethod("Runtime.terminateExecution", params: [:]) } }
       task.cancel()
@@ -150,19 +149,19 @@ extension DewCommands {
   /// says), with the agent's marker.
   func touchPage(_ summary: TabSummary) throws {
     if let agents { return try agents.touchPage(self, summary) }
-    if let caller = DewCaller.current { markTouched(summary, by: caller, colour: nil) }
+    if let caller = DewCaller.current { markTouched(summary, by: caller, color: nil) }
   }
 
   /// The page gets the caller's marker, the first time the command acts on it.
-  func markTouched(_ summary: TabSummary, by caller: DewCaller, colour: AgentColour?) {
+  func markTouched(_ summary: TabSummary, by caller: DewCaller, color: AgentColor?) {
     // A pop-up's marker is on its own card: the page under it isn't what the agent acts on.
     if let popup = summary.popup {
       if caller.touch(popup: popup.browser) {
-        presence.touched(popup: popup.browser, opener: summary.id, by: caller.key, label: caller.label, colour: colour)
+        presence.touched(popup: popup.browser, opener: summary.id, by: caller.key, label: caller.label, color: color)
       }
       return
     }
-    if caller.touch(summary.id) { presence.touched(summary.id, by: caller.key, label: caller.label, colour: colour) }
+    if caller.touch(summary.id) { presence.touched(summary.id, by: caller.key, label: caller.label, color: color) }
   }
 
   func refuseOtherThreadsPage(_ tabID: UUID) throws { try agents?.refuseOtherThreadsPage(self, tabID) }

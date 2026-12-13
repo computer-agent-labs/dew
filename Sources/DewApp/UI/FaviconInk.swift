@@ -37,20 +37,20 @@ struct FaviconInk: Sendable {
     context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
     guard let data = context.data else { return nil }
     let pixels = data.bindMemory(to: UInt8.self, capacity: side * side * 4)
-    var clear = 0, colourful = 0
+    var clear = 0, colorful = 0
     var luminances: [Double] = [], lightnesses: [Double] = []
     for i in 0..<(side * side) {
       let alpha = Double(pixels[i * 4 + 3]) / 255
       if alpha < 0.1 { clear += 1; continue }
       guard alpha >= 0.5 else { continue }
       let r = Double(pixels[i * 4]) / 255 / alpha, g = Double(pixels[i * 4 + 1]) / 255 / alpha, b = Double(pixels[i * 4 + 2]) / 255 / alpha
-      if max(r, g, b) - min(r, g, b) > 0.2 { colourful += 1 }
-      let colour = RGBA(r: r, g: g, b: b)
-      luminances.append(colour.relativeLuminance)
-      lightnesses.append(colour.lab.l)
+      if max(r, g, b) - min(r, g, b) > 0.2 { colorful += 1 }
+      let color = RGBA(r: r, g: g, b: b)
+      luminances.append(color.relativeLuminance)
+      lightnesses.append(color.lab.l)
     }
     let opaque = Double(luminances.count)
-    guard opaque > 0, Double(clear) >= Double(side * side) / 5, Double(colourful) < opaque / 10 else { return nil }
+    guard opaque > 0, Double(clear) >= Double(side * side) / 5, Double(colorful) < opaque / 10 else { return nil }
     let meanLightness = lightnesses.reduce(0, +) / opaque
     guard Double(lightnesses.filter { abs($0 - meanLightness) > 15 }.count) < opaque / 10 else { return nil }
     return FaviconInk(luminance: luminances.reduce(0, +) / opaque)

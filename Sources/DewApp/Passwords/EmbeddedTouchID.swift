@@ -298,7 +298,7 @@ final class TouchIDWait {
   /// The words Touch ID is asked with (macOS keeps them; the glyph shows none).
   var reason: () -> String = { "" }
   /// A finger the Mac knows.
-  var onRecognised: (() -> Void)?
+  var onRecognized: (() -> Void)?
   /// Touch ID gave up while it showed (too many unknown fingers, locked out, the sensor went away).
   var onGaveUp: (() -> Void)?
   /// The glyph or `usesTouchID` changed: lay out again.
@@ -448,7 +448,7 @@ final class TouchIDWait {
       switch result {
       case .unlocked:
         self.onChange?()
-        self.onRecognised?()
+        self.onRecognized?()
       case .usePassword:
         // The finger that made Touch ID give up shakes the glyph too: it stays for the shake, then the password.
         self.holding = session
@@ -565,7 +565,7 @@ final class TouchIDCardPart: NSView, CornerPart {
     // None once Touch ID gave up in this ask: the strip shown again (another tab and back) waits for nothing under the row.
     wait.authenticator = { [weak self] in self?.continuation == nil || self?.gaveUp == true ? nil : self?.authenticator }
     wait.reason = { [weak self] in self?.reason ?? "" }
-    wait.onRecognised = { [weak self] in self?.finish(true) }
+    wait.onRecognized = { [weak self] in self?.finish(true) }
     // After the last finger's shake (`TouchIDWait`'s hold): the password row, which asks only when the person picks it.
     wait.onGaveUp = { [weak self] in self?.giveUp() }
     wait.onChange = { [weak self] in self?.showGlyph() }

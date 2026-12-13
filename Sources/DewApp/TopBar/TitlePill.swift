@@ -659,7 +659,7 @@ final class TitlePill: NSView {
       self.shown = self.readShown()
       self.applyShown()
       // `TopBarNavigation.animationWrapper(.interactiveSpring(), value: tab.liveState.canGoBack)`: back coming or going
-      // moves the pill's insides (the title re-centring) on that spring, and back / forward scale and fade.
+      // moves the pill's insides (the title re-centering) on that spring, and back / forward scale and fade.
       if self.shown.pageCanGoBack != self.laidCanGoBack {
         self.laidCanGoBack = self.shown.pageCanGoBack
         self.layoutMotion = AnimationPolicy.app(.interactiveSpring())
@@ -1933,13 +1933,13 @@ final class TitlePill: NSView {
         // The label's own words, as measured (`measuredWords`): a thread not asked anything yet reads "New chat" there, not
         // its agent's name (`AgentThreadTitle.shown`); drawn from `s.title`, "Dew Agent" was cut to the width of "New chat".
         restTitle.update(title.attributedStringValue.string, size: DewType.size(13), weight: .medium, color: NSColor.labelColor.opacity(textOpacity),
-                         frame: wordsFrame, centre: CGPoint(x: stack.midX, y: stack.midY), appearance: appearance, scale: scale,
+                         frame: wordsFrame, center: CGPoint(x: stack.midX, y: stack.midY), appearance: appearance, scale: scale,
                          animation: layoutMotion)
       } else {
         // Hidden (the title cut short, held, or the address shown): kept at this layout's place, at once, so the move that
         // shows the words again (a cut title whole once the sidebar hides) starts here, with the favicon.
         restTitle.place(frame: CGRect(origin: wordsFrame.origin, size: restTitle.layer.bounds.size),
-                        centre: CGPoint(x: stack.midX, y: stack.midY))
+                        center: CGPoint(x: stack.midX, y: stack.midY))
       }
       // The favicon's picture under the same scale about the same center (its layers, through the view layer's
       // `sublayerTransform`: AppKit keeps the view layer's own transform).
@@ -2190,7 +2190,7 @@ final class TitlePill: NSView {
   }
 
   /// A hover change (`hoveringTitle`, `hoveringButtons`) lays the title out on the slow smooth curve while the address
-  /// is shown, else on the fast snap: the scheme coming in re-centres the address slowly; the title's 80 → 100 %
+  /// is shown, else on the fast snap: the scheme coming in re-centers the address slowly; the title's 80 → 100 %
   /// quickly, the pointer coming onto the pill over a button included.
   private func hoverLaidOut() {
     let previous = layoutMotion
@@ -3047,7 +3047,7 @@ final class PillIconButton: NSView {
     guard let image = SymbolImages.image(chosen.symbolName(for: symbol) ?? symbol, pointSize: glyphPointSize, weight: glyphWeight, color: color, appearance: appearance,
                                         scale: scale) else { return }
     image.apply(to: glyph)
-    PixelSnap.place(glyph, CGRect(origin: image.origin(centredIn: bounds, scale: scale), size: image.size), in: self)
+    PixelSnap.place(glyph, CGRect(origin: image.origin(centeredIn: bounds, scale: scale), size: image.size), in: self)
   }
 
   override func updateTrackingAreas() {
@@ -3242,10 +3242,10 @@ final class Breadcrumb: NSView {
     guard restWords.count == 2 else { return }
     let words = !press.isPressed && fits && !name.stringValue.isEmpty
     let k = RestScaledWords.restScale
-    let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+    let center = CGPoint(x: bounds.midX, y: bounds.midY)
     if words {
       let p = icon.position
-      icon.position = CGPoint(x: centre.x + k * (p.x - centre.x), y: centre.y + k * (p.y - centre.y))
+      icon.position = CGPoint(x: center.x + k * (p.x - center.x), y: center.y + k * (p.y - center.y))
     }
     icon.setAffineTransform(words ? CGAffineTransform(scaleX: k, y: k) : .identity)
     name.alphaValue = words ? 0 : 1
@@ -3254,7 +3254,7 @@ final class Breadcrumb: NSView {
     for (rest, (label, size)) in zip(restWords, [(name, DewType.size(13)), (slash, DewType.size(15))]) {
       rest.layer.isHidden = !words
       guard words else { continue }
-      rest.update(label.stringValue, size: size, weight: .medium, color: ink, frame: label.frame.insetBy(dx: 2, dy: 0), centre: centre,
+      rest.update(label.stringValue, size: size, weight: .medium, color: ink, frame: label.frame.insetBy(dx: 2, dy: 0), center: center,
                   appearance: effectiveAppearance, scale: scale)
     }
   }

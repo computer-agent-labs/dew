@@ -10,14 +10,14 @@ final class DewSkillTests: XCTestCase {
 
   static func info(_ name: String, personOnly: [String] = []) -> DewCommandInfo {
     let usage = usages[name] ?? name
-    return DewCommandInfo(name: name, usage: usage, summary: "\(name) summary", options: DewCatalogue.options(inUsage: usage),
-                          takesArguments: DewCatalogue.takesArguments(usage: usage), personOnly: personOnly)
+    return DewCommandInfo(name: name, usage: usage, summary: "\(name) summary", options: DewCatalog.options(inUsage: usage),
+                          takesArguments: DewCatalog.takesArguments(usage: usage), personOnly: personOnly)
   }
 
   func testTheSkillNamesThisDewsCommands() {
     let commands = [Self.info("click"), Self.info("settings", personOnly: ["set"]),
                     DewCommandInfo(name: "quit", usage: "quit", summary: "Quits Dew.", options: [], takesArguments: false, isTool: false)]
-    let skill = DewAgentGuide.skill(DewCatalogue(version: "1.2 (3)", commands: commands, instructions: "",
+    let skill = DewAgentGuide.skill(DewCatalog(version: "1.2 (3)", commands: commands, instructions: "",
                                                  exitStatuses: ["6": "a wait timed out", "1": "failed", "10": "something new"]))
     XCTAssertTrue(skill.hasPrefix("---\nname: dew\ndescription: "), skill)
     XCTAssertTrue(skill.contains("  \(DewAgentGuide.marker)\n"))
@@ -36,20 +36,20 @@ final class DewSkillTests: XCTestCase {
   }
 
   func testTheSkillSaysDewAsksThePersonAboutSites() {
-    let catalogue = DewCatalogue(version: "1", commands: [Self.info("click")], instructions: "",
+    let catalog = DewCatalog(version: "1", commands: [Self.info("click")], instructions: "",
                                  exitStatuses: ["7": "the person didn't allow this agent on this site", "8": "the person hasn't answered"])
-    let skill = DewAgentGuide.skill(catalogue)
+    let skill = DewAgentGuide.skill(catalog)
     XCTAssertTrue(skill.contains("Dew asks the person whether you may: exit 7 means they said no (don't retry"), skill)
     XCTAssertTrue(skill.contains("exit 8 that they haven't answered yet"))
-    XCTAssertTrue(DewAgentGuide.mcpInstructions(catalogue.commands).contains("Dew may ask the person first"))
+    XCTAssertTrue(DewAgentGuide.mcpInstructions(catalog.commands).contains("Dew may ask the person first"))
   }
 
   func testTheSkillSaysThePersonCanStopAnAgent() {
-    let catalogue = DewCatalogue(version: "1", commands: [Self.info("click")], instructions: "",
+    let catalog = DewCatalog(version: "1", commands: [Self.info("click")], instructions: "",
                                  exitStatuses: ["10": "the person stopped this agent", "11": "Can't", "12": "a question is open"])
-    let skill = DewAgentGuide.skill(catalogue)
+    let skill = DewAgentGuide.skill(catalog)
     XCTAssertTrue(skill.contains("exit 10 means they did (don't retry"), skill)
-    XCTAssertFalse(DewAgentGuide.skill(DewCatalogue(version: "1", commands: [Self.info("click")], instructions: "")).contains("exit 10"),
+    XCTAssertFalse(DewAgentGuide.skill(DewCatalog(version: "1", commands: [Self.info("click")], instructions: "")).contains("exit 10"),
                    "not from a Dew that can't stop an agent")
   }
 
@@ -57,10 +57,10 @@ final class DewSkillTests: XCTestCase {
     let ask = DewCommandInfo(name: "ask-human", usage: "ask-human <message> [--point <target>]", summary: "",
                              options: [DewOptionInfo(name: "point", value: "<target>")], takesArguments: true)
     let point = DewCommandInfo(name: "point", usage: "point <target> [\"label\"]", summary: "", options: [], takesArguments: true)
-    let skill = DewAgentGuide.skill(DewCatalogue(version: "1", commands: [ask, point], instructions: ""))
+    let skill = DewAgentGuide.skill(DewCatalog(version: "1", commands: [ask, point], instructions: ""))
     XCTAssertTrue(skill.contains("Add `--point <target>` to show them where"), skill)
     XCTAssertTrue(skill.contains("`dew point <target> \"label\"` points something out to them"))
-    let older = DewAgentGuide.skill(DewCatalogue(version: "1", commands: [DewCommandInfo(name: "ask-human", usage: "ask-human <message>",
+    let older = DewAgentGuide.skill(DewCatalog(version: "1", commands: [DewCommandInfo(name: "ask-human", usage: "ask-human <message>",
                                                                                          summary: "", options: [], takesArguments: true)], instructions: ""))
     XCTAssertFalse(older.contains("--point"), "not from a Dew without it")
     XCTAssertFalse(older.contains("dew point"))
@@ -69,26 +69,26 @@ final class DewSkillTests: XCTestCase {
   func testTheSkillTakesInCommandsAddedLater() {
     let wait = DewCommandInfo(name: "wait", usage: "wait [--settled]", summary: "", options: [DewOptionInfo(name: "settled")], takesArguments: false)
     let added = ["snapshot", "ask-human", "session"].map { DewCommandInfo(name: $0, usage: $0, summary: "", options: [], takesArguments: true) }
-    let catalogue = DewCatalogue(version: "1", commands: [wait] + added, instructions: "")
-    let skill = DewAgentGuide.skill(catalogue)
+    let catalog = DewCatalog(version: "1", commands: [wait] + added, instructions: "")
+    let skill = DewAgentGuide.skill(catalog)
     XCTAssertTrue(skill.contains("`dew snapshot` shows the page"))
     XCTAssertTrue(skill.contains("`dew wait --settled`"))
     XCTAssertTrue(skill.contains("`dew ask-human` asks them in Dew"))
     XCTAssertTrue(skill.contains("`dew session start \"<task>\"` gives your work a chat"))
-    XCTAssertTrue(DewAgentGuide.agentsSnippet(catalogue).contains("`dew snapshot`"))
-    XCTAssertTrue(DewAgentGuide.mcpInstructions(catalogue.commands).contains("→ snapshot"))
+    XCTAssertTrue(DewAgentGuide.agentsSnippet(catalog).contains("`dew snapshot`"))
+    XCTAssertTrue(DewAgentGuide.mcpInstructions(catalog.commands).contains("→ snapshot"))
     // A Dew with sessions opens an agent's pages in its chat in Agents, never switching the person's window.
     XCTAssertTrue(skill.contains("opens a page in your chat in Dew's Agents, never switching the person's window"), skill)
     XCTAssertFalse(skill.contains("switches to it"))
     // `dew go` on its own page takes the person there, only when they asked; ask-human stays the way
     // to have them act on a page.
     XCTAssertTrue(skill.contains("`dew go <page>` on one of yours takes the person to it, in your chat: only when they asked to see it"), skill)
-    XCTAssertTrue(DewAgentGuide.mcpInstructions(catalogue.commands).contains("go on one of your pages takes the person to it: only when they asked"))
+    XCTAssertTrue(DewAgentGuide.mcpInstructions(catalog.commands).contains("go on one of your pages takes the person to it: only when they asked"))
     XCTAssertFalse(skill.contains("--in-place"), "not from a Dew that doesn't copy the person's pages")
     // One that copies them says how to act on the person's page itself, and when.
     let click = DewCommandInfo(name: "click", usage: "click <target> [--in-place]", summary: "",
                                options: [DewOptionInfo(name: "in-place")], takesArguments: true)
-    let copying = DewCatalogue(version: "1", commands: [click] + added, instructions: "")
+    let copying = DewCatalog(version: "1", commands: [click] + added, instructions: "")
     XCTAssertTrue(DewAgentGuide.skill(copying).contains("Pass `--in-place` to act on the person's page itself only when they asked"))
     XCTAssertTrue(DewAgentGuide.mcpInstructions(copying.commands).contains("in_place: true acts on the person's page itself"))
     XCTAssertTrue(DewAgentGuide.agentsSnippet(copying).contains("`--in-place`"))

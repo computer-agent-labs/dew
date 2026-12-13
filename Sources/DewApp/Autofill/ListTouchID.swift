@@ -59,7 +59,7 @@ final class ListTouchID {
     wait.restartsAfterStop = false
     wait.authenticator = authenticator
     wait.reason = { [weak self] in self?.reason ?? "" }
-    wait.onRecognised = { [weak self] in self?.recognised() }
+    wait.onRecognized = { [weak self] in self?.recognized() }
     wait.onGaveUp = { [weak self] in self?.giveUp() }
     wait.onArmed = { [weak self] armed in if armed == .unavailable { self?.giveUp() } }
     wait.onChange = { [weak self] in
@@ -216,7 +216,7 @@ final class ListTouchID {
     wait.paused = true
   }
 
-  private func recognised() {
+  private func recognized() {
     guard let arm = armed else { return }
     armed = nil
     wait.paused = true

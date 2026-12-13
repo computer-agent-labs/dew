@@ -154,12 +154,12 @@ enum CommandSurfaces {
     }
     // An sRGB gray: `NSColor(white:)` is a gamma 2.2 gray, ~1.5/255 lighter once in sRGB.
     let level: CGFloat = dark ? 0.4 : 0.6
-    let grey = NSColor(srgbRed: level, green: level, blue: level, alpha: 1)
+    let gray = NSColor(srgbRed: level, green: level, blue: level, alpha: 1)
     // Over the whole window Core Animation's own luminosity is the W3C luminosity blend (the shell prompts' identical
     // tone matched it to ±2), so the raw name, not `ciName`.
     let blackName = blend == .directA ? "colorBlendMode" : "luminosityBlendMode"
     let burn = NSColor(srgbRed: 0xD6 / 255, green: 0xD6 / 255, blue: 0xD6 / 255, alpha: 1)
-    return [fill(grey, 0.3, blend: "luminosityBlendMode", appearance: appearance, rawBlend: true),
+    return [fill(gray, 0.3, blend: "luminosityBlendMode", appearance: appearance, rawBlend: true),
             fill(.black, 0.08, blend: blackName, appearance: appearance, rawBlend: true),
             fill(burn, 0.45, blend: "colorBurnBlendMode", appearance: appearance)]
   }

@@ -20,7 +20,7 @@ final class ContrastTests: XCTestCase {
     XCTAssertEqual(halfBlack.composited(over: white, opacity: 0.5).r, 0.75, accuracy: 0.0001)
   }
 
-  func testAdjustedForContrastKeepsAReadableColourAndMovesAnUnreadableOne() {
+  func testAdjustedForContrastKeepsAReadableColorAndMovesAnUnreadableOne() {
     let blue = RGBA(hex: "1877F2")!
     XCTAssertEqual(black.adjustedForContrast(over: [blue], minimum: Contrast.icon), black)
     // An accent of the band's own color moves until it reads, hue kept.

@@ -49,7 +49,7 @@ public struct DevServerLog: Sendable, Equatable {
       pendingText = String(text[esc...])
       text = String(text[..<esc])
     }
-    for char in AnsiText.keepingColours(text) {
+    for char in AnsiText.keepingColors(text) {
       switch char {
       case "\n", "\r\n":
         commit()
@@ -80,14 +80,14 @@ public struct DevServerLog: Sendable, Equatable {
 /// Terminal colors in a dev server's output: what's kept, and the text's colored runs.
 public enum AnsiText {
   public struct Style: Equatable, Sendable {
-    /// 0–7 normal, 8–15 bright, 16–255 the 256-colour cube; nil: the drawer's own text color.
-    public var colour: Int?
+    /// 0–7 normal, 8–15 bright, 16–255 the 256-color cube; nil: the drawer's own text color.
+    public var color: Int?
     public var bold = false
     public var dim = false
     public var italic = false
     public var underline = false
-    public init(colour: Int? = nil, bold: Bool = false, dim: Bool = false, italic: Bool = false, underline: Bool = false) {
-      self.colour = colour; self.bold = bold; self.dim = dim; self.italic = italic; self.underline = underline
+    public init(color: Int? = nil, bold: Bool = false, dim: Bool = false, italic: Bool = false, underline: Bool = false) {
+      self.color = color; self.bold = bold; self.dim = dim; self.italic = italic; self.underline = underline
     }
   }
 
@@ -112,7 +112,7 @@ public enum AnsiText {
 
   /// `text` with color codes (SGR, `ESC[…m`) kept and every other control sequence left out: cursor moves, clearing
   /// the screen or line, window titles and hyperlinks (OSC), bells.
-  public static func keepingColours(_ text: String) -> String {
+  public static func keepingColors(_ text: String) -> String {
     guard text.contains(escape) || text.contains("\u{7}") || text.contains("\u{8}") else { return text }
     var out = ""
     var chars = Array(text)
@@ -188,12 +188,12 @@ public enum AnsiText {
       case 22: style.bold = false; style.dim = false
       case 23: style.italic = false
       case 24: style.underline = false
-      case 30...37: style.colour = code - 30
-      case 90...97: style.colour = code - 90 + 8
-      case 39: style.colour = nil
+      case 30...37: style.color = code - 30
+      case 90...97: style.color = code - 90 + 8
+      case 39: style.color = nil
       case 38:
-        if k + 2 < codes.count, codes[k + 1] == 5 { style.colour = codes[k + 2]; k += 2 }
-        else if k + 4 < codes.count, codes[k + 1] == 2 { style.colour = nil; k += 4 }
+        if k + 2 < codes.count, codes[k + 1] == 5 { style.color = codes[k + 2]; k += 2 }
+        else if k + 4 < codes.count, codes[k + 1] == 2 { style.color = nil; k += 4 }
       case 40...49, 100...107: break   // backgrounds: the drawer keeps its own
       default: break
       }

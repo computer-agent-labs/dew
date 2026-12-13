@@ -492,7 +492,7 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(ButtonLayout.spacedOut([.space(0), .builtIn(.dewAgent)]), [.builtIn(.dewAgent)])
   }
 
-  func testASpaceFoldsWithItsNeighbours() {
+  func testASpaceFoldsWithItsNeighbors() {
     let items: [ButtonLayout.Item] = [.builtIn(.focusMode), .space(0), .builtIn(.dewAgent), .command(.pinMainPage)]
     var fold = ButtonLayout.fold(items, keep: 2)
     XCTAssertEqual(fold.shown, [.builtIn(.focusMode)], "a space doesn't end the bar on its own")
@@ -635,9 +635,9 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(env.row(.sendToSideView)?.iconChosen, true)
     XCTAssertEqual(env.row(.toggleRightPanel)?.icon, .symbol("rectangle.split.2x1"),
                    "overriding Send page to side leaves Open side page at the split icon")
-    XCTAssertTrue(DrawnSymbolPreview.defaultNeighbours.contains("rectangle.split.2x1"),
+    XCTAssertTrue(DrawnSymbolPreview.defaultNeighbors.contains("rectangle.split.2x1"),
                   "symbol preview neighbors include the split icon")
-    XCTAssertFalse(DrawnSymbolPreview.defaultNeighbours.contains("sidebar.right"),
+    XCTAssertFalse(DrawnSymbolPreview.defaultNeighbors.contains("sidebar.right"),
                    "symbol preview neighbors no longer show sidebar.right for Side Page")
   }
 }

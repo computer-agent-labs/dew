@@ -51,6 +51,10 @@ extension UISuites {
       }
       ctx.expect(app.currentWorkspace?.id.uuidString == ws, "the workspace in front is still there")
       ctx.expectEqual(await dew("go", "-9223372036854775808").status, 1, "a number that isn't a page")
+      // A `dew mcp` from before `dew catalog` was renamed asks by the old name: told to restart, not that Dew is old.
+      // lint: spelling-ok the command's old name
+      let oldName = await dew("catalogue")
+      ctx.expect(oldName.status == 1 && oldName.stderr.contains("restart it"), "the old name says to restart dew mcp", oldName.stderr)
 
       // What isn't clearly one workspace or page is refused: nothing here may delete or close anything.
       let workspacesBefore = app.workspaces.count, pagesBefore = app.tabs.count

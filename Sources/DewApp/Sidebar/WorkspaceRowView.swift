@@ -240,7 +240,7 @@ final class WorkspaceRowView: NSView {
       material.fillColor = nil
       frameUnderlay.tint.backgroundColor = colors.glassOpacity.flatMap { solid.copy(alpha: CGFloat($0)) } ?? solid
     } else if MaxGlass.drawsFlat, let alpha = colors.glassOpacity {
-      material.fillColor = Self.over(solid, alpha: alpha, on: MaxGlass.flatColour(dark: colors.dark)) ?? solid
+      material.fillColor = Self.over(solid, alpha: alpha, on: MaxGlass.flatColor(dark: colors.dark)) ?? solid
       frameUnderlay.tint.backgroundColor = nil
     } else {
       material.fillColor = solid

@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class PaletteTests: XCTestCase {
-  private let colourful = PageColors(sampledTop: RGBA(hex: "202124"), themeColor: RGBA(hex: "3B5998"))
+  private let colorful = PageColors(sampledTop: RGBA(hex: "202124"), themeColor: RGBA(hex: "3B5998"))
 
   // MARK: Setting
 
@@ -17,9 +17,9 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(ColorSchemeSetting.dark.webViewColorScheme, .dark)
   }
 
-  func testNonMagicReturnsBrandColours() {
+  func testNonMagicReturnsBrandColors() {
     let palette = Palette(setting: .light)
-    palette.apply(page: colourful)
+    palette.apply(page: colorful)
     XCTAssertEqual(palette.background, .staticBackground)
     XCTAssertEqual(palette.accent, .accentMain)
     XCTAssertEqual(palette.accentAlt, .accentSide)
@@ -38,7 +38,7 @@ final class PaletteTests: XCTestCase {
 
   // MARK: Magic accent
 
-  func testMagicUsesColourfulThemeColourAsAccent() {
+  func testMagicUsesColorfulThemeColorAsAccent() {
     let palette = Palette(setting: .magic)
     palette.apply(page: PageColors(themeColor: RGBA(hex: "3B5998")))
     let expected = RGBA(hex: "3B5998")!.roundedToAccent(targetSaturation: palette.colorfulTargetSaturation)!
@@ -55,7 +55,7 @@ final class PaletteTests: XCTestCase {
     assertHex(overridden.accentCandidate(), RGBA(hex: "FF6600")!.roundedToAccent()!.hex)
   }
 
-  func testMonochromeAccentRejectedUnlessFaviconColourIncluded() {
+  func testMonochromeAccentRejectedUnlessFaviconColorIncluded() {
     let palette = Palette(setting: .magic)
     palette.apply(page: PageColors(background: RGBA(hex: "FFFFFF"), faviconAccent: RGBA(hex: "808080")))
     XCTAssertEqual(palette.accent, .accentMain)
@@ -112,7 +112,7 @@ final class PaletteTests: XCTestCase {
 
   // MARK: Magic background & appearance
 
-  func testDarkPageColourGivesDarkScheme() {
+  func testDarkPageColorGivesDarkScheme() {
     let palette = Palette(setting: .magic)
     palette.apply(page: PageColors(sampledTop: RGBA(hex: "202124")))
     XCTAssertEqual(palette.preferredColorScheme, .dark)
@@ -147,7 +147,7 @@ final class PaletteTests: XCTestCase {
     XCTAssertNil(palette.preferredColorScheme)
   }
 
-  func testPreviousPageColoursAreRememberedUntilCleared() {
+  func testPreviousPageColorsAreRememberedUntilCleared() {
     let palette = Palette(setting: .magic)
     palette.apply(page: PageColors(sampledTop: RGBA(hex: "202124")))
     let dark = palette.background.rgba(for: Appearances.dark)
@@ -162,7 +162,7 @@ final class PaletteTests: XCTestCase {
     assertHex(palette.titleBar.rgba(for: Appearances.light), "FFF2E8")
   }
 
-  func testWallpaperDrivesColoursWhileShown() {
+  func testWallpaperDrivesColorsWhileShown() {
     let wallpaper = WallpaperColors(average: RGBA(hex: "1B2636"), neutral: RGBA(hex: "E9F0FC"), neutralDark: RGBA(hex: "1F2536"), accent: RGBA(hex: "FF6600"))
     let palette = Palette(setting: .magic, systemIsDark: true)
     palette.apply(wallpaper: wallpaper)
@@ -196,7 +196,7 @@ final class PaletteTests: XCTestCase {
   /// The frame over frosted pages (a Dew Agent chat's tab, the Agents hub's) takes the picture's color as the frost shows it,
   /// the average under the veil, but only while every background on screen is frosted: a plain one (a New Page beside it)
   /// keeps the raw average, whichever came or went last (otherwise the hub's raw lavender frame over a warm desktop
-  /// cancels to a flat grey-pink sidebar).
+  /// cancels to a flat gray-pink sidebar).
   func testFrostedBackgroundsGiveTheFrameTheVeiledAverage() {
     let lavender = RGBA(hex: "B3B6F1")!, night = RGBA(hex: "3E4980")!
     let veiledLight = NewPageBackdrop.Frost.veiled(lavender, dark: false)
@@ -240,7 +240,7 @@ final class PaletteTests: XCTestCase {
   /// random color: no per-picture or fallback accent on the pill and tile; the accent itself (buttons, Send) stays the
   /// brand's; the secondary accent falls back to fig, as Light and Dark. Once a page lends one, rows take it, the Agents
   /// hub's as a page's rows do, the last page's accent there as on its buttons.
-  func testMagicWithNothingLendingAColourSelectsInPlainGlass() {
+  func testMagicWithNothingLendingAColorSelectsInPlainGlass() {
     let look = NewPageBackdrop.lavenderSky.light
     let palette = Palette(setting: .magic, systemIsDark: false)
     XCTAssertNotNil(palette.neutralSelection, "Magic, nothing on screen: plain glass")
@@ -263,7 +263,7 @@ final class PaletteTests: XCTestCase {
 
   /// Personal with a gray color has no accent of its own: its selection is plain glass, as Magic's with nothing to
   /// follow, not Dew's mandarin; buttons keep mandarin. A colorful one tints rows with its accent.
-  func testPersonalGreySelectsInPlainGlass() {
+  func testPersonalGraySelectsInPlainGlass() {
     let palette = Palette(setting: .custom)
     palette.customTheme = CustomTheme(dots: [.init(hue: 40, chroma: 0)])
     XCTAssertFalse(palette.customTheme.hasOwnAccent)
@@ -302,9 +302,9 @@ final class PaletteTests: XCTestCase {
 
   func testOutputsAreStableWhenInputsDoNotChange() {
     let palette = Palette(setting: .magic)
-    palette.apply(page: colourful)
+    palette.apply(page: colorful)
     let background = palette.background, accent = palette.accent, alt = palette.accentAlt
-    palette.apply(page: colourful)
+    palette.apply(page: colorful)
     palette.includeFaviconColor = true
     XCTAssertEqual(palette.background, background)
     XCTAssertEqual(palette.accent, accent)
@@ -331,7 +331,7 @@ final class PaletteTests: XCTestCase {
       return changed.fired
     }
     let palette = Palette(setting: .magic, systemIsDark: false)
-    palette.apply(page: colourful)
+    palette.apply(page: colorful)
     let (background, accent, scheme) = (palette.background, palette.accent, palette.preferredColorScheme)
     XCTAssertFalse(outputsChange(palette) { palette.systemIsDark = true }, "the page's own color: dark gives the same outputs")
     XCTAssertFalse(outputsChange(palette) { palette.updateSystemAppearance(Appearances.light) }, "and light again")
@@ -376,7 +376,7 @@ final class PaletteTests: XCTestCase {
     XCTAssertNil(NSColor(hex: "xyz"))
   }
 
-  func testPageTitleColourIgnoresThemeColour() {
+  func testPageTitleColorIgnoresThemeColor() {
     let page = PageColors(themeColor: RGBA(hex: "3B5998"), background: RGBA(hex: "F5F5F5"))
     assertHex(page.pageTitleColor, "F5F5F5", tolerance: 0)
     XCTAssertNil(PageColors(themeColor: RGBA(hex: "3B5998")).pageTitleColor)
@@ -386,7 +386,7 @@ final class PaletteTests: XCTestCase {
 
   /// Unified top bar: the band atop the page's card is the page's own top, unrounded (a rounded color left a seam where
   /// the band met the page); the theme color comes before the background.
-  func testToolbarColourIsThePagesTopUnrounded() {
+  func testToolbarColorIsThePagesTopUnrounded() {
     let top = RGBA(r: 0.961, g: 0.953, b: 0.929), theme = RGBA(hex: "3B5998")!, background = RGBA(hex: "E8F0FE")!
     XCTAssertEqual(PageColors(sampledTop: top, themeColor: theme, background: background).toolbarColor, top)
     XCTAssertNotEqual(top.roundedToHPLuv(), top, "the palette's rounding would have changed it")
@@ -474,7 +474,7 @@ final class PaletteTests: XCTestCase {
     for setting in ColorSchemeSetting.allCases {
       for systemIsDark in [false, true] {
         let palette = Palette(setting: setting, systemIsDark: systemIsDark, incognito: true)
-        palette.apply(page: colourful)
+        palette.apply(page: colorful)
         palette.apply(wallpaper: WallpaperColors(average: RGBA(hex: "C0392B"), accent: RGBA(hex: "42CA7C")))
         palette.showsWallpaper = true
         let name = "\(setting), \(systemIsDark ? "dark" : "light") Mac"
@@ -505,7 +505,7 @@ final class PaletteTests: XCTestCase {
   /// Page color order: sampled top → theme color → background for the page
   /// color; the background never becomes the accent. The engine doesn't report the background as the sampled top: that
   /// would put it ahead of the theme color and make it an accent candidate.
-  func testPageColourOrder() {
+  func testPageColorOrder() {
     let theme = RGBA(hex: "3B5998")!, background = RGBA(hex: "E8F0FE")!
     let colors = PageColors(sampledTop: nil, themeColor: theme, background: background)
     XCTAssertEqual(colors.pageColor(systemIsDark: false), .color(theme.roundedToHPLuv().highlighted(.low)), "theme color before the background")

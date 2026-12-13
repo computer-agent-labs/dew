@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// `dew mcp`: Dew as a Model Context Protocol server over stdio, so any MCP client (Claude Code,
 /// Claude Desktop, Cursor, Codex) can drive it with `{"command": "dew", "args": ["mcp"]}`.
 ///
-/// One tool per command of the running app's catalog (`DewCatalogue`), never a list of its own: a command the app gains
+/// One tool per command of the running app's catalog (`DewCatalog`), never a list of its own: a command the app gains
 /// is a tool the next time the client asks. Every call is an ordinary `DewRequest` over the socket, so the app's checks,
 /// the command-line switch and the exit statuses all apply as they do to a `dew` typed in a shell.
 ///
@@ -15,7 +15,7 @@ public final class DewMCPServer: @unchecked Sendable {
   /// What a request needs from outside: the catalog and the socket.
   public struct Backend: Sendable {
     /// The app's catalog, got as `way` says.
-    public var catalogue: @Sendable (_ way: CatalogueWay) throws -> DewCatalogue
+    public var catalog: @Sendable (_ way: CatalogWay) throws -> DewCatalog
     /// Sends one request and waits for the answer, for at most `timeout`; `cancel` closes the connection when the client
     /// gives up (the app then stops the command, `DewControlServer`). What the app says before its answer goes to `heard`.
     public var run: @Sendable (_ request: DewRequest, _ timeout: TimeInterval, _ cancel: DewMCPCancellation,
@@ -24,16 +24,16 @@ public final class DewMCPServer: @unchecked Sendable {
     /// How long a call waits when it doesn't give its own `timeout` (`dew --timeout S mcp`).
     public var timeout: TimeInterval
 
-    public init(catalogue: @escaping @Sendable (CatalogueWay) throws -> DewCatalogue,
+    public init(catalog: @escaping @Sendable (CatalogWay) throws -> DewCatalog,
                 run: @escaping @Sendable (DewRequest, TimeInterval, DewMCPCancellation, @escaping @Sendable (DewLine) -> Void) throws -> DewResponse,
                 cwd: String, timeout: TimeInterval = 120) {
-      self.catalogue = catalogue; self.run = run; self.cwd = cwd; self.timeout = timeout
+      self.catalog = catalog; self.run = run; self.cwd = cwd; self.timeout = timeout
     }
   }
 
   /// How to get the catalog.
-  public enum CatalogueWay: Sendable {
-    /// What the app saved in its profile when it last started (`DewWire.catalogueFileName`); never connects.
+  public enum CatalogWay: Sendable {
+    /// What the app saved in its profile when it last started (`DewWire.catalogFileName`); never connects.
     case saved
     /// The running app's, else what it saved; starts Dew only when there's neither (a profile it never ran on).
     case current
@@ -57,7 +57,7 @@ public final class DewMCPServer: @unchecked Sendable {
   /// Writes a notification to the client while a call runs (its progress, what Dew is waiting for).
   let notify: @Sendable (Data) -> Void
   private let lock = NSLock()
-  private var cached: DewCatalogue?
+  private var cached: DewCatalog?
   private var handshakeVersion: String?
   /// `logging/setLevel` (the handshake): the least a log message must be to be sent.
   private var logLevel: String?
@@ -165,45 +165,45 @@ public final class DewMCPServer: @unchecked Sendable {
     lock.lock(); handshakeVersion = version; lock.unlock()
     var result: JSON = ["protocolVersion": version, "capabilities": ["tools": ["listChanged": false], "logging": [:] as JSON],
                         "serverInfo": serverInfo]
-    if let instructions = knownCatalogue()?.instructions { result["instructions"] = instructions }
+    if let instructions = knownCatalog()?.instructions { result["instructions"] = instructions }
     return result
   }
 
   func discover() -> JSON {
     var result: JSON = ["supportedVersions": Self.supportedVersions, "capabilities": ["tools": [:] as JSON],
                         "ttlMs": 60_000, "cacheScope": "private"]
-    if let instructions = knownCatalogue()?.instructions { result["instructions"] = instructions }
+    if let instructions = knownCatalog()?.instructions { result["instructions"] = instructions }
     return result
   }
 
   /// The catalog if it can be had without asking Dew (the handshake shouldn't wait on it, or start it).
-  func knownCatalogue() -> DewCatalogue? {
+  func knownCatalog() -> DewCatalog? {
     lock.lock(); let known = cached; lock.unlock()
     if let known { return known }
-    guard let saved = try? backend.catalogue(.saved) else { return nil }
+    guard let saved = try? backend.catalog(.saved) else { return nil }
     lock.lock(); if cached == nil { cached = saved }; lock.unlock()
     return saved
   }
 
   /// The current catalog, kept for the calls after.
-  func currentCatalogue() throws -> DewCatalogue {
-    let fresh = try backend.catalogue(.current)
+  func currentCatalog() throws -> DewCatalog {
+    let fresh = try backend.catalog(.current)
     lock.lock(); cached = fresh; lock.unlock()
     return fresh
   }
 
   /// The catalog a call goes by: the one known, unless it hasn't the command (Dew was updated, or none is known yet).
-  func catalogue(for name: String) throws -> DewCatalogue {
+  func catalog(for name: String) throws -> DewCatalog {
     lock.lock(); let known = cached; lock.unlock()
     if let known, known.command(name) != nil { return known }
-    return try currentCatalogue()
+    return try currentCatalog()
   }
 
   // MARK: Tools
 
   func listTools(stateless: Bool) throws -> JSON {
-    let catalogue = try currentCatalogue()
-    var result: JSON = ["tools": catalogue.commands.filter(\.isTool).map(Self.tool)]
+    let catalog = try currentCatalog()
+    var result: JSON = ["tools": catalog.commands.filter(\.isTool).map(Self.tool)]
     if stateless {
       result["ttlMs"] = 60_000
       result["cacheScope"] = "private"
@@ -374,18 +374,18 @@ public final class DewMCPServer: @unchecked Sendable {
     let arguments = params["arguments"] as? JSON ?? [:]
     // Cancellable from the moment it arrives: getting the catalog can mean starting Dew.
     let token = cancellation(for: id)
-    let catalogue: DewCatalogue
+    let catalog: DewCatalog
     do {
-      catalogue = try self.catalogue(for: name)
+      catalog = try self.catalog(for: name)
     } catch let failure as Failure {
       return Self.toolError(failure.message, code: failure.code, meaning: nil)
     }
-    guard let command = catalogue.command(name), command.isTool else {
+    guard let command = catalog.command(name), command.isTool else {
       throw RequestError(code: -32602, message: "no tool \(name)")
     }
     let argv: [String]
     do { argv = try Self.argv(for: command, arguments: arguments) } catch let failure as Failure {
-      return Self.toolError(failure.message, code: failure.code, meaning: catalogue.exitMeaning(failure.code))
+      return Self.toolError(failure.message, code: failure.code, meaning: catalog.exitMeaning(failure.code))
     }
     let wantsJSON = arguments["json"] as? Bool ?? false
     // A command's own `--timeout` is how long it may take; the answer gets a little longer, as in the tool.
@@ -404,12 +404,12 @@ public final class DewMCPServer: @unchecked Sendable {
       guard !token.isCancelled else { throw Failure("canceled") }
       response = try backend.run(request, timeout, token) { heard.add($0) }
     } catch let failure as Failure {
-      return Self.toolError(heard.prefix + failure.message, code: failure.code, meaning: catalogue.exitMeaning(failure.code))
+      return Self.toolError(heard.prefix + failure.message, code: failure.code, meaning: catalog.exitMeaning(failure.code))
     }
     guard response.exitCode == 0 else {
       let message = [response.stderr, response.stdout].first { !$0.isEmpty } ?? "failed"
       return Self.toolError(heard.prefix + message.trimmingCharacters(in: .whitespacesAndNewlines), code: response.exitCode,
-                            meaning: catalogue.exitMeaning(response.exitCode))
+                            meaning: catalog.exitMeaning(response.exitCode))
     }
     if command.image, let picture = picture(from: response.stdout) {
       let text = wantsJSON ? response.stdout : picture.caption

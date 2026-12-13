@@ -25,12 +25,12 @@ final class DevServerButton: StandardButton {
     setAccessibilityLabel(title)
     setAccessibilityIdentifier(id)
     ViewAnchors.tag(self, id)
-    applyColours()
+    applyColors()
   }
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  private func applyColours() {
+  private func applyColors() {
     let accent = app.palette.accent
     color = prominent ? accent : NSColor.labelColor.opacity(0.06)
     hoveredColor = prominent ? accent.withAlphaComponent(0.85) : NSColor.labelColor.opacity(0.11)
@@ -295,7 +295,7 @@ final class StatusLine: NSView {
   override var fittingSize: NSSize { NSSize(width: 300, height: 18) }
   override func layout() {
     super.layout()
-    dot.backgroundColor = DevServerLook.colour(phase).cgColor(in: effectiveAppearance)
+    dot.backgroundColor = DevServerLook.color(phase).cgColor(in: effectiveAppearance)
     dot.frame = CGRect(x: 0, y: (bounds.height - 7) / 2, width: 7, height: 7)
     let s = state.intrinsicContentSize
     state.frame = CGRect(x: 14 - TitlePill.textInset, y: (bounds.height - ceil(s.height)) / 2, width: ceil(s.width), height: ceil(s.height))
@@ -502,7 +502,7 @@ final class DevServerDrawer: NSView {
 
   override func layout() {
     super.layout()
-    dot.backgroundColor = DevServerLook.colour(run.phase).cgColor
+    dot.backgroundColor = DevServerLook.color(run.phase).cgColor
     dot.frame = CGRect(x: 12, y: (34 - 7) / 2, width: 7, height: 7)
     var x: CGFloat = 12 + 7 + 8
     for label in [name, state] {
