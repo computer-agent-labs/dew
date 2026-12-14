@@ -12,7 +12,8 @@ final class StoplightIsland: NSView {
   private let lights: TrafficLights
   private let openFrame: CGRect
   /// The notch's shape: everything in it is cut to the notch path.
-  private let body = NSView()
+  /// Flipped, as the notch path is: top-down.
+  private let body = FlippedView()
   private let cut = CAShapeLayer()
   /// The frame's fill, as big as the window and placed where the window's is, so a gradient lines up with the frame's.
   private let fill = GlassFillView()
