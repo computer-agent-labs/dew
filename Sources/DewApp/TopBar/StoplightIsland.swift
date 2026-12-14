@@ -1,15 +1,25 @@
 import AppKit
 import DewCore
 
-/// A black notch hanging from the window's top edge, like a MacBook's: its sides flare into the edge on concave
-/// curves and its bottom corners are continuous. The bar stays laid out even when its segments are hidden, so
+/// A notch hanging from the window's top edge, like a MacBook's, made of the window frame itself: the frame's desktop
+/// picture (`MaxGlassFrameUnderlay`) under the theme's frame fill at the frame's glass opacity, or that fill solid when
+/// the frame is solid or its picture can't show. Its sides flare into the edge on concave curves and its bottom corners
+/// are continuous. The bar stays laid out even when its segments are hidden, so
 /// revealing it never changes the page's frame.
 @MainActor
 final class StoplightIsland: NSView {
   private let app: AppState
   private let lights: TrafficLights
   private let openFrame: CGRect
-  private let surface = CAShapeLayer()
+  /// The notch's shape: everything in it is cut to the notch path.
+  private let body = NSView()
+  private let cut = CAShapeLayer()
+  /// The frame's fill, as big as the window and placed where the window's is, so a gradient lines up with the frame's.
+  private let fill = GlassFillView()
+  /// The frame's desktop picture under the fill, for a glass frame.
+  private let underlay = MaxGlassFrameUnderlay()
+  private var look = FrameBackground.Look()
+  private var lookObservation: StateObservation?
   private let dropShadow = CAShapeLayer()
   private let fade = OpacityTransition()
   private var pending: Task<Void, Never>?
@@ -30,23 +40,35 @@ final class StoplightIsland: NSView {
     super.init(frame: openFrame)
     wantsLayer = true
     isHidden = true
-    // Design exception C4, G13, G2: a solid black notch in every theme, attached to the edge, so no glass levels, no rim
-    // light and only a drop shadow under it (2026-12-14).
-    // Let the lights inherit the same dark backdrop so their rims stay bright in a light window.
-    appearance = NSAppearance(named: .darkAqua)
-    for l in [dropShadow, surface] { l.actions = ["path": NSNull(), "shadowPath": NSNull(), "bounds": NSNull(), "position": NSNull()] }
-    surface.fillColor = NSColor.black.cgColor
+    // Design exception C4, G13, G2: a notch in the window frame's own fill, attached to the edge as part of the frame, so
+    // no glass levels of its own, no rim light and only a drop shadow under it (2026-12-14).
+    for l in [dropShadow, cut] { l.actions = ["path": NSNull(), "shadowPath": NSNull(), "bounds": NSNull(), "position": NSNull()] }
     dropShadow.fillColor = nil
     dropShadow.shadowColor = NSColor.black.cgColor
     dropShadow.shadowOpacity = 0.45
     dropShadow.shadowRadius = 1.5
     dropShadow.shadowOffset = .zero
     layer?.addSublayer(dropShadow)
-    layer?.addSublayer(surface)
+    body.wantsLayer = true
+    body.layer?.mask = cut
+    fill.wantsLayer = true
+    underlay.onShowingChange = { [weak self] _ in self?.needsLayout = true }
+    body.addSubview(underlay)
+    body.addSubview(fill)
+    addSubview(body)
     lights.zoomActive = false
     lights.isHidden = false
     lights.frame = CGRect(origin: CGPoint(x: padding + flare, y: lightsTop), size: size)
     addSubview(lights)
+    look = FrameBackground.Look(app.palette)
+    arrange()
+    lookObservation = StateObservation(value: { [weak self] in self.map { FrameBackground.Look($0.app.palette) } ?? .init() },
+                                       onChange: { [weak self] next, _ in
+      guard let self else { return }
+      self.look = next
+      self.arrange()
+      self.needsLayout = true
+    })
     observation = StateObservation(value: { [weak self] in self?.canReveal == true }, onChange: { [weak self] allowed, _ in
       if !allowed { self?.dismiss() }
     })
@@ -62,12 +84,46 @@ final class StoplightIsland: NSView {
   override func layout() {
     super.layout()
     let path = Self.notch(in: bounds)
-    surface.frame = bounds
-    surface.path = path
+    body.frame = bounds
+    cut.frame = body.bounds
+    cut.path = path
+    layOutFill()
     dropShadow.frame = bounds
     // Only under it: the shape moved down, so nothing shows along the top edge it hangs from.
     var down = CGAffineTransform(translationX: 0, y: 1.25)
     dropShadow.shadowPath = path.copy(using: &down)
+  }
+
+  /// The frame's picture under the fill when the frame is glass, and the theme's gradient and grain on the fill: on a
+  /// change of the palette or the appearance, as the frame does.
+  private func arrange() {
+    underlay.active = look.glassFrame
+    ThemeFrameFill.apply(app.palette, to: fill.layer, appearance: effectiveAppearance)
+  }
+
+  /// The fill at the window's size, its top-left corner on the window's (so a gradient and grain line up with the
+  /// frame's), one cut with the picture under it.
+  private func layOutFill() {
+    let size = window?.contentView?.bounds.size ?? bounds.size
+    let appearance = effectiveAppearance
+    underlay.frame = body.bounds
+    underlay.setShape(CGPath(rect: underlay.bounds, transform: nil))
+    let overPicture = look.glassFrame && underlay.isShowing && MaxGlassFrameUnderlay.canShow(in: window)
+    fill.frame = CGRect(origin: CGPoint(x: -openFrame.minX, y: -openFrame.minY), size: size)
+    fill.alphaValue = overPicture ? (ColorMath.isDark(appearance) ? look.darkFill : look.lightFill) : 1
+    fill.layer?.backgroundColor = look.background.cgColor(in: appearance)
+    if let layer = fill.layer { ThemeFrameFill.fit(layer) }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { arrange(); needsLayout = true }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    arrange()
+    needsLayout = true
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -141,6 +197,7 @@ final class StoplightIsland: NSView {
     // Up behind the top edge, shadow and all.
     let closed = openFrame.offsetBy(dx: 0, dy: -openFrame.maxY - EmbossMetrics.shadowReach)
     if isHidden { LayerMotion.set(self, frame: Motion.reduceMotion ? openFrame : closed, animation: nil) }
+    if on { layOutFill() }
     lights.zoomActive = on
     fade.show(self, on, animation: motion)
     LayerMotion.set(self, frame: on || Motion.reduceMotion ? openFrame : closed, animation: motion)
