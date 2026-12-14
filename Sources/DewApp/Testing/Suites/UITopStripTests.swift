@@ -637,6 +637,166 @@ extension UISuites {
       ctx.expect(longest < 0.4, "the first show after a hide takes no long main-thread stretch", "\(Int(longest * 1000)) ms")
     }
 
+    // Hidden, the strip slides up past the window's top. Its frame went there at once while its layer slid, so AppKit
+    // drew none of its words on the way (out of the window, their visible rect was empty): only the pills, icons and band
+    // slid out, the workspace's name, the page's title and Ask Dew's blank. Here, by its shortcut slowed 8× and into
+    // Focus at the app's speed (Focus's slower curve): every word it showed at rest stays drawn while any of it is still
+    // in the window, the middle of the slide included; it takes no click on the way, and a move over the chip midway
+    // leaves no hover to grow it at the next show; its frame is above the window once it's out; and hidden again, then
+    // shown mid-slide, it turns from where it's drawn with no jump and rests docked with its words.
+    s.test("sidebar at the top: hidden by its shortcut, the strip keeps its words drawn as it slides out, and comes back whole mid-slide",
+           timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let (floating, shown) = (app.layout.leftPanelFloatingEnabled, app.layout.showLeftPanel)
+      let placement = app.sidebarPlacement
+      let speedWas = Motion.developerFactor
+      ctx.onCleanup {
+        Motion.developerFactor = speedWas
+        app.setLeftPanel(showing: shown, floating: floating)
+        app.sidebarPlacement = placement
+      }
+      let ids = try await ctx.workspace(d, "Strip words", tree: [("a", []), ("b", [])],
+                                        urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html")])
+      await d.e2eSelectWorkspace(id: ids.ws)
+      _ = try await ctx.readyBrowser(d, w, ids["a"])
+      app.setLeftPanel(showing: true, floating: false)
+      app.sidebarPlacement = .top
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let height = content.bounds.height
+      try await ctx.waitUntil("the strip is docked at the top", timeout: 3) {
+        E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxY - height) <= 1.5 } ?? false
+      }
+      await ctx.sleep(1)
+
+      @MainActor func find<T: NSView>(_ view: NSView, _ type: T.Type) -> T? {
+        (view as? T) ?? view.subviews.lazy.compactMap { find($0, type) }.first
+      }
+      let strip = try ctx.unwrap(find(content.superview ?? content, SidebarStrip.self), "the strip")
+      let panel = try ctx.unwrap(find(strip, SidebarStrip.Panel.self), "the strip's panel")
+      @MainActor func texts(_ view: NSView) -> [NSTextField] {
+        view.subviews.flatMap { (($0 as? NSTextField).map { [$0] } ?? []) + texts($0) }
+      }
+      @MainActor func drawn(_ label: NSTextField) -> Bool {
+        !label.isHiddenOrHasHiddenAncestor && label.visibleRect.intersects(label.bounds)
+      }
+      /// How much of the panel shows in the window as drawn (its layer's presentation), 0 to 1.
+      @MainActor func showing() -> CGFloat {
+        guard let layer = panel.layer else { return 0 }
+        var top = layer
+        while let up = top.superlayer { top = up }
+        let shown = layer.presentation() ?? layer
+        let rect = shown.convert(shown.bounds, to: top.presentation() ?? top)
+        let inside = rect.intersection(top.bounds)
+        return inside.isNull || rect.height <= 0 ? 0 : inside.height / rect.height
+      }
+      // The words it shows at rest: Ask Dew's, the pages' titles and the workspace's name (with no rail beside it).
+      let words = texts(panel).filter { drawn($0) && !$0.stringValue.isEmpty }
+      let said = words.map(\.stringValue)
+      ctx.log("the strip's words at rest: \(said)")
+      ctx.expect(said.contains(DewAgentButton.ask), "Ask Dew shows its words in the strip", "\(said)")
+      ctx.expect(words.count >= 2, "the strip shows words beside Ask Dew's", "\(said)")
+
+      /// Hidden by `hide`, the strip slides out: every word it showed at rest stays drawn while any of it shows, the
+      /// middle of the slide included, and it takes no click on the way; once out, its frame is above the window.
+      @MainActor func slidesOut(_ name: String, midway: (@MainActor () -> Void)? = nil, _ hide: () -> Void) async throws {
+        hide()
+        var reads = 0, middle = 0, lost: [String] = [], clicked = false
+        var midwayDone = midway == nil
+        let start = ProcessInfo.processInfo.systemUptime
+        while ProcessInfo.processInfo.systemUptime - start < 8 {
+          let part = showing()
+          if part <= 0 { break }
+          if !strip.isShownOnScreen, part < 0.99 {
+            reads += 1
+            if part > 0.3 && part < 0.7 {
+              middle += 1
+              if !midwayDone { midwayDone = true; midway?() }
+            }
+            for label in words where !drawn(label) { lost.append("\(label.stringValue) at \(Int(part * 100)) %") }
+            // No click on the way: what the pointer meets where Ask Dew rested is the page's, not the strip's.
+            if let ask = words.first(where: { $0.stringValue == DewAgentButton.ask }), let frame = content.superview {
+              let point = ask.convert(NSPoint(x: ask.bounds.midX, y: ask.bounds.midY), to: nil)
+              if let hit = frame.hitTest(frame.convert(point, from: nil)), hit.isDescendant(of: strip) { clicked = true }
+            }
+          }
+          await ctx.sleep(0.005)
+        }
+        ctx.expect(reads > 0 && middle > 0, "\(name): the slide out was read, its middle too", "\(reads) reads, \(middle) in the middle")
+        ctx.expect(lost.isEmpty, "\(name): every word stays drawn as the strip slides out", lost.prefix(6).joined(separator: ", "))
+        ctx.expect(!clicked, "\(name): the strip takes no click as it slides out")
+        try await ctx.waitUntil("\(name): its frame is above the window once it's out", timeout: 3) {
+          E2EViewFrames.frame("sidebar", in: w, pastLeftEdge: true).map { $0.minY >= height - 0.5 } ?? true
+        }
+      }
+
+      // Midway, a move over where the workspace chip rested, as the row's tracking area delivers one under a pointer
+      // nudged on the chip as it goes: the chip's hover isn't held past the slide (no exit comes once it's out), so the
+      // next show doesn't grow it round Tidy and Clear.
+      let chipRest = E2EViewFrames.frame("strip.workspace", in: w)
+      if chipRest == nil { ctx.log("no workspace chip in the strip (the rail beside it has the workspaces): no chip hover to check") }
+      ctx.expect(E2EViewFrames.frame("strip.tidyClear", in: w) == nil, "at rest: no Tidy and Clear")
+      @MainActor func moveOverChip() {
+        guard let chip = chipRest,
+              let move = NSEvent.mouseEvent(with: .mouseMoved, location: NSPoint(x: chip.midX, y: chip.midY), modifierFlags: [],
+                                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                            context: nil, eventNumber: 0, clickCount: 0, pressure: 0) else { return }
+        strip.row.mouseMoved(with: move)
+      }
+      Motion.developerFactor = 8
+      StripTidyProbe.events = []
+      try await slidesOut("its shortcut, slowed 8×", midway: moveOverChip) {
+        withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: false) }
+      }
+
+      // Shown again mid-slide: back from where it's drawn, at rest docked, with its words.
+      withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: false) }
+      try await ctx.waitUntil("shown", timeout: 6) { app.layout.showLeftPanel && showing() >= 0.99 }
+      await ctx.sleep(1.5)
+      // Showing lays nothing out in the row by itself: a held hover grew the chip at the row's next layout (a page
+      // added, a title changed, the pointer crossing it), here laid out at once.
+      strip.row.needsLayout = true
+      strip.row.layoutSubtreeIfNeeded()
+      await ctx.sleep(0.5)
+      ctx.log("the chip's hover across the slide: \(StripTidyProbe.events.suffix(6))")
+      ctx.expect(E2EViewFrames.frame("strip.tidyClear", in: w) == nil,
+                 "shown again with the pointer off it, the chip isn't grown round Tidy and Clear at the row's next layout")
+      withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: false) }
+      try await ctx.waitUntil("hiding, part way out", timeout: 4) { !app.layout.showLeftPanel && showing() < 0.6 }
+      // It turns from where it's drawn: the slide's way out runs on under the way back (both additive), so it goes on out
+      // a little before it comes (about 1 % of its height a millisecond here, slowed 8×), never jumping between reads.
+      var last = showing(), step: CGFloat = 0, lowest = last
+      let turned = ProcessInfo.processInfo.systemUptime
+      withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: false) }
+      while ProcessInfo.processInfo.systemUptime - turned < 0.6 {
+        await ctx.sleep(0.005)
+        let now = showing()
+        step = max(step, abs(now - last))
+        lowest = min(lowest, now)
+        last = now
+      }
+      ctx.expect(step < 0.4, "shown mid-slide, it turns from where it's drawn, with no jump",
+                 "largest change between reads \(Int(step * 100)) %, lowest \(Int(lowest * 100)) % showing")
+      Motion.developerFactor = speedWas
+      try await ctx.waitUntil("back, docked at the top", timeout: 6) {
+        app.layout.showLeftPanel && showing() >= 0.99
+          && (E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxY - height) <= 1.5 } ?? false)
+      }
+      await ctx.sleep(0.5)
+      let back = texts(panel).filter { drawn($0) && !$0.stringValue.isEmpty }.map(\.stringValue)
+      ctx.expect(back.contains(DewAgentButton.ask) && back.count >= said.count, "back, it shows its words again", "\(back)")
+      let offset = panel.layer.map { abs(($0.presentation() ?? $0).position.y - $0.position.y) } ?? -1
+      ctx.expect(offset >= 0 && offset < 0.5, "back, it's drawn where it rests", "\(offset) pt off")
+
+      // Into Focus by its own key, at the app's speed: the strip slides out on Focus's slower curve (`withFocusModeToggle`),
+      // long enough to see at real speed, its words drawn all the way.
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      ctx.onCleanup { if app.focus.focusMode { env.run(.focusMode) } }
+      try await slidesOut("Focus on") { env.run(.focusMode) }
+      env.run(.focusMode)
+      try await ctx.waitUntil("out of Focus, the strip is back", timeout: 6) { strip.isShownOnScreen && showing() >= 0.99 }
+    }
+
     // Tidy and Clear in the workspace chip: a real pointer (HID events, as his) on the chip grows its capsule round them,
     // on Clear strikes through what it would close, off the chip they go and the row is as it was. Captures: top light,
     // top light on Clear, top dark, bottom light.

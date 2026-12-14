@@ -208,6 +208,8 @@ final class SidebarStrip: NSView {
     guard let hit = super.hitTest(point), hit !== self, hit !== drawerClip else { return nil }
     // Fading out with Reduce Motion (`EdgeFade`), where it still shows: no clicks, as a slide out takes none.
     if panelFade.away != nil, hit.isDescendant(of: panel) { return nil }
+    // Sliding out with its frame still in the window (`slidingOut`): no clicks, as when its frame went at once.
+    if slidingOut != nil, hit.isDescendant(of: panel) { return nil }
     if railFade.away != nil, hit.isDescendant(of: rail) { return nil }
     return hit
   }
@@ -280,6 +282,46 @@ final class SidebarStrip: NSView {
   private let panelFade = EdgeFade()
   private let railFade = EdgeFade()
 
+  /// The panel sliding out past the window's edge as it hides (`slideOut`): its frame stays where it showed while its
+  /// layer slides (`LayerMotion.slide`, `keys`), and goes to `to` when the slide ends. Moved there at once, AppKit drew
+  /// none of its words on the way (out of the window, their visible rect was empty): only its pills, icons and band slid
+  /// out, the workspace's name, the pages' titles and Ask Dew's blank.
+  private var slidingOut: (to: CGRect, keys: [String])?
+  /// Counts slides, so a slide's end that comes after it was handed back or followed by another does nothing.
+  private var slides = 0
+
+  /// The panel slides out toward `target` with its frame left in the window, and takes `target` once the slide ends (on
+  /// the layer's clock, which developer mode's Slow motion slows: `LayerMotion.after`).
+  private func slideOut(to target: CGRect, motion: Animation?) {
+    guard let layer = panel.layer, let keys = LayerMotion.slide(panel, toward: target, animation: motion) else {
+      return LayerMotion.set(panel, frame: target, animation: nil)
+    }
+    slides &+= 1
+    let slide = slides
+    slidingOut = (target, keys)
+    LayerMotion.after(motion, on: layer) { [weak self] in self?.endSlide(slide) }
+  }
+
+  /// The slide out done: the panel's frame goes where its layer slid to.
+  private func endSlide(_ slide: Int) {
+    guard slide == slides, let sliding = slidingOut else { return }
+    slidingOut = nil
+    LayerMotion.set(panel, frame: sliding.to, animation: nil)
+    if let layer = panel.layer {
+      LayerMotion.stop(layer, "position")
+      LayerMotion.stop(layer, "bounds.size")
+    }
+  }
+
+  /// A slide out under way handed back as the frame motion it was: the frame at its end, the rest of the way still to
+  /// run from where it's drawn, for a motion added after (the strip coming back) to add on top of.
+  private func handBackSlide() {
+    guard let sliding = slidingOut else { return }
+    slidingOut = nil
+    slides &+= 1
+    LayerMotion.handBack(panel, slide: sliding.keys, to: sliding.to)
+  }
+
   /// Laid out from the shell's geometry, on its change's curve (called inside the root's layout: stored state only). With
   /// Reduce Motion the change comes with no `motion` and a `fade` (`Motion.sidebarChange`): the strip and its rail
   /// crossfade where they show instead of sliding.
@@ -303,14 +345,22 @@ final class SidebarStrip: NSView {
     dropDown.opensUp = atBottom
     let y = shown ? strip.minY : atBottom ? windowSize.height + reach : -(strip.maxY + reach)
     let target = CGRect(x: strip.minX, y: y, width: strip.width, height: strip.height)
+    // A slide out under way goes on while it still goes there; anything else hands it back first as the frame motion it
+    // was (`LayerMotion.handBack`), so the strip turns from where it's drawn.
+    let slidesOn = fade == nil && !shown && !swapped && slidingOut?.to == target
+    if !slidesOn { handBackSlide() }
     if let fade {
       panelFade.move(panel, to: target, shown: shown, wasShown: isShownOnScreen, fade: fade)
-    } else {
+    } else if !slidesOn {
       panelFade.end(panel)
       if swapped && !shown {
         LayerMotion.set(panel, frame: CGRect(x: target.minX, y: panel.frame.minY, width: target.width, height: target.height), animation: nil)
       }
-      LayerMotion.set(panel, frame: target, animation: motion)
+      if !shown && isShownOnScreen && !swapped {
+        slideOut(to: target, motion: motion)
+      } else {
+        LayerMotion.set(panel, frame: target, animation: motion)
+      }
     }
     let local = CGRect(origin: .zero, size: strip.size)
     let floating = !docked
@@ -1026,7 +1076,9 @@ final class StripRow: NSView, WindowMoveHolding {
   /// Hovered: the pointer on the chip (grown round the pair while it shows); `event` nil, off the row.
   private func noteTidyPointer(_ event: NSEvent?) {
     let pointer = event.map { convert($0.locationInWindow, from: nil) }
-    let over = pointer.map { !chip.isHidden && chip.frame.contains($0) } ?? false
+    // Sliding out (its frame still in the window until the slide ends: `SidebarStrip.slidingOut`), the pointer isn't on
+    // the chip: a move then held its hover past the slide, with no exit to end it, and the next show grew the chip.
+    let over = shown && (pointer.map { !chip.isHidden && chip.frame.contains($0) } ?? false)
     guard over != tidyHovered else { return }
     #if DEW_E2E
     StripTidyProbe.note("hovered \(over) pointer \(pointer.map { "\(Int($0.x)),\(Int($0.y))" } ?? "nil")")
@@ -1412,7 +1464,9 @@ final class StripRow: NSView, WindowMoveHolding {
   // Pointer action: none — notes the pointer is over the sidebar
   override func mouseEntered(with event: NSEvent) {
     super.mouseEntered(with: event)
-    app.layout.hoveringLeftPanel = true
+    // Sliding out (its frame still in the window until the slide ends: `SidebarStrip.slidingOut`), a pointer coming
+    // onto it isn't over the sidebar.
+    if shown { app.layout.hoveringLeftPanel = true }
     holdWindow(at: event.locationInWindow)
     noteTidyPointer(event)
   }
@@ -1448,7 +1502,7 @@ final class StripRow: NSView, WindowMoveHolding {
   private weak var heldWindow: NSWindow?
 
   private func holdWindow(at point: NSPoint) {
-    guard let window, !window.isMovableByWindowBackground, let superview else {
+    guard shown, let window, !window.isMovableByWindowBackground, let superview else {
       releaseWindow()
       return
     }
