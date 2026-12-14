@@ -21,8 +21,13 @@ private struct CutFrame {
   var mainMasked = false
   var side: ClosedRange<CGFloat>?
   var sideMasked = false
-  /// Each pinned icon's and the puzzle's left edge and opacity as drawn.
-  var pins: [String: (x: CGFloat, opacity: Double)] = [:]
+  /// Each pinned icon's and the puzzle's left edge, width and opacity as drawn.
+  var pins: [String: (x: CGFloat, width: CGFloat, opacity: Double)] = [:]
+  /// What every extensions cluster in sight draws of its icons and puzzle, left to right: the live one and any handed
+  /// off, wherever it is, each cut by every mask above it.
+  var drawnIcons: [ClosedRange<CGFloat>] = []
+  /// Each cluster in sight, where it is (the main row, the side row, or over both rows as it's handed off) and what it draws.
+  var clusters: [String] = []
   /// An extension's side panel's title as drawn (nil: none in sight).
   var title: ClosedRange<CGFloat>?
   /// A row drawing two extensions clusters in sight at once (one handed off and one arriving in the same row).
@@ -156,13 +161,41 @@ extension UISuites {
             opacity *= Double((parent.presentation() ?? parent).opacity)
             layer = parent
           }
-          frame.pins[id] = (p.convert(p.bounds, to: root).minX, opacity)
+          let r = p.convert(p.bounds, to: root)
+          frame.pins[id] = (r.minX, r.width, opacity)
+        }
+        for cluster in views(ExtensionPillCluster.self, in: content) where !cluster.isHiddenOrHasHiddenAncestor {
+          let home = cluster.superview.map { "\(type(of: $0))" } == "PinsOverGap" ? "over" : ((cluster.superview as? TitlePill)?.side == true ? "side" : "main")
+          var drawnHere: [String] = []
+          defer { frame.clusters.append("\(home) " + (drawnHere.isEmpty ? "-" : drawnHere.joined(separator: ","))) }
+          // Its pinned icons and its puzzle, the 28 pt plates (not the views behind them that span the whole cluster).
+          for icon in cluster.subviews where !icon.isHidden && (icon is ExtensionIconButton || icon is ExtensionPillOverflowButton) {
+            guard let first = icon.layer else { continue }
+            let p = first.presentation() ?? first
+            var drawn = p.convert(p.bounds, to: root)
+            var opacity = 1.0
+            var layer: CALayer? = first
+            while let l = layer, l !== rootLayer {
+              let lp = l.presentation() ?? l
+              opacity *= Double(lp.opacity)
+              if let mask = l.mask {
+                let m = mask.presentation() ?? mask
+                drawn = drawn.intersection(lp.convert(m.frame, to: root))
+              }
+              layer = l.superlayer
+            }
+            if !drawn.isNull, drawn.width > 0.5, opacity > 0.05 {
+              frame.drawnIcons.append(drawn.minX...drawn.maxX)
+              drawnHere.append(String(format: "%.0f…%.0f", drawn.minX, drawn.maxX))
+            }
+          }
         }
         return frame
       }
 
       /// One open, close or focus change, read at every frame from the rest before to the rest after. `turnBack`: done
-      /// 50 ms in, while the cards move (the same toggle again).
+      /// 50 ms in, while the cards move (the same toggle again). Icons that hold still are read every 10 ms, finer than
+      /// the gap between the cards takes to pass one.
       @MainActor func film(_ name: String, pins: CutPins = .holdStill, turnBack: (() -> Void)? = nil, _ action: () -> Void) async throws {
         await ctx.sleep(0.6)
         let before = sample()
@@ -172,7 +205,7 @@ extension UISuites {
         let rect = NSRect(x: max(0, content.bounds.width - 820), y: content.bounds.height - barHeight,
                           width: min(820, content.bounds.width), height: barHeight)
         try await ctx.captureMotion(w, "topbar-page-cut/\(name)", appearance: "light",
-                                    frames: E2EMotionFrames.every(25, through: 450), rect: rect, keep: { ms, _ in
+                                    frames: E2EMotionFrames.every(pins == .holdStill ? 10 : 25, through: 450), rect: rect, keep: { ms, _ in
           frames[ms] = sample()
           if ms == 50, !turned, let turnBack {
             turned = true
@@ -182,12 +215,12 @@ extension UISuites {
         await ctx.sleep(0.8)
         let after = sample()
         func range(_ r: ClosedRange<CGFloat>?) -> String { r.map { String(format: "%.1f…%.1f", $0.lowerBound, $0.upperBound) } ?? "-" }
-        var lines = ["ms\tmain edge\tside edge\tmain row\tside row\textension title\t" + pinIDs.joined(separator: "\t")]
+        var lines = ["ms\tmain edge\tside edge\tmain row\tside row\textension title\t" + pinIDs.joined(separator: "\t") + "\tclusters"]
         for (ms, f) in frames.sorted(by: { $0.key < $1.key }) {
           let pins = pinIDs.map { f.pins[$0].map { String(format: "%.1f@%.2f", $0.x, $0.opacity) } ?? "-" }
           lines.append("\(ms)\t" + String(format: "%.1f", f.mainEdge) + "\t" + (f.sideEdge.map { String(format: "%.1f", $0) } ?? "-")
                        + "\t\(range(f.main))\(f.mainMasked ? " cut" : "")\t\(range(f.side))\(f.sideMasked ? " cut" : "")\t\(range(f.title))\t"
-                       + pins.joined(separator: "\t"))
+                       + pins.joined(separator: "\t") + "\t" + f.clusters.joined(separator: " | "))
         }
         let table = lines.joined(separator: "\n")
         ctx.log("\(name):\n\(table)")
@@ -268,6 +301,23 @@ extension UISuites {
             let now = f.pins[id]
             ctx.expect(now.map { abs($0.x - b.x) <= 1 && $0.opacity > 0.95 } ?? false, "\(name): \(id) holds still",
                        now.map { String(format: "%d ms: at %.1f (rest %.1f), opacity %.2f", ms, $0.x, b.x, $0.opacity) } ?? "\(ms) ms: not drawn")
+            // Whole on every frame: the gap between the cards passes over it (design rule M14), so each part of it is drawn
+            // by the row handing it off or the one taking it, never by neither.
+            let slot = b.x...(b.x + b.width)
+            let covered = f.drawnIcons.compactMap { r -> ClosedRange<CGFloat>? in
+              let lo = max(r.lowerBound, slot.lowerBound), hi = min(r.upperBound, slot.upperBound)
+              return hi > lo ? lo...hi : nil
+            }.sorted { $0.lowerBound < $1.lowerBound }
+            var reach = slot.lowerBound
+            var hole: CGFloat = 0
+            for r in covered {
+              if r.lowerBound > reach { hole += r.lowerBound - reach }
+              reach = max(reach, r.upperBound)
+            }
+            hole += max(0, slot.upperBound - reach)
+            ctx.expect(hole <= 1, "\(name): \(id) is whole as the gap passes over it",
+                       String(format: "%d ms: %.1f pt of %.1f not drawn (cards' edges %.1f, %@)", ms, hole, b.width, f.mainEdge,
+                              f.sideEdge.map { String(format: "%.1f", $0) } ?? "-"))
           }
         }
       }
