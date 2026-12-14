@@ -204,23 +204,19 @@ public final class Preferences {
     set {
       guard developerModeShown else { return }
       developerModeChoice = newValue
-      // Turned off: its speeds go back to Normal (`DeveloperSpeed`), so turning it on again starts there.
-      if !newValue {
-        if developerAnimationSpeedChoice != .normal { developerAnimationSpeedChoice = .normal }
-        if developerSlowMotionChoice != .normal { developerSlowMotionChoice = .normal }
-      }
+      // Turned off: its Speed goes back to Normal (`DeveloperSpeed`), so turning it on again starts there.
+      if !newValue, developerSpeedStored != 1 { developerSpeedStored = 1 }
     }
   }
   /// The switch as stored.
   private var developerModeChoice: Bool { didSet { defaults.set(developerModeChoice, forKey: Keys.developerMode) } }
   /// The switch shows: a Debug build or a dev bundle id, or an account with the server's `developer` flag
   /// (`DewFlag.developer`). The app sets it from the cached account at launch, then every check-in; not stored. Lost, its
-  /// speeds go back to Normal (as turning developer mode off does), so a flag given back doesn't bring old ones.
+  /// Speed goes back to Normal (as turning developer mode off does), so a flag given back doesn't bring old ones.
   public var developerModeShown: Bool {
     didSet {
       guard !developerModeShown else { return }
-      if developerAnimationSpeedChoice != .normal { developerAnimationSpeedChoice = .normal }
-      if developerSlowMotionChoice != .normal { developerSlowMotionChoice = .normal }
+      if developerSpeedStored != 1 { developerSpeedStored = 1 }
     }
   }
   /// `developerModeShown` when a `Preferences` is made (the app's own launches set it: `AppServices`). Off otherwise:
@@ -229,28 +225,55 @@ public final class Preferences {
   /// Developer mode when nothing is stored: on in Debug builds and dev ids (`DeveloperMode.isDevBuild`, set by the
   /// app's own launches), off otherwise.
   public static var developerModeDefault = false
-  /// Developer mode's Animation speed and Slow motion (`DeveloperSpeed`): this Mac's alone, never synced (not in
-  /// `LiveSyncRecords.preferencesRecord`). Normal while developer mode is off (turning it off stores Normal); only Normal
-  /// can be set then.
-  public var developerAnimationSpeed: DeveloperSpeed {
-    get { developerMode ? developerAnimationSpeedChoice : .normal }
-    set { if developerMode || newValue == .normal { developerAnimationSpeedChoice = newValue } }
+  /// Developer mode's Speed (`DeveloperSpeed`): this Mac's alone, never synced (not in
+  /// `LiveSyncRecords.preferencesRecord`). How much longer moves take, 2× faster (0.5) to 100× slower, a choice's or the
+  /// Developer menu's slider's. Normal (1) while developer mode is off (turning it off stores Normal), and only Normal is
+  /// taken then.
+  public var developerSpeedFactor: Double {
+    get { developerMode ? developerSpeedStored : 1 }
+    set {
+      let factor = min(max(newValue, DeveloperSpeed.factors.lowerBound), DeveloperSpeed.factors.upperBound)
+      if (developerMode || factor == 1), factor != developerSpeedStored { developerSpeedStored = factor }
+    }
   }
-  public var developerSlowMotion: DeveloperSpeed {
-    get { developerMode ? developerSlowMotionChoice : .normal }
-    set { if developerMode || newValue == .normal { developerSlowMotionChoice = newValue } }
+  /// Speed as a choice: the one its factor is exactly, nil between two (the slider's). Setting a choice sets the factor.
+  public var developerSpeed: DeveloperSpeed? {
+    get { DeveloperSpeed.matching(developerSpeedFactor) }
+    set { if let newValue { developerSpeedFactor = newValue.lengthFactor } }
   }
-  private var developerAnimationSpeedChoice: DeveloperSpeed {
-    didSet { defaults.set(developerAnimationSpeedChoice.rawValue, forKey: Keys.developerAnimationSpeed) }
+  /// "Slow the whole clock" (on by default): Speed slows Dew's windows and pages, not just Dew's own moves
+  /// (`DeveloperSpeed`). On while developer mode is off; only taken while it's on.
+  public var developerSlowsWholeClock: Bool {
+    get { developerMode ? developerSlowsWholeClockStored : true }
+    set { if developerMode, newValue != developerSlowsWholeClockStored { developerSlowsWholeClockStored = newValue } }
   }
-  private var developerSlowMotionChoice: DeveloperSpeed {
-    didSet { defaults.set(developerSlowMotionChoice.rawValue, forKey: Keys.developerSlowMotion) }
+  /// Dew's moves' length (`Motion.developerFactor`): Speed's factor while it slows only those, else 1.
+  public var developerMovesFactor: Double { developerSlowsWholeClock ? 1 : developerSpeedFactor }
+  /// The whole clock's rate (Dew's windows' layers, the pages' playback): 1 / Speed's factor while it slows the whole
+  /// clock, else 1.
+  public var developerClockRate: Double { developerSlowsWholeClock ? 1 / developerSpeedFactor : 1 }
+  /// Speed's factor as stored: the number.
+  private var developerSpeedStored: Double {
+    didSet { defaults.set(developerSpeedStored, forKey: Keys.developerSpeed) }
   }
-  public func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed {
-    control == .animationSpeed ? developerAnimationSpeed : developerSlowMotion
+  private var developerSlowsWholeClockStored: Bool {
+    didSet { defaults.set(developerSlowsWholeClockStored, forKey: Keys.developerSlowsWholeClock) }
   }
-  public func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed) {
-    if control == .animationSpeed { developerAnimationSpeed = speed } else { developerSlowMotion = speed }
+  /// Speed and "Slow the whole clock" as stored, else as the two settings before them left them (Animation speed, Slow
+  /// motion, each a choice's name: Slow motion's wins when both were set, and slows the whole clock), which then go.
+  private static func storedDeveloperSpeed(_ defaults: UserDefaults) -> (factor: Double, wholeClock: Bool) {
+    let wholeClock = defaults.object(forKey: Keys.developerSlowsWholeClock) as? Bool ?? true
+    if let stored = defaults.object(forKey: Keys.developerSpeed) as? Double {
+      return (DeveloperSpeed.factors.contains(stored) ? stored : 1, wholeClock)
+    }
+    let old = [Keys.oldDeveloperSlowMotion, Keys.oldDeveloperAnimationSpeed]
+    let factors = old.map { defaults.string(forKey: $0).flatMap(DeveloperSpeed.init(rawValue:))?.lengthFactor ?? 1 }
+    guard old.contains(where: { defaults.object(forKey: $0) != nil }) else { return (1, wholeClock) }
+    let carried: (factor: Double, wholeClock: Bool) = factors[0] != 1 || factors[1] == 1 ? (factors[0], true) : (factors[1], false)
+    defaults.set(carried.factor, forKey: Keys.developerSpeed)
+    defaults.set(carried.wholeClock, forKey: Keys.developerSlowsWholeClock)
+    for key in old { defaults.removeObject(forKey: key) }
+    return carried
   }
   /// "Third-party cookies" (Advanced). Off by default.
   public var allowThirdPartyCookies: Bool { didSet { defaults.set(allowThirdPartyCookies, forKey: Keys.allowThirdPartyCookies) } }
@@ -454,8 +477,7 @@ public final class Preferences {
     classicSidebarShown = Self.classicSidebarShownDefault
     developerModeChoice = defaults.object(forKey: Keys.developerMode) as? Bool ?? Self.developerModeDefault
     developerModeShown = Self.developerModeShownDefault
-    developerAnimationSpeedChoice = (defaults.string(forKey: Keys.developerAnimationSpeed)).flatMap(DeveloperSpeed.init(rawValue:)) ?? .normal
-    developerSlowMotionChoice = (defaults.string(forKey: Keys.developerSlowMotion)).flatMap(DeveloperSpeed.init(rawValue:)) ?? .normal
+    (developerSpeedStored, developerSlowsWholeClockStored) = Self.storedDeveloperSpeed(defaults)
     allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
     allowSignInPrompts = defaults.object(forKey: Keys.allowSignInPrompts) as? Bool ?? true
     highRefreshRate = Self.storedHighRefreshRate(defaults)
@@ -632,8 +654,11 @@ public final class Preferences {
     public static let downloadsFolder = "downloadsFolder"
     public static let classicSidebar = "classicSidebar"
     public static let developerMode = "developerMode"
-    public static let developerAnimationSpeed = "developerAnimationSpeed"
-    public static let developerSlowMotion = "developerSlowMotion"
+    public static let developerSpeed = "developerSpeed"
+    public static let developerSlowsWholeClock = "developerSlowsWholeClock"
+    /// Speed's two settings before it, carried over once (`storedDeveloperSpeed`).
+    static let oldDeveloperAnimationSpeed = "developerAnimationSpeed"
+    static let oldDeveloperSlowMotion = "developerSlowMotion"
     public static let allowThirdPartyCookies = "allowThirdPartyCookies"
     public static let allowSignInPrompts = "allowSignInPrompts"
     /// The old "High refresh rate (120 FPS)" switch's: true only for Always (`highRefreshRate`).

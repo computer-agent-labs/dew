@@ -3,14 +3,17 @@ import AppKit
 /// Menu-bar description the app renders into `NSApp.mainMenu`. Key equivalents come from the current
 /// mapping, so rebuilding after a remap (`ShortcutStore.revision`) keeps menus in sync.
 public struct MenuBarModel: Sendable, Equatable {
+  /// The Developer menu's Speed slider: its item's id and its control's name.
+  public static let speedSlider = "developer.speedSlider"
   public struct Item: Sendable, Equatable, Identifiable {
     public indirect enum Kind: Sendable, Equatable {
       /// Run a Dew command.
       case command(CommandID)
       /// A submenu of these items, under this item's title.
       case submenu([Item])
-      /// A line of text that does nothing (grayed), such as the Developer menu's note of its speeds.
-      case note
+      /// A control the app draws in the menu itself, by name (the Developer menu's Speed slider,
+      /// `MenuBarModel.speedSlider`).
+      case control(String)
       /// Standard AppKit action sent to the first responder (`undo:`, `copy:`, `performFindPanelAction:`…).
       case standardAction(String)
       /// Standard system item the app builds itself (About, Hide, Quit, text-editing groups…).
@@ -73,11 +76,11 @@ public extension MenuBarModel.Item {
   var takesTitleAndShortcut: Bool {
     switch kind {
     case .command, .standardAction: return true
-    case .system, .separator, .submenu, .note: return false
+    case .system, .separator, .submenu, .control: return false
     }
   }
 
-  /// The same place in the menu: same id, kind, pipeline flag and checkmark; a system item, a submenu or a note also the
+  /// The same place in the menu: same id, kind, pipeline flag and checkmark; a system item or a submenu also the
   /// same title and key (the app builds it from those, so a new title or key needs a new build).
   func sameSlot(as other: MenuBarModel.Item) -> Bool {
     guard id == other.id, kind == other.kind, handledByPipeline == other.handledByPipeline, isChecked == other.isChecked else { return false }
@@ -144,20 +147,13 @@ public extension CommandEnvironment {
     }
     // Developer mode's menu (`DeveloperMode`), before Window: only while it's on. Its first item's title follows the page
     // in front when the menu opens (`MenuBarBuilder.validateMenuItem`), not on every page switch.
-    // Animation speed and Slow motion (`DeveloperSpeed`): a submenu of speeds each, the one in use checked, and a note at
-    // the top while either isn't Normal. The menu is built again only when one changes (a person's choice).
-    let speeds: [MenuBarModel.Item] = DeveloperSpeed.Control.allCases.map { control in
-      let current = context.developerSpeed(control)
-      return MenuBarModel.Item(id: "developer.\(control.rawValue)", title: control.title, kind: .submenu(DeveloperSpeed.allCases.map { speed in
-        var item = commandItem(control.commandID(speed), speed.title)
-        item.isChecked = speed == current
-        return item
-      }))
-    }
-    let note = DeveloperSpeed.note(animationSpeed: context.developerSpeed(.animationSpeed), slowMotion: context.developerSpeed(.slowMotion))
-    let noteItems: [MenuBarModel.Item] = note.map { [MenuBarModel.Item(id: "developer.speedNote", title: $0, kind: .note), .separator("developer.sep0")] } ?? []
+    // Speed (`DeveloperSpeed`): its slider (which shows the speed itself, so the menu bar isn't built again as it's
+    // dragged) and "Slow the whole clock" under it, checked while on.
+    var wholeClock = commandItem(DeveloperSpeed.wholeClockCommandID, "Slow the whole clock")
+    wholeClock.isChecked = context.developerSlowsWholeClock
+    let speeds: [MenuBarModel.Item] = [MenuBarModel.Item(id: MenuBarModel.speedSlider, title: "Speed", kind: .control(MenuBarModel.speedSlider)), wholeClock]
     let developer: [MenuBarModel.Menu] = !context.developerMode ? [] : [
-      .init(title: "Developer", items: noteItems + [
+      .init(title: "Developer", items: [
         commandItem(.developerRunWithoutDew, DeveloperAction.runWithoutDew.title(runsWithoutDew: false)),
         .separator("developer.sep1"),
         commandItem(.developerExtensions, DeveloperAction.extensions.title(runsWithoutDew: false)),

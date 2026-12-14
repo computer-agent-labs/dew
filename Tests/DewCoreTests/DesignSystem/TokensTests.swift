@@ -119,8 +119,36 @@ final class MotionTests: XCTestCase {
     }
   }
 
-  /// Developer mode's Animation speed multiplies the app's length, Reduce Motion or not, keeps loops' periods, and
-  /// changes nothing at Normal; it follows the preference, which reads Normal once developer mode is off.
+  /// Speed's slider: a log scale from 2× faster to 100× slower, a choice's factor exactly near one, tenths under 10×,
+  /// whole numbers above, tenths of how many times faster under Normal; and how a factor reads in the menu.
+  func testSpeedSliderScaleAndTitles() {
+    XCTAssertEqual(DeveloperSpeed.sliderPosition(lengthFactor: 0.5), 0)
+    XCTAssertEqual(DeveloperSpeed.sliderPosition(lengthFactor: 100), 1)
+    XCTAssertEqual(DeveloperSpeed.sliderPosition(lengthFactor: 0.1), 0, "past the ends: the ends")
+    for choice in DeveloperSpeed.allCases {
+      XCTAssertEqual(DeveloperSpeed.lengthFactor(sliderPosition: DeveloperSpeed.sliderPosition(lengthFactor: choice.lengthFactor)),
+                     choice.lengthFactor, "\(choice.title) round trips")
+    }
+    XCTAssertEqual(DeveloperSpeed.lengthFactor(sliderPosition: DeveloperSpeed.sliderPosition(lengthFactor: 9.75)), 10, "near a choice: the choice")
+    XCTAssertEqual(DeveloperSpeed.lengthFactor(sliderPosition: DeveloperSpeed.sliderPosition(lengthFactor: 1.02)), 1, "near Normal: Normal")
+    XCTAssertEqual(DeveloperSpeed.lengthFactor(sliderPosition: 0.812), 37)
+    XCTAssertEqual(DeveloperSpeed.lengthFactor(sliderPosition: 0.3038), 2.5)
+    XCTAssertEqual(DeveloperSpeed.lengthFactor(sliderPosition: 0.0673), 1 / 1.4, accuracy: 1e-12)
+    for p in stride(from: 0.0, through: 1, by: 0.01) {
+      let f = DeveloperSpeed.lengthFactor(sliderPosition: p)
+      XCTAssertTrue(DeveloperSpeed.factors.contains(f), "\(p): \(f) on the slider's scale")
+    }
+    XCTAssertEqual(DeveloperSpeed.title(lengthFactor: 37), "37× slower")
+    XCTAssertEqual(DeveloperSpeed.title(lengthFactor: 2.5), "2.5× slower")
+    XCTAssertEqual(DeveloperSpeed.title(lengthFactor: 1 / 1.4), "1.4× faster")
+    XCTAssertEqual(DeveloperSpeed.sliderLabel(lengthFactor: 37), "37×")
+    XCTAssertEqual(DeveloperSpeed.sliderLabel(lengthFactor: 0.5), "2× faster")
+    XCTAssertEqual(DeveloperSpeed.sliderLabel(lengthFactor: 1), "Normal")
+  }
+
+  /// Developer mode's Speed, slowing Dew's moves, multiplies the app's length, Reduce Motion or not, keeps loops' periods,
+  /// and changes nothing at Normal; it follows the preference (none of it while it slows the whole clock), which reads
+  /// Normal once developer mode is off.
   func testDeveloperAnimationSpeedMultipliesTheAppsLength() {
     withMotion {
       Motion.developerFactor = DeveloperSpeed.fourTimesSlower.lengthFactor
@@ -139,11 +167,14 @@ final class MotionTests: XCTestCase {
       let prefs = Preferences(defaults: defaults)
       prefs.developerModeShown = true
       prefs.developerMode = true
-      prefs.developerAnimationSpeed = .tenTimesSlower
-      prefs.developerSlowMotion = .fourTimesSlower
+      prefs.developerSpeed = .fourTimesSlower
+      DeveloperSpeed.applyMotionFactors(prefs)
+      XCTAssertEqual(Motion.developerFactor, 1, "the whole clock takes nothing from Motion: the window's clock slows the moves")
+      prefs.developerSlowsWholeClock = false
+      prefs.developerSpeed = .tenTimesSlower
       DeveloperSpeed.applyMotionFactors(prefs)
       XCTAssertEqual(Motion.developerFactor, 10)
-      XCTAssertEqual(Motion.duration(0.2), 1.5, accuracy: 1e-12, "Slow motion takes nothing from Motion: 0.2 × 0.75 × 10")
+      XCTAssertEqual(Motion.duration(0.2), 1.5, accuracy: 1e-12, "Dew's moves: 0.2 × 0.75 × 10")
       prefs.developerMode = false
       DeveloperSpeed.applyMotionFactors(prefs)
       XCTAssertEqual(Motion.developerFactor, 1, "developer mode off: Normal")

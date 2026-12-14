@@ -7,7 +7,7 @@ import DewCore
 /// their new titles and key equivalents in place; the whole tree is built again only when the items themselves change
 /// (`MenuBarModel.canPatch`). `DEW_MENU_REBUILD_ALWAYS=1` builds it again on every change, as before.
 @MainActor
-final class MenuBarBuilder: NSObject, NSMenuItemValidation {
+final class MenuBarBuilder: NSObject, NSMenuItemValidation, NSMenuDelegate {
   let env: CommandEnvironment
   /// Target for the app's own items (Find, Import).
   weak var appTarget: AppDelegate?
@@ -19,6 +19,8 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
   private var systemKeys: [String: Shortcut] = [:]
 
   static let rebuildAlways = ProcessInfo.processInfo.environment["DEW_MENU_REBUILD_ALWAYS"] == "1"
+  /// The Developer menu's Speed slider: brought up to date as the menu opens.
+  private weak var speedSlider: SpeedMenuSlider?
 
   init(env: CommandEnvironment, appTarget: AppDelegate) {
     self.env = env
@@ -39,10 +41,9 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       _ = env.settings.settings.shortcutPreference
       _ = env.settings.settings.enableSingleKeyShortcuts
       // Developer mode's menu comes and goes with its switch (its titles are read when it opens: `validateMenuItem`), and
-      // shows its speeds (a person's choice, `DeveloperSpeed`).
+      // shows Speed's checkbox (a person's choice, `DeveloperSpeed`; the slider shows the speed itself, `SpeedMenuSlider`).
       _ = env.context.developerMode
-      _ = env.context.developerSpeed(.animationSpeed)
-      _ = env.context.developerSpeed(.slowMotion)
+      _ = env.context.developerSlowsWholeClock
     } onChange: { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
@@ -83,6 +84,7 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
     for menu in model.menus {
       let item = NSMenuItem()
       let submenu = NSMenu(title: menu.title)
+      if menu.title == "Developer" { submenu.delegate = self }
       for entry in menu.items { add(entry, to: submenu) }
       if menu.title == "Dew", hasWhatsNew {
         // The notes of recent updates (published builds only).
@@ -133,10 +135,20 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       for child in entries { add(child, to: submenu) }
       item.submenu = submenu
       menu.addItem(item)
-    case .note:
-      // No action: the menu grays it (`autoenablesItems`).
-      menu.addItem(NSMenuItem(title: entry.title, action: nil, keyEquivalent: ""))
+    case .control(let name):
+      guard name == MenuBarModel.speedSlider else { return }
+      let item = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
+      let slider = SpeedMenuSlider(context: env.context)
+      item.view = slider
+      speedSlider = slider
+      menu.addItem(item)
     }
+  }
+
+  /// The Developer menu opens: its slider shows the speed now (set from the command bar too), its title lined up with
+  /// the items' (`SpeedMenuSlider.sync`).
+  func menuWillOpen(_ menu: NSMenu) {
+    speedSlider?.sync(stateColumn: menu.items.contains { $0.state != .off })
   }
 
   /// Command items follow their command-bar row's state (no page → Zoom In / Out / Actual Size and Print grayed). Undo

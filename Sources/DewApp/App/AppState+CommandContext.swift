@@ -898,10 +898,16 @@ extension AppState: CommandContext {
   }
   var activePageIsChromium: Bool { developerPage?.pageEngine == .chromium }
   func performDeveloperAction(_ action: DeveloperAction) { services.developer.perform(action, in: self) }
-  func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed { preferences.developerSpeed(control) }
-  func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed) {
-    guard preferences.developerSpeed(control) != speed else { return }
-    preferences.setDeveloperSpeed(control, speed)
+  var developerSpeedFactor: Double { preferences.developerSpeedFactor }
+  func setDeveloperSpeedFactor(_ factor: Double) {
+    guard preferences.developerSpeedFactor != factor else { return }
+    preferences.developerSpeedFactor = factor
+    services.developer.speedsChanged()
+  }
+  var developerSlowsWholeClock: Bool { preferences.developerSlowsWholeClock }
+  func setDeveloperSlowsWholeClock(_ on: Bool) {
+    guard preferences.developerSlowsWholeClock != on else { return }
+    preferences.developerSlowsWholeClock = on
     services.developer.speedsChanged()
   }
 

@@ -310,8 +310,13 @@ public protocol CommandContext: AnyObject {
   var activePageRunsWithoutDew: Bool { get }
   var activePageIsChromium: Bool { get }
   func performDeveloperAction(_ action: DeveloperAction)
-  func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed
-  func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed)
+  /// Developer mode's Speed (`Preferences.developerSpeedFactor`), and setting it (a choice, or the Developer menu's
+  /// slider).
+  var developerSpeedFactor: Double { get }
+  func setDeveloperSpeedFactor(_ factor: Double)
+  /// Speed slows the whole clock (`Preferences.developerSlowsWholeClock`), and setting it (its checkbox).
+  var developerSlowsWholeClock: Bool { get }
+  func setDeveloperSlowsWholeClock(_ on: Bool)
   var notificationSetting: WebNotificationSetting { get set }
   /// Where the sidebar sits in every window (`SidebarPlacement`; app-wide, this Mac's only).
   var sidebarPlacement: SidebarPlacement { get set }
@@ -658,9 +663,21 @@ public extension CommandContext {
   /// The page the tools act on is a Chromium page (the tools that read the engine need one).
   var activePageIsChromium: Bool { false }
   func performDeveloperAction(_ action: DeveloperAction) {}
-  /// Developer mode's Animation speed and Slow motion (`DeveloperSpeed`), Normal elsewhere.
-  func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed { .normal }
-  func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed) {}
+  /// Developer mode's Speed (`DeveloperSpeed`), Normal and slowing the whole clock elsewhere.
+  var developerSpeedFactor: Double { 1 }
+  func setDeveloperSpeedFactor(_ factor: Double) {}
+  var developerSlowsWholeClock: Bool { true }
+  func setDeveloperSlowsWholeClock(_ on: Bool) {}
+}
+
+public extension CommandContext {
+  /// Speed as a choice: the one its factor is exactly, nil between two (the slider's).
+  var developerSpeed: DeveloperSpeed? { DeveloperSpeed.matching(developerSpeedFactor) }
+  /// Speed at `speed`, slowing the whole clock or only Dew's moves (a spec's setup, a self-test's).
+  func setDeveloperSpeed(_ speed: DeveloperSpeed, wholeClock: Bool = true) {
+    setDeveloperSlowsWholeClock(wholeClock)
+    setDeveloperSpeedFactor(speed.lengthFactor)
+  }
 }
 
 public extension CommandContext {

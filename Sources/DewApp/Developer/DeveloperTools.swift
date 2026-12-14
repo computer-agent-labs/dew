@@ -8,7 +8,7 @@ import DewCore
 /// Being on costs nothing until a tool is used: nothing listens, records or watches. Each tool reads what it shows when
 /// it's used: the extension report when its window opens (`DeveloperExtensionReport`), the page report when it's copied
 /// (`DeveloperFingerprint`, `DeveloperConsole`). Only a page run without Dew is followed, and only while one is
-/// (`DeveloperNoDewNotice`). Nothing of a private page is read. Animation speed and Slow motion (`DeveloperSpeed`) are
+/// (`DeveloperNoDewNotice`). Nothing of a private page is read. Speed (`DeveloperSpeed`) is
 /// applied only while not Normal (`speedsChanged`).
 @MainActor
 final class DeveloperTools {
@@ -32,7 +32,7 @@ final class DeveloperTools {
     let on = services.preferences.developerMode
     guard on != isOn else { return }
     isOn = on
-    // Off: its speeds read Normal (`Preferences.developerMode` stored Normal) and are undone.
+    // Off: its Speed reads Normal (`Preferences.developerMode` stored Normal) and are undone.
     speedsChanged()
     if !on {
       endNotices()
@@ -62,12 +62,12 @@ final class DeveloperTools {
 
   // MARK: Speeds
 
-  /// Animation speed and Slow motion as the preferences read now (Normal while developer mode is off). Normal sets,
-  /// watches and opens nothing; a speed is applied to what there is and, for Slow motion, to the windows and pages that
-  /// come while it's set.
+  /// Speed as the preferences read now (Normal while developer mode is off): Dew's moves, or the whole clock. Normal sets,
+  /// watches and opens nothing; a speed is applied to what there is and, for the whole clock, to the windows and pages
+  /// that come while it's set.
   func speedsChanged() {
     DeveloperSpeed.applyMotionFactors(services.preferences)
-    let rate = services.preferences.developerSlowMotion.rate
+    let rate = services.preferences.developerClockRate
     guard rate != slowMotion.rate || rate != clock.rate else { return }
     clock.setRate(rate, windows: slowableWindows())
     slowMotion.setRate(rate)

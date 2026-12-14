@@ -338,25 +338,77 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(Preferences(defaults: defaults).developerMode, "turned off stays off")
     XCTAssertFalse(LiveSyncRecords.syncedSwitches.contains(.developerMode))
 
-    // Its speeds: this Mac's, kept while it's on; turned off, Normal, and Normal again when it's back on.
+    // Its Speed: this Mac's, kept while it's on; turned off, Normal, and Normal again when it's back on.
     let on = Preferences(defaults: defaults)
     on.developerMode = true
-    on.setDeveloperSpeed(.slowMotion, .fourTimesSlower)
-    on.developerAnimationSpeed = .twiceSlower
-    XCTAssertEqual(Preferences(defaults: defaults).developerSlowMotion, .fourTimesSlower, "kept on this Mac")
-    XCTAssertNil(LiveSyncRecords.preferencesRecord(on)[Preferences.Keys.developerSlowMotion], "never synced")
+    on.developerSpeed = .fourTimesSlower
+    XCTAssertEqual(Preferences(defaults: defaults).developerSpeed, .fourTimesSlower, "kept on this Mac")
+    XCTAssertEqual(defaults.object(forKey: Preferences.Keys.developerSpeed) as? Double, 4, "stored as the number")
+    XCTAssertNil(LiveSyncRecords.preferencesRecord(on)[Preferences.Keys.developerSpeed], "never synced")
+    // A factor: the Developer menu's slider sets one between two choices, kept as it is.
+    on.developerSpeedFactor = 37
+    XCTAssertNil(on.developerSpeed, "between two choices")
+    XCTAssertEqual(Preferences(defaults: defaults).developerSpeedFactor, 37, "kept on this Mac")
+    defaults.set(900.0, forKey: Preferences.Keys.developerSpeed)
+    XCTAssertEqual(Preferences(defaults: defaults).developerSpeedFactor, 1, "a stored factor out of range: Normal")
+    on.developerSpeedFactor = 500
+    XCTAssertEqual(on.developerSpeedFactor, 100, "100× slower at most")
+    on.developerSpeedFactor = 0.1
+    XCTAssertEqual(on.developerSpeedFactor, 0.5, "2× faster at most")
+    // "Slow the whole clock": on by default; off, the factor is Dew's moves' and the clock runs as ever.
+    on.developerSpeed = .fourTimesSlower
+    XCTAssertTrue(on.developerSlowsWholeClock)
+    XCTAssertEqual(on.developerClockRate, 0.25)
+    XCTAssertEqual(on.developerMovesFactor, 1)
+    on.developerSlowsWholeClock = false
+    XCTAssertFalse(Preferences(defaults: defaults).developerSlowsWholeClock, "kept on this Mac")
+    XCTAssertNil(LiveSyncRecords.preferencesRecord(on)[Preferences.Keys.developerSlowsWholeClock], "never synced")
+    XCTAssertEqual(on.developerClockRate, 1)
+    XCTAssertEqual(on.developerMovesFactor, 4)
+    on.developerSlowsWholeClock = true
     on.developerMode = false
-    XCTAssertEqual(on.developerSlowMotion, .normal)
-    on.developerSlowMotion = .tenTimesSlower
+    XCTAssertEqual(on.developerSpeed, .normal)
+    XCTAssertEqual(on.developerClockRate, 1)
+    on.developerSpeed = .tenTimesSlower
+    on.developerSlowsWholeClock = false
     on.developerMode = true
-    XCTAssertEqual(on.developerSlowMotion, .normal, "off: a speed other than Normal isn't taken")
-    XCTAssertEqual(on.developerAnimationSpeed, .normal, "back on: Normal")
+    XCTAssertEqual(on.developerSpeed, .normal, "off: a speed other than Normal isn't taken")
+    XCTAssertTrue(on.developerSlowsWholeClock, "off: the checkbox isn't taken")
     // The account losing the `developer` flag does the same: given back, it starts at Normal.
-    on.developerSlowMotion = .twiceSlower
+    on.developerSpeed = .twiceSlower
     on.developerModeShown = false
     on.developerModeShown = true
-    XCTAssertEqual(on.developerSlowMotion, .normal, "the flag lost and given back: Normal")
-    XCTAssertEqual(Preferences(defaults: defaults).developerSlowMotion, .normal, "stored Normal")
+    XCTAssertEqual(on.developerSpeed, .normal, "the flag lost and given back: Normal")
+    XCTAssertEqual(Preferences(defaults: defaults).developerSpeed, .normal, "stored Normal")
+  }
+
+  /// Speed replaced Animation speed and Slow motion: what they stored carries over once (Slow motion's wins when both
+  /// are set, and slows the whole clock; Animation speed's alone slows Dew's moves), and they go.
+  func testDeveloperSpeedCarriesTheOldSettingsOver() {
+    let rows: [(animation: String?, slowMotion: String?, factor: Double, wholeClock: Bool)] = [
+      (nil, nil, 1, true),
+      ("4x-slower", nil, 4, false),
+      (nil, "10x-slower", 10, true),
+      ("2x-faster", "4x-slower", 4, true),
+      ("10x-slower", "normal", 10, false),
+      ("normal", "normal", 1, true),
+    ]
+    for row in rows {
+      let defaults = UserDefaults(suiteName: "PreferencesParityTests.developerSpeed")!
+      defaults.removePersistentDomain(forName: "PreferencesParityTests.developerSpeed")
+      defaults.set(true, forKey: Preferences.Keys.developerMode)
+      if let a = row.animation { defaults.set(a, forKey: Preferences.Keys.oldDeveloperAnimationSpeed) }
+      if let m = row.slowMotion { defaults.set(m, forKey: Preferences.Keys.oldDeveloperSlowMotion) }
+      Preferences.developerModeShownDefault = true
+      defer { Preferences.developerModeShownDefault = false }
+      let prefs = Preferences(defaults: defaults)
+      let label = "\(row.animation ?? "none") + \(row.slowMotion ?? "none")"
+      XCTAssertEqual(prefs.developerSpeedFactor, row.factor, label)
+      XCTAssertEqual(prefs.developerSlowsWholeClock, row.wholeClock, label)
+      XCTAssertNil(defaults.object(forKey: Preferences.Keys.oldDeveloperAnimationSpeed), "\(label): the old settings go")
+      XCTAssertNil(defaults.object(forKey: Preferences.Keys.oldDeveloperSlowMotion), label)
+      XCTAssertEqual(Preferences(defaults: defaults).developerSpeedFactor, row.factor, "\(label): read back from the new one")
+    }
   }
 
   func testDevBundleIDs() {

@@ -117,8 +117,8 @@ public enum Metrics {
 /// it, deliberately: the intro always plays as designed. With "Allow Animations" off, or Reduce Motion
 /// on, every animation keeps its designed length (`effectiveFactor`), so what animates then, and how, is as before: the
 /// policy's animations are instant with animations off, and the few that animate anyway (`Motion.scaled`, AppKit's)
-/// play as designed. Developer mode's Animation speed multiplies on top (`developerFactor`, `DeveloperSpeed`), whatever
-/// the above: 1 (Normal) unless a developer set it.
+/// play as designed. Developer mode's Speed, while it slows only Dew's moves, multiplies on top (`developerFactor`,
+/// `DeveloperSpeed`), whatever the above: 1 (Normal) unless a developer set it.
 public enum Motion {
   /// The share of each animation's designed length it plays in, Reduce Motion aside (`effectiveFactor`). Only tests
   /// change it (to compare with 1).
@@ -133,8 +133,8 @@ public enum Motion {
   /// Whether "Allow Animations" is on (`AnimationPolicy.app` keeps it).
   public nonisolated(unsafe) static var animationsAllowed = true
 
-  /// Developer mode's Animation speed (`DeveloperSpeed.lengthFactor`): every move's length × this, on top of the app's.
-  /// 1 (Normal) unless a developer chose a speed; the app sets it from the preference.
+  /// Developer mode's Speed while it slows only Dew's moves (`Preferences.developerMovesFactor`): every move's length ×
+  /// this, on top of the app's. 1 (Normal) unless a developer chose a speed; the app sets it from the preference.
   public nonisolated(unsafe) static var developerFactor: Double = 1
 
   /// The app's own factor: `factor`, or 1 with Reduce Motion on or "Allow Animations" off (as designed: as before).

@@ -26,7 +26,7 @@ final class MenuBarPatchTests: XCTestCase {
         switch entry.kind {
         case .separator:
           sub.addItem(.separator())
-        case .system, .submenu, .note:
+        case .system, .submenu, .control:
           sub.addItem(withTitle: entry.title, action: nil, keyEquivalent: "")
         case .command(let id):
           let item = NSMenuItem(title: entry.title, action: Self.commandAction, keyEquivalent: "")

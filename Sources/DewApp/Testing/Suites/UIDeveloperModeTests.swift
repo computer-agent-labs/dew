@@ -65,7 +65,7 @@ extension UISuites {
         env.modals.dismiss()
         try await ctx.waitUntil("the Developer menu", timeout: 3) { developerMenu() != nil }
         ctx.expectEqual(developerMenu()?.items.filter { !$0.isSeparatorItem }.map(\.title),
-                        ["Run this page without Dew", "Extension diagnostics", "Copy page report", "Animation speed", "Slow motion"],
+                        ["Run this page without Dew", "Extension diagnostics", "Copy page report", "Speed", "Slow the whole clock"],
                         "the menu's items")
       }
 
@@ -199,11 +199,8 @@ extension UISuites {
         await d.e2eCloseTab(id: printTabID)
       }
 
-      try await ctx.step("Animation speed and Slow motion: applied while set, noted in the menu, Normal when developer mode goes off") {
-        ctx.onCleanup {
-          app.setDeveloperSpeed(.animationSpeed, .normal)
-          app.setDeveloperSpeed(.slowMotion, .normal)
-        }
+      try await ctx.step("Speed: Dew's moves or the whole clock, applied while set, shown in the menu, Normal when developer mode goes off") {
+        ctx.onCleanup { app.setDeveloperSpeed(.normal) }
         let page = try ctx.unwrap(app.services.runtime.browser(for: tab), "the page's browser")
         /// The sidebar hiding, at the speed set now: how long its own edge moves, as shown each turn
         /// (`RootAnimationScope.shown`: its layers' presentation, its slide included), so neither a toast leaving nor the
@@ -218,8 +215,8 @@ extension UISuites {
           await ctx.sleep(0.2)
           let t0 = ProcessInfo.processInfo.systemUptime
           env.run(.toggleLeftPanel)
-          // Long enough for the move at the speeds set now (Slow motion's too).
-          let wait = Motion.duration(1.2) * prefs.developerSlowMotion.lengthFactor
+          // Long enough for the move at the speed set now (the whole clock's too).
+          let wait = Motion.duration(1.2) * max(1, prefs.developerSpeedFactor)
           var edges: [(time: TimeInterval, x: CGFloat)] = []
           while ProcessInfo.processInfo.systemUptime - t0 < wait {
             if let x = edge() { edges.append((ProcessInfo.processInfo.systemUptime - t0, x)) }
@@ -241,41 +238,76 @@ extension UISuites {
         }
 
         let normal = try await hideSidebar("sidebar-normal")
-        env.run(DeveloperSpeed.Control.animationSpeed.commandID(.fourTimesSlower))
+        // Dew's moves only ("Slow the whole clock" off, its command flips it): `Motion` 4× longer, the window's clock as ever.
+        env.run(DeveloperSpeed.wholeClockCommandID)
+        ctx.expect(!prefs.developerSlowsWholeClock, "the checkbox off")
+        env.run(DeveloperSpeed.fourTimesSlower.commandID)
         ctx.expectEqual(Motion.developerFactor, 4, "Dew's moves 4× longer")
-        try await ctx.waitUntil("the menu's note", timeout: 3) { developerMenu()?.items.first?.title == "Animations 4× slower" }
+        ctx.expectEqual(DeveloperWindowClock.rootLayer(of: w)?.speed, 1, "the window's clock as ever")
+        try await ctx.waitUntil("the checkbox unchecked in the menu", timeout: 3) {
+          developerMenu()?.items.first { $0.title == "Slow the whole clock" }?.state == .off
+        }
         let slower = try await hideSidebar("sidebar-4x-slower")
-        ctx.log("the sidebar hid in \(Int(normal * 1000)) ms at Normal, \(Int(slower * 1000)) ms at 4× slower")
+        ctx.log("the sidebar hid in \(Int(normal * 1000)) ms at Normal, \(Int(slower * 1000)) ms at 4× slower (Dew's moves)")
         if normal > 0 { ctx.expect(slower > normal * 2.5, "4× slower: the sidebar's move plays longer", "\(normal) s → \(slower) s") }
 
-        // Slow motion alone (Animation speed back at Normal): the same move about 4× longer. The sidebar's move is Core
-        // Animation, slowed by the window's clock, once (not also through `Motion`, which would be about 16×).
-        env.run(DeveloperSpeed.Control.animationSpeed.commandID(.normal))
-        env.run(DeveloperSpeed.Control.slowMotion.commandID(.fourTimesSlower))
+        // The whole clock (checked again): the same move about 4× longer. The sidebar's move is Core Animation, slowed by
+        // the window's clock, once (not also through `Motion`, which would be about 16×).
+        env.run(DeveloperSpeed.wholeClockCommandID)
+        ctx.expect(prefs.developerSlowsWholeClock, "the checkbox on")
+        ctx.expectEqual(Motion.developerFactor, 1, "Dew's moves as designed: the window's clock slows them")
         ctx.expectEqual(DeveloperWindowClock.rootLayer(of: w)?.speed, 0.25, "the window's clock 4× slower")
-        let slowMotion = try await hideSidebar("sidebar-slow-motion-4x")
-        ctx.log("the sidebar hid in \(Int(slowMotion * 1000)) ms with Slow motion 4× slower")
-        if normal > 0 {
-          ctx.expect(slowMotion > normal * 2.5 && slowMotion < normal * 10, "Slow motion 4× slower: the sidebar's move plays about 4× longer, once",
-                     "\(normal) s → \(slowMotion) s")
+        try await ctx.waitUntil("the checkbox checked in the menu", timeout: 3) {
+          developerMenu()?.items.first { $0.title == "Slow the whole clock" }?.state == .on
         }
-        env.run(DeveloperSpeed.Control.animationSpeed.commandID(.fourTimesSlower))
-
-        env.run(DeveloperSpeed.Control.slowMotion.commandID(.fourTimesSlower))
-        ctx.expectEqual(DeveloperWindowClock.rootLayer(of: w)?.speed, 0.25, "the window's clock")
+        let wholeClock = try await hideSidebar("sidebar-whole-clock-4x")
+        ctx.log("the sidebar hid in \(Int(wholeClock * 1000)) ms with the whole clock 4× slower")
+        if normal > 0 {
+          ctx.expect(wholeClock > normal * 2.5 && wholeClock < normal * 10, "the whole clock 4× slower: the sidebar's move plays about 4× longer, once",
+                     "\(normal) s → \(wholeClock) s")
+        }
         // A second slowed: the window's clock is behind the media clock, and a delayed move waits on the window's.
         await ctx.sleep(1)
         UISuites.expectDelayedMoveOnLayerClock(ctx, in: w)
         try await ctx.waitUntil("the page slowed", timeout: 5) { app.services.developer.slowMotion.count >= 1 }
-        try await ctx.waitUntil("both in the note", timeout: 3) {
-          developerMenu()?.items.first?.title == "Animations 4× slower · Slow motion 4× slower"
+        ctx.expectEqual(app.services.developer.slowMotion.rate, 0.25, "the page's playback 4× slower")
+
+        // The Developer menu's slider (2× faster to 100× slower): a factor between two choices, here 37×, the window's
+        // clock with it as it's set, the setting beside the slider.
+        let sliderItem = try ctx.unwrap(developerMenu()?.items.first { $0.view is SpeedMenuSlider }, "Speed's slider in the Developer menu")
+        let slider = try ctx.unwrap(sliderItem.view?.subviews.compactMap { $0 as? NSSlider }.first, "its slider")
+        @MainActor func shown() -> String? { sliderItem.view?.subviews.compactMap { $0 as? NSTextField }.last?.stringValue }
+        @MainActor func slide(to factor: Double) {
+          slider.doubleValue = DeveloperSpeed.sliderPosition(lengthFactor: factor)
+          _ = slider.sendAction(slider.action, to: slider.target)
         }
-        // The menu bar's own menu: each speed's submenu holds its five speeds, the one in use checked.
-        for control in DeveloperSpeed.Control.allCases {
-          let submenu = developerMenu()?.items.first { $0.title == control.title }?.submenu
-          ctx.expectEqual(submenu?.items.map(\.title), DeveloperSpeed.allCases.map(\.title), "\(control.title)'s submenu in the menu bar")
-          ctx.expectEqual(submenu?.items.filter { $0.state == .on }.map(\.title), ["4× slower"], "\(control.title): the speed in use checked")
-        }
+        slide(to: 37)
+        ctx.expectEqual(prefs.developerSpeedFactor, 37, "the slider's factor")
+        ctx.expectEqual(DeveloperWindowClock.rootLayer(of: w)?.speed, Float(1.0 / 37), "the window's clock 37× slower")
+        ctx.expectEqual(shown(), "37×", "the setting beside the slider")
+
+        // Its left end, 2× faster, the whole clock: the window's clock and the page's playback at twice the rate, and the
+        // sidebar's move about half as long.
+        slide(to: 0.5)
+        ctx.expectEqual(prefs.developerSpeed, .twiceFaster, "the slider's left end")
+        ctx.expectEqual(DeveloperWindowClock.rootLayer(of: w)?.speed, 2, "the window's clock 2× faster")
+        ctx.expectEqual(app.services.developer.slowMotion.rate, 2, "the page's playback 2× faster")
+        ctx.expect(app.services.developer.slowMotion.count >= 1, "the page still at the clock's rate")
+        ctx.expectEqual(shown(), "2× faster", "the setting beside the slider")
+        let faster = try await hideSidebar("sidebar-whole-clock-2x-faster")
+        ctx.log("the sidebar hid in \(Int(faster * 1000)) ms with the whole clock 2× faster")
+        if normal > 0 { ctx.expect(faster > 0 && faster < normal * 0.75, "2× faster: the sidebar's move plays shorter", "\(normal) s → \(faster) s") }
+
+        // The menu bar's own menu: the slider at a factor set from the command bar once the menu opens, the checkbox
+        // checked, no speed submenus and no note.
+        env.run(DeveloperSpeed.fourTimesSlower.commandID)
+        ctx.expectEqual(developerMenu()?.items.first { $0.title == "Slow the whole clock" }?.state, .on, "the checkbox checked")
+        ctx.expect(developerMenu()?.items.contains { $0.submenu != nil } == false, "no speed submenus")
+        ctx.expectEqual(developerMenu()?.items.first?.title, "Run this page without Dew", "no note over the tools")
+        let menuSlider = try ctx.unwrap(developerMenu()?.items.compactMap { $0.view as? SpeedMenuSlider }.first, "the slider")
+        menuSlider.sync(stateColumn: true)
+        ctx.expectEqual(menuSlider.subviews.compactMap { $0 as? NSSlider }.first?.doubleValue ?? -1,
+                        DeveloperSpeed.sliderPosition(lengthFactor: 4), "the slider at 4×")
         _ = page
         // Developer mode off: both Normal, the window's clock and the page's back, nothing kept for next time.
         app.setBoolPreference(.developerMode, false)
@@ -284,8 +316,7 @@ extension UISuites {
         ctx.expectEqual(DeveloperWindowClock.rootLayer(of: w)?.speed, 1, "the window's clock")
         ctx.expect(app.services.runtime.onBrowserAttached == nil, "nothing watches new pages")
         app.setBoolPreference(.developerMode, true)
-        ctx.expectEqual(prefs.developerSlowMotion, .normal, "back on: Normal")
-        try await ctx.waitUntil("no note at Normal", timeout: 3) { developerMenu()?.items.first?.title == "Run this page without Dew" }
+        ctx.expectEqual(prefs.developerSpeed, .normal, "back on: Normal")
       }
       try await ctx.step("a private page: the page report doesn't read it") {
         let ws = app.actions.createPrivateWorkspace()
@@ -315,24 +346,20 @@ extension UISuites {
       }
       prefs.developerModeShown = true
       app.setBoolPreference(.developerMode, true)
-      // Its speeds set, so the note shows over the tools and the two submenus.
-      ctx.onCleanup {
-        app.setDeveloperSpeed(.animationSpeed, .normal)
-        app.setDeveloperSpeed(.slowMotion, .normal)
-      }
-      app.setDeveloperSpeed(.animationSpeed, .fourTimesSlower)
-      app.setDeveloperSpeed(.slowMotion, .twiceSlower)
-      try await ctx.waitUntil("the Developer menu", timeout: 3) {
-        NSApp.mainMenu?.items.first { $0.submenu?.title == "Developer" }?.submenu?.items.first?.title == "Animations 4× slower · Slow motion 2× slower"
-      }
-      let menu = try ctx.unwrap(NSApp.mainMenu?.items.first { $0.submenu?.title == "Developer" }?.submenu, "Developer menu")
-      for scheme in [ColorSchemeSetting.light, .dark] {
-        NSApp.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
-        await ctx.sleep(0.5)
+      // Speed set between two choices, the slider between its ends, the checkbox checked.
+      ctx.onCleanup { app.setDeveloperSpeed(.normal) }
+      app.setDeveloperSlowsWholeClock(true)
+      app.setDeveloperSpeedFactor(37)
+      @MainActor func developerMenu() -> NSMenu? { NSApp.mainMenu?.items.first { $0.submenu?.title == "Developer" }?.submenu }
+      @MainActor func checkbox() -> NSMenuItem? { developerMenu()?.items.first { $0.title == "Slow the whole clock" } }
+      try await ctx.waitUntil("the Developer menu, its checkbox checked", timeout: 3) { checkbox()?.state == .on }
+      let menu = try ctx.unwrap(developerMenu(), "Developer menu")
+      /// `menu` popped up as the menu bar's opens it, captured on screen as `name`, then closed; whether it showed.
+      @MainActor func popUpAndCapture(_ menu: NSMenu, _ name: String) -> Bool {
         let shot = DeveloperMenuShot()
         shot.read = {
           shot.opened = E2EMenuWatch.hasMenuWindow()
-          if let screen = w.screen { _ = ctx.captureScreen(screen, "developer/menu-\(scheme.rawValue)") }
+          if let screen = w.screen { _ = ctx.captureScreen(screen, name) }
           menu.cancelTracking()
         }
         shot.close = { menu.cancelTracking() }
@@ -343,33 +370,62 @@ extension UISuites {
         _ = menu.popUp(positioning: nil, at: NSPoint(x: w.frame.minX + 240, y: w.frame.maxY - 40), in: nil)
         read.invalidate()
         safety.invalidate()
-        ctx.expect(shot.opened, "the menu showed (\(scheme.rawValue))")
+        return shot.opened
+      }
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        NSApp.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
+        await ctx.sleep(0.5)
+        ctx.expect(popUpAndCapture(menu, "developer/menu-\(scheme.rawValue)"), "the menu showed (\(scheme.rawValue))")
       }
       NSApp.appearance = nil
 
-      // Each speed's submenu opens from the Developer menu as a person's keys open it (↓ to its item, → opens it; the
-      // same submenu a hover opens), shows its five speeds on screen with the one in use checked, and is captured open.
-      for control in DeveloperSpeed.Control.allCases {
-        let parent = try ctx.unwrap(menu.items.first { $0.title == control.title }, "\(control.title)'s item")
-        let submenu = try ctx.unwrap(parent.submenu, "\(control.title)'s submenu")
-        ctx.expectEqual(submenu.items.map(\.title), DeveloperSpeed.allCases.map(\.title), "\(control.title)'s speeds in the menu bar's menu")
-        let open = DeveloperSubmenuOpen(target: parent, in: menu)
-        open.done = {
-          open.windows = E2EMenuWatch.menuWindows()
-          if let screen = w.screen { _ = ctx.captureScreen(screen, "developer/menu-\(control.rawValue)-open") }
-          menu.cancelTracking()
-        }
-        open.start()
-        let safety = Timer(timeInterval: 8, repeats: false) { _ in MainActor.assumeIsolated { open.cancel() } }
-        RunLoop.main.add(safety, forMode: .common)
-        _ = menu.popUp(positioning: nil, at: NSPoint(x: w.frame.minX + 240, y: w.frame.maxY - 40), in: nil)
-        safety.invalidate()
-        open.stop()
-        ctx.log("\(control.title): highlighted \(open.highlighted ?? "nothing"), menu windows \(open.windows)")
-        ctx.expect(open.highlighted == control.title, "the keys reached \(control.title)", open.highlighted ?? "nothing highlighted")
-        ctx.expect(open.windows.count >= 2, "\(control.title)'s submenu showed beside the menu", open.windows.joined(separator: "; "))
-        ctx.expectEqual(submenu.items.filter { $0.state == .on }.map(\.title), [app.developerSpeed(control).title], "the speed in use checked")
+      // The slider and its checkbox, in the menu: no note over the tools, the setting beside the slider, the checkbox
+      // checked.
+      ctx.expectEqual(menu.items.first?.title, "Run this page without Dew", "no note over the tools")
+      let slider = try ctx.unwrap(menu.items.compactMap { $0.view as? SpeedMenuSlider }.first, "Speed's slider")
+      @MainActor func labels() -> [String] { slider.subviews.compactMap { $0 as? NSTextField }.map(\.stringValue) }
+      ctx.expectEqual(labels(), ["Speed", "37×"], "its title and the setting beside it")
+      ctx.expectEqual(menu.items.first { $0.title == "Slow the whole clock" }?.state, .on, "the checkbox checked")
+
+      // The slider moved with the menu open (its tracking under way), to 100×: the speed is set at once and shown beside
+      // it, and the menu bar isn't built again, then or after (nothing in it but the slider shows the speed).
+      let control = try ctx.unwrap(slider.subviews.compactMap { $0 as? NSSlider }.first, "the slider's control")
+      let mainBefore = NSApp.mainMenu
+      let drag = DeveloperMenuShot()
+      var whileOpen: (sameMenuBar: Bool, shown: [String], factor: Double)?
+      drag.read = {
+        drag.opened = E2EMenuWatch.hasMenuWindow()
+        control.doubleValue = DeveloperSpeed.sliderPosition(lengthFactor: 100)
+        _ = control.sendAction(control.action, to: control.target)
       }
+      drag.close = {
+        whileOpen = (NSApp.mainMenu === mainBefore, labels(), prefs.developerSpeedFactor)
+        menu.cancelTracking()
+      }
+      let slide = Timer(timeInterval: 0.6, repeats: false) { _ in MainActor.assumeIsolated { drag.read?() } }
+      let check = Timer(timeInterval: 1.4, repeats: false) { _ in MainActor.assumeIsolated { drag.close?() } }
+      RunLoop.main.add(slide, forMode: .common)
+      RunLoop.main.add(check, forMode: .common)
+      _ = menu.popUp(positioning: nil, at: NSPoint(x: w.frame.minX + 240, y: w.frame.maxY - 40), in: nil)
+      slide.invalidate()
+      check.invalidate()
+      ctx.expect(drag.opened, "the menu showed for the drag")
+      let seen = try ctx.unwrap(whileOpen, "read while the menu was open")
+      ctx.expectEqual(seen.factor, 100, "the speed set as it's dragged")
+      ctx.expectEqual(seen.shown, ["Speed", "100×"], "the setting beside the slider as it's dragged")
+      ctx.expect(seen.sameMenuBar, "the menu bar not built again while the menu is open")
+      await ctx.sleep(0.5)
+      ctx.expect(NSApp.mainMenu === mainBefore, "nor once it closed")
+
+      // The checkbox off: no item in the menu checked, so the menu draws no checkmark column, and "Speed" moves in with
+      // the items' titles (captured for review, light).
+      app.setDeveloperSlowsWholeClock(false)
+      try await ctx.waitUntil("the checkbox unchecked", timeout: 3) { checkbox()?.state == .off }
+      let unchecked = try ctx.unwrap(developerMenu(), "Developer menu")
+      NSApp.appearance = NSAppearance(named: .aqua)
+      await ctx.sleep(0.5)
+      ctx.expect(popUpAndCapture(unchecked, "developer/menu-light-unchecked"), "the menu showed (unchecked)")
+      NSApp.appearance = nil
     }
   }
 }

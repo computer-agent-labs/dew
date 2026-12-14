@@ -1301,10 +1301,11 @@ final class CommandRegistryTests: XCTestCase {
     let menus = env.menuBarModel().menus.map(\.title)
     XCTAssertEqual(menus.firstIndex(of: "Developer").map { $0 + 1 }, menus.firstIndex(of: "Window"))
     let menu = env.menuBarModel().menus.first { $0.title == "Developer" }!
-    XCTAssertEqual(menu.items.compactMap { if case .command(let id) = $0.kind { id } else { nil } }, ids)
+    XCTAssertEqual(menu.items.compactMap { if case .command(let id) = $0.kind { id } else { nil } }.filter(ids.contains), ids)
     XCTAssertEqual(menu.items.first?.title, "Run this page without Dew")
-    let speedIDs = DeveloperSpeed.Control.allCases.flatMap { c in DeveloperSpeed.allCases.map { c.commandID($0) } }
-    XCTAssertEqual(Set(env.paletteCommands().filter { $0.row.category == .developer }.map(\.id)), Set(ids + speedIDs))
+    XCTAssertEqual(Set(env.paletteCommands().filter { $0.row.category == .developer }.map(\.id)), Set(ids + DeveloperSpeed.commandIDs))
+    XCTAssertEqual(menu.items.compactMap { if case .command(let id) = $0.kind { id } else { nil } }.filter { !ids.contains($0) },
+                   [DeveloperSpeed.wholeClockCommandID], "the checkbox: the only other command in the menu")
     let before = env.menuBarModel()
     context.activePageRunsWithoutDew = true
     XCTAssertEqual(env.paletteCommands().first { $0.id == .developerRunWithoutDew }?.row.title, "Run this page with Dew again")
@@ -1316,25 +1317,39 @@ final class CommandRegistryTests: XCTestCase {
     for id in ids { env.run(id) }
     XCTAssertEqual(context.developerActions, DeveloperAction.allCases)
 
-    // Animation speed and Slow motion: a submenu each, the speed in use checked, and a note at the top only while one
-    // isn't Normal; the command bar marks the current one.
+    // Speed: its slider and "Slow the whole clock" (checked while on) at the end, no submenus and no note, so the menu
+    // bar's model doesn't change with the speed (the slider shows it, and isn't built again as it's dragged); the
+    // command bar marks the current choice and the checkbox's state.
     func developerMenu() -> MenuBarModel.Menu { env.menuBarModel().menus.first { $0.title == "Developer" }! }
-    func submenu(_ control: DeveloperSpeed.Control) -> [MenuBarModel.Item] {
-      guard case .submenu(let items) = developerMenu().items.first(where: { $0.title == control.title })?.kind else { return [] }
-      return items
-    }
-    XCTAssertEqual(submenu(.animationSpeed).map(\.title), ["10× slower", "4× slower", "2× slower", "Normal", "2× faster"])
-    XCTAssertEqual(submenu(.slowMotion).filter(\.isChecked).map(\.title), ["Normal"])
-    XCTAssertFalse(developerMenu().items.contains { $0.kind == .note }, "Normal: no note")
-    env.run(DeveloperSpeed.Control.slowMotion.commandID(.fourTimesSlower))
-    env.run(DeveloperSpeed.Control.animationSpeed.commandID(.twiceFaster))
-    XCTAssertEqual(context.developerSpeed(.slowMotion), .fourTimesSlower)
-    XCTAssertEqual(submenu(.slowMotion).filter(\.isChecked).map(\.title), ["4× slower"])
-    XCTAssertEqual(developerMenu().items.first?.title, "Animations 2× faster · Slow motion 4× slower")
-    XCTAssertEqual(env.paletteCommands().first { $0.id == DeveloperSpeed.Control.slowMotion.commandID(.fourTimesSlower) }?.row.rightText, "Current")
+    func wholeClock() -> MenuBarModel.Item? { developerMenu().items.first { $0.kind == .command(DeveloperSpeed.wholeClockCommandID) } }
+    func row(_ id: CommandID) -> CommandRow? { env.paletteCommands().first { $0.id == id }?.row }
+    XCTAssertEqual(developerMenu().items.suffix(2).map(\.title), ["Speed", "Slow the whole clock"])
+    XCTAssertEqual(developerMenu().items.suffix(2).first?.kind, .control(MenuBarModel.speedSlider))
+    XCTAssertFalse(developerMenu().items.contains { if case .submenu = $0.kind { true } else { false } }, "no speed submenus")
+    XCTAssertEqual(wholeClock()?.isChecked, true, "the whole clock by default")
+    XCTAssertEqual(row(DeveloperSpeed.normal.commandID)?.rightText, "Current")
+    let atNormal = env.menuBarModel()
+    env.run(DeveloperSpeed.fourTimesSlower.commandID)
+    XCTAssertEqual(context.developerSpeed, .fourTimesSlower)
+    XCTAssertEqual(env.menuBarModel(), atNormal, "the menu bar the same at any speed")
+    XCTAssertEqual(row(DeveloperSpeed.fourTimesSlower.commandID)?.rightText, "Current")
+    env.run(DeveloperSpeed.wholeClockCommandID)
+    XCTAssertFalse(context.developerSlowsWholeClock, "its command flips the checkbox")
+    XCTAssertEqual(wholeClock()?.isChecked, false)
+    XCTAssertEqual(row(DeveloperSpeed.wholeClockCommandID)?.rightText, "Off")
+    XCTAssertEqual(context.developerSpeed, .fourTimesSlower, "the factor stays")
+    // The slider between two choices: no choice current; 2× faster at its left end.
+    context.setDeveloperSpeedFactor(37)
+    XCTAssertNil(env.paletteCommands().first { $0.row.category == .developer && $0.row.rightText == "Current" })
+    env.run(DeveloperSpeed.twiceFaster.commandID)
+    env.run(DeveloperSpeed.wholeClockCommandID)
+    XCTAssertEqual(env.menuBarModel(), atNormal, "back to the whole clock: the menu bar as it was")
+    env.run(DeveloperSpeed.fourTimesSlower.commandID)
     context.developerMode = false
-    env.run(DeveloperSpeed.Control.slowMotion.commandID(.normal))
-    XCTAssertEqual(context.developerSpeed(.slowMotion), .fourTimesSlower, "off: the commands do nothing")
+    env.run(DeveloperSpeed.normal.commandID)
+    env.run(DeveloperSpeed.wholeClockCommandID)
+    XCTAssertEqual(context.developerSpeed, .fourTimesSlower, "off: the commands do nothing")
+    XCTAssertTrue(context.developerSlowsWholeClock, "off: the checkbox's command does nothing")
   }
 
   /// The standard items' keys follow remaps too: Edit › Find takes Find in page's keys, and Find Next / Previous, Hide

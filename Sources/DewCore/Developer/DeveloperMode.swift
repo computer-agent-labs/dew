@@ -96,21 +96,30 @@ extension Commands {
         guard inv.context.developerMode else { return }
         inv.context.performDeveloperAction(action)
       }
-    } + DeveloperSpeed.Control.allCases.flatMap { control in
-      // Animation speed and Slow motion: a row per speed, the one in use marked.
-      DeveloperSpeed.allCases.map { speed in
-        CommandDefinition(control.commandID(speed), persistedID: false, row: { env in
-          let ctx = env.context
-          guard ctx.developerMode else { return nil }
-          return CommandRow(title: "\(control.title): \(speed.title)", rightText: ctx.developerSpeed(control) == speed ? "Current" : nil,
-                            icon: .symbol(control == .animationSpeed ? "gauge.with.dots.needle.33percent" : "tortoise"),
-                            category: .developer, keywords: "developer qa debug animation motion slow fast speed slower faster",
-                            priority: .low)
-        }) { inv in
-          guard inv.context.developerMode else { return }
-          inv.context.setDeveloperSpeed(control, speed)
-        }
+    } + DeveloperSpeed.allCases.map { speed in
+      // Speed: a row per choice, the one in use marked (none while the slider is between two).
+      CommandDefinition(speed.commandID, persistedID: false, row: { env in
+        let ctx = env.context
+        guard ctx.developerMode else { return nil }
+        return CommandRow(title: "Speed: \(speed.title)", rightText: ctx.developerSpeed == speed ? "Current" : nil,
+                          icon: .symbol("tortoise"), category: .developer, keywords: speedKeywords, priority: .low)
+      }) { inv in
+        guard inv.context.developerMode else { return }
+        inv.context.setDeveloperSpeedFactor(speed.lengthFactor)
       }
-    }
+    } + [
+      // Speed's checkbox: the whole clock (Dew's windows and pages), or only Dew's own moves.
+      CommandDefinition(DeveloperSpeed.wholeClockCommandID, persistedID: false, row: { env in
+        let ctx = env.context
+        guard ctx.developerMode else { return nil }
+        return CommandRow(title: "Speed: Slow the whole clock", rightText: ctx.developerSlowsWholeClock ? "On" : "Off",
+                          icon: .symbol("clock"), category: .developer, keywords: speedKeywords + " clock whole moves", priority: .low)
+      }) { inv in
+        guard inv.context.developerMode else { return }
+        inv.context.setDeveloperSlowsWholeClock(!inv.context.developerSlowsWholeClock)
+      },
+    ]
   }
+
+  private static var speedKeywords: String { "developer qa debug animation motion slow fast speed slower faster" }
 }

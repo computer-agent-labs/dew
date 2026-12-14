@@ -662,13 +662,13 @@ extension UISuites {
           let prefs = app.preferences
           let (wasShown, wasOn) = (prefs.developerModeShown, prefs.developerMode)
           ctx.onCleanup {
-            app.setDeveloperSpeed(.slowMotion, .normal)
+            app.setDeveloperSpeed(.normal)
             app.setBoolPreference(.developerMode, wasOn)
             prefs.developerModeShown = wasShown
           }
           prefs.developerModeShown = true
           app.setBoolPreference(.developerMode, true)
-          app.setDeveloperSpeed(.slowMotion, .fourTimesSlower)
+          app.setDeveloperSpeed(.fourTimesSlower, wholeClock: true)
         }
         let onRight = side == .right
         if app.sidebarPlacement != side { app.sidebarPlacement = side }
