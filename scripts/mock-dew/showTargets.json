@@ -291,6 +291,12 @@
     },
     {
       "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.use-connectors",
+      "name" : "Use MCPs",
+      "place" : "Settings › AI › Dew Agent"
+    },
+    {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
       "id" : "preferences.find.coordinate-agents",
       "name" : "Coordinate without asking",
       "place" : "Settings › AI › Dew Agent"

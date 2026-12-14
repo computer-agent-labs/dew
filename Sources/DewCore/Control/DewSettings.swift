@@ -670,6 +670,7 @@ public enum DewSettings {
     "preferences.find.auto-sites": "Dew Agent's own permissions",
     "preferences.find.auto-sign-ins": "Dew Agent's own permissions",
     "preferences.find.coordinate-agents": "Dew Agent's own permissions",
+    "preferences.find.use-connectors": "MCPs run programs and use the person's accounts: the person's",
     "preferences.find.ai-files": "AI's switches are the person's, as every ai- setting",
     "preferences.find.ai-agents": "AI's switches are the person's, as every ai- setting",
     "preferences.find.dew-command": "what other agents may do in Dew is the person's",
