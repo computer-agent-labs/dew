@@ -358,8 +358,25 @@ extension UISuites {
         let (priv, window, workspace, page) = try await openPrivateWindow("opened")
         await ctx.sleep(0.4)
         _ = ctx.capture(window, "private-1-opened")
+        @MainActor func host(in view: NSView?) -> NewPageSearchHost? {
+          guard let view else { return nil }
+          if let host = view as? NewPageSearchHost, !host.inSide, !host.isHiddenOrHasHiddenAncestor { return host }
+          for sub in view.subviews { if let found = host(in: sub) { return found } }
+          return nil
+        }
+        let search = try ctx.unwrap(host(in: window.contentView), "its New Page's search")
+        let cues = search.alreadyHereCount
+        // A film of the cue (DEW_E2E_RECORD_VIDEO=1): the press, then Reduce Motion's veil.
+        let film = E2EVideoRecorder.isRequested
+          ? E2EWindowFilm(window: window, directory: ctx.artifactDirectory.appendingPathComponent("already-here-video"),
+                          fps: 60, seconds: 6, alone: true) : nil
+        if E2EVideoRecorder.isRequested, film == nil { ctx.log("FILM already-here: no video: window capture unavailable") }
+        await ctx.sleep(0.4)
+        film?.key("⌘T")
+        film?.mark("⌘T: press")
         env.run(.newPage, keyboardShortcut: true)
         await ctx.sleep(0.6)
+        ctx.expectEqual(search.alreadyHereCount, cues + 1, "⌘T: the search says it's already here, once")
         ctx.expect(!priv.isClosed && windows.active === priv, "⌘T: the private window stays in front")
         ctx.expect(priv.currentWorkspace === workspace, "⌘T: on its private workspace, not another",
                    priv.currentWorkspace?.isPrivate == false ? "an ordinary workspace" : "")
@@ -367,6 +384,17 @@ extension UISuites {
                    "⌘T: on the same New Page, no other made")
         ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal), "⌘T: its search stays up")
         _ = ctx.capture(window, "private-2-cmd-t")
+        let savedReduce = Motion.reduceMotionOverride
+        Motion.reduceMotionOverride = true
+        film?.key("⌘T")
+        film?.mark("⌘T under Reduce Motion: veil")
+        env.run(.newPage, keyboardShortcut: true)
+        await ctx.sleep(0.6)
+        Motion.reduceMotionOverride = savedReduce
+        ctx.expectEqual(search.alreadyHereCount, cues + 2, "⌘T under Reduce Motion: the veil")
+        ctx.expect(workspace.tabs.count == 1 && page.isPrimary && env.isEmbeddedNewPageSearch(env.modals.modal),
+                   "⌘T under Reduce Motion: still on the New Page")
+        if let film, let frames = try? await film.finish() { ctx.log("FILM already-here: \(frames) frames") }
         env.modals.clickOut(keyboardShortcut: true)
         try await ctx.waitUntil("Esc: the private window closes", timeout: 5) { priv.isClosed }
         try await ctx.waitUntil("Esc: its private workspace goes with it", timeout: 5) { !app.library.workspaces.contains(workspace) }

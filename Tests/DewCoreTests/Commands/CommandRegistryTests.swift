@@ -722,6 +722,7 @@ final class CommandRegistryTests: XCTestCase {
     env.run(.newPage, keyboardShortcut: true)
     XCTAssertEqual(env.modals.modal, newPageBar(), "empty: the New Page's search stays")
     XCTAssertEqual(model.fieldFocusRequests, 2)
+    XCTAssertEqual(model.alreadyHereRequests, 2, "each says you're already here")
     XCTAssertEqual(context.primaryTabID, page)
     XCTAssertFalse(context.log.contains("closeTab(\(page))"))
     XCTAssertFalse(context.log.contains("newPage(side:false)"), "nor is another made")

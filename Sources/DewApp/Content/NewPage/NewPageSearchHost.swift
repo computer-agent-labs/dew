@@ -281,6 +281,7 @@ final class NewPageSearchHost: NSView {
         if modeChanged { self?.layOutAtOnce = true }
         self?.needsLayout = true
       }
+      bar.onAlreadyHere = { [weak self] in self?.showAlreadyHere() }
       bar.setAccessibilityIdentifier("newPageSearch.bar")
       ViewAnchors.tag(bar, "newPageSearch.bar")
       addSubview(bar)
@@ -293,6 +294,39 @@ final class NewPageSearchHost: NSView {
     CommandBarCommits.opened(session: id, layer: self)
     laidOut = false
     needsLayout = true
+  }
+
+  /// ⌘T on this New Page, already shown: the search presses down and springs back about its field's card, as a key does
+  /// (design rule M2, the flat press: 0.98), its text selected meanwhile. With Reduce Motion a veil fades on the field's
+  /// card and off instead (design rule M7); with animations off, nothing moves.
+  private let alreadyHerePress = PressBounce(scale: 0.98)
+  private(set) var alreadyHereCount = 0
+
+  private func showAlreadyHere() {
+    alreadyHereCount += 1
+    guard AnimationPolicy.app.enabled, let card = fieldCard, !card.isHidden, let layer else { return }
+    let frame = card.layer?.frame ?? card.frame
+    guard Motion.reduceMotion else {
+      // About the card's center, in the space the layer's transform works in (unflipped).
+      let y = layer.isGeometryFlipped ? layer.bounds.height - frame.midY : frame.midY
+      return alreadyHerePress.tap(self, about: CGPoint(x: frame.midX, y: y))
+    }
+    let veil = CALayer()
+    veil.frame = frame
+    veil.cornerRadius = 18
+    veil.cornerCurve = .continuous
+    veil.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor(in: effectiveAppearance)
+    veil.opacity = 0
+    veil.zPosition = 3
+    let fade = CAKeyframeAnimation(keyPath: "opacity")
+    fade.values = [0, 1, 0]
+    fade.duration = Motion.duration(0.15)
+    fade.timingFunctions = [CAMediaTimingFunction(name: .easeInEaseOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { veil.removeFromSuperlayer() }
+    layer.addSublayer(veil)
+    veil.add(fade, forKey: "dew.alreadyHere")
+    CATransaction.commit()
   }
 
   /// Nothing is up over the window: the focused pane's New Page gets its search back on the next turn (a finish's own

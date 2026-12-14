@@ -20,18 +20,29 @@ final class PressBounce {
   func down(_ view: NSView) { set(true, view) }
   func up(_ view: NSView) { set(false, view) }
 
+  /// A key's press with no pointer (⌘T on the New Page already shown, design rule M2): down, held the embossed press's
+  /// 0.09 s, then back, about `point` in the view (its center when nil).
+  func tap(_ view: NSView, about point: CGPoint? = nil) {
+    set(true, view, about: point)
+    DispatchQueue.main.asyncAfter(deadline: .now() + Motion.duration(0.09)) { [weak self, weak view] in
+      guard let self, let view else { return }
+      self.set(false, view, about: point)
+    }
+  }
+
   /// While held: pressed only with the pointer on the view.
   func dragged(_ event: NSEvent, in view: NSView) {
     guard isPressed || event.type == .leftMouseDragged else { return }
     set(view.bounds.contains(view.convert(event.locationInWindow, from: nil)), view)
   }
 
-  private func set(_ pressed: Bool, _ view: NSView) {
+  private func set(_ pressed: Bool, _ view: NSView, about point: CGPoint? = nil) {
     guard pressed != isPressed, let layer = view.layer else { return }
     isPressed = pressed
     let s = pressed ? scale : 0.9999
-    // About the view's center, whatever its layer's anchor.
-    let dx = view.bounds.width * (0.5 - layer.anchorPoint.x), dy = view.bounds.height * (0.5 - layer.anchorPoint.y)
+    // About the view's center (or `point`), whatever its layer's anchor.
+    let center = point ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+    let dx = center.x - view.bounds.width * layer.anchorPoint.x, dy = center.y - view.bounds.height * layer.anchorPoint.y
     var t = CATransform3DMakeTranslation(dx, dy, 0)
     t = CATransform3DScale(t, s, s, 1)
     t = CATransform3DTranslate(t, -dx, -dy, 0)

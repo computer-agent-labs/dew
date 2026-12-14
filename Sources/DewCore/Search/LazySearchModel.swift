@@ -221,6 +221,8 @@ public final class LazySearchModel {
   public private(set) var fieldFocusRequests = 0
   /// Asks the field to take the keyboard back with its caret where it was (`requestFieldCaret`).
   public private(set) var fieldCaretRequests = 0
+  /// Bumped by `showAlreadyHere`: ⌘T on the New Page already shown. Its search presses down and springs back.
+  public private(set) var alreadyHereRequests = 0
   /// Pages picked in History to remove together, by address (Remove takes the whole page). While any is, every row's
   /// icon is a box, as the sidebar's picks are, and the header says how many.
   public private(set) var historyPicks: Set<URL> = []
@@ -2058,6 +2060,13 @@ extension LazySearchModel {
 
   /// Asks the field to take the keyboard back with its text selected (⌘T on the New Page's own search with text).
   public func requestFieldFocus() { fieldFocusRequests += 1 }
+
+  /// ⌘T on the New Page already shown: the field takes the keyboard with its text selected, and the search says "you're
+  /// already here" (`alreadyHereRequests`).
+  public func showAlreadyHere() {
+    fieldFocusRequests += 1
+    alreadyHereRequests += 1
+  }
 
   /// Asks the field to take the keyboard back with its caret where it was, nothing selected (Classic's Lazy Search keys
   /// on the New Page's own search): already in it, nothing changes.

@@ -684,9 +684,10 @@ public extension CommandEnvironment {
     if !inSide, isEmbeddedNewPageSearch(modals.modal) {
       // ⌘T on the New Page's own search, main's or the Side Page's: the page stays, whatever is in the field (it never
       // toggles back to the page before, nor empties an incognito workspace, which would leave it), and the caret goes
-      // back to the field with its text selected. Not right after a workspace was named.
+      // back to the field with its text selected, as the search presses down and springs back: "you're already here".
+      // Not right after a workspace was named.
       if rightAfterNaming { return }
-      currentLazySearchModel()?.requestFieldFocus()
+      currentLazySearchModel()?.showAlreadyHere()
       return
     }
     if !inSide, case .lazySearch(let request)? = modals.modal {

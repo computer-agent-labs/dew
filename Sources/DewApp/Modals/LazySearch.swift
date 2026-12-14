@@ -126,11 +126,15 @@ final class LazySearch: NSView {
   /// Told when its height for the width changes (the host lays the search out again); `modeChanged`: a mode came or went
   /// with it (its prefix chips changed), so the rows come and go at once (see `bounceIntoMode`).
   var onEmbeddedHeightChange: ((_ modeChanged: Bool) -> Void)?
+  /// Told when ⌘T lands on the New Page this search is already showing (`LazySearchModel.showAlreadyHere`): the host
+  /// plays its press.
+  var onAlreadyHere: (() -> Void)?
   /// The field's caret or selection as the bar was set aside (another bar or a dialog over the New Page): put back as it
   /// comes back.
   private var setAsideSelection: NSRange?
   private var lastFocusRequests = 0
   private var lastCaretRequests = 0
+  private var lastAlreadyHere = 0
 
   /// Draws the rows again when a drawn icon's outline is made (`CommandIcons.changed`).
   private var iconsWatch: CommandIconsWatch?
@@ -142,6 +146,7 @@ final class LazySearch: NSView {
     self.sessionID = sessionID
     self.isWarmUp = isWarmUp
     glass = PanelGlass(app: app)
+    lastAlreadyHere = model.alreadyHereRequests
     lastLockGestures = model.env.keyboard.modifierLockGestureCount
     lastOpenInSide = model.openInSide
     lastOpenHere = model.openHere
@@ -327,6 +332,7 @@ final class LazySearch: NSView {
     lastHighlight = 0
     lastHistoryEdits = 0
     lastLeavesFinished = 0
+    lastAlreadyHere = model.alreadyHereRequests
     highlightByMouse = false
     pendingHeaderMotion = nil
     heightMotion = nil
@@ -585,6 +591,7 @@ final class LazySearch: NSView {
     r.add(model.modeEntryCount)
     r.add(model.fieldFocusRequests)
     r.add(model.fieldCaretRequests)
+    r.add(model.alreadyHereRequests)
     r.add(model.disabled)
     r.add(model.useSecondaryAction)
     r.add(model.historyEdits)
@@ -847,6 +854,10 @@ final class LazySearch: NSView {
     if model.fieldFocusRequests != lastFocusRequests {
       lastFocusRequests = model.fieldFocusRequests
       takeKeyboardSelectingAll()
+    }
+    if model.alreadyHereRequests != lastAlreadyHere {
+      lastAlreadyHere = model.alreadyHereRequests
+      onAlreadyHere?()
     }
     // Classic's Lazy Search keys on the New Page's own search: the caret back in the field where it was.
     if model.fieldCaretRequests != lastCaretRequests {
