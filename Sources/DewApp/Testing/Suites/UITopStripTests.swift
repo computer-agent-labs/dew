@@ -1519,8 +1519,10 @@ extension UISuites {
     // directions, secondary-window release cancellation and resign-active cleanup, preserved pickup age and frozen
     // carried session across owners, pane-card handoff inside the drawer's 40 pt side margin, and clipped-drawer /
     // All Pages native URL reception.
+    // In front: the main window's title takes no first click, so in a window that isn't key a press on it only makes the
+    // window key and carries nothing (as the page address specs, which drag the title too).
     s.test("sidebar at the top: Round 2 handoff — Side split retention, mouse-up transfers, second-window cancel, frozen session/age, and drawer/All Pages margins",
-           timeout: 180, requires: [.shellDriver, .fixtures]) { ctx in
+           timeout: 180, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let t = try await self.topStrip(ctx, tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", []), ("f", [])], folder: ["f"])
       let (app, w, ws, folder) = (t.app, t.w, t.workspace, t.folder)
       await ctx.classicSidebarSwitchShown()
@@ -2266,8 +2268,10 @@ extension UISuites {
 
     // An external title drag whose first strip point lands directly in the middle
     // of an empty inline Pin cell (bottom strip) or a scrolled sticky Main Pin box lights on first hit and pins.
+    // In front: the main window's title takes no first click, so in a window that isn't key a press on it only makes the
+    // window key and carries nothing (as the page address specs, which drag the title too).
     s.test("sidebar at the top and bottom: Round 4 — title arriving directly on inline and sticky Pin arms on first hit",
-           timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
+           timeout: 120, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let names = (1...36).map { "p\($0)" }
       let t = try await self.topStrip(ctx, tree: names.map { ($0, []) }, folder: [])
       let (app, w) = (t.app, t.w)
