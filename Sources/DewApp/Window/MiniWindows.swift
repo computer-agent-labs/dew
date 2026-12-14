@@ -274,7 +274,7 @@ final class MiniWindowRegistry {
     Self.handKeyboardBack(to: behind) { controller.close() }
   }
 
-  /// The page the person is marking done (D, ⌘W, its ✓: `AppState.closeTab`), while that runs: its window closing
+  /// The page the person is marking done (D, ⌘W: `AppState.closeTab`; its ✓: `markDoneByPointer`), while that runs: its window closing
   /// goes back to the other app as its close light does (`close`). Only once the page really goes: a pinned page stays,
   /// asking to be unpinned, and a command or script closing a page leaves the app in front as it is.
   @ObservationIgnored var closingByPerson: UUID?

@@ -633,8 +633,9 @@ extension Commands {
                    keywords: "mini window mini-window close", priority: .low, fixedShortcut: env.shortcuts.hintShortcut(for: .doneMainPage))
       }) { inv in
         guard let tabID = inv.env.poppedOutActiveTab else { return }
-        // As D there: a favorite or a pinned page goes back to the main window instead.
-        inv.env.markDone(.tab(tabID), source: .commandLine)
+        // As D there, and with the person's own source (as "Mark page as done"): the window closes where its close light
+        // sends it, a favorite, a pinned page or a page already open kept where it is.
+        inv.env.markDone(.tab(tabID), source: inv.source)
       },
 
       CommandDefinition(.reloadMiniWindow, persistedID: false, row: { env in

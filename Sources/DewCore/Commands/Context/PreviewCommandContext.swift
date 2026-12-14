@@ -218,7 +218,20 @@ public final class PreviewCommandContext: CommandContext {
     if primaryTabID == tabID { primaryTabID = nil }
     if secondaryTabID == tabID { secondaryTabID = nil }
     if canUndo { undoChangeCount += 1; stackFlags.append(stackUndo) }
+    closeSources.append(source)
     record("closeTab(\(tabID))")
+  }
+
+  /// The source each `closeTab` was given, in order.
+  public private(set) var closeSources: [ActionOrigin] = []
+  /// Pages a link's mini-window shows as already open where it went (`previewsAlreadyOpenPage`).
+  public var alreadyOpenPreviews: Set<UUID> = []
+  public func previewsAlreadyOpenPage(_ tabID: UUID) -> Bool { alreadyOpenPreviews.contains(tabID) }
+  /// Pages with unsaved changes: closing them asks first ("Leave site?"), recorded, then goes on as Leave would.
+  public var unsavedPages: Set<UUID> = []
+  public func askBeforeClosing(_ tabIDs: [UUID], go: @escaping @MainActor () -> Void) {
+    if tabIDs.contains(where: unsavedPages.contains) { record("askBeforeClosing(\(tabIDs))") }
+    go()
   }
 
   public func discardNewPage(_ tabID: UUID) {
@@ -429,6 +442,10 @@ public final class PreviewCommandContext: CommandContext {
   public func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].isPoppedOut = poppedOut }
     record("setPoppedOut(\(tabID),\(poppedOut))")
+  }
+  public func closeMiniWindow(_ tabID: UUID) {
+    if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].isPoppedOut = false }
+    record("closeMiniWindow(\(tabID))")
   }
   public func showMiniWindowWorkspaceList(_ tabID: UUID) { record("showMiniWindowWorkspaceList(\(tabID))") }
   public func openInMiniWindow(_ url: URL) { record("openInMiniWindow(\(url.absoluteString))") }

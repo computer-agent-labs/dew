@@ -979,10 +979,12 @@ final class MiniWindowHeader: NSView {
     pill = TitlePill(app: app, side: false)
     actions = MiniWindowActions(app: app, tab: tab, state: state, workspaceList: workspaceList)
     super.init(frame: .zero)
-    // Done hovered strikes the title through (not on a pinned page or a favorite, which go back instead).
+    // Done hovered strikes the title through (not on a pinned page, a favorite or a page already open, which it keeps
+    // instead).
     actions.onDoneHover = { [weak self] on in
       guard let self else { return }
       self.pill.strikethrough = on && !self.tab.pinned && !self.tab.isFavorite
+        && !self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab)
     }
     wantsLayer = true
     chrome.alwaysShowTopBar = true
@@ -1157,9 +1159,10 @@ final class MiniWindowActions: NSView {
     done.action = { [weak self] in
       guard let self else { return }
       // A link's preview of a page that was already open where the link went (in Junk drawer, a page put there by hand
-      // perhaps) isn't the link's to close: Done brings it back, as for a pinned page.
+      // perhaps) isn't the link's to close: Done keeps it, as for a pinned page or a favorite, and closes the window as
+      // its close light does (the page where it was, the person back where they were).
       if self.tab.pinned || self.tab.isFavorite || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab) {
-        self.app.effects.returnFromMiniWindow(self.tab)
+        self.app.effects.closeMiniWindow(self.tab)
       } else {
         self.app.markDoneByPointer([self.tab])
       }
@@ -1206,9 +1209,9 @@ final class MiniWindowActions: NSView {
     tips = [
       ToolTip(on: done, app: app) { [weak self] in
         guard let self else { return [] }
-        if self.tab.pinned { return [DewToolTip("Pinned: back to the main window", shortcut: self.app.keycaps(.doneMainPage))] }
-        let back = self.tab.isFavorite || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab)
-        return [DewToolTip(back ? "Done: back to the main window" : "Mark as done", shortcut: self.app.keycaps(.doneMainPage))]
+        if self.tab.pinned { return [DewToolTip("Pinned: keep the page", shortcut: self.app.keycaps(.doneMainPage))] }
+        let keeps = self.tab.isFavorite || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab)
+        return [DewToolTip(keeps ? "Done: keep the page" : "Mark as done", shortcut: self.app.keycaps(.doneMainPage))]
       },
       ToolTip(on: popIn, app: app) { [weak self] in
         guard let self else { return [] }

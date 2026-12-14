@@ -771,8 +771,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.refreshDisplayedTabs(immediately: true)
   }
 
-  /// The way out of a mini-window everywhere but Done and "Open subpage?" (its
-  /// close light and pip.exit, "Open in", ⌥O, the sidebar's mini-window button and menu, the pane's "Bring back page"):
+  /// The way out of a mini-window that brings its page back (pip.exit, "Open in", ⌥O, the sidebar's mini-window button
+  /// and menu, the pane's "Bring back page"; not the close light or Done, `closeMiniWindow`, nor "Open subpage?"):
   /// the window closes, the page is shown in the main window (its workspace switched to) and the main window comes
   /// forward. Questions the page was asking there follow it.
   func returnFromMiniWindow(_ tab: BrowserTab) {
@@ -935,7 +935,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     miniWindows.bringForward(tabID: tab.id)
   }
 
-  /// The close light (and the native close button in full screen): the window closes quietly and the
+  /// The close light (the native close button in full screen, ⇧⌘W, and Done on a page it keeps: a pinned page, a
+  /// favorite, a link's preview of a page already open): the window closes quietly and the
   /// page stays in its workspace, the main window left as it is; its cards (its pop-up, its questions) stay with it,
   /// unseen, until the page is shown again (`PageCards`). With no
   /// browser window open the page comes back the usual way (`returnFromMiniWindow`): the last mini-window closing would

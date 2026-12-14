@@ -324,21 +324,22 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
   }
 
-  /// In a mini-window, Done on a pinned page or a favorite sends it back to the main window: nothing is closed and
-  /// "It's pinned!" isn't asked. In the main window a pinned page still asks.
-  func testDoneInAMiniWindowSendsAPinnedPageOrAFavoriteBack() {
+  /// In a mini-window, Done on a pinned page or a favorite closes the window as its close light does, the page kept
+  /// where it is (not brought back to the main window): nothing is closed and "It's pinned!" isn't asked. In the main
+  /// window a pinned page still asks.
+  func testDoneInAMiniWindowKeepsAPinnedPageOrAFavorite() {
     let pinned = context.tabs[0].id
     context.tabs[0].isPinned = true
     context.tabs[0].isPoppedOut = true
     env.markDone(.tab(pinned), source: .app)
-    XCTAssertEqual(context.log.last, "setPoppedOut(\(pinned),false)")
+    XCTAssertEqual(context.log.last, "closeMiniWindow(\(pinned))")
     XCTAssertNil(env.modals.modal, "no It's pinned")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
 
     let favorite = TabSummary(title: "Gmail", url: URL(string: "https://mail.google.com/"), isPoppedOut: true)
     context.favorites = [favorite]
     env.markDone(.tab(favorite.id), source: .app)
-    XCTAssertEqual(context.log.last, "setPoppedOut(\(favorite.id),false)")
+    XCTAssertEqual(context.log.last, "closeMiniWindow(\(favorite.id))")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
 
     // In a selection, a popped-out pinned page is spared where it is, as before.
@@ -347,7 +348,7 @@ final class CommandRegistryTests: XCTestCase {
     context.selectedTabIDs = [pinned]
     env.markDone(.selection([pinned]), source: .app)
     let after = context.log.dropFirst(before)
-    XCTAssertFalse(after.contains { $0.hasPrefix("setPoppedOut") || $0.hasPrefix("closeTab") }, "\(after)")
+    XCTAssertFalse(after.contains { $0.hasPrefix("closeMiniWindow") || $0.hasPrefix("closeTab") }, "\(after)")
 
     // A normal page in a mini-window is still marked as done.
     let page = context.tabs[1].id
@@ -355,6 +356,33 @@ final class CommandRegistryTests: XCTestCase {
     context.tabs[1].isPoppedOut = true
     env.markDone(.tab(page), source: .app)
     XCTAssertTrue(context.log.contains("closeTab(\(page))"), "\(context.log)")
+
+    // A link's preview of a page already open, with unsaved changes: kept, so nothing asks "Leave site?" (as its close
+    // light); a page Done closes still asks.
+    let open = context.tabs[0].id
+    context.tabs[0].isPinned = false
+    context.tabs[0].isPoppedOut = true
+    context.alreadyOpenPreviews = [open]
+    context.unsavedPages = [open]
+    context.clearLog()
+    env.markDone(.tab(open), source: .keyboardShortcut)
+    XCTAssertEqual(context.log, ["closeMiniWindow(\(open))"])
+    context.alreadyOpenPreviews = []
+    context.tabs[0].isPoppedOut = true
+    env.markDone(.tab(open), source: .keyboardShortcut)
+    XCTAssertEqual(context.log.dropFirst().first, "askBeforeClosing([\(open)])", "\(context.log)")
+  }
+
+  /// ⌘K's "Mark mini-window as done" is the person's Done, with their source as "Mark page as done" has (a command or
+  /// script's `.commandLine` would leave the keyboard in Dew instead of where the close light sends it).
+  func testMarkMiniWindowAsDoneFromTheCommandBarIsThePersonsDone() {
+    let page = context.tabs[1].id
+    context.tabs[1].isPinned = false
+    context.tabs[1].isPoppedOut = true
+    context.miniWindowTabID = page
+    env.run(.markMiniWindowAsDone)
+    XCTAssertTrue(context.log.contains("closeTab(\(page))"), "\(context.log)")
+    XCTAssertEqual(context.closeSources, [.app])
   }
 
   func testSelectionTargetSemantics() {

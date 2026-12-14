@@ -18,7 +18,7 @@ extension UISuites {
            timeout: 180, requires: needs) { ctx in try await OrderCase.make(ctx).modalPanel() }
     s.test("\(name): keys typed as it opens reach its page once it can take them (each once and in order; posted and real keys; a page that never loads gets them after the wait; Escape typed then doesn't wait; an agent's keys to the main window reach that window's page)",
            timeout: 240, requires: needs) { ctx in try await OrderCase.make(ctx).keysReachPage() }
-    s.test("\(name): closing it gives the keyboard back to the app the link came from (the close light and ⌘W), and for an open page picked in ⌥⌘N's bar; not a pinned page marked done, a command closing it, or a pop-out from a Dew window",
+    s.test("\(name): closing it gives the keyboard back to the app the link came from (the close light, ⌘W and its ✓, a page already open kept where it was), and for an open page picked in ⌥⌘N's bar; not a pinned page marked done, a command closing it, or a pop-out from a Dew window",
            timeout: 180, requires: needs) { ctx in try await OrderCase.make(ctx).closeGoesBack() }
     s.test("\(name): a click on Dew's notification about its page's question brings that mini-window forward alone with the question's banner",
            timeout: 120, requires: needs) { ctx in try await OrderCase.make(ctx).notificationPage() }
@@ -519,13 +519,23 @@ extension UISuites {
 
   // MARK: Closing it
 
-  /// A link's mini-window over Finder's, closed by the person: Finder is the app in front again, with the keyboard, and
-  /// the main window, behind Finder's window, never comes in front of it on the way.
+  /// A link's mini-window over Finder's, closed by the person (its close light, ⌘W, a click on its ✓, on a new page and
+  /// on one already open where the link went): Finder is the app in front again, with the keyboard, and the main window,
+  /// behind Finder's window, never comes in front of it on the way. Done on the page already open keeps it where it was,
+  /// and the main window stays on the workspace it showed.
   func closeGoesBack() async throws {
-    for label in ["the close light", "⌘W"] {
+    let alreadyOpen = "its ✓ on a page already open"
+    for label in ["the close light", "⌘W", "its ✓", alreadyOpen] {
       // After the first, Finder is in front already: macOS doesn't let Dew make itself active then.
       try await finderInFront(label, activate: label == "the close light")
       let url = try link("close")
+      let shownBefore = app.currentWorkspace
+      var kept: BrowserTab?
+      if label == alreadyOpen {
+        let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
+        let target = plan.targetWorkspace ?? app.actions.ensureQuick()
+        kept = try ctx.unwrap(app.actions.createTab(in: target, url: url, switchToTab: false), "\(label): the page already open")
+      }
       let (mini, tab) = try await openMini(label, url) { try UISuites.launchServicesOpen(["-a", dew, url.absoluteString]) }
       try await ctx.waitUntil("\(label): the mini-window in front with the keyboard", timeout: 5) { NSApp.isActive && mini.isKeyWindow && !ActivationStandIn.isUp }
       await ctx.sleep(0.8)
@@ -533,6 +543,11 @@ extension UISuites {
       begin()
       if label == "⌘W" {
         hid(13, .maskCommand)
+      } else if label == "its ✓" || label == alreadyOpen {
+        // A real click on Done, as ⌘W marks the page done (or keeps the page already open): the same way back as its
+        // close light.
+        if let kept { try ctx.require(tab === kept && app.effects.miniWindows.showsAlreadyOpenPage(tab), "\(label): it previews the page already open") }
+        try await E2EWindowHelpers.click(ctx, "miniWindow.done.\(tab.id.uuidString)", in: mini)
       } else {
         app.effects.closeMiniWindow(tab)
       }
@@ -544,6 +559,11 @@ extension UISuites {
       let shown = overFinder(samples, w.windowNumber)
       ctx.expect(back, "\(label): Finder is the app in front again", "front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"), Dew active \(NSApp.isActive)")
       ctx.expect(shown.isEmpty, "\(label): the main window never goes in front of Finder's window (1 ms sampling)", describe(shown))
+      if let kept {
+        ctx.expect(!kept.liveState.pendingDeletion && app.library.allTabs.contains { $0 === kept }, "\(label): the page is kept, not marked done")
+        ctx.expect(app.currentWorkspace === shownBefore, "\(label): the main window stays on the workspace it showed",
+                   "\(shownBefore?.title ?? "none") → \(app.currentWorkspace?.title ?? "none")")
+      }
       if app.library.allTabs.contains(where: { $0 === tab }) { app.actions.removeTab(tab, canUndo: false) }
     }
     try await closeStaysInDew()

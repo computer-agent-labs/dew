@@ -232,6 +232,9 @@ public protocol CommandContext: AnyObject {
   var isPrivateWindowOnItsWorkspace: Bool { get }
   /// Pop a tab out into / back from a mini-window.
   func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool)
+  /// A mini-window closes as its close light closes it: the page stays where it is, unseen, and the keyboard goes where
+  /// that light sends it (the app a link came from, else the Dew window behind).
+  func closeMiniWindow(_ tabID: UUID)
   /// M in a mini-window: its header's workspace list ("Keep in <workspace>" ⌄), for a link from another app.
   func showMiniWindowWorkspaceList(_ tabID: UUID)
   /// An address picked in ⌥⌘N's bar: opened as a link from another app (its site's workspace, in a mini-window).

@@ -806,6 +806,11 @@ extension AppState: CommandContext {
     if poppedOut { effects.openMiniWindows(for: [tab]) } else { effects.returnFromMiniWindow(tab) }
   }
 
+  func closeMiniWindow(_ tabID: UUID) {
+    guard let tab = findTab(tabID) else { return }
+    effects.closeMiniWindow(tab)
+  }
+
   func showMiniWindowWorkspaceList(_ tabID: UUID) { effects.miniWindows.toggleWorkspaceList(tabID: tabID) }
 
   /// From ⌥⌘N's bar: Dew asks to become active while the bar still has the keyboard (`requestActivation`), the

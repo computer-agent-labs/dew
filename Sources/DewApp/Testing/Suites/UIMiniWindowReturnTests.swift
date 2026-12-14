@@ -180,7 +180,7 @@ extension UISuites {
       ctx.checkTree(d, "after Keep in")
     }
 
-    s.test("mini-window: a link from another app whose page is already open in Junk drawer: Done brings the page back and does not close it",
+    s.test("mini-window: a link from another app whose page is already open in Junk drawer: Done closes it as its close light does, the page kept where it was and not shown",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -207,7 +207,7 @@ extension UISuites {
       let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
       try ctx.require(plan.targetWorkspace === quick && !plan.closePopOut, "the link routes to Junk drawer in a mini-window")
 
-      try await ctx.step("pointer Done brings the already-open page back and does not close it") {
+      try await ctx.step("pointer Done keeps the already-open page where it was, the main window left on its workspace") {
         app.actions.goToWorkspace(homeWS, userInitiated: false)
         try await ctx.waitUntil("on home workspace", timeout: 3) { app.currentWorkspace === homeWS }
         delegate.open(url)
@@ -223,13 +223,14 @@ extension UISuites {
         await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: mini)
         await E2EInput.click(at: NSPoint(x: done.midX, y: done.midY), in: mini)
         try await ctx.waitUntil("Done closes the mini-window", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
-        try await ctx.waitUntil("Done brings the page back in Junk drawer without closing it", timeout: 3) {
+        try await ctx.waitUntil("Done keeps the page in Junk drawer without closing it", timeout: 3) {
           !tab.liveState.pendingDeletion && tab.workspace === quick && quick.tabs.contains(tab)
-            && app.currentWorkspace === quick && d.e2eActiveTabID() == id
         }
+        ctx.expect(app.currentWorkspace === homeWS && d.e2eActiveTabID() != id, "Done leaves the main window on its workspace, the page not shown",
+                   "\(app.currentWorkspace?.title ?? "none"), active \(d.e2eActiveTabID() ?? "none")")
       }
 
-      try await ctx.step("Done command (shortcut path) brings the already-open page back without closing it") {
+      try await ctx.step("Done command (shortcut path) keeps the already-open page where it was, not shown") {
         app.actions.goToWorkspace(homeWS, userInitiated: false)
         try await ctx.waitUntil("back on home workspace", timeout: 3) { app.currentWorkspace === homeWS }
         delegate.open(url)
@@ -240,10 +241,11 @@ extension UISuites {
         ctx.env.registerOwnWindow(mini)
         env.markDone(.tab(tab.id), source: .keyboardShortcut)
         try await ctx.waitUntil("markDone closes the mini-window", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
-        try await ctx.waitUntil("markDone brings the page back in Junk drawer without closing it", timeout: 3) {
+        try await ctx.waitUntil("markDone keeps the page in Junk drawer without closing it", timeout: 3) {
           !tab.liveState.pendingDeletion && tab.workspace === quick && quick.tabs.contains(tab)
-            && app.currentWorkspace === quick && d.e2eActiveTabID() == id
         }
+        ctx.expect(app.currentWorkspace === homeWS && d.e2eActiveTabID() != id, "markDone leaves the main window on its workspace, the page not shown",
+                   "\(app.currentWorkspace?.title ?? "none"), active \(d.e2eActiveTabID() ?? "none")")
       }
       ctx.checkTree(d, "after already-open Junk drawer preview Done")
     }

@@ -203,6 +203,11 @@ public extension CommandEnvironment {
   /// Mark pages as done (with the "It's pinned!" alert). A page with unsaved changes asks first ("Leave site?"), the
   /// selection's in one question; an agent's or `dew`'s doesn't ask (`TabRuntime.askBeforeLeaving`).
   func markDone(_ target: ModalTarget, source: ActionOrigin, showPinWarningForSelection: Bool = false) {
+    // Done on a page it keeps closes its mini-window at once, as its close light does: nothing is left, so nothing asks.
+    if case .tab(let id) = target, keepsInMiniWindow(id) {
+      context.closeMiniWindow(id)
+      return
+    }
     let ids: [UUID]
     switch target {
     case .selection(let selected): ids = selected
@@ -223,16 +228,19 @@ public extension CommandEnvironment {
       }
       context.selectedTabIDs = []
     case .tab(let id):
-      // Done on a mini-window's favorite or pinned page isn't marked as done, nor asked about: it goes back to the main
-      // window, as its close light and ⌥O take it. Not for a
-      // selection: a pinned page in it is spared, where it is. Nor a link's preview of a page that was already open
-      // where the link went (a page put in Junk drawer by hand, perhaps): it isn't the link's to close.
-      if let tab = context.tab(id), tab.isPoppedOut, tab.isPinned || context.isFavorite(id) || context.previewsAlreadyOpenPage(id) {
-        context.setPoppedOut(id, false)
-        return
-      }
+      // Kept meanwhile (pinned or made a favorite while "Leave site?" asked): as above.
+      if keepsInMiniWindow(id) { return context.closeMiniWindow(id) }
       markDone(tabID: id, source: source, stackUndo: false, showPinWarning: true)
     }
+  }
+
+  /// Done on a mini-window's favorite or pinned page isn't marked as done, nor asked about: its window closes as its
+  /// close light closes it (the page stays where it is, the person back where they were). Not for a selection: a
+  /// pinned page in it is spared, where it is. Nor a link's preview of a page that was already open where the link went
+  /// (a page put in Junk drawer by hand, perhaps): it isn't the link's to close.
+  private func keepsInMiniWindow(_ id: UUID) -> Bool {
+    guard let tab = context.tab(id), tab.isPoppedOut else { return false }
+    return tab.isPinned || context.isFavorite(id) || context.previewsAlreadyOpenPage(id)
   }
 
   func markDone(tabID: UUID, source: ActionOrigin, stackUndo: Bool, showPinWarning: Bool) {

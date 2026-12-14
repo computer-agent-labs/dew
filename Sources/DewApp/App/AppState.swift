@@ -1515,7 +1515,11 @@ final class AppState {
     var done = false
     let before = undoChangeCount
     for tab in tabs {
+      // A mini-window's ✓ (or its page's row ✓): its window closing goes where its close light goes, as D does
+      // (`closeTab`, `MiniWindowRegistry.closingByPerson`).
+      effects.miniWindows.closingByPerson = tab.id
       actions.removeTab(tab, stackUndo: undoChangeCount > before, donePinned: true)
+      effects.miniWindows.closingByPerson = nil
       done = done || tab.liveState.pendingDeletion
     }
     if done { actions.hints.signal(.doneByPointer) }
