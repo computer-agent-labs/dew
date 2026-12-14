@@ -499,7 +499,8 @@ public struct LiveSyncApplier {
         setAmbient(key, favorite, f)
         if let v = f["overriddenTitle"] { favorite.overriddenTitle = v.string }
         if let v = f["pinned"]?.bool { favorite.pinned = v }
-        if let v = f["pinnedUrl"], !Self.isOwnAddress(v, favorite.pinnedURL) { favorite.pinnedURL = v.url }
+        // A favorite always has a home address: a Mac from before favorites had one sends none, which leaves this one's.
+        if let v = f["pinnedUrl"], !Self.isOwnAddress(v, favorite.pinnedURL), let url = v.url { favorite.pinnedURL = url }
         if ["originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"].contains(where: { f[$0] != nil }) {
           let origin = favorite.favoriteOrigin
           let workspace = f["originWorkspace"].map(\.uuid) ?? origin?.workspaceID

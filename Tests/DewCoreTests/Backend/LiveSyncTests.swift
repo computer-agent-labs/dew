@@ -753,6 +753,34 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertEqual(page.pinnedURL?.absoluteString, "https://app.example/pinned" + long, "the page keeps its pinned address")
   }
 
+  /// A favorite's home address goes to the other Mac. A Mac from before favorites had one sends none: that doesn't take
+  /// this Mac's away, nor move it when the favorite's page goes elsewhere there.
+  func testAFavoritesHomeSyncsAndAMacWithoutHomesLeavesIt() async throws {
+    let portal = BrowserTab(url: URL(string: "https://sso.example/apps")!, title: "Apps")
+    a.library.insertFavorite(portal, in: .shared)
+    try await a.start()
+    try await b.start()
+    try await b.round()
+    XCTAssertEqual(b.library.allFavorites.first?.pinnedURL?.absoluteString, "https://sso.example/apps")
+
+    // The other Mac on an earlier build: its favorite has no home, and its page goes on to another site.
+    let older = BrowserTab(url: URL(string: "https://mail.example/inbox")!, title: "Mail")
+    b.library.insertFavorite(older, in: .shared)
+    older.pinnedURL = nil
+    b.clock += 200
+    try await b.round()
+    try await a.round()
+    let here = try XCTUnwrap(a.library.allFavorites.first { $0.id == older.id })
+    XCTAssertEqual(here.pinnedURL?.absoluteString, "https://mail.example/inbox", "a home of its own here")
+    older.url = URL(string: "https://crm.example/home")
+    b.clock += 200
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(here.url?.absoluteString, "https://crm.example/home")
+    XCTAssertEqual(here.pinnedURL?.absoluteString, "https://mail.example/inbox", "its home stays")
+    XCTAssertTrue(here.canGoBackToPinnedURL)
+  }
+
   func testAnOpenPageKeepsWhatItShows() async throws {
     let work = Fixture.workspace("Work", in: a.library)
     let page = Fixture.tab("https://example.com/a", title: "A", in: work)

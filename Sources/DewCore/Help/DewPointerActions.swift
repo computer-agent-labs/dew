@@ -165,8 +165,12 @@ public enum DewPointerActions {
     .init("setup-app-drag", how: "In Setup's Pick your favorites, drag an app onto a favorite's slot",
           does: "Picks it in that slot, as a click on it does; dragged onto another slot it moves there.",
           keywords: "setup onboarding pick favorites applets apps drag drop slot"),
+    .init("favorite-click", how: "Click a favorite",
+          does: "Opens it where its page is. Clicked while you're on it after its page has gone somewhere else, it goes back to the page it was saved at.",
+          keywords: "favorite applet click open home back reset"),
     .init("favorite-menu", how: "Right-click a favorite",
-          does: "Remove from Favorites, Reload, Free or Copy Link.", keywords: "favorite applet menu context remove reload"),
+          does: "Remove from Favorites, Back to Favorite (after its page has gone somewhere else), Reload, Free or Copy Link.",
+          keywords: "favorite applet menu context remove reload back home"),
 
     // Workspaces
     .init("workspace-drag", how: "Drag a workspace in the sidebar",

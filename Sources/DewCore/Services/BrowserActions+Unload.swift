@@ -5,7 +5,8 @@ extension BrowserActions {
   /// it first, so nothing makes it again, and nothing takes its place. The pane shows what it shows with no page (the
   /// main pane the empty workspace's backdrop, Side its home); the page stays in its list, unloaded. The main page of a
   /// pair takes its attached side page with it, and the pair's split screen closes (`letGoOfAttached`); the open
-  /// favorite closes without bringing back the page under it, which would load a page nobody asked for. The keyboard
+  /// favorite closes without bringing back the page under it, which would load a page nobody asked for, and a favorite is
+  /// back at its home address (`sendFavoriteHome`). The keyboard
   /// goes to the pane still showing a page. Every other unload (automatic suspension, closing, archiving, a profile move)
   /// leaves the selection as it is, so a workspace still goes back to the page used last.
   public func unloadByHand(_ pages: [BrowserTab]) {
@@ -15,7 +16,10 @@ extension BrowserActions {
       add(page)
       if let side = leavePanes(page) { add(side) }
     }
-    for page in unloads { fx.unload(page) }
+    for page in unloads {
+      fx.unload(page)
+      sendFavoriteHome(page)
+    }
   }
 
   /// `page` stops being shown or selected in the window's workspace: returns the side page attached to it when it was

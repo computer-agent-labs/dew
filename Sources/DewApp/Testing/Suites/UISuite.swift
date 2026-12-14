@@ -2498,6 +2498,7 @@ final class UISuites: E2ESuiteProvider {
       addPageHoverCardTests(s)
       // MARK: Favorites (pinned pages above every shared-profile workspace's pages)
       addFavoritesTests(s)
+      addFavoriteHomeTests(s)
       // MARK: More windows on one session (UIWindowsTests.swift)
       addWindowsTests(s)
       // MARK: DevTools docked beside its page (UIDevToolsDockTests.swift)

@@ -405,6 +405,9 @@ public final class BrowserLibrary {
     favoriteSets[scope] = set
     tab.favoriteScope = scope
     tab.favoriteLibrary = self
+    // Its home address, where it goes back to (`BrowserTab.canGoBackToPinnedURL`): the page it was made a favorite at,
+    // unless it has one already (a pinned page's own, another Mac's).
+    if tab.pinnedURL == nil, let url = tab.url, !tab.isNewPage { tab.pinnedURL = url }
     placeFavorite(at: i, in: scope)
     changeLog.touchFavorite(tab)
   }

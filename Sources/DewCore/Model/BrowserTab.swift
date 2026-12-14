@@ -300,14 +300,20 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// `TabRuntime.isPrivate(_:)` also counts a page whose browser is off the record.
   public var isPrivatePage: Bool { workspace.map(\.isPrivate) ?? (privateWorkspaceID != nil) }
 
+  /// A pinned page, or a favorite (whose `pinnedURL` is its home address), that has left that address.
   public var canGoBackToPinnedURL: Bool {
-    guard pinned, let pinnedURL, let url else { return false }
-    if pinnedURL == url { return false }
-    var pinnedComponents = URLComponents(url: pinnedURL, resolvingAgainstBaseURL: false)
-    pinnedComponents?.fragment = ""
-    var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-    components?.fragment = ""
-    return pinnedComponents != components
+    guard pinned || isFavorite, let pinnedURL, let url else { return false }
+    return !Self.sameAddress(pinnedURL, url)
+  }
+
+  /// The same address, whatever place on the page (`#section`) either names.
+  public nonisolated static func sameAddress(_ a: URL, _ b: URL) -> Bool {
+    if a == b { return true }
+    var first = URLComponents(url: a, resolvingAgainstBaseURL: false)
+    first?.fragment = ""
+    var second = URLComponents(url: b, resolvingAgainstBaseURL: false)
+    second?.fragment = ""
+    return first == second
   }
 
   /// `userFacingTitle`: New Page → override → search terms → page title, on one line (`oneLine`).

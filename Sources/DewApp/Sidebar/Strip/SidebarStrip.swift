@@ -1616,7 +1616,7 @@ final class StripFavoriteTile: NSView {
     return bounds.contains(convert(point, from: superview)) ? self : nil
   }
   override func accessibilityLabel() -> String? { tab.titleForTabRow }
-  override func accessibilityPerformPress() -> Bool { app.actions.goToFavorite(tab); return true }
+  override func accessibilityPerformPress() -> Bool { app.clickFavorite(tab); return true }
 
   private func sync() {
     active = app.activeFavorite === tab
@@ -1713,7 +1713,7 @@ final class StripFavoriteTile: NSView {
       app.dragController.beginFavoriteDrag(tab)
     }
   }
-  // Pointer action: favorite-drag
+  // Pointer action: favorite-drag, favorite-click
   override func mouseUp(with event: NSEvent) {
     defer { pressStart = nil; dragging = false }
     if dragging {
@@ -1722,7 +1722,7 @@ final class StripFavoriteTile: NSView {
     }
     let inside = press.isPressed
     press.up(self)
-    if inside { app.actions.goToFavorite(tab) }
+    if inside { app.clickFavorite(tab) }
   }
 }
 

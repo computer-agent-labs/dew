@@ -262,7 +262,8 @@ final class SessionStoreTests: XCTestCase {
     // Moved on before the quit, the record kept in an older state: what a crash or a stale row could leave.
     try await db.writer.write { db in
       try db.execute(sql: "UPDATE tab SET url = 'https://b.com' WHERE id IN (?, ?)", arguments: [leftIt.id.uuidString, named.id.uuidString])
-      try db.execute(sql: "UPDATE favorite SET url = 'https://b.com'")
+      // A favorite opens at its home (where it was made one), whose name it keeps: this one's home is the other page too.
+      try db.execute(sql: "UPDATE favorite SET url = 'https://b.com', pinnedURL = 'https://b.com'")
     }
     let restored = try SessionStore.loadLibrary(from: db)
     let tabs = try XCTUnwrap(restored.workspace(withID: ws.id)?.tabs)

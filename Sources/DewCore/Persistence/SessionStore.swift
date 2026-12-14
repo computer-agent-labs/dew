@@ -1104,17 +1104,21 @@ public final class SessionStore {
         var sets: [FavoriteScope: [BrowserTab]] = [:]
         for a in prepared.favorites {
           if case .profile(let owner) = a.scope, !owners.contains(owner) { continue }
-          let tab = BrowserTab(restoring: a.id, storedURL: a.storedURL, title: a.title, createdAt: a.createdAt)
+          // It opens at its home address (one saved before favorites had one: where it was): where its page had gone
+          // isn't kept, nor that page's name and icon (`BrowserActions.sendFavoriteHome`).
+          let home = a.pinnedURL ?? a.storedURL
+          let away = home.flatMap { h in a.storedURL.map { !BrowserTab.sameAddress(h, $0) } } ?? false
+          let tab = BrowserTab(restoring: a.id, storedURL: home, title: away ? nil : a.title, createdAt: a.createdAt)
           if let overriddenTitle = a.overriddenTitle { tab.overriddenTitle = overriddenTitle }
           if let overriddenTitleAddress = a.overriddenTitleAddress { tab.overriddenTitleAddress = overriddenTitleAddress }
           if a.overriddenTitleFromVisit {
             tab.overriddenTitleFromVisit = true
             tab.dropVisitNameIfLeft()
           }
-          if let faviconURL = a.faviconURL { tab.faviconURL = faviconURL }
+          if let faviconURL = a.faviconURL, !away { tab.faviconURL = faviconURL }
           if let lastAccessed = a.lastAccessed { tab.lastAccessed = lastAccessed }
           if a.pinned { tab.pinned = true }
-          if let pinnedURL = a.pinnedURL { tab.pinnedURL = pinnedURL }
+          if let home { tab.pinnedURL = home }
           if let report = a.dewAgentReport { Self.restoreReport(report, on: tab) }
           tab.sortKey = a.sortKey
           if let origin = a.origin { tab.favoriteOrigin = origin }

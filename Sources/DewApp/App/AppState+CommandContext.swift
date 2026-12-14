@@ -379,6 +379,11 @@ extension AppState: CommandContext {
     tab.pinnedURL = url
   }
 
+  /// A click on a favorite's tile (`BrowserActions.clickFavorite`): shows it, or takes the open one home.
+  func clickFavorite(_ tab: BrowserTab) {
+    if let home = actions.clickFavorite(tab) { runtime.navigate(tab, to: home) }
+  }
+
   func goBackToPinnedURL(_ tabIDs: [UUID]) {
     for tab in tabIDs.compactMap(findTab) {
       if let url = actions.resetToPinnedURL(tab) { runtime.navigate(tab, to: url) }

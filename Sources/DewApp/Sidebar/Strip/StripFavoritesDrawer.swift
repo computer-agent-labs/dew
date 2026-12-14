@@ -178,7 +178,7 @@ final class StripFavoritesDrawer: NSView {
       let row = Row(app: app, tab: tab)
       row.picked = { [weak self] tab in
         self?.close?()
-        self?.app.actions.goToFavorite(tab)
+        self?.app.clickFavorite(tab)
       }
       content.addSubview(row)
       next.append(row)
@@ -296,7 +296,7 @@ final class StripFavoritesDrawer: NSView {
 
     // Pointer action: none — a plain click opens the favorite
     override func mouseDown(with event: NSEvent) { pressed = true }
-    // Pointer action: none — a plain click opens the favorite
+    // Pointer action: favorite-click
     override func mouseUp(with event: NSEvent) {
       pressed = false
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }

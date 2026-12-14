@@ -521,11 +521,11 @@ final class Favorites: NSView {
         app.dragController.beginFavoriteDrag(tab)
       }
     }
-    // Pointer action: favorite-drag
+    // Pointer action: favorite-drag, favorite-click
     override func mouseUp(with event: NSEvent) {
       press.up(self)
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-      app.actions.goToFavorite(tab)
+      app.clickFavorite(tab)
     }
 
     // Pointer action: favorite-menu
@@ -533,6 +533,13 @@ final class Favorites: NSView {
       var items: [DewMenuItem] = []
       if app.actions.editsFavorites(in: workspace) {
         items.append(.button("Remove from Favorites", systemImage: "star.slash") { [app, tab, workspace] in app.actions.unfavorite(tab, otherwise: workspace) })
+      }
+      // Its page has left its home address: back there, shown.
+      if tab.canGoBackToPinnedURL {
+        items.append(.button("Back to Favorite", systemImage: "arrow.left") { [app, tab] in
+          app.actions.goToFavorite(tab)
+          if let home = app.actions.resetToPinnedURL(tab) { app.runtime.navigate(tab, to: home) }
+        })
       }
       items.append(.button("Reload", systemImage: "arrow.clockwise", enabled: tab.liveState.hasBrowser) { [app, tab] in app.runtime.reload(tab) })
       items.append(.button("Free (unload)", systemImage: "bolt.fill", enabled: tab.liveState.hasBrowser) { [app, tab] in app.actions.unloadByHand([tab]) })

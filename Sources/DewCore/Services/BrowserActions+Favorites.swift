@@ -67,6 +67,7 @@ extension BrowserActions {
       for tab in tabs where tab.liveState.hasBrowser {
         if library.activeFavorite === tab { library.activeFavorite = nil }
         fx.unload(tab)
+        sendFavoriteHome(tab)
       }
     }
   }
@@ -156,6 +157,8 @@ extension BrowserActions {
     library.removeFavorite(tab)
     Analytics.capture(.favoriteRemoved)
     tab.favoriteOrigin = nil
+    // Its home address was the favorite's: a page that wasn't pinned goes back without one.
+    if !tab.pinned { tab.pinnedURL = nil }
     if let parent {
       tab.displayInSideView = parent.displayInSideView
       // Back under a side page: nothing is pinned in Side (`PinnedSection.canPin`).
@@ -234,6 +237,29 @@ extension BrowserActions {
     if library.activeFavorite !== tab { library.activeFavorite = tab }
     fx.didActivate(tab)
     Analytics.capture(.favoriteOpened)
+  }
+
+  /// A click on a favorite's tile: shows it, where its page is. On the favorite already open here, after its page left
+  /// its home address (a link, a sign-in, an app its portal opened), it goes home instead: the address to load, which the
+  /// caller navigates to.
+  public func clickFavorite(_ tab: BrowserTab) -> URL? {
+    let onIt = library.activeFavorite === tab && library.currentWorkspace?.favoriteScope == tab.favoriteScope
+      && tab.liveState.hasBrowser
+    // Shown as any click shows it (the keyboard to its page), then home.
+    goToFavorite(tab)
+    return onIt ? resetToPinnedURL(tab) : nil
+  }
+
+  /// A favorite whose page was let go of (Free, its set shown nowhere) is at its home address again: it opens there next
+  /// time, as after a relaunch (`SessionStore`). The page it had gone to leaves nothing on its tile: that page's name and
+  /// icon go too, so the tile shows its home's until it's open.
+  func sendFavoriteHome(_ tab: BrowserTab) {
+    guard tab.isFavorite, tab.canGoBackToPinnedURL, let home = tab.pinnedURL else { return }
+    tab.url = home
+    tab.title = nil
+    tab.faviconURL = nil
+    tab.liveState.faviconImage = nil
+    tab.liveState.faviconAccentColor = nil
   }
 
   /// Back from the open favorite to the page shown before it (⌘W / ⌘D on a favorite: it stays a favorite and loaded).

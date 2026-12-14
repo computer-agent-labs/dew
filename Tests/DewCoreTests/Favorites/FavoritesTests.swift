@@ -1,3 +1,4 @@
+import AppKit
 import GRDB
 import XCTest
 @testable import DewCore
@@ -49,6 +50,81 @@ final class FavoriteActionsTests: XCTestCase {
     XCTAssertNil(library.activeFavorite)
     XCTAssertTrue(ws.primaryTab === a)
     XCTAssertTrue(a.isActiveInTabList)
+  }
+
+  /// A favorite keeps the address it was made at (its home): its page going elsewhere (a link, a sign-in, an app its
+  /// portal opened) doesn't move it, and "Back to pinned URL" takes it back. A pinned page keeps its own; one taken
+  /// out of Favorites lets go of the favorite's.
+  func testAFavoriteKeepsTheAddressItWasMadeAtAndGoesBackThere() {
+    let b = tab("b")
+    XCTAssertTrue(actions.makeFavorite(b))
+    XCTAssertEqual(b.pinnedURL?.absoluteString, "https://b.com", "its home: where it was made a favorite")
+    XCTAssertFalse(b.canGoBackToPinnedURL, "at home")
+    b.url = URL(string: "https://b.com#inbox")
+    XCTAssertFalse(b.canGoBackToPinnedURL, "a place on the same page is still home")
+    b.url = URL(string: "https://crm.example/home")
+    XCTAssertTrue(b.canGoBackToPinnedURL)
+    XCTAssertEqual(b.pinnedURL?.absoluteString, "https://b.com", "its page leaving doesn't move its home")
+    XCTAssertEqual(actions.resetToPinnedURL(b)?.absoluteString, "https://b.com")
+    XCTAssertEqual(b.url?.absoluteString, "https://b.com")
+
+    let added = actions.addFavorite(url: URL(string: "https://sso.example/apps")!, open: false)
+    XCTAssertEqual(added?.pinnedURL?.absoluteString, "https://sso.example/apps", "a new favorite: its address")
+
+    let p = tab("p")
+    p.pinned = true
+    p.pinnedURL = URL(string: "https://p.com/home")
+    p.url = URL(string: "https://p.com/elsewhere")
+    XCTAssertTrue(actions.makeFavorite(p))
+    XCTAssertEqual(p.pinnedURL?.absoluteString, "https://p.com/home", "a pinned page keeps its own")
+
+    b.url = URL(string: "https://crm.example/home")
+    actions.unfavorite(b)
+    XCTAssertNil(b.pinnedURL, "a page again, not pinned: no home")
+    XCTAssertFalse(b.canGoBackToPinnedURL)
+    actions.unfavorite(p)
+    XCTAssertEqual(p.pinnedURL?.absoluteString, "https://p.com/home", "a pinned page keeps its pin's")
+  }
+
+  /// A click on the open favorite's tile after its page left home takes it home; from another page it only shows it,
+  /// where its page is.
+  func testClickingTheOpenFavoriteAwayFromHomeTakesItHomeAndFromElsewhereShowsItWhereItIs() {
+    let a = tab("a"), b = tab("b")
+    actions.goToTab(b)
+    XCTAssertTrue(actions.makeFavorite(b))
+    b.liveState.hasBrowser = true
+    XCTAssertTrue(library.activeFavorite === b)
+    XCTAssertNil(actions.clickFavorite(b), "at home: nothing to do")
+    b.url = URL(string: "https://crm.example/home")
+    actions.goToTab(a)
+    XCTAssertNil(library.activeFavorite)
+    XCTAssertNil(actions.clickFavorite(b), "from another page: it shows")
+    XCTAssertTrue(library.activeFavorite === b)
+    XCTAssertEqual(b.url?.absoluteString, "https://crm.example/home", "where its page is")
+    XCTAssertEqual(actions.clickFavorite(b)?.absoluteString, "https://b.com", "on it: home")
+    XCTAssertEqual(b.url?.absoluteString, "https://b.com")
+    XCTAssertTrue(library.activeFavorite === b)
+  }
+
+  /// Free on a favorite whose page left home: it's at its home again, without the other page's name and icon; one at home
+  /// keeps its own.
+  func testFreeingAFavoriteSendsItHomeWithoutTheOtherPagesNameAndIcon() {
+    let b = tab("b"), c = tab("c")
+    XCTAssertTrue(actions.makeFavorite(b))
+    XCTAssertTrue(actions.makeFavorite(c))
+    b.url = URL(string: "https://crm.example/home")
+    b.title = "CRM"
+    b.faviconURL = URL(string: "https://crm.example/favicon.ico")
+    b.liveState.faviconImage = NSImage(size: NSSize(width: 16, height: 16))
+    c.faviconURL = URL(string: "https://c.com/favicon.ico")
+    actions.unloadByHand([b, c])
+    XCTAssertEqual(effects.unloaded.map(\.id), [b.id, c.id])
+    XCTAssertEqual(b.url?.absoluteString, "https://b.com", "it opens at home next time")
+    XCTAssertNil(b.title)
+    XCTAssertNil(b.faviconURL)
+    XCTAssertNil(b.liveState.faviconImage)
+    XCTAssertEqual(c.title, "c", "at home: its own name stays")
+    XCTAssertEqual(c.faviconURL?.absoluteString, "https://c.com/favicon.ico")
   }
 
   func testFavoritingAParentOutdentsItsSubpagesInPlace() {
@@ -744,6 +820,28 @@ final class FavoritePersistenceTests: XCTestCase {
     XCTAssertEqual(library.favorites(in: .shared).count, BrowserLibrary.favoriteCeiling)
     store.flushSynchronously()
     XCTAssertEqual(try SessionStore.loadLibrary(from: db).favorites(in: .shared).count, BrowserLibrary.favoriteCeiling)
+  }
+
+  /// After a relaunch a favorite opens at its home, without the name and icon of the page it had gone to. One saved
+  /// before favorites had a home takes the address it was saved at.
+  func testAFavoriteOpensAtItsHomeAfterARelaunch() async throws {
+    let (store, library, db, actions) = try makeStore()
+    let ws = Fixture.workspace("W", in: library)
+    library.currentWorkspace = ws
+    let portal = try XCTUnwrap(actions.addFavorite(url: URL(string: "https://sso.example/apps")!, title: "Apps", open: false))
+    portal.url = URL(string: "https://crm.example/home")
+    portal.title = "CRM"
+    portal.faviconURL = URL(string: "https://crm.example/favicon.ico")
+    let older = try XCTUnwrap(actions.addFavorite(url: URL(string: "https://mail.example/inbox")!, title: "Mail", open: false))
+    older.pinnedURL = nil
+    store.flushSynchronously()
+
+    let loaded = try SessionStore.loadLibrary(from: db).favorites(in: .shared)
+    XCTAssertEqual(loaded.map(\.url?.absoluteString), ["https://sso.example/apps", "https://mail.example/inbox"])
+    XCTAssertEqual(loaded.map(\.pinnedURL?.absoluteString), ["https://sso.example/apps", "https://mail.example/inbox"])
+    XCTAssertNil(loaded[0].title, "not the page it had gone to")
+    XCTAssertNil(loaded[0].faviconURL)
+    XCTAssertEqual(loaded[1].title, "Mail", "at the address it was saved at: its own name")
   }
 
   func testAReorderedSetIsStoredInItsNewOrder() async throws {
