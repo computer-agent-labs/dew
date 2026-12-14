@@ -105,9 +105,11 @@ final class BrowserWindows {
   /// a new window, which starts with the active window's layout, its right panel closed (`WindowLayouts.copyLayout`).
   /// - Parameter opener: the window it was opened from (File › New Window): its bottom bar's first button goes back to
   ///   that window's workspace, there from the first frame (`AppState.startHistory(from:)`).
+  /// - Parameter beforeShow: what the window shows first, made once it's started and active and before it's ordered
+  ///   in (a new window's New Page): the window's views take it in an update flush then, so its first frame has it.
   @discardableResult
   func openWindow(showing workspace: Workspace?, frame: NSRect?, makeKey: Bool = true, behindEverything: Bool = false,
-                  windowID: UUID? = nil, opener: AppState? = nil) -> AppState {
+                  windowID: UUID? = nil, opener: AppState? = nil, beforeShow: ((AppState) -> Void)? = nil) -> AppState {
     let id = windowID ?? UUID()
     if windowID == nil, let source = layoutSource {
       WindowLayouts.copyLayout(from: source.windowID, to: id, in: services.defaults)
@@ -120,6 +122,12 @@ final class BrowserWindows {
     app.start()
     if makeKey {
       activate(app)
+      // Ordered in, the window draws at once (`makeKeyAndOrderFront`), before this turn's update flush: what it shows
+      // first is made and handed to its views here. Made after, it came a turn later (an empty workspace first).
+      if let beforeShow {
+        beforeShow(app)
+        UpdateCycle.shared.flush()
+      }
       controller.showAndRestoreFullScreen(false)
     } else {
       // Behind the others, and out of full screen: a full-screen window would take the screen (and the keyboard) from
@@ -150,15 +158,18 @@ final class BrowserWindows {
     let quick = isPrivate || free != nil ? nil : freeQuick
     let workspace = free ?? quick ?? (isPrivate ? services.actions.createPrivateWorkspace(goTo: false)
                                                 : services.actions.createUntitledWorkspace(goTo: false))
-    // Its bottom bar's first button goes back to the workspace it was opened from.
-    let app = openWindow(showing: workspace, frame: cascadedFrame(), opener: active.flatMap { $0.isClosed ? nil : $0 })
+    // Its bottom bar's first button goes back to the workspace it was opened from. A New Page on Quick or a private
+    // workspace is there in the window's first frame (its row, the top bar, the page and its search), made before the
+    // window is ordered in.
+    let makesNewPage = free == nil && (quick != nil || isPrivate)
+    let app = openWindow(showing: workspace, frame: cascadedFrame(), opener: active.flatMap { $0.isClosed ? nil : $0 },
+                         beforeShow: makesNewPage ? { app in if app.isActiveWindow { app.newPage(inSide: false) } } : nil)
     if isPrivate { app.privateWindowWorkspaceID = workspace.id }
     guard free == nil, app.isActiveWindow else { return app }
     if quick == nil, !isPrivate {
       if presentsSearch { app.startEditingWorkspace(workspace.id, attribute: .title) }
       return app
     }
-    app.newPage(inSide: false)
     // Its New Page's own search, as Q's (never a Lazy Search over the New Page).
     if presentsSearch { services.commandSystem?.env.presentLazySearch(createLastTab: true) }
     return app
