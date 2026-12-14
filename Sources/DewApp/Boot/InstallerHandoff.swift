@@ -11,6 +11,13 @@ import DiskArbitration
 /// - an older build, or none: "Move Dew to Applications?", on every launch from there. Move copies this copy there
 ///   (replacing the older one), clears its quarantine and opens it; the disk image is ejected by the copy in
 ///   Applications.
+/// - this copy is the one in Applications, translocated because its quarantine lacks the user-moved flag a Finder drag
+///   and a Homebrew cask install set (put there by `ditto`, a script or the Finder's Duplicate): its quarantine is
+///   cleared and it opens where it is, no prompt. A handoff to it would be translocated again, without end. When the
+///   quarantine can't be cleared, it starts here, translocated.
+///
+/// Every copy it opens gets `--installer-opens=N`, how many opens in a row led to it. At the limit, a copy runs where
+/// it is instead of opening another (`InstallerLaunch.withinOpenLimit`), so a loop nothing above foresaw still ends.
 ///
 /// `checkBeforeStart` runs first thing in `main`, before the CEF read-ahead, the profile lock, `NewerEngineGuard` or
 /// anything that opens the data folder, so a copy that hands off never touches it. Before a question it takes the
@@ -27,6 +34,8 @@ import DiskArbitration
 enum InstallerHandoff {
   /// `--installer-check=DIR`: on in a dev copy or test run, with DIR as the only Applications folder.
   static let forceSwitch = "installer-check"
+  /// `--installer-opens=N`: this launch is the Nth copy the check opened in a row (`InstallerLaunch.withinOpenLimit`).
+  static let opensSwitch = "installer-opens"
   /// Where earlier builds remembered a "Not now" (the build it was for). The move is offered on every launch now: removed.
   static let declinedMoveKey = "DewInstallerMoveDeclinedBuild"
 
@@ -67,14 +76,21 @@ enum InstallerHandoff {
 
     let installed = installedCopies(in: setup.applicationsFolders, bundleID: bundleID, name: app.lastPathComponent)
     let build = AppVersion.build()
+    // The bundle macOS translocated, as the installed copy reached through a symlink is listed when it's one of them.
+    let original = AppLocation.originalPath(of: app).map { original in
+      installed.first { resolved($0.path) == resolved(original) }?.path ?? original
+    }
     let decided = InstallerLaunch.decide(
       appPath: app.path, onReadOnlyVolume: readOnly, bundleID: bundleID, build: build, installed: installed,
-      moveDestination: moveDestination(setup, name: app.lastPathComponent)?.path)
+      moveDestination: moveDestination(setup, name: app.lastPathComponent)?.path, originalPath: original)
     // A newer copy is offered only while this one could open the data: reads the two markers (`NewerEngineGuard`), and
     // only for that question.
     let launch = options
-    let outcome = InstallerLaunch.withoutChoice(decided) { !NewerEngineGuard.refusal(launch).refuses }
-    NSLog("Dew: opened from the installer (%@, build %ld): %@", app.path, build ?? -1, String(describing: outcome))
+    opensBefore = options.passthroughSwitches[opensSwitch].flatMap { $0 }.flatMap { Int($0) } ?? 0
+    let outcome = InstallerLaunch.withinOpenLimit(
+      InstallerLaunch.withoutChoice(decided) { !NewerEngineGuard.refusal(launch).refuses }, opensBefore: opensBefore)
+    NSLog("Dew: opened from the installer (%@, build %ld, opened by %ld before it): %@", app.path, build ?? -1,
+          opensBefore, String(describing: outcome))
     guard outcome != .runHere else { return }
 
     _ = DewApplication.shared  // Dew's own NSApplication, before anything (an alert, the event pump) makes AppKit's
@@ -92,6 +108,19 @@ enum InstallerHandoff {
     case let .handOff(path, running):
       events.pump()
       open(URL(fileURLWithPath: path), running: running, urls: options.launchURLs + events.urls)
+    case let .reopenInstalled(path):
+      // The bundle itself, not a symlink to it: the quarantine LaunchServices reads is the bundle's.
+      let installed = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+      let removal = clearQuarantine(installed)
+      // Still quarantined, LaunchServices would translocate it again and this check would send it back here, forever.
+      if let error = quarantineError(installed) {
+        NSLog("Dew: %@ keeps its quarantine (%@; removing it: %@): starting here, from App Translocation", path, error,
+              removal == 0 ? "done" : String(cString: strerror(removal)))
+        return
+      }
+      NSLog("Dew: cleared the quarantine on %@, the copy macOS translocated: opening it there", path)
+      events.pump()
+      open(installed, running: false, urls: options.launchURLs + events.urls)
     case let .askNewer(path):
       holdBeforeAsking(options, events: events)
       guard askOpenNewer() else { return }
@@ -115,6 +144,9 @@ enum InstallerHandoff {
 
   /// A forced check (`--installer-check`): the copy it opens gets this launch's switches, so it runs the check too.
   private static var forced = false
+
+  /// This launch's `--installer-opens` (0 without one).
+  private static var opensBefore = 0
 
   /// The data folder whose lock this copy took before its question (`holdBeforeAsking`).
   private static var heldFolder: URL?
@@ -160,9 +192,10 @@ enum InstallerHandoff {
     // Not open: a new instance at that path, so macOS can't take this copy (the same bundle id) for it. Open: the links
     // go to that copy, which LaunchServices knows by its path.
     configuration.createsNewApplicationInstance = !running
-    if forced {
-      configuration.arguments = CommandLine.arguments.dropFirst().filter { $0.hasPrefix("--") }
-    }
+    let given = forced ? CommandLine.arguments.dropFirst().filter { $0.hasPrefix("--") } : []
+    // How many opens in a row led to the copy it opens (`withinOpenLimit`); a forced check's own count is replaced.
+    configuration.arguments = given.filter { !$0.hasPrefix("--\(opensSwitch)=") }
+      + ["--\(opensSwitch)=\(opensBefore + 1)"]
     let done = Completion()
     if urls.isEmpty {
       NSWorkspace.shared.openApplication(at: target, configuration: configuration) { app, error in
@@ -321,12 +354,24 @@ enum InstallerHandoff {
   }
 
   /// The copy came from a download: without its quarantine, macOS doesn't ask about it again when it opens from
-  /// Applications (this copy already passed that check).
-  nonisolated private static func clearQuarantine(_ app: URL) {
-    let name = "com.apple.quarantine"
-    removexattr(app.path, name, XATTR_NOFOLLOW)
+  /// Applications, and doesn't translocate it (this copy already passed that check).
+  /// Returns the bundle's own removal's errno (0: removed, or it had none).
+  @discardableResult
+  nonisolated private static func clearQuarantine(_ app: URL) -> Int32 {
+    let removal = removexattr(app.path, quarantine, XATTR_NOFOLLOW) == 0 || errno == ENOATTR ? 0 : errno
     let items = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)
-    while let item = items?.nextObject() as? URL { removexattr(item.path, name, XATTR_NOFOLLOW) }
+    while let item = items?.nextObject() as? URL { removexattr(item.path, quarantine, XATTR_NOFOLLOW) }
+    return removal
+  }
+
+  nonisolated private static let quarantine = "com.apple.quarantine"
+
+  /// Nil when the bundle has no quarantine (the attribute LaunchServices translocates by); else why it's still there
+  /// or can't be read.
+  nonisolated private static func quarantineError(_ app: URL) -> String? {
+    if getxattr(app.path, quarantine, nil, 0, 0, XATTR_NOFOLLOW) >= 0 { return "still set" }
+    let code = errno
+    return code == ENOATTR ? nil : String(cString: strerror(code))
   }
 
   // MARK: What's installed
@@ -366,6 +411,10 @@ enum InstallerHandoff {
       }
     }
     return nil
+  }
+
+  private static func resolved(_ path: String) -> String {
+    URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
   }
 
   private static func runningCopy(at app: URL) -> NSRunningApplication? {

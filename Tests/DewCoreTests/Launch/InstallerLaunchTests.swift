@@ -58,6 +58,52 @@ final class InstallerLaunchTests: XCTestCase {
                                           installed: [Copy(path: apps, bundleID: id, build: 10, running: false)],
                                           moveDestination: apps), .runHere,
                    "a build with no number (a local build) compares with nothing")
+
+    // Translocated, with the bundle macOS opened it from: (label, opened from, installed copies, outcome). An installed
+    // copy is translocated when its quarantine lacks the user-moved flag only a Finder drag sets (`ditto`, a script).
+    let downloads = "/Users/x/Downloads/Dew.app"
+    let translocatedCases: [(String, String, [Copy], InstallerLaunch.Outcome)] = [
+      ("the installed copy itself, still quarantined: reopened where it is, never handed off to (a loop)", apps,
+       [Copy(path: apps, bundleID: id, build: 10, running: false)], .reopenInstalled(at: apps)),
+      ("the installed copy itself, a newer one elsewhere: still this copy, reopened", apps,
+       [Copy(path: apps, bundleID: id, build: 10, running: false), Copy(path: home, bundleID: id, build: 12, running: false)],
+       .reopenInstalled(at: apps)),
+      ("the installed copy itself, another copy open: that one holds the data", apps,
+       [Copy(path: apps, bundleID: id, build: 10, running: false), Copy(path: home, bundleID: id, build: 10, running: true)],
+       .handOff(to: home, running: true)),
+      ("opened from Downloads: hands off to the installed copy as before", downloads,
+       [Copy(path: apps, bundleID: id, build: 10, running: false)], .handOff(to: apps, running: false)),
+      ("opened from Downloads, nothing installed: move offered as before", downloads, [],
+       .offerMove(to: apps, replacing: false)),
+    ]
+    for (label, original, installed, expected) in translocatedCases {
+      let outcome = InstallerLaunch.decide(appPath: translocated, onReadOnlyVolume: false, bundleID: id, build: 10,
+                                           installed: installed, moveDestination: apps, originalPath: original)
+      XCTAssertEqual(outcome, expected, label)
+    }
+  }
+
+  /// A launch the check opened twice in a row already runs where it is instead of opening another copy: a loop the
+  /// decision doesn't foresee (here, a translocated copy whose own bundle couldn't be found) ends after two opens.
+  func testALaunchTheCheckKeepsReopeningRunsWhereItIs() {
+    let translocated = "/private/var/folders/ab/T/AppTranslocation/1234/d/Dew.app"
+    let installed = [Copy(path: apps, bundleID: id, build: 10, running: false)]
+    let unknownOriginal = InstallerLaunch.decide(appPath: translocated, onReadOnlyVolume: false, bundleID: id,
+                                                 build: 10, installed: installed, moveDestination: apps,
+                                                 originalPath: nil)
+    XCTAssertEqual(unknownOriginal, .handOff(to: apps, running: false), "own bundle unknown: taken for another copy")
+    let cases: [(String, InstallerLaunch.Outcome, Int, InstallerLaunch.Outcome)] = [
+      ("first launch: as decided", unknownOriginal, 0, unknownOriginal),
+      ("opened once (the disk image's handoff): may still reopen", .reopenInstalled(at: apps), 1,
+       .reopenInstalled(at: apps)),
+      ("opened twice: runs here, no third open", unknownOriginal, 2, .runHere),
+      ("opened twice, a reopen: runs here", .reopenInstalled(at: apps), 2, .runHere),
+      ("a question still asks: the person answers it", .offerMove(to: apps, replacing: false), 2,
+       .offerMove(to: apps, replacing: false)),
+    ]
+    for (label, decided, opensBefore, expected) in cases {
+      XCTAssertEqual(InstallerLaunch.withinOpenLimit(decided, opensBefore: opensBefore), expected, label)
+    }
   }
 
   /// A newer copy in Applications whose data this one can't open (a newer engine or data format): no "Use this one",

@@ -3,7 +3,11 @@ import Foundation
 /// A Dew opened from its installer (the mounted disk image, or a copy macOS runs from App Translocation) and the copy in
 /// Applications. Sparkle can't update the installer's copy
 /// (`EngineDataMarker.canUpdateInPlace`), and it opens the same data as the installed Dew, so a launch from there hands
-/// off to the installed copy, asks, or offers to move. The decisions are here; `InstallerHandoff` (the app) acts on them.
+/// off to the installed copy, asks, or offers to move. The installed copy itself can run translocated too: macOS
+/// translocates a quarantined app unless the quarantine's user-moved flag is set, which a Finder drag and a Homebrew
+/// cask install set (`0183` against `0083`), so a copy put in Applications by `ditto`, a script or the Finder's
+/// Duplicate command is translocated on every launch. Then it's reopened where it is, never handed off to. The
+/// decisions are here; `InstallerHandoff` (the app) acts on them.
 public enum InstallerLaunch {
   /// An app bundle found in an Applications folder: what its Info.plist says, and whether it's running.
   public struct Copy: Equatable, Sendable {
@@ -34,6 +38,10 @@ public enum InstallerLaunch {
     /// An older build, or none: offer to copy this one to `to` (replacing the older copy there when `replacing`),
     /// then reopen from there.
     case offerMove(to: String, replacing: Bool)
+    /// This copy is the installed one at `path`, run from App Translocation because it's still quarantined: clear its
+    /// quarantine and open it at `path`, with this launch's links and files, and quit. Only once the quarantine is
+    /// gone: while it stays, macOS would translocate that copy again, so this copy starts here instead. No prompt.
+    case reopenInstalled(at: String)
   }
 
   /// Whether this copy runs from its installer: a read-only volume (the disk image) or App Translocation's randomized
@@ -48,17 +56,26 @@ public enum InstallerLaunch {
   ///   bundle id: a copy with another id is another app, never handed off to or replaced.
   /// - `moveDestination`: where a move would put this copy when no older copy of it is installed (nil: no Applications
   ///   folder Dew can write to).
+  /// - `originalPath`: for a copy macOS runs from App Translocation, the bundle it was opened from (nil: not
+  ///   translocated, or not known). When that's one of `installed`, it's this copy, not another one to hand off to.
   ///
   /// The move is offered on every launch that would offer it: "Not now" isn't remembered.
   public static func decide(appPath: String, onReadOnlyVolume: Bool, bundleID: String, build: Int?,
-                            installed: [Copy], moveDestination: String?) -> Outcome {
+                            installed: [Copy], moveDestination: String?, originalPath: String? = nil) -> Outcome {
     guard isInstallerCopy(appPath: appPath, onReadOnlyVolume: onReadOnlyVolume), let build else { return .runHere }
     let here = standardized(appPath)
+    let original = originalPath.map(standardized)
+    // The installed copy this one was translocated from is this copy: a handoff to it would only be translocated again.
+    let installedHere = installed.first { original != nil && standardized($0.path) == original }
     // This app's other copies with a build that can be read; one without is broken or not Dew's: left alone.
-    let mine = installed.filter { $0.bundleID == bundleID && $0.build != nil && standardized($0.path) != here }
+    let mine = installed.filter {
+      $0.bundleID == bundleID && $0.build != nil && standardized($0.path) != here && standardized($0.path) != original
+    }
     // A copy that's open holds the data folder they share (`ProfileLock`): whatever its build, this launch could only
     // show it (`SecondCopy`), so it hands off to it, links and files included.
     if let open = mine.first(where: \.running) { return .handOff(to: open.path, running: true) }
+    // Installed already, only still quarantined: run from where it is, as a copy the Finder put there would.
+    if let installedHere { return .reopenInstalled(at: installedHere.path) }
     // Among equals, the earlier folder wins (`/Applications` before `~/Applications`).
     if let same = mine.first(where: { $0.build == build }) { return .handOff(to: same.path, running: false) }
     let newer = mine.filter { $0.build! > build }
@@ -72,6 +89,22 @@ public enum InstallerLaunch {
     // Something else is there (another app with Dew's name, or Dew under another bundle id): never replaced.
     if installed.contains(where: { standardized($0.path) == standardized(moveDestination) }) { return .runHere }
     return .offerMove(to: moveDestination, replacing: false)
+  }
+
+  /// How many copies the check may open one after another without a question (a handoff or a reopen) before the last
+  /// one runs where it is: the disk image's copy to Applications, then that copy, still quarantined, reopened in place.
+  public static let automaticOpenLimit = 2
+
+  /// `outcome`, unless it would open another copy without a question (`handOff`, `reopenInstalled`) from a launch that
+  /// `opensBefore` such opens in a row led to, at `automaticOpenLimit` or more: this copy then runs here. A chain that
+  /// long is a loop the decision didn't foresee (a translocated copy whose own bundle couldn't be found, a
+  /// copy reached through a symlink), and it ends here rather than relaunching without end.
+  public static func withinOpenLimit(_ outcome: Outcome, opensBefore: Int) -> Outcome {
+    guard opensBefore >= automaticOpenLimit else { return outcome }
+    switch outcome {
+    case .handOff, .reopenInstalled: return .runHere
+    case .runHere, .askNewer, .offerMove: return outcome
+    }
   }
 
   /// `outcome`, unless it would ask about a newer copy while this one can't open the data (a newer Dew's engine or data

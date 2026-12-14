@@ -2,9 +2,9 @@ import Foundation
 
 /// Where a copy of Dew is, as the person put it there.
 enum AppLocation {
-  /// `app`'s own folder: for a copy macOS runs from App Translocation (opened from Downloads before it was moved), the
-  /// folder it was opened from, which stays the same between launches; otherwise `app` itself. Nil when a translocated
-  /// copy's own folder can't be found (the system call is missing or fails).
+  /// `app`'s own bundle: for a copy macOS runs from App Translocation (opened from Downloads before it was moved), the
+  /// bundle it was opened from, which stays the same between launches; otherwise `app` itself. Nil when a translocated
+  /// copy's own bundle can't be found (the system call is missing or fails).
   static func originalPath(of app: URL) -> String? {
     let path = app.standardizedFileURL.path
     guard path.contains("/AppTranslocation/") else { return path }
