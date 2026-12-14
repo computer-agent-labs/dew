@@ -1245,24 +1245,22 @@ enum UIScenarios {
           if let ws { app.showWorkspaceThemePicker(ws.id) }
         case .wsthemepersonalall: app.showThemePicker()
         case .wsthemepickerswatch, .wsthemepickerswatchdark:
-          // Sage clicked in its settings' Theme row: the picker opens on Sage, not saved yet, Cancel and Save under it.
+          // Sage in the Theme row opens the live picker with the reset arrow.
           if let ws {
             ws.liveState.editingAttribute = .settings
             try? await Task.sleep(for: .milliseconds(500))
-            let sage = WorkspaceTheme.seed(from: app.preferences.customTheme).taking(CustomTheme.colourPresets[3])
-            app.openWorkspaceThemePicker(fromSettingsOf: ws, draft: sage)
+            app.openWorkspaceThemePicker(fromSettingsOf: ws, preset: CustomTheme.colourPresets[3])
           }
         case .wsthemenewreturn:
-          // A new workspace's name typed ("Trip"), Sage clicked in its Theme row and saved in the picker: its settings come
+          // A new workspace's name typed ("Trip"), Sage picked in its Theme row: its settings come
           // back with the typed name, Sage chosen.
           let made = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
           try? await Task.sleep(for: .milliseconds(500))
           made.liveState.typedTitle = "Trip"
           try? await Task.sleep(for: .milliseconds(300))
-          let sage = WorkspaceTheme.seed(from: app.preferences.customTheme).taking(CustomTheme.colourPresets[3])
-          app.openWorkspaceThemePicker(fromSettingsOf: made, draft: sage)
+          app.openWorkspaceThemePicker(fromSettingsOf: made, preset: CustomTheme.colourPresets[3])
           try? await Task.sleep(for: .milliseconds(800))
-          app.saveWorkspaceThemeDraft()
+          app.showsThemePicker = false
         case .wsthemenew, .wsthemenewpicked:
           let made = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
           try? await Task.sleep(for: .milliseconds(500))

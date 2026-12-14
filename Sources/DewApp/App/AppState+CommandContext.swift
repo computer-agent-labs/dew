@@ -938,52 +938,36 @@ extension AppState: CommandContext {
     if preferences.colorScheme != .custom { colorScheme = .custom }
     commandSystem?.env.modals.dismiss()
     themePickerWorkspaceID = nil
-    workspaceThemeDraft = nil
     showsThemePicker = true
     updatePalette()
   }
 
-  /// The picker for a workspace's own colours (Workspace settings' Theme row, Edit workspace theme), gone to first if
-  /// another one is current. It opens on `draft` (a swatch picked in Workspace settings), else on its colours, else on
-  /// the app's Personal colours when it has none. Only a swatch needs Save. Opening the picker directly leaves the
-  /// workspace on its current theme until the first edit, which saves immediately.
-  func showWorkspaceThemePicker(_ workspaceID: UUID, draft: CustomTheme? = nil) {
+  /// Opening the picker alone leaves the workspace on its current theme until the first edit.
+  func showWorkspaceThemePicker(_ workspaceID: UUID) {
     guard let ws = library.workspace(withID: workspaceID), WorkspaceTheme.allows(ws) else { return }
     if ws !== currentWorkspace { actions.goToWorkspace(ws, userInitiated: false) }
     commandSystem?.env.modals.dismiss()
     themePickerWorkspaceID = ws.id
-    workspaceThemeDraft = draft
     showsThemePicker = true
     updatePalette()
   }
 
-  /// A draft's edit in the picker (`workspaceThemeDraft`): shown on the window, not saved. Dropped once the picker no
-  /// longer holds that workspace's draft (a drag's last step landing after Cancel).
-  func setWorkspaceThemeDraft(_ theme: CustomTheme, for workspaceID: UUID) {
-    guard showsThemePicker, themePickerWorkspaceID == workspaceID, workspaceThemeDraft != nil else { return }
-    workspaceThemeDraft = theme
-    updatePalette()
-  }
-
-  /// The picker's Save: the draft becomes the workspace's colours, and the picker is put away.
-  func saveWorkspaceThemeDraft() {
-    guard let id = themePickerWorkspaceID, let draft = workspaceThemeDraft else { return }
-    setWorkspaceTheme(draft, for: id)
-    showsThemePicker = false
-  }
-
-  /// Workspace settings' Theme row (a swatch, as `draft`, or More colours): the settings close and the workspace's
+  /// Settings tiles share one live picker. A colour tile sets the workspace's starting colours before the
   /// picker opens. A new workspace being named hands its naming to the picker (`WorkspaceLiveState.handOffNaming`): the
   /// typed name isn't saved yet, and the settings come back when the picker is put away (`endNamingHandoff`). Any other
   /// closes as settings do.
-  func openWorkspaceThemePicker(fromSettingsOf ws: Workspace, draft: CustomTheme? = nil) {
+  func openWorkspaceThemePicker(fromSettingsOf ws: Workspace, preset: CustomTheme.Preset? = nil) {
     guard WorkspaceTheme.allows(ws) else { return }
     if ws.liveState.handOffNaming() {
       namingHandoffWorkspaceID = ws.id
     } else {
       ws.liveState.editingAttribute = nil
     }
-    showWorkspaceThemePicker(ws.id, draft: draft)
+    if let preset {
+      let base = ws.theme ?? WorkspaceTheme.seed(from: preferences.customTheme)
+      setWorkspaceTheme(base.taking(preset), for: ws.id)
+    }
+    showWorkspaceThemePicker(ws.id)
   }
 
   /// The picker put away after a new workspace's settings handed it their naming: they open again with the typed name
@@ -1007,7 +991,6 @@ extension AppState: CommandContext {
   func setWorkspaceTheme(_ theme: CustomTheme?, for workspaceID: UUID) {
     guard let ws = library.workspace(withID: workspaceID), library.workspaces.contains(ws), WorkspaceTheme.allows(ws) else { return }
     ws.theme = theme.map { WorkspaceTheme.saved($0, over: ws.theme) }
-    if themePickerWorkspaceID == workspaceID { workspaceThemeDraft = nil }
     updatePalette()
   }
 

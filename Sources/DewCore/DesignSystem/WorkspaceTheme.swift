@@ -20,8 +20,8 @@ public enum WorkspaceTheme {
   }
 
   /// The theme a window shows, first that applies: Find the Raccoon's night (Dark), the app's theme while the app's
-  /// picker is open over the window (`previewsApp`: the window is its preview), the workspace's own colours (or a
-  /// template preview), the app's theme. Incognito's Ink glass wins over all of them in the palette
+  /// picker is open over the window (`previewsApp`: the window is its preview), the workspace's own colours,
+  /// the app's theme. Incognito's Ink glass wins over all of them in the palette
   /// itself (`Palette.incognito`). The workspace's colours take the app's light or dark (`inheritedAppearance`), whatever
   /// they were saved with: that is never written back.
   public static func effective(app setting: ColorSchemeSetting, appTheme: CustomTheme, workspace: CustomTheme?,

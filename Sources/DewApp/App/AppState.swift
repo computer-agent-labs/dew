@@ -272,13 +272,11 @@ final class AppState {
   /// mode and the mini-windows use the old material instead of glass, which this doesn't imitate).
   var forcesSolidFrame = false
   /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): colour dots on Magic's HSLuv
-  /// rails, for the Custom theme, or for one workspace's own colours (`themePickerWorkspaceID`). Put away, it edits
-  /// nothing: the target and a draft not saved go with it.
+  /// rails, for the Custom theme, or for one workspace's own colours (`themePickerWorkspaceID`).
   var showsThemePicker = false {
     didSet {
       guard oldValue != showsThemePicker, !showsThemePicker else { return }
       themePickerWorkspaceID = nil
-      workspaceThemeDraft = nil
       updatePalette()
       endNamingHandoff()
     }
@@ -288,8 +286,6 @@ final class AppState {
   /// A new workspace whose settings handed their naming to the picker (`openWorkspaceThemePicker(fromSettingsOf:)`):
   /// they open again when it's put away (`endNamingHandoff`).
   @ObservationIgnored var namingHandoffWorkspaceID: UUID?
-  /// A template picked in Workspace settings. Only Save keeps this preview. Opening More colours instead edits live.
-  var workspaceThemeDraft: CustomTheme?
   @ObservationIgnored var windowWidth: CGFloat = 1200
 
   /// The private side's values for this window that views follow (`hubSetupPane` in `Private/`), by name.
@@ -1371,11 +1367,9 @@ final class AppState {
                              raccoonNight: raccoonNight, previewsApp: showsThemePicker && themePickerWorkspaceID == nil)
   }
 
-  /// The current workspace's own colours as the window shows them: what its picker shows (a draft not saved yet), else
-  /// what it has. Nil in Dew's own workspaces and incognito ones (`WorkspaceTheme.allows`).
+  /// Built-in and incognito workspaces never show custom workspace colours.
   var shownWorkspaceTheme: CustomTheme? {
     guard let ws = currentWorkspace, WorkspaceTheme.allows(ws) else { return nil }
-    if showsThemePicker, themePickerWorkspaceID == ws.id, let draft = workspaceThemeDraft { return draft }
     return ws.theme
   }
 

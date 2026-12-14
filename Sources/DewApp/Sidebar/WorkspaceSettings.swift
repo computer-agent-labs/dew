@@ -169,13 +169,6 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     themeValue.lineBreakMode = .byTruncatingTail
     for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognitoBox,
                  themeLabel, themeHelp, themeValue, themeStrip] as [NSView] { addSubview(view) }
-    // More colours: the settings close, then the picker opens for it. A new workspace being named hands the naming to the
-    // picker, and they come back when it's put away (`AppState.openWorkspaceThemePicker(fromSettingsOf:)`); any other
-    // closes as any close does (a typed name kept, `popoverClosed`).
-    themeStrip.openPicker = { [weak self] in
-      guard let self else { return }
-      self.app.openWorkspaceThemePicker(fromSettingsOf: self.workspace)
-    }
     ViewAnchors.tag(themeLabel, "workspaceSettings.theme")
     profileButton.action = { [weak self] in self?.openProfiles() }
     profileButton.opensMenu { [weak self] in self?.profileItems ?? [] }
@@ -606,8 +599,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   /// in the width less the badges' 5 pt), so the two rows line up: App (the app's theme, "App" on the plate), Blush, Sage
   /// and Sky, and ••• for the full picker, which wears the workspace's colours when they're none of the three. The chosen
   /// one carries the Extensions tiles' pinned badge with a check, at the same corner (design rule G6: no ring). The
-  /// colour tiles open previews with Save. More colours edits live. A colour keeps the
-  /// workspace's strength and grain, or the app's Personal ones when it has none (`WorkspaceTheme.seed`).
+  /// colour tiles and More colours open the same live picker. A colour keeps the workspace's strength and grain,
+  /// or the app's Personal ones when it has none (`WorkspaceTheme.seed`).
   // Design exception K6: colours are picked by sight, one click opening each in the picker with the window behind as
   // the preview; a menu hides them and closes on each pick (2026-12-10).
   final class ThemeStrip: NSView {
@@ -618,8 +611,6 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     static let moreColours = [CustomTheme.colourPresets[1], CustomTheme.colourPresets[4], CustomTheme.colourPresets[6]]
     private let app: AppState
     private let workspace: Workspace
-    /// •••: the full picker for this workspace.
-    var openPicker: (() -> Void)?
     /// App and the three colours: one choice, read as a radio group; ••• is a button beside it.
     private let choices = Choices()
     private let appTile: ThemeTile
@@ -706,15 +697,16 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       for (tile, preset) in zip(colourTiles, Self.quickColours) {
         tile.setAccessibilityIdentifier("workspaceSettings.theme.\(preset.name)")
         ViewAnchors.tag(tile, "workspaceSettings.theme.\(preset.name)")
-        // The picker opens on the swatch, previewed on the window and saved only by its Save.
         tile.action = { [weak self] in
           guard let self else { return }
-          let base = self.workspace.theme ?? WorkspaceTheme.seed(from: self.app.preferences.customTheme)
-          self.app.openWorkspaceThemePicker(fromSettingsOf: self.workspace, draft: base.taking(preset))
+          self.app.openWorkspaceThemePicker(fromSettingsOf: self.workspace, preset: preset)
         }
       }
       moreTile.setAccessibilityIdentifier("workspaceSettings.theme.picker")
-      moreTile.action = { [weak self] in self?.openPicker?() }
+      moreTile.action = { [weak self] in
+        guard let self else { return }
+        self.app.openWorkspaceThemePicker(fromSettingsOf: self.workspace)
+      }
       ViewAnchors.tag(moreTile, "workspaceSettings.theme.picker")
     }
 
