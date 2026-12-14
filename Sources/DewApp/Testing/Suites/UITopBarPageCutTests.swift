@@ -28,6 +28,8 @@ private struct CutFrame {
   var drawnIcons: [ClosedRange<CGFloat>] = []
   /// Each cluster in sight, where it is (the main row, the side row, or over both rows as it's handed off) and what it draws.
   var clusters: [String] = []
+  /// What the clusters before the one being read draw (`drawnIcons`, by cluster), to find two drawing one place.
+  var drawnByCluster: [ClosedRange<CGFloat>] = []
   /// An extension's side panel's title as drawn (nil: none in sight).
   var title: ClosedRange<CGFloat>?
   /// A row drawing two extensions clusters in sight at once (one handed off and one arriving in the same row).
@@ -39,7 +41,7 @@ private struct CutFrame {
 }
 
 /// What a case's pinned icons do between its two rests.
-private enum CutPins { case holdStill, rideWithLink, crossfade, any }
+private enum CutPins { case holdStill, rideWithLink, crossfade, crossfadeAtOnce, any }
 
 extension UISuites {
   func addTopBarPageCutTests(_ s: E2ESuite) {
@@ -53,6 +55,7 @@ extension UISuites {
       let savedPlacement = app.sidebarPlacement
       let savedInSidebar = app.preferences.addressBarInSidebar
       ctx.onCleanup {
+        Motion.reduceMotionOverride = nil
         if panel.isShowingOrOpening { panel.showing = false }
         app.preferences.buttonLayout = savedLayout
         app.sidebarPlacement = savedPlacement
@@ -165,9 +168,20 @@ extension UISuites {
           frame.pins[id] = (r.minX, r.width, opacity)
         }
         for cluster in views(ExtensionPillCluster.self, in: content) where !cluster.isHiddenOrHasHiddenAncestor {
-          let home = cluster.superview.map { "\(type(of: $0))" } == "PinsOverGap" ? "over" : ((cluster.superview as? TitlePill)?.side == true ? "side" : "main")
+          let lifted = cluster.superview.map { "\(type(of: $0))" } == "PinsOverGap"
+          let home = lifted ? "over" : ((cluster.superview as? TitlePill)?.side == true ? "side" : "main")
           var drawnHere: [String] = []
-          defer { frame.clusters.append("\(home) " + (drawnHere.isEmpty ? "-" : drawnHere.joined(separator: ","))) }
+          var ranges: [ClosedRange<CGFloat>] = []
+          defer {
+            frame.clusters.append("\(home) " + (drawnHere.isEmpty ? "-" : drawnHere.joined(separator: ",")))
+            // Handed off over both rows: what it draws counts as a row's would (the rows' own are counted above).
+            if lifted, !ranges.isEmpty, cluster.workspaceID != app.currentWorkspace?.id { frame.stray += 1 }
+            // No two clusters draw the same place at once: the one handed off and the one taking over meet at an edge.
+            for r in ranges where frame.drawnByCluster.contains(where: { other in
+              min(r.upperBound, other.upperBound) - max(r.lowerBound, other.lowerBound) > 1
+            }) { frame.doubled = true }
+            frame.drawnByCluster.append(contentsOf: ranges)
+          }
           // Its pinned icons and its puzzle, the 28 pt plates (not the views behind them that span the whole cluster).
           for icon in cluster.subviews where !icon.isHidden && (icon is ExtensionIconButton || icon is ExtensionPillOverflowButton) {
             guard let first = icon.layer else { continue }
@@ -186,6 +200,7 @@ extension UISuites {
             }
             if !drawn.isNull, drawn.width > 0.5, opacity > 0.05 {
               frame.drawnIcons.append(drawn.minX...drawn.maxX)
+              ranges.append(drawn.minX...drawn.maxX)
               drawnHere.append(String(format: "%.0f…%.0f", drawn.minX, drawn.maxX))
             }
           }
@@ -276,7 +291,7 @@ extension UISuites {
             }
           }
           return
-        case .crossfade:
+        case .crossfade, .crossfadeAtOnce:
           // To the other row, fading in there part way at some frame (no edge passes to wipe them), and each row's Copy
           // link that moves glides there on the layout spring: part way at the first frame, not at its end.
           let moved = pinIDs.filter { id in before.pins[id].flatMap { b in after.pins[id].map { abs($0.x - b.x) > 1 } } ?? false }
@@ -288,8 +303,14 @@ extension UISuites {
           for id in links {
             guard let b = before.links[id], let a = after.links[id], abs(a - b) > 2, let first = frameList.first(where: { $0.key > 0 })?.value.links[id]
             else { continue }
-            ctx.expect(abs(first - a) > 0.5 && abs(first - b) > 0.5, "\(name): \(id) glides rather than jumping",
-                       String(format: "%.1f → %.1f, %.1f at the first frame", b, a, first))
+            if pins == .crossfadeAtOnce {
+              // Reduce Motion (design rule M7): at its new place from the first frame, no glide.
+              ctx.expect(abs(first - a) <= 0.5, "\(name): \(id) is at its new place at once",
+                         String(format: "%.1f → %.1f, %.1f at the first frame", b, a, first))
+            } else {
+              ctx.expect(abs(first - a) > 0.5 && abs(first - b) > 0.5, "\(name): \(id) glides rather than jumping",
+                         String(format: "%.1f → %.1f, %.1f at the first frame", b, a, first))
+            }
           }
           return
         }
@@ -350,6 +371,31 @@ extension UISuites {
       // A click from one page to the other: no card moves, the pinned icons go to the focused page's row.
       try await film("focus-to-main", pins: .crossfade) { workspace.liveState.focusedOn = .primary }
       try await film("focus-to-side", pins: .crossfade) { workspace.liveState.focusedOn = .secondary }
+      // With Reduce Motion: both rows' own buttons at their new places at once, the pinned icons still crossfading.
+      Motion.reduceMotionOverride = true
+      try await film("focus-to-main-reduce-motion", pins: .crossfadeAtOnce) { workspace.liveState.focusedOn = .primary }
+      try await film("focus-to-side-reduce-motion", pins: .crossfadeAtOnce) { workspace.liveState.focusedOn = .secondary }
+      Motion.reduceMotionOverride = nil
+
+      // Another page for the main pane while it has the focus: no focus move, so its row changes at once, nothing in it
+      // gliding from the last page's layout.
+      workspace.liveState.focusedOn = .primary
+      await ctx.sleep(0.6)
+      let mainPill = try ctx.unwrap(views(TitlePill.self, in: content).first { !$0.side && !$0.inSidebar }, "the main page's row")
+      @MainActor func gliding(_ layer: CALayer) -> Bool {
+        (layer.animationKeys() ?? []).contains { $0.hasPrefix("dew.position") || $0.hasPrefix("dew.bounds") }
+          || (layer.sublayers ?? []).contains { gliding($0) }
+      }
+      let next = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/hindsight/article.html"), switchToTab: true),
+                                "another main page")
+      try await ctx.waitUntil("the main page's row shows the new page", timeout: 4) { mainPill.tab === next }
+      var glided = false
+      for _ in 0..<30 {
+        if let layer = mainPill.layer, gliding(layer) { glided = true }
+        await ctx.sleep(0.01)
+      }
+      ctx.expect(!glided, "another page in the focused main pane changes its row at once, nothing gliding")
+      try ctx.require(panel.showing && workspace.liveState.focusedOn == .primary, "still split, the main page focused")
 
       // The main page keeping the focus: the pinned icons stay in its row, riding its edge with Copy link.
       workspace.liveState.focusedOn = .primary
@@ -467,6 +513,16 @@ extension UISuites {
         pinIDs.allSatisfy { E2EViewFrames.frame($0, in: w) == nil } && E2EViewFrames.frame("topbar.side.overflow.titleBar", in: w) != nil
       }
       ctx.capture(w, "narrowest-side-page")
+      // An extension opened from that row hangs its popup from the "…" that was clicked (`ExtensionsSystem.popupAnchor`),
+      // not from where the puzzle or a pinned icon last showed before the row folded.
+      let system = try ctx.unwrap(app.extensions, "extensions")
+      let dotsView = try ctx.unwrap(UIAnchors.tagged("topbar.side.overflow.titleBar", in: w)?.0, "the side row's \"…\" view")
+      let dotsRect = dotsView.convert(dotsView.bounds, to: nil)
+      let dotsInWindow = CGRect(x: dotsRect.minX, y: content.bounds.height - dotsRect.maxY, width: dotsRect.width, height: dotsRect.height)
+      try await ctx.waitUntil("popups hang from the folded row's \"…\"", timeout: 3) {
+        system.puzzleFrame.map { abs($0.midX - dotsInWindow.midX) <= 1 && abs($0.midY - dotsInWindow.midY) <= 1 } == true
+      }
+      for info in made { ctx.expect(system.iconFrames[info.id] == nil, "no folded pinned icon is where popups hang from", info.name) }
       let dots = try ctx.unwrap(E2EViewFrames.frame("topbar.side.overflow.titleBar", in: w), "the side row's \"…\"")
       await E2EInput.click(at: NSPoint(x: dots.midX, y: dots.midY), in: w)
       let rowID = "buttonOverflow.\(side.id.uuidString):extensions"
