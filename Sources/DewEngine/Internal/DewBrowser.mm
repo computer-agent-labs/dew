@@ -1821,6 +1821,14 @@ static cef_color_t CefColorFromSRGB(NSColor* color) {
     }
   }
 }
+
+/// CEF reset the ghost window's and browser view's backgrounds to the theme's (`GhostWindowDelegate::OnThemeChanged`):
+/// set them to the page's again, past `updateHostBackground`'s check for an unchanged color.
+- (void)themeResetHostBackground {
+  _appliedGhostBg = 0;
+  [self updateHostBackground];
+}
+
 // A stand-in reports the address it stands in for (`DewBlockedPages.h`), here and in the other addresses below.
 - (NSURL*)url {
   return DewBlockedPageShownURL(_url);

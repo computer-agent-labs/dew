@@ -964,6 +964,42 @@ final class UISuites: E2ESuiteProvider {
         await ctx.checkPersisted(d, "after ⌘-click")
       }
 
+      // CEF resets the views behind a page to the theme's background, dark gray in Dark mode, as the page's window is made
+      // and at each theme change, and a page that paints no background of its own shows them: in a tab, and in the pop-up
+      // a page opens (window.open). It's white behind such a page in both; a page asking for a dark color scheme still
+      // gets Chromium's dark canvas.
+      s.test("links: in Dark mode a page that paints no background is white behind it, in a tab and when a page opens it",
+             requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let was = NSApp.appearance
+        ctx.onCleanup { NSApp.appearance = was }
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        let t = try await ctx.workspace(d, "No background", tree: [("opener", [])], urls: [try ctx.fixture("/popup/no-background.html")])
+        let (ws, opener) = (t.ws, t["opener"])
+        try await ctx.clickRow(d, w, opener)
+        let b = try await ctx.readyBrowser(d, w, opener)
+        let white = E2ECapture.Pixel(hex: "#ffffff")
+        // Low and left in the page, away from its heading.
+        @MainActor func behind(_ handle: any BrowserHandle) -> E2ECapture.Pixel? { E2ECapture.pixel(in: handle.view, at: NSPoint(x: 24, y: 24)) }
+        let inTab = behind(b)
+        ctx.expect(inTab.map { $0.close(to: white) } ?? false, "in a tab: white behind the page", "\(inTab.map(String.init(describing:)) ?? "no capture")")
+        for (scheme, want) in [("light", white), ("dark", E2ECapture.Pixel(hex: "#121212"))] {
+          let before = ctx.children(d, ws, of: opener)
+          let url = try ctx.fixture("/popup/no-background.html", ["scheme": scheme])
+          _ = try await ctx.js(b, "(window.open(\(ctx.jsString(url.absoluteString))), 1)", userGesture: true)
+          try await ctx.waitUntil("the page it opened (\(scheme))", timeout: 6) { ctx.children(d, ws, of: opener).count == before.count + 1 }
+          let child = try ctx.unwrap(ctx.children(d, ws, of: opener).first { !before.contains($0) }, "the page it opened")
+          try await ctx.waitUntil("switched to it (\(scheme))", timeout: 4) { d.e2eActiveTabID() == child }
+          let c = try await ctx.readyBrowser(d, w, child)
+          var shown: E2ECapture.Pixel?
+          let ok = await ctx.poll(timeout: 3) { shown = behind(c); return shown?.close(to: want) ?? false }
+          ctx.expect(ok, "opened by the page, a \(scheme) scheme: \(scheme == "light" ? "white" : "Chromium's dark canvas") behind it",
+                     "\(shown.map(String.init(describing:)) ?? "no capture")")
+          try await ctx.clickRow(d, w, opener)
+          try await ctx.waitUntil("the opener shown again (\(scheme))", timeout: 4) { ctx.isDisplayed(d, w, opener) }
+        }
+      }
+
       // A forum writes a link typed as "site.test\" as http://www.site.test%5C, which Chromium (Chrome too) opens as
       // about:blank#blocked; Dew's page script repairs it as it's clicked (`BrokenLinkRepair`).
       s.test("links: a link broken by junk after the site's name (a forum's %5C) opens the site, not about:blank#blocked",

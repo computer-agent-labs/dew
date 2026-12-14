@@ -898,6 +898,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)contextActionSelected:(NSString*)identifier context:(DewContextMenuContext*)context;
 - (void)ghostActivationRequested;
 - (void)ghostWindowCreated:(CefRefPtr<CefWindow>)window;
+- (void)themeResetHostBackground;
 - (void)ghostWindowDestroyed;
 - (void)popupChildReady:(DewBrowser*)child;
 @property(nonatomic, readonly) BOOL ignoresMouseMoves;

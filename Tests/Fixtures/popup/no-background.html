@@ -1,0 +1,17 @@
+<!doctype html>
+<html data-fixture="popup.no-background">
+<head>
+<meta charset="utf-8">
+<title>No background</title>
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<script>
+  // A page that paints no background, so the page base shows behind it; `?scheme=dark` asks for a dark color scheme.
+  if (new URLSearchParams(location.search).get('scheme') === 'dark') document.documentElement.style.colorScheme = 'dark';
+</script>
+</head>
+<body style="margin: 0; font: 15px/1.4 -apple-system, system-ui, sans-serif">
+<h1 style="margin: 240px 0 0 320px">No background</h1>
+<script>F.report('page', 'no-background'); F.ready();</script>
+</body>
+</html>

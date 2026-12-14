@@ -284,6 +284,7 @@ class BrowserViewDelegate : public CefBrowserViewDelegate {
                                  bool is_devtools) override;
   ChromeToolbarType GetChromeToolbarType(CefRefPtr<CefBrowserView> browser_view) override;
   bool UseFramelessWindowForPictureInPicture(CefRefPtr<CefBrowserView> browser_view) override { return false; }
+  void OnThemeChanged(CefRefPtr<CefView> view) override;
   // Internal browsers (the chrome://extensions management page) use Alloy style: no Chrome `Browser`/tab, so they
   // never show up in extensions' chrome.tabs / chrome.windows results.
   cef_runtime_style_t GetBrowserRuntimeStyle() override;
@@ -300,6 +301,7 @@ class GhostWindowDelegate : public CefWindowDelegate {
 
   void OnWindowCreated(CefRefPtr<CefWindow> window) override;
   void OnWindowDestroyed(CefRefPtr<CefWindow> window) override;
+  void OnThemeChanged(CefRefPtr<CefView> view) override;
   bool IsFrameless(CefRefPtr<CefWindow> window) override { return true; }
   bool WithStandardWindowButtons(CefRefPtr<CefWindow> window) override { return getenv("DEW_ENGINE_PLAIN_WINDOW") != nullptr; }
   CefRect GetInitialBounds(CefRefPtr<CefWindow> window) override { return initial_bounds_; }

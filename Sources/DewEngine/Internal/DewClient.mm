@@ -1475,6 +1475,13 @@ CefRefPtr<CefBrowserViewDelegate> BrowserViewDelegate::GetDelegateForPopupBrowse
   return new BrowserViewDelegate(nil, true);
 }
 
+// The browser view's own background, reset to the theme's: set again (`GhostWindowDelegate::OnThemeChanged`).
+void BrowserViewDelegate::OnThemeChanged(CefRefPtr<CefView> view) {
+  if (DewBrowser* b = browser_) {
+    [b themeResetHostBackground];
+  }
+}
+
 bool BrowserViewDelegate::OnPopupBrowserViewCreated(CefRefPtr<CefBrowserView> browser_view,
                                                     CefRefPtr<CefBrowserView> popup_browser_view,
                                                     bool is_devtools) {
@@ -1529,6 +1536,17 @@ void CloseAllGhostWindows() {
     if (!w->IsClosed()) {
       w->Close();
     }
+  }
+}
+
+// CEF resets every view's background to the theme's when it themes the window: as a page's window is made (its browser
+// view added) and at each theme change (the Mac's Light / Dark, a Chrome theme). The ghost window's and its browser
+// view's are set again to the page's (`themeResetHostBackground`). They show behind a page that paints no background of
+// its own (a window.open pop-up's, or a tab's with no color scheme): left at Dark mode's dark gray, such a page showed
+// dark gray behind its light-mode text.
+void GhostWindowDelegate::OnThemeChanged(CefRefPtr<CefView> view) {
+  if (DewBrowser* b = browser_) {
+    [b themeResetHostBackground];
   }
 }
 
