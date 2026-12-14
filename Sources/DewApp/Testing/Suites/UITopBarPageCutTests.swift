@@ -54,7 +54,9 @@ extension UISuites {
       let savedLayout = app.preferences.buttonLayout
       let savedPlacement = app.sidebarPlacement
       let savedInSidebar = app.preferences.addressBarInSidebar
+      let savedAutoHide = app.preferences.enableAutoHideTopBar
       ctx.onCleanup {
+        app.setBoolPreference(.enableAutoHideTopbar, savedAutoHide)
         Motion.reduceMotionOverride = nil
         if panel.isShowingOrOpening { panel.showing = false }
         app.preferences.buttonLayout = savedLayout
@@ -83,6 +85,22 @@ extension UISuites {
       let content = try ctx.unwrap(w.contentView, "content view")
       // The pointer off the bar: no hover plates, no tooltips.
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w)
+      // The top bar hiding as a whole (auto-hide here; Focus and a Peek's cover hide it the same way): the pinned icons
+      // keep reporting where they are, so a popup open from one keeps pointing at it. Only a row folding them into its
+      // "…" drops them (below).
+      let extensions = try ctx.unwrap(app.extensions, "extensions")
+      try await ctx.waitUntil("the pinned icons report where they are", timeout: 4) {
+        made.filter { extensions.iconFrames[$0.id] != nil }.count >= 3
+      }
+      let framesShown = made.map { extensions.iconFrames[$0.id] }
+      app.setBoolPreference(.enableAutoHideTopbar, true)
+      try await ctx.waitUntil("the top bar hides", timeout: 8) { !app.chrome.topBarShowing }
+      await ctx.sleep(0.8)
+      ctx.expect(made.map { extensions.iconFrames[$0.id] } == framesShown,
+                 "the top bar hiding keeps the pinned icons where a popup hangs from")
+      app.setBoolPreference(.enableAutoHideTopbar, false)
+      try await ctx.waitUntil("the top bar shows again", timeout: 4) { app.chrome.topBarShowing }
+      await ctx.sleep(0.6)
       let pinIDs = made.map { "extension.pinned.\(ids.ws).\($0.id)" } + ["extension.overflow.\(ids.ws)"]
       let links = ["topbar.button.link", "topbar.side.button.link"]
 
