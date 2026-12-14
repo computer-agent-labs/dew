@@ -14,16 +14,16 @@ final class StoplightIsland: NSView {
   /// The notch's shape: everything in it is cut to the notch path.
   /// Flipped, as the notch path is: top-down.
   private let body = FlippedView()
-  private let cut = CAShapeLayer()
+  private let cut = StillShapeLayer()
   /// The frame's fill, as big as the window and placed where the window's is, so a gradient lines up with the frame's.
   private let fill = GlassFillView()
   /// The frame's desktop picture under the fill, for a glass frame.
   private let underlay = MaxGlassFrameUnderlay()
   private var look = FrameBackground.Look()
   private var lookObservation: StateObservation?
-  private let dropShadow = CAShapeLayer()
-  /// Where the shadow shows: only below the notch's bottom edge, never along its sides.
-  private let shadowCut = CAShapeLayer()
+  private let dropShadow = StillShapeLayer()
+  /// Where the shadow shows: anywhere outside the notch.
+  private let shadowCut = StillShapeLayer()
   private let fade = OpacityTransition()
   private var pending: Task<Void, Never>?
   private var observation: StateObservation?
@@ -45,10 +45,9 @@ final class StoplightIsland: NSView {
     isHidden = true
     // Design exception C4, G13, G2: a notch in the window frame's own fill, attached to the edge as part of the frame, so
     // no glass levels of its own, no rim light and only a drop shadow under it (2026-12-14).
-    for l in [dropShadow, cut, shadowCut] { l.actions = ["path": NSNull(), "shadowPath": NSNull(), "bounds": NSNull(), "position": NSNull()] }
     dropShadow.fillColor = nil
     dropShadow.shadowColor = NSColor.black.cgColor
-    dropShadow.shadowRadius = Self.shadowDrop
+    dropShadow.shadowRadius = 1.5
     dropShadow.shadowOffset = .zero
     dropShadow.mask = shadowCut
     layer?.addSublayer(dropShadow)
@@ -92,17 +91,20 @@ final class StoplightIsland: NSView {
     cut.path = path
     layOutFill()
     dropShadow.frame = bounds
-    // Straight down: the shape moved down, shown only below the bottom edge (from where its corners start to round).
-    var down = CGAffineTransform(translationX: 0, y: Self.shadowDrop)
-    dropShadow.shadowPath = path.copy(using: &down)
-    let below = CGMutablePath()
-    below.addRect(CGRect(x: bounds.minX, y: bounds.maxY - Metrics.tabRowCornerRadius,
-                         width: bounds.width, height: Metrics.tabRowCornerRadius + 2 * Self.shadowDrop))
-    below.addPath(path)
+    // Only the bottom casts a shadow. Pull its ends in so the blur fades before the sides.
+    let radius = Metrics.tabRowCornerRadius
+    let inset: CGFloat = 4
+    let foot = CGRect(x: bounds.minX, y: bounds.maxY - 2 * radius + 0.75,
+                      width: bounds.width, height: 2 * radius)
+    dropShadow.shadowPath = Shapes.continuous(foot.insetBy(dx: Self.flare + inset, dy: 0), radius: radius - inset)
+    // Keep the shadow out of the glass without cutting across either corner.
+    let outside = CGMutablePath()
+    outside.addRect(bounds.insetBy(dx: 0, dy: -EmbossMetrics.shadowReach))
+    outside.addPath(path)
     shadowCut.frame = dropShadow.bounds
     shadowCut.fillRule = .evenOdd
-    shadowCut.path = below
-    dropShadow.shadowOpacity = ColorMath.isDark(effectiveAppearance) ? 0.35 : 0.12
+    shadowCut.path = outside
+    dropShadow.shadowOpacity = ColorMath.isDark(effectiveAppearance) ? 0.12 : 0.075
   }
 
   /// The frame's picture under the fill when the frame is glass, and the theme's gradient and grain on the fill: on a
@@ -145,9 +147,6 @@ final class StoplightIsland: NSView {
   /// How far above the top bar row's center the lights sit, which shortens the notch by as much.
   static let lift = Metrics.appMargin * 3 / 4
 
-  /// How far the shadow falls below the notch, and how soft it is: within `EmbossMetrics.shadowReach`, which the closed
-  /// notch hides above the edge.
-  static let shadowDrop: CGFloat = 2.5
   /// How far each side curves out into the top edge.
   static let flare = Metrics.appMargin
 
