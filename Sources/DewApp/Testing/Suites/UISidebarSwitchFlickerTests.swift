@@ -573,12 +573,17 @@ extension UISuites {
       }
 
       // Projects' Side page has the keyboard, and the split screen closes as it lands from Home (no Side page there):
-      // Main is lit, as the Side page hands Main the keyboard.
+      // Main is lit, as the Side page hands Main the keyboard. Only with the Side page not remembered per workspace:
+      // remembered (the default), it opens again as Projects lands.
       let (p0, p2, t1) = (try page(p, 0), try page(p, 2), try page(t, 1))
+      let remembers = app.preferences.rememberSidePagePerWorkspace
+      ctx.onCleanup { app.preferences.rememberSidePagePerWorkspace = remembers }
+      app.preferences.rememberSidePagePerWorkspace = false
       await d.e2eSelectWorkspace(id: p.ws)
       app.actions.toggleTabInSideView(p2)
       try await sideHasKeys(projects, p2, "side-closed")
       try await swipeCase("side-closed")
+      app.preferences.rememberSidePagePerWorkspace = remembers
 
       // A quick chain from Home, Third's Side page with the keyboard too: the swipe to Projects is caught still
       // settling, Projects lands at once with the panes held for the chain, and the chain goes on to Third. At each
