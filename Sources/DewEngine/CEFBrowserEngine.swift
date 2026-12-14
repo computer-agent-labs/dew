@@ -408,6 +408,10 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     DewBrowser.setGhostMovesHeld(held, for: window)
   }
 
+  func setPageWindowsOff(_ off: Bool, of window: NSWindow) {
+    DewBrowser.setGhostsOff(off, for: window)
+  }
+
   func deleteProfileData(_ profile: ProfileKind) async {
     let (kind, id) = Self.coreProfile(profile)
     await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in

@@ -1823,6 +1823,10 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   /// While `window`'s shell slides, its pages' hidden engine windows don't follow every frame of the slide; released,
   /// they move once (`DewBrowser.setGhostMovesHeld`). An engine without such windows does nothing.
   func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow)
+  /// While `window` is brought forward from another desktop, its pages' hidden engine windows are off it (macOS doesn't
+  /// go to the desktop of a window with a child window attached); let go, they're attached again as when their page is
+  /// shown (`DewBrowser.setGhostsOff`). An engine without such windows does nothing.
+  func setPageWindowsOff(_ off: Bool, of window: NSWindow)
   /// Another account's data in this process, first half: every page closes, the
   /// engine's internal ones too, and the profiles in use flush their cookies and are let go. Nothing is made until
   /// `openProfiles(ofAccount:)`. An engine without profiles of each account's own only closes its pages.

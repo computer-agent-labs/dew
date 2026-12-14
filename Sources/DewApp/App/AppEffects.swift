@@ -1111,14 +1111,15 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// ⌘-click's "Open subpage?" Yes in a mini-window, and a Peek's full screen there (`peekWentFullScreen`): the main
   /// window showing the page's workspace (the active one, shown again if it was closed) takes the mini-window's page
-  /// back without showing it, and its questions; `open` opens the subpage in that window, which then comes forward.
+  /// back without showing it, and its questions; `open` opens the subpage in that window, which then comes forward; on
+  /// another desktop, the person is taken there (`DesktopFollow`).
   private func foldBackMiniWindow(of tabID: UUID, source: BrowserTab?, then open: (AppState) -> Void) {
     let windows = app.services.windows!
     if windows.active?.isClosed != false { windows.showActiveWindow() }
     let target = source?.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
     miniWindows.close(tabID: tabID, handingPromptsTo: target.modals, showingPage: false)
     open(target)
-    windows.showActiveWindow()
+    windows.showActiveWindow(followToDesktop: true)
   }
 
   /// The mini-window in focus: the key one; behind another app (no key window), the one that was key last.

@@ -95,6 +95,7 @@ public extension BrowserEngine {
   func setPictureInPictureCloseHandler(_ handler: PictureInPictureCloseHandler?) -> Bool { false }
   func setProtectedPlaybackWatch(_ on: Bool) {}
   func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {}
+  func setPageWindowsOff(_ off: Bool, of window: NSWindow) {}
   var canDiscardPages: Bool { false }
   var holdsPageFocus: Bool { false }
   var canKeepPopupsInPage: Bool { false }

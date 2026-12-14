@@ -3,6 +3,7 @@
 @testable import Dew
 #endif
 import AppKit
+import ApplicationServices
 import DewCore
 
 /// The player card at the bottom of the sidebar (`NowPlayingCard`): a page left playing gets it, one
@@ -1461,8 +1462,10 @@ extension UISuites {
       /// app's window in front; then back to tab, watched from just before the press.
       /// `automatic`: Automatic Picture in Picture on (as by default), the window minimized by ⌘M, which floats the video by
       /// itself, rather than the page's own float.
-      @MainActor func backToTabCase(_ what: String, minimized: Bool, finderInFront: Bool, automatic: Bool = false) async throws {
+      /// `otherDesktop`: the person goes to another desktop (⌃→), its window left on its own, the float with them.
+      @MainActor func backToTabCase(_ what: String, minimized: Bool, finderInFront: Bool, automatic: Bool = false, otherDesktop: Bool = false) async throws {
         try await backToDew()
+        var desktops: (person: UInt64, window: UInt64)?
         if automatic {
           controller.isArmed = true
           p.w.performMiniaturize(nil)
@@ -1473,7 +1476,20 @@ extension UISuites {
           p.browser.togglePictureInPicture()
           try await ctx.waitUntil("\(what): the page's own float", timeout: 6) { floatUp() }
           await ctx.sleep(0.6)
-          if minimized {
+          if otherDesktop {
+            // The person goes to another desktop of the display (⌃→, one added in Mission Control when there's one only):
+            // the page's window left out of sight on its own, the float with them.
+            let home = try ctx.unwrap(DesktopSpaces.desktops(of: p.w).first, "\(what): the window's desktop")
+            if DesktopSpaces.other(than: home) == nil { MissionControlDesktops.addDesktop() }
+            let away = try ctx.unwrap(DesktopSpaces.other(than: home), "\(what): a second desktop")
+            ctx.onCleanup {
+              if DesktopSpaces.desktops(of: p.w) != [home] { DesktopSpaces.move(p.w, to: home) }
+              if DesktopSpaces.active() != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.active(), ctx) }
+            }
+            await MissionControlDesktops.step(toward: away, from: home, ctx)
+            try await ctx.waitUntil("\(what): the display on the other desktop", timeout: 5) { DesktopSpaces.active() == away && !p.w.isOnActiveSpace }
+            desktops = (away, home)
+          } else if minimized {
             p.w.miniaturize(nil)
             try await ctx.waitUntil("\(what): the window minimized", timeout: 5) { p.w.isMiniaturized }
           } else {
@@ -1498,6 +1514,7 @@ extension UISuites {
 
         let front = FrontSampler()
         let order = WindowOrderSampler()
+        if desktops != nil, let screen = NSScreen.screens.first { ctx.captureScreen(screen, "back-to-tab-other-desktop-before") }
         order.start()
         await press()
         var shown = await ctx.poll(timeout: 2, interval: 0.05) { p.d.e2eActiveTabID() == p.id && !floatUp() }
@@ -1545,6 +1562,18 @@ extension UISuites {
           ctx.expect(!again, "\(what): the video doesn't float again as its window comes back", "floated again after \(Int(Date().timeIntervalSince(since) * 1000)) ms")
           controller.isArmed = false
         }
+        if let desktops {
+          if let screen = NSScreen.screens.first { ctx.captureScreen(screen, "back-to-tab-other-desktop-after") }
+          let now = DesktopSpaces.active(), on = DesktopSpaces.desktops(of: p.w)
+          ctx.expect(now == desktops.window && on == [desktops.window], "\(what): the person is taken to the window's desktop",
+                     "desktop \(now), the window's \(desktops.window), the person's \(desktops.person); the window on \(on)")
+          let kids = p.w.childWindows ?? []
+          ctx.expect(!kids.isEmpty && kids.allSatisfy(\.isVisible), "\(what): the page's own window is attached to its window again, shown",
+                     "\(kids.count) child windows, \(kids.filter(\.isVisible).count) shown")
+          // Back: the window and the display on the window's desktop.
+          if DesktopSpaces.desktops(of: p.w) != [desktops.window] { DesktopSpaces.move(p.w, to: desktops.window) }
+          if DesktopSpaces.active() != desktops.window { await MissionControlDesktops.step(toward: desktops.window, from: DesktopSpaces.active(), ctx) }
+        }
         if floatUp() { p.browser.exitPictureInPicture() }
         try await ctx.waitUntil("\(what): the float gone before the next case", timeout: 5) { !floatUp() }
       }
@@ -1557,6 +1586,13 @@ extension UISuites {
         ctx.log("no Finder: its case is left out")
       }
       try await backToTabCase("floated by ⌘M, another app in front", minimized: true, finderInFront: false, automatic: true)
+      // Its window on another desktop, the person moved away from it: only where macOS goes to another desktop at all (not
+      // the Mac hosts), with Accessibility (Mission Control's button) and event posting (⌃→): a test Mac's VM.
+      if DesktopFollow.macOSSwitches, AXIsProcessTrusted(), CGPreflightPostEventAccess() {
+        try await backToTabCase("on another desktop, another app in front", minimized: false, finderInFront: false, otherDesktop: true)
+      } else {
+        ctx.log("on another desktop: \"switch to a Space with open windows\" off, or no Accessibility or event posting here, case left out")
+      }
     }
 
     s.test("auto picture in picture: Settings › Pages & Links has its switch, on by default", requires: [.shellDriver]) { ctx in
@@ -2229,7 +2265,9 @@ private enum FloatMouse {
 
   static func post(_ type: CGEventType, _ p: NSPoint) {
     let point = CGPoint(x: p.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - p.y)
-    CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+    let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+    event?.flags = []  // a plain click, whatever modifier the window server thinks is down
+    event?.post(tap: .cghidEventTap)
   }
 
   /// In small steps from where the pointer is, then a moment for the float's controls to show.

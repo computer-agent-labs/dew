@@ -296,6 +296,13 @@ NS_SWIFT_UI_ACTOR
 /// for accessibility and pop-up anchors, for the slide's length. Never while VoiceOver or Switch Control runs.
 + (void)setGhostMovesHeld:(BOOL)held forWindow:(NSWindow*)window;
 
+/// While `window` is brought forward from another desktop, its pages' hidden ghost windows are off it: macOS doesn't go to
+/// the desktop of a window with a child window attached, and each page's ghost is one. A ghost on the desktop showing
+/// (ordered in before it was attached) is ordered out too; one on the window's own desktop stays where it is, so Chromium
+/// keeps showing its page. Let go, each ghost is attached again as when its page is shown (`updateGhostVisibility`), if
+/// its page is still shown in `window`.
++ (void)setGhostsOff:(BOOL)off forWindow:(NSWindow*)window;
+
 /// Live divider resizing (sidebar and Side Page dividers) for a browser host view: while active, `DewBrowser`
 /// synchronizes Chromium resizes to rendered frames with exact geometry (holding position-only ghost-window moves and
 /// surface captures meanwhile) and invokes `onReady` when the next exact shrink or flush can run. Ending flushes exact

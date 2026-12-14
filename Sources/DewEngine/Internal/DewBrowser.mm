@@ -391,6 +391,12 @@ static NSHashTable<NSWindow*>* GhostMovesHeldWindows() {
   return t;
 }
 
+// Windows brought forward from another desktop, their ghosts off them meanwhile (`+setGhostsOff:forWindow:`).
+static NSHashTable<NSWindow*>* GhostsOffWindows() {
+  static NSHashTable* t = [NSHashTable weakObjectsHashTable];
+  return t;
+}
+
 static NSHashTable<DewBrowser*>* PendingForeignAdoptions() {
   static NSHashTable* t = [NSHashTable weakObjectsHashTable];
   return t;
@@ -3242,7 +3248,9 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
   if (show) {
     _everShownInWindow = YES;
     [self syncGeometry];
-    if (_parentWindow != host) {
+    if (_parentWindow != host && [GhostsOffWindows() containsObject:host]) {
+      // Off its window while it's brought forward from another desktop (`+setGhostsOff:forWindow:`): attached once let go.
+    } else if (_parentWindow != host) {
       if (_parentWindow) {
         [_parentWindow removeChildWindow:_ghostNSWindow];
       }
@@ -3322,6 +3330,35 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
   CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
   CFRelease(observer);
   CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
++ (void)setGhostsOff:(BOOL)off forWindow:(NSWindow*)window {
+  NSHashTable<NSWindow*>* windows = GhostsOffWindows();
+  if (off) {
+    [windows addObject:window];
+    for (DewBrowser* browser in LiveBrowsers().allObjects) {
+      NSWindow* ghost = browser->_ghostNSWindow;
+      if (browser->_parentWindow != window || !ghost) {
+        continue;
+      }
+      [window removeChildWindow:ghost];
+      objc_setAssociatedObject(ghost, kGhostAppliedOrderKey, nil, OBJC_ASSOCIATION_ASSIGN);
+      browser->_parentWindow = nil;
+      if (ghost.isVisible && ghost.onActiveSpace) {
+        [ghost orderOut:nil];
+      }
+    }
+    return;
+  }
+  if (![windows containsObject:window]) {
+    return;
+  }
+  [windows removeObject:window];
+  for (DewBrowser* browser in LiveBrowsers().allObjects) {
+    if (browser->_hostView.window == window && browser->_parentWindow != window) {
+      [browser updateGhostVisibility];
+    }
+  }
 }
 
 + (void)setGhostMovesHeld:(BOOL)held forWindow:(NSWindow*)window {

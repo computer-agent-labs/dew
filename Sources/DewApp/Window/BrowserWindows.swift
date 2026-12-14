@@ -319,21 +319,26 @@ final class BrowserWindows {
   }
 
   /// Makes `app` the active window and brings its window forward.
-  func bringForward(_ app: AppState) {
+  /// - Parameter followToDesktop: left on another desktop (not minimized, not in full screen: macOS goes to those), the
+  ///   person is taken to it (`DesktopFollow`): with Dew already active, ordering it front makes it key there unseen.
+  func bringForward(_ app: AppState, followToDesktop: Bool = false) {
     ensureFirstWindow?()
     NotificationCenter.default.post(name: ExitKeyKeeper.windowChosen, object: nil)  // a mini-window leaving full screen lets it be
     activate(app)
     guard let window = controller(of: app)?.window else { return }
+    let elsewhere = followToDesktop && window.isVisible && !window.isMiniaturized && !window.isOnActiveSpace
+      && !window.styleMask.contains(.fullScreen) && !TestLaunch.keepsOwnDesktop
     if window.isMiniaturized { window.deminiaturize(nil) }
+    if elsewhere { return DesktopFollow.go(to: window, engine: app.engine) }
     window.makeKeyAndOrderFront(nil)
   }
 
   /// The active window, brought forward; a new one on the current workspace when every browser window is closed (a
-  /// mini-window's page coming back).
-  func showActiveWindow() {
+  /// mini-window's page coming back). `followToDesktop`: as `bringForward`'s.
+  func showActiveWindow(followToDesktop: Bool = false) {
     ensureFirstWindow?()
     if let active, !active.isClosed {
-      bringForward(active)
+      bringForward(active, followToDesktop: followToDesktop)
     } else if !services.requiresSignIn {
       openWindow(showing: library.currentWorkspace, frame: nil)
     }
@@ -798,7 +803,7 @@ extension BrowserWindows: TabRuntimeHost {
   /// (`TabRuntimeHost.bringPageForward`): the window showing `tab` (already switched to it)
   /// comes forward with Dew, as a click in it would bring it: out of the Dock if it was minimized. A page in a mini-window
   /// brings that forward. Not while Dew keeps itself from activating (dev instances, background runs, `dew` commands). On
-  /// another desktop, macOS goes there or not as its Desktop & Dock setting says.
+  /// another desktop, the person is taken there (`DesktopFollow`).
   func bringPageForward(_ tab: BrowserTab) {
     guard !AppActivation.suppressed else { return }
     let minis = services.miniWindows
@@ -809,10 +814,16 @@ extension BrowserWindows: TabRuntimeHost {
       return
     }
     let shown = entries.first(where: { $0.app.activeFavorite === tab })?.app ?? tab.workspace.flatMap(window(showing:))
-    guard let window = (shown ?? active)?.window else { return }
+    guard let owner = shown ?? active, let window = owner.window else { return }
     if window.isMiniaturized { window.deminiaturize(nil) }
-    window.makeKeyAndOrderFront(nil)
-    if !NSApp.isActive { AppActivation.activate() }
+    // On another desktop: the person is taken there (`DesktopFollow`); the click on the float has made Dew active, so
+    // ordering it front alone left it key there, unseen.
+    if window.isVisible, !window.isOnActiveSpace, !window.styleMask.contains(.fullScreen), !TestLaunch.keepsOwnDesktop {
+      DesktopFollow.go(to: window, engine: owner.engine)
+    } else {
+      window.makeKeyAndOrderFront(nil)
+      if !NSApp.isActive { AppActivation.activate() }
+    }
     services.autoPictureInPicture?.cameBackByBackToTab(in: window)
   }
 

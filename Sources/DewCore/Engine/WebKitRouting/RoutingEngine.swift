@@ -206,6 +206,7 @@ public final class RoutingEngine: BrowserEngine {
     primary.setPictureInPictureCloseHandler(handler)
   }
   public func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) { primary.setPageWindowMovesHeld(held, in: window) }
+  public func setPageWindowsOff(_ off: Bool, of window: NSWindow) { primary.setPageWindowsOff(off, of: window) }
   public func startMessagePump() { primary.startMessagePump() }
   public func pumpLaunchWork() { primary.pumpLaunchWork() }
   public func pumpLaunchWork(budgetMs: Double) { primary.pumpLaunchWork(budgetMs: budgetMs) }

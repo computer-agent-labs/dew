@@ -203,6 +203,10 @@ public final class AccountScopedEngine: BrowserEngine {
     return wrapped.setPictureInPictureCloseHandler(handler)
   }
 
+  public func setPageWindowsOff(_ off: Bool, of window: NSWindow) {
+    wrapped.setPageWindowsOff(off, of: window)
+  }
+
   public func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {
     wrapped.setPageWindowMovesHeld(held, in: window)
   }
