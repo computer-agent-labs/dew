@@ -229,6 +229,10 @@ final class TitlePill: NSView {
 
   static let iconWidth: CGFloat = 24
   static let unifiedNavGap: CGFloat = 12
+  /// What the identity tags (Incognito, the page's own profile) add after the plate's gap that follows the last of them:
+  /// the title starts `unifiedNavGap` after them, as it does after reload, rather than a plate's gap (the favicon sat
+  /// 4 pt from the tag, left-aligned or pushed in).
+  static let identityTitleExtra: CGFloat = unifiedNavGap - Metrics.topBarPlateGap
   /// The Summarize button is off for now (`TitlePill.summaryButtonShown`): back and forward take its place.
   static let summaryButtonShown = false
 
@@ -927,6 +931,7 @@ final class TitlePill: NSView {
       + (summary ? plate + gap : 0)
       + (isPrivate ? IncognitoTag.width + IncognitoTag.leading + gap : 0)
       + (PageProfileTag.shown(tab, app: app) != nil ? PageProfileTag.room(PageProfileTag.shown(tab, app: app)) + gap : 0)
+      + (isPrivate || PageProfileTag.shown(tab, app: app) != nil ? identityTitleExtra : 0)
     let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
     let project = projectLabel(tab: tab, app: app) != nil
     let situational = (live.pageWidthFitFactor != nil ? 1 : 0) + (live.hasVideo ? 1 : 0) + (app.passwords?.showsKeyButton(tabID: tab.id) == true ? 1 : 0)
@@ -1005,6 +1010,7 @@ final class TitlePill: NSView {
       + (s.showsSummary ? plate + gap : 0)
       + (s.isPrivate ? IncognitoTag.width + IncognitoTag.leading + gap : 0)
       + (s.ownProfile != nil ? PageProfileTag.room(s.ownProfile) + gap : 0)
+      + (s.isPrivate || s.ownProfile != nil ? Self.identityTitleExtra : 0)
   }
 
   /// Whether this pill can fit its full `LocalProjectChip` label (`.whole`) at `width`, allowing inline pins to fold
@@ -1581,6 +1587,7 @@ final class TitlePill: NSView {
       leftControlsEnd = left + PageProfileTag.leading + PageProfileTag.width(own)
       left += PageProfileTag.room(own) + gap
     }
+    if !hideIdentity, s.isPrivate || s.ownProfile != nil { left += Self.identityTitleExtra }
     if let agent = sidebarAgent {
       agent.keyCompact = agent.keyWidth(compact: false) > navRoom - navX
       let width = agent.keyWidth(compact: agent.keyCompact)
