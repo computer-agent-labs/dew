@@ -83,8 +83,11 @@ public final class BrowserLibrary {
   /// by what keeps the icons.
   @ObservationIgnored public var drawnSymbolInUse: (@MainActor (UUID) -> Bool)?
   /// Agents' threads (`AgentThread`, the Agents workspace), oldest first. Changed through
-  /// `BrowserLibrary+AgentThreads.swift`.
-  public internal(set) var agentThreads: [AgentThread] = []
+  /// `BrowserLibrary+AgentThreads.swift`. Any change drops the lookup index (`agentThreadKeys`).
+  public internal(set) var agentThreads: [AgentThread] = [] { didSet { agentThreadKeys = nil } }
+  /// Where each thread is in `agentThreads` by id, chat tab and folder, made on the first lookup after a change
+  /// (`agentThread(_:)`, `agentThread(tab:)`, `agentThread(folder:)`).
+  @ObservationIgnored var agentThreadKeys: AgentThreadKeys?
   /// What happened in outside agents' threads (`AgentThreadEvent`), by thread, oldest first (`seq`). Changed through
   /// `BrowserLibrary+AgentThreadEvents.swift`.
   public internal(set) var agentThreadEvents: [UUID: [AgentThreadEvent]] = [:]

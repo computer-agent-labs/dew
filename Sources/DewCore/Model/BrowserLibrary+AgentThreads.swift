@@ -5,13 +5,37 @@ import Foundation
 /// batch as its tab. Synced by `BrowserLibrary+AgentThreadSync.swift`: the threads and their events, never the
 /// Agents workspace, its pages or folders.
 extension BrowserLibrary {
-  public func agentThread(_ id: UUID) -> AgentThread? { agentThreads.first { $0.id == id } }
+  public func agentThread(_ id: UUID) -> AgentThread? { indexedAgentThread(id, \.byID) { $0.id == id } }
 
   /// The thread whose tab (its chat in the hub) is `tabID`.
-  public func agentThread(tab tabID: UUID) -> AgentThread? { agentThreads.first { $0.tabID == tabID } }
+  public func agentThread(tab tabID: UUID) -> AgentThread? { indexedAgentThread(tabID, \.byTab) { $0.tabID == tabID } }
 
   /// The thread whose folder in the hub is `folderID`.
-  public func agentThread(folder folderID: UUID) -> AgentThread? { agentThreads.first { $0.folderID == folderID } }
+  public func agentThread(folder folderID: UUID) -> AgentThread? { indexedAgentThread(folderID, \.byFolder) { $0.folderID == folderID } }
+
+  /// The first thread `matches` takes, found through the index rather than by reading every thread: these run for every
+  /// page of the hub on each agent command and each icon a command view loads, and archived threads stay in the list.
+  /// Reads `agentThreads` as the scan did, so what observes a lookup still follows every change.
+  private func indexedAgentThread(_ key: UUID, _ table: KeyPath<AgentThreadKeys, [UUID: Int]>,
+                                  matches: (AgentThread) -> Bool) -> AgentThread? {
+    indexedAgentThreadPosition(key, table, matches: matches).map { agentThreads[$0] }
+  }
+
+  private func indexedAgentThreadPosition(_ key: UUID, _ table: KeyPath<AgentThreadKeys, [UUID: Int]>,
+                                          matches: (AgentThread) -> Bool) -> Int? {
+    let threads = agentThreads
+    let keys = agentThreadKeys ?? AgentThreadKeys(threads)
+    agentThreadKeys = keys
+    guard let i = keys[keyPath: table][key] else { return nil }
+    // Every change to the list drops the index (its didSet) or, in `addAgentThread` and `updateAgentThread`, keeps one
+    // that still holds, so a hit always matches; checked anyway, as it's cheap.
+    guard threads.indices.contains(i), matches(threads[i]) else {
+      assertionFailure("agent thread index out of date")
+      agentThreadKeys = AgentThreadKeys(threads)
+      return threads.firstIndex(where: matches)
+    }
+    return i
+  }
 
   /// The thread `page` belongs to in the hub: its chat's tab, or a page of its folder (a subpage by its page; one shown
   /// beside the chat as the side page keeps its folder, `BrowserTab.folderID`). Nil for any page outside the hub, and for
@@ -95,19 +119,30 @@ extension BrowserLibrary {
   /// Keeps a new thread (once: an id already here is left as it is).
   public func addAgentThread(_ thread: AgentThread) {
     guard agentThread(thread.id) == nil else { return }
+    // The index gains the new last position rather than being made again (the append drops it). Taken out first, so
+    // it's extended in place, not copied.
+    var keys = agentThreadKeys
+    agentThreadKeys = nil
+    keys?.add(thread, at: agentThreads.count)
     agentThreads.append(thread)
+    agentThreadKeys = keys
     changeLog.touchAgentThread(thread.id)
   }
 
   /// Changes a thread; recorded only when something changed.
   public func updateAgentThread(_ id: UUID, _ change: (inout AgentThread) -> Void) {
-    guard let i = agentThreads.firstIndex(where: { $0.id == id }) else { return }
+    guard let i = indexedAgentThreadPosition(id, \.byID, matches: { $0.id == id }) else { return }
     var thread = agentThreads[i]
     change(&thread)
     guard thread != agentThreads[i] else { return }
     let archived = agentThreads[i].archivedAt == nil && thread.archivedAt != nil
     let back = agentThreads[i].archivedAt != nil && thread.archivedAt == nil
+    // A replace moves nothing: with the same id, chat tab and folder the index still holds, so it's kept (the write
+    // drops it). A run's status, a sync's changed fields and an archive change none of them.
+    let sameKeys = thread.id == id && thread.tabID == agentThreads[i].tabID && thread.folderID == agentThreads[i].folderID
+    let keys = sameKeys ? agentThreadKeys : nil
     agentThreads[i] = thread
+    agentThreadKeys = keys
     changeLog.touchAgentThread(id)
     if archived { agentThreadsLeft([id]) }
     if back { for observe in agentThreadsBackObservers.values { observe([id]) } }
@@ -184,5 +219,26 @@ extension BrowserLibrary {
         }
       }
     }
+  }
+}
+
+/// `BrowserLibrary.agentThreads`' positions by id, chat tab and folder; on a key two threads share, the first one's, as a
+/// scan from the start finds.
+struct AgentThreadKeys: Equatable {
+  private(set) var byID: [UUID: Int] = [:]
+  private(set) var byTab: [UUID: Int] = [:]
+  private(set) var byFolder: [UUID: Int] = [:]
+
+  init(_ threads: [AgentThread]) {
+    byID.reserveCapacity(threads.count)
+    byTab.reserveCapacity(threads.count)
+    for i in threads.indices { add(threads[i], at: i) }
+  }
+
+  /// `thread` at `i`, past every position already here (an append): on a key already here, the earlier one stays.
+  mutating func add(_ thread: AgentThread, at i: Int) {
+    if byID[thread.id] == nil { byID[thread.id] = i }
+    if let tab = thread.tabID, byTab[tab] == nil { byTab[tab] = i }
+    if let folder = thread.folderID, byFolder[folder] == nil { byFolder[folder] = i }
   }
 }

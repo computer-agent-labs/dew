@@ -131,7 +131,9 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   /// The Main section's folders (`PageFolder`), in no particular order: a folder shows where its pages are
   /// (`FolderLayout`). Mutate through `insertFolder` / `removeFolder`.
-  public private(set) var folders: [PageFolder] = []
+  public private(set) var folders: [PageFolder] = [] { didSet { folderPositions = nil } }
+  /// Where each folder is in `folders` by id, made on the first `folder(withID:)` after a change.
+  @ObservationIgnored private var folderPositions: [UUID: Int]?
 
   @ObservationIgnored public internal(set) weak var library: BrowserLibrary?
   @ObservationIgnored public internal(set) var sortKey: Double = 0
@@ -270,7 +272,24 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   // MARK: Folders
 
-  public func folder(withID id: UUID) -> PageFolder? { folders.first { $0.id == id } }
+  /// Found through an index rather than by reading every folder (the hub keeps one per thread that took an action,
+  /// archived ones included, and asks for a page's folder for each of its pages). Reads `folders` as a scan would, so
+  /// what observes it still follows every change; on an id two folders share, the first one's.
+  public func folder(withID id: UUID) -> PageFolder? {
+    let folders = folders
+    let positions = folderPositions ?? folders.indices.reduce(into: [UUID: Int](minimumCapacity: folders.count)) { positions, i in
+      if positions[folders[i].id] == nil { positions[folders[i].id] = i }
+    }
+    folderPositions = positions
+    guard let i = positions[id] else { return nil }
+    // Every change to the list drops the index (its didSet) and an id never changes, so a hit always matches.
+    guard folders.indices.contains(i), folders[i].id == id else {
+      assertionFailure("folder index out of date")
+      folderPositions = nil
+      return folders.first { $0.id == id }
+    }
+    return folders[i]
+  }
 
   public func insertFolder(_ folder: PageFolder) {
     guard !folders.contains(folder) else { return }
