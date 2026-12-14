@@ -939,6 +939,10 @@ final class DewAccountSuites: E2ESuiteProvider {
              requires: ui) { ctx in try await Self.shellComesBack(ctx, afterSetup: true) }
       s.test("welcome: Mission Control coming and going while the card is up leaves the shell out of sight; signed in, it's back and Mission Control's blur draws",
              requires: ui) { ctx in try await Self.shellHoldsUnderCard(ctx) }
+      s.test("welcome: with Reduce Motion, the sidebar fading out or in as the sign-in card comes: none of the shell shows under it, and signed in the sidebar and the top bar are as the change leaves them",
+             requires: ui) { ctx in try await Self.fadeUnderCard(ctx, setup: false) }
+      s.test("welcome: with Reduce Motion, the sidebar fading out or in as the setup card comes: none of the shell shows under it, and set up the sidebar and the top bar are as the change leaves them",
+             requires: ui) { ctx in try await Self.fadeUnderCard(ctx, setup: true) }
 
       s.test("welcome: Apple signs in inside the sign-in card", requires: ui) { ctx in
         try await E2EDew.resetMock(ctx)
@@ -1518,6 +1522,98 @@ extension DewAccountSuites {
     ctx.expect(SidebarCellCounters.rootLayouts - layouts <= 2, "settled, the root lays out at most twice in a second",
                "\(SidebarCellCounters.rootLayouts - layouts) root layouts")
     ctx.capture(w, afterSetup ? "setup-card-gone-shell-back" : "welcome-card-gone-shell-back")
+  }
+}
+
+extension DewAccountSuites {
+  /// With Reduce Motion, the sidebar's hide and then its show, each fading (on its own backdrop, the top bar's segments that
+  /// go with it too) as the sign-in card or the setup card comes: under the card none of the shell shows, and once the card
+  /// goes the sidebar and the top bar's segments are drawn as the same change leaves them with no card (none left faded,
+  /// half shown or hidden).
+  @MainActor
+  static func fadeUnderCard(_ ctx: E2EContext, setup: Bool) async throws {
+    try await E2EDew.resetMock(ctx)
+    let backend = try E2EDew.backend(ctx)
+    let (_, w) = try await ctx.shell()
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    try ctx.require(app.preferences.enableAnimations, "animations enabled")
+    let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+    let commands = try ctx.unwrap(app.commandSystem, "command system")
+    let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+    let content = try ctx.unwrap(w.contentView, "content view")
+    let oldGate = app.enforcesAccountGate
+    let oldOnboarding = app.onboarding
+    let savedLayout = E2ESidebarLayout(app.layout)
+    let savedShown = app.layout.showLeftPanel
+    await Self.waitForWindowToSettle(w, ctx)
+    let frame = w.frame
+    ctx.onCleanup {
+      Motion.reduceMotionOverride = nil
+      app.enforcesAccountGate = oldGate
+      app.onboarding = oldOnboarding
+      w.setFrame(frame, display: true)
+      savedLayout.restore(app.layout)
+      app.setLeftPanel(showing: savedShown, floating: savedLayout.floating)
+    }
+    @MainActor func all<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+      ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { all(type, in: $0) }
+    }
+    let sidebar = try ctx.unwrap(all(Sidebar.self, in: content).first, "the sidebar")
+    let topBar = try ctx.unwrap(all(TopBar.self, in: content).first, "the top bar")
+    let shell = try ctx.unwrap(all(PageCard.self, in: content).first?.superview, "the shell's views")
+    /// The sidebar and each of the top bar's segments as drawn: its opacity to a tenth, 0 while it or a parent is hidden.
+    @MainActor func drawn() -> [String] {
+      let views: [NSView] = [sidebar] + all(TopBarSegment.self, in: topBar) + all(FlippedSegment.self, in: topBar)
+      return views.map { view in
+        let opacity = view.isHiddenOrHasHiddenAncestor ? 0 : (view.layer.map { ($0.presentation() ?? $0).opacity } ?? 1)
+        return "\(type(of: view)) \(String(format: "%.1f", opacity))"
+      }
+    }
+    @MainActor func settle() async { await ctx.sleep(0.8) }
+    app.setLeftPanel(showing: true, floating: false)
+    try await ctx.waitUntil("the sidebar is docked and shown", timeout: 3) { sidebar.isShownOnScreen }
+    Motion.reduceMotionOverride = true
+    await settle()
+    for (change, shows) in [("hide", false), ("show", true)] {
+      // The change with no card, and back: how it leaves the sidebar and the top bar.
+      let before = drawn()
+      env.run(.toggleLeftPanel)
+      await settle()
+      let expected = drawn()
+      try ctx.require(sidebar.isShownOnScreen == shows, "\(change): ⌘S \(change)s the sidebar with no card")
+      env.run(.toggleLeftPanel)
+      await settle()
+      ctx.expect(drawn() == before, "\(change): ⌘S again puts it back", "\(drawn()) vs \(before)")
+
+      // The change again, the card coming while it fades.
+      env.run(.toggleLeftPanel)
+      if setup {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dew-welcome-fade-\(UUID())")
+        OnboardingStateStore(userDataDirectory: directory)
+          .saveProgress(page: .welcome, startedFresh: false, importLanded: true, importEligibleForDewAgent: true)
+        ctx.onCleanup { try? FileManager.default.removeItem(at: directory) }
+        let system = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory, preloadDefaultBrowser: false)
+        system.attach(to: app)
+        app.onboarding = system
+        try await Self.waitForSetupCard(w, app, ctx)
+      } else {
+        backend.account.logOut()
+        app.onboarding = nil
+        app.enforcesAccountGate = true
+        try await Self.waitForCard(w, controller, ctx)
+      }
+      ctx.expect(shell.isHidden && shell.subviews.allSatisfy { $0.isHiddenOrHasHiddenAncestor },
+                 "\(change): none of the shell shows under the card")
+      ctx.capture(w, "\(setup ? "setup" : "signin")-card-over-\(change)-fade")
+      if setup { app.onboarding = nil } else { _ = try await E2EDew.signIn(ctx) }
+      try await ctx.waitUntil("\(change): the card gone", timeout: 10) { !app.showsWelcomeCard }
+      await Self.waitForWindowToSettle(w, ctx)
+      await settle()
+      ctx.log("\(change): window \(w.frame), was \(frame)")
+      ctx.expect(sidebar.isShownOnScreen == shows && drawn() == expected,
+                 "\(change): after the card, the sidebar and the top bar are as the change leaves them", "\(drawn()) vs \(expected)")
+      ctx.capture(w, "\(setup ? "setup" : "signin")-card-gone-after-\(change)-fade")
+    }
   }
 }
 
