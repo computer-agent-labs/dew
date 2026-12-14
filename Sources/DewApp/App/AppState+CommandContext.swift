@@ -972,9 +972,17 @@ extension AppState: CommandContext {
         app.layout.showingStripDropDown = false
         // Back to a column: a small window's sidebar floats again.
         if let width = app.window?.frame.width { app.layout.updateWindowWidth(width) }
+        // To or from a strip, where the address stays in the top bar: a hidden sidebar stays hidden.
+        app.focus.addressPlacementChanged(inSidebar: app.sidebarAddressSelected)
       }
       for app in allWindows { app.updateMouseShield() }
     }
+  }
+
+  /// The address setting changed: this window's hidden sidebar stays hidden (`AppFocusState.addressPlacementChanged`).
+  func followAddressPlacement() {
+    focus.addressPlacementChanged(inSidebar: sidebarAddressSelected)
+    updateMouseShield()
   }
 
   /// Every window's sidebar takes the new row spacing at once (`DewSidebarSpacing.apply`).

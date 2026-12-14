@@ -129,6 +129,58 @@ public final class AppFocusState {
     return Self.focusModeToast(enabled: enabled, shortcutMode: currentShortcutModeForToast)
   }
 
+  // MARK: - The address's place
+
+  /// Whether the address was in a side sidebar (`CommandContext.sidebarAddressSelected`) when last told; `nil` until the
+  /// window starts (`addressPlacementStarted`).
+  @ObservationIgnored private var addressInSidebar: Bool?
+
+  /// The window starting, with the address where it is. With it in the sidebar, a hidden floating sidebar in its saved
+  /// layout docks: Focus isn't saved, so a relaunch or a new window (which copies the saved layout) after the address's
+  /// switch put this one in Focus, or the setting changed while Dew was closed (another Mac, `dew settings`), would open
+  /// with the hidden sidebar outside Focus. Docked, as after a Focus its toggle started; a small window, whose sidebar
+  /// only floats, docks it once wide.
+  public func addressPlacementStarted(inSidebar: Bool) {
+    addressInSidebar = inSidebar
+    guard inSidebar, layout.leftPanelFloatingEnabled else { return }
+    if layout.isSmallWindow { layout.dockWhenWidened() } else { layout.showDocked() }
+  }
+
+  /// The address moved between the top bar and a side sidebar (its setting, or the sidebar moving to or from a strip):
+  /// a hidden sidebar stays hidden. With the address in the sidebar a hidden sidebar is Focus (its toggle enters Focus),
+  /// with it in the top bar it's the floating one, so a hidden floating sidebar enters Focus, and Focus ends into the
+  /// hidden floating sidebar, however it started. Shown or hidden stays as it was (an edge reveal stays out); a docked
+  /// sidebar stays docked. No toast: the sidebar doesn't move. A small window, whose sidebar only floats, enters Focus
+  /// too, and its "docks when widened" waits for Focus to end, as with its toggle's Focus; moved back on top there, it
+  /// still docks once wide.
+  /// With the address in the sidebar every Focus ends docked, as one its toggle started (from docked) does: Focus's own
+  /// key ending it into the floating sidebar would bring back the hidden sidebar outside Focus (in a small window, once
+  /// wide). So a Focus it starts, or one already on, remembers a docked sidebar.
+  public func addressPlacementChanged(inSidebar: Bool) {
+    guard let was = addressInSidebar else {
+      addressPlacementStarted(inSidebar: inSidebar)
+      return
+    }
+    guard was != inSidebar else { return }
+    addressInSidebar = inSidebar
+    if inSidebar {
+      guard focusMode || layout.leftPanelFloatingEnabled else { return }
+      focusModeCache = true
+      guard !focusMode else { return }
+      focusMode = true
+      focusModeTookSmallWindowDock = layout.takeDockWhenWidened()
+    } else {
+      guard focusMode else { return }
+      let docksWhenWidened = focusModeTookSmallWindowDock
+      focusModeCache = nil
+      focusModeTookSmallWindowDock = false
+      focusMode = false
+      layout.leftPanelFloatingEnabled = true
+      layout.showTopBar = false
+      if docksWhenWidened { layout.dockWhenWidened() }
+    }
+  }
+
   /// "Focus mode activated" / "Left Focus mode" toast.
   public static func focusModeToast(enabled: Bool, shortcutMode: ShortcutMode) -> Toast {
     let text = "\(shortcutMode == .preferDew ? "Dew" : "Website") shortcuts are now preferred."

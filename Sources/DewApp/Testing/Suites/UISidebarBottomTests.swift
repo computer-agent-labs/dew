@@ -319,6 +319,185 @@ extension UISuites {
       try await ctx.waitUntil("the restored top bar still edits the address", timeout: 3) { c.e2eIsCommandBarOpen }
     }
 
+    // A hidden sidebar stays hidden when the address moves: with the address in the sidebar hidden is Focus (its toggle
+    // enters Focus), with it on top the floating sidebar. The address moved into the sidebar while the sidebar was hidden
+    // (or shown at the edge) left it the plain floating one: the top bar kept the address in the sidebar mode's look,
+    // without the Focus button, and the panel had no address, navigation or Side Page. Moved back on top in Focus, Focus
+    // stayed, and ⌘S only showed the panel inside it. The same from a hidden strip moved to a side and back, and in a narrow
+    // window, whose sidebar only floats: it enters Focus too, and a docked sidebar comes back once the window widens.
+    // Runs what the keys and the menu run (the sidebar command, the setting, `EdgeReveal`'s reveal): no foreground needed.
+    s.test("sidebar address: moving the address while the sidebar is hidden keeps it hidden (Focus or the floating sidebar; left, right, the strip, a narrow window)",
+           timeout: 120, requires: [.fixtures, .shellDriver]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let layout = app.layout
+      let saved = E2ESidebarLayout(layout)
+      let (savedShown, savedFocus, savedSide) = (layout.showLeftPanel, app.focus.focusMode, app.sidebarPlacement)
+      let savedAddress = app.preferences.addressBarInSidebar
+      ctx.onCleanup {
+        app.setFocusMode(false)
+        app.setBoolPreference(.addressBarInSidebar, savedAddress)
+        app.sidebarPlacement = savedSide
+        app.setFocusMode(savedFocus)
+        saved.restore(layout)
+        app.setLeftPanel(showing: savedShown, floating: saved.floating)
+      }
+      let t = try await ctx.workspace(d, "Address move", tree: [("Page", [])], urls: [try ctx.fixture("/nav/b.html")])
+      try await ctx.clickRow(d, w, t["Page"])
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["Page"]) }
+
+      @MainActor func state() -> String {
+        "\(app.sidebarPlacement.rawValue) address in sidebar \(app.preferences.addressBarInSidebar): shown \(layout.showLeftPanel), "
+          + "floating \(layout.leftPanelFloatingEnabled), Focus \(app.focus.focusMode), top bar \(app.pageToolbarVisible)"
+      }
+      @MainActor func views<T: NSView>(_ type: T.Type) -> [T] {
+        var found: [T] = []
+        func walk(_ v: NSView) {
+          if let match = v as? T { found.append(match) }
+          v.subviews.forEach(walk)
+        }
+        w.contentView.map(walk)
+        return found
+      }
+      /// The revealed panel holds the address and Side Page: the title pill in the sidebar, drawn inside the panel, and the
+      /// header's Side Page button.
+      @MainActor func panelHoldsTheAddress() -> Bool {
+        guard let sidebar = views(Sidebar.self).first, let pill = views(TitlePill.self).first(where: \.inSidebar),
+              pill.isDescendant(of: sidebar), !pill.isHiddenOrHasHiddenAncestor else { return false }
+        let panel = sidebar.convert(sidebar.bounds, to: nil)
+        let field = pill.convert(pill.bounds, to: nil)
+        let sidePage = views(TopBarButton.self).contains {
+          $0.accessibilityIdentifier() == "topbar.splitScreen" && !$0.isHiddenOrHasHiddenAncestor
+            && sequence(first: $0 as NSView, next: \.superview).contains { $0 is PanelHeader }
+        }
+        return panel.contains(field) && sidePage
+      }
+      @MainActor func docked(_ side: SidebarPlacement, address: Bool) async throws {
+        app.setFocusMode(false)
+        if app.sidebarPlacement != side { app.sidebarPlacement = side }
+        app.setBoolPreference(.addressBarInSidebar, address)
+        app.setLeftPanel(showing: true, floating: false)
+        try await ctx.waitUntil("\(side.rawValue): docked", timeout: 4) {
+          layout.showLeftPanel && !layout.leftPanelFloatingEnabled && !app.focus.focusMode
+        }
+      }
+      @MainActor func expectState(_ what: String, focus: Bool, shown: Bool, floating: Bool = true) async {
+        do {
+          try await ctx.waitUntil(what, timeout: 3) {
+            app.focus.focusMode == focus && layout.showLeftPanel == shown && layout.leftPanelFloatingEnabled == floating
+          }
+        } catch {
+          ctx.expect(false, what, state())
+        }
+      }
+
+      for side in [SidebarPlacement.left, .right] {
+        let p = side.rawValue
+        // The address on top, ⌘S hides the sidebar as the floating one; the address into the sidebar enters Focus. The
+        // edge's panel then holds the address and Side Page, and ⌘S docks it.
+        try await docked(side, address: false)
+        env.run(.toggleLeftPanel)
+        await expectState("\(p): ⌘S with the address on top hides it as the floating sidebar", focus: false, shown: false)
+        app.setBoolPreference(.addressBarInSidebar, true)
+        await expectState("\(p): the address into the sidebar while hidden enters Focus", focus: true, shown: false)
+        ctx.expect(app.showsSidebarAddress && !app.pageToolbarVisible, "\(p): the address goes with the hidden panel, no top bar", state())
+        // A new window copies the saved layout (Focus isn't saved): it opens docked, as after a Focus ⌘S started.
+        let windows = try ctx.unwrap(app.services.windows, "windows")
+        let spare = app.actions.createWorkspace(title: "Address move \(p) window", icon: "🗂️", goTo: false)
+        ctx.onCleanup { await d.e2eDeleteWorkspace(id: spare.id.uuidString) }
+        let second = windows.openWindow(showing: spare, frame: nil, makeKey: false)
+        if let w2 = second.window { ctx.env.registerOwnWindow(w2) }
+        ctx.expect(second.layout.isSmallWindow
+                   || (second.layout.showLeftPanel && !second.layout.leftPanelFloatingEnabled && !second.focus.focusMode),
+                   "\(p): a new window opens docked", "shown \(second.layout.showLeftPanel), floating "
+                     + "\(second.layout.leftPanelFloatingEnabled), Focus \(second.focus.focusMode)")
+        second.window?.close()
+        windows.activate(app)
+        try await ctx.waitUntil("\(p): back on the first window", timeout: 3) { windows.active === app && second.isClosed }
+        withAppAnimation(.fastSnap) { layout.showLeftPanel = true }
+        app.updateMouseShield()
+        do {
+          try await ctx.waitUntil("\(p): the edge's panel holds the address and Side Page", timeout: 3) { panelHoldsTheAddress() }
+        } catch {
+          ctx.expect(false, "\(p): the edge's panel holds the address and Side Page", state())
+        }
+        env.run(.toggleLeftPanel)
+        await expectState("\(p): ⌘S from the panel docks it and leaves Focus", focus: false, shown: true, floating: false)
+
+        // Shown at the edge as the switch comes: it stays shown, now in Focus with the address.
+        try await docked(side, address: false)
+        env.run(.toggleLeftPanel)
+        await expectState("\(p): hidden as the floating sidebar", focus: false, shown: false)
+        withAppAnimation(.fastSnap) { layout.showLeftPanel = true }
+        app.updateMouseShield()
+        app.setBoolPreference(.addressBarInSidebar, true)
+        await expectState("\(p): the address into the shown panel: Focus, still shown", focus: true, shown: true)
+        // Focus's own key ends it docked, as a Focus the toggle started: never the hidden sidebar outside Focus.
+        env.run(.focusMode)
+        await expectState("\(p): Focus's key then docks it", focus: false, shown: true, floating: false)
+
+        // The address in the sidebar, ⌘S enters Focus; the address back on top ends Focus into the hidden floating sidebar
+        // with the top bar back, and ⌘S docks it.
+        try await docked(side, address: true)
+        env.run(.toggleLeftPanel)
+        await expectState("\(p): ⌘S with the address in the sidebar enters Focus", focus: true, shown: false)
+        app.setBoolPreference(.addressBarInSidebar, false)
+        await expectState("\(p): the address back on top ends Focus, the sidebar hidden", focus: false, shown: false)
+        ctx.expect(app.pageToolbarVisible && !app.showsSidebarAddress, "\(p): the top bar is back with the address", state())
+        env.run(.toggleLeftPanel)
+        await expectState("\(p): ⌘S then docks it", focus: false, shown: true, floating: false)
+
+        // Focus from its own key ends the same way.
+        try await docked(side, address: true)
+        env.run(.focusMode)
+        await expectState("\(p): Focus from its key", focus: true, shown: false)
+        app.setBoolPreference(.addressBarInSidebar, false)
+        await expectState("\(p): the address on top ends that Focus too", focus: false, shown: false)
+      }
+
+      // A hidden strip moved to a side with the address in the sidebar is Focus; moved back, it's the hidden strip.
+      try await docked(.top, address: true)
+      env.run(.toggleLeftPanel)
+      await expectState("top: ⌘S hides the strip", focus: false, shown: false)
+      app.sidebarPlacement = .left
+      await expectState("the hidden strip moved to the left with the address in the sidebar: Focus", focus: true, shown: false)
+      app.sidebarPlacement = .top
+      await expectState("moved back to the top: the hidden strip, out of Focus", focus: false, shown: false)
+
+      // A narrow window: the address into the sidebar enters Focus there too. Focus's key ends it into the narrow window's
+      // floating sidebar, which docks once the window widens, never the hidden sidebar outside Focus wide. Moved back on
+      // top in Focus, a sidebar docked before the window narrowed docks once wide.
+      let wide = w.frame
+      ctx.onCleanup { w.setFrame(wide, display: true) }
+      @MainActor func narrow(_ narrowed: Bool) async throws {
+        let width = narrowed ? LayoutState.smallWindowWidthThreshold - 100 : wide.width
+        w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: width, height: wide.height), display: true)
+        try await ctx.waitUntil(narrowed ? "narrowed" : "widened", timeout: 5) { layout.isSmallWindow == narrowed }
+      }
+      try await docked(.left, address: false)
+      env.run(.toggleLeftPanel)
+      await expectState("hidden as the floating sidebar before narrowing", focus: false, shown: false)
+      try await narrow(true)
+      app.setBoolPreference(.addressBarInSidebar, true)
+      await expectState("narrow: the address into the sidebar enters Focus", focus: true, shown: false)
+      ctx.expect(app.showsSidebarAddress && !app.pageToolbarVisible, "narrow: the address goes with the hidden panel", state())
+      env.run(.focusMode)
+      await expectState("narrow: Focus's key ends it into the floating sidebar", focus: false, shown: false)
+      try await narrow(false)
+      await expectState("widened after Focus: docked", focus: false, shown: true, floating: false)
+
+      try await docked(.left, address: false)
+      try await narrow(true)
+      app.setBoolPreference(.addressBarInSidebar, true)
+      await expectState("narrowed from docked: the address into the sidebar enters Focus", focus: true, shown: false)
+      app.setBoolPreference(.addressBarInSidebar, false)
+      await expectState("narrow: the address back on top ends Focus, the sidebar hidden", focus: false, shown: false)
+      try await narrow(false)
+      await expectState("widened: docked as before narrowing", focus: false, shown: true, floating: false)
+    }
+
     // Clicks, and Esc only with the app in front (else what Esc runs): it runs in background mode too
     // (`E2EVirtualPointer`).
     s.test("sidebar bottom: no footer; over the sidebar the top bar has no ⌘ or clean-up, and New Page's Lazy Search has a Commands row that opens every command; ⌘K opens the Command Line on the cheat sheet and feedback",
