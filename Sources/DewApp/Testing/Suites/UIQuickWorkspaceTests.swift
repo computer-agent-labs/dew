@@ -256,6 +256,8 @@ extension UISuites {
 
       let kept = try ctx.unwrap(app.actions.createTab(in: quick, url: try ctx.fixture("/tab", ["n": "stepped"])), "a page in Quick")
       ctx.onCleanup { app.actions.removingTab(kept, userInitiated: false, canUndo: false) }
+      // Selected, as a page opened there is: a switch keeps a workspace's selection and selects nothing by itself.
+      app.actions.setPrimary(kept, in: quick)
       await d.e2eSelectTab(id: home["home"])
       try await ctx.waitUntil("back home", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
       for _ in 0..<steps where app.currentWorkspace !== quick { env.run(.nextWorkspace) }
