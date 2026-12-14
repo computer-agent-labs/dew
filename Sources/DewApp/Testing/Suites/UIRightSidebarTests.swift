@@ -159,6 +159,14 @@ extension UISuites {
       }
       app.layout.leftPanelWidth = Metrics.sidebarMaxWidth
       try await ctx.waitUntil("page controls return at full width", timeout: 3) { button("downloads") != nil }
+      // The docked header's controls, from the column's left edge: the floating panel's header puts them the same way.
+      let headerNames = ["splitScreen", "focusMode", "downloads", "sidebarToggle", "dewAgent"]
+      await ctx.sleep(0.4)
+      let column = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "docked right column")
+      var dockedHeader: [String: NSRect] = [:]
+      for name in headerNames {
+        dockedHeader[name] = try ctx.unwrap(button(name), "docked \(name)").offsetBy(dx: -column.minX, dy: 0)
+      }
 
       // The same order holds when the controls move onto the page band.
       app.setLeftPanel(showing: false, floating: true)
@@ -168,9 +176,9 @@ extension UISuites {
       expectDownloadsDividerCentered("right hidden", before: "sidebarToggle")
       let hiddenCard = try ctx.unwrap(mainCard(), "page card with right sidebar hidden")
 
-      // Floating right sidebar panel revealed by real right-edge hover: page buttons stay visible to the left of the
-      // panel, the stoplights stay on the left, the page card does not move, and moving onto
-      // the exposed Side Page button keeps the panel revealed so a click after a pause hits it (2026-12-07).
+      // Floating right sidebar panel revealed by real right-edge hover: its header is the docked header (Side Page,
+      // Focus, Downloads, the toggle and Ask Dew where the docked column has them, from its edge), the stoplights stay
+      // on the left, the page card does not move, and none of the panel's buttons is left on the page.
       for _ in 0..<3 where !app.layout.showLeftPanel {
         await E2EInput.hover(to: NSPoint(x: content.bounds.width - 0.5, y: content.bounds.midY), in: w)
         await ctx.sleep(0.12)
@@ -183,72 +191,93 @@ extension UISuites {
       let floatingCard = try ctx.unwrap(mainCard(), "page card with right sidebar floating")
       ctx.expect(floatingCard == hiddenCard, "right floating: page card stays stationary",
                  "\(NSStringFromRect(hiddenCard)) → \(NSStringFromRect(floatingCard))")
-      if let panel = E2EViewFrames.frame("sidebar", in: w), let toggle = button("sidebarToggle"), let ask = button("dewAgent"),
-         let split = button("splitScreen") {
-        ctx.expect(split.maxX < panel.minX, "right floating: page buttons sit clear to the left of the floating panel",
-                   "split \(NSStringFromRect(split)), panel \(NSStringFromRect(panel))")
+      if let panel = E2EViewFrames.frame("sidebar", in: w), let split = button("splitScreen") {
         checkLeftStoplights("right floating")
-        ctx.expect(abs(toggle.minX - panel.minX - TopBar.rightToggleInset) <= 1 && toggle.maxX < ask.minX
-                     && abs(panel.maxX - ask.maxX - Metrics.appMargin) <= 1,
-                   "right floating: toggle at panel left and Ask Dew at panel right",
-                   "panel \(NSStringFromRect(panel)), toggle \(NSStringFromRect(toggle)), ask \(NSStringFromRect(ask))")
-        let names = ["focusMode", "downloads", "splitScreen", "sidebarToggle", "dewAgent"]
-        let frames = names.compactMap { name in button(name).map { (name, $0) } }
-        let order = frames.sorted { $0.1.minX < $1.1.minX }.map { $0.0 }
-        ctx.expectEqual(order, names, "right floating: Focus, Downloads, Side Page, sidebar toggle, then Ask Dew")
-        checkEvenSpacing(["focusMode", "downloads", "splitScreen"], label: "right floating")
-        expectDownloadsDividerCentered("right floating")
-        // Move pointer onto the newly exposed Side Page button, pause past the 100 ms hide timer, and click it.
+        ctx.expectEqual(E2EViewFrames.frames("topbar.splitScreen", in: w).count, 1, "right floating: one Side Page button")
+        for name in headerNames {
+          guard let docked = dockedHeader[name], let floating = button(name)?.offsetBy(dx: -panel.minX, dy: 0) else {
+            ctx.expect(false, "right floating: \(name) shows in the panel's header")
+            continue
+          }
+          ctx.expect(panel.contains(NSPoint(x: floating.midX + panel.minX, y: floating.midY)),
+                     "right floating: \(name) is in the panel", NSStringFromRect(floating))
+          ctx.expect(abs(floating.minX - docked.minX) <= 0.5 && abs(floating.width - docked.width) <= 0.5,
+                     "right floating: \(name) sits where the docked header has it",
+                     "docked \(NSStringFromRect(docked)), floating \(NSStringFromRect(floating)) (from each one's edge)")
+        }
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c15-right-floating-header")
+        // Resting on Side Page in the panel keeps the hover-revealed panel out, and a click after a pause opens it.
         await E2EInput.hover(to: NSPoint(x: split.midX, y: split.midY), in: w)
         await ctx.sleep(0.35)
-        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c15-right-floating-hover")
         ctx.expect(app.layout.showLeftPanel && app.edgeReveal.revealedByHover,
-                   "right floating: resting on Side Page button keeps the hover-revealed panel open")
+                   "right floating: resting on Side Page keeps the hover-revealed panel open")
         if let splitAfter = button("splitScreen") {
-          ctx.expect(abs(splitAfter.minX - split.minX) <= 1.0,
-                     "right floating: Side Page button stays put under the pointer",
+          ctx.expect(abs(splitAfter.minX - split.minX) <= 1.0, "right floating: Side Page stays put under the pointer",
                      "\(NSStringFromRect(split)) → \(NSStringFromRect(splitAfter))")
-        } else {
-          ctx.expect(false, "right floating: Side Page button remains visible under the pointer")
         }
         await E2EInput.click(at: NSPoint(x: split.midX, y: split.midY), in: w)
-        try await ctx.waitUntil("right floating: clicking the steady Side Page button opens Side Page", timeout: 3) {
-          app.rightPanel.isShowingOrOpening
+        // The side panel opens at the window's right edge, under the panel: the panel goes so it shows, and the pointer
+        // still where the panel was doesn't bring it back (only the edge does).
+        try await ctx.waitUntil("right floating: clicking Side Page in the panel opens Side Page and dismisses the panel over it", timeout: 3) {
+          app.rightPanel.isShowingOrOpening && !app.layout.showLeftPanel
         }
+        await E2EInput.hover(to: NSPoint(x: split.midX - 6, y: split.midY + 6), in: w)
+        await ctx.sleep(0.4)
+        ctx.expect(!app.layout.showLeftPanel && app.rightPanel.isShowingOrOpening,
+                   "right floating: the panel stays away with the pointer where it was, and Side Page stays open")
         app.toggleSplitScreen()
         try await ctx.waitUntil("Side Page closes again", timeout: 3) { !app.rightPanel.isShowingOrOpening }
-        // Moving off the buttons onto the page still hides the hover-revealed panel.
-        await E2EInput.hover(to: NSPoint(x: split.midX, y: 120), in: w)
-        try await ctx.waitUntil("right floating: moving off the buttons hides the panel", timeout: 3) {
+        // Moving off the panel onto the page hides it, and the buttons come back to the page's bar in the docked order.
+        await E2EInput.hover(to: NSPoint(x: panel.minX - 200, y: 120), in: w)
+        try await ctx.waitUntil("right floating: moving off the panel hides it", timeout: 3) {
           !app.layout.showLeftPanel
         }
-        // Re-reveal by right-edge hover: the horizontal bridge at the control row's height keeps the panel open,
-        // while moving into the blank window margin above the controls hides it (2026-12-07).
+        try await ctx.waitUntil("right floating: the buttons are back in the page's bar", timeout: 3) {
+          (button("splitScreen").map { $0.maxX < content.bounds.width - 100 && $0.minX > panel.minX } ?? false)
+            && button("dewAgent") != nil
+        }
+        await ctx.sleep(0.3)
+        checkRightOrder("right hidden again", docked: false)
+        // Switching, with the panel out, to a workspace whose Side Page is open keeps the panel out: the side panel
+        // comes with the switch, as any switch's pages do.
+        let sideIDs = try await ctx.workspace(d, "Sidebar placement side", tree: [("main", [])], urls: [try ctx.fixture("/nav/b.html")])
+        let sideWorkspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == sideIDs.ws }, "side workspace")
+        await d.e2eSelectWorkspace(id: sideIDs.ws)
+        _ = try ctx.unwrap(app.actions.createTab(in: sideWorkspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                 displayInSideView: true), "the side workspace's Side Page")
+        try await ctx.waitUntil("the side workspace's Side Page opens", timeout: 5) {
+          app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .sideWebView
+        }
+        await d.e2eSelectWorkspace(id: ids.ws)
+        try await ctx.waitUntil("back on the first workspace, its side panel shut", timeout: 5) { !app.rightPanel.isShowingOrOpening }
+        // Making the workspace showed the sidebar to lay out its rows: hidden again, so the edge brings it out.
+        app.setLeftPanel(showing: false, floating: true)
+        try await ctx.waitUntil("right floating: hidden before the edge brings it out again", timeout: 3) { !app.layout.showLeftPanel }
         for _ in 0..<3 where !app.layout.showLeftPanel {
           await E2EInput.hover(to: NSPoint(x: content.bounds.width - 0.5, y: content.bounds.midY), in: w)
           await ctx.sleep(0.12)
         }
-        try await ctx.waitUntil("right floating: panel re-revealed for vertical hover-band check", timeout: 3) {
+        try await ctx.waitUntil("the floating right sidebar is revealed by hover again", timeout: 3) {
           app.layout.showLeftPanel && app.edgeReveal.revealedByHover
         }
-        await ctx.sleep(0.35)
-        let bridgeX = (split.maxX + panel.minX) / 2
-        await E2EInput.hover(to: NSPoint(x: bridgeX, y: split.midY), in: w)
-        await ctx.sleep(0.25)
+        await E2EInput.hover(to: NSPoint(x: panel.midX, y: content.bounds.midY), in: w)
+        await ctx.sleep(0.3)
+        await d.e2eSelectWorkspace(id: sideIDs.ws)
+        try await ctx.waitUntil("switching to the side workspace opens its Side Page", timeout: 5) {
+          app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .sideWebView
+        }
+        await ctx.sleep(0.4)
         ctx.expect(app.layout.showLeftPanel && app.edgeReveal.revealedByHover,
-                   "right floating: horizontal bridge at control-row height keeps the panel open")
-        await E2EInput.hover(to: NSPoint(x: split.midX, y: split.midY), in: w)
-        await ctx.sleep(0.15)
-        await E2EInput.hover(to: NSPoint(x: split.midX, y: content.bounds.height - 2), in: w)
-        await ctx.sleep(0.45)
-        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c16-right-floating-margin")
-        let marginDeadline = Date().addingTimeInterval(1.0)
-        while app.layout.showLeftPanel && Date() < marginDeadline { await ctx.sleep(0.05) }
-        ctx.expect(!app.layout.showLeftPanel,
-                   "right floating: moving into the blank window margin above the controls hides the panel",
-                   "band \(app.edgeReveal.rightFloatingControlsBand.map(NSStringFromRect) ?? "nil"), x \(Int(split.midX)), yFromTop 2")
+                   "right floating: switching to a workspace whose Side Page is open keeps the panel out")
+        await d.e2eSelectWorkspace(id: ids.ws)
+        await E2EInput.hover(to: NSPoint(x: panel.minX - 200, y: 120), in: w)
+        if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+        app.setLeftPanel(showing: false, floating: true)
+        try await ctx.waitUntil("right floating: back on the first workspace, the panel hidden", timeout: 3) {
+          !app.layout.showLeftPanel && !app.rightPanel.isShowingOrOpening
+        }
       } else {
-        ctx.expect(false, "right floating: panel, splitScreen, toggle, and Ask Dew frames found")
+        ctx.expect(false, "right floating: panel and Side Page frames found")
       }
 
       // The right sidebar and open Side Page have separate resize edges.
@@ -718,12 +747,6 @@ extension UISuites {
       app.sidebarPlacement = .right
       app.setLeftPanel(showing: false, floating: true)
       @MainActor func frame(_ name: String) -> NSRect? { E2EViewFrames.frame("topbar.\(name)", in: w) }
-      @MainActor func clusterView() -> ButtonCluster? {
-        E2EViewFrames.tagged("topbar.buttons", in: w)?.view.superview as? ButtonCluster
-      }
-      @MainActor func overflowButton() -> TopBarButton? {
-        E2EViewFrames.tagged("topbar.overflow.topBar", in: w)?.view.superview as? TopBarButton
-      }
       @MainActor func cardRect(_ browser: BrowserHandle) -> NSRect? {
         browser.view.superview.map { $0.convert($0.bounds, to: nil) }
       }
@@ -742,21 +765,51 @@ extension UISuites {
       ctx.expectEqual(frame("dewAgent"), ask, "Ask Dew stays in place as the Side Page widens")
       ctx.expectEqual(frame("sidebarToggle"), toggle, "the toggle stays in place as the Side Page widens")
 
-      // Floating right sidebar revealed over an open Side page at 1200 pt window / 315 pt sidebar (2026-12-07):
-      // - At Side 520, Focus, Downloads and Side Page all fit on Side's uncovered band with Side's ink.
-      // - At Side 240, the floating panel covers Side completely, so the page controls sit on Main with Main's budget
-      //   and ink (and overflow over Main in a narrow window also uses Main's ink).
+      // A floating right sidebar's header is the docked header (2026-12-14): Side Page, Focus, Downloads, the toggle, Ask
+      // Dew and any "…" sit where the docked column has them at the same width, measured from each one's left edge, and
+      // fold the same way when it's narrow. As on the left, the page's bar keeps its own where they are, faded out under
+      // the panel, and nothing in the page's row moves.
       w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: 1200, height: max(w.frame.height, 760)), display: true)
-      layout.leftPanelWidth = 315
-      app.setLeftPanel(showing: false, floating: true)
       let dl = AccountDataSuites.RunningDownload()
       _ = app.downloads.start(dl)
       runningDownload = dl
       let content = try ctx.unwrap(w.contentView, "window content")
-      try await ctx.waitUntil("window settled at 1200 pt with downloads button", timeout: 3) {
-        abs(content.bounds.width - 1200) <= 2 && frame("downloads") != nil
+      let headerNames = ["splitScreen", "focusMode", "downloads", "sidebarToggle", "dewAgent", "overflow.topBar", "overflow.sidebar"]
+      @MainActor func header(in surface: NSRect) -> [String: NSRect] {
+        var out: [String: NSRect] = [:]
+        for name in headerNames {
+          // Across the surface (the docked column's frame starts under the top bar, the panel's at the window's top). The
+          // one found (the panel's own while it shows: the bar's faded under it register first).
+          if let f = E2EViewFrames.frame("topbar.\(name)", in: w), f.midX >= surface.minX && f.midX <= surface.maxX {
+            out[name] = f.offsetBy(dx: -surface.minX, dy: 0)
+          }
+        }
+        return out
+      }
+      @MainActor func dockedHeader(width: CGFloat) async throws -> [String: NSRect] {
+        layout.leftPanelWidth = width
+        app.setLeftPanel(showing: true, floating: false)
+        // Narrow, Downloads may be folded into the header's "…": the toggle and Ask Dew are there at any width.
+        try await ctx.waitUntil("the right sidebar docks at \(Int(width)) pt", timeout: 3) {
+          (E2EViewFrames.frame("sidebar", in: w).map { abs($0.width - width) <= 0.5 } ?? false)
+            && frame("sidebarToggle") != nil && frame("dewAgent") != nil
+        }
+        await ctx.sleep(0.4)
+        let column = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "docked right column")
+        let found = header(in: column)
+        try await hidden(width: 315)
+        return found
+      }
+      /// Hidden floating at `width` (setting a width shows the sidebar, so it's hidden again after).
+      @MainActor func hidden(width: CGFloat) async throws {
+        layout.leftPanelWidth = width
+        app.setLeftPanel(showing: false, floating: true)
+        await E2EInput.hover(to: NSPoint(x: content.bounds.midX - 200, y: content.bounds.midY), in: w)
+        try await ctx.waitUntil("the right sidebar hides at \(Int(width)) pt", timeout: 3) { !layout.showLeftPanel }
+        await ctx.sleep(0.4)
       }
       @MainActor func hoverRevealRight() async throws {
+        if !layout.showLeftPanel { rowAtRest = readRow() }
         for _ in 0..<3 where !layout.showLeftPanel {
           await E2EInput.hover(to: NSPoint(x: content.bounds.width - 0.5, y: content.bounds.midY), in: w)
           await ctx.sleep(0.12)
@@ -767,173 +820,159 @@ extension UISuites {
         }
         await ctx.sleep(0.35)
       }
+      /// The floating panel's header's own controls, read from its views (the bar's under it stay registered while faded).
+      @MainActor func panelHeaderControls(in surface: NSRect) -> [String: NSRect] {
+        var out: [String: NSRect] = [:]
+        func find(_ v: NSView, in header: Bool) {
+          let inHeader = header || v is PanelHeader
+          if inHeader, !v.isHiddenOrHasHiddenAncestor, let id = (v as? TopBarButton)?.accessibilityIdentifier(),
+             id.hasPrefix("topbar."), headerNames.contains(String(id.dropFirst("topbar.".count))) {
+            out[String(id.dropFirst("topbar.".count))] = v.convert(v.bounds, to: nil).offsetBy(dx: -surface.minX, dy: 0)
+          }
+          for sub in v.subviews { find(sub, in: inHeader) }
+        }
+        if let root = content.superview { find(root, in: false) }
+        return out
+      }
+      /// How much of `view` is drawn now: its layers' presentation opacities, multiplied up to the window's.
+      @MainActor func drawnOpacity(_ view: NSView) -> Float {
+        if view.isHiddenOrHasHiddenAncestor { return 0 }
+        var opacity: Float = 1
+        var layer = view.layer
+        while let l = layer { opacity *= (l.presentation() ?? l).opacity; layer = l.superlayer }
+        return opacity
+      }
+      @MainActor func checkFloatingHeader(_ label: String, docked: [String: NSRect]) {
+        guard let panelRect = E2EViewFrames.frame("sidebar", in: w) else {
+          ctx.expect(false, "\(label): floating panel found")
+          return
+        }
+        let floating = panelHeaderControls(in: panelRect)
+        ctx.expectEqual(Set(floating.keys), Set(docked.keys), "\(label): the panel's header shows what the docked header does")
+        for (name, want) in docked {
+          guard let got = floating[name] else { continue }
+          ctx.expect(abs(got.minX - want.minX) <= 0.5 && abs(got.width - want.width) <= 0.5,
+                     "\(label): \(name) sits where the docked header has it",
+                     "docked \(NSStringFromRect(want)), floating \(NSStringFromRect(got)) (from each one's left edge)")
+        }
+        // The bar's own page buttons stay where they rest, faded out under the panel, as on the left.
+        func barButtons(_ v: NSView, under header: Bool, into list: inout [NSView]) {
+          if v is PanelHeader { return }
+          if let id = (v as? TopBarButton)?.accessibilityIdentifier(), ["topbar.splitScreen", "topbar.focusMode", "topbar.downloads"].contains(id),
+             v.window === w { list.append(v) }
+          for sub in v.subviews { barButtons(sub, under: header, into: &list) }
+        }
+        var bar: [NSView] = []
+        if let root = content.superview { barButtons(root, under: false, into: &bar) }
+        for button in bar where button.convert(button.bounds, to: nil).minY > content.bounds.height - 70 {
+          let f = button.convert(button.bounds, to: nil)
+          ctx.expect(drawnOpacity(button) < 0.05, "\(label): the bar's \(button.accessibilityIdentifier()) is faded out under the panel",
+                     String(format: "opacity %.2f at %@", drawnOpacity(button), NSStringFromRect(f)))
+        }
+      }
+      /// The page's row where it rests with the panel hidden (`rowAtRest`, read just before each reveal): the panel shows
+      /// over it, and it doesn't move.
+      var rowAtRest: [String: NSRect] = [:]
+      @MainActor func readRow() -> [String: NSRect] {
+        var out: [String: NSRect] = [:]
+        for id in ["topbar.titleBar", "topbar.side.titleBar"] { out[id] = E2EViewFrames.frame(id, in: w) }
+        return out
+      }
+      @MainActor func checkRowStays(_ label: String) {
+        let now = readRow()
+        for (id, was) in rowAtRest {
+          guard let still = now[id] else { continue }
+          ctx.expect(abs(still.minX - was.minX) <= 0.5 && abs(still.width - was.width) <= 0.5,
+                     "\(label): the page's row stays where it rests under the panel", "\(id) \(NSStringFromRect(was)) → \(NSStringFromRect(still))")
+        }
+      }
+      let wide = try await dockedHeader(width: 315)
+      let narrow = try await dockedHeader(width: Metrics.sidebarMinWidth)
 
-      // 1. Side 520 with floating right panel revealed.
+      // 1. Side 520: the panel leaves part of Side uncovered; Side's row ends at the panel's edge.
       panel.width = 520
       try await hoverRevealRight()
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c15-right-floating-side520")
-      let sideTint = PaneToolbarTint.side(app, palette: app.palette)
-      let mainTint = PaneToolbarTint.main(app, palette: app.palette)
-      ctx.expect(frame("overflow.topBar") == nil, "floating right + Side 520: page controls do not fold into overflow")
-      if let focus = frame("focusMode"), let dl = frame("downloads"), let split = frame("splitScreen"),
-         let sideToggle = frame("sidebarToggle"), let sidebarPanel = E2EViewFrames.frame("sidebar", in: w),
-         let sideRect = cardRect(sideBrowser), let cluster = clusterView() {
-        ctx.expect(focus.minX >= sideRect.minX - 2 && split.maxX < sidebarPanel.minX,
-                   "floating right + Side 520: all three buttons sit on Side's uncovered band beside the panel",
-                   "focus \(NSStringFromRect(focus)), split \(NSStringFromRect(split)), side \(NSStringFromRect(sideRect)), panel \(NSStringFromRect(sidebarPanel))")
-        let expectedPitch = Metrics.topBarButtonMaxWidth + TopBar.topBarButtonGap
-        for (pair, pitch) in [("focus→downloads", dl.midX - focus.midX),
-                              ("downloads→split", split.midX - dl.midX),
-                              ("split→toggle", sideToggle.midX - split.midX)] {
-          ctx.expect(abs(pitch - expectedPitch) <= 0.5, "floating right + Side 520: \(pair) pitch is 43 pt",
-                     String(format: "%.1f", pitch))
-        }
-        ctx.expectEqual(cluster.ink, sideTint.ink, "floating right + Side 520: controls use Side's ink")
-        ctx.expectEqual(cluster.appearance?.name, sideTint.colorScheme?.appearance?.name,
-                        "floating right + Side 520: controls use Side's appearance")
-      } else {
-        ctx.expect(false, "floating right + Side 520: Focus, Downloads, Side Page and toggle are all visible")
-      }
+      checkFloatingHeader("floating right + Side 520", docked: wide)
+      checkRowStays("floating right + Side 520")
 
-      // 2. Side 240 with floating right panel revealed: panel covers Side, so controls sit on Main with Main's budget and ink.
+      // 2. Side 240: the panel covers Side; Main's row ends at the panel's edge, or at Main's own.
       panel.width = 240
       try await ctx.waitUntil("Side 240 settled with floating right panel", timeout: 3) {
         (cardRect(sideBrowser).map { $0.width <= 240 } ?? false) && layout.showLeftPanel
       }
       await ctx.sleep(0.35)
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c15-right-floating-side240")
-      ctx.expect(frame("overflow.topBar") == nil, "floating right + Side 240 at 1200 pt: controls use Main's budget and do not fold")
-      if let focus = frame("focusMode"), let dl = frame("downloads"), let split = frame("splitScreen"),
-         let sideToggle = frame("sidebarToggle"), let mainRect = cardRect(mainBrowser), let cluster = clusterView() {
-        ctx.expect(focus.minX >= mainRect.minX && split.maxX <= mainRect.maxX + 2,
-                   "floating right + Side 240: controls sit over Main",
-                   "focus \(NSStringFromRect(focus)), split \(NSStringFromRect(split)), main \(NSStringFromRect(mainRect))")
-        let expectedPitch = Metrics.topBarButtonMaxWidth + TopBar.topBarButtonGap
-        for (pair, pitch) in [("focus→downloads", dl.midX - focus.midX),
-                              ("downloads→split", split.midX - dl.midX),
-                              ("split→toggle", sideToggle.midX - split.midX)] {
-          ctx.expect(abs(pitch - expectedPitch) <= 0.5, "floating right + Side 240: \(pair) pitch is 43 pt",
-                     String(format: "%.1f", pitch))
-        }
-        ctx.expectEqual(cluster.ink, mainTint.ink, "floating right + Side 240: controls use Main's ink")
-        ctx.expectEqual(cluster.appearance?.name, mainTint.colorScheme?.appearance?.name,
-                        "floating right + Side 240: controls use Main's appearance")
-      } else {
-        ctx.expect(false, "floating right + Side 240: Focus, Downloads, Side Page and toggle are all visible over Main")
-      }
+      checkFloatingHeader("floating right + Side 240", docked: wide)
 
-      // 3. Narrow window (640 pt) with Side 240 and floating right panel: overflow drawn over Main uses Main's ink.
+      // 3. Narrow window (640 pt): the header doesn't change with the window.
       w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: 640, height: w.frame.height), display: true)
       try await ctx.waitUntil("window narrowed to 640 pt", timeout: 3) { abs(content.bounds.width - 640) <= 2 }
       try await hoverRevealRight()
-      try await ctx.waitUntil("narrow floating right + Side 240 folds to overflow", timeout: 3) {
-        frame("overflow.topBar") != nil
-      }
-      if let moreRect = frame("overflow.topBar"), let moreBtn = overflowButton(), let mainRect = cardRect(mainBrowser),
-         let cluster = clusterView() {
-        ctx.expect(moreRect.maxX <= mainRect.maxX + 2, "narrow floating right + Side 240: overflow sits over Main",
-                   "overflow \(NSStringFromRect(moreRect)), main \(NSStringFromRect(mainRect))")
-        ctx.expectEqual(moreBtn.ink, mainTint.ink, "narrow floating right + Side 240: overflow uses Main's ink")
-        ctx.expectEqual(cluster.appearance?.name, mainTint.colorScheme?.appearance?.name,
-                        "narrow floating right + Side 240: overflow uses Main's appearance")
-      } else {
-        ctx.expect(false, "narrow floating right + Side 240: overflow button found")
-      }
-      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: 120), in: w)
+      checkFloatingHeader("narrow window, floating right + Side 240", docked: wide)
+      await E2EInput.hover(to: NSPoint(x: 100, y: 120), in: w)
       try await ctx.waitUntil("floating right panel hides when pointer leaves", timeout: 3) { !layout.showLeftPanel }
 
-      // 4. Side 470 at 1200 pt with 315 pt floating right sidebar and active download: controls fold to keep a usable
-      // Side-title hit area (including Back), overflow still holds the panel while open, and Back navigates on a real
-      // click while the floating panel is revealed (2026-12-07).
+      // 4. The narrowest sidebar: the header folds as the docked one does at that width (Ask Dew compact first, then the
+      // page's buttons into its "…"), inside the panel.
+      w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: 1200, height: w.frame.height), display: true)
+      try await ctx.waitUntil("window restored to 1200 pt", timeout: 3) { abs(content.bounds.width - 1200) <= 2 }
+      try await hidden(width: Metrics.sidebarMinWidth)
+      try await hoverRevealRight()
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c16-right-floating-narrowest")
+      checkFloatingHeader("floating right, narrowest sidebar", docked: narrow)
+      checkRowStays("floating right, narrowest sidebar")
+      await E2EInput.hover(to: NSPoint(x: 100, y: 120), in: w)
+      try await ctx.waitUntil("floating right panel hides again", timeout: 3) { !layout.showLeftPanel }
+      try await hidden(width: 315)
+
+      // 5. Side 470: Side's Back keeps its room and takes a real click while the panel is out.
       @MainActor func waitUntilQuiet(timeout: TimeInterval, _ check: @MainActor () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while !check() && Date() < deadline { await ctx.sleep(0.05) }
         return check()
       }
-      w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: 1200, height: w.frame.height), display: true)
       panel.width = 470
-      try await ctx.waitUntil("window restored to 1200 pt with Side 470", timeout: 3) {
-        abs(content.bounds.width - 1200) <= 2
-          && (cardRect(sideBrowser).map { abs($0.width - (470 - ShellGeometry.margin)) <= 6 } ?? false)
+      try await ctx.waitUntil("Side 470", timeout: 3) {
+        cardRect(sideBrowser).map { abs($0.width - (470 - ShellGeometry.margin)) <= 6 } ?? false
       }
       try await hoverRevealRight()
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c16-right-floating-side470")
-      let sidePill = E2EViewFrames.tagged("topbar.side.titleBar", in: w)?.view.superview as? TitlePill
-      let clipWidth = sidePill?.rowClip?.width ?? 0
-      ctx.expect(clipWidth >= TitlePill.navigationWidth,
-                 "floating right + Side 470: Side title keeps a usable hit area (at least Back)",
-                 String(format: "rowClip width %.1f pt", clipWidth))
+      checkFloatingHeader("floating right + Side 470", docked: wide)
+      checkRowStays("floating right + Side 470")
       let backRect = try ctx.unwrap(frame("side.back"), "floating right + Side 470: Side Back frame")
       let backView = E2EViewFrames.tagged("topbar.side.back", in: w)?.view.superview
       let backHit = content.superview?.hitTest(NSPoint(x: backRect.midX, y: backRect.midY))
       ctx.expect(backHit != nil && backView != nil && (backHit === backView || backHit!.isDescendant(of: backView!)),
                  "floating right + Side 470: Side Back button takes hits while floating panel is revealed",
                  "back \(NSStringFromRect(backRect)), hit \(backHit.map { "\(type(of: $0))" } ?? "none")")
-      if let moreRect = frame("overflow.topBar"), let moreBtn = overflowButton(), let cluster = clusterView() {
-        ctx.expectEqual(moreBtn.ink, sideTint.ink, "floating right + Side 470: overflow uses Side's ink")
-        ctx.expectEqual(cluster.appearance?.name, sideTint.colorScheme?.appearance?.name,
-                        "floating right + Side 470: overflow uses Side's appearance")
-        await E2EInput.click(at: NSPoint(x: moreRect.midX, y: moreRect.midY), in: w)
-        let opened = await waitUntilQuiet(timeout: 2) { layout.showingLeftPanelPopover }
-        ctx.expect(opened, "floating right + Side 470: clicking overflow opens its popover and holds the panel")
-        if opened {
-          await E2EInput.hover(to: NSPoint(x: moreRect.midX, y: content.bounds.height - 140), in: w)
-          await ctx.sleep(0.30)
-          ctx.expect(layout.showLeftPanel && layout.showingLeftPanelPopover,
-                     "floating right + Side 470: open overflow menu keeps the floating panel open")
-          await E2EInput.click(at: NSPoint(x: moreRect.midX, y: moreRect.midY), in: w)
-          _ = await waitUntilQuiet(timeout: 2) { !layout.showingLeftPanelPopover }
-          await E2EInput.hover(to: NSPoint(x: moreRect.midX, y: content.bounds.height - 2), in: w)
-          let hidAfterClose = await waitUntilQuiet(timeout: 1.5) { !layout.showLeftPanel }
-          ctx.expect(hidAfterClose, "floating right + Side 470: blank margin hides the panel once overflow closes")
-        }
-      } else {
-        ctx.expect(false, "floating right + Side 470: controls fold to overflow so Side title stays clickable")
-      }
-      if !layout.showLeftPanel { try await hoverRevealRight() }
-      ctx.expect(layout.showLeftPanel, "floating right + Side 470: panel revealed before clicking Side Back")
       await E2EInput.click(at: NSPoint(x: backRect.midX, y: backRect.midY), in: w, holdFor: 0.02)
       let wentBack = await waitUntilQuiet(timeout: 3) { side.url?.path == "/nav/a.html" }
-      ctx.expect(wentBack,
-                 "floating right + Side 470: real click on Side Back navigates back while floating panel is revealed",
+      ctx.expect(wentBack, "floating right + Side 470: real click on Side Back navigates back while floating panel is revealed",
                  "url \(side.url?.absoluteString ?? "nil")")
 
-      // 5. Side Home at 470 pt (same 1200 pt window, 315 pt floating right sidebar, active download): the Side row shows
-      // no title, so the 30 pt title gap is not reserved and all three page controls fit on Side's uncovered band without
-      // folding into overflow; an extension side panel title in that row still reserves the 30 pt gap (2026-12-08).
+      // 6. Side Home at 470 pt: the same header.
       panel.sideViewType = .home
       try await ctx.waitUntil("Side Home shown at 470 pt", timeout: 3) {
         panel.showing && panel.sideViewType == .home && !app.splitScreenShowsSideTab
       }
-      if layout.showLeftPanel {
-        await E2EInput.hover(to: NSPoint(x: content.bounds.width - 20, y: content.bounds.midY), in: w)
-        await ctx.sleep(0.35)
-      }
-      if !layout.showLeftPanel { try await hoverRevealRight() }
-      let homeSideTint = PaneToolbarTint.side(app, palette: app.palette)
-      ctx.expect(frame("overflow.topBar") == nil,
-                 "floating right + Side Home 470: page controls fit without folding into overflow")
-      if let focus = frame("focusMode"), let dl = frame("downloads"), let split = frame("splitScreen"),
-         let sideToggle = frame("sidebarToggle"), let sidebarPanel = E2EViewFrames.frame("sidebar", in: w),
-         let sideRect = E2EViewFrames.frame("rightPanel.sideCard", in: w), let cluster = clusterView() {
-        ctx.expect(focus.minX >= sideRect.minX - 2 && split.maxX < sidebarPanel.minX,
-                   "floating right + Side Home 470: all three buttons sit on Side's uncovered band beside the panel",
-                   "focus \(NSStringFromRect(focus)), split \(NSStringFromRect(split)), side \(NSStringFromRect(sideRect)), panel \(NSStringFromRect(sidebarPanel))")
-        let expectedPitch = Metrics.topBarButtonMaxWidth + TopBar.topBarButtonGap
-        for (pair, pitch) in [("focus→downloads", dl.midX - focus.midX),
-                              ("downloads→split", split.midX - dl.midX),
-                              ("split→toggle", sideToggle.midX - split.midX)] {
-          ctx.expect(abs(pitch - expectedPitch) <= 0.5, "floating right + Side Home 470: \(pair) pitch is 43 pt",
-                     String(format: "%.1f", pitch))
+      // Shown by its edge again if the switch to Side Home let it go, then held out by the pointer on it while it's read.
+      for _ in 0..<2 {
+        if !layout.showLeftPanel || E2EViewFrames.frame("sidebar", in: w) == nil {
+          await E2EInput.hover(to: NSPoint(x: 100, y: 120), in: w)
+          _ = await ctx.poll(timeout: 1.5) { !layout.showLeftPanel }
+          try await hoverRevealRight()
         }
-        ctx.expectEqual(cluster.ink, homeSideTint.ink, "floating right + Side Home 470: controls use Side's ink")
-        ctx.expectEqual(cluster.appearance?.name, homeSideTint.colorScheme?.appearance?.name,
-                        "floating right + Side Home 470: controls use Side's appearance")
-      } else {
-        ctx.expect(false, "floating right + Side Home 470: Focus, Downloads, Side Page and toggle are all visible")
+        if let panelRect = E2EViewFrames.frame("sidebar", in: w) {
+          await E2EInput.hover(to: NSPoint(x: panelRect.midX, y: panelRect.midY), in: w)
+        }
+        await ctx.sleep(0.3)
+        if layout.showLeftPanel && E2EViewFrames.frame("sidebar", in: w) != nil { break }
       }
+      checkFloatingHeader("floating right + Side Home 470", docked: wide)
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c17-right-floating-side470-home")
 
+      // 7. An extension's side panel: its title keeps its room before the panel's edge.
       if app.extensions != nil {
         panel.showExtensionSidePanel("e2e-side-panel")
         try await ctx.waitUntil("extension side panel title shown at 470 pt", timeout: 3) {
@@ -941,14 +980,12 @@ extension UISuites {
         }
         if !layout.showLeftPanel { try await hoverRevealRight() }
         await ctx.sleep(0.15)
-        if let moreRect = frame("overflow.topBar"),
-           let buttonsRect = frame("buttons"),
-           let extTitle = E2EViewFrames.frame("extension.sidePanel.title", in: w) {
-          ctx.expect(extTitle.width >= 28 && extTitle.maxX <= buttonsRect.minX - 29.5,
-                     "floating right + extension side panel 470: reserves the 30 pt gap and keeps the title visible",
-                     "title \(NSStringFromRect(extTitle)), buttons \(NSStringFromRect(buttonsRect)), overflow \(NSStringFromRect(moreRect))")
-        } else {
-          ctx.expect(false, "floating right + extension side panel 470: folds to overflow so the extension title keeps room")
+        checkFloatingHeader("floating right + extension side panel 470", docked: wide)
+        if let extTitle = E2EViewFrames.frame("extension.sidePanel.title", in: w),
+           let panelRect = E2EViewFrames.frame("sidebar", in: w) {
+          ctx.expect(extTitle.width >= Metrics.topBarButtonMaxWidth,
+                     "floating right + extension side panel 470: the title keeps its room in the bar",
+                     "title \(NSStringFromRect(extTitle)), panel \(NSStringFromRect(panelRect))")
         }
         panel.hideExtensionSidePanel()
         try await ctx.waitUntil("extension side panel closed", timeout: 3) { panel.extensionSidePanelID == nil }

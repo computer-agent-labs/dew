@@ -16,11 +16,23 @@ final class PanelHeader: NSView, WindowMoveHolding {
   private let chrome = TopBarChromeNSView()
   private let row: ButtonCluster
   private let rowProbe = AnchorHost()
+  /// With the sidebar on the right and the page's bar showing (the address on top), the page's buttons where the docked
+  /// header has them: its own copies, as its own sidebar button and row are, while the bar's fade under the panel, as
+  /// the left segment does under a floating left panel (`showsOwnActions`).
+  private let ownFocusMode = TopBarButton(symbol: "circle.circle", identifier: "topbar.focusMode")
+  private let ownSplitScreen = TopBarButton(symbol: BarButtons.sidePageSymbol, identifier: "topbar.splitScreen")
+  private let ownDownloads = TopBarButton(symbol: "arrow.down.circle", identifier: "topbar.downloads")
+  private let ownDewAgent: TopBarButton
+  private let ownActions: ButtonCluster
+  var showsOwnActions = false {
+    didSet { if showsOwnActions != oldValue { configureOwnActions(); tagDewAgent(); needsLayout = true } }
+  }
   // With the page bar gone, its actions ride in this header and Ask Dew stays beside navigation.
   weak var pageActions: ButtonCluster? {
     didSet {
       guard pageActions !== oldValue else { return }
       if let pageActions { addSubview(pageActions) } else { agentBesideNavigation = false }
+      tagDewAgent()
       needsLayout = true
     }
   }
@@ -101,21 +113,34 @@ final class PanelHeader: NSView, WindowMoveHolding {
     dewAgent = DewAgentButton.make(app: app, raised: true)
     row = ButtonCluster(place: .sidebar, app: app, home: [.dewAgent: dewAgent])
     row.editable = false
+    ownDewAgent = DewAgentButton.make(app: app)
+    ownActions = ButtonCluster(place: .topBar, app: app, home: [.focusMode: ownFocusMode, .dewAgent: ownDewAgent,
+                                                                  .downloads: ownDownloads, .splitScreen: ownSplitScreen])
+    ownActions.editable = false
+    ownActions.sidePageLeads = true
+    ownActions.isHidden = true
     super.init(frame: .zero)
     WindowMoveHold.watch(self)
     wantsLayer = true
     sidebarToggle.usesPlateStyle = true
-    for view in [chrome, lights, rowProbe, sidebarToggle, row] as [NSView] { addSubview(view) }
+    for button in [ownFocusMode, ownSplitScreen, ownDownloads, ownDewAgent] { button.usesPlateStyle = true }
+    ownFocusMode.action = { [weak app] in app.map { TopBar.toggleFocusMode($0) } }
+    ownSplitScreen.action = { [weak app] in app?.toggleSidePage() }
+    ownDownloads.action = { [weak app] in app?.toggleSideView(.downloadManager) }
+    for view in [chrome, lights, rowProbe, sidebarToggle, row, ownActions] as [NSView] { addSubview(view) }
+    ownActions.tipsShowWhen = { [weak self] in self.map { $0.showsOwnActions && !$0.isHiddenWhenOut } ?? false }
     row.barProbe = rowProbe
     row.tipsShowWhen = { [weak self] in !(self?.isHiddenWhenOut ?? true) }
     HintAnchors.tag(sidebarToggle, .sidebarToggle)
     // The row's buttons glide to a new layout (a drop changes it outside `withAnimation`, `ButtonEditing.dragEnded`).
-    row.onChange = { [weak self] motion in
-      guard let self else { return }
-      self.layoutMotion = motion
-      self.needsLayout = true
-      self.layoutSubtreeIfNeeded()
-      self.layoutMotion = nil
+    for cluster in [row, ownActions] {
+      cluster.onChange = { [weak self] motion in
+        guard let self else { return }
+        self.layoutMotion = motion
+        self.needsLayout = true
+        self.layoutSubtreeIfNeeded()
+        self.layoutMotion = nil
+      }
     }
     chrome.customizeButtons = { [weak app] in app?.customizeButtons() }
     // The floating header is the same left segment as the top bar's, its strip `topbar.dragStrip.left`; while the panel
@@ -150,6 +175,14 @@ final class PanelHeader: NSView, WindowMoveHolding {
     ]
     // Out, none of them (its row's are gated the same way, `tipsShowWhen`).
     for tip in toolTips { tip.showWhen = { [weak self] in !(self?.isHiddenWhenOut ?? true) } }
+    let ownTips = [
+      ToolTip(on: ownFocusMode, app: app) { [weak app] in app.map { [BarButtons.toolTip(.focusMode, app: $0)] } ?? [] },
+      ToolTip(on: ownDownloads, app: app) { [weak app] in app.map { [BarButtons.toolTip(.downloads, app: $0)] } ?? [] },
+      ToolTip(on: ownSplitScreen, app: app) { [weak app] in app.map { [BarButtons.toolTip(.splitScreen, app: $0)] } ?? [] },
+      DewAgentButton.toolTip(on: ownDewAgent, app: app),
+    ]
+    for tip in ownTips { tip.showWhen = { [weak self] in self.map { $0.showsOwnActions && !$0.isHiddenWhenOut } ?? false } }
+    toolTips += ownTips
     shown = readShown()
     sidebarToggle.symbol = shown.toggleSymbol
     chrome.offersAlwaysShowTopBar = shown.offersAlwaysShowTopBar
@@ -168,6 +201,7 @@ final class PanelHeader: NSView, WindowMoveHolding {
       self.chrome.alwaysShowTopBar = self.shown.alwaysShowTopBar
       self.sidebarToggle.chosen = self.shown.toggleIcon
       self.tagDewAgent()
+      self.configureOwnActions()
       if wasDewAgent != (self.shown.dewAgentActive, self.shown.rewording) { self.needsLayout = true }
       guard self.shown.fullScreen != wasFullScreen || self.shown.rightSidebarHoldsStoplights != hadStoplights else { return }
       // The buttons glide when the stoplights leave or return.
@@ -195,23 +229,68 @@ final class PanelHeader: NSView, WindowMoveHolding {
     var toggleIcon = ChosenGlyph()
     /// The toggle's symbol: the side the sidebar is on (`SidebarPlacement.toggleSymbol`).
     var toggleSymbol = "sidebar.left"
+    /// Its own page buttons' states, as the top bar reads them (`TopBar.readShown`).
+    var focusMode = false
+    var panelOpen = false
+    var hasWorkspace = false
+    var hasDownloads = false
+    var downloadsProgress: Double?
+    var downloadsGlobe = false
+    var accent: NSColor = .accentMain
   }
 
   private var shown = Shown()
 
   private func readShown() -> Shown {
-    Shown(fullScreen: app.isFullScreen, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar,
-          rightSidebarHoldsStoplights: app.stoplightPlacement == .rightSidebar, offersAlwaysShowTopBar: !app.sidebarAddressSelected,
-          dewAgentActive: app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant,
-          rewording: app.mainPaneTab?.liveState.isDewAgentRewording == true,
-          dewAgentInSidebar: app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar,
-          toggleIcon: BarButtons.chosen(.sidebarToggle, app: app),
-          toggleSymbol: BarButtons.sidebarSymbol(app))
+    var s = Shown(fullScreen: app.isFullScreen, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar,
+                  rightSidebarHoldsStoplights: app.stoplightPlacement == .rightSidebar, offersAlwaysShowTopBar: !app.sidebarAddressSelected,
+                  dewAgentActive: app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant,
+                  rewording: app.mainPaneTab?.liveState.isDewAgentRewording == true,
+                  dewAgentInSidebar: app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar,
+                  toggleIcon: BarButtons.chosen(.sidebarToggle, app: app),
+                  toggleSymbol: BarButtons.sidebarSymbol(app))
+    s.focusMode = app.focus.focusMode
+    s.panelOpen = BarButtons.sidePageOpen(app)
+    s.hasWorkspace = app.currentWorkspace != nil
+    s.hasDownloads = app.downloads.hasDownloads
+    if s.hasDownloads {
+      // As the top bar reads them: at most 4 times a second, not each download's bytes.
+      s.downloadsProgress = DownloadsModel.glyphEveryTick ? app.downloads.aggregateProgress : app.downloads.glyphProgress
+      s.downloadsGlobe = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
+        && app.currentWorkspace?.secondaryTabs.isEmpty == false
+    }
+    s.accent = app.palette.accent
+    return s
   }
 
-  /// Tips point at its Ask Dew while it shows and the row has it.
+  /// Its own page buttons as the top bar draws its (`TopBar.configureRightButtons`): focus mode's target while on, the
+  /// side page's only with a workspace, downloads' progress in the accent.
+  private func configureOwnActions() {
+    guard showsOwnActions else { return }
+    let s = shown
+    ownFocusMode.symbol = s.focusMode ? "target" : "circle.circle"
+    ownFocusMode.setAccessibilityLabel(s.focusMode ? "Leave focus mode" : "Enter focus mode")
+    ownSplitScreen.symbol = BarButtons.panelSymbol(s.panelOpen)
+    ownSplitScreen.setAccessibilityLabel(BarButtons.panelTitle(app))
+    ownSplitScreen.isEnabled = s.hasWorkspace
+    if s.hasDownloads {
+      ownDownloads.symbol = s.downloadsGlobe ? "globe" : "arrow.down.circle"
+      ownDownloads.progress = s.downloadsProgress
+      ownDownloads.progressTint = Ink.accent(s.accent, on: nil, appearance: effectiveAppearance)
+    }
+    DewAgentButton.show(ownDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil, appearance: effectiveAppearance,
+                        pulse: false)
+    ownDewAgent.pulsing = s.rewording
+  }
+
+
+  /// Tips point at its Ask Dew while it shows and the row has it; and at its own page buttons' focus mode, and their Ask
+  /// Dew when the top bar has it, while it shows them (the bar's are faded out under it then), as the strip's copies do.
   private func tagDewAgent() {
     HintAnchors.tag(dewAgent.hintTarget, .dewAgentButton, when: !isHiddenWhenOut && shown.dewAgentInSidebar && !agentBesideNavigation)
+    let ownShown = mirrored && showsOwnActions && pageActions == nil && !isHiddenWhenOut
+    HintAnchors.tag(ownFocusMode, .focusModeButton, when: ownShown)
+    HintAnchors.tag(ownDewAgent.hintTarget, .dewAgentButton, when: ownShown && !shown.dewAgentInSidebar)
   }
 
   override var isFlipped: Bool { true }
@@ -244,7 +323,16 @@ final class PanelHeader: NSView, WindowMoveHolding {
     let rowHeight = Metrics.topBarRowHeight
     let fullScreen = shown.fullScreen
     let reserve = pageActions == nil ? 0 : Metrics.topBarButtonMaxWidth + TopBar.topBarButtonGap
+    // Its own page buttons only where the page's aren't handed to it (the address on top, on the right).
+    let ownShown = mirrored && showsOwnActions && pageActions == nil
+    ownActions.isHidden = !ownShown || isHiddenWhenOut
     if mirrored {
+      // Holding the page's buttons (handed over, or its own copies), it's the docked column's header at this width: the
+      // same margins eased down as it narrows, the same gaps and the same room kept for them before Ask Dew compacts
+      // (one layout, so nothing moves as it docks or floats).
+      let actions = pageActions ?? (ownShown ? ownActions : nil)
+      let crowded = actions == nil ? 0 : TopBar.headerCrowding(width: bounds.width)
+      let rightLights = TopBar.headerRightLights(crowded: crowded)
       let hasLights = shown.rightSidebarHoldsStoplights && !fullScreen
       // Coming in (the column taking the window's stoplights from the top bar), at their place at once: from the frame
       // they were last laid out at, they slid across the header over its sidebar button.
@@ -253,18 +341,25 @@ final class PanelHeader: NSView, WindowMoveHolding {
       var trailing: CGFloat?
       if hasLights {
         let size = lights.intrinsicContentSize
-        let lightsX = bounds.width - TopBar.stoplightsInset - size.width
+        let lightsX = bounds.width - rightLights.inset - size.width
         let frame = CGRect(x: lightsX, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height)
         if lightsArriving { LayerMotion.set(lights, frame: frame, animation: nil) } else { put(lights, frame) }
-        trailing = lightsX - 12
+        trailing = lightsX - rightLights.gap
       }
+      let rightEdge = trailing ?? (bounds.width - Metrics.appMargin)
+      let actionsReserve = actions.map {
+        TopBar.actionReserve(width: bounds.width, room: rightEdge - TopBar.rightToggleInset - TopBar.buttonSize(sidebarToggle).width
+          - TopBar.leftRowGap, actions: $0, row: row)
+      } ?? 0
       DewAgentButton.show(dewAgent, active: shown.dewAgentActive, rewording: shown.rewording, ink: nil, appearance: effectiveAppearance)
       row.layoutMotion = layoutMotion
       TopBar.placeRightSidebarHeader(toggle: sidebarToggle, row: row, probe: rowProbe, minX: 0, width: bounds.width,
-                                     rowTop: rowTop, trailingEdge: trailing, reserveBeforeRow: reserve,
-                                     actionGap: pageActions == nil ? nil : TopBar.actionGap(bounds.width), put: put)
-      if let pageActions {
-        TopBar.placePageActions(pageActions, start: TopBar.rightToggleInset, end: sidebarToggle.frame.minX - TopBar.topBarButtonGap,
+                                     rowTop: rowTop, trailingEdge: trailing, reserveBeforeRow: actionsReserve,
+                                     actionGap: actions == nil ? nil : TopBar.headerActionGap(width: bounds.width, crowded: crowded),
+                                     put: put)
+      if let actions {
+        if actions === ownActions { ownActions.layoutMotion = layoutMotion }
+        TopBar.placePageActions(actions, start: TopBar.rightToggleInset, end: sidebarToggle.frame.minX - TopBar.topBarButtonGap,
                                 width: bounds.width, rowTop: rowTop, visible: !isHiddenWhenOut, put: put)
       }
       if isHiddenWhenOut { row.isHidden = true }

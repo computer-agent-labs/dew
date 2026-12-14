@@ -27,9 +27,6 @@ final class EdgeRevealController {
   private var topRevealTask: Task<Void, Never>?
   private var topHideTask: Task<Void, Never>?
   private(set) var revealedByHover = false
-  /// The page buttons moved beside a revealed floating right sidebar panel (in top-down window coordinates), kept inside
-  /// the panel's hover region so moving onto them does not hide the panel before a click (2026-12-07).
-  var rightFloatingControlsBand: CGRect?
 
   /// What holds the hidden sidebar out besides the edge (workspace row only).
   enum Lease: Hashable {
@@ -64,7 +61,10 @@ final class EdgeRevealController {
   /// The last `mouseMoved` in the window, in its coordinates.
   private var lastMove: NSPoint?
 
-  init(app: AppState) { self.app = app }
+  init(app: AppState) {
+    self.app = app
+    lastSidePanel = (app.rightPanel.isShowingOrOpening, app.rightPanel.sideViewType)
+  }
 
   /// The window closed: its monitor goes.
   func uninstall() {
@@ -88,6 +88,7 @@ final class EdgeRevealController {
   private var layout: LayoutState { app.layout }
 
   private func handle(_ event: NSEvent) {
+    pagesAtMove = pagesNow
     guard let window, window.isKeyWindow, !(app.sidebar.isDragging || layout.isDraggingSidebarItem) else { return }
     // Full screen: with the pointer held at the screen's edge, macOS hands the move to its title-bar window
     // (`NSToolbarFullScreenWindow`) instead of this one (seen on macOS 27: at x = 0 every move went there), and the
@@ -173,9 +174,8 @@ final class EdgeRevealController {
       }
       return
     }
-    // The panel, and the gap between it and the window's edge (`ShellGeometry.sidebarPanel`), plus the page buttons
-    // moved beside a revealed floating right panel so moving onto them keeps the panel out (2026-12-07).
-    let overPanel = (x >= 0 && x <= reach && inside) || overRightFloatingControls(x: windowX, yFromTop: yFromTop)
+    // The panel, and the gap between it and the window's edge (`ShellGeometry.sidebarPanel`).
+    let overPanel = x >= 0 && x <= reach && inside
     guard revealedByHover, leases.isEmpty else { return }
     if x < -200 || !inside || x > across {
       hide()
@@ -265,6 +265,33 @@ final class EdgeRevealController {
     hideTask = nil
     revealedByHover = false
     revealedByLease = false
+  }
+
+  /// The side panel as last seen (`sidePanelChanged`): open, and what it shows.
+  private var lastSidePanel: (open: Bool, view: SideViewType)?
+  /// The workspace, main page and side page at the pointer's last move (the panel is out only while the pointer is on
+  /// it). A side panel change with others is a switch's: a workspace, or a page in the panel's list, bringing its side
+  /// page.
+  private var pagesAtMove: [UUID?] = []
+  private var pagesNow: [UUID?] {
+    let workspace = app.actions.currentWorkspace
+    return [workspace?.id, workspace?.primaryTab?.id, workspace?.secondaryTab?.id]
+  }
+
+  /// The side panel opened, or now shows something else (Side Page, Downloads, Ask Dew, any button of the sidebar's or a
+  /// shortcut that opens or switches it). A floating sidebar on the right the edge brought out sits over it, so it goes
+  /// with its usual hide and the side panel's opening shows. It comes back only from the edge: the pointer still where
+  /// the panel was doesn't bring it in again. A switch to a workspace or a page that opens its side page keeps the panel
+  /// out, as every other switch does. On the left, docked, or as a strip, the panel covers no side panel.
+  func sidePanelChanged() {
+    let panel = app.rightPanel
+    let now = (open: panel.isShowingOrOpening, view: panel.sideViewType)
+    defer { lastSidePanel = now }
+    guard now.open, let last = lastSidePanel, !last.open || last.view != now.view else { return }
+    guard layout.sidebarOnRight, layout.leftPanelFloatingEnabled, layout.showLeftPanel, revealedByHover,
+          pagesNow == pagesAtMove else { return }
+    cancelSidebarTimers()
+    hide()
   }
 
   private func cancelSidebarTimers() {
@@ -367,15 +394,8 @@ final class EdgeRevealController {
       return p.x >= 0 && p.x <= size.width && up >= -200 && up <= ShellGeometry.floatingSidebarInset + ShellGeometry.stripHeight
     }
     guard y >= 0, y <= size.height else { return false }
-    if overRightFloatingControls(x: p.x, yFromTop: y) { return true }
     let x = ShellGeometry.inFromSidebarEdge(p.x, windowWidth: size.width, sidebarOnRight: layout.sidebarOnRight)
     return x >= -200 && x <= ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth)
-  }
-
-  private func overRightFloatingControls(x windowX: CGFloat, yFromTop: CGFloat) -> Bool {
-    guard layout.sidebarOnRight, layout.leftPanelFloatingEnabled, layout.showLeftPanel,
-          let band = rightFloatingControlsBand else { return false }
-    return windowX >= band.minX && windowX <= band.maxX && yFromTop >= band.minY && yFromTop <= band.maxY
   }
 
   // MARK: Top bar

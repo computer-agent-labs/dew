@@ -49,6 +49,32 @@ private final class ControlSampler {
   }
 }
 
+/// One view's left edge as drawn, every 4 ms while it runs.
+@MainActor
+private final class EdgeSampler {
+  var points: [(time: TimeInterval, x: CGFloat)] = []
+  private let read: () -> CGFloat?
+  private var timer: Timer?
+
+  init(_ read: @escaping () -> CGFloat?) { self.read = read }
+
+  func start() {
+    let timer = Timer(timeInterval: 0.004, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, let x = self.read() else { return }
+        self.points.append((ProcessInfo.processInfo.systemUptime, x))
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    self.timer = timer
+  }
+
+  func stop() {
+    timer?.invalidate()
+    timer = nil
+  }
+}
+
 @MainActor
 enum SidebarControlsMotion {
   /// One control as the render server draws it: which view (`key`), what it is (`id`), its whole frame in the window's
@@ -255,8 +281,13 @@ extension UISuites {
         for control in before where fadeChecked.contains(control.id) {
           last[control.key] = (control.id, control.presence, control.frame)
         }
+        var lastTime = t0
         for (i, sample) in taken.list.enumerated() {
           let ms = (sample.time - t0) * 1000
+          // A pop can't be told from a fade across a gap longer than two frames (the main thread busy, no sample taken):
+          // across one, what it shows is only where things ended.
+          let gapped = sample.time - lastTime > 0.034
+          lastTime = sample.time
           let sidebarNow = sample.surfaces[0]
           lines.append(String(format: "%7.1fms sidebar %.0f..%.0f strip y %.0f bar %.0f,%.0f column %@  %@ / not drawn: %@", ms,
                               sidebarNow.minX, sidebarNow.maxX, sample.surfaces[1].isNull ? -1 : sample.surfaces[1].minY,
@@ -294,14 +325,14 @@ extension UISuites {
             var seen = Set<ObjectIdentifier>()
             for control in sample.controls where fadeChecked.contains(control.id) {
               seen.insert(control.key)
-              if let was = last[control.key], abs(was.presence - control.presence) > 0.9,
+              if !gapped, let was = last[control.key], abs(was.presence - control.presence) > 0.9,
                  abs(was.frame.midX - control.frame.midX) < 2, abs(was.frame.midY - control.frame.midY) < 2 {
                 popped.append(String(format: "#%d %.0fms %@ %.2f→%.2f", i, ms, control.id, was.presence, control.presence))
               }
               last[control.key] = (control.id, control.presence, control.frame)
             }
             for (key, was) in last where !seen.contains(key) {
-              if was.presence > 0.9 { popped.append(String(format: "#%d %.0fms %@ %.2f→gone", i, ms, was.id, was.presence)) }
+              if !gapped, was.presence > 0.9 { popped.append(String(format: "#%d %.0fms %@ %.2f→gone", i, ms, was.id, was.presence)) }
               last[key] = (was.id, 0, was.frame)
             }
           }
@@ -398,6 +429,88 @@ extension UISuites {
           env.run(.toggleLeftPanel)
           try await ctx.waitUntil("\(name): back", timeout: 2) { !app.focus.focusMode && layout.showLeftPanel }
         }
+      }
+
+      // The floating right sidebar with the address on top, as the left: its header shows the docked header's buttons
+      // (its own copies) and rides in and out with the panel, while the page's bar keeps its buttons where they are and
+      // fades them out under the panel and back as it goes (no pop), and nothing in the page's row moves. Pinned, they
+      // stay in its header as it glides into place.
+      try await setUp(.right, address: false)
+      app.setLeftPanel(showing: false, floating: true)
+      try await settle("right, address on top: hidden, floating") { !layout.showLeftPanel && layout.leftPanelFloatingEnabled }
+      @MainActor func revealRight() async {
+        for _ in 0..<3 where !layout.showLeftPanel {
+          await E2EInput.hover(to: NSPoint(x: windowWidth - 0.5, y: height / 2), in: w)
+          _ = await ctx.poll(timeout: 0.6, interval: 0.01) { layout.showLeftPanel }
+        }
+        if !layout.showLeftPanel {
+          ctx.log("right, address on top: the edge didn't reveal it: shown as the edge does")
+          withAppAnimation(.fastSnap) { layout.showLeftPanel = true }
+          app.updateMouseShield()
+        }
+      }
+      // The page's row's last control (copy link, a pinned extension, the extensions button), as drawn.
+      let trailing = (UIAnchors.ids(prefix: "topbar.button.", in: w) + UIAnchors.ids(prefix: "extension.", in: w))
+        .compactMap { id in UIAnchors.tagged(id, in: w).map { (id: id, view: $0.view, frame: $0.frame) } }
+        .filter { $0.frame.minY > height - 70 && $0.frame.maxX < windowWidth - layout.savedLeftPanelWidth }
+        .max { $0.frame.maxX < $1.frame.maxX }
+      let trailView = trailing?.view
+      @MainActor func rowStill(_ way: String, _ change: () async throws -> Void) async throws {
+        let sampler = EdgeSampler {
+          guard let layer = trailView?.layer else { return nil }
+          var root = layer
+          while let up = root.superlayer { root = up }
+          return SidebarControlsMotion.presented(layer, in: root, height: height, flipped: false)?.frame.minX
+        }
+        sampler.start()
+        do { try await change() } catch { sampler.stop(); throw error }
+        sampler.stop()
+        let xs = sampler.points.map(\.x)
+        let moved = (xs.max() ?? 0) - (xs.min() ?? 0)
+        ctx.log(String(format: "\(way): the row's last control (\(trailing?.id ?? "none")) moved %.1f pt over %d samples", moved, xs.count))
+        ctx.expect(trailing != nil && xs.count >= 10 && moved <= 1, "\(way): nothing in the page's row moves",
+                   String(format: "%d samples, %.1f pt", xs.count, moved))
+      }
+      try await rowStill("right, address on top, revealing") {
+        try await record("right, address on top, revealing the floating sidebar", file: "right-top-reveal", fades: true) {
+          await revealRight()
+          try await ctx.waitUntil("right, address on top: revealed", timeout: 2) { layout.showLeftPanel }
+        }
+      }
+      await E2EInput.hover(to: NSPoint(x: windowWidth - ShellGeometry.floatingSidebarInset - layout.savedLeftPanelWidth / 2, y: height / 2), in: w)
+      try await ctx.waitUntil("right, address on top: the panel is in", timeout: 3) { layout.showLeftPanel && still() }
+      // Tips find focus mode in the panel's header while it shows (the bar's is faded out under it).
+      if let tipFocus = HintAnchors.visibleFrame(.focusModeButton, in: w), let panelRect = E2EViewFrames.frame("sidebar", in: w) {
+        ctx.expect(panelRect.contains(NSPoint(x: tipFocus.midX, y: tipFocus.midY)),
+                   "right, address on top: a tip finds focus mode in the panel's header", "tip \(NSStringFromRect(tipFocus)), panel \(NSStringFromRect(panelRect))")
+      } else {
+        ctx.expect(false, "right, address on top: a tip finds focus mode while the panel shows")
+      }
+      // The bar's own Side Page is out of sight under the panel (faded, then hidden): the one found is the panel's.
+      ctx.expect(UIAnchors.tagged("topbar.splitScreen", in: w).map { page in
+        sequence(first: page.view, next: \.superview).contains { $0 is PanelHeader } } ?? false,
+                 "right, address on top: the Side Page found is the panel's, the bar's under it")
+      try await rowStill("right, address on top, dismissing") {
+        try await record("right, address on top, dismissing the floating sidebar", file: "right-top-dismiss", fades: true) {
+          await E2EInput.hover(to: NSPoint(x: windowWidth / 3, y: height / 2), in: w)
+          if !(await ctx.poll(timeout: 0.6, interval: 0.01) { !layout.showLeftPanel }) {
+            // In background mode the pointer leaving doesn't reach the edge's watch: hidden as leaving it does.
+            ctx.log("right, address on top: the pointer leaving didn't dismiss it: hidden as leaving does")
+            withAppAnimation(.fastSnap) { layout.showLeftPanel = false }
+            app.updateMouseShield()
+          }
+          try await ctx.waitUntil("right, address on top: dismissed", timeout: 3) { !layout.showLeftPanel }
+        }
+      }
+      ctx.expect(UIAnchors.tagged("topbar.splitScreen", in: w).map { page in
+        page.frame.minX > windowWidth / 2 && !sequence(first: page.view, next: \.superview).contains { $0 is PanelHeader } } ?? false,
+                 "right, address on top: the bar's Side Page shows at its right end once the panel is gone")
+      await revealRight()
+      await E2EInput.hover(to: NSPoint(x: windowWidth - ShellGeometry.floatingSidebarInset - layout.savedLeftPanelWidth / 2, y: height / 2), in: w)
+      try await ctx.waitUntil("right, address on top: the panel is in again", timeout: 3) { layout.showLeftPanel && still() }
+      try await record("right, address on top, pinning the floating sidebar", file: "right-top-pin") {
+        env.run(.toggleLeftPanel)
+        try await ctx.waitUntil("right, address on top: pinned", timeout: 2) { layout.showLeftPanel && !layout.leftPanelFloatingEnabled }
       }
 
       // A Peek over the page: the sidebar docked on the right, the address in it, Side Page in its header.

@@ -372,6 +372,7 @@ final class AppState {
     }
     rightPanel.onPanelStateChange = { [weak self] in
       self?.syncCurrentWorkspaceSidePageMemory()
+      self?.edgeReveal?.sidePanelChanged()
     }
     anchorAskDewAutoCollapseIfOpen()
     seedWorkspaceSidePageMemoryIfOpen()

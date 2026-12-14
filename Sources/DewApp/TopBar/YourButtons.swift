@@ -1270,13 +1270,12 @@ final class ButtonCluster: NSView {
       if let app, app.layout.sidebarButtonOverflowID == hold { app.layout.sidebarButtonOverflowID = nil }
     }
     overflowPopover = popover
-    // The floating sidebar panel's row (`PanelHeader`), and the top bar's controls moved beside a floating right panel,
-    // hold the panel out while their overflow list is open, as the sidebar's other popovers do: the pointer going down
-    // the list, past the panel's edge, could hide the panel from under it (2026-12-07).
+    // The floating sidebar panel's header (`PanelHeader`: its row, and the page's buttons it shows) holds the panel out
+    // while its overflow list is open, as the sidebar's other popovers do: the pointer going down the list, past the
+    // panel's edge, could hide the panel from under it (2026-12-07).
     let layout = app.layout
     if popover.isShown, layout.leftPanelFloatingEnabled, layout.showLeftPanel,
-       (sequence(first: self as NSView, next: \.superview).contains(where: { $0 is PanelHeader })
-        || (place == .topBar && layout.sidebarOnRight)) {
+       sequence(first: self as NSView, next: \.superview).contains(where: { $0 is PanelHeader }) {
       layout.sidebarButtonOverflowID = hold
       // Taken back (the panel hidden on purpose, `LayoutState.showLeftPanel`): the list goes with the panel.
       overflowHoldWatch = StateObservation(value: { [weak layout] in layout?.sidebarButtonOverflowID }, changed: { [weak self, weak popover] _ in
