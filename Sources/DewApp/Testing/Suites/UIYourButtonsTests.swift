@@ -302,9 +302,11 @@ extension UISuites {
         ctx.expect(f.maxX <= contentWidth + 0.5, "\(id) is inside the window", "\(f.maxX) of \(contentWidth)")
       }
       ctx.capture(w, "buttons-narrow")
-      // The "…" lists what folded, last-placed first to fold: a row runs its command.
+      // The "…" lists what folded, last-placed first to fold: a row runs its command. With one page the page's row's "…"
+      // lists the top bar's folded buttons too (after its own), and the top bar draws none.
       let place = shown("topbar.overflow.topBar") ? "topBar" : "titleBar"
-      let folded = own.filter { !(place == "topBar" ? topShown : titleShown).contains($0) }
+      let folded = place == "topBar" ? own.filter { !topShown.contains($0) }
+        : own.filter { !titleShown.contains($0) || !topShown.contains($0) }
       // The last-placed: it opens a modal (Pin page's toasts would stack over the sheet's buttons later on).
       let pick = try ctx.unwrap(folded.last, "a folded button of the person's")
       ctx.expect(pick == own.last, "the last-placed folded")
@@ -1379,7 +1381,14 @@ extension UISuites {
           if let f = E2EViewFrames.visibleFrame(id, in: w), f.width >= 20, f.midY > top { out[id] = f }
         }
       }
-      @MainActor func overflow() -> Bool { E2EViewFrames.frame("topbar.overflow.topBar", in: w) != nil }
+      /// The top bar's buttons fold into a "…": its own, or the page's row's right before them, which lists them after its
+      /// own while the bar draws none.
+      @MainActor func overflow() -> Bool {
+        if E2EViewFrames.frame("topbar.overflow.topBar", in: w) != nil { return true }
+        var view = E2EViewFrames.tagged("topbar.overflow.titleBar", in: w)?.view
+        while let v = view, !(v is TitlePill) { view = v.superview }
+        return (view as? TitlePill).map { !$0.barFolded.isEmpty } ?? false
+      }
       /// The cluster is as wide as what it draws: every button and its "…" inside its frame (its width is worked out, not
       /// measured, `TopBarRightButtons.width`).
       @MainActor func expectInsideCluster(_ phase: String) {
@@ -2084,7 +2093,7 @@ extension UISuites {
         app.preferences.buttonLayout = saved
         w.setFrame(frameBefore, display: true)
         if panel.isShowingOrOpening != wasShowing { app.toggleSplitScreen() }
-        if wasShowing { panel.width = wasWidth }
+        panel.width = wasWidth
       }
       app.preferences.buttonLayout = .standard
       let t = try await ctx.workspace(d, "Side pill", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
@@ -2098,9 +2107,16 @@ extension UISuites {
       }
       ctx.expectEqual(await dew("buttons", "add", "Duplicate", "page", "--in", "pill").status, 0, "Duplicate page in the title bar")
       ctx.expectEqual(await dew("buttons", "add", "New", "page", "--in", "pill").status, 0, "New page in the title bar")
+      // Dew's own extensions in first (its ad blocker lands after the engine lists them, then the side row takes the
+      // puzzle), and room for the side row's own buttons beside it: they're checked shown, then folded as it narrows.
+      _ = try? await ctx.waitUntil("Dew's own extensions in", timeout: 10) {
+        app.extensions.map { $0.model.isInstalledListCurrent && !$0.model.installed.isEmpty } ?? true
+      }
       let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
                                                       displayInSideView: true), "side page")
       try await ctx.waitUntil("the split screen shows", timeout: 10) { panel.showing }
+      let sideWidth = panel.width
+      panel.width = 560
       @MainActor func frame(_ id: String) -> CGRect? { E2EViewFrames.frame(id, in: w) }
       let sideDuplicate = "topbar.side.button.own.\(CommandID.duplicateMainPage.rawValue)"
       try await ctx.waitUntil("Duplicate page on both pills, New page on the main one only", timeout: 5) {
@@ -2109,31 +2125,51 @@ extension UISuites {
       }
       ctx.expect(frame("topbar.side.button.own.\(CommandID.newPage.rawValue)") == nil, "New page acts on the window: not on the side pill")
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "side-pill-own")
+      @MainActor func count(_ page: String) -> Int { workspace.tabs.filter { $0.url?.lastPathComponent == page }.count }
+      /// `id`'s frame in `window` once it has held still for 0.25 s: focus moving between the pages hands the pinned
+      /// extensions between the rows, which glide (and an open "…" list's rows follow its row), so a click aims after.
+      @MainActor func stillFrame(_ id: String, in window: NSWindow) async throws -> NSRect {
+        var last: NSRect?
+        var since = ProcessInfo.processInfo.systemUptime
+        try await ctx.waitUntil("\(id) holds still", timeout: 3) {
+          let now = E2EViewFrames.frame(id, in: window)
+          if now == nil || now != last { last = now; since = ProcessInfo.processInfo.systemUptime }
+          return now != nil && ProcessInfo.processInfo.systemUptime - since >= 0.25
+        }
+        return try ctx.unwrap(last, id)
+      }
+      let (sideBefore, mainBefore) = (count("c.html"), count("a.html"))
       // A click on the side pill's runs on the side page, whatever page has focus.
       workspace.liveState.focusedOn = .primary
-      @MainActor func count(_ page: String) -> Int { workspace.tabs.filter { $0.url?.lastPathComponent == page }.count }
-      let (sideBefore, mainBefore) = (count("c.html"), count("a.html"))
       try await E2EWindowHelpers.click(ctx, sideDuplicate, in: w)
       try await ctx.waitUntil("the side page duplicated", timeout: 5) { count("c.html") == sideBefore + 1 }
       ctx.expectEqual(count("a.html"), mainBefore, "not the main page")
       ctx.expect(workspace.tabs.filter { $0.url?.lastPathComponent == "c.html" }.allSatisfy(\.displayInSideView), "the copy in Side, with it")
       // Narrow: the side pill keeps its title and folds its own into its "…", which lists them and runs them on its page.
+      panel.width = sideWidth
       var folded = false
       for width in stride(from: w.frame.width, through: 640, by: -40) {
         w.setFrame(NSRect(x: frameBefore.minX, y: frameBefore.minY, width: width, height: frameBefore.height), display: true)
         await ctx.sleep(0.3)
         if frame(sideDuplicate) == nil, frame("topbar.side.overflow.titleBar") != nil { folded = true; break }
       }
-      ctx.expect(folded, "folded into the side pill's \u{2026}")
+      ctx.expect(folded, "folded into the side pill's \u{2026}",
+                 "side page \(Int(panel.width)) pt (was \(Int(sideWidth))), window \(Int(w.frame.width)), its Duplicate \(frame(sideDuplicate) != nil), "
+                   + "its \u{2026} \(frame("topbar.side.overflow.titleBar") != nil)")
       if folded {
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, "side-pill-folded")
+        _ = try await stillFrame("topbar.side.overflow.titleBar", in: w)
         try await E2EWindowHelpers.click(ctx, "topbar.side.overflow.titleBar", in: w)
         // The list is a popover: its own window.
-        let (list, row) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "buttonOverflow.command:\(CommandID.duplicateMainPage.rawValue)", timeout: 3)
+        let rowID = "buttonOverflow.command:\(CommandID.duplicateMainPage.rawValue)"
+        let (list, _) = try await E2EWindowHelpers.frameInAnyWindow(ctx, rowID, timeout: 3)
+        let row = try await stillFrame(rowID, in: list)
         E2EWindowHelpers.captureWithPopovers(ctx, w, "side-pill-folded-list")
-        let before = count("c.html")
+        let (before, mainThen) = (count("c.html"), count("a.html"))
         await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: list, via: .send)
-        try await ctx.waitUntil("the side page duplicated from the list", timeout: 5) { count("c.html") == before + 1 }
+        _ = try? await ctx.waitUntil("the list's Duplicate ran", timeout: 5) { count("c.html") != before || count("a.html") != mainThen }
+        ctx.expectEqual(count("a.html"), mainThen, "the list's Duplicate: not the main page")
+        ctx.expectEqual(count("c.html"), before + 1, "the side page duplicated from the list")
       }
       _ = side
     }

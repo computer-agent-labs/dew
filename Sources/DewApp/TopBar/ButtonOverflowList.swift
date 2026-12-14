@@ -307,9 +307,13 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
     var items: [ButtonLayout.Item]
   }
   var joined: Joined? { didSet { if joined != oldValue { rebuild() } } }
-  /// What it lists, in order, each with its place: the joined row's, then this place's.
+  /// The next row's folded buttons, listed after this place's: a side page's row with the top bar's right-hand buttons
+  /// after it (`TitlePill.barFolded`), whose "…" isn't drawn. Each runs as its own row runs it, not on the side page.
+  var joinedAfter: Joined? { didSet { if joinedAfter != oldValue { rebuild() } } }
+  /// What it lists, in order, each with its place: the joined row's, this place's, then the next row's.
   private var listed: [(item: ButtonLayout.Item, place: ButtonLayout.Place)] {
     (joined.map { j in j.items.map { ($0, j.place) } } ?? []) + items.map { ($0, place) }
+      + (joinedAfter.map { j in j.items.map { ($0, j.place) } } ?? [])
   }
   /// A local page whose project button folded into this "…" (`ProjectFold.folded`): its row first, opening its card
   /// (`openProject`) from the "…" (`ButtonOverflowList.project`).
@@ -324,8 +328,9 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
   private var colorTag: String?
 
   static let width: CGFloat = 260
-  /// A side page's pill's list: its commands run on that page (`TitlePill.showsPageCommands`), not the one in front.
-  var page: UUID?
+  /// A side page's pill's list: its commands run on that page (`TitlePill.showsPageCommands`), not the one in front. Set
+  /// after the list is made (and again as another page comes into the pane): its rows read it again.
+  var page: UUID? { didSet { if page != oldValue { rebuild() } } }
 
   init(app: AppState, place: ButtonLayout.Place, items: [ButtonLayout.Item]) {
     self.app = app
@@ -458,8 +463,10 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
       if editing {
         rows.append(EditableRow(app: app, item: item, place: place, title: info.title, icon: info.icon) { [weak self] in self?.close() })
       } else {
-        // A side page's list: each read as run on that page (`BarButtons.onSidePage`).
-        let onSide = page != nil ? item.command.map { BarButtons.onSidePage($0, env: env) } : nil
+        // A side page's list: each of its own read as run on that page (`BarButtons.onSidePage`); the top bar's as the bar
+        // runs them.
+        let pageOf = place == self.place ? page : nil
+        let onSide = pageOf != nil ? item.command.map { BarButtons.onSidePage($0, env: env) } : nil
         let panel = item == .builtIn(.splitScreen) ? BarButtons.toolTip(.splitScreen, app: app) : nil
         let row = ButtonListRow(icon: panel == nil ? info.icon : BarButtons.liveIcon(.splitScreen, app: app),
                                 title: panel?.title ?? info.title, shortcut: panel?.shortcut ?? onSide?.shortcut ?? info.shortcut)
@@ -472,7 +479,8 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
           let app = self.app
           self.close()
           BarButtons.giveKeyBack(app)
-          if let page = self.page, case .command(let id) = item {
+          // The page as it is now: the list may have been made before it was told.
+          if place == self.place, let page = self.page, case .command(let id) = item {
             app.commandSystem?.env.run(id, target: .page(page), source: .button)
           } else {
             BarButtons.run(item, app: app)

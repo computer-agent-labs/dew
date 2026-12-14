@@ -751,16 +751,25 @@ extension UISuites {
         browser.view.superview.map { $0.convert($0.bounds, to: nil) }
       }
       panel.width = 240
-      try await ctx.waitUntil("the page controls need an overflow menu", timeout: 3) { frame("overflow.topBar") != nil }
-      let more = try ctx.unwrap(frame("overflow.topBar"), "page buttons' overflow")
+      // The page controls fold into the side page's row's "…" (one "…" for the row), all but the side page's button.
+      // (The side row may have a "…" of its own already: wait for the bar laid out with the sidebar on the right.)
+      try await ctx.waitUntil("the page controls need an overflow menu", timeout: 3) {
+        guard let more = frame("side.overflow.titleBar"), let toggle = frame("sidebarToggle") else { return false }
+        return frame("focusMode") == nil && toggle.minX > more.maxX
+      }
+      let more = try ctx.unwrap(frame("side.overflow.titleBar"), "the side row's overflow")
+      let split = try ctx.unwrap(frame("splitScreen"), "the side page's button")
       let ask = try ctx.unwrap(frame("dewAgent"), "Ask Dew")
       let toggle = try ctx.unwrap(frame("sidebarToggle"), "sidebar toggle")
-      ctx.expect(more.maxX < toggle.minX && toggle.maxX < ask.minX, "page overflow, sidebar toggle, and Ask Dew stay in order")
+      ctx.expect(frame("overflow.topBar") == nil, "the page controls draw no \"…\" of their own beside the side row's")
+      ctx.expect(more.maxX < min(split.minX, toggle.minX) && toggle.maxX < ask.minX,
+                 "the row's overflow, then the side page's button and the sidebar toggle, then Ask Dew",
+                 "… \(NSStringFromRect(more)), side page \(NSStringFromRect(split)), toggle \(NSStringFromRect(toggle)), Ask Dew \(NSStringFromRect(ask))")
       ctx.expect(frame("overflow.sidebar") == nil, "the sidebar row does not fold at a narrow Side Page width")
 
       panel.width = 520
       try await ctx.waitUntil("the page controls fit again", timeout: 3) {
-        frame("overflow.topBar") == nil && frame("splitScreen") != nil
+        frame("focusMode") != nil && frame("splitScreen") != nil
       }
       ctx.expectEqual(frame("dewAgent"), ask, "Ask Dew stays in place as the Side Page widens")
       ctx.expectEqual(frame("sidebarToggle"), toggle, "the toggle stays in place as the Side Page widens")

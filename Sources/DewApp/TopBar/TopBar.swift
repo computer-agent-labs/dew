@@ -1277,6 +1277,23 @@ final class TopBar: NSView, WindowMoveHolding {
     (stoplightsInset - ((stoplightsInset - 12) * crowded).rounded(), 12 - ((12 - Metrics.appMargin) * crowded).rounded())
   }
 
+  /// The right-hand buttons beside the side page's row, folding into that row's "…": the most of them, the last-placed
+  /// folding first, that fit `room` with the side page's button, which never folds (it opens and closes the side page,
+  /// as in the right sidebar's header, `placePageActions`); with none of the others, it alone, even past the room.
+  static func sideRowFold(_ cluster: ButtonCluster, room: CGFloat) -> ButtonFold {
+    let items = cluster.state.items
+    let others = items.filter { $0 != .builtIn(.splitScreen) }
+    for keep in stride(from: others.count, through: 0, by: -1) {
+      let kept = Set(ButtonLayout.fold(others, keep: keep).shown)
+      let shown = items.filter { $0 == .builtIn(.splitScreen) || kept.contains($0) }
+      let folded = others.filter { !$0.isSpace && !kept.contains($0) }
+      if keep == 0 || cluster.wholeWidth(shown: shown, overflow: false, compact: false) <= room + 0.01 {
+        return ButtonFold(shown: ButtonLayout.spacedOut(shown), folded: folded)
+      }
+    }
+    return ButtonFold(shown: [], folded: [])
+  }
+
   static func placePageActions(_ actions: ButtonCluster, start: CGFloat, end: CGFloat, width: CGFloat, rowTop: CGFloat,
                                visible: Bool, put: (NSView, CGRect) -> Void) {
     let room = max(0, end - start)
@@ -1797,11 +1814,34 @@ final class TopBar: NSView, WindowMoveHolding {
     let noTrailingCluster = inStrip || clusterInSidebar
     var clusterWidth: CGFloat = 0
     var right = end
+    // A page's row's "…" holds the buttons only while they fold right after it (below); moved into a sidebar's header, or
+    // anywhere else, they're theirs again.
+    var barFolded: [ButtonLayout.Item] = []
+    var barRow: TitlePill?
     if !clusterInSidebar {
       rightCluster.editable = !inStrip
-      rightCluster.showsOverflow = true
       rightCluster.layoutMotion = layoutMotion
-      clusterWidth = inStrip ? 0 : rightCluster.fit(room: max(0, clusterRoom(reserved: reservedWidth)))
+      let room = max(0, clusterRoom(reserved: reservedWidth))
+      // Right after a page's row (the side page's in split screen, the page's with one page): one "…" for both, the row's.
+      // The buttons fold into it and draw no "…" of their own; in split screen never the side page's button, which opens
+      // and closes the side page. While customizing each keeps its own "…", its own drop area.
+      let rowBefore: TitlePill? = split ? (s.splitShowsSide ? sidePill : nil)
+        : (s.addressInSidebar || mainPill.inSidebar ? nil : mainPill)
+      if !inStrip, !rightCluster.state.editing, let row = rowBefore, row.tab != nil {
+        rightCluster.showsOverflow = false
+        if split {
+          let fold = Self.sideRowFold(rightCluster, room: room)
+          clusterWidth = rightCluster.show(fold)
+          barFolded = fold.folded
+        } else {
+          clusterWidth = rightCluster.fit(room: room)
+          barFolded = rightCluster.folded
+        }
+        barRow = row
+      } else {
+        rightCluster.showsOverflow = true
+        clusterWidth = inStrip ? 0 : rightCluster.fit(room: room)
+      }
       // Given to the strip or taken back from it, as the strip slides in or out with its own set: fades out where it is, or
       // in at its place, on the change's curve. It hid and showed at once.
       // Not while it's covered under the floating panel: hidden once its cover's fade ends, it read as not shown here and
@@ -1818,6 +1858,8 @@ final class TopBar: NSView, WindowMoveHolding {
         }
       }
     }
+    sidePill?.barFolded = barRow != nil && barRow === sidePill ? barFolded : []
+    mainPill.barFolded = barRow === mainPill ? barFolded : []
     // The main page's "…" in the side band (an extreme-narrow main page).
     var sideEndBeforeCluster = right
     if moveMainOverflowToSide {

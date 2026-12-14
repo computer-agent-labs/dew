@@ -523,14 +523,23 @@ extension UISuites {
       app.toggleSplitScreen()
       try await ctx.waitUntil("the side page shows again", timeout: 3) { panel.showing }
 
-      // The narrowest side page: no room for the puzzle in its row, so the extensions are its "…"'s Extensions row, and
-      // no puzzle shows anywhere else in the bar. That row opens the puzzle's list.
+      // The narrowest side page: no room for the puzzle in its row, so the extensions are its "…"'s Extensions row, and no
+      // puzzle shows anywhere else in the bar. The top bar's buttons after it keep the side page's, and fold the rest into
+      // the same "…": one "…" in the row. That row opens the puzzle's list.
       panel.dragDivider(to: RightPanelState.minWidth)
       panel.endDividerDrag()
       try await ctx.waitUntil("the side row folds the extensions into its \"…\"", timeout: 4) {
         pinIDs.allSatisfy { E2EViewFrames.frame($0, in: w) == nil } && E2EViewFrames.frame("topbar.side.overflow.titleBar", in: w) != nil
       }
+      await ctx.sleep(0.6)
       ctx.capture(w, "narrowest-side-page")
+      ctx.expect(E2EViewFrames.frame("topbar.overflow.topBar", in: w) == nil,
+                 "the top bar's buttons draw no \"…\" of their own beside the side row's")
+      let dotsFrame = try ctx.unwrap(E2EViewFrames.frame("topbar.side.overflow.titleBar", in: w), "the side row's \"…\"")
+      let split = try ctx.unwrap(E2EViewFrames.frame("topbar.splitScreen", in: w), "the side page's button, kept at the narrowest")
+      ctx.expect(dotsFrame.maxX < split.minX, "the one \"…\", then the side page's button",
+                 "… \(NSStringFromRect(dotsFrame)), side page \(NSStringFromRect(split))")
+      let focusInRow = E2EViewFrames.frame("topbar.focusMode", in: w) != nil
       // An extension opened from that row hangs its popup from the "…" that was clicked (`ExtensionsSystem.popupAnchor`),
       // not from where the puzzle or a pinned icon last showed before the row folded.
       let system = try ctx.unwrap(app.extensions, "extensions")
@@ -541,20 +550,99 @@ extension UISuites {
         system.puzzleFrame.map { abs($0.midX - dotsInWindow.midX) <= 1 && abs($0.midY - dotsInWindow.midY) <= 1 } == true
       }
       for info in made { ctx.expect(system.iconFrames[info.id] == nil, "no folded pinned icon is where popups hang from", info.name) }
-      let dots = try ctx.unwrap(E2EViewFrames.frame("topbar.side.overflow.titleBar", in: w), "the side row's \"…\"")
-      await E2EInput.click(at: NSPoint(x: dots.midX, y: dots.midY), in: w)
-      let rowID = "buttonOverflow.\(side.id.uuidString):extensions"
       @MainActor func shownWindow(_ id: String) -> NSWindow? {
         NSApp.windows.first { $0.isVisible && E2EViewFrames.frame(id, in: $0) != nil }
       }
-      try await ctx.waitUntil("the \"…\" lists Extensions", timeout: 4) { shownWindow(rowID) != nil }
-      let menu = try ctx.unwrap(shownWindow(rowID), "the \"…\" menu")
+      @MainActor func openDots() async throws -> NSWindow {
+        let dots = try ctx.unwrap(E2EViewFrames.frame("topbar.side.overflow.titleBar", in: w), "the side row's \"…\"")
+        await E2EInput.click(at: NSPoint(x: dots.midX, y: dots.midY), in: w)
+        try await ctx.waitUntil("the \"…\" opens", timeout: 4) { shownWindow("buttonOverflow.editButtons") != nil }
+        return try ctx.unwrap(shownWindow("buttonOverflow.editButtons"), "the \"…\" menu")
+      }
+      let rowID = "buttonOverflow.\(side.id.uuidString):extensions"
+      let menu = try await openDots()
       ctx.capture(menu, "narrowest-side-page-menu")
+      // Focus folded into it at the narrowest (listed after the row's own), or still in the row.
+      let focusListed = E2EViewFrames.frame("buttonOverflow.focusMode", in: menu) != nil
+      ctx.expect(focusListed != focusInRow, "Focus is in the row or in its \"…\"", "in the row: \(focusInRow)")
       let row = try ctx.unwrap(E2EViewFrames.frame(rowID, in: menu), "the Extensions row")
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: menu)
       try await ctx.waitUntil("Extensions opens the puzzle's list", timeout: 4) { shownWindow("extension.overflow.list") != nil }
       if let list = shownWindow("extension.overflow.list") { ctx.capture(list, "narrowest-side-page-extensions") }
       await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("the list closes", timeout: 3) { shownWindow("extension.overflow.list") == nil }
+
+      // A right sidebar docked meanwhile takes the top bar's buttons into its header: the side row's "…" no longer lists
+      // the ones it held for them.
+      try ctx.require(focusListed, "Focus folded into the side row's \"…\" at the narrowest side page")
+      let sidePill = try ctx.unwrap(E2EViewFrames.tagged("topbar.side.titleBar", in: w)?.view.superview as? TitlePill, "the side row")
+      app.sidebarPlacement = .right
+      app.setLeftPanel(showing: true, floating: false)
+      try await ctx.waitUntil("the right sidebar docks with the top bar's buttons in its header", timeout: 4) {
+        app.layout.sidebarVisible && E2EViewFrames.frame("topbar.focusMode", in: w) != nil
+      }
+      await ctx.sleep(0.6)
+      ctx.capture(w, "narrowest-side-page-right-sidebar-docked")
+      ctx.expect(sidePill.barFolded.isEmpty, "the side row holds none of the top bar's buttons once they're in the sidebar",
+                 "\(sidePill.barFolded.map(\.token))")
+      if E2EViewFrames.frame("topbar.side.overflow.titleBar", in: w) != nil {
+        let docked = try await openDots()
+        ctx.expect(E2EViewFrames.frame("buttonOverflow.focusMode", in: docked) == nil,
+                   "the side row's \"…\" no longer lists Focus once the sidebar shows it")
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("the \"…\" closes", timeout: 3) { shownWindow("buttonOverflow.editButtons") == nil }
+      }
+
+      // One page, no split screen, in a narrowing window: the right-hand buttons fold into the page's row's "…" (listed
+      // after its own) and draw no "…" of their own; a docked right sidebar taking them into its header takes them out.
+      if panel.isShowingOrOpening { app.toggleSplitScreen() }
+      try await ctx.waitUntil("split screen ends", timeout: 3) { !panel.isShowingOrOpening }
+      app.sidebarPlacement = .left
+      app.setLeftPanel(showing: true, floating: false)
+      workspace.liveState.focusedOn = .primary
+      let savedFrame = w.frame
+      ctx.onCleanup { w.setFrame(savedFrame, display: true) }
+      @MainActor func pill(_ id: String) -> TitlePill? {
+        let view = E2EViewFrames.tagged(id, in: w)?.view
+        return (view as? TitlePill) ?? (view?.superview as? TitlePill)
+      }
+      @MainActor func bar() -> ButtonCluster? { E2EViewFrames.tagged("topbar.buttons", in: w)?.view.superview as? ButtonCluster }
+      var onePageWidth = min(savedFrame.width, 900)
+      while onePageWidth >= 420, bar()?.folded.isEmpty != false {
+        w.setFrame(NSRect(x: savedFrame.minX, y: savedFrame.minY, width: onePageWidth, height: savedFrame.height), display: true)
+        await ctx.sleep(0.4)
+        onePageWidth -= 10
+      }
+      let folded = try ctx.unwrap(bar()?.folded, "the right-hand buttons")
+      try ctx.require(!folded.isEmpty, "a window narrow enough for the right-hand buttons to fold", "down to \(Int(onePageWidth)) pt")
+      ctx.log("one page at \(Int(w.frame.width)) pt: the right-hand buttons fold \(folded.map(\.token))")
+      await ctx.sleep(0.6)
+      ctx.capture(w, "one-page-narrow-window")
+      ctx.expect(E2EViewFrames.frame("topbar.overflow.topBar", in: w) == nil,
+                 "one page: the right-hand buttons draw no \"…\" of their own beside the page's row's")
+      let pageRow = try ctx.unwrap(pill("topbar.titleBar"), "the page's row")
+      ctx.expectEqual(pageRow.barFolded, folded, "one page: the page's row's \"…\" holds the right-hand buttons that folded")
+      if let rowDots = E2EViewFrames.frame("topbar.overflow.titleBar", in: w) {
+        await E2EInput.click(at: NSPoint(x: rowDots.midX, y: rowDots.midY), in: w)
+        try await ctx.waitUntil("the row's \"…\" opens", timeout: 4) { shownWindow("buttonOverflow.editButtons") != nil }
+        let list = try ctx.unwrap(shownWindow("buttonOverflow.editButtons"), "the row's \"…\" menu")
+        ctx.capture(list, "one-page-narrow-window-menu")
+        for item in folded {
+          ctx.expect(E2EViewFrames.frame("buttonOverflow.\(item.token)", in: list) != nil, "one page: the row's \"…\" lists \(item.token)")
+        }
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("the \"…\" closes", timeout: 3) { shownWindow("buttonOverflow.editButtons") == nil }
+      } else {
+        ctx.expect(false, "one page: the page's row shows a \"…\" for the right-hand buttons")
+      }
+      app.sidebarPlacement = .right
+      app.setLeftPanel(showing: true, floating: false)
+      try await ctx.waitUntil("the right sidebar docks with the right-hand buttons in its header", timeout: 4) {
+        app.layout.sidebarVisible && E2EViewFrames.frame("topbar.focusMode", in: w) != nil
+      }
+      await ctx.sleep(0.6)
+      ctx.expect(pageRow.barFolded.isEmpty, "one page: the row holds none of the buttons once they're in the sidebar",
+                 "\(pageRow.barFolded.map(\.token))")
     }
   }
 }

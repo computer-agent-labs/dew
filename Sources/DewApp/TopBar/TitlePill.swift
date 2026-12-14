@@ -115,6 +115,17 @@ final class TitlePill: NSView {
   var hasProject: Bool { shown.project != nil }
   /// In split screen, `TopBar` may host main overflow / puzzle on the side band when main card width cannot fit them.
   var externalHostsOverflow = false { didSet { if externalHostsOverflow != oldValue { needsLayout = true } } }
+  /// The top bar's right-hand buttons that folded while they sit right after this row (the side page's in split screen,
+  /// the page's with one page): they draw no "…" of their own, so a row shows one. This row's "…" shows for them too, and
+  /// lists them after its own.
+  var barFolded: [ButtonLayout.Item] = [] {
+    didSet {
+      guard barFolded != oldValue else { return }
+      overflowList?.joinedAfter = barJoined
+      needsLayout = true
+    }
+  }
+  private var barJoined: ButtonOverflowList.Joined? { barFolded.isEmpty ? nil : .init(place: .topBar, items: barFolded) }
   /// Called when the overflow popover opens or closes so an externally hosted overflow button tracks `isOpen`.
   var onOverflowOpenChange: ((Bool) -> Void)?
   private var extraOverflowRows: [ButtonOverflowList.ExtraRow] = []
@@ -523,6 +534,20 @@ final class TitlePill: NSView {
 
   /// While customizing (the main row's pill): back and forward editable as one, the pill's outline, where drops land in the
   /// title bar; any time, the "…"'s guide anchors (the folded built-ins').
+  /// Folded into the "…", a built-in's guide anchor is on the "…" (the top bar's too, when they're listed here).
+  private func tagOverflowAnchors(_ anchors: [String]) {
+    guard anchors != overflowAnchors, let overflow = ownViews[.overflow] else { return }
+    overflowAnchors = anchors
+    overflowAnchorHosts.forEach { $0.removeFromSuperview() }
+    overflowAnchorHosts = anchors.map { id in
+      let host = AnchorHost(frame: overflow.bounds)
+      host.autoresizingMask = [.width, .height]
+      overflow.addSubview(host)
+      ViewAnchors.anchor(host, id)
+      return host
+    }
+  }
+
   private func layoutYourButtons(_ s: Shown, fold: ButtonFold?, height: CGFloat) {
     guard showsOwnButtons else { return }
     let shownNav = [back, forward].filter { !$0.isHidden && $0.isShown }
@@ -551,22 +576,11 @@ final class TitlePill: NSView {
       registeredBar = s.editing
       app.buttonEditing.setBarProbe(self, present: s.editing, for: .titleBar)
     }
-    let anchors = ButtonLayout.anchorIDs(fold?.folded ?? [])
-    if anchors != overflowAnchors, let overflow = ownViews[.overflow] {
-      overflowAnchors = anchors
-      overflowAnchorHosts.forEach { $0.removeFromSuperview() }
-      overflowAnchorHosts = anchors.map { id in
-        let host = AnchorHost(frame: overflow.bounds)
-        host.autoresizingMask = [.width, .height]
-        overflow.addSubview(host)
-        ViewAnchors.anchor(host, id)
-        return host
-      }
-    }
+    tagOverflowAnchors(ButtonLayout.anchorIDs((fold?.folded ?? []) + barFolded))
     overflowList?.extraRows = extraOverflowRows
     overflowList?.items = fold?.folded ?? []
     overflowList?.project = laidProject == .folded ? tab : nil
-    if fold?.folded.isEmpty != false, laidProject != .folded, extraOverflowRows.isEmpty { overflowPopover?.close() }
+    if fold?.folded.isEmpty != false, laidProject != .folded, extraOverflowRows.isEmpty, barFolded.isEmpty { overflowPopover?.close() }
   }
 
   /// Its "…" lists a folded project: not a side pill's whose project the side card's row decides (it's in that row's).
@@ -588,6 +602,7 @@ final class TitlePill: NSView {
     overflowAnchor = anchor
     let list = ButtonOverflowList(app: app, place: .titleBar, items: laidFold?.folded ?? [])
     list.extraRows = extraOverflowRows
+    list.joinedAfter = barJoined
     list.project = laidProject == .folded && listsProject ? tab : nil
     if showsPageCommands { list.page = tab?.id }
     list.openProject = { [weak self, weak anchor] in if let self, let anchor { self.openProjectCard(from: anchor) } }
@@ -1483,7 +1498,8 @@ final class TitlePill: NSView {
     /// Too narrow for the puzzle as well: the pinned extensions and the puzzle are one "Extensions" row in this row's "…".
     var foldsExtensions = false
     let suppressOverflow = externalHostsOverflow
-    var forceOverflow = false
+    // The top bar's folded buttons are in this row's "…" (`barFolded`), so it shows from the start.
+    var forceOverflow = !barFolded.isEmpty && !separate
     var foldedNavExtras: [ButtonOverflowList.ExtraRow] = []
 
     let hasExt = s.extensionPlaces > 0
@@ -1766,7 +1782,7 @@ final class TitlePill: NSView {
       overflowList?.extraRows = extraOverflowRows
       overflowList?.items = fold?.folded ?? []
       overflowList?.project = laidProject == .folded && listsProject ? tab : nil
-      if fold?.folded.isEmpty != false, laidProject != .folded || projectFold != nil, extraOverflowRows.isEmpty { overflowPopover?.close() }
+      if fold?.folded.isEmpty != false, laidProject != .folded || projectFold != nil, extraOverflowRows.isEmpty, barFolded.isEmpty { overflowPopover?.close() }
     }
     let fixed: [PillButton: PillIconButton] = [.reload: reload, .pip: pip, .passwords: passwords, .translator: translator, .copyLink: copyLink,
                                                    .widthFit: widthFit]
@@ -1869,6 +1885,7 @@ final class TitlePill: NSView {
     reportFoldAnchor()
     let hasRightButtons = !buttons.isEmpty
     layoutYourButtons(s, fold: fold, height: height)
+    if !showsOwnButtons { tagOverflowAnchors(ButtonLayout.anchorIDs(barFolded)) }
     // The title: favicon (15 pt) 4 pt before the text, centered between the left and right controls while there's room.
     let lit = hoverZone != nil
     let opacity = ink?.textOpacity(0.8) ?? 0.8
