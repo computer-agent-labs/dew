@@ -224,8 +224,6 @@ final class StripDrawer: NSView {
         && CGRect(x: row.frame.minX - row.lead, y: row.frame.minY, width: row.lead, height: row.frame.height).contains(point)
     }
   }
-  /// The row whose line's lead the pointer was last on (`lineRow`): the rows' hover is read again as it changes.
-  private weak var leadHover: StripDrawerRow?
 
   private func readShown() -> Shown {
     var s = Shown()
@@ -343,6 +341,9 @@ final class StripDrawer: NSView {
     super.layout()
     let panel = bounds.insetBy(dx: 16, dy: 16)
     clip.frame = panel
+    // The pointer's area follows the panel: AppKit can ask for it before this pass gives the panel its new size (rows
+    // come or go), and a smaller panel's old area reaches past it (where the pointer would still count as on the drawer).
+    if let panelArea, panelArea.rect != panel { updateTrackingAreas() }
     background.frame = clip.bounds
     panelShadow.frame = bounds
     panelShadow.show([CardShadow.Card(rect: panel, cornerRadius: 14, coverRadius: 14)], animation: nil)
@@ -518,29 +519,23 @@ final class StripDrawer: NSView {
   override func mouseEntered(with event: NSEvent) {
     pointerOn(true)
     hoverTitle(at: event)
+    hover.sync(at: event.locationInWindow)
   }
-  // Pointer action: none — the title row's hover (a folder's ✓ shows on it, as on the column's hovered folder row)
+  // Pointer action: none — the title row's hover (a folder's ✓ shows on it, as on the column's hovered folder row), and
+  // the row under the pointer lit
   override func mouseMoved(with event: NSEvent) {
     hoverTitle(at: event)
-    hoverLead(at: event)
+    // Each move reads the row under it (`ScrollHover`), the room before a subpage's pill included (`hitTest`, `lineRow`):
+    // a row's own enter can't be relied on once its place has changed under the pointer (folding a page's subpages moves
+    // the rows after it, and at the bottom edge the drawer's top and every row with it). A move straight onto the row
+    // the pointer was last inside, at its old place, brings it no enter, and it stayed unlit, its chevron hidden.
+    hover.sync(at: event.locationInWindow)
   }
   // Pointer action: none — the page under the drawer gets no hover while the pointer is on it; the title row's hover
   override func mouseExited(with event: NSEvent) {
     pointerOn(false)
     titleHovered = false
-    if leadHover != nil {
-      leadHover = nil
-      syncHover()
-    }
-  }
-
-  /// The pointer came onto the room before a subpage's pill, or left it: that row is lit, with its ✓, as the column's
-  /// row under the pointer on its dots (the row's own tracking is its pill's).
-  private func hoverLead(at event: NSEvent) {
-    let row = lineRow(at: content.convert(event.locationInWindow, from: nil))
-    guard row !== leadHover else { return }
-    leadHover = row
-    syncHover()
+    hover.sync(at: event.locationInWindow)
   }
 
   /// The pointer is on a folder's title row (its name's line, above the list).
