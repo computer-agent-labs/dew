@@ -21,7 +21,8 @@ final class StoplightIsland: NSView {
     let size = lights.intrinsicContentSize
     let padding = Metrics.appMargin
     let center = (Metrics.topBarHeight + Metrics.appMargin) / 2 - Metrics.topBarRowLift
-    let lightsTop = center - size.height / 2
+    // A little above the row's center, so the notch stays short.
+    let lightsTop = center - size.height / 2 - Self.lift
     // From the top edge down to the lights' padding below them, plus a flare on each side.
     let flare = Self.flare
     openFrame = CGRect(x: TopBar.stoplightsInset - padding - flare, y: 0,
@@ -73,6 +74,9 @@ final class StoplightIsland: NSView {
     guard isOpen else { return nil }
     return Self.notch(in: bounds).contains(convert(point, from: superview)) ? super.hitTest(point) : nil
   }
+
+  /// How far above the top bar row's center the lights sit, which shortens the notch by as much.
+  static let lift = Metrics.appMargin * 3 / 4
 
   /// How far each side curves out into the top edge.
   static let flare = Metrics.appMargin
