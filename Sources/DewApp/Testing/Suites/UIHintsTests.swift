@@ -1112,17 +1112,14 @@ extension UISuites {
       let (first, hints) = try tips(ctx, keepOverview: true)
       let windows = try ctx.unwrap(first.services.windows, "windows")
       let before = panelsAlive()
-      first.openNewWindow()
-      try await ctx.waitUntil("a second window opens", timeout: 6) { windows.open.count == 2 && windows.active !== first }
-      let second = try ctx.unwrap(windows.active, "the second window's state")
+      // Without its New Page's search: a search left up (or brought back after a dismiss that doesn't leave it) is a
+      // modal, which holds the card back and takes it down.
+      let second = try ctx.unwrap(windows.openNewWindow(presentsSearch: false), "the second window's state")
+      try await ctx.waitUntil("a second window opens", timeout: 6) { windows.open.count == 2 && windows.active === second }
       let w2 = try ctx.unwrap(second.window, "the second window")
       ctx.onCleanup { if !second.isClosed { w2.close() } }
       if !second.layout.showLeftPanel { second.layout.showLeftPanel = true }
       try await ctx.waitUntil("its All workspaces button is in sight", timeout: 6) { HintAnchors.visibleFrame(.allWorkspacesButton, in: w2) != nil }
-      // A new window opens with Lazy Search up: closed, as the person would, so nothing holds a hint back.
-      try await ctx.waitUntil("the new window has settled", timeout: 3) { second.commandSystem?.env.modals.modal != nil || hints.busyNow().isEmpty }
-      second.commandSystem?.env.modals.dismiss()
-      if w2.firstResponder is NSTextView { w2.makeFirstResponder(nil) }
       try await wait(ctx, hints, "nothing holds a hint back in the new window") { hints.busyNow().isEmpty }
 
       bringOverviewCard(hints)
@@ -1134,6 +1131,8 @@ extension UISuites {
       // Seen: up for more than 3 s on Tips' clock.
       hints.advance(by: 5)
 
+      weak var closedPanel = cardPanel(w2)
+      ctx.expect(closedPanel != nil, "the card's panel")
       w2.close()
       try await ctx.waitUntil("the window is closed", timeout: 4) { second.isClosed }
       ctx.expect(hints.card == nil, "the card went with its window")
@@ -1143,7 +1142,8 @@ extension UISuites {
       hints.advance(by: 20)
       ctx.expect(hints.ledger.records["overview"]?.retired == nil && hints.visibleHint == nil, "not retired, and nothing is believed to be up")
       ctx.expectEqual(hints.ledger.stats.outcomes["overview"]?["withdrawn"], 1, "withdrawn once")
-      try await ctx.waitUntil("the closed window's panel is freed", timeout: 6) { panelsAlive() <= before }
+      // Its own panel, not a count of every panel: another window can show one meanwhile.
+      try await ctx.waitUntil("the closed window's panel is freed", timeout: 6) { closedPanel == nil }
 
       // Nothing a presenter holds holds it back (its panel's view once did): one that showed a card and was closed
       // goes when it's let go, with its panel. (The closed window itself is still held by this test, so a presenter
