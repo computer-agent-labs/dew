@@ -40,10 +40,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   var passwords: PasswordsSystem?
   /// ⌥⌘N from other apps: Lazy Search floating over them, opening what's picked in a mini-window.
   var quickSearchHotKey: QuickSearchHotKey?
-  /// Held while the first-launch glass intro plays.
-  var glassIntro: GlassIntro?
-  /// Ends the glass intro on a Space switch, while it plays.
-  private var glassIntroSpaceChange: NSObjectProtocol?
   let quickSearch = QuickSearchPanel()
   /// The sign-in card's first-launch intro, while it plays.
   var signInIntro: SignInIntro?
@@ -491,20 +487,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let apiBase else { return false }
         return DewMagicLink.parse(url, apiBase: apiBase) != nil
       }
-      // First launch: the glass intro plays where the setup card is about to open, once: it counts once it has played to
-      // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again; one cut short, by a
-      // Space change say, plays then). Decided before the window's content is built. Signed out, the sign-in card's intro
-      // plays instead (`SignInIntro`), and counts as the one. Neither in a dev copy, a test run or a background launch.
-      let introStore = FirstLaunchIntroStore(defaults: app.machineDefaults)
+      // First launch, signed out: the sign-in card's intro (`SignInIntro`, below). Not in a dev copy, a test run or a
+      // background launch.
       let introHeldBack = FirstLaunchIntro.isHeldBack(devOrTest: options.isDevOrTestLaunch,
                                                       background: AppActivation.suppressedAtLaunch,
                                                       arguments: ProcessInfo.processInfo.arguments)
-      let playsGlassIntro = firstLaunch && !introHeldBack && app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
       // Read now: the window becoming the active one again rewrites it with its own (still windowed) state, and
       // full-screen transitions should install overlays upfront rather than mid-Space animation.
       let wantsFullScreen = app.defaults.bool(forKey: MainWindowController.fullScreenKey)
       let hasPendingDewURL = pendingURLs.contains { $0.scheme?.lowercased() == "dew" || isMagicLink($0) }
-      let deferMiniChrome = firstLaunch && !LaunchAfterShow.sameTurn && !playsGlassIntro && !app.showsWelcomeCard
+      let deferMiniChrome = firstLaunch && !LaunchAfterShow.sameTurn && !app.showsWelcomeCard
         && !wantsFullScreen && !hasPendingDewURL && !AppActivation.suppressedAtLaunch
         && options.e2eSuite == nil && !options.engineHarness && !TestLaunch.isAutomated()
       let firstExternalHTTPURL = pendingURLs.first { url in
@@ -581,11 +573,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.start()
       }
       let deferMainWindowForExternalLink = earlyExternalMiniWindow != nil
-        && firstLaunch && !LaunchAfterShow.sameTurn && !playsGlassIntro && !app.showsWelcomeCard
+        && firstLaunch && !LaunchAfterShow.sameTurn && !app.showsWelcomeCard
         && !wantsFullScreen && !hasPendingDewURL && !AppActivation.suppressedAtLaunch
         && options.e2eSuite == nil && !options.engineHarness && !TestLaunch.isAutomated()
       let adoptedEarlyWindow: MainWindow?
-      if firstLaunch, !playsGlassIntro, !app.showsWelcomeCard, !deferMainWindowForExternalLink {
+      if firstLaunch, !app.showsWelcomeCard, !deferMainWindowForExternalLink {
         adoptedEarlyWindow = precreatedWindow
         precreatedWindow = nil
       } else {
@@ -726,7 +718,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           && app.toasts.visibleToasts.isEmpty && !app.cards.anyShownInWindow && !app.isCommandModalShowing
           && !showsRaccoon
       }
-      let deferChromeForRestoredTab = firstLaunch && !LaunchAfterShow.sameTurn && !playsGlassIntro
+      let deferChromeForRestoredTab = firstLaunch && !LaunchAfterShow.sameTurn
         && !app.showsWelcomeCard && !wantsFullScreen && !hasPendingDewURL && pendingURLs.isEmpty
         && !AppActivation.suppressedAtLaunch && !AppActivation.startedInBackground
         && !MainWindowController.launchFrameOld
@@ -797,7 +789,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let app = self.appState { AppExtras.core?.tipsStarted(app) }
       }
 
-      let deferWindowRestore = !services.requiresSignIn && services.onboarding == nil && !playsGlassIntro
+      let deferWindowRestore = !services.requiresSignIn && services.onboarding == nil
         && !wantsFullScreen && ProcessInfo.processInfo.environment["DEW_AFTER_SHOW_SAME_TURN"] != "1"
         && BrowserWindows.savedWindows(in: services.defaults).count > 1
 
@@ -1004,7 +996,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       services.earlyWindowSize = nil
       LaunchMarks.mark("window.attached")
       // The other windows open at the last quit, behind this one: while signed out or setting up, register the
-      // observation now (O(1), opens no windows); when restoring multiple windowed windows without a glass intro,
+      // observation now (O(1), opens no windows); when restoring multiple windowed windows,
       // defer opening the background windows until right after Window 1's first frame commits so Window 1 paints immediately.
       if deferWindowRestore {
         services.windows.deferSavedWindowsRestore()
@@ -1014,61 +1006,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LaunchMarks.mark("windows.restored")
       }
       startHints()
-      // The glass shows the window as it ends; after a Space switch or a quit, where the person is, without taking the focus
-      // (`IntroStage.mayActivate`). Its full screen waits for the desk to be back: entering it is a Space change, which
-      // would end the desk's return.
-      if playsGlassIntro, let window = controller.window,
-         let intro = GlassIntro(over: window, reveal: { [weak controller] in
-                                  guard IntroStage.mayActivate else { return controller?.window?.orderFront(nil) ?? () }
-                                  controller?.showAndRestoreFullScreen(false)
-                                },
-                                // Played to the end, the window shown under it: only then is it the profile's one intro.
-                                done: { [weak self] in
-                                  if self?.glassIntro?.playedThrough == true { introStore.markPlayed() }
-                                  self?.glassIntro = nil
-                                  if let observer = self?.glassIntroSpaceChange {
-                                    NSWorkspace.shared.notificationCenter.removeObserver(observer)
-                                  }
-                                  self?.glassIntroSpaceChange = nil
-                                  // Show Desktop's exit gives the focus back to the app in front before: the window
-                                  // takes it again once the others are back (not from a macOS prompt still up).
-                                  IntroStage.slideBack { [weak controller] in
-                                    guard let controller, let window = controller.window, window.isVisible,
-                                          window.isOnActiveSpace, !AppActivation.suppressedAtLaunch,
-                                          IntroStage.mayActivate else { return }
-                                    if !IntroStage.promptShowing {
-                                      AppActivation.activate(ignoringOtherApps: true)
-                                      // Key: a regular window, which can't take the Mac's keyboard from another app.
-                                      window.makeKeyAndOrderFront(nil)
-                                    }
-                                    controller.restoreFullScreen(wantsFullScreen)
-                                  }
-                                }) {
-        glassIntro = intro
-        // A Space switch ends it, as it does the sign-in card's: the glass would follow onto the new Space.
-        glassIntroSpaceChange = NSWorkspace.shared.notificationCenter.addObserver(
-          forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak intro] _ in
-          MainActor.assumeIsolated {
-            IntroStage.spaceChanged()
-            intro?.skip()
-          }
-        }
-        // Not before macOS's own prompts are answered (the first open of a downloaded app asks); if one stays up, the window
-        // shows under it and the intro plays at the next launch. The other windows slide aside as it starts (`IntroStage`).
-        intro.onAside = { [weak controller] in IntroStage.slideAside(keeping: controller?.window.map { [$0] } ?? []) }
-        IntroStage.afterSystemPrompts { [weak intro] answered in answered ? intro?.play() : intro?.skip(fading: 0) }
-      } else {
-        // Signed out, the sign-in card's intro instead: the card builds on the glass (`SignInIntro`). Only at launch: a
-        // Log out later shows the card without it.
-        signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.dataDirectory,
-                                        heldBack: introHeldBack || !firstLaunch)
-        signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
-        LaunchMarks.mark("signInIntro.decided")
-        // A launch for a link opening in its mini-window: behind the app it came from (`buildAndShowMainWindow`).
-        controller.showAndRestoreFullScreen(behindOtherApps: earlyExternalMiniWindow?.isVisible == true
-                                              || AppActivation.suppressedAtLaunch && !NSApp.isActive)
-        LaunchMarks.mark("window.fullScreenRestored")
-      }
+      // Signed out, the sign-in card's intro: the card builds on the glass (`SignInIntro`). Only at launch: a Log out
+      // later shows the card without it.
+      signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.dataDirectory,
+                                      heldBack: introHeldBack || !firstLaunch)
+      signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
+      LaunchMarks.mark("signInIntro.decided")
+      // A launch for a link opening in its mini-window: behind the app it came from (`buildAndShowMainWindow`).
+      controller.showAndRestoreFullScreen(behindOtherApps: earlyExternalMiniWindow?.isVisible == true
+                                            || AppActivation.suppressedAtLaunch && !NSApp.isActive)
+      LaunchMarks.mark("window.fullScreenRestored")
       if deferWindowRestore {
         services.windows.scheduleDeferredSavedWindowsRestore()
       }

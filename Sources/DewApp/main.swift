@@ -25,9 +25,6 @@ final class DewApplication: DewEngineApplication {
   @MainActor var keyDownWillDispatch: ((NSEvent) -> Void)?
   @MainActor var keyDownDispatched: ((NSEvent) -> Void)?
 
-  /// While the first-launch glass intro plays (`GlassIntro`): every key and mouse press comes here first, before any
-  /// window, and goes no further when this returns true. A click that also brings the app forward counts too.
-  @MainActor var takesPress: ((NSEvent) -> Bool)?
   /// Sees every event but the quit key before it's dispatched; true: it goes no further (the sign-in card's intro
   /// skipping on a click or a key, `SignInIntro`).
   @MainActor var interceptsEvent: ((NSEvent) -> Bool)?
@@ -89,8 +86,6 @@ final class DewApplication: DewEngineApplication {
     // key or modifier: for the window it was sent).
     if eventType == .keyDown || eventType == .keyUp || eventType == .flagsChanged,
        MainActor.assumeIsolated({ ActivationStandIn.holds(event) }) { return }
-    if Self.pressInput.contains(eventType),
-       MainActor.assumeIsolated({ takesPress?(event) }) == true { return }
     if eventType == .keyDown || eventType == .keyUp, MainActor.assumeIsolated({ dropsKeyEvent?(event) }) == true { return }
     if eventType == .keyDown, event.modifierFlags.contains(.command),
        event.commandKeyCharacter == "q",
@@ -265,7 +260,7 @@ MainActor.assumeIsolated {
     LaunchPrefetch.start(dataDirectory: launchOptions.dataDirectory, skipDefaultBrowser: skipDefaultBrowserPrefetch)
   }
   // A launch the intro will play in (as `SignInIntro.start` decides it): its glass starts compiling now, while the engine
-  // loads (`GlassIntro.compileEarly`). Signed out (as a first launch is), the sign-in card's look plays.
+  // loads (`GlassIntro.compileEarly`).
   let arguments = CommandLine.arguments
   let earlyMachineDefaults = AppDelegate.profileDefaults(launchOptions)
   if !launchOptions.engineHarness, !FirstLaunchIntro.isAutomated(arguments: arguments),

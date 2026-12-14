@@ -937,7 +937,7 @@ def clear_glass(texts, lists=None):
 # `Motion.` or animate through the policy. That the intro plays the same at every length stays in
 # MotionCoverageTests (it needs the compiled clock).
 MOTION_INTRO_FILES = (
-    "DewApp/Onboarding/GlassIntro.swift", "DewApp/Onboarding/GlassIntroShader.swift", "DewApp/Onboarding/SignInIntroShader.swift",
+    "DewApp/Onboarding/GlassIntro.swift", "DewApp/Onboarding/SignInIntroShader.swift",
     "DewApp/Onboarding/Intro/IntroStage.swift",
     "DewCore/Onboarding/FirstLaunchIntro.swift", "DewCore/Onboarding/IntroTiming.swift",
 )

@@ -19,6 +19,14 @@ enum SignInIntroShader {
   /// Byte size of `TreeData` in the Metal shader (`16 + 32*32 + 160*32 + 128*48 = 12304`, rounded up to 16 KB).
   static let treeBufferBytes = 16384
 
+  /// Parameters for the one-time static bake passes (`bakeWave`, `bakeDew`, `bakeGrain`): the shader's `BakeParams`.
+  struct BakeParams {
+    var paneHalf: SIMD2<Float>
+    var paneCenter: SIMD2<Float>
+    var screenSize: SIMD2<Float>   // W, H
+    var dewOrigin: SIMD2<Float>    // pixel offset (ix0, iy0) of dewTex (0,0) in screen pixels
+  }
+
   /// Per-frame constants computed on the CPU and passed in buffer(2).
   struct Uniforms {
     var paneGeom: SIMD4<Float>     // center.xy, half.xy

@@ -1,29 +1,23 @@
 import AppKit
 import os
 
-/// The stage for the first-launch intro. The glass intro (signed in) starts only once macOS's own
-/// prompts are answered: the first open of a downloaded app comes with "“Dew” is an app downloaded from the Internet…"
-/// (and a password prompt can come too), and the intro, above everything, would play over them. The sign-in card's
-/// doesn't wait: a prompt up at its start is held under it, as one that comes while it plays
-/// (`SignInIntro`, `heldOwners`). And it clears the desk: the other windows slide aside as it starts, it plays on an
-/// empty desktop, and once the card is in they
-/// slide back.
+/// The stage for the sign-in card's first-launch intro. It doesn't wait for macOS's own prompts (the first open of a
+/// downloaded app comes with "“Dew” is an app downloaded from the Internet…", and a password prompt can come too): a
+/// prompt up at its start is held under it, as one that comes while it plays (`SignInIntro`, `heldOwners`). And it
+/// clears the desk: the other windows slide aside as it starts, it plays on an empty desktop, and once the card is in
+/// they slide back.
 @MainActor
 enum IntroStage {
   nonisolated private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "intro")
 
   /// macOS's processes whose windows are such prompts: Gatekeeper's check of a downloaded app, and password asks.
-  /// `--intro-prompt-owner=<process name>` adds one, to check the wait with a stand-in prompt (a developer switch).
+  /// `--intro-prompt-owner=<process name>` adds one, to check the hold with a stand-in prompt (a developer switch).
   static let promptOwners: Set<String> = {
     let extra = ProcessInfo.processInfo.arguments.compactMap { arg -> String? in
       arg.hasPrefix("--intro-prompt-owner=") ? String(arg.dropFirst("--intro-prompt-owner=".count)) : nil
     }
     return Set(["CoreServicesUIAgent", "SecurityAgent"] + extra)
   }()
-  /// How long a prompt may stay up before Dew gives up the intro and simply shows its window (under the prompt).
-  static let promptTimeout: TimeInterval = 30
-  /// After a prompt goes: its fade, and the focus coming to Dew.
-  static let afterPrompt: TimeInterval = 0.45
 
   /// The prompts the sign-in card's intro holds under it when they're up as it starts: those, and macOS's alerts
   /// (permission asks).
@@ -53,26 +47,6 @@ enum IntroStage {
             bounds.width > 40, bounds.height > 40
       else { return nil }
       return (pid, owner)
-    }
-  }
-
-  /// `ready(true)` at once when no prompt is up, else once it's gone (and settled); `ready(false)` if it's still up after
-  /// `promptTimeout`. `ready` runs at once (synchronously) only when nothing is up.
-  static func afterSystemPrompts(_ ready: @escaping @MainActor (Bool) -> Void) {
-    guard promptShowing else { return ready(true) }
-    log.notice("a macOS prompt is up: the intro waits for it")
-    Task { @MainActor in
-      let start = Date()
-      while promptShowing {
-        guard Date().timeIntervalSince(start) < promptTimeout else {
-          log.notice("the macOS prompt is still up: no intro")
-          return ready(false)
-        }
-        try? await Task.sleep(for: .milliseconds(150))
-      }
-      try? await Task.sleep(for: .seconds(afterPrompt))
-      log.notice("the macOS prompt is answered: the intro starts")
-      ready(true)
     }
   }
 

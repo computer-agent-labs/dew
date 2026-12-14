@@ -853,7 +853,7 @@ final class SignInIntroShadow: NSView {
 /// follow through `SignInIntroScope`), and once the glass is gone the card's display link runs on from the same start.
 ///
 /// Once per profile, signed out, never under automation, in a dev copy or in a background launch
-/// (`FirstLaunchIntro.isHeldBack`, `--intro` to play it there); as the glass intro, not with animations off; Reduce Motion fades
+/// (`FirstLaunchIntro.isHeldBack`, `--intro` to play it there); not with the app's animations off; Reduce Motion fades
 /// the card in instead (`--intro-reduce-motion` forces that, to check it). It counts as played only once it has played to
 /// the end and the sign-in card is at rest: quit before then, it plays again at the next launch. Clicks and keys go
 /// nowhere while it plays, and it stays above everything: another app's pop-up (a macOS permission ask, say) waits under
@@ -1049,7 +1049,7 @@ final class SignInIntro: NSObject {
   /// The card hidden from its first frame and raised over the glass, which lines up with it (the window is the card by
   /// now: `MainWindowController` sized and placed it) and plays. False without the glass (no Metal).
   private func begin() -> Bool {
-    guard let glass = GlassIntro(over: window, look: .signIn, level: Self.glassLevel, reveal: {},
+    guard let glass = GlassIntro(over: window, look: .signIn, level: Self.glassLevel,
                                  done: { [weak self] in self?.glassDone() }) else { return false }
     self.glass = glass
     if capture == nil {

@@ -402,7 +402,7 @@ final class FirstLaunchIntroTests: XCTestCase {
   }
 
   func testNotWithTheAppsAnimationsOff() {
-    // As the glass intro (`GlassIntro.canPlay`): the app's Allow Animations off shows the card as it is, no fade either.
+    // The app's Allow Animations off shows the card as it is: no glass, no fade either.
     XCTAssertEqual(FirstLaunchIntro.mode(signedOut: true, firstLaunch: true, automated: false, animationsAllowed: false, reduceMotion: false), .none)
     XCTAssertEqual(FirstLaunchIntro.mode(signedOut: true, firstLaunch: true, automated: false, animationsAllowed: false, reduceMotion: true), .none)
   }

@@ -99,9 +99,8 @@ enum LaunchMarks {
 
   /// The first window's first show: totals before it, then when the show turn's Core Animation commit is done
   /// (`window.firstCommitDone`), the first display refresh after it (`window.firstVsync`) and when macOS first calls it
-  /// visible (`window.occlusionVisible`). Off: nothing. Taken from `showAndRestoreFullScreen`, so with the first launch's
-  /// glass intro they come at its reveal, and a window the intro shows with `orderFront` (`IntroStage.mayActivate` false)
-  /// has none of them; timing runs aren't first launches.
+  /// visible (`window.occlusionVisible`). Off: nothing. Taken from `showAndRestoreFullScreen`; timing runs aren't first
+  /// launches.
   @MainActor static func beforeFirstShow(_ window: NSWindow) {
     guard isOn, !showWatched else { return }
     showWatched = true
