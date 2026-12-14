@@ -8,20 +8,21 @@ import DewCore
 /// Every animation 25 % shorter (`Motion`, 17 Nov 2026). Measured on screen, per display frame, against the same
 /// build with `Motion.factor` at 1 (the unscaled lengths): each move is fitted to the spring or curve it runs on, and
 /// the fitted length at × 0.75 is compared with the one at × 1. Also: the end states are the same at both lengths, and
-/// with "Allow Animations" off (instant) or Reduce Motion on (the unscaled lengths) nothing changes against × 1.
+/// with "Allow Animations" off (instant) nothing changes against × 1. With Reduce Motion on, the sidebar and Focus
+/// crossfade where they show instead of moving (design rule M7), and the command bar's backdrop keeps its unscaled length.
 /// Explicit only: `motion-length` (one spec per area: `motion-length/shell*`, …).
 final class MotionLengthSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("motion-length", explicitOnly: true) { s in
-      s.summary = "Animations at × 0.75 of the unscaled lengths: shell, ⌘T backdrop and toasts; same ends; animations off and Reduce Motion unscaled."
+      s.summary = "Animations at × 0.75 of the unscaled lengths: shell, ⌘K backdrop and toasts; same ends; animations off instant; Reduce Motion crossfades the shell in place."
       let needs: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures, .realEngine]
-      s.test("shell: sidebar, focus mode and ⌘T's backdrop play at × 0.75, to the same ends", timeout: 900, requires: needs) { ctx in
+      s.test("shell: sidebar, focus mode and ⌘K's backdrop play at × 0.75, to the same ends", timeout: 900, requires: needs) { ctx in
         try await MotionLengthChecks.shell(ctx)
       }
       s.test("toast: slides in at × 0.75 with the same bounce", timeout: 300, requires: needs) { ctx in
         try await MotionLengthChecks.toast(ctx)
       }
-      s.test("animations off stays instant and Reduce Motion keeps the unscaled lengths", timeout: 600, requires: needs) { ctx in
+      s.test("animations off stays instant and Reduce Motion crossfades the shell in place", timeout: 600, requires: needs) { ctx in
         try await MotionLengthChecks.offAndReduced(ctx)
       }
     }]
@@ -32,6 +33,15 @@ final class MotionLengthSuites: E2ESuiteProvider {
 enum MotionLengthChecks {
   typealias Track = MotionMeasure.Track
 
+  /// What a move does with Reduce Motion on.
+  enum Reduced {
+    /// Plays at its unscaled length (the command bar's backdrop, a fade already).
+    case unscaled
+    /// Crossfades where it shows, then takes its new place at once: nothing moves through in-between frames (the
+    /// sidebar and Focus, design rule M7).
+    case inPlace
+  }
+
   struct Move {
     var name: String
     /// The designed response (s) of the spring it runs on.
@@ -40,6 +50,7 @@ enum MotionLengthChecks {
     var act: @MainActor () async -> Void
     var reached: @MainActor () -> Bool
     var clearsFocus = true
+    var reduced = Reduced.inPlace
   }
 
   /// What each move measures, with the rig.
@@ -57,10 +68,11 @@ enum MotionLengthChecks {
            reached: { app.focus.focusMode }),
       Move(name: "focus.off", token: MotionMeasure.slowSmoothResponse, sample: sidebarX, act: { rig.press(.focusMode) },
            reached: { !app.focus.focusMode }),
-      Move(name: "cmdT.open", token: MotionMeasure.slowSmoothResponse, sample: backdropAlpha,
-           act: { rig.pressKey(.character("t")!, .command) }, reached: { env.modals.modal?.isLazySearch == true }),
-      Move(name: "cmdT.close", token: MotionMeasure.fastSnapResponse, sample: backdropAlpha, act: { rig.pressKey(.escape) },
-           reached: { env.modals.modal == nil }, clearsFocus: false),
+      // ⌘K over the page: the floating command bar, over its backdrop. ⌘T's search is drawn in its New Page, with none.
+      Move(name: "cmdK.open", token: MotionMeasure.slowSmoothResponse, sample: backdropAlpha,
+           act: { rig.pressKey(.character("k")!, .command) }, reached: { env.floatingLazySearchShown }, reduced: .unscaled),
+      Move(name: "cmdK.close", token: MotionMeasure.fastSnapResponse, sample: backdropAlpha, act: { rig.pressKey(.escape) },
+           reached: { env.modals.modal == nil }, clearsFocus: false, reduced: .unscaled),
     ]
   }
 
@@ -110,11 +122,11 @@ enum MotionLengthChecks {
     timer.onTick = { track.tick($0) }
     timer.start(on: rig.content, capacity: 60 * 60 * 10)
     ctx.onCleanup { timer.stop() }
-    // One ⌘T before measuring: the backdrop's view is made at the first showing, after the first fade's frames would
-    // have been sampled (a first ⌘T measured 1 frame and "ended" at 0).
+    // One ⌘K before measuring: the backdrop's view is made at the first showing, after the first fade's frames would
+    // have been sampled (a first opening measured 1 frame and "ended" at 0).
     rig.w.makeFirstResponder(nil)
-    rig.pressKey(.character("t")!, .command)
-    _ = await ctx.poll(timeout: 3) { rig.env.modals.modal?.isLazySearch == true }
+    rig.pressKey(.character("k")!, .command)
+    _ = await ctx.poll(timeout: 3) { rig.env.floatingLazySearchShown }
     await ctx.sleep(0.6)
     rig.pressKey(.escape)
     _ = await ctx.poll(timeout: 3) { rig.env.modals.modal == nil }
@@ -219,7 +231,7 @@ enum MotionLengthChecks {
     // The unscaled lengths: factor 1, animations on.
     Motion.factor = 1
     let today = await run(moves, rig: rig, track: track, pairs: 2, ctx)
-    // Reduce Motion with the app at × 0.75: the unscaled lengths.
+    // Reduce Motion with the app at × 0.75: the shell crossfades in place, the backdrop at its unscaled length.
     Motion.factor = 0.75
     Motion.reduceMotionOverride = true
     let reduced = await run(moves, rig: rig, track: track, pairs: 2, ctx)
@@ -232,12 +244,19 @@ enum MotionLengthChecks {
     let offToday = await run(moves, rig: rig, track: track, pairs: 1, ctx)
     rig.app.setBoolPreference(.enableAnimations, true)
     for move in moves {
-      if let t = MotionMeasure.median(today[move.name]?.fits ?? []), let r = MotionMeasure.median(reduced[move.name]?.fits ?? []) {
-        ctx.metric("motion.\(move.name).reduce_motion_ratio", r / t, unit: "ratio")
-        ctx.expect(abs(r / t - 1) < 0.1, "\(move.name) with Reduce Motion is the unscaled length",
-                   String(format: "× %.2f (%.0f vs %.0f ms)", r / t, r * 1000, t * 1000))
-      } else {
-        ctx.expect(false, "\(move.name): fitted today and with Reduce Motion")
+      switch move.reduced {
+      case .inPlace:
+        let between = reduced[move.name]?.between ?? []
+        ctx.expect(!between.isEmpty && between.allSatisfy { $0 <= 1 }, "\(move.name) with Reduce Motion crossfades in place, moving through no frames",
+                   "frames in between \(between)")
+      case .unscaled:
+        if let t = MotionMeasure.median(today[move.name]?.fits ?? []), let r = MotionMeasure.median(reduced[move.name]?.fits ?? []) {
+          ctx.metric("motion.\(move.name).reduce_motion_ratio", r / t, unit: "ratio")
+          ctx.expect(abs(r / t - 1) < 0.1, "\(move.name) with Reduce Motion is the unscaled length",
+                     String(format: "× %.2f (%.0f vs %.0f ms)", r / t, r * 1000, t * 1000))
+        } else {
+          ctx.expect(false, "\(move.name): fitted today and with Reduce Motion")
+        }
       }
       // Animations off: what's instant at × 1 is instant at × 0.75, and what animates anyway keeps its × 1 length.
       let offBetween = off[move.name]?.between ?? [], todayBetween = offToday[move.name]?.between ?? []
@@ -271,22 +290,23 @@ extension MotionMeasure {
   static var fastSnapResponse: Double { Animation.fastSnapResponse }
   static var slowSmoothResponse: Double { Animation.slowSmoothResponse }
 
-  /// The ⌘T / ⌘K backdrop's opacity on screen now (the render server's, mid-fade); nil before the layer is made.
+  /// The command bar's backdrop opacity on screen now (the render server's, mid-fade); nil before the layer is made.
   static func backdropOpacity(in w: NSWindow) -> Double? {
     find(ModalLayer.self, in: w.contentView?.superview).map { Double($0.e2eBackdropOpacity) }
   }
 
   /// `view`'s left edge in its window as drawn now. The app sets a view's frame to its end at once and moves its layer on
-  /// the render server (`LayerMotion`, additive), so the frame alone never moves: add each layer's offset on screen
-  /// (presentation against model: position, and a transform's or sublayer transform's translation) up to the window.
+  /// the render server (`LayerMotion`, additive), so the frame alone never moves: add each layer's offset on screen up to
+  /// the window. A position is in the frame already, so only its presentation against its model counts; a transform's
+  /// or sublayer transform's translation is in no frame, so all of it as drawn counts. The sidebar slides out that way:
+  /// its frame stays where it shows and its sublayer transform carries it past the edge.
   static func onScreenMinX(of view: NSView) -> Double {
     var x = Double(view.convert(view.bounds, to: nil).minX)
     var layer = view.layer
     while let l = layer {
-      if let shown = l.presentation() {
-        x += Double(shown.position.x - l.position.x) + Double(shown.transform.m41 - l.transform.m41)
-        if let parent = l.superlayer, let up = parent.presentation() { x += Double(up.sublayerTransform.m41 - parent.sublayerTransform.m41) }
-      }
+      let shown = l.presentation() ?? l
+      x += Double(shown.position.x - l.position.x) + Double(shown.transform.m41)
+      if let parent = l.superlayer { x += Double((parent.presentation() ?? parent).sublayerTransform.m41) }
       layer = l.superlayer
     }
     return x
