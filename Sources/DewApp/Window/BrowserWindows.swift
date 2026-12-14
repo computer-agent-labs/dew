@@ -152,6 +152,7 @@ final class BrowserWindows {
                                                 : services.actions.createUntitledWorkspace(goTo: false))
     // Its bottom bar's first button goes back to the workspace it was opened from.
     let app = openWindow(showing: workspace, frame: cascadedFrame(), opener: active.flatMap { $0.isClosed ? nil : $0 })
+    if isPrivate { app.privateWindowWorkspaceID = workspace.id }
     guard free == nil, app.isActiveWindow else { return app }
     if quick == nil, !isPrivate {
       if presentsSearch { app.startEditingWorkspace(workspace.id, attribute: .title) }

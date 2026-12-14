@@ -797,6 +797,10 @@ extension AppState: CommandContext {
   }
 
   var hasOtherBrowserWindow: Bool { services.windows.open.contains { $0 !== self && !$0.isClosed } }
+  var isPrivateWindowOnItsWorkspace: Bool {
+    guard let id = privateWindowWorkspaceID, let workspace = currentWorkspace else { return false }
+    return workspace.id == id && workspace.isPrivate
+  }
   func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool) {
     guard let tab = findTab(tabID) else { return }
     if poppedOut { effects.openMiniWindows(for: [tab]) } else { effects.returnFromMiniWindow(tab) }

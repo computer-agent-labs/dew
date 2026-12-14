@@ -812,10 +812,16 @@ extension CommandEnvironment: ModalCenterDelegate {
     if isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal {
       panes = [request.modifiers?.contains(.side) == true ? context.secondaryTabID : context.primaryTabID]
     }
-    for tabID in panes.compactMap({ $0 }) {
-      guard let tab = context.tab(tabID), tab.isFreshNewPage else { continue }
-      context.discardNewPage(tabID)
+    let going = panes.compactMap { $0 }.filter { context.tab($0)?.isFreshNewPage == true }
+    // A private window's own workspace this would empty (Esc on the New Page New Private Window opened it with, nothing
+    // else in it): the window closes, its workspace going with it as a window leaving it takes it, rather than the
+    // workspace closing under the window and the window showing another. Not the last window, whose close quits.
+    if context.isPrivateWindowOnItsWorkspace, context.hasOtherBrowserWindow, let workspace = context.currentWorkspace,
+       workspace.closesWhenEmpty, !going.isEmpty, context.tabs(inWorkspace: workspace.id).allSatisfy({ going.contains($0.id) }) {
+      context.closeWindow()
+      return
     }
+    for tabID in going { context.discardNewPage(tabID) }
     if let workspace = context.currentWorkspace, workspace.closesWhenEmpty, context.tabs(inWorkspace: workspace.id).isEmpty {
       context.goToLastAccessedWorkspace()
     } else if let workspace = context.currentWorkspace, workspace.isQuick, context.tabs(inWorkspace: workspace.id).isEmpty {

@@ -319,5 +319,80 @@ extension UISuites {
         ctx.expect(fieldHasKeyboard(), "Classic: the search keeps the keyboard", describeKeyboard())
       }
     }
+
+    // New Private Window (⇧⌘N under Classic) opens on its New Page's own search. ⌘T there stays on it: it used to give
+    // the page up as Esc does, which emptied the private workspace and left the window on another, ordinary one. Esc
+    // closes the window, and its workspace goes with it. With a page loaded in it as well, ⌘T's New Page and its Esc
+    // work as anywhere: back on that page, the window kept.
+    s.test("private window: ⌘T on its New Page stays there and Esc closes the window; with a page in it, Esc goes back to that page",
+           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
+      _ = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let windows = try ctx.unwrap(app.services.windows, "the windows")
+      let savedMode = env.settings.settings.shortcutMappingMode
+      ctx.onCleanup { if env.settings.settings.shortcutMappingMode != savedMode { env.setMappingMode(savedMode) } }
+      if savedMode != .classic { env.setMappingMode(.classic) }
+
+      @MainActor func openPrivateWindow(_ label: String) async throws -> (AppState, NSWindow, Workspace, BrowserTab) {
+        env.run(.newPrivateWindow, keyboardShortcut: true)
+        try await ctx.waitUntil("\(label): a private window on its New Page's own search", timeout: 5) {
+          windows.active !== app && windows.active?.currentWorkspace?.isPrivate == true && env.isEmbeddedNewPageSearch(env.modals.modal)
+        }
+        let priv = try ctx.unwrap(windows.active, "\(label): the private window")
+        let window = try ctx.unwrap(priv.window, "\(label): its window")
+        ctx.onCleanup { if !priv.isClosed { window.close() } }
+        let workspace = try ctx.unwrap(priv.currentWorkspace, "\(label): its workspace")
+        let id = workspace.id
+        ctx.onLateCleanup {
+          if let left = app.library.workspaces.first(where: { $0.id == id }) {
+            app.actions.deleteWorkspace(left, undoable: false, userInitiated: false)
+          }
+        }
+        let page = try ctx.unwrap(workspace.tabs.first, "\(label): its New Page")
+        ctx.expect(workspace.tabs.count == 1 && page.isFreshNewPage && page.isPrimary, "\(label): its only page, the New Page")
+        return (priv, window, workspace, page)
+      }
+
+      try await ctx.step("⌘T on the New Page stays there; Esc closes the window") {
+        let (priv, window, workspace, page) = try await openPrivateWindow("opened")
+        await ctx.sleep(0.4)
+        _ = ctx.capture(window, "private-1-opened")
+        env.run(.newPage, keyboardShortcut: true)
+        await ctx.sleep(0.6)
+        ctx.expect(!priv.isClosed && windows.active === priv, "⌘T: the private window stays in front")
+        ctx.expect(priv.currentWorkspace === workspace, "⌘T: on its private workspace, not another",
+                   priv.currentWorkspace?.isPrivate == false ? "an ordinary workspace" : "")
+        ctx.expect(workspace.tabs.count == 1 && workspace.tabs.first === page && page.isPrimary && page.isFreshNewPage,
+                   "⌘T: on the same New Page, no other made")
+        ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal), "⌘T: its search stays up")
+        _ = ctx.capture(window, "private-2-cmd-t")
+        env.modals.clickOut(keyboardShortcut: true)
+        try await ctx.waitUntil("Esc: the private window closes", timeout: 5) { priv.isClosed }
+        try await ctx.waitUntil("Esc: its private workspace goes with it", timeout: 5) { !app.library.workspaces.contains(workspace) }
+        ctx.expect(!app.isClosed && app.currentWorkspace?.isPrivate == false, "the ordinary window stays on its workspace")
+      }
+
+      try await ctx.step("with a page loaded in it: ⌘T's New Page, ⌘T again stays, Esc back on that page, the window kept") {
+        let (priv, window, workspace, first) = try await openPrivateWindow("with a page")
+        priv.navigate(tabID: first.id, to: try ctx.fixture("/theme/red.html"))
+        try await ctx.waitUntil("its New Page is a page now", timeout: 5) { !first.isFreshNewPage && env.modals.modal == nil }
+        env.run(.newPage, keyboardShortcut: true)
+        try await ctx.waitUntil("⌘T: a New Page with its own search", timeout: 5) {
+          env.isEmbeddedNewPageSearch(env.modals.modal) && workspace.primaryTab?.isFreshNewPage == true
+        }
+        let page = try ctx.unwrap(workspace.primaryTab, "the New Page")
+        env.run(.newPage, keyboardShortcut: true)
+        await ctx.sleep(0.6)
+        ctx.expect(workspace.primaryTab === page && env.isEmbeddedNewPageSearch(env.modals.modal), "⌘T again: still on the New Page")
+        env.modals.clickOut(keyboardShortcut: true)
+        try await ctx.waitUntil("Esc: back on the page loaded before", timeout: 5) {
+          env.modals.modal == nil && workspace.primaryTab === first && !workspace.tabs.contains(page)
+        }
+        ctx.expect(!priv.isClosed && priv.currentWorkspace === workspace, "Esc: the private window stays, on its workspace")
+        window.close()
+        try await ctx.waitUntil("closed", timeout: 5) { priv.isClosed }
+      }
+    }
   }
 }

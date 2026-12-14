@@ -189,6 +189,8 @@ final class AppState {
   /// have buttons there already. Only a change of what this window shows counts, not another window becoming active. A
   /// new window starts with the workspace it was opened from (`startHistory(from:)`). In memory only.
   private(set) var leftWorkspaceIDs: [UUID] = []
+  /// The private workspace New Private Window opened this window on (`isPrivateWindowOnItsWorkspace`). In memory only.
+  var privateWindowWorkspaceID: UUID?
   /// The favorite this window shows in its main pane (the active window's is the library's `activeFavorite`).
   var activeFavorite: BrowserTab?
   /// The browser window the user works in now (the last one made key): commands, the command bar, extension popups

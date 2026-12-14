@@ -671,9 +671,9 @@ public extension CommandEnvironment {
     return id
   }
 
-  /// ⌘T / "New page": close Lazy Search if open; else reuse the workspace's fresh new page or create one, then open
-  /// Lazy Search with `createLastTab`. Closing it gives the unused New Page up as Esc does (else ⌘T a second time
-  /// closes the bar and leaves the blank New Page shown): back on the page ⌘T was pressed on. Not from
+  /// ⌘T / "New page": reuse the workspace's fresh new page or create one, then open Lazy Search with `createLastTab`.
+  /// ⌘T never takes a New Page away: on a New Page already (its own search up, or a New Page's floating bar) it stays
+  /// there, the caret back in its field; Esc is what gives it up. Over any other Lazy Search the bar closes, except from
   /// ⌥⌘N's bar or a mini-window's address bar, which leave the main window alone, as their Esc does.
   func newPageCommand(inSide: Bool) {
     // Still the presentation that opened by itself, a moment ago (not another bar opened since).
@@ -681,21 +681,23 @@ public extension CommandEnvironment {
       $0.modalID == modals.modalID && ProcessInfo.processInfo.systemUptime - $0.at < timing.newPageAfterNamingKeepsOpen
     } ?? false
     openedAfterNaming = nil
-    if !inSide, isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal {
-      // ⌘T on the New Page's own search, main's or the Side Page's: with text or a mode's chip, the caret goes back to
-      // the field with the text selected; empty, the page is given up for the one before it where there is one (the Side
-      // Page's: the split closes, as its Esc does). Not right after a workspace was named.
+    if !inSide, isEmbeddedNewPageSearch(modals.modal) {
+      // ⌘T on the New Page's own search, main's or the Side Page's: the page stays, whatever is in the field (it never
+      // toggles back to the page before, nor empties an incognito workspace, which would leave it), and the caret goes
+      // back to the field with its text selected. Not right after a workspace was named.
       if rightAfterNaming { return }
-      let model = currentLazySearchModel()
-      let side = request.modifiers?.contains(.side) == true
-      if let model, model.hasSomethingInField || !embeddedNewPageCanGoBack(inSide: side) { return model.requestFieldFocus() }
-      modalCenterLazySearchClickOut(keyboardShortcut: true)
-      modals.dismiss()
+      currentLazySearchModel()?.requestFieldFocus()
       return
     }
     if !inSide, case .lazySearch(let request)? = modals.modal {
       // Opened by itself as the new workspace was named: the ⌘T pressed out of habit right behind it doesn't close it.
       if rightAfterNaming { return }
+      // A New Page's floating bar (its own search can't show there): the page stays, as above.
+      if request.createLastTab, !request.opensInMiniWindow, !modals.showingInMiniWindow,
+         context.primaryTabID.flatMap({ context.tab($0) })?.isFreshNewPage == true {
+        currentLazySearchModel()?.requestFieldFocus()
+        return
+      }
       if !request.opensInMiniWindow, !modals.showingInMiniWindow { modalCenterLazySearchClickOut(keyboardShortcut: true) }
       modals.dismiss()
       return

@@ -390,40 +390,41 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(modifiers: .side)))
   }
 
-  func testNewPageAgainGivesTheNewPageUp() {
-    env.run(.newPage, keyboardShortcut: true)
-    XCTAssertTrue(context.log.contains("newPage(side:false)"))
-    XCTAssertEqual(env.modals.modal, newPageBar())
-    // ⌘T again closes Lazy Search and gives the unused New Page up, as Esc does; a third ⌘T makes a new one.
-    let fresh = context.primaryTabID!
-    env.run(.newPage)
-    XCTAssertNil(env.modals.modal)
-    XCTAssertTrue(context.log.contains("closeTab(\(fresh))"))
-    XCTAssertFalse(context.tabs.contains { $0.id == fresh })
-    context.clearLog()
-    env.run(.newPage)
-    XCTAssertTrue(context.log.contains("newPage(side:false)"))
-    XCTAssertEqual(env.modals.modal, newPageBar())
+  /// ⌘T in a private window (New Private Window) on its New Page: stays there, never emptying the workspace into
+  /// another one. Esc closes that window when another is open; an incognito workspace in an ordinary window, or the last
+  /// window, goes back to the workspace before as it did.
+  func testNewPageAndEscInAPrivateWindow() {
+    for (ownWindow, otherWindow, closes) in [(true, true, true), (false, true, false), (true, false, false)] {
+      context = PreviewCommandContext.sample()
+      env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+      context.createWorkspace(title: "Hidden", icon: "x", isPrivate: true, switchTo: true)
+      context.isPrivateWindowOnItsWorkspace = ownWindow
+      context.hasOtherBrowserWindow = otherWindow
+      let (page, _) = openPageSearch()
+      let label = "own window \(ownWindow), other window \(otherWindow)"
+      env.run(.newPage, keyboardShortcut: true)
+      XCTAssertEqual(env.modals.modal, newPageBar(), label)
+      XCTAssertFalse(context.log.contains("goToLastAccessedWorkspace"), label)
+      XCTAssertFalse(context.log.contains("closeTab(\(page))"), label)
+      env.modals.clickOut(keyboardShortcut: true)
+      XCTAssertNil(env.modals.modal, label)
+      // Closing, the window takes its New Page and workspace with it (the app's `BrowserActions.windowDidLeave`).
+      XCTAssertEqual(context.log.contains("closeTab(\(page))"), !closes, label)
+      XCTAssertEqual(context.log.contains("closeWindow"), closes, label)
+      XCTAssertEqual(context.log.contains("goToLastAccessedWorkspace"), !closes, label)
+    }
   }
 
   /// Lazy Search opened by itself as a new workspace was named: the ⌘T pressed out of habit right behind it keeps it
-  /// open; a later ⌘T closes it as usual.
+  /// open, and so does any later one on that New Page.
   func testNewPageRightAfterNamingAWorkspaceKeepsLazySearchOpen() {
     env.newPageAfterNamingWorkspace()
     XCTAssertEqual(env.modals.modal, newPageBar())
     env.run(.newPage)
     XCTAssertEqual(env.modals.modal, newPageBar(), "the habitual ⌘T keeps it open")
     env.run(.newPage)
-    XCTAssertNil(env.modals.modal, "only that first ⌘T")
-    env.timing.newPageAfterNamingKeepsOpen = 0
-    env.newPageAfterNamingWorkspace()
-    env.run(.newPage)
-    XCTAssertNil(env.modals.modal, "past the window, ⌘T closes it")
+    XCTAssertEqual(env.modals.modal, newPageBar(), "a New Page's ⌘T keeps it open")
     env.timing.newPageAfterNamingKeepsOpen = 2
-    // A ⌘T that opened it before the naming's own opening ran: left open.
-    env.run(.newPage)
-    env.newPageAfterNamingWorkspace()
-    XCTAssertEqual(env.modals.modal, newPageBar(), "already open: left open")
     env.modals.dismiss()
     // Opened by itself, closed, another bar opened: ⌘T closes that one.
     env.newPageAfterNamingWorkspace()
@@ -431,6 +432,11 @@ final class CommandRegistryTests: XCTestCase {
     env.presentLazySearch()
     env.run(.newPage)
     XCTAssertNil(env.modals.modal, "another presentation's ⌘T isn't held")
+    // A ⌘T that opened it before the naming's own opening ran: left open.
+    env.run(.newPage)
+    env.newPageAfterNamingWorkspace()
+    XCTAssertEqual(env.modals.modal, newPageBar(), "already open: left open")
+    env.modals.dismiss()
     // Something else opened meanwhile stays in front.
     env.modals.present(.accountPreferences(.shortcuts))
     env.newPageAfterNamingWorkspace()
@@ -702,8 +708,9 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal))
   }
 
-  /// ⌘T on it: with text, the caret goes back to the field with the text selected; empty, the page is given up.
-  func testNewPageOnTheNewPagesOwnSearchSelectsItsTextOrGivesThePageUp() {
+  /// ⌘T on it: the caret goes back to the field with its text selected, and the page stays, empty or not (no toggle
+  /// back to the page before: Esc is what gives it up).
+  func testNewPageOnTheNewPagesOwnSearchKeepsThePage() {
     let (page, model) = openPageSearch()
     model.searchText = "git"
     env.run(.newPage, keyboardShortcut: true)
@@ -711,9 +718,16 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertNotNil(env.modals.modal)
     XCTAssertFalse(context.log.contains("closeTab(\(page))"))
     model.searchText = ""
+    context.clearLog()
     env.run(.newPage, keyboardShortcut: true)
+    XCTAssertEqual(env.modals.modal, newPageBar(), "empty: the New Page's search stays")
+    XCTAssertEqual(model.fieldFocusRequests, 2)
+    XCTAssertEqual(context.primaryTabID, page)
+    XCTAssertFalse(context.log.contains("closeTab(\(page))"))
+    XCTAssertFalse(context.log.contains("newPage(side:false)"), "nor is another made")
+    env.modals.clickOut(keyboardShortcut: true)
     XCTAssertNil(env.modals.modal)
-    XCTAssertTrue(context.log.contains("closeTab(\(page))"))
+    XCTAssertTrue(context.log.contains("closeTab(\(page))"), "Esc still gives it up")
   }
 
   /// Lazy Search's keys over a New Page, here one Work has other pages beside. Modern: they are its own search's, never a

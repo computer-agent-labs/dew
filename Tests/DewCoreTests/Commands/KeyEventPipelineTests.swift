@@ -2171,9 +2171,8 @@ final class KeyEventPipelineTests: XCTestCase {
       context.workspaceSwitchLanding = .lastVisited
       env.currentLazySearchModel = { nil }
       XCTAssertEqual(press("t", .command, field).down, .consume, "\(mode): ⌘T")
-      XCTAssertNil(env.modals.modal, "\(mode): empty, the New Page given up for the page before it")
-      XCTAssertTrue(context.log.contains("closeTab(\(page))"), "\(mode)")
-      env.run(.newPage, keyboardShortcut: true)
+      XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(mode): empty, ⌘T keeps the New Page and its search")
+      XCTAssertFalse(context.log.contains("closeTab(\(page))"), "\(mode)")
       let next = context.primaryTabID!
       context.clearLog()
       XCTAssertEqual(press("w", .command, field).down, .consume, "\(mode): ⌘W")

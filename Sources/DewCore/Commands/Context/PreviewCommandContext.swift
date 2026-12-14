@@ -425,6 +425,7 @@ public final class PreviewCommandContext: CommandContext {
   public func openNewPrivateWindow() { record("openNewPrivateWindow") }
   public func closeWindow() { record("closeWindow") }
   public var hasOtherBrowserWindow = false
+  public var isPrivateWindowOnItsWorkspace = false
   public func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].isPoppedOut = poppedOut }
     record("setPoppedOut(\(tabID),\(poppedOut))")

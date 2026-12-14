@@ -227,6 +227,9 @@ public protocol CommandContext: AnyObject {
   func closeWindow()
   /// Another browser window than this one is open (mini-windows and panels aren't browser windows).
   var hasOtherBrowserWindow: Bool { get }
+  /// This window was opened as a private window (New Private Window) and still shows the private workspace it was
+  /// opened on.
+  var isPrivateWindowOnItsWorkspace: Bool { get }
   /// Pop a tab out into / back from a mini-window.
   func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool)
   /// M in a mini-window: its header's workspace list ("Keep in <workspace>" ⌄), for a link from another app.
@@ -630,6 +633,7 @@ public extension CommandContext {
   func showToastSoon(_ toast: ToastRequest) { showToast(toast) }
   func openNewPrivateWindow() {}
   var hasOtherBrowserWindow: Bool { false }
+  var isPrivateWindowOnItsWorkspace: Bool { false }
 }
 
 /// The Custom theme (`ColorSchemeSetting.custom`) and its picker. The app keeps the theme in its preferences and shows the
