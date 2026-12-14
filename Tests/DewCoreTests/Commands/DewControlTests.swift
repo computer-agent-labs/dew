@@ -117,6 +117,12 @@ final class DewControlTests: XCTestCase {
       guard case .unavailable = $0 as? DewSettingError else { return XCTFail("\($0)") }
     }
     XCTAssertEqual(context.boolPreferences[.enableAutoHideTopbar], false)
+    // Stoplight island applies only with the address in a right sidebar.
+    for (placement, inSidebar, hidden) in [(SidebarPlacement.right, true, false), (.right, false, true), (.left, true, true)] {
+      context.sidebarPlacement = placement
+      context.boolPreferences[.addressBarInSidebar] = inSidebar
+      XCTAssertEqual(DewSettings.isHidden("stoplight-island", env: env), hidden, "\(placement) in sidebar: \(inSidebar)")
+    }
     context.sidebarPlacement = .left
     XCTAssertEqual(try DewSettings.set("quit-protection", to: "off", env: env), "false")
     XCTAssertTrue(env.settings.settings.blockAccidentalQuitProtection)

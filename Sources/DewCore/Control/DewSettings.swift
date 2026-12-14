@@ -766,7 +766,8 @@ public enum DewSettings {
   /// A switch this account doesn't have: Classic sidebar without its flag (`CommandContext.showsClassicSidebar`), and
   /// Sign-in prompts on an engine without FedCM (`CommandContext.showsSignInPrompts`), and Nightly updates in a copy
   /// without a beta feed (`CommandContext.nightlyUpdatesDefaults`); or one that doesn't apply now: Always show top bar
-  /// with the sidebar at the top (`SidebarPlacement.topBarHidesWithSidebar`, its value kept for the other placements).
+  /// with the sidebar at the top (`SidebarPlacement.topBarHidesWithSidebar`, its value kept for the other placements),
+  /// and Stoplight island unless the address is in a right sidebar (`CommandContext.offersStoplightIsland`).
   /// Not in Settings or Lazy Search, `dew settings set` refuses it, and so does Dew Agent before any card.
   public static func isHidden(_ key: String, env: CommandEnvironment) -> Bool {
     (key == "classic-sidebar" && !env.context.showsClassicSidebar) || (key == "developer-mode" && !env.context.showsDeveloperMode)
@@ -774,6 +775,7 @@ public enum DewSettings {
       || (key == "nightly-updates" && env.context.nightlyUpdatesDefaults == nil)
       || ((key == "always-show-top-bar" || key == "url-in-title-bar") && env.context.sidebarAddressSelected)
       || (key == "always-show-top-bar" && env.context.sidebarPlacement.topBarHidesWithSidebar)
+      || (key == "stoplight-island" && !env.context.offersStoplightIsland)
   }
 
   static func refuseInIncognito(_ key: String, _ env: CommandEnvironment) throws {

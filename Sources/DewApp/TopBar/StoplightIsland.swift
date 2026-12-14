@@ -1,14 +1,16 @@
 import AppKit
 import DewCore
 
-/// A dark glass squircle floating just below the top edge. The bar stays laid out even when
-/// its segments are hidden, so revealing the tab never changes the page's frame.
+/// A black notch hanging from the window's top edge, like a MacBook's: its sides flare into the edge on concave
+/// curves and its bottom corners are continuous. The bar stays laid out even when its segments are hidden, so
+/// revealing it never changes the page's frame.
 @MainActor
 final class StoplightIsland: NSView {
   private let app: AppState
   private let lights: TrafficLights
   private let openFrame: CGRect
-  private let emboss = Emboss()
+  private let surface = CAShapeLayer()
+  private let dropShadow = CAShapeLayer()
   private let fade = OpacityTransition()
   private var pending: Task<Void, Never>?
   private var observation: StateObservation?
@@ -18,32 +20,31 @@ final class StoplightIsland: NSView {
     self.lights = lights
     let size = lights.intrinsicContentSize
     let padding = Metrics.appMargin
-    let height = size.height + 2 * padding
     let center = (Metrics.topBarHeight + Metrics.appMargin) / 2 - Metrics.topBarRowLift
-    // Keep the lights at their normal window coordinates, with equal padding on every side.
-    openFrame = CGRect(x: TopBar.stoplightsInset - padding, y: center - height / 2,
-                       width: size.width + 2 * padding, height: height)
+    let lightsTop = center - size.height / 2
+    // From the top edge down to the lights' padding below them, plus a flare on each side.
+    let flare = Self.flare
+    openFrame = CGRect(x: TopBar.stoplightsInset - padding - flare, y: 0,
+                       width: size.width + 2 * (padding + flare), height: lightsTop + size.height + padding)
     super.init(frame: openFrame)
     wantsLayer = true
     isHidden = true
-    // The squircle follows Dew's small-card radius while the black surface echoes the iPhone Dynamic Island.
-    let glass = GlassView()
-    glass.frame = bounds
-    glass.cornerRadius = Metrics.tabRowCornerRadius
-    // Design exception C4, G13: keep the cutout black in every theme, with live frost underneath (2026-12-13).
+    // Design exception C4, G13, G2: a solid black notch in every theme, attached to the edge, so no glass levels, no rim
+    // light and only a drop shadow under it (2026-12-14).
     // Let the lights inherit the same dark backdrop so their rims stay bright in a light window.
     appearance = NSAppearance(named: .darkAqua)
-    let fill = GlassFillView()
-    fill.wantsLayer = true
-    fill.layer?.backgroundColor = NSColor.black.withAlphaComponent(InkGlass.glassFillOpacity).cgColor
-    glass.contentView = fill
-    layer?.addSublayer(emboss.shadow)
-    addSubview(glass)
-    emboss.light.zPosition = 1
-    layer?.addSublayer(emboss.light)
+    for l in [dropShadow, surface] { l.actions = ["path": NSNull(), "shadowPath": NSNull(), "bounds": NSNull(), "position": NSNull()] }
+    surface.fillColor = NSColor.black.cgColor
+    dropShadow.fillColor = nil
+    dropShadow.shadowColor = NSColor.black.cgColor
+    dropShadow.shadowOpacity = 0.45
+    dropShadow.shadowRadius = 1.5
+    dropShadow.shadowOffset = .zero
+    layer?.addSublayer(dropShadow)
+    layer?.addSublayer(surface)
     lights.zoomActive = false
     lights.isHidden = false
-    lights.frame = CGRect(origin: CGPoint(x: padding, y: padding), size: size)
+    lights.frame = CGRect(origin: CGPoint(x: padding + flare, y: lightsTop), size: size)
     addSubview(lights)
     observation = StateObservation(value: { [weak self] in self?.canReveal == true }, onChange: { [weak self] allowed, _ in
       if !allowed { self?.dismiss() }
@@ -59,13 +60,36 @@ final class StoplightIsland: NSView {
   override var mouseDownCanMoveWindow: Bool { false }
   override func layout() {
     super.layout()
-    emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: true, isOn: true)
+    let path = Self.notch(in: bounds)
+    surface.frame = bounds
+    surface.path = path
+    dropShadow.frame = bounds
+    // Only under it: the shape moved down, so nothing shows along the top edge it hangs from.
+    var down = CGAffineTransform(translationX: 0, y: 1.25)
+    dropShadow.shadowPath = path.copy(using: &down)
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard isOpen else { return nil }
-    let shape = Shapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
-    return shape.contains(convert(point, from: superview)) ? super.hitTest(point) : nil
+    return Self.notch(in: bounds).contains(convert(point, from: superview)) ? super.hitTest(point) : nil
+  }
+
+  /// How far each side curves out into the top edge.
+  static let flare = Metrics.appMargin
+
+  /// The notch in `rect` (flipped, y down): a body `flare` in from each side with continuous bottom corners at the small
+  /// card radius, its top corners cut off at the edge, and a concave quarter curve on each side joining it to the edge.
+  static func notch(in rect: CGRect) -> CGPath {
+    let radius = Metrics.tabRowCornerRadius
+    let body = Shapes.continuous(CGRect(x: rect.minX + flare, y: rect.minY - radius,
+                                        width: rect.width - 2 * flare, height: rect.height + radius), radius: radius)
+      .intersection(CGPath(rect: rect, transform: nil))
+    let band = CGPath(rect: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: flare), transform: nil)
+    let curves = CGMutablePath()
+    for x in [rect.minX, rect.maxX] {
+      curves.addEllipse(in: CGRect(x: x - flare, y: rect.minY, width: 2 * flare, height: 2 * flare))
+    }
+    return body.union(band.subtracting(curves))
   }
 
   override func accessibilityChildren() -> [Any]? { isOpen ? super.accessibilityChildren() : [] }
@@ -110,6 +134,7 @@ final class StoplightIsland: NSView {
   private func show(_ on: Bool) {
     guard on != isOpen else { return }
     let motion = AnimationPolicy.app(Motion.reduceMotion ? .easeInOut(duration: 0.15) : .fastSnap)
+    // Up behind the top edge, shadow and all.
     let closed = openFrame.offsetBy(dx: 0, dy: -openFrame.maxY - EmbossMetrics.shadowReach)
     if isHidden { LayerMotion.set(self, frame: Motion.reduceMotion ? openFrame : closed, animation: nil) }
     lights.zoomActive = on

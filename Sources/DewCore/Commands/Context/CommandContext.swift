@@ -576,6 +576,8 @@ public extension CommandContext {
   var sidebarAddressSelected: Bool {
     !sidebarPlacement.isHorizontal && boolPreference(.addressBarInSidebar)
   }
+  /// Stoplight island only applies with the address in a right sidebar; elsewhere its switch is hidden, its value kept.
+  var offersStoplightIsland: Bool { sidebarPlacement == .right && sidebarAddressSelected }
 
   func goToWorkspace(_ workspaceID: UUID, opensNewPage: Bool) { goToWorkspace(workspaceID) }
   func goToNextWorkspace(opensNewPage: Bool) { goToNextWorkspace() }
