@@ -565,8 +565,10 @@ extension UISuites {
       ctx.expect(frame("strip.draggedPill") == nil && !StripFeedbackProbe.closedHand, "the carried pill is gone and the pointer is its own")
     }
 
+    // In front: the main window's title takes no first click, so in a window that isn't key a press on it only makes the
+    // window key and carries nothing (as the page address specs, which drag the title too).
     s.test("sidebar at the top, title landing: a page's title dropped on a closed folder's pill goes into its icon, which lands it",
-           timeout: 90, requires: req) { ctx in
+           timeout: 90, requires: req.union([.foreground])) { ctx in
       let t = try await self.topStrip(ctx, tree: ["a", "b", "c"].map { ($0, []) }, folder: ["c"])
       let (app, w, folder) = (t.app, t.w, t.folder)
       let a = try t.page("a")
@@ -733,8 +735,10 @@ extension UISuites {
       ctx.expectEqual(try await releaseOverNothing(), 0, "none with animations off: no landing can play")
     }
 
+    // In front: the main window's title takes no first click, so in a window that isn't key a press on it only makes the
+    // window key and carries nothing (as the page address specs, which drag the title too).
     s.test("sidebar at the top, landings of both kinds: a pill dropped while a title's preview is on its way lands that one at once, and the title's landing later lets go of nothing of the pill's, in the same folder or another",
-           timeout: 180, requires: req) { ctx in
+           timeout: 180, requires: req.union([.foreground])) { ctx in
       let t = try await self.topStrip(ctx, tree: ["a", "b", "c", "d", "e", "f"].map { ($0, []) }, folder: ["e"])
       let (app, w, workspace, folder) = (t.app, t.w, t.workspace, t.folder)
       let (a, b, c, d) = (try t.page("a"), try t.page("b"), try t.page("c"), try t.page("d"))

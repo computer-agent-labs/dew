@@ -1011,10 +1011,84 @@ extension UISuites {
       try await ctx.waitUntil("D58: c unfavorited onto strip from rail", timeout: 3) { !c.isFavorite && c.workspace === ws }
     }
 
-    // D69–D72, D75, D77–D78: near-strip pane & Attach-to cards, last-Side closure, pair replacement + undo,
+    // D75: the page's title dragged into strip targets. In front: the main window's title takes no first click, so in a
+    // window that isn't key a press on it only makes the window key and carries nothing (as the page address specs,
+    // which drag the title too).
+    s.test("sidebar at the top: title drag onto strip pins on the pin cell, files into a folder's pill, and opens no mini-window outside the window",
+           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let t = try await self.topStrip(ctx, tree: [("a", []), ("b", []), ("f", [])], folder: ["f"])
+      let (app, w, ws, folder) = (t.app, t.w, t.workspace, t.folder)
+      let wasRow = app.preferences.enableWorkspaceRow
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let a = try t.page("a")
+      ctx.onCleanup {
+        if a.liveState.miniWindowID != nil { app.effects.returnFromMiniWindow(a) }
+        if a.pinned { app.actions.togglePin(a, notify: false) }
+        app.rightPanel.showHover = false
+        app.rightPanel.showing = false
+        app.preferences.enableWorkspaceRow = wasRow
+        app.workspaceRowSettingChanged()
+      }
+      app.preferences.enableWorkspaceRow = true
+      app.workspaceRowSettingChanged()
+      app.actions.goToTab(a)
+      try await ctx.waitUntil("a is shown in Main", timeout: 3) { ws.primaryTab === a }
+      if app.rightPanel.showing { app.rightPanel.showing = false }
+      await ctx.sleep(0.5)
+      @MainActor func pill(_ id: UUID) -> NSRect? { E2EViewFrames.frame("strip.pill.\(id.uuidString)", in: w) }
+      @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
+      let height = content.bounds.height
+
+      // D75: drag page title from TitlePill onto top strip (pin cell, folder pill) and outside window (canceled).
+      let titleFrame = try ctx.unwrap(frame("topbar.title.\(a.id.uuidString)"), "a's title")
+      let titleToPin = await E2EDragGesture.begin(at: NSPoint(x: titleFrame.midX, y: titleFrame.midY), in: w)
+      await titleToPin.move(to: NSPoint(x: titleFrame.midX + 10, y: titleFrame.midY), duration: 0.1)
+      try await ctx.waitUntil("D75: title drag started and strip shows pin cell", timeout: 3) {
+        app.sidebar.addressDragTabID == a.id && frame("strip.pin.cell") != nil
+      }
+      let pinCell = try ctx.unwrap(frame("strip.pin.cell"), "strip pin cell")
+      await titleToPin.move(to: NSPoint(x: pinCell.midX, y: pinCell.midY), duration: 0.35)
+      try await ctx.waitUntil("D75: strip pin cell lights for title drag", timeout: 3) {
+        app.dragController.strip?.row.drag.overPin == true
+      }
+      await titleToPin.release()
+      try await ctx.waitUntil("D75: title drop pinned a", timeout: 3) { a.pinned && !app.sidebar.isDragging }
+      app.actions.togglePin(a, notify: false)
+      await ctx.sleep(0.35)
+
+      let titleFrame2 = try ctx.unwrap(frame("topbar.title.\(a.id.uuidString)"), "a's title for folder")
+      let titleToFolder = await E2EDragGesture.begin(at: NSPoint(x: titleFrame2.midX, y: titleFrame2.midY), in: w)
+      await titleToFolder.move(to: NSPoint(x: titleFrame2.midX + 10, y: titleFrame2.midY), duration: 0.1)
+      try await ctx.waitUntil("D75: title drag started for folder", timeout: 3) { app.sidebar.addressDragTabID == a.id }
+      await ctx.sleep(0.3)
+      let folderPill = try ctx.unwrap(pill(folder.id), "folder pill")
+      await titleToFolder.move(to: NSPoint(x: folderPill.midX, y: folderPill.midY), duration: 0.3)
+      await ctx.sleep(0.15)
+      let folderNow = try ctx.unwrap(pill(folder.id), "folder pill after slot")
+      await titleToFolder.move(to: NSPoint(x: folderNow.midX, y: folderNow.midY), duration: 0.2)
+      try await ctx.waitUntil("D75: folder pill targets dragged title", timeout: 3) {
+        app.dragController.strip?.row.drag.target == .folder(folder)
+      }
+      await titleToFolder.release()
+      try await ctx.waitUntil("D75: title drop filed a into folder", timeout: 3) { a.folderID == folder.id }
+      app.actions.takeOutOfFolder([a])
+      app.actions.goToTab(a)
+      await ctx.sleep(0.35)
+
+      // Title dragged outside the window cancels with no mini-window (D73/D75).
+      let titleFrame3 = try ctx.unwrap(frame("topbar.title.\(a.id.uuidString)"), "a's title for outside")
+      let titleOutside = await E2EDragGesture.begin(at: NSPoint(x: titleFrame3.midX, y: titleFrame3.midY), in: w)
+      await titleOutside.move(to: NSPoint(x: titleFrame3.midX + 10, y: titleFrame3.midY), duration: 0.1)
+      await titleOutside.move(to: NSPoint(x: titleFrame3.midX, y: height + 30), duration: 0.3)
+      await titleOutside.release()
+      await ctx.sleep(0.25)
+      ctx.expect(a.liveState.miniWindowID == nil, "D73/D75: title dragged outside opens no mini-window")
+    }
+
+    // D69–D72, D77–D78: near-strip pane & Attach-to cards, last-Side closure, pair replacement + undo,
     // window-edge tear-out (top/right/bottom + 4-root confirmation + canceled non-page exterior drops),
-    // title/address drag into strip targets, and native URL/file drops (including Agents and outside-list rejection).
-    s.test("sidebar at the top and bottom: pane cards, attach-to, window-edge tear-out, title drag onto strip, and native URL drops",
+    // and native URL/file drops (including Agents and outside-list rejection). The title's drags are D75's, above.
+    s.test("sidebar at the top and bottom: pane cards, attach-to, window-edge tear-out, and native URL drops",
            timeout: 180, requires: [.shellDriver, .fixtures]) { ctx in
       let t = try await self.topStrip(ctx, tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", []), ("f", [])], folder: ["f"])
       let (app, w, ws, folder) = (t.app, t.w, t.workspace, t.folder)
@@ -1117,51 +1191,6 @@ extension UISuites {
       }
       app.actions.goToTab(a)
       await ctx.sleep(0.4)
-
-      // 3. D75: drag page title from TitlePill onto top strip (pin cell, folder pill) and outside window (canceled).
-      let titleFrame = try ctx.unwrap(frame("topbar.title.\(a.id.uuidString)"), "a's title")
-      let titleToPin = await E2EDragGesture.begin(at: NSPoint(x: titleFrame.midX, y: titleFrame.midY), in: w)
-      await titleToPin.move(to: NSPoint(x: titleFrame.midX + 10, y: titleFrame.midY), duration: 0.1)
-      try await ctx.waitUntil("D75: title drag started and strip shows pin cell", timeout: 3) {
-        app.sidebar.addressDragTabID == a.id && frame("strip.pin.cell") != nil
-      }
-      let pinCell = try ctx.unwrap(frame("strip.pin.cell"), "strip pin cell")
-      await titleToPin.move(to: NSPoint(x: pinCell.midX, y: pinCell.midY), duration: 0.35)
-      try await ctx.waitUntil("D75: strip pin cell lights for title drag", timeout: 3) {
-        app.dragController.strip?.row.drag.overPin == true
-      }
-      await titleToPin.release()
-      try await ctx.waitUntil("D75: title drop pinned a", timeout: 3) { a.pinned && !app.sidebar.isDragging }
-      app.actions.togglePin(a, notify: false)
-      await ctx.sleep(0.35)
-
-      let titleFrame2 = try ctx.unwrap(frame("topbar.title.\(a.id.uuidString)"), "a's title for folder")
-      let titleToFolder = await E2EDragGesture.begin(at: NSPoint(x: titleFrame2.midX, y: titleFrame2.midY), in: w)
-      await titleToFolder.move(to: NSPoint(x: titleFrame2.midX + 10, y: titleFrame2.midY), duration: 0.1)
-      try await ctx.waitUntil("D75: title drag started for folder", timeout: 3) { app.sidebar.addressDragTabID == a.id }
-      await ctx.sleep(0.3)
-      let folderPill = try ctx.unwrap(pill(folder.id), "folder pill")
-      await titleToFolder.move(to: NSPoint(x: folderPill.midX, y: folderPill.midY), duration: 0.3)
-      await ctx.sleep(0.15)
-      let folderNow = try ctx.unwrap(pill(folder.id), "folder pill after slot")
-      await titleToFolder.move(to: NSPoint(x: folderNow.midX, y: folderNow.midY), duration: 0.2)
-      try await ctx.waitUntil("D75: folder pill targets dragged title", timeout: 3) {
-        app.dragController.strip?.row.drag.target == .folder(folder)
-      }
-      await titleToFolder.release()
-      try await ctx.waitUntil("D75: title drop filed a into folder", timeout: 3) { a.folderID == folder.id }
-      app.actions.takeOutOfFolder([a])
-      app.actions.goToTab(a)
-      await ctx.sleep(0.35)
-
-      // Title dragged outside the window cancels with no mini-window (D73/D75).
-      let titleFrame3 = try ctx.unwrap(frame("topbar.title.\(a.id.uuidString)"), "a's title for outside")
-      let titleOutside = await E2EDragGesture.begin(at: NSPoint(x: titleFrame3.midX, y: titleFrame3.midY), in: w)
-      await titleOutside.move(to: NSPoint(x: titleFrame3.midX + 10, y: titleFrame3.midY), duration: 0.1)
-      await titleOutside.move(to: NSPoint(x: titleFrame3.midX, y: height + 30), duration: 0.3)
-      await titleOutside.release()
-      await ctx.sleep(0.25)
-      ctx.expect(a.liveState.miniWindowID == nil, "D73/D75: title dragged outside opens no mini-window")
 
       // 4. D72 & D73: direct window-edge tear-out (top edge, right edge, bottom edge at bottom strip, 4-root confirmation,
       // and folder/favorite exterior cancel).
