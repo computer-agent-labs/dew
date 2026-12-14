@@ -137,6 +137,29 @@ enum SetupGrowth {
         setup.model.go(to: .welcome)
         _ = try await ctx.visibleControl("setup.welcomeTitle", in: w, "Welcome")
       }
+      // The part of the screen the window grows into. In front with screen capture: a screen recording of it (this app's
+      // windows only) at the display's rate, since a window capture can pair the window's new content with its old frame
+      // mid-resize, a jump the screen never shows. In front without it: window captures of that part, up to 60 a second,
+      // of the window and whatever is above it, other apps' windows included. In background mode: window captures of the
+      // window alone over that part (`part:`), up to 60 a second. Started before the wait below, so the recording's own
+      // start (ScreenCaptureKit's list and stream, a fraction of a second in) is over before the press. The filmed trial
+      // stays in the results: it's the cold one, unlike the rest, so leaving it out would move a filmed run's numbers more
+      // than the film does. Compare timings from runs without films.
+      let shown = w.frame
+      let film = n == 0 && E2EVideoRecorder.isRequested
+        ? E2EWindowFilm(window: w, directory: ctx.artifactDirectory.appendingPathComponent("growth-video-\(path.name)"),
+                        fps: 60, seconds: 12, part: NSRect(x: browserFrame.minX - shown.minX, y: browserFrame.minY - shown.minY,
+                                                           width: browserFrame.width, height: browserFrame.height),
+                        region: browserFrame)
+        : nil
+      if n == 0, E2EVideoRecorder.isRequested, film == nil { ctx.log("FILM growth-\(path.name): no video: window capture unavailable") }
+      if let film {
+        // A trial that fails before the growth's end still leaves a film that plays (its list and marks); after the
+        // trial's own `finish` this one does nothing.
+        ctx.onCleanup { [name = path.name] in
+          if let frames = try? await film.finish(), frames > 0 { ctx.log("FILM growth-\(name): \(frames) frames, finished as the test ended") }
+        }
+      }
       // Welcome's own entrance, and what the import left running, given the time a person takes to read the page.
       await ctx.sleep(2)
       let card = w.frame
@@ -148,10 +171,6 @@ enum SetupGrowth {
         if panelAt == nil, app.rightPanel.showing { panelAt = $0 }
       }
       timer.start(on: content, capacity: 600)
-      let film = n == 0 && E2EVideoRecorder.isRequested
-        ? E2EVideoRecorder(window: w, rect: NSRect(x: browserFrame.minX - card.minX, y: browserFrame.minY - card.minY,
-                                                   width: browserFrame.width, height: browserFrame.height), fps: 60, seconds: 5)
-        : nil
       var sampler: Process?
       let samplePath = ctx.artifactDirectory.appendingPathComponent("growth-sample-\(path.name).txt")
       if samples {
@@ -170,11 +189,13 @@ enum SetupGrowth {
       let c0 = ShellPerf.Counters.now()
       let cpu0 = ShellPerfResources.threadCPUms()
       let ticks0 = ShellPerfResources.cpuTicks()
+      film?.mark("Let's go pressed")
       let press = CACurrentMediaTime()
       setup.model.complete()
       let pressReturned = CACurrentMediaTime()
       try await ctx.waitUntil("the window back at the browser's frame", timeout: 10, poll: 0.01) { w.frame == browserFrame }
       let reached = CACurrentMediaTime()
+      film?.mark("the window at the browser's frame")
       await ctx.sleep(0.15)
       let end = CACurrentMediaTime()
       var t = Trial()
@@ -211,7 +232,7 @@ enum SetupGrowth {
       if let film {
         // What follows the growth too (the pages setup opens after it, the sidebar following them).
         await ctx.sleep(1.5)
-        let frames = try await film.finish(to: ctx.artifactDirectory.appendingPathComponent("growth-video-\(path.name)"))
+        let frames = try await film.finish()
         ctx.log("FILM growth-\(path.name): \(frames) frames")
       }
       if case .freshWithPage = path {
