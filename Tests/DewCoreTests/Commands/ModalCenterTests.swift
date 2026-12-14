@@ -296,6 +296,20 @@ final class ModalCenterTests: XCTestCase {
     env.modals.clickOut(keyboardShortcut: false)
     XCTAssertTrue(context.log.contains(back), "a click outside: back to the mini-window")
 
+    // Left the browser window (another app or window) and came back: the way back is forgotten, Esc or a click outside
+    // only closes it.
+    fromMini(.accountPreferences(nil))
+    env.modals.forgetMiniWindowReturn()
+    XCTAssertNotNil(env.modals.modal, "leaving the window leaves the modal up")
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal)
+    XCTAssertFalse(context.log.contains(back), "Esc after leaving the browser window: it keeps the keyboard")
+    fromMini(.accountPreferences(nil))
+    env.modals.forgetMiniWindowReturn()
+    env.modals.clickOut(keyboardShortcut: false)
+    XCTAssertNil(env.modals.modal)
+    XCTAssertFalse(context.log.contains(back), "a click outside after leaving the browser window: it keeps the keyboard")
+
     fromMini(.accountPreferences(nil))
     env.modals.dismissCancelled()
     XCTAssertTrue(context.log.contains(back), "Settings' close button: back to the mini-window")

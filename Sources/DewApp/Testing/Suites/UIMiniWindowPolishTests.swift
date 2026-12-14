@@ -309,6 +309,58 @@ extension UISuites {
       try await ctx.waitUntil("Esc closes Settings", timeout: 3) { system.env.modals.modal == nil }
       try await ctx.waitUntil("Esc: the mini-window has the keyboard again", timeout: 3) { mini.isKeyWindow }
 
+      // ⌘, again, then away to the mini-window and back: the way back is forgotten, Esc only closes Settings.
+      system.env.run(.accountPreferences, keyboardShortcut: true)
+      try await ctx.waitUntil("⌘, again: the browser window has the keyboard", timeout: 3) {
+        if case .accountPreferences? = system.env.modals.modal { return w.isKeyWindow }
+        return false
+      }
+      try await miniKey()
+      w.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("back in the browser window, Settings still up", timeout: 3) {
+        if case .accountPreferences? = system.env.modals.modal { return w.isKeyWindow }
+        return false
+      }
+      ctx.expect(system.env.modals.presentedFromMiniWindowTabID == nil, "leaving the browser window forgot the way back")
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("Esc closes Settings", timeout: 3) { system.env.modals.modal == nil }
+      await ctx.sleep(0.4)
+      ctx.expect(w.isKeyWindow && !mini.isKeyWindow, "Esc after leaving and coming back: the browser window keeps the keyboard")
+      ctx.expect((NSApp.orderedWindows.firstIndex(of: w) ?? .max) < (NSApp.orderedWindows.firstIndex(of: mini) ?? .max),
+                 "Esc after leaving and coming back: the browser window stays in front of the mini-window")
+      try await miniKey()
+
+      // ⌘, again, then a Dew popover over Settings opened and closed (as a Settings list's menu or the password
+      // generator: its panel takes the keyboard and gives it back). That isn't leaving the window: Esc still goes back.
+      system.env.run(.accountPreferences, keyboardShortcut: true)
+      try await ctx.waitUntil("⌘, a third time: the browser window has the keyboard", timeout: 3) {
+        if case .accountPreferences? = system.env.modals.modal { return w.isKeyWindow && CommandModalLayer.showsContent(system.env.modals) }
+        return false
+      }
+      await ctx.sleep(0.4)
+      @MainActor func settingsView(in view: NSView) -> NSView? {
+        if view.accessibilityIdentifier() == "preferences" { return view }
+        return view.subviews.lazy.compactMap(settingsView(in:)).first
+      }
+      let content = try ctx.unwrap(w.contentView, "content")
+      let anchor = try ctx.unwrap(settingsView(in: content), "Settings")
+      let popover = DewPopover()
+      popover.behavior = .transient
+      let inside = NSViewController()
+      inside.view = NSView(frame: NSRect(x: 0, y: 0, width: 160, height: 80))
+      popover.contentViewController = inside
+      popover.contentSize = inside.view.frame.size
+      popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+      try await ctx.waitUntil("the popover over Settings has the keyboard", timeout: 3) { NSApp.keyWindow?.parent === w }
+      await ctx.sleep(0.3)
+      popover.close()
+      try await ctx.waitUntil("closed: the browser window has the keyboard again", timeout: 3) { w.isKeyWindow }
+      await ctx.sleep(0.3)
+      ctx.expect(system.env.modals.presentedFromMiniWindowTabID != nil, "a popover over Settings isn't leaving the window")
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("Esc closes Settings", timeout: 3) { system.env.modals.modal == nil }
+      try await ctx.waitUntil("Esc after a popover over Settings: the mini-window has the keyboard again", timeout: 3) { mini.isKeyWindow }
+
       // Something that acted (here, the bar closed by its own pick path rather than a cancel): the browser window keeps it.
       system.env.performMenuCommand(.lazySearchCommands, keyEvent: nil)
       try await ctx.waitUntil("⌘K again: the browser window has the keyboard", timeout: 3) { w.isKeyWindow && system.env.modals.modal != nil }

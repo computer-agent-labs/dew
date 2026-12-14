@@ -44,9 +44,10 @@ public final class ModalCenter {
   @ObservationIgnored public var returnToMiniWindow: (UUID) -> Void = { _ in }
   /// The key mini-window (by its page's tab) the modal up now was presented from, while it shows in the browser window:
   /// a cancel goes back there (`returnToMiniWindow`). Kept while the modal is replaced in the browser window (a bar's
-  /// command opening Settings); cleared when the modal closes any other way (a pick, a command that ran). Never set by
-  /// another agent's input (`dew run`, `dew press`, `dew ui`: `AgentInput`): what it opens doesn't take the keyboard from
-  /// the person's mini-window.
+  /// command opening Settings); cleared when the modal closes any other way (a pick, a command that ran), and the
+  /// moment the keyboard leaves the browser window and its own panels (`forgetMiniWindowReturn`): back after another
+  /// app or window, a cancel just closes the modal there. Never set by another agent's input (`dew run`, `dew press`,
+  /// `dew ui`: `AgentInput`): what it opens doesn't take the keyboard from the person's mini-window.
   @ObservationIgnored public private(set) var presentedFromMiniWindowTabID: UUID?
   /// A backdrop click leaves this modal up (the import while it waits for a System Settings switch: the click that
   /// brings the window back must not close it). Esc still closes it.
@@ -118,6 +119,12 @@ public final class ModalCenter {
     body()
     if modal == nil, let cameFrom { returnToMiniWindow(cameFrom) }
   }
+
+  /// The keyboard left the browser window and its own panels (another app, another Dew window or the mini-window
+  /// itself, a system panel such as a file picker; not a Dew popover over Settings): the way back to the mini-window is
+  /// forgotten, so coming back, Esc, a click outside, the close button or the opening key only close the modal and the
+  /// browser window keeps the keyboard.
+  public func forgetMiniWindowReturn() { presentedFromMiniWindowTabID = nil }
 
   /// `tabID`'s mini-window closed: a modal shown there follows the page to the main window, or goes away with it.
   public func miniWindowDidClose(tabID: UUID, pageReturns: Bool) {

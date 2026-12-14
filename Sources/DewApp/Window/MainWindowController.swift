@@ -190,6 +190,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     app.window = window
     // The keyboard goes back to the page whenever nothing has it (design rule M12); started once, for every Dew window.
     KeyboardHome.shared.install()
+    ModalWayBackWatch.install()
     EmptyChromeClick.install()
     MouseSideButtons.install()
     LaunchMarks.mark("controller.windowSet")
@@ -840,6 +841,61 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   var isActiveWindow: Bool { app.isActiveWindow }
+}
+
+/// A modal a mini-window opened in a browser window goes back there on a cancel only while the keyboard stays in that
+/// window or its own panels (a popover over Settings): once it goes anywhere else (another app, another Dew window, the
+/// mini-window, a system panel such as a file picker), the way back is forgotten (`ModalCenter.forgetMiniWindowReturn`).
+/// When a browser window or one of its panels resigns key, the next window to become key decides: one whose top parent
+/// is that browser window keeps the way back, any other forgets it; Dew going to the background forgets it too. One set
+/// of observers for the app.
+@MainActor
+final class ModalWayBackWatch {
+  private static var observers: [NSObjectProtocol] = []
+  /// The browser window whose keyboard (its own or a panel's) just went, until the next window becomes key.
+  private static weak var resignedFrom: MainWindowController?
+
+  static func install() {
+    guard observers.isEmpty else { return }
+    let center = NotificationCenter.default
+    observers = [
+      center.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { note in
+        let resigned = (note.object as AnyObject?).map(ObjectIdentifier.init)
+        MainActor.assumeIsolated {
+          guard let window = window(resigned), let browser = root(of: window).windowController as? MainWindowController
+          else { return }
+          resignedFrom = browser
+        }
+      },
+      center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
+        let became = (note.object as AnyObject?).map(ObjectIdentifier.init)
+        MainActor.assumeIsolated {
+          guard let browser = resignedFrom else { return }
+          resignedFrom = nil
+          if let window = window(became), root(of: window) === browser.window { return }
+          browser.app.commandSystem?.env.modals.forgetMiniWindowReturn()
+        }
+      },
+      center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
+        MainActor.assumeIsolated {
+          resignedFrom = nil
+          NSApp.windows.lazy.compactMap { $0.windowController as? MainWindowController }.first?
+            .app.commandSystem?.env.modals.forgetMiniWindowReturn()
+        }
+      },
+    ]
+  }
+
+  private static func window(_ id: ObjectIdentifier?) -> NSWindow? {
+    id.flatMap { id in NSApp.windows.first { ObjectIdentifier($0) == id } }
+  }
+
+  /// The window at the top of `window`'s parents: a popover's browser window.
+  private static func root(of window: NSWindow) -> NSWindow {
+    var window = window
+    while let parent = window.parent { window = parent }
+    return window
+  }
 }
 
 extension NSView {
