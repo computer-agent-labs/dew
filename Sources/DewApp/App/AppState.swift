@@ -382,6 +382,10 @@ final class AppState {
     workspaceRow = WorkspaceRowController(app: self)
     nowPlaying = NowPlayingController(app: self)
     siteSuggestionToaster = SiteSuggestionToaster(app: self)
+    // The frame's glass from the start too (`updatePalette` writes it only once started, after the window's views are
+    // made): a new window isn't in full screen yet. Without it, a new window's first frame had the frame's opaque fill
+    // (incognito's near-black sidebar) and the glass came a turn later.
+    palette.glassFrame = frameIsGlass
     // Observe the app, not a Magic-tinted window: its appearance must not feed back into the system input.
     appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
       Task { @MainActor [weak self] in
