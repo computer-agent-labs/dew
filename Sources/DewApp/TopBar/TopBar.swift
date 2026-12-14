@@ -75,6 +75,8 @@ final class TopBar: NSView, WindowMoveHolding {
   private var laidMainMaxX: CGFloat?
   /// Which page's row had the pinned extensions at the last layout (true: the side page's; nil: neither).
   private var laidPinsOnSide: Bool?
+  /// The pinned extensions a row hands to the other as the cards' edge moves, over both rows until the move is over.
+  private let pinsOverGap = PinsOverGap()
   /// On the right, the page controls precede the sidebar toggle and Ask Dew. When the column is hidden
   /// the same controls sit inline at the right end of the page band.
   private let sidebarSegment = FlippedSegment()
@@ -165,6 +167,10 @@ final class TopBar: NSView, WindowMoveHolding {
     marginChrome.setAccessibilityIdentifier("topbar.dragStrip.margin")
     for view in [leftChrome, lights, sidebarProbe, sidebarToggle, sidebarRow] as [NSView] { leftSegment.addSubview(view) }
     for view in [mainChrome, rightChrome, mainPill, rightCluster] as [NSView] { mainSegment.addSubview(view) }
+    // Over both pages' rows (the side page's is put above `rightChrome`), under the right-hand buttons.
+    pinsOverGap.frame = mainSegment.content.bounds
+    pinsOverGap.autoresizingMask = [.width, .height]
+    mainSegment.insertControl(pinsOverGap, positioned: .below, relativeTo: rightCluster)
     ViewAnchors.tag(sidebarProbe, "topbar.sidebarRow")
     // TopBarRightButtons' `.e2eFrame("topbar.buttons")`: the right-hand cluster, exactly as wide as what it draws.
     ViewAnchors.tag(rightCluster, "topbar.buttons")
@@ -1886,6 +1892,23 @@ final class TopBar: NSView, WindowMoveHolding {
     sidePill?.extensionsHandOff = nil
     mainPill.extensionsHandOffFades = false
     sidePill?.extensionsHandOffFades = false
+    // The old row's set, handed off as the cards' edge moves, goes over both rows at its place: cut at the new card's edge
+    // instead of its own, so the gap between the cards passes over it (design rule M14). The new row's edge uncovers the
+    // new set at that same line, so every part of an icon is drawn by one of them, never by neither.
+    let toSide = mainPill.takeHandedOverGap()
+    let toMain = sidePill?.takeHandedOverGap()
+    func gapEdge(_ x: CGFloat) -> CGFloat { pinsOverGap.convert(NSPoint(x: x, y: 0), from: self).x }
+    if let cluster = toSide {
+      // Left of the side card's left edge, past the gap: the side page's row uncovers its own from there.
+      pinsOverGap.lift(cluster, outOf: mainPill, keeps: .leading)
+    } else if let cluster = toMain, let sidePill {
+      // Right of the main card's right edge: the main page's row uncovers its own up to there.
+      pinsOverGap.lift(cluster, outOf: sidePill, keeps: .trailing)
+    }
+    // Its cut follows the main card's edge as the cards do, a move called back added to the one under way.
+    if wipes {
+      pinsOverGap.follow(from: gapEdge(previousMainMaxX), to: gapEdge(mainMaxX), gap: ShellGeometry.handleColumn, motion: edgeMotion)
+    }
 
     let mainStart = splitMainStart
     let mainEnd: CGFloat = {
@@ -2238,6 +2261,82 @@ final class TopBarSegment: NSView {
 
 /// The floating sidebar shows over it: no tooltip of its buttons through the panel (RootView's `dewToolTipUnderPanel`).
 extension TopBar: ToolTipUnderPanel {}
+
+/// The pinned extensions a page's row hands to the other's as the cards' edge moves, lifted over both rows at their place
+/// until the move is over (their pill takes them out then, as it always did): cut at the new card's edge on the shell's
+/// curve, where the new row's cut uncovers its own set, so the gap between the cards passes over them (design rule M14).
+/// Inert, as handed off: nothing in it takes the pointer or reads out.
+@MainActor
+final class PinsOverGap: NSView {
+  /// Which side of the new card's edge it draws: the main card's left of the side card's left edge (`leading`), or the side
+  /// card's right of the main card's right edge (`trailing`).
+  enum Keeps { case leading, trailing }
+  /// The cut, reaching well past the bar from the new card's edge: moved as the cards move the main card's right edge,
+  /// each move added to the one under way on the shell's curve, so a close called back mid-open turns it around with them.
+  private let cut = CALayer()
+  private var keeps = Keeps.leading
+  private var gap: CGFloat = 0
+  /// The main card's right edge where the last move ends (view points).
+  private var cardEdge: CGFloat = 0
+  private static let reach: CGFloat = 20_000
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    cut.backgroundColor = NSColor.black.cgColor
+    cut.actions = ["bounds": NSNull(), "position": NSNull()]
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func isAccessibilityElement() -> Bool { false }
+  override func accessibilityChildren() -> [Any]? { [] }
+
+  /// `cluster`, out of `pill` (its row's cut) and kept at the same place, drawn on its side of the new card's edge.
+  func lift(_ cluster: ExtensionPillCluster, outOf pill: NSView, keeps: Keeps) {
+    let frame = convert(cluster.frame, from: pill)
+    let look = pill.effectiveAppearance
+    cluster.removeFromSuperview()
+    cluster.appearance = look
+    addSubview(cluster)
+    LayerMotion.set(cluster, frame: frame, animation: nil)
+    if keeps != self.keeps {
+      // The other side of the same edge: the cut's place shifts by its width, and a move under way goes on.
+      self.keeps = keeps
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      cut.frame = rect(cardEdge)
+      CATransaction.commit()
+    }
+    layer?.mask = cut
+  }
+
+  /// The main card's right edge going `from` `to` (view points) on `motion`, `gap` before the side card's left edge: from
+  /// where it is when it already moves (a move called back), else from `from` at once.
+  func follow(from start: CGFloat, to end: CGFloat, gap: CGFloat, motion: Animation?) {
+    let moving = (cut.animationKeys() ?? []).contains { $0.hasPrefix("dew.") }
+    if gap != self.gap || !moving {
+      self.gap = gap
+      cardEdge = moving ? cardEdge : start
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      cut.frame = rect(cardEdge)
+      CATransaction.commit()
+    }
+    cardEdge = end
+    LayerMotion.set(cut, frame: rect(end), animation: motion)
+  }
+
+  private func rect(_ edge: CGFloat) -> CGRect {
+    let height = bounds.height + 80
+    return keeps == .leading ? CGRect(x: edge + gap - Self.reach, y: -40, width: Self.reach, height: height)
+      : CGRect(x: edge, y: -40, width: Self.reach, height: height)
+  }
+}
 
 /// `.transition(.opacity)` for a view shown and hidden in a layout: coming in, it fades from clear where it's laid out;
 /// going, it fades out where it is, taking no clicks (its asks `leaving`), and is then hidden. At once without an

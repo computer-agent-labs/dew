@@ -1127,6 +1127,8 @@ final class TitlePill: NSView {
           LayerMotion.set(layer, "opacity", to: 0, animation: motion)
           CATransaction.commit()
         } else {
+          // A card's edge moves: the top bar lifts it over the gap between the cards (`takeHandedOverGap`).
+          handedOverGap = cluster
           LayerMotion.after(motion, on: layer, gone)
         }
       } else {
@@ -1282,6 +1284,15 @@ final class TitlePill: NSView {
   var extensionsHandOffFades = false
   /// A cluster made by a fading hand-off: it fades in on that curve when it's first placed.
   private var extensionsFadeIn: Animation?
+  /// The cluster this layout handed off as a card's edge moves, until the top bar takes it over the gap between the
+  /// cards (`TopBar`'s `PinsOverGap`). It stays one of this pill's handed-off clusters: they go as before, from wherever
+  /// it is.
+  private var handedOverGap: ExtensionPillCluster?
+
+  func takeHandedOverGap() -> ExtensionPillCluster? {
+    defer { handedOverGap = nil }
+    return handedOverGap
+  }
 
   /// The row's cut moved by its card's edge on the shell's curve: from `from` (where the edge starts, at once; nil goes
   /// on from where it is, as a reversal mid-move does) to `clip`. What's laid out stays where it is: the edge shows or
