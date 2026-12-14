@@ -21,8 +21,8 @@ final class StoplightIsland: NSView {
   private let underlay = MaxGlassFrameUnderlay()
   private var look = FrameBackground.Look()
   private var lookObservation: StateObservation?
-  private static let shadowBlur: CGFloat = 6
-  private static let shadowDrop: CGFloat = 4
+  private static let shadowBlur: CGFloat = 8
+  private static let shadowDrop: CGFloat = 6
   private static let shadowReach = shadowDrop + 3 * shadowBlur
   private let shadowHost = StillLayer()
   private let shadowFade = StillGradientLayer()
@@ -59,7 +59,7 @@ final class StoplightIsland: NSView {
     // Fade the shadow alone. The glass and the frame fill keep their own colors right to the edge.
     shadowFade.startPoint = CGPoint(x: 0.5, y: 0)
     shadowFade.endPoint = CGPoint(x: 0.5, y: 1)
-    let alphas: [CGFloat] = [0, 1, 0.55, 0.4, 0]
+    let alphas: [CGFloat] = [0, 1, 1, 0.85, 0]
     shadowFade.colors = alphas.map { NSColor.black.withAlphaComponent($0).cgColor }
     shadowHost.mask = shadowFade
     layer?.addSublayer(shadowHost)
@@ -123,9 +123,9 @@ final class StoplightIsland: NSView {
                       width: bounds.width, height: depth + Self.shadowDrop)
     dropShadow.shadowPath = Shapes.continuous(foot.insetBy(dx: Self.flare + Self.shadowBlur, dy: 0),
                                              radius: Metrics.tabRowCornerRadius - Self.shadowBlur)
-    dropShadow.shadowOpacity = ColorMath.isDark(effectiveAppearance) ? 0.32 : 0.30
+    dropShadow.shadowOpacity = ColorMath.isDark(effectiveAppearance) ? 0.6 : 0.5
 
-    // Strongest at the bottom edge, soft within 4 pt and clear at both ends of the mask.
+    // Full strength from the bottom edge down, clear at both ends of the mask.
     let height = depth + Self.shadowReach
     shadowFade.frame = CGRect(x: 0, y: foot.minY, width: shadowHost.bounds.width, height: height)
     let stops: [CGFloat] = [0, depth, depth + 2, depth + Self.shadowDrop, height]
