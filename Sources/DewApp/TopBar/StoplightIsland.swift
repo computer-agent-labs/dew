@@ -21,8 +21,12 @@ final class StoplightIsland: NSView {
   private let underlay = MaxGlassFrameUnderlay()
   private var look = FrameBackground.Look()
   private var lookObservation: StateObservation?
-  private let dropShadow = StillShapeLayer()
-  /// Where the shadow shows: anywhere outside the notch.
+  private static let shadowBlur: CGFloat = 6
+  private static let shadowDrop: CGFloat = 4
+  private static let shadowReach = shadowDrop + 3 * shadowBlur
+  private let shadowHost = StillLayer()
+  private let shadowFade = StillGradientLayer()
+  private let dropShadow = StillLayer()
   private let shadowCut = StillShapeLayer()
   private let fade = OpacityTransition()
   private var pending: Task<Void, Never>?
@@ -45,12 +49,20 @@ final class StoplightIsland: NSView {
     isHidden = true
     // Design exception C4, G13, G2: a notch in the window frame's own fill, attached to the edge as part of the frame, so
     // no glass levels of its own, no rim light and only a drop shadow under it (2026-12-14).
-    dropShadow.fillColor = nil
+    clipsToBounds = false
     dropShadow.shadowColor = NSColor.black.cgColor
-    dropShadow.shadowRadius = 1.5
+    dropShadow.shadowRadius = Self.shadowBlur
     dropShadow.shadowOffset = .zero
+    shadowCut.fillRule = .evenOdd
     dropShadow.mask = shadowCut
-    layer?.addSublayer(dropShadow)
+    shadowHost.addSublayer(dropShadow)
+    // Fade the shadow alone. The glass and the frame fill keep their own colors right to the edge.
+    shadowFade.startPoint = CGPoint(x: 0.5, y: 0)
+    shadowFade.endPoint = CGPoint(x: 0.5, y: 1)
+    let alphas: [CGFloat] = [0, 1, 0.55, 0.4, 0]
+    shadowFade.colors = alphas.map { NSColor.black.withAlphaComponent($0).cgColor }
+    shadowHost.mask = shadowFade
+    layer?.addSublayer(shadowHost)
     body.wantsLayer = true
     body.layer?.mask = cut
     fill.wantsLayer = true
@@ -90,21 +102,34 @@ final class StoplightIsland: NSView {
     cut.frame = body.bounds
     cut.path = path
     layOutFill()
-    dropShadow.frame = bounds
-    // Only the bottom casts a shadow. Pull its ends in so the blur fades before the sides.
-    let radius = Metrics.tabRowCornerRadius
-    let inset: CGFloat = 4
-    let foot = CGRect(x: bounds.minX, y: bounds.maxY - 2 * radius + 0.75,
-                      width: bounds.width, height: 2 * radius)
-    dropShadow.shadowPath = Shapes.continuous(foot.insetBy(dx: Self.flare + inset, dy: 0), radius: radius - inset)
-    // Keep the shadow out of the glass without cutting across either corner.
+    layOutShadow(outside: path)
+  }
+
+  private func layOutShadow(outside path: CGPath) {
+    // Pad the mask on every side so its rectangle is past the visible blur.
+    let canvas = bounds.insetBy(dx: -Self.shadowReach, dy: -Self.shadowReach)
+    shadowHost.frame = canvas
+    dropShadow.frame = shadowHost.bounds
     let outside = CGMutablePath()
-    outside.addRect(bounds.insetBy(dx: 0, dy: -EmbossMetrics.shadowReach))
-    outside.addPath(path)
+    outside.addRect(shadowHost.bounds)
+    outside.addPath(path, transform: CGAffineTransform(translationX: -canvas.minX, y: -canvas.minY))
     shadowCut.frame = dropShadow.bounds
-    shadowCut.fillRule = .evenOdd
     shadowCut.path = outside
-    dropShadow.shadowOpacity = ColorMath.isDark(effectiveAppearance) ? 0.12 : 0.075
+
+    // Just the foot casts the shadow. Its ends stop one blur radius short of the notch's sides.
+    let depth: CGFloat = 12
+    let bottom = bounds.maxY - canvas.minY
+    let foot = CGRect(x: bounds.minX - canvas.minX, y: bottom - depth,
+                      width: bounds.width, height: depth + Self.shadowDrop)
+    dropShadow.shadowPath = Shapes.continuous(foot.insetBy(dx: Self.flare + Self.shadowBlur, dy: 0),
+                                             radius: Metrics.tabRowCornerRadius - Self.shadowBlur)
+    dropShadow.shadowOpacity = ColorMath.isDark(effectiveAppearance) ? 0.32 : 0.30
+
+    // Strongest at the bottom edge, soft within 4 pt and clear at both ends of the mask.
+    let height = depth + Self.shadowReach
+    shadowFade.frame = CGRect(x: 0, y: foot.minY, width: shadowHost.bounds.width, height: height)
+    let stops: [CGFloat] = [0, depth, depth + 2, depth + Self.shadowDrop, height]
+    shadowFade.locations = stops.map { NSNumber(value: Double($0 / height)) }
   }
 
   /// The frame's picture under the fill when the frame is glass, and the theme's gradient and grain on the fill: on a
@@ -208,7 +233,7 @@ final class StoplightIsland: NSView {
     guard on != isOpen else { return }
     let motion = AnimationPolicy.app(Motion.reduceMotion ? .easeInOut(duration: 0.15) : .fastSnap)
     // Up behind the top edge, shadow and all.
-    let closed = openFrame.offsetBy(dx: 0, dy: -openFrame.maxY - EmbossMetrics.shadowReach)
+    let closed = openFrame.offsetBy(dx: 0, dy: -openFrame.maxY - Self.shadowReach)
     if isHidden { LayerMotion.set(self, frame: Motion.reduceMotion ? openFrame : closed, animation: nil) }
     if on { layOutFill() }
     lights.zoomActive = on
