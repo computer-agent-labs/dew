@@ -55,7 +55,7 @@ for arm64 only, so `DewSync` couldn't link for Intel Macs with it.
      that repository's `scripts/build-universal.sh --version <version> --release <n>` and compare with its
      `scripts/compare-slices.py --same-xcode` (its `FORK.md`, "Checking a release yourself"). Every object must be the
      same, the C ones (aws-lc: the crypto and TLS) included. Without `--same-xcode` it checks only the Rust objects,
-     which is fine for a look while working but not before an Intel Dew ships.
+     which is fine for a look while working but not before moving the pin for a release.
   3. Move the pin, and regenerate the Rust licenses ("Licenses" above) with the convex-mobile commit the release's
      `FORK.md` names. That also records the commit the tag names: the build refuses to go on if the tag later moves,
      since Dew commits no `Package.resolved` to pin it.

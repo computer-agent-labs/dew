@@ -14,7 +14,7 @@
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="#build">Build</a>
 </p>
-<p align="center">macOS 15 or later · Apple silicon · MPL-2.0</p>
+<p align="center">macOS 15 or later · MPL-2.0</p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/dew-dark.webp">
@@ -54,7 +54,7 @@ Dew for Windows and Linux is on its way.
 
 ### [Download Dew for Mac](https://dewbrowser.com/download/)
 
-macOS 15 or later on Apple silicon. Dew keeps itself up to date.
+macOS 15 or later. Dew keeps itself up to date.
 
 Or install with Homebrew:
 
