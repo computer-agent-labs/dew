@@ -945,14 +945,14 @@ extension AppState: CommandContext {
 
   /// The picker for a workspace's own colours (Workspace settings' Theme row, Edit workspace theme), gone to first if
   /// another one is current. It opens on `draft` (a swatch picked in Workspace settings), else on its colours, else on
-  /// the app's Personal colours when it has none. A draft (`workspaceThemeDraft`) is saved only by the picker's Save
-  /// (`saveWorkspaceThemeDraft`); colours it already has change as they're edited. The app's theme setting isn't touched.
+  /// the app's Personal colours when it has none. Only a swatch needs Save. Opening the picker directly leaves the
+  /// workspace on its current theme until the first edit, which saves immediately.
   func showWorkspaceThemePicker(_ workspaceID: UUID, draft: CustomTheme? = nil) {
     guard let ws = library.workspace(withID: workspaceID), WorkspaceTheme.allows(ws) else { return }
     if ws !== currentWorkspace { actions.goToWorkspace(ws, userInitiated: false) }
     commandSystem?.env.modals.dismiss()
     themePickerWorkspaceID = ws.id
-    workspaceThemeDraft = draft ?? (ws.theme == nil ? WorkspaceTheme.seed(from: preferences.customTheme) : nil)
+    workspaceThemeDraft = draft
     showsThemePicker = true
     updatePalette()
   }

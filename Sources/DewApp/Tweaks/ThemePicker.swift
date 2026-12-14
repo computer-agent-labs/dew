@@ -337,12 +337,10 @@ final class ThemePickerIncognitoMessage: NSView {
 /// applies as it moves (`app.customTheme`); the window around it is the preview.
 ///
 /// For one workspace's own colours (`AppState.themePickerWorkspaceID`), the workspace's header (`WorkspaceHeader`: its
-/// icon and name, "Follow app") takes ◐ ☀️ 🌙's row, as a workspace keeps the app's light or dark (`WorkspaceTheme`),
-/// and it saves to that workspace (`AppState.setWorkspaceTheme`). New colours for it (a swatch picked in Workspace
-/// settings, or any for a workspace with none yet) are a draft the window previews, kept only by Cancel and Save's Save
-/// under the picker, 52 pt more (`AppState.workspaceThemeDraft`). On the Personal theme, over a workspace that can have
-/// colours of its own, a row above picks which it edits (`ScopeSwitch`: "All workspaces", the default, or that
-/// workspace), 40 pt more.
+/// icon and name, reset arrow) takes ◐ ☀️ 🌙's row, as a workspace keeps the app's light or dark (`WorkspaceTheme`),
+/// and it saves to that workspace (`AppState.setWorkspaceTheme`). Only a swatch picked in Workspace settings opens
+/// a draft with Cancel and Save under the picker, 52 pt more (`AppState.workspaceThemeDraft`). On Personal a row
+/// above picks which it edits (`ScopeSwitch`: "All workspaces", the default, or that workspace), 40 pt more.
 @MainActor
 final class ThemePickerContent: NSView {
   private let app: AppState
@@ -650,14 +648,11 @@ final class ThemePickerContent: NSView {
 
   // MARK: - The workspace's header
 
-  /// In ◐ ☀️ 🌙's place for a workspace's own colours: its icon (15 pt, in an 18 pt box) and name (13 pt medium, one line,
-  /// cut short with an ellipsis), 8 pt apart, or under the scope row that names it, what it shows ("Its own colours", in
-  /// the secondary colour); and at the trailing edge "Follow app" (`.tabText`) while it has colours of its own, which
-  /// puts it back on the app's theme (and on any it changes to later) and puts the picker away.
+  /// The leading arrow restores the app theme. Keep the workspace centred as the arrow appears on the first edit.
   final class WorkspaceHeader: NSView {
     private let iconLayer = StillLayer()
     private let title = Label(labelWithString: "")
-    private let reset = TabActionIconButton(title: "Follow app")
+    private let reset = TabActionIconButton(symbol: "arrow.uturn.backward")
     private var resetTip: ToolTip?
     private var icon: WorkspaceIcon?
     private var drawn: (key: String, drawn: WorkspaceIconImage.Drawn)?
@@ -671,7 +666,8 @@ final class ThemePickerContent: NSView {
       title.textColor = .labelColor
       addSubview(title)
       reset.action = useAppTheme
-      resetTip = ToolTip(on: reset, app: app) { [weak app] in [DewToolTip("Follow the app theme, now \(app?.preferences.colorScheme.title ?? "")")] }
+      reset.setAccessibilityLabel("Reset to app theme")
+      resetTip = ToolTip(on: reset, app: app) { [weak app] in [DewToolTip("Reset to \(app?.preferences.colorScheme.title ?? "app theme")")] }
       reset.setAccessibilityIdentifier("themePicker.useAppTheme")
       ViewAnchors.tag(reset, "themePicker.useAppTheme")
       addSubview(reset)
@@ -684,8 +680,8 @@ final class ThemePickerContent: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// The workspace it's for (nil in the app's picker, where it's hidden); `named`: it names it (no scope row above);
-    /// `drafting`: new colours, not saved yet (Cancel and Save below, no "Follow app").
+    /// The workspace it's for (nil in the app's picker, where it's hidden); `named`: it names it (no scope row above).
+    /// Templates have Cancel and Save. Only live edits have a reset arrow.
     @MainActor func show(_ workspace: Workspace?, named: Bool, drafting: Bool) {
       icon = named ? workspace?.workspaceIcon : nil
       title.stringValue = named ? workspace?.displayTitle ?? ""
@@ -699,7 +695,12 @@ final class ThemePickerContent: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      var x: CGFloat = 2
+      let size = reset.fittingSize
+      reset.frame = CGRect(x: 0, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+      let ts = title.intrinsicContentSize
+      let iconWidth: CGFloat = icon == nil ? 0 : 18 + 8
+      let width = min(ts.width, max(0, bounds.width - 2 * (size.width + 8) - iconWidth))
+      var x = ((bounds.width - width - iconWidth) / 2).rounded()
       // No icon (the scope row names it): the last one drawn mustn't show under the words.
       iconLayer.isHidden = icon == nil
       if let icon {
@@ -713,14 +714,7 @@ final class ThemePickerContent: NSView {
         if let image = drawn?.drawn { iconLayer.frame = image.frame.offsetBy(dx: x, dy: (bounds.height - 18) / 2) }
         x += 18 + 8
       }
-      var end = bounds.width
-      if !reset.isHidden {
-        let s = reset.fittingSize
-        reset.frame = CGRect(x: bounds.width - s.width, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
-        end = reset.frame.minX - 8
-      }
-      let ts = title.intrinsicContentSize
-      title.frame = CGRect(x: x, y: (bounds.height - ts.height) / 2, width: max(0, min(ts.width, end - x)), height: ts.height)
+      title.frame = CGRect(x: x, y: (bounds.height - ts.height) / 2, width: width, height: ts.height)
     }
 
     override func viewDidChangeEffectiveAppearance() {

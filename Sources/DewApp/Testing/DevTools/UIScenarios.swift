@@ -1220,7 +1220,7 @@ enum UIScenarios {
            .wsthemepickerswatch, .wsthemepickerswatchdark, .wsthemenewreturn:
         // A workspace's own colours (`Workspace.theme`), the app on Magic (Light for `wsthemelight`, Personal's Mandarin
         // for `wsthemepersonal…`): the window with none (`plain`) and with Dusk's two colours, its settings' Theme row
-        // (with colours, or none), its picker (with colours, or opened on none: the app's Personal colours previewed;
+        // (with colours, or none), its picker (with colours, or opened on none: the workspace still follows the app;
         // on Personal with the scope row, on the workspace or on All workspaces), Lazy Search's command, Settings ›
         // Look's line, and a new workspace's popover (as made, and with Lilac picked); the row with Sage, one of its own
         // three, and the picker on Personal with no colours of its own. On a light Mac, or a dark one.

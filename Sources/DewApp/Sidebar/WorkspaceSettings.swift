@@ -6,7 +6,7 @@ import DewCore
 /// icon (a 35 pt button, the primary at 8 % hovered or while its picker is open), the name field (title 3 medium, on the
 /// background a step lighter, r10) with Save / Cancel / Surprise me / Delete once there's something to do; then
 /// "Preferences": the profile (a menu of the profiles, New Profile…, Manage Profiles…), Incognito and the workspace's
-/// own colours (Theme: the app theme it follows or the colours' names, over tiles: App, three colours, + for the picker).
+/// own colours (Theme: the app theme it follows or the colours' names, over tiles: App, three colours, ••• for the picker).
 /// Return saves (or
 /// runs the button), Esc reverts and closes (deleting a workspace that was never named); closing it keeps a typed name.
 ///
@@ -605,8 +605,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   /// The Theme row's tiles, in the Extensions tiles' size and grid (`PinnedExtensionsSection`: 48 × 32, r8, five columns
   /// in the width less the badges' 5 pt), so the two rows line up: App (the app's theme, "App" on the plate), Blush, Sage
   /// and Sky, and ••• for the full picker, which wears the workspace's colours when they're none of the three. The chosen
-  /// one carries the Extensions tiles' pinned badge with a check, at the same corner (design rule G6: no ring). A click
-  /// saves at once (`AppState.setWorkspaceTheme`): the window behind the popover is the preview. A colour keeps the
+  /// one carries the Extensions tiles' pinned badge with a check, at the same corner (design rule G6: no ring). The
+  /// colour tiles open previews with Save. More colours edits live. A colour keeps the
   /// workspace's strength and grain, or the app's Personal ones when it has none (`WorkspaceTheme.seed`).
   // Design exception K6: colours are picked by sight, one click opening each in the picker with the window behind as
   // the preview; a menu hides them and closes on each pick (2026-12-10).
