@@ -329,4 +329,152 @@ final class AppFocusStateTests: ShellTestCase {
     XCTAssertTrue(layout.showLeftPanel)
     XCTAssertTrue(layout.leftPanelFloatingEnabled)
   }
+
+  /// The address moving between the top bar and a side sidebar: a hidden sidebar stays hidden. With the address in the
+  /// sidebar hidden is Focus, with it on top the floating sidebar, so each switch maps one to the other, however Focus
+  /// started; shown or hidden stays as it was, docked stays docked, and a small window's floating sidebar enters Focus too.
+  func testAddressPlacementChange_keepsAHiddenSidebarHidden() throws {
+    enum Start {
+      case docked, hidden, revealed, focusFromDocked, focusFromHidden, focusRevealed, smallFromDocked, smallFromHidden, hiddenStrip
+    }
+    // (label, start, the address in the sidebar before → after, Focus after, shown after, floating after)
+    let rows: [(String, Start, Bool, Bool, Bool, Bool, Bool)] = [
+      ("hidden floating, address into the sidebar: Focus", .hidden, false, true, true, false, true),
+      ("revealed floating, address into the sidebar: Focus, still revealed", .revealed, false, true, true, true, true),
+      ("docked, address into the sidebar: stays docked", .docked, false, true, false, true, false),
+      ("Focus from docked, address on top: hidden floating, not docked", .focusFromDocked, true, false, false, false, true),
+      ("Focus from hidden, address on top: hidden floating", .focusFromHidden, true, false, false, false, true),
+      ("Focus revealed, address on top: revealed floating", .focusRevealed, true, false, false, true, true),
+      ("Focus, address into the sidebar: stays Focus", .focusFromHidden, false, true, true, false, true),
+      ("docked, address on top: stays docked", .docked, true, false, false, true, false),
+      ("small window narrowed from docked, address into the sidebar: Focus", .smallFromDocked, false, true, true, false, true),
+      ("small window narrowed from hidden, address into the sidebar: Focus", .smallFromHidden, false, true, true, false, true),
+      ("hidden strip moved to the left with the address in the sidebar: Focus", .hiddenStrip, false, true, true, false, true),
+    ]
+    for (i, (label, start, before, after, focusAfter, shownAfter, floatingAfter)) in rows.enumerated() {
+      // Each row a window of its own: its own saved layout.
+      let suite = "DewCoreTests.Shell.addressPlacement.\(i)"
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defaults.removePersistentDomain(forName: suite)
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let layout = LayoutState(defaults: defaults)
+      let focus = AppFocusState(layout: layout, scheduler: scheduler)
+      focus.addressPlacementStarted(inSidebar: before)
+      switch start {
+      case .docked: break
+      case .hidden: layout.showLeftPanel = false
+      case .revealed: layout.showLeftPanel = false; layout.showLeftPanel = true
+      case .focusFromDocked: focus.setFocusMode(true)
+      case .focusFromHidden: layout.showLeftPanel = false; focus.setFocusMode(true)
+      case .focusRevealed: focus.setFocusMode(true); layout.showLeftPanel = true
+      case .smallFromDocked: layout.updateWindowWidth(LayoutState.smallWindowWidthThreshold - 100)
+      case .smallFromHidden: layout.showLeftPanel = false; layout.updateWindowWidth(LayoutState.smallWindowWidthThreshold - 100)
+      case .hiddenStrip:
+        layout.sidebarPlacement = .top
+        layout.showLeftPanel = false
+        layout.sidebarPlacement = .left
+      }
+      layout.showTopBar = true
+      focus.addressPlacementChanged(inSidebar: after)
+      XCTAssertEqual(focus.focusMode, focusAfter, "\(label): Focus")
+      XCTAssertEqual(layout.showLeftPanel, shownAfter, "\(label): shown")
+      XCTAssertEqual(layout.leftPanelFloatingEnabled, floatingAfter, "\(label): floating")
+      if before && !after && !focusAfter && start != .docked {
+        XCTAssertFalse(layout.showTopBar, "\(label): a top-edge hover from Focus doesn't carry over")
+        XCTAssertTrue(layout.currentShowTopBar, "\(label): the top bar is back")
+        // Leaving Focus later (the key) has no docked state to bring back: it never started.
+        XCTAssertNil(focus.focusModeCache, "\(label): no Focus left to end")
+      }
+      if focusAfter && !before {
+        // Its own key later ends it docked, as a Focus the toggle started: never the hidden floating sidebar outside Focus
+        // with the address in the sidebar. A small window's sidebar only floats: it docks once wide.
+        focus.setFocusMode(false)
+        if layout.isSmallWindow {
+          XCTAssertFalse(layout.showLeftPanel, "\(label): a small window's sidebar stays floating")
+          layout.updateWindowWidth(LayoutState.smallWindowWidthThreshold + 100)
+        }
+        XCTAssertTrue(layout.showLeftPanel && !layout.leftPanelFloatingEnabled, "\(label): Focus's key docks it")
+      }
+    }
+    // A small window in the switch's Focus: widening docks nothing while Focus lasts; moved back on top, a sidebar docked
+    // before the window narrowed docks once wide.
+    do {
+      let (focus, layout) = makeIsolatedFocus()
+      focus.addressPlacementStarted(inSidebar: false)
+      layout.updateWindowWidth(LayoutState.smallWindowWidthThreshold - 100)
+      focus.addressPlacementChanged(inSidebar: true)
+      layout.updateWindowWidth(LayoutState.smallWindowWidthThreshold + 100)
+      XCTAssertTrue(focus.focusMode && !layout.showLeftPanel, "widening in the switch's Focus docks nothing")
+      layout.updateWindowWidth(LayoutState.smallWindowWidthThreshold - 100)
+      focus.addressPlacementChanged(inSidebar: false)
+      XCTAssertFalse(focus.focusMode, "small window, address on top: out of Focus")
+      XCTAssertTrue(!layout.showLeftPanel && layout.leftPanelFloatingEnabled, "small window, address on top: hidden floating")
+      layout.updateWindowWidth(LayoutState.smallWindowWidthThreshold + 100)
+      XCTAssertTrue(layout.showLeftPanel && !layout.leftPanelFloatingEnabled, "docked before narrowing: docks once wide")
+    }
+    // The same place again changes nothing.
+    let (focus, layout) = makeIsolatedFocus()
+    focus.addressPlacementStarted(inSidebar: false)
+    layout.showLeftPanel = false
+    focus.addressPlacementChanged(inSidebar: false)
+    XCTAssertFalse(focus.focusMode, "the same place again changes nothing")
+    XCTAssertFalse(layout.showLeftPanel, "the same place again changes nothing")
+  }
+
+  /// A window starting (a relaunch, or a new window, which copies the saved layout) with the address in the sidebar
+  /// docks a hidden floating sidebar in its saved layout: Focus isn't saved, so the address's switch into Focus, or the
+  /// setting changed while Dew was closed, would otherwise open on the hidden sidebar outside Focus.
+  func testAddressPlacementStarted_docksASavedHiddenSidebarWithTheAddressInIt() throws {
+    // (label, saved layout, the address in the sidebar at the start, docked after)
+    // A small window's sidebar only floats: "docked" there is once wide.
+    enum Saved { case docked, hidden, smallDocked, smallHidden }
+    let rows: [(String, Saved, Bool, Bool)] = [
+      ("saved hidden, address in the sidebar (changed while closed): docked", .hidden, true, true),
+      ("saved hidden, address on top: stays hidden", .hidden, false, false),
+      ("saved small from docked, address in the sidebar: docked once wide", .smallDocked, true, true),
+      ("saved small from hidden, address in the sidebar: docked once wide", .smallHidden, true, true),
+      ("saved small from hidden, address on top: stays hidden once wide", .smallHidden, false, false),
+      ("saved docked, address in the sidebar: docked", .docked, true, true),
+    ]
+    for (i, (label, saved, inSidebar, dockedAfter)) in rows.enumerated() {
+      let suite = "DewCoreTests.Shell.addressStart.\(i)"
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defaults.removePersistentDomain(forName: suite)
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let before = LayoutState(defaults: defaults)
+      switch saved {
+      case .docked: break
+      case .hidden: before.showLeftPanel = false
+      case .smallDocked: before.updateWindowWidth(LayoutState.smallWindowWidthThreshold - 100)
+      case .smallHidden: before.showLeftPanel = false; before.updateWindowWidth(LayoutState.smallWindowWidthThreshold - 100)
+      }
+      let layout = LayoutState(defaults: defaults)
+      let focus = AppFocusState(layout: layout, scheduler: scheduler)
+      focus.addressPlacementStarted(inSidebar: inSidebar)
+      XCTAssertFalse(focus.focusMode, "\(label): no Focus at the start")
+      if layout.isSmallWindow {
+        XCTAssertTrue(!layout.showLeftPanel && layout.leftPanelFloatingEnabled, "\(label): floating while small")
+        layout.updateWindowWidth(LayoutState.smallWindowWidthThreshold + 100)
+      }
+      XCTAssertEqual(layout.showLeftPanel && !layout.leftPanelFloatingEnabled, dockedAfter, "\(label)")
+    }
+
+    // The address's switch put the window in Focus from the hidden floating sidebar; relaunched, it comes back docked.
+    let suite = "DewCoreTests.Shell.addressStart.relaunch"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let first = LayoutState(defaults: defaults)
+    let firstFocus = AppFocusState(layout: first, scheduler: scheduler)
+    firstFocus.addressPlacementStarted(inSidebar: false)
+    first.showLeftPanel = false
+    firstFocus.addressPlacementChanged(inSidebar: true)
+    XCTAssertTrue(firstFocus.focusMode)
+    let relaunched = LayoutState(defaults: defaults)
+    let relaunchedFocus = AppFocusState(layout: relaunched, scheduler: scheduler)
+    relaunchedFocus.addressPlacementStarted(inSidebar: true)
+    XCTAssertTrue(relaunched.showLeftPanel && !relaunched.leftPanelFloatingEnabled, "relaunched after the switch's Focus: docked")
+    let reopened = LayoutState(defaults: defaults)
+    XCTAssertTrue(reopened.showLeftPanel && !reopened.leftPanelFloatingEnabled, "the docked start is saved")
+  }
 }

@@ -328,6 +328,8 @@ final class AppState {
     DewType.apply(services.shownTextSize)
     DewSidebarSpacing.apply(preferences.sidebarSpacing)
     focus = AppFocusState(layout: layout, scheduler: services.scheduler)
+    // `sidebarAddressSelected`'s rule, which can't be read before init ends.
+    focus.addressPlacementStarted(inSidebar: preferences.addressBarInSidebar && !preferences.sidebarPlacement.isHorizontal)
     let rightPanel = RightPanelState(store: layoutStore, scheduler: services.scheduler)
     // The open's width step right after the commit that carries its first step, not 10 ms later on a timer (`RightPanelOpen`).
     rightPanel.openStepRunner = { action in RightPanelOpen.old ? nil : ScheduledWork.afterCommit(action) }
@@ -1406,12 +1408,15 @@ final class AppState {
       if preferences.autoCollapseAskDew {
         for app in allWindows { app.anchorAskDewAutoCollapseIfOpen() }
       }
+    case .addressBarInSidebar:
+      // Here, from another Mac or from `dew settings`: every window's hidden sidebar stays hidden.
+      for app in allWindows { app.followAddressPlacement() }
     case .rememberSidePagePerWorkspace:
       if preferences.rememberSidePagePerWorkspace {
         for app in allWindows { app.seedWorkspaceSidePageMemoryIfOpen() }
       }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
-         .showUrlInTitleBar, .addressBarInSidebar, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
+         .showUrlInTitleBar, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
          .peekPinnedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers, .continueAgentsAfterRestarts,
          .agentsFullAccess, .askBeforeKeepingLoaded:
       break
