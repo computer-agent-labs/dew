@@ -39,13 +39,13 @@ struct HintInk {
                    discInk: color.readable(on: palette.background, minimum: increasedContrast ? 7 : 3))
   }
 
-  /// Ink on a part filled with the accent or a tour step's color ("Got it!", "Start browsing", the glyph, the ✓):
-  /// `NSColor.staticBackground` in Magic mode (outside incognito, where `palette.background` tints with the wallpaper
-  /// or page color and turned button labels purple), and `palette.background` everywhere else (Light, Dark, Auto,
-  /// Custom themes, and incognito). With Increase Contrast its lightness moves until it reads at 7:1 on `fill` (the
-  /// fill is never reshaded).
+  /// Personal and workspace colors use the app's primary text on the actual fill. Magic keeps the neutral
+  /// background ink to avoid picking up a page tint. Increase Contrast asks for 7:1 without changing the fill.
   @MainActor
   static func onAccentFill(_ palette: Palette, on fill: NSColor? = nil, increasedContrast: Bool = false) -> NSColor {
+    if palette.setting == .custom && !palette.incognito {
+      return NSColor.labelColor.readable(on: fill ?? palette.accent, minimum: increasedContrast ? 7 : Contrast.text)
+    }
     let base: NSColor = palette.setting == .magic && !palette.incognito ? .staticBackground : palette.background
     return increasedContrast ? base.readable(on: fill ?? palette.accent, minimum: 7) : base
   }
