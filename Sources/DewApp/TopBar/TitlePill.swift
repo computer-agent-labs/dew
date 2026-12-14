@@ -90,6 +90,8 @@ final class TitlePill: NSView {
   private let widthFit = PillIconButton(symbol: "arrow.left.and.right")
   /// `IncognitoTag`, on a private page.
   private let incognitoTag = IncognitoTag()
+  /// The title's mask while the Incognito tag shows its word over it (`coverTitle`): the title from the tag's end on.
+  private let titleCover = CALayer()
   /// `PageProfileTag`, on a page on its own profile (never a private one: those take no page profile).
   private let profileTag = PageProfileTag()
   /// The focus indicator's box, for its tooltip ("Currently typing" / "Currently on a video" / "Currently focused").
@@ -233,6 +235,10 @@ final class TitlePill: NSView {
   /// the title starts `unifiedNavGap` after them, as it does after reload, rather than a plate's gap (the favicon sat
   /// 4 pt from the tag, left-aligned or pushed in).
   static let identityTitleExtra: CGFloat = unifiedNavGap - Metrics.topBarPlateGap
+  /// In the sidebar's address field the identity tag comes first, at the field's own inset (`addressInset`, 12 pt: where
+  /// the favicon starts without one, and the extensions glyph opposite), and the title 8 pt after it (between related
+  /// items, design rule S1).
+  static let sidebarTagGap: CGFloat = 8
   /// The Summarize button is off for now (`TitlePill.summaryButtonShown`): back and forward take its place.
   static let summaryButtonShown = false
 
@@ -352,6 +358,7 @@ final class TitlePill: NSView {
       guard let app else { return }
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
     }
+    incognitoTag.onExpand = { [weak self] in self?.incognitoTagExpanded() }
     project.isHidden = true
     for view in ([titleGroup, titleArea, back, forward, reload, copyLink, summary, translator, widthFit, pip, passwords, project, incognitoTag,
                   profileTag, focusHost] as [NSView?]).compactMap({ $0 }) {
@@ -1309,6 +1316,61 @@ final class TitlePill: NSView {
     LayerMotion.set(view, frame: frame, animation: layoutMotion)
   }
 
+  /// The Incognito tag grew to show its word, or went back to its hat (`IncognitoTag.expanded`): its width runs there on
+  /// the interactive spring (the hover move), its word fading in or out with it, and the title under it is covered as it
+  /// goes (`coverTitle`), never moved (design rule S4). With Reduce Motion, a 0.15 s crossfade instead (M7); with
+  /// animations off, at once.
+  private func incognitoTagExpanded() {
+    let tag = incognitoTag
+    guard !tag.isHidden else { return }
+    let reduce = Motion.reduceMotion
+    let motion: Animation? = reduce ? nil : .interactiveSpring()
+    if reduce, AnimationPolicy.app.enabled {
+      for layer in [tag.layer, titleGroup.layer].compactMap({ $0 }) {
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = Motion.duration(0.15)
+        layer.add(fade, forKey: "dew.incognitoWord")
+      }
+    }
+    LayerMotion.set(tag, frame: CGRect(x: tag.frame.minX, y: tag.frame.minY, width: tag.shownWidth, height: tag.frame.height),
+                    animation: motion)
+    tag.showWord(animation: motion)
+    coverTitle(motion)
+  }
+
+  /// The title hidden under the Incognito tag while it shows its word: a mask on the title from a plate's gap after the
+  /// tag's end on, so the address doesn't show through the grown tag nor its cut letters touch it (the sidebar's field is
+  /// glass, with no one color to paint under it). No mask at rest: it goes once the tag is back to its hat.
+  private func coverTitle(_ motion: Animation?) {
+    guard let layer = titleGroup.layer else { return }
+    let tag = incognitoTag
+    /// The title from `x` (the pill's) on, in the title's own coordinates.
+    func rect(from x: CGFloat) -> CGRect {
+      let start = min(layer.bounds.width, max(0, x - titleGroup.frame.minX))
+      return CGRect(x: start, y: 0, width: layer.bounds.width - start, height: layer.bounds.height)
+    }
+    let gap = Metrics.topBarPlateGap
+    let rest = rect(from: tag.frame.minX + IncognitoTag.width + gap)
+    if tag.expanded, !tag.isHidden {
+      if layer.mask !== titleCover {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        titleCover.backgroundColor = NSColor.black.cgColor
+        titleCover.frame = rest
+        layer.mask = titleCover
+        CATransaction.commit()
+      }
+      LayerMotion.set(titleCover, frame: rect(from: tag.frame.maxX + gap), animation: motion)
+    } else if layer.mask === titleCover {
+      LayerMotion.set(titleCover, frame: rest, animation: motion)
+      DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { [weak self] in
+        guard let self, !self.incognitoTag.expanded, layer.mask === self.titleCover else { return }
+        layer.mask = nil
+      }
+    }
+  }
+
   /// Back's and forward's width each (`TopBarGlyph`: `.frame(maxWidth: Metrics.topBarButtonMaxWidth)`).
   static let navigationWidth = Metrics.topBarButtonMaxWidth
 
@@ -1574,20 +1636,24 @@ final class TitlePill: NSView {
     }
     Self.setHidden(incognitoTag, !s.isPrivate || hideIdentity)
     if s.isPrivate, !hideIdentity {
-      put(incognitoTag, PixelSnap.snap(CGRect(x: left + IncognitoTag.leading, y: (height - 21) / 2, width: IncognitoTag.width,
-                                                   height: 21), in: self))
-      leftControlsEnd = left + IncognitoTag.leading + IncognitoTag.width
-      left += IncognitoTag.leading + IncognitoTag.width + gap
+      // Its hat's room only: grown to show its word, it lies over the title (`coverTitle`), which stays where it is.
+      let tagX = separate ? addressInset : left + IncognitoTag.leading
+      put(incognitoTag, PixelSnap.snap(CGRect(x: tagX, y: (height - 21) / 2, width: incognitoTag.shownWidth, height: 21), in: self))
+      leftControlsEnd = tagX + IncognitoTag.width
+      left = tagX + IncognitoTag.width + gap
     }
     Self.setHidden(profileTag, s.ownProfile == nil || hideIdentity)
     if let own = s.ownProfile, !hideIdentity {
       profileTag.show(own)
-      put(profileTag, PixelSnap.snap(CGRect(x: left + PageProfileTag.leading, y: (height - 21) / 2, width: PageProfileTag.width(own),
+      let tagX = separate && leftControlsEnd == nil ? addressInset : left + PageProfileTag.leading
+      put(profileTag, PixelSnap.snap(CGRect(x: tagX, y: (height - 21) / 2, width: PageProfileTag.width(own),
                                             height: 21), in: self))
-      leftControlsEnd = left + PageProfileTag.leading + PageProfileTag.width(own)
-      left += PageProfileTag.room(own) + gap
+      leftControlsEnd = tagX + PageProfileTag.width(own)
+      left = tagX + PageProfileTag.width(own) + gap
     }
-    if !hideIdentity, s.isPrivate || s.ownProfile != nil { left += Self.identityTitleExtra }
+    if !hideIdentity, s.isPrivate || s.ownProfile != nil {
+      left += separate ? Self.sidebarTagGap - gap : Self.identityTitleExtra
+    }
     if let agent = sidebarAgent {
       agent.keyCompact = agent.keyWidth(compact: false) > navRoom - navX
       let width = agent.keyWidth(compact: agent.keyCompact)
@@ -1874,6 +1940,7 @@ final class TitlePill: NSView {
     Self.setHidden(titleGroup, hideAddress || groupWidth <= 0)
     let snappedGroup = PixelSnap.snap(CGRect(x: x, y: 0, width: groupWidth, height: height), in: self)
     put(titleGroup, snappedGroup)
+    if incognitoTag.expanded || titleGroup.layer?.mask === titleCover { coverTitle(nil) }
     var addressTrailingEnd = snappedGroup.maxX
     let focusBox: CGFloat = 20
     if let symbol = s.focusSymbol, !hideAddress, right - (addressTrailingEnd + 4) >= focusBox {
@@ -3346,8 +3413,12 @@ final class Breadcrumb: NSView {
   }
 }
 
-/// The top bar's "Incognito" tag (`IncognitoTag`): the incognito symbol (12.5 pt, 13 pt wide) and "Incognito" (11.5 pt
-/// semibold) 5 pt apart, 7 pt in, 21 pt tall, in `#d9d1ff` on fig at 16 % (r5).
+/// The top bar's "Incognito" tag (`IncognitoTag`): the incognito symbol (12.5 pt, 13 pt wide), 7 pt in each side, 21 pt
+/// tall, in `#d9d1ff` on fig at 16 % (r5). The pointer resting on it for a cut-off text's wait (`DewToolTipTiming`'s
+/// `.reveal`: 0.8 s, 1.5 s with "Reduce hints") grows it to show "Incognito" (11.5 pt semibold, 5 pt after the symbol)
+/// over the title, which stays where it is (`TitlePill.incognitoTagExpanded`); the pointer leaving it, a click, a key
+/// or a scroll puts it back. VoiceOver reads "Incognito" either way. It never takes a click: the title's zone under it
+/// does.
 @MainActor
 final class IncognitoTag: NSView {
   /// Moved without a new size, its glyph and word snap to the pixels again (`PixelSnap`).
@@ -3360,28 +3431,45 @@ final class IncognitoTag: NSView {
   static let leading: CGFloat = 2
   static let symbolWidth: CGFloat = 13
   static let fontSize: CGFloat = 11.5
+  /// Its width at rest: the symbol, 7 pt in each side.
+  static let width: CGFloat = 7 + symbolWidth + 7
   /// `y` (from the tag's top) on a whole pixel, a half one rounding toward the top.
   private static func upward(_ y: CGFloat, scale: CGFloat) -> CGFloat { (y * scale - 0.5).rounded(.up) / scale }
 
   /// The word's own width (unrounded).
   static var wordWidth: CGFloat { ("Incognito" as NSString).size(withAttributes: [.font: DewType.font(fontSize, weight: .semibold)]).width }
-  static var width: CGFloat { 7 + symbolWidth + 5 + ceil(wordWidth) + 7 }
+  /// Its width showing its word: the symbol and "Incognito" 5 pt apart, 7 pt in each side.
+  static var expandedWidth: CGFloat { 7 + symbolWidth + 5 + ceil(wordWidth) + 7 }
+  /// Grown to show its word (the pointer rested on it).
+  private(set) var expanded = false
+  var shownWidth: CGFloat { expanded ? Self.expandedWidth : Self.width }
+  /// Its pill sizes it and covers the title under it as `expanded` changes.
+  var onExpand: (() -> Void)?
   private let symbol = StillLayer()
   private let label = Label(labelWithString: "Incognito")
+  private var tracking: NSTrackingArea?
+  private var waiting: DispatchWorkItem?
+  /// While grown: a click, a key or a scroll anywhere in the app puts it back.
+  private var monitor: Any?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
     layer?.cornerRadius = 5
     layer?.cornerCurve = .continuous
+    // The word shows as the tag grows over it.
+    layer?.masksToBounds = true
     layer?.addSublayer(symbol)
     DewType.track(label, Self.fontSize, weight: .semibold)
     // `.accessibilityElement(children: .combine)`: the tag is one element, its word no text of its own.
     label.setAccessibilityElement(false)
+    label.wantsLayer = true
+    label.layer?.opacity = 0
     addSubview(label)
     setAccessibilityElement(true)
     setAccessibilityLabel("Incognito")
     setAccessibilityIdentifier("topbar.incognitoTag")
+    ViewAnchors.tag(self, "topbar.incognitoTag")
   }
 
   override func accessibilityPerformShowMenu() -> Bool { TitlePill.showMenu(from: self) }
@@ -3395,14 +3483,69 @@ final class IncognitoTag: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — resting on it shows its word
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  // Pointer action: none — shows the tag's word, as a tooltip would
+  override func mouseEntered(with event: NSEvent) {
+    waiting?.cancel()
+    let delay = DewToolTipTiming().delay(for: .reveal, reduceHints: DewToolTipCenter.shared.reduceHints, now: 0)
+    let item = DispatchWorkItem { [weak self] in self?.setExpanded(true) }
+    waiting = item
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+  }
+
+  // Pointer action: none — puts the tag's word away, as a tooltip goes
+  override func mouseExited(with event: NSEvent) { setExpanded(false) }
+  override func viewDidHide() {
+    super.viewDidHide()
+    setExpanded(false)
+  }
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    super.viewWillMove(toWindow: newWindow)
+    if newWindow == nil { setExpanded(false) }
+  }
+
+  /// Grows it to show its word, or puts it back to its hat (the pointer's rest and its leaving; a test drives it).
+  func setExpanded(_ on: Bool) {
+    waiting?.cancel()
+    waiting = nil
+    guard on != expanded, !on || (window != nil && !isHiddenOrHasHiddenAncestor) else { return }
+    expanded = on
+    if on {
+      // Pointer action: none — any click, key or scroll puts the word away, as it does a tooltip
+      monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]) {
+        [weak self] event in
+        self?.setExpanded(false)
+        return event
+      }
+    } else if let monitor {
+      NSEvent.removeMonitor(monitor)
+      self.monitor = nil
+    }
+    onExpand?()
+  }
+
+  /// Its word fading in as it grows, out as it goes back (`TitlePill.incognitoTagExpanded`'s move).
+  func showWord(animation: Animation?) {
+    guard let layer = label.layer else { return }
+    LayerMotion.set(layer, "opacity", to: expanded ? 1 : 0, animation: animation)
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
     layer?.backgroundColor = InkGlass.tag.cgColor(in: appearance)
     label.textColor = InkGlass.tagText
     let scale = window?.backingScaleFactor ?? 2
-    // `HStack(spacing: 5)` centered in the tag's frame: 7 pt in plus half of what rounding the word's width up added.
-    let start = (bounds.width - (Self.symbolWidth + 5 + Self.wordWidth)) / 2
+    // 7 pt in, the word 5 pt after the symbol.
+    let start: CGFloat = 7
     if let image = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 12.5, color: InkGlass.tagText, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: symbol)

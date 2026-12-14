@@ -914,6 +914,146 @@ extension UISuites {
       let back = try ctx.unwrap(frame("topbar.splitScreen"), "split screen button, panel closed again")
       ctx.expect(back.minX >= mainCard.minX && back.maxX <= mainCard.maxX, "the right-hand buttons are back on the main card", NSStringFromRect(back))
     }
+
+    // A private page's Incognito tag is its hat alone at every width; resting on it grows it to "Incognito" over the
+    // address, which stays where it is (`IncognitoTag.setExpanded`, driven here: a background run has no pointer to rest).
+    s.test("top bar: a private page's Incognito tag is its hat at every width, and grown it shows Incognito over the address without moving it",
+           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let frame = w.frame
+      let sidebarLayout = E2ESidebarLayout(app.layout)
+      let showsURL = app.preferences.showURLInTitleBar
+      let page = try await ctx.workspace(d, "Incognito hat", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let ws = try ctx.unwrap(UUID(uuidString: page.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
+      let tabID = try ctx.unwrap(page["a"], "tab")
+      defer {
+        app.preferences.showURLInTitleBar = showsURL
+        w.setFrame(frame, display: true)
+        sidebarLayout.restore(app.layout)
+      }
+      ctx.onCleanup { app.actions.editWorkspace(ws, isPrivate: false, userInitiated: false) }
+      try await ctx.clickSettledRow(d, w, tabID)
+      app.actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
+      // The address left-aligned, so it starts just after the tag and the grown tag lies over it.
+      app.preferences.showURLInTitleBar = true
+      app.layout.leftPanelFloatingEnabled = true
+      app.layout.showLeftPanel = false
+      try await ctx.waitUntil("the Incognito tag shows", timeout: 5) { E2EViewFrames.frame("topbar.incognitoTag", in: w) != nil }
+      let widest = min(1400, ((w.screen?.visibleFrame.width ?? 1200) / 10).rounded(.down) * 10)
+      for width in [widest, 1000, 800, 650] {
+        w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
+        await ctx.sleep(0.3)
+        let tag = E2EViewFrames.frame("topbar.incognitoTag", in: w)
+        ctx.expect(tag.map { abs($0.width - IncognitoTag.width) < 0.5 } == true, "at \(Int(width)) pt the tag is its hat",
+                   tag.map { "\($0.width) pt" } ?? "not shown")
+      }
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 1000, height: frame.height), display: true)
+      await ctx.sleep(0.4)
+      // The anchor is a probe inside the tag.
+      let tag = try ctx.unwrap(E2EViewFrames.tagged("topbar.incognitoTag", in: w)?.view.superview as? IncognitoTag, "the Incognito tag")
+      let titleID = "topbar.title.\(tabID)"
+      let title = try ctx.unwrap(E2EViewFrames.frame(titleID, in: w), "the title")
+      let film = E2EVideoRecorder.isRequested
+        ? E2EWindowFilm(window: w, directory: ctx.artifactDirectory.appendingPathComponent("incognito-word-film"), fps: 60, seconds: 6)
+        : nil
+      ctx.capture(w, "incognito-hat")
+      await ctx.sleep(0.5)
+      tag.setExpanded(true)
+      try await ctx.waitUntil("the tag grew", timeout: 2) {
+        E2EViewFrames.frame("topbar.incognitoTag", in: w).map { abs($0.width - IncognitoTag.expandedWidth) < 0.5 } == true
+      }
+      await ctx.sleep(0.4)
+      let grown = try ctx.unwrap(E2EViewFrames.frame("topbar.incognitoTag", in: w), "the grown tag")
+      ctx.capture(w, "incognito-word")
+      ctx.expect(grown.maxX > title.minX, "the grown tag lies over the address", "tag to \(grown.maxX), address from \(title.minX)")
+      ctx.expectEqual(E2EViewFrames.frame(titleID, in: w), title, "the address doesn't move as the tag grows")
+      await ctx.sleep(0.5)
+      tag.setExpanded(false)
+      try await ctx.waitUntil("back to its hat", timeout: 2) {
+        E2EViewFrames.frame("topbar.incognitoTag", in: w).map { abs($0.width - IncognitoTag.width) < 0.5 } == true
+      }
+      await ctx.sleep(0.5)
+      ctx.expectEqual(E2EViewFrames.frame(titleID, in: w), title, "nor as it goes back")
+      if let film { ctx.log("FILM incognito-word: \(try await film.finish()) frames") }
+    }
+
+    // The real pointer on a private page's Incognito tag (in front: the tag's tracking area and the app's event monitor).
+    // Resting past the wait (`DewToolTipTiming` `.reveal`) grows it; leaving it, a click (which reaches the address under
+    // it), a key and a scroll each put it back.
+    s.test("top bar: resting the pointer on a private page's Incognito tag shows its word after the wait; leaving, a click, a key or a scroll puts it back",
+           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let frame = w.frame
+      let sidebarLayout = E2ESidebarLayout(app.layout)
+      let showsURL = app.preferences.showURLInTitleBar
+      let page = try await ctx.workspace(d, "Incognito rest", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let ws = try ctx.unwrap(UUID(uuidString: page.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
+      defer {
+        app.preferences.showURLInTitleBar = showsURL
+        w.setFrame(frame, display: true)
+        sidebarLayout.restore(app.layout)
+      }
+      ctx.onCleanup { app.actions.editWorkspace(ws, isPrivate: false, userInitiated: false) }
+      try await ctx.clickSettledRow(d, w, try ctx.unwrap(page["a"], "tab"))
+      app.actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
+      app.preferences.showURLInTitleBar = true
+      app.layout.leftPanelFloatingEnabled = true
+      app.layout.showLeftPanel = false
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 1000, height: frame.height), display: true)
+      try await ctx.waitUntil("the Incognito tag shows", timeout: 5) { E2EViewFrames.frame("topbar.incognitoTag", in: w) != nil }
+      await ctx.sleep(0.4)
+      let hat = try ctx.unwrap(E2EViewFrames.frame("topbar.incognitoTag", in: w), "the tag")
+      let onHat = NSPoint(x: hat.midX, y: hat.midY)
+      let content = try ctx.unwrap(w.contentView?.bounds, "the window's content")
+      let away = NSPoint(x: content.midX, y: content.midY)
+      @MainActor func grown() -> Bool { (E2EViewFrames.frame("topbar.incognitoTag", in: w)?.width ?? 0) > IncognitoTag.width + 20 }
+      @MainActor func barOpen() -> Bool { NSApp.windows.contains { E2EViewFrames.frame("commandBar.panel", in: $0) != nil } }
+      let wait = DewToolTipTiming().delay(for: .reveal, reduceHints: DewToolTipCenter.shared.reduceHints, now: 0)
+      let film = E2EVideoRecorder.isRequested
+        ? E2EWindowFilm(window: w, directory: ctx.artifactDirectory.appendingPathComponent("incognito-rest-film"), fps: 60, seconds: 30)
+        : nil
+      /// The pointer comes onto the hat from the page and rests there: the word shows once the wait is over, not before.
+      @MainActor func rest(_ label: String) async throws {
+        await E2EInput.hover(to: away, in: w)
+        await ctx.sleep(0.3)
+        let start = ProcessInfo.processInfo.systemUptime
+        await E2EInput.hover(to: onHat, in: w)
+        await ctx.sleep(wait / 2)
+        ctx.expect(!grown(), "\(label): not grown halfway through the wait")
+        try await ctx.waitUntil("\(label): grown after resting", timeout: wait + 2) { grown() }
+        let took = ProcessInfo.processInfo.systemUptime - start
+        ctx.log("\(label): grew after \(String(format: "%.2f", took)) s (wait \(wait) s)")
+        ctx.expect(took >= wait - 0.05, "\(label): grows after the wait", "\(took) s")
+        await ctx.sleep(0.4)
+      }
+
+      try await rest("leave")
+      ctx.capture(w, "incognito-rested")
+      await E2EInput.hover(to: away, in: w)
+      try await ctx.waitUntil("leaving: back to its hat", timeout: 2) { !grown() }
+
+      try await rest("click")
+      let grownFrame = try ctx.unwrap(E2EViewFrames.frame("topbar.incognitoTag", in: w), "the grown tag")
+      // On the word, over the address: the click is the address's.
+      await E2EInput.click(at: NSPoint(x: grownFrame.maxX - 8, y: grownFrame.midY), in: w)
+      try await ctx.waitUntil("a click: back to its hat", timeout: 2) { !grown() }
+      try await ctx.waitUntil("the click reached the address: editing it", timeout: 3) { barOpen() }
+      E2EInput.pressNow(.escape, in: w)
+      try await ctx.waitUntil("the address bar closed", timeout: 3) { !barOpen() }
+
+      try await rest("key")
+      E2EInput.pressNow(.escape, in: w)
+      try await ctx.waitUntil("a key: back to its hat", timeout: 2) { !grown() }
+
+      try await rest("scroll")
+      E2EInput.scroll(dy: -40, at: onHat, in: w)
+      try await ctx.waitUntil("a scroll: back to its hat", timeout: 2) { !grown() }
+      await E2EInput.hover(to: away, in: w)
+      await ctx.sleep(0.4)
+      if let film { ctx.log("FILM incognito-rest: \(try await film.finish()) frames") }
+    }
   }
 }
 
