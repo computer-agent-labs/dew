@@ -788,11 +788,18 @@ public final class BrowserActions {
     // Only a page of this workspace can be the parent (a favorite opening a page, a popup it opened popped out: none).
     let parent = parent?.workspace === workspace ? parent : nil
     let newPagePosition = preferences.newPagePosition
-    let newTab = CreateTabUseCase().execute(.init(
+    var request = CreateTabUseCase.Request(
       workspace: workspace, url: url, title: title, overriddenTitle: overriddenTitle, displayInSideView: displayInSideView,
       parent: parent, placement: placement, newPagePosition: newPagePosition,
       orderedPinnedTabList: preferences.orderedPinnedTabList,
-      lastCreated: lastCreated?.tab, lastCreatedBy: lastCreated?.by))
+      lastCreated: lastCreated?.tab, lastCreatedBy: lastCreated?.by)
+    // A page first under the hairline (a Dew Agent chat): one walk of the pages finds the hairline's place and serves
+    // for the order after it goes in (`FolderLayout.normalize(_:puttingFirstUnderHairline:before:)`), so a hub of
+    // thousands of pages isn't walked three times for it.
+    if PinnedSection.isEnabled, placement == .sectionTop, parent == nil, belowTab == nil, !displayInSideView {
+      request.layout = FolderLayout.entries(of: workspace)
+    }
+    let newTab = CreateTabUseCase().execute(request)
     if !workspace.isPrivate {
       Analytics.capture(.pageCreated(kind: url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) ? "new_page" : parent != nil ? "subpage" : "page", inSide: displayInSideView))
     }
@@ -823,12 +830,17 @@ public final class BrowserActions {
       if effective == .nextToOpener, let under = belowTab, under.workspace === workspace, FolderLayout.folder(of: under)?.isPinned == false {
         newTab.setMembership(FolderLayout.membership(of: under))
       }
-      if effective == .sectionTop {
-        putFirstUnderHairline(newTab)
-      } else if effective == .sectionEdge {
-        putAtMainEdge(newTab, position: newPagePosition)
+      if effective == .sectionTop, let layout = request.layout,
+         FolderLayout.normalize(workspace, puttingFirstUnderHairline: newTab, before: layout) {
+        // In order already, with no folder without pages to keep below it.
+      } else {
+        if effective == .sectionTop {
+          putFirstUnderHairline(newTab)
+        } else if effective == .sectionEdge {
+          putAtMainEdge(newTab, position: newPagePosition)
+        }
+        FolderLayout.normalize(workspace)
       }
-      FolderLayout.normalize(workspace)
     }
     if !url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { noteNavigation(in: workspace) }
     hints.signal(.pageOpened)

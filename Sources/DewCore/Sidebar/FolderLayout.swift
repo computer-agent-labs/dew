@@ -271,9 +271,17 @@ public enum FolderLayout {
     }
   }
 
+  #if DEBUG
+  /// Unit tests: how many times a workspace's pages were walked for their entries (`entries(of:)`).
+  static var walks = 0
+  #endif
+
   /// `workspace`'s Main pages as they show.
   public static func entries(of workspace: Workspace, excluding excluded: (BrowserTab) -> Bool = { _ in false },
                              away: Away = .empty) -> [Entry] {
+    #if DEBUG
+    walks += 1
+    #endif
     let folders = workspace.folders
     if folders.isEmpty {
       return entries(workspace.tabs.filter { isMain($0) && !excluded($0) }, folders: folders, away: away,
@@ -498,6 +506,32 @@ public enum FolderLayout {
     }
     if changed { workspace.reorderTabs(array) }
     guard !workspace.folders.isEmpty else { return }
+    noteAnchors(entries)
+  }
+
+  /// `normalize` for `tab`, a page outside folders just put first under the hairline (`CreateTabUseCase.Placement`'s
+  /// `.sectionTop`: a Dew Agent chat), from `before`, the entries as they were right before it went in: the walk that
+  /// found the hairline's place serves for the order after it too, rather than walking the pages again. Applies only
+  /// while no folder is without pages (those are placed by anchors the new page can move, `putFirstUnderHairline`) and
+  /// the pages are in order with the new one first under the hairline; true when it did. Else it changes nothing, and
+  /// the caller normalizes as usual.
+  static func normalize(_ workspace: Workspace, puttingFirstUnderHairline tab: BrowserTab, before: [Entry]) -> Bool {
+    guard PinnedSection.isEnabled, tab.workspace === workspace, tab.parent == nil, isMain(tab), !tab.pinned,
+          membership(of: tab) == nil, !before.contains(where: { $0.families.isEmpty }) else { return false }
+    var entries = before
+    let at = entries.firstIndex { !PinnedSection.holds($0) } ?? entries.count
+    // A subpage first in the list (its page not a Main page) starts a family of its own only while it's first: under the
+    // new page it's that page's subpage, and the families change.
+    guard entries[at...].first?.families.first?.root.parent == nil else { return false }
+    entries.insert(.page(Family(root: tab, tabs: [tab])), at: at)
+    // In order, the new page where it shows: these are the entries a walk now would give, and nothing moves.
+    guard mainTabsMatch(workspace.tabs, desired: entries.flatMap(\.families)) else { return false }
+    if !workspace.folders.isEmpty { noteAnchors(entries) }
+    return true
+  }
+
+  /// Notes each folder's anchors (and its dividers' order and anchors) from where `entries` show it.
+  private static func noteAnchors(_ entries: [Entry]) {
     // Anchors: the pages around each folder, where it shows, on its own side of the hairline (a pinned folder without
     // pages at the Pinned section's end isn't placed by the first page under the hairline: the next page pinned would
     // show above it).

@@ -36,6 +36,9 @@ public struct CreateTabUseCase {
     /// The previously created tab and the tab it was created under (chains sibling tabs under one parent).
     public var lastCreated: BrowserTab?
     public var lastCreatedBy: BrowserTab?
+    /// The workspace's entries as they are now (`FolderLayout.entries(of:)`), when the caller has them: a Main page put
+    /// `.sectionTop` finds the hairline in them rather than walking the pages again.
+    var layout: [FolderLayout.Entry]?
 
     public init(workspace: Workspace, url: URL, title: String = "", overriddenTitle: String? = nil,
                 displayInSideView: Bool = false, parent: BrowserTab? = nil,
@@ -77,7 +80,7 @@ public struct CreateTabUseCase {
 
     let index = Self.insertionIndex(for: newTab, in: request.workspace, belowTab: belowTab, placement: request.placement,
                                     newPagePosition: request.newPagePosition,
-                                    orderedPinnedTabList: request.orderedPinnedTabList)
+                                    orderedPinnedTabList: request.orderedPinnedTabList, layout: request.layout)
     request.workspace.insertIntoTabs(newTab, at: index)
     return newTab
   }
@@ -99,6 +102,14 @@ public struct CreateTabUseCase {
   public static func insertionIndex(for newTab: BrowserTab, in workspace: Workspace, belowTab: BrowserTab?,
                                     placement: Placement = .nextToOpener, newPagePosition: NewPagePosition = .top,
                                     orderedPinnedTabList: Bool = false) -> Int {
+    insertionIndex(for: newTab, in: workspace, belowTab: belowTab, placement: placement, newPagePosition: newPagePosition,
+                   orderedPinnedTabList: orderedPinnedTabList, layout: nil)
+  }
+
+  /// `insertionIndex`, `.sectionTop` in Main finding the hairline in `layout` when given (`Request.layout`).
+  static func insertionIndex(for newTab: BrowserTab, in workspace: Workspace, belowTab: BrowserTab?, placement: Placement,
+                             newPagePosition: NewPagePosition, orderedPinnedTabList: Bool,
+                             layout: [FolderLayout.Entry]?) -> Int {
     guard PinnedSection.isEnabled else {
       return classicSidebarIndex(for: newTab, in: workspace, belowTab: belowTab, createLastTab: placement != .nextToOpener,
                             orderedPinnedTabList: orderedPinnedTabList)
@@ -119,7 +130,11 @@ public struct CreateTabUseCase {
       let effective = effectivePlacement(for: newTab, in: workspace, belowTab: belowTab, placement: placement)
       switch effective {
       case .sectionTop:
-        index = sectionTopIndex(inSide: newTab.displayInSideView, in: workspace)
+        if let layout, !newTab.displayInSideView {
+          index = PinnedSection.boundaryIndex(in: workspace, entries: layout)
+        } else {
+          index = sectionTopIndex(inSide: newTab.displayInSideView, in: workspace)
+        }
       case .sectionEdge:
         index = sectionEdgeIndex(inSide: newTab.displayInSideView, position: newPagePosition, in: workspace)
       case .nextToOpener, .end:

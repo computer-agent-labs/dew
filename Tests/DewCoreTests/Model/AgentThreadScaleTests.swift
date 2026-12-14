@@ -88,6 +88,66 @@ final class AgentThreadScaleTests: XCTestCase {
     XCTAssertLessThan(took, .milliseconds(500))
   }
 
+  /// A new chat in the hub: its pages are walked once for it (the hairline's place, and the order after the chat goes
+  /// in), not once for each, and it lands where a full pass puts it: first under the hairline (after a pinned page), the
+  /// rest where they were and each folder's anchors as a fresh `normalize` notes them. With a folder without pages, the
+  /// chat still shows above it.
+  func testOpeningAChatWalksTheHubOnce() throws {
+    func open(_ title: String) throws -> BrowserTab {
+      try XCTUnwrap(actions.openAgentThread(AgentThread(title: title, sourceWorkspaceID: home.id,
+                                                        sourceProfileID: BrowserProfile.personalID, surface: .panel)))
+    }
+    func assertSettled(_ label: String) {
+      let order = hub.tabs, anchors = hub.folders.map(\.anchor)
+      FolderLayout.normalize(hub)
+      XCTAssertEqual(hub.tabs, order, "\(label): nothing left to move")
+      XCTAssertEqual(hub.folders.map(\.anchor), anchors, "\(label): anchors as a full pass notes them")
+    }
+    FolderLayout.normalize(hub)
+    var walks = FolderLayout.walks
+    let first = try open("First")
+    XCTAssertEqual(FolderLayout.walks - walks, 1)
+    XCTAssertTrue(FolderLayout.entries(of: hub).first?.families.first?.root === first, "first under the hairline")
+    assertSettled("first")
+
+    let pinned = try XCTUnwrap(hub.tabs.last { $0.membership == nil })
+    pinned.pinned = true
+    FolderLayout.normalize(hub)
+    walks = FolderLayout.walks
+    let second = try open("Second")
+    XCTAssertEqual(FolderLayout.walks - walks, 1)
+    let roots = FolderLayout.entries(of: hub).prefix(2).map { $0.families.first?.root }
+    XCTAssertTrue(roots[0] === pinned && roots[1] === second, "right under the pinned page")
+    assertSettled("after a pinned page")
+
+    let empty = PageFolder(name: "Empty")
+    hub.insertFolder(empty)
+    empty.setAnchor(FolderAnchor(after: pinned.id))
+    let third = try open("Third")
+    let entries = FolderLayout.entries(of: hub)
+    XCTAssertTrue(entries[1].families.first?.root === third)
+    XCTAssertTrue(entries[2].folder === empty, "the folder without pages after it")
+    assertSettled("with a folder without pages")
+
+    // A subpage first in the list, its page a side page, with a folder after it: the chat put above it takes it as its
+    // own subpage, and the folder notes the chat as the page before it.
+    pinned.pinned = false
+    hub.removeFolder(empty)
+    let side = BrowserTab(url: URL(string: "https://example.com/side")!, title: "side")
+    side.displayInSideView = true
+    let sub = BrowserTab(url: URL(string: "https://example.com/sub")!, title: "sub")
+    sub.parent = side
+    let folder = try XCTUnwrap(hub.folders.first)
+    hub.insertIntoTabs([side, sub] + hub.tabs.filter { $0.membership?.folderID == folder.id }, at: 0)
+    FolderLayout.normalize(hub)
+    XCTAssertTrue(FolderLayout.entries(of: hub).first?.families.first?.root === sub)
+    let fourth = try open("Fourth")
+    let family = try XCTUnwrap(FolderLayout.entries(of: hub).first?.families.first)
+    XCTAssertTrue(family.root === fourth && family.tabs.contains { $0 === sub }, "the subpage under the chat")
+    XCTAssertEqual(folder.anchor.after, fourth.id)
+    assertSettled("above a subpage first in the list")
+  }
+
   /// Archiving the 20 chats still in Chats, at once.
   func testArchivingStaysCheapWithManyChats() {
     let live = Array(threads.suffix(20))

@@ -76,8 +76,12 @@ public enum PinnedSection {
   /// Main page under it, else right after the last Main page, else the list's end. A page put there is the last of the
   /// Pinned section when it's pinned, and the first under the New Page button when it isn't.
   public static func boundaryIndex(in workspace: Workspace, excluding excluded: (BrowserTab) -> Bool = { _ in false }) -> Int {
+    boundaryIndex(in: workspace, entries: FolderLayout.entries(of: workspace, excluding: excluded))
+  }
+
+  /// `boundaryIndex`, from `entries`: the workspace's entries as they are now (`FolderLayout.entries(of:)`).
+  static func boundaryIndex(in workspace: Workspace, entries: [FolderLayout.Entry]) -> Int {
     let tabs = workspace.tabs
-    let entries = FolderLayout.entries(of: workspace, excluding: excluded)
     if let first = entries.first(where: { !holds($0) && !$0.families.isEmpty })?.families.first?.root,
        let index = tabs.firstIndex(where: { $0 === first }) {
       return index
