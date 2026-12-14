@@ -447,7 +447,7 @@ final class ExtensionIconButton: NSView {
   /// `onGeometryChange(.global)`: the frame in the window's content (top left), again whenever it changes.
   private func report() {
     guard let info, !leaving else { return }
-    if reportsFrame, !isHiddenOrHasHiddenAncestor, let window, let content = window.contentView {
+    if reportsFrame, !foldedAway, let window, let content = window.contentView {
       let inWindow = convert(bounds, to: nil)
       let frame = CGRect(x: inWindow.minX, y: content.bounds.height - inWindow.maxY, width: inWindow.width, height: inWindow.height)
       guard frame != lastReported else { return }
@@ -489,7 +489,9 @@ final class ExtensionIconButton: NSView {
   }
 
   /// Hidden, or its cluster is (folded into its row's "…"): its frame goes, so a popup doesn't hang from where it last
-  /// showed. It reports again from its next layout once it shows.
+  /// showed. A row hidden as a whole (the top bar hiding, a Peek's cover) keeps it: an open popup keeps pointing at it.
+  private var foldedAway: Bool { isHidden || superview?.isHidden == true }
+
   override func viewDidHide() {
     super.viewDidHide()
     report()
@@ -823,7 +825,7 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
   private func report() {
     guard !leaving, state.reports, let window, let content = window.contentView else { return }
     // Hidden with its cluster (folded into its row's "…"): its frame goes (`viewDidHide`).
-    guard !isHiddenOrHasHiddenAncestor else { return }
+    guard !foldedAway else { return }
     let inWindow = convert(bounds, to: nil)
     let frame = CGRect(x: inWindow.minX, y: content.bounds.height - inWindow.maxY, width: inWindow.width, height: inWindow.height)
     guard frame != lastReported else { return }
@@ -857,9 +859,13 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
   }
 
   /// Hidden, or its cluster is (folded into its row's "…", whose own frame stands for it then): its frame goes. It reports
-  /// again from its next layout once it shows.
+  /// again from its next layout once it shows. A row hidden as a whole (the top bar hiding, a Peek's cover) keeps it: an
+  /// open popup keeps pointing at it.
+  private var foldedAway: Bool { isHidden || superview?.isHidden == true }
+
   override func viewDidHide() {
     super.viewDidHide()
+    guard foldedAway else { return }
     if lastReported != nil { system.reportPuzzleFrame(nil, owner: owner) }
     lastReported = nil
   }

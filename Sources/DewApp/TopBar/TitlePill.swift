@@ -614,10 +614,11 @@ final class TitlePill: NSView {
   private var reportedFold: CGRect?
 
   /// The "…"'s frame in its window's content (top left), as the puzzle reports its own: while the row folds the
-  /// extensions, it's shown, and this is the active window on the workspace in front; else nothing of this pill's.
+  /// extensions, it's shown, and this is the active window on the workspace in front; else nothing of this pill's. The
+  /// top bar hiding as a whole (or a Peek's cover) keeps it, as it keeps a shown puzzle's.
   private func reportFoldAnchor() {
     guard let system = app.extensions else { return }
-    if foldsExtensionsNow, let dots = ownViews[.overflow], !dots.isHiddenOrHasHiddenAncestor, let content = dots.window?.contentView,
+    if foldsExtensionsNow, let dots = ownViews[.overflow], !dots.isHidden, !isHidden, let content = dots.window?.contentView,
        app.isActiveWindow, shown.extensionWorkspace == system.currentWorkspaceID {
       let r = dots.convert(dots.bounds, to: nil)
       let frame = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
