@@ -943,6 +943,10 @@ final class DewAccountSuites: E2ESuiteProvider {
              requires: ui) { ctx in try await Self.fadeUnderCard(ctx, setup: false) }
       s.test("welcome: with Reduce Motion, the sidebar fading out or in as the setup card comes: none of the shell shows under it, and set up the sidebar and the top bar are as the change leaves them",
              requires: ui) { ctx in try await Self.fadeUnderCard(ctx, setup: true) }
+      s.test("welcome: with Reduce Motion, the sign-in card coming or going while the sidebar's fade holds the old layout hides or shows the shell at once",
+             requires: ui) { ctx in try await Self.cardDuringHeldHide(ctx, setup: false) }
+      s.test("welcome: with Reduce Motion, the setup card coming or going while the sidebar's fade holds the old layout hides or shows the shell at once",
+             requires: ui) { ctx in try await Self.cardDuringHeldHide(ctx, setup: true) }
 
       s.test("welcome: Apple signs in inside the sign-in card", requires: ui) { ctx in
         try await E2EDew.resetMock(ctx)
@@ -1613,6 +1617,113 @@ extension DewAccountSuites {
       ctx.expect(sidebar.isShownOnScreen == shows && drawn() == expected,
                  "\(change): after the card, the sidebar and the top bar are as the change leaves them", "\(drawn()) vs \(expected)")
       ctx.capture(w, "\(setup ? "setup" : "signin")-card-gone-after-\(change)-fade")
+    }
+  }
+
+  /// The card coming or going while Reduce Motion's hide holds the old layout (the sidebar fading out, `RootView`'s
+  /// held hide): the shell goes out of sight with the card, and back with it, in the same turn, not once the hold ends.
+  /// Each step runs the turn's updates and the root's layout with no wait between them, so the window keeps its size (the
+  /// card's frame comes in a later turn) and the hold is still on when the shell is read.
+  @MainActor
+  static func cardDuringHeldHide(_ ctx: E2EContext, setup: Bool) async throws {
+    try await E2EDew.resetMock(ctx)
+    let backend = try E2EDew.backend(ctx)
+    let (_, w) = try await ctx.shell()
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    try ctx.require(app.preferences.enableAnimations, "animations enabled")
+    let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+    let commands = try ctx.unwrap(app.commandSystem, "command system")
+    let root = try ctx.unwrap(w.contentView as? RootView, "the root view")
+    let oldGate = app.enforcesAccountGate
+    let oldOnboarding = app.onboarding
+    let savedLayout = E2ESidebarLayout(app.layout)
+    let savedShown = app.layout.showLeftPanel
+    await Self.waitForWindowToSettle(w, ctx)
+    let frame = w.frame
+    ctx.onCleanup {
+      Motion.reduceMotionOverride = nil
+      app.enforcesAccountGate = oldGate
+      app.onboarding = oldOnboarding
+      w.setFrame(frame, display: true)
+      savedLayout.restore(app.layout)
+      app.setLeftPanel(showing: savedShown, floating: savedLayout.floating)
+    }
+    @MainActor func all<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+      ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { all(type, in: $0) }
+    }
+    let sidebar = try ctx.unwrap(all(Sidebar.self, in: root).first, "the sidebar")
+    let shell = try ctx.unwrap(all(PageCard.self, in: root).first?.superview, "the shell's views")
+    if !setup {
+      // Signed out with the gate off: turning it on brings the card in the same turn.
+      app.enforcesAccountGate = false
+      backend.account.logOut()
+      try await ctx.waitUntil("signed out, no card", timeout: 5) { app.backend?.account.isSignedIn == false && !app.showsWelcomeCard }
+    }
+    /// The card up (a new setup each time, or the sign-in gate on) or gone.
+    @MainActor func card(_ up: Bool) {
+      guard setup else { app.enforcesAccountGate = up; return }
+      guard up else { app.onboarding = nil; return }
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dew-welcome-held-\(UUID())")
+      OnboardingStateStore(userDataDirectory: directory)
+        .saveProgress(page: .welcome, startedFresh: false, importLanded: true, importEligibleForDewAgent: true)
+      ctx.onCleanup { try? FileManager.default.removeItem(at: directory) }
+      let system = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory, preloadDefaultBrowser: false)
+      system.attach(to: app)
+      app.onboarding = system
+    }
+    /// The turn's pending updates (the card's presence, ⌘S's change), then the root's layout, now.
+    @MainActor func layOutNow() {
+      UpdateCycle.shared.flush()
+      root.layoutSubtreeIfNeeded()
+    }
+    @MainActor func shellShown() -> Bool { !shell.isHidden }
+    @MainActor func reset() async throws {
+      card(false)
+      try await ctx.waitUntil("no card", timeout: 10) { !app.showsWelcomeCard }
+      await Self.waitForWindowToSettle(w, ctx)
+      if w.frame != frame { w.setFrame(frame, display: true) }
+      Motion.reduceMotionOverride = true
+      app.setLeftPanel(showing: true, floating: false)
+      try await ctx.waitUntil("the sidebar is docked and shown, the hold over", timeout: 5) {
+        sidebar.isShownOnScreen && !root.holdsHideForTesting && shellShown()
+      }
+      await ctx.sleep(0.8)
+    }
+    let kind = setup ? "setup" : "sign-in"
+    try await reset()
+
+    // The hide held, then the card comes: the shell goes with it.
+    env.run(.toggleLeftPanel)
+    layOutNow()
+    try ctx.require(root.holdsHideForTesting, "⌘S's hide holds the old layout while the sidebar fades")
+    card(true)
+    layOutNow()
+    try ctx.require(root.holdsHideForTesting, "the card up, the hide still holds (what this row reads the shell under)",
+                    "window \(w.frame.size)")
+    ctx.expect(app.showsWelcomeCard && !shellShown(), "the \(kind) card coming while the hide holds: the shell goes out of sight at once")
+
+    // The card up, the hide held, then the card goes: the shell comes back with it.
+    try await reset()
+    card(true)
+    layOutNow()
+    try ctx.require(app.showsWelcomeCard && !shellShown(), "the \(kind) card up: the shell out of sight")
+    // The layout changed under the card (the sidebar hidden as a setting or an extension would): no ⌘S, no keys reach
+    // the shell under it.
+    app.setLeftPanel(showing: false, floating: false)
+    layOutNow()
+    ctx.log("under the card: the sidebar shown \(app.layout.showLeftPanel), the hold on \(root.holdsHideForTesting)")
+    try ctx.require(root.holdsHideForTesting, "the sidebar's hide under the card holds the old layout")
+    card(false)
+    layOutNow()
+    try ctx.require(root.holdsHideForTesting, "the card gone, the hide still holds (what this row reads the shell under)",
+                    "window \(w.frame.size)")
+    ctx.expect(!app.showsWelcomeCard && shellShown(), "the \(kind) card going while the hide holds: the shell is back at once")
+
+    try await reset()
+    if !setup {
+      app.enforcesAccountGate = true
+      _ = try await E2EDew.signIn(ctx)
+      try await ctx.waitUntil("signed in, no card", timeout: 10) { !app.showsWelcomeCard }
     }
   }
 }

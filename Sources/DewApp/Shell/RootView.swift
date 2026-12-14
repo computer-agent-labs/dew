@@ -113,6 +113,8 @@ final class RootView: NSView {
   /// else meanwhile (a show turning it back, a resize) lays out at once and ends it.
   private var heldHide: (to: ShellGeometry, turn: Int)?
   private var heldHideTurns = 0
+  /// Tests only: Reduce Motion's hide holds the old layout now (`heldHide`).
+  var holdsHideForTesting: Bool { heldHide != nil }
   /// Until when the spring of a divider drag's last crossing of the minimum runs (its settling time at the app's motion
   /// speed). The drag's resizes meanwhile are plain, but leave it running (`LayerMotion.leavesMotionsRunning`): a change
   /// without motion stops the cards' springs at their ends, and the drag's next event would cut the crossing's spring
