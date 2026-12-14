@@ -3,8 +3,8 @@ import DewCore
 
 /// A notch hanging from the window's top edge, like a MacBook's, made of the window frame itself: the frame's desktop
 /// picture (`MaxGlassFrameUnderlay`) under the theme's frame fill at the frame's glass opacity, or that fill solid when
-/// the frame is solid or its picture can't show. Its sides flare into the edge on concave curves and its bottom corners
-/// are continuous. The bar stays laid out even when its segments are hidden, so
+/// the frame is solid or its picture can't show. It fills the window's top-left corner, curves into the top edge on its
+/// right and into the page's left edge below, and its bottom-right corner is continuous. The bar stays laid out even when its segments are hidden, so
 /// revealing it never changes the page's frame.
 @MainActor
 final class StoplightIsland: NSView {
@@ -40,10 +40,11 @@ final class StoplightIsland: NSView {
     let center = (Metrics.topBarHeight + Metrics.appMargin) / 2 - Metrics.topBarRowLift
     // A little above the row's center, so the notch stays short.
     let lightsTop = center - size.height / 2 - Self.lift
-    // From the top edge down to the lights' padding below them, plus a flare on each side.
+    // From the window's left edge, so the page's corner never peeks out beside it, to a flare past the lights; and from
+    // the top edge down to the lights' padding below them, plus the curve into the page's left edge.
     let flare = Self.flare
-    openFrame = CGRect(x: TopBar.stoplightsInset - padding - flare, y: 0,
-                       width: size.width + 2 * (padding + flare), height: lightsTop + size.height + padding)
+    openFrame = CGRect(x: 0, y: 0, width: TopBar.stoplightsInset + size.width + padding + flare,
+                       height: lightsTop + size.height + padding + flare)
     super.init(frame: openFrame)
     wantsLayer = true
     isHidden = true
@@ -72,7 +73,7 @@ final class StoplightIsland: NSView {
     addSubview(body)
     lights.zoomActive = false
     lights.isHidden = false
-    lights.frame = CGRect(origin: CGPoint(x: padding + flare, y: lightsTop), size: size)
+    lights.frame = CGRect(origin: CGPoint(x: TopBar.stoplightsInset, y: lightsTop), size: size)
     addSubview(lights)
     look = FrameBackground.Look(app.palette)
     arrange()
@@ -117,12 +118,13 @@ final class StoplightIsland: NSView {
     shadowCut.path = outside
 
     // Just the foot casts the shadow. Its ends stop one blur radius short of the notch's sides.
+    // The left end starts past the curve into the page's edge, so no shadow falls on the frame's margin.
     let depth: CGFloat = 12
-    let bottom = bounds.maxY - canvas.minY
-    let foot = CGRect(x: bounds.minX - canvas.minX, y: bottom - depth,
-                      width: bounds.width, height: depth + Self.shadowDrop)
-    dropShadow.shadowPath = Shapes.continuous(foot.insetBy(dx: Self.flare + Self.shadowBlur, dy: 0),
-                                             radius: Metrics.tabRowCornerRadius - Self.shadowBlur)
+    let bottom = bounds.maxY - Self.flare - canvas.minY
+    let left = bounds.minX - canvas.minX + 2 * Self.flare + Self.shadowBlur
+    let right = bounds.maxX - canvas.minX - Self.flare - Self.shadowBlur
+    let foot = CGRect(x: left, y: bottom - depth, width: right - left, height: depth + Self.shadowDrop)
+    dropShadow.shadowPath = Shapes.continuous(foot, radius: Metrics.tabRowCornerRadius - Self.shadowBlur)
     dropShadow.shadowOpacity = ColorMath.isDark(effectiveAppearance) ? 0.6 : 0.5
 
     // Full strength from the bottom edge down, clear at both ends of the mask.
@@ -175,19 +177,24 @@ final class StoplightIsland: NSView {
   /// How far each side curves out into the top edge.
   static let flare = Metrics.appMargin
 
-  /// The notch in `rect` (flipped, y down): a body `flare` in from each side with continuous bottom corners at the small
-  /// card radius, its top corners cut off at the edge, and a concave quarter curve on each side joining it to the edge.
+  /// The notch in `rect` (flipped, y down), a corner piece of the frame: its left side is the frame's left margin, its
+  /// body stops `flare` short of the right side and of the bottom with a continuous corner at the small card radius,
+  /// and concave quarter curves join it to the top edge on the right and to the page's left edge at the bottom.
   static func notch(in rect: CGRect) -> CGPath {
     let radius = Metrics.tabRowCornerRadius
+    let bottom = rect.maxY - flare
     let body = Shapes.continuous(CGRect(x: rect.minX + flare, y: rect.minY - radius,
-                                        width: rect.width - 2 * flare, height: rect.height + radius), radius: radius)
+                                        width: rect.width - 2 * flare, height: bottom - rect.minY + radius), radius: radius)
       .intersection(CGPath(rect: rect, transform: nil))
-    let band = CGPath(rect: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: flare), transform: nil)
-    let curves = CGMutablePath()
-    for x in [rect.minX, rect.maxX] {
-      curves.addEllipse(in: CGRect(x: x - flare, y: rect.minY, width: 2 * flare, height: 2 * flare))
-    }
-    return body.union(band.subtracting(curves))
+      .union(CGPath(rect: CGRect(x: rect.minX, y: rect.minY, width: flare + radius, height: bottom - rect.minY),
+                    transform: nil))
+    let top = CGPath(rect: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: flare), transform: nil)
+      .subtracting(CGPath(ellipseIn: CGRect(x: rect.maxX - flare, y: rect.minY, width: 2 * flare, height: 2 * flare),
+                          transform: nil))
+    let foot = CGPath(rect: CGRect(x: rect.minX, y: bottom, width: 2 * flare, height: flare), transform: nil)
+      .subtracting(CGPath(ellipseIn: CGRect(x: rect.minX + flare, y: bottom, width: 2 * flare, height: 2 * flare),
+                          transform: nil))
+    return body.union(top).union(foot)
   }
 
   override func accessibilityChildren() -> [Any]? { isOpen ? super.accessibilityChildren() : [] }
