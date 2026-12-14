@@ -50,6 +50,9 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
   private let lock = NSLock()
   private var times: [TimeInterval] = []
   private var marks: [(TimeInterval, String)] = []
+  /// When the first frame in `frames.ffconcat` was taken (system uptime), once `finish` wrote it: its frame times count
+  /// from here, so a time taken in the test (`ProcessInfo.systemUptime`, a key's press) lines up with them.
+  private(set) var firstFrameUptime: TimeInterval?
   /// Clicks (window coordinates, from the bottom left) and keys, with when they happened.
   private var clicks: [(time: TimeInterval, point: NSPoint)] = []
   private var keys: [(time: TimeInterval, label: String)] = []
@@ -437,6 +440,7 @@ final class E2EWindowFilm: NSObject, SCStreamOutput, @unchecked Sendable {
     // A frame whose write failed is left out: the one before it lasts until the next.
     let frames = all.enumerated().filter { !missing.contains($0.offset) }
     guard let last = frames.last else { return 0 }
+    lock.withLock { firstFrameUptime = frames[0].element }
     var list = "ffconcat version 1.0\n"
     // Where the video is: each frame starts at its own time, or a millisecond after the last when two came at the same
     // moment, and the next one goes back to its own time, so a frame that short never moves the rest.

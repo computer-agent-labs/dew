@@ -285,6 +285,143 @@ extension UISuites {
       ctx.expect(!quick.tabs.contains(where: \.isFreshNewPage), "its unused New Page goes")
     }
 
+    // ⇧⌘N (Classic: Chrome's New Incognito Window) showed the new window in Magic's light chrome on New Page's gradient
+    // for about 0.3 s, then incognito's ink: the window's views were made before its palette turned incognito, and its
+    // order-front drew and committed them before the key's turn handed them the incognito palette. Then, dark, it showed
+    // an empty workspace (an opaque sidebar, a bare top bar) until its New Page came, made after the window was shown,
+    // with the frame's glass. Only the screen shows all of it (the window server's picture of the window alone was
+    // already dark), so the screen is filmed at its own rate from before the key, over a still, loaded page: the first
+    // frame that differs from it is the new window's first, dark, and once the window's own open animation is over
+    // every frame is the settled one. Every main window's views are watched too, at each becoming key (inside the
+    // order-front: its New Page is shown) and after every turn's commit.
+    s.test("windows: ⇧⌘N in Classic shows the incognito New Page from its first frame, never an ordinary New Page",
+           timeout: 60, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      guard !E2EBackground.enabled, E2ECapture.screenCaptureAllowed else {
+        try ctx.skip("films the screen: in front with --screen-capture (\(E2ECapture.screenCaptureSkipReason ?? "background mode"))")
+      }
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let env = try ctx.unwrap(first.commandSystem, "command system").env
+      let mapping = env.shortcuts.mappingMode
+      env.setMappingMode(.classic)
+      ctx.onCleanup { env.setMappingMode(mapping) }
+      let t = try await ctx.workspace(d, "Before private", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      await d.e2eSelectWorkspace(id: t.ws)
+      _ = try await ctx.readyBrowser(d, w, t["a"])
+      let workspaces = Set(first.library.workspaces.map(\.id))
+      ctx.onLateCleanup {
+        for made in first.library.workspaces where made.isPrivate && !workspaces.contains(made.id) {
+          await d.e2eDeleteWorkspace(id: made.id.uuidString)
+        }
+      }
+      try await ctx.env.ensureForeground(w)
+      // A screen recording of this window and the part of the screen a new one opens over (cascaded from it).
+      let filmed = ctx.artifactDirectory.appendingPathComponent("private-window-film")
+      let film = try ctx.unwrap(E2EWindowFilm(window: w, directory: filmed, fps: 60, seconds: 8,
+                                              region: w.frame.union(w.frame.offsetBy(dx: 28, dy: -28))), "a film of the screen")
+      ctx.onCleanup { _ = try? await film.finish() }
+      await ctx.sleep(1)   // the recording's own start is over before the key
+      let watch = PrivateWindowFirstFrames(windows: windows, first: w)
+      watch.start()
+      ctx.onCleanup {
+        watch.stop()
+        env.modals.dismiss()
+        for other in windows.open where other !== first && !other.isClosed { other.window?.close() }
+      }
+
+      let keyAt = ProcessInfo.processInfo.systemUptime
+      film.mark("key ⇧⌘N")
+      await E2EInput.press("n", modifiers: [.command, .shift], in: w)
+      watch.sample("pressed")
+      try await ctx.waitUntil("an incognito New Page shows", timeout: 5) { watch.samples.last?.contains("incognitoNewPage=true") == true }
+      await ctx.sleep(1)
+      watch.stop()
+      ctx.log("FILM private-window: \(try await film.finish()) frames")
+      ctx.log("windows after ⇧⌘N: \(windows.open.count); private workspace in the first window: \(first.currentWorkspace?.isPrivate == true)")
+      ctx.log("samples:\n" + watch.samples.prefix(60).joined(separator: "\n"))
+      for (name, image) in watch.shots { if let png = E2ECapture.pngData(image) { _ = ctx.attach(png, name: name + ".png") } }
+      let shown = watch.samples.filter { $0.contains("visible=true") }
+      // As it's ordered in (its becoming key, inside its order-front): its New Page is already the window's page (the
+      // page card takes it in the root's layout, as the window first draws).
+      let keyed = watch.samples.first { $0.hasPrefix("key new") } ?? "no key sample"
+      ctx.expect(keyed.contains("newPageShown=true"), "the new window shows its New Page as it's ordered in", keyed)
+      ctx.expect(!shown.contains { $0.contains("ordinaryNewPage=true") }, "no ordinary New Page in any window after ⇧⌘N",
+                 shown.first { $0.contains("ordinaryNewPage=true") } ?? "")
+      // The film: the still page, then the new window's first frame on screen, dark (incognito's ink and chrome), never
+      // Magic's light New Page. A screen recording only (window captures miss it).
+      let marks = (try? String(contentsOf: filmed.appendingPathComponent("marks.txt"), encoding: .utf8)) ?? ""
+      guard marks.contains("screen recording (") else { try ctx.skip("the screen recording didn't start: \(marks)") }
+      let frames = PrivateWindowFirstFrames.film(filmed)
+      ctx.log(PrivateWindowFirstFrames.timing(frames, keyAt: keyAt, firstFrameUptime: film.firstFrameUptime))
+      let lumas = frames.map(\.luma)
+      ctx.log("film brightness: " + lumas.map { String(format: "%.0f", $0) }.joined(separator: " "))
+      let still = try ctx.unwrap(lumas.first, "the film's first frame")
+      let settled = try ctx.unwrap(frames.last, "the film's last frame")
+      let firstNew = lumas.firstIndex { abs($0 - still) > 15 }
+      ctx.expect(firstNew != nil, "the new window shows on film")
+      if let firstNew {
+        ctx.expect(lumas[firstNew] < 90, "the new window's first frame on screen is dark (incognito)",
+                   String(format: "frame %d: brightness %.0f, the page before it %.0f", firstNew, lumas[firstNew], still))
+        // Past the window's own open animation (AppKit's, a few frames), nothing more comes: no New Page, sidebar color
+        // or top bar arriving later. Mean per-pixel difference from the settled frame, 0-255 (settled frames: ~0.1).
+        let from = frames[firstNew].time + PrivateWindowFirstFrames.openAnimation
+        let diffs = frames.indices.filter { frames[$0].time >= from }
+          .map { ($0, PrivateWindowFirstFrames.difference(frames[$0].gray, settled.gray)) }
+        ctx.log("film difference from the settled frame from frame \(diffs.first?.0 ?? -1): "
+                + diffs.map { String(format: "%.1f", $0.1) }.joined(separator: " "))
+        let off = diffs.first { $0.1 > 1.5 }
+        ctx.expect(!diffs.isEmpty && off == nil, "the new window is settled once it's open: nothing arrives later",
+                   off.map { String(format: "frame %d (%.0f ms after the window's first): %.1f from the settled frame",
+                                    $0.0, (frames[$0.0].time - frames[firstNew].time) * 1000, $0.1) } ?? "")
+      }
+      ctx.expect(!shown.contains { $0.contains("private=true") && $0.contains("paletteIncognito=false") },
+                 "a window showing the private workspace draws incognito", shown.first { $0.contains("private=true") && $0.contains("paletteIncognito=false") } ?? "")
+    }
+
+    // An ordinary new window (⌘N in Classic) on film, for a before/after of how windows come on screen: a capture
+    // only, when a film is asked for (`DEW_E2E_RECORD_VIDEO=1`, in front with `--screen-capture`). The film's brightness
+    // and each frame's difference from the settled one go to the log.
+    s.test("windows: ⌘N in Classic opens an ordinary window, on film", timeout: 60, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      guard E2EVideoRecorder.isRequested, !E2EBackground.enabled, E2ECapture.screenCaptureAllowed else {
+        try ctx.skip("a film only: DEW_E2E_RECORD_VIDEO=1, in front with --screen-capture")
+      }
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let env = try ctx.unwrap(first.commandSystem, "command system").env
+      let mapping = env.shortcuts.mappingMode
+      env.setMappingMode(.classic)
+      ctx.onCleanup { env.setMappingMode(mapping) }
+      let t = try await ctx.workspace(d, "Before ordinary", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      await d.e2eSelectWorkspace(id: t.ws)
+      _ = try await ctx.readyBrowser(d, w, t["a"])
+      try await ctx.env.ensureForeground(w)
+      let filmed = ctx.artifactDirectory.appendingPathComponent("ordinary-window-film")
+      let film = try ctx.unwrap(E2EWindowFilm(window: w, directory: filmed, fps: 60, seconds: 8,
+                                              region: w.frame.union(w.frame.offsetBy(dx: 28, dy: -28))), "a film of the screen")
+      ctx.onCleanup {
+        _ = try? await film.finish()
+        for other in windows.open where other !== first && !other.isClosed { other.window?.close() }
+      }
+      await ctx.sleep(1)   // the recording's own start is over before the key
+      let keyAt = ProcessInfo.processInfo.systemUptime
+      film.mark("key ⌘N")
+      await E2EInput.press("n", modifiers: .command, in: w)
+      try await ctx.waitUntil("a second window opens", timeout: 5) { windows.open.count == 2 }
+      await ctx.sleep(1.5)
+      ctx.log("FILM ordinary-window: \(try await film.finish()) frames; its workspace: "
+              + (windows.open.first { $0 !== first }?.currentWorkspace.map { $0.isQuick ? "Quick" : "another" } ?? "-"))
+      let frames = PrivateWindowFirstFrames.film(filmed)
+      ctx.log(PrivateWindowFirstFrames.timing(frames, keyAt: keyAt, firstFrameUptime: film.firstFrameUptime))
+      ctx.log("film brightness: " + frames.map { String(format: "%.0f", $0.luma) }.joined(separator: " "))
+      if let settled = frames.last {
+        ctx.log("film difference from the settled frame: "
+                + frames.map { String(format: "%.1f", PrivateWindowFirstFrames.difference($0.gray, settled.gray)) }.joined(separator: " "))
+      }
+      ctx.expect(!frames.isEmpty, "filmed")
+    }
+
     // The fresh side New Page a closing window leaves behind went, and closed the split screen of
     // the window that became active.
     s.test("windows: closing a window with a fresh side New Page keeps the other window's split screen", timeout: 60,
@@ -799,5 +936,147 @@ extension UISuites {
       return nil
     }
     return NSApp.mainMenu.flatMap(find)
+  }
+}
+
+/// Every main window's first frames after a key ("windows: ⇧⌘N in Classic shows the incognito New Page …"): from `start`,
+/// at each window becoming key (inside its order-front, which draws it) and after every turn's commit, whether it shows an
+/// ordinary New Page, the incognito one, a private workspace and an incognito palette; and the window server's picture of a
+/// new window at its first samples; and a picture's brightness.
+@MainActor
+final class PrivateWindowFirstFrames {
+  private let windows: BrowserWindows
+  private let first: NSWindow
+  private var before: Set<ObjectIdentifier> = []
+  private var observer: CFRunLoopObserver?
+  private var keyed: NSObjectProtocol?
+  private(set) var samples: [String] = []
+  private(set) var shots: [(String, CGImage)] = []
+
+  init(windows: BrowserWindows, first: NSWindow) {
+    self.windows = windows
+    self.first = first
+  }
+
+  func start() {
+    before = Set(NSApp.windows.map(ObjectIdentifier.init))
+    // After AppKit's display cycle and CA's commit (beforeWaiting at ~1,999,000 / 2,000,000).
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 3_000_000) { [weak self] _, _ in
+      MainActor.assumeIsolated { self?.sample("turn") }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    self.observer = observer
+    keyed = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { [weak self] _ in
+      MainActor.assumeIsolated { self?.sample("key") }
+    }
+  }
+
+  func stop() {
+    if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+    observer = nil
+    if let keyed { NotificationCenter.default.removeObserver(keyed) }
+    keyed = nil
+  }
+
+  func sample(_ when: String) {
+    for window in NSApp.windows where window is MainWindow && (window === first || !before.contains(ObjectIdentifier(window))) {
+      var ordinary = false
+      var incognito = false
+      func walk(_ view: NSView) {
+        if !view.isHiddenOrHasHiddenAncestor {
+          if view is NewPage { ordinary = true }
+          if view is IncognitoNewPage { incognito = true }
+        }
+        view.subviews.forEach(walk)
+      }
+      if let content = window.contentView { walk(content) }
+      let app = windows.open.first { $0.window === window }
+      let palette = app?.palette.incognito
+      let isNew = window !== first
+      samples.append("\(when) \(isNew ? "new" : "first") visible=\(window.isVisible) ordinaryNewPage=\(ordinary)"
+                     + " incognitoNewPage=\(incognito) newPageShown=\(app?.displayedPrimaryTab?.isNewPage == true)"
+                     + " private=\(app?.currentWorkspace?.isPrivate == true)"
+                     + " paletteIncognito=\(palette.map(String.init) ?? "-")")
+      if window.isVisible, isNew || incognito || ordinary, shots.count < 8, let image = E2ECapture.windowImage(window) {
+        shots.append((String(format: "windows-private-first-%02d-%@-%@", shots.count, when, isNew ? "new" : "first"), image))
+      }
+    }
+  }
+
+  /// How long AppKit's own open animation of a window lasts on film, at most: its frames aren't the settled window yet.
+  static let openAnimation: TimeInterval = 0.25
+
+  /// A film's frames (`E2EWindowFilm`'s `frames.ffconcat`, in order): when each shows (seconds from the first), its mean
+  /// brightness, and a small gray copy for differences.
+  static func film(_ directory: URL) -> [(time: TimeInterval, luma: Double, gray: [UInt8])] {
+    guard let list = try? String(contentsOf: directory.appendingPathComponent("frames.ffconcat"), encoding: .utf8) else { return [] }
+    var frames: [(time: TimeInterval, luma: Double, gray: [UInt8])] = []
+    var time: TimeInterval = 0
+    var pending: String?
+    func add(_ name: String) {
+      guard let source = CGImageSourceCreateWithURL(directory.appendingPathComponent(name) as CFURL, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
+      frames.append((time, luma(image), gray(image)))
+    }
+    for line in list.split(separator: "\n") {
+      if line.hasPrefix("file ") {
+        if let name = pending { add(name) }
+        pending = line.dropFirst(5).trimmingCharacters(in: CharacterSet(charactersIn: "' "))
+      } else if line.hasPrefix("duration "), let name = pending {
+        add(name)
+        pending = nil
+        time += Double(line.dropFirst(9).trimmingCharacters(in: .whitespaces)) ?? 0
+      }
+    }
+    if let name = pending { add(name) }
+    return frames
+  }
+
+  /// From the key to the new window's first frame on screen (the first that differs from the still page before it) and to
+  /// the first that matches the settled one (the film's last), in ms: `TIMING key→first … ms, key→settled … ms`.
+  static func timing(_ frames: [(time: TimeInterval, luma: Double, gray: [UInt8])], keyAt: TimeInterval,
+                     firstFrameUptime: TimeInterval?) -> String {
+    guard let origin = firstFrameUptime, let still = frames.first, let settled = frames.last,
+          let first = frames.firstIndex(where: { abs($0.luma - still.luma) > 15 }) else { return "TIMING unavailable" }
+    let match = frames.indices.first { $0 >= first && difference(frames[$0].gray, settled.gray) < 1.5 } ?? frames.count - 1
+    let ms = { (i: Int) in (origin + frames[i].time - keyAt) * 1000 }
+    return String(format: "TIMING key→first %.1f ms, key→settled %.1f ms (frames %d, %d)", ms(first), ms(match), first, match)
+  }
+
+  /// `image` at 160 × 100, gray (Rec. 601).
+  static func gray(_ image: CGImage) -> [UInt8] {
+    let width = 160, height = 100
+    var pixels = [UInt8](repeating: 0, count: width * height)
+    guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+    else { return pixels }
+    context.interpolationQuality = .medium
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return pixels
+  }
+
+  /// The mean per-pixel difference (0-255) of two `gray` copies.
+  static func difference(_ a: [UInt8], _ b: [UInt8]) -> Double {
+    guard a.count == b.count, !a.isEmpty else { return 255 }
+    var total = 0
+    for i in a.indices { total += abs(Int(a[i]) - Int(b[i])) }
+    return Double(total) / Double(a.count)
+  }
+
+  /// The mean brightness (0-255, Rec. 601) of `image` over black.
+  static func luma(_ image: CGImage) -> Double {
+    let side = 32
+    var pixels = [UInt8](repeating: 0, count: side * side * 4)
+    guard let context = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return 0 }
+    context.setFillColor(.black)
+    context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+    context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+    var total = 0.0
+    for i in stride(from: 0, to: pixels.count, by: 4) {
+      total += 0.299 * Double(pixels[i]) + 0.587 * Double(pixels[i + 1]) + 0.114 * Double(pixels[i + 2])
+    }
+    return total / Double(side * side)
   }
 }
