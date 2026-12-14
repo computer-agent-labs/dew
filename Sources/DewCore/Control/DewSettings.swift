@@ -756,6 +756,9 @@ public enum DewSettings {
     if key == "always-show-top-bar", env.context.sidebarPlacement.topBarHidesWithSidebar {
       return "with the sidebar at the top, the top bar shows and hides with the sidebar."
     }
+    if key == "stoplight-island", !env.context.offersStoplightIsland {
+      return "it only works with the address bar in a sidebar on the right."
+    }
     if key == "new-page-position", env.context.boolPreference(.classicSidebar) {
       return "Classic sidebar always opens new pages at the bottom."
     }

@@ -122,7 +122,14 @@ final class DewControlTests: XCTestCase {
       context.sidebarPlacement = placement
       context.boolPreferences[.addressBarInSidebar] = inSidebar
       XCTAssertEqual(DewSettings.isHidden("stoplight-island", env: env), hidden, "\(placement) in sidebar: \(inSidebar)")
+      // Dew Agent and `dew settings set` say what it needs, not that it's for the accounts trying it.
+      XCTAssertEqual(DewSettings.unavailableReason("stoplight-island", env: env),
+                     hidden ? "it only works with the address bar in a sidebar on the right." : nil)
     }
+    context.sidebarPlacement = .right
+    context.boolPreferences[.addressBarInSidebar] = true
+    XCTAssertEqual(try DewSettings.set("stoplight-island", to: "on", env: env), "true")
+    XCTAssertEqual(context.boolPreferences[.stoplightIsland], true)
     context.sidebarPlacement = .left
     XCTAssertEqual(try DewSettings.set("quit-protection", to: "off", env: env), "false")
     XCTAssertTrue(env.settings.settings.blockAccidentalQuitProtection)
