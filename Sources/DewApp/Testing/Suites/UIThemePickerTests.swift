@@ -78,13 +78,16 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ws = try ctx.unwrap(app.currentWorkspace, "current workspace")
       let previousScheme = app.preferences.colorScheme
+      try await PixelScreen.moveToTwoX(w, ctx)
       let previousTheme = ws.theme
+      let previousPersonal = app.preferences.customTheme
       var made: Workspace?
       ctx.onCleanup {
         app.showsThemePicker = false
         for each in app.library.workspaces { each.liveState.editingAttribute = nil }
         if let made, app.library.workspaces.contains(made) { app.actions.deleteWorkspace(made, undoable: false, userInitiated: false) }
         app.actions.goToWorkspace(ws)
+        app.customTheme = previousPersonal
         app.setWorkspaceTheme(previousTheme, for: ws.id)
         app.colorScheme = previousScheme
       }
@@ -93,6 +96,7 @@ extension UISuites {
         SyntheticInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
       }
       app.colorScheme = .magic
+      app.customTheme = .default
       app.setWorkspaceTheme(nil, for: ws.id)
       let sage = WorkspaceTheme.seed(from: app.preferences.customTheme).taking(CustomTheme.colourPresets[3])
 
@@ -101,6 +105,7 @@ extension UISuites {
       try await ctx.waitUntil("Save shows under the picker", timeout: 3) { E2EViewFrames.frame("themePicker.save", in: w) != nil }
       ctx.expect(ws.theme == nil, "a swatch isn't saved yet", "\(String(describing: ws.theme))")
       ctx.expect(app.shownWorkspaceTheme?.uses(CustomTheme.colourPresets[3]) == true, "the window previews it")
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "workspace-template", always: PixelScreen.wantsTwoX)
       try await click("themePicker.cancel", "Cancel")
       try await ctx.waitUntil("Cancel puts the picker away", timeout: 3) { !app.showsThemePicker }
       ctx.expect(ws.theme == nil, "Cancel leaves the workspace on the app's theme", "\(String(describing: ws.theme))")
@@ -110,6 +115,24 @@ extension UISuites {
       try await click("themePicker.save", "Save")
       try await ctx.waitUntil("Save puts the picker away", timeout: 3) { !app.showsThemePicker }
       ctx.expect(ws.theme?.uses(CustomTheme.colourPresets[3]) == true, "Save keeps Sage", "\(String(describing: ws.theme))")
+
+      // More colours edits live even on the first change. Opening it alone must leave the workspace following the app.
+      app.setWorkspaceTheme(nil, for: ws.id)
+      app.openWorkspaceThemePicker(fromSettingsOf: ws)
+      let sky = CustomTheme.colourPresets[5]
+      _ = try await ctx.visibleControl("themePicker.preset.Sky", in: w, "Sky")
+      ctx.expect(ws.theme == nil && app.effectiveTheme.setting == .magic, "opening More colours preserves Magic")
+      try await click("themePicker.preset.Sky", "Sky")
+      try await ctx.waitUntil("the window shows Sky", timeout: 3) { app.shownWorkspaceTheme?.uses(sky) == true }
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "workspace-live", always: PixelScreen.wantsTwoX)
+      SyntheticInput.click(at: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
+      try await ctx.waitUntil("clicking outside closes the picker", timeout: 3) { !app.showsThemePicker }
+      ctx.expect(ws.theme?.uses(sky) == true, "Sky stays on this workspace after closing")
+      app.showWorkspaceThemePicker(ws.id)
+      try await click("themePicker.useAppTheme", "Reset to app theme")
+      try await ctx.waitUntil("reset closes the picker", timeout: 3) { !app.showsThemePicker }
+      ctx.expect(ws.theme == nil && app.effectiveTheme.setting == .magic, "the workspace follows Magic again")
+      ctx.expectEqual(app.preferences.customTheme, .default, "the app's Personal colours are unchanged")
 
       let fresh = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
       made = fresh
