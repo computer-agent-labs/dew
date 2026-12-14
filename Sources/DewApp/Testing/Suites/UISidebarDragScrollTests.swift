@@ -163,9 +163,17 @@ extension UISuites {
       try await ctx.clickRow(d, w, try ctx.unwrap(mainOrder(long.ws).first, "first page"))
       await ctx.sleep(0.35)
       let fromTop = mainOrder(long.ws)[2]
+      // The click's scroll to the row may still be ending on a loaded machine: read the list once it holds still. Under
+      // a point, as the rows' own checks on pickup above.
+      var settled = CGFloat.nan
+      try await ctx.waitUntil("the list holds still after the click", timeout: 2, poll: 0.05) {
+        let now = offset()
+        defer { settled = now }
+        return now == settled
+      }
       let highUp = offset()
       g = try await pickUp(fromTop)
-      ctx.expectEqual(offset() - highUp, 0, "a page high up doesn't move the list")
+      ctx.expect(abs(offset() - highUp) < 1, "a page high up doesn't move the list", "\(offset() - highUp) pt")
       let lastVisible = try ctx.unwrap(mainOrder(long.ws).last { d.e2eSidebarRowFrame(tabID: $0) != nil }, "last row in view")
       _ = await hold(g, at: middle(), for: 0.15)
       let down = await hold(g, at: bottomZone(22), for: 0.6)
