@@ -77,6 +77,9 @@ final class TopBar: NSView, WindowMoveHolding {
   private var laidPinsOnSide: Bool?
   /// The pinned extensions a row hands to the other as the cards' edge moves, over both rows until the move is over.
   private let pinsOverGap = PinsOverGap()
+  /// Focus moving between the pages: the curve the pinned extensions crossfade between the rows on, whether or not the
+  /// rows' own buttons glide (not with Reduce Motion).
+  private var pinsCrossfade: Animation?
   /// On the right, the page controls precede the sidebar toggle and Ask Dew. When the column is hidden
   /// the same controls sit inline at the right end of the page band.
   private let sidebarSegment = FlippedSegment()
@@ -245,9 +248,12 @@ final class TopBar: NSView, WindowMoveHolding {
       let was = self.shown
       self.shown = self.readShown()
       // Focus moving between the pages in split screen (the same side page): the pinned extensions go to the focused
-      // page's row, and both rows re-lay out around them on the layout spring, their own buttons gliding.
+      // page's row, and both rows re-lay out around them on the layout spring, their own buttons gliding. Only the
+      // focused side flipping counts: another page in the focused pane (a sidebar click, ⌘1–9, a new page) changes its
+      // row at once.
       let refocused = self.split && was.sideTab.tab != nil && was.sideTab == self.shown.sideTab
-        && was.focusedTab != self.shown.focusedTab && was.fullScreen == self.shown.fullScreen
+        && (was.focusedTab == was.sideTab) != (self.shown.focusedTab == self.shown.sideTab)
+        && was.fullScreen == self.shown.fullScreen
       // The bands' tints as they are now too, so this layout (full screen's glide) has them as one pass did before
       // they had their own observation; that one then finds nothing new.
       self.tints = self.readTints()
@@ -256,10 +262,15 @@ final class TopBar: NSView, WindowMoveHolding {
       // `.animationWrapper(.fastSnap, value: app.isFullScreen)` (the strip's and the left segment's): full screen taking the
       // stoplights away or bringing them back, the buttons after them and the page's row glide (PanelHeader's too).
       if refocused {
-        self.layoutMotion = AnimationPolicy.app(.fastSnap)
+        // With Reduce Motion every button is at its new place at once (design rule M7); the pinned extensions still
+        // crossfade between the rows.
+        let spring = AnimationPolicy.app(.fastSnap)
+        self.layoutMotion = Motion.reduceMotion ? nil : spring
+        self.pinsCrossfade = spring
         self.needsLayout = true
         self.layoutSubtreeIfNeeded()
         self.layoutMotion = nil
+        self.pinsCrossfade = nil
         return
       }
       guard self.shown.fullScreen != self.laidFullScreen else { self.needsLayout = true; return }
@@ -1878,10 +1889,11 @@ final class TopBar: NSView, WindowMoveHolding {
     // Handed off while the cards move: the old row's cluster stays where it is until its card's edge has wiped it. Focus
     // moving to the other page has no edge: a crossfade on the layout spring both rows re-lay out on.
     let pinsOnSide: Bool? = mainHostsExt || sideHostsExt ? sideHostsExt : nil
-    let fades = !wipes && layoutMotion != nil && split && laidPinsOnSide != nil && pinsOnSide != nil && laidPinsOnSide != pinsOnSide
+    let crossfade = pinsCrossfade ?? layoutMotion
+    let fades = !wipes && crossfade != nil && split && laidPinsOnSide != nil && pinsOnSide != nil && laidPinsOnSide != pinsOnSide
     laidPinsOnSide = pinsOnSide
-    mainPill.extensionsHandOff = wipes ? edgeMotion : fades ? layoutMotion : nil
-    sidePill?.extensionsHandOff = wipes ? edgeMotion : fades ? layoutMotion : nil
+    mainPill.extensionsHandOff = wipes ? edgeMotion : fades ? crossfade : nil
+    sidePill?.extensionsHandOff = wipes ? edgeMotion : fades ? crossfade : nil
     mainPill.extensionsHandOffFades = fades
     sidePill?.extensionsHandOffFades = fades
     if !mainHostsExt { mainPill.hostsExtensions = false }

@@ -447,7 +447,7 @@ final class ExtensionIconButton: NSView {
   /// `onGeometryChange(.global)`: the frame in the window's content (top left), again whenever it changes.
   private func report() {
     guard let info, !leaving else { return }
-    if reportsFrame, let window, let content = window.contentView {
+    if reportsFrame, !isHiddenOrHasHiddenAncestor, let window, let content = window.contentView {
       let inWindow = convert(bounds, to: nil)
       let frame = CGRect(x: inWindow.minX, y: content.bounds.height - inWindow.maxY, width: inWindow.width, height: inWindow.height)
       guard frame != lastReported else { return }
@@ -486,6 +486,18 @@ final class ExtensionIconButton: NSView {
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     watchAncestors()
+  }
+
+  /// Hidden, or its cluster is (folded into its row's "…"): its frame goes, so a popup doesn't hang from where it last
+  /// showed. It reports again from its next layout once it shows.
+  override func viewDidHide() {
+    super.viewDidHide()
+    report()
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    needsLayout = true
   }
 
   override func viewDidMoveToWindow() {
@@ -810,6 +822,8 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
   /// `onGeometryChange(.global)`: the frame in the window's content (top left), again whenever it changes.
   private func report() {
     guard !leaving, state.reports, let window, let content = window.contentView else { return }
+    // Hidden with its cluster (folded into its row's "…"): its frame goes (`viewDidHide`).
+    guard !isHiddenOrHasHiddenAncestor else { return }
     let inWindow = convert(bounds, to: nil)
     let frame = CGRect(x: inWindow.minX, y: content.bounds.height - inWindow.maxY, width: inWindow.width, height: inWindow.height)
     guard frame != lastReported else { return }
@@ -840,6 +854,19 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     watchAncestors()
+  }
+
+  /// Hidden, or its cluster is (folded into its row's "…", whose own frame stands for it then): its frame goes. It reports
+  /// again from its next layout once it shows.
+  override func viewDidHide() {
+    super.viewDidHide()
+    if lastReported != nil { system.reportPuzzleFrame(nil, owner: owner) }
+    lastReported = nil
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    needsLayout = true
   }
 
   override func viewDidMoveToWindow() {

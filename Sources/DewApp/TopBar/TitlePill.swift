@@ -606,6 +606,29 @@ final class TitlePill: NSView {
   private weak var overflowAnchor: NSView?
   /// The puzzle's list opened from the "…" ("Extensions", while the row is too narrow for the puzzle).
   private var extensionsList: DewPopover?
+  /// The row folds the extensions into its "…" (as last laid out): the "…" stands for the puzzle as the place an
+  /// extension's popup hangs from (`ExtensionsSystem.popupAnchor`), so one opened from its Extensions row hangs from the
+  /// "…" that was clicked. The hidden puzzle and icons report nothing meanwhile.
+  private var foldsExtensionsNow = false
+  private let foldOwner = UUID()
+  private var reportedFold: CGRect?
+
+  /// The "…"'s frame in its window's content (top left), as the puzzle reports its own: while the row folds the
+  /// extensions, it's shown, and this is the active window on the workspace in front; else nothing of this pill's.
+  private func reportFoldAnchor() {
+    guard let system = app.extensions else { return }
+    if foldsExtensionsNow, let dots = ownViews[.overflow], !dots.isHiddenOrHasHiddenAncestor, let content = dots.window?.contentView,
+       app.isActiveWindow, shown.extensionWorkspace == system.currentWorkspaceID {
+      let r = dots.convert(dots.bounds, to: nil)
+      let frame = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+      guard frame != reportedFold else { return }
+      reportedFold = frame
+      system.reportPuzzleFrame(frame, owner: foldOwner)
+    } else if reportedFold != nil {
+      reportedFold = nil
+      system.reportPuzzleFrame(nil, owner: foldOwner)
+    }
+  }
 
   /// The workspace's extensions, the puzzle's list, from where this pill's "…" opened (the "…" closes as its row runs).
   private func showExtensionsList() {
@@ -1431,7 +1454,11 @@ final class TitlePill: NSView {
     layoutRowClip()
     if inSidebar { layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor }
     let s = shown
-    guard s.tabID != nil else { return }
+    guard s.tabID != nil else {
+      foldsExtensionsNow = false
+      reportFoldAnchor()
+      return
+    }
     let height = bounds.height
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
@@ -1837,6 +1864,8 @@ final class TitlePill: NSView {
       }
     }
     laidButtons = true
+    foldsExtensionsNow = foldsExtensions
+    reportFoldAnchor()
     let hasRightButtons = !buttons.isEmpty
     layoutYourButtons(s, fold: fold, height: height)
     // The title: favicon (15 pt) 4 pt before the text, centered between the left and right controls while there's room.
@@ -2494,6 +2523,7 @@ final class TitlePill: NSView {
     super.viewDidMoveToWindow()
     // Gone while held: no let-go comes (`titleClickArea.onDisappear`).
     if window == nil {
+      reportFoldAnchor()
       pressBegan = false
       titleDown = nil
       pressDown = nil
@@ -2510,6 +2540,7 @@ final class TitlePill: NSView {
     pillHoverIntent.reset()
     hoveringPill = false
     hoverZone = nil
+    reportFoldAnchor()
   }
 
   /// The title's click: the command bar edits (replaces) this page's address. A look at the address counts towards the
