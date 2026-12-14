@@ -188,6 +188,10 @@ public enum SettingsSearch {
                         group: AIFeature.Group.dewAgent.rawValue,
                         subtitle: DewAgentSignInSettings.switchSubtitle,
                         keywords: "login sign in password touch id", revealedBy: "preferences.find.auto-mode"),
+    // Under Use your files, while Ask Dew is on.
+    SettingsSearchEntry(anchor: "preferences.find.use-connectors", label: "Use MCPs", tab: .dewAgent,
+                        group: AIFeature.Group.dewAgent.rawValue, keywords: "mcp servers tools connector remote local",
+                        revealedBy: "settings.\(AIFeature.chat.settingKey)"),
     SettingsSearchEntry(anchor: "preferences.find.coordinate-agents", label: "Coordinate without asking", tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue, subtitle: "Dew checks each message first.",
                         keywords: "let dew agent coordinate your agents", revealedBy: "preferences.find.ai-\(AIFeature.agents.rawValue)"),
@@ -281,6 +285,9 @@ public enum SettingsSearch {
     // Auto mode's sheet, whose row is searched).
     "Keep mail", "Keep chat", "Keep banking", "Keep health", "Add", "Find", "Each website", "Other links open in", "Sync",
     "Steps you asked for in the chat", "Payments, sign-ups and closing an account", "Your files, commands and agents",
+    // The MCPs' sheets, whose row (Use MCPs) is searched: the add form, an MCP's parts, its states.
+    "Add MCP", "Kind", "Address", "Command", "Chats share it", "Keep running", "Log", "Remove ", "No MCPs yet",
+    "No tools", "Not read yet",
     // Part of the searchable Password manager group. Only Dew Keychain shows this row, and only while Touch ID
     // is unavailable. Closing or opening the lid can remove the target while Settings is open.
     "Ask for your Mac password",
