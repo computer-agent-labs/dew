@@ -276,7 +276,9 @@ enum WorkspaceIconImage {
                                        points: canvas, inks: ink.map { [$0] } ?? [], appearance: appearance, draw: {
       body(CGRect(x: (canvas.width - box.width) / 2, y: (canvas.height - box.height) / 2, width: box.width, height: box.height))
     }) else { return nil }
-    return Drawn(image: image, frame: CGRect(x: (box.width - canvas.width) / 2, y: (box.height - canvas.height) / 2,
+    // On whole pixels, a half going right and down: centered on a half point, a 1x screen resamples the bitmap and blurs it.
+    let snap = { (v: CGFloat) in IconGlyph.halfUp(v, scale: scale) }
+    return Drawn(image: image, frame: CGRect(x: snap((box.width - canvas.width) / 2), y: snap((box.height - canvas.height) / 2),
                                              width: canvas.width, height: canvas.height), scale: scale)
   }
 }
