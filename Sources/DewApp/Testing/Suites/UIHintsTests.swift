@@ -3310,9 +3310,11 @@ extension UISuites {
             ctx.expectEqual(keys("tour \(TourStep.askDew.rawValue)"), [], "Modern, Always the website: A stays the page's")
             ctx.expect(said("\(HintID.focus)").hasSuffix("Click Focus above."), "Focus names its button", said("\(HintID.focus)"))
             ctx.expect(said("\(HintID.quick)").hasSuffix("Click \(Workspace.quickTitle) below."), "Junk drawer names its button", said("\(HintID.quick)"))
-            ctx.expectEqual(keys("\(HintID.findPage)"), ["command", "t"], "Find page: Space stays the page's, so ⌘T (new page)")
             // New Page's ⌘T, then Lazy Search's own key over a page that pages don't keep (⌘J), not Space.
             let quick = env.shortcuts.keycaps(for: .lazySearch)
+            // Find page names Lazy Search's key over a page (⌘J); New Page's ⌘T only when Lazy Search has none.
+            ctx.expectEqual(keys("\(HintID.findPage)"), quick.isEmpty ? ["command", "t"] : quick,
+                            "Find page: Space stays the page's, so Lazy Search's key that works over a page")
             ctx.expectEqual(keys("tour \(TourStep.lazySearch.rawValue)"), ["command", "t"] + (quick == ["command", "t"] ? [] : quick),
                             "Lazy Search's step: Space stays the page's, so New Page's ⌘T and Lazy Search's key that works over a page")
             ctx.expect(quick != ["space"], "Always the website: Lazy Search's key named is never Space", quick.joined(separator: " "))
