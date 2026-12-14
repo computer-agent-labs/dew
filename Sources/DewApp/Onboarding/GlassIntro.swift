@@ -56,6 +56,10 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   private static let waveSize = (width: 512, height: 320)
   private static let ditherSize = 128
   private static let appleLutSize = (width: 1280, height: 800)
+  /// Sign-in's window light on Apple GPUs: twice the table, so its patch's crisp edges stay as sharp as when they were
+  /// worked out per pixel (at 1280x800 the reads between table texels widened them by up to a pixel). Off Apple GPUs
+  /// the table stays at `intelLutSize`: twice as big there would lower the glass's resolution on larger screens.
+  private static let signInAppleLutSize = (width: 2560, height: 1600)
   private static let intelLutSize = (width: 768, height: 480)
   private static let rippleSize = (width: 512, height: 320)
   private static let leavesSize = (width: 768, height: 542)
@@ -123,7 +127,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
     guard let screen = window.screen ?? NSScreen.main, let device = MetalDevice.preferred,
           let queue = device.makeCommandQueue() else { return nil }
     let appleTier = Self.drawsFullSize(device)
-    let lutSize = appleTier ? Self.appleLutSize : Self.intelLutSize
+    let lutSize = !appleTier ? Self.intelLutSize : look.kind == .signIn ? Self.signInAppleLutSize : Self.appleLutSize
     guard let lut0 = Self.makeTexture(device, width: lutSize.width, height: lutSize.height, format: .rgba16Float)
     else { return nil }
     var waveTex: MTLTexture?
