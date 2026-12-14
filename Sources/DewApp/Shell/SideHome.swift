@@ -58,6 +58,10 @@ class StandardButton: NSView {
   var pressedColor: NSColor? { didSet { if pressedColor != oldValue { needsLayout = true } } }
   var radius: CGFloat = 5 { didSet { layer?.cornerRadius = radius } }
   var scaleAmount: CGFloat? = 0.97
+  /// Runs its action as it's pressed, not on release: a button that opens a menu (`NSMenu.popUp`), which tracks the
+  /// rest of the click itself and takes the release. It shows pressed while the menu is open and springs back once it
+  /// closes. Off by default.
+  var actsOnPress = false
   /// The press shrinks the content only (`.content`), else the whole button.
   var scalesContent = false
   var animatesHover = true
@@ -152,6 +156,11 @@ class StandardButton: NSView {
     guard isEnabled else { return }
     pressed = true; refill(animated: true); scale(true)
     pressChanged(true)
+    guard actsOnPress else { return }
+    // The menu's tracking loop returns once it closes; the release went to it.
+    action?()
+    pressed = false; refill(animated: true); scale(false)
+    pressChanged(false)
   }
   // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) {
@@ -171,7 +180,7 @@ class StandardButton: NSView {
     refill(animated: true)
     scale(false)
     pressChanged(false)
-    if inside { action?() }
+    if inside, !actsOnPress { action?() }
   }
 
   /// VoiceOver's press runs it as a click does (AXPress); refused while disabled.

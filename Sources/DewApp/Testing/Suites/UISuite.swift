@@ -2079,6 +2079,8 @@ final class UISuites: E2ESuiteProvider {
       addUnloadByHandTests(s)
       // Shelves: a click on empty space keeps a shelf's name (UIShelfNameTests.swift)
       addShelfNameTests(s)
+      // Shelves: sideways scrolls over a card move the strip, a card's ⋯, the sheet's Export (UIShelvesModalTests.swift)
+      addShelvesModalTests(s)
       // MARK: Quick, the one inbox Q goes to (UIQuickWorkspaceTests.swift)
       addQuickWorkspaceTests(s)
 

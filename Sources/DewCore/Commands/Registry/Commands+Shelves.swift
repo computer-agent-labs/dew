@@ -36,7 +36,7 @@ extension Commands {
         inv.env.hints.signal(.shelvesOpened)
       },
 
-      // The Netscape bookmarks file other browsers import (`ShelfExport`); also in each Shelves card's ⋯.
+      // The Netscape bookmarks file other browsers import (`ShelfExport`); also the Shelves sheet's Export button.
       CommandDefinition(.exportShelves, row: { _ in
         CommandRow(title: "Export bookmarks", icon: .symbol("square.and.arrow.up"), category: .shelves,
                    keywords: "shelves save file html netscape chrome safari firefox backup download", priority: .low)

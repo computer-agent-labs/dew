@@ -106,7 +106,13 @@ final class Shelves: NSView {
   private let booksIcon = StillLayer()
   private let title = Label(labelWithString: "Shelves")
   private let subtitle = Label(labelWithString: "")
-  private let scroll = NSScrollView()
+  /// Export (every shelf, as a bookmarks file other browsers import): findable, not pointed to. A row icon (`.tabIcon`:
+  /// the share symbol, faint, no plate until hovered) at the top right on the title's line, where Archived Workspaces
+  /// has Delete all; "Export bookmarks" in its tooltip and to VoiceOver. Hidden while nothing is on Shelves.
+  private let export = TabActionIconButton(symbol: "square.and.arrow.up")
+  private var exportTip: ToolTip?
+  /// The strip of cards: a sideways scroll over a card's pages comes to it from the card (`StripListScroll`).
+  private let scroll = CardStripScroll()
   private let stripClip = NSClipView()
   private let strip = Flipped()
   private let stripHost = Flipped()
@@ -154,6 +160,11 @@ final class Shelves: NSView {
     DewType.track(subtitle, 13)
     subtitle.textColor = .secondaryLabelColor
     for label in [title, subtitle] { label.isSelectable = false; addSubview(label) }
+    export.action = { [weak self] in self?.env.run(.exportShelves) }
+    export.setAccessibilityLabel("Export bookmarks")
+    export.setAccessibilityIdentifier("shelves.export")
+    addSubview(export)
+    exportTip = ToolTip(on: export, app: app, text: { "Export bookmarks" })
     scroll.drawsBackground = false
     scroll.hasHorizontalScroller = false
     scroll.hasVerticalScroller = false
@@ -270,6 +281,8 @@ final class Shelves: NSView {
     cardHover.syncSoon()
     let empty = (library?.unsortedPages.isEmpty ?? true) && shelves.isEmpty
     subtitle.stringValue = empty ? ShortcutSentences.shelvesEmpty(keys: keys) : "Pages you kept, on shelves."
+    // As the command decides (`exportShelves`): no page anywhere on Shelves, nothing to export.
+    export.isHidden = !(library?.hasShelvedPages ?? false)
     needsLayout = true
   }
 
@@ -310,6 +323,9 @@ final class Shelves: NSView {
     }
     let titleX = (bounds.width - (iconWidth + 8 + ts.width - 4)) / 2 + iconWidth + 8 - 2
     title.frame = CGRect(x: titleX, y: y + (header - ts.height) / 2, width: ts.width, height: ts.height)
+    // Export: 35 pt in from the right, centered on the title's line (where Archived has Delete all).
+    let es = export.fittingSize
+    export.frame = CGRect(x: bounds.width - 35 - es.width, y: y + (header - es.height) / 2, width: es.width, height: es.height)
     y += header + 5
     let ss = subtitle.intrinsicContentSize
     subtitle.frame = CGRect(x: (bounds.width - ss.width) / 2, y: y, width: ss.width, height: ss.height)
@@ -389,8 +405,8 @@ final class Shelves: NSView {
 /// (Unsorted) or ✕ while hovered, Unsorted's fading by age (`ShelfAging`), under a 40 pt fade of the card's color; with
 /// none, the empty state (tray or books.vertical at 22 pt over the hint, callout, centered). Then Open (the accent
 /// desaturated, the accent hovered, its word coming in after a second on the card; at a quarter while there's nothing to
-/// open) and ⋯ (44 pt, secondary at 30 %, r10): Clear faded and Clear all for Unsorted, else Rename, Change icon and Delete
-/// shelf. Hovered it lifts 2 pt with a soft shadow (spring).
+/// open) and ⋯ (44 pt, Open's quiet partner, r10): Clear faded and Clear all for Unsorted, else Rename, Change icon and
+/// Delete shelf. Hovered it lifts 2 pt with a soft shadow (spring).
 @MainActor
 final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   let shelfID: String
@@ -406,7 +422,8 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private var renameField: NSTextField?
   private var renaming = false
   private let chip = IconChip()
-  private let list = NSScrollView()
+  /// Its pages, scrolled up and down; a sideways scroll over them moves the strip (`StripListScroll`).
+  private let list = StripListScroll()
   private let clip = NSClipView()
   private let rows = RowList()
   /// What the list shows, in order: a folder's divider (its id and name), a page.
@@ -534,14 +551,14 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     }
     openButton.setAccessibilityIdentifier("shelves.open.\(shelfID)")
     card.addSubview(openButton)
-    more.ink = colors.background
-    more.onOpen = { [weak self] in self?.showMenu() }
+    more.colors = colors
+    more.action = { [weak self] in self?.showMenu() }
     more.opensMenu { [weak self] in self?.menuItems ?? [] }
     card.addSubview(more)
     paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       guard let self else { return }
       self.colors = colors
-      self.more.ink = colors.background
+      self.more.colors = colors
       self.refreshMade()
       self.needsLayout = true
     }
@@ -1031,7 +1048,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   }
 
   /// ⋯ (a menu): Unsorted's Clear faded (n) and Clear all; a shelf's Rename, Change icon and Delete shelf (Undo in its
-  /// toast puts it back); then, on every card, Export all bookmarks….
+  /// toast puts it back). Exporting every shelf is the sheet's own Export, not a card's.
   private func showMenu() {
     Menus.menu(menuItems).popUp(positioning: nil, at: CGPoint(x: 0, y: more.bounds.maxY + 2), in: more)
   }
@@ -1060,9 +1077,6 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         env.context.removeFromShelves([shelfID], toastTitle: "Deleted shelf", menuName: "Delete Shelf", subtitle: title)
       })
     }
-    // Every shelf, not just this one: the file other browsers import (`ShelfExport`).
-    items.append(.divider)
-    items.append(.button("Export all bookmarks") { env.run(.exportShelves) })
     return items
   }
 
@@ -1482,47 +1496,52 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     }
   }
 
-  /// ⋯ (a `Menu` in the button style, `.plain`: the arrow over it): the ellipsis (16 pt semibold, the background's color)
-  /// on secondary at 30 %, 44 pt wide, r10; its menu drops under it as it's pressed.
-  final class MoreButton: NSView {
-    /// The ellipsis's color: the frame's background (its card sets it from its stored palette).
-    var ink: NSColor = .white { didSet { if ink != oldValue { needsLayout = true } } }
-    var onOpen: (() -> Void)?
+  /// ⋯: Open's quiet partner, in the cancel role's colors on the card (design rule K7: `ActionColors`' fill a step up from
+  /// the card, a step more hovered, a step more again pressed, and the quiet ink that reads on them in every theme), the
+  /// ellipsis 16 pt semibold; 44 pt wide, r10, the flat button's press. Its menu drops under it as it's pressed, and it shows
+  /// pressed while the menu is open (`actsOnPress`).
+  final class MoreButton: StandardButton {
+    /// The card's colors (its background under the fill): the fills and inks are made from them once, as they change.
+    var colors = PaletteColors() { didSet { if colors != oldValue { recolor() } } }
+    /// The ellipsis's ink at rest, and while hovered or pressed.
+    private var ink: NSColor = .secondaryLabelColor
+    private var hoveredInk: NSColor = .secondaryLabelColor
     private let glyph = StillLayer()
     override init(frame: NSRect) {
       super.init(frame: frame)
-      wantsLayer = true
-      layer?.cornerRadius = 10
-      layer?.cornerCurve = .continuous
+      radius = 10
+      actsOnPress = true
       glyph.actions = ["contents": NSNull(), "frame": NSNull()]
-      layer?.addSublayer(glyph)
-      setAccessibilityElement(true)
+      content.layer?.addSublayer(glyph)
       setAccessibilityRole(.menuButton)
-      // The pointing hand (`.buttonStyle(.dewPlain)` on its `Menu`).
-      Pointer.button(self)
+      recolor()
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-    override var isFlipped: Bool { true }
-    override func viewDidChangeEffectiveAppearance() {
-      super.viewDidChangeEffectiveAppearance()
+
+    private func recolor() {
+      let role = ActionColors.colors(for: .cancelAction, background: colors.background, accent: colors.accent)
+      color = role.fill
+      hoveredColor = role.hovered
+      // Pressed: the hovered fill a step up (`StandardButton`'s own), which the role's hovered ink reads on too.
+      pressedColor = nil
+      ink = role.ink
+      hoveredInk = role.hoveredInk
       needsLayout = true
     }
 
+    override func hoverChanged() { needsLayout = true }
+
     override func layout() {
       super.layout()
-      let appearance = effectiveAppearance
-      layer?.backgroundColor = NSColor.secondaryLabelColor.opacity(0.3).cgColor(in: appearance)
+      let ink = hovering ? hoveredInk : self.ink
       if let image = SymbolImages.image("ellipsis", pointSize: 16, weight: .semibold, color: ink,
-                                       appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+                                       appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
                              height: image.size.height)
       }
     }
-    // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) { onOpen?() }
-    override func accessibilityPerformPress() -> Bool { onOpen?(); return true }
   }
 
   /// Open (a `StandardButton`: the accent desaturated, the accent hovered, r10, the background's color on it):

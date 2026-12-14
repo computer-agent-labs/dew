@@ -1641,15 +1641,10 @@ extension WorkspaceOverviewSheet {
 
   /// The strip: tells the sheet when it scrolls (which cards are wanted follows it: `stripScrolled`). Faded left and right only
   /// while more cards lie that way (the raised card's shadow room above and below stays whole).
-  final class StripScroll: NSScrollView {
+  /// (A `CardStripScroll`: AppKit's responsive scrolling off, so the sideways gestures its cards' lists hand it move it.)
+  final class StripScroll: CardStripScroll {
     var onScroll: (() -> Void)?
     let fade = EdgeFade(horizontal: true, leading: WorkspaceOverviewSheet.stripFadeLength, trailing: WorkspaceOverviewSheet.stripFadeLength)
-
-    /// Its own `scrollWheel` keeps AppKit's responsive scrolling off (as a card's list has it off): with it on, the
-    /// strip followed a gesture from the event stream once it began, so a sideways gesture a card's list hands it, or
-    /// one sent to the window, didn't move it (wso-speed: 0 or 20 pt of ten 20 pt events).
-    // Pointer action: none — the strip scrolls sideways
-    override func scrollWheel(with event: NSEvent) { super.scrollWheel(with: event) }
 
     override func reflectScrolledClipView(_ clipView: NSClipView) {
       super.reflectScrolledClipView(clipView)
@@ -1742,11 +1737,9 @@ extension WorkspaceOverviewSheet {
   }
 
   /// A card's list: tells the card when it scrolls (its rows are made as they come in), and hands a sideways swipe to
-  /// the strip around it.
-  final class ListScroll: NSScrollView {
+  /// the strip around it (`StripListScroll`).
+  final class ListScroll: StripListScroll {
     var onScroll: (() -> Void)?
-    private var sideways = false
-    private var decided = false
     /// Fades out at its bottom while more rows lie below, at its top once scrolled.
     let fade = EdgeFade(horizontal: false, leading: WorkspaceOverviewSheet.listFadeTop, trailing: WorkspaceOverviewSheet.listFadeBottom)
 
@@ -1759,40 +1752,6 @@ extension WorkspaceOverviewSheet {
     override func layout() {
       super.layout()
       fade.update(self)
-    }
-
-    /// A gesture's start (`mayBegin`, `began`, no move yet), held until its first move says which way it goes.
-    private var heldStart: [NSEvent] = []
-
-    // Pointer action: none — a scroll goes sideways or up the sheet
-    override func scrollWheel(with event: NSEvent) {
-      // A gesture's axis is its first move's; a mouse wheel's, each tick's.
-      if event.phase == .began || event.phase == .mayBegin { decided = false }
-      let legacy = event.phase.isEmpty && event.momentumPhase.isEmpty
-      if legacy {
-        sideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
-      } else if !decided {
-        if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 {
-          sideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
-          decided = true
-        } else if event.phase == .began || event.phase == .mayBegin {
-          heldStart.append(event)
-          return
-        } else {
-          // It ended without a move: it was this list's.
-          sideways = false
-        }
-        // The whole gesture goes one way, its start too: the strip, handed a gesture's moves without its start, took
-        // the first and dropped the rest (wso-speed: 20 pt of ten 20 pt events).
-        let held = heldStart
-        heldStart = []
-        for start in held { route(start) }
-      }
-      route(event)
-    }
-
-    private func route(_ event: NSEvent) {
-      if sideways, let outer = enclosingScrollView { outer.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
     }
   }
 
