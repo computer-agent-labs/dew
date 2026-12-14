@@ -392,15 +392,15 @@ extension UISuites {
         await ctx.sleep(0.2)
         // The sidebar button and Ask Dew, the row's last, whole: Ask Dew its words on its key wherever they fit (with
         // Lazy Search's button gone, from 240 pt), its glyph on it where they don't (the narrowest sidebar), never
-        // squeezed between.
+        // squeezed between. The glyph's key is a fixed plate and gap, so swapping the glyph never changes the fold.
         let toggle = try ctx.unwrap(frame("topbar.sidebarToggle"), "the sidebar button")
         ctx.expect(abs(toggle.width - Metrics.topBarButtonMaxWidth) < 0.5, "\(Int(width)) pt: the sidebar button not squeezed", "\(toggle.width) pt")
         let dewAgent = try ctx.unwrap(frame("topbar.dewAgent"), "\(Int(width)) pt: Ask Dew in the row")
         ctx.expect(dewAgent.maxX <= width - Metrics.appMargin + 0.5, "\(Int(width)) pt: the row ends inside the sidebar",
                    "Ask Dew ends at \(dewAgent.maxX)")
         let words = width > TopBar.wholeRowWidth
-        let compactKeyMax = Metrics.dewAgentKeyGlyphSize + 2 * Metrics.dewAgentKeyGlyphInset + 2
-        ctx.expect(words ? dewAgent.width > 60 : dewAgent.width >= 26 && dewAgent.width <= compactKeyMax,
+        let compactKey = Metrics.topBarButtonMaxWidth + Metrics.topBarPlateGap
+        ctx.expect(words ? dewAgent.width > 60 : abs(dewAgent.width - compactKey) < 0.5,
                    "\(Int(width)) pt: Ask Dew whole (\(words ? "its words" : "its glyph") on its key)", "\(dewAgent)")
       }
     }
