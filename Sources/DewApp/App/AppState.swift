@@ -322,7 +322,11 @@ final class AppState {
     let layoutStore = ShellLayoutStore(defaults: services.defaults, windowID: windowID)
     let preferences = services.preferences
     Palette.writesEqualUpdates = Self.paletteWritesAlways
-    palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
+    // Incognito from the start on a private workspace (`showsIncognito`): the window's views are made before `start()`
+    // writes the palette, and a new window draws as it's ordered in, before their observations catch up. Made from a
+    // palette that wasn't, ⇧⌘N's window drew the ordinary New Page and chrome first, the incognito look a turn later.
+    palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark,
+                      incognito: workspace?.isPrivate == true)
     layout = LayoutState(store: layoutStore, autoHideTopBar: preferences.enableAutoHideTopBar)
     layout.sidebarPlacement = preferences.sidebarPlacement
     // Dew's own text and sidebar row spacing at the chosen size before anything is drawn (the same size again is nothing):
