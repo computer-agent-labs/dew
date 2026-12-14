@@ -31,8 +31,11 @@ enum RowSize {
   static func symbol(_ base: CGFloat) -> CGFloat { DewType.icon(base) }
   /// The Workspace Settings popover's name field and icon (35 at Default).
   static var workspaceTitle: CGFloat { DewType.height(Metrics.workspaceTitleHeight) }  // text-size: the live field
-  /// The workspace title's icon (18 at Default).
-  static var workspaceTitleIcon: CGFloat { DewType.icon(Metrics.workspaceTitleIconSize) }
+  /// The sidebar title stands out from page favicons while sharing their column.
+  static var workspaceTitleIcon: CGFloat { DewType.icon(21) }
+  static var workspaceTitleSymbol: CGFloat { DewType.icon(16.5) }
+  /// Scale the width limit with the symbol, including its padding. Otherwise a 28 pt laptop gets fitted back down.
+  static var workspaceTitleGlyphWidth: CGFloat { DewType.icon(28) }
 }
 
 /// Folder rows (`PageFolder`): the pages only on an indented, tinted card. Everything sits on two icon lines: a folder's

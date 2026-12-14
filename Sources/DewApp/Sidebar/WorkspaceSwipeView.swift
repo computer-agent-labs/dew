@@ -1195,9 +1195,9 @@ final class WorkspaceColumnPreview: NSView {
       // The hat's and the icon's ink on the name's middle line, as the title's (design rule S6).
       let line = WorkspaceRowTitle.middleLine(of: name)
       if let hatInkMid { hat.frame.origin.y = line - hatInkMid }
-      if let drawn = WorkspaceIconImage.draw(workspaceIcon, glyph: ws.glyph, loaded: ws.loaded, color: nil, fontSize: RowSize.symbol(14),
+      if let drawn = WorkspaceIconImage.draw(workspaceIcon, glyph: ws.glyph, loaded: ws.loaded, color: nil, fontSize: RowSize.workspaceTitleSymbol,
                                             weight: .regular, box: box, imageCornerRadius: 4,
-                                            maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
+                                            maxGlyphWidth: RowSize.workspaceTitleGlyphWidth, appearance: appearance, scale: scale) {
         let w = max(box, drawn.frame.width)
         drawn.apply(to: icon)
         icon.contentsScale = scale

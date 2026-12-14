@@ -74,7 +74,7 @@ final class WorkspaceRowTitle: NSView {
 
   private var row: WorkspaceRowController { app.workspaceRow }
 
-  /// The circle the icon lifts on: 6 pt round an 18 pt glyph, centered on the name's middle line in the 36 pt title.
+  /// The circle the icon lifts on, centered on the name's middle line.
   static let bubble: CGFloat = 30
   /// From the icon's column (a page row's favicon column) to the name: a page row's 5 pt, so the name starts where the
   /// pages' names do.
@@ -475,14 +475,14 @@ final class WorkspaceRowTitle: NSView {
     // The name's own frame: its words' width, the title's height.
     nameMark.frame = CGRect(x: x, y: (bounds.height - RowSize.title) / 2, width: min(room, ceil(words.size().width)),
                             height: RowSize.title)
-    // The icon in a page row's favicon column (14 pt, glyphs at their own size, wider than the box + 6 fitted, images r4).
+    // Center the larger workspace icon in the page rows' favicon column.
     let box = RowSize.workspaceTitleIcon
     if let workspaceIcon = shown.icon {
       let key = IconKey(icon: workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, appearance: appearance.name, scale: scale)
       if drawnIcon?.key != key,
          let drawn = WorkspaceIconImage.draw(workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, color: nil,
-                                            fontSize: RowSize.symbol(14), weight: .regular, box: box, imageCornerRadius: 4,
-                                            maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
+                                            fontSize: RowSize.workspaceTitleSymbol, weight: .regular, box: box, imageCornerRadius: 4,
+                                            maxGlyphWidth: RowSize.workspaceTitleGlyphWidth, appearance: appearance, scale: scale) {
         drawnIcon = (key, drawn, Self.inkMiddle(drawn))
         drawn.apply(to: icon)
         icon.contentsScale = scale
@@ -540,11 +540,10 @@ final class WorkspaceRowTitle: NSView {
     // glyph's top-right corner.
     dot.isHidden = !(shown.othersUnread && !shown.rowVisible)
     dot.backgroundColor = shown.accent.cgColor(in: appearance)
-    // Its corner is the icon's frame's: an SF Symbol's is `WorkspaceIconGlyph`'s `.frame(maxWidth: box + 6)` (the whole
-    // 24 pt the 25 pt column offers it), not the glyph's own width (by that the dot sat 2 px left).
+    // Anchor the dot to the column for symbols so wide glyphs never push it into the name.
     var dotRight = glyph.maxX
     if case .symbolOrEmoji(let name)? = shown.icon, case .symbol = SidebarGlyph.resolve(name) {
-      dotRight = column.midX + (box + 6) / 2
+      dotRight = column.maxX
     }
     dot.frame = onWindowPixels(CGRect(x: dotRight - 5 + 4, y: glyph.minY - 3, width: 5, height: 5))
     // The chevron's ink centered on the name's middle line (design rule S6: one line through the middle of both). By its
