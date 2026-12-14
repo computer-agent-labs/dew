@@ -69,10 +69,8 @@ extension UISuites {
       ctx.capture(w, "theme-picker-4-closed")
     }
 
-    // Workspace settings' Theme row: a swatch opens the workspace's picker on it, previewed on the window and not saved;
-    // Cancel leaves the workspace as it was, Save keeps the colours. A new workspace being named hands its naming to the
-    // picker: its settings come back with the typed name, still to be named.
-    s.test("theme picker: a workspace's swatch opens it unsaved; Cancel leaves the workspace, Save keeps it; a new workspace's typed name comes back",
+    // Hit the settings tiles themselves. A preset chooses the starting colours, More colours keeps the current ones.
+    s.test("theme picker: workspace tiles share live edits and reset, keeping a new workspace's typed name",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -98,37 +96,45 @@ extension UISuites {
       app.colorScheme = .magic
       app.customTheme = .default
       app.setWorkspaceTheme(nil, for: ws.id)
-      let sage = WorkspaceTheme.seed(from: app.preferences.customTheme).taking(CustomTheme.colourPresets[3])
+      @MainActor func openTile(_ name: String) async throws {
+        ws.liveState.editingAttribute = .settings
+        let id = "workspaceSettings.theme.\(name)"
+        let (popover, _) = try await E2EWindowHelpers.frameInAnyWindow(ctx, id)
+        let tile = try await ctx.visibleControl(id, in: popover, name)
+        SyntheticInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: popover)
+        try await ctx.waitUntil("the tile opens this workspace's picker", timeout: 3) {
+          app.showsThemePicker && app.themePickerWorkspaceID == ws.id && ws.liveState.editingAttribute == nil
+        }
+        _ = try await ctx.visibleControl("themePicker.canvas", in: w, "colour canvas")
+        ctx.expect(E2EViewFrames.frame("themePicker.save", in: w) == nil && E2EViewFrames.frame("themePicker.cancel", in: w) == nil,
+                   "no confirmation step for \(name)")
+      }
+      @MainActor func clickAway() async throws {
+        SyntheticInput.click(at: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
+        try await ctx.waitUntil("clicking outside closes the picker", timeout: 3) { !app.showsThemePicker }
+      }
 
-      ws.liveState.editingAttribute = .settings
-      app.openWorkspaceThemePicker(fromSettingsOf: ws, draft: sage)
-      try await ctx.waitUntil("Save shows under the picker", timeout: 3) { E2EViewFrames.frame("themePicker.save", in: w) != nil }
-      ctx.expect(ws.theme == nil, "a swatch isn't saved yet", "\(String(describing: ws.theme))")
-      ctx.expect(app.shownWorkspaceTheme?.uses(CustomTheme.colourPresets[3]) == true, "the window previews it")
-      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "workspace-template", always: PixelScreen.wantsTwoX)
-      try await click("themePicker.cancel", "Cancel")
-      try await ctx.waitUntil("Cancel puts the picker away", timeout: 3) { !app.showsThemePicker }
-      ctx.expect(ws.theme == nil, "Cancel leaves the workspace on the app's theme", "\(String(describing: ws.theme))")
-
-      ws.liveState.editingAttribute = .settings
-      app.openWorkspaceThemePicker(fromSettingsOf: ws, draft: sage)
-      try await click("themePicker.save", "Save")
-      try await ctx.waitUntil("Save puts the picker away", timeout: 3) { !app.showsThemePicker }
-      ctx.expect(ws.theme?.uses(CustomTheme.colourPresets[3]) == true, "Save keeps Sage", "\(String(describing: ws.theme))")
-
-      // More colours edits live even on the first change. Opening it alone must leave the workspace following the app.
-      app.setWorkspaceTheme(nil, for: ws.id)
-      app.openWorkspaceThemePicker(fromSettingsOf: ws)
       let sky = CustomTheme.colourPresets[5]
-      _ = try await ctx.visibleControl("themePicker.preset.Sky", in: w, "Sky")
+      try await openTile("picker")
       ctx.expect(ws.theme == nil && app.effectiveTheme.setting == .magic, "opening More colours preserves Magic")
       try await click("themePicker.preset.Sky", "Sky")
-      try await ctx.waitUntil("the window shows Sky", timeout: 3) { app.shownWorkspaceTheme?.uses(sky) == true }
+      try await ctx.waitUntil("the workspace takes Sky immediately", timeout: 3) { ws.theme?.uses(sky) == true }
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "workspace-live", always: PixelScreen.wantsTwoX)
-      SyntheticInput.click(at: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
-      try await ctx.waitUntil("clicking outside closes the picker", timeout: 3) { !app.showsThemePicker }
+      try await clickAway()
       ctx.expect(ws.theme?.uses(sky) == true, "Sky stays on this workspace after closing")
-      app.showWorkspaceThemePicker(ws.id)
+
+      for preset in [CustomTheme.colourPresets[3], CustomTheme.colourPresets[0], sky] {
+        try await openTile(preset.name)
+        ctx.expect(ws.theme?.uses(preset) == true, "the tile applies \(preset.name) to the workspace")
+        if preset.name == "Sage" {
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "workspace-template", always: PixelScreen.wantsTwoX)
+        }
+        try await click("themePicker.preset.Lilac", "Lilac")
+        try await clickAway()
+        ctx.expect(ws.theme?.uses(CustomTheme.colourPresets[6]) == true, "edits after \(preset.name) stay on the workspace")
+      }
+      try await openTile("picker")
+      ctx.expect(ws.theme?.uses(CustomTheme.colourPresets[6]) == true, "reopening More colours keeps the last edit")
       try await click("themePicker.useAppTheme", "Reset to app theme")
       try await ctx.waitUntil("reset closes the picker", timeout: 3) { !app.showsThemePicker }
       ctx.expect(ws.theme == nil && app.effectiveTheme.setting == .magic, "the workspace follows Magic again")
@@ -138,12 +144,11 @@ extension UISuites {
       made = fresh
       try await ctx.waitUntil("the new workspace is current", timeout: 3) { app.currentWorkspace === fresh }
       fresh.liveState.typedTitle = "Trip"
-      app.openWorkspaceThemePicker(fromSettingsOf: fresh, draft: WorkspaceTheme.seed(from: app.preferences.customTheme)
-        .taking(CustomTheme.colourPresets[0]))
-      try await ctx.waitUntil("Save shows under the picker", timeout: 3) { E2EViewFrames.frame("themePicker.save", in: w) != nil }
+      app.openWorkspaceThemePicker(fromSettingsOf: fresh)
+      try await click("themePicker.preset.Blush", "Blush")
       ctx.expect(fresh.liveState.editingAttribute == nil, "its settings close for the picker")
       ctx.expect(fresh.title?.isEmpty != false, "the typed name isn't given yet", "\(String(describing: fresh.title))")
-      try await click("themePicker.save", "Save")
+      try await clickAway()
       try await ctx.waitUntil("its settings come back", timeout: 3) { fresh.liveState.editingAttribute != nil }
       ctx.expectEqual(fresh.liveState.typedTitle, "Trip", "with the typed name")
       ctx.expect(fresh.title?.isEmpty != false, "still to be named")

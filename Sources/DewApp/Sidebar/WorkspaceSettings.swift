@@ -705,6 +705,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       }
       for (tile, preset) in zip(colourTiles, Self.quickColours) {
         tile.setAccessibilityIdentifier("workspaceSettings.theme.\(preset.name)")
+        ViewAnchors.tag(tile, "workspaceSettings.theme.\(preset.name)")
         // The picker opens on the swatch, previewed on the window and saved only by its Save.
         tile.action = { [weak self] in
           guard let self else { return }
