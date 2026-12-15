@@ -3216,8 +3216,9 @@ static NSString* DewSiteOfURL(NSURL* url) {
 // The host window must be on screen: a ghost attached (addChildWindow:) to a window that has never been ordered in
 // is ordered in by AppKit without Chromium seeing a visibility change, and its widget stays "hidden" — no frames,
 // no resizes (E2E / UI embed views before showing the window). The window's notifications re-run this
-// (`observeFirstResponder`): the app posts DewHostWindowShown as it orders a window in, since AppKit may post no
-// occlusion change for a window that comes up covered, and no key change when Dew isn't active.
+// (`observeFirstResponder`), as does the host view landing in a window as it lays out. The app also posts
+// DewHostWindowShown when a window comes on screen: AppKit promises no occlusion change for a window that comes up
+// covered, and no key change when Dew isn't active.
 - (BOOL)shouldShowGhost {
   return !_closed && _active && _ghostNSWindow && _hostView.window && _hostView.window.isVisible &&
          !_hostView.isHiddenOrHasHiddenAncestor && _compositorView.superview == _container;

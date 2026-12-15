@@ -530,14 +530,16 @@ final class HTMLFullscreenWindow: NSWindow {
   // Its page learns it's on screen as the app's other windows tell theirs (`HostWindowShown`).
   private let shown = HostWindowShown.Teller()
   override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+    let wasVisible = isVisible
     super.order(place, relativeTo: otherWin)
-    if place != .out { shown.tell(self) }
+    shown.ordered(self, wasVisible: wasVisible)
   }
   override func orderFrontRegardless() {
+    let wasVisible = isVisible
     super.orderFrontRegardless()
-    shown.tell(self)
+    shown.ordered(self, wasVisible: wasVisible)
   }
-  override func makeKeyAndOrderFront(_ sender: Any?) { shown.after(self) { super.makeKeyAndOrderFront(sender) } }
+  override func makeKeyAndOrderFront(_ sender: Any?) { shown.makingKey(self) { super.makeKeyAndOrderFront(sender) } }
 
   /// Shown over its browser window (borderless: no close button), ⌘W, ⇧⌘W and File › Close Window still ask it to close
   /// (`windowShouldClose` ends the page's fullscreen); AppKit's would only beep.

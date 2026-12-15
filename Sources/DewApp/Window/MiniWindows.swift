@@ -1482,7 +1482,8 @@ enum PictureInPictureWindowController {
       panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - 420, y: screen.visibleFrame.minY + 20))
     }
     panel.orderFrontRegardless()
-    // Its page draws now: a panel that doesn't take the keyboard says nothing else that it's on screen.
+    // Its page draws now, as other windows' pages do when they come on screen: a panel ordered in without becoming key
+    // gets no key change, and AppKit tells of the panel only by its occlusion, which isn't sure to change.
     HostWindowShown.post(panel)
     panels[browser.id] = panel
   }

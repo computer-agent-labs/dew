@@ -42,27 +42,28 @@ class StaysClosedWindow: NSWindow {
     if isVisible { orderOut(nil) }
   }
 
-  /// `HostWindowShown`, told once `makeKeyAndOrderFront` is done rather than while it orders the window in: the window
-  /// is key by then, and a page's first show takes the path for a key window.
+  /// Tells this window's pages when it comes on screen (`HostWindowShown`).
   private let shown = HostWindowShown.Teller()
 
   // A closed one isn't ordered in again, whoever asks (AppKit's full-screen exit and Space change above).
   override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
     guard !isClosed || place == .out else { return }
+    let wasVisible = isVisible
     super.order(place, relativeTo: otherWin)
-    if place != .out { shown.tell(self) }
+    shown.ordered(self, wasVisible: wasVisible)
     // Ordered in, out or reordered, with or without a key change: which mini-window lies over which video may change.
     MiniWindowVideoGlassWatch.shared.recheck()
   }
   override func orderFront(_ sender: Any?) { if !isClosed { super.orderFront(sender) } }
   override func makeKeyAndOrderFront(_ sender: Any?) {
     guard !isClosed else { return }
-    shown.after(self) { super.makeKeyAndOrderFront(sender) }
+    shown.makingKey(self) { super.makeKeyAndOrderFront(sender) }
   }
   override func orderFrontRegardless() {
     guard !isClosed else { return }
+    let wasVisible = isVisible
     super.orderFrontRegardless()
-    shown.tell(self)
+    shown.ordered(self, wasVisible: wasVisible)
   }
 }
 
@@ -77,21 +78,35 @@ enum HostWindowShown {
     NotificationCenter.default.post(name: name, object: window)
   }
 
-  /// A window's teller: `tell` posts at once, except while `after` runs an order-in (`makeKeyAndOrderFront`), which posts
-  /// once, when it's done.
+  /// A window's teller. It posts when the window comes on screen, not when one already showing is reordered (AppKit
+  /// reorders windows on a Space change, a full-screen exit and the app's own restacking, and each post runs every
+  /// page's visibility check). `makeKeyAndOrderFront` posts once it's done, when the window is key, rather than while
+  /// it orders the window in: a page's first show takes the path for a key window.
   @MainActor final class Teller {
-    private var deferring = false
+    private var deferringPost = false
 
-    func tell(_ window: NSWindow) { if !deferring { HostWindowShown.post(window) } }
+    /// After an order in: posts if the window was hidden before it and shows now.
+    func ordered(_ window: NSWindow, wasVisible: Bool) {
+      if !wasVisible, window.isVisible, !deferringPost { HostWindowShown.post(window) }
+    }
 
-    func after(_ window: NSWindow, _ orderIn: () -> Void) {
-      let outer = !deferring
-      deferring = true
-      do {
-        defer { if outer { deferring = false } }
-        orderIn()
+    /// Runs `makeKeyAndOrderFront`, holding the post back until it's done. A call nested in it (a key-change handler
+    /// that makes the window key again) neither posts nor ends the hold: the outer one does.
+    func makingKey(_ window: NSWindow, _ makeKeyAndOrderFront: () -> Void) {
+      guard !deferringPost else { return makeKeyAndOrderFront() }
+      let wasVisible = window.isVisible
+      deferringPost = true
+      // An Objective-C exception out of AppKit skips the `defer` below (Swift runs no cleanup for one), and AppKit goes
+      // on after reporting it: the hold would never end and would swallow every later post. So once this pass of the
+      // main queue is over, a hold still on ends here, with the post the call would have made.
+      DispatchQueue.main.async { [weak self, weak window] in
+        guard let self, self.deferringPost else { return }
+        self.deferringPost = false
+        if !wasVisible, let window, window.isVisible { HostWindowShown.post(window) }
       }
-      if outer { HostWindowShown.post(window) }
+      defer { deferringPost = false }
+      makeKeyAndOrderFront()
+      if !wasVisible, window.isVisible { HostWindowShown.post(window) }
     }
   }
 }
