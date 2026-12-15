@@ -99,15 +99,15 @@ final class LiveSyncStateTests: XCTestCase {
     }
   }
 
-  /// The older build advanced the cursor twice, each time without applying the colors it received.
+  /// The older build advanced the cursor repeatedly, each time without applying the colors it received.
   func testAnOlderBuildCanReceiveWorkspaceColorsAndLaterTheirReset() async throws {
     let database = try AppDatabase.inMemory()
     let account = FakeLiveServer.accountID
     let w = LiveRecordKey(LiveSyncRecords.workspace, UUID().uuidString)
     let count = AppDatabase.learnedRecordSets.count
-    for cursor in 1...2 {
-      let incoming: LiveValue = cursor == 1 ? .string("sky") : .null
-      let local: LiveValue = cursor == 1 ? .null : .string("sky")
+    for cursor in 1...3 {
+      let incoming: LiveValue = cursor == 2 ? .null : .string("sky")
+      let local: LiveValue = cursor == 2 ? .string("sky") : .null
       let base = LiveSyncState.Base(fields: ["theme": incoming, "title": .string("Home")], times: ["theme": 5], deletedAt: nil, device: "mac-b")
       let json = String(decoding: try JSONEncoder().encode(base), as: UTF8.self)
       try await database.writer.write { db in
@@ -117,8 +117,19 @@ final class LiveSyncStateTests: XCTestCase {
         try db.execute(sql: "INSERT OR REPLACE INTO workspace (id, createdAt, theme) VALUES (?, ?, ?)", arguments: [w.id, Date(), local.string])
         try LiveRecordRow(key: w.string, base: json, pending: nil, held: nil, unapplied: false, shown: nil).upsert(db)
       }
-      var state = try await LiveSyncLedger.load(accountID: account, from: database).state
-      LiveSyncEngine.diff([w: ["theme": local, "title": .string("Trip")]], state: &state, now: 10)
+      // The updated app opens the database with sync off. A new color chosen before sync starts still wins.
+      let reopened = try AppDatabase(database.writer)
+      if cursor == 3 {
+        try await reopened.writer.write { db in try db.execute(sql: "UPDATE workspace SET theme = 'lilac'") }
+      }
+      var state = try await LiveSyncLedger.load(accountID: account, from: reopened).state
+      let shown: LiveValue = cursor == 3 ? .string("lilac") : local
+      LiveSyncEngine.diff([w: ["theme": shown, "title": .string("Trip")]], state: &state, now: 10)
+      if cursor == 3 {
+        XCTAssertEqual(state.pending[w.string]?.fields["theme"]?.value, shown)
+        XCTAssertNil(LiveSyncEngine.unappliedPlan(state).upserts[w]?["theme"])
+        continue
+      }
       XCTAssertEqual(LiveSyncEngine.unappliedPlan(state).upserts[w]?["theme"], incoming)
       XCTAssertEqual(state.pending[w.string]?.fields["title"]?.value, .string("Trip"), "keep an offline rename")
       XCTAssertNil(state.pending[w.string]?.fields["theme"])

@@ -20,6 +20,16 @@ public struct AppDatabase: Sendable {
     self.writer = writer
     try Self.adoptEarlierMigrationIDs(writer, earlier.migrationIDs)
     try Self.makeMigrator(earlier).migrate(writer)
+    // An older copy may have synced since migration. Capture what it left on screen before an offline edit can
+    // change it. The ledger advances its stamp when sync starts, leaving already waiting rows alone.
+    try writer.writeWithoutTransaction { db in
+      guard let stamp = try LiveMetaRecord.fetchOne(db, key: LiveMetaRecord.learned)?.value,
+            let index = Self.learnedRecordSets.firstIndex(of: Self.workspaceThemeRecordKeys) else { return }
+      let cursor = Int(try LiveMetaRecord.fetchOne(db, key: LiveMetaRecord.cursor)?.value ?? "") ?? 0
+      if let from = LiveSyncLedger.learnedSince(stamp, cursor: cursor), from <= index {
+        try Self.applyLearnedRecords(db, keys: Self.workspaceThemeRecordKeys)
+      }
+    }
     try? writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA shrink_memory") }
   }
 
