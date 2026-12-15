@@ -99,6 +99,32 @@ final class LiveSyncStateTests: XCTestCase {
     }
   }
 
+  /// The older build advanced the cursor twice, each time without applying the colors it received.
+  func testAnOlderBuildCanReceiveWorkspaceColorsAndLaterTheirReset() async throws {
+    let database = try AppDatabase.inMemory()
+    let account = FakeLiveServer.accountID
+    let w = LiveRecordKey(LiveSyncRecords.workspace, UUID().uuidString)
+    let count = AppDatabase.learnedRecordSets.count
+    for cursor in 1...2 {
+      let incoming: LiveValue = cursor == 1 ? .string("sky") : .null
+      let local: LiveValue = cursor == 1 ? .null : .string("sky")
+      let base = LiveSyncState.Base(fields: ["theme": incoming, "title": .string("Home")], times: ["theme": 5], deletedAt: nil, device: "mac-b")
+      let json = String(decoding: try JSONEncoder().encode(base), as: UTF8.self)
+      try await database.writer.write { db in
+        try LiveMetaRecord(key: LiveMetaRecord.account, value: account.uuidString).upsert(db)
+        try LiveMetaRecord(key: LiveMetaRecord.cursor, value: String(cursor)).upsert(db)
+        try LiveMetaRecord(key: LiveMetaRecord.learned, value: "\(count - 1) \(cursor)").upsert(db)
+        try db.execute(sql: "INSERT OR REPLACE INTO workspace (id, createdAt, theme) VALUES (?, ?, ?)", arguments: [w.id, Date(), local.string])
+        try LiveRecordRow(key: w.string, base: json, pending: nil, held: nil, unapplied: false, shown: nil).upsert(db)
+      }
+      var state = try await LiveSyncLedger.load(accountID: account, from: database).state
+      LiveSyncEngine.diff([w: ["theme": local, "title": .string("Trip")]], state: &state, now: 10)
+      XCTAssertEqual(LiveSyncEngine.unappliedPlan(state).upserts[w]?["theme"], incoming)
+      XCTAssertEqual(state.pending[w.string]?.fields["title"]?.value, .string("Trip"), "keep an offline rename")
+      XCTAssertNil(state.pending[w.string]?.fields["theme"])
+    }
+  }
+
   /// A Mac on a build from before per-page profiles took in a page's profile and left its page without one. Updated
   /// (`v34-page-profile`), it applies it, rather than sending it up cleared with its next change to the page.
   func testAMacThatUpdatesKeepsAPageProfileItsOlderBuildTookIn() async throws {

@@ -212,9 +212,32 @@ final class LiveSyncEngineTests: XCTestCase {
     XCTAssertEqual(state.pending[w.string]?.fields["theme"]?.value, .string("{}"))
     LiveSyncEngine.diff([w: ["title": .string("Home"), "theme": .null]], state: &state, now: 40)
     XCTAssertNil(state.pending[w.string]?.fields["theme"], "back on the default before they went up: nothing")
+    var waiting = state
+    _ = LiveSyncEngine.receive([row(w, seq: 2, fields: ["title": .string("Home"), "theme": .string("{}")], at: 50)], state: &waiting)
+    LiveSyncEngine.diff([w: ["title": .string("Trip"), "theme": .null]], state: &waiting, now: 60)
+    XCTAssertEqual(waiting.pending[w.string]?.fields["title"]?.value, .string("Trip"))
+    XCTAssertEqual(LiveSyncEngine.unappliedPlan(waiting).upserts[w]?["theme"], .string("{}"), "the first pull keeps the other Mac's colors")
     _ = receive([row(w, seq: 2, fields: ["title": .string("Home"), "theme": .string("{}")], at: 50)], state: &state)
     LiveSyncEngine.diff([w: ["title": .string("Home"), "theme": .null]], state: &state, now: 60)
     XCTAssertEqual(state.pending[w.string]?.fields["theme"]?.value, .null, "Follow app clears published colors")
+  }
+
+  func testResetWhileWorkspaceColorsAreOnTheirWaySurvivesTheReply() {
+    let w = LiveRecordKey(LiveSyncRecords.workspace, "W1")
+    for original: LiveFields in [[:], ["theme": .null], ["theme": .string("blue")]] {
+      var state = LiveSyncState()
+      _ = receive([row(w, seq: 1, fields: original, at: 10)], state: &state)
+      let swatch: LiveFields = ["theme": .string("green")]
+      LiveSyncEngine.diff([w: swatch], state: &state, now: 20)
+      _ = LiveSyncEngine.markSent(LiveSyncEngine.changes(state), state: &state)
+      let reset = original["theme"] ?? .null
+      for time in [20.0, 21.0] { LiveSyncEngine.diff([w: ["theme": reset]], state: &state, now: time) }
+      let reply = receive([row(w, seq: 2, fields: swatch, at: 20)], state: &state)
+      XCTAssertNil(reply.upserts[w]?["theme"])
+      XCTAssertEqual(state.pending[w.string]?.fields["theme"]?.value, reset)
+      _ = receive([row(w, seq: 3, fields: ["theme": reset], at: 21)], state: &state)
+      XCTAssertNil(state.pending[w.string])
+    }
   }
 
   /// A workspace whose colors an older build kept sealed waits for the key: applied now, they'd be lost and the "no
