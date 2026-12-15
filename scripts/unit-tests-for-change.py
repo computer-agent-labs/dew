@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Which unit test classes a change can break: the selective unit run (HACKING.md, "Unit tests").
 
-    scripts/unit-tests-for-change.py BASE [HEAD]        what to run, and why, file by file
+    scripts/unit-tests-for-change.py                    what a plain `make test` runs, and why, file by file: from
+                                                        the last head whose run of it passed, or the PR's base
+                                                        (--default-base); its first line says which, and why
+    scripts/unit-tests-for-change.py --xcodebuild       the same as one line: ALL, NONE or the -only-testing: flags
+                                                        (the reasons go to stderr)
+    scripts/unit-tests-for-change.py BASE [HEAD]        what to run from BASE, and why, file by file
     scripts/unit-tests-for-change.py --xcodebuild BASE [HEAD]
                                                         one line for `make test UNIT_BASE=…`: ALL, NONE or the
                                                         -only-testing: flags (the reasons go to stderr)
@@ -14,6 +19,13 @@
                                                         class didn't run every one of its tests (passed, failed and
                                                         XCTSkip-skipped count as run; "Not Run" doesn't). FLAGS are
                                                         the run's: a class its -skip-testing: leaves out isn't owed
+    scripts/unit-tests-for-change.py --tested-heads     the heads a run of this checkout tests (public HEAD, and
+                                                        Private/'s after a comma), or exit 3 when either half has
+                                                        uncommitted edits
+    scripts/unit-tests-for-change.py --record-run --tested HEADS --exit RC (--results JSON | --derived DIR)
+                                     [--label TEXT] FLAGS…
+                                                        after a run of a pick with no base: credits the classes it
+                                                        passed and remembers the head when nothing is owed (below)
 
 The change is every file that differs between BASE and HEAD, plus the checkout's uncommitted edits and untracked files
 when HEAD is what the checkout has out (or no HEAD is given), since the build compiles the working tree. A rename counts
@@ -87,6 +99,12 @@ unlisted reader are ruled out: test support, shared code and no test mapping to 
 Files outside the unit targets (Sources/DewApp, DewCLI, Helper, docs, E2E, scripts, the iOS app) select
 only their readers, or nothing, whether changed, new or deleted: no unit test compiles them.
 
+With no BASE, the change starts at the last head whose pick passed (unit-tests-passed.json in the checkout's git
+folder; "The last head that passed", below), when HEAD descends from it and the PR's base is the one it passed on
+(Private/'s side the same), else at the PR's base. Every recorded pass covers the whole change since its base, so the
+pick from there covers what changed since. A flaky failure counts once a rerun on the same head passes: the pick for a
+head an earlier run failed in part is what it still owes.
+
 Selective is the default for `make test` wherever a base is known (--default-base); it never counts as unit-green.
 The full run is `make test UNIT_ALL=1`: the run of every new main, and by hand before a merge when the change is
 shared or risky.
@@ -100,6 +118,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 # DewCore folders a change anywhere in runs everything, for a reason the per-file rules in decide() can't see. Every
 # other DewCore file goes by its own use: HUB_USERS other DewCore files naming what it declares makes it shared, and
@@ -721,8 +740,9 @@ def with_reverts(changes, committed, base_tree, head_tree, prefix=""):
     return [(status, prefix + p) for status, p in changes]
 
 
-def select(base, head=None):
-    """(verdict, classes, per-file reasons, ALL reasons). SOME with no classes means nothing to run."""
+def select(base, head=None, private_from=None):
+    """(verdict, classes, per-file reasons, ALL reasons). SOME with no classes means nothing to run. private_from: where
+    Private/'s side starts instead of its merge-base with its main (the Private/ head of the last pass)."""
     checkout = git("rev-parse", "HEAD").strip()
     with_worktree = head is None or head == checkout
     base_tree, head_tree = Tree(base), Tree(None) if with_worktree else Tree(head)
@@ -736,6 +756,7 @@ def select(base, head=None):
         # The build compiles Private/'s working tree, whatever public range is asked about: its changes are what it
         # has that its own main doesn't, committed or not, under the Private/ prefix.
         root, pbase = private
+        pbase = private_from or pbase
         pbase_tree, phead_tree = Tree(pbase, root, PRIVATE), Tree(None, root, PRIVATE)
         base_tree.nest(pbase_tree)
         head_tree.nest(phead_tree)
@@ -834,20 +855,35 @@ def run_problems(results, flags):
     return problems
 
 
-def check_run(derived, flags):
+def newest_bundle(derived):
+    """The result bundle of the run that started at DERIVED/.unit-changed-start, or None."""
     mark = os.path.join(derived, ".unit-changed-start")
     bundles = [p for p in glob.glob(os.path.join(derived, "Logs", "Test", "*.xcresult"))
                if os.path.exists(mark) and os.path.getmtime(p) >= os.path.getmtime(mark)]
-    if not bundles:
-        print("unit-tests-for-change: the run left no result bundle: no test ran", file=sys.stderr)
-        return 1
-    newest = max(bundles, key=os.path.getmtime)
-    out = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", newest, "--compact"],
+    return max(bundles, key=os.path.getmtime) if bundles else None
+
+
+def bundle_results(bundle):
+    """(results, None) from a result bundle's test list, or (None, why)."""
+    out = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", bundle, "--compact"],
                          capture_output=True, text=True)
     if out.returncode != 0:
-        print(f"unit-tests-for-change: could not read {newest}: {out.stderr.strip()[:300]}", file=sys.stderr)
+        return None, f"could not read {bundle}: {out.stderr.strip()[:300]}"
+    try:
+        return json.loads(out.stdout), None
+    except ValueError as error:
+        return None, f"could not read {bundle}: {error}"
+
+
+def check_run(derived, flags):
+    newest = newest_bundle(derived)
+    if not newest:
+        print("unit-tests-for-change: the run left no result bundle: no test ran", file=sys.stderr)
         return 1
-    results = json.loads(out.stdout)
+    results, why = bundle_results(newest)
+    if results is None:
+        print(f"unit-tests-for-change: {why}", file=sys.stderr)
+        return 1
     for name in failed_tests(results):
         print(f"FAIL {name}")
     problems = run_problems(results, flags)
@@ -924,9 +960,360 @@ def private_checkout():
     return (str(root), base) if base else "no commit in common with its main"
 
 
+# The last head that passed: a pick with no base starts there instead of at the PR's base.
+#
+# Two files in the checkout's own git folder (a worktree's is its own, so the record goes with it):
+# - unit-tests-picks.json: what each pick with no base chose, per head (public HEAD and Private/'s), when both halves
+#   were clean: where it started, the PR's base, the classes (or ALL), and the classes still owed (below).
+# - unit-tests-passed.json: the last head whose pick passed, with its base.
+# A pick starts from the last pass when that head is in HEAD's history (Private/'s in its HEAD's) and the PR's base is
+# the same; otherwise from the base, as with no record, and its first line says why. Every recorded pass covers the
+# whole change since its base: only a pick from the base, or from an earlier pass on the same base, or a full run of
+# the clean head is recorded. An explicit BASE (or UNIT_BASE) reads and writes none of it; UNIT_ALL picks without it,
+# and its run of a clean head is credited like any other.
+#
+# --record-run, after a run of a pick: the classes it ran in full and passed (every test of theirs run, none failed)
+# come off what that head still owes, and the head is recorded as passed when nothing is left. A run that didn't run
+# every class it selected credits nothing. So a flaky failure counts once a rerun on the same head passes its
+# classes: the next pick for that head is the classes it still owes.
+
+RECORD_VERSION = 1
+PICKS_FILE = "unit-tests-picks.json"
+PASSED_FILE = "unit-tests-passed.json"
+PICKS_KEPT = 20
+
+
+def state_path(name):
+    return Path(git("rev-parse", "--absolute-git-dir").strip()) / name
+
+
+def read_record(name):
+    try:
+        with open(state_path(name)) as f:
+            data = json.load(f)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+    return data if isinstance(data, dict) and data.get("version") == RECORD_VERSION else None
+
+
+def write_record(name, data):
+    path = state_path(name)
+    tmp = path.with_name(f".{name}.{os.getpid()}")
+    tmp.write_text(json.dumps({**data, "version": RECORD_VERSION}, indent=1, sort_keys=True) + "\n")
+    os.replace(tmp, path)
+
+
+def is_ancestor(a, b, cwd=None):
+    return subprocess.run(["git", "merge-base", "--is-ancestor", a, b], capture_output=True, cwd=cwd).returncode == 0
+
+
+def clean(cwd=None):
+    """Nothing the pick would count beyond the commit: no staged, unstaged or untracked (not ignored) file."""
+    return not git("status", "--porcelain", "--untracked-files=normal", cwd=cwd).strip()
+
+
+def tested_heads():
+    """((public HEAD, Private/'s HEAD or None), None) when both halves are clean, else (None, why)."""
+    try:
+        if not clean():
+            return None, "uncommitted edits"
+        private = private_checkout()
+        if isinstance(private, str):
+            return None, f"Private/ (its own checkout): {private}"
+        phead = None
+        if private:
+            if not clean(private[0]):
+                return None, "uncommitted edits in Private/"
+            phead = git("rev-parse", "HEAD", cwd=private[0]).strip()
+        return (git("rev-parse", "HEAD").strip(), phead), None
+    except (subprocess.CalledProcessError, OSError) as error:
+        return None, f"git failed ({error})"
+
+
+def heads_key(heads):
+    return f"{heads[0]} {heads[1] or '-'}"
+
+
+def short_classes(classes, most=4):
+    names = [c.split("/")[-1] for c in sorted(classes)]
+    return ", ".join(names[:most]) + (f" +{len(names) - most} more" if len(names) > most else "")
+
+
+def describe_pass(record):
+    what = f"{record.get('run') or 'a run'}, {record.get('time') or '?'}"
+    if record.get("reruns"):
+        what += f", after a rerun of {short_classes(record['reruns'])}"
+    return what
+
+
+def pass_unusable(record, base, pbase, private):
+    """Why the last pass can't be where this pick starts, or None."""
+    head = record.get("head") or ""
+    if record.get("base") != base:
+        return (f"{head[:9]} passed on base {(record.get('base') or '?')[:9]}, not this one "
+                "(a rebase, or main merged in)")
+    if not is_ancestor(head, "HEAD"):
+        return f"{head[:9]} passed, but HEAD doesn't descend from it (a rebase, amend or reset)"
+    phead = record.get("private_head")
+    if phead and not private:
+        return f"{head[:9]} passed with Private/ as a checkout of its own, and there is none now"
+    if private and not phead:
+        return f"{head[:9]} passed without Private/ as a checkout of its own"
+    if private:
+        if record.get("private_base") != pbase:
+            return f"Private/ {phead[:9]} passed on its base {(record.get('private_base') or '?')[:9]}, not this one"
+        if not is_ancestor(phead, "HEAD", cwd=private[0]):
+            return f"Private/ doesn't descend from {phead[:9]}, which passed (a rebase, amend or reset)"
+    return None
+
+
+def auto_start():
+    """Where a pick with no base starts: ("ALL", None, why) when it runs everything, else ("BASE", start, line). start:
+    from / private_from (the range's start), base / private_base (the PR's), passed (the record it starts from)."""
+    verdict, base, why = default_base()
+    if verdict == "ALL":
+        return "ALL", None, f"full run ({why})"
+    private = private_checkout()
+    pbase = private[1] if isinstance(private, tuple) else None
+    start = {"from": base, "private_from": pbase, "base": base, "private_base": pbase, "passed": None}
+    line = f"from the PR's base {base[:9]} ({why})"
+    record = read_record(PASSED_FILE)
+    if record:
+        unusable = pass_unusable(record, base, pbase, private if isinstance(private, tuple) else None)
+        if unusable:
+            line += f"; not from the last pass: {unusable}"
+        else:
+            start.update({"from": record["head"], "private_from": record.get("private_head"), "passed": record})
+            line = f"from the last head that passed, {record['head'][:9]} ({describe_pass(record)}), on base {base[:9]}"
+    return "BASE", start, line
+
+
+def remember_pick(heads, start, classes):
+    """Writes the pick for these heads; returns the classes it still owes (what to run). The same pick for the same
+    heads keeps what earlier runs of it credited."""
+    picks = read_record(PICKS_FILE) or {}
+    entries = picks.get("picks") if isinstance(picks.get("picks"), dict) else {}
+    key = heads_key(heads)
+    chosen = "ALL" if classes == "ALL" else sorted(classes)
+    entry = entries.get(key)
+    same = (entry and entry.get("classes") == chosen and entry.get("from") == start["from"]
+            and entry.get("private_from") == start["private_from"] and entry.get("base") == start["base"]
+            and entry.get("private_base") == start["private_base"])
+    if not same:
+        entry = {k: start[k] for k in ("from", "private_from", "base", "private_base")}
+        entry.update({"classes": chosen, "owed": chosen, "runs": [], "reruns": []})
+    entries.pop(key, None)
+    entries[key] = entry   # the newest last
+    for old in list(entries)[:-PICKS_KEPT]:
+        del entries[old]
+    write_record(PICKS_FILE, {"picks": entries})
+    return entry["owed"]
+
+
+def class_results(results):
+    """{'Bundle/Class': [cases run, cases not run, cases failed]} from `xcresulttool get test-results tests` JSON."""
+    out = {}
+    def walk(node, bundle, suite):
+        kind, name = node.get("nodeType", ""), node.get("name", "")
+        if kind == "Unit test bundle":
+            bundle = name.removesuffix(".xctest")
+        elif kind == "Test Suite":
+            suite = name.split(".")[-1]
+        elif kind == "Test Case" and suite and bundle:
+            result = node.get("result", "").lower()
+            row = out.setdefault(f"{bundle}/{suite}", [0, 0, 0])
+            row[0 if result in EXECUTED else 1] += 1
+            if result.startswith("fail"):
+                row[2] += 1
+            return
+        for child in node.get("children", []):
+            walk(child, bundle, suite)
+    for node in results.get("testNodes", []):
+        walk(node, None, None)
+    return out
+
+
+def suite_classes(heads):
+    """Every class a full run of these heads should report ('Bundle/Class'), or None when they can't be listed."""
+    try:
+        tree = Tree(heads[0])
+        if heads[1]:
+            private = private_checkout()
+            if not isinstance(private, tuple):
+                return None
+            tree.nest(Tree(heads[1], private[0], PRIVATE))
+        repo = Repo(tree, tree)
+    except (subprocess.CalledProcessError, OSError, ValueError):
+        return None
+    core = {f"DewCoreTests/{c}" for names in repo.classes_in.values() for c in names}
+    return core | repo.all_engine_tests if core and repo.all_engine_tests else None
+
+
+# xcodebuild options that narrow what a run tests. Only `-only-testing:ID` and `-skip-testing:ID` are read; any other
+# form (`-only-testing ID` as two words, `@file`, a test plan or configuration, an xctestrun file) credits nothing.
+NARROWING = ("-only-testing", "-skip-testing", "-only-test-configuration", "-skip-test-configuration", "-testPlan",
+             "-xctestrun")
+
+
+def unreadable_filter(flags):
+    """The first flag that narrows the run in a form credit() can't read, or None."""
+    for f in flags:
+        if f.startswith(NARROWING):
+            option, colon, value = f.partition(":")
+            if option not in ("-only-testing", "-skip-testing") or not colon or not value or value.startswith("@"):
+                return f
+    return None
+
+
+def credit(results, rc, flags):
+    """(classes the run ran in full and passed, classes with a failure, full run, None) or (…, why nothing counts)."""
+    unreadable = unreadable_filter(flags)
+    if unreadable:
+        return set(), set(), False, f"its test filter {unreadable} isn't one this reads (use -only-testing:ID)"
+    full = not any(f.startswith("-only-testing:") for f in flags)
+    skipped = [f.split(":", 1)[1] for f in flags if f.startswith("-skip-testing:")]
+    if results is None:
+        return set(), set(), full, "no test results"
+    rows = class_results(results)
+    problems = run_problems(results, flags)
+    if full and not any(r[0] for r in rows.values()):
+        problems.append("the run ran no test")
+    if full and any(r[1] for r in rows.values()):
+        problems.append("tests 'Not Run' in " + short_classes([c for c, r in rows.items() if r[1]]))
+    if problems:
+        return set(), set(), full, problems[0]
+    failed = {c for c, r in rows.items() if r[2]}
+    if rc and not failed:
+        return set(), set(), full, f"the run failed (exit {rc}) with no failed test"
+    passed = {c for c, r in rows.items() if r[0] and not r[1] and not r[2]
+              and not any(s == c or s.startswith(c + "/") for s in skipped)}
+    return passed, failed, full and not skipped, None
+
+
+def record_run(heads, rc, results, flags, label, local=False):
+    """After a run of the pick for these heads: credit it, and record the head as passed when nothing is owed. local: the
+    run tested this checkout's files (make test), so they must still be these heads, unedited, when it ends."""
+    head, phead = heads
+
+    def say(text):
+        print(f"unit tests: {text}")
+        return 0
+
+    picks = read_record(PICKS_FILE) or {}
+    entries = picks.get("picks") if isinstance(picks.get("picks"), dict) else {}
+    key = heads_key(heads)
+    entry = entries.get(key)
+    passed, failed, full, why = credit(results, rc, flags)
+    if local and entry is not None and tested_heads()[0] != heads:
+        return say(f"{head[:9]} not credited ({label}): the checkout changed during the run (an edit, a commit or a "
+                   "checkout), so it may not have tested this commit")
+    if entry is None:
+        if not full:
+            return say(f"{head[:9]} not remembered: "
+                       + (why or "no pick with no base was made for it (an explicit base, or edits)"))
+        now, _ = tested_heads()
+        if now != heads:
+            return say(f"{head[:9]} not remembered: the checkout moved on since the run (a full run with no pick)")
+        verdict, base, bwhy = default_base()
+        if verdict == "ALL":
+            return say(f"{head[:9]} not remembered: {bwhy}")
+        private = private_checkout()
+        pbase = private[1] if isinstance(private, tuple) else None
+        entry = {"from": base, "private_from": pbase, "base": base, "private_base": pbase,
+                 "classes": "ALL", "owed": "ALL", "runs": [], "reruns": []}
+    if entry["owed"] == []:
+        return say(f"{head[:9]} passed already")
+    if why:
+        return say(f"{head[:9]} not credited ({label}): {why}; it still owes "
+                   + ("every test" if entry["owed"] == "ALL" else short_classes(entry["owed"])))
+    before = entry["owed"]
+    if before == "ALL" and full and failed:
+        # The whole suite owed and a full run failed: it still owes every class but the ones it passed, as a bundle
+        # that crashed or never loaded reports no class at all. Everything, when the classes can't be listed.
+        every = suite_classes(heads)
+        entry["owed"], done = (sorted((every - passed) | failed) if every else "ALL"), set()
+    elif before == "ALL":
+        # A full run that passed settles it; a selective one can't.
+        entry["owed"], done = ([] if full else "ALL"), set()
+    elif full and not failed:
+        # A full run that passed with nothing wrong settles any owed list, classes it doesn't report included.
+        entry["owed"], done = [], set(before)
+    else:
+        entry["owed"] = sorted(set(before) - passed)
+        done = set(before) - set(entry["owed"])
+    if entry["runs"] and done:
+        entry["reruns"] = sorted(set(entry["reruns"]) | done)
+    entry["runs"] = entry["runs"] + [label]
+    entries.pop(key, None)
+    entries[key] = entry
+    write_record(PICKS_FILE, {"picks": entries})
+    if entry["owed"]:
+        owed = "every test (a full run of it counts)" if entry["owed"] == "ALL" else short_classes(entry["owed"])
+        return say(f"{head[:9]} not passed yet ({label}): it still owes {owed}; the next pick on this head is what it "
+                   "owes, and a run of it that passes completes it")
+    record = {"head": head, "private_head": phead, "base": entry["base"], "private_base": entry["private_base"],
+              "from": entry["from"], "private_from": entry["private_from"], "classes": entry["classes"],
+              "reruns": entry["reruns"], "run": label, "time": time.strftime("%m-%d %H:%M")}
+    last = read_record(PASSED_FILE)
+    if (last and last.get("head") != head and last.get("base") == record["base"]
+            and last.get("private_base") == record["private_base"] and is_ancestor(head, last["head"])):
+        return say(f"{head[:9]} passed; the record stays at {last['head'][:9]}, a newer head that passed")
+    write_record(PASSED_FILE, record)
+    return say(f"remembered {head[:9]} as passed ({describe_pass(record)}): the next pick starts there")
+
+
+def record_run_main(argv):
+    """--record-run --tested HEAD[,PRIVATE_HEAD] --exit RC (--results FILE | --derived DIR) [--label TEXT] FLAGS…"""
+    opts, flags, i = {}, [], 0
+    while i < len(argv):
+        if argv[i] in ("--tested", "--exit", "--results", "--derived", "--label") and i + 1 < len(argv):
+            opts[argv[i]] = argv[i + 1]
+            i += 2
+        else:
+            flags.append(argv[i])
+            i += 1
+    if "--tested" not in opts or "--exit" not in opts or ("--results" in opts) == ("--derived" in opts):
+        print("usage: unit-tests-for-change.py --record-run --tested HEAD[,PRIVATE_HEAD] --exit RC "
+              "(--results FILE | --derived DIR) [--label TEXT] FLAGS…", file=sys.stderr)
+        return 2
+    head, _, phead = opts["--tested"].partition(",")
+    results = None
+    if "--results" in opts:
+        try:
+            with open(opts["--results"]) as f:
+                results = json.load(f)
+        except (OSError, ValueError):
+            results = None
+    else:
+        bundle = newest_bundle(opts["--derived"])
+        results = bundle_results(bundle)[0] if bundle else None
+    try:
+        return record_run((head, phead or None), int(opts["--exit"]), results, flags, opts.get("--label", "a run"),
+                          local="--derived" in opts)
+    except (subprocess.CalledProcessError, OSError, ValueError) as error:
+        print(f"unit tests: {head[:9]} not remembered: {error}")
+        return 0
+
+
+USAGE = ("usage: unit-tests-for-change.py [--xcodebuild] [BASE [HEAD]]\n"
+         "       unit-tests-for-change.py --default-base | --tested-heads\n"
+         "       unit-tests-for-change.py --check-run DERIVED_DATA FLAGS…\n"
+         "       unit-tests-for-change.py --record-run --tested HEAD[,PRIVATE_HEAD] --exit RC "
+         "(--results FILE | --derived DIR) [--label TEXT] FLAGS…")
+
+
 def main(argv):
     if argv[:1] == ["--check-run"] and len(argv) >= 2:
         return check_run(argv[1], argv[2:])
+    if argv[:1] == ["--record-run"]:
+        return record_run_main(argv[1:])
+    if argv == ["--tested-heads"]:
+        heads, why = tested_heads()
+        if heads is None:
+            print(f"unit tests: {why}: a pass of this checkout won't be remembered", file=sys.stderr)
+            return 3
+        print(heads[0] + (f",{heads[1]}" if heads[1] else ""))
+        return 0
     if argv == ["--default-base"]:
         verdict, base, why = default_base()
         if verdict == "BASE":
@@ -938,10 +1325,8 @@ def main(argv):
         return 0
     flags = [a for a in argv if a.startswith("--")]
     args = [a for a in argv if not a.startswith("--")]
-    if not 1 <= len(args) <= 2 or set(flags) - {"--xcodebuild"}:
-        print("usage: unit-tests-for-change.py [--xcodebuild] BASE [HEAD]\n"
-              "       unit-tests-for-change.py --default-base\n"
-              "       unit-tests-for-change.py --check-run DERIVED_DATA FLAGS…", file=sys.stderr)
+    if len(args) > 2 or set(flags) - {"--xcodebuild"}:
+        print(USAGE, file=sys.stderr)
         return 2
     machine = "--xcodebuild" in flags
     out = sys.stderr if machine else sys.stdout
@@ -952,28 +1337,64 @@ def main(argv):
             print("ALL")
         return 0
 
+    start = heads = None
+    if not args:
+        # No base: from the last head that passed, or the PR's base (the record, above).
+        try:
+            verdict, start, line = auto_start()
+            heads, unheld = tested_heads() if verdict == "BASE" else (None, None)
+        except (subprocess.CalledProcessError, OSError) as error:
+            return everything(f"the base choice failed ({error})")
+        if verdict == "ALL":
+            print(f"unit tests: {line}", file=out)
+            return everything(line.removeprefix("full run (").removesuffix(")"))
+        if not heads:
+            line += f"; {unheld}: a pass of this pick won't be remembered"
+        print(f"unit tests: selective, {line}; UNIT_ALL=1 runs everything", file=out)
+        base, head = start["from"], None
+    else:
+        try:
+            base = git("rev-parse", "--verify", "--quiet", args[0] + "^{commit}").strip()
+            head = git("rev-parse", "--verify", "--quiet", args[1] + "^{commit}").strip() if len(args) == 2 else None
+        except subprocess.CalledProcessError:
+            return everything(f"can't resolve {' '.join(args)} in this checkout")
+        if machine and head and head != git("rev-parse", "HEAD").strip():
+            return everything(f"the checkout has {git('rev-parse', '--short=9', 'HEAD').strip()} out, not {head[:9]}: "
+                              "the build would not be the change")
     try:
-        base = git("rev-parse", "--verify", "--quiet", args[0] + "^{commit}").strip()
-        head = git("rev-parse", "--verify", "--quiet", args[1] + "^{commit}").strip() if len(args) == 2 else None
-    except subprocess.CalledProcessError:
-        return everything(f"can't resolve {' '.join(args)} in this checkout")
-    if machine and head and head != git("rev-parse", "HEAD").strip():
-        return everything(f"the checkout has {git('rev-parse', '--short=9', 'HEAD').strip()} out, not {head[:9]}: "
-                          "the build would not be the change")
-    try:
-        verdict, classes, reasons, all_reasons = select(base, head)
+        verdict, classes, reasons, all_reasons = select(base, head, start and start["private_from"])
     except (subprocess.CalledProcessError, OSError, ValueError) as error:
         return everything(f"the diff or the class discovery failed ({error})")
     private = private_checkout()
-    also = f" and Private/ {private[1][:9]}..its working tree" if isinstance(private, tuple) else ""
+    pfrom = (start and start["private_from"]) or (private[1] if isinstance(private, tuple) else None)
+    also = f" and Private/ {pfrom[:9]}..its working tree" if isinstance(private, tuple) else ""
     span = f"{base[:9]}..{head[:9] if head else 'the working tree'}{also}"
     print(f"unit tests for {span}: {len(reasons)} changed file(s)", file=out)
     for status, path, v, n, why in reasons:
         print(f"  {status} {path}: {'ALL' if v == 'ALL' else n}: {why}", file=out)
+    if heads:
+        try:
+            owed = remember_pick(heads, start, "ALL" if verdict == "ALL" else classes)
+        except (subprocess.CalledProcessError, OSError) as error:
+            print(f"unit tests: couldn't write the pick ({error}): a pass of it won't be remembered", file=out)
+            owed = "ALL" if verdict == "ALL" else sorted(classes)
+        whole = "ALL" if verdict == "ALL" else sorted(classes)
+        if owed != whole and whole:
+            print(f"unit tests: an earlier run on {heads[0][:9]} passed the rest of this pick; it still owes "
+                  f"{len(owed)} class(es), and runs only those", file=out)
+            if not owed:
+                print("NONE: this head passed already", file=out)
+                if machine:
+                    print("NONE")
+                return 0
+            verdict, classes, all_reasons = "SOME", set(owed), []
     if verdict == "ALL":
         return everything("; ".join(all_reasons[:5]) + (f"; +{len(all_reasons) - 5} more" if len(all_reasons) > 5 else ""))
     if not classes:
-        print("NONE: no unit tests apply (no unit test compiles or reads these files)", file=out)
+        if not reasons and start and start["passed"]:
+            print(f"NONE: nothing changed since {start['from'][:9]} passed", file=out)
+        else:
+            print("NONE: no unit tests apply (no unit test compiles or reads these files)", file=out)
         if machine:
             print("NONE")
         return 0

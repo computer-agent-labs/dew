@@ -92,9 +92,10 @@ endif
 
 # `make test` runs the unit test classes the change can break (scripts/unit-tests-for-change.py; HACKING.md, "Unit
 # tests"), and everything when unsure. The change is the base to the working tree, plus every file a commit since
-# the base touched. The base is UNIT_BASE=<commit>, else the merge-base of HEAD with origin/main (main without an
-# origin). It runs everything when HEAD is on main or has the main branch out (an empty change never runs nothing),
-# when there's no such ref, in a copy whose origin is a folder (UNIT_BASE gives it a base), or when Private/ is a
+# the base touched. The base is UNIT_BASE=<commit>, else the last head whose run of its pick passed, when HEAD descends
+# from it on the same PR base, else the merge-base of HEAD with origin/main (main without an origin); a run of a clean
+# checkout with no UNIT_BASE is remembered for the next (the picker's "The last head that passed"). It runs everything
+# when HEAD is on main or has the main branch out (an empty change never runs nothing), when there's no such ref, in a copy whose origin is a folder (UNIT_BASE gives it a base), or when Private/ is a
 # checkout of its own with commits ahead of its main or uncommitted files (this diff can't see them). UNIT_ALL=1 runs
 # everything by hand, and wins over UNIT_BASE: it is the explicit ask for the full run (UNIT_ALL=0 is ignored).
 # UNIT_HEAD=<commit> is a guard: it must be the commit the checkout has out, or the run is ALL. All three count only
@@ -106,6 +107,7 @@ UNIT_HEAD := $(if $(filter command line,$(origin UNIT_HEAD)),$(UNIT_HEAD))
 UNIT_FULL := $(if $(filter command line,$(origin UNIT_ALL)),$(filter-out 0,$(UNIT_ALL)))
 UNIT_TEST = xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) test
 CHECK_CONFIGS = python3 scripts/check-release-e2e.py
+PICKER = python3 scripts/unit-tests-for-change.py
 UNIT_BUILD = xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) build-for-testing
 
 # The rules that need the source text alone (scripts/lint.py: no system tooltips, every pointer handler's
@@ -118,27 +120,37 @@ ifneq ($(ARCH_NON_DEFAULT),)
 	@echo "make test runs the unit tests for this Mac's chip (arm64): leave ARCH out" >&2; exit 2
 endif
 ifneq ($(strip $(UNIT_FULL)),)
-	@echo "unit tests: full run (UNIT_ALL=$(UNIT_FULL))"
-	$(CHECK_CONFIGS)
-	$(UNIT_TEST)
+	@echo "unit tests: full run (UNIT_ALL=$(UNIT_FULL))"; $(CHECK_CONFIGS) || exit $$?; \
+	heads="$$($(PICKER) --tested-heads 2>/dev/null)"; mkdir -p $(DERIVED) && touch $(DERIVED)/.unit-changed-start; \
+	echo "$(UNIT_TEST)"; $(UNIT_TEST); rc=$$?; \
+	[ -z "$$heads" ] || $(PICKER) --record-run --tested "$$heads" --exit $$rc --derived $(DERIVED) --label "make test" \
+	  $(XCODEBUILD_FLAGS); exit $$rc
 else
-	@base='$(strip $(UNIT_BASE))'; \
-	if [ -n "$$base" ]; then echo "unit tests: selective, base $$base (UNIT_BASE); UNIT_ALL=1 runs everything"; \
-	else base="$$(python3 scripts/unit-tests-for-change.py --default-base)" || \
-	  { base=ALL; echo "unit tests: full run (the base choice failed)"; }; fi; \
-	if [ "$$base" = ALL ] || ! git diff --quiet "$$base" -- project.yml Config || \
-	   [ -n "$$(git ls-files --others --exclude-standard -- project.yml Config)" ]; then $(CHECK_CONFIGS) || exit $$?; fi; \
-	if [ "$$base" = ALL ]; then echo "$(UNIT_TEST)"; exec $(UNIT_TEST); fi; \
-	sel="$$(python3 scripts/unit-tests-for-change.py --xcodebuild "$$base" $(UNIT_HEAD))" || exit 1; \
+	@base='$(strip $(UNIT_BASE))'; heads=; \
+	if [ -n "$$base" ] || [ -n '$(strip $(UNIT_HEAD))' ]; then \
+	  if [ -n "$$base" ]; then echo "unit tests: selective, base $$base (UNIT_BASE); UNIT_ALL=1 runs everything"; \
+	  else base="$$($(PICKER) --default-base)" || { base=ALL; echo "unit tests: full run (the base choice failed)"; }; fi; \
+	  if [ "$$base" = ALL ]; then sel=ALL; \
+	  else sel="$$($(PICKER) --xcodebuild "$$base" $(UNIT_HEAD))" || exit 1; fi; \
+	  if [ "$$sel" = ALL ] || ! git diff --quiet "$$base" -- project.yml Config || \
+	     [ -n "$$(git ls-files --others --exclude-standard -- project.yml Config)" ]; then $(CHECK_CONFIGS) || exit $$?; fi; \
+	else \
+	  heads="$$($(PICKER) --tested-heads 2>/dev/null)"; \
+	  sel="$$($(PICKER) --xcodebuild)" || { sel=ALL; echo "unit tests: full run (the pick failed)"; }; \
+	  [ "$$sel" != ALL ] || { $(CHECK_CONFIGS) || exit $$?; }; \
+	fi; \
 	case "$$sel" in \
 	  NONE) echo "$(UNIT_BUILD)"; $(UNIT_BUILD) || exit $$?; \
 	        echo "unit tests: no unit tests apply to this change (the scheme built; selective, not the full run)"; exit 0 ;; \
-	  ALL) echo "$(UNIT_TEST)"; exec $(UNIT_TEST) ;; \
 	esac; \
 	mkdir -p $(DERIVED) && touch $(DERIVED)/.unit-changed-start; \
-	echo "$(UNIT_TEST) $$sel"; $(UNIT_TEST) $$sel; rc=$$?; \
-	python3 scripts/unit-tests-for-change.py --check-run $(DERIVED) $(XCODEBUILD_FLAGS) $$sel || { [ $$rc -ne 0 ] || rc=1; }; \
-	echo "unit tests: selective run, exit $$rc (green = the FAIL lines; the full run is make test UNIT_ALL=1)"; exit $$rc
+	if [ "$$sel" = ALL ]; then echo "$(UNIT_TEST)"; $(UNIT_TEST); rc=$$?; only=; \
+	else echo "$(UNIT_TEST) $$sel"; $(UNIT_TEST) $$sel; rc=$$?; only="$$sel"; \
+	  $(PICKER) --check-run $(DERIVED) $(XCODEBUILD_FLAGS) $$sel || { [ $$rc -ne 0 ] || rc=1; }; fi; \
+	[ -z "$$heads" ] || $(PICKER) --record-run --tested "$$heads" --exit $$rc --derived $(DERIVED) --label "make test" \
+	  $(XCODEBUILD_FLAGS) $$only; \
+	[ -z "$$only" ] || echo "unit tests: selective run, exit $$rc (green = the FAIL lines; the full run is make test UNIT_ALL=1)"; \
+	exit $$rc
 endif
 
 # The selective run from a base of your choice: `make test-changed BASE=<commit>` (HEAD=<commit> optional, as UNIT_HEAD).

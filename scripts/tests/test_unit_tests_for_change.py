@@ -2,7 +2,10 @@
 
 Run: python3 -m unittest discover -s scripts/tests
 """
+import contextlib
 import importlib.util
+import io
+import json
 import os
 from pathlib import Path
 import re
@@ -840,6 +843,7 @@ class DefaultBaseTests(SelectorTests):
         out = subprocess.run(["make", "--no-print-directory", "test", *args], stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, env=run_env)
         lines = [l for l in out.stdout.splitlines() if l.startswith(("unit tests:", "XCODEBUILD"))]
+        self.make_lines = lines
         return lines[0], [l for l in lines if l.startswith("XCODEBUILD")]
 
     def make_repo_with_the_makefile(self):
@@ -861,9 +865,12 @@ class DefaultBaseTests(SelectorTests):
 
         self.branch_with("Sources/DewCore/Search/SearchHistory.swift", "final class SearchHistory {}\n" + EDIT)
         mode, runs = self.make_test()
-        self.assertEqual(mode, f"unit tests: selective, base {self.base[:9]} (the merge-base of HEAD and main); "
-                               "UNIT_ALL=1 runs everything")
+        self.assertEqual(mode, f"unit tests: selective, from the PR's base {self.base[:9]} (the merge-base of HEAD and "
+                               "main); UNIT_ALL=1 runs everything")
         self.assertIn("-only-testing:DewCoreTests/SearchHistoryTests", runs[0])
+        selective = runs[0]
+        # The stubbed run left no results: nothing to credit, and it says so.
+        self.assertTrue(any("not credited (make test): no test results" in l for l in self.make_lines), self.make_lines)
 
         mode, runs = self.make_test("UNIT_ALL=1")
         self.assertEqual(mode, "unit tests: full run (UNIT_ALL=1)")
@@ -883,11 +890,327 @@ class DefaultBaseTests(SelectorTests):
         self.assertEqual(len(runs), 1)
         self.assertNotIn("-only-testing", runs[0])
 
+        # A pass of that pick (as the run's results would credit it): the next make test starts there.
+        first = self.git("rev-parse", "HEAD").strip()
+        picked = [f.split(":", 1)[1].split("/")[1] for f in selective.split() if f.startswith("-only-testing:")]
+        with contextlib.redirect_stdout(io.StringIO()):
+            selector.record_run((first, None), 0, test_results(*picked), [f"-only-testing:DewCoreTests/{c}" for c in picked],
+                                "make test")
+        self.write("docs/testing.md", "# Testing\nmore\n")
+        self.commit("docs")
+        mode, runs = self.make_test()
+        self.assertTrue(mode.startswith(f"unit tests: selective, from the last head that passed, {first[:9]} (make test, "),
+                        mode)
+        self.assertEqual(len(runs), 1)
+        self.assertIn("build-for-testing", runs[0], "a docs change since the pass: nothing to run, the scheme built")
+
         self.git("remote", "add", "origin", "/Users/me/src/dew")
         mode, runs = self.make_test()
         self.assertTrue(mode.startswith("unit tests: full run (origin is /Users/me/src/dew"), mode)
         self.assertNotIn("-only-testing", runs[0])
 
+
+def test_results(*classes, failed=(), not_run=(), bundle="DewCoreTests"):
+    """`xcresulttool get test-results tests` JSON: one test case per class ('Class' in `bundle`, or 'Bundle/Class'),
+    Passed unless failed or not run."""
+    def result(c):
+        return "Failed" if c in failed else "Not Run" if c in not_run else "Passed"
+    bundles = {}
+    for c in classes:
+        b, _, name = c.rpartition("/")
+        bundles.setdefault(b or bundle, []).append(name)
+    return {"testNodes": [{"name": "Dew", "nodeType": "Test Plan", "children": [
+        {"name": f"{b}.xctest", "nodeType": "Unit test bundle", "children": [
+            {"name": c, "nodeType": "Test Suite", "children": [
+                {"name": "testIt()", "nodeType": "Test Case", "result": result(c)}]}
+            for c in names]} for b, names in bundles.items()]}]}
+
+
+# A full run's results: every class of the made-up repository's DewCoreTests and DewEngineTests.
+EVERY_CLASS = {f"DewCoreTests/{c}" for path, text in FILES.items() if path.startswith("Tests/DewCoreTests/")
+               for c in re.findall(r"class (\w+): \w+", text)} | {
+               f"DewEngineTests/{c}" for path, text in FILES.items() if path.startswith("Tests/DewEngineTests/")
+               for c in re.findall(r"@interface (\w+) : XCTestCase", text)}
+
+
+class LastPassTests(unittest.TestCase):
+    """A pick with no base starts at the last head whose pick passed (the record), or at the PR's base."""
+
+    # The made-up repository, without SelectorTests' own tests.
+    git, write, commit = SelectorTests.git, SelectorTests.write, SelectorTests.commit
+    private, private_checkout, tearDown = SelectorTests.private, SelectorTests.private_checkout, SelectorTests.tearDown
+
+    SEARCH = ("Sources/DewCore/Search/SearchHistory.swift", "final class SearchHistory {}\n" + EDIT)
+    SITES = ("Sources/DewCore/Passwords/SiteMatching.swift", "enum SiteMatching {\n  static func host() {}\n}\n" + EDIT)
+
+    def setUp(self):
+        SelectorTests.setUp(self)
+        self.git("checkout", "-q", "-b", "work")
+
+    def call(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = selector.main(list(argv))
+        return rc, out.getvalue(), err.getvalue()
+
+    def pick(self):
+        """(the classes picked, or ALL / NONE; the first line, the whole of stderr)."""
+        rc, out, err = self.call("--xcodebuild")
+        self.assertEqual(rc, 0, err)
+        out = out.strip()
+        picked = out if out in ("ALL", "NONE") else {f.split(":", 1)[1] for f in out.split()}
+        return picked, err.splitlines()[0], err
+
+    def change(self, path_text, message="change"):
+        self.write(*path_text)
+        return self.commit(message)
+
+    def run_of(self, picked, failed=(), not_run=(), rc=None, flags=None, label="host T1", reported=None,
+               local=False):
+        """A run of `picked` (a set, or ALL for the whole suite) on HEAD, recorded; returns what it said. reported: the
+        classes its results list, when not every one it ran (a bundle that crashed)."""
+        head = self.git("rev-parse", "HEAD").strip()
+        classes = sorted(EVERY_CLASS | {f"DewCoreTests/{c}" for c in failed}) if picked == "ALL" else sorted(picked)
+        if flags is None:
+            flags = [] if picked == "ALL" else [f"-only-testing:{c}" for c in classes]
+        results = test_results(*(classes if reported is None else reported), failed=failed, not_run=not_run)
+        rc = (1 if failed else 0) if rc is None else rc
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            selector.record_run((head, None), rc, results, flags, label, local=local)
+        return out.getvalue().strip()
+
+    def test_a_pass_moves_the_next_pick_to_its_head(self):
+        first = self.change(self.SEARCH)
+        picked, line, _ = self.pick()
+        self.assertEqual(line, f"unit tests: selective, from the PR's base {self.base[:9]} (the merge-base of HEAD and "
+                               "main); UNIT_ALL=1 runs everything")
+        self.assertIn("DewCoreTests/SearchHistoryTests", picked)
+        said = self.run_of(picked)
+        self.assertTrue(said.startswith(f"unit tests: remembered {first[:9]} as passed (host T1, "), said)
+
+        second = self.change(self.SITES)
+        picked, line, _ = self.pick()
+        self.assertTrue(line.startswith(f"unit tests: selective, from the last head that passed, {first[:9]} (host T1, "),
+                        line)
+        self.assertTrue(line.endswith(f"), on base {self.base[:9]}; UNIT_ALL=1 runs everything"), line)
+        self.assertEqual(picked, selector.select(first, second)[1], "only what changed since the pass")
+        self.assertIn("DewCoreTests/SiteMatchingTests", picked)
+        self.assertNotIn("DewCoreTests/SearchHistoryTests", picked)
+
+    def test_everything_stays_everything_only_when_the_new_change_needs_it(self):
+        self.change(("Makefile", "test: gen\n"))
+        self.assertEqual(self.pick()[0], "ALL")
+        self.assertIn("remembered", self.run_of("ALL"))
+        self.change(("docs/testing.md", "# Testing\nmore\n"))
+        self.assertEqual(self.pick()[0], "NONE", "a docs fix after the full run passed")
+        self.change(("project.yml", "name: Dew\nmore: 1\n"))
+        picked, _, err = self.pick()
+        self.assertEqual(picked, "ALL", "a build change since the pass")
+        self.assertIn("project.yml: build or test setup", err)
+
+    def test_the_head_that_passed_picks_nothing(self):
+        first = self.change(self.SEARCH)
+        self.run_of(self.pick()[0])
+        picked, _, err = self.pick()
+        self.assertEqual(picked, "NONE")
+        self.assertIn(f"NONE: nothing changed since {first[:9]} passed", err)
+
+    def test_it_falls_back_to_the_base_and_says_why(self):
+        first = self.change(self.SEARCH)
+        self.run_of(self.pick()[0])
+        # History rewritten: the pass isn't in HEAD's history.
+        self.write(*self.SITES)
+        self.git("commit", "-q", "-a", "--amend", "-m", "amended")
+        picked, line, _ = self.pick()
+        self.assertIn(f"from the PR's base {self.base[:9]}", line)
+        self.assertIn(f"not from the last pass: {first[:9]} passed, but HEAD doesn't descend from it", line)
+        self.assertIn("DewCoreTests/SearchHistoryTests", picked, "the whole change again")
+        self.run_of(picked)
+        # A new base: main moved on and was merged in.
+        self.git("checkout", "-q", "main")
+        self.write("docs/testing.md", "# Testing\nnewer main\n")
+        newer = self.commit("main moved")
+        self.git("checkout", "-q", "work")
+        self.git("merge", "-q", "--no-edit", "main")
+        picked, line, _ = self.pick()
+        self.assertIn(f"from the PR's base {newer[:9]}", line)
+        self.assertIn(f"passed on base {self.base[:9]}, not this one", line)
+        self.assertIn("DewCoreTests/SearchHistoryTests", picked)
+
+    def test_a_flaky_failure_counts_once_a_rerun_on_the_same_head_passes(self):
+        first = self.change(self.SEARCH)
+        picked = self.pick()[0]
+        said = self.run_of(picked, failed=("SearchHistoryTests",))
+        self.assertIn(f"{first[:9]} not passed yet (host T1): it still owes SearchHistoryTests", said)
+        # The next pick on that head is what it still owes.
+        again, _, err = self.pick()
+        self.assertEqual(again, {"DewCoreTests/SearchHistoryTests"})
+        self.assertIn("it still owes 1 class(es), and runs only those", err)
+        said = self.run_of(again, label="host T2")
+        self.assertIn(f"remembered {first[:9]} as passed (host T2, ", said)
+        self.assertIn("after a rerun of SearchHistoryTests", said)
+        self.change(self.SITES)
+        self.assertIn("after a rerun of SearchHistoryTests", self.pick()[1])
+
+    def test_a_flaky_failure_in_a_full_run_owes_only_its_classes(self):
+        self.change(("Makefile", "test: gen\n"))
+        self.assertEqual(self.pick()[0], "ALL")
+        self.assertIn("it still owes SearchHistoryTests", self.run_of("ALL", failed=("SearchHistoryTests",)))
+        self.assertEqual(self.pick()[0], {"DewCoreTests/SearchHistoryTests"}, "not the whole suite again")
+        self.assertIn("remembered", self.run_of({"DewCoreTests/SearchHistoryTests"}))
+
+    def test_a_failed_full_run_still_owes_the_classes_it_never_reported(self):
+        self.change(("Makefile", "test: gen\n"))
+        self.assertEqual(self.pick()[0], "ALL")
+        # One failed class and nothing else: the rest never ran (a bundle that crashed or never loaded).
+        said = self.run_of("ALL", failed=("SearchHistoryTests",), reported=["DewCoreTests/SearchHistoryTests"])
+        self.assertIn("not passed yet", said)
+        owed = self.pick()[0]
+        self.assertEqual(owed, EVERY_CLASS - {"DewCoreTests/ShellTestCase"},
+                         "every class but a base class with no tests of its own: only the failed one ran")
+        self.assertIn("not passed yet", self.run_of({"DewCoreTests/SearchHistoryTests"}, label="host T2"))
+        # DewEngineTests missing, one DewCoreTests failure: the engine bundle is still owed.
+        self.change(("Makefile", "test: gen2\n"))
+        self.pick()
+        core = [c for c in EVERY_CLASS if c.startswith("DewCoreTests/")]
+        self.run_of("ALL", failed=("SearchHistoryTests",), reported=core)
+        self.assertEqual(self.pick()[0], {"DewCoreTests/SearchHistoryTests", "DewEngineTests/PumpWatchTests"})
+        # A full run that passes settles what is owed.
+        self.assertIn("remembered", self.run_of("ALL", label="host T3"))
+
+    def test_a_local_run_credits_nothing_when_the_checkout_changed_during_it(self):
+        self.change(self.SEARCH)
+        picked = self.pick()[0]
+        self.write("Sources/DewCore/Search/SearchHistory.swift", "final class SearchHistory { }\n")
+        said = self.run_of(picked, label="make test", local=True)
+        self.assertIn("not credited (make test): the checkout changed during the run", said)
+        self.git("checkout", "--", ".")
+        self.assertIn("remembered", self.run_of(picked, label="make test", local=True))
+
+    def test_a_run_that_didnt_run_everything_credits_nothing(self):
+        self.change(self.SEARCH)
+        picked = self.pick()[0]
+        said = self.run_of(picked, not_run=("SearchHistoryTests",), rc=1)
+        self.assertIn("not credited (host T1)", said)
+        self.assertEqual(self.pick()[0], picked, "it still owes the whole pick")
+        # A failed run with no failed test (it stopped before the results), and a run of no tests: nothing either.
+        self.assertIn("with no failed test", self.run_of(picked, rc=65))
+        head = self.git("rev-parse", "HEAD").strip()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            selector.record_run((head, None), 0, None, [f"-only-testing:{c}" for c in picked], "make test")
+        self.assertIn("no test results", out.getvalue())
+        # A full run that skipped a class doesn't settle a pick of everything.
+        self.change(("Makefile", "test: gen\n"))
+        self.pick()
+        self.run_of("ALL", flags=["-skip-testing:DewCoreTests/SearchHistoryTests"])
+        self.assertEqual(self.pick()[0], "ALL")
+
+    def test_a_filter_it_cant_read_credits_nothing(self):
+        # A run narrowed in a form it doesn't read looks like the whole suite: the classes it left out are just absent.
+        one = {"DewCoreTests/SearchHistoryTests"}
+        two_words = ["-only-testing", "DewCoreTests/SearchHistoryTests"]
+        self.change(self.SEARCH)
+        picked = self.pick()[0]
+        for flags in (two_words, ["-only-testing:@classes.txt"], ["-testPlan", "Quick"]):
+            self.assertIn("not credited (host T1): its test filter", self.run_of(one, flags=flags))
+        self.assertEqual(self.pick()[0], picked, "it still owes the whole pick")
+        self.change(("Makefile", "test: gen\n"))
+        self.assertEqual(self.pick()[0], "ALL")
+        self.assertIn("not credited", self.run_of(one, flags=two_words))
+        self.assertEqual(self.pick()[0], "ALL")
+        self.change(self.SITES)   # no pick made for this head
+        self.assertIn("not remembered: its test filter", self.run_of(one, flags=two_words))
+        self.assertIn("from the PR's base", self.pick()[1])
+
+    def test_a_run_of_part_of_the_pick_credits_that_part(self):
+        self.change(self.SEARCH)
+        picked = self.pick()[0]
+        self.assertIn("not passed yet", self.run_of({"DewCoreTests/SearchHistoryTests"}))
+        self.assertEqual(self.pick()[0], picked - {"DewCoreTests/SearchHistoryTests"})
+
+    def test_uncommitted_edits_arent_remembered(self):
+        self.change(self.SEARCH)
+        self.write("docs/testing.md", "# Testing\nmore\n")
+        _, line, _ = self.pick()
+        self.assertIn("uncommitted edits: a pass of this pick won't be remembered", line)
+        rc, out, err = self.call("--tested-heads")
+        self.assertEqual((rc, out), (3, ""))
+        self.git("checkout", "--", ".")
+        rc, out, _ = self.call("--tested-heads")
+        self.assertEqual((rc, out), (0, self.git("rev-parse", "HEAD")))
+
+    def test_an_explicit_base_ignores_the_record_and_writes_none(self):
+        self.change(self.SEARCH)
+        self.run_of(self.pick()[0])
+        second = self.change(self.SITES)
+        rc, out, _ = self.call("--xcodebuild", self.base, "HEAD")
+        self.assertIn("-only-testing:DewCoreTests/SearchHistoryTests", out)
+        said = self.run_of(selector.select(self.base, second)[1])
+        self.assertIn("not remembered: no pick with no base was made for it", said)
+
+    def test_a_full_run_with_no_pick_is_remembered(self):
+        first = self.change(self.SEARCH)
+        self.assertIn(f"remembered {first[:9]} as passed", self.run_of("ALL"))
+        self.change(self.SITES)
+        self.assertIn(f"from the last head that passed, {first[:9]}", self.pick()[1])
+
+    def test_an_older_head_finishing_late_keeps_the_newer_record(self):
+        first = self.change(self.SEARCH)
+        picked = self.pick()[0]
+        second = self.change(self.SITES)
+        self.run_of(self.pick()[0])   # the newer head first (it picked from the base: everything since)
+        self.git("checkout", "-q", first)
+        said = self.run_of(picked)
+        self.assertIn(f"the record stays at {second[:9]}", said)
+        self.assertEqual(selector.read_record(selector.PASSED_FILE)["head"], second)
+
+    def test_a_record_it_cant_read_is_no_record(self):
+        self.change(self.SEARCH)
+        selector.state_path(selector.PASSED_FILE).write_text(json.dumps({"version": 99, "head": "x"}))
+        self.assertIn(f"from the PR's base {self.base[:9]} (the merge-base of HEAD and main); UNIT_ALL", self.pick()[1])
+        selector.state_path(selector.PASSED_FILE).write_text("{")
+        self.assertIn("from the PR's base", self.pick()[1])
+
+    def test_on_main_it_runs_everything_and_remembers_nothing(self):
+        self.git("checkout", "-q", "main")
+        picked, line, _ = self.pick()
+        self.assertEqual(picked, "ALL")
+        self.assertTrue(line.startswith("unit tests: full run (HEAD"), line)
+        self.assertIn("not remembered", self.run_of("ALL"))
+
+    def test_private_starts_from_its_head_that_passed(self):
+        self.private_checkout()
+        self.change(("docs/testing.md", "# Testing\nmore\n"))
+        self.private("switch", "-q", "-c", "work")
+        cards = "Private/Sources/DewCore/Help/TipDeck.swift"
+        self.write(cards, "enum TipDeck {\n  static let all = 2\n}\n")
+        self.private("commit", "-q", "-am", "cards")
+        picked = self.pick()[0]
+        self.assertIn("DewCoreTests/TipDeckTests", picked)
+        head = self.git("rev-parse", "HEAD").strip()
+        phead = self.private("rev-parse", "HEAD").strip()
+        self.assertEqual(self.call("--tested-heads")[1], f"{head},{phead}\n")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            selector.record_run((head, phead), 0, test_results(*[c.split("/")[1] for c in picked]),
+                                [f"-only-testing:{c}" for c in picked], "host T1")
+        self.assertIn("remembered", out.getvalue())
+        # A Private/ fix elsewhere picks only its own diff.
+        self.write("Private/Tests/DewCoreTests/Search/RankSpellTests.swift",
+                   "import XCTest\nfinal class RankSpellTests: XCTestCase {\n  func testIt() { rankAll(); rankAll() }\n}\n")
+        self.private("commit", "-q", "-am", "speller")
+        picked, line, err = self.pick()
+        self.assertIn(f"from the last head that passed, {head[:9]}", line)
+        self.assertIn(f"Private/ {phead[:9]}..its working tree", err)
+        self.assertNotIn("DewCoreTests/TipDeckTests", picked)
+        self.assertIn("DewCoreTests/RankSpellTests", picked)
+        # Private/'s history rewritten: from the bases again.
+        self.private("commit", "-q", "--amend", "-m", "speller, amended", "--reset-author")
+        self.private("reset", "-q", "--soft", "HEAD~2")
+        self.private("commit", "-q", "-m", "squashed")
+        picked, line, _ = self.pick()
+        self.assertIn(f"Private/ doesn't descend from {phead[:9]}", line)
+        self.assertIn("DewCoreTests/TipDeckTests", picked)
 
 class RunCheckTests(unittest.TestCase):
     @staticmethod

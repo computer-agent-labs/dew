@@ -148,10 +148,14 @@ Keychain, which would otherwise ask for access. Other launch switches are in `So
 ### Unit tests
 
 `make test` runs only the unit test classes your change can break, and everything when it can't tell. The change is
-everything since the merge-base of `HEAD` with `origin/main`: commits, staged, unstaged and untracked files. Its first
-line says which mode ran and why. `make test UNIT_BASE=<commit>` picks another base; `UNIT_ALL=1` runs everything and
-wins over it. `scripts/unit-tests-for-change.py <base> [<head>]` shows what would run, file by file, and why; the
-rules are at its top.
+everything since the merge-base of `HEAD` with `origin/main`: commits, staged, unstaged and untracked files. Once a
+run of a clean checkout passes, the next `make test` starts from that commit instead, as long as `HEAD` still descends
+from it and the merge-base hasn't moved, so a small fix after a passing run tests only the fix. After a rebase it starts
+from the merge-base again. A test that failed once counts when a rerun on the same commit passes it: the next run on
+that commit is just the classes that failed. Its first line says which mode ran, where it started, and why.
+`make test UNIT_BASE=<commit>` picks another base; `UNIT_ALL=1` runs everything and wins over it.
+`scripts/unit-tests-for-change.py` shows what `make test` would run, file by file, and why
+(`scripts/unit-tests-for-change.py <base> [<head>]` from a base you choose); the rules are at its top.
 
 Run the full suite before you send a change that touches shared code (models, persistence, startup, sync) or that
 you think is risky. A selective run never counts as the full one.
