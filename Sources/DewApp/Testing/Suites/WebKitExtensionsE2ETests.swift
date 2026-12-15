@@ -587,6 +587,111 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(fetched, "blocked", "its dynamic rule reaches a new WebKit page")
       }
 
+      s.test("relay port guard: an extension's frame on a WebKit page has no native messaging, and its own page without Dew's shim can't take the relay's port, neither while the relay holds it nor in the moments after it goes",
+             timeout: 600, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appending(path: "e2e-port-guard-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        ctx.onCleanup { try? fm.removeItem(at: folder) }
+        try JSONSerialization.data(withJSONObject: ["manifest_version": 3, "name": "Dew port guard probe", "version": "1.0",
+                                                    "permissions": ["declarativeNetRequest"], "host_permissions": ["<all_urls>"],
+                                                    "background": ["service_worker": "bg.js"],
+                                                    "web_accessible_resources": [["resources": ["outer.html", "outer.js"], "matches": ["<all_urls>"]]]] as [String: Any])
+          .write(to: folder.appending(path: "manifest.json"))
+        let files = [
+          "bg.js": "chrome.runtime.onInstalled.addListener(() => {});",
+          // Web-accessible (Dew's shim first): says what it has, then frames the extension's other page, which isn't.
+          "outer.html": "<!doctype html><meta charset=utf-8><p>outer</p><script src=outer.js></script>",
+          "outer.js": """
+            top.postMessage({ dewGuard: 'outer', connectNative: typeof chrome.runtime.connectNative, sendNativeMessage: typeof chrome.runtime.sendNativeMessage }, '*');
+            const inner = document.createElement('iframe'); inner.src = chrome.runtime.getURL('inner.html'); document.body.appendChild(inner);
+            """,
+          // Not web-accessible: no shim, WebKit's own chrome. On the page's word, asks for the relay's port.
+          "inner.html": "<!doctype html><meta charset=utf-8><p>inner</p><script src=inner.js></script>",
+          "inner.js": """
+            addEventListener('message', (e) => {
+              if (e.data !== 'connect') return;
+              let held = true;
+              const port = chrome.runtime.connectNative('dew');
+              port.onDisconnect.addListener(() => { held = false; top.postMessage({ dewGuard: 'refused' }, '*'); });
+              setTimeout(() => { if (held) top.postMessage({ dewGuard: 'held' }, '*'); }, 3000);
+            });
+            top.postMessage({ dewGuard: 'inner', connectNative: typeof chrome.runtime.connectNative }, '*');
+            """,
+        ]
+        for (name, text) in files { try Data(text.utf8).write(to: folder.appending(path: name)) }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "port-guard"])
+        let host = try await Self.host(ctx, app)
+        let extensions = ctx.engine.extensions
+        let id = try await extensions.loadUnpacked(at: folder)
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        try await ctx.waitUntil("the probe in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
+        try await ctx.waitUntil("its relay connected", timeout: 60) { host.connectedRelays.contains(id) }
+        // The page loads again, so its document runs the extension (one open before it loaded may not).
+        page.reload(ignoringCache: false)
+        try await ctx.waitForJS(page, "document.readyState === 'complete'", timeout: 15)
+        ctx.expectEqual(page.pageEngine, .webkit, "a listed page: WebKit")
+        // Set up again if the page's document is replaced meanwhile (Dew can load it again as the extension's rules come).
+        var setups = 0
+        @MainActor func setUpPage() async {
+          guard (try? await ctx.js(page, "Array.isArray(window.__guard)"))?.truthy != true else { return }
+          setups += 1
+          _ = try? await ctx.js(page, """
+            (window.__guard = [], window.addEventListener('message', (e) => { if (e.data && e.data.dewGuard) window.__guard.push(e.data); }),
+             (() => { const f = document.createElement('iframe'); f.src = 'chrome-extension://\(id)/outer.html'; document.body.appendChild(f); })(), true)
+            """)
+        }
+        await setUpPage()
+        @MainActor func said(_ kind: String) async -> [JSONValue] {
+          ((try? await ctx.js(page, "window.__guard || []"))?.array ?? []).filter { $0["dewGuard"].string == kind }
+        }
+        let both = await WebKitExtensionMatrixE2ESuites.poll(30) {
+          await setUpPage()
+          let outer = await said("outer"), inner = await said("inner")
+          return !outer.isEmpty && !inner.isEmpty
+        }
+        if !both, let webkit = page as? WebKitBrowserHandle {
+          let frames = (try? await ctx.js(page, "JSON.stringify([...document.querySelectorAll('iframe')].map((f) => f.src))"))?.string ?? "-"
+          let posted = (try? await ctx.js(page, "JSON.stringify(window.__guard || null)"))?.string ?? "-"
+          ctx.log("PORT-GUARD|set up \(setups) times; frames \(frames); posted \(posted); its own frames Dew heard \(WebKitExtensionBridge.shared.ownFrames(of: id, on: webkit).count); clone pages \(host.cloneFolder(of: id).flatMap { WebKitExtensionClone.framePages(in: $0) }.map { "\($0)" } ?? "-")")
+        }
+        try ctx.require(both, "both of the extension's frames said what they have")
+        let outer = await said("outer").first ?? .null
+        ctx.expectEqual(outer["connectNative"].string, "undefined", "no connectNative in the extension's frame with Dew's shim")
+        ctx.expectEqual(outer["sendNativeMessage"].string, "undefined", "no sendNativeMessage there")
+        let inner = await said("inner").first ?? .null
+        guard inner["connectNative"].string == "function" else { try ctx.skip("WebKit gives the extension's page no connectNative: nothing to guard") }
+        let lines = { host.relayConnects.filter { $0.contains(id) }.map { $0.replacingOccurrences(of: id, with: "") } }
+        @MainActor func connect() async throws -> String {
+          let before = await said("refused").count + said("held").count
+          _ = try await ctx.js(page, "(document.querySelector('iframe[src^=\"chrome-extension:\"]').contentWindow.frames[0].postMessage('connect', '*'), true)")
+          try await ctx.waitUntil("the page's answer", timeout: 10) { await said("refused").count + said("held").count > before }
+          return await said("held").count > 0 ? "held" : "refused"
+        }
+        // While the relay holds the port.
+        let mark = lines().count
+        ctx.expectEqual(try await connect(), "refused", "the extension's own page can't take the port while the relay holds it")
+        ctx.expect(lines().dropFirst(mark).contains { $0.contains("refused: a relay is connected") }, "refused as a second port", lines().suffix(5).joined(separator: "; "))
+        // The relay gone (its background's process ended): before Dew starts it again, the page asks first.
+        let context = try ctx.unwrap(host.context(for: id), "its WebKit context")
+        let backgroundView = NSSelectorFromString("_backgroundWebView"), kill = NSSelectorFromString("_killWebContentProcess")
+        guard context.responds(to: backgroundView), let view = context.perform(backgroundView)?.takeUnretainedValue() as? WKWebView,
+              view.responds(to: kill) else { try ctx.skip("this WebKit gives no look at an extension's background") }
+        let killMark = lines().count
+        _ = view.perform(kill)
+        try await ctx.waitUntil("its port gone", timeout: 20, poll: 0.02) { lines().dropFirst(killMark).contains { $0.contains("disconnected") } }
+        let afterGone = try await connect()
+        ctx.expectEqual(afterGone, "refused", "the extension's own page can't take the port before Dew starts the relay")
+        ctx.expect(lines().dropFirst(killMark).contains { $0.contains("refused: not after a start of Dew's") }, "refused as not after a start", lines().suffix(8).joined(separator: "; "))
+        ctx.expectEqual(lines().dropFirst(killMark).filter { $0.contains("taken") }.count, 0, "and nothing took it meanwhile")
+        // (Whether Dew's start then brings the relay back is the relay-restart row's: with the extension's frames in the
+        // page when its background's process ends, WebKit can stop answering starts, a known limit.)
+      }
+
       s.test("relay after a quick toggle: an extension turned off and straight back on gets its next change onto WebKit pages within a minute",
              timeout: 600, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }

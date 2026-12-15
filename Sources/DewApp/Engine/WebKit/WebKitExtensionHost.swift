@@ -211,6 +211,7 @@ final class WebKitExtensionHost: NSObject {
       relays.removeValue(forKey: id)?.disconnect()
       try? controller.unload(entry.context)
       loaded[id] = nil
+      relayMayConnect[id] = nil
       mended.remove(id)
       listCopies.forget(id)
       compiling.remove(id)
@@ -293,6 +294,7 @@ final class WebKitExtensionHost: NSObject {
         }
         try controller.load(context)
         loaded[source.id] = (source, context, folder)
+        relayMayConnect[source.id] = context
         failures[source.id] = nil
         bridge.extensionLoaded(source.id, folder: folder, baseURL: context.baseURL)
         wakeRelay(source.id)
@@ -445,6 +447,7 @@ final class WebKitExtensionHost: NSObject {
     relays.removeValue(forKey: id)?.disconnect()
     try? controller.unload(entry.context)
     loaded[id] = nil
+    relayMayConnect[id] = nil
     listCopies.forget(id)
     compiling.remove(id)
     loadCompiling.remove(id)
@@ -609,6 +612,7 @@ final class WebKitExtensionHost: NSObject {
           port.sendMessage(state) { [weak self] error in
             if let error { MainActor.assumeIsolated { self?.noteRelay(Self.stamp() + "\(id) send failed: \(error)") } }
           }
+          self.dropIfSilent(id, port)
         }
       }
     }
@@ -717,6 +721,10 @@ final class WebKitExtensionHost: NSObject {
 
   /// When each relay was last woken, and for which load of its extension; a wake held back till the 10 s are up.
   private var relayWoken: [String: (at: Date, context: WKWebExtensionContext)] = [:]
+  /// The loads of each extension whose relay may connect now: the first port of a load, and the first after each start
+  /// Dew asks for (`wakeRelay`). Any other `connectNative` (one of the extension's own pages that kept WebKit's, the
+  /// frame shim hides it) is refused, so nothing but Dew's relay holds the port.
+  private var relayMayConnect: [String: WKWebExtensionContext] = [:]
   private var relayWakeLater: [String: Task<Void, Never>] = [:]
 
   /// Extension `id`'s relay started, if it has one and it isn't connected: WebKit starts a background by itself only at
@@ -737,23 +745,54 @@ final class WebKitExtensionHost: NSObject {
       return
     }
     relayWoken[id] = (Date(), context)
+    relayMayConnect[id] = context
+    var answered = false
     context.loadBackgroundContent { [weak self] error in
       MainActor.assumeIsolated {
+        answered = true
         guard let self else { return }
         self.noteWake(Self.stamp() + "\(id) try \(attempt): \(error.map { String(describing: $0) } ?? "started")")
         if let error {
           Self.log.error("\(id, privacy: .public)'s relay didn't start (try \(attempt)): \(String(describing: error), privacy: .public)")
         }
-        // Tried again, 5 s apart, six times in all, until its relay connects: WebKit can refuse while the extension is
-        // still loading, and can answer a start while the background it's ending is still there (no relay then follows).
-        guard attempt < Self.relayWakeTries else { return }
-        Task { @MainActor [weak self] in
-          try? await Task.sleep(for: .seconds(5))
-          guard let self, self.loaded[id]?.context === context, self.relays[id].map({ $0.isDisconnected }) ?? true else { return }
-          if error == nil { self.noteWake(Self.stamp() + "\(id) no relay 5 s after try \(attempt)") }
-          self.wakeRelay(id, attempt: attempt + 1)
-        }
       }
+    }
+    // Tried again 5 s later, six times in all, until its relay connects, whether or not WebKit answered this start: it
+    // can refuse while the extension is still loading, answer a start while the background it's ending is still there
+    // (no relay then follows), or not answer at all (a start asked as its background's process ends).
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(5))
+      guard let self, self.loaded[id]?.context === context, self.relays[id].map({ $0.isDisconnected }) ?? true else { return }
+      self.noteWake(Self.stamp() + "\(id) no relay 5 s after try \(attempt)\(answered ? "" : " (WebKit didn't answer the start)")")
+      guard attempt < Self.relayWakeTries else {
+        // WebKit can stop answering starts altogether (its background's process gone while one of the extension's frames
+        // was in a page; loading its copy again doesn't bring it back): its run-time rules and scripts then wait for
+        // Dew's next launch. Logged, so it shows in a report.
+        Self.log.error("\(id, privacy: .public)'s relay didn't connect after \(attempt) starts\(answered ? "" : ", the last unanswered")")
+        self.noteWake(Self.stamp() + "\(id) no relay after \(attempt) tries: waits for its extension's next change")
+        return
+      }
+      self.wakeRelay(id, attempt: attempt + 1)
+    }
+  }
+
+  /// Ports that said something since they were taken (the relay says "connected" in the turn it connects).
+  private var relayHeard: Set<ObjectIdentifier> = []
+
+  /// A port that has said nothing at all since it was taken, 15 s after a state was sent to it, isn't the relay (which
+  /// says "connected" at once; one of the extension's own pages that called `connectNative` as the relay started): let
+  /// go, and the relay started again, so it gets the port. A relay that's slow to answer a state is never let go: it
+  /// spoke as it connected.
+  private func dropIfSilent(_ id: String, _ port: WKWebExtension.MessagePort) {
+    Task { @MainActor [weak self, weak port] in
+      try? await Task.sleep(for: .seconds(15))
+      guard let self, let port, self.relays[id] === port, !port.isDisconnected, !self.relayHeard.contains(ObjectIdentifier(port)) else { return }
+      self.noteRelay(Self.stamp() + "\(id) let go: no answer to a state in 15 s")
+      self.relays[id] = nil
+      self.relayed[id] = nil
+      self.compiling.remove(id)
+      port.disconnect()
+      self.wakeRelay(id)
     }
   }
 
@@ -1161,6 +1200,14 @@ extension WebKitExtensionHost: WKWebExtensionControllerDelegate {
       noteRelay(Self.stamp() + "\(id) refused: a relay is connected")
       return completionHandler(WebKitExtensionClone.Failure(description: "the relay is connected"))
     }
+    // The first port of this load, or the first since Dew started the relay; the relay itself connects again after a
+    // refusal (every 2 s, then less often) and is taken after Dew's next start.
+    guard relayMayConnect[id] === extensionContext else {
+      noteRelay(Self.stamp() + "\(id) refused: not after a start of Dew's")
+      return completionHandler(WebKitExtensionClone.Failure(description: "not after a start"))
+    }
+    relayMayConnect[id] = nil
+    relayHeard.remove(ObjectIdentifier(port))
     noteRelay(Self.stamp() + "\(id) taken")
     relays[id] = port
     relayed[id] = nil
@@ -1169,11 +1216,14 @@ extension WebKitExtensionHost: WKWebExtensionControllerDelegate {
     sentStates[id] = nil
     relayReads[id] = nil
     relayReadAgain.remove(id)
-    port.messageHandler = { [weak self] message, _ in
+    port.messageHandler = { [weak self, weak port] message, _ in
       MainActor.assumeIsolated {
+        if let port { self?.relayHeard.insert(ObjectIdentifier(port)) }
         guard let self, let answer = message as? [String: Any] else { return }
         if let step = answer["progress"] as? String {
           self.noteRelay(Self.stamp() + "\(id) step \(step)")
+          // Its word as it connects: no step of an apply.
+          if step == "connected" { return }
           // WebKit compiles in the rules steps; the scripts step comes after them ("received" is no step: the state's arrival).
           if step == "scripts" { self.compiling.remove(id) } else if step != "received" { self.compiling.insert(id) }
           return

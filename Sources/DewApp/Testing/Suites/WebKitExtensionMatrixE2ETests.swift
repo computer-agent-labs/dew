@@ -514,7 +514,7 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
           let answersAtStart = host.relayAnswerHistory[id]?.count ?? 0
           var answeredAt: Int?, shownAt: Int?
           // No apply running (its last step is the scripts step, or nothing): nothing to wait for from the relay.
-          let lastStep = host.relayConnects.last { $0.contains(id) && $0.contains(" step ") } ?? ""
+          let lastStep = host.relayConnects.last { $0.contains(id) && $0.contains(" step ") && !$0.hasSuffix("step connected") } ?? ""
           if lastStep.isEmpty || lastStep.hasSuffix("step scripts") || lastStep.contains("disconnected") { answeredAt = 0 }
           while Date().timeIntervalSince(watched) < 900, answeredAt == nil || shownAt == nil {
             let s = Int(Date().timeIntervalSince(watched))

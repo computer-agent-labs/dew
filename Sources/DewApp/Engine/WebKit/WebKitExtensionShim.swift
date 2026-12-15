@@ -978,6 +978,8 @@ enum WebKitExtensionShim {
   function connect() {
     const port = chrome.runtime.connectNative('dew');
     progress = (name) => { try { port.postMessage({ progress: name }); } catch (e) {} };
+    // Said at once, in the turn it connects: Dew lets go only of a port that never says anything (not the relay's).
+    progress('connected');
     // Dew sends whole states: only the newest waiting one is applied (each apply can be a compile of tens of seconds,
     // and a burst of changes needs only its end). A state a newer one replaced is answered as such, not applied.
     let next = null;
