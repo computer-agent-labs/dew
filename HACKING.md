@@ -143,7 +143,7 @@ Keychain, which would otherwise ask for access. Other launch switches are in `So
 | E2E specs | `scripts/run-e2e.sh "<suite>/<name glob>*"` |
 | Engine self-tests | `Tests/Fixtures/engine/run-selftest.sh <suites> <outdir>` |
 | Launch and scrolling performance | `scripts/run-perf.sh` |
-| The scripts' own tests | `python3 -m unittest discover -s scripts/tests` |
+| The scripts' own tests (CI runs them when a PR changes `scripts/`) | `python3 -m unittest discover -s scripts/tests` |
 
 ### Unit tests
 

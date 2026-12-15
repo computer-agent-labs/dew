@@ -73,7 +73,9 @@ jobs:
           echo "workflows=$workflows" >> "$GITHUB_OUTPUT"
           echo "app: $app, workflows: $workflows"
 
-  # Source-text rules (scripts/lint.py). Seconds on Linux, and it reads docs/ too, so every PR runs it.
+  # Source-text rules (scripts/lint.py). Seconds on Linux, and it reads docs/ too, so every PR runs it. Then the
+  # scripts' own tests (scripts/tests, the unit test selector's among them), when a PR changes scripts/ or this file:
+  # a few minutes, and the ones that need macOS tools skip themselves.
   lint:
     name: Lint
     if: github.repository == 'computer-agent-labs/dew'
@@ -83,7 +85,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - run: make lint
+      - name: Script tests
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          # A pull_request run checks out GitHub's merge commit; its first parent is the base it merged onto.
+          if [ "$EVENT" = pull_request ] && git diff --quiet HEAD^1 HEAD -- scripts/ .github/workflows/ci.yml; then
+            echo "no change under scripts/: skipped"
+          else
+            python3 -m unittest discover -s scripts/tests
+          fi
 
   workflows:
     name: Workflow lint
