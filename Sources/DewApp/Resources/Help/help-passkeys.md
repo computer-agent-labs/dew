@@ -1,5 +1,5 @@
 # Passkeys
-keywords: passkey passkeys save passkey apple passkeys passwords app iphone ipad android phone qr code security key yubikey sign in create touch id face id
+keywords: passkey passkeys save use apple passkeys passwords app iphone ipad android phone qr code security key yubikey sign in create touch id face id
 
 Dew saves passkeys itself, and you sign in with Touch ID.
 
