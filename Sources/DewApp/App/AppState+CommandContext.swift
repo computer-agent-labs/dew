@@ -974,12 +974,12 @@ extension AppState: CommandContext {
   /// in the field and the workspace as new as it was (Return names it and finishes making it; a click outside cancels
   /// it if nothing was put in it), while it's still this window's workspace. Otherwise the typed name is kept as its
   /// name, as closing the settings keeps it.
-  func endNamingHandoff() {
+  func endNamingHandoff(reopen: Bool = true) {
     guard let id = namingHandoffWorkspaceID else { return }
     namingHandoffWorkspaceID = nil
     guard let ws = library.workspace(withID: id) else { return }
     let kept = library.workspaces.contains(ws)
-    if !isClosed, kept, ws === currentWorkspace, ws.liveState.resumeNaming() { return }
+    if reopen, !isClosed, kept, ws === currentWorkspace, ws.liveState.resumeNaming() { return }
     guard let handoff = ws.liveState.dropNamingHandoff(), kept else { return }
     let typed = handoff.typedTitle.trimmingCharacters(in: .whitespaces)
     if !typed.isEmpty, typed != ws.title { actions.editWorkspace(ws, title: typed, icon: ws.icon ?? "") }

@@ -534,6 +534,9 @@ final class ThemePickerContent: NSView {
   /// The picker is put away (`ThemePickerPanel`): a drag's step still waiting is saved now.
   func endDrag() {
     // AppKit can keep delivering the original press after Esc or a switch of scope.
+    for group in [appearanceSwitch, canvas, presets] as [NSView] {
+      for case let button as PickerButton in group.subviews { button.pressed = false }
+    }
     canvas.endDrag()
     wave.endDrag()
     knob.endDrag()
@@ -1177,11 +1180,26 @@ final class ThemePickerContent: NSView {
     }
   }
 
-  final class PresetSwatch: NSView {
-    /// Takes the first click into a window that isn't key (`StandardButton`'s note).
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    let preset: CustomTheme.Preset
+  /// A release belongs to the showing that took the press. Esc and a scope change cancel it, even during the fade.
+  class PickerButton: NSView {
     var action: (() -> Void)?
+    var pressed = false
+    var isEnabled = true { didSet { if isEnabled != oldValue { Pointer.refresh(self) } } }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    // Pointer action: none — a button
+    override func mouseDown(with event: NSEvent) { pressed = isEnabled }
+    // Pointer action: none — a button
+    override func mouseUp(with event: NSEvent) {
+      defer { pressed = false }
+      guard pressed, isEnabled, superview != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      action?()
+    }
+  }
+
+  final class PresetSwatch: PickerButton {
+    let preset: CustomTheme.Preset
     var selected = false { didSet { if selected != oldValue { needsLayout = true } } }
     private let disc = StillGradientLayer()
     private let edge = StillShapeLayer()
@@ -1243,13 +1261,6 @@ final class ThemePickerContent: NSView {
       let local = convert(point, from: superview)
       return hypot(local.x - bounds.midX, local.y - bounds.midY) <= bounds.width / 2 ? self : nil
     }
-
-    // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) {}
-    // Pointer action: none — a button
-    override func mouseUp(with event: NSEvent) {
-      if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
-    }
   }
 
   // MARK: - Intensity
@@ -1271,8 +1282,9 @@ final class ThemePickerContent: NSView {
     private let lit = StillShapeLayer()
     private let litMask = StillLayer()
     private let pill = StillLayer()
-    private var lastTick: Int?
-    func endDrag() { lastTick = nil }
+    private var lastTick = -1
+    private var pressing = false
+    func endDrag() { pressing = false }
     private var tip: ToolTip?
 
     static let fullAmplitude: CGFloat = 10
@@ -1375,9 +1387,9 @@ final class ThemePickerContent: NSView {
     }
 
     // Pointer action: theme-drag
-    override func mouseDown(with event: NSEvent) { drag(event) }
+    override func mouseDown(with event: NSEvent) { pressing = true; drag(event) }
     // Pointer action: theme-drag
-    override func mouseDragged(with event: NSEvent) { if lastTick != nil { drag(event) } }
+    override func mouseDragged(with event: NSEvent) { if pressing { drag(event) } }
     // Pointer action: theme-drag
     override func mouseUp(with event: NSEvent) { endDrag(); ended() }
 
@@ -1604,11 +1616,7 @@ final class ThemePickerContent: NSView {
   /// A plain icon button of the picker (`.buttonStyle(.plain)` round an `Image(systemName:)` at a size and weight, in its
   /// frame): the symbol centered in the color the caller gives (which shows whether it's enabled), on an optional chip;
   /// acts on a click released inside it, not while disabled.
-  final class IconButton: NSView {
-    /// Takes the first click into a window that isn't key (`StandardButton`'s note).
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    var action: (() -> Void)?
-    var isEnabled = true { didSet { if isEnabled != oldValue { Pointer.refresh(self) } } }
+  final class IconButton: PickerButton {
     var color: NSColor = .labelColor
     var chip: NSColor?
     var chipRadius: CGFloat = 0
@@ -1651,14 +1659,6 @@ final class ThemePickerContent: NSView {
       glyph.bounds = CGRect(origin: .zero, size: image.size)
       glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
       setAccessibilityEnabled(isEnabled)
-    }
-
-    // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) {}
-    // Pointer action: none — a button
-    override func mouseUp(with event: NSEvent) {
-      guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-      action?()
     }
   }
 

@@ -149,6 +149,17 @@ extension UISuites {
       SyntheticInput.mouse(.leftMouseUp, at: finish, in: w)
       ctx.expectEqual(ws.theme, saved, "a late drag cannot move the saved dot")
       ctx.expectEqual(app.preferences.customTheme, .default, "a late drag cannot edit Personal")
+      for id in ["themePicker.preset.Blush", "themePicker.add"] {
+        try await openTile("picker")
+        let button = try await ctx.visibleControl(id, in: w, id)
+        let point = NSPoint(x: button.midX, y: button.midY)
+        SyntheticInput.mouse(.leftMouseDown, at: point, in: w)
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Esc cancels the held button", timeout: 3) { !app.showsThemePicker }
+        SyntheticInput.mouse(.leftMouseUp, at: point, in: w)
+        ctx.expectEqual(ws.theme, saved, "release after Esc leaves the workspace alone")
+        ctx.expectEqual(app.preferences.customTheme, .default, "release after Esc leaves Personal alone")
+      }
       try await openTile("picker")
       try await click("themePicker.useAppTheme", "Reset to app theme")
       try await ctx.waitUntil("reset closes the picker", timeout: 3) { !app.showsThemePicker }
@@ -169,6 +180,9 @@ extension UISuites {
       ctx.expect(fresh.title?.isEmpty != false, "still to be named")
       ctx.expect(fresh.liveState.awaitsFirstName, "its first name still finishes making it")
       ctx.expect(fresh.theme?.uses(CustomTheme.colorPresets[0]) == true, "Blush saved", "\(String(describing: fresh.theme))")
+      app.openWorkspaceThemePicker(fromSettingsOf: fresh)
+      app.endNamingHandoff(reopen: false)
+      ctx.expect(fresh.title == "Trip" && fresh.liveState.namingHandoff == nil, "ending the session saves the typed name")
     }
 
     // Incognito's window keeps its own dark look, so in an incognito workspace the picker shows a message

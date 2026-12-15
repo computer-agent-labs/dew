@@ -605,7 +605,10 @@ final class BrowserWindows {
   func prepareForQuit() {
     // The engine closing the pages waiting for the tour as it shuts down isn't them going: they're kept as they are.
     services.extensionPagesAfterTour?.stopSaving()
-    for entry in entries where !entry.app.isClosed { entry.controller?.flushPendingFrameSave() }
+    for entry in entries where !entry.app.isClosed {
+      entry.app.endNamingHandoff(reopen: false)
+      entry.controller?.flushPendingFrameSave()
+    }
     saveWindows()
     quitting = true
   }
