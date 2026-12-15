@@ -140,6 +140,48 @@ final class DewMagicLinkTests: XCTestCase {
   }
 }
 
+final class DewOwnLinkTests: XCTestCase {
+  let api = URL(string: "https://api.dewbrowser.com")!
+
+  func own(_ address: String, apiBase: URL? = URL(string: "https://api.dewbrowser.com")!) -> DewOwnLink? {
+    DewOwnLink.parse(URL(string: address)!, apiBase: apiBase)
+  }
+
+  func testReportLinks() {
+    XCTAssertEqual(own("https://api.dewbrowser.com/reports/DEW-7K2M"), .report(code: "DEW-7K2M"), "the https link")
+    XCTAssertEqual(own("https://api.dewbrowser.com/reports/dew-7k2m"), .report(code: "DEW-7K2M"), "any case")
+    XCTAssertEqual(own("https://api.dewbrowser.com/reports/I234"), .report(code: "DEW-1234"), "without DEW-, I read as 1 as the server does")
+    XCTAssertEqual(own("dew://report/DEW-7K2M"), .report(code: "DEW-7K2M"), "the page's Open in Dew")
+    XCTAssertEqual(own("dew://report/DEW-7K2M", apiBase: nil), .report(code: "DEW-7K2M"), "with no server configured")
+    XCTAssertEqual(own("http://127.0.0.1:5000/mock-api/reports/DEW-7K2M", apiBase: URL(string: "http://127.0.0.1:5000/mock-api")!),
+                   .report(code: "DEW-7K2M"), "the mock, under its path")
+  }
+
+  func testNotReportLinks() {
+    XCTAssertNil(own("https://evil.example/reports/DEW-7K2M"), "another host")
+    XCTAssertNil(own("https://api.dewbrowser.com/reports/DEW-7K2M/messages"), "a longer path")
+    XCTAssertNil(own("https://api.dewbrowser.com/reports/DEW-7K2"), "not a code")
+    XCTAssertNil(own("https://api.dewbrowser.com/reports/DEW-7K2U"), "U isn't in a code's alphabet")
+    XCTAssertNil(own("https://api.dewbrowser.com/reports/"), "no code")
+    XCTAssertNil(own("https://api.dewbrowser.com/reports/DEW-7K2M", apiBase: nil), "no server configured")
+    XCTAssertNil(own("dew://report/DEW-7K2M/more"), "a longer dew:// path")
+  }
+
+  /// From another app, only the `dew://` addresses Dew answers: its own pages aren't one of Dew's links.
+  func testOtherDewAddressesArentOwnLinks() {
+    XCTAssertNil(own("dew://extensions"))
+    XCTAssertNil(own("dew://settings/report/DEW-7K2M"))
+    XCTAssertNil(own("dew://reports/DEW-7K2M"), "report, not reports")
+  }
+
+  func testSignInLinksStillOwn() {
+    let token = "QSBzYW1wbGUgdG9rZW4gZm9yIHRoZSBsaW5rIHRlc3Rz"
+    XCTAssertEqual(own("https://api.dewbrowser.com/auth/link#\(token)"), .signIn(DewMagicLink(token: token)))
+    XCTAssertTrue(DewOwnLink.isOwn(URL(string: "https://api.dewbrowser.com/auth/link#\(token)")!, apiBase: api))
+    XCTAssertFalse(DewOwnLink.isOwn(URL(string: "https://api.dewbrowser.com/v1/tickets")!, apiBase: api))
+  }
+}
+
 final class DewTokenStoreTests: XCTestCase {
   func testFileStoreRoundTripAndPermissions() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("tok-\(UUID().uuidString)/dew-account.token")

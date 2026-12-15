@@ -342,6 +342,67 @@ extension UISuites {
       ctx.capture(w, "reports-thread-answer-field-clicked")
     }
 
+    s.test("reports: a report's link opens it in Your reports: clicked in a page (which never loads and closes), from another app, and as dew://report/<code>; another app's other dew:// address opens nothing; signed out, the report opens once signed in",
+           requires: [.fixtures, .shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let backend = try E2EDew.backend(ctx)
+      try await E2EDew.resetMock(ctx)
+      try await E2EDew.signIn(ctx, email: "links@example.com", name: "Reporter")
+      ctx.onCleanup {
+        env.modals.dismiss()
+        ReportLinkWaiting.waiting = nil
+      }
+      let sent = try await backend.reports.send(DewReportSubmission(kind: .problem, text: "Pages go blank after my Mac wakes from sleep.",
+                                                                    app: ReportDetails.current().app, mac: ReportDetails.current().mac))
+      try await E2EDew.mock(ctx, "POST", "/__mock/report-reply", body: ["code": sent.code, "text": "Which site was open when it went blank?"])
+      let link = backend.config.apiBase.appendingPathComponent("reports").appendingPathComponent(sent.code)
+      ctx.expectEqual(DewOwnLink.parse(link, apiBase: backend.config.apiBase), .report(code: sent.code), "the app reads its link")
+      @MainActor func threadShows(_ what: String) async throws {
+        try await ctx.waitUntil(what, timeout: 10) {
+          env.modals.modal == .reports(code: sent.code) && E2EViewFrames.frame("report.thread.reply", in: w) != nil
+        }
+        env.modals.dismiss()
+        try await ctx.waitUntil("the card closed", timeout: 3) { env.modals.modal == nil }
+      }
+      let pages = { app.library.allTabs.filter { !$0.liveState.pendingDeletion }.count }
+
+      // Clicked in a page: the report instead of the page, and the page that only held the link closes.
+      let tab = try ctx.unwrap(app.actions.createTab(in: nil, url: link, switchToTab: true), "a page with the link")
+      try await ctx.waitUntil("the page that only held the link closed", timeout: 5) { tab.workspace == nil || tab.liveState.pendingDeletion }
+      try await threadShows("the report's thread from a page")
+      ctx.expect(try await E2EDew.requests(ctx, path: "/reports/\(sent.code)").isEmpty, "the link's page was never requested")
+
+      // From another app (Dew the default browser), and the fallback page's Open in Dew: no page for either.
+      let before = pages()
+      delegate.open(link)
+      try await threadShows("the report's thread from another app")
+      delegate.open(try ctx.unwrap(URL(string: "dew://report/\(sent.code.lowercased())"), "dew://report"))
+      try await threadShows("the report's thread from dew://report")
+      ctx.expectEqual(pages(), before, "no page opened for them")
+
+      // Any other dew:// address from another app: nothing opens (watched from before, every 50 ms for a second).
+      delegate.open(try ctx.unwrap(URL(string: "dew://extensions"), "dew://extensions"))
+      for _ in 0..<20 {
+        ctx.expect(pages() == before && env.modals.modal == nil, "nothing opened for dew://extensions")
+        await ctx.sleep(0.05)
+      }
+      delegate.open(try ctx.unwrap(URL(string: "dew://report/not-a-code"), "a bad code"))
+      await ctx.sleep(0.3)
+      ctx.expect(pages() == before && env.modals.modal == nil, "nothing opened for a code that can't be one")
+
+      // Signed out: the link waits, and the report opens once its account signs in.
+      try E2EDew.signOut(ctx)
+      delegate.open(link)
+      try await ctx.waitUntil("the link waits for the sign-in", timeout: 5) { ReportLinkWaiting.waiting?.code == sent.code }
+      ctx.expect(env.modals.modal != .reports(code: sent.code), "not opened while signed out")
+      _ = try await E2EDew.signIn(ctx, email: "links@example.com", name: "Reporter")
+      try await threadShows("the report's thread once signed in")
+      ctx.expectEqual(pages(), before, "still no page")
+    }
+
     s.test("reports: a report marked fixed in a later build says Fixed in that version and that it arrives with the next update; What's new for that build opens with Fixed what you reported",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()

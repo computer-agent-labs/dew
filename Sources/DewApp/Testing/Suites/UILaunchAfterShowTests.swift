@@ -15,6 +15,7 @@ import DewCore
 ///   ui/after show: ⌘T*      --e2e-launch-new-tab --e2e-launch-type=dew
 ///   ui/after show: a key*   --e2e-launch-type=x
 ///   ui/after show: a link*  --e2e-launch-url=/nav/a.html
+///   ui/after show: a report's link*  --e2e-launch-url=/mock-api/reports/DEW-7K2M
 ///   ui/after show: dew*     --e2e-launch-dew-open=/nav/b.html
 extension UISuites {
   func addLaunchAfterShowTests(_ s: E2ESuite) {
@@ -103,6 +104,36 @@ extension UISuites {
       let inMini = d.e2eMiniWindow(tabID: tab.id.uuidString) != nil
       ctx.log("the link's page: focused in the main window \(focused), in a mini-window \(inMini)")
       ctx.expect(focused || inMini, "the link is what's in front (the main window's page, or its mini-window)")
+    }
+
+    s.test("after show: a report's link from another app as Dew launches opens no page or mini-window; Your reports opens on it once signed in",
+           timeout: 40, requires: [.shellDriver, .fixtures]) { ctx in
+      let backend = try E2EDew.backend(ctx)
+      guard let url = E2ELaunchInputs.url, case .report(let code)? = DewOwnLink.parse(url, apiBase: backend.config.apiBase) else {
+        try ctx.skip("needs --e2e-launch-url=/mock-api/reports/<code>")
+      }
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      ctx.onCleanup {
+        env.modals.dismiss()
+        ReportLinkWaiting.waiting = nil
+      }
+      ctx.expect(delegate.pendingURLs.isEmpty, "no link left waiting in the launch")
+      let opened = { env.modals.modal == .reports(code: code) }
+      try await ctx.waitUntil("the link waits for a sign-in, or opens its report", timeout: 15) {
+        ReportLinkWaiting.waiting?.code == code || opened()
+      }
+      if !opened() {
+        try await E2EDew.resetMock(ctx)
+        _ = try await E2EDew.signIn(ctx, email: "launch-link@example.com", name: "Reporter")
+      }
+      try await ctx.waitUntil("Your reports on the link's report", timeout: 10) { opened() }
+      // No page from another app (the launch makes one, in the main window or a mini-window, for any other link).
+      let fromOtherApp = app.library.allTabs.filter { $0.url == url || $0.liveState.cameFromOtherApp }
+      ctx.expect(fromOtherApp.isEmpty, "no page for the link", fromOtherApp.map { $0.url?.absoluteString ?? "" }.joined(separator: ", "))
+      ctx.expect(fromOtherApp.allSatisfy { d.e2eMiniWindow(tabID: $0.id.uuidString) == nil }, "no mini-window for it")
     }
 
     s.test("after show: dew open, started as Dew launches, waits for the socket and opens the page", timeout: 60,

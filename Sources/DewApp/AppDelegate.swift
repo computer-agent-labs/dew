@@ -325,11 +325,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
          options.e2eSuite == nil, !options.engineHarness, !TestLaunch.isAutomated(),
          earlyCanPrewarmExternalLink {
         let earlyAPIBase = options.dewAPIBase ?? DewBackendConfig.Server.current?.api
-        let isSignInLink = { (url: URL) in earlyAPIBase.map { DewMagicLink.parse(url, apiBase: $0) != nil } ?? false }
-        let earlyHasPendingDewURL = pendingURLs.contains { url in url.scheme?.lowercased() == "dew" || isSignInLink(url) }
+        // Dew's own links (a sign-in link, a report's) open no page, so nothing is started for them.
+        let isDewLink = { (url: URL) in DewOwnLink.isOwn(url, apiBase: earlyAPIBase) }
+        let earlyHasPendingDewURL = pendingURLs.contains { url in url.scheme?.lowercased() == "dew" || isDewLink(url) }
         let earlyFirstExternalHTTPURL = pendingURLs.first { url in
           let scheme = url.scheme?.lowercased()
-          return (scheme == "http" || scheme == "https") && !isSignInLink(url)
+          return (scheme == "http" || scheme == "https") && !isDewLink(url)
         }
         if !earlyHasPendingDewURL, let url = earlyFirstExternalHTTPURL {
           // Start the renderer and show its bare mini-window while command, backend and service setup is still ahead.
@@ -372,11 +373,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               services.earlyExternalMiniWindowSize = MiniWindowRegistry.initialSize(on: screen, defaults: app.defaults)
             }
             // A cached redirect can arrive in the first pump. Hold app-owned destinations for the backend's
-            // navigation interceptor so it can still handle sign-in and billing before Chromium loads them.
+            // navigation interceptor so it can still handle sign-in, report links and billing before Chromium loads them.
             if !plan.closePopOut {
               app.runtime.navigationInterceptor = { url, tabID in
                 guard tabID == externalTab.id,
-                      isSignInLink(url)
+                      isDewLink(url)
                         || AppExtras.backendWiring?.isEarlyInterceptedURL(url, apiBase: earlyAPIBase) == true
                 else { return false }
                 earlyExternalAppNavigation = url
@@ -483,10 +484,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // when it previews in a mini-window, open that mini-window immediately BEFORE constructing MainWindowController
       // so its host view is on screen and Chromium composites/paints FCP in parallel with the main window's setup.
       let apiBase = app.backend?.config.apiBase
-      let isMagicLink: (URL) -> Bool = { url in
-        guard let apiBase else { return false }
-        return DewMagicLink.parse(url, apiBase: apiBase) != nil
-      }
+      let isDewLink: (URL) -> Bool = { DewOwnLink.isOwn($0, apiBase: apiBase) }
       // First launch, signed out: the sign-in card's intro (`SignInIntro`, below). Not in a dev copy, a test run or a
       // background launch.
       let introHeldBack = FirstLaunchIntro.isHeldBack(devOrTest: options.isDevOrTestLaunch,
@@ -495,13 +493,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // Read now: the window becoming the active one again rewrites it with its own (still windowed) state, and
       // full-screen transitions should install overlays upfront rather than mid-Space animation.
       let wantsFullScreen = app.defaults.bool(forKey: MainWindowController.fullScreenKey)
-      let hasPendingDewURL = pendingURLs.contains { $0.scheme?.lowercased() == "dew" || isMagicLink($0) }
+      let hasPendingDewURL = pendingURLs.contains { $0.scheme?.lowercased() == "dew" || isDewLink($0) }
       let deferMiniChrome = firstLaunch && !LaunchAfterShow.sameTurn && !app.showsWelcomeCard
         && !wantsFullScreen && !hasPendingDewURL && !AppActivation.suppressedAtLaunch
         && options.e2eSuite == nil && !options.engineHarness && !TestLaunch.isAutomated()
       let firstExternalHTTPURL = pendingURLs.first { url in
         let scheme = url.scheme?.lowercased()
-        return (scheme == "http" || scheme == "https") && !isMagicLink(url)
+        return (scheme == "http" || scheme == "https") && !isDewLink(url)
       }
       services.earlyExternalMiniWindowSize = nil
       if let earlyTab = precreatedExternalTab {
@@ -2546,6 +2544,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // the main window comes forward now (`ActivationStandIn`). A link kept for later (above) ends it when it's opened.
     defer { ActivationStandIn.linkHandled() }
     if handleDewURL(url) { return }
+    if app.handleReportLink(url) { return }
+    // Another app's `dew://` address that isn't one Dew answers (`DewOwnLink.fromOtherApps`): Dew comes forward and opens
+    // nothing. Dew's own pages open only from inside Dew.
+    if url.scheme?.lowercased() == BrowserTab.internalScheme {
+      AppActivation.activate()
+      return
+    }
     if app.requiresSignIn { return holdUntilSignedIn(url, app: app) }
     app.effects.openLinkFromOtherApp(url)
   }

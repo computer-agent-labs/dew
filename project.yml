@@ -340,6 +340,15 @@ targets:
           plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
           /usr/libexec/PlistBuddy -c "Delete :DewAppVariant" "$plist" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :DewAppVariant string appkit" "$plist"
+      # Published builds (a build counter above 0) take `dew://` links from other apps, of which Dew answers only a
+      # report's Open in Dew button (`dew://report/<code>`, AppDelegate.open). Dev builds leave the scheme out, so a
+      # developer's copies never take someone's link.
+      - name: Dew link scheme
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - "$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"
+        script: |
+          "$SRCROOT/scripts/url-scheme.sh" "$TARGET_BUILD_DIR/$INFOPLIST_PATH"
 
   # The test harness (Sources/DewApp/Testing) in Debug, as a bundle of its own: the app loads it from Contents/PlugIns
   # at launch (Sources/DewApp/Harness/HarnessHooks.swift; scripts/embed-cef.sh copies it in). Out of the app's module, a
