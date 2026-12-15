@@ -208,46 +208,49 @@ final class CardEdges {
   }
 }
 
-/// Two small clips of a continuous border. Nothing spans the web view or takes a click.
-/// Each clip moves with its own edge of the page as the split or sidebar changes width.
+/// Four small clips of a continuous border, one at each corner. Nothing spans the web view or takes a click.
+/// Each clip moves with its own corner of the page as the split, the sidebar or the window changes size.
 @MainActor
 final class SplitFocusCorners {
-  private let left = StillLayer()
-  private let right = StillLayer()
-  private let leftBorder = StillLayer()
-  private let rightBorder = StillLayer()
+  private static let stroke: CGFloat = 3
+  private static let reach: CGFloat = 24
+  /// Top left, top right, bottom left, bottom right.
+  private let clips = (0..<4).map { _ in StillLayer() }
+  private let borders = (0..<4).map { _ in StillLayer() }
 
   init(on card: CALayer, above outline: CALayer) {
-    for (clip, border) in [(left, leftBorder), (right, rightBorder)] {
+    for (clip, border) in zip(clips, borders) {
       clip.masksToBounds = true
       clip.zPosition = outline.zPosition
       border.cornerCurve = WindowCorners.layerCurve
-      border.borderWidth = 3
+      border.borderWidth = Self.stroke
       clip.addSublayer(border)
       card.addSublayer(clip)
     }
   }
 
   func place(in bounds: CGRect, radius: CGFloat, motion: Animation?) {
-    // Leave a gap even when the window squeezes a pane below its usual minimum.
-    let width = min(72, max(0, floor(bounds.width / 2) - 8))
-    let height = min(64, bounds.height)
-    let size = CGSize(width: width, height: height)
-    LayerMotion.set(left, frame: CGRect(origin: .zero, size: size), animation: motion)
-    LayerMotion.set(right, frame: CGRect(x: bounds.width - width, y: 0, width: width, height: height), animation: motion)
-    // The opposite edges and their curves lie outside the clips.
-    let extra = 2 * radius + leftBorder.borderWidth
-    leftBorder.frame = CGRect(x: 0, y: 0, width: width + extra, height: height + extra)
-    rightBorder.frame = leftBorder.frame.offsetBy(dx: -extra, dy: 0)
-    leftBorder.cornerRadius = radius
-    rightBorder.cornerRadius = radius
+    // Leave a gap between two corners even when the window squeezes a pane below its usual minimum.
+    let width = min(Self.reach, max(0, floor(bounds.width / 2) - 8))
+    let height = min(Self.reach, max(0, floor(bounds.height / 2) - 8))
+    // The opposite edges and their curves lie outside the clips, for any radius up to a whole corner's reach, so a
+    // radius change (leaving Focus in fullscreen) moves no border.
+    let extra = 2 * max(radius, Self.reach) + Self.stroke
+    for (k, (clip, border)) in zip(clips, borders).enumerated() {
+      let right = k % 2 == 1, bottom = k >= 2
+      let frame = CGRect(x: right ? bounds.maxX - width : bounds.minX, y: bottom ? bounds.maxY - height : bounds.minY,
+                         width: width, height: height)
+      LayerMotion.set(clip, frame: frame, animation: motion)
+      // On the clip's motion: a clip that shrinks keeps its stroke at the card's edge all the way.
+      let edges = CGRect(x: right ? -extra : 0, y: bottom ? -extra : 0, width: width + extra, height: height + extra)
+      LayerMotion.set(border, frame: edges, animation: motion)
+      border.cornerRadius = radius
+    }
   }
 
   func show(_ color: CGColor?) {
-    left.isHidden = color == nil
-    right.isHidden = color == nil
+    for clip in clips { clip.isHidden = color == nil }
     guard let color else { return }
-    leftBorder.borderColor = color
-    rightBorder.borderColor = color
+    for border in borders { border.borderColor = color }
   }
 }
