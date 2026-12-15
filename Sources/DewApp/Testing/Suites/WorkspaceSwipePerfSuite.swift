@@ -16,6 +16,7 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         try workspaceRowOn(ctx, app)
         let row = try ctx.unwrap(app.workspaceRow, "row controller")
+        if row.startStallLog() { ctx.onCleanup { row.stopStallLog() } }
         // Fewer than 6 workspaces (a test Mac's demo profile, not a real-profile snapshot): seeded with fixture pages, so
         // main and a change compare on one host. Absolute numbers then aren't a real profile's.
         let have = app.library.visibleWorkspacesInThisWindow.count

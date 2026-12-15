@@ -486,13 +486,14 @@ extension UISuites {
 
     // Found by hand: sluggish, hover sometimes never opening, quick swipes missed, a peeking sidebar
     // stuck, the drip going back to where the icon had been. The cause of most: the neighbors' screenshots froze the
-    // main thread for up to 2 s. Every main-thread stall is measured here (`--wsrow-stalls`, on under E2E).
+    // main thread for up to 2 s. Every main-thread stall is measured here (the row's stall log, started for this test).
     s.test("workspace row: stays responsive (hover opens every time, quick swipes, a peeking sidebar, the drip follows the icon)",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
       let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      if row.startStallLog() { ctx.onCleanup { row.stopStallLog() } }
       let short = try await ctx.workspace(d, "R", tree: [("short 1", []), ("short 2", [])])
       let long = try await ctx.workspace(d, "A far longer workspace name", tree: [("long 1", [])])
       _ = try await ctx.workspace(d, "R3", tree: [("r3 1", [])])

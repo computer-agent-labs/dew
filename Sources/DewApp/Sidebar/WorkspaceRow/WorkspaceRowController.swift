@@ -231,16 +231,19 @@ final class WorkspaceRowController {
     }
     observing = true
     observeLiveState()
-    startStallLog()
+    if ProcessInfo.processInfo.arguments.contains("--wsrow-stalls") { startStallLog() }
   }
 
-  /// Hand tests and E2E (`--wsrow-stalls`): every main-thread stall over 50 ms is logged (notice level, kept by the
-  /// system log), so a hitch someone feels can be found afterwards (`log show --predicate 'category == "workspaceRow"'`).
+  /// Hand tests (`--wsrow-stalls`) and the E2E specs that read `maxStall` or `stalls` (they start it): every main-thread
+  /// stall over 50 ms is logged (notice level, kept by the system log), so a hitch someone feels can be found afterwards
+  /// (`log show --predicate 'category == "workspaceRow"'`). Its 20 ms timer wakes the main thread 50 times a second, so it
+  /// runs only when asked for: never on its own under E2E, where idle and power measurements would count it.
   @ObservationIgnored private var stallTimer: Timer?
   @ObservationIgnored private var stallLast: CFTimeInterval = 0
 
-  private func startStallLog() {
-    guard stallTimer == nil, ProcessInfo.processInfo.arguments.contains("--wsrow-stalls") || Self.postedInput else { return }
+  /// Starts the stall log; false when it was already running.
+  @discardableResult func startStallLog() -> Bool {
+    guard stallTimer == nil else { return false }
     stallLast = CACurrentMediaTime()
     let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated {
@@ -257,6 +260,12 @@ final class WorkspaceRowController {
     }
     RunLoop.main.add(timer, forMode: .common)
     stallTimer = timer
+    return true
+  }
+
+  func stopStallLog() {
+    stallTimer?.invalidate()
+    stallTimer = nil
   }
 
   /// The longest stall logged (E2E reads it).
