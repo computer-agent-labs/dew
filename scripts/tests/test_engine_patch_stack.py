@@ -55,6 +55,35 @@ def old_per_patch_check(src, patches):
     return 0
 
 
+# Stands in for engine-source-state.py in a fake checkout: for --applied-count, it suspends its whole process group
+# (the build), then runs the real check. A process outside the group resumes it: from half a second on, every 0.1 s
+# (for 30 s at most) until the stand-in has written its marker (after the stop), so a stand-in that stops late can't
+# leave the group stopped.
+RESUMER = ("import os, signal, sys, time\n"
+           "time.sleep(0.5)\n"
+           "for _ in range(300):\n"
+           "    if os.path.exists(sys.argv[2]): break\n"
+           "    try: os.killpg(int(sys.argv[1]), signal.SIGCONT)\n"
+           "    except ProcessLookupError: break\n"
+           "    time.sleep(0.1)\n")
+SUSPENDING_CHECK = """import os, signal, subprocess, sys
+here = os.path.dirname(os.path.abspath(__file__))
+if "--applied-count" in sys.argv:
+    marker = os.path.join(here, "resumed")
+    subprocess.Popen([sys.executable, "-c", %r, str(os.getpgrp()), marker], start_new_session=True)
+    os.killpg(os.getpgrp(), signal.SIGSTOP)
+    open(marker, "w").close()
+os.execv(sys.executable, [sys.executable, os.path.join(here, "engine-source-state-real.py"), *sys.argv[1:]])
+""" % RESUMER
+# Stands in for engine-source-state.py: for --applied-count, it interrupts its whole process group (the build), as
+# Ctrl-C would.
+INTERRUPTING_CHECK = """import os, signal, sys, time
+if "--applied-count" in sys.argv:
+    os.killpg(os.getpgrp(), signal.SIGINT)
+    time.sleep(5)
+"""
+
+
 class PatchStackTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="patch-stack-test."))
@@ -404,15 +433,24 @@ class PatchStackTest(unittest.TestCase):
         self.assertEqual(self.source_state("--patches-only", "--official").returncode, 1)
         self.assertEqual(self.source_state("--applied-count").returncode, 1)
 
-    def build(self, official=False, *args, arch="arm64", with_stock=True):
+    def build(self, official=False, *args, arch="arm64", with_stock=True, suspend_check=False, interrupt_check=False,
+              gn="exit 0"):
         """Runs build-codec-cef.sh in a fake checkout, up to the build: a fake autoninja (dev) or the PGO download
         (--official) exits 42. ARGS go to the script (--pending NAME). ARCH: --arch, and the stock dist made for it
-        (none without WITH_STOCK). The fake autoninja and gn write what they were asked to self.tmp / "tools.log"."""
+        (none without WITH_STOCK). The fake autoninja and gn write what they were asked to self.tmp / "tools.log".
+        SUSPEND_CHECK: the whole build is suspended while it checks which patches the tree holds, and resumed, as
+        Ctrl-Z then fg would; INTERRUPT_CHECK: it's interrupted there, as Ctrl-C would (either way it runs in a process
+        group of its own). GN: the fake gn's last line, after it logs. Its TMPDIR is self.tmp / "scratch"."""
         root = self.tmp / "root"
         shutil.rmtree(root, ignore_errors=True)
         (root / "scripts").mkdir(parents=True)
         for name in ("build-codec-cef.sh", "engine-source-state.py"):
             shutil.copy2(SCRIPTS / name, root / "scripts" / name)
+        if suspend_check or interrupt_check:
+            (root / "scripts/engine-source-state.py").rename(root / "scripts/engine-source-state-real.py")
+            stand_in = SUSPENDING_CHECK if suspend_check else INTERRUPTING_CHECK
+            (root / "scripts/engine-source-state.py").write_text(stand_in)
+        (self.tmp / "scratch").mkdir(exist_ok=True)
         shutil.copytree(self.patch_dir, root / "docs/engine-cef-patches")
         platform = {"arm64": "macosarm64", "x64": "macosx64"}.get(arch, arch)
         stock = root / f"ThirdParty/cef/cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_{platform}"
@@ -424,12 +462,49 @@ class PatchStackTest(unittest.TestCase):
         (self.src / "out/Release_GN_arm64").mkdir(parents=True, exist_ok=True)
         (work / "src/depot_tools").mkdir(parents=True, exist_ok=True)
         log = self.tmp / "tools.log"
-        for tool, code in (("autoninja", 42), ("gn", 0)):
-            (work / "src/depot_tools" / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "{log}"\nexit {code}\n')
+        for tool, end in (("autoninja", "exit 42"), ("gn", gn)):
+            (work / "src/depot_tools" / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "{log}"\n{end}\n')
             (work / "src/depot_tools" / tool).chmod(0o755)
         return subprocess.run(["zsh", str(root / "scripts/build-codec-cef.sh"), *(["--official"] if official else []),
                                *(["--arch", arch] if arch != "arm64" else []), *args],
-                              capture_output=True, text=True, env={**os.environ, "CEF_SOURCE_BUILD_DIR": str(work)})
+                              capture_output=True, text=True, timeout=120, start_new_session=True,
+                              env={**os.environ, "CEF_SOURCE_BUILD_DIR": str(work),
+                                   "TMPDIR": str(self.tmp / "scratch")})
+
+    @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
+    def test_a_build_suspended_and_resumed_during_the_patch_check_goes_on(self):
+        self.stack()
+        for official in (False, True):
+            self.tree(*self.patches[:1])
+            run = self.build(official, suspend_check=True)
+            self.assertEqual(run.returncode, 42, (official, run.stdout + run.stderr))
+            self.assertIn("already applied: the first 1 of 3 patches", run.stdout)
+            self.assertNotIn("aren't at any point", run.stderr)
+
+    @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
+    def test_a_build_interrupted_during_the_patch_check_leaves_no_scratch_files(self):
+        self.stack()
+        self.tree()
+        run = self.build(interrupt_check=True)
+        self.assertEqual(run.returncode, 130, run.stdout + run.stderr)
+        self.assertEqual(list((self.tmp / "scratch").iterdir()), [])
+
+    @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
+    def test_a_build_interrupted_or_failing_inside_a_function_leaves_no_scratch_files(self):
+        """gn gen runs inside write_args (an x64 dev build's own args): zsh can skip the EXIT trap there both for a
+        signal whose trap exits and for a set -e failure."""
+        loop = lines("loop", 20)
+        self.base({LOOP: "".join(loop), ".gitignore": "/out/\n", "cef/tools/gn_args.py": GN_ARGS})
+        self.patches = [self.make_patch("0001-a", {LOOP: "".join(loop[:10] + ["a: new\n"] + loop[10:])})]
+        self.reset_to_base()
+        self.tree(*self.patches)
+        for gn, code in (("kill -INT 0; sleep 5", 130), ("exit 7", 7)):
+            (self.src / "out/Release_GN_x64/args.gn").unlink(missing_ok=True)
+            (self.tmp / "tools.log").unlink(missing_ok=True)
+            run = self.build(arch="x64", gn=gn)
+            self.assertEqual(run.returncode, code, (gn, run.stdout + run.stderr))
+            self.assertIn("gn gen out/Release_GN_x64", (self.tmp / "tools.log").read_text())
+            self.assertEqual(list((self.tmp / "scratch").iterdir()), [], gn)
 
     @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
     def test_build_script_applies_what_the_tree_lacks_and_stops_otherwise(self):

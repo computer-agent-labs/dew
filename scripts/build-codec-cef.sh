@@ -82,8 +82,23 @@ case "$BRANCH" in
         TREE=cef-chromium-build-158; PATCH_DIR="$ROOT/docs/engine-cef-patches" ;;
   *) echo "unknown CEF branch $BRANCH: only branch 8127 is supported; the 156 set is no longer in this tree" >&2; exit 2 ;;
 esac
+# The run's scratch files. A command whose status matters never runs inside `$(...)` here, mktemp included: suspended
+# and resumed while it runs (Ctrl-Z then fg, or kill -STOP then -CONT), zsh 5.9 reports a command substitution as
+# exiting with the stop or continue signal's number (on macOS, 19 when the whole build is suspended), though its output
+# is right. Such a command writes to a file here instead, and `$(<file)`, which runs nothing, reads it back. The folder
+# goes on exit, and on Ctrl-C, TERM or HUP: their traps remove it themselves, since zsh runs the EXIT trap for a signal
+# only when its trap calls exit, and can skip it even then while the script is inside a function. A set -e failure
+# inside a function can skip the EXIT trap too, so the functions below exit by name where a step can fail.
+STATE="${TMPDIR:-/tmp}/build-codec-cef.$$.$RANDOM"
+mkdir -m 700 "$STATE"
+trap 'rm -rf "$STATE"' EXIT
+trap 'rm -rf "$STATE"; exit 130' INT; trap 'rm -rf "$STATE"; exit 143' TERM; trap 'rm -rf "$STATE"; exit 129' HUP
 # The source build sits next to the main checkout (worktrees resolve to it too), unless CEF_SOURCE_BUILD_DIR says otherwise.
-MAIN_ROOT="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && MAIN_ROOT="${MAIN_ROOT:h}" || MAIN_ROOT="$ROOT"
+if git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir >| "$STATE/git-common-dir" 2>/dev/null; then
+  MAIN_ROOT="$(<"$STATE/git-common-dir")"; MAIN_ROOT="${MAIN_ROOT:h}"
+else
+  MAIN_ROOT="$ROOT"
+fi
 WORK="${CEF_SOURCE_BUILD_DIR:-${MAIN_ROOT:h}/$TREE}"
 SRC="$WORK/src/chromium/src"
 STOCK="$ROOT/ThirdParty/cef/cef_binary_${CEF_VERSION}_${CEF_PLATFORM}"
@@ -132,8 +147,11 @@ MODE=(); (( OFFICIAL )) && MODE=(--official)
 # patch by patch. engine-source-state.py replays the list in order on a temp copy of the files as they were before
 # Dew's patches and says how many of them the tree's files hold exactly (--applied-count); the rest go on in order,
 # and the tree must then hold the whole list (--patches-only). It exits 1 when the files match no point of the list,
-# 2 when the list itself is broken (a patch doesn't replay) or has a form the check refuses.
-K=$(python3 "$ROOT/scripts/engine-source-state.py" "$SRC" --applied-count "${PATCH_FILES[@]}") && COUNTED=0 || COUNTED=$?
+# 2 when the list itself is broken (a patch doesn't replay) or has a form the check refuses. Its count goes through a
+# file (see STATE above): in `$(...)`, a build suspended during the check read as a tree at no point of the list.
+python3 "$ROOT/scripts/engine-source-state.py" "$SRC" --applied-count "${PATCH_FILES[@]}" >| "$STATE/applied-count" &&
+  COUNTED=0 || COUNTED=$?
+K="$(<"$STATE/applied-count")"
 WHY="the tree's patched files aren't at any point of the patch list"
 (( COUNTED == 2 )) && WHY="the patch list doesn't replay, or has a form the check refuses"
 if (( COUNTED == 0 )); then
@@ -163,17 +181,14 @@ fi
 cef_args() {   # $1: GN defines
   (cd "$SRC/cef/tools" && env GN_OUT_CONFIGS=Release_GN_$GN_CPU $CEF_ENABLE=1 GN_DEFINES="$1" \
     python3 -c 'import gn_args, sys; print(gn_args.GetConfigFileContents(gn_args.GetAllPlatformConfigs({}, quiet=True)[sys.argv[1]]))' \
-    "Release_GN_$GN_CPU")
+    "Release_GN_$GN_CPU") || exit $?
 }
 write_args() {   # $1: the args; gn gen only when they changed, so an unchanged out dir keeps its build state
   [[ -n "$1" ]] || { echo "CEF's gn_args.py gave no args for Release_GN_$GN_CPU" >&2; exit 2; }
   if [[ "$(grep -v '^#' "$SRC/$OUT/args.gn" 2>/dev/null)" != "$1" ]]; then
-    mkdir -p "$SRC/$OUT" && print -r -- "$1" > "$SRC/$OUT/args.gn"
-    (cd "$SRC" && gn gen "$OUT")
+    mkdir -p "$SRC/$OUT" && print -r -- "$1" >| "$SRC/$OUT/args.gn" && (cd "$SRC" && gn gen "$OUT") || exit $?
   fi
 }
-STATE="$(mktemp -d "${TMPDIR:-/tmp}/engine-source-state.XXXXXX")"
-trap 'rm -rf "$STATE"' EXIT
 source_state() {   # $1: record file
   python3 "$ROOT/scripts/engine-source-state.py" "$SRC" "${MODE[@]}" --record "$1" "${PATCH_FILES[@]}"
 }
@@ -193,12 +208,13 @@ if (( OFFICIAL )); then
   # CEF's own args for a Release build (cef/tools/gn_args.py; for official builds it adds
   # disable_fieldtrial_testing_config, a no-op for Dew, which passes --disable-field-trial-config) with the dev
   # build's codecs. symbol_level=1: function names and line tables, inlined frames included, enough to symbolicate crashes.
-  # (An assignment first: set -e stops on its failure, never on one inside another command's arguments.)
-  ARGS="$(cef_args "is_official_build=true is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=1 treat_warnings_as_errors=false dcheck_always_on=false")"
-  write_args "$ARGS"
+  # (Through a file first, as STATE above says: set -e stops on its failure, never on one inside another command's
+  # arguments.)
+  cef_args "is_official_build=true is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=1 treat_warnings_as_errors=false dcheck_always_on=false" >| "$STATE/args"
+  write_args "$(<"$STATE/args")"
 elif [[ "$ARCH" != arm64 ]]; then
-  ARGS="$(cef_args "$DEV_DEFINES")"
-  write_args "$ARGS"   # arm64's dev args are automate-git's, as they always were
+  cef_args "$DEV_DEFINES" >| "$STATE/args"
+  write_args "$(<"$STATE/args")"   # arm64's dev args are automate-git's, as they always were
 fi
 (cd "$SRC" && nice -n 15 autoninja ${CEF_BUILD_JOBS:+-j$CEF_BUILD_JOBS} -C "$OUT" cefsimple)
 source_state "$STATE/after.diff" || { echo "not packaging: the source tree isn't accounted for (above)" >&2; exit 3; }
