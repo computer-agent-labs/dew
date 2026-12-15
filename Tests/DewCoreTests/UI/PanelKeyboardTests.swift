@@ -107,6 +107,42 @@ final class PanelKeyboardTests: XCTestCase {
     XCTAssertEqual(heard.value, 1, "going behind isn't coming forward")
   }
 
+  /// A panel a window opens (the list under a corner card's ⌄, a popover over it) holds that window's keyboard: the
+  /// window stays the one in use while the panel is key, and only its own panels count.
+  func testAPanelThatTakesTheKeyboardHoldsItForItsWindow() {
+    _ = NSApplication.shared
+    func window() -> NSWindow {
+      let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+      w.isReleasedWhenClosed = false
+      return w
+    }
+    func panel() -> NSPanel {
+      let p = NSPanel(contentRect: NSRect(x: 20, y: 20, width: 120, height: 40), styleMask: [.borderless, .nonactivatingPanel],
+                      backing: .buffered, defer: true)
+      p.isReleasedWhenClosed = false
+      return p
+    }
+    let mini = window(), main = window(), list = panel(), tip = panel()
+    mini.addChildWindow(list, ordered: .above)
+    // A panel over the list (its row's tooltip): still the mini-window's.
+    list.addChildWindow(tip, ordered: .above)
+    defer {
+      list.removeChildWindow(tip)
+      mini.removeChildWindow(list)
+    }
+    let rows: [(String, key: NSWindow, holder: NSWindow, Bool)] = [
+      ("the window itself key", mini, mini, true),
+      ("its list key", list, mini, true),
+      ("a panel over its list key: the top of its parents", tip, mini, true),
+      ("its list key: not another window's", list, main, false),
+      ("another window key", main, mini, false),
+      ("a window with none is its own", main, main, true),
+    ]
+    for (name, key, holder, expected) in rows {
+      XCTAssertEqual(KeyboardOwner.owner(of: key) === holder, expected, name)
+    }
+  }
+
   /// What shows only while Dew is active (a page's hover card, tooltips) reads macOS's answer outside tests, and the test
   /// runner's in-front switch while one sets it (a background run counts as Dew in front).
   func testAppIsActiveIsMacOSsAnswerUnlessATestSaysOtherwise() {

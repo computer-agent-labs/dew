@@ -224,6 +224,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
     followSignInGate()
     LaunchMarks.mark("controller.gateFollowed")
+    // Its own sheets' and panels' key changes too, not only its own (`panelKeyboardMoved`).
+    for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(panelKeyboardMoved), name: name, object: nil)
+    }
   }
 
   /// Lightweight AppKit stand-in for `WindowDimInCommandLayer` while overlay hosting views remain deferred.
@@ -823,6 +827,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     inactiveDimView = nil
     if app.isActiveWindow { app.extensions?.mainWindowWillClose() }
     app.services.windows.windowWillClose(app)
+    for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+      NotificationCenter.default.removeObserver(self, name: name, object: nil)
+    }
   }
 
   func windowDidBecomeKey(_ notification: Notification) {
@@ -837,6 +844,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func windowDidResignKey(_ notification: Notification) {
     app.isKeyWindow = false
     updateDeferredInactiveDim(dimmed: true, animated: true)
+  }
+
+  /// One of its own sheets or panels (the list a corner card's ⌄ opens, a popover from the sidebar) taking the keyboard
+  /// keeps it the window in use (`KeyboardOwner`), as macOS keeps a window active under its popover: its lights, toasts
+  /// and look stay as they are. The window resigns key first and its panel becomes key next, within the same event, so
+  /// the lights never see the gap; that panel resigning to anything but the window, or another of its panels, clears it.
+  @objc private nonisolated func panelKeyboardMoved(_ notification: Notification) {
+    let id = (notification.object as AnyObject?).map(ObjectIdentifier.init)
+    let became = notification.name == NSWindow.didBecomeKeyNotification
+    MainActor.assumeIsolated {
+      guard let window, let moved = NSApp.windows.first(where: { ObjectIdentifier($0) == id }), moved !== window,
+            KeyboardOwner.owner(of: moved) === window else { return }
+      if became, !app.isKeyWindow {
+        app.isKeyWindow = true
+        updateDeferredInactiveDim(dimmed: false, animated: true)
+      } else if !became, app.isKeyWindow {
+        app.isKeyWindow = false
+        updateDeferredInactiveDim(dimmed: true, animated: true)
+      }
+    }
   }
 
   var isActiveWindow: Bool { app.isActiveWindow }

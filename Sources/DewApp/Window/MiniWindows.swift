@@ -812,6 +812,10 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     matchTitlebarBackdrop()
     NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeSpaceDidChange),
                                                        name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+    // Every window's key changes, not only its own: its sheets' and panels' too (`keyboardMoved`).
+    for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved), name: name, object: nil)
+    }
   }
 
   @available(*, unavailable)
@@ -932,6 +936,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
 
   func windowWillClose(_ notification: Notification) {
     NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
     workspaceList?.dispose()
     keyKeeper.cancel()
     prompt.answer(false)
@@ -975,7 +981,6 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
 
   func windowDidBecomeKey(_ notification: Notification) {
     matchTitlebarBackdrop()
-    state.isKey = true
     // Its page is the one extensions act on now (Chrome's active tab and current window: `AppState.activateFocusedPage`).
     // Not as the app quits, when it is key only because the browser window left the screen before it.
     guard app.services.windows?.quitting != true else { return }
@@ -983,8 +988,25 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   }
   func windowDidResignKey(_ notification: Notification) {
     matchTitlebarBackdrop()
-    state.isKey = false
     keyKeeper.keyMoved()
+  }
+
+  /// Whether it has the keyboard (`MiniWindowState.isKey`): itself, or one of its own sheets or panels (the list a
+  /// corner card's ⌄ opens, a popover from its header), which keep it the window in use (`KeyboardOwner`), as macOS keeps
+  /// a window active under its popover. A window becoming key decides; one of its own resigning clears it, and its next
+  /// panel becoming key sets it again within the same event, so the lights and toasts never see the gap.
+  @objc private nonisolated func keyboardMoved(_ notification: Notification) {
+    let id = (notification.object as AnyObject?).map(ObjectIdentifier.init)
+    let became = notification.name == NSWindow.didBecomeKeyNotification
+    MainActor.assumeIsolated {
+      guard let window, let moved = NSApp.windows.first(where: { ObjectIdentifier($0) == id }) else { return }
+      let ours = KeyboardOwner.owner(of: moved) === window
+      if became {
+        if state.isKey != ours { state.isKey = ours }
+      } else if ours, state.isKey {
+        state.isKey = false
+      }
+    }
   }
 
   // Whether its page can be seen (`TabLiveState.miniWindowOnScreen`, the player card's rule).

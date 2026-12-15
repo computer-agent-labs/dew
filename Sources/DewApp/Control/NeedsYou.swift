@@ -231,14 +231,15 @@ final class NeedsYou {
 
   /// The key browser window (a main window or a mini-window), else the frontmost on-screen main window, while Dew is
   /// active (`PanelKeyboard.appIsActive`: a background test run counts as in front); never one showing the sign-in card
-  /// or setup.
+  /// or setup. A window's own sheet or panel being key counts as that window (`KeyboardOwner`): the list a card's ⌄
+  /// opens takes the keyboard, and the card stays where it is, its list open.
   func pickHost() -> Host? {
     guard NSApp != nil, PanelKeyboard.appIsActive, !NSApp.isHidden, let services, let windows = services.windows else { return nil }
     func eligible(_ app: AppState) -> Bool {
       !app.isClosed && !app.requiresSignIn && app.onboarding == nil && Self.isOnScreen(app, in: windows)
     }
     func main(of window: NSWindow) -> AppState? { windows.open.first { windows.controller(of: $0)?.window === window } }
-    if let key = NSApp.keyWindow {
+    if let key = NSApp.keyWindow.map(KeyboardOwner.owner(of:)) {
       if let tabID = services.miniWindows.tabID(for: key), Self.isOnScreen(key) { return .miniWindow(tabID) }
       if let app = main(of: key), eligible(app) { return .window(ObjectIdentifier(app)) }
     }
