@@ -28,6 +28,12 @@ the next official engine is built with it and that engine's change writes it ove
 (`pending/README.md`). Earlier changes were new patches on top of the old one (0044 and 0047 on 0022) or edits here
 with the release engine rebuilt by hand (0026's v2).
 
+An engine move gets a run of the real updater from a signed-in profile (R1 in its PR) when it can change data a profile
+already has. The engine train rules that run out itself when the new engine, on the same Chromium, toolchain and GN
+args as the release engine, differs from it only in compiled files outside [`r1-storage-paths.txt`](r1-storage-paths.txt)
+and no changed patch line switches a feature, registers or writes a pref, or is in a GN build file; a patch that
+changes a file on that list needs the run.
+
 The patches' names are `dew_…` (exports), `dew-…` (switches), `Dew…` (types, `DewExtensionLease`) and
 `-dew_add/removeChromiumNotificationDelegate:` (0038's selectors on the embedder): the app looks each export up as
 `dew_NAME` (`dew::EngineExport`, the helper's `PatchExport`). Every engine in use (the release engine, the test Macs' and

@@ -1,0 +1,88 @@
+# Where an engine change can touch data a profile already has on disk. An engine move whose changed compiled files
+# match none of these (paths under chromium/src, one glob a line; `*` crosses folders; a generated file matches as its
+# path under the out dir's gen/) and whose changed patch lines switch no feature, register or write no pref and are in
+# no GN build file, on the same Chromium, toolchain, GN args and PGO profile, needs no run of the real updater from a
+# signed-in profile (R1 in the engine PR's checklist). A patch that changes a file here needs that run. Every glob must match a compiled file
+# of the release engine, or the check can't rule R1 out: when Chromium moves a file, move its glob with it.
+
+# The Keychain key and os_crypt, which encrypt cookies and passwords, and any code that uses os_crypt.
+components/os_crypt/**
+**/*os_crypt*
+crypto/apple/**
+chrome/browser/browser_process_impl.cc
+
+# The cookie store.
+net/cookies/**
+net/extras/sqlite/**
+services/network/cookie*
+services/network/session_cleanup_cookie_store*
+services/network/network_context*
+chrome/browser/net/profile_network_context_service*
+content/browser/cookie_store/**
+content/browser/network/cookie_store_factory*
+services/network/public/cpp/cookie_encryption_provider*
+components/cookie_config/**
+cef/libcef/browser/**cookie*
+
+# Signed-in Google accounts: the Gaia cookies, and the account reconcilor that can remove them.
+components/signin/**
+chrome/browser/signin/**
+
+# Saved passwords (Login Data).
+components/password_manager/core/browser/password_store/**
+components/password_manager/core/browser/os_crypt_async_migrator*
+chrome/browser/password_manager/factories/**
+
+# Prefs, and the hashes that guard Secure Preferences.
+components/prefs/**
+chrome/browser/prefs/**
+services/preferences/tracked/**
+components/sync_preferences/**
+components/user_prefs/**
+
+# Site settings and the permissions they keep, and what clearing browsing data removes.
+components/content_settings/**
+chrome/browser/content_settings/**
+chrome/browser/storage_access_api/**
+chrome/browser/file_system_access/chrome_file_system_access_permission_context*
+components/browsing_data/**
+chrome/browser/browsing_data/**
+
+# The saved session that restores windows and tabs.
+chrome/browser/sessions/session_service*
+
+# Installed extensions and their state.
+extensions/browser/extension_prefs*
+extensions/browser/extension_registrar*
+chrome/browser/extensions/installed_loader*
+
+# Profile storage and database versions: local and session storage, IndexedDB, and the databases under them.
+chrome/browser/profiles/**
+content/browser/storage_partition_impl*
+content/browser/indexed_db/**
+components/services/storage/**
+components/webdata/**
+components/value_store/**
+storage/browser/**
+sql/**
+third_party/sqlite/**
+third_party/leveldatabase/**
+
+# Feature defaults, which can switch any of the above.
+**/features.cc
+**/features.h
+**/*_features.cc
+**/*_features.h
+base/feature_list*
+components/variations/**
+
+# CEF's own prefs, profile and switches: where the profile folder is, which one a cache path opens, what it clears,
+# and the network context it sets up.
+cef/libcef/browser/prefs/**
+cef/libcef/browser/browser_context*
+cef/libcef/browser/context.*
+cef/libcef/browser/chrome/chrome_browser_context*
+cef/libcef/browser/chrome/chrome_content_browser_client_cef*
+cef/libcef/common/resource_util*
+cef/libcef/common/chrome/chrome_main_delegate_cef*
+cef/libcef/common/cef_switches*
