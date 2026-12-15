@@ -2513,6 +2513,8 @@ final class UISuites: E2ESuiteProvider {
       addLaunchServicesTests(s)
       // MARK: A Dock click keeps the window that was in front (UIDockReopenTests.swift)
       addDockReopenTests(s)
+      // MARK: A page draws when its window comes on screen, covered or with Dew in the background (UIWindowShownTests.swift)
+      addWindowShownTests(s)
       // MARK: "Dew is here" in Mission Control, forced on (UIMissionControlOverlayTests.swift)
       addMissionControlOverlayTests(s)
       // MARK: A closed window's pages are freed, with their processes (UIClosedWindowMemoryTests.swift)
