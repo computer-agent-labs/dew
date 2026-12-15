@@ -18,12 +18,19 @@ extension BrowserActions {
     if pinned, tab.workspace?.isQuick == true || !PinnedSection.canPin(tab) { return }
     guard PinnedSection.isEnabled, tab.pinned != pinned else { return }
     tab.pinned = pinned
-    tab.pinnedURL = pinned && !tab.isNewPage ? tab.url : nil
+    tab.pinnedURL = Self.pinnedURL(pinned, for: tab)
     if !pinned, tab.parent == nil, FolderLayout.isMain(tab) {
       for child in tab.childTabs where child.pinned && FolderLayout.isMain(child) && !child.liveState.pendingDeletion {
         PinnedSection.promote(child)
       }
     }
+  }
+
+  /// The pinned address a lock gives `tab`: pinned, the address it has (a New Page none yet); unpinned, none. A
+  /// favorite's is its home address (`BrowserLibrary.insertFavorite`) either way: its lock doesn't move it.
+  static func pinnedURL(_ pinned: Bool, for tab: BrowserTab) -> URL? {
+    if tab.isFavorite { return tab.pinnedURL ?? tab.url }
+    return pinned && !tab.isNewPage ? tab.url : nil
   }
 
   /// A page going to the Side section, and its subpages going with it (`withSubpages`), let go of their pins: nothing
@@ -136,7 +143,7 @@ extension BrowserActions {
       // Classic sidebar: as before the Pinned section, the lock alone (and "Keep pinned pages on top"'s order), no Undo.
       for tab in changing {
         tab.pinned = pinned
-        tab.pinnedURL = pinned ? tab.url : nil
+        tab.pinnedURL = Self.pinnedURL(pinned, for: tab)
         reorderForPinnedList(tab)
         if pinned { onTabPinned?(tab) }
       }

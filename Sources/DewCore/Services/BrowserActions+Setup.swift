@@ -46,6 +46,7 @@ extension BrowserActions {
         if library.activeFavorite === tab { library.activeFavorite = nil }
         library.removeFavorite(tab)
         tab.favoriteOrigin = nil
+        if !tab.pinned { tab.pinnedURL = nil }  // the favorite's home address (`unfavorite`)
         destination.insertIntoTabs(tab, at: destination.tabs.count)
         if destination.primaryTab == nil { destination.primaryTab = tab }
         setRecord.removed.append(tab.id)
@@ -309,6 +310,7 @@ extension BrowserActions {
         if library.activeFavorite === tab { library.activeFavorite = nil }
         library.removeFavorite(tab)
         tab.favoriteOrigin = nil
+        if !tab.pinned { tab.pinnedURL = nil }  // the favorite's home address (`unfavorite`)
         returning.append(tab)
         destinations[tab.id] = destination
       }

@@ -178,7 +178,11 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// Inserts (or moves, if already present) `tab` at `index` (clamped to `0...count`). A favorite stops being one (e.g. the
   /// undo of a move or of Mark as done after the page was pinned).
   public func insertIntoTabs(_ tab: BrowserTab, at index: Int) {
-    if tab.isFavorite { tab.favoriteLibrary?.removeFavorite(tab) }
+    if tab.isFavorite {
+      tab.favoriteLibrary?.removeFavorite(tab)
+      // Its home address was the favorite's (`BrowserActions.unfavorite`): a page that isn't pinned has none.
+      if !tab.pinned { tab.pinnedURL = nil }
+    }
     if isQuick { Self.settleIntoQuick(tab) }
     if let existing = tabs.firstIndex(of: tab) { tabs.remove(at: existing) }
     if let other = tab.workspace, other !== self { other.removeFromTabs(tab) }

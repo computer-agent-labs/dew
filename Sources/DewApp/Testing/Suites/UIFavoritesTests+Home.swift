@@ -10,7 +10,7 @@ import DewCore
 /// and Free (it opens at home again).
 extension UISuites {
   func addFavoriteHomeTests(_ s: E2ESuite) {
-    s.test("favorites home: a sign-in link and a page that sends the favorite on to another site leave its home; Back to Favorite, Back to pinned URL and a click on the open favorite go home; from another page a click shows it where it is; freed, it opens at home",
+    s.test("favorites home: a sign-in link and a page that sends the favorite on to another site leave its home; Back to Favorite, Back to pinned URL and a click on the open favorite go home; from another page a click or a double-click shows it where it is; freed, it opens at home",
            timeout: 120, requires: [.shellDriver, .commandDriver, .fixtures, .realEngine]) { ctx in
       let home = try await Self.favoriteHomeSetUp(ctx)
       let (d, w, app, tab, b) = (home.d, home.w, home.app, home.tab, home.browser)
@@ -39,14 +39,26 @@ extension UISuites {
       env.run(.goBackToMainPinnedUrl)
       try await ctx.waitUntil("2: Back to pinned URL goes home", timeout: 10) { atHome() }
 
-      // 3. Away again, then another page: a click on its tile shows it where it is; a second click (on it) goes home.
+      // 2b. Away again, the pin command on the open favorite, twice: its lock doesn't move its home.
+      try await Self.favoriteLeaveByScript(ctx, home)
+      env.run(.togglePinPage)
+      try await ctx.waitUntil("2b: pinned", timeout: 3) { tab.pinned }
+      ctx.expectEqual(tab.pinnedURL, homeURL, "2b: pinned away from home, its home stays")
+      env.run(.togglePinPage)
+      try await ctx.waitUntil("2b: unpinned", timeout: 3) { !tab.pinned }
+      ctx.expectEqual(tab.pinnedURL, homeURL, "2b: unpinned, its home stays")
+      env.run(.goBackToMainPinnedUrl)
+      try await ctx.waitUntil("2b: Back to pinned URL still goes home", timeout: 10) { atHome() }
+
+      // 3. Away again, then another page: a double-click on its tile shows it where it is (its second click isn't one on
+      // the open favorite); then a click (on it) goes home.
       try await Self.favoriteLeaveByScript(ctx, home)
       let under = home.under
       try await ctx.clickRow(d, w, under)
       try await ctx.waitUntil("3: the page under it shows", timeout: 5) { app.library.activeFavorite == nil && ctx.isDisplayed(d, w, under) }
       let tile = try ctx.unwrap(Self.favoriteTileFrame(app, tab, in: w), "its tile")
-      await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
-      try await ctx.waitUntil("3: a click from another page shows it", timeout: 5) { app.library.activeFavorite === tab }
+      await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w, clickCount: 2)
+      try await ctx.waitUntil("3: a double-click from another page shows it", timeout: 5) { app.library.activeFavorite === tab }
       try await Task.sleep(for: .milliseconds(600))
       ctx.expectEqual(b.state.url?.path, home.elsewhere.path, "3: where its page is, not home")
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)

@@ -79,11 +79,24 @@ final class FavoriteActionsTests: XCTestCase {
     XCTAssertEqual(p.pinnedURL?.absoluteString, "https://p.com/home", "a pinned page keeps its own")
 
     b.url = URL(string: "https://crm.example/home")
+    // Its lock (the pin commands reach the open favorite) doesn't move its home, either way.
+    actions.togglePin(b)
+    XCTAssertTrue(b.pinned)
+    XCTAssertEqual(b.pinnedURL?.absoluteString, "https://b.com", "pinned away from home: its home stays")
+    actions.togglePin(b)
+    XCTAssertFalse(b.pinned)
+    XCTAssertEqual(b.pinnedURL?.absoluteString, "https://b.com", "unpinned: its home stays")
+    XCTAssertTrue(b.canGoBackToPinnedURL)
     actions.unfavorite(b)
     XCTAssertNil(b.pinnedURL, "a page again, not pinned: no home")
     XCTAssertFalse(b.canGoBackToPinnedURL)
     actions.unfavorite(p)
     XCTAssertEqual(p.pinnedURL?.absoluteString, "https://p.com/home", "a pinned page keeps its pin's")
+    // Out of Favorites another way (an Undo puts it back in a list): no home either.
+    XCTAssertTrue(actions.makeFavorite(b))
+    ws.insertIntoTabs(b, at: 0)
+    XCTAssertFalse(b.isFavorite)
+    XCTAssertNil(b.pinnedURL)
   }
 
   /// A click on the open favorite's tile after its page left home takes it home; from another page it only shows it,
@@ -94,14 +107,21 @@ final class FavoriteActionsTests: XCTestCase {
     XCTAssertTrue(actions.makeFavorite(b))
     b.liveState.hasBrowser = true
     XCTAssertTrue(library.activeFavorite === b)
-    XCTAssertNil(actions.clickFavorite(b), "at home: nothing to do")
+    XCTAssertNil(actions.clickFavorite(b, goesHome: actions.clickGoesHome(b)), "at home: nothing to do")
     b.url = URL(string: "https://crm.example/home")
     actions.goToTab(a)
     XCTAssertNil(library.activeFavorite)
-    XCTAssertNil(actions.clickFavorite(b), "from another page: it shows")
+    XCTAssertFalse(actions.clickGoesHome(b), "from another page: not on it")
+    XCTAssertNil(actions.clickFavorite(b, goesHome: actions.clickGoesHome(b)), "from another page: it shows")
     XCTAssertTrue(library.activeFavorite === b)
     XCTAssertEqual(b.url?.absoluteString, "https://crm.example/home", "where its page is")
-    XCTAssertEqual(actions.clickFavorite(b)?.absoluteString, "https://b.com", "on it: home")
+    // Read at the press: a double-click's second click, or a click with a key held, on it only shows it.
+    XCTAssertFalse(actions.clickGoesHome(b, clickCount: 2))
+    XCTAssertFalse(actions.clickGoesHome(b, plain: false))
+    XCTAssertNil(actions.clickFavorite(b, goesHome: false))
+    XCTAssertEqual(b.url?.absoluteString, "https://crm.example/home")
+    XCTAssertTrue(actions.clickGoesHome(b))
+    XCTAssertEqual(actions.clickFavorite(b, goesHome: actions.clickGoesHome(b))?.absoluteString, "https://b.com", "on it: home")
     XCTAssertEqual(b.url?.absoluteString, "https://b.com")
     XCTAssertTrue(library.activeFavorite === b)
   }

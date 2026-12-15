@@ -503,9 +503,12 @@ final class Favorites: NSView {
       activatingPress = ActivatingPress.isActivating(in: window) ? event?.eventNumber : nil
       return true
     }
+    /// This press began as a single plain click on the open favorite: let go on the tile, it goes home.
+    private var pressGoesHome = false
     // Pointer action: favorite-drag
     override func mouseDown(with event: NSEvent) {
       mouseDownPoint = convert(event.locationInWindow, from: nil)
+      pressGoesHome = app.pressGoesHome(event, on: tab)
       dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
       activatingPress = nil
       press.down(self)
@@ -525,7 +528,7 @@ final class Favorites: NSView {
     override func mouseUp(with event: NSEvent) {
       press.up(self)
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-      app.clickFavorite(tab)
+      app.clickFavorite(tab, goesHome: pressGoesHome)
     }
 
     // Pointer action: favorite-menu

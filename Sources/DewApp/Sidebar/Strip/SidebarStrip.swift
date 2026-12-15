@@ -1616,7 +1616,7 @@ final class StripFavoriteTile: NSView {
     return bounds.contains(convert(point, from: superview)) ? self : nil
   }
   override func accessibilityLabel() -> String? { tab.titleForTabRow }
-  override func accessibilityPerformPress() -> Bool { app.clickFavorite(tab); return true }
+  override func accessibilityPerformPress() -> Bool { app.clickFavorite(tab, goesHome: app.actions.clickGoesHome(tab)); return true }
 
   private func sync() {
     active = app.activeFavorite === tab
@@ -1668,6 +1668,8 @@ final class StripFavoriteTile: NSView {
   /// starts a drag, as the column's tiles (`Favorites.Tile`).
   private var activatingPress: Int?
   private var dragBlocked = false
+  /// This press began as a single plain click on the open favorite: let go on the tile, it goes home.
+  private var pressGoesHome = false
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
     activatingPress = ActivatingPress.isActivating(in: window) ? event?.eventNumber : nil
@@ -1676,6 +1678,7 @@ final class StripFavoriteTile: NSView {
   // Pointer action: favorite-drag
   override func mouseDown(with event: NSEvent) {
     pressStart = row.map { $0.convert(event.locationInWindow, from: nil) } ?? convert(event.locationInWindow, from: nil)
+    pressGoesHome = app.pressGoesHome(event, on: tab)
     pressCancels = row?.drag.cancels ?? 0
     dragging = false
     dragBlocked = activatingPress != nil && activatingPress == event.eventNumber
@@ -1722,7 +1725,7 @@ final class StripFavoriteTile: NSView {
     }
     let inside = press.isPressed
     press.up(self)
-    if inside { app.clickFavorite(tab) }
+    if inside { app.clickFavorite(tab, goesHome: pressGoesHome) }
   }
 }
 

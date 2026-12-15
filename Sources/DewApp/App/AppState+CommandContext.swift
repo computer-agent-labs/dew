@@ -379,9 +379,16 @@ extension AppState: CommandContext {
     tab.pinnedURL = url
   }
 
-  /// A click on a favorite's tile (`BrowserActions.clickFavorite`): shows it, or takes the open one home.
-  func clickFavorite(_ tab: BrowserTab) {
-    if let home = actions.clickFavorite(tab) { runtime.navigate(tab, to: home) }
+  /// A click on a favorite's tile (`BrowserActions.clickFavorite`): shows it, or takes the open one home when its press
+  /// was a single plain click on it (`goesHome`, `pressGoesHome(_:on:)` at the press).
+  func clickFavorite(_ tab: BrowserTab, goesHome: Bool) {
+    if let home = actions.clickFavorite(tab, goesHome: goesHome) { runtime.navigate(tab, to: home) }
+  }
+
+  /// Whether this press on `tab`'s tile goes home when it's let go (`BrowserActions.clickGoesHome`).
+  func pressGoesHome(_ event: NSEvent, on tab: BrowserTab) -> Bool {
+    actions.clickGoesHome(tab, clickCount: event.clickCount,
+                          plain: event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty)
   }
 
   func goBackToPinnedURL(_ tabIDs: [UUID]) {

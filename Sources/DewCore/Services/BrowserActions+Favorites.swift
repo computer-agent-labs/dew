@@ -239,15 +239,26 @@ extension BrowserActions {
     Analytics.capture(.favoriteOpened)
   }
 
-  /// A click on a favorite's tile: shows it, where its page is. On the favorite already open here, after its page left
-  /// its home address (a link, a sign-in, an app its portal opened), it goes home instead: the address to load, which the
-  /// caller navigates to.
-  public func clickFavorite(_ tab: BrowserTab) -> URL? {
-    let onIt = library.activeFavorite === tab && library.currentWorkspace?.favoriteScope == tab.favoriteScope
-      && tab.liveState.hasBrowser
+  /// A click on a favorite's tile: shows it, where its page is. One that began on the favorite already open here
+  /// (`clickGoesHome`, read at the press), after its page left its home address (a link, a sign-in, an app its portal
+  /// opened), takes it home too: the address to load, which the caller navigates to.
+  public func clickFavorite(_ tab: BrowserTab, goesHome: Bool) -> URL? {
+    let home = goesHome && isOpenFavorite(tab) && tab.liveState.hasBrowser
     // Shown as any click shows it (the keyboard to its page), then home.
     goToFavorite(tab)
-    return onIt ? resetToPinnedURL(tab) : nil
+    return home ? resetToPinnedURL(tab) : nil
+  }
+
+  /// Whether a press on `tab`'s tile goes home when it's let go (`clickFavorite`): a single plain click on the favorite
+  /// already open here. Read at the press: a double-click's second click lands on a favorite its first click opened, which
+  /// only shows it; so does a click with ⌘, ⇧, ⌥ or ⌃ held (`plain` false).
+  public func clickGoesHome(_ tab: BrowserTab, clickCount: Int = 1, plain: Bool = true) -> Bool {
+    clickCount <= 1 && plain && isOpenFavorite(tab)
+  }
+
+  /// `tab` is the favorite open in the current workspace's main pane.
+  func isOpenFavorite(_ tab: BrowserTab) -> Bool {
+    library.activeFavorite === tab && library.currentWorkspace?.favoriteScope == tab.favoriteScope
   }
 
   /// A favorite whose page was let go of (Free, its set shown nowhere) is at its home address again: it opens there next

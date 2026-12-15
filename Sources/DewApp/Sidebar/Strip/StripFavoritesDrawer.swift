@@ -176,9 +176,9 @@ final class StripFavoritesDrawer: NSView {
     for tab in favorites {
       if let row = byID[tab.id], row.tab === tab { next.append(row); continue }
       let row = Row(app: app, tab: tab)
-      row.picked = { [weak self] tab in
+      row.picked = { [weak self] tab, goesHome in
         self?.close?()
-        self?.app.clickFavorite(tab)
+        self?.app.clickFavorite(tab, goesHome: goesHome)
       }
       content.addSubview(row)
       next.append(row)
@@ -246,7 +246,9 @@ final class StripFavoritesDrawer: NSView {
     private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
     private var pressed = false { didSet { if pressed != oldValue { needsLayout = true } } }
     private var active = false
-    var picked: ((BrowserTab) -> Void)?
+    /// Its favorite picked, and whether the press goes home (`AppState.pressGoesHome`).
+    var picked: ((BrowserTab, Bool) -> Void)?
+    private var pressGoesHome = false
 
     init(app: AppState, tab: BrowserTab) {
       self.app = app
@@ -285,7 +287,7 @@ final class StripFavoritesDrawer: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     override func accessibilityLabel() -> String? { tab.titleForTabRow }
-    override func accessibilityPerformPress() -> Bool { picked?(tab); return true }
+    override func accessibilityPerformPress() -> Bool { picked?(tab, app.actions.clickGoesHome(tab)); return true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private func sync() {
@@ -294,13 +296,16 @@ final class StripFavoritesDrawer: NSView {
       needsLayout = true
     }
 
-    // Pointer action: none — a plain click opens the favorite
-    override func mouseDown(with event: NSEvent) { pressed = true }
+    // Pointer action: favorite-click
+    override func mouseDown(with event: NSEvent) {
+      pressed = true
+      pressGoesHome = app.pressGoesHome(event, on: tab)
+    }
     // Pointer action: favorite-click
     override func mouseUp(with event: NSEvent) {
       pressed = false
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-      picked?(tab)
+      picked?(tab, pressGoesHome)
     }
 
     override func updateTrackingAreas() {

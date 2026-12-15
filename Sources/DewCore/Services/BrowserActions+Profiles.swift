@@ -130,6 +130,7 @@ extension BrowserActions {
     for tab in library.favorites(in: .profile(id)) {
       if library.activeFavorite === tab { leaveFavorite() }
       fx.unload(tab)
+      sendFavoriteHome(tab)
       library.removeFavorite(tab)
       // The set taking them over keeps them up to the ceiling, not "Favorite rows": a deleted profile loses no favorite
       // a set can still hold.

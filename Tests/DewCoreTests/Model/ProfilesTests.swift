@@ -189,6 +189,7 @@ final class ProfilesTests: XCTestCase {
     let mail = actions.addFavorite(url: URL(string: "https://mail.example")!, open: true)
     XCTAssertEqual(mail?.favoriteScope, .profile(work.id))
     XCTAssertTrue(library.activeFavorite === mail)
+    mail?.url = URL(string: "https://crm.example/home")
 
     // From Settings, its pages with unsaved changes ask first (they open again in Side): Stay keeps the profile.
     library.perPageProfiles = true
@@ -207,7 +208,8 @@ final class ProfilesTests: XCTestCase {
     XCTAssertNil(library.profile(withID: work.id))
     XCTAssertEqual(a.profileID, side.id, "to the default profile")
     XCTAssertEqual(b.profileID, side.id, "archived ones too")
-    XCTAssertEqual(library.favorites(in: .profile(side.id)).map { $0.url?.host() }, ["mail.example"])
+    XCTAssertEqual(library.favorites(in: .profile(side.id)).map { $0.url?.host() }, ["mail.example"], "freed: at its home")
+    XCTAssertEqual(mail?.pinnedURL?.absoluteString, "https://mail.example", "its home kept in the set taking it over")
     XCTAssertNil(library.activeFavorite, "the open applet closed")
     XCTAssertTrue(effects.unloaded.contains { $0 === mail })
     XCTAssertEqual(effects.deletedProfileData, [.isolated(id: work.id.uuidString)])
