@@ -6,42 +6,102 @@ import AppKit
 import DewCore
 import WebKit
 
-/// The error card over a page whose load failed (`ErrorPageView`, from `TabLiveState.loadState`). Chromium retries an
-/// error page on its own (auto-reload, +1 s, +5 s, 30 s…) only while the page is visible: in a mini-window (which shows
-/// Chromium's own error page, no card) it does, and the retry that loads the page must not leave the error behind, or
-/// the page comes back to the main window under a card. In the main window the card covers the page, Chromium sees it
-/// hidden and doesn't retry: the card stays until Try again.
+/// The error card over a page whose load failed (`ErrorPageView`, from `TabLiveState.loadState`), in the main window and
+/// in a mini-window alike. The card takes the page's view out of its window, so Chromium sees its own error page under it
+/// hidden and doesn't retry it (its auto-reload runs only while the page is visible): the card's own retries
+/// (`ErrorAutoRetry`, Chrome's 1 s, 5 s, 30 s…) are the only ones, and the one that loads the page must not leave the
+/// error behind, or the page comes back to the main window under a card.
 extension UISuites {
   func addErrorCardTests(_ s: E2ESuite) {
-    s.test("error card: a page that failed in a mini-window and loaded on Chromium's retry there comes back with no card",
-           timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+    s.test("error card: a page that failed in a mini-window shows Dew's card there and retries by itself as in a pane, Chromium's page under it not retrying as well; one that loads on a retry comes back with no card",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let f = try ctx.unwrap(ctx.fixtures, "fixtures")
       let origin = try ctx.unwrap(f.comebackOrigin, "comeback origin")
+      let retry = app.runtime.errorRetry
       await f.setComeback(up: false)
-      ctx.onCleanup { await f.setComeback(up: false) }
+      ctx.onCleanup {
+        await f.setComeback(up: false)
+        _ = await f.setStarting(ms: 0)
+        if !retry.online { retry.setOnline(true) }
+      }
       let tree = try await ctx.workspace(d, "Error card mini", tree: [("page", [])], urls: [try ctx.fixture("/nav/a.html")])
       let id = tree["page"]
       try await ctx.clickRow(d, w, id)
       _ = try await ctx.readyBrowser(d, w, id)
       let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
+      let live = tab.liveState
       await d.e2eOpenMiniWindow(tabID: id)
       try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: id) != nil }
       let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "mini-window")
       ctx.env.registerOwnWindow(mini)
       ctx.onCleanup { if tab.liveState.miniWindowID != nil { app.effects.returnFromMiniWindow(tab) } }
       mini.makeKeyAndOrderFront(nil)
+      @MainActor func cardShows() -> Bool { E2EViewFrames.frame("content.errorPage", in: mini) != nil }
 
+      // A host that doesn't resolve (-105): Dew's card in the mini-window, as in a pane.
+      app.runtime.navigate(tab, to: try ctx.unwrap(URL(string: "http://dew-e2e-mini-window.invalid/"), "unresolvable address"))
+      try await ctx.waitUntil("the load failed (no such host)", timeout: 15) { live.loadState.error != nil }
+      ctx.expectEqual(live.loadState.error?.code, ErrorPageContent.NetError.nameNotResolved, "the host doesn't resolve")
+      try await ctx.waitUntil("Dew's card in the mini-window", timeout: 3) { cardShows() }
+      await ctx.sleep(0.8)  // its appearance
+      ctx.capture(mini, "mini-window-error-card-105")
+
+      // A server refusing its handshakes (-113): Dew's card retries at Chrome's 1 s and 5 s, as in a pane.
+      if let starting = f.startingOrigin {
+        ctx.expect(await f.setStarting(ms: 60_000), "the server refuses handshakes")
+        app.runtime.navigate(tab, to: starting.appending(path: "nav/b.html"))
+        let refused = ErrorPageContent.NetError.sslVersionOrCipherMismatch
+        try await ctx.waitUntil("the SSL card (handshake refused)", timeout: 15) { live.loadState.error?.code == refused }
+        try await ctx.waitUntil("Dew's card in the mini-window", timeout: 3) { cardShows() }
+        let triesBefore = retry.triesStarted
+        let browser = try ctx.unwrap(app.runtime.browser(for: tab), "the page's browser")
+        let failuresBefore = browser.state.loadFailureCount
+        let refusedBefore = await f.startingRefused()
+        await ctx.sleep(0.8)  // its appearance
+        ctx.capture(mini, "mini-window-error-card-113")
+        try await ctx.waitUntil("Dew's 1 s and 5 s tries went out and were refused", timeout: 10) {
+          retry.triesStarted == triesBefore + 2 && live.navigationPendingSince == nil && retry.isScheduled(tab.id)
+        }
+        let failed = browser.state.loadFailureCount - failuresBefore
+        let seen = await f.startingRefused() - refusedBefore
+        ctx.log("Dew's 2 tries: \(failed) failed loads, \(seen) refused connections")
+        ctx.expectEqual(failed, 2, "each Dew try failed")
+        ctx.expectEqual(live.loadState.error?.code, refused, "still the card")
+        ctx.expect(cardShows(), "Dew's card still shows")
+        _ = await f.setStarting(ms: 0)
+      } else {
+        ctx.log("no starting server (openssl made no certificate): the -113 part skipped")
+      }
+
+      // A server that's down (-102), then back while Dew's retries are paused (offline, as the connection monitor says):
+      // nothing under the card loads it (Chromium's own page would have, at 1 s and 5 s); the connection back, Dew's
+      // retry loads it at once.
+      retry.setOnline(false)
       app.runtime.navigate(tab, to: origin.appending(path: "nav/b.html"))
-      try await ctx.waitUntil("the load failed (server down)", timeout: 15) { tab.liveState.loadState.error?.code == -102 }
+      try await ctx.waitUntil("the load failed (server down)", timeout: 15) { live.loadState.error?.code == -102 }
+      try await ctx.waitUntil("Dew's card in the mini-window", timeout: 3) { cardShows() }
+      await ctx.sleep(0.8)  // its appearance
+      ctx.capture(mini, "mini-window-error-card-102")
+      let triesBefore = retry.triesStarted
       let up = await f.setComeback(up: true)
       ctx.expect(up, "the server is back")
+      await ctx.sleep(7)
+      ctx.expectEqual(live.loadState.error?.code, -102, "nothing under the card retried: Chromium's page didn't load it")
+      ctx.expectEqual(retry.triesStarted, triesBefore, "offline: no timed retry")
       let start = Date()
-      try await ctx.waitUntil("Chromium's retry loaded the page in the mini-window", timeout: 20) {
-        tab.liveState.loadState == .loaded(nil) && tab.title == "Nav B"
+      retry.setOnline(true)
+      try await ctx.waitUntil("Dew's retry loaded the page in the mini-window", timeout: 5) {
+        live.loadState == .loaded(nil) && tab.title == "Nav B"
       }
       ctx.metric("ui.error_card.mini_window_loaded_after_server_back", Date().timeIntervalSince(start) * 1000)
+      ctx.expectEqual(retry.triesStarted, triesBefore + 1, "Dew's retry, at once, loaded it")
+      try await ctx.waitUntil("the card went", timeout: 3) { !cardShows() }
+      // Its page is back in the mini-window (`pageCovered` gave it back), not only once it returns to the main window.
+      try await ctx.waitUntil("the loaded page is back in the mini-window", timeout: 3) {
+        app.runtime.browser(for: tab)?.view.window === mini
+      }
 
       app.effects.returnFromMiniWindow(tab)
       try await ctx.waitUntil("back in the main window", timeout: 5) { tab.liveState.miniWindowID == nil && d.e2eActiveTabID() == id }
@@ -683,7 +743,7 @@ extension UISuites {
       smaller.orderOut(nil)
     }
 
-    s.test("error card: a mini-window with no internet keeps Chromium's own page: no card, no game",
+    s.test("error card: a mini-window with no internet shows Dew's card without the game",
            timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -702,8 +762,8 @@ extension UISuites {
       }
       tab.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil))
       await ctx.sleep(1)
-      ctx.expect(E2EViewFrames.frame("content.errorPage", in: mini) == nil && E2EViewFrames.frame(RaccoonE2E.play, in: mini) == nil,
-                 "no Dew card or game in the mini-window")
+      ctx.expect(E2EViewFrames.frame("content.errorPage", in: mini) != nil, "Dew's card in the mini-window")
+      ctx.expect(E2EViewFrames.frame(RaccoonE2E.play, in: mini) == nil, "no game in the mini-window")
       ctx.expect(RaccoonGameWebView.live == nil, "no game anywhere")
     }
   }

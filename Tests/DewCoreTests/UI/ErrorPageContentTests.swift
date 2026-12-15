@@ -59,19 +59,6 @@ final class ErrorPageContentTests: XCTestCase {
     XCTAssertEqual(p.action, .editURL)
   }
 
-  /// A Chromium page in a mini-window shows Dew's card only for a blocked page and a certificate warning (its own page
-  /// retries the rest); a WebKit page, which has no error page, for every failure.
-  func testInAMiniWindowDewsCardShowsForABlockedPageACertificateWarningAndEveryWebKitFailure() {
-    XCTAssertTrue(ErrorPageContent.showsInMiniWindow(code: -22, engine: .chromium))
-    XCTAssertTrue(ErrorPageContent.showsInMiniWindow(code: -200, engine: .chromium), "a certificate warning: Chromium's page has no way past")
-    for code in [-105, -106, -302, -301, -3] {
-      XCTAssertFalse(ErrorPageContent.showsInMiniWindow(code: code, engine: .chromium), "\(code): Chromium's own page, which retries")
-    }
-    for code in [-102, -105, -106, -118, -2, -200] {
-      XCTAssertTrue(ErrorPageContent.showsInMiniWindow(code: code, engine: .webkit), "\(code): WebKit keeps the old page; Dew's card")
-    }
-  }
-
   func testWebsiteDown() throws {
     for code in [-102, -104, -109] {
       let p = try XCTUnwrap(page(code))
@@ -164,12 +151,10 @@ final class ErrorPageContentTests: XCTestCase {
         let loading = AgentErrorCard(error: warning.error, loading: true).readout(canGoBack: canGoBack, noWayPast: false)
         XCTAssertEqual(loading.waysOut.map(\.command), [back, "dew wait"], "loading again: wait, no second accept")
       }
-      XCTAssertTrue(ErrorPageContent.showsInMiniWindow(code: code, engine: .chromium), "a mini-window shows the warning, not Chromium's page")
     }
     let other = try XCTUnwrap(ErrorPageContent.make(code: -107, url: nil, canGoBack: false, seed: 1, noWayPast: true))
     XCTAssertEqual(other.action, .reload, "only a certificate error's card changes")
     XCTAssertNil(other.proceed)
-    XCTAssertFalse(ErrorPageContent.showsInMiniWindow(code: -107, engine: .chromium))
     XCTAssertEqual(ErrorPageContent.certificateDescription(host: nil, noWayPast: true),
                    "This site only allows secure connections, and its certificate isn't valid, so Dew can't open it.")
     let client = try XCTUnwrap(page(-110))
@@ -203,12 +188,9 @@ final class ErrorPageContentTests: XCTestCase {
 
   func testTheGameIsOfferedOnlyWithNoInternetAndInACardItFits() {
     XCTAssertTrue(RaccoonGame.offered(code: -106, inMiniWindow: false))
-    // A mini-window keeps Chromium's own page (and its retry) for no internet: Dew's card, and so the game, isn't there.
-    XCTAssertFalse(ErrorPageContent.showsInMiniWindow(code: -106, engine: .chromium))
-    // A WebKit page's card is there (it has no error page of its own), without the game: it opens in the main window and
-    // would take the mini-window's page back there when it's over.
-    XCTAssertTrue(ErrorPageContent.showsInMiniWindow(code: -106, engine: .webkit))
-    XCTAssertFalse(RaccoonGame.offered(code: -106, inMiniWindow: true), "a WebKit mini-window's no-internet card: no game")
+    // A mini-window's no-internet card has no game: it opens in the main window and would take the mini-window's page
+    // back there when it's over.
+    XCTAssertFalse(RaccoonGame.offered(code: -106, inMiniWindow: true), "a mini-window's no-internet card: no game")
     for code in [-105, -102, -101, -21, -7, -118, -137, -22, -200, -1234] {
       XCTAssertFalse(RaccoonGame.offered(code: code, inMiniWindow: false), "\(code)")
     }

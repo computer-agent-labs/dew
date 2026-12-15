@@ -277,7 +277,6 @@ extension UISuites {
       let pageBefore = colorfulPoints(E2ECapture.windowImage(mini))
       app.runtime.navigate(miniTab, to: try ctx.unwrap(URL(string: "chrome://managed-user-profile-notice"), "managed-user-profile-notice"))
       try await fails("in a mini-window", mb, miniTab, host: "managed-user-profile-notice")
-      ctx.expect(ErrorPageContent.showsInMiniWindow(code: code, engine: .chromium), "the mini-window draws Dew's card for it")
       await ctx.sleep(1)  // the card's spring-in
       let withCard = colorfulPoints(ctx.capture(mini, "blocked page card mini-window"))
       ctx.log("mini-window: \(pageBefore) colorful points on the page before, \(withCard) with the card")

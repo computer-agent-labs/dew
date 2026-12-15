@@ -38,10 +38,9 @@ final class MiniWindowRoot: NSView {
   private var slowPage: SlowPageOverlay?
   /// MiniWindowRootView's `ProtectedVideoBarOverlay`: WebKit routing's bar as this page's toast while the window shows it.
   private var protectedVideo: ProtectedVideoBarHost?
-  /// Dew's card (`ErrorPage`, as in a pane, `ErrorPageContent.showsInMiniWindow`) for a WebKit page's every failure
-  /// (WebKit keeps the page it had) and a Chromium page Dew can't open, over Chromium's error page and its "Your
-  /// organization doesn't allow…": above "Still waiting…" and under the trouble card. A Chromium page's other errors
-  /// keep Chromium's page, which retries by itself. A new card for each error.
+  /// Dew's card (`ErrorPage`) for every failure, as in a pane: in the page's place (its view taken out, `pageCovered`),
+  /// above "Still waiting…" and under the trouble card. It retries by itself as a pane's does (`ErrorAutoRetry`). A new
+  /// card for each error.
   private var errorPage: (error: LoadError, view: ErrorPage)?
   /// "Playing in full screen" over the engine's placeholder while its own window shows the page (WebKit's,
   /// `inEngineFullscreenWindow`): in the page's place, right over it, as in a pane.
@@ -361,7 +360,7 @@ final class MiniWindowRoot: NSView {
         view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
         if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
-        // Under a blocked page's or a certificate warning's error card when one shows, else under the trouble card.
+        // Under the error card when one shows, else under the trouble card.
         addSubview(view, positioned: .below, relativeTo: errorPage?.view ?? trouble)
         slowPage = view
       }
@@ -371,17 +370,13 @@ final class MiniWindowRoot: NSView {
     }
   }
 
-  /// The page's load error when Dew's card shows for it here (a WebKit page's, a blocked page's or a certificate
-  /// warning's, `ErrorPageContent.showsInMiniWindow`; read by `readShown` and `update`).
-  private var shownError: LoadError? {
-    guard let error = tab.liveState.loadError,
-          ErrorPageContent.showsInMiniWindow(code: error.code, engine: tab.liveState.pageEngine) else { return nil }
-    return error
-  }
+  /// The page's load error, which Dew's card shows here (read by `readShown` and `update`).
+  private var shownError: LoadError? { tab.liveState.loadError }
 
-  /// Dew's error card for a WebKit page's failure, a blocked page or a certificate warning (made here, never in a layout
-  /// pass): over "Still waiting…", under the trouble card.
+  /// Dew's error card for the page's failure (made here, never in a layout pass): over "Still waiting…", under the
+  /// trouble card, the page's view out of the window meanwhile.
   private func updateErrorPage() {
+    host.pageCovered = shownError != nil
     guard let error = shownError else {
       errorPage?.view.removeFromSuperview()
       errorPage = nil

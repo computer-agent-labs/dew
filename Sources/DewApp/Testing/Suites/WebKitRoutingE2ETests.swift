@@ -684,10 +684,19 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           await ctx.sleep(0.5)
           ctx.expectEqual(E2EViewFrames.frame("content.errorPage.openInChromium", in: mini) != nil, offersChromium,
                           "Open in Chromium on the card (\(name))")
+          // The card is in the page's place: the page's view is out of the window, and none of its color shows in the
+          // mini-window's own capture.
           let b = try ctx.unwrap(app.runtime.browser(for: tab), "browser (\(name))")
-          let shown = pageColorShows(b)
-          ctx.expect(shown.map { !$0.close(to: pageColor) } ?? false, "the card covers the page WebKit kept (\(name))",
-                     "\(shown.map(String.init(describing:)) ?? "no capture")")
+          ctx.expect(b.view.window == nil, "the page WebKit kept is out of the mini-window under the card (\(name))")
+          let image = try ctx.unwrap(E2ECapture.windowImage(mini), "the mini-window's capture (\(name))")
+          let scale = CGFloat(image.width) / mini.frame.width
+          var pagePoints = 0
+          for x in stride(from: 20, to: mini.frame.width - 20, by: 8) {
+            for y in stride(from: 60, to: mini.frame.height - 20, by: 8) {
+              if E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale)?.close(to: pageColor) == true { pagePoints += 1 }
+            }
+          }
+          ctx.expect(pagePoints == 0, "the card covers the page WebKit kept (\(name))", "\(pagePoints) points of the page's color")
           await UISuites.captureLightAndDark(ctx, app, mini, "webkit-mini-window-card-\(name)")
         }
         // After a loaded page: WebKit keeps it (the failed load never commits); the card goes over it.

@@ -7,14 +7,14 @@ import os
 ///   (`notRetried`): a certificate warning, a client certificate the server refused, an SSL protocol error (a server can
 ///   refuse a client certificate with one), a request Dew or its profile blocked, and the few Chrome leaves alone for
 ///   its own reasons. So a page whose server answers badly at first (a local server still starting, a device whose
-///   HTTPS isn't up yet) gets past by itself, as in Chrome and in a mini-window, where Chromium's own error page retries;
+///   HTTPS isn't up yet) gets past by itself, as in Chrome;
 /// - after Chrome's gaps (1 s, 5 s, 30 s, 1 min, 5 min, 10 min, 30 min), counted per failure: another error or another
 ///   address starts over. Chrome then goes on every 30 min; Dew stops after those seven (Try Again still works);
-/// - only while the page is on screen with its card (the main window, a split screen), nothing is loading in it and the
-///   Mac is online; a pause (hidden, offline, another navigation) starts the current gap over when it ends, as Chrome's;
-/// - at once when the Mac's connection comes back (`setOnline`), for every page on screen, a mini-window's too (there a
-///   Chromium page shows Chromium's own error page, which does the timed retries, as its own retry does: its gap would
-///   wait; a WebKit page has none, so Dew's card shows and retries there as in a pane, `showsInMiniWindow`);
+/// - only while the page is on screen with its card (the main window, a split screen, a mini-window), nothing is loading
+///   in it and the Mac is online; a pause (hidden, offline, another navigation) starts the current gap over when it
+///   ends, as Chrome's. The card takes the page's view out of its window (a pane's and a mini-window's alike), so
+///   Chromium's own error page under it, hidden, never retries as well;
+/// - at once when the Mac's connection comes back (`setOnline`), for every page on screen;
 /// - through `BrowserHandle.retryFailedLoad`, which keeps the error: the card, the page's pill and the top bar stay as
 ///   they are until a retry commits (the card goes then) or fails again. No spinner, no flashing card.
 @MainActor
@@ -65,26 +65,16 @@ public final class ErrorAutoRetry {
     public var busy: Bool
     /// On screen (`TabRuntime.visibleTabIDs`: the main window, a split screen, a mini-window).
     public var visible: Bool
-    /// In a mini-window, where a Chromium page shows Chromium's own error page, which retries on its own timer.
-    public var inMiniWindow: Bool
-    /// Its engine: a WebKit page has no error page of its own, so Dew's card shows in a mini-window too and retries there.
-    public var engine: PageEngine
     /// The engine's count of failed loads (`BrowserState.loadFailureCount`): one more than when a try went out means it
     /// failed, even when its loading was never seen (the engine coalesces its notifications).
     public var failures: Int
 
-    public init(error: LoadError?, busy: Bool, visible: Bool, inMiniWindow: Bool, engine: PageEngine = .chromium,
-                failures: Int = 0) {
+    public init(error: LoadError?, busy: Bool, visible: Bool, failures: Int = 0) {
       self.error = error
       self.busy = busy
       self.visible = visible
-      self.inMiniWindow = inMiniWindow
-      self.engine = engine
       self.failures = failures
     }
-
-    /// Chromium's own error page shows and does the timed retries (a Chromium page in a mini-window): Dew's card doesn't.
-    var enginePageRetries: Bool { inMiniWindow && engine == .chromium }
   }
 
   @MainActor private struct Entry {
@@ -166,7 +156,7 @@ public final class ErrorAutoRetry {
       endTry(id)  // the try failed (its loading seen, or only its failure)
     }
     guard let entry = entries[id], !entry.trying else { return }
-    let canTry = page.visible && !page.enginePageRetries && online && entry.tries < Self.delays.count
+    let canTry = page.visible && online && entry.tries < Self.delays.count
     if canTry, entry.timer == nil {
       entries[id]?.timer = scheduler.schedule(after: Self.delays[entry.tries]) { [weak self] in self?.timerFired(id) }
     } else if !canTry, entry.timer != nil {
@@ -213,7 +203,7 @@ public final class ErrorAutoRetry {
   @discardableResult
   public func retryNow(_ id: UUID) -> Bool {
     guard let page = page(id), let error = page.error, entries[id]?.matches(error) == true, !page.busy, page.visible,
-          !page.enginePageRetries, online, entries[id]?.trying == false else { return false }
+          online, entries[id]?.trying == false else { return false }
     entries[id]?.timer?.cancel()
     entries[id]?.timer = nil
     log.info("server back: retrying a page now (error \(error.code, privacy: .public))")
@@ -227,7 +217,7 @@ public final class ErrorAutoRetry {
     guard entries[id] != nil else { return }
     entries[id]?.timer = nil
     guard let page = page(id), let error = page.error, entries[id]?.matches(error) == true, !page.busy, page.visible,
-          !page.enginePageRetries, online else {
+          online else {
       refresh(id)
       return
     }

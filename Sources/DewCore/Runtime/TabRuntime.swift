@@ -1709,8 +1709,7 @@ public final class TabRuntime {
     guard let browser = browsers[tab.id], !tab.liveState.pendingDeletion else { return nil }
     let state = state ?? browser.state
     return ErrorAutoRetry.Page(error: tab.liveState.loadState.error, busy: state.isLoading || state.navigationPendingSince != nil,
-                               visible: shownForRetry(tab).map(isOnScreen) ?? false, inMiniWindow: tab.liveState.miniWindowID != nil,
-                               engine: browser.pageEngine, failures: state.loadFailureCount)
+                               visible: shownForRetry(tab).map(isOnScreen) ?? false, failures: state.loadFailureCount)
   }
 
   /// The page that shows `tab`, for the error card's retries: itself, or Find the Raccoon's page while the game `tab`

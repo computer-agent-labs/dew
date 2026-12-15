@@ -104,6 +104,9 @@ final class BrowserHost: NSView {
   var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   /// Behind a Peek: the page cut back by this on every side.
   var cutBack: CGFloat = 0 { didSet { if cutBack != oldValue { needsLayout = true } } }
+  /// Dew's error card is in the page's place: the page's view is taken out of the window, as a pane's is under its card
+  /// (`PageAttach.release`), so the engine sees it hidden (Chromium's own error page under it doesn't retry as well).
+  var pageCovered = false { didSet { if pageCovered != oldValue { needsLayout = true } } }
   /// Whether a browser view is currently attached inside this host's container.
   var hasAttachedPage: Bool { container.hasShownView }
   /// Told when `hasAttachedPage` flips (deferred attach after order-in, browser creation, or detach).
@@ -177,7 +180,7 @@ final class BrowserHost: NSView {
     container.layer?.cornerRadius = cornerRadius
     container.cutBack(by: cutBack, cornerRadius: cornerRadius)
     guard !waitsForOrderIn else { return }
-    attach.update(tab, runtime: app.runtime, owned: shown.showsPage, frame: frame)
+    attach.update(tab, runtime: app.runtime, owned: shown.showsPage && !pageCovered, frame: frame)
   }
 
   override func removeFromSuperview() {

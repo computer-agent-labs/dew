@@ -25,8 +25,8 @@ public enum RaccoonGame {
   public static let minCardSize = CGSize(width: 240, height: 200)
 
   /// The card offers the game: only when the Mac has no internet (Chromium's ERR_INTERNET_DISCONNECTED), as other errors
-  /// have a page to fix or a server to wait for; and not in a mini-window (a WebKit page's card shows there), whose page
-  /// the game, opened in the main window, would take back there when it's over.
+  /// have a page to fix or a server to wait for; and not in a mini-window, whose page the game, opened in the main window,
+  /// would take back there when it's over.
   public static func offered(code: Int, inMiniWindow: Bool) -> Bool {
     code == ErrorPageContent.NetError.internetDisconnected && !inMiniWindow
   }

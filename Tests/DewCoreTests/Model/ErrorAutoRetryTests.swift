@@ -26,8 +26,8 @@ final class ErrorAutoRetryTests: XCTestCase {
     })
   }
 
-  private func failed(_ error: LoadError? = nil, visible: Bool = true, miniWindow: Bool = false, engine: PageEngine = .chromium) {
-    pages[id] = ErrorAutoRetry.Page(error: error ?? refused, busy: false, visible: visible, inMiniWindow: miniWindow, engine: engine)
+  private func failed(_ error: LoadError? = nil, visible: Bool = true) {
+    pages[id] = ErrorAutoRetry.Page(error: error ?? refused, busy: false, visible: visible)
     retry.refresh(id)
   }
 
@@ -148,21 +148,6 @@ final class ErrorAutoRetryTests: XCTestCase {
     XCTAssertEqual(tries.count, 2)
   }
 
-  func testAMiniWindowIsLeftToChromiumsOwnRetry() {
-    failed(miniWindow: true)
-    advance(3600)
-    XCTAssertTrue(tries.isEmpty, "Chromium's own error page retries there on its timer")
-    // A WebKit page has no error page of its own: Dew's card shows in the mini-window and retries as in a pane.
-    failed(miniWindow: true, engine: .webkit)
-    advance(1)
-    XCTAssertEqual(tries, [id], "a WebKit page in a mini-window: Dew's card's 1 s try")
-    tryFails()
-    advance(4.9)
-    XCTAssertEqual(tries.count, 1, "then Chrome's 5 s gap")
-    advance(0.1)
-    XCTAssertEqual(tries.count, 2)
-  }
-
   func testNeverAPostNorAnErrorARetryCantFix() {
     failed(LoadError(code: -102, description: "", failedURL: URL(string: "https://a.test/form"), isPost: true))
     advance(3600)
@@ -188,7 +173,7 @@ final class ErrorAutoRetryTests: XCTestCase {
   func testACommitEndsIt() {
     failed()
     advance(1)
-    pages[id] = ErrorAutoRetry.Page(error: nil, busy: true, visible: true, inMiniWindow: false)   // committed
+    pages[id] = ErrorAutoRetry.Page(error: nil, busy: true, visible: true)   // committed
     retry.refresh(id)
     XCTAssertFalse(retry.tracks(id))
     advance(3600)
@@ -204,23 +189,21 @@ final class ErrorAutoRetryTests: XCTestCase {
   }
 
   func testOfflinePausesAndTheConnectionComingBackTriesAtOnce() {
-    let hidden = UUID(), mini = UUID()
+    let hidden = UUID()
     failed()
-    pages[hidden] = ErrorAutoRetry.Page(error: refused, busy: false, visible: false, inMiniWindow: false)
-    pages[mini] = ErrorAutoRetry.Page(error: refused, busy: false, visible: true, inMiniWindow: true)
+    pages[hidden] = ErrorAutoRetry.Page(error: refused, busy: false, visible: false)
     retry.refresh(hidden)
-    retry.refresh(mini)
     retry.setOnline(false)
     advance(3600)
     XCTAssertTrue(tries.isEmpty, "offline: no timed tries")
     retry.setOnline(true)
-    XCTAssertEqual(Set(tries), [id, mini], "at once for the pages on screen, a mini-window's too; not a hidden one")
+    XCTAssertEqual(tries, [id], "at once for the page on screen; not a hidden one")
     XCTAssertEqual(retry.tries(for: id), 0, "not counted against the seven")
     tryFails()
     advance(1)
     XCTAssertEqual(tries.filter { $0 == id }.count, 2, "then the gaps go on")
     retry.setOnline(true)
-    XCTAssertEqual(tries.count, 3, "online again without going offline: nothing")
+    XCTAssertEqual(tries.count, 2, "online again without going offline: nothing")
   }
 
   /// A local page's server answers again (`ErrorPageView`'s port check): the try goes now, through the same retries, so the
@@ -236,7 +219,7 @@ final class ErrorAutoRetryTests: XCTestCase {
     XCTAssertEqual(tries.count, 2, "at once, not after the gap")
     XCTAssertFalse(retry.isScheduled(id), "the gap's timer is gone")
     let hidden = UUID()
-    pages[hidden] = ErrorAutoRetry.Page(error: refused, busy: false, visible: false, inMiniWindow: false)
+    pages[hidden] = ErrorAutoRetry.Page(error: refused, busy: false, visible: false)
     retry.refresh(hidden)
     XCTAssertFalse(retry.retryNow(hidden), "not for a page off screen")
   }
@@ -320,6 +303,22 @@ final class ErrorAutoRetryRuntimeTests: XCTestCase {
     runtime.errorRetry.refreshAll()   // the window came back (the app re-checks on these notifications)
     scheduler.advance(by: .seconds(1))
     XCTAssertEqual(mock.retryCount, 1)
+  }
+
+  /// A page in a mini-window shows Dew's card there and retries as a pane's does, on both engines: the card takes its
+  /// view out of the window, so Chromium's own error page under it doesn't retry as well.
+  func testAMiniWindowsPageRetriesAsAPanesDoes() throws {
+    let tab = try failingTab()
+    tab.liveState.miniWindowID = UUID()
+    let mock = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    XCTAssertEqual(mock.pageEngine, .chromium)
+    scheduler.advance(by: .seconds(1))
+    XCTAssertEqual(mock.retryCount, 1, "Chrome's 1 s try")
+    scheduler.advance(by: .seconds(4.9))
+    XCTAssertEqual(mock.retryCount, 1)
+    scheduler.advance(by: .seconds(0.1))
+    XCTAssertEqual(mock.retryCount, 2, "then its 5 s gap")
+    XCTAssertEqual(tab.liveState.loadState.error?.code, -102, "the card stays through the tries")
   }
 
   func testAHiddenPageWaitsUntilShown() throws {
