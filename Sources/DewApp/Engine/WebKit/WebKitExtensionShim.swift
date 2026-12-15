@@ -9,6 +9,11 @@ import Foundation
 /// itself with a token (`frame`), which Dew maps to the frame and document ids Chromium's copy sees.
 ///
 /// What Dew sends the page comes in through `__dewBridge.dispatch` (`connect`, `message`, `disconnect`, `storage`).
+///
+/// The same file runs in the extension's own pages that a page frames (an inline menu at `chrome-extension://<id>/`):
+/// the clone loads it first in each web-accessible page (`WebKitExtensionClone.withFrameShim`). There it reaches Dew by
+/// the page-world handler (`WebKitExtensionBridge.frameHandlerName`), which answers into the frame (a `reply`), and only
+/// messaging, storage and `tabs.getCurrent` are Dew's: the rest of `chrome` stays WebKit's, without native messaging.
 enum WebKitExtensionShim {
   static let fileName = "dew-extension-bridge.js"
 
@@ -48,10 +53,32 @@ enum WebKitExtensionShim {
   const given = typeof __dewNamespace === 'string' ? JSON.parse(__dewNamespace) : null;
   const real = globalThis.chrome || globalThis.browser || (given && standInNamespace(given));
   if (!real || !real.runtime) return;
-  // Dew's handler, looked up at each call: WebKit runs an extension's content scripts only where Dew serves it, but can
-  // start them a moment before Dew's handler is there (a page the extension opens as it installs). Calls wait for it,
-  // up to 5 s, in order; never WebKit's own runtime, which has no tabs.
-  const handlerNow = () => globalThis.webkit && globalThis.webkit.messageHandlers && globalThis.webkit.messageHandlers.dewExtension;
+  // The extension's own page in a frame (content scripts never run at its address). One at the top of a WebKit page is
+  // Chromium's (Dew opens it there), so this does nothing for it.
+  const ownFrame = location.protocol === 'chrome-extension:';
+  if (ownFrame && window === window.top) return;
+  // An extension frame's handler: each call names itself, and its answer comes back as a `reply` (the handler has no
+  // reply of its own). Kept once found: the extension's own scripts run after, whatever they do to `webkit`.
+  const replies = new Map();
+  let calls = 0;
+  let frameReplying = null;
+  const frameHandlerNow = () => {
+    if (frameReplying) return frameReplying;
+    const found = globalThis.webkit && globalThis.webkit.messageHandlers && globalThis.webkit.messageHandlers.dewExtensionFrame;
+    if (!found) return null;
+    frameReplying = { postMessage: (message) => new Promise((resolve, reject) => {
+      const id = String(++calls);
+      replies.set(id, { resolve, reject });
+      found.postMessage(Object.assign({}, message, { call: id }));
+    }) };
+    return frameReplying;
+  };
+  if (ownFrame) frameHandlerNow();
+  // Dew's handler, looked up at each call: WebKit runs an extension's content scripts and frames only where Dew serves
+  // it, but can start them a moment before Dew's handler is there (a page the extension opens as it installs, a frame in
+  // a page's first moments). Calls wait for it, up to 5 s, in order; never WebKit's own runtime, which has no tabs.
+  const handlerNow = () => ownFrame ? frameHandlerNow()
+    : globalThis.webkit && globalThis.webkit.messageHandlers && globalThis.webkit.messageHandlers.dewExtension;
   // A held call's promise is the reply's (Dew's handler answers each call), settled once the call goes.
   const waiting = [];
   let waitingSince = 0;
@@ -193,6 +220,12 @@ enum WebKitExtensionShim {
     received,
     dispatch(json) {
       const d = JSON.parse(json);
+      if (d.kind === 'reply') {
+        const waiting = replies.get(d.call);
+        replies.delete(d.call);
+        if (waiting) { if (d.error !== null && d.error !== undefined) waiting.reject(new Error(d.error)); else waiting.resolve(d.value); }
+        return {};
+      }
       received[d.kind] = (received[d.kind] || 0) + 1;
       if (d.kind === 'connect') {
         const sender = d.sender || {};
@@ -258,8 +291,30 @@ enum WebKitExtensionShim {
     oneTime.clear();
     answering.clear();
   }, true);
-  globalThis.chrome = shim;
-  globalThis.browser = shim;
+  if (ownFrame) {
+    // WebKit's for everything else, read through (its functions bound to it); native messaging is the relay's alone.
+    const bound = (object) => new Proxy(object, {
+      get: (target, key) => { const value = target[key]; return typeof value === 'function' ? value.bind(target) : value; },
+    });
+    const through = (base, own, nested = false) => new Proxy(own, {
+      get: (target, key) => {
+        if (key in target) return target[key];
+        const value = base ? base[key] : undefined;
+        if (value && typeof value === 'object' && !nested) return bound(value);
+        return typeof value === 'function' ? value.bind(base) : value;
+      },
+      has: (target, key) => key in target || (!!base && key in base),
+    });
+    runtime.connectNative = undefined;
+    runtime.sendNativeMessage = undefined;
+    const tabs = { getCurrent: (callback) => settle(call('currentTab', {}).then(decode), callback) };
+    const own = through(real, { runtime: through(real.runtime, runtime, true), storage: bound(storage), tabs: through(real.tabs, tabs, true) });
+    globalThis.chrome = own;
+    globalThis.browser = own;
+  } else {
+    globalThis.chrome = shim;
+    globalThis.browser = shim;
+  }
   // Dew learns this document's frame (and its world's existence) as it starts; a subframe's document also as it loads and
   // goes (its extension's webNavigation sees it).
   call('hello', {});

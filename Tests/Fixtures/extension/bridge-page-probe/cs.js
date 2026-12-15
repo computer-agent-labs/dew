@@ -94,7 +94,8 @@ window.addEventListener('message', async (event) => {
       const port = chrome.runtime.connect({ name: 'echo' });
       port.onMessage.addListener((m) => { out('bppPort', m); port.disconnect(); });
       port.postMessage({ hi: d.v });
-    } else if (['activeTabs', 'bgSet', 'push', 'pushAll', 'connectAll', 'exec', 'execAll', 'css', 'capture', 'tabs', 'lastFrame', 'badge', 'tabCall', 'navEvents', 'clearNav', 'frameCounts', 'bigSet', 'areaSet', 'burst', 'ticks', 'flood'].includes(d.bpp)) {
+    } else if (['activeTabs', 'navState', 'whoami', 'whoconnect', 'bgSet', 'push', 'pushAll', 'connectAll', 'exec', 'execAll', 'css', 'capture', 'tabs', 'lastFrame', 'badge', 'tabCall', 'navEvents', 'clearNav', 'frameCounts', 'bigSet', 'areaSet', 'burst', 'ticks', 'flood'].includes(d.bpp)) {
+      if (d.bpp === 'whoami' || d.bpp === 'whoconnect') listenWho();
       if (d.bpp === 'tabCall') document.documentElement.dataset.bppSent = String(Number(document.documentElement.dataset.bppSent || 0) + 1);
       out('bpp_' + d.bpp, await send({ [d.bpp]: d.v === undefined ? true : d.v }));
     }
@@ -102,6 +103,15 @@ window.addEventListener('message', async (event) => {
     out('bppError', d.bpp + ': ' + e);
   }
 });
+// The top document's content script answers who it is, to a tab message or a port (the extension's own frame answers
+// otherwise: it must never hear them). Set up only by the test that asks (`whoami`, `whoconnect`).
+let whoListening = false;
+const listenWho = () => {
+  if (whoListening) return;
+  whoListening = true;
+  chrome.runtime.onMessage.addListener((m, sender, reply) => { if (m && m.whoami) { reply('content script'); } return false; });
+  chrome.runtime.onConnect.addListener((port) => { if (port.name === 'who') port.postMessage('content script'); });
+};
 // A frame's own message that failed (it tells its top document, which keeps it for the test).
 window.addEventListener('message', (event) => {
   if (window === window.top && event.data && event.data.bppFrameError) out('bppFrameError', event.data.bppFrameError);

@@ -32,5 +32,16 @@
   "action": {
     "default_popup": "popup.html",
     "default_title": "Bridge probe"
-  }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "frame.html",
+        "frame.js"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
 }

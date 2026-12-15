@@ -338,6 +338,287 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
       }
 
+      s.test("an extension's own frame on a WebKit page (a web-accessible page, as an inline menu) is the extension's Chromium copy's frame: messages with its own address as the sender, storage an extension page's, a port, its tab, no native messaging; the page and another site's frame claiming to be it get nothing",
+             timeout: 180, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let extensions = ctx.engine.extensions
+        let original = try ctx.checkoutFile("Tests/Fixtures/extension/bridge-page-probe")
+        let id = try await extensions.loadUnpacked(at: original)
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "own-frame"])
+        ctx.expectEqual(page.pageEngine, .webkit, "a listed page: WebKit")
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        try await ctx.waitUntil("the probe in WebKit", timeout: 15) { host.statuses.first { $0.id == id }?.loaded == true }
+        let webkit = try ctx.unwrap(page as? WebKitBrowserHandle, "the WebKit page")
+
+        // The clone's web-accessible page has Dew's shim first, in a file of its own: Chromium's is as it was.
+        let clone = try ctx.unwrap(host.cloneFolder(of: id), "the WebKit copy's folder")
+        ctx.expectEqual(WebKitExtensionClone.framePages(in: clone), .init(given: 1, blocked: []), "its one web-accessible page has the shim")
+        let cloned = (try? String(contentsOf: clone.appending(path: "frame.html"), encoding: .utf8)) ?? ""
+        let theirs = (try? String(contentsOf: original.appending(path: "frame.html"), encoding: .utf8)) ?? ""
+        ctx.expect(cloned.contains("<script src=\"/\(WebKitExtensionShim.fileName)\"></script>"), "the copy's page loads the shim", cloned)
+        ctx.expect(!theirs.contains(WebKitExtensionShim.fileName), "the extension's own file is untouched (not written through the hard link)")
+
+        let other = try ctx.unwrap(ctx.fixtures?.url("/extension-matrix/light.html", ["n": "own-frame-sub"], alt: true), "the fixtures' other origin")
+        // Another site's frame on the page claims the extension's id on the page-world handler, then says it did.
+        let claims = """
+          [{ op: 'hello' }, { op: 'storage', area: 'local', method: 'set', args: JSON.stringify({ k: 'from-web' }) }, { op: 'send', data: '{"ping":11}' }]
+            .map((c, i) => webkit.messageHandlers.\(WebKitExtensionBridge.frameHandlerName).postMessage(Object.assign({ frame: 'web' + i, call: String(i), url: 'chrome-extension://\(id)/frame.html', origin: 'chrome-extension://\(id)' }, c)))
+          """
+        webkit.webView.configuration.userContentController.addUserScript(WKUserScript(source: """
+          if (location.protocol.startsWith('http') && window !== top) top.postMessage({ bppDiag: location.href }, '*');
+          if (location.protocol.startsWith('http') && window !== top && location.port === '\(other.port.map(String.init) ?? "")') {
+            parent.postMessage({ bppWebSubLoaded: location.origin }, '*');
+            // Settled or not within 2 s: either way nothing came back.
+            try { Promise.race([Promise.all(\(claims)).then((answers) => answers.map((a) => a === undefined || a === null ? 'nothing' : typeof a).join(' '), () => 'a refusal'),
+                          new Promise((r) => setTimeout(() => r('nothing settled'), 2000))])
+              .then((got) => parent.postMessage({ bppWebSub: location.origin + ' posted, got ' + got }, '*'));
+            } catch (e) { parent.postMessage({ bppWebSub: location.origin + ' threw ' + e }, '*'); }
+          }
+          """, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: .page))
+        page.reload(ignoringCache: false)
+        try await ctx.waitForJS(page, "document.readyState === 'complete' && document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 15)
+        let refusedBefore = WebKitExtensionBridge.shared.framesRefused
+        // The page itself claims the id: nothing comes back (WebKit's own empty answer, as for every call on that handler).
+        let topGot = try await webkit.webView.callAsyncJavaScript("return await Promise.all(\(claims)).then((answers) => answers.map((a) => a === undefined || a === null ? 'nothing' : typeof a).join(' '), () => 'a refusal')",
+                                                                 arguments: [:], in: nil, contentWorld: .page) as? String
+        // WebKit's own empty answer: undefined on macOS 26 and 27, null on 15; either is nothing.
+        ctx.expectEqual(topGot, "nothing nothing nothing", "the page's calls get nothing back")
+        // The listener and the two frames, set up again if the page's document is replaced meanwhile (Dew can load it again
+        // as the extension comes).
+        var setups = 0
+        @MainActor func setUpPage() async {
+          guard (try? await ctx.js(page, "window.__bppSetUp === true"))?.truthy != true else { return }
+          setups += 1
+          _ = try? await ctx.js(page, """
+            (window.__bppSetUp = true, window.addEventListener('message', (e) => {
+               if (e.data && e.data.bppOwnFrame) document.documentElement.dataset.bppOwnFrame = JSON.stringify(e.data.bppOwnFrame);
+               if (e.data && e.data.bppWebSub) document.documentElement.dataset.bppWebSub = e.data.bppWebSub;
+               if (e.data && e.data.bppWebSubLoaded) document.documentElement.dataset.bppWebSubLoaded = e.data.bppWebSubLoaded;
+               if (e.data && e.data.bppDiag) document.documentElement.dataset.bppDiag = (document.documentElement.dataset.bppDiag || '') + ' ' + e.data.bppDiag;
+             }), (() => { for (const src of ['\(other.absoluteString)', 'chrome-extension://\(id)/frame.html']) {
+               const f = document.createElement('iframe'); f.src = src; document.body.appendChild(f); } })(), true)
+            """)
+        }
+        await setUpPage()
+        let loaded = await WebKitExtensionMatrixE2ESuites.poll(30) {
+          await setUpPage()
+          return ((try? await ctx.js(page, "document.documentElement.dataset.bppWebSub || ''"))?.string ?? "").isEmpty == false
+        }
+        let frames = (try? await ctx.js(page, "JSON.stringify([...document.querySelectorAll('iframe')].map((f) => f.src))"))?.string ?? "-"
+        let diag = (try? await ctx.js(page, "document.documentElement.dataset.bppDiag || ''"))?.string ?? "-"
+        ctx.log("set up \(setups) times; the other site's frame reported \(loaded); the page's frames \(frames); subframes whose script ran: \(diag)")
+        let sub = try await ctx.waitForJS(page, "document.documentElement.dataset.bppWebSub || ''", timeout: 15).string ?? ""
+        ctx.log("the other site's frame: \(sub)")
+        ctx.expect(sub.hasSuffix("posted, got nothing nothing nothing") || sub.hasSuffix("posted, got nothing settled"),
+                   "the other site's frame loaded, claimed the id and got nothing back", sub)
+        let raw = try await ctx.waitForJS(page, "document.documentElement.dataset.bppOwnFrame || ''", timeout: 30).string ?? ""
+        let own = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))).map { JSONValue(any: $0) } ?? .null
+        ctx.log("own frame: \(own.brief())")
+        let refused = WebKitExtensionBridge.shared.framesRefused - refusedBefore
+        ctx.expect(refused >= 6 && refused % 3 == 0, "the page's and the other site's calls refused, three each time (\(refused))")
+
+        // The extension's frame: Chromium's worker answers, with the frame's own address as the sender's, on the page's tab.
+        ctx.expectEqual(own["shim"].string, "object", "Dew's shim ran first in the extension's page")
+        ctx.expectEqual(own["connectNative"].string, "undefined", "no connectNative in the extension's frame")
+        ctx.expectEqual(own["sendNativeMessage"].string, "undefined", "no sendNativeMessage in the extension's frame")
+        ctx.expect(own["ping"]["ok"].truthy, "Chromium's worker answered the frame", own["ping"].brief())
+        ctx.expectEqual(own["sender"]["url"].string, "chrome-extension://\(id)/frame.html", "with the frame's own address as the sender's")
+        ctx.expect((own["sender"]["frameId"].double ?? 0) > 0, "a subframe", own["sender"].brief())
+        let address = try ctx.unwrap(webkit.webView.url?.absoluteString, "the page's address")
+        ctx.expectEqual(own["sender"]["tabUrl"].string, address, "on the stand-in at the page's address")
+        ctx.expectEqual(own["session"].string, "frame", "the session area, which a content script can't reach unasked: an extension page's storage")
+        ctx.expectEqual(own["port"]["echo"]["hi"].string, "frame", "a port to the worker and back")
+        // A claimed storage write now, after the frame's: it never reaches Chromium's storage.
+        _ = try await webkit.webView.callAsyncJavaScript("return (\(claims)).length", arguments: [:], in: nil, contentWorld: .page)
+        let read = try await Self.ask(ctx, page, "ping", "12", key: "bppPong")
+        ctx.expectEqual(read["k"].string, "from-frame", "Chromium's worker reads what the frame wrote, and the claimed write never got there")
+        ctx.expect(own["tab"].double != nil && own["tab"].double == read["tabId"].double, "tabs.getCurrent is the page's tab", "\(own["tab"].brief()) vs \(read["tabId"].brief())")
+        // A port the extension's frame opens has the page's tab, its own frame and address as its sender (as in Chrome).
+        ctx.expect(own["portSender"]["tabId"].double != nil && own["portSender"]["tabId"].double == read["tabId"].double,
+                   "a port from the extension's frame has the page's tab as its sender's", own["portSender"].brief())
+        ctx.expect((own["portSender"]["frameId"].double ?? 0) > 0, "and its own frame", own["portSender"].brief())
+        ctx.expectEqual(own["portSender"]["url"].string, "chrome-extension://\(id)/frame.html", "and its own address")
+        // The worker's tab messages with no frame id reach the content script only, never the extension's own frame on
+        // the page (as in Chrome), and the content script's answer is the one the worker gets.
+        let whoami = try await Self.ask(ctx, page, "whoami", key: "bpp_whoami")
+        ctx.expect(whoami["answer"].string == "content script", "tabs.sendMessage with no frame id is answered by the content script", whoami.brief())
+        let whoconnect = try await Self.ask(ctx, page, "whoconnect", key: "bpp_whoconnect")
+        ctx.expect(whoconnect["heard"].array?.compactMap(\.string) == ["content script"], "tabs.connect reaches the content script only", whoconnect.brief())
+      }
+
+      s.test("an extension's frame whose page puts a document of its own there (about:blank, a blob:) gets nothing more: what the worker posts on the frame's port never reaches the page, and the channel closes",
+             timeout: 120, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let extensions = ctx.engine.extensions
+        let id = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-page-probe"))
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "frame-taken"])
+        ctx.expectEqual(page.pageEngine, .webkit, "a listed page: WebKit")
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        try await ctx.waitUntil("the probe in WebKit", timeout: 15) { host.statuses.first { $0.id == id }?.loaded == true }
+        _ = try await ctx.js(page, "(window.__bppOld = true, true)")
+        page.reload(ignoringCache: false)
+        try await ctx.waitForJS(page, "!window.__bppOld && document.readyState === 'complete' && document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 15)
+        // Anything handed to a `__dewBridge` the page defines, or posted to it from the frame, is kept here.
+        _ = try await ctx.js(page, """
+          (window.__leaks = [], window.__ready = [], addEventListener('message', (e) => {
+            if (e.data && e.data.bppLeak) window.__leaks.push(String(e.data.bppLeak).slice(0, 80));
+            if (e.data && e.data.bppNavReady) window.__ready.push(e.data.bppNavReady);
+          }), true)
+          """)
+        var closedBefore = 0
+        for kind in ["about:blank", "blob:"] {
+          // The extension's frame, its port open and the worker posting on it.
+          _ = try await ctx.js(page, """
+            (() => { const f = document.createElement('iframe'); f.id = 'taken-\(kind.prefix(5))'; f.src = 'chrome-extension://\(id)/frame.html';
+              f.addEventListener('load', () => f.contentWindow.postMessage({ bppNavPort: '\(kind)' }, '*'), { once: true });
+              document.body.appendChild(f); return true; })()
+            """)
+          try await ctx.waitForJS(page, "window.__ready.includes('\(kind)')", timeout: 15)
+          // The page's own document in that frame, with a `__dewBridge` of its own that keeps whatever it's handed.
+          let catcher = "window.__dewBridge = { frame: 'any', dispatch: (json) => { parent.postMessage({ bppLeak: json }, '*'); return {}; } };"
+          if kind == "about:blank" {
+            _ = try await ctx.js(page, """
+              (() => { const f = document.getElementById('taken-about'); f.addEventListener('load', () => { f.contentWindow.eval(\(Self.jsonLiteral(catcher))); }, { once: true });
+                f.src = 'about:blank'; return true; })()
+              """)
+          } else {
+            _ = try await ctx.js(page, """
+              (() => { const f = document.getElementById('taken-blob:'); const html = '<!doctype html><script>' + \(Self.jsonLiteral(catcher)) + '<' + '/script>';
+                f.src = URL.createObjectURL(new Blob([html], { type: 'text/html' })); return true; })()
+              """)
+          }
+          await ctx.sleep(3)
+          let leaks = (try await ctx.js(page, "window.__leaks.length")).double ?? -1
+          ctx.expectEqual(leaks, 0, "\(kind): nothing the worker posts after the page took the frame reaches the page")
+          let state = try await Self.ask(ctx, page, "navState", key: "bpp_navState")
+          let ports = state.array ?? []
+          ctx.log("FRAME-TAKEN|\(kind)|ports \(ports.map { "\($0["ticks"].double.map { Int($0) } ?? -1) ticks, closed \($0["closed"].bool == true)" })")
+          ctx.expect((ports.last?["ticks"].double ?? 0) >= 1, "\(kind): the worker had posted on the frame's port", state.brief())
+          ctx.expectEqual(ports.filter { $0["closed"].bool == true }.count, closedBefore + 1, "\(kind): the frame's channel closed when its document went")
+          closedBefore += 1
+        }
+      }
+
+      s.test("an extension's own frame on a WebKit page makes nested frames of its own pages, sandboxed (allow-scripts only) or not, web-accessible (Dew's shim first) or not: each loads, fires load and runs (measured)",
+             timeout: 180, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appending(path: "e2e-nested-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        ctx.onCleanup { try? fm.removeItem(at: folder) }
+        try JSONSerialization.data(withJSONObject: ["manifest_version": 3, "name": "Dew nested frames probe", "version": "1.0",
+                                                    "background": ["service_worker": "bg.js"],
+                                                    "content_scripts": [["matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_end"]],
+                                                    "web_accessible_resources": [["resources": ["container.html", "container.js", "inner.html", "inner.js", "overlay/list.html", "overlay/list.js", "overlay/list.css"], "matches": ["<all_urls>"]]]] as [String: Any])
+          .write(to: folder.appending(path: "manifest.json"))
+        let files: [String: String] = [
+          "bg.js": "chrome.runtime.onInstalled.addListener(() => {});",
+          "container.html": "<!doctype html><meta charset=utf-8><body><script src=container.js></script></body>",
+          "container.js": """
+            // Which outer frame this container is (a plain one, or one shaped as Bitwarden's in the page), for each word.
+            const outer = new URLSearchParams(location.search).get('outer') || 'plain';
+            const say = (m) => parent.postMessage(Object.assign({ nestedProbe: true }, m, { which: outer + ' / ' + (m.which || '-') }), '*');
+            // Bitwarden's inline-menu container's nested frame, one difference at a time: its attributes, its styles,
+            // and its page's shape (a page in a folder of its own with a deferred script and a style sheet).
+            const bitwardenAttributes = { sandbox: 'allow-scripts', credentialless: '', allowtransparency: 'true', tabindex: '-1' };
+            const bitwardenStyles = { all: 'initial', position: 'fixed', top: '0', left: '0', width: '100%', height: '100%', display: 'block',
+              'z-index': '2147483647', 'line-height': '0', overflow: 'hidden', visibility: 'visible', 'clip-path': 'none',
+              'pointer-events': 'auto', margin: '0', padding: '0', 'color-scheme': 'auto' };
+            const variants = [
+              ['sandboxed web-accessible', 'inner.html', { sandbox: 'allow-scripts' }, false],
+              ['plain web-accessible', 'inner.html', {}, false],
+              ['sandboxed private', 'private.html', { sandbox: 'allow-scripts' }, false],
+              ['sandboxed credentialless', 'inner.html', { sandbox: 'allow-scripts', credentialless: '' }, false],
+              ['bitwarden attributes', 'inner.html', bitwardenAttributes, false],
+              ['bitwarden attributes and styles', 'inner.html', bitwardenAttributes, true],
+              ['bitwarden page shape', 'overlay/list.html', { sandbox: 'allow-scripts' }, false],
+              ['bitwarden all', 'overlay/list.html', bitwardenAttributes, true],
+            ];
+            // When the nested frames are made: as the container loads (`now`), after its load on a timer (`later`), or on its
+            // parent's message after its load (`message`, as Bitwarden's container does on its init).
+            const when = new URLSearchParams(location.search).get('when') || 'now';
+            const make = () => { for (const [which, page, attributes, styled] of variants) {
+              const f = document.createElement('iframe');
+              if (styled) for (const [k, v] of Object.entries(bitwardenStyles)) f.style.setProperty(k, v, 'important');
+              f.setAttribute('src', chrome.runtime.getURL(page) + '?which=' + encodeURIComponent(which));
+              for (const [k, v] of Object.entries(attributes)) f.setAttribute(k, v);
+              f.addEventListener('load', () => say({ which, event: 'load' }));
+              document.body.appendChild(f);
+            } };
+            if (when === 'now') make();
+            else if (when === 'later') addEventListener('load', () => setTimeout(make, 500));
+            else addEventListener('message', (e) => { if (e.source === parent && e.data && e.data.makeNested) make(); });
+            addEventListener('message', (e) => { if (e.data && e.data.innerRan) say({ which: e.data.which, event: 'ran', shim: e.data.shim }); });
+            say({ event: 'container ran' });
+            """,
+          "inner.html": "<!doctype html><meta charset=utf-8><script src=inner.js></script>",
+          "private.html": "<!doctype html><meta charset=utf-8><script src=inner.js></script>",
+          "inner.js": "parent.postMessage({ innerRan: true, which: new URLSearchParams(location.search).get('which'), shim: typeof globalThis.__dewBridge }, '*');",
+          "overlay/list.html": "<!doctype html><html><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"color-scheme\" content=\"normal\"/><title>list</title><script defer=\"defer\" src=\"../overlay/list.js\"></script><link href=\"../overlay/list.css\" rel=\"stylesheet\"></head><body></body></html>",
+          "overlay/list.js": "parent.postMessage({ innerRan: true, which: new URLSearchParams(location.search).get('which'), shim: typeof globalThis.__dewBridge }, '*');",
+          "overlay/list.css": "body { margin: 0; }",
+          "cs.js": """
+            if (window === top) {
+              window.addEventListener('message', (e) => { if (e.data && e.data.nestedProbe) { const l = JSON.parse(document.documentElement.dataset.nested || '[]'); l.push(e.data.which + ' ' + e.data.event + (e.data.shim ? ' shim ' + e.data.shim : '')); document.documentElement.dataset.nested = JSON.stringify(l); } });
+              const f = document.createElement('iframe'); f.src = chrome.runtime.getURL('container.html'); document.body.appendChild(f);
+              for (const when of ['later', 'message']) {
+                const g = document.createElement('iframe');
+                g.src = chrome.runtime.getURL('container.html') + '?outer=' + when + '&when=' + when;
+                if (when === 'message') g.addEventListener('load', () => setTimeout(() => g.contentWindow.postMessage({ makeNested: true }, '*'), 300));
+                document.body.appendChild(g);
+              }
+              // Bitwarden's outer frame in the page: its attributes and starting styles (a closed shadow root's host, fixed,
+              // transparent, small).
+              const host = document.createElement('div');
+              const root = host.attachShadow({ mode: 'closed' });
+              const b = document.createElement('iframe');
+              for (const [k, v] of Object.entries({ credentialless: '', allowtransparency: 'true', tabindex: '-1', scrolling: 'no' })) b.setAttribute(k, v);
+              for (const [k, v] of Object.entries({ all: 'initial', position: 'fixed', display: 'block', 'z-index': '2147483647', 'line-height': '0',
+                overflow: 'hidden', transition: 'opacity 125ms ease-out 0s', visibility: 'visible', 'clip-path': 'none', 'pointer-events': 'auto',
+                margin: '0', padding: '0', 'color-scheme': 'normal', opacity: '0', width: '260px', height: '0px', top: '40px', left: '40px' })) b.style.setProperty(k, v, 'important');
+              b.src = chrome.runtime.getURL('container.html') + '?outer=bitwarden';
+              root.appendChild(b);
+              document.documentElement.appendChild(host);
+            }
+            """,
+        ]
+        try fm.createDirectory(at: folder.appending(path: "overlay"), withIntermediateDirectories: true)
+        for (name, text) in files { try Data(text.utf8).write(to: folder.appending(path: name)) }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "nested"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let extensions = ctx.engine.extensions
+        let id = try await extensions.loadUnpacked(at: folder)
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        try await ctx.waitUntil("the probe in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
+        page.reload(ignoringCache: false)
+        try await ctx.waitForJS(page, "document.readyState === 'complete'", timeout: 15)
+        await ctx.sleep(6)
+        let seen = (try? await ctx.js(page, "document.documentElement.dataset.nested || '[]'"))?.string ?? "-"
+        let events = Array(Set((JSONValue.parse(seen).array ?? []).compactMap(\.string))).sorted()
+        let webkit = try ctx.unwrap(page as? WebKitBrowserHandle, "the WebKit page")
+        ctx.log("NESTED-DEW|\(events.joined(separator: "; "))|own frames Dew heard \(WebKitExtensionBridge.shared.ownFrames(of: id, on: webkit).map { $0.request.url?.path ?? "-" }.sorted())|refused \(WebKitExtensionBridge.shared.framesRefused)")
+
+        for outer in ["plain", "bitwarden", "later", "message"] {
+          ctx.expect(events.contains("\(outer) / - container ran"), "the \(outer) container ran", seen)
+          for which in ["sandboxed web-accessible", "plain web-accessible", "sandboxed private", "sandboxed credentialless", "bitwarden attributes",
+                        "bitwarden attributes and styles", "bitwarden page shape", "bitwarden all"] {
+            let name = "\(outer) / \(which)"
+            ctx.expect(events.contains("\(name) load") && events.contains { $0.hasPrefix("\(name) ran") }, "the \(name) nested frame loads and runs", seen)
+          }
+        }
+      }
+
       s.test("a script an extension with no content scripts injects on a click talks to its Chromium worker from the WebKit page; and script or CSS an extension sends to a frame its own content script moved to a site it has no access to never runs there (by frame id, in all frames, in its world and the page's), also when the frame's removal never reaches Dew",
              timeout: 120, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
@@ -1736,6 +2017,11 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
     var length = socklen_t(MemoryLayout<sockaddr_in>.size)
     let bound = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, length) == 0 && Darwin.getsockname(fd, $0, &length) == 0 } }
     return bound ? Int(UInt16(bigEndian: address.sin_port)) : 65001
+  }
+
+  /// `text` as a JavaScript string literal.
+  static func jsonLiteral(_ text: String) -> String {
+    (try? String(data: JSONSerialization.data(withJSONObject: [text]), encoding: .utf8)).map { String($0.dropFirst().dropLast()) } ?? "\"\""
   }
 
   @MainActor static func ask(_ ctx: E2EContext, _ page: any BrowserHandle, _ op: String, _ value: String = "undefined", key: String,

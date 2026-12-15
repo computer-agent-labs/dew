@@ -38,7 +38,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         let status = try ctx.unwrap(host.statuses.first { $0.id == id }, "the probe in WebKit's extension engine")
         ctx.log("the probe in WebKit: loaded \(status.loaded); problems: \(status.problems.joined(separator: " | "))")
         ctx.expect(status.loaded, "the probe loaded into WebKit's extension engine", status.problems.joined(separator: "; "))
-        ctx.expectEqual(host.context(for: id)?.baseURL.absoluteString, "webkit-extension://\(id)/", "its pages are under its Chrome id")
+        ctx.expectEqual(host.context(for: id)?.baseURL.absoluteString, "chrome-extension://\(id)/", "its pages are at Chrome's address for it")
 
         // A page opened now has it from its first document.
         let (_, b) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "wkx-on"])
@@ -1583,6 +1583,49 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
                    "a redirect to the extension's own file runs in both engines", "\(kinds)")
         ctx.expectEqual(seen["Chromium"] ?? [], ["adsense", "gpt"], "on a Chromium page both stand-ins ran")
         ctx.expectEqual(seen["WebKit"] ?? [], seen["Chromium"] ?? [], "on a WebKit page the same stand-ins ran")
+      }
+
+      s.test("clones: an extension's web-accessible pages get Dew's shim as their first script in new files (Chromium's untouched), a page whose own policy would block it is left as it is and counted, and a page that isn't web-accessible stays the hard link",
+             timeout: 30, requires: []) { ctx in
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appending(path: "e2e-frame-pages-\(UUID().uuidString)", directoryHint: .isDirectory)
+        ctx.onCleanup { try? fm.removeItem(at: base) }
+        let original = base.appending(path: "ext", directoryHint: .isDirectory)
+        try fm.createDirectory(at: original.appending(path: "menu"), withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: ["manifest_version": 3, "name": "frame pages", "version": "1",
+                                                    "content_scripts": [["matches": ["<all_urls>"], "js": ["cs.js"]]],
+                                                    "web_accessible_resources": [["resources": ["head.html", "bare.html", "blocked.html", "menu/*", "icon.png"],
+                                                                                  "matches": ["<all_urls>"]]]] as [String: Any])
+          .write(to: original.appending(path: "manifest.json"))
+        let pages = [
+          "head.html": "<!doctype html><html lang=en><head data-x=1><meta charset=utf-8><script src=a.js integrity=\"sha384-x\"></script></head><body></body></html>",
+          "bare.html": "<p>no head</p><script src=a.js></script>",
+          "blocked.html": "<!doctype html><head><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'sha256-abc'\"></head><script src=a.js></script>",
+          "menu/list.html": "<!doctype html><HTML><body><script src=../a.js></script></body></HTML>",
+          "private.html": "<!doctype html><head></head><script src=a.js></script>",
+          "cs.js": "", "a.js": "",
+        ]
+        for (path, text) in pages { try Data(text.utf8).write(to: original.appending(path: path)) }
+        let clone = try await WebKitExtensionClone.make(from: original, id: "dewframepagesprobeaaaaaaaaaaaaaa", version: "1", root: base.appending(path: "clones"))
+        let record = WebKitExtensionClone.framePages(in: clone)
+        ctx.expectEqual(record, .init(given: 3, blocked: ["blocked.html"]), "three pages given the shim, the one whose policy leaves out the extension's own scripts counted")
+        let tag = "<script src=\"/\(WebKitExtensionShim.fileName)\"></script>"
+        func read(_ folder: URL, _ path: String) -> String { (try? String(contentsOf: folder.appending(path: path), encoding: .utf8)) ?? "" }
+        func inode(_ folder: URL, _ path: String) -> Int? { (try? fm.attributesOfItem(atPath: folder.appending(path: path).path))?[.systemFileNumber] as? Int }
+        ctx.expectEqual(read(clone, "head.html"), pages["head.html"]!.replacingOccurrences(of: "<head data-x=1>", with: "<head data-x=1>" + tag), "first in its head, its own script and hash as they were")
+        ctx.expectEqual(read(clone, "bare.html"), tag + pages["bare.html"]!, "first in a page with no head or html tag")
+        ctx.expectEqual(read(clone, "menu/list.html"), pages["menu/list.html"]!.replacingOccurrences(of: "<HTML>", with: "<HTML>" + tag), "a page a pattern names, after its html tag")
+        for path in ["head.html", "bare.html", "menu/list.html"] {
+          ctx.expectEqual(read(original, path), pages[path], "the extension's own \(path) untouched")
+          ctx.expect(inode(clone, path) != inode(original, path), "the copy's \(path) is a file of its own")
+        }
+        for path in ["blocked.html", "private.html"] {
+          ctx.expectEqual(read(clone, path), pages[path], "\(path) as it was")
+          ctx.expect(inode(clone, path) != nil && inode(clone, path) == inode(original, path), "\(path) still the hard link to the extension's own")
+        }
+        let manifest = (try? JSONSerialization.jsonObject(with: Data(contentsOf: clone.appending(path: "manifest.json")))) as? [String: Any] ?? [:]
+        let resources = ((manifest["web_accessible_resources"] as? [[String: Any]])?.first?["resources"] as? [String]) ?? []
+        ctx.expect(resources.contains(WebKitExtensionShim.fileName), "the shim is web-accessible where the pages are", "\(resources)")
       }
 
       s.test("clones: an update's old version and an uninstalled extension's clone go, the extension's own files stay, and a file of the clone's own names in its folder is never written through",
@@ -3384,6 +3427,177 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         ctx.log("PAUSE|after a rules change|paused page \(await outcome(paused)), other page \(await outcome(other))")
       }
 
+      s.test("WebKit alone: a page-world message handler, called from an extension's frame at chrome-extension:// and from a web page's frames, and what WebKit says each sender is (measured: WKFrameInfo's origin)",
+             timeout: 180, requires: [.fixtures]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: "e2e-ext-handler-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        ctx.onCleanup { try? fm.removeItem(at: root) }
+        let manifest: [String: Any] = ["manifest_version": 3, "name": "handler probe", "version": "1.0",
+                                       "content_scripts": [["matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_end"]],
+                                       "web_accessible_resources": [["resources": ["frame.html", "frame.js"], "matches": ["<all_urls>"]]]]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: root.appending(path: "manifest.json"))
+        let files: [String: String] = [
+          "frame.html": "<!doctype html><meta charset=utf-8><p>extension frame</p><script src=frame.js></script>",
+          "frame.js": """
+            let tries = 0;
+            const say = () => {
+              let reached = 'no handler';
+              try { webkit.messageHandlers.dewProbe.postMessage({ from: 'extension frame', claims: 'extension frame' }); reached = 'posted'; } catch (e) { reached = 'error: ' + e; }
+              const hidden = typeof (self.webkit && webkit.messageHandlers.dewHidden);
+              parent.postMessage({ dewProbeFrame: reached + ', the hidden handler here: ' + hidden }, '*');
+              if (++tries < 10) setTimeout(say, 500);
+            };
+            say();
+            """,
+          "cs.js": """
+            if (window === top) {
+              const frame = document.createElement('iframe');
+              frame.src = chrome.runtime.getURL('frame.html');
+              document.body.appendChild(frame);
+            }
+            """,
+        ]
+        for (name, text) in files { try Data(text.utf8).write(to: root.appending(path: name)) }
+        let id = "dewhandlerprobeaaaaaaaaaaaaaaaaa"
+        WKWebExtension.MatchPattern.registerCustomURLScheme("chrome-extension")
+        let controller = WKWebExtensionController(configuration: .nonPersistent())
+        let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: root))
+        context.uniqueIdentifier = id
+        context.baseURL = try ctx.unwrap(URL(string: "chrome-extension://\(id)/"), "the address")
+        // The page's website data isn't kept (nonPersistent), which WebKit treats as private: the extension needs access.
+        context.hasAccessToPrivateData = true
+        WebKitExtensionHost.grant(.atInstall, to: context)
+        context.setPermissionStatus(.grantedExplicitly, for: try WKWebExtension.MatchPattern(string: "<all_urls>"))
+        try controller.load(context)
+        ctx.onCleanup { try? controller.unload(context) }
+        let catcher = HandlerProbeCatcher()
+        let configuration = WKWebViewConfiguration()
+        configuration.webExtensionController = controller
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(catcher, contentWorld: .page, name: "dewProbe")
+        // A second handler, hidden from every frame that isn't an extension's by a page-world script at document start
+        // (WebKit has no way to register a handler for some frames only): does hiding hold, and in which frames?
+        configuration.userContentController.add(catcher, contentWorld: .page, name: "dewHidden")
+        configuration.userContentController.addUserScript(WKUserScript(source: """
+          if (location.protocol !== 'chrome-extension:') {
+            const handlers = self.webkit && webkit.messageHandlers;
+            let how = 'none';
+            if (handlers) {
+              try { if (delete handlers.dewHidden && typeof handlers.dewHidden === 'undefined') how = 'delete'; } catch (e) {}
+              if (how === 'none') {
+                try { Object.defineProperty(handlers, 'dewHidden', { value: undefined, configurable: false }); if (typeof handlers.dewHidden === 'undefined') how = 'defineProperty'; } catch (e) {}
+              }
+            }
+            self.__dewHideHow = how;
+          }
+          """, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        // Every web frame (page world) posts too, claiming to be the extension's frame.
+        configuration.userContentController.addUserScript(WKUserScript(source: """
+          if (location.protocol.startsWith('http')) {
+            let tries = 0;
+            const say = () => {
+              try { webkit.messageHandlers.dewProbe.postMessage({ from: window === top ? 'web page' : 'web subframe', claims: 'chrome-extension://\(id)' }); } catch (e) {}
+              if (window !== top) {
+                parent.postMessage({ dewProbeWeb: location.origin + ' loaded, the hidden handler here: ' + typeof webkit.messageHandlers.dewHidden + ' (hidden by ' + self.__dewHideHow + ')' }, '*');
+                if (++tries < 5) setTimeout(say, 500);
+              }
+            };
+            say();
+            if (window === top) {
+              window.__frameSaid = [];
+              window.__webSaid = [];
+              window.addEventListener('message', (e) => {
+                if (e.data && e.data.dewProbeFrame) window.__frameSaid.push(e.origin + ': ' + e.data.dewProbeFrame);
+                if (e.data && e.data.dewProbeWeb) window.__webSaid.push(e.data.dewProbeWeb);
+              });
+            }
+          }
+          """, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
+        let page = try ctx.fixture("/index.html", ["n": "handler"])
+        let fixtures = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let other = try ctx.unwrap(fixtures.altOrigin.map { _ in fixtures.url("/index.html", ["n": "handler-sub"], alt: true) }, "the fixtures' other origin")
+        // The web subframe and a same-origin srcdoc frame are in the page's own HTML: WebKit may load the page again as
+        // the extension comes in, which would drop frames added afterwards.
+        let html = "<!doctype html><meta charset=utf-8><body><p>handler probe</p><iframe src=\"\(other.absoluteString)\"></iframe>"
+          + "<iframe srcdoc=\"<p>blank</p>\"></iframe></body>"
+        view.loadHTMLString(html, baseURL: page)
+        try await ctx.waitUntil("the page", timeout: 20) { (try? await view.evaluateJavaScript("document.readyState") as? String) == "complete" }
+        await ctx.sleep(10)
+        let frameSaid = (try? await view.evaluateJavaScript("JSON.stringify(window.__frameSaid || [])") as? String) ?? "-"
+        let frames = (try? await view.evaluateJavaScript("JSON.stringify([...document.querySelectorAll('iframe')].map((f) => f.src || 'srcdoc'))") as? String) ?? "-"
+        let webSaid = (try? await view.evaluateJavaScript("JSON.stringify(window.__webSaid || [])") as? String) ?? "-"
+        let added = (try? await view.evaluateJavaScript("""
+          (() => { const blank = [...document.querySelectorAll('iframe')].find((f) => f.hasAttribute('srcdoc'));
+            let inBlank = 'no srcdoc frame'; try { inBlank = typeof blank.contentWindow.webkit.messageHandlers.dewHidden; } catch (e) { inBlank = 'error: ' + e; }
+            return 'a same-origin srcdoc frame sees the hidden handler: ' + inBlank + ', the page: ' + typeof webkit.messageHandlers.dewHidden + ' (hidden by ' + self.__dewHideHow + ')'; })()
+          """) as? String) ?? "-"
+        ctx.log("HANDLER-PROBE|macOS \(ProcessInfo.processInfo.operatingSystemVersionString)|messages: \(Array(Set(catcher.seen)).sorted())|the extension frame said: \(Array(Set((JSONValue.parse(frameSaid).array ?? []).compactMap(\.string))).sorted())|frames in the page \(frames)|adding the web subframe: \(added)|the web subframe said: \(Array(Set((JSONValue.parse(webSaid).array ?? []).compactMap(\.string))).sorted())")
+        ctx.expect(!catcher.seen.isEmpty, "the handler heard something")
+      }
+
+      s.test("a web page reaches an extension's web-accessible files in WebKit's copy at chrome-extension://<id>/ only, its other files refused there, and nothing at webkit-extension://<id>/",
+             timeout: 120, requires: [.fixtures]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: "e2e-ext-reach-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        ctx.onCleanup { try? fm.removeItem(at: root) }
+        let manifest: [String: Any] = [
+          "manifest_version": 3, "name": "Reach probe", "version": "1.0",
+          "content_scripts": [["matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_end"]],
+          "web_accessible_resources": [["resources": ["pic.svg"], "matches": ["<all_urls>"]]],
+        ]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: root.appending(path: "manifest.json"))
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>"#
+        for (name, text) in ["pic.svg": svg, "secret.svg": svg, "cs.js": "document.documentElement.dataset.dewGetUrl = chrome.runtime.getURL('');"] {
+          try Data(text.utf8).write(to: root.appending(path: name))
+        }
+        let id = "dewreachprobeaaaaaaaaaaaaaaaaaaa"
+        // WebKit's copy as Dew loads it (`WebKitExtensionHost`): at Chrome's address for the extension.
+        WKWebExtension.MatchPattern.registerCustomURLScheme("chrome-extension")
+        let controller = WKWebExtensionController(configuration: .nonPersistent())
+        let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: root))
+        context.uniqueIdentifier = id
+        context.baseURL = try ctx.unwrap(URL(string: "chrome-extension://\(id)/"), "the address")
+        // Its pages here are a non-persistent store's (as a private page's).
+        context.hasAccessToPrivateData = true
+        WebKitExtensionHost.grant(.atInstall, to: context)
+        context.setPermissionStatus(.grantedExplicitly, for: try WKWebExtension.MatchPattern(string: "<all_urls>"))
+        try controller.load(context)
+        ctx.onCleanup { try? controller.unload(context) }
+        let configuration = WKWebViewConfiguration()
+        configuration.webExtensionController = controller
+        configuration.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
+        view.load(URLRequest(url: try ctx.fixture("/index.html", ["n": "reach"])))
+        try await ctx.waitUntil("its content script ran", timeout: 20) {
+          ((try? await view.evaluateJavaScript("document.documentElement.dataset.dewGetUrl || ''")) as? String ?? "").isEmpty == false
+        }
+        let getURL = (try? await view.evaluateJavaScript("document.documentElement.dataset.dewGetUrl") as? String) ?? ""
+        ctx.expectEqual(getURL, "chrome-extension://\(id)/", "its content script's getURL is Chrome's address")
+        /// What the page's own scripts get from `base`: an image and a fetch of the web-accessible file and of another.
+        @MainActor func reach(_ base: String) async -> JSONValue {
+          let raw = (try? await view.callAsyncJavaScript("""
+            const img = (name) => new Promise((done) => { const i = new Image(); i.onload = () => done('loads'); i.onerror = () => done('refused'); i.src = base + name; });
+            const fetched = (name) => fetch(base + name).then((r) => 'status ' + r.status, () => 'refused');
+            return JSON.stringify({ image: await img('pic.svg'), otherImage: await img('secret.svg'), fetch: await fetched('pic.svg'), otherFetch: await fetched('secret.svg') });
+            """, arguments: ["base": base], contentWorld: .page) as? String) ?? "{}"
+          ctx.log("REACH|\(base)|\(raw)")
+          return JSONValue.parse(raw)
+        }
+        let chrome = await reach("chrome-extension://\(id)/")
+        ctx.expectEqual(chrome["image"].string, "loads", "at chrome-extension://: the page loads its web-accessible file as an image")
+        ctx.expectEqual(chrome["fetch"].string, "status 200", "and fetches it")
+        ctx.expectEqual(chrome["otherImage"].string, "refused", "at chrome-extension://: its other file is refused as an image")
+        ctx.expectEqual(chrome["otherFetch"].string, "refused", "and as a fetch")
+        let webkit = await reach("webkit-extension://\(id)/")
+        for key in ["image", "otherImage", "fetch", "otherFetch"] {
+          ctx.expect(webkit[key].string == "refused", "at webkit-extension://<id>/: \(key) refused (WebKit's copy isn't there)", webkit[key].string)
+        }
+      }
       s.test("static rules Chromium's copy turned off: the WebKit copy's ruleset goes without them and WebKit reads it again (relay), also after a reload; turned on again, they block again",
              timeout: 240, requires: [.fixtures]) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
@@ -3776,5 +3990,15 @@ extension WebKitExtensionsE2ESuites {
     typealias Setter = @convention(c) (AnyObject, Selector, Bool, NSSet) -> Void
     unsafeBitCast(preferences.method(for: setEnabled), to: Setter.self)(preferences, setEnabled, true, NSSet(set: exceptions))
     _ = view.perform(update, with: preferences)
+  }
+}
+
+/// The handler probe's messages: where each came from, as WebKit says.
+private final class HandlerProbeCatcher: NSObject, WKScriptMessageHandler {
+  var seen: [String] = []
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    let origin = message.frameInfo.securityOrigin
+    let body = message.body as? [String: Any] ?? [:]
+    seen.append("\(body["from"] ?? "-") (claims \(body["claims"] ?? "-")): WebKit says \(origin.protocol)://\(origin.host)\(origin.port > 0 ? ":\(origin.port)" : ""), main frame \(message.frameInfo.isMainFrame)")
   }
 }

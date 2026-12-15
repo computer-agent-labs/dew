@@ -22,6 +22,10 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   static let shared = WebKitExtensionBridge()
 
   static let handlerName = "dewExtension"
+  /// The page-world handler an extension's own frames reach (`WebKitExtensionShim.frameSource`). Every frame of the page
+  /// can see it: only a frame WebKit says is at `chrome-extension://<id>/` of an extension the page runs is heard, and
+  /// anything else gets nothing back at all (`frameMessage`), so a page learns nothing of which extensions are there.
+  static let frameHandlerName = "dewExtensionFrame"
 
   var isAvailable: Bool { DewExtensionBridge.available && !Self.disabledByEnvironment }
   /// Off for A/B checks: WebKit pages run no extensions.
@@ -50,6 +54,10 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     var committedFor: Set<String> = []
     /// Whether a content script here listens to storage changes (`storageListen`): only then are they sent here.
     var listensToStorage = false
+    /// The extension whose own document this is (its page in a frame at `chrome-extension://<id>/`, Dew's frame shim
+    /// in the page world, `frameHandlerName`), nil for a content script's: Chromium sees it as that extension's frame,
+    /// with an extension page's storage, and Dew answers it in the page world.
+    var ownExtension: String?
     init(token: String, frameID: Int, webKitFrame: AnyHashable, info: WKFrameInfo, url: String, origin: String, parentTop: Bool) {
       self.token = token
       self.frameID = frameID
@@ -265,7 +273,11 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   /// `pages` no longer run extension `id` (unloaded, or no longer allowed on private pages): its handler goes.
   func withdraw(_ id: String, from pages: [WebKitBrowserHandle]) {
     for page in pages where handlers[ObjectIdentifier(page)]?.remove(id) != nil {
-      page.webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.handlerName, contentWorld: Self.world(id))
+      let controller = page.webView.configuration.userContentController
+      controller.removeScriptMessageHandler(forName: Self.handlerName, contentWorld: Self.world(id))
+      if handlers[ObjectIdentifier(page)]?.isEmpty == true, frameListeners.removeValue(forKey: ObjectIdentifier(page)) != nil {
+        controller.removeScriptMessageHandler(forName: Self.frameHandlerName, contentWorld: .page)
+      }
       // Its content scripts there are gone: the top document it served is forgotten, so when it's back (WebKit runs its
       // content scripts again in the open document) that document is its served one, and the next document the page's own.
       // Kept, it would read as the page's older document: held, then claiming the page's next document as its own, and
@@ -276,6 +288,35 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       }
     }
   }
+
+  /// Each page's listener for its extensions' own frames (`frameHandlerName`), while it runs any extension.
+  private var frameListeners: [ObjectIdentifier: FrameListener] = [:]
+
+  /// The page-world handler for one page: no reply handler, so a call gets nothing back whoever makes it (answers go
+  /// into the frame, `replyToFrame`).
+  private final class FrameListener: NSObject, WKScriptMessageHandler {
+    weak var bridge: WebKitExtensionBridge?
+    weak var page: WebKitBrowserHandle?
+    init(bridge: WebKitExtensionBridge, page: WebKitBrowserHandle) {
+      self.bridge = bridge
+      self.page = page
+    }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+      MainActor.assumeIsolated {
+        guard let page else { return }
+        bridge?.frameMessage(message, page: page)
+      }
+    }
+  }
+
+  /// Extension `id`'s own frames on `page` (a test's look).
+  func ownFrames(of id: String, on page: WebKitBrowserHandle) -> [WKFrameInfo] {
+    standIns[ObjectIdentifier(page)]?.frames.values.filter { $0.ownExtension == id }.map(\.info) ?? []
+  }
+
+  /// Page-world messages refused (not from a loaded extension's own frame on that page, or not a call): counted, never
+  /// answered, the sender's address never kept.
+  var framesRefused = 0
 
   /// The extensions each page has the reply handler for.
   private var handlers: [ObjectIdentifier: Set<String>] = [:]
@@ -341,6 +382,12 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     let controller = page.webView.configuration.userContentController
     controller.removeScriptMessageHandler(forName: Self.handlerName, contentWorld: Self.world(id))
     controller.addScriptMessageHandler(self, contentWorld: Self.world(id), name: Self.handlerName)
+    if frameListeners[ObjectIdentifier(page)] == nil {
+      let listener = FrameListener(bridge: self, page: page)
+      frameListeners[ObjectIdentifier(page)] = listener
+      controller.removeScriptMessageHandler(forName: Self.frameHandlerName, contentWorld: .page)
+      controller.add(listener, contentWorld: .page, name: Self.frameHandlerName)
+    }
   }
 
   /// The extension's content-script world (WebKit's name for it: `WebExtension-<id>`).
@@ -477,6 +524,7 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
 
   func pageClosed(_ page: WebKitBrowserHandle) {
     handlers[ObjectIdentifier(page)] = nil
+    frameListeners[ObjectIdentifier(page)] = nil
     guard let standIn = standIns.removeValue(forKey: ObjectIdentifier(page)) else { return }
     let waiting = standIn.waiting + standIn.heldForDocument
     standIn.waiting = []
@@ -715,24 +763,72 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                              replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
     let worldName = message.world.name ?? ""
-    guard worldName.hasPrefix("WebExtension-"), let body = message.body as? [String: Any], let op = body["op"] as? String,
-          let token = body["frame"] as? String,
-          let standIn = standIns.values.first(where: { $0.page?.webView === message.webView }) else {
+    guard worldName.hasPrefix("WebExtension-"), let body = message.body as? [String: Any] else {
       return replyHandler(nil, "This page isn't connected to its extensions.")
     }
-    let extensionID = String(worldName.dropFirst("WebExtension-".count))
+    receive(body, info: message.frameInfo, webView: message.webView, extensionID: String(worldName.dropFirst("WebExtension-".count)),
+            ownFrame: false, replyHandler)
+  }
+
+  /// A message on the page-world handler (`frameHandlerName`). Heard only from a subframe whose origin WebKit gives as
+  /// `chrome-extension://<id>` of an extension `page` runs (WebKit's `WKFrameInfo`, never anything the message says);
+  /// anything else is refused without a word back (counted, `framesRefused`).
+  fileprivate func frameMessage(_ message: WKScriptMessage, page: WebKitBrowserHandle) {
+    let info = message.frameInfo
+    let origin = info.securityOrigin
+    let id = origin.host
+    guard !info.isMainFrame, origin.protocol.lowercased() == "chrome-extension", handlers[ObjectIdentifier(page)]?.contains(id) == true,
+          message.webView === page.webView, let body = message.body as? [String: Any], let call = body["call"] as? String else {
+      framesRefused += 1
+      return
+    }
+    let token = body["frame"] as? String ?? ""
+    receive(body, info: info, webView: page.webView, extensionID: id, ownFrame: true) { [weak self, weak page] value, error in
+      guard let self, let page else { return }
+      self.replyToFrame(page.webView, info, token: token, extensionID: id, call: call, value: value, error: error)
+    }
+  }
+
+  /// The answer to an extension frame's call `call`, into its document (in order with what else Dew sends there): the one
+  /// that made the call only (`frameDispatch`).
+  private func replyToFrame(_ webView: WKWebView, _ info: WKFrameInfo, token: String, extensionID: String, call: String, value: Any?,
+                            error: String?) {
+    let event: [String: Any] = ["kind": "reply", "call": call, "value": value ?? NSNull(), "error": error ?? NSNull()]
+    let previous = dispatchChain
+    let encoded = Self.encode(event)
+    dispatchChain = Task { @MainActor [weak webView] in
+      await previous?.value
+      guard let json = await encoded.value, let webView else { return }
+      _ = try? await webView.callAsyncJavaScript(Self.frameDispatch, arguments: ["json": json, "token": token, "origin": "chrome-extension://\(extensionID)"],
+                                                in: info, contentWorld: .page)
+    }
+  }
+
+  /// A page's call: from an extension's content script (`ownFrame` false, its world's handler) or from its own frame.
+  private func receive(_ body: [String: Any], info: WKFrameInfo, webView: WKWebView?, extensionID: String, ownFrame: Bool,
+                       _ replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+    guard let op = body["op"] as? String, let token = body["frame"] as? String,
+          let standIn = standIns.values.first(where: { $0.page?.webView === webView }) else {
+      return replyHandler(nil, "This page isn't connected to its extensions.")
+    }
+    // A document's token names one kind of document: a content script's can't speak as an extension's frame, or the reverse.
+    if let known = standIn.frames[token], known.ownExtension != (ownFrame ? extensionID : nil) {
+      return replyHandler(nil, "This page isn't connected to its extensions.")
+    }
     // A top document the bridge doesn't serve yet: the page's new one, taken once its placeholder has started (held till
     // then); one the page has left is refused.
     // A top document that isn't the one served: taken by a placeholder started since the served one was (the page's new
     // document, or one back from WebKit's back-forward cache with its old token); without one, a new document waits for
     // it and one the page has left is refused.
-    if message.frameInfo.isMainFrame, token != standIn.tops[extensionID]?.token {
+    if info.isMainFrame, token != standIn.tops[extensionID]?.token {
       let unclaimed = standIn.documentGeneration > (standIn.tops[extensionID]?.generation ?? 0)
-      if !unclaimed, standIn.retiredTops.contains(token) { return replyHandler(nil, "The page went to another document.") }
+      if !unclaimed, standIn.retiredTops.contains(token) {
+        return replyHandler(nil, "The page went to another document.")
+      }
       guard unclaimed else {
-        standIn.heldForDocument.append((run: { [weak self] in
+        standIn.heldForDocument.append((run: { [weak self, weak webView] in
           guard let self else { return replyHandler(nil, "This page isn't connected to its extensions.") }
-          self.userContentController(controller, didReceive: message, replyHandler: replyHandler)
+          self.receive(body, info: info, webView: webView, extensionID: extensionID, ownFrame: ownFrame, replyHandler)
         }, fail: { replyHandler(nil, "This page isn't connected to its extensions.") }))
         return
       }
@@ -744,7 +840,8 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       standIn.tops[extensionID] = (token, standIn.documentGeneration)
     }
     let registered = standIn.frames[token] != nil
-    let frame = register(standIn, token: token, body: body, info: message.frameInfo, extensionID: extensionID)
+    let frame = register(standIn, token: token, body: body, info: info, extensionID: extensionID)
+    if ownFrame { frame.ownExtension = extensionID }
     // A subframe's document starts and goes: told to Chromium as that extension's webNavigation sees frames.
     if op == "hello" {
       reportFrame(standIn, extensionID, frame, "committed")
@@ -769,7 +866,8 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     if op == "frameEvent" {
       if let event = body["event"] as? String, ["domContentLoaded", "completed", "removed"].contains(event) {
         reportFrame(standIn, extensionID, frame, event)
-        // Its document gone: forgotten, so nothing is sent to it, or run in its frame, under the address it had.
+        // Its document gone (unloaded, or its page put another document in its frame): forgotten, so nothing is sent to it,
+        // or run in its frame, under the address it had. A content script's frame and an extension's own frame alike.
         if event == "removed", !Self.keepsRemovedFrames { forget(standIn, frame.token) }
       }
       return replyHandler(nil, nil)
@@ -828,7 +926,8 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
                                                               "error": "Could not establish connection. Receiving end does not exist."])
           return
         }
-        self.routes[key] = Route(standIn: standIn, extensionID: extensionID, pageKey: pageKey, frames: [frame.token])
+        let route = Route(standIn: standIn, extensionID: extensionID, pageKey: pageKey, frames: [frame.token])
+        self.routes[key] = route
         self.pageKeys[pageKey] = key
         // What the page posted while it was being made, in order.
         for message in queued { DewExtensionBridge.post(onPort: key, json: message["data"] as? String ?? "null", userGesture: false) }
@@ -853,7 +952,12 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       replyHandler(nil, nil)
     case "storage":
       guard let area = body["area"] as? String, let method = body["method"] as? String else { return replyHandler(nil, "Bad call.") }
-      storage(standIn, extensionID, area: area, method: method, args: body["args"] as? String, replyHandler)
+      storage(standIn, extensionID, area: area, method: method, args: body["args"] as? String, fromContentScript: frame.ownExtension == nil,
+              replyHandler)
+    case "currentTab" where frame.ownExtension != nil:
+      // tabs.getCurrent from an extension's frame: the tab Chromium's copy sees the page as.
+      let tab = DewExtensionBridge.tabID(ofBrowser: standIn.browserID)
+      replyHandler(tab >= 0 ? "{\"id\":\(tab)}" : "null", nil)
     default:
       replyHandler(nil, "Unknown call \(op).")
     }
@@ -907,10 +1011,10 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
 
   /// A content script's chrome.storage call; one refused in the first seconds of the stand-in's document because the
   /// extension isn't in its profile yet is tried again (`startupRetry`). Any other error is the page's at once.
-  private func storage(_ standIn: StandIn, _ extensionID: String, area: String, method: String, args: String?,
+  private func storage(_ standIn: StandIn, _ extensionID: String, area: String, method: String, args: String?, fromContentScript: Bool,
                        _ replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
     let started = DewExtensionBridge.storage(inBrowser: standIn.browserID, extension: extensionID, area: area, operation: method,
-                                            argumentsJSON: args, fromContentScript: true) { [weak self, weak standIn] ok, json in
+                                            argumentsJSON: args, fromContentScript: fromContentScript) { [weak self, weak standIn] ok, json in
       MainActor.assumeIsolated {
         if ok { return replyHandler(json, nil) }
         guard let self, let standIn, Self.errorText(json) == Self.notInProfile,
@@ -919,7 +1023,7 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
         Task { @MainActor [weak self, weak standIn] in
           try? await Task.sleep(for: Self.startupRetry.every)
           guard let self, let standIn else { return replyHandler(nil, Self.errorText(json)) }
-          self.storage(standIn, extensionID, area: area, method: method, args: args, replyHandler)
+          self.storage(standIn, extensionID, area: area, method: method, args: args, fromContentScript: fromContentScript, replyHandler)
         }
       }
     }
@@ -1043,7 +1147,8 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       "frameId": frame.frameID, "parentFrameId": frame.parentFrameID, "documentId": frame.token,
       "url": frame.url, "origin": frame.origin,
     ]
-    return DewExtensionBridge.openPort(inBrowser: standIn.browserID, extension: extensionID, frame: named, extensionFrame: false,
+    return DewExtensionBridge.openPort(inBrowser: standIn.browserID, extension: extensionID, frame: named,
+                                      extensionFrame: frame.ownExtension == extensionID,
                                       connect: connect, name: name)
   }
 
@@ -1126,17 +1231,19 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     }
     let frameID = (event["frameId"] as? NSNumber)?.intValue ?? -1
     let documentID = event["documentId"] as? String ?? ""
-    let frames = standIn.frames.values.filter { $0.extensions.contains(extensionID) }
+    // Its content scripts' frames only: tabs.sendMessage and tabs.connect reach content scripts, never the extension's own
+    // pages framed in the tab (as in Chrome).
+    let frames = standIn.frames.values.filter { $0.extensions.contains(extensionID) && $0.ownExtension == nil }
     // A document id names a WebKit subframe by its token; any other is the stand-in's own document, which Chromium
     // checked: the page's top frame (`sender.documentId` of a message from it).
     let named = frames.filter { $0.token.caseInsensitiveCompare(documentID) == .orderedSame }
     let targets = documentID.isEmpty ? frames.filter { frameID < 0 || $0.frameID == frameID }
       : !named.isEmpty ? named : frames.filter { $0.frameID == 0 && (frameID < 0 || frameID == 0) }
+    let channelType = event["channelType"] as? String ?? "sendMessage"
     guard !targets.isEmpty else {
       DewExtensionBridge.closePort(key, error: "Could not establish connection. Receiving end does not exist.")
       return
     }
-    let channelType = event["channelType"] as? String ?? "sendMessage"
     let route = Route(standIn: standIn, extensionID: extensionID, pageKey: key, frames: targets.map(\.token))
     route.oneTime = channelType == "sendMessage"
     routes[key] = route
@@ -1419,11 +1526,29 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
 
   private func dispatchAwaiting(_ standIn: StandIn, _ extensionID: String, _ token: String, json: String) async -> [String: Any]? {
     guard let page = standIn.page, let frame = standIn.frames[token] else { return nil }
-    let answer = try? await page.webView.callAsyncJavaScript("return globalThis.__dewBridge ? globalThis.__dewBridge.dispatch(json) : null;",
-                                                             arguments: ["json": json], in: frame.frameID == 0 ? nil : frame.info,
-                                                             contentWorld: Self.world(extensionID))
+    let answer: Any?
+    if frame.ownExtension != nil {
+      answer = try? await page.webView.callAsyncJavaScript(Self.frameDispatch,
+                                                           arguments: ["json": json, "token": token, "origin": "chrome-extension://\(extensionID)"],
+                                                           in: frame.info, contentWorld: .page)
+    } else {
+      answer = try? await page.webView.callAsyncJavaScript("return globalThis.__dewBridge ? globalThis.__dewBridge.dispatch(json) : null;",
+                                                           arguments: ["json": json], in: frame.frameID == 0 ? nil : frame.info,
+                                                           contentWorld: Self.world(extensionID))
+    }
     return answer as? [String: Any]
   }
+
+  /// What Dew sends an extension's frame, handed to Dew's shim there only while the frame still holds that document: at
+  /// the extension's origin (`location` can't be replaced) and with the token its shim made. Its page can load a document
+  /// of its own into the frame and define `__dewBridge` there, but can take neither; then nothing is handed over and the
+  /// answer is null, which ends the channel. Runs in the page world, where the frame's own scripts are.
+  static let frameDispatch = """
+    if (location.origin !== origin) return null;
+    const bridge = globalThis.__dewBridge;
+    if (!bridge || bridge.frame !== token || typeof bridge.dispatch !== 'function') return null;
+    return bridge.dispatch(json);
+    """
 
   // MARK: Helpers
 

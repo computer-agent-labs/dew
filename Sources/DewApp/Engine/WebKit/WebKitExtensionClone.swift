@@ -58,6 +58,8 @@ enum WebKitExtensionClone {
     // Its static rules as WebKit should read them (a regex beside a site list, which WebKit would read on every site).
     for path in rulesetPaths(manifest).values { await guardRules(at: target.appending(path: path)) }
     manifest = rewritten(manifest)
+    let pages = try withFrameShim(manifest, original: folder, clone: target)
+    try JSONEncoder().encode(pages).write(to: target.appending(path: framePagesFileName), options: .atomic)
     let out = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
     // Written as new files (`atomic`: a file of the same name in Chromium's folder is a hard link here, and writing into
     // it would change Chromium's).
@@ -236,6 +238,88 @@ enum WebKitExtensionClone {
   static let unusedPermissions: Set<String> = ["webRequest", "webRequestBlocking", "webRequestAuthProvider"]
 
   /// Whether the manifest WebKit loads (`rewritten`) has the relay as its background.
+  /// The clone's record of its web-accessible pages (`withFrameShim`): a log's and a test's look.
+  static let framePagesFileName = ".dew-frame-pages"
+
+  static func framePages(in clone: URL) -> FramePages? {
+    (try? Data(contentsOf: clone.appending(path: framePagesFileName))).flatMap { try? JSONDecoder().decode(FramePages.self, from: $0) }
+  }
+
+  struct FramePages: Codable, Equatable {
+    /// Pages given Dew's shim first.
+    var given = 0
+    /// Pages whose own content-security policy (a `<meta>` one) leaves out the extension's own scripts ('self'), which
+    /// would block the shim too: left as they are, so in a WebKit page that frame runs on WebKit's copy alone.
+    var blocked: [String] = []
+  }
+
+  /// The extension's web-accessible HTML pages (what a page can frame) in `clone` with Dew's shim as their first script
+  /// (`WebKitExtensionShim.source`, by its file: an extension page's policy allows its own files and nothing inline),
+  /// each written as a new file in the hard link's place, so Chromium's file is untouched. The extension's own scripts
+  /// and their integrity hashes are as they were.
+  static func withFrameShim(_ manifest: [String: Any], original: URL, clone: URL) throws -> FramePages {
+    var result = FramePages()
+    for path in webAccessiblePages(manifest, in: original) {
+      let source = original.appending(path: path)
+      guard let data = try? Data(contentsOf: source), let html = String(data: data, encoding: .utf8) else { continue }
+      if metaPolicyBlocksOwnScripts(html) {
+        result.blocked.append(path)
+        continue
+      }
+      let tag = "<script src=\"/\(WebKitExtensionShim.fileName)\"></script>"
+      try Data(insertingFirst(tag, into: html).utf8).write(to: clone.appending(path: path), options: .atomic)
+      result.given += 1
+    }
+    return result
+  }
+
+  /// The HTML files under `folder` that the manifest's `web_accessible_resources` name (paths or `*` patterns, MV3's
+  /// entries or MV2's list).
+  static func webAccessiblePages(_ manifest: [String: Any], in folder: URL) -> [String] {
+    var patterns: [String] = []
+    if let entries = manifest["web_accessible_resources"] as? [[String: Any]] {
+      for entry in entries { patterns += entry["resources"] as? [String] ?? [] }
+    } else if let list = manifest["web_accessible_resources"] as? [String] {
+      patterns = list
+    }
+    patterns = patterns.map { $0.hasPrefix("/") ? String($0.dropFirst()) : $0 }
+    guard !patterns.isEmpty, let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil) else { return [] }
+    let base = folder.standardizedFileURL.path + "/"
+    var pages: [String] = []
+    for case let file as URL in walker {
+      let ext = file.pathExtension.lowercased()
+      guard ext == "html" || ext == "htm" else { continue }
+      let path = String(file.standardizedFileURL.path.dropFirst(base.count))
+      if patterns.contains(where: { fnmatch($0, path, 0) == 0 }) { pages.append(path) }
+    }
+    return pages.sorted()
+  }
+
+  /// `tag` before anything else the page runs: after `<head …>`, else after `<html …>`, else first.
+  static func insertingFirst(_ tag: String, into html: String) -> String {
+    for name in ["head", "html"] {
+      if let open = html.range(of: "<\(name)(\\s[^>]*)?>", options: [.regularExpression, .caseInsensitive]) {
+        return html.replacingCharacters(in: open, with: html[open] + tag)
+      }
+    }
+    return tag + html
+  }
+
+  /// Whether a `<meta http-equiv="Content-Security-Policy">` in `html` gives a script-src (or default-src) without 'self'.
+  static func metaPolicyBlocksOwnScripts(_ html: String) -> Bool {
+    let metas = html.ranges(of: /<meta[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/.ignoresCase())
+    for range in metas {
+      let meta = String(html[range])
+      guard let content = meta.firstMatch(of: /content\s*=\s*("([^"]*)"|'([^']*)')/.ignoresCase()) else { continue }
+      let policy = String(content.output.2 ?? content.output.3 ?? "").lowercased()
+      let directives = policy.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+      let scripts = directives.first { $0.hasPrefix("script-src ") || $0 == "script-src" }
+        ?? directives.first { $0.hasPrefix("default-src ") || $0 == "default-src" }
+      if let scripts, !scripts.split(separator: " ").contains("'self'") { return true }
+    }
+    return false
+  }
+
   static func hasRelay(_ manifest: [String: Any]) -> Bool {
     (manifest["background"] as? [String: Any])?["service_worker"] as? String == WebKitExtensionShim.relayFileName
   }
@@ -243,6 +327,12 @@ enum WebKitExtensionClone {
   /// The manifest WebKit loads: no background of the extension's own (Dew's relay instead for one with
   /// `relayPermissions`), Dew's shim first in each content-script entry of the extension's world (a `MAIN`-world entry is
   /// the page's and gets none).
+  /// Whether a `web_accessible_resources` entry can name an HTML page (a pattern, or a path ending in .html).
+  static func mayNameAPage(_ resource: String) -> Bool {
+    let lower = resource.lowercased()
+    return lower.contains("*") || lower.hasSuffix(".html") || lower.hasSuffix(".htm")
+  }
+
   static func rewritten(_ manifest: [String: Any]) -> [String: Any] {
     var manifest = manifest
     manifest.removeValue(forKey: "background")
@@ -269,6 +359,20 @@ enum WebKitExtensionClone {
         entry["js"] = scripts
         return entry
       }
+    }
+    // Dew's shim, web-accessible wherever an HTML page is (its pages load it from inside a page's frame).
+    if var entries = manifest["web_accessible_resources"] as? [[String: Any]] {
+      for index in entries.indices {
+        guard var resources = entries[index]["resources"] as? [String], resources.contains(where: Self.mayNameAPage),
+              !resources.contains(WebKitExtensionShim.fileName) else { continue }
+        resources.append(WebKitExtensionShim.fileName)
+        entries[index]["resources"] = resources
+      }
+      manifest["web_accessible_resources"] = entries
+    } else if var list = manifest["web_accessible_resources"] as? [String], list.contains(where: Self.mayNameAPage),
+              !list.contains(WebKitExtensionShim.fileName) {
+      list.append(WebKitExtensionShim.fileName)
+      manifest["web_accessible_resources"] = list
     }
     return manifest
   }

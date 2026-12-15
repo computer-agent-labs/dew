@@ -159,6 +159,13 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertTrue(before.isClosed, "the old page closed once the new one committed")
     XCTAssertFalse(before.loadedURLs.contains(URL(string: "https://www.netflix.com/watch/3")!), "Chromium never requested it")
     XCTAssertEqual(page(third).loadedURLs, [URL(string: "https://www.netflix.com/watch/3")!], "one load in WebKit")
+
+    // An extension's own page as that WebKit page's document is its Chromium copy's (WebKit serves only its frames).
+    let options = URL(string: "chrome-extension://abcdefghijklmnopabcdefghijklmnop/options.html")!
+    page(third).simulateNavigation(to: options, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(third).pageEngine, .chromium, "an extension's page goes to Chromium")
+    XCTAssertEqual(page(third).loadedURLs.last, options, "and loads there")
   }
 
   /// A page another page opened (`target=_blank`, adopted as a page) keeps its opener's engine for its whole life.

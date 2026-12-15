@@ -212,6 +212,9 @@ public final class WebKitRouting {
   /// the other one, else nil (it goes on where it is). The lock sees every one.
   func switchTarget(for request: NavigationRequest, in tab: BrowserTab, browser: any BrowserHandle) -> PageEngine? {
     guard request.isMainFrame else { return nil }
+    // An extension's own page as a WebKit page's document (its options page, say) is its Chromium copy's, as in Chrome:
+    // the page goes to Chromium. Its frames inside a WebKit page stay (WebKit's copy serves them at the same address).
+    if browser.pageEngine == .webkit, request.url.scheme?.lowercased() == "chrome-extension" { return .chromium }
     var page = pages[tab.id] ?? Page()
     page.serial &+= 1
     page.pendingReplayable = EngineRouter.isReplayable(isMainFrame: true, method: request.method, hasBody: request.hasBody)

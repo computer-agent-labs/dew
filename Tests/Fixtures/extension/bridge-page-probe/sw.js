@@ -116,6 +116,21 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       (error) => reply({ error: String(error && error.message || error) }));
     return true;
   }
+  // Who in the tab hears the worker's tab messages: a one-time message and a port, both with no frame id.
+  // This message's own sender (its frame, address and tab's), for the frame to check.
+  if (m && m.navState) { reply(navPorts); return false; }
+  if (m && m.senderinfo) { reply({ frameId: sender.frameId, url: sender.url || null, tabUrl: tab.url || null }); return false; }
+  if (m && m.whoami) {
+    chrome.tabs.sendMessage(tab.id, { whoami: true }).then((answer) => reply({ answer }), (error) => reply({ error: String(error && error.message || error) }));
+    return true;
+  }
+  if (m && m.whoconnect) {
+    const port = chrome.tabs.connect(tab.id, { name: 'who' });
+    const heard = [];
+    port.onMessage.addListener((who) => heard.push(who));
+    setTimeout(() => { port.disconnect(); reply({ heard }); }, 1500);
+    return true;
+  }
   if (m && m.pushAll) {
     // To every frame of the tab (no frame id): the top answers late, the others don't.
     chrome.tabs.sendMessage(tab.id, { fromBgLate: m.pushAll }).then(
@@ -191,6 +206,20 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     return true;
   }
 });
+// The 'nav' ports: each posts every 200 ms until it closes; how many it posted and whether it closed, by its turn.
+const navPorts = [];
 chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'nav') return;
+  const state = { ticks: 0, closed: false };
+  navPorts.push(state);
+  const timer = setInterval(() => { state.ticks += 1; try { port.postMessage({ tick: state.ticks, secret: 'for the extension frame only' }); } catch (e) {} }, 200);
+  port.onDisconnect.addListener(() => { state.closed = true; clearInterval(timer); });
+});
+chrome.runtime.onConnect.addListener((port) => {
+  // A port's sender as Chromium gives it (its tab, frame and address), for the page to check.
+  if (port.name === 'senderinfo') {
+    port.postMessage({ tabId: port.sender.tab ? port.sender.tab.id : null, frameId: port.sender.frameId, url: port.sender.url || null });
+    return;
+  }
   port.onMessage.addListener((m) => port.postMessage({ echo: m, name: port.name }));
 });

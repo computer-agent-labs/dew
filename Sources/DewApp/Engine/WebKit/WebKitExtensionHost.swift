@@ -35,7 +35,7 @@ struct WebKitExtensionSource: Equatable, Sendable {
 /// pages run the content scripts and static rules of the extensions that profile has on.
 ///
 /// Each extension loads from a clone of the folder Chromium runs it from (`WebKitExtensionClone`: no background, Dew's
-/// shim first), under its Chrome id (its pages' `webkit-extension://<id>/`), with exactly what Chromium granted it.
+/// shim first), under its Chrome id (its pages' `chrome-extension://<id>/`), with exactly what Chromium granted it.
 /// Everything else (its worker, storage, popup, toolbar, windows and pages it opens, permission requests) is its
 /// Chromium copy's, whose tabs and windows the extension sees; WebKit is told of no tab or window. WebKit's storage folder
 /// holds only what WebKit keeps for the clone (its compiled rules).
@@ -142,7 +142,12 @@ final class WebKitExtensionHost: NSObject {
 
   /// `identifier`: WebKit's storage for the clones (`WKWebExtensionController.Configuration`); `store`: the website data
   /// their requests use (the profile's); `cloneRoot`: the clones' folder.
+  /// `chrome-extension` as WebKit's scheme for extensions' pages: registered once, before any controller or context
+  /// (WebKit reads it then).
+  private static let registersChromeScheme: Void = { WKWebExtension.MatchPattern.registerCustomURLScheme("chrome-extension") }()
+
   init(profile: ProfileKind, identifier: UUID, store: WKWebsiteDataStore, cloneRoot: URL) {
+    Self.registersChromeScheme
     let configuration = WKWebExtensionController.Configuration(identifier: identifier)
     configuration.defaultWebsiteDataStore = store
     controller = WKWebExtensionController(configuration: configuration)
@@ -246,6 +251,10 @@ final class WebKitExtensionHost: NSObject {
       let folder: URL
       do {
         folder = try await WebKitExtensionClone.make(from: source.folder, id: source.id, version: source.version, root: cloneRoot)
+        // Counts only: its web-accessible pages given Dew's frame shim, and those whose own policy would block it.
+        if let pages = WebKitExtensionClone.framePages(in: folder), pages.given + pages.blocked.count > 0 {
+          noteCopy("\(source.id): frame pages with the shim \(pages.given), left as they are \(pages.blocked.count)")
+        }
       } catch {
         failures[source.id] = String(describing: error)
         continue
@@ -256,7 +265,9 @@ final class WebKitExtensionHost: NSObject {
         let webExtension = try await WKWebExtension(resourceBaseURL: folder)
         let context = WKWebExtensionContext(for: webExtension)
         context.uniqueIdentifier = source.id
-        if let base = URL(string: "webkit-extension://\(source.id)/") { context.baseURL = base }
+        // At Chrome's address for it: its frames in a WebKit page (an inline menu its content script makes with `getURL`)
+        // load from this copy at the address its Chromium copy has, and Chromium's worker can open what `getURL` gives.
+        if let base = URL(string: "chrome-extension://\(source.id)/") { context.baseURL = base }
         context.isInspectable = true
         // Private pages only when Chromium has it allowed in incognito in this profile.
         context.hasAccessToPrivateData = source.incognito

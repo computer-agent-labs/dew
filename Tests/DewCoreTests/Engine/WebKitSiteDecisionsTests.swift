@@ -147,7 +147,7 @@ final class WebKitSiteDecisionsTests: XCTestCase {
       XCTAssertTrue(WebKitLinkSchemes.opensAnotherApp(URL(string: link)!), link)
     }
     for page in ["https://a.test", "http://a.test", "about:blank", "data:text/html,x", "blob:https://a.test/1", "file:///tmp/a.html",
-                 "webkit-extension://abcdefghijklmnopabcdefghijklmnop/popup.html"] {
+                 "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html"] {
       XCTAssertFalse(WebKitLinkSchemes.opensAnotherApp(URL(string: page)!), page)
     }
   }
