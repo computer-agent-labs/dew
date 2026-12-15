@@ -102,8 +102,9 @@ extension UISuites {
         let (popover, _) = try await E2EWindowHelpers.frameInAnyWindow(ctx, id)
         let tile = try await ctx.visibleControl(id, in: popover, name)
         SyntheticInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: popover)
-        try await ctx.waitUntil("the tile opens this workspace's picker", timeout: 3) {
-          app.showsThemePicker && app.themePickerWorkspaceID == ws.id && ws.liveState.editingAttribute == nil
+        // A closing settings window still exposes its tiles during the fade. Let it close before looking up another tile.
+        try await ctx.waitUntil("the tile opens this workspace's picker and closes settings", timeout: 3) {
+          app.showsThemePicker && app.themePickerWorkspaceID == ws.id && ws.liveState.editingAttribute == nil && !popover.isVisible
         }
         _ = try await ctx.visibleControl("themePicker.canvas", in: w, "color canvas")
         ctx.expect(E2EViewFrames.frame("themePicker.save", in: w) == nil && E2EViewFrames.frame("themePicker.cancel", in: w) == nil,
