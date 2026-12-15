@@ -50,6 +50,29 @@ extension UISuites {
       env.run(.goBackToMainPinnedUrl)
       try await ctx.waitUntil("2b: Back to pinned URL still goes home", timeout: 10) { atHome() }
 
+      // 2c. Away again, the open favorite's tile dragged one place over (onto another favorite's): a reorder, not a click
+      // on it, so it stays where its page is.
+      let other = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "2c"]), open: false), "another favorite")
+      try await ctx.waitUntil("2c: its tile shows", timeout: 3) { Self.favoriteTileFrame(app, other, in: w) != nil }
+      try await Self.favoriteLeaveByScript(ctx, home)
+      let before = app.library.favorites(for: app.library.currentWorkspace).map(\.id)
+      let from = try ctx.unwrap(Self.favoriteTileFrame(app, tab, in: w), "2c: its tile")
+      let onto = try ctx.unwrap(Self.favoriteTileFrame(app, other, in: w), "2c: the other tile")
+      let g = await E2EDragGesture.begin(at: NSPoint(x: from.midX, y: from.midY), in: w)
+      await g.move(to: NSPoint(x: from.midX + 12, y: from.midY), duration: 0.06)
+      try await ctx.waitUntil("2c: a favorite drag started", timeout: 2) { app.sidebar.favoriteDrag != nil }
+      await g.move(to: NSPoint(x: onto.midX, y: onto.midY), duration: 0.3)
+      await g.hover(0.15)
+      await g.release()
+      try await ctx.waitUntil("2c: dropped, the set in another order", timeout: 3) {
+        app.sidebar.favoriteDrag == nil && app.library.favorites(for: app.library.currentWorkspace).map(\.id) != before
+      }
+      try await Task.sleep(for: .milliseconds(1000))
+      ctx.expect(b.state.url.map { Self.sameFavoriteAddress($0, home.elsewhere) } == true && tab.canGoBackToPinnedURL,
+                 "2c: dragged to another place, it's still where its page is", b.state.url?.absoluteString ?? "nil")
+      env.run(.goBackToMainPinnedUrl)
+      try await ctx.waitUntil("2c: Back to pinned URL goes home", timeout: 10) { atHome() }
+
       // 3. Away again, then another page: a double-click on its tile shows it where it is (its second click isn't one on
       // the open favorite); then a click (on it) goes home.
       try await Self.favoriteLeaveByScript(ctx, home)

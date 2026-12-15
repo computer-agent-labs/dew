@@ -520,6 +520,9 @@ final class Favorites: NSView {
       let at = convert(event.locationInWindow, from: nil)
       if hypot(at.x - start.x, at.y - start.y) >= 10 {
         mouseDownPoint = nil
+        // A drag, not a click: its drop (the mouse-up reaches the tile, under the pointer at its new place) doesn't send
+        // the open favorite home.
+        pressGoesHome = false
         press.up(self)
         app.dragController.beginFavoriteDrag(tab)
       }
