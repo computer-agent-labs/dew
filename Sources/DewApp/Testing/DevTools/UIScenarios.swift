@@ -343,7 +343,7 @@ enum UIScenarios {
       themepickerprivate, themepickerprivatemacdark, themesolid, themesoliddark, themefloating, themefloatingdark,
       wsthemeplain, wsthemeplaindark, wsthemewindow, wsthemewindowdark, wsthemerow, wsthemerowdark, wsthemerowplain,
       wsthemepicker, wsthemepickerdark, wsthemefirst, wsthemesearch, wsthemeprefs, wsthemelight, wsthemepersonal, wsthemepersonalall,
-      wsthemenew, wsthemenewpicked, wsthemecolours, wsthemecoloursdark, wsthemerowsage, wsthemerowsagedark, wsthemepersonalnone,
+      wsthemenew, wsthemenewpicked, wsthemecolors, wsthemecolorsdark, wsthemerowsage, wsthemerowsagedark, wsthemepersonalnone,
       wsthemepickerswatch, wsthemepickerswatchdark, wsthemenewreturn,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
@@ -1218,12 +1218,12 @@ enum UIScenarios {
            .wsthemepicker, .wsthemepickerdark, .wsthemefirst, .wsthemesearch, .wsthemeprefs, .wsthemelight, .wsthemepersonal,
            .wsthemepersonalall, .wsthemenew, .wsthemenewpicked, .wsthemerowsage, .wsthemerowsagedark, .wsthemepersonalnone,
            .wsthemepickerswatch, .wsthemepickerswatchdark, .wsthemenewreturn:
-        // A workspace's own colours (`Workspace.theme`), the app on Magic (Light for `wsthemelight`, Personal's Mandarin
-        // for `wsthemepersonal…`): the window with none (`plain`) and with Dusk's two colours, its settings' Theme row
-        // (with colours, or none), its picker (with colours, or opened on none: the workspace still follows the app;
+        // A workspace's own colors (`Workspace.theme`), the app on Magic (Light for `wsthemelight`, Personal's Mandarin
+        // for `wsthemepersonal…`): the window with none (`plain`) and with Dusk's two colors, its settings' Theme row
+        // (with colors, or none), its picker (with colors, or opened on none: the workspace still follows the app;
         // on Personal with the scope row, on the workspace or on All workspaces), Lazy Search's command, Settings ›
         // Look's line, and a new workspace's popover (as made, and with Lilac picked); the row with Sage, one of its own
-        // three, and the picker on Personal with no colours of its own. On a light Mac, or a dark one.
+        // three, and the picker on Personal with no colors of its own. On a light Mac, or a dark one.
         if [.wsthemeplaindark, .wsthemewindowdark, .wsthemerowdark, .wsthemepickerdark, .wsthemerowsagedark,
             .wsthemepickerswatchdark].contains(self) {
           NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -1235,7 +1235,7 @@ enum UIScenarios {
         if let ws, ![.wsthemeplain, .wsthemeplaindark, .wsthemerowplain, .wsthemefirst, .wsthemenew, .wsthemenewpicked,
                      .wsthemepersonalnone, .wsthemepickerswatch, .wsthemepickerswatchdark, .wsthemenewreturn].contains(self) {
           let sage = [.wsthemerowsage, .wsthemerowsagedark].contains(self)
-          app.setWorkspaceTheme(CustomTheme.default.taking(sage ? CustomTheme.colourPresets[3] : CustomTheme.gradientPresets[4]), for: ws.id)
+          app.setWorkspaceTheme(CustomTheme.default.taking(sage ? CustomTheme.colorPresets[3] : CustomTheme.gradientPresets[4]), for: ws.id)
         }
         app.updatePalette()
         try? await Task.sleep(for: .milliseconds(400))
@@ -1249,7 +1249,7 @@ enum UIScenarios {
           if let ws {
             ws.liveState.editingAttribute = .settings
             try? await Task.sleep(for: .milliseconds(500))
-            app.openWorkspaceThemePicker(fromSettingsOf: ws, preset: CustomTheme.colourPresets[3])
+            app.openWorkspaceThemePicker(fromSettingsOf: ws, preset: CustomTheme.colorPresets[3])
           }
         case .wsthemenewreturn:
           // A new workspace's name typed ("Trip"), Sage picked in its Theme row: its settings come
@@ -1258,14 +1258,14 @@ enum UIScenarios {
           try? await Task.sleep(for: .milliseconds(500))
           made.liveState.typedTitle = "Trip"
           try? await Task.sleep(for: .milliseconds(300))
-          app.openWorkspaceThemePicker(fromSettingsOf: made, preset: CustomTheme.colourPresets[3])
+          app.openWorkspaceThemePicker(fromSettingsOf: made, preset: CustomTheme.colorPresets[3])
           try? await Task.sleep(for: .milliseconds(800))
           app.showsThemePicker = false
         case .wsthemenew, .wsthemenewpicked:
           let made = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
           try? await Task.sleep(for: .milliseconds(500))
           if self == .wsthemenewpicked {
-            app.setWorkspaceTheme(CustomTheme.default.taking(CustomTheme.colourPresets[6]), for: made.id)
+            app.setWorkspaceTheme(CustomTheme.default.taking(CustomTheme.colorPresets[6]), for: made.id)
           }
         case .wsthemesearch:
           app.openCommandBar?(CommandBarRequest(mode: .search))
@@ -1279,11 +1279,11 @@ enum UIScenarios {
         default: break
         }
         try? await Task.sleep(for: .milliseconds(500))
-      case .wsthemecolours, .wsthemecoloursdark:
-        // The window over a new page (the day's picture) as Home's own colours change: Default (the app on Magic), each
-        // of the Theme row's 7 swatches, Dusk's two colours, then Default again with the app on Personal
-        // (`wsthemecolours[dark]-<NN>-<name>.png`). On a light Mac, or a dark one.
-        if self == .wsthemecoloursdark {
+      case .wsthemecolors, .wsthemecolorsdark:
+        // The window over a new page (the day's picture) as Home's own colors change: Default (the app on Magic), each
+        // of the Theme row's 7 swatches, Dusk's two colors, then Default again with the app on Personal
+        // (`wsthemecolors[dark]-<NN>-<name>.png`). On a light Mac, or a dark one.
+        if self == .wsthemecolorsdark {
           NSApp.appearance = NSAppearance(named: .darkAqua)
           try? await Task.sleep(for: .milliseconds(300))
         }
@@ -1292,7 +1292,7 @@ enum UIScenarios {
         _ = app.newPage(inSide: false)
         app.updatePalette()
         try? await Task.sleep(for: .milliseconds(800))
-        let presets = CustomTheme.colourPresets + [CustomTheme.gradientPresets[4]]
+        let presets = CustomTheme.colorPresets + [CustomTheme.gradientPresets[4]]
         var steps: [(name: String, theme: CustomTheme?)] = [("default", nil)]
         steps += presets.map { ($0.name.lowercased().replacingOccurrences(of: " ", with: "-"), CustomTheme.default.taking($0)) }
         for (i, step) in steps.enumerated() {
@@ -2684,7 +2684,7 @@ enum UIScenarios {
         app.preferences.colorScheme = .magic
         NSApp.appearance = nil
         app.updatePalette()
-      case .wsthemecolours, .wsthemecoloursdark:
+      case .wsthemecolors, .wsthemecolorsdark:
         if let id = app.currentWorkspace?.id { app.setWorkspaceTheme(nil, for: id) }
         app.preferences.colorScheme = .magic
         NSApp.appearance = nil

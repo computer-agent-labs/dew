@@ -448,7 +448,7 @@ public final class Preferences {
     set { defaults.set(newValue, forKey: Keys.liveSyncKnowsButtons) }
   }
 
-  /// Live sync has run in a build that knows a workspace's own colours (`LiveSyncRecords.takeWorkspaceThemesAnOlderBuildKept`).
+  /// Live sync has run in a build that knows a workspace's own colors (`LiveSyncRecords.takeWorkspaceThemesAnOlderBuildKept`).
   /// Not synced.
   public var liveSyncKnowsWorkspaceThemes: Bool {
     get { defaults.bool(forKey: Keys.liveSyncKnowsWorkspaceThemes) }

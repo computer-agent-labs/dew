@@ -271,8 +271,8 @@ final class AppState {
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus
   /// mode and the mini-windows use the old material instead of glass, which this doesn't imitate).
   var forcesSolidFrame = false
-  /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): colour dots on Magic's HSLuv
-  /// rails, for the Custom theme, or for one workspace's own colours (`themePickerWorkspaceID`).
+  /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): color dots on Magic's HSLuv
+  /// rails, for the Custom theme, or for one workspace's own colors (`themePickerWorkspaceID`).
   var showsThemePicker = false {
     didSet {
       guard oldValue != showsThemePicker, !showsThemePicker else { return }
@@ -281,7 +281,7 @@ final class AppState {
       endNamingHandoff()
     }
   }
-  /// The workspace whose own colours (`Workspace.theme`) the picker edits (`showWorkspaceThemePicker`); nil: the app's.
+  /// The workspace whose own colors (`Workspace.theme`) the picker edits (`showWorkspaceThemePicker`); nil: the app's.
   var themePickerWorkspaceID: UUID?
   /// A new workspace whose settings handed their naming to the picker (`openWorkspaceThemePicker(fromSettingsOf:)`):
   /// they open again when it's put away (`endNamingHandoff`).
@@ -1344,7 +1344,7 @@ final class AppState {
   }
 
   func updatePalette() {
-    // Web pages take the app's theme alone: a workspace's colours are only Dew's (`WorkspaceTheme`).
+    // Web pages take the app's theme alone: a workspace's colors are only Dew's (`WorkspaceTheme`).
     enginePreferences.applyColorScheme()
     // Only on a change: an observed write re-renders its readers even when the value is the same, and this runs at
     // every page switch and color change (`DEW_PALETTE_WRITE_ALWAYS=1`: every input written, as before).
@@ -1361,13 +1361,13 @@ final class AppState {
   }
 
   /// The theme this window shows (`WorkspaceTheme.effective`): Find the Raccoon's night, the app's while its picker is
-  /// open here, the current workspace's own colours, else the app's.
+  /// open here, the current workspace's own colors, else the app's.
   var effectiveTheme: WorkspaceTheme.Effective {
     WorkspaceTheme.effective(app: preferences.colorScheme, appTheme: preferences.customTheme, workspace: shownWorkspaceTheme,
                              raccoonNight: raccoonNight, previewsApp: showsThemePicker && themePickerWorkspaceID == nil)
   }
 
-  /// Built-in and incognito workspaces never show custom workspace colours.
+  /// Built-in and incognito workspaces never show custom workspace colors.
   var shownWorkspaceTheme: CustomTheme? {
     guard let ws = currentWorkspace, WorkspaceTheme.allows(ws) else { return nil }
     return ws.theme

@@ -336,7 +336,7 @@ final class ThemePickerIncognitoMessage: NSView {
 /// three for a gradient); a row of presets; the intensity wave and the grain knob, 14 pt apart, 62 pt tall. Everything
 /// applies as it moves (`app.customTheme`); the window around it is the preview.
 ///
-/// For one workspace's own colours (`AppState.themePickerWorkspaceID`), the workspace's header (`WorkspaceHeader`: its
+/// For one workspace's own colors (`AppState.themePickerWorkspaceID`), the workspace's header (`WorkspaceHeader`: its
 /// icon and name, reset arrow) takes ◐ ☀️ 🌙's row, as a workspace keeps the app's light or dark (`WorkspaceTheme`),
 /// and it saves to that workspace (`AppState.setWorkspaceTheme`). On Personal a row
 /// above picks which it edits (`ScopeSwitch`: "All workspaces", the default, or that workspace), 40 pt more.
@@ -369,7 +369,7 @@ final class ThemePickerContent: NSView {
   @MainActor
   final class Shown {
     var theme: CustomTheme
-    /// The workspace whose own colours it saves (`AppState.themePickerWorkspaceID`, taken at each showing); nil: the
+    /// The workspace whose own colors it saves (`AppState.themePickerWorkspaceID`, taken at each showing); nil: the
     /// app's. A step waiting for its frame keeps the one it was made for: put away or switched mid-drag, the last step
     /// still lands there, never on the next workspace.
     var target: UUID?
@@ -411,7 +411,7 @@ final class ThemePickerContent: NSView {
       save(next, to: target)
     }
 
-    /// "Use app theme": a step still waiting is dropped (saved after, it would put the colours back), and the workspace
+    /// "Use app theme": a step still waiting is dropped (saved after, it would put the colors back), and the workspace
     /// goes back on the app's theme.
     func useAppTheme() {
       writes.cancel()
@@ -420,7 +420,7 @@ final class ThemePickerContent: NSView {
     }
   }
 
-  /// Start with the workspace's colours, falling back to Personal until it has its own.
+  /// Start with the workspace's colors, falling back to Personal until it has its own.
   private static func saved(_ app: AppState) -> CustomTheme {
     guard let id = app.themePickerWorkspaceID else { return app.preferences.customTheme }
     return app.library.workspace(withID: id)?.theme ?? WorkspaceTheme.seed(from: app.preferences.customTheme)
@@ -437,8 +437,8 @@ final class ThemePickerContent: NSView {
     CGSize(width: Self.width, height: Self.size.height + (showsScope ? 28 + 12 : 0))
   }
 
-  /// The scope row shows: the app is on Personal (where "All workspaces" is the default colours) and the window's
-  /// workspace can have colours of its own.
+  /// The scope row shows: the app is on Personal (where "All workspaces" is the default colors) and the window's
+  /// workspace can have colors of its own.
   private static func showsScope(_ app: AppState) -> Bool {
     app.preferences.colorScheme == .custom && app.currentWorkspace.map(WorkspaceTheme.allows) == true
   }
@@ -460,7 +460,7 @@ final class ThemePickerContent: NSView {
       withAppAnimation(.fastSnap) { app?.showsThemePicker = false }
     })
     scope = ScopeSwitch(all: { [weak app] in
-      // The default's colours: the app picker (already on Personal), the same panel.
+      // The default's colors: the app picker (already on Personal), the same panel.
       guard let app, app.themePickerWorkspaceID != nil else { return }
       app.showThemePicker()
     }, workspace: { [weak app] in
@@ -604,7 +604,7 @@ final class ThemePickerContent: NSView {
 
   // MARK: - The workspace's header
 
-  /// The leading arrow restores the app theme. Keep the workspace centred as the arrow appears on the first edit.
+  /// The leading arrow restores the app theme. Keep the workspace centered as the arrow appears on the first edit.
   final class WorkspaceHeader: NSView {
     private let iconLayer = StillLayer()
     private let title = Label(labelWithString: "")
@@ -640,7 +640,7 @@ final class ThemePickerContent: NSView {
     @MainActor func show(_ workspace: Workspace?, named: Bool) {
       icon = named ? workspace?.workspaceIcon : nil
       title.stringValue = named ? workspace?.displayTitle ?? ""
-        : workspace?.theme == nil ? "Same as All workspaces" : "Its own colours"
+        : workspace?.theme == nil ? "Same as All workspaces" : "Its own colors"
       title.textColor = named ? .labelColor : .secondaryLabelColor
       reset.isHidden = workspace?.theme == nil
       needsLayout = true

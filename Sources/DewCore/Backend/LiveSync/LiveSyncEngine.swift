@@ -679,8 +679,8 @@ public enum LiveSyncEngine {
     var plan = LiveApplyPlan()
     for k in state.unapplied {
       guard let key = LiveRecordKey(string: k), let base = state.base[k] else { continue }
-      // A workspace whose colours an older build kept sealed waits for the key (`openLearned`): applied now, they'd be
-      // lost, and the "no colours" left would go up over the other Mac's. A theme is JSON: sealed text is never one.
+      // A workspace whose colors an older build kept sealed waits for the key (`openLearned`): applied now, they'd be
+      // lost, and the "no colors" left would go up over the other Mac's. A theme is JSON: sealed text is never one.
       if key.collection == LiveSyncRecords.workspace, base.fields["theme"].map(SyncKey.isSealed) == true { continue }
       let pending = state.pending[k]
       if base.isDeleted {

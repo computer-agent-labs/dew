@@ -25,7 +25,7 @@ public extension CommandID {
   static let editWorkspaceTitle: CommandID = "editWorkspaceTitle"
   static let editWorkspaceIcon: CommandID = "editWorkspaceIcon"
   static let editWorkspaceSettings: CommandID = "editWorkspaceSettings"
-  /// The theme picker for the current workspace's own colours (`Workspace.theme`).
+  /// The theme picker for the current workspace's own colors (`Workspace.theme`).
   static let editWorkspaceTheme: CommandID = "editWorkspaceTheme"
   static let archiveWorkspace: CommandID = "archiveWorkspace"
   static let deleteWorkspace: CommandID = "deleteWorkspace"

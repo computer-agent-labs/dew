@@ -352,7 +352,7 @@ public final class LiveSyncService: LiveSyncTap {
       }
       self.mirrorKeys()
       self.session?.liveTap = self
-      // The colours an older build kept, taken above: done once they're saved, with the state (the tap writes it), before
+      // The colors an older build kept, taken above: done once they're saved, with the state (the tap writes it), before
       // anything is compared. A quit before takes them again.
       if !loaded.fresh, let p = self.sources.preferences, !p.liveSyncKnowsWorkspaceThemes, self.session?.flushSynchronously() == true {
         p.liveSyncKnowsWorkspaceThemes = true
@@ -1850,7 +1850,7 @@ public final class LiveSyncService: LiveSyncTap {
     noteEverything()
   }
 
-  /// A new Mac's untouched "Home" (its first launch's: only a New Page, no colours of its own).
+  /// A new Mac's untouched "Home" (its first launch's: only a New Page, no colors of its own).
   private func untouchedHomes() -> [Workspace] {
     library.workspaces.filter { ws in
       ws.title == "Home" && ws.icon == "🏠" && ws.onlyContainsFreshNewPage && ws.folders.isEmpty && ws.theme == nil && !ws.isSpecial

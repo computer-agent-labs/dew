@@ -1815,8 +1815,8 @@ final class ExtensionSettingsTile: NSView {
 
     /// The badge's look in a 15 pt square at `circle`'s origin: on, the accent with `symbol` in the brand's own ink;
     /// off, the background with a primary 18 % edge and `symbol` at 55 %. The pin badge's, and the Theme row's check on
-    /// its chosen tile (`WorkspaceSettings.ThemeStrip`), which also gives it a `cutout` edge in the popover's colour where
-    /// it lies over a colour.
+    /// its chosen tile (`WorkspaceSettings.ThemeStrip`), which also gives it a `cutout` edge in the popover's color where
+    /// it lies over a color.
     static func paint(_ circle: CAShapeLayer, _ glyph: CALayer, symbol: String, on: Bool, accent: NSColor, background: NSColor,
                       cutout: CGFloat = 0, appearance: NSAppearance, scale: CGFloat) {
       let origin = circle.frame.origin
@@ -1827,7 +1827,7 @@ final class ExtensionSettingsTile: NSView {
       circle.fillColor = (on ? accent : background).cgColor(in: appearance)
       circle.strokeColor = cutout > 0 ? background.cgColor(in: appearance) : on ? nil : NSColor.labelColor.opacity(0.18).cgColor(in: appearance)
       // On the accent, always the brand's own Light or Dark ink (`staticBackground`), in every theme: never the popover's
-      // background, which Magic, Personal and a workspace's colours tint.
+      // background, which Magic, Personal and a workspace's colors tint.
       if let g = SymbolImages.image(symbol, pointSize: 7.5, weight: .bold, color: on ? NSColor.staticBackground : NSColor.labelColor.opacity(0.55),
                                    appearance: appearance, scale: scale) {
         g.apply(to: glyph)

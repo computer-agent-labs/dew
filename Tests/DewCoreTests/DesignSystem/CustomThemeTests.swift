@@ -163,12 +163,12 @@ final class CustomThemeTests: XCTestCase {
     XCTAssertEqual(Set(presets.map(\.theme.dots)).count, presets.count)
     XCTAssert(CustomTheme.colorPresets.allSatisfy { !$0.theme.isGradient })
     XCTAssert(CustomTheme.gradientPresets.allSatisfy { $0.theme.isGradient })
-    // A swatch's colours go by its own name, whatever their strength; colours mixed by hand by their hues.
-    var lilac = CustomTheme.default.taking(CustomTheme.colourPresets[6])
+    // A swatch's colors go by its own name, whatever their strength; colors mixed by hand by their hues.
+    var lilac = CustomTheme.default.taking(CustomTheme.colorPresets[6])
     lilac.intensity = 0.9
-    XCTAssertEqual(lilac.colourNames, "Lilac")
-    XCTAssertEqual(CustomTheme.default.taking(CustomTheme.gradientPresets[4]).colourNames, "Dusk")
-    XCTAssertEqual(CustomTheme(dots: [.init(hue: 200, chroma: 0.6), .init(hue: 330, chroma: 0.5)]).colourNames, "Teal and pink")
+    XCTAssertEqual(lilac.colorNames, "Lilac")
+    XCTAssertEqual(CustomTheme.default.taking(CustomTheme.gradientPresets[4]).colorNames, "Dusk")
+    XCTAssertEqual(CustomTheme(dots: [.init(hue: 200, chroma: 0.6), .init(hue: 330, chroma: 0.5)]).colorNames, "Teal and pink")
   }
 
   @MainActor

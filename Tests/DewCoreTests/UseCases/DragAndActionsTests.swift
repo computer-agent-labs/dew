@@ -2068,10 +2068,10 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(named.count, 1, "its settings closed unnamed: a name given later doesn't")
   }
 
-  /// A new workspace's settings handing its naming to its colours' picker keep it: nothing is named while the picker is
+  /// A new workspace's settings handing its naming to its colors' picker keep it: nothing is named while the picker is
   /// open, and they come back with the typed name, still new (a click outside cancels it as before) and still waiting
   /// for the first name that finishes making it. Only a first naming hands off.
-  func testANewWorkspacesNamingHandedToItsColoursPickerComesBackAsItWas() {
+  func testANewWorkspacesNamingHandedToItsColorsPickerComesBackAsItWas() {
     var named: [Workspace] = []
     actions.onNamedAfterCreating = { named.append($0) }
     let fresh = actions.createUntitledWorkspace()

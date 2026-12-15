@@ -58,12 +58,12 @@ final class NewPageSearchContrastTests: XCTestCase {
         out.append(Case(name: "\(name) Magic", look: gradient, dark: dark, background: background(.magic, look: gradient, dark: dark)))
       }
     }
-    // The new page shows the day's picture in Personal too (the app's colours or a workspace's own): each preset's frame
-    // colour over each daily picture.
+    // The new page shows the day's picture in Personal too (the app's colors or a workspace's own): each preset's frame
+    // color over each daily picture.
     for backdrop in NewPageBackdrop.all {
       for dark in [false, true] {
         let look = backdrop.look(dark: dark)
-        for preset in CustomTheme.colourPresets + CustomTheme.gradientPresets {
+        for preset in CustomTheme.colorPresets + CustomTheme.gradientPresets {
           out.append(Case(name: "\(backdrop.name) Custom \(preset.name) \(dark ? "dark" : "light")", look: look, dark: dark,
                           background: background(.custom, look: look, dark: dark, custom: CustomTheme.default.taking(preset))))
         }

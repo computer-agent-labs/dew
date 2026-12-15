@@ -65,7 +65,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
       library?.adoptProfiles()
     }
   }
-  /// Its own Personal colours (`CustomTheme`), shown in a window showing it in place of the app's theme, whatever that
+  /// Its own Personal colors (`CustomTheme`), shown in a window showing it in place of the app's theme, whatever that
   /// is (`WorkspaceTheme.effective`); nil: the app's theme. Kept while the workspace is incognito, where Ink glass wins,
   /// for when it isn't any more. Junk drawer, Agent hub and the tour's Playground never have one (`WorkspaceTheme.allows`).
   public var theme: CustomTheme? = nil { didSet { if oldValue != theme { touch() } } }
@@ -578,8 +578,8 @@ public final class WorkspaceLiveState {
   /// The name being typed in its settings popover, not saved yet: a click outside them reads it
   /// (`WorkspaceSettingsPopover.closedByClickOutside`).
   public var typedTitle = ""
-  /// Its settings, closed while it was being named for the first time so its colours' picker could open (Workspace
-  /// settings' More colours, `handOffNaming`): what they come back with when the picker is put away (`resumeNaming`).
+  /// Its settings, closed while it was being named for the first time so its colors' picker could open (Workspace
+  /// settings' More colors, `handOffNaming`): what they come back with when the picker is put away (`resumeNaming`).
   @ObservationIgnored public private(set) var namingHandoff: NamingHandoff?
   /// The name typed before the picker took over, for the settings opening again (`takeResumedTitle`).
   @ObservationIgnored private var resumedTitle: String?
@@ -589,7 +589,7 @@ public final class WorkspaceLiveState {
     public let untouchedSinceCreated: CreatedLook?
   }
 
-  /// Closes its settings for its colours' picker while it's being named for the first time (`awaitsFirstName`),
+  /// Closes its settings for its colors' picker while it's being named for the first time (`awaitsFirstName`),
   /// keeping that naming: the typed name isn't saved, and it stays as new as it was (`untouchedSinceCreated`), so
   /// nothing reads the close as a name given or a click outside. False: not being named for the first time; nothing
   /// changed.
@@ -602,7 +602,7 @@ public final class WorkspaceLiveState {
   }
 
   /// The picker put away: its settings open again as they were handed off, the typed name in the field
-  /// (`takeResumedTitle`), its first name still to come (`awaitsFirstName`) and a click outside still cancelling it if
+  /// (`takeResumedTitle`), its first name still to come (`awaitsFirstName`) and a click outside still canceling it if
   /// nothing was put in it. False: nothing handed off.
   @discardableResult
   public func resumeNaming() -> Bool {

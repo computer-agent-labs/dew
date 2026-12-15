@@ -69,7 +69,7 @@ extension UISuites {
       ctx.capture(w, "theme-picker-4-closed")
     }
 
-    // Hit the settings tiles themselves. A preset chooses the starting colours, More colours keeps the current ones.
+    // Hit the settings tiles themselves. A preset chooses the starting colors, More colors keeps the current ones.
     s.test("theme picker: workspace tiles share live edits and reset, keeping a new workspace's typed name",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
@@ -105,7 +105,7 @@ extension UISuites {
         try await ctx.waitUntil("the tile opens this workspace's picker", timeout: 3) {
           app.showsThemePicker && app.themePickerWorkspaceID == ws.id && ws.liveState.editingAttribute == nil
         }
-        _ = try await ctx.visibleControl("themePicker.canvas", in: w, "colour canvas")
+        _ = try await ctx.visibleControl("themePicker.canvas", in: w, "color canvas")
         ctx.expect(E2EViewFrames.frame("themePicker.save", in: w) == nil && E2EViewFrames.frame("themePicker.cancel", in: w) == nil,
                    "no confirmation step for \(name)")
       }
@@ -114,16 +114,16 @@ extension UISuites {
         try await ctx.waitUntil("clicking outside closes the picker", timeout: 3) { !app.showsThemePicker }
       }
 
-      let sky = CustomTheme.colourPresets[5]
+      let sky = CustomTheme.colorPresets[5]
       try await openTile("picker")
-      ctx.expect(ws.theme == nil && app.effectiveTheme.setting == .magic, "opening More colours preserves Magic")
+      ctx.expect(ws.theme == nil && app.effectiveTheme.setting == .magic, "opening More colors preserves Magic")
       try await click("themePicker.preset.Sky", "Sky")
       try await ctx.waitUntil("the workspace takes Sky immediately", timeout: 3) { ws.theme?.uses(sky) == true }
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "workspace-live", always: PixelScreen.wantsTwoX)
       try await clickAway()
       ctx.expect(ws.theme?.uses(sky) == true, "Sky stays on this workspace after closing")
 
-      for preset in [CustomTheme.colourPresets[3], CustomTheme.colourPresets[0], sky] {
+      for preset in [CustomTheme.colorPresets[3], CustomTheme.colorPresets[0], sky] {
         try await openTile(preset.name)
         ctx.expect(ws.theme?.uses(preset) == true, "the tile applies \(preset.name) to the workspace")
         if preset.name == "Sage" {
@@ -131,14 +131,14 @@ extension UISuites {
         }
         try await click("themePicker.preset.Lilac", "Lilac")
         try await clickAway()
-        ctx.expect(ws.theme?.uses(CustomTheme.colourPresets[6]) == true, "edits after \(preset.name) stay on the workspace")
+        ctx.expect(ws.theme?.uses(CustomTheme.colorPresets[6]) == true, "edits after \(preset.name) stay on the workspace")
       }
       try await openTile("picker")
-      ctx.expect(ws.theme?.uses(CustomTheme.colourPresets[6]) == true, "reopening More colours keeps the last edit")
+      ctx.expect(ws.theme?.uses(CustomTheme.colorPresets[6]) == true, "reopening More colors keeps the last edit")
       try await click("themePicker.useAppTheme", "Reset to app theme")
       try await ctx.waitUntil("reset closes the picker", timeout: 3) { !app.showsThemePicker }
       ctx.expect(ws.theme == nil && app.effectiveTheme.setting == .magic, "the workspace follows Magic again")
-      ctx.expectEqual(app.preferences.customTheme, .default, "the app's Personal colours are unchanged")
+      ctx.expectEqual(app.preferences.customTheme, .default, "the app's Personal colors are unchanged")
 
       let fresh = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
       made = fresh
@@ -153,7 +153,7 @@ extension UISuites {
       ctx.expectEqual(fresh.liveState.typedTitle, "Trip", "with the typed name")
       ctx.expect(fresh.title?.isEmpty != false, "still to be named")
       ctx.expect(fresh.liveState.awaitsFirstName, "its first name still finishes making it")
-      ctx.expect(fresh.theme?.uses(CustomTheme.colourPresets[0]) == true, "Blush saved", "\(String(describing: fresh.theme))")
+      ctx.expect(fresh.theme?.uses(CustomTheme.colorPresets[0]) == true, "Blush saved", "\(String(describing: fresh.theme))")
     }
 
     // Incognito's window keeps its own dark look, so in an incognito workspace the picker shows a message

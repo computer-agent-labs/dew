@@ -6,7 +6,7 @@ import DewCore
 /// icon (a 35 pt button, the primary at 8 % hovered or while its picker is open), the name field (title 3 medium, on the
 /// background a step lighter, r10) with Save / Cancel / Surprise me / Delete once there's something to do; then
 /// "Preferences": the profile (a menu of the profiles, New Profile…, Manage Profiles…), Incognito and the workspace's
-/// own colours (Theme: the app theme it follows or the colours' names, over tiles: App, three colours, ••• for the picker).
+/// own colors (Theme: the app theme it follows or the colors' names, over tiles: App, three colors, ••• for the picker).
 /// Return saves (or
 /// runs the button), Esc reverts and closes (deleting a workspace that was never named); closing it keeps a typed name.
 ///
@@ -32,7 +32,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   private let incognito = NSSwitch()
   private let themeLabel = Label(labelWithString: "Theme")
   private let themeHelp = HelpIcon()
-  /// The workspace's colours in words (`Workspace.theme`): the app theme it follows ("Magic"), or their names ("Lilac",
+  /// The workspace's colors in words (`Workspace.theme`): the app theme it follows ("Magic"), or their names ("Lilac",
   /// "Teal and pink").
   private let themeValue = Label(labelWithString: "Default")
   private let themeStrip: ThemeStrip
@@ -66,9 +66,9 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     var editing: WorkspaceLiveState.EditingAttribute?
     var profile: BrowserProfile?
     var hasPages = false
-    /// Its own colours (`Workspace.theme`); nil: the app's theme.
+    /// Its own colors (`Workspace.theme`); nil: the app's theme.
     var theme: CustomTheme?
-    /// The app's theme, which it follows without colours of its own: the Theme row names it.
+    /// The app's theme, which it follows without colors of its own: the Theme row names it.
     var appTheme = ColorSchemeSetting.magic
     var accent = NSColor.clear
     var background = NSColor.clear
@@ -109,7 +109,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   init(app: AppState, workspace: Workspace) {
     self.app = app
     self.workspace = workspace
-    // The typed name starts as the workspace's title, or as the name typed before its colours' picker took the naming
+    // The typed name starts as the workspace's title, or as the name typed before its colors' picker took the naming
     // over (`WorkspaceLiveState.resumeNaming`). Set on the workspace too: didSet doesn't run in init.
     let resumedTitle = workspace.liveState.takeResumedTitle()
     let startTitle = resumedTitle ?? workspace.title ?? ""
@@ -352,7 +352,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     profileButton.isEnabledButton = !shown.isPrivate && !shown.playground
     incognito.isEnabled = !shown.playground
     // Incognito keeps Ink glass: the row stays, dimmed and taking no click, as Profile's does.
-    themeValue.stringValue = shown.theme?.colourNames ?? shown.appTheme.title
+    themeValue.stringValue = shown.theme?.colorNames ?? shown.appTheme.title
     themeStrip.show(shown.theme, appTheme: shown.appTheme, enabled: !shown.isPrivate)
     for view in [themeLabel, themeHelp, themeValue, themeStrip] as [NSView] { view.isHidden = !showsThemeRow }
     field.focusOnDemand = editing != .title
@@ -486,7 +486,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   /// too.
   func popoverClosed(replaced: Bool = false) {
     if replaced || app.library.workspace(withID: workspace.id) == nil { ViewAnchors.untag(field) }
-    // Handed to the colours' picker while being named: the name isn't given yet; the settings come back with it.
+    // Handed to the colors' picker while being named: the name isn't given yet; the settings come back with it.
     guard workspace.liveState.namingHandoff == nil else { return }
     let title = newTitle.trimmingCharacters(in: .whitespaces)
     if !title.isEmpty, title != workspace.title { app.actions.editWorkspace(workspace, title: title, icon: workspace.icon ?? "") }
@@ -597,42 +597,42 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
 
   /// The Theme row's tiles, in the Extensions tiles' size and grid (`PinnedExtensionsSection`: 48 × 32, r8, five columns
   /// in the width less the badges' 5 pt), so the two rows line up: App (the app's theme, "App" on the plate), Blush, Sage
-  /// and Sky, and ••• for the full picker, which wears the workspace's colours when they're none of the three. The chosen
+  /// and Sky, and ••• for the full picker, which wears the workspace's colors when they're none of the three. The chosen
   /// one carries the Extensions tiles' pinned badge with a check, at the same corner (design rule G6: no ring). The
-  /// colour tiles and More colours open the same live picker. A colour keeps the workspace's strength and grain,
+  /// color tiles and More colors open the same live picker. A color keeps the workspace's strength and grain,
   /// or the app's Personal ones when it has none (`WorkspaceTheme.seed`).
-  // Design exception K6: colours are picked by sight, one click opening each in the picker with the window behind as
+  // Design exception K6: colors are picked by sight, one click opening each in the picker with the window behind as
   // the preview; a menu hides them and closes on each pick (2026-12-10).
   final class ThemeStrip: NSView {
     static let height: CGFloat = PinnedExtensionsSection.tile.height
-    /// The row's three colours, about a third of the hue circle apart and calm; the picker has the rest.
-    static let quickColours = [CustomTheme.colourPresets[0], CustomTheme.colourPresets[3], CustomTheme.colourPresets[5]]
+    /// The row's three colors, about a third of the hue circle apart and calm; the picker has the rest.
+    static let quickColors = [CustomTheme.colorPresets[0], CustomTheme.colorPresets[3], CustomTheme.colorPresets[5]]
     /// •••'s dots: three of the picker's others, as far apart as the row's three.
-    static let moreColours = [CustomTheme.colourPresets[1], CustomTheme.colourPresets[4], CustomTheme.colourPresets[6]]
+    static let moreColors = [CustomTheme.colorPresets[1], CustomTheme.colorPresets[4], CustomTheme.colorPresets[6]]
     private let app: AppState
     private let workspace: Workspace
-    /// App and the three colours: one choice, read as a radio group; ••• is a button beside it.
+    /// App and the three colors: one choice, read as a radio group; ••• is a button beside it.
     private let choices = Choices()
     private let appTile: ThemeTile
-    private let colourTiles: [ThemeTile]
+    private let colorTiles: [ThemeTile]
     private let moreTile: ThemeTile
     private let badge: ChosenBadge
     /// The tile that carries the badge (`tiles`).
     private var chosen = 0
-    private var tiles: [ThemeTile] { [appTile] + colourTiles + [moreTile] }
+    private var tiles: [ThemeTile] { [appTile] + colorTiles + [moreTile] }
 
     private final class Choices: NSView {
       override var isFlipped: Bool { true }
     }
 
     /// The check on the chosen tile: the pin badge's pinned look (`ExtensionSettingsTile.PinBadge.paint`), 15 pt, 5 pt
-    /// past the tile's bottom right corner, edged in the popover's colour so it parts from a colour under it. Only drawn:
+    /// past the tile's bottom right corner, edged in the popover's color so it parts from a color under it. Only drawn:
     /// the tiles say which is chosen to VoiceOver.
     private final class ChosenBadge: NSView {
       private let app: AppState
       private let circle = StillShapeLayer()
       private let glyph = StillLayer()
-      private var colours = PaletteColors()
+      private var colors = PaletteColors()
       private var observation: StateObservation?
 
       init(app: AppState) {
@@ -645,10 +645,10 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
         }
         observation = StateObservation(value: { [weak self] in self.map { PaletteColors($0.app.palette) } }, changed: { [weak self] _ in
           guard let self else { return }
-          self.colours = PaletteColors(self.app.palette)
+          self.colors = PaletteColors(self.app.palette)
           self.needsLayout = true
         })
-        colours = PaletteColors(app.palette)
+        colors = PaletteColors(app.palette)
       }
 
       @available(*, unavailable)
@@ -667,8 +667,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ExtensionSettingsTile.PinBadge.paint(circle, glyph, symbol: "checkmark", on: true, accent: colours.accent,
-                                             background: colours.background, cutout: 1.5, appearance: effectiveAppearance,
+        ExtensionSettingsTile.PinBadge.paint(circle, glyph, symbol: "checkmark", on: true, accent: colors.accent,
+                                             background: colors.background, cutout: 1.5, appearance: effectiveAppearance,
                                              scale: window?.backingScaleFactor ?? 2)
         CATransaction.commit()
       }
@@ -678,7 +678,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       self.app = app
       self.workspace = workspace
       appTile = ThemeTile(app: app, kind: .app)
-      colourTiles = Self.quickColours.map { ThemeTile(app: app, kind: .colour($0)) }
+      colorTiles = Self.quickColors.map { ThemeTile(app: app, kind: .color($0)) }
       moreTile = ThemeTile(app: app, kind: .more)
       badge = ChosenBadge(app: app)
       super.init(frame: .zero)
@@ -686,7 +686,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       choices.setAccessibilityRole(.radioGroup)
       choices.setAccessibilityLabel("Theme")
       addSubview(choices)
-      for tile in [appTile] + colourTiles { choices.addSubview(tile) }
+      for tile in [appTile] + colorTiles { choices.addSubview(tile) }
       addSubview(moreTile)
       addSubview(badge)
       appTile.setAccessibilityIdentifier("workspaceSettings.theme.app")
@@ -694,7 +694,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
         guard let self else { return }
         self.app.setWorkspaceTheme(nil, for: self.workspace.id)
       }
-      for (tile, preset) in zip(colourTiles, Self.quickColours) {
+      for (tile, preset) in zip(colorTiles, Self.quickColors) {
         tile.setAccessibilityIdentifier("workspaceSettings.theme.\(preset.name)")
         ViewAnchors.tag(tile, "workspaceSettings.theme.\(preset.name)")
         tile.action = { [weak self] in
@@ -721,19 +721,19 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       return hit === self || hit === choices ? nil : hit
     }
 
-    /// The workspace's colours (nil: the app's theme, `appTheme`) and whether they can change here (not while it's
+    /// The workspace's colors (nil: the app's theme, `appTheme`) and whether they can change here (not while it's
     /// incognito).
     func show(_ theme: CustomTheme?, appTheme: ColorSchemeSetting, enabled: Bool) {
-      let quick = Self.quickColours.firstIndex { theme?.uses($0) == true }
+      let quick = Self.quickColors.firstIndex { theme?.uses($0) == true }
       appTile.show(selected: theme == nil, tip: "App theme, \(appTheme.title)")
-      for (k, tile) in colourTiles.enumerated() {
-        let preset = Self.quickColours[k]
+      for (k, tile) in colorTiles.enumerated() {
+        let preset = Self.quickColors[k]
         tile.show(selected: quick == k, fills: [CustomTheme.swatch(preset.theme.main)], tip: preset.name)
       }
-      // Colours none of the three are: ••• wears them, its dots kept, so the way to the picker never changes.
+      // Colors none of the three are: ••• wears them, its dots kept, so the way to the picker never changes.
       let own = quick == nil ? theme : nil
-      moreTile.show(selected: own != nil, fills: own?.dots.map(CustomTheme.swatch) ?? [], tip: "More colours",
-                    spoken: own.map { "More colours, now \($0.colourNames)" } ?? "More colours")
+      moreTile.show(selected: own != nil, fills: own?.dots.map(CustomTheme.swatch) ?? [], tip: "More colors",
+                    spoken: own.map { "More colors, now \($0.colorNames)" } ?? "More colors")
       chosen = theme == nil ? 0 : quick.map { $0 + 1 } ?? tiles.count - 1
       for tile in tiles { tile.isEnabled = enabled }
       needsLayout = true
@@ -756,17 +756,17 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   }
 
   /// One of the Theme row's tiles (`ThemeStrip`): `StandardButton`'s hover and 0.97 press on an r8 continuous plate (the
-  /// Extensions tile's: primary 6 %, 10 % hovered), or on its colours (hard-edged bands, never a blend: design rule C1)
-  /// under a light veil while hovered, with no edge: a grey one made the colours murky.
+  /// Extensions tile's: primary 6 %, 10 % hovered), or on its colors (hard-edged bands, never a blend: design rule C1)
+  /// under a light veil while hovered, with no edge: a gray one made the colors murky.
   /// App has "App" (11 pt medium) in the middle; ••• three 5 pt dots 3 pt apart, in three of the picker's hues at full
-  /// colour, or in the colours' readable ink. Which one is chosen, the strip's badge shows. The Extensions
+  /// color, or in the colors' readable ink. Which one is chosen, the strip's badge shows. The Extensions
   /// tile's keyboard stop: with Full Keyboard Access, while drawn, an r8 focus ring, Space or Return.
-  // Design exception C10: the colour tiles and the dots are full colour with no edge, under 3:1 on a tinted popover;
-  // darkened to 3:1 or edged in grey they looked murky. Their tooltips and VoiceOver name each one (2026-12-12).
+  // Design exception C10: the color tiles and the dots are full color with no edge, under 3:1 on a tinted popover;
+  // darkened to 3:1 or edged in gray they looked murky. Their tooltips and VoiceOver name each one (2026-12-12).
   final class ThemeTile: StandardButton {
     enum Kind {
       case app
-      case colour(CustomTheme.Preset)
+      case color(CustomTheme.Preset)
       case more
     }
 
@@ -797,7 +797,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
         content.addSubview(label)
         setAccessibilityRole(.radioButton)
         setAccessibilityLabel("App theme")
-      case .colour(let preset):
+      case .color(let preset):
         setAccessibilityRole(.radioButton)
         setAccessibilityLabel(preset.name)
       case .more:
@@ -813,7 +813,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Whether it's the workspace's choice, its colours (none: the plate), its tooltip and what VoiceOver says for •••.
+    /// Whether it's the workspace's choice, its colors (none: the plate), its tooltip and what VoiceOver says for •••.
     func show(selected: Bool, fills: [RGBA] = [], tip: String, spoken: String? = nil) {
       self.fills = fills
       tipText = tip
@@ -823,7 +823,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
         // It names the app's theme as it is now ("App theme, Magic"), as its tooltip does.
         setAccessibilityLabel(tip)
         setAccessibilityValue(NSNumber(value: selected))
-      case .colour: setAccessibilityValue(NSNumber(value: selected))
+      case .color: setAccessibilityValue(NSNumber(value: selected))
       }
       if fills.isEmpty {
         color = NSColor.labelColor.opacity(0.06)
@@ -862,26 +862,26 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
         band.backgroundColor = NSColor.theme(fills[k]).cgColor(in: appearance)
       }
       veil.frame = CGRect(origin: .zero, size: size)
-      // Hovered, a step lighter, as `StandardButton`'s own colour goes.
+      // Hovered, a step lighter, as `StandardButton`'s own color goes.
       veil.backgroundColor = NSColor.white.withAlphaComponent(0.2).cgColor
       switch kind {
       case .app:
         let ls = label.intrinsicContentSize
         label.frame = CGRect(x: ((size.width - ceil(ls.width)) / 2).rounded(), y: ((size.height - ls.height) / 2).rounded(),
                              width: ceil(ls.width), height: ls.height)
-      case .colour:
+      case .color:
         break
       case .more:
-        // On its colours: whichever of near-black and white reads best over every band. On the plate: three of the
-        // picker's hues at full colour (HSLuv saturation 100), never darkened toward the plate's contrast, which turned
-        // them brown and grey on a tinted popover.
+        // On its colors: whichever of near-black and white reads best over every band. On the plate: three of the
+        // picker's hues at full color (HSLuv saturation 100), never darkened toward the plate's contrast, which turned
+        // them brown and gray on a tinted popover.
         let inks = [RGBA(r: 0.1, g: 0.1, b: 0.1), RGBA(r: 1, g: 1, b: 1)]
         let ink = inks.max { $0.minimumContrast(over: fills) < $1.minimumContrast(over: fills) } ?? inks[0]
         let x0 = ((size.width - (3 * 5 + 2 * 3)) / 2).rounded(), y = ((size.height - 5) / 2).rounded()
         for (k, dot) in dots.enumerated() {
-          let hue = ThemeStrip.moreColours[k].theme.main.hue
-          let colour = RGBA(hsluv: HSLuvColor(hue: hue, saturation: 100, lightness: appearance.isDark ? 70 : 58))
-          let shown = fills.isEmpty ? colour : ink
+          let hue = ThemeStrip.moreColors[k].theme.main.hue
+          let color = RGBA(hsluv: HSLuvColor(hue: hue, saturation: 100, lightness: appearance.isDark ? 70 : 58))
+          let shown = fills.isEmpty ? color : ink
           dot.backgroundColor = NSColor.theme(shown).cgColor(in: appearance)
           dot.frame = CGRect(x: x0 + CGFloat(k) * 8, y: y, width: 5, height: 5)
         }

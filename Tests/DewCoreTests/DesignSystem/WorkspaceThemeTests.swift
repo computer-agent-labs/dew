@@ -1,13 +1,13 @@
 import XCTest
 @testable import DewCore
 
-/// A workspace's own colours against the app's theme (`WorkspaceTheme`): which look a window shows, with whose light or
+/// A workspace's own colors against the app's theme (`WorkspaceTheme`): which look a window shows, with whose light or
 /// dark, and what's saved.
 final class WorkspaceThemeTests: XCTestCase {
   private let dusk = CustomTheme.default.taking(CustomTheme.gradientPresets[4])
   private let mandarin = CustomTheme.default
 
-  func testAWorkspacesColoursShowOverEveryAppThemeWithTheAppsLightOrDark() {
+  func testAWorkspacesColorsShowOverEveryAppThemeWithTheAppsLightOrDark() {
     var personalDark = mandarin
     personalDark.appearance = .dark
     let rows: [(ColorSchemeSetting, CustomTheme, CustomTheme.Appearance)] = [
@@ -17,19 +17,19 @@ final class WorkspaceThemeTests: XCTestCase {
     for (setting, appTheme, appearance) in rows {
       let shown = WorkspaceTheme.effective(app: setting, appTheme: appTheme, workspace: dusk)
       XCTAssertEqual(shown.setting, .custom, "\(setting)")
-      XCTAssertEqual(shown.customTheme.dots, dusk.dots, "\(setting): the workspace's colours")
+      XCTAssertEqual(shown.customTheme.dots, dusk.dots, "\(setting): the workspace's colors")
       XCTAssertEqual(shown.customTheme.appearance, appearance, "\(setting): the app's light or dark")
     }
   }
 
-  func testWithoutColoursOfItsOwnAWindowShowsExactlyTheAppsTheme() {
+  func testWithoutColorsOfItsOwnAWindowShowsExactlyTheAppsTheme() {
     for setting in ColorSchemeSetting.allCases {
       XCTAssertEqual(WorkspaceTheme.effective(app: setting, appTheme: mandarin, workspace: nil),
                      .init(setting: setting, customTheme: mandarin), "\(setting)")
     }
   }
 
-  func testTheRaccoonsNightAndTheAppsOpenPickerWinOverAWorkspacesColours() {
+  func testTheRaccoonsNightAndTheAppsOpenPickerWinOverAWorkspacesColors() {
     XCTAssertEqual(WorkspaceTheme.effective(app: .magic, appTheme: mandarin, workspace: dusk, raccoonNight: true),
                    .init(setting: .dark, customTheme: mandarin))
     XCTAssertEqual(WorkspaceTheme.effective(app: .custom, appTheme: mandarin, workspace: dusk, previewsApp: true),

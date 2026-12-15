@@ -299,7 +299,7 @@ public protocol CommandContext: AnyObject {
   var customTheme: CustomTheme { get set }
   /// Shows the theme picker over the window, switching to the Custom theme (default: nothing).
   func showThemePicker()
-  /// Shows the theme picker for a workspace's own colours (`Workspace.theme`), leaving the app's theme as it is
+  /// Shows the theme picker for a workspace's own colors (`Workspace.theme`), leaving the app's theme as it is
   /// (default: nothing).
   func showWorkspaceThemePicker(_ workspaceID: UUID)
   /// An incognito workspace is current: its window keeps its own dark look, so the theme isn't changed from it (the

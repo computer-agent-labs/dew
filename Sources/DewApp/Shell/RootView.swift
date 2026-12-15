@@ -310,7 +310,7 @@ final class RootView: NSView {
   private struct PaletteWatch: Equatable {
     var pageColors: PageColors?
     var includesFavicon: Bool
-    /// The theme the window shows: the app's, or the current workspace's own colours (`AppState.effectiveTheme`).
+    /// The theme the window shows: the app's, or the current workspace's own colors (`AppState.effectiveTheme`).
     var theme: WorkspaceTheme.Effective
     var glass: Bool
     var incognito: Bool

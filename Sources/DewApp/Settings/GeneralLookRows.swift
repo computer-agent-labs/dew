@@ -57,7 +57,7 @@ final class ThemePickerRow: NSView, ListRow {
   /// The selection and the palette the cards are drawn in (`CommandTheme(palette)`), while in a window.
   private var observation: StateObservation?
 
-  /// `ownWorkspaceTheme`: the current workspace has colours of its own (`Workspace.theme`), said under the title unless
+  /// `ownWorkspaceTheme`: the current workspace has colors of its own (`Workspace.theme`), said under the title unless
   /// it's incognito, whose message wins.
   init(app: AppState, selection: Selection, thumbnail: ((ColorSchemeSetting, CGFloat) -> NSView)?, editCustom: (() -> Void)?,
        locked: Bool = false, ownWorkspaceTheme: Bool = false) {

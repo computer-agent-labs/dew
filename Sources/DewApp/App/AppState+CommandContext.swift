@@ -933,7 +933,7 @@ extension AppState: CommandContext {
   }
 
   /// In incognito the picker shows `ThemePickerView.incognitoMessage` and stays on the theme in use. The app's theme:
-  /// over a workspace with colours of its own, the window shows the app's while it's open (`effectiveTheme`).
+  /// over a workspace with colors of its own, the window shows the app's while it's open (`effectiveTheme`).
   func showThemePicker() {
     if preferences.colorScheme != .custom { colorScheme = .custom }
     commandSystem?.env.modals.dismiss()
@@ -952,7 +952,7 @@ extension AppState: CommandContext {
     updatePalette()
   }
 
-  /// Settings tiles share one live picker. A colour tile sets the workspace's starting colours before the
+  /// Settings tiles share one live picker. A color tile sets the workspace's starting colors before the
   /// picker opens. A new workspace being named hands its naming to the picker (`WorkspaceLiveState.handOffNaming`): the
   /// typed name isn't saved yet, and the settings come back when the picker is put away (`endNamingHandoff`). Any other
   /// closes as settings do.
@@ -985,7 +985,7 @@ extension AppState: CommandContext {
     if !typed.isEmpty, typed != ws.title { actions.editWorkspace(ws, title: typed, icon: ws.icon ?? "") }
   }
 
-  /// Saves a workspace's own colours (nil: back on the app's theme), with the app's light or dark
+  /// Saves a workspace's own colors (nil: back on the app's theme), with the app's light or dark
   /// (`WorkspaceTheme.saved`), or the light or dark they already had (a later build's). Refused for Dew's own workspaces,
   /// incognito and archived ones, checked as it saves: a drag's last step may land after the workspace went incognito.
   func setWorkspaceTheme(_ theme: CustomTheme?, for workspaceID: UUID) {
