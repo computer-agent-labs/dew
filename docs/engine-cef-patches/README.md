@@ -713,4 +713,22 @@ store's code nor profile storage.
   doesn't depend on it. Five files, no BUILD change, nothing stored. Release engines have the update from `4C4C449E`
   on.
 
+0089 joined the 158 release engine (2026-12-14): engine `4C4C4418-5555-3144-A119-9637745EF79E`
+(`cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_codecs_patched_official`), and for Intel
+`4C4C44D3-5555-3144-A16D-154A316A92E7` (`…_macosx64_codecs_patched_official`), the same CEF and Chromium as `4C4C449E`
+and `4C4C446A`, built `--official` with all 76 patches applied in name order: `4C4C449E`'s 75 unchanged, and 0089. The
+two engines' source records differ from `4C4C449E`'s and `4C4C446A`'s only in 0089's four files. It changes no feature
+default and touches neither os_crypt, the cookie store's code nor profile storage.
+
+- `0089-dew-pages-keep-their-tab.patch` (a Dew page's tab stays in its window). Chrome checked only that a tab's
+  window has a Browser, so an extension's `tabs.move` into a normal window it made took a Dew page's tab out of Dew's
+  window, and `windows.create({tabId})` gave it a window of its own, leaving Dew's view without its page. The patch
+  refuses a move out of, or into, an embedder's page (a Views-hosted CEF browser, `tabs_util::IsEmbedderHostedWindow`)
+  with Chrome's own error, "Tabs can only be moved to and from normal windows." (what Chrome says to a move into a
+  popup's window), in `tabs.move`, `windows.create`, `tabs.group` with a window and `tabGroups.move`. `tabs.group`
+  checks every tab before it moves any, so a refused group moves nothing. Moves between Chrome-made windows are
+  unchanged. On its own, not part of 0064 (which only changes the window type extensions are told). Four files, no
+  BUILD change, nothing stored, no export: an engine without it still lets those moves through. Release engines have
+  it from `4C4C4418` on.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.
