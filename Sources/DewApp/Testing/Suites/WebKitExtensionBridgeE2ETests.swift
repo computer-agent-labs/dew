@@ -320,9 +320,13 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("the probe back in WebKit in its workspace", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
         try await ctx.waitUntil("the WebKit page in front again", timeout: 10) { app.runtime.browser(for: webTab) === page && webkit.webView.window != nil }
         await ctx.sleep(1)
-        let pong = try await Self.ask(ctx, page, "ping", "2", key: "bppPong")
-        ctx.log("CURRENT-TAB|after a workspace switch and back, the open WebKit page's ping|\(pong.brief())")
-        ctx.expectEqual(pong["tabId"].double, standInTab, "after a workspace switch and back: the open WebKit page's message reaches its worker, from its stand-in")
+        // The document left open through it (macOS 26 on; on macOS 15, as in Chrome, an extension turned off and on reaches
+        // the pages open then at their next load, below).
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 {
+          let pong = try await Self.ask(ctx, page, "ping", "2", key: "bppPong")
+          ctx.log("CURRENT-TAB|after a workspace switch and back, the open WebKit page's ping|\(pong.brief())")
+          ctx.expectEqual(pong["tabId"].double, standInTab, "after a workspace switch and back: the open WebKit page's message reaches its worker, from its stand-in")
+        }
         // Its next document there too (where a served document kept from before the switch would hold its calls).
         _ = try await ctx.js(page, "(window.__bppOld = true, true)")
         page.reload(ignoringCache: false)
@@ -929,7 +933,9 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let fixtures = try ctx.unwrap(ctx.fixtures, "fixtures")
         let slow = fixtures.url("/slow", ["ms": "8000", "n": "stopped"], alt: false)
         let kinds: [(name: String, url: URL, stop: Bool)] = [
-          ("connection refused", try ctx.unwrap(URL(string: "http://127.0.0.1:1/refused"), "address"), false),
+          // A port nothing listens on (free a moment ago), not one WebKit refuses to use (port 1 is on its list of restricted
+          // ports: macOS 15 and 26 then put the page at about:blank, a different case).
+          ("connection refused", try ctx.unwrap(URL(string: "http://127.0.0.1:\(Self.closedPort())/refused"), "address"), false),
           ("no such host", try ctx.unwrap(URL(string: "http://dew-no-such-host.invalid/"), "address"), false),
           ("stopped partway", slow, true),
         ]
@@ -1370,6 +1376,159 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         ctx.log("RELOAD-2|every static rule on (nothing rewritten)|ruleset change \(second["rulesetChange"] ?? "-")|ms \(second["ms"] ?? "-")|reloaded \(second["reloaded"] ?? "-")")
       }
 
+      s.test("two blockers in one profile (two extensions, each with Dew's relay): a static rule each turns off, in turn, reaches the WebKit page, and the other's rules stay as they were",
+             timeout: 300, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let extensions = ctx.engine.extensions
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "two-blockers"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        // The state probe, and a second extension made from it (another folder, so another id): its page messages and its
+        // rules under their own names (`dewStateB`, `dew-stateb=`).
+        let fm = FileManager.default
+        let second = fm.temporaryDirectory.appending(path: "e2e-two-blockers-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.copyItem(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-state-probe"), to: second)
+        ctx.onCleanup { try? fm.removeItem(at: second) }
+        for (file, from, to) in [("cs.js", "dewState", "dewStateB"), ("base.json", "dew-state=", "dew-stateb="), ("later.json", "dew-state=", "dew-stateb=")] {
+          let url = second.appending(path: file)
+          try (try String(contentsOf: url, encoding: .utf8)).replacingOccurrences(of: from, with: to).write(to: url, atomically: true, encoding: .utf8)
+        }
+        let first = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-state-probe"))
+        ctx.onCleanup { try? await extensions.uninstall(first) }
+        let other = try await extensions.loadUnpacked(at: second)
+        ctx.onCleanup { try? await extensions.uninstall(other) }
+        await extensions.refresh()
+        try await ctx.waitUntil("both in WebKit", timeout: 30) { [first, other].allSatisfy { id in host.statuses.contains { $0.id == id && $0.loaded } } }
+        // Their changes from a Chromium page's content scripts.
+        let (_, chromium) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "two-blockers-c"], alt: true)
+        try await ctx.waitForJS(chromium, "document.documentElement.dataset.dewStateProbe === 'yes' && document.documentElement.dataset.dewStateBProbe === 'yes'", timeout: 30)
+        let keys = [(first, "dewState", "dew-state"), (other, "dewStateB", "dew-stateb")]
+        @MainActor func set(_ index: Int, _ state: String, off: [Int]) async throws {
+          let (id, key, _) = keys[index]
+          _ = try await ctx.js(chromium, "(delete document.documentElement.dataset.\(key)Set, window.postMessage({\(key): '\(state)', off: \(off)}, '*'), true)")
+          let answer = try await ctx.waitForJS(chromium, "document.documentElement.dataset.\(key)Set || ''", timeout: 20).string ?? ""
+          ctx.expect(answer.contains("\"ok\":true"), "extension \(index + 1)'s worker set it \(state) (off \(off))", answer)
+          ctx.log("TWO-BLOCKERS-ONE-PROFILE|extension \(index + 1) set \(state) off \(off): \(answer); relays connected \(keys.map { host.connectedRelays.contains($0.0) })")
+          _ = id
+        }
+        /// Each extension's two static rules on a new document of the WebKit page: "static blocked, other blocked" and so on.
+        @MainActor func statics() async -> [String] {
+          _ = try? await ctx.js(page, "(window.__dewOld = true, true)")
+          page.reload(ignoringCache: true)
+          _ = try? await ctx.waitForJS(page, "!window.__dewOld && document.readyState === 'complete'", timeout: 15)
+          _ = try? await ctx.js(page, """
+            (window.__dewStatics = null, (async () => { const all = [];
+              for (const prefix of ['dew-state', 'dew-stateb']) { const out = [];
+                for (const what of ['static', 'other']) {
+                  try { await fetch('/drm/plain.html?' + prefix + '=' + what + '&t=' + Date.now()); out.push(what + ' loaded'); }
+                  catch (e) { out.push(what + ' blocked'); }
+                }
+                all.push(out.join(', ')); }
+              return JSON.stringify(all); })().then((v) => { window.__dewStatics = v; }), true)
+            """)
+          let json = (try? await ctx.waitForJS(page, "window.__dewStatics", timeout: 15).string) ?? "[]"
+          return (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String] ?? []
+        }
+        @MainActor func settle(_ label: String, _ want: [String]) async {
+          var now: [String] = []
+          _ = await WebKitExtensionMatrixE2ESuites.poll(120) { !host.compiling.contains(first) && !host.compiling.contains(other) && !host.loadCompiling.contains(first) && !host.loadCompiling.contains(other) }
+          _ = await WebKitExtensionMatrixE2ESuites.poll(30) { now = await statics(); return now == want }
+          ctx.log("TWO-BLOCKERS-ONE-PROFILE|macOS \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)|\(label): \(now); relay answers \(keys.map { host.relayAnswerHistory[$0.0]?.count ?? 0 })")
+          ctx.expectEqual(now, want, "\(label): each extension's rules on the WebKit page")
+        }
+        let on = "static blocked, other blocked", ruleOff = "static loaded, other blocked"
+        await settle("both in", [on, on])
+        try await set(0, "on", off: [1])
+        await settle("extension 1 turned rule 1 off", [ruleOff, on])
+        try await set(1, "on", off: [1])
+        await settle("then extension 2 turned its rule 1 off", [ruleOff, ruleOff])
+        try await set(0, "off", off: [])
+        await settle("then extension 1 turned it on again", [on, ruleOff])
+      }
+
+      s.test("a static rule turned off while WebKit compiles reaches the WebKit page once the compile lands (one profile): turned off right after the extension reaches WebKit, during its first compile, and a second change sent during the first change's ruleset reload",
+             timeout: 480, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let extensions = ctx.engine.extensions
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "compile-race"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        // The state probe with a big ruleset beside its own (25,000 simple rules, under Chrome's 30,000 guaranteed static
+        // rules), so WebKit's compiles take seconds on every macOS and the changes below are made while one runs.
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appending(path: "e2e-compile-race-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.copyItem(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-state-probe"), to: folder)
+        ctx.onCleanup { try? fm.removeItem(at: folder) }
+        var manifest = try ctx.unwrap((try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appending(path: "manifest.json")))) as? [String: Any], "the probe's manifest")
+        var dnr = manifest["declarative_net_request"] as? [String: Any] ?? [:]
+        dnr["rule_resources"] = (dnr["rule_resources"] as? [[String: Any]] ?? []) + [["id": "filler", "enabled": true, "path": "filler.json"]]
+        manifest["declarative_net_request"] = dnr
+        try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appending(path: "manifest.json"))
+        let filler = (0..<25_000).map { i -> [String: Any] in
+          ["id": i + 1, "priority": 1, "action": ["type": "block"], "condition": ["urlFilter": "||filler\(i).example^", "resourceTypes": ["script", "image"]]]
+        }
+        try JSONSerialization.data(withJSONObject: filler).write(to: folder.appending(path: "filler.json"))
+        let id = try await extensions.loadUnpacked(at: folder)
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        let started = Date()
+        let at = { String(format: "%.1f s", Date().timeIntervalSince(started)) }
+        try await ctx.waitUntil("the probe in WebKit", timeout: 20) { host.statuses.first { $0.id == id }?.loaded == true }
+        /// Whether WebKit is compiling the copy's rules now: its load's compile (`loadCompiling`) or a relay apply's.
+        let busy = { host.loadCompiling.contains(id) || host.compiling.contains(id) }
+        ctx.log("COMPILE-RACE|in WebKit at \(at()); load compiling \(host.loadCompiling.contains(id)), compiling \(host.compiling.contains(id))")
+        // The change from a Chromium page's content script (the WebKit page's may wait for the compile).
+        let (_, chromium) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "compile-race-c"], alt: true)
+        try await ctx.waitForJS(chromium, "document.documentElement.dataset.dewStateProbe === 'yes'", timeout: 30)
+        @MainActor func set(_ state: String, off: [Int], duringCompile label: String? = nil) async throws {
+          if let label {
+            let racing = busy()
+            ctx.log("COMPILE-RACE|\(label): sent at \(at()) with WebKit compiling: \(racing) (load \(host.loadCompiling.contains(id)), relay \(host.compiling.contains(id)))")
+            ctx.expect(racing, "\(label): sent while WebKit compiles the copy's rules (else the row checks nothing)")
+          }
+          _ = try await ctx.js(chromium, "(delete document.documentElement.dataset.dewStateSet, window.postMessage({dewState: '\(state)', off: \(off)}, '*'), true)")
+          let answer = try await ctx.waitForJS(chromium, "document.documentElement.dataset.dewStateSet || ''", timeout: 20).string ?? ""
+          ctx.log("COMPILE-RACE|set \(state) off \(off) answered at \(at()): \(answer); load compiling \(host.loadCompiling.contains(id)), compiling \(host.compiling.contains(id)); relay answers \(host.relayAnswerHistory[id]?.count ?? 0)")
+          ctx.expect(answer.contains("\"ok\":true"), "the worker set it \(state) (off \(off))", answer)
+        }
+        /// Each static rule's request from the WebKit page, on a new document: blocked or loaded.
+        @MainActor func statics() async -> String {
+          _ = try? await ctx.js(page, "(window.__dewOld = true, true)")
+          page.reload(ignoringCache: true)
+          _ = try? await ctx.waitForJS(page, "!window.__dewOld && document.readyState === 'complete'", timeout: 15)
+          _ = try? await ctx.js(page, """
+            (window.__dewStatics = null, (async () => { const out = [];
+              for (const what of ['static', 'other']) {
+                try { await fetch('/drm/plain.html?dew-state=' + what + '&t=' + Date.now()); out.push(what + ' loaded'); }
+                catch (e) { out.push(what + ' blocked'); }
+              }
+              return out.join(', '); })().then((v) => { window.__dewStatics = v; }), true)
+            """)
+          return (try? await ctx.waitForJS(page, "window.__dewStatics", timeout: 15).string) ?? "no answer"
+        }
+        /// Until the WebKit page has `want` (30 s at most, after the compiles land): what it had last.
+        @MainActor func settle(_ label: String, _ want: String) async {
+          var now = ""
+          // Its compiles landed first (WebKit's first compile of 25,000 rules can take a while on a VM), then 30 s.
+          _ = await WebKitExtensionMatrixE2ESuites.poll(120) { !busy() }
+          let reached = await WebKitExtensionMatrixE2ESuites.poll(30) { now = await statics(); return now == want }
+          ctx.log("COMPILE-RACE|\(label): \(now) at \(at()); compiling \(host.compiling.contains(id)); copy log \(host.copyLog.filter { $0.contains(id) }.suffix(6).map { $0.replacingOccurrences(of: id, with: "") })")
+          ctx.expectEqual(now, want, "\(label): the WebKit page has it once the compiles land")
+          _ = reached
+        }
+        // 1. Turned off as soon as it's in WebKit, its first compile under way.
+        try await set("on", off: [1], duringCompile: "rule 1 turned off")
+        await settle("rule 1 turned off during the first compile", "static loaded, other blocked")
+        // 2. A change, then another sent straight after, during the first change's ruleset reload.
+        try await set("on", off: [2])
+        // The second sent once the first's apply is compiling in WebKit (its relay's rules steps).
+        _ = await WebKitExtensionMatrixE2ESuites.poll(20) { host.compiling.contains(id) }
+        try await set("off", off: [], duringCompile: "both back on")
+        await settle("both back on, sent during the reload of a change", "static blocked, other blocked")
+      }
+
       s.test("static rules turned off reach each profile's WebKit pages apart (a separate profile turning off another rule), and a private page's stand-in beside a normal one doesn't keep the change from it",
              timeout: 240, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
@@ -1445,8 +1604,12 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         if let sharedHost = engine.extensionHost(for: .shared), let separateHost = engine.extensionHost(for: separate.profile) {
           ctx.log("hosts: shared \(sharedHost.statuses.first { $0.id == id }.map { "\($0)" } ?? "-"), relay \(sharedHost.relayAnswerHistory[id]?.count ?? 0) answers; separate \(separateHost.statuses.first { $0.id == id }.map { "\($0)" } ?? "-"), relay \(separateHost.relayAnswerHistory[id]?.count ?? 0) answers")
         }
-        ctx.expectEqual(try await statics(shared), "static blocked, other blocked", "the shared page before")
-        ctx.expectEqual(try await statics(separate), "static blocked, other blocked", "the separate page before")
+        // Both rules on each page once WebKit's first compile of each copy has landed (seconds after it loads).
+        for (name, target) in [("shared", shared as any BrowserHandle), ("separate", separate as any BrowserHandle)] {
+          var before = ""
+          _ = await WebKitExtensionMatrixE2ESuites.poll(30) { before = (try? await statics(target)) ?? "no answer"; return before == "static blocked, other blocked" }
+          ctx.expectEqual(before, "static blocked, other blocked", "the \(name) page before")
+        }
 
         // Each profile turns off another rule: each page follows its own profile's, also with the private stand-in open.
         try await set(shared, "on", off: [1])
@@ -1468,6 +1631,17 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
           }
         } catch {
           ctx.log("relay answers: \(answers())")
+          // Why a relay never answered: its starts and its port's connects and refusals (steps and times only).
+          for (name, host) in [("shared", sharedHost), ("separate", separateHost)] {
+            if let context = host.context(for: id) {
+              let backgroundView = NSSelectorFromString("_backgroundWebView")
+              let view = context.responds(to: backgroundView) ? context.perform(backgroundView)?.takeUnretainedValue() as? WKWebView : nil
+              var inside: String?
+              if let view { inside = (try? await view.evaluateJavaScript("[typeof chrome, typeof (chrome && chrome.runtime && chrome.runtime.connectNative), typeof browser, document.readyState].join(' ')")) as? String ?? "no answer" }
+              ctx.log("background of \(name): \(view == nil ? "none" : "a web view at \(view?.url?.scheme ?? "-")://…\(view?.url?.lastPathComponent ?? "-")"), inside: \(inside ?? "-"), native messaging \(context.permissionStatus(for: .nativeMessaging).rawValue)")
+            }
+            ctx.log("relay of \(name): starts \(host.relayWakes.filter { $0.contains(id) }.suffix(10)); port \(host.relayConnects.filter { $0.contains(id) }.suffix(15)); connected \(host.connectedRelays.contains(id)); status \(host.statuses.first { $0.id == id }.map { "loaded \($0.loaded) \($0.problems)" } ?? "-")")
+          }
           throw error
         }
         ctx.log("relay answers: \(answers())")
@@ -1492,6 +1666,20 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
     guard let url, let parts = URLComponents(string: url) else { return url ?? "-" }
     let query = (parts.queryItems ?? []).filter { $0.name != "n" }.map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&")
     return parts.path + (query.isEmpty ? "" : "?" + query)
+  }
+
+  /// A local port nothing listens on: one the system gave a socket a moment ago, closed again.
+  static func closedPort() -> Int {
+    let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return 65001 }
+    defer { Darwin.close(fd) }
+    var address = sockaddr_in()
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr.s_addr = inet_addr("127.0.0.1")
+    address.sin_port = 0
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let bound = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, length) == 0 && Darwin.getsockname(fd, $0, &length) == 0 } }
+    return bound ? Int(UInt16(bigEndian: address.sin_port)) : 65001
   }
 
   @MainActor static func ask(_ ctx: E2EContext, _ page: any BrowserHandle, _ op: String, _ value: String = "undefined", key: String,
