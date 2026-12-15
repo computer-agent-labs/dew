@@ -52,8 +52,8 @@ final class ExtensionsSystem {
   private(set) var iconFrames: [String: CGRect] = [:]
   /// Pending Web Store install shown in the Dew prompt.
   @ObservationIgnored private(set) var pendingInstall: (any ExtensionInstallRequest)?
-  /// A Web Store install held while Dew's "doesn't work in Dew yet" card shows (`presentNotWorkingYet`): Add anyway goes
-  /// on to the install prompt with it, anything else answers it no.
+  /// A Web Store install held while Dew's iCloud Passwords card shows (its helper refuses Dew, or may:
+  /// `presentNotWorkingYet`): Add anyway goes on to the install prompt with it, anything else answers it no.
   @ObservationIgnored private(set) var pendingNotWorkingYet: (any ExtensionInstallRequest)?
   /// An extension's own request (more permissions, removing itself) shown in Dew's prompt; others wait their turn.
   private(set) var pendingPrompt: (any ExtensionPromptRequest)?
@@ -768,8 +768,11 @@ final class ExtensionsSystem {
       declineInstall(held)
     }
     if request.extensionID == Self.iCloudPasswordsID {
-      presentNotWorkingYet(request)
-      return
+      let route = Self.iCloudPasswordsRoute()
+      if route != .accepts {
+        presentNotWorkingYet(request, route: route)
+        return
+      }
     }
     showInstallPrompt(request)
   }
@@ -791,27 +794,34 @@ final class ExtensionsSystem {
     pendingInstall = request
   }
 
-  // MARK: Extensions that don't work in Dew yet
+  // MARK: Extensions that may not work on this Mac
 
-  /// Apple's iCloud Passwords (Chrome Web Store, by Apple Inc.). Its Mac helper answers only the browsers on Apple's list
-  /// (apple/password-manager-resources, `quirks/web-browser-extension-distribution-information.json`), and Dew isn't on
-  /// it yet, so it installs but never fills. Adding it shows Dew's card first (`presentNotWorkingYet`). Once a macOS
-  /// update ships the list with Dew on it, the switch-off: this id and `iCloudPasswordsTitle`, the check in
-  /// `presentInstallPrompt`, the card and its answers (`presentNotWorkingYet`, `answerNotWorkingYet`,
-  /// `pendingNotWorkingYet` and its branch in `modalDidChange`), the two iCloud Passwords E2E tests
-  /// (`UIExtensionInstallTests`), and Help's sentence on it in `help-passwords.md`. Already
+  /// Apple's iCloud Passwords (Chrome Web Store, by Apple Inc.). Its Mac helper starts only for a browser its launch
+  /// constraint accepts: one on Apple's list, or, in newer helpers (macOS 26 and later), one with Apple's browser passkey
+  /// entitlement, which the release has (`ApplePasswordsHelperRoute`). Where this Mac's helper refuses Dew, or Dew can't
+  /// read it, adding the extension shows Dew's card first (`presentNotWorkingYet`); elsewhere the usual prompt. Already
   /// installed copies (synced, from before) and Load unpacked aren't asked about.
   static let iCloudPasswordsID = "pejdijmoenmkgeppbflobdenhhabjlaj"
-  static let iCloudPasswordsTitle = "iCloud Passwords doesn't work in Dew yet"
+  /// This Mac's helper, read as the extension is added (E2E sets another).
+  static var iCloudPasswordsRoute: () -> ApplePasswordsHelperRoute = {
+    .current(bundleID: Bundle.main.bundleIdentifier ?? "")
+  }
+  /// The card's title: the helper refuses Dew, or Dew couldn't tell.
+  static func iCloudPasswordsTitle(_ route: ApplePasswordsHelperRoute) -> String {
+    route == .refuses ? "iCloud Passwords needs a newer macOS" : "iCloud Passwords may not work on this Mac"
+  }
+  static let iCloudPasswordsTitles: Set<String> = [iCloudPasswordsTitle(.refuses), iCloudPasswordsTitle(.unknown)]
 
-  /// In place of the install prompt for iCloud Passwords: why it won't work, and what does. Import passwords opens the
-  /// import sheet (it opens on Safari & Passwords app) and answers the store no; Add anyway goes on to the usual prompt;
+  /// In place of the install prompt for iCloud Passwords where its helper refuses Dew (or may): what to do, and what
+  /// works meanwhile. Import passwords opens the import sheet (it opens on Safari & Passwords app) and answers the store
+  /// no; Add anyway goes on to the usual prompt;
   /// Cancel, Esc, a click outside or another modal answer no, as the prompt's Cancel does, so the store's button resets
   /// (`modalDidChange`).
-  private func presentNotWorkingYet(_ request: any ExtensionInstallRequest) {
+  private func presentNotWorkingYet(_ request: any ExtensionInstallRequest, route: ApplePasswordsHelperRoute) {
+    let update = route == .refuses ? "Update your Mac in Software Update to use it in Dew." : "If it can't connect, update your Mac in Software Update."
     env.modals.present(.modalAlert(ModalContent(
-      title: Self.iCloudPasswordsTitle, icon: .symbol("key.fill"),
-      text: "Dew is being added to the browsers iCloud Passwords works with. Meanwhile, Dew Keychain saves your passwords in iCloud Keychain, and you can import the ones in the Passwords app.",
+      title: Self.iCloudPasswordsTitle(route), icon: .symbol("key.fill"),
+      text: update + " Meanwhile, Dew Keychain saves your passwords in iCloud Keychain, and you can import the ones in the Passwords app.",
       buttons: [ModalButton(title: "Import passwords", style: .mainAction) { [weak self] in self?.answerNotWorkingYet(.importPasswords) },
                 // Neutral, as Cancel (one filled main, design rules C2 and K3), without Esc's key: Esc stays Cancel's.
                 ModalButton(title: "Add anyway", style: .cancelAction, shortcutEnabled: false) { [weak self] in
@@ -1096,8 +1106,8 @@ extension ExtensionsSystem: ExtensionCommandHandling {
       pendingInstall = nil
       declineInstall(request)
     }
-    // The "doesn't work in Dew yet" card left without a button (another modal over it): no, as its Cancel.
-    if case .modalAlert(let content, _) = oldValue, content.title == Self.iCloudPasswordsTitle, newValue != oldValue,
+    // The iCloud Passwords card left without a button (another modal over it): no, as its Cancel.
+    if case .modalAlert(let content, _) = oldValue, Self.iCloudPasswordsTitles.contains(content.title), newValue != oldValue,
        let request = pendingNotWorkingYet {
       pendingNotWorkingYet = nil
       declineInstall(request)

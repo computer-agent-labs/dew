@@ -77,7 +77,7 @@ final class ExtensionsModelTests: XCTestCase {
       XCTAssertEqual(ExtensionDefaults.displayName(id: known.id, installedName: "Store name"), known.name, "its short name")
     }
     XCTAssertTrue(Set(ids).isDisjoint(with: ExtensionDefaults.passwordManagers.map(\.id) + ExtensionDefaults.adBlockers.map(\.id)))
-    XCTAssertFalse(ids.contains("pejdijmoenmkgeppbflobdenhhabjlaj"), "iCloud Passwords: Dew's card says it doesn't work yet")
+    XCTAssertFalse(ids.contains("pejdijmoenmkgeppbflobdenhhabjlaj"), "iCloud Passwords: not one Dew asks about")
     for known in ExtensionDefaults.passwordManagers { XCTAssertTrue(ExtensionDefaults.isKnownPasswordManager(known.id), known.name) }
     for other in [ubol, adGuard, "kbfnbcaeplbcioakkpcpgfkobkghlhen"] { XCTAssertFalse(ExtensionDefaults.isKnownPasswordManager(other)) }
 

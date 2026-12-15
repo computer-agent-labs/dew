@@ -191,8 +191,8 @@ public enum ExtensionDefaults {
   /// a password manager first (not a security suite that also keeps passwords), with 20,000 users or more (the store's
   /// counts on 2026-12-04, beside each). Installing one asks at once whether to make it the default, as the pickers' do
   /// (`ExtensionsSystem.handleNewlyInstalledDefaultCandidate`), by its short name (`catalogNames`). Not here: Apple's iCloud
-  /// Passwords, which doesn't work in Dew yet, and Enpass (100K), which is in `passwordManagers` and listed on a Mac with
-  /// its app (`listedOnlyWithApp`).
+  /// Passwords, which works only where this Mac's helper accepts Dew (`ApplePasswordsHelperRoute`), and Enpass (100K),
+  /// which is in `passwordManagers` and listed on a Mac with its app (`listedOnlyWithApp`).
   public static let hiddenPasswordManagers: [KnownExtension] = [
     KnownExtension(id: "eiaeiblijfjekdanodkjadfinkhbfgcd", name: "NordPass", assetName: nil, site: "nordpass.com"), // 10M
     KnownExtension(id: "caljgklbbfbcjjanaijlacgncafpegll", name: "Avira Password Manager", assetName: nil, site: "avira.com"), // 9M

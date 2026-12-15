@@ -66,14 +66,19 @@ extension UISuites {
       ctx.expectEqual(second.answers, [false], "Cancel: no, once")
     }
 
-    s.test("extensions: adding iCloud Passwords shows Dew's card in place of the install prompt: Import passwords opens the import on the Passwords app, Add anyway goes on to the prompt, Cancel and Esc answer no",
+    s.test("extensions: adding iCloud Passwords on a Mac whose helper refuses Dew shows Dew's card in place of the install prompt: Import passwords opens the import on the Passwords app, Add anyway goes on to the prompt, Cancel and Esc answer no; where it accepts Dew, the usual prompt",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let extensions = try ctx.unwrap(app.commandSystem?.extensions, "extensions system")
       let deliver = try ctx.unwrap(extensions.controller.onInstallRequest, "the install prompt's hook")
-      ctx.onCleanup { env.modals.dismiss() }
+      let realRoute = ExtensionsSystem.iCloudPasswordsRoute
+      ExtensionsSystem.iCloudPasswordsRoute = { .refuses }
+      ctx.onCleanup {
+        env.modals.dismiss()
+        ExtensionsSystem.iCloudPasswordsRoute = realRoute
+      }
       @MainActor func card() -> ModalContent? { iCloudPasswordsCard(env) }
       @MainActor func prompted(_ request: FakeExtensionInstallRequest) -> Bool {
         if case .installExtensionPrompt(let name, _, _) = env.modals.modal { return name == request.name }
@@ -88,7 +93,8 @@ extension UISuites {
         deliver(request)
         try await ctx.waitUntil("Dew's card", timeout: 3) { card() != nil }
         let content = try ctx.unwrap(card(), "the card")
-        ctx.expectEqual(content.text, "Dew is being added to the browsers iCloud Passwords works with. Meanwhile, Dew Keychain saves your passwords in iCloud Keychain, and you can import the ones in the Passwords app.", "its text")
+        ctx.expectEqual(content.title, "iCloud Passwords needs a newer macOS", "its title")
+        ctx.expectEqual(content.text, "Update your Mac in Software Update to use it in Dew. Meanwhile, Dew Keychain saves your passwords in iCloud Keychain, and you can import the ones in the Passwords app.", "its text")
         ctx.expectEqual(content.buttons.map(\.title), ["Import passwords", "Add anyway", "Cancel"], "its buttons")
         ctx.expectEqual(content.buttons.map(\.style), [.mainAction, .cancelAction, .cancelAction], "one filled main, the others neutral")
         ctx.expectEqual(content.buttons.map(\.shortcutEnabled), [true, false, true], "Esc is Cancel's")
@@ -155,18 +161,41 @@ extension UISuites {
         extensions.answerNotWorkingYet(.cancel)
         ctx.expectEqual(second.answers, [false], "the second's Cancel: no")
       }
+
+      try await ctx.step("a helper Dew can't read: the card says it may not work") {
+        ExtensionsSystem.iCloudPasswordsRoute = { .unknown }
+        let request = iCloud()
+        deliver(request)
+        try await ctx.waitUntil("the card", timeout: 3) { card() != nil }
+        ctx.expectEqual(card()?.title, "iCloud Passwords may not work on this Mac", "its title")
+        extensions.answerNotWorkingYet(.cancel)
+        ctx.expectEqual(request.answers, [false], "Cancel: no")
+      }
+
+      try await ctx.step("a helper that accepts Dew: no card, the usual install prompt") {
+        ExtensionsSystem.iCloudPasswordsRoute = { .accepts }
+        let request = iCloud()
+        deliver(request)
+        try await ctx.waitUntil("the install prompt", timeout: 3) { prompted(request) }
+        ctx.expect(card() == nil && extensions.pendingInstall === request, "the prompt, not the card")
+        extensions.answerInstall(nil)  // its Cancel
+        ctx.expectEqual(request.answers, [false], "the prompt's Cancel: no, once")
+      }
     }
 
-    s.test("extensions: Add to Dew on iCloud Passwords in the Web Store shows Dew's card, light and dark, and Cancel leaves the store's button as it was",
+    s.test("extensions: Add to Dew on iCloud Passwords in the Web Store, where its helper refuses Dew, shows Dew's card, light and dark, and Cancel leaves the store's button as it was",
            timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let extensions = try ctx.unwrap(app.commandSystem?.extensions, "extensions system")
       let previousAppearance = NSApp.appearance
+      let realRoute = ExtensionsSystem.iCloudPasswordsRoute
+      ExtensionsSystem.iCloudPasswordsRoute = { .refuses }
       ctx.onCleanup {
         env.modals.dismiss()
         NSApp.appearance = previousAppearance
+        ExtensionsSystem.iCloudPasswordsRoute = realRoute
       }
       @MainActor func installPrompt() -> Bool {
         if case .installExtensionPrompt = env.modals.modal { return true }
@@ -350,10 +379,10 @@ final class FakeExtensionInstallRequest: ExtensionInstallRequest {
   func respond(install: Bool) { answers.append(install) }
 }
 
-/// Dew's "doesn't work in Dew yet" card for iCloud Passwords, while it shows.
+/// Dew's card for iCloud Passwords (its helper refuses Dew, or may), while it shows.
 @MainActor
 func iCloudPasswordsCard(_ env: CommandEnvironment) -> ModalContent? {
-  if case .modalAlert(let content, _) = env.modals.modal, content.title == ExtensionsSystem.iCloudPasswordsTitle { return content }
+  if case .modalAlert(let content, _) = env.modals.modal, ExtensionsSystem.iCloudPasswordsTitles.contains(content.title) { return content }
   return nil
 }
 
