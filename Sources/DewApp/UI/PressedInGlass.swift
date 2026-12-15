@@ -87,12 +87,6 @@ final class PressedInGlass: StillLayer {
       return image
     }
 
-    /// Core Image in sRGB (as the layers composite), only while drawing a picture.
-    private static let blurContext: CIContext = {
-      let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-      return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
-    }()
-
     private static let pad = PressedInGlass.pad
     private static let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
@@ -110,7 +104,7 @@ final class PressedInGlass: StillLayer {
 
     /// The tile's look: each stroke shaded by its gradient and blurred (`PressedInGlass`'s `.stroke(gradient)` and
     /// `.blur`), moved up or down, all cut to the tile's shape (`.mask(shape)`).
-    private static func draw(_ key: Key) -> CGImage? {
+    static func draw(_ key: Key) -> CGImage? {
       let size = CGSize(width: key.width, height: key.height)
       guard size.width > 0, size.height > 0, let out = context(size, scale: key.scale) else { return nil }
       let local = CGRect(origin: .zero, size: size)
@@ -153,7 +147,7 @@ final class PressedInGlass: StillLayer {
       guard let sharp = c.makeImage() else { return nil }
       let extent = CGRect(x: 0, y: 0, width: sharp.width, height: sharp.height)
       let blurred = CIImage(cgImage: sharp).applyingGaussianBlur(sigma: Double(blur * scale))
-      return blurContext.createCGImage(blurred.cropped(to: extent), from: extent)
+      return PictureContext.sRGB.use { $0.createCGImage(blurred.cropped(to: extent), from: extent) }
     }
   }
 

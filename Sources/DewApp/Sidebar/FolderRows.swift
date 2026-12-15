@@ -2,28 +2,6 @@ import AppKit
 import CoreImage
 import DewCore
 
-/// The carve's blur context (`CardSlice.bakeCarve`). Its first use makes Core Image's Metal context and its blur: about
-/// 30 ms on the main thread in a Release build, which fell in the first sidebar layout after setup, in the window's
-/// growth to the browser.
-/// `warm()` makes them once off the main thread while setup shows.
-enum CarveBlurContext {
-  nonisolated(unsafe) static let shared: CIContext = {
-    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
-  }()
-
-  /// A small blur drawn once with it.
-  private static let warmed: Bool = {
-    let extent = CGRect(x: 0, y: 0, width: 8, height: 8)
-    let image = CIImage(color: .black).cropped(to: extent).applyingGaussianBlur(sigma: 3).cropped(to: extent)
-    return shared.createCGImage(image, from: extent) != nil
-  }()
-
-  static func warm() {
-    DispatchQueue.global(qos: .utility).async { _ = warmed }
-  }
-}
-
 /// A folder's row (Rows/FolderRowViews.swift's `FolderRowView`, in AppKit): in a 40 pt row, a 36 pt pill that takes half
 /// a page's hover tint while hovered (embossed); the folder's icon (open or closed outline in the accent, or its emoji or
 /// symbol) in the pages' icon column, turning into the caret (▸ squashed to half width, turned down while open, primary
@@ -926,12 +904,14 @@ final class CardSlice: NSView {
     carve.frame = bounds
     let scale = window?.backingScaleFactor ?? 2
     let key = CarveKey(size: bounds.size, top: edges.top, bottom: edges.bottom, outerTop: outerTop, outerBottom: outerBottom,
-                       dark: dark, scale: scale)
+                       lead: lead, cornerRadius: r, dark: dark, scale: scale)
     if key != carveKey {
       carveKey = key
-      carve.contents = Self.bakeCarve(size: bounds.size, scale: scale,
-                                      outline: Self.path(outlineRect, top: edges.top ? r : 0, bottom: edges.bottom ? r : 0),
-                                      clip: path, ink: NSColor.black.withAlphaComponent(dark ? 0.55 : 0.13).cgColor)
+      carve.contents = Self.carve(key) {
+        Self.bakeCarve(size: bounds.size, scale: scale,
+                       outline: Self.path(outlineRect, top: edges.top ? r : 0, bottom: edges.bottom ? r : 0),
+                       clip: path, ink: NSColor.black.withAlphaComponent(dark ? 0.55 : 0.13).cgColor)
+      }
       carve.contentsScale = scale
     }
     // The bottom light: a 0.75 pt line inside the card's bottom edge, from clear at the card's middle to white at its bottom.
@@ -946,14 +926,39 @@ final class CardSlice: NSView {
                                top: edges.top ? r - 0.375 : 0, bottom: r - 0.375)
   }
 
-  private struct CarveKey: Equatable {
+  /// Everything the carve's picture is drawn from.
+  private struct CarveKey: Hashable {
     var size: CGSize
     var top: Bool
     var bottom: Bool
     var outerTop: CGFloat
     var outerBottom: CGFloat
+    var lead: CGFloat
+    var cornerRadius: CGFloat
     var dark: Bool
     var scale: CGFloat
+
+    func hash(into hasher: inout Hasher) {
+      for v in [size.width, size.height, outerTop, outerBottom, lead, cornerRadius, scale] { hasher.combine(v) }
+      hasher.combine(top)
+      hasher.combine(bottom)
+      hasher.combine(dark)
+    }
+  }
+
+  /// The carves drawn, by look, shared by every slice: the table's cells, reused at another edge of a card as the list
+  /// scrolls or changes, take a kept one rather than drawing it again (a handful of looks: the sidebar's width, the
+  /// rows' heights, the card's edges).
+  private static var carves: [CarveKey: CGImage] = [:]
+  /// Whether a carve was drawn: folder cards have shown, so a sidebar resize will draw them at new widths.
+  static var drewCarves: Bool { !carves.isEmpty }
+
+  private static func carve(_ key: CarveKey, draw: () -> CGImage?) -> CGImage? {
+    if let kept = carves[key] { return kept }
+    guard let image = draw() else { return nil }
+    if carves.count >= 32 { carves.removeAll() }
+    carves[key] = image
+    return image
   }
 
   /// The carve as one picture, in the slice's own top-down points: the outline stroked 3 pt, blurred (`.blur(radius:
@@ -983,7 +988,8 @@ final class CardSlice: NSView {
     guard let stroke = sharp.makeImage() else { return nil }
     let extent = CGRect(x: 0, y: 0, width: w, height: h)
     let blurred = CIImage(cgImage: stroke).applyingGaussianBlur(sigma: Double(1.6 * scale))
-    guard let soft = carveBlurContext.createCGImage(blurred.cropped(to: extent), from: extent), let out = context() else { return nil }
+    guard let soft = PictureContext.sRGB.use({ $0.createCGImage(blurred.cropped(to: extent), from: extent) }),
+          let out = context() else { return nil }
     out.addPath(clip)
     out.clip()
     // Back to the picture's own pixels (rows top-down, as `makeImage` gave them) to draw the blur unscaled.
@@ -992,8 +998,6 @@ final class CardSlice: NSView {
     out.draw(soft, in: extent)
     return out.makeImage()
   }
-
-  private static var carveBlurContext: CIContext { CarveBlurContext.shared }
 
   /// A rect with continuous corners only at the top or the bottom, as `UnevenRoundedRectangle(style: .continuous)`: each
   /// corner as `Shapes.continuous` draws it (it reaches 1.52866 × its radius along each edge), a radius too big for

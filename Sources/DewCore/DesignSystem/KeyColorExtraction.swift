@@ -11,84 +11,21 @@ import Metal
 public enum KeyColorExtraction {
   /// `averageColor`'s context (no color management) and `keyColors`' context (Display P3 working/output space, on the
   /// GPU Dew draws on, `MetalDevice.preferred`, when there is one), shared between calls.
-  static let shared = SharedContexts(releaseAfter: SharedContexts.keepAlways ? nil : SharedContexts.idleRelease) {
+  static let shared = SharedContexts(releaseAfter: keepAlways ? nil : idleRelease) {
     let average = CIContext(options: [.workingColorSpace: NSNull()])
     guard let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) else { return (average, nil) }
     let options: [CIContextOption: Any] = [.workingColorSpace: colorSpace, .outputColorSpace: colorSpace]
     return (average, MetalDevice.preferred.map { CIContext(mtlDevice: $0, options: options) } ?? CIContext(options: options))
   }
 
-  /// The two shared contexts, made on first use and let go `releaseAfter` seconds after the last call ended (a call
-  /// in that time keeps them). Once they had run one favicon, their Metal shader and pipeline caches stayed in Dew's
-  /// memory for as long as it ran (~150 MB at rest); a burst of favicons (a workspace's pages loading) still shares
-  /// one pair. Thread-safe: callers run on any thread, at the same time.
-  final class SharedContexts: @unchecked Sendable {
-    /// Seconds without a call before the contexts go.
-    static let idleRelease: TimeInterval = 10
-    /// Kill switch: `DEW_KEYCOLOR_CONTEXTS_ALWAYS=1` keeps the contexts for the app's life, as before.
-    static let keepAlways = ProcessInfo.processInfo.environment["DEW_KEYCOLOR_CONTEXTS_ALWAYS"] == "1"
-
-    private let lock = NSLock()
-    private let make: () -> (CIContext, CIContext?)
-    private let releaseAfter: TimeInterval?
-    /// Runs a release after `releaseAfter` seconds (tests run it themselves).
-    private let releaseLater: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
-    private var contexts: (CIContext, CIContext?)?
-    private var inUse = 0
-    private var generation = 0
-    private var madeCount = 0
-    /// How many times the contexts were made (tests).
-    var made: Int { lock.withLock { madeCount } }
-
-    /// `releaseAfter` nil: never let go.
-    init(releaseAfter: TimeInterval?, releaseLater: (@Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void)? = nil,
-         make: @escaping () -> (CIContext, CIContext?)) {
-      self.releaseAfter = releaseAfter
-      let queue = DispatchQueue(label: "dew.keycolor.contexts", qos: .utility)
-      self.releaseLater = releaseLater ?? { delay, release in queue.asyncAfter(deadline: .now() + delay, execute: release) }
-      self.make = make
-    }
-
-    /// Whether the contexts are held now (tests).
-    var isHeld: Bool { lock.withLock { contexts != nil } }
-
-    /// Runs `body` with the contexts, making them if they were let go.
-    func use<T>(_ body: (_ average: CIContext, _ keyColors: CIContext?) -> T) -> T {
-      let pair: (CIContext, CIContext?) = lock.withLock {
-        inUse += 1
-        generation += 1
-        if let pair = contexts { return pair }
-        let pair = make()
-        contexts = pair
-        madeCount += 1
-        return pair
-      }
-      defer { finished() }
-      return body(pair.0, pair.1)
-    }
-
-    private func finished() {
-      let idleSince: Int? = lock.withLock {
-        inUse -= 1
-        return inUse == 0 ? generation : nil
-      }
-      guard let idleSince, let releaseAfter else { return }
-      releaseLater(releaseAfter) { [weak self] in self?.release(ifIdleSince: idleSince) }
-    }
-
-    /// Lets the contexts go now unless a call runs (tests).
-    func letGoIfIdle() { release(ifIdleSince: lock.withLock { generation }) }
-
-    /// Lets the contexts go if no call started since `generation` and none runs.
-    private func release(ifIdleSince generation: Int) {
-      let pair: (CIContext, CIContext?)? = lock.withLock {
-        guard inUse == 0, self.generation == generation else { return nil }
-        defer { contexts = nil }
-        return contexts
-      }
-      _ = pair   // released here, outside the lock
-    }
-  }
+  /// The two shared contexts, made on first use and let go `idleRelease` seconds after the last call ended (`IdleShared`).
+  /// Once they had run one favicon, their Metal shader and pipeline caches stayed in Dew's memory for as long as it ran
+  /// (~150 MB at rest); a burst of favicons (a workspace's pages loading) still shares one pair.
+  typealias SharedContexts = IdleShared<(CIContext, CIContext?)>
+  /// Seconds without a call before the contexts go.
+  static let idleRelease: TimeInterval = 10
+  /// Kill switch: `DEW_KEYCOLOR_CONTEXTS_ALWAYS=1` keeps the contexts for the app's life, as before.
+  static let keepAlways = ProcessInfo.processInfo.environment["DEW_KEYCOLOR_CONTEXTS_ALWAYS"] == "1"
 
   /// Where the Core Image work runs.
   public enum Renderer: Sendable {
@@ -118,7 +55,7 @@ public enum KeyColorExtraction {
       func run(_ averageContext: CIContext, _ keyColorsContext: CIContext?) -> (RGBA?, [RGBA]?) {
         (averageColor(of: image, rounded: true, context: averageContext), keyColors(of: image, count: precision.rawValue, context: keyColorsContext))
       }
-      return renderer == .shared ? shared.use(run) : run(softwareAverageContext(), softwareKeyColorsContext())
+      return renderer == .shared ? shared.use({ run($0.0, $0.1) }) : run(softwareAverageContext(), softwareKeyColorsContext())
     }()
     result.average = average
 
@@ -152,7 +89,7 @@ public enum KeyColorExtraction {
 
   /// `NSImage.averageColor(croppedToTop200:rounded:)`.
   public static func averageColor(of image: CGImage, croppedToTop200: Bool = false, rounded: Bool = false) -> RGBA? {
-    shared.use { average, _ in averageColor(of: image, croppedToTop200: croppedToTop200, rounded: rounded, context: average) }
+    shared.use { averageColor(of: image, croppedToTop200: croppedToTop200, rounded: rounded, context: $0.0) }
   }
 
   private static func averageColor(of image: CGImage, croppedToTop200: Bool = false, rounded: Bool, context: CIContext) -> RGBA? {
@@ -172,7 +109,7 @@ public enum KeyColorExtraction {
 
   /// `NSImage.extractKeyNSColors(number:rounded:)`: `count` k-means cluster colors.
   public static func keyColors(of image: CGImage, count: Int, rounded: Bool = false) -> [RGBA]? {
-    shared.use { _, keyColors in self.keyColors(of: image, count: count, rounded: rounded, context: keyColors) }
+    shared.use { self.keyColors(of: image, count: count, rounded: rounded, context: $0.1) }
   }
 
   private static func keyColors(of image: CGImage, count: Int, rounded: Bool = false, context: CIContext?) -> [RGBA]? {

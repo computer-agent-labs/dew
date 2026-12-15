@@ -179,11 +179,21 @@ final class AgentGlowLayerView: NSView {
   static func side(_ cornerRadius: CGFloat) -> CGFloat { 2 * margin(cornerRadius) + 1 }
 
   private static var cache: [Key: CGImage] = [:]
-  /// No color management: the blur works on the pixels as drawn, as a Core Animation blur filter does.
-  private static let context = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
+  /// No color management: the blur works on the pixels as drawn, as a Core Animation blur filter does. Let go once no
+  /// glow was drawn for a moment (`IdleShared`).
+  static let context = IdleShared(releaseAfter: IdleShared<CIContext>.pictureIdleRelease) {
+    CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
+  }
 
   static func image(_ key: Key, color: CGColor) -> CGImage? {
     if let hit = cache[key] { return hit }
+    guard let image = draw(key, color: color) else { return nil }
+    if cache.count >= 8 { cache.removeAll() }
+    cache[key] = image
+    return image
+  }
+
+  static func draw(_ key: Key, color: CGColor) -> CGImage? {
     // One 8-bit space for every color (palette colors come in extended sRGB, which an 8-bit bitmap doesn't take): Display
     // P3 holds every sRGB color as it is.
     let space = CGColorSpace(name: CGColorSpace.displayP3)!
@@ -212,17 +222,15 @@ final class AgentGlowLayerView: NSView {
     blur.inputImage = input
     blur.radius = Float(AgentGlowLook.blurRadius * key.scale)
     guard let blurred = blur.outputImage?.cropped(to: input.extent),
-          let blurredImage = context.createCGImage(blurred, from: input.extent, format: .RGBA8, colorSpace: space) else { return nil }
+          let blurredImage = context.use({ $0.createCGImage(blurred, from: input.extent, format: .RGBA8, colorSpace: space) })
+    else { return nil }
 
     // Clipped to the card's shape.
     guard let out = canvas() else { return nil }
     out.addPath(cardPath(rect, cornerRadius: key.cornerRadius))
     out.clip()
     out.draw(blurredImage, in: rect)
-    guard let image = out.makeImage() else { return nil }
-    if cache.count >= 8 { cache.removeAll() }
-    cache[key] = image
-    return image
+    return out.makeImage()
   }
 }
 

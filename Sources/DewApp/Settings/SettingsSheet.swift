@@ -569,15 +569,9 @@ final class SettingsSheetLayer: NSView {
   }
 
   /// `still` blurred `blurRadius` (Core Image), for a Mac without Core Animation's filters.
-  private static func blurred(_ still: CGImage, scale: CGFloat) -> CGImage? {
+  static func blurred(_ still: CGImage, scale: CGFloat) -> CGImage? {
     let extent = CGRect(x: 0, y: 0, width: still.width, height: still.height)
     let out = CIImage(cgImage: still).applyingGaussianBlur(sigma: Double(SettingsSheetMetrics.blurRadius * scale))
-    return blurContext.createCGImage(out.cropped(to: extent), from: extent)
+    return PictureContext.sRGB.use { $0.createCGImage(out.cropped(to: extent), from: extent) }
   }
-
-  /// Core Image in sRGB (as the layers composite), for the still.
-  private static let blurContext: CIContext = {
-    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
-  }()
 }

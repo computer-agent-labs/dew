@@ -247,6 +247,8 @@ final class ArchivedWorkspaceCard: NSView {
   private let rest = StillLayer()
   /// The rest picture's next drawing (after a layout, or once a hover's gone and its motions have settled).
   private var restDue: DispatchWorkItem?
+  /// The rest picture being grayed off the main thread (`bakeRest(keepShown:)`); a newer one, or a hover, drops it.
+  private var restJob = 0
   private var reviveHovered = false
   /// The live card shows (from a hover until the rest picture is drawn again): its fade then takes the card's 2 %
   /// itself, as no picture darkens it.
@@ -492,11 +494,13 @@ final class ArchivedWorkspaceCard: NSView {
     return [end.copy(alpha: 0) ?? end, end]
   }
 
-  private func bakeRestLater(_ delay: TimeInterval) {
+  /// `keepShown`: the picture showing is still right while the new one is drawn (a hover's gone and the card is back
+  /// as it was), so its gray is worked out off the main thread.
+  private func bakeRestLater(_ delay: TimeInterval, keepShown: Bool = false) {
     restDue?.cancel()
     let work = DispatchWorkItem { [weak self] in
       self?.restDue = nil
-      self?.bakeRest()
+      self?.bakeRest(keepShown: keepShown)
     }
     restDue = work
     DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -504,38 +508,53 @@ final class ArchivedWorkspaceCard: NSView {
 
   /// Draws `content` as it is now into the rest picture, grayed and darkened as the card is at rest (saturation 0.2,
   /// brightness −0.02: Core Image once, off screen), and shows it instead of the live card while not hovered.
-  private func bakeRest() {
+  /// `keepShown`: the picture showing stays until the new one is grayed, off the main thread; otherwise (no picture
+  /// yet, or one for another look) it's grayed here, so the card's next frame at rest is right.
+  private func bakeRest(keepShown: Bool = false) {
+    restJob += 1
     guard window != nil, !hovering, let layer = content.layer, content.bounds.width > 0, content.bounds.height > 0 else { return }
     // Laid out and drawn first, so `render(in:)` draws what the screen would.
     content.layoutSubtreeIfNeeded()
     content.displayIfNeeded()
     let scale = window?.backingScaleFactor ?? 2
-    liveShown = false
-    LayerMotion.replace(fade, "colors", to: fadeColors(effectiveAppearance), animation: nil)
     // The model tree at full opacity (its 0 at rest is the picture's place), put back before the transaction commits.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     let opacity = layer.opacity
     layer.opacity = 1
-    let picture = Self.restPicture(layer, size: content.bounds.size, scale: scale)
+    let drawn = Self.restDrawing(layer, size: content.bounds.size, scale: scale)
     layer.opacity = opacity
     CATransaction.commit()
-    guard let picture else { return }
+    guard let drawn else { return }
+    guard keepShown, rest.contents != nil else {
+      if let picture = Self.restLook(drawn) { showRest(picture, scale: scale) }
+      return
+    }
+    let job = restJob
+    Self.restLookOffMain(drawn) { [weak self] picture in
+      guard let self, self.restJob == job, !self.hovering, self.window != nil, let picture else { return }
+      self.showRest(picture, scale: scale)
+    }
+  }
+
+  /// The rest picture in place of the live card.
+  private func showRest(_ picture: CGImage, scale: CGFloat) {
+    guard let layer = content.layer else { return }
+    liveShown = false
+    LayerMotion.replace(fade, "colors", to: fadeColors(effectiveAppearance), animation: nil)
     rest.contents = picture
     rest.contentsScale = scale
     LayerMotion.set(layer, "opacity", to: 0, animation: nil)
     LayerMotion.set(rest, "opacity", to: 0.7, animation: nil)
   }
 
-  /// Core Image in sRGB (as the layers composite), for `restPicture`.
-  private static let lookContext: CIContext = {
-    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
-  }()
-
-  /// `layer` (top-down, `size` points) drawn at `scale`, then saturation 0.2 and brightness −0.02 (the brightness adds
-  /// to every channel, so the order doesn't change it).
+  /// `layer` (top-down, `size` points) drawn at `scale`, then saturation 0.2 and brightness −0.02 (`restLook`).
   static func restPicture(_ layer: CALayer, size: CGSize, scale: CGFloat) -> CGImage? {
+    restDrawing(layer, size: size, scale: scale).flatMap(restLook)
+  }
+
+  /// `layer` (top-down, `size` points) drawn at `scale`, as it shows.
+  static func restDrawing(_ layer: CALayer, size: CGSize, scale: CGFloat) -> CGImage? {
     let width = Int((size.width * scale).rounded()), height = Int((size.height * scale).rounded())
     let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     guard width > 0, height > 0,
@@ -546,9 +565,28 @@ final class ArchivedWorkspaceCard: NSView {
     context.translateBy(x: 0, y: size.height)
     context.scaleBy(x: 1, y: -1)
     layer.render(in: context)
-    guard let drawn = context.makeImage() else { return nil }
+    return context.makeImage()
+  }
+
+  /// `drawn` at saturation 0.2 and brightness −0.02 (the brightness adds to every channel, so the order doesn't change
+  /// it). Pure: runs on any thread.
+  nonisolated static func restLook(_ drawn: CGImage) -> CGImage? {
     let out = CIImage(cgImage: drawn).applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.2, kCIInputBrightnessKey: -0.02])
-    return lookContext.createCGImage(out, from: CGRect(x: 0, y: 0, width: width, height: height))
+    return PictureContext.sRGB.use { $0.createCGImage(out, from: CGRect(x: 0, y: 0, width: drawn.width, height: drawn.height)) }
+  }
+
+  /// What crosses to the gray's queue and back (a picture, immutable).
+  private struct RestWork: @unchecked Sendable {
+    let image: CGImage?
+  }
+
+  /// `restLook` off the main thread; `done` runs on the main actor with the picture, or nil.
+  static func restLookOffMain(_ drawn: CGImage, done: @escaping @MainActor @Sendable (CGImage?) -> Void) {
+    let work = RestWork(image: drawn)
+    DispatchQueue.global(qos: .userInitiated).async {
+      let finished = RestWork(image: work.image.flatMap(restLook))
+      DispatchQueue.main.async { MainActor.assumeIsolated { done(finished.image) } }
+    }
   }
 
   /// `color` through `.saturation(saturation)` then `.brightness(brightness)`, in sRGB as the layers composite (the
@@ -595,10 +633,11 @@ final class ArchivedWorkspaceCard: NSView {
     if on {
       restDue?.cancel()
       restDue = nil
+      restJob += 1
       liveShown = true
       LayerMotion.replace(fade, "colors", to: fadeColors(effectiveAppearance), animation: nil)
     } else {
-      bakeRestLater(1)
+      bakeRestLater(1, keepShown: true)
     }
     LayerMotion.replace(layer!, "sublayerTransform", to: NSValue(caTransform3D: CATransform3DMakeTranslation(0, on ? -2 : 0, 0)), animation: spring)
     let appearance = effectiveAppearance
@@ -982,12 +1021,6 @@ final class ArchivedWorkspacePlaceholder: NSView {
     Shapes.fills(bars, Self.barShapes(in: card.bounds), color: fills.bars)
   }
 
-  /// Core Image in sRGB (as the layers composite), for `blurredPicture`.
-  private static let blurContext: CIContext = {
-    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
-  }()
-
   /// The placeholder card (`size`, with its border) drawn at `scale` and blurred 2 pt, see-through past and near its
   /// edges (a non-opaque blur); the picture covers the card grown by `blurMargin` on each side.
   static func blurredPicture(size: CGSize, scale: CGFloat, fills: (card: CGColor, bars: CGColor, border: CGColor)) -> CGImage? {
@@ -1022,6 +1055,6 @@ final class ArchivedWorkspacePlaceholder: NSView {
     guard let drawn = context.makeImage() else { return nil }
     let extent = CGRect(x: 0, y: 0, width: width, height: height)
     let out = CIImage(cgImage: drawn).applyingGaussianBlur(sigma: Double(2 * scale))
-    return blurContext.createCGImage(out.cropped(to: extent), from: extent)
+    return PictureContext.sRGB.use { $0.createCGImage(out.cropped(to: extent), from: extent) }
   }
 }
