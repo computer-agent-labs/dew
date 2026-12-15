@@ -174,6 +174,7 @@ final class PageCard: NSView {
   /// the accent, 2 pt, with a 12 % glow) over it.
   private let fill = CardEdges()
   private let outline = CardEdges()
+  private var focusCorners: SplitFocusCorners?
   /// The typing halo (PaneCard's `PaneTypingHalo`, the shared `TypingHaloView`): one soft accent glow out from under the
   /// card as typing starts, below everything in the card; nil with another look (`TypingLook`, `DEW_TYPING_LOOK`).
   private let halo: TypingHaloView? = TypingLook.current == .halo ? TypingHaloView() : nil
@@ -240,7 +241,9 @@ final class PageCard: NSView {
   /// layout pass laid the whole shell out again on every write of it, a page's load progress too, through the
   /// band's tint): the page and its state, the band's tint, the cover's inputs, the typing ring.
   private var page = PageInputs()
-  private var tint = PaneToolbarTint(color: .clear, colorScheme: nil)
+  private var tint = PaneToolbarTint(color: .clear, colorScheme: nil) {
+    didSet { if oldValue.ink != tint.ink || oldValue.colorScheme != tint.colorScheme { updateFocusCorners() } }
+  }
   private var coverInputs = CoverInputs(hold: nil, fades: true, background: nil)
   private var edgeInputs = EdgeInputs(typing: false, accent: nil)
   /// A Peek is open (the root's say, from its own stored state).
@@ -301,6 +304,7 @@ final class PageCard: NSView {
   private struct EdgeInputs: Equatable {
     var typing: Bool
     var accent: NSColor?
+    var focusAccent: NSColor?
   }
 
   private struct HaloInputs: Equatable {
@@ -399,15 +403,18 @@ final class PageCard: NSView {
     edgesObservation?.cancel()
     edgesObservation = StateObservation(value: { [weak self] in
       self?.readEdgeInputs() ?? EdgeInputs(typing: false, accent: nil)
+    }, first: { initial in
+      // Launch can restore both pages before their cards are built.
+      self.edgeInputs = initial
+      self.updateFocusCorners()
     }, onChange: { [weak self] next, _ in
       guard let self else { return }
       self.edgeInputs = next
       self.updateEdges()
     })
     coverInputs = readCoverInputs()
-    edgeInputs = readEdgeInputs()
     if halo != nil {
-      // Its own observation (PaneTypingHalo's own small body): a focus change runs only this, not the card's edges.
+      // A page field changing focus updates the halo independently of the split selection.
       haloObservation?.cancel()
       haloObservation = StateObservation(value: { [weak self] in
         self?.readHaloInputs() ?? HaloInputs()
@@ -517,10 +524,16 @@ final class PageCard: NSView {
     return CoverInputs(hold: hold, fades: fades, background: background)
   }
 
-  /// The held ring only with `DEW_TYPING_LOOK=ring` (PaneCard's `typing`): by default the edges don't read the focus.
+  /// Follow the selected pane independently of typing. A side panel or a drag target
+  /// can occupy the same space as a Side Page. Main can be empty after unloading.
   private func readEdgeInputs() -> EdgeInputs {
     let typing = TypingLook.current == .ring && isTyping
-    return EdgeInputs(typing: typing, accent: typing ? app.palette.accent : nil)
+    var inputs = EdgeInputs(typing: typing, accent: typing ? app.palette.accent : nil)
+    guard app.splitScreenShowsSideTab, app.displayedSecondaryTab != nil, pane == .side || app.displayedPrimaryTab != nil,
+          app.signInIntro == nil, app.currentWorkspace?.liveState.focusedOn == (pane == .side ? .secondary : .primary)
+    else { return inputs }
+    inputs.focusAccent = pane == .side && app.palette.setting != .magic ? app.palette.accentAlt : app.palette.accent
+    return inputs
   }
 
   /// PaneTypingHalo's reads, in its order: the look's setting and pane first, then the field's focus.
@@ -642,6 +655,7 @@ final class PageCard: NSView {
   func place(card: CGRect, content: CGRect, cornerRadius: CGFloat, band: CGFloat, peek: Bool, motion: Animation?,
              neighbor: CGRect? = nil, geometryInput: ShellGeometry.Input? = nil) {
     if let geometryInput { lastPlacedGeometryInput = geometryInput }
+    let peekChanged = self.peek != peek
     self.peek = peek
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
     // `ShellGeometry.cardClip`, as PaneCard: finite for any card, even one narrower than its outline (a window dragged to
@@ -703,6 +717,8 @@ final class PageCard: NSView {
     fill.place(inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
     outline.place(inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
     updateOutlineEdge()
+    focusCorners?.place(in: inside, radius: contentRadius, motion: motion)
+    if peekChanged { updateFocusCorners() }
     if let halo {
       // The clip's size, at the card's place (PaneTypingHalo's frame); the other card in its space.
       LayerMotion.set(halo, frame: inside, animation: motion)
@@ -876,6 +892,23 @@ final class PageCard: NSView {
   private func updateEdges() {
     updateFillEdge()
     updateOutlineEdge()
+    updateFocusCorners()
+  }
+
+  private func updateFocusCorners() {
+    guard !peek, let accent = edgeInputs.focusAccent, let layer else {
+      focusCorners?.show(nil)
+      return
+    }
+    if focusCorners == nil {
+      focusCorners = SplitFocusCorners(on: layer, above: outline.layer)
+      focusCorners?.place(in: bounds, radius: contentRadius, motion: nil)
+    }
+    // The page can supply a dark toolbar in a light window, or an accent matching its own background.
+    let appearance = tint.colorScheme?.appearance ?? effectiveAppearance
+    let selection = NSColor(cgColor: accent.cgColor(in: effectiveAppearance)) ?? accent
+    let color = Ink.accent(selection, on: tint.ink, appearance: appearance)
+    focusCorners?.show(color.cgColor(in: appearance))
   }
 
   private func updateFillEdge() {

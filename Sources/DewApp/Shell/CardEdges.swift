@@ -207,3 +207,47 @@ final class CardEdges {
     if keyPath == "borderWidth" { PeekCardEdgesView.lookSpringsStarted += 1 }
   }
 }
+
+/// Two small clips of a continuous border. Nothing spans the web view or takes a click.
+/// Each clip moves with its own edge of the page as the split or sidebar changes width.
+@MainActor
+final class SplitFocusCorners {
+  private let left = StillLayer()
+  private let right = StillLayer()
+  private let leftBorder = StillLayer()
+  private let rightBorder = StillLayer()
+
+  init(on card: CALayer, above outline: CALayer) {
+    for (clip, border) in [(left, leftBorder), (right, rightBorder)] {
+      clip.masksToBounds = true
+      clip.zPosition = outline.zPosition
+      border.cornerCurve = WindowCorners.layerCurve
+      border.borderWidth = 3
+      clip.addSublayer(border)
+      card.addSublayer(clip)
+    }
+  }
+
+  func place(in bounds: CGRect, radius: CGFloat, motion: Animation?) {
+    // Leave a gap even when the window squeezes a pane below its usual minimum.
+    let width = min(72, max(0, floor(bounds.width / 2) - 8))
+    let height = min(64, bounds.height)
+    let size = CGSize(width: width, height: height)
+    LayerMotion.set(left, frame: CGRect(origin: .zero, size: size), animation: motion)
+    LayerMotion.set(right, frame: CGRect(x: bounds.width - width, y: 0, width: width, height: height), animation: motion)
+    // The opposite edges and their curves lie outside the clips.
+    let extra = 2 * radius + leftBorder.borderWidth
+    leftBorder.frame = CGRect(x: 0, y: 0, width: width + extra, height: height + extra)
+    rightBorder.frame = leftBorder.frame.offsetBy(dx: -extra, dy: 0)
+    leftBorder.cornerRadius = radius
+    rightBorder.cornerRadius = radius
+  }
+
+  func show(_ color: CGColor?) {
+    left.isHidden = color == nil
+    right.isHidden = color == nil
+    guard let color else { return }
+    leftBorder.borderColor = color
+    rightBorder.borderColor = color
+  }
+}
