@@ -3862,35 +3862,49 @@ static BOOL CoveredInWindowServerOrder(id checker, NSWindow* window) {
 // key and main, would be "covered": its pages marked occluded, and a pop-up shown there again (after its own question)
 // hidden, so the first click on its page would only make the window key. A window macOS says is on screen is covered
 // only when one in front of it in WindowServer's order now covers it. Only a "covered" answer is asked again: one the
-// checker gives as not covered, or with the displays asleep, stands.
+// checker gives as not covered, or with the displays asleep, stands. Chromium 158.0.8127.108 added the active window's
+// root to the test (`-isWindowOccluded:windowList:activeRootWindow:`); earlier engines have the two-argument one.
 static void InstallOcclusionCheckerHook(void) {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     Class cls = NSClassFromString(@"WebContentsOcclusionCheckerMac");
-    SEL sel = NSSelectorFromString(@"isWindowOccluded:windowList:");
+    SEL withRoot = NSSelectorFromString(@"isWindowOccluded:windowList:activeRootWindow:");
+    SEL withoutRoot = NSSelectorFromString(@"isWindowOccluded:windowList:");
     Ivar asleep = cls ? class_getInstanceVariable(cls, "_displaysAreAsleep") : nullptr;
-    if (!cls || !class_getInstanceMethod(cls, sel) || !asleep) {
+    const BOOL hasRoot = cls && class_getInstanceMethod(cls, withRoot);
+    if (!cls || !(hasRoot || class_getInstanceMethod(cls, withoutRoot)) || !asleep) {
       // A selector or ivar renamed in an engine update shows here: mini-windows over the main window read as covered again.
       Log("occlusion checker hook: not installed (WebContentsOcclusionCheckerMac changed)");
       return;
     }
     const ptrdiff_t asleepOffset = ivar_getOffset(asleep);
-    Hook(cls, sel, ^id(IMP orig) {
-      return ^BOOL(id self, NSWindow* window, NSArray* list) {
-        const BOOL occluded = ((BOOL (*)(id, SEL, id, id))orig)(self, sel, window, list);
-        const BOOL displaysAsleep = *(BOOL*)((uint8_t*)(__bridge void*)self + asleepOffset);
-        if (!occluded || displaysAsleep || !(window.occlusionState & NSWindowOcclusionStateVisible)) {
-          return occluded;
-        }
-        const BOOL covered = CoveredInWindowServerOrder(self, window);
-        static NSUInteger uncovered = 0;
-        if (!covered && (++uncovered <= 3 || uncovered % 50 == 0)) {
-          Log("occlusion checker: a window in front was counted as covered; not covered in WindowServer's order "
-              "(%lu so far)", (unsigned long)uncovered);
-        }
-        return covered;
-      };
-    });
+    // The checker's answer for a window macOS says is on screen, asked again in WindowServer's order.
+    BOOL (^recheck)(id, NSWindow*, BOOL) = ^BOOL(id checker, NSWindow* window, BOOL occluded) {
+      const BOOL displaysAsleep = *(BOOL*)((uint8_t*)(__bridge void*)checker + asleepOffset);
+      if (!occluded || displaysAsleep || !(window.occlusionState & NSWindowOcclusionStateVisible)) {
+        return occluded;
+      }
+      const BOOL covered = CoveredInWindowServerOrder(checker, window);
+      static NSUInteger uncovered = 0;
+      if (!covered && (++uncovered <= 3 || uncovered % 50 == 0)) {
+        Log("occlusion checker: a window in front was counted as covered; not covered in WindowServer's order "
+            "(%lu so far)", (unsigned long)uncovered);
+      }
+      return covered;
+    };
+    if (hasRoot) {
+      Hook(cls, withRoot, ^id(IMP orig) {
+        return ^BOOL(id self, NSWindow* window, NSArray* list, NSWindow* activeRoot) {
+          return recheck(self, window, ((BOOL (*)(id, SEL, id, id, id))orig)(self, withRoot, window, list, activeRoot));
+        };
+      });
+    } else {
+      Hook(cls, withoutRoot, ^id(IMP orig) {
+        return ^BOOL(id self, NSWindow* window, NSArray* list) {
+          return recheck(self, window, ((BOOL (*)(id, SEL, id, id))orig)(self, withoutRoot, window, list));
+        };
+      });
+    }
   });
 }
 
