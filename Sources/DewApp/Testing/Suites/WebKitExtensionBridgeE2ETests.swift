@@ -619,6 +619,106 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         }
       }
 
+      s.test("an extension's addresses on a WebKit page are its Chromium copy's: getURL and runtime.id in a content script equal Chromium's id, and a use_dynamic_url resource the worker names (a per-session GUID host in Chromium) loads in a frame, while a GUID-shaped address that isn't one, or one inside text, arrives unchanged; also after its WebKit copy loads again and after it's turned off and on",
+             timeout: 300, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appending(path: "e2e-addresses-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        ctx.onCleanup { try? fm.removeItem(at: folder) }
+        try JSONSerialization.data(withJSONObject: ["manifest_version": 3, "name": "Dew addresses probe", "version": "1.0",
+                                                    "background": ["service_worker": "sw.js"],
+                                                    "content_scripts": [["matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_end"]],
+                                                    "web_accessible_resources": [
+                                                      ["resources": ["dyn.html", "dyn.js"], "matches": ["<all_urls>"], "use_dynamic_url": true],
+                                                      ["resources": ["plain.html"], "matches": ["<all_urls>"]]]] as [String: Any])
+          .write(to: folder.appending(path: "manifest.json"))
+        let decoy = "chrome-extension://12345678-90ab-4cde-8f01-23456789abcd/other.txt"
+        let files: [String: String] = [
+          // Chromium's worker: its addresses, as getURL gives them there, and two that must arrive as they are.
+          "sw.js": """
+            chrome.runtime.onMessage.addListener((m, sender, reply) => {
+              if (m && m.addresses) {
+                const dyn = chrome.runtime.getURL('dyn.html');
+                reply({ id: chrome.runtime.id, dyn, plain: chrome.runtime.getURL('plain.html'), decoy: '\(decoy)', inText: 'see ' + dyn + ' here' });
+              }
+              // The address a WebKit page sent back: is it the worker's own, and does it load here?
+              if (m && m.echo) {
+                const own = chrome.runtime.getURL('dyn.html');
+                fetch(m.echo).then((r) => reply({ same: m.echo === own, status: r.status }), (e) => reply({ same: m.echo === own, status: 'error ' + e }));
+                return true;
+              }
+              return false;
+            });
+            """,
+          "dyn.html": "<!doctype html><meta charset=utf-8><script src=dyn.js></script>",
+          "dyn.js": "parent.postMessage({ dynLoaded: true }, '*');",
+          "plain.html": "<!doctype html><meta charset=utf-8><p>plain</p>",
+          "cs.js": """
+            if (window === top) {
+              const r = (f) => { try { return String(f()); } catch (e) { return 'error: ' + e; } };
+              const here = { getURL: r(() => chrome.runtime.getURL('')), browserGetURL: r(() => browser.runtime.getURL('')), id: r(() => chrome.runtime.id) };
+              chrome.runtime.sendMessage({ addresses: true }).then((a) => {
+                const out = Object.assign({}, here, { worker: a, dynFrame: 'not yet' });
+                const publish = () => { document.documentElement.dataset.addresses = JSON.stringify(out); };
+                window.addEventListener('message', (e) => { if (e.data && e.data.dynLoaded) { out.dynFrame = 'loaded'; publish(); } });
+                const f = document.createElement('iframe'); f.src = a.dyn; document.body.appendChild(f);
+                chrome.runtime.sendMessage({ echo: a.dyn }).then((e) => { out.echo = e; publish(); }, (e) => { out.echo = { error: String(e) }; publish(); });
+                publish();
+              }, (e) => { document.documentElement.dataset.addresses = JSON.stringify({ error: String(e) }); });
+            }
+            """,
+        ]
+        for (name, text) in files { try Data(text.utf8).write(to: folder.appending(path: name)) }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "addresses"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let engine = try ctx.unwrap(app.runtime.engine.routing?.webKit as? WebKitBrowserEngine, "the WebKit engine")
+        let extensions = ctx.engine.extensions
+        let id = try await extensions.loadUnpacked(at: folder)
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        @MainActor func check(_ when: String) async throws {
+          try await ctx.waitUntil("the probe in WebKit (\(when))", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
+          page.reload(ignoringCache: false)
+          try await ctx.waitForJS(page, "document.readyState === 'complete'", timeout: 15)
+          let raw = try await ctx.waitForJS(page, "(() => { const a = document.documentElement.dataset.addresses; return a && JSON.parse(a).dynFrame === 'loaded' && JSON.parse(a).echo ? a : ''; })()",
+                                            timeout: 20).string ?? ""
+          let a = JSONValue.parse(raw)
+          ctx.log("ADDRESSES|\(when)|\(raw)")
+          let base = "chrome-extension://\(id)/"
+          ctx.expectEqual(a["getURL"].string, base, "\(when): getURL('') in a content script is Chromium's id")
+          ctx.expectEqual(a["browserGetURL"].string, base, "\(when): browser.runtime.getURL('') too")
+          ctx.expectEqual(a["id"].string, id, "\(when): runtime.id too")
+          ctx.expectEqual(a["worker"]["id"].string, id, "\(when): the worker's runtime.id is the same")
+          ctx.expectEqual(a["worker"]["dyn"].string, base + "dyn.html", "\(when): the worker's dynamic address arrives as the copy's own")
+          ctx.expectEqual(a["worker"]["plain"].string, base + "plain.html", "\(when): a static one is as it was")
+          ctx.expectEqual(a["worker"]["decoy"].string, decoy, "\(when): a GUID-shaped address that isn't one of its dynamic resources arrives unchanged")
+          ctx.expect(a["worker"]["inText"].string?.hasPrefix("see chrome-extension://") == true && a["worker"]["inText"].string?.contains(base) == false,
+                     "\(when): an address inside text arrives unchanged", a["worker"]["inText"].string)
+          ctx.expectEqual(a["dynFrame"].string, "loaded", "\(when): the dynamic resource loads in a frame on the page")
+          ctx.expect(a["echo"]["same"].bool == true, "\(when): its address sent back to the worker is the worker's own dynamic one", a["echo"].brief())
+          ctx.expectEqual(a["echo"]["status"].double, 200, "\(when): and loads there")
+        }
+        try await check("fresh")
+        // Loaded again, as at a relaunch.
+        host.unloadAll()
+        await engine.syncExtensions()
+        try await check("its WebKit copy loaded again")
+        // Off and on, as Dew's extension menus do it: its place in the model (off; then on in every workspace), then Chrome's
+        // enabled state made to match.
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+        try await ctx.waitUntil("Dew lists the probe", timeout: 10) { system.model.info(id) != nil }
+        system.model.move(id, to: .disabled, from: app.currentWorkspaceID)
+        await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
+        try await ctx.waitUntil("off in WebKit", timeout: 30) { host.statuses.first { $0.id == id }?.loaded != true }
+        system.model.move(id, to: .global, from: app.currentWorkspaceID)
+        await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
+        try await ctx.waitUntil("on in WebKit", timeout: 30) { host.statuses.first { $0.id == id }?.loaded == true }
+        try await check("turned off and on")
+      }
+
       s.test("a script an extension with no content scripts injects on a click talks to its Chromium worker from the WebKit page; and script or CSS an extension sends to a frame its own content script moved to a site it has no access to never runs there (by frame id, in all frames, in its world and the page's), also when the frame's removal never reaches Dew",
              timeout: 120, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }

@@ -107,8 +107,60 @@ enum WebKitExtensionShim {
   const top = (() => { try { return window === window.top; } catch (e) { return false; } })();
   const parentTop = (() => { try { return !top && window.parent === window.top; } catch (e) { return false; } })();
   const call = (op, args) => handler.postMessage(Object.assign({ op, frame, top, parentTop, url: location.href, origin: location.origin }, args || {}));
-  const encode = (value) => JSON.stringify(value === undefined ? null : value);
-  const decode = (text) => (text === null || text === undefined) ? undefined : JSON.parse(text);
+  // What arrives from Chromium's copy, with its dynamic addresses made this copy's. Chrome serves a resource the manifest
+  // marks `use_dynamic_url` at a per-session GUID host (`runtime.getURL` gives it there); WebKit's copy answers only at
+  // the extension's id. A GUID host is taken as this extension's once it comes with the path of one of those resources;
+  // from then on a string that is, or starts with, an address at that host (its origin alone too) names the copy's.
+  // Anything else passes untouched.
+  const ownOrigin = 'chrome-extension://' + real.runtime.id;
+  const dynamicResources = (() => {
+    try {
+      const glob = (g) => new RegExp('^' + String(g).replace(/^\//, '').split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
+      return (real.runtime.getManifest().web_accessible_resources || [])
+        .filter((e) => e && typeof e === 'object' && e.use_dynamic_url === true).flatMap((e) => e.resources || []).map(glob);
+    } catch (e) { return []; }
+  })();
+  const knownHosts = new Set();
+  let lastKnownHost = null;
+  const guidAddress = /chrome-extension:\/\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([^"?#\\]*)/gi;
+  const leading = /^chrome-extension:\/\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=$|[\/?#])/i;
+  let rewrites = 0;
+  const decode = (text) => {
+    if (text === null || text === undefined) return undefined;
+    if (dynamicResources.length && text.includes('chrome-extension://')) {
+      for (const m of text.matchAll(guidAddress)) {
+        if (dynamicResources.some((r) => r.test(m[2]))) { knownHosts.add(m[1].toLowerCase()); lastKnownHost = m[1].toLowerCase(); }
+      }
+    }
+    if (!knownHosts.size) return JSON.parse(text);
+    return JSON.parse(text, (key, value) => {
+      if (typeof value !== 'string') return value;
+      const m = value.match(leading);
+      if (!m || !knownHosts.has(m[1].toLowerCase())) return value;
+      rewrites += 1;
+      return ownOrigin + value.slice(m[0].length);
+    });
+  };
+  // What goes to Chromium's copy, the other way: an address of one of those resources at this copy's id goes at the
+  // dynamic host last seen (Chrome serves it only there), and the bare own origin with it when the same payload holds one.
+  const isDynamicAddress = (s) => {
+    if (!s.startsWith(ownOrigin + '/')) return false;
+    const path = s.slice(ownOrigin.length + 1).split(/[?#]/)[0];
+    return dynamicResources.some((r) => r.test(path));
+  };
+  let reverseRewrites = 0;
+  const encode = (value) => {
+    const plain = value === undefined ? null : value;
+    if (!lastKnownHost) return JSON.stringify(plain);
+    let paired = false;
+    JSON.stringify(plain, (key, v) => { if (typeof v === 'string' && isDynamicAddress(v)) paired = true; return v; });
+    if (!paired) return JSON.stringify(plain);
+    return JSON.stringify(plain, (key, v) => {
+      if (typeof v !== 'string' || !(isDynamicAddress(v) || v === ownOrigin || v === ownOrigin + '/')) return v;
+      reverseRewrites += 1;
+      return 'chrome-extension://' + lastKnownHost + v.slice(ownOrigin.length);
+    });
+  };
   let lastError;
   const withLastError = (error, fn) => { lastError = error; try { fn(); } finally { lastError = undefined; } };
   const settle = (promise, callback) => {
@@ -216,6 +268,9 @@ enum WebKitExtensionShim {
 
   globalThis.__dewBridge = {
     frame,
+    // Dynamic addresses made the copy's so far (a count only).
+    get dynamicRewrites() { return rewrites; },
+    get dynamicRewritesBack() { return reverseRewrites; },
     // From Dew: what Chromium's copy sends this page.
     received,
     dispatch(json) {
