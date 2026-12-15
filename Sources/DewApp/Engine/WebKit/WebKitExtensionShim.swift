@@ -256,6 +256,8 @@ enum WebKitExtensionShim {
 (() => {
   const shim = 'dew-extension-bridge.js';
   let calls = 0;
+  // Calls WebKit refused naming a rule (each one rule found the slow way), for the relay's answer.
+  let refusedCalls = 0;
   let refusedIds = [];
   let refusals = [];
   let refusalKinds = {};
@@ -368,6 +370,9 @@ enum WebKitExtensionShim {
         remember(kept[index], named[3]);
         kept.splice(index, 1);
         refused++;
+        refusedCalls++;
+        // Kept as it's learned: a walk cut short (the relay started again, WebKit updated mid-apply) doesn't start over.
+        if (refused % 20 === 0) await saveKnown();
       }
     }
     return refused + await halve(update, kept, remove);
@@ -480,6 +485,7 @@ enum WebKitExtensionShim {
     if (state.rewriteError) report.errors.rewrite = String(state.rewriteError);
     const started = Date.now();
     calls = 0;
+    refusedCalls = 0;
     capLeftOut = 0;
     refusedIds = [];
     refusals = [];
@@ -591,6 +597,32 @@ enum WebKitExtensionShim {
             report.knownRefused = (report.knownRefused || 0) + 1;
             return false;
           });
+          // Regexes WebKit can't take, asked of it all at once (`isRegexSupported` compiles nothing and agrees with what a
+          // call refuses): left out up front and remembered, as each would otherwise cost a refused call of its own
+          // (uBlock Origin Lite has some 240: minutes of calls the first time, with pages open).
+          if (typeof dnr.isRegexSupported === 'function') {
+            const checkStarted = Date.now();
+            const supported = await Promise.all(kept.map(async (rule) => {
+              const condition = rule.condition;
+              if (!condition || typeof condition.regexFilter !== 'string') return true;
+              try {
+                const answer = await dnr.isRegexSupported({ regex: condition.regexFilter, isCaseSensitive: condition.isUrlFilterCaseSensitive === true,
+                  requireCapturing: !!(rule.action && rule.action.redirect && rule.action.redirect.regexSubstitution) });
+                return !answer || answer.isSupported !== false;
+              } catch (e) { return true; }
+            }));
+            // Its time in the answer (`regexCheckMs`, dynamic and session together): a cost on every apply.
+            report.regexCheckMs = (report.regexCheckMs || 0) + (Date.now() - checkStarted);
+            const why = '`regexFilter` is not a supported regular expression.';
+            const before = kept.length;
+            kept = kept.filter((rule, i) => {
+              if (supported[i]) return true;
+              refuse(rule, why);
+              remember(rule, why);
+              return false;
+            });
+            if (kept.length < before) { report.regexUnsupported = (report.regexUnsupported || 0) + before - kept.length; await saveKnown(); }
+          }
           report.refused[kind] = (rules.length - kept.length) + await put((o) => update.call(dnr, o), kept, ids);
           await saveKnown();
           held(kind, kept, await get.call(dnr));
@@ -651,6 +683,7 @@ enum WebKitExtensionShim {
     }
     report.ms.all = Date.now() - started;
     report.ruleCalls = calls;
+    report.refusedCalls = refusedCalls;
     if (capLeftOut) {
       report.refused.cap = capLeftOut;
       // One summary for them (not one per rule, and not remembered: a rule over the cap isn't a bad rule).

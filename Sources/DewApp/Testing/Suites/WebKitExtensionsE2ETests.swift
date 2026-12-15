@@ -2175,7 +2175,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         }
       }
 
-      s.test("rules WebKit refused aren't tried again: a second apply of the same rules is one WebKit call, a refused rule that changed is tried again, and after the copy loads again (as at a relaunch) the refusals are still known",
+      s.test("rules WebKit refused aren't tried again: a regex WebKit can't take found before any call, a second apply of the same rules is one WebKit call, a refused rule that changed is asked about again, and after the copy loads again (as at a relaunch) the refusals are still known",
              timeout: 240, requires: [.fixtures]) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
         let fm = FileManager.default
@@ -2222,7 +2222,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
           @MainActor func answer() -> [String: Any]? { catcher.messages.dropFirst(before).last { $0["progress"] == nil } }
           try await ctx.waitUntil("the relay answers (\(label))", timeout: 60) { answer() != nil }
           let report = answer()?["report"] as? [String: Any] ?? [:]
-          ctx.log("REFUSED-MEMORY|\(label)|calls \(report["ruleCalls"] ?? "-")|known refused \(report["knownRefused"] ?? 0)|refused \(report["refused"] ?? "-")|memory \(report["refusedMemory"] ?? "-")")
+          ctx.log("REFUSED-MEMORY|\(label)|calls \(report["ruleCalls"] ?? "-")|refused calls \(report["refusedCalls"] ?? "-")|regexes left out \(report["regexUnsupported"] ?? "-")|known refused \(report["knownRefused"] ?? 0)|refused \(report["refused"] ?? "-")|refusals \(report["refusals"] ?? [])|memory \(report["refusedMemory"] ?? "-")")
           return report
         }
         // Three rules WebKit refuses (a regex lookahead, which its rule lists don't support) among two it takes.
@@ -2235,7 +2235,10 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         let refused = [bad(11, "^https?://a(?=b)"), bad(12, "^https?://c(?=d)"), bad(13, "^https?://e(?=f)")]
         try await load()
         let first = try await relay([ok(1, "dew-refused=a")] + refused + [ok(2, "dew-refused=b")], "first apply")
-        ctx.expect(((first["ruleCalls"] as? NSNumber)?.intValue ?? 0) >= 4, "the first apply finds the three refusals, a call each", "\(first["ruleCalls"] ?? "-")")
+        // WebKit's isRegexSupported finds the three before any call (no call refused for one).
+        ctx.expectEqual((first["regexUnsupported"] as? NSNumber)?.intValue ?? -1, 3, "the first apply finds the three refusals up front")
+        ctx.expectEqual((first["refusedCalls"] as? NSNumber)?.intValue ?? -1, 0, "with no call refused for one")
+        ctx.expectEqual((first["ruleCalls"] as? NSNumber)?.intValue ?? -1, 1, "the first apply is one WebKit call")
         // The same refused rules with their keys in another order (at the top and in the condition: a rule comes
         // through dictionaries that keep no order), and a rule that changed (so there's something to apply): one call.
         let reordered = refused.map { Self.reordered($0) }
@@ -2245,9 +2248,10 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         let second = try await relay([ok(1, "dew-refused=c")] + reordered + [ok(2, "dew-refused=b")], "second apply, keys reordered")
         ctx.expectEqual((second["ruleCalls"] as? NSNumber)?.intValue ?? -1, 1, "a second apply is one WebKit call")
         ctx.expectEqual((second["knownRefused"] as? NSNumber)?.intValue ?? -1, 3, "the three left out up front")
-        // A refused rule that changed is tried again (still refused here: a call more).
+        // A refused rule that changed is asked about again (still unsupported here: found up front, no call more).
         let changed = try await relay([ok(1, "dew-refused=c")] + [bad(11, "^https?://g(?=h)")] + refused.dropFirst() + [ok(2, "dew-refused=b")], "a refused rule changed")
-        ctx.expectEqual((changed["ruleCalls"] as? NSNumber)?.intValue ?? -1, 2, "the changed rule tried again: one call more")
+        ctx.expectEqual((changed["regexUnsupported"] as? NSNumber)?.intValue ?? -1, 1, "the changed rule asked about again")
+        ctx.expectEqual((changed["ruleCalls"] as? NSNumber)?.intValue ?? -1, 1, "still one WebKit call")
         ctx.expectEqual((changed["knownRefused"] as? NSNumber)?.intValue ?? -1, 2, "the other two still left out")
         // Loaded again (a relaunch): still known. WebKit writes an extension's storage to disk a few seconds after the
         // call (a copy loaded again 0.2 or 3 s after it read the save before; 4.7 s after, this one).
@@ -2256,6 +2260,23 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         let after = try await relay([ok(1, "dew-refused=d")] + [bad(11, "^https?://g(?=h)")] + refused.dropFirst() + [ok(2, "dew-refused=b")], "after loading again")
         ctx.expectEqual((after["ruleCalls"] as? NSNumber)?.intValue ?? -1, 1, "after loading again, one call")
         ctx.expectEqual((after["knownRefused"] as? NSNumber)?.intValue ?? -1, 3, "all three refusals still known")
+        // Rules WebKit refuses for something other than a regex, which the regex check can't see: the walk, a call refused
+        // for each (WebKit names only the first invalid rule), finds them; then they're remembered as the others are.
+        let invalid: [[String: Any]] = [
+          ["id": 21, "priority": 1, "action": ["type": "block"],
+           "condition": ["urlFilter": "dew-refused=e", "regexFilter": "^https?://e\\.example/", "resourceTypes": ["xmlhttprequest"]]],
+          ["id": 22, "priority": 1, "action": ["type": "block"], "condition": ["urlFilter": "dew-refused=f", "requestDomains": [String](), "resourceTypes": ["xmlhttprequest"]]],
+          ["id": 23, "priority": 1, "action": ["type": "block"], "condition": ["urlFilter": "dew-refused=g", "resourceTypes": ["dew-no-such-type"]]],
+        ]
+        let rest = [bad(11, "^https?://g(?=h)")] + Array(refused.dropFirst()) + [ok(2, "dew-refused=b")]
+        let walked = try await relay([ok(1, "dew-refused=e")] + rest + invalid, "other refusals")
+        let walkedCalls = (walked["refusedCalls"] as? NSNumber)?.intValue ?? -1
+        ctx.expect(walkedCalls >= 1, "a rule refused for something other than a regex: found by a call refused for it", "\(walked["refusals"] ?? [])")
+        ctx.expectEqual((walked["ruleCalls"] as? NSNumber)?.intValue ?? -1, walkedCalls + 1, "a call each, then the rest in one")
+        let remembered = try await relay([ok(1, "dew-refused=f")] + rest + invalid, "other refusals, again")
+        ctx.expectEqual((remembered["refusedCalls"] as? NSNumber)?.intValue ?? -1, 0, "applied again: no call refused (all remembered)")
+        ctx.expectEqual((remembered["ruleCalls"] as? NSNumber)?.intValue ?? -1, 1, "applied again: one call")
+        ctx.expectEqual((remembered["knownRefused"] as? NSNumber)?.intValue ?? -1, 3 + walkedCalls, "applied again: the walk's refusals left out up front")
       }
 
       s.test("rules with tab conditions through the relay: one for requests outside any tab and one for named tabs left out (the page stays blocked), one for every tab but another kept, and a note when the excluded tab is a WebKit page's",

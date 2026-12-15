@@ -143,6 +143,104 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
         ctx.log("extensions that call them: \(found.isEmpty ? "none" : found.joined(separator: ", "))")
       }
 
+      s.test("live: uBlock Origin Lite's first dynamic and session rules reach WebKit within 30 s, with 1 and with 10 WebKit pages open: the regexes WebKit can't take are left out up front, no call is refused for one",
+             timeout: 900, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        // WebKit's engine (and its extensions' host) comes with the first WebKit page.
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "ubol-first-rules-first"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+        let id = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+        for count in [1, 10] {
+          // A fresh install each round: its WebKit copy's storage (the memory of refused rules with it) goes with the
+          // uninstall before it.
+          var page: (any BrowserHandle)?
+          for n in 0..<count {
+            page = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "ubol-first-rules-\(count)-\(n)"]).1
+          }
+          let front = try ctx.unwrap(page, "a WebKit page")
+          // The relay's answers outlive an uninstall: this install's first is the one after these.
+          let answersAtInstall = host.relayAnswerHistory[id]?.count ?? 0
+          let linesAtInstall = host.relayConnects.count
+          try await WebKitExtensionsE2ESuites.installFromStore(ctx, id, "uBlock Origin Lite")
+          try await ctx.waitUntil("it in WebKit", timeout: 120) { host.statuses.first { $0.id == id }?.loaded == true }
+          // The install's apply: 120 s, and on while WebKit is still compiling for it (a fresh install finds the rules WebKit
+          // refuses one compile each: its refusal memory went with the uninstall) or a state sent its relay since the install
+          // has no answer yet (its steps after the rules', which end the compiling), 10 min at most so a hang still fails.
+          let installStarted = Date()
+          // Dew's main thread and main process meanwhile (counts and times only; read in an exclusive run).
+          let installStalls = MainThreadStalls()
+          installStalls.start()
+          let mainCPUAtInstall = PerfProcesses.usage()["main"]?.cpuNs ?? 0
+          var applied = false
+          while !applied {
+            applied = (host.relayAnswerHistory[id]?.count ?? 0) > answersAtInstall && !host.compiling.contains(id)
+            let waited = Date().timeIntervalSince(installStarted)
+            // Each state sent gets one answer (applied, failed or superseded); one whose send failed gets none.
+            let lines = host.relayConnects.dropFirst(linesAtInstall).filter { $0.contains(id) }
+            let out = lines.filter { $0.hasSuffix(" sent a state") }.count - lines.filter { $0.contains(" send failed") }.count
+            let stateOut = out > (host.relayAnswerHistory[id]?.count ?? 0) - answersAtInstall
+            if applied || waited > 600 || (waited > 120 && !host.compiling.contains(id) && !stateOut) { break }
+            try? await Task.sleep(for: .milliseconds(250))
+          }
+          installStalls.stop()
+          let mainCPUms = Int(((PerfProcesses.usage()["main"]?.cpuNs ?? 0) &- mainCPUAtInstall) / 1_000_000)
+          let stallMs = installStalls.stalls.map(\.ms).reduce(0, +)
+          ctx.log("UBOL-INSTALL-MAIN|\(count) pages|Dew's main process CPU \(mainCPUms) ms over \(String(format: "%.1f", Date().timeIntervalSince(installStarted))) s|main thread stalled \(stallMs) ms in all, \(installStalls.summary)")
+          let walk = (host.relayAnswerHistory[id] ?? []).dropFirst(answersAtInstall).compactMap { $0["report"] as? [String: Any] }
+          ctx.log("UBOL-INSTALL-WALK|\(count) pages|applied \(applied) after \(String(format: "%.1f", Date().timeIntervalSince(installStarted))) s from its WebKit load|"
+                  + "its applies \(walk.count): " + walk.map { "calls \($0["ruleCalls"] ?? "-"), refused \($0["refusedCalls"] ?? "-"), \((($0["ms"] as? [String: Any])?["all"]).map { "\($0) ms" } ?? "-")" }.joined(separator: " / "))
+          if !applied {
+            // Dew's side of its relay since this install: its starts, and every relay line (the extension's id masked).
+            ctx.log("UBOL-NO-APPLY|\(count) pages|answers \(host.relayAnswerHistory[id]?.count ?? 0) (at install \(answersAtInstall)), compiling \(host.compiling.contains(id)), loaded \(host.statuses.first { $0.id == id }?.loaded ?? false)"
+                    + "|relay starts: \(host.relayWakes.suffix(12).map { $0.replacingOccurrences(of: id, with: "") })|relay lines: \(host.relayConnects.suffix(16).map { $0.replacingOccurrences(of: id, with: "") })|WebKit's errors with its copy: \(host.statuses.first { $0.id == id }?.problems ?? ["not loaded"])")
+            try ctx.fail("\(count) pages: the install's apply didn't come (120 s, and on while WebKit compiled, 10 min at most)")
+          }
+          await ctx.sleep(3)
+          let answersBefore = host.relayAnswerHistory[id]?.count ?? 0
+          // Its first rules come with a site pause (uBO Lite sets its dynamic and session rules then).
+          let hostname = try ctx.unwrap(front.state.url?.host(), "the page's host")
+          let literal = (try? String(data: JSONSerialization.data(withJSONObject: [hostname]), encoding: .utf8)).map { String($0.dropFirst().dropLast()) } ?? "\"\""
+          let started = Date()
+          let set = await Self.runInPopup(ctx, system, id, "return JSON.stringify(await chrome.runtime.sendMessage({ what: 'setFilteringMode', hostname: \(literal), level: 0 }));")
+          let landed = await WebKitExtensionMatrixE2ESuites.poll(120) {
+            (host.relayAnswerHistory[id] ?? []).dropFirst(answersBefore).contains { ($0["report"] as? [String: Any])?["superseded"] as? Bool != true && $0["applied"] != nil }
+          }
+          let took = Date().timeIntervalSince(started)
+          let answer = (host.relayAnswerHistory[id] ?? []).dropFirst(answersBefore).first { ($0["report"] as? [String: Any])?["superseded"] as? Bool != true }
+          let report = answer?["report"] as? [String: Any] ?? [:]
+          let calls = (report["ruleCalls"] as? NSNumber)?.intValue ?? -1, refusedCalls = (report["refusedCalls"] as? NSNumber)?.intValue ?? -1
+          let checkMs = (report["regexCheckMs"] as? NSNumber)?.intValue ?? -1
+          // This install's applies, from its own on (uBO Lite can set its dynamic and session rules at install, before the
+          // pause): the regexes WebKit can't take are found up front in the first that has them, and known after that.
+          let reports: [[String: Any]] = (host.relayAnswerHistory[id] ?? []).dropFirst(answersAtInstall).compactMap { (a: [String: Any]) -> [String: Any]? in
+            guard (a["report"] as? [String: Any])?["superseded"] as? Bool != true else { return nil }
+            return a["report"] as? [String: Any]
+          }
+          let number: ([String: Any], String) -> Int = { (r: [String: Any], key: String) -> Int in (r[key] as? NSNumber)?.intValue ?? 0 }
+          let leftOut = reports.reduce(0) { (sum: Int, r: [String: Any]) -> Int in sum + number(r, "regexUnsupported") }
+          let firstFound = reports.first { (r: [String: Any]) -> Bool in number(r, "regexUnsupported") > 0 || number(r, "knownRefused") > 0 }
+          let known = firstFound.map { (r: [String: Any]) -> Int in number(r, "knownRefused") } ?? 0
+          ctx.log("UBOL-FIRST-RULES|\(count) pages|pause \(set)|landed \(landed) after \(String(format: "%.1f", took)) s|applied \(answer?["applied"] ?? "-")|calls \(calls), refused \(refusedCalls), regexes left out \(leftOut)|sent dynamic \(report["dynamicRules"] ?? "-"), session \(report["sessionRules"] ?? "-")|regex check \(checkMs) ms|known refused \(known)|install's applies \(reports.count), left out \(leftOut) in all")
+          // Each round a fresh install: its WebKit data (the refusal memory with it) went with the uninstall before, so
+          // every regex it can't take is found up front again.
+          ctx.expect(leftOut > 0, "\(count) pages: its rules had regexes WebKit can't take, found up front (else this checked nothing)", "left out \(leftOut), known \(known)")
+          ctx.expectEqual(known, 0, "\(count) pages: no refusal known from before its first apply with rules (its WebKit data went with the last uninstall)")
+          ctx.expect(landed && answer?["applied"] as? Bool == true && took <= 40, "\(count) pages: its first rules applied within 40 s (two compiles, about 25 s, and the check)", String(format: "%.1f s", took))
+          ctx.expectEqual(refusedCalls, 0, "\(count) pages: no call refused for a single rule")
+          // The pre-check runs on every apply: a few hundred ms at most (asking WebKit about each regex in parallel).
+          ctx.expect(checkMs >= 0 && checkMs <= 500, "\(count) pages: the regex check took 500 ms or less", "\(checkMs) ms")
+          ctx.expect(calls >= 1 && calls <= 4, "\(count) pages: one call per kind (a busy retry at most)", "\(calls)")
+          try await ctx.engine.extensions.uninstall(id)
+          await ctx.engine.extensions.refresh()
+          try await ctx.waitUntil("it gone from WebKit", timeout: 60) { host.statuses.first { $0.id == id } == nil }
+          // Its WebKit data (compiled rules, the relay's refusal memory) goes once it's unloaded.
+          try await ctx.waitUntil("its WebKit data gone", timeout: 30) { !host.hasStoredData(id) }
+        }
+      }
+
       s.test("live: uBlock Origin Lite's popup over a WebKit page reads its tab and turns filtering off and on for the site, as over a Chromium page (activeTab from the toolbar click)",
              timeout: 300, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
@@ -2104,7 +2202,7 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
         let report = answer["report"] as? [String: Any] ?? [:]
         let json = { (value: Any?) in value.flatMap { JSONSerialization.isValidJSONObject($0) ? try? JSONSerialization.data(withJSONObject: $0, options: .sortedKeys) : nil }.map { String(decoding: $0, as: UTF8.self) } ?? "-" }
         ctx.log("RELAY-ANSWER|\(entry.name)|applied \(answer["applied"] ?? "-")|superseded \(report["superseded"] ?? false)|ms \(json(report["ms"]))"
-                + "|calls \(report["ruleCalls"] ?? "-")|skipped \(json(report["skipped"]))|errors \(json(report["errors"]))|held \(json(report["held"]))"
+                + "|calls \(report["ruleCalls"] ?? "-"), refused \(report["refusedCalls"] ?? "-"), regexes left out \(report["regexUnsupported"] ?? 0)|skipped \(json(report["skipped"]))|errors \(json(report["errors"]))|held \(json(report["held"]))"
                 + "|sent dynamic \(report["dynamicRules"] ?? "-"), session \(report["sessionRules"] ?? "-")")
       }
     }
