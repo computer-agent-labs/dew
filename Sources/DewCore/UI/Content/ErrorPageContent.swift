@@ -188,9 +188,12 @@ struct SeededRandom {
 
 /// Host shortening used in page copy.
 public enum SiteName {
-  /// Last two host labels (three for `co.uk` / `ac.uk`). `nil` without a host.
+  /// Last two host labels (three for `co.uk` / `ac.uk`). `nil` without a host. An IP address (`192.168.1.20`, `fe80::1`)
+  /// or a name only the local network answers to (`localhost`, `printer.office.local`) is the whole host: its last two
+  /// parts name nothing.
   public static func secondLevelDomain(of url: URL?) -> String? {
     guard let host = url?.host(), !host.isEmpty else { return nil }
+    if host.isIPAddress || host.isLocalName { return host }
     let components = host.components(separatedBy: ".")
     let last2 = Array(components.suffix(2))
     let suffix = (last2 == ["co", "uk"] || last2 == ["ac", "uk"]) ? 3 : 2

@@ -186,10 +186,15 @@ final class ErrorPageContentTests: XCTestCase {
     XCTAssertEqual(titles.count, 3)
   }
 
-  func testSecondLevelDomain() {
+  func testSecondLevelDomain() throws {
     XCTAssertEqual(SiteName.secondLevelDomain(of: URL(string: "https://a.b.example.com/x")), "example.com")
     XCTAssertEqual(SiteName.secondLevelDomain(of: URL(string: "https://www.bbc.co.uk")), "bbc.co.uk")
     XCTAssertEqual(SiteName.secondLevelDomain(of: URL(string: "http://localhost:8080")), "localhost")
+    // An address or a local network name is the whole host.
+    XCTAssertEqual(SiteName.secondLevelDomain(of: URL(string: "https://192.168.1.20:8443/")), "192.168.1.20")
+    XCTAssertEqual(SiteName.secondLevelDomain(of: URL(string: "https://[::ffff:10.0.0.2]/")), "::ffff:10.0.0.2")
+    XCTAssertEqual(SiteName.secondLevelDomain(of: URL(string: "https://printer.office.local/")), "printer.office.local")
+    XCTAssertTrue(try XCTUnwrap(page(-107, url: URL(string: "https://172.16.5.9/"))).text.contains(" 172.16.5.9 "))
     XCTAssertNil(SiteName.secondLevelDomain(of: URL(string: "about:blank")))
     XCTAssertEqual(SiteName.origin(of: URL(string: "https://intranet.example.com:8443/a")), "https://intranet.example.com:8443")
   }
