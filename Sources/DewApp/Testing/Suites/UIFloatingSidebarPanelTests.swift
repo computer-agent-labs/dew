@@ -683,7 +683,7 @@ extension UISuites {
         // Shown as its edge shows it (after a 50 ms rest there).
         for _ in 0..<3 where !layout.showLeftPanel {
           await E2EInput.hover(to: NSPoint(x: x(0.5), y: height / 2), in: w)
-          try? await ctx.waitUntil("\(way): the edge reveals it", timeout: 0.6) { layout.showLeftPanel }
+          _ = await ctx.poll(timeout: 0.6) { layout.showLeftPanel }
         }
         if !layout.showLeftPanel {
           ctx.log("\(way): the edge didn't reveal it (the window isn't key?): shown as the edge does")
@@ -693,7 +693,12 @@ extension UISuites {
         try await ctx.waitUntil("\(way): the panel shows", timeout: 2) { layout.showLeftPanel && layout.leftPanelFloatingEnabled }
         // The pointer on the panel keeps it open.
         await E2EInput.hover(to: NSPoint(x: x(inset + width / 2), y: height / 2), in: w)
-        try await ctx.waitUntil("\(way): the panel is in, its slide over", timeout: slow ? 8 : 3) { layout.showLeftPanel && still() }
+        // In, not only shown: a slide that hasn't started yet is still, too.
+        try await ctx.waitUntil("\(way): the panel is in, its slide over", timeout: slow ? 8 : 3) {
+          layout.showLeftPanel && still() && view { $0.accessibilityIdentifier() == "topbar.sidebarToggle"
+            && sequence(first: $0, next: \.superview).contains { $0 is PanelHeader } }
+            .map { w.contentView?.bounds.contains($0.convert($0.bounds, to: nil)) == true } == true
+        }
         let pageTop = height - browser.view.convert(browser.view.bounds, to: nil).maxY
         // The panel's own sidebar button (the top bar's, under the panel, has the same id).
         let button = way.hasSuffix("button") ? try ctx.unwrap(view { $0.accessibilityIdentifier() == "topbar.sidebarToggle"
@@ -882,7 +887,7 @@ extension UISuites {
         // Shown as its edge shows it (after a 50 ms rest there).
         for _ in 0..<3 where !layout.showLeftPanel {
           await E2EInput.hover(to: NSPoint(x: x(0.5), y: height / 2), in: w)
-          try? await ctx.waitUntil("\(way): the edge reveals it", timeout: 0.6) { layout.showLeftPanel }
+          _ = await ctx.poll(timeout: 0.6) { layout.showLeftPanel }
         }
         if !layout.showLeftPanel {
           ctx.log("\(way): the edge didn't reveal it (the window isn't key?): shown as the edge does")
@@ -891,24 +896,29 @@ extension UISuites {
         }
         // The pointer on the panel keeps it open.
         await E2EInput.hover(to: NSPoint(x: x(inset + width / 2), y: height / 2), in: w)
-        try await ctx.waitUntil("\(way): the panel is in, its slide over", timeout: 3) {
-          layout.showLeftPanel && app.focus.focusMode && still()
+        // The sidebar's two top rows (the stoplights' and navigation's), across the docked column and the panel.
+        let area = NSRect(x: onRight ? windowWidth - width - inset : 0, y: height - 96, width: width + inset, height: 96)
+        // In, not only shown: a slide that hasn't started yet is still, too.
+        do {
+          try await ctx.waitUntil("\(way): the panel is in, its slide over, the pin button in its top row", timeout: 3) {
+            layout.showLeftPanel && app.focus.focusMode && still() && drawn(in: area).contains { $0.id == "topbar.sidebarToggle" }
+          }
+        } catch {
+          ctx.log("\(way): drawn in its top rows: \(describe(drawn(in: area)))")
+          throw error
         }
         let panelButton = try ctx.unwrap(view { $0.accessibilityIdentifier() == "topbar.sidebarToggle"
           && sequence(first: $0, next: \.superview).contains { $0 is PanelHeader } }.map { $0.convert($0.bounds, to: nil) },
           "\(way): the panel's pin button")
-        // The sidebar's two top rows (the stoplights' and navigation's), across the docked column and the panel.
-        let area = NSRect(x: onRight ? windowWidth - width - inset : 0, y: height - 96, width: width + inset, height: 96)
         let before = drawn(in: area)
         ctx.log("\(way): revealed: \(describe(before))")
-        ctx.expect(before.contains { $0.id == "topbar.sidebarToggle" }, "\(way): the pin button is in the panel's top row",
-                   describe(before))
         ctx.capture(w, "pin-\(file)-revealed")
 
         let stream = E2EWindowStream.isAvailable ? try? await E2EWindowStream.start(w, maxFrames: 150) : nil
         if let stream {
           ctx.onCleanup { _ = await stream.stop() }
-          try? await ctx.waitUntil("\(way): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
+          // Its frames only go in the attachments: none yet isn't a failure.
+          _ = await ctx.poll(timeout: 3) { stream.frameCount > 0 }
         }
         let taken = PinSamples()
         // After Core Animation's commit in the same turn (its observer's order is 2000000), so the turn's changes are in.
