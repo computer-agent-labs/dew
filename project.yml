@@ -497,6 +497,7 @@ targets:
     dependencies:
       - target: DewCore
         embed: false
+      - package: BigInt
       - target: DewSync
         link: false
         embed: false
