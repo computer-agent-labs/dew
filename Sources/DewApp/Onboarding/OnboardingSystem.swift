@@ -290,8 +290,9 @@ final class OnboardingSystem {
     keptImportBroughtSpaces = state.importBroughtSpaces
     keptImportBroughtAdBlocker = state.importBroughtAdBlocker
     updatePath()
-    // A page a saved setup may name that this setup folds into another.
-    model.go(to: page == .basics ? .browsing : page)
+    // A page a saved setup may name that this setup folds into another; the plans page waits on billing, not known
+    // yet at launch, so a setup saved there resumes on Your AI.
+    model.go(to: page == .basics ? .browsing : page == .plan ? .ai : page)
     setUpWithDew = state.setUpWithDew ?? true
     syncChoice = state.syncOn
   }
