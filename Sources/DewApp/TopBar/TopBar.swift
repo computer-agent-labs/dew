@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import os
 
 /// The top bar (TopBar/TopBarView.swift, in AppKit): 46 pt, its 30 pt row on the cards' band 3 pt under the top margin
 /// and 5 pt above the page (`rowTop`). The left segment (stoplights, sidebar toggle and Ask Dew) heads a docked sidebar on the frame, or sits on the
@@ -1959,15 +1960,13 @@ final class TopBar: NSView, WindowMoveHolding {
       // Right of the main card's right edge: the main page's row uncovers its own up to there.
       pinsOverGap.lift(toMain.cluster, outOf: sidePill, keeps: .trailing)
     }
-    // Each goes once the move is over, timed where it now is. (Its wait started in its pill and then moved over the gap
-    // sometimes ended at once, taking the icons away for the move's first frames.)
-    for handed in [toSide, toMain].compactMap({ $0 }) {
-      if let layer = handed.cluster.layer { LayerMotion.after(edgeMotion, on: layer, handed.gone) } else { handed.gone() }
-    }
     // Its cut follows the main card's edge as the cards do, a move called back added to the one under way.
     if wipes {
       pinsOverGap.follow(from: gapEdge(previousMainMaxX), to: gapEdge(mainMaxX), gap: ShellGeometry.handleColumn, motion: edgeMotion)
     }
+    // Each goes once the gap's cut has finished the moves it has now: the move the icons are seen to ride, not a wait of
+    // their own (one sometimes ended within a frame, taking the icons away for the whole move).
+    for handed in [toSide, toMain].compactMap({ $0 }) { pinsOverGap.release(after: edgeMotion, handed.gone) }
 
     let mainStart = splitMainStart
     let mainEnd: CGFloat = {
@@ -2388,6 +2387,37 @@ final class PinsOverGap: NSView {
     }
     cardEdge = end
     LayerMotion.set(cut, frame: rect(end), animation: motion)
+  }
+
+  /// Runs `gone` once the cut's moves under way now are over (a move added later doesn't hold it): checked first when
+  /// `motion` should end on the window's clock, then every frame until they have. The cut's motion has no end of its own
+  /// to hook. With no move under way, at the next frame.
+  func release(after motion: Animation?, _ gone: @escaping @MainActor () -> Void) {
+    let moves = Set((cut.animationKeys() ?? []).filter { $0.hasPrefix("dew.") })
+    guard !moves.isEmpty else { return check(moves, startedAt: CACurrentMediaTime(), in: Self.frame, gone) }
+    // The window's clock: a layer above the bar played slower (or held) stretches the move by as much.
+    var speed: Float = 1
+    var layer: CALayer? = cut
+    while let l = layer { speed *= l.speed; layer = l.superlayer }
+    let wait = speed > 0 ? (motion?.duration ?? 0) / Double(speed) : Self.frame
+    check(moves, startedAt: CACurrentMediaTime() + max(wait, 0), in: max(wait, Self.frame), gone)
+  }
+  private static let frame = 1.0 / 60
+  private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "topbar")
+
+  private func check(_ moves: Set<String>, startedAt end: CFTimeInterval, in delay: Double,
+                     _ gone: @escaping @MainActor () -> Void) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        if !moves.isDisjoint(with: self.cut.animationKeys() ?? []) {
+          return self.check(moves, startedAt: end, in: Self.frame, gone)
+        }
+        // When a set over the gap left, after the move's expected end (ms).
+        Self.log.notice("pins over gap: let go \(Int((CACurrentMediaTime() - end) * 1000), privacy: .public) ms after the move")
+        gone()
+      }
+    }
   }
 
   private func rect(_ edge: CGFloat) -> CGRect {
