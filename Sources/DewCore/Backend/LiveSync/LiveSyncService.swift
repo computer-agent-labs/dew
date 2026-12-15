@@ -335,28 +335,9 @@ public final class LiveSyncService: LiveSyncTap {
         LiveSyncRecords.takeNewPagePositionAnOlderBuildKept(loaded.state, into: p)
         LiveSyncRecords.takeFavoriteRowsAnOlderBuildKept(loaded.state, into: p)
         LiveSyncRecords.takeWorkspaceSwitchLandingAnOlderBuildKept(loaded.state, into: p)
-        let key = self.historyKey
-        let kept = LiveSyncRecords.takeWorkspaceThemesAnOlderBuildKept(loaded.state, into: p, library: self.library) { text, id in
-          key?.open(text, collection: LiveSyncRecords.workspace, id: id, field: "theme")?.value.string
-        }
-        if !kept.opened.isEmpty || !kept.waiting.isEmpty {
-          self.ledger?.mutate { state -> Set<String> in
-            for (k, value) in kept.opened { state.base[k]?.fields["theme"] = value }
-            for (k, fields) in kept.waiting {
-              state.unapplied.insert(k)
-              state.shown[k] = fields
-            }
-            return Set(kept.opened.keys).union(kept.waiting.keys)
-          }
-        }
       }
       self.mirrorKeys()
       self.session?.liveTap = self
-      // The colors an older build kept, taken above: done once they're saved, with the state (the tap writes it), before
-      // anything is compared. A quit before takes them again.
-      if !loaded.fresh, let p = self.sources.preferences, !p.liveSyncKnowsWorkspaceThemes, self.session?.flushSynchronously() == true {
-        p.liveSyncKnowsWorkspaceThemes = true
-      }
       self.observeSettings()
       // Agents' threads checked and stamped with this Mac before anything is compared.
       self.settleAgentThreads()
@@ -1455,7 +1436,7 @@ public final class LiveSyncService: LiveSyncTap {
                                                                skipping: blockedAgentWrites(ledger.state).union(heldMoves(ledger.state))))
       // Its deletes are on their way: one undone since goes up again as a record made after it (`LiveSyncEngine.diff`).
       // (The agent checks after the wait below keep every delete, so these are the deletes that go.)
-      if chosen.contains(where: { $0.delete != nil }) {
+      if chosen.contains(where: { $0.delete != nil || $0.set?["theme"] != nil }) {
         ledger.mutate { state -> Set<String> in LiveSyncEngine.markSent(chosen, state: &state) }
       }
       // What the changes were made from (a cookie check may note more while the visits are read).

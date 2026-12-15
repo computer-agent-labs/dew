@@ -19,6 +19,8 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
     public var value: LiveValue
     /// When this Mac first had this value (ms since 1970).
     public var time: Double
+    /// A workspace color change has left this Mac. Until the reply arrives, even reverting to the old base is an edit.
+    var sent: Bool?
   }
 
   public struct Pending: Codable, Sendable, Equatable {
@@ -280,6 +282,7 @@ public enum LiveSyncEngine {
         if let fields = record {
           var pending = state.pending[k] ?? LiveSyncState.Pending()
           for (field, value) in fields where shown[field] != value {
+            if value == .null, shown[field] == nil, LiveSyncRecords.absentIsNull[key.collection]?.contains(field) == true { continue }
             note(field, value, in: &pending, now: max(now, (state.base[k]?.times[field] ?? 0) + 1))
           }
           if key.collection == LiveSyncRecords.cookies {
@@ -360,6 +363,10 @@ public enum LiveSyncEngine {
             // `restore`, stays).
             if kept == value { if pending.restore != true { pending.drop(field) }; continue }
             held?[field] = nil
+          }
+          if pending.fields[field]?.sent == true {
+            note(field, value, in: &pending, now: max(now, (base!.times[field] ?? 0) + 1))
+            continue
           }
           // Null over a row that never had the field says nothing (`LiveSyncRecords.absentIsNull`): a Mac just updated
           // doesn't clear what another Mac set before this one heard of it.
@@ -498,7 +505,10 @@ public enum LiveSyncEngine {
   }
 
   private static func note(_ field: String, _ value: LiveValue, in pending: inout LiveSyncState.Pending, now: Double) {
-    if pending.fields[field]?.value != value { pending.fields[field] = .init(value: value, time: now) }
+    let previous = pending.fields[field]
+    guard previous?.value != value else { return }
+    let time = previous?.sent == true ? max(now, (previous?.time ?? 0) + 1) : now
+    pending.fields[field] = .init(value: value, time: time, sent: previous?.sent)
   }
 
   /// Whether a pending change should go now rather than with the next lazy push: anything but an open page's URL, title
@@ -698,14 +708,19 @@ public enum LiveSyncEngine {
     return plan
   }
 
-  /// The deletes among `changes` are going up: marked sent (`Pending.deleteSent`).
+  /// Deletes and workspace colors going up may be undone before the server replies.
   public static func markSent(_ changes: [LiveChange], state: inout LiveSyncState) -> Set<String> {
     var marked = Set<String>()
-    for change in changes where change.delete != nil {
+    for change in changes {
       let k = LiveRecordKey(change.collection, change.id).string
-      guard state.pending[k]?.delete != nil, state.pending[k]?.deleteSent != true else { continue }
-      state.pending[k]?.deleteSent = true
-      marked.insert(k)
+      if change.delete != nil, state.pending[k]?.delete != nil, state.pending[k]?.deleteSent != true {
+        state.pending[k]?.deleteSent = true
+        marked.insert(k)
+      } else if change.collection == LiveSyncRecords.workspace, change.set?["theme"] != nil,
+                let theme = state.pending[k]?.fields["theme"], theme.sent != true {
+        state.pending[k]?.fields["theme"]?.sent = true
+        marked.insert(k)
+      }
     }
     return marked
   }

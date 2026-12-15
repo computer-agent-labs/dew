@@ -535,8 +535,10 @@ public struct AppDatabase: Sendable {
     }
     // A workspace's own colors (`Workspace.theme`, JSON). Every workspace comes in on the app's theme.
     m.registerMigration("v39-workspace-theme", foreignKeyChecks: .immediate) { db in
-      guard try !db.columns(in: "workspace").contains(where: { $0.name == "theme" }) else { return }
-      try db.alter(table: "workspace") { t in t.add(column: "theme", .text) }
+      if try !db.columns(in: "workspace").contains(where: { $0.name == "theme" }) {
+        try db.alter(table: "workspace") { t in t.add(column: "theme", .text) }
+      }
+      try applyLearnedRecords(db, keys: workspaceThemeRecordKeys)
     }
     return m
   }
@@ -657,6 +659,9 @@ public struct AppDatabase: Sendable {
   /// is compact JSON, `LiveSyncEngine.Base`; a page without one has `"profile":null`).
   static let pageProfileRecordKeys = #"key >= 'page/' AND key < 'page0' AND base LIKE '%"profile":"%'"#
 
+  /// Colors an earlier build received but never applied, including an explicit reset.
+  static let workspaceThemeRecordKeys = #"key >= 'workspace/' AND key < 'workspace0' AND base LIKE '%"theme":%'"#
+
   /// Every set of records a migration applies again (`applyLearnedRecords`), in the order builds learned them: a build
   /// knows the first `count`. The migration runs once, when a build first meets the data; when an older build runs on
   /// the data after it (someone opened an older copy for a while), it takes the same records in and leaves them again,
@@ -674,9 +679,21 @@ public struct AppDatabase: Sendable {
     remapRecordKeys,          // v30-remap-saved
     siteSearchRecordKeys,     // v31-site-search-sync
     pageProfileRecordKeys,    // v34-page-profile
+    workspaceThemeRecordKeys, // v39-workspace-theme
   ]
 
   static func applyLearnedRecords(_ db: Database, keys: String) throws {
+    if keys == workspaceThemeRecordKeys {
+      // Only the colors went unseen. Compare the other fields against the server so an offline rename still goes up.
+      // Keep what was on screen for rows already waiting, and leave pending edits to the normal merge.
+      try db.execute(sql: """
+        UPDATE liveRecord SET unapplied = 1,
+          shown = json_set(json_extract(base, '$.fields'), '$.theme', (SELECT theme FROM workspace WHERE id = substr(key, length('workspace/') + 1)))
+        WHERE (\(keys)) AND unapplied = 0 AND json_valid(base)
+          AND json_type(base, '$.fields.theme') IS NOT NULL AND (pending IS NULL OR (json_valid(pending) AND json_type(pending, '$.fields.theme') IS NULL))
+        """)
+      return
+    }
     try db.execute(sql: "UPDATE liveRecord SET unapplied = 1, shown = NULL WHERE (\(keys)) AND base IS NOT NULL")
   }
 }

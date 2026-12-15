@@ -632,40 +632,6 @@ public enum LiveSyncRecords {
     .object(layout.storage.mapValues { .array($0.map(LiveValue.string)) })
   }
 
-  /// The first time live sync runs in a build that knows a workspace's own colors: a build before it took each
-  /// `workspace` row in and kept it as its copy of the server's, `theme` and all, without applying `theme`. Compared now,
-  /// this Mac's "no colors" would look like its own change, newer than the other Mac's, and clear them. So each
-  /// workspace takes the copy's colors first, unless it has some of its own or a change of them waiting to go up. Once
-  /// (the caller marks it done, `Preferences.liveSyncKnowsWorkspaceThemes`, once what it took is saved): after that,
-  /// colors put back on the app's theme here while live sync was off are this Mac's change.
-  ///
-  /// The older build didn't know `theme` was sealed, so in a sealed account its copy kept it sealed: `open` opens it (nil
-  /// without the key). `opened`: the copies' opened values by record key, for the caller to keep in their place, as a
-  /// copy is kept opened (else the sealed value would look like another value, and go up again). `waiting`: the records
-  /// whose colors can't be opened yet (the key didn't load), with what the model shows of them, for the caller to
-  /// treat as rows not applied yet: they wait while their colors are sealed (`LiveSyncEngine.unappliedPlan`), so nothing
-  /// of them goes up, and once the key comes they're opened (`openLearned`) and applied whole, colors and all.
-  static func takeWorkspaceThemesAnOlderBuildKept(_ state: LiveSyncState, into p: Preferences, library: BrowserLibrary,
-                                                  open: (_ sealed: String, _ id: String) -> String?)
-    -> (opened: [String: LiveValue], waiting: [String: LiveFields]) {
-    guard !p.liveSyncKnowsWorkspaceThemes else { return ([:], [:]) }
-    var opened: [String: LiveValue] = [:], waiting: [String: LiveFields] = [:]
-    for ws in library.workspaces + library.archivedWorkspaces where ws.theme == nil && WorkspaceTheme.allows(ws) {
-      let k = LiveRecordKey(workspace, ws.id.uuidString).string
-      guard !state.unapplied.contains(k), state.pending[k]?.fields["theme"] == nil, let base = state.base[k], !base.isDeleted,
-            !isIncognitoStub(base.fields), let kept = base.fields["theme"], let text = kept.string else { continue }
-      let sealed = SyncKey.isSealed(kept)
-      guard let json = sealed ? open(text, ws.id.uuidString) : text else {
-        waiting[k] = workspaceRecord(ws, in: library)
-        continue
-      }
-      guard let theme = try? JSONDecoder().decode(CustomTheme.self, from: Data(json.utf8)) else { continue }
-      ws.theme = theme
-      if sealed { opened[k] = .string(json) }
-    }
-    return (opened, waiting)
-  }
-
   /// A record's buttons; nil for none or not a layout (left as they are).
   static func buttonLayout(_ value: LiveValue?) -> ButtonLayout? {
     guard case .object(let fields)? = value else { return nil }

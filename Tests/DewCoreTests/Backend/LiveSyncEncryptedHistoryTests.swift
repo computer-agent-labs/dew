@@ -262,6 +262,8 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
 
   func testTheFirstMacSealsEverythingAndAMacWithoutTheKeyWaitsForTheCode() async throws {
     let w = Fixture.workspace("Bank stuff", in: a.library)
+    let sky = CustomTheme.default.taking(CustomTheme.colorPresets[5])
+    w.theme = sky
     Fixture.tab("https://bank.example/login", title: "Bank", in: w)
     a.cookieStore.set("sid", "signed-in", domain: ".shop.example")
     try await visit(a, "https://a.example/read", "Read on A")
@@ -273,6 +275,7 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertNotNil(server.row(LiveSyncRecords.syncKey, "account")?.fields["migrated"], "A sent everything sealed")
     let workspace = try XCTUnwrap(server.row(LiveSyncRecords.workspace, w.id.uuidString))
     XCTAssertTrue(isSealed(workspace.fields["title"]), "the workspace's name is sealed")
+    XCTAssertTrue(isSealed(workspace.fields["theme"]), "the workspace's colors are sealed")
     XCTAssertNotNil(workspace.fields["order"] as? Double, "its order stays readable")
     let page = try XCTUnwrap(server.rows(LiveSyncRecords.page).first)
     XCTAssertTrue(isSealed(page.fields["url"]) && isSealed(page.fields["title"]), "the page's address and title are sealed")
@@ -318,6 +321,7 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     try await rounds(b)
     XCTAssertFalse(b.live.needsHistoryKey)
     XCTAssertEqual(b.workspace("Bank stuff")?.tabs.first?.url?.absoluteString, "https://bank.example/login", "A's workspace on B")
+    XCTAssertEqual(b.workspace("Bank stuff")?.theme, sky, "the colors arrive with the key")
     XCTAssertEqual(b.cookieStore.value("sid"), "signed-in", "and A's cookies")
     let readOnA = try await urls(b, "https://a.example/read")
     XCTAssertEqual(readOnA, 1, "and A's visit")
