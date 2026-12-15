@@ -829,7 +829,11 @@ final class AutofillSuites: E2ESuiteProvider {
         }
 
         try await ctx.step("no Touch ID in Dew: ⏎ asks with macOS's prompt, as before, and no card") {
+          // Without Touch ID a fill shares the lists' unlock, which is for the app's run: one an earlier test opened (the
+          // cards test's Settings) would still be open, and the fill would ask nothing. This fill's yes opens it in turn.
+          passwords.managerUnlock.lock()
           touchID.available = false
+          defer { touchID.available = true; passwords.managerUnlock.lock() }
           try await open()
           let sheets = touchID.sheetReasons.count
           passwords.controller.selectRow(tabID: tab, index: 0)
@@ -837,7 +841,6 @@ final class AutofillSuites: E2ESuiteProvider {
           ctx.expect(ann, "ann's login filled")
           ctx.expectEqual(touchID.sheetReasons.count, sheets + 1, "macOS's prompt asked once")
           ctx.expect(!fillCardShows(), "no card")
-          touchID.available = true
         }
 
         try await ctx.step("a one-time code's card says what it fills") {
