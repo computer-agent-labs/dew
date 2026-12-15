@@ -395,6 +395,56 @@ extension UISuites {
       try await film("focus-to-side-reduce-motion", pins: .crossfadeAtOnce) { workspace.liveState.focusedOn = .secondary }
       Motion.reduceMotionOverride = nil
 
+      // The main row's extensions rest hidden while the side page has the focus, kept to come back rather than made
+      // again. What it shows when the focus comes back is the extensions as they are then: a pin taken away while it
+      // rested stays away, and after another workspace (one with a side page of its own, focused, and other pins) comes
+      // to the front meanwhile, they're that workspace's.
+      await ctx.sleep(0.6)
+      @MainActor func mainRow() throws -> TitlePill {
+        try ctx.unwrap(views(TitlePill.self, in: content).first { !$0.side && !$0.inSidebar }, "the main page's row")
+      }
+      @MainActor func shownCluster(_ row: TitlePill) -> ExtensionPillCluster? {
+        views(ExtensionPillCluster.self, in: row).first { !$0.isHidden && ($0.layer?.opacity ?? 0) > 0.5 }
+      }
+      let resting = try ctx.unwrap(views(ExtensionPillCluster.self, in: try mainRow()).first, "the main row's resting extensions")
+      ctx.expect(resting.isHidden, "the main row's extensions rest hidden while the side page has the focus")
+      @MainActor func pinned(_ ws: String, _ info: ExtensionInfo) -> Bool {
+        E2EViewFrames.frame("extension.pinned.\(ws).\(info.id)", in: w) != nil
+      }
+      let dropped = made[1]
+      model.setPinned(dropped.id, in: workspace.id, pinned: false)
+      workspace.liveState.focusedOn = .primary
+      try await ctx.waitUntil("the main row shows its extensions again", timeout: 4) { (try? mainRow()).flatMap(shownCluster) != nil }
+      await ctx.sleep(0.6)
+      ctx.expect(shownCluster(try mainRow()) === resting, "the main row's rested extensions come back, not made again")
+      ctx.expect(!pinned(ids.ws, dropped), "a pin taken away while the row rested doesn't show")
+      ctx.expect(made.filter { $0.id != dropped.id }.contains { pinned(ids.ws, $0) }, "the row shows the pins it has now")
+      model.setPinned(dropped.id, in: workspace.id, pinned: true)
+      workspace.liveState.focusedOn = .secondary
+      await ctx.sleep(0.6)
+      let away = try await ctx.workspace(d, "Page cut away", tree: [("main", [])], urls: [try ctx.fixture("/nav/b.html")])
+      let awayWS = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == away.ws }, "away workspace")
+      let awayPin = made[2]
+      model.setPinned(awayPin.id, in: awayWS.id, pinned: true)
+      ctx.onCleanup { model.setPinned(awayPin.id, in: awayWS.id, pinned: false) }
+      await d.e2eSelectWorkspace(id: away.ws)
+      _ = try await ctx.readyBrowser(d, w, try ctx.unwrap(away["main"], "away main page"))
+      let awaySide = try ctx.unwrap(app.actions.createTab(in: awayWS, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                          displayInSideView: true), "away side page")
+      awayWS.liveState.focusedOn = .secondary
+      try await ctx.waitUntil("the away side page shows, focused", timeout: 10) {
+        panel.showing && d.e2eBrowser(tabID: awaySide.id.uuidString).map { !$0.state.isLoading && $0.state.url != nil } == true
+      }
+      await ctx.sleep(0.6)
+      awayWS.liveState.focusedOn = .primary
+      try await ctx.waitUntil("the away main row shows its extensions", timeout: 4) { (try? mainRow()).flatMap(shownCluster) != nil }
+      await ctx.sleep(0.6)
+      ctx.expect(pinned(away.ws, awayPin), "after another workspace came to the front, the row shows its pin")
+      ctx.expect(!made.contains { pinned(ids.ws, $0) }, "and none of the first workspace's")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      try await ctx.waitUntil("back on the first workspace", timeout: 4) { app.currentWorkspace === workspace }
+      try await ctx.waitUntil("its side page shows", timeout: 4) { panel.showing }
+
       // Another page for the main pane while it has the focus: no focus move, so its row changes at once, nothing in it
       // gliding from the last page's layout.
       workspace.liveState.focusedOn = .primary

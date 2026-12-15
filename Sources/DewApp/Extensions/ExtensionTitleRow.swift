@@ -59,6 +59,17 @@ final class ExtensionPillCluster: NSView {
     ViewAnchors.untag(self)
   }
 
+  /// Back from a fading hand-off (`TitlePill`'s resting cluster, focus moving between the pages in split screen): its
+  /// icons and puzzle take clicks, anchors, frames and VoiceOver again, and it reads the extensions as they are now (pins
+  /// or a workspace that changed while it rested).
+  func wake() {
+    ViewAnchors.tag(self, "topbar.extensions")
+    for view in icons.values { view.wake() }
+    puzzle?.wake()
+    observation = StateObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] motion in self?.sync(motion: motion) })
+    sync()
+  }
+
   /// Every icon, the puzzle and the ghost (and any still fading out) gone at once: no frame reported, no popover left.
   private func removeChildren() {
     for view in icons.values { view.leave() }
@@ -384,6 +395,21 @@ final class ExtensionIconButton: NSView {
       reported = false
       lastReported = nil
     }
+  }
+
+  /// Back from `leave` (its cluster waking, `ExtensionPillCluster.wake`): clicks, VoiceOver, its anchors and its frame
+  /// again, its state read as it is now.
+  func wake() {
+    guard leaving else { return }
+    leaving = false
+    setAccessibilityElement(true)
+    if interactive, let info {
+      ViewAnchors.tag(self, "extension.pinned.\(workspaceID?.uuidString ?? "global").\(info.id)")
+      if let badge { ViewAnchors.tag(badge, "extension.badge.\(workspaceID?.uuidString ?? "global").\(info.id)") }
+    }
+    observe()
+    watchAncestors()
+    needsLayout = true
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
@@ -801,6 +827,19 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
     popover?.close()
     system.reportPuzzleFrame(nil, owner: owner)
     lastReported = nil
+  }
+
+  /// Back from `leave` (its cluster waking, `ExtensionPillCluster.wake`): clicks, VoiceOver, keyboard, its anchor and its
+  /// frame again.
+  func wake() {
+    guard leaving else { return }
+    leaving = false
+    ViewAnchors.tag(self, "extension.overflow.\(workspaceID.uuidString)")
+    button.setAccessibilityElement(true)
+    button.keyboardFocusable = true
+    observation = StateObservation(value: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.takeState() })
+    takeState()
+    watchAncestors()
   }
 
   override func layout() {

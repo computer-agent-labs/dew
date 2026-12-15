@@ -1138,37 +1138,34 @@ final class TitlePill: NSView {
     if let ws = shown.extensionWorkspace {
       if let cluster = extensionCluster {
         if cluster.workspaceID != ws { cluster.workspaceID = ws }
-      } else if shown.extensionPlaces > 0, let cluster = ExtensionShellSlots.pillCluster(app: app, workspaceID: ws) {
+      } else if shown.extensionPlaces > 0,
+                let cluster = takeRestingCluster(for: ws) ?? ExtensionShellSlots.pillCluster(app: app, workspaceID: ws) {
         // One handed off and taken back before its move ended (a close called back mid-open): the new one is at the same
         // place, so the old one goes now rather than drawing the icons twice.
         dropRetiredClusters()
         cluster.isHidden = true
         // Before Copy link among the pill's views, so VoiceOver reads them in that order.
-        addSubview(cluster, positioned: .below, relativeTo: copyLink)
+        if cluster.superview !== self { addSubview(cluster, positioned: .below, relativeTo: copyLink) }
         extensionCluster = cluster
         extensionsFadeIn = extensionsHandOffFades ? extensionsHandOff : nil
       }
     } else if let cluster = extensionCluster {
       // No page or handed off to the other pane in split screen: untag icons/puzzle immediately before removing.
       extensionCluster = nil
-      if let motion = extensionsHandOff, let layer = cluster.layer, window != nil, !isHidden, !cluster.isHidden {
+      if let motion = extensionsHandOff, cluster.layer != nil, window != nil, !isHidden, !cluster.isHidden {
         // Handed off while the pages move: it stays where it is, inert, and this pill's cut (its card's edge) wipes it
         // as it passes; the other pill's edge brings the new one in at its own place. Out once the move is over.
         cluster.retire()
-        retiredClusters.append(cluster)
-        let gone: @MainActor () -> Void = { [weak self, weak cluster] in
-          cluster?.removeFromSuperview()
-          self?.retiredClusters.removeAll { $0 === cluster }
-        }
         if extensionsHandOffFades {
-          CATransaction.begin()
-          CATransaction.setCompletionBlock { MainActor.assumeIsolated { gone() } }
-          LayerMotion.set(layer, "opacity", to: 0, animation: motion)
-          CATransaction.commit()
+          rest(cluster, fadingOn: motion)
         } else {
           // A card's edge moves: the top bar lifts it over the gap between the cards (`takeHandedOverGap`) and lets it go
           // once the move is over, timed from there: a wait started here and then moved with it could end at once.
-          handedOverGap = (cluster, gone)
+          retiredClusters.append(cluster)
+          handedOverGap = (cluster, { [weak self, weak cluster] in
+            cluster?.removeFromSuperview()
+            self?.retiredClusters.removeAll { $0 === cluster }
+          })
         }
       } else {
         cluster.leave()
@@ -1316,6 +1313,39 @@ final class TitlePill: NSView {
   private func dropRetiredClusters() {
     for cluster in retiredClusters { cluster.removeFromSuperview() }
     retiredClusters.removeAll()
+  }
+  /// The cluster a fading hand-off took from this pill (focus moving to the other page in split screen), resting hidden
+  /// with its icons and puzzle, inert (`ExtensionPillCluster.retire`), until the extensions come back here.
+  private var restingCluster: ExtensionPillCluster?
+
+  /// Fades `cluster` out where it is on `motion`, then hides it as this pill's resting cluster.
+  private func rest(_ cluster: ExtensionPillCluster, fadingOn motion: Animation) {
+    if let older = restingCluster, older !== cluster {
+      older.leave()
+      older.removeFromSuperview()
+    }
+    restingCluster = cluster
+    guard let layer = cluster.layer else { return }
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self, weak cluster] in
+      MainActor.assumeIsolated {
+        // Taken back before the fade ended, it's this pill's again: it stays.
+        if let cluster, self?.restingCluster === cluster { cluster.isHidden = true }
+      }
+    }
+    LayerMotion.set(layer, "opacity", to: 0, animation: motion)
+    CATransaction.commit()
+  }
+
+  /// The resting cluster, awake on `workspace` (its fade out stopped, at full opacity, to fade in at its place as a new one
+  /// would): its icons and puzzle read the extensions as they are now. Nil without one.
+  private func takeRestingCluster(for workspace: UUID) -> ExtensionPillCluster? {
+    guard let cluster = restingCluster else { return nil }
+    restingCluster = nil
+    if let layer = cluster.layer { LayerMotion.set(layer, "opacity", to: 1, animation: nil) }
+    if cluster.workspaceID != workspace { cluster.workspaceID = workspace }
+    cluster.wake()
+    return cluster
   }
   /// The hand-off has no card's edge to cut it (focus moving to the other page in split screen): the leaving cluster
   /// fades out where it is and the arriving one fades in at its place, on `extensionsHandOff`, while both rows re-lay
