@@ -1294,7 +1294,6 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   // Patch 0026: the renderer's last report of its native form signal (DEW_MSG_NATIVE_FORM_SIGNAL), for diagnostics.
   NSString* _nativeFormSignalRenderer;
   id _hostOcclusionObserver;  // NSArray of notification observers on the host window
-  BOOL _awaitingHostVisible;
   BOOL _loggedOversize;
   BOOL _loggedUnplaceable;  // syncGeometry refused a host view laid out off any screen (logged once per browser)
   BOOL _topSampleInFlight;
@@ -3208,27 +3207,11 @@ static NSString* DewSiteOfURL(NSURL* url) {
 
 // MARK: Geometry & visibility
 
-- (void)pollHostVisible:(int)attempt {
-  __weak DewBrowser* weakSelf = self;
-  const int64_t delayMs = attempt < 10 ? 4 : 16;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delayMs * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-    DewBrowser* s = weakSelf;
-    if (!s || s->_closed || !s->_awaitingHostVisible) {
-      return;
-    }
-    NSWindow* host = s->_hostView.window;
-    if (host.isVisible || !host || attempt > 190) {
-      s->_awaitingHostVisible = NO;
-      [s updateGhostVisibility];
-      return;
-    }
-    [s pollHostVisible:attempt + 1];
-  });
-}
-
 // The host window must be on screen: a ghost attached (addChildWindow:) to a window that has never been ordered in
 // is ordered in by AppKit without Chromium seeing a visibility change, and its widget stays "hidden" — no frames,
-// no resizes (E2E / UI embed views before showing the window). Host occlusion changes re-run this.
+// no resizes (E2E / UI embed views before showing the window). The window's notifications re-run this
+// (`observeFirstResponder`): the app posts DewHostWindowShown as it orders a window in, since AppKit may post no
+// occlusion change for a window that comes up covered, and no key change when Dew isn't active.
 - (BOOL)shouldShowGhost {
   return !_closed && _active && _ghostNSWindow && _hostView.window && _hostView.window.isVisible &&
          !_hostView.isHiddenOrHasHiddenAncestor && _compositorView.superview == _container;
@@ -3256,15 +3239,8 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
   const BOOL wasEverShown = _everShownInWindow;
   BOOL show = [self shouldShowGhost];
   NSWindow* host = _hostView.window;
-  if (!show && host && !host.isVisible && _active && !_closed && !_awaitingHostVisible) {
-    // Embedded before its window is shown: AppKit doesn't always post an occlusion change we can rely on right
-    // away, so also re-check shortly (≤ 3 s).
-    _awaitingHostVisible = YES;
-    [self pollHostVisible:0];
-  }
   if (show) {
     _everShownInWindow = YES;
-    _awaitingHostVisible = NO;
     [self syncGeometry];
     if (_parentWindow != host) {
       if (_parentWindow) {

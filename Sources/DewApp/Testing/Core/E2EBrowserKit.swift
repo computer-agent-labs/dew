@@ -36,7 +36,10 @@ final class E2EBrowserWindow: NSObject, NSWindowDelegate {
     container.addSubview(v)
   }
 
-  func show() { window.makeKeyAndOrderFront(nil) }
+  func show() {
+    window.makeKeyAndOrderFront(nil)
+    HostWindowShown.post(window)   // a plain window: its pages learn it's on screen as the app's windows tell theirs
+  }
   func close() { window.orderOut(nil); window.close() }
 }
 

@@ -461,7 +461,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         updateDeferredInactiveDim(dimmed: true, animated: false)
       }
     }
-    NotificationCenter.default.post(name: Notification.Name("DewHostWindowShown"), object: window)
     app.engine.startMessagePump()
     LaunchMarks.mark("window.shown")
     restoreFullScreen(fullScreen)

@@ -1460,6 +1460,8 @@ enum PictureInPictureWindowController {
       panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - 420, y: screen.visibleFrame.minY + 20))
     }
     panel.orderFrontRegardless()
+    // Its page draws now: a panel that doesn't take the keyboard says nothing else that it's on screen.
+    HostWindowShown.post(panel)
     panels[browser.id] = panel
   }
 }

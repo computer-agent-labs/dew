@@ -527,6 +527,18 @@ final class HTMLFullscreenWindow: NSWindow {
   /// See `MainWindow.keyEventFallback`: ⌘W and the PiP shortcut (`KeyboardFocusSnapshot.Window.other`).
   var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
 
+  // Its page learns it's on screen as the app's other windows tell theirs (`HostWindowShown`).
+  private let shown = HostWindowShown.Teller()
+  override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+    super.order(place, relativeTo: otherWin)
+    if place != .out { shown.tell(self) }
+  }
+  override func orderFrontRegardless() {
+    super.orderFrontRegardless()
+    shown.tell(self)
+  }
+  override func makeKeyAndOrderFront(_ sender: Any?) { shown.after(self) { super.makeKeyAndOrderFront(sender) } }
+
   /// Shown over its browser window (borderless: no close button), ⌘W, ⇧⌘W and File › Close Window still ask it to close
   /// (`windowShouldClose` ends the page's fullscreen); AppKit's would only beep.
   override func performClose(_ sender: Any?) {

@@ -42,14 +42,56 @@ class StaysClosedWindow: NSWindow {
     if isVisible { orderOut(nil) }
   }
 
+  /// `HostWindowShown`, told once `makeKeyAndOrderFront` is done rather than while it orders the window in: the window
+  /// is key by then, and a page's first show takes the path for a key window.
+  private let shown = HostWindowShown.Teller()
+
   // A closed one isn't ordered in again, whoever asks (AppKit's full-screen exit and Space change above).
   override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
     guard !isClosed || place == .out else { return }
     super.order(place, relativeTo: otherWin)
+    if place != .out { shown.tell(self) }
     // Ordered in, out or reordered, with or without a key change: which mini-window lies over which video may change.
     MiniWindowVideoGlassWatch.shared.recheck()
   }
   override func orderFront(_ sender: Any?) { if !isClosed { super.orderFront(sender) } }
-  override func makeKeyAndOrderFront(_ sender: Any?) { if !isClosed { super.makeKeyAndOrderFront(sender) } }
-  override func orderFrontRegardless() { if !isClosed { super.orderFrontRegardless() } }
+  override func makeKeyAndOrderFront(_ sender: Any?) {
+    guard !isClosed else { return }
+    shown.after(self) { super.makeKeyAndOrderFront(sender) }
+  }
+  override func orderFrontRegardless() {
+    guard !isClosed else { return }
+    super.orderFrontRegardless()
+    shown.tell(self)
+  }
+}
+
+/// Tells the pages in a window that it's on screen (`DewHostWindowShown`, which each page observes on its window): a
+/// page embedded before its window shows starts drawing then. AppKit may say nothing else: a window ordered in covered
+/// (behind the window in front, or with Dew in the background) gets no occlusion change and no key change.
+enum HostWindowShown {
+  static let name = Notification.Name("DewHostWindowShown")
+
+  @MainActor static func post(_ window: NSWindow) {
+    guard window.isVisible else { return }
+    NotificationCenter.default.post(name: name, object: window)
+  }
+
+  /// A window's teller: `tell` posts at once, except while `after` runs an order-in (`makeKeyAndOrderFront`), which posts
+  /// once, when it's done.
+  @MainActor final class Teller {
+    private var deferring = false
+
+    func tell(_ window: NSWindow) { if !deferring { HostWindowShown.post(window) } }
+
+    func after(_ window: NSWindow, _ orderIn: () -> Void) {
+      let outer = !deferring
+      deferring = true
+      do {
+        defer { if outer { deferring = false } }
+        orderIn()
+      }
+      if outer { HostWindowShown.post(window) }
+    }
+  }
 }
