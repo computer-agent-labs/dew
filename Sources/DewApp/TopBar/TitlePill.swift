@@ -1166,9 +1166,9 @@ final class TitlePill: NSView {
           LayerMotion.set(layer, "opacity", to: 0, animation: motion)
           CATransaction.commit()
         } else {
-          // A card's edge moves: the top bar lifts it over the gap between the cards (`takeHandedOverGap`).
-          handedOverGap = cluster
-          LayerMotion.after(motion, on: layer, gone)
+          // A card's edge moves: the top bar lifts it over the gap between the cards (`takeHandedOverGap`) and lets it go
+          // once the move is over, timed from there: a wait started here and then moved with it could end at once.
+          handedOverGap = (cluster, gone)
         }
       } else {
         cluster.leave()
@@ -1326,9 +1326,11 @@ final class TitlePill: NSView {
   /// The cluster this layout handed off as a card's edge moves, until the top bar takes it over the gap between the
   /// cards (`TopBar`'s `PinsOverGap`). It stays one of this pill's handed-off clusters: they go as before, from wherever
   /// it is.
-  private var handedOverGap: ExtensionPillCluster?
+  private var handedOverGap: (cluster: ExtensionPillCluster, gone: @MainActor () -> Void)?
 
-  func takeHandedOverGap() -> ExtensionPillCluster? {
+  /// The cluster this layout handed off as a card's edge moves, and what lets it go (out of wherever it is, and off this
+  /// pill's handed-off ones), for the top bar to run once the move is over.
+  func takeHandedOverGap() -> (cluster: ExtensionPillCluster, gone: @MainActor () -> Void)? {
     defer { handedOverGap = nil }
     return handedOverGap
   }

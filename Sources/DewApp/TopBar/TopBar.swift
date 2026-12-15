@@ -1952,12 +1952,17 @@ final class TopBar: NSView, WindowMoveHolding {
     let toSide = mainPill.takeHandedOverGap()
     let toMain = sidePill?.takeHandedOverGap()
     func gapEdge(_ x: CGFloat) -> CGFloat { pinsOverGap.convert(NSPoint(x: x, y: 0), from: self).x }
-    if let cluster = toSide {
+    if let toSide {
       // Left of the side card's left edge, past the gap: the side page's row uncovers its own from there.
-      pinsOverGap.lift(cluster, outOf: mainPill, keeps: .leading)
-    } else if let cluster = toMain, let sidePill {
+      pinsOverGap.lift(toSide.cluster, outOf: mainPill, keeps: .leading)
+    } else if let toMain, let sidePill {
       // Right of the main card's right edge: the main page's row uncovers its own up to there.
-      pinsOverGap.lift(cluster, outOf: sidePill, keeps: .trailing)
+      pinsOverGap.lift(toMain.cluster, outOf: sidePill, keeps: .trailing)
+    }
+    // Each goes once the move is over, timed where it now is. (Its wait started in its pill and then moved over the gap
+    // sometimes ended at once, taking the icons away for the move's first frames.)
+    for handed in [toSide, toMain].compactMap({ $0 }) {
+      if let layer = handed.cluster.layer { LayerMotion.after(edgeMotion, on: layer, handed.gone) } else { handed.gone() }
     }
     // Its cut follows the main card's edge as the cards do, a move called back added to the one under way.
     if wipes {
