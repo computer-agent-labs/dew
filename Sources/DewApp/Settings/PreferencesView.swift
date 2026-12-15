@@ -1108,8 +1108,7 @@ enum GeneralPreferences {
     // five setup pictures.
     let theme = ThemePickerRow(app: app, selection: .init(get: { ctx.colorScheme }, set: { ctx.colorScheme = $0 }),
                                    thumbnail: { look, w in SettingsLookPicture(app: app, look: look, width: w) },
-                                   editCustom: { ctx.showThemePicker() }, locked: ctx.themeLockedByIncognito,
-                                   ownWorkspaceTheme: ctx.currentWorkspace?.hasOwnTheme == true)
+                                   editCustom: { ctx.showThemePicker() }, locked: ctx.themeLockedByIncognito)
     let appIcon = AppIconPickerRow(app: app, choices: AppIconController.shared.choices)
     // Every window's, this Mac's only (`SidebarPlacement`, `SidebarSpacing`): Theme's cards.
     let sidebar = SidebarPlacementPickerRow(app: app, context: ctx)
@@ -1117,9 +1116,10 @@ enum GeneralPreferences {
     let sidebarSpacing = SidebarChoiceRow(app: app, context: ctx, kind: .spacing)
     let sizes = TextSize.allCases
     let built = SettingsPage(app: app, id: "appearance") {
+      theme.showWorkspaceTheme(app.currentWorkspace?.theme != nil)
       // First, on a card of its own: it shows as the page opens (Look's picture rows would push it below the fold),
       // and a slider sits apart from Look's pictures and Window's switches. Dew's own text only; this Mac's only.
-      [
+      return [
         Settings.Group(title: SettingsSearch.appearanceTextGroup, footer: nil, rows: [
           Settings.Row(title: "Text size", subtitle: SettingsSearch.textSizeLine,
                        control: .slider(id: "textSize", titles: sizes.map(\.title),

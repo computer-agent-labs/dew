@@ -59,6 +59,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     var isPrivate = false
     /// The tour's Playground: never incognito, and stays on Personal (`BrowserActions.editWorkspace`).
     var playground = false
+    var builtIn = false
     var icon: WorkspaceIcon?
     var title: String?
     /// The icon's picture once it has loaded (a site icon, an image).
@@ -82,6 +83,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       let workspace = view.workspace, app = view.app
       isPrivate = workspace.isPrivate
       playground = workspace.isPlayground
+      builtIn = workspace.isBuiltIn
       icon = workspace.workspaceIcon
       loaded = WorkspaceIconImage.loadedImage(workspace.workspaceIcon)
       title = workspace.title
@@ -273,7 +275,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   private var profileRowHeight: CGFloat { max(ceil(profileLabel.intrinsicContentSize.height), 16, ceil(profileButton.fittingSize.height)) }
   private var incognitoRowHeight: CGFloat { max(ceil(incognitoLabel.intrinsicContentSize.height), 16, ceil(incognito.intrinsicContentSize.height)) }
   /// The Theme row: not in the tour's Playground, which stays on the app's theme (`WorkspaceTheme.allows`).
-  private var showsThemeRow: Bool { !shown.playground }
+  private var showsThemeRow: Bool { !shown.builtIn }
   /// 12 above, the label's line, 8, the strip.
   private var themeRowHeight: CGFloat {
     showsThemeRow ? 12 + themeLineHeight + 8 + ThemeStrip.height : 0
@@ -668,7 +670,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         ExtensionSettingsTile.PinBadge.paint(circle, glyph, symbol: "checkmark", on: true, accent: colors.accent,
-                                             background: colors.background, cutout: 1.5, appearance: effectiveAppearance,
+                                             background: colors.background, ink: .staticBackground, cutout: 1.5, appearance: effectiveAppearance,
                                              scale: window?.backingScaleFactor ?? 2)
         CATransaction.commit()
       }

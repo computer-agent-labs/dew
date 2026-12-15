@@ -478,6 +478,7 @@ final class AppState {
     // dropped against the closed window's targets). First, while the window still counts as open.
     if sidebar.isDragging { dragController.finish() }
     isClosed = true
+    endNamingHandoff()
     siteSuggestionToaster?.stop()
     isActiveWindow = false
     keptCheatSheet = nil

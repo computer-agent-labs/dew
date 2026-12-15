@@ -979,7 +979,7 @@ extension AppState: CommandContext {
     namingHandoffWorkspaceID = nil
     guard let ws = library.workspace(withID: id) else { return }
     let kept = library.workspaces.contains(ws)
-    if kept, ws === currentWorkspace, ws.liveState.resumeNaming() { return }
+    if !isClosed, kept, ws === currentWorkspace, ws.liveState.resumeNaming() { return }
     guard let handoff = ws.liveState.dropNamingHandoff(), kept else { return }
     let typed = handoff.typedTitle.trimmingCharacters(in: .whitespaces)
     if !typed.isEmpty, typed != ws.title { actions.editWorkspace(ws, title: typed, icon: ws.icon ?? "") }

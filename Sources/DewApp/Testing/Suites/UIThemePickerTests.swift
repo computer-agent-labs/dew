@@ -136,6 +136,20 @@ extension UISuites {
       }
       try await openTile("picker")
       ctx.expect(ws.theme?.uses(CustomTheme.colorPresets[6]) == true, "reopening More colors keeps the last edit")
+      let canvas = try await ctx.visibleControl("themePicker.canvas", in: w, "color canvas")
+      let start = NSPoint(x: canvas.midX, y: canvas.midY)
+      let finish = NSPoint(x: canvas.maxX - 30, y: canvas.midY)
+      let before = ws.theme
+      SyntheticInput.mouse(.leftMouseDown, at: start, in: w)
+      SyntheticInput.mouse(.leftMouseDragged, at: NSPoint(x: start.x - 40, y: start.y), in: w)
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("Esc ends the workspace drag", timeout: 3) { !app.showsThemePicker && ws.theme != before }
+      let saved = ws.theme
+      SyntheticInput.mouse(.leftMouseDragged, at: finish, in: w)
+      SyntheticInput.mouse(.leftMouseUp, at: finish, in: w)
+      ctx.expectEqual(ws.theme, saved, "a late drag cannot move the saved dot")
+      ctx.expectEqual(app.preferences.customTheme, .default, "a late drag cannot edit Personal")
+      try await openTile("picker")
       try await click("themePicker.useAppTheme", "Reset to app theme")
       try await ctx.waitUntil("reset closes the picker", timeout: 3) { !app.showsThemePicker }
       ctx.expect(ws.theme == nil && app.effectiveTheme.setting == .magic, "the workspace follows Magic again")

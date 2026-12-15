@@ -57,17 +57,14 @@ final class ThemePickerRow: NSView, ListRow {
   /// The selection and the palette the cards are drawn in (`CommandTheme(palette)`), while in a window.
   private var observation: StateObservation?
 
-  /// `ownWorkspaceTheme`: the current workspace has colors of its own (`Workspace.theme`), said under the title unless
-  /// it's incognito, whose message wins.
   init(app: AppState, selection: Selection, thumbnail: ((ColorSchemeSetting, CGFloat) -> NSView)?, editCustom: (() -> Void)?,
-       locked: Bool = false, ownWorkspaceTheme: Bool = false) {
+       locked: Bool = false) {
     self.app = app
     self.selection = selection
     self.thumbnail = thumbnail
     self.editCustom = editCustom
     self.locked = locked
-    text = SettingsRowText(title: "Theme", subtitle: locked ? ThemePickerView.incognitoMessage
-                                                     : ownWorkspaceTheme ? ThemePickerView.ownWorkspaceThemeMessage : nil)
+    text = SettingsRowText(title: "Theme", subtitle: locked ? ThemePickerView.incognitoMessage : nil)
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(text)
@@ -94,6 +91,11 @@ final class ThemePickerRow: NSView, ListRow {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// Read by the page each time it sizes the live rows, including when another window resets the colors.
+  func showWorkspaceTheme(_ own: Bool) {
+    if !locked { text.setSubtitle(own ? ThemePickerView.ownWorkspaceThemeMessage : nil) }
+  }
 
   /// The setup's lines.
   static func detail(_ scheme: ColorSchemeSetting) -> String {
@@ -685,9 +687,16 @@ final class SettingsRowText: NSView {
     addSubview(self.title)
     DewType.track(self.subtitle, 12)
     self.subtitle.isSelectable = false
-    self.subtitle.stringValue = subtitle ?? ""
-    self.subtitle.isHidden = (subtitle ?? "").isEmpty
+    setSubtitle(subtitle)
     addSubview(self.subtitle)
+  }
+
+  func setSubtitle(_ value: String?) {
+    let line = value ?? ""
+    guard subtitle.stringValue != line || subtitle.isHidden != line.isEmpty else { return }
+    subtitle.stringValue = line
+    subtitle.isHidden = line.isEmpty
+    needsLayout = true
   }
 
   @available(*, unavailable)

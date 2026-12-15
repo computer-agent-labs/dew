@@ -67,7 +67,7 @@ extension Commands {
       CommandDefinition(.editWorkspaceTheme, persistedID: false, row: { env in
         guard let workspace = env.context.currentWorkspace, !workspace.isBuiltIn, !workspace.isPrivate else { return nil }
         return CommandRow(title: "Edit workspace theme", subtitle: workspace.hasOwnTheme ? "its own colors" : nil, icon: .symbol("paintpalette"),
-                          category: .workspaces, keywords: "color color theme tint gradient personal personalize appearance", priority: .medium)
+                          category: .workspaces, keywords: "colour color theme tint gradient personal personalize appearance", priority: .medium)
       }) { inv in
         guard let id = inv.context.currentWorkspaceID else { return }
         inv.context.showWorkspaceThemePicker(id)

@@ -421,8 +421,8 @@ final class ThemePickerContent: NSView {
   }
 
   /// Start with the workspace's colors, falling back to Personal until it has its own.
-  private static func saved(_ app: AppState) -> CustomTheme {
-    guard let id = app.themePickerWorkspaceID else { return app.preferences.customTheme }
+  private static func saved(_ app: AppState, for target: UUID?) -> CustomTheme {
+    guard let id = target else { return app.preferences.customTheme }
     return app.library.workspace(withID: id)?.theme ?? WorkspaceTheme.seed(from: app.preferences.customTheme)
   }
 
@@ -479,15 +479,15 @@ final class ThemePickerContent: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("themePicker")
-    observation = StateObservation(value: { [weak app] in app.map { Target($0) } ?? Target() }, changed: { [weak self] _ in
+    observation = StateObservation(value: { [weak app] in app.map { Target($0, scoped: scoped) } ?? Target() }, changed: { [weak self] _ in
       guard let self else { return }
       // Another target while it shows (Edit workspace theme over the app's picker): a fresh picker for it.
-      if self.app.themePickerWorkspaceID != self.shown.target {
+      if self.scoped, self.app.themePickerWorkspaceID != self.shown.target {
         self.reset()
         return
       }
       // A drag's step still waiting for its frame is what it shows.
-      if !self.shown.writes.isWaiting { self.shown.theme = Self.saved(self.app) }
+      if !self.shown.writes.isWaiting { self.shown.theme = Self.saved(self.app, for: self.shown.target) }
       self.refresh()
     })
     reset()
@@ -505,9 +505,10 @@ final class ThemePickerContent: NSView {
 
     init() {}
 
-    @MainActor init(_ app: AppState) {
-      id = app.themePickerWorkspaceID
-      theme = ThemePickerContent.saved(app)
+    @MainActor init(_ app: AppState, scoped: Bool) {
+      id = scoped ? app.themePickerWorkspaceID : nil
+      theme = ThemePickerContent.saved(app, for: id)
+      guard scoped else { return }
       scope = ThemePickerContent.showsScope(app)
       current = app.currentWorkspace?.displayTitle
       if let id, let ws = app.library.workspace(withID: id) {
@@ -525,21 +526,26 @@ final class ThemePickerContent: NSView {
 
   override func removeFromSuperview() {
     // Put away mid-drag: a step still waiting is saved, not lost with the picker.
-    shown.endDrag()
+    endDrag()
     observation?.cancel()
     super.removeFromSuperview()
   }
 
   /// The picker is put away (`ThemePickerPanel`): a drag's step still waiting is saved now.
-  func endDrag() { shown.endDrag() }
+  func endDrag() {
+    // AppKit can keep delivering the original press after Esc or a switch of scope.
+    canvas.endDrag()
+    wave.endDrag()
+    knob.endDrag()
+    shown.endDrag()
+  }
 
   /// A fresh picker, as at each showing: its target, the preset page the theme is on, nothing dragged.
   func reset() {
-    shown.endDrag()
-    shown.target = app.themePickerWorkspaceID
-    shown.theme = Self.saved(app)
+    endDrag()
+    shown.target = scoped ? app.themePickerWorkspaceID : nil
+    shown.theme = Self.saved(app, for: shown.target)
     presets.page = CustomTheme.presetPage(for: shown.theme)
-    canvas.endDrag()
     refresh()
   }
 
@@ -1017,6 +1023,7 @@ final class ThemePickerContent: NSView {
 
     // Pointer action: theme-drag
     override func mouseDragged(with event: NSEvent) {
+      guard dragging != nil else { return }
       let point = convert(event.locationInWindow, from: nil)
       move(grabbed, to: CGPoint(x: point.x, y: point.y + grabbedLift))
     }
@@ -1264,7 +1271,8 @@ final class ThemePickerContent: NSView {
     private let lit = StillShapeLayer()
     private let litMask = StillLayer()
     private let pill = StillLayer()
-    private var lastTick = -1
+    private var lastTick: Int?
+    func endDrag() { lastTick = nil }
     private var tip: ToolTip?
 
     static let fullAmplitude: CGFloat = 10
@@ -1369,9 +1377,9 @@ final class ThemePickerContent: NSView {
     // Pointer action: theme-drag
     override func mouseDown(with event: NSEvent) { drag(event) }
     // Pointer action: theme-drag
-    override func mouseDragged(with event: NSEvent) { drag(event) }
+    override func mouseDragged(with event: NSEvent) { if lastTick != nil { drag(event) } }
     // Pointer action: theme-drag
-    override func mouseUp(with event: NSEvent) { ended() }
+    override func mouseUp(with event: NSEvent) { endDrag(); ended() }
 
     private func adjust(_ by: Double) -> Bool {
       var next = theme()
@@ -1567,14 +1575,15 @@ final class ThemePickerContent: NSView {
     }
 
     // Pointer action: theme-drag
-    override func mouseDown(with event: NSEvent) { drag(event) }
+    override func mouseDown(with event: NSEvent) { turn = value; drag(event) }
     // Pointer action: theme-drag
-    override func mouseDragged(with event: NSEvent) { drag(event) }
+    override func mouseDragged(with event: NSEvent) { if turn != nil { drag(event) } }
     // Pointer action: theme-drag
-    override func mouseUp(with event: NSEvent) {
+    override func mouseUp(with event: NSEvent) { endDrag(); ended() }
+
+    func endDrag() {
       turn = nil
       lastAngle = nil
-      ended()
     }
 
     private func step(_ by: Int) -> Bool {
