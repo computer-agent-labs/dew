@@ -15,7 +15,15 @@ import WebKit
 /// (declarativeNetRequest) blocks a request, and its toolbar button opens its popup.
 final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
-    [E2ESuite("webkit-extensions", explicitOnly: true) { s in
+    // The perf suites wait for compiles to end before each measurement; they build without this side, so it's told here.
+    // Only a host with a WebKit page counts: with none, an extension turned on counts as compiling until a page opens,
+    // so a row that closed its pages would wait out its timeout.
+    WebKitExtensionsPerfSuites.compiling = {
+      guard #available(macOS 15.4, *), let app = (NSApp.delegate as? AppDelegate)?.appState,
+            let engine = app.runtime.engine.routing?.webKit as? WebKitBrowserEngine else { return false }
+      return engine.extensionHosts.contains { $0.anyCompiling && !$0.pages.isEmpty }
+    }
+    return [E2ESuite("webkit-extensions", explicitOnly: true) { s in
       s.summary = "Extensions on WebKit pages (macOS 15.4+, patch 0077): their page side in WebKit's own extension engine, following Chromium's list"
       let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
 
