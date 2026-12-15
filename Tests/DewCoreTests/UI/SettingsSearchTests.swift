@@ -82,7 +82,7 @@ final class SettingsSearchTests: XCTestCase {
                                  "Unload unused pages", "Fade icons of unloaded pages", "Nightly updates",
                                  "Fit pages that are slightly too wide", "Automatic Picture in Picture", "Remember Side Page per workspace", "Page previews", "Suggestions", "Ask before quitting",
                                  "Blur behind Lazy Search", "One shortcut enters and leaves Focus mode", "Fewer hints",
-                                 "Label windows in Mission Control"]
+                                 "Label windows in Mission Control", "Stoplight island"]
     let menus: Set<String> = ["Shortcut style", "When shortcuts clash"]
     var liveSwitches = Set<String>(), liveMenus = Set<String>()
     for entry in SettingsSearch.entries() {
