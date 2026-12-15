@@ -43,14 +43,17 @@ final class ErrorAutoRetryTests: XCTestCase {
 
   func testWhatIsRetried() {
     XCTAssertTrue(ErrorAutoRetry.retries(refused))
-    for code in [-106, -21, -7, -118, -102, -101, -105] {
+    // Chrome's rule: any failure but the few it leaves alone. -113: a handshake the server got wrong (a device whose
+    // HTTPS isn't up yet); -324: a server that closed without an answer; -300: Chrome retries it too.
+    for code in [-106, -21, -7, -118, -102, -101, -105, -113, -324, -300] {
       XCTAssertTrue(ErrorAutoRetry.retries(LoadError(code: code, description: "", failedURL: URL(string: "http://a.test/"))), "\(code)")
     }
     XCTAssertFalse(ErrorAutoRetry.retries(LoadError(code: -102, description: "", failedURL: URL(string: "https://a.test/"), isPost: true)),
                    "never a form sent with POST")
     XCTAssertFalse(ErrorAutoRetry.retries(LoadError(code: -202, description: "ERR_CERT_AUTHORITY_INVALID", failedURL: URL(string: "https://a.test/"))),
                    "a certificate error isn't fixed by a reload")
-    XCTAssertFalse(ErrorAutoRetry.retries(LoadError(code: -300, description: "ERR_INVALID_URL", failedURL: URL(string: "https://a.test/"))))
+    XCTAssertFalse(ErrorAutoRetry.retries(LoadError(code: -22, description: "ERR_BLOCKED_BY_ADMINISTRATOR", failedURL: URL(string: "https://a.test/"))),
+                   "a page Dew blocks stays blocked")
     XCTAssertFalse(ErrorAutoRetry.retries(LoadError(code: -107, description: "ERR_SSL_PROTOCOL_ERROR", failedURL: URL(string: "https://a.test/"))))
     XCTAssertFalse(ErrorAutoRetry.retries(LoadError(code: -6, description: "ERR_FILE_NOT_FOUND", failedURL: URL(string: "file:///x"))))
     XCTAssertFalse(ErrorAutoRetry.retries(LoadError(code: -102, description: "", failedURL: URL(string: "ftp://a.test/"))), "http(s) only")

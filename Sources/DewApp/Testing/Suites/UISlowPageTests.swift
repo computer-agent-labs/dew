@@ -266,6 +266,56 @@ extension UISuites {
       ctx.metric("ui.error_card.loaded_after_connection_back", Date().timeIntervalSince(online) * 1000)
       ctx.expectEqual(retry.triesStarted, offlineTries + 1, "one retry, right away")
     }
+
+    s.test("error card: a page whose HTTPS server refuses its first handshakes (still starting) retries by itself, at Chrome's 1 s and 5 s, and comes to the certificate warning with Continue anyway",
+           timeout: 90, requires: web) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+      let origin = try ctx.unwrap(f.startingOrigin, "the starting server (openssl made no certificate)")
+      let retry = app.runtime.errorRetry
+      ctx.onCleanup { await f.setStarting(ms: 0) }
+      // Refusing until the first retry has failed (no clock race); then the server is up and the one 5 s after it gets
+      // the certificate, as the comeback spec does.
+      ctx.expect(await f.setStarting(ms: 60_000), "the server refuses handshakes")
+      let url = origin.appending(path: "nav/b.html")
+      let tree = try await ctx.workspace(d, "Starting", tree: [("page", [])], urls: [url])
+      let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap { app.library.tab(withID: $0) }, "page tab")
+      let live = tab.liveState
+      let triesBefore = retry.triesStarted
+      try await ctx.clickRow(d, w, tree["page"])
+      let refused = ErrorPageContent.NetError.sslVersionOrCipherMismatch
+      try await ctx.waitUntil("the SSL card (handshake refused)", timeout: 15) { live.loadState.error?.code == refused }
+      let shown = Date()
+      ctx.capture(w, "error-card-starting-refused")
+      // Nothing pressed from here on.
+      try await ctx.waitUntil("the first retry went out and was refused", timeout: 6) {
+        retry.triesStarted == triesBefore + 1 && live.navigationPendingSince == nil && retry.isScheduled(tab.id)
+      }
+      let firstAfter = Date().timeIntervalSince(shown)
+      ctx.log(String(format: "first retry over %.2f s after the card", firstAfter))
+      ctx.expect(firstAfter >= 0.9, "not before 1 s", String(format: "%.2f s", firstAfter))
+      ctx.expectEqual(live.loadState.error?.code, refused, "still the SSL card")
+      ctx.expect(await f.startingRefused() >= 2, "the server refused the load and the first retry")
+
+      // The server is up: the next retry (5 s after the first failed) gets its certificate.
+      await f.setStarting(ms: 0)
+      let up = Date()
+      try await ctx.waitUntil("the certificate warning, by itself", timeout: 8) {
+        live.loadState.error.map { ErrorPageContent.NetError.certErrors.contains($0.code) } == true
+      }
+      let warnedAfter = Date().timeIntervalSince(up)
+      ctx.log(String(format: "certificate warning %.2f s after the server was up", warnedAfter))
+      ctx.expect(warnedAfter < 6, "within the 5 s gap", String(format: "%.2f s", warnedAfter))
+      ctx.expectEqual(retry.triesStarted, triesBefore + 2, "two retries: 1 s (refused), then 5 s after it")
+      let error = try ctx.unwrap(live.loadState.error, "the warning's error")
+      let content = ErrorPageContent.make(code: error.code, url: error.failedURL, canGoBack: app.runtime.canGoBack(tab), seed: 1,
+                                          noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: error.failedURL))
+      ctx.expectEqual(content?.proceed, .continueAnyway, "Continue anyway")
+      ctx.expect(!retry.tracks(tab.id), "a certificate warning isn't retried")
+      await ctx.sleep(0.8)  // its appearance
+      ctx.capture(w, "error-card-starting-certificate-warning")
+    }
   }
 
   /// The window in light, then dark (`<name>-light.png`, `<name>-dark.png`), back to the theme it had.

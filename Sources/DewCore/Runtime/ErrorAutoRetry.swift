@@ -1,10 +1,13 @@
 import Foundation
 import os
 
-/// Dew's error card retries a page that failed with a network error by itself, as
-/// Chrome's error page does (`components/error_page/content/browser/net_error_auto_reloader.cc`):
-/// - only a retryable network error (no connection, a time-out, a refused, reset or closed connection, a name not found,
-///   the network changed) of an http(s) page that wasn't sent with POST;
+/// Dew's error card retries a page that failed to load by itself, as Chrome's error page does
+/// (`components/error_page/content/browser/net_error_auto_reloader.cc`, `ShouldAutoReload`):
+/// - any failure of an http(s) page that wasn't sent with POST, except those a reload doesn't fix or must not repeat
+///   (`notRetried`): a certificate warning, a client certificate the server refused, an SSL protocol error (a server can
+///   refuse a client certificate with one), a request Dew or its profile blocked, and the few Chrome leaves alone for
+///   its own reasons. So a page whose server answers badly at first (a local server still starting, a device whose
+///   HTTPS isn't up yet) gets past by itself, as in Chrome and in a mini-window, where Chromium's own error page retries;
 /// - after Chrome's gaps (1 s, 5 s, 30 s, 1 min, 5 min, 10 min, 30 min), counted per failure: another error or another
 ///   address starts over. Chrome then goes on every 30 min; Dew stops after those seven (Try Again still works);
 /// - only while the page is on screen with its card (the main window, a split screen), nothing is loading in it and the
@@ -21,24 +24,35 @@ public final class ErrorAutoRetry {
   /// A try that never started loading is given up after this (the engine dropped it), so the next one can come.
   public static let startTimeout: Duration = .seconds(10)
 
-  /// Chromium net errors a retry can fix (`net_error_list.h`).
-  public static let retryableCodes: Set<Int> = [
-    -106,  // ERR_INTERNET_DISCONNECTED
-    -21,   // ERR_NETWORK_CHANGED
-    -7,    // ERR_TIMED_OUT
-    -118,  // ERR_CONNECTION_TIMED_OUT
-    -102,  // ERR_CONNECTION_REFUSED
-    -101,  // ERR_CONNECTION_RESET
-    -100,  // ERR_CONNECTION_CLOSED
-    -104,  // ERR_CONNECTION_FAILED
-    -109,  // ERR_ADDRESS_UNREACHABLE
-    -105,  // ERR_NAME_NOT_RESOLVED
-    -137,  // ERR_NAME_RESOLUTION_FAILED (no DNS while offline)
+  /// Chromium net errors (`net_error_list.h`) Chrome's `ShouldAutoReload` never retries, besides certificate errors
+  /// (`ErrorPageContent.NetError.certErrors`, and -150 below: `net::IsCertificateError`). Chrome leaves a secure DNS failure
+  /// alone too; a `LoadError` doesn't say which DNS failed, and Dew sets no secure DNS mode of its own.
+  public static let notRetried: Set<Int> = [
+    -3,    // ERR_ABORTED: never an error page
+    -150,  // ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN (a certificate error)
+    -117,  // ERR_BAD_SSL_CLIENT_AUTH_CERT          (net::IsClientCertificateError)
+    -134,  // ERR_SSL_CLIENT_AUTH_PRIVATE_KEY_ACCESS_DENIED
+    -135,  // ERR_SSL_CLIENT_AUTH_CERT_NO_PRIVATE_KEY
+    -141,  // ERR_SSL_CLIENT_AUTH_SIGNATURE_FAILED
+    -177,  // ERR_SSL_CLIENT_AUTH_NO_COMMON_ALGORITHMS
+    -107,  // ERR_SSL_PROTOCOL_ERROR: some servers refuse a client certificate with it
+    -20,   // ERR_BLOCKED_BY_CLIENT                 (net::IsRequestBlockedError)
+    -22,   // ERR_BLOCKED_BY_ADMINISTRATOR (Dew's blocked pages)
+    -30,   // ERR_BLOCKED_BY_CSP
+    -35,   // ERR_BLOCKED_IN_INCOGNITO_BY_ADMINISTRATOR
+    -302,  // ERR_UNKNOWN_URL_SCHEME
+    -338,  // ERR_INVALID_AUTH_CREDENTIALS: a sign-in prompt is showing
+    -379,  // ERR_HTTP_RESPONSE_CODE_FAILURE: the server answered, with an error status
+    -385,  // ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS
+    -33,   // ERR_NETWORK_ACCESS_REVOKED
+    -311,  // ERR_UNSAFE_REDIRECT
   ]
 
   /// The error card retries this failure by itself.
   public static func retries(_ error: LoadError) -> Bool {
-    guard retryableCodes.contains(error.code), !error.isPost else { return false }
+    guard !error.isPost, !notRetried.contains(error.code), !ErrorPageContent.NetError.certErrors.contains(error.code) else {
+      return false
+    }
     let scheme = error.failedURL?.scheme?.lowercased()
     return scheme == "http" || scheme == "https"
   }

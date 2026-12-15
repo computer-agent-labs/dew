@@ -12,9 +12,16 @@
 //
 // Dynamic routes (all no-store):
 //   /__config.js                 window.FIXTURE = {origin, altOrigin, refusedOrigin, comebackOrigin, invalidHostURL,
-//                                badCertOrigin}
+//                                badCertOrigin, startingOrigin}
 //   badCertOrigin                https://localhost:<port>, the alt pages over TLS with a self-signed certificate made at
 //                                start (openssl): a certificate warning with no internet. Empty when openssl fails.
+//   startingOrigin               https://localhost:<port>, the bad-certificate server behind a server still starting:
+//                                while /__starting?ms=N runs, every handshake is refused (a TLS protocol_version alert,
+//                                Chromium's ERR_SSL_VERSION_OR_CIPHER_MISMATCH); after it, connections pass through to
+//                                badCertOrigin. Empty without it.
+//   /__starting?ms=N             refuses startingOrigin's handshakes for the next N ms (0: none, from now) and starts the
+//                                count of refused ones over; {refusing, ms, origin}
+//   /__startingCount             {refused, refusing}: the handshakes startingOrigin refused since the last /__starting
 //   /gate?key=K                  an empty script, held while gate K is closed (default: open)
 //   /__gate?key=K&state=closed|open   closes / opens gate K (opening answers every request it held)
 //   /__comeback?state=up|down    starts / stops the "comeback" server (comebackOrigin, down at first): the same pages
@@ -82,6 +89,7 @@
 //                                300 ms); reset: not approved, no login reports
 import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
@@ -104,7 +112,8 @@ const reports = new Map();
 const hits = new Map();
 const requestLog = new Map();
 const hanging = new Set();
-let origin = '', altOrigin = '', refusedOrigin = '', comebackOrigin = '', badCertOrigin = '';
+let origin = '', altOrigin = '', refusedOrigin = '', comebackOrigin = '', badCertOrigin = '', startingOrigin = '';
+let startingUntil = 0, startingRefused = 0;  // /__starting: refusing handshakes until then; how many it has refused
 let comebackPort = 0, comeback = null;
 const gates = new Map();  // key → requests held while the gate is closed
 
@@ -515,7 +524,7 @@ async function route(req, res, url, isAlt) {
 
   if (p === '/__config.js') {
     const cfg = {origin, altOrigin, refusedOrigin, comebackOrigin, invalidHostURL: 'http://dew-e2e-does-not-exist.invalid/', badCertOrigin,
-                 servedFrom: isAlt ? 'alt' : 'primary'};
+                 startingOrigin, servedFrom: isAlt ? 'alt' : 'primary'};
     return send(res, 200, `window.FIXTURE = ${JSON.stringify(cfg)};\n`, {'Content-Type': 'text/javascript; charset=utf-8'});
   }
   if (p === '/__health') return send(res, 200, 'ok', {'Content-Type': 'text/plain'});
@@ -538,6 +547,13 @@ async function route(req, res, url, isAlt) {
     }
     return sendJSON(res, 200, {key, closed: gates.has(key), held: gates.get(key)?.length ?? 0});
   }
+  if (p === '/__starting') {
+    const ms = clampInt(q.get('ms'), 0, 0, 120000);
+    startingUntil = ms ? Date.now() + ms : 0;
+    startingRefused = 0;
+    return sendJSON(res, 200, {refusing: !!ms, ms, origin: startingOrigin});
+  }
+  if (p === '/__startingCount') return sendJSON(res, 200, {refused: startingRefused, refusing: Date.now() < startingUntil});
   if (p === '/__comeback') {
     if (q.get('state') === 'up' && !comeback) {
       const server = http.createServer(handler(true));
@@ -812,6 +828,8 @@ altOrigin = `http://${host}:${altPort}`;
 refusedOrigin = `http://${host}:${refusedPort}`;
 comebackOrigin = `http://${host}:${comebackPort}`;
 badCertOrigin = badCert ? `https://localhost:${badCert.port}` : '';
+const starting = badCert ? await startStartingServer(badCert.port) : null;
+startingOrigin = starting ? `https://localhost:${starting.port}` : '';
 const info = {ready: true, url: origin, altURL: altOrigin, refusedURL: refusedOrigin, badCertURL: badCertOrigin, port, altPort, root,
               pid: process.pid};
 if (args['port-file']) fs.writeFileSync(args['port-file'], JSON.stringify(info) + '\n');
@@ -849,7 +867,41 @@ async function startBadCertServer() {
   }
 }
 
+// A TLS server still starting, in front of the bad-certificate one: while /__starting runs, each connection's first
+// bytes (its ClientHello) get a fatal protocol_version alert and the connection ends; after it, connections pass through
+// to the bad-certificate server unchanged. On 127.0.0.1 and ::1, as that one.
+async function startStartingServer(backendPort) {
+  const accept = (socket) => {
+    socket.on('error', () => {});
+    if (Date.now() < startingUntil) {
+      socket.once('data', () => {
+        startingRefused++;
+        socket.end(Buffer.from([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x46]));
+      });
+      return;
+    }
+    const upstream = net.connect(backendPort, '127.0.0.1');
+    upstream.on('error', () => socket.destroy());
+    socket.pipe(upstream).pipe(socket);
+  };
+  try {
+    const v4 = net.createServer(accept);
+    const port = await new Promise((resolve, reject) => { v4.once('error', reject); v4.listen(0, '127.0.0.1', () => resolve(v4.address().port)); });
+    const servers = [v4];
+    try {
+      const v6 = net.createServer(accept);
+      await new Promise((resolve, reject) => { v6.once('error', reject); v6.listen(port, '::1', resolve); });
+      servers.push(v6);
+    } catch (e) { log(`starting server: no ::1 (${e.message})`); }
+    return {port, servers};
+  } catch (e) {
+    log(`starting server not started: ${e.message}`);
+    return null;
+  }
+}
+
 function shutdown() {
+  for (const s of starting?.servers ?? []) s.close();
   for (const r of hanging) r.destroy();
   for (const s of badCert?.servers ?? []) { s.closeAllConnections?.(); s.close(); }
   comeback?.closeAllConnections?.();

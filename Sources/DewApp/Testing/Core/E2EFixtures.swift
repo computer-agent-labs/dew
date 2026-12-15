@@ -15,6 +15,9 @@ final class E2EFixtures {
   /// The alt pages over TLS with a self-signed certificate (`https://localhost:<port>`): a certificate warning with no
   /// internet. Nil when the server couldn't make one.
   private(set) var badCertOrigin: URL?
+  /// The bad-certificate server behind one still starting (`https://localhost:<port>`): while `setStarting(ms:)` runs,
+  /// every handshake is refused (ERR_SSL_VERSION_OR_CIPHER_MISMATCH); after it, the certificate warning. Nil without it.
+  private(set) var startingOrigin: URL?
   private let session: URLSession
 
   init(baseURL: URL) {
@@ -49,6 +52,7 @@ final class E2EFixtures {
     comebackOrigin = cfg["comebackOrigin"].string.flatMap(URL.init(string:))
     invalidHostURL = cfg["invalidHostURL"].string.flatMap(URL.init(string:))
     badCertOrigin = cfg["badCertOrigin"].string.flatMap { $0.isEmpty ? nil : URL(string: $0 + "/") }
+    startingOrigin = cfg["startingOrigin"].string.flatMap { $0.isEmpty ? nil : URL(string: $0 + "/") }
     return true
   }
 
@@ -76,6 +80,12 @@ final class E2EFixtures {
   /// Starts or stops the comeback server; true when it is up now.
   @discardableResult
   func setComeback(up: Bool) async -> Bool { await get("/__comeback", ["state": up ? "up" : "down"])["up"].bool ?? false }
+  /// `startingOrigin` refuses every handshake for the next `ms` (0: none, from now), and its count of refused ones starts
+  /// over; true when it's refusing now.
+  @discardableResult
+  func setStarting(ms: Int) async -> Bool { await get("/__starting", ["ms": String(ms)])["refusing"].bool ?? false }
+  /// The handshakes `startingOrigin` refused since the last `setStarting`.
+  func startingRefused() async -> Int { await get("/__startingCount")["refused"].int ?? 0 }
   func healthy() async -> Bool {
     guard let (data, _) = try? await session.data(from: url("/__health")) else { return false }
     return String(data: data, encoding: .utf8) == "ok"
