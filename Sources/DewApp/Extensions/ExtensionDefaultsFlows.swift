@@ -5,7 +5,7 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
   // MARK: Choices
 
   /// Dew Keychain, the known password-manager extensions (installed or in the Web Store; Enpass only with its app here,
-  /// `listedOnlyWithApp`), the default when it's another
+  /// `listedOnlyWithApp`; the hidden list's only once installed, picked or the default), the default when it's another
   /// installed extension (one that asked to replace Dew Keychain, `PasswordDefaultAsk`), "No password manager".
   var passwordManagerChoices: [ExtensionDefaultChoice] {
     [ExtensionDefaultChoice(id: ExtensionDefaults.builtIn, title: "Dew Keychain", subtitle: "Dew default", icon: .symbol("key.icloud.fill"),
@@ -17,10 +17,10 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
       + [ExtensionDefaultChoice(id: ExtensionDefaults.off, title: "No password manager", icon: .symbol("viewfinder"))]
   }
 
-  /// The default password manager when it's an installed extension Dew's list doesn't name: its own icon and name.
+  /// The default password manager when it's an installed extension Dew's lists don't name: its own icon and name.
   private var otherPasswordManagerChoice: ExtensionDefaultChoice? {
     let id = currentPasswordManager
-    guard id != ExtensionDefaults.builtIn, id != ExtensionDefaults.off, !ExtensionDefaults.isPasswordManager(id),
+    guard id != ExtensionDefaults.builtIn, id != ExtensionDefaults.off, !ExtensionDefaults.isKnownPasswordManager(id),
           let info = model.info(id) else { return nil }
     let icon: IconSpec = iconFileURL(id).map { .image($0, fallback: "puzzlepiece.extension.fill") } ?? .symbol("puzzlepiece.extension.fill")
     return ExtensionDefaultChoice(id: id, title: info.name, icon: icon)
@@ -41,7 +41,8 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
   }
 
   /// The known extensions show their bundled logo and short name
-  /// ("Dashlane", not the store name "Dashlane — Password Manager" or the toolbar icon); others their own icon and name.
+  /// ("Dashlane", not the store name "Dashlane — Password Manager" or the toolbar icon); one with no logo (the hidden
+  /// list's) its own extension icon once installed, and its short name; others their own icon and name.
   private func choice(_ known: ExtensionDefaults.KnownExtension) -> ExtensionDefaultChoice {
     let icon: IconSpec = known.assetName.map(IconSpec.asset)
       ?? iconFileURL(known.id).map { .image($0, fallback: "puzzlepiece.extension.fill") }

@@ -145,8 +145,9 @@ final class UIPasswordDefaultAskSuites: E2ESuiteProvider {
       // Dew's hidden list (`ExtensionDefaults.hiddenPasswordManagers`): a store install of one is asked about as it
       // comes in, as the pickers' are, by Dew's short name. The mock engine's list stands in for the store's install (a
       // real one can't take NordPass's id): the store's name, Dew's prompt having said where it goes (`expectInstall`).
+      // Installed, it's in both pickers whatever the default is; not installed, in neither.
       s.test("a password manager on Dew's hidden list: asked as it installs, by its short name, and Settings names it so",
-             timeout: 60, requires: [.shellDriver, .captures]) { ctx in
+             timeout: 90, requires: [.shellDriver, .captures]) { ctx in
         let (_, w) = try await ctx.shell()
         let app = try ctx.unwrap(E2EDew.app, "app")
         let system = try ctx.unwrap(app.extensions, "extensions system")
@@ -155,6 +156,8 @@ final class UIPasswordDefaultAskSuites: E2ESuiteProvider {
         }
         let model = system.model
         let nordPass = "eiaeiblijfjekdanodkjadfinkhbfgcd"
+        let bitwarden = "nngceckbapebfimnlniiiahkandclblb"
+        let hidden = Set(ExtensionDefaults.hiddenPasswordManagers.map(\.id))
         try ctx.require(ExtensionDefaults.isKnownPasswordManager(nordPass) && !ExtensionDefaults.isPasswordManager(nordPass),
                         "NordPass is on the hidden list, not the pickers'")
         let savedDefault = model.settings.defaultPasswordManager
@@ -167,7 +170,7 @@ final class UIPasswordDefaultAskSuites: E2ESuiteProvider {
         ctx.onCleanup {
           system.env.modals.dismiss()
           if wasRemapped { shortcuts.setShortcuts(savedKeys, for: .openPasswordManager) } else { shortcuts.resetToDefault(.openPasswordManager) }
-          mock.installed.removeAll { $0.id == nordPass }
+          mock.installed.removeAll { $0.id == nordPass || $0.id == bitwarden }
           model.reloadInstalled()
           model.setDefaultPasswordManager(savedDefault)
           app.colorScheme = savedScheme
@@ -183,6 +186,10 @@ final class UIPasswordDefaultAskSuites: E2ESuiteProvider {
           ctx.expectEqual(ask()?.message, "\(pinned), and you will be able to open it quickly by hitting \(keys).", why)
         }
 
+        try await ctx.step("not installed: in neither picker") {
+          ctx.expect(hidden.isDisjoint(with: system.passwordManagerChoices.map(\.id)), "none of the hidden list offered",
+                     "\(system.passwordManagerChoices.map(\.title))")
+        }
         try await ctx.step("it installs from the store under its store name: asked at once, by Dew's short name") {
           app.colorScheme = .light
           model.expectInstall(nordPass, scope: .global)
@@ -227,6 +234,65 @@ final class UIPasswordDefaultAskSuites: E2ESuiteProvider {
           ctx.expectEqual(system.passwordManagerChoices.first { $0.id == nordPass }?.title, "NordPass", "Settings' picker")
           if let names = E2EDew.dewAgentNamesPasswordManager { ctx.expect(names(app, "NordPass"), "Dew Agent names it") }
           ctx.expect(system.passwordInstallAskedAt[nordPass] != nil, "its install's question counts as the ask (no card later)")
+        }
+        // The install's question asks only while Dew Keychain is the default; whatever the default, an installed one is
+        // in both pickers and picked there as the pickers' own are.
+        try await ctx.step("Bitwarden the default: NordPass is in the chooser and Settings' menu, and picked there it's the default") {
+          mock.installed.append(ExtensionInfo(id: bitwarden, name: "Bitwarden Password Manager", version: "1.0", description: "",
+                                              isEnabled: true, iconPNG: MockExtensionsController.icon(hue: 0.62), hasPopup: true,
+                                              optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: []))
+          mock.onChange?()
+          try await ctx.waitUntil("Bitwarden installed", timeout: 5) { model.info(bitwarden) != nil }
+          system.setDefaultPasswordManager(bitwarden)
+          try await ctx.waitUntil("Bitwarden the default", timeout: 5) { system.currentPasswordManager == bitwarden }
+          system.env.modals.dismiss()
+          // The shots first: on a build without the change they show what was missing, before the checks stop the step.
+          system.env.modals.present(.chooseDefaultPasswordManager(source: .app), keyboardShortcut: false)
+          await ctx.sleep(1)
+          // Typed "Nord", as a person narrows it: the row past the list's first screen, with its icon.
+          @MainActor func find<T: NSView>(_ view: NSView?, _ type: T.Type) -> [T] {
+            guard let view else { return [] }
+            return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { find($0, type) }
+          }
+          if let field = find(w.contentView, NavigableNSTextField.self).first {
+            field.stringValue = "Nord"
+            (field.delegate as? NSTextFieldDelegate)?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+            await ctx.sleep(0.6)
+          }
+          let chooserRows = find(w.contentView, ModalSearchList.Row.self).filter { !$0.isHiddenOrHasHiddenAncestor }
+          if E2EShots.enabled { ctx.capture(w, "hidden-password-manager-chooser-light") }
+          ctx.expect(chooserRows.contains { row in find(row, NSTextField.self).contains { $0.stringValue == "NordPass" } },
+                     "NordPass in the chooser")
+          system.env.modals.dismiss()
+          await ctx.sleep(0.4)
+          system.env.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: false)
+          await ctx.sleep(1.2)
+          let popup = try ctx.unwrap(NSApp.windows.lazy.compactMap {
+            UIPasswordAppCardSuites.popUp(in: $0.contentView, id: "preferences.picker.Password manager")
+          }.first, "Settings' picker")
+          let menu = try ctx.unwrap(popup.menu, "its menu")
+          await UIPasswordAppCardSuites.captureOpenMenu(ctx, popup, "hidden-password-manager-settings-menu")
+
+          let choices = system.passwordManagerChoices
+          ctx.expectEqual(choices.map(\.id).filter(hidden.contains), [nordPass], "the installed one, no other of the hidden list")
+          let row = choices.first { $0.id == nordPass }
+          ctx.expectEqual(row?.title, "NordPass", "by its short name")
+          if case .image(_, _) = row?.icon {} else { ctx.expect(false, "its own extension icon in the chooser", String(describing: row?.icon)) }
+          popup.menuNeedsUpdate(menu)
+          let index = popup.indexOfItem(withTitle: "NordPass")
+          try ctx.require(index >= 0, "NordPass in Settings' menu", "\(popup.itemTitles)")
+          // As a person picks: the menu filled as it opens, then the item.
+          popup.selectItem(at: index)
+          _ = popup.sendAction(popup.action, to: popup.target)
+          try await ctx.waitUntil("NordPass the default", timeout: 5) { system.currentPasswordManager == nordPass }
+          ctx.expect(model.scope(of: nordPass, in: system.currentWorkspaceID) == .global, "on everywhere")
+          ctx.expect(model.isPinned(nordPass, in: system.currentWorkspaceID), "pinned to the top bar")
+          ctx.expect(app.passwords?.isBuiltInDefault == false, "Dew Keychain no longer fills logins")
+          await ctx.sleep(0.6)
+          ctx.expectEqual(popup.titleOfSelectedItem, "NordPass", "the row shows it")
+          if E2EShots.enabled { ctx.capture(w, "hidden-password-manager-settings-picked-light") }
+          system.env.modals.dismiss()
+          await ctx.sleep(0.3)
         }
       }
     }]

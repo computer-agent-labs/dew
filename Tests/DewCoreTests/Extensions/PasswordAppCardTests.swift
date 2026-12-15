@@ -48,6 +48,22 @@ final class PasswordAppCardTests: XCTestCase {
                    "the ones on this Mac first, then the rest, each in list order")
   }
 
+  /// The hidden list's managers are offered once kept (installed, the default or a pick), whatever the default is, after
+  /// the pickers' own; one not installed isn't.
+  func testHiddenListManagerListedOnceInstalledWhateverTheDefault() {
+    let bitwarden = "nngceckbapebfimnlniiiahkandclblb"
+    let nordPass = "eiaeiblijfjekdanodkjadfinkhbfgcd"
+    let hidden = Set(ExtensionDefaults.hiddenPasswordManagers.map(\.id))
+    func listed(_ kept: Set<String>) -> [String] {
+      ExtensionDefaults.listedPasswordManagers(kept: { kept.contains($0) }, appFound: { $0.id == bitwarden }).map(\.id)
+    }
+    let ids = listed([bitwarden, nordPass])  // Bitwarden the default, NordPass installed
+    XCTAssertEqual(ids.filter(hidden.contains), [nordPass], "the installed one, and no other of the hidden list")
+    XCTAssertEqual(ids.first, bitwarden, "the one on this Mac still first")
+    XCTAssertEqual(ids.last, nordPass, "after the pickers' own")
+    XCTAssertTrue(hidden.isDisjoint(with: listed([bitwarden])), "none while none is installed")
+  }
+
   func testDismissedSurvivesASaveAndOlderFilesReadEmpty() throws {
     var settings = ExtensionSettings()
     settings.passwordAppCardDismissed = [PasswordAppCard.key(enpass, .connect)]

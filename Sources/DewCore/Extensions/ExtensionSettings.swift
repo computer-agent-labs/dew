@@ -158,9 +158,11 @@ public enum ExtensionDefaults {
 
   /// The known password managers the lists offer here: all but the `listedOnlyWithApp` ones whose app isn't on this
   /// Mac, unless `kept` (the default, a pick still installing, an extension already in), so a pick never vanishes from
-  /// its own list. The ones whose app is on this Mac come first (right under Dew Keychain), each part in list order.
+  /// its own list. The hidden list's (`hiddenPasswordManagers`) only when `kept`: one installed can be picked whatever the
+  /// default is, and the lists stay short for everyone else. The ones whose app is on this Mac come first (right under
+  /// Dew Keychain), each part in list order, the hidden list's after the pickers' own.
   public static func listedPasswordManagers(kept: (String) -> Bool, appFound: (KnownExtension) -> Bool) -> [KnownExtension] {
-    let found = passwordManagers.map { ($0, appFound($0)) }
+    let found = (passwordManagers + hiddenPasswordManagers.filter { kept($0.id) }).map { ($0, appFound($0)) }
     let listed = found.filter { known, here in !known.listedOnlyWithApp || here || kept(known.id) }
     return listed.filter(\.1).map(\.0) + listed.filter { !$0.1 }.map(\.0)
   }
@@ -183,12 +185,12 @@ public enum ExtensionDefaults {
                    listedOnlyWithApp: true),
   ]
 
-  /// More password managers Dew knows by id, kept out of the pickers (Setup's and Settings' list only `passwordManagers`):
+  /// More password managers Dew knows by id, kept out of the pickers until installed (Setup's, Settings' and the chooser's
+  /// lists offer one only once its extension is in, or it's the default or a pick: `listedPasswordManagers`):
   /// well-used Chrome Web Store managers that work on a Mac. Each is the vendor's own listing,
   /// a password manager first (not a security suite that also keeps passwords), with 20,000 users or more (the store's
   /// counts on 2026-12-04, beside each). Installing one asks at once whether to make it the default, as the pickers' do
-  /// (`ExtensionsSystem.handleNewlyInstalledDefaultCandidate`), by its short name (`catalogNames`); once it's the
-  /// default, Settings shows it as any other installed one (`otherPasswordManagerChoice`). Not here: Apple's iCloud
+  /// (`ExtensionsSystem.handleNewlyInstalledDefaultCandidate`), by its short name (`catalogNames`). Not here: Apple's iCloud
   /// Passwords, which doesn't work in Dew yet, and Enpass (100K), which is in `passwordManagers` and listed on a Mac with
   /// its app (`listedOnlyWithApp`).
   public static let hiddenPasswordManagers: [KnownExtension] = [

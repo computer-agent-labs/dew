@@ -62,7 +62,7 @@ final class ExtensionsModelTests: XCTestCase {
   }
 
   /// The hidden list: store ids Dew knows as password managers (asked about at install, by a short name, kept from agent
-  /// debugging) that the pickers don't list. Its own, with none of the pickers' or ad blockers' ids, and no iCloud Passwords.
+  /// debugging) that the pickers list only once installed. Its own, with none of the pickers' or ad blockers' ids, and no iCloud Passwords.
   func testHiddenPasswordManagersAreKnownByIdAndShortNameButNotPickersOwn() throws {
     let hidden = ExtensionDefaults.hiddenPasswordManagers
     let ids = hidden.map(\.id)
