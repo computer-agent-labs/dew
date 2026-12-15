@@ -117,7 +117,9 @@ final class BrowserWindows {
     }
     let app = AppState(services: services, workspace: workspace, windowID: id)
     add(app)
-    let controller = MainWindowController(app: app, frame: frame)
+    // Its overlay layers (toasts, modals, the command bar, Peek, Find the Raccoon) made when first wanted, as the launch's
+    // window's are: about 30 ms off a new window's first frame (`DEW_NEW_WINDOW_OVERLAYS=eager`: all at once, as before).
+    let controller = MainWindowController(app: app, frame: frame, deferOverlays: !Self.eagerOverlays)
     attach(controller, to: app)
     app.start()
     if makeKey {
@@ -171,6 +173,9 @@ final class BrowserWindows {
     if presentsSearch { services.commandSystem?.env.presentLazySearch(createLastTab: true) }
     return app
   }
+
+  /// `DEW_NEW_WINDOW_OVERLAYS=eager` (read once): a new window makes its overlay layers at once (A/B).
+  static let eagerOverlays = ProcessInfo.processInfo.environment["DEW_NEW_WINDOW_OVERLAYS"] == "eager"
 
   /// The window a new one takes its layout from: the active one, else the last one closed (every window closed, a
   /// mini-window's page coming back).

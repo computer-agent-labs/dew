@@ -421,6 +421,46 @@ extension UISuites {
       ctx.expect(!frames.isEmpty, "filmed")
     }
 
+    // A new window's once-per-process costs (`WindowOpenPrewarm`) are paid ahead, never at launch's expense: armed after
+    // the launch's first commit, it starts once the saved windows are back and the main thread is quiet, and runs its
+    // steps one at a time with a gap between them, then stops; an account switch or quit stops it where it is.
+    s.test("windows: the window-open prewarm waits for the launch to settle, then runs in small steps", timeout: 60,
+           requires: [.shellDriver]) { ctx in
+      guard WindowOpenPrewarm.isOn else { try ctx.skip("off: DEW_WINDOW_PREWARM=0") }
+      _ = try await ctx.shell()
+      let prewarm = WindowOpenPrewarm.shared
+      try await ctx.waitUntil("the prewarm finishes", timeout: 30) { prewarm.finished }
+      ctx.expect(LaunchAfterShow.launch != nil, "the launch's after-show steps ran first")
+      let settled = try ctx.unwrap(prewarm.settledAt, "the launch settled")
+      ctx.expect(settled >= (prewarm.armedAt ?? .infinity), "settled after it was armed")
+      let report = prewarm.report
+      ctx.log("prewarm steps: " + report.map { String(format: "%@ %.1f ms", $0.name, $0.ms) }.joined(separator: ", "))
+      ctx.expectEqual(report.map(\.name), ["lazySearchModel", "lazySearchViewsMade", "lazySearchViewsLaidOut", "lazySearchViewsFitted",
+                                              "lazySearchViewsDrawn"],
+                      "every step ran, in order")
+      ctx.expect(report.allSatisfy { $0.at >= settled }, "no step before the launch settled")
+      let gaps = zip(report, report.dropFirst()).map { $1.at - $0.at }
+      ctx.expect(gaps.allSatisfy { $0 >= WindowOpenPrewarm.gap - 0.005 }, "a gap between steps", "\(gaps)")
+
+      // Stopped as an account switch or quit stops it (`cancel`): no step after, nothing woken for it any more. At once,
+      // and once its first steps have run.
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let atOnce = WindowOpenPrewarm()
+      atOnce.arm(app.services)
+      atOnce.cancel()
+      await ctx.sleep(1.2)
+      ctx.expect(atOnce.finished && atOnce.report.isEmpty && !atOnce.isWaking, "canceled at once: no step, nothing woken",
+                 "\(atOnce.report.map(\.name)) waking \(atOnce.isWaking)")
+      let midway = WindowOpenPrewarm()
+      midway.arm(app.services)
+      try await ctx.waitUntil("its first steps", timeout: 20) { midway.report.count >= 2 }
+      midway.cancel()
+      let ran = midway.report.count
+      await ctx.sleep(1.2)
+      ctx.expect(midway.finished && midway.report.count == ran && !midway.isWaking, "canceled midway: no step after, nothing woken",
+                 "\(midway.report.map(\.name)) waking \(midway.isWaking)")
+    }
+
     // The fresh side New Page a closing window leaves behind went, and closed the split screen of
     // the window that became active.
     s.test("windows: closing a window with a fresh side New Page keeps the other window's split screen", timeout: 60,
