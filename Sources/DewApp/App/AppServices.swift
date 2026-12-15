@@ -506,8 +506,9 @@ final class AppServices {
     // Quick: always there, nothing in it pinned (a Mac on an earlier build may have sent one).
     let quick = actions.ensureQuick()
     if quick.settleQuick() { FolderLayout.normalize(quick) }
-    // Agents: always there, after Junk drawer, in a build with agents (`AppExtras`).
-    if AppExtras.isPresent { actions.ensureAgents() }
+    // Agents: always there, after Junk drawer, in a build with agents (`AppExtras`), its chats and folders saved under
+    // Dew Agent's earlier name renamed.
+    if AppExtras.isPresent { actions.ensureAgents(renamingFormerTitles: true) }
     // Agent runs the last quit cut off (or a crash): the private side carries on with them or asks.
     let interrupted = library.interruptedAtLoad
     library.interruptedAtLoad = []

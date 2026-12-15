@@ -2360,7 +2360,9 @@ public final class BrowserActions {
   /// Agent hub (fixed id, the Dew mark for its icon, the middle of Dew's own; never hidden): where agents' threads are.
   /// Personal always, never incognito, never archived or deleted.
   @discardableResult
-  public func ensureAgents() -> Workspace { library.ensureAgents() }
+  public func ensureAgents(renamingFormerTitles: Bool = false) -> Workspace {
+    library.ensureAgents(renamingFormerTitles: renamingFormerTitles)
+  }
 
   /// "Move this page out of Junk drawer first.": Lock in Junk drawer.
   public static let moveOutOfQuickFirst = "Move this page out of \(Workspace.quickTitle) first."

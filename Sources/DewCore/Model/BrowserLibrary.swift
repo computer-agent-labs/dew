@@ -299,8 +299,14 @@ public final class BrowserLibrary {
   /// The Agents workspace (the hub), made when it's missing (first launch, an import) and put back as Dew has it when it
   /// isn't, as Quick is (Dew's own, always there, never hidden, its name and icon Dew's).
   /// Recorded.
+  ///
+  /// `renamingFormerTitles`: Dew Agent's chats and folders still under its earlier name take the name now
+  /// (`renameFormerOwnAgentTitles`), which reads every Dew Agent thread. Only what an earlier build saved has that name
+  /// (the hub isn't synced, and a synced thread's chat takes its title as this build writes it), so a launch
+  /// (`AppServices.start`) and each sync's apply (`finishLiveSync`) ask for it; opening a chat or a page in the hub
+  /// doesn't, so that costs nothing that grows with its chats.
   @discardableResult
-  public func ensureAgents() -> Workspace {
+  public func ensureAgents(renamingFormerTitles: Bool = false) -> Workspace {
     let ws = workspaces.first(where: \.isAgents) ?? archivedWorkspaces.first(where: \.isAgents) ?? Workspace(id: Workspace.agentsWorkspaceId)
     if ws.title != Workspace.agentsTitle { ws.title = Workspace.agentsTitle }
     if ws.icon != Workspace.agentsIcon { ws.icon = Workspace.agentsIcon }
@@ -312,7 +318,7 @@ public final class BrowserLibrary {
     if ws.archivedTimestamp != nil { ws.archivedTimestamp = nil }
     removeFromArchivedWorkspaces(ws)
     if !workspaces.contains(ws) { addToWorkspaces(ws) }
-    renameFormerOwnAgentTitles(in: ws)
+    if renamingFormerTitles { renameFormerOwnAgentTitles(in: ws) }
     syncWorkspaceOrder()
     return ws
   }

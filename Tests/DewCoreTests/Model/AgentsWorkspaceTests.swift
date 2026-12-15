@@ -152,7 +152,10 @@ final class AgentsWorkspaceTests: XCTestCase {
     unaskedTab.title = earlier
     renamedTab.title = "My list"
 
-    actions.ensureAgents()
+    // Opening a chat doesn't read every thread for the earlier name: a launch and a sync's apply do.
+    _ = actions.openAgentThread(thread(.idle))
+    XCTAssertEqual(askedTab.title, "\(earlier) · Fix the login page", "left to the launch and the sync")
+    actions.ensureAgents(renamingFormerTitles: true)
     XCTAssertEqual(askedTab.title, "Dew Agent · Fix the login page", "its words as they were (an older Mac's rename, synced)")
     XCTAssertEqual(unaskedTab.title, "Dew Agent")
     XCTAssertEqual(renamedTab.title, "My list", "the person's own name stays")
@@ -161,6 +164,16 @@ final class AgentsWorkspaceTests: XCTestCase {
     XCTAssertEqual(old.agentName, "Dew Agent", "a thread saved, or synced from an older Mac, with the old name")
     let outside = AgentThread(kind: .outside, agentName: earlier, sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .panel)
     XCTAssertEqual(outside.agentName, earlier)
+
+    // Another Mac's thread whose record has the earlier name: its chat comes in under Dew Agent's, with no rename.
+    var applier = LiveSyncApplier(sources: LiveSyncSources(library: library))
+    applier.openAgentThread = { [actions] in _ = actions?.openAgentThread($0) }
+    let synced = UUID()
+    _ = applier.apply(LiveApplyPlan(upserts: [LiveRecordKey(LiveSyncRecords.agentThread, synced.uuidString): [
+      "kind": .string("dewAgent"), "agentName": .string(earlier), "title": .string("Book a table"),
+      "created": .number(1_800_000_000), "executionMac": .string("another-mac"),
+    ]]))
+    XCTAssertEqual(library.agentThread(synced)?.tabID.flatMap(library.tab(withID:))?.title, "Dew Agent · Book a table")
   }
 
   // MARK: On this Mac only
