@@ -374,6 +374,34 @@ class SelectorTests(unittest.TestCase):
         self.write(".github/CODEOWNERS", "/LICENSE @someone\n")
         self.assertEqual(self.run_selector()[:2], ("SOME", set()))
 
+    def test_the_selector_alone_runs_nothing_and_with_any_other_file_everything(self):
+        # Its Python tests cover the selector; any other file in the change is judged by the changed selector.
+        for name, paths, other in (
+                ("the script", ["scripts/unit-tests-for-change.py"], None),
+                ("its tests and its private paths", ["scripts/tests/test_unit_tests_for_change.py",
+                                                     "Private/scripts/unit_test_paths.py"], None),
+                ("and a doc", ["scripts/unit-tests-for-change.py", "docs/testing.md"], "docs/testing.md"),
+                ("and a file only a reader reads", ["Private/scripts/unit_test_paths.py", "docs/analytics.md"],
+                 "docs/analytics.md"),
+                ("and an app file", ["scripts/unit-tests-for-change.py", "Sources/DewApp/Sidebar/Sidebar.swift"],
+                 "Sources/DewApp/Sidebar/Sidebar.swift"),
+                ("and a comment in a test file", ["scripts/unit-tests-for-change.py",
+                                                  "Tests/DewCoreTests/Search/QueryRankerTests.swift"],
+                 "Tests/DewCoreTests/Search/QueryRankerTests.swift")):
+            with self.subTest(name):
+                for path in paths:
+                    old = Path(path).read_text() if Path(path).exists() else ""
+                    self.write(path, ("// More.\n" + old) if path.endswith(".swift") else old + "# more\n")
+                head = self.commit(name)
+                verdict, classes, reasons, why = selector.select(self.base, head)
+                if other:
+                    self.assertEqual(verdict, "ALL")
+                    self.assertIn(f": the selector changed, and it judges this change's other files ({other})", why[0])
+                else:
+                    self.assertEqual((verdict, classes), ("SOME", set()))
+                    self.assertEqual({r[4] for r in reasons}, {"the selector itself: its Python tests cover it"})
+                self.base = head
+
     def test_an_unknown_path_runs_everything(self):
         self.write("Somewhere/new.txt", "?\n")
         verdict, _, why = self.run_selector()

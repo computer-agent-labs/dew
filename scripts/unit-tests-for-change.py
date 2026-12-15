@@ -70,7 +70,10 @@ It runs everything (ALL) when it can't tell:
   class, a base test class others subclass (ShellTestCase), a file that extends a type for other tests, any file in a
   test target that isn't code (Tests/DewCoreTests/*/Fixtures/…), and the Tests/Fixtures folders unit tests read;
 - a test that reads repository files and isn't in READERS (for every change but a test file's);
-- the build: this script, lint, Makefile, project.yml, Config/, xcconfigs, test plans, the build scripts;
+- the build: lint, Makefile, project.yml, Config/, xcconfigs, test plans, the build scripts;
+- this script (or its tests, or Private/scripts/unit_test_paths.py) with any other file in the same change: the
+  changed selector is what judges that file. Alone it runs no unit test ("the selector itself"): its Python tests in
+  scripts/tests cover it;
 - shared code: any DewCore file whose top-level names HUB_USERS or more other DewCore files use (judged file by file,
   whatever its folder), or that extends a type declared in one; SHARED_DEWCORE (Extras/, and the asset catalog,
   reached by names built at run time); Sources/DewShared, DewCore.swift, DewCore's top level; a DewCore resource no
@@ -128,7 +131,12 @@ HUB_USERS = 20
 # What changes the build or how the tests run.
 BUILD_FILES = (
     "project.yml", "Makefile",
-    "scripts/embed-cef.sh", "scripts/bootstrap-cef.sh", "scripts/dev-name.sh", "scripts/unit-tests-for-change.py",
+    "scripts/embed-cef.sh", "scripts/bootstrap-cef.sh", "scripts/dev-name.sh",
+)
+# The selector itself: no unit test runs it, its Python tests (scripts/tests) do, so alone it runs no unit test. With
+# any other file in the same change it runs everything: the changed selector is what judges that file.
+SELECTOR_FILES = (
+    "scripts/unit-tests-for-change.py", "scripts/tests/test_unit_tests_for_change.py",
     "Private/scripts/unit_test_paths.py",
 )
 BUILD_PREFIXES = ("Config/", "Dew.xcodeproj/", "scripts/lint")
@@ -589,6 +597,9 @@ def decide(repo, status, path, seen=frozenset(), own=True):
     if local.startswith(UNIT_TEST_FIXTURES):
         return "ALL", set(), "test support (a fixture unit tests read)"
 
+    if path in SELECTOR_FILES:
+        return "SOME", readers, "the selector itself: its Python tests cover it"
+
     if (path in BUILD_FILES or local in BUILD_FILES or local.startswith(BUILD_PREFIXES)
             or path.endswith(BUILD_SUFFIXES)):
         return "ALL", set(), "build or test setup"
@@ -743,6 +754,11 @@ def select(base, head=None):
         if verdict == "ALL":
             all_reasons.append(f"{path}: {why}")
         classes |= got
+    selector = sorted(p for _, p in changes if p in SELECTOR_FILES)
+    others = [p for _, p in changes if p not in SELECTOR_FILES]
+    if selector and others:
+        all_reasons.append(f"{selector[0]}: the selector changed, and it judges this change's other files "
+                           f"({others[0]})")
     unknown = sorted(classes - known)
     if unknown:
         all_reasons.append(f"no test declares {', '.join(unknown[:5])}")
