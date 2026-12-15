@@ -154,6 +154,7 @@ final class TabListContainerView: NSView {
     /// Stationary "Main" title above `stickyDropClip` so the drop box glides cleanly out from underneath "Main".
     fileprivate let stickyTitle = RowHost()
     fileprivate let pagesFade = CAGradientLayer()
+    fileprivate var topFade: CGFloat = 0
     fileprivate let stickyRowFade = CAGradientLayer()
     fileprivate var labelCollapseWork: DispatchWorkItem?
     /// Vertical push-down currently applied to `scroll` while `stickyDropClip` is expanded so scrolled pages glide down
@@ -366,8 +367,7 @@ final class TabListContainerView: NSView {
       // Scrolled pages glide down/up in the exact same CATransaction.
       part.scrollShift = newShift
       part.scroll.frame = NSRect(x: 0, y: frame.minY + newShift, width: frame.width, height: scrollHeight)
-      let topMask = max(0, max(0, new.top + new.height) - newShift)
-      Self.fade(part.scroll, with: part.pagesFade, below: topMask, above: max(0, scrollHeight - newShift), clearTail: newShift > 0.5)
+      updatePagesFade(in: part)
       if let scrollLayer = part.scroll.layer {
         // Less what putting the list back within its range moved the pages already (scrolled into the room under its end).
         Self.pinDropGlide(scrollLayer, from: oldShift - newShift - part.pushClamp, key: "dew.lockDrop.scroll")
@@ -546,18 +546,15 @@ final class TabListContainerView: NSView {
       part.stickyLabel.layer?.removeAnimation(forKey: "dew.lockDrop.label")
       part.stickyDrop.layer?.removeAnimation(forKey: "dew.lockDrop.slide")
     }
-    let scrollHeight: CGFloat
     if let sticky = part.sticky, !part.scroll.isHidden {
-      scrollHeight = max(0, sticky.top)
-      part.scroll.frame = NSRect(x: 0, y: frame.minY + shift, width: frame.width, height: scrollHeight)
+      part.scroll.frame = NSRect(x: 0, y: frame.minY + shift, width: frame.width, height: max(0, sticky.top))
       part.stickyRow.frame = NSRect(x: Self.bleed, y: frame.minY + sticky.top, width: w, height: sticky.height)
       part.stickyRow.isHidden = false
       // Partly below the part's bottom edge (a part shorter than the row): it fades out there like a page.
       Self.fade(part.stickyRow, with: part.stickyRowFade,
                 above: sticky.top + sticky.height > frame.height + 0.5 ? frame.height - sticky.top : nil)
     } else {
-      scrollHeight = frame.height
-      part.scroll.frame = NSRect(x: 0, y: frame.minY + shift, width: frame.width, height: scrollHeight)
+      part.scroll.frame = NSRect(x: 0, y: frame.minY + shift, width: frame.width, height: frame.height)
       part.stickyRow.isHidden = true
     }
     // The stuck label over the scroll view's top: stationary title ("Main"), clipped drop box, and anchored unit.
@@ -585,18 +582,32 @@ final class TabListContainerView: NSView {
       part.stickyDropClip.isHidden = true
       part.stickyLabel.isHidden = true
     }
-    let topMask = part.stickyLabel.isHidden ? 0 : max(0, labelBottom(in: part) - shift)
-    Self.fade(part.scroll, with: part.pagesFade, below: topMask, above: max(0, scrollHeight - shift), clearTail: shift > 0.5)
+    updatePagesFade(in: part)
   }
 
-  /// Masks `view` so its content fades to 10 % over the 5 pt above `edge` (from the view's top), and, with `top`, is
-  /// hidden above `top` and fades in from 10 % over the 5 pt under it; or removes the mask. The gradient runs from the
+  /// Pages scroll directly under the workspace title until a label sticks. Their fade grows over the first
+  /// 5 pt of scroll, even when neither the label nor the pinned New Page row changes.
+  fileprivate func updatePagesFade(in part: Part, scrolling: Bool = false) {
+    let shift = part.scrollShift
+    let top = max(0, labelBottom(in: part) - shift)
+    let length = top > 0 ? 5 : min(5, max(0, part.scroll.contentView.bounds.minY))
+    guard !scrolling || length != part.topFade else { return }
+    part.topFade = length
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    Self.fade(part.scroll, with: part.pagesFade, below: top, topFade: length,
+              above: max(0, part.scroll.bounds.height - shift), clearTail: shift > 0.5)
+    CATransaction.commit()
+  }
+
+  /// Masks `view` so its content fades to 10 % over the 5 pt above `edge` (from the view's top), and is hidden above
+  /// `top`, fading in from 10 % over `topFade` points under it; or removes the mask. The gradient runs from the
   /// top edge: y = 1 in the layer's unit space, unless the layer is drawn flipped (the scroll view's is). Which way it
   /// runs is read from the view tree (`Shadow.runsDown`), not `contentsAreFlipped()`, which is only right once AppKit has
   /// flipped the view's layer in its window: a mask made before that ran upside down until the stuck label changed, the
   /// pages showing under the stuck line and New Page and the list's last rows hidden.
-  private static func fade(_ view: NSView, with gradient: CAGradientLayer, below top: CGFloat = 0, above edge: CGFloat?,
-                           clearTail: Bool = false) {
+  private static func fade(_ view: NSView, with gradient: CAGradientLayer, below top: CGFloat = 0,
+                           topFade: CGFloat = 0, above edge: CGFloat?, clearTail: Bool = false) {
     guard let layer = view.layer else { return }
     guard let edge, view.bounds.height > 0 else {
       if layer.mask != nil { layer.mask = nil }
@@ -610,8 +621,9 @@ final class TabListContainerView: NSView {
     let clear = NSColor.clear.cgColor, faded = NSColor.black.withAlphaComponent(0.1).cgColor, opaque = NSColor.black.cgColor
     // Stops from the top, in points.
     var stops: [(CGFloat, CGColor)] = []
-    if top > 0 {
-      stops += [(0, clear), (top, clear), (top, faded), (min(top + 5, max(top, edge - 5)), opaque)]
+    if topFade > 0 {
+      if top > 0 { stops += [(0, clear), (top, clear)] }
+      stops += [(top, faded), (min(top + topFade, max(top, edge - 5)), opaque)]
     } else {
       stops += [(0, opaque)]
     }
@@ -3036,6 +3048,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   @objc private func listScrolled(_ note: Notification) {
     // A scroll step that crosses no edge where the pinned row or a stuck label would change keeps them as they are.
     if SidebarDragFixes.stuckLabelsEveryStep || !stickyHolds() { updateStickyRow() } else { SidebarCellCounters.stickySkips += 1 }
+    if let container, let clip = note.object as? NSClipView {
+      container.updatePagesFade(in: clip === container.scroll.contentView ? container.main : container.side, scrolling: true)
+    }
     scheduleHoverReconcile()
     app.dragController.listScrolledUnderDrag()
   }

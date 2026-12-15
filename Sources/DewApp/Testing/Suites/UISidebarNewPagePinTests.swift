@@ -120,6 +120,19 @@ extension UISuites {
       ctx.expectEqual(list.rows.firstIndex { $0.debugID == "create.main" }, 37, "then the New Page button")
       await d.e2eSelectTab(id: t.order[0])
       try await ctx.waitUntil("the New Page button on the bottom edge", timeout: 3) { container.sticky?.section == .main }
+      // Before the line reaches the top, the pages scroll directly under the workspace title.
+      let scroll = container.scroll
+      @MainActor func checkTop(_ offset: CGFloat) {
+        let clip = scroll.contentView
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: offset))
+        scroll.reflectScrolledClipView(clip)
+        ctx.expect(container.main.label == nil && abs(clip.bounds.minY - offset) < 0.5, "scrolled to \(offset) with no stuck header")
+        let mask = scroll.layer?.mask as? CAGradientLayer
+        let alpha = (mask?.colors as? [CGColor])?.first?.alpha ?? 1
+        ctx.expect(offset > 0 ? alpha < 1 : alpha == 1, "the top edge fades only while scrolled", "offset \(offset), alpha \(alpha)")
+      }
+      checkTop(12)
+      checkTop(0)
       let frame = w.frame
       defer { w.setFrame(frame, display: true) }
       @MainActor func onBottomEdge() -> Bool {
