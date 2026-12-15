@@ -462,6 +462,57 @@ extension UISuites {
                  "\(midway.report.map(\.name)) waking \(midway.isWaking)")
     }
 
+    // ⇧⌘N's window is ordered in with its New Page's search at rest (the page's own card), so building the live bar doesn't
+    // hold its first frame back; the live bar takes over after that frame's commit. Keys typed in between wait for its
+    // field and reach it in order: ⇧⌘N and the keys go back to back, before the app's run loop can commit anything.
+    s.test("windows: keys typed right after ⇧⌘N reach the new private window's search, in order; its first frame shows the search at rest",
+           timeout: 60, requires: [.shellDriver, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let env = try ctx.unwrap(first.commandSystem, "command system").env
+      let mapping = env.shortcuts.mappingMode
+      env.setMappingMode(.classic)
+      ctx.onCleanup { env.setMappingMode(mapping) }
+      let workspaces = Set(first.library.workspaces.map(\.id))
+      ctx.onLateCleanup {
+        for made in first.library.workspaces where made.isPrivate && !workspaces.contains(made.id) {
+          await d.e2eDeleteWorkspace(id: made.id.uuidString)
+        }
+      }
+      ctx.onCleanup {
+        env.modals.dismiss()
+        for other in windows.open where other !== first && !other.isClosed { other.window?.close() }
+      }
+      try await ctx.env.ensureForeground(w)
+      // At the first commit with the new window on screen: its search at rest or live.
+      let typed = "dew 42 ok"
+      let firstFrame = NewWindowSearchFirstFrame(windows: windows, first: first)
+      firstFrame.typed = typed
+      firstFrame.start()
+      ctx.onCleanup { firstFrame.stop() }
+      E2EInput.pressNow(WindowInput.Key.character("n")!, modifiers: [.command, .shift], in: w)
+      let priv = try ctx.unwrap(windows.open.first { $0 !== first && !$0.isClosed && $0.currentWorkspace?.isPrivate == true },
+                                "the private window, at once")
+      let privWindow = try ctx.unwrap(priv.window, "its window")
+      for c in typed { if let key = WindowInput.Key.character(c) { E2EInput.pressNow(key, in: privWindow) } }
+      try await ctx.waitUntil("the typed keys in its search field", timeout: 5) {
+        CommandBarFieldRegistry.field?.window === privWindow && CommandBarFieldRegistry.field?.stringValue == typed
+      }
+      ctx.expectEqual(CommandBarFieldRegistry.field?.stringValue, typed, "every key, in order")
+      firstFrame.stop()
+      ctx.log("first frame: \(firstFrame.state ?? "not seen")")
+      ctx.expectEqual(firstFrame.state, "at rest", "the new window's first frame shows its search at rest")
+      // The live search is built right after that first frame, and the held keys come back to it as soon as it's in,
+      // not at the next event that happens to wake the app. The field then takes them at its own pace (each one
+      // updates the results).
+      let live = try ctx.unwrap(firstFrame.msToLive, "when the search went live")
+      let delivered = try ctx.unwrap(firstFrame.msLiveToKeyDelivered, "when the first held key came back")
+      ctx.log(String(format: "search live %.1f ms after the first frame; then: first held key back %.1f ms, first key in its field %.1f ms, all of them %.1f ms",
+                     live, delivered, firstFrame.msLiveToTextChange ?? -1, firstFrame.msLiveToTyped ?? -1))
+      ctx.expect(delivered <= 50, "the held keys come back within a few frames of the search going live (\(Int(delivered)) ms)")
+    }
+
     // The fresh side New Page a closing window leaves behind went, and closed the split screen of
     // the window that became active.
     s.test("windows: closing a window with a fresh side New Page keeps the other window's split screen", timeout: 60,
@@ -1118,5 +1169,103 @@ final class PrivateWindowFirstFrames {
       total += 0.299 * Double(pixels[i]) + 0.587 * Double(pixels[i + 1]) + 0.114 * Double(pixels[i + 2])
     }
     return total / Double(side * side)
+  }
+}
+
+/// The new window's New Page search at its first commit on screen (beforeWaiting or a run loop's exit, after Core
+/// Animation's 2,000,000 and before the live bar's attach at 2,000,002): "at rest" (the page's own card, no live bar
+/// yet) or "live". With `typed` set, also when the live search is in (right after the attach, at 2,000,003), and when
+/// its field takes the first held key and holds all of `typed` (its text-change notices).
+@MainActor
+final class NewWindowSearchFirstFrame {
+  private let windows: BrowserWindows
+  private weak var first: AppState?
+  private var observers: [CFRunLoopObserver] = []
+  private weak var shown: AppState?
+  private(set) var state: String?
+  var typed: String?
+  private var firstFrameAt: CFTimeInterval?
+  private var liveAt: CFTimeInterval?
+  private var typedAt: CFTimeInterval?
+  private var keyDeliveredAt: CFTimeInterval?
+  private var keyMonitor: Any?
+  private var textChangedAt: CFTimeInterval?
+  private var textChanges: NSObjectProtocol?
+  /// From the search going live to the first key event reaching the app after it (the held keys, sent again).
+  var msLiveToKeyDelivered: Double? { Self.ms(liveAt, keyDeliveredAt) }
+  /// From the search going live to its field's first text change (the first held key typed into it).
+  var msLiveToTextChange: Double? { Self.ms(liveAt, textChangedAt) }
+  /// From the first frame to the end of the pass that made the search live (its build and layout).
+  var msToLive: Double? { Self.ms(firstFrameAt, liveAt) }
+  /// From the search going live to its field holding all of `typed`.
+  var msLiveToTyped: Double? { Self.ms(liveAt, typedAt) }
+  private static func ms(_ from: CFTimeInterval?, _ to: CFTimeInterval?) -> Double? {
+    guard let from, let to else { return nil }
+    return (to - from) * 1000
+  }
+
+  init(windows: BrowserWindows, first: AppState) {
+    self.windows = windows
+    self.first = first
+  }
+
+  func start() {
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let sampler = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_001) { [weak self] _, _ in
+      MainActor.assumeIsolated { self?.sample() }
+    }
+    let afterAttach = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_003) { [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self, self.liveAt == nil, let shown = self.shown, !shown.newPageSearchWaitsForFirstCommit else { return }
+        self.liveAt = CACurrentMediaTime()
+      }
+    }
+    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      nonisolated(unsafe) let event = event
+      MainActor.assumeIsolated {
+        guard let self, self.liveAt != nil, self.keyDeliveredAt == nil, event.window === self.shown?.window else { return }
+        self.keyDeliveredAt = CACurrentMediaTime()
+      }
+      return event
+    }
+    textChanges = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: nil, queue: nil) {
+      [weak self] note in
+      let changed = (note.object as AnyObject?).map(ObjectIdentifier.init)
+      MainActor.assumeIsolated {
+        guard let self, let field = CommandBarFieldRegistry.field, changed == ObjectIdentifier(field),
+              field.window === self.shown?.window else { return }
+        let now = CACurrentMediaTime()
+        if self.textChangedAt == nil { self.textChangedAt = now }
+        if self.typedAt == nil, let typed = self.typed, field.stringValue == typed { self.typedAt = now }
+      }
+    }
+    for observer in [sampler, afterAttach] {
+      if let observer { CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes); observers.append(observer) }
+    }
+  }
+
+  func stop() {
+    for observer in observers { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+    observers = []
+    if let textChanges { NotificationCenter.default.removeObserver(textChanges) }
+    textChanges = nil
+    if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+    keyMonitor = nil
+  }
+
+  private func sample() {
+    if state != nil { return }
+    guard let app = windows.open.first(where: { $0 !== first && !$0.isClosed }), let window = app.window,
+          window.isVisible, let content = window.contentView else { return }
+    var host: NewPageSearchHost?
+    func walk(_ view: NSView) {
+      if let found = view as? NewPageSearchHost, !found.isHiddenOrHasHiddenAncestor { host = found }
+      view.subviews.forEach(walk)
+    }
+    walk(content)
+    guard let host else { return }
+    state = host.search == nil ? "at rest" : "live"
+    firstFrameAt = CACurrentMediaTime()
+    shown = app
   }
 }
