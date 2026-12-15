@@ -2,16 +2,17 @@ import Foundation
 import Observation
 
 /// The setup after sign-in, in the sign-in's card. Essentials come before the look and other optional choices: bring
-/// your things over from another browser, pick your apps (only when the import brought none), passwords, the agents page,
-/// then the look, Dew's icon in the Dock (`appIcon`), Browse in peace (`browsing`, the add-ons page), Sync (`sync`: what
-/// syncs, how, and its switch), the default browser, then the welcome card. Sign-in itself is the card's first state,
-/// before these. `basics` (the old search page) and `ai` (the old AI page, now part of the agents page) keep their raw
-/// values and are never on the path, so a setup saved on one resumes where it went. Leaving Sync with AI or Sync on and
+/// your things over from another browser, pick your apps (only when the import brought none), passwords, AI (`ai`: on or
+/// off, and the AI Ask Dew starts with), Dew Agent's plans (`plan`, only when Dew Agent is that AI), the agents page
+/// (the Dew skill for the agents on this Mac), then the look, Dew's icon in the Dock (`appIcon`), Browse in peace
+/// (`browsing`, the add-ons page), Sync (`sync`: what syncs, how, and its switch), the default browser, then the welcome
+/// card. Sign-in itself is the card's first state, before these. `basics` (the old search page) keeps its raw value and
+/// is never on the path, so a setup saved on it resumes where it went. Leaving Sync with AI or Sync on and
 /// no account asks for one (`OnboardingSystem.asksForAccount`). `joinSync`: the short setup's wait for an encrypted
 /// account's key (`OnboardingModel.waitsForKey`), never on the whole setup's path.
 public enum OnboardingPage: String, CaseIterable, Sendable {
-  case importData = "import", apps, passwords, ai, agents, look, appIcon, basics, browsing, sync, defaultBrowser, joinSync,
-       welcome
+  case importData = "import", apps, passwords, ai, plan, agents, look, appIcon, basics, browsing, sync, defaultBrowser,
+       joinSync, welcome
 }
 
 /// Where the import page is: picking a browser, picking its profiles (when it has two or more), what comes over,
@@ -52,15 +53,15 @@ public final class OnboardingModel {
 
   public init() {}
 
-  /// Pages this build has nothing for: the agents page without Dew Agent, Sync without Dew's server. They're never
-  /// on the path. Read each time (the server is known once the backend is installed at launch).
+  /// Pages this build has nothing for: the AI pages without Dew Agent, the plans unless Dew Agent is picked, Sync
+  /// without Dew's server. They're never on the path. Read each time (the server is known once the backend is installed at launch).
   @ObservationIgnored public var leftOut: () -> Set<OnboardingPage> = { [] }
 
   /// The pages on the path taken, in order.
   public var path: [OnboardingPage] {
     if isShort { return waitsForKey ? [.defaultBrowser, .joinSync, .welcome] : [.defaultBrowser, .welcome] }
     let leftOut = leftOut()
-    let never: Set<OnboardingPage> = [.basics, .ai, .joinSync]
+    let never: Set<OnboardingPage> = [.basics, .joinSync]
     return OnboardingPage.allCases.filter { !never.contains($0) && ($0 != .apps || showsApps) && !leftOut.contains($0) }
   }
 

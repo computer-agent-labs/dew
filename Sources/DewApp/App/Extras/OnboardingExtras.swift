@@ -19,16 +19,18 @@ protocol OnboardingExtras: AnyObject {
   func openSetUpPanel(_ app: AppState)
 }
 
-/// Setup's agents page (`OnboardingExtras.agentsStep`).
+/// Setup's AI pages: AI, Dew Agent's plans and the agents page (`OnboardingExtras.agentsStep`).
 @MainActor
 protocol SetupAgentsStep: AnyObject {
+  /// Pages it has nothing for now (the plans unless Dew Agent is on and picked): read each time the path is.
+  var leavesOut: Set<OnboardingPage> { get }
   /// Looks for the agents on this Mac, as the page shows. Safe to call again: it looks once.
   func load() async
-  /// The page's choices take effect as setup leaves it: false keeps it there (what failed shows on it).
-  func apply() async -> Bool
-  /// The chevron left the page: a connect still under way stops.
+  /// `page`'s choices take effect as setup leaves it: false keeps it there (what failed shows on it).
+  func apply(_ page: OnboardingPage) async -> Bool
+  /// The chevron left the agents page: a connect still under way stops.
   func wentBack()
-  /// The page's column.
+  /// The column of the page setup is on.
   func column(app: AppState, system: OnboardingSystem) -> NSView
   /// What the right side shows on `page` in place of the app, or nil for the app.
   func picture(on page: OnboardingPage) -> SetupPicture?

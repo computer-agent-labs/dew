@@ -188,9 +188,10 @@ final class OnboardingSystem {
     }
     model.canLeave = { [weak self] page in await self?.canLeave(page) ?? true }
     model.onComplete = { [weak self] in self?.finish() }
-    // A build without Dew Agent has no agents page; one without Dew's server has no Sync.
-    model.leftOut = { [weak commands] in
-      var out: Set<OnboardingPage> = AppExtras.onboarding == nil ? [.agents] : []
+    // A build without Dew Agent has no AI pages (and its plans only while it's picked); one without Dew's server has
+    // no Sync.
+    model.leftOut = { [weak self, weak commands] in
+      var out: Set<OnboardingPage> = AppExtras.onboarding == nil ? [.ai, .plan, .agents] : self?.agents?.leavesOut ?? []
       if commands?.env.backend == nil { out.insert(.sync) }
       return out
     }
@@ -242,7 +243,7 @@ final class OnboardingSystem {
   private func canLeave(_ page: OnboardingPage) async -> Bool {
     switch page {
     case .apps: applyPickedApps()
-    case .agents: return await agents?.apply() ?? true
+    case .ai, .plan, .agents: return await agents?.apply(page) ?? true
     case .browsing: installDewAdBlocker()
     case .sync:
       if askForAccount() { return false }
@@ -289,8 +290,8 @@ final class OnboardingSystem {
     keptImportBroughtSpaces = state.importBroughtSpaces
     keptImportBroughtAdBlocker = state.importBroughtAdBlocker
     updatePath()
-    // Pages a saved setup may name that this setup folds into others.
-    model.go(to: page == .basics ? .browsing : page == .ai ? .agents : page)
+    // A page a saved setup may name that this setup folds into another.
+    model.go(to: page == .basics ? .browsing : page)
     setUpWithDew = state.setUpWithDew ?? true
     syncChoice = state.syncOn
   }
@@ -350,7 +351,7 @@ final class OnboardingSystem {
     case .importData:
       prepareImportIfNeeded()
     case .apps: adoptAppsAlreadyAdded()
-    case .passwords, .agents: Task { await agents?.load() }
+    case .passwords, .ai, .plan, .agents: Task { await agents?.load() }
     case .defaultBrowser: refreshDefaultBrowser()
     case .joinSync:
       // The step stands for the page that lets this Mac in: that page doesn't open by itself after setup too.

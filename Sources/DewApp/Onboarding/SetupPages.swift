@@ -64,7 +64,7 @@ extension OnboardingSystem {
     case .appIcon:
       // The Dock under the window, the icon picked in it.
       spec.overlay = .dock(icon: appIcon.rawValue)
-    case .look, .basics, .ai, .passwords, .agents, .sync, .defaultBrowser, .joinSync, .welcome:
+    case .look, .basics, .ai, .plan, .passwords, .agents, .sync, .defaultBrowser, .joinSync, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = previewMagicTint.opacity(0.15) }
@@ -283,8 +283,8 @@ final class SetupView: NSView {
     case .basics: return SearchColumn(app: app, system: system)
     case .sync: return SyncColumn(app: app, system: system)
     case .passwords: return PasswordsColumn(app: app, system: system)
-    // A build without it has no such page (`OnboardingModel.path`); AI's page is part of it now, never on the path.
-    case .ai, .agents: return system.agents?.column(app: app, system: system) ?? NSView()
+    // A build without Dew Agent has no such pages (`OnboardingModel.path`).
+    case .ai, .plan, .agents: return system.agents?.column(app: app, system: system) ?? NSView()
     case .browsing: return BrowsingColumn(app: app, system: system)
     case .defaultBrowser:
       // See what’s shared: What Dew shares in the column (`UsageStatsColumn`).
@@ -307,7 +307,7 @@ final class SetupView: NSView {
     case .welcome: return .welcome
     // The wait for the key: two Macs syncing, as Sync's step shows them on.
     case .sync, .joinSync: return .sync
-    case .passwords, .agents:
+    case .passwords, .ai, .plan, .agents:
       if let picture = system.agents?.picture(on: page) { return .picture(picture) }
       return .app
     default: return .app

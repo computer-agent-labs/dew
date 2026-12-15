@@ -86,10 +86,11 @@ extension DewAccountSuites {
   }
 
   /// The setup's dots in this build: every page (Pick your apps only when `apps`) less those it leaves out
-  /// (`OnboardingModel.leftOut`: the agents page in a build without it, Sync without Dew's server).
+  /// (`OnboardingModel.leftOut`: the AI, plans and agents pages in a build without them, the plans page unless Dew
+  /// Agent is the pick, Sync without Dew's server).
   @MainActor
   static func dots(_ setup: OnboardingSystem, apps: Bool) -> Int {
-    (apps ? 10 : 9) - setup.model.leftOut().count
+    (apps ? 12 : 11) - setup.model.leftOut().count
   }
 
   /// `page`'s dot in this build: `full`, its dot with every page on the path, less the pages left out before it.
@@ -354,10 +355,11 @@ extension DewAccountSuites {
       }
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 
-      // The agents page, in a build that has it (`OnboardingModel.leftOut`): its checks are the build's own.
-      if !leftOut.contains(.agents), let agentsPage = SetupFlowAgents.agentsPage {
-        _ = try await ctx.visibleControl("setup.page.agents", in: w, "Your agents")
-        ctx.expectEqual(setup.model.step, Self.dot(setup, .agents, full: showsApps ? 4 : 3), "Your agents after Passwords")
+      // Your AI, then the plans and agents pages, in a build that has them (`OnboardingModel.leftOut`): their checks
+      // are the build's own.
+      if !leftOut.contains(.ai), let agentsPage = SetupFlowAgents.agentsPage {
+        _ = try await ctx.visibleControl("setup.page.ai", in: w, "Your AI")
+        ctx.expectEqual(setup.model.step, Self.dot(setup, .ai, full: showsApps ? 4 : 3), "Your AI after Passwords")
         try await agentsPage(setup, w, ctx)
       }
 
@@ -426,7 +428,7 @@ extension DewAccountSuites {
       // brings it back, on pops it again. The password managers open in Dew's glass,
       // not AppKit's menu; Classic is a card.
       _ = try await ctx.visibleControl("setup.page.browsing", in: w, "Browse in peace")
-      ctx.expectEqual(setup.model.step, Self.dot(setup, .browsing, full: showsApps ? 7 : 6), "No standalone search step")
+      ctx.expectEqual(setup.model.step, Self.dot(setup, .browsing, full: showsApps ? 9 : 8), "No standalone search step")
       try await ctx.waitUntil("the blocker starts off", timeout: 2) { !setup.adBlockerOn }
       ctx.expect(setup.previewSpec.page == .adDemo && !setup.previewSpec.adBlocked && extensions.currentAdBlocker == ExtensionDefaults.off,
                  "the ad page, with the blocker off")
@@ -512,7 +514,7 @@ extension DewAccountSuites {
       // Sync, after Browse in peace: what syncs and its switch, two Macs syncing on
       // the right. On by default when signed in, but only a choice until Continue: nothing turns on while the person decides.
       _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync")
-      ctx.expectEqual(setup.model.step, Self.dot(setup, .sync, full: showsApps ? 8 : 7), "Sync: after Browse in peace")
+      ctx.expectEqual(setup.model.step, Self.dot(setup, .sync, full: showsApps ? 10 : 9), "Sync: after Browse in peace")
       _ = try await ctx.visibleControl("setup.syncPicture", in: w, "two Macs syncing on the right")
       let syncBefore = backend.sync?.autoSync ?? []
       ctx.expect(setup.syncOn, "the switch starts on")
@@ -543,7 +545,7 @@ extension DewAccountSuites {
 
       // Default browser: never changed in a test; Not now moves on.
       _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Default browser")
-      ctx.expectEqual(setup.model.step, Self.dot(setup, .defaultBrowser, full: showsApps ? 9 : 8),
+      ctx.expectEqual(setup.model.step, Self.dot(setup, .defaultBrowser, full: showsApps ? 11 : 10),
                       "Default browser's step: after Passwords, Agents, Look, Pick your icon, Browsing and Sync")
       // Share usage stats: the tick is Settings' switch; See what's shared opens What Dew shares in the column, its switch
       // the same setting, Done (or the chevron) back to the step.
@@ -2157,7 +2159,8 @@ extension OnboardingSystem {
 
 /// The agents page's part of setup's tests, set by the build that has the page (nil in one without it): `fixAgents` fixes
 /// the agents it shows as found, for the walk's captures; `passwords` checks the Passwords page's extra rows,
-/// `agentsPage` walks the agents page and leaves it, and `signedOut` checks it without an account.
+/// `agentsPage` walks Your AI, the plans and agents pages and leaves them, and `signedOut` checks them without an
+/// account.
 @MainActor
 enum SetupFlowAgents {
   typealias Check = @MainActor (OnboardingSystem, NSWindow, E2EContext) async throws -> Void

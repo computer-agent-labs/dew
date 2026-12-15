@@ -14,8 +14,8 @@ final class OnboardingModelTests: XCTestCase {
     model.showsApps = false
     model.importStage = .done
     XCTAssertFalse(model.path.contains(.basics))
-    XCTAssertFalse(model.path.contains(.ai), "the old AI page is folded into the agents page")
-    for page in [OnboardingPage.passwords, .agents, .look, .appIcon, .browsing, .sync, .defaultBrowser, .welcome] {
+    for page in [OnboardingPage.passwords, .ai, .plan, .agents, .look, .appIcon, .browsing, .sync, .defaultBrowser,
+                 .welcome] {
       let previous = model.page
       await model.next()
       XCTAssertEqual(model.page, page)
@@ -31,7 +31,7 @@ final class OnboardingModelTests: XCTestCase {
   func testLeftOutPagesAreOffThePath() async {
     let model = OnboardingModel()
     model.showsApps = false
-    model.leftOut = { [.agents, .sync] }
+    model.leftOut = { [.ai, .plan, .agents, .sync] }
     model.go(to: .sync)
     XCTAssertEqual(model.page, .importData)
     await model.next()
@@ -43,6 +43,22 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(model.page, .defaultBrowser)
     model.back()
     XCTAssertEqual(model.page, .browsing)
+  }
+
+  func testThePlansPageFollowsThePickOnTheAIPage() async {
+    let model = OnboardingModel()
+    model.showsApps = false
+    var picked = true
+    model.leftOut = { picked ? [] : [.plan] }
+    model.go(to: .ai)
+    picked = false
+    await model.next()
+    XCTAssertEqual(model.page, .agents, "another AI picked: no plans page")
+    model.back()
+    XCTAssertEqual(model.page, .ai)
+    picked = true
+    await model.next()
+    XCTAssertEqual(model.page, .plan, "Dew Agent picked again: its plans come back")
   }
 
   func testFreshPathShowsFavoritesThenPasswords() async {
