@@ -1332,12 +1332,14 @@ final class CommandRegistryTests: XCTestCase {
   /// Developer mode's menu and command-bar section come only with it on: off, neither shows and its commands do
   /// nothing; on, the Developer menu (before Window) and the section run the actions, Run this page without Dew's row
   /// saying what it does now (the menu doesn't change with the page in front: its item's title is read as it opens), and
-  /// the page tools wait for a Chromium page. Its speeds are a submenu each and rows in the section.
+  /// the page tools wait for a Chromium page. Its speeds are a submenu each and rows in the section. Replay intro is
+  /// the menu's alone: no row in the section, nor for scripts and Dew Agent, which list the section's rows.
   func testDeveloperMenuAndSectionOnlyWithDeveloperMode() {
     let ids = DeveloperAction.allCases.map(\.commandID)
     XCTAssertNil(env.menuBarModel().menus.first { $0.title == "Developer" })
     XCTAssertTrue(env.paletteCommands().allSatisfy { $0.row.category != .developer })
     env.run(.developerCopyPageReport)
+    env.run(.developerReplayIntro)
     XCTAssertEqual(context.developerActions, [], "off: nothing runs")
 
     context.developerMode = true
@@ -1346,7 +1348,11 @@ final class CommandRegistryTests: XCTestCase {
     let menu = env.menuBarModel().menus.first { $0.title == "Developer" }!
     XCTAssertEqual(menu.items.compactMap { if case .command(let id) = $0.kind { id } else { nil } }.filter(ids.contains), ids)
     XCTAssertEqual(menu.items.first?.title, "Run this page without Dew")
-    XCTAssertEqual(Set(env.paletteCommands().filter { $0.row.category == .developer }.map(\.id)), Set(ids + DeveloperSpeed.commandIDs))
+    XCTAssertEqual(Set(env.paletteCommands().filter { $0.row.category == .developer }.map(\.id)),
+                   Set(ids.filter { $0 != .developerReplayIntro } + DeveloperSpeed.commandIDs))
+    XCTAssertFalse(env.paletteCommands().contains { $0.id == .developerReplayIntro }, "Replay intro: no command-bar row")
+    XCTAssertEqual(menu.items.first { $0.kind == .command(.developerReplayIntro) }?.title, "Replay intro")
+    XCTAssertTrue(env.isMenuCommandEnabled(.developerReplayIntro), "needs no page in front")
     XCTAssertEqual(menu.items.compactMap { if case .command(let id) = $0.kind { id } else { nil } }.filter { !ids.contains($0) },
                    [DeveloperSpeed.wholeClockCommandID], "the checkbox: the only other command in the menu")
     let before = env.menuBarModel()

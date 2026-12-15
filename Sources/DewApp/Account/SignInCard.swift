@@ -74,11 +74,17 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   /// list.
   private var introPlayed = false
 
-  private var backend: DewBackend? { app.commandSystem?.env.backend }
-  private var account: DewAccount? { backend?.account }
+  /// Developer mode's Replay intro (`IntroReplay`): the card a first launch ends on, always the usual ways to sign in,
+  /// with no account behind it (it reads and changes nothing of the account or this Mac's stored ones). Its controls
+  /// end the replay (this) and never sign in. Nil: the real card.
+  private let replayEnd: (() -> Void)?
 
-  init(app: AppState) {
+  private var backend: DewBackend? { app.commandSystem?.env.backend }
+  private var account: DewAccount? { replayEnd == nil ? backend?.account : nil }
+
+  init(app: AppState, replayEnd: (() -> Void)? = nil) {
     self.app = app
+    self.replayEnd = replayEnd
     glass = SignInIntroGlass(app: app)
     preview = SignInAppPreview(app: app)
     welcomeButton = SignInWelcomeButton(app: app)
@@ -104,10 +110,10 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     ViewAnchors.tag(code, "signin.code")
     ViewAnchors.tag(name, "signin.name")
     // Pointer action: sign-in-drop
-    registerForDraggedTypes([.URL, .string])
+    if replayEnd == nil { registerForDraggedTypes([.URL, .string]) }
     if case .failed = account?.signInStep { account?.resetSignIn() }
     introPlayed = app.signInIntroModel != nil
-    loadStoredAccounts()
+    if replayEnd == nil { loadStoredAccounts() }
     observation = StateObservation(read: { [weak self] in
       guard let self, let account = self.account else { return }
       _ = account.signInStep
@@ -248,6 +254,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
       needsLayout = true
     }
     guard let account else {
+      if replayEnd != nil { return setColumn(key: "welcome replay", welcome(nil)) }
       setColumn(key: "none", SignInColumn(rows: [.init(TextRow("Dew isn't available in this build.", size: 14,
                                                                           color: .secondaryLabelColor), 0)]))
       return
@@ -296,18 +303,26 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     }
   }
 
-  private func welcome(_ account: DewAccount) -> NSView {
+  /// The usual ways to sign in; with no `account`, the replay's (`replayEnd`): each control ends the replay.
+  private func welcome(_ account: DewAccount?) -> NSView {
     let working = self.working
+    func act(_ signIn: @escaping (SignInCard, DewAccount) -> Void) -> () -> Void {
+      { [weak self] in
+        guard let self else { return }
+        if let account { signIn(self, account) } else { self.replayEnd?() }
+      }
+    }
     let google = SignInButton(kind: .google, title: "Continue with Google", image: Bundle.main.image(forResource: "google")
-                                    ?? DewImage.nsImage(named: "google")) { [weak self] in self?.signInWithGoogle(account) }
+                                    ?? DewImage.nsImage(named: "google"), action: act { $0.signInWithGoogle($1) })
     google.isEnabledButton = !working
     google.tagE2E("signin.google")
-    let apple = SignInButton(kind: .apple, title: "Continue with Apple", symbol: "applelogo") { [weak self] in self?.signInWithApple(account) }
+    let apple = SignInButton(kind: .apple, title: "Continue with Apple", symbol: "applelogo", action: act { $0.signInWithApple($1) })
     apple.isEnabledButton = !working
     apple.tagE2E("signin.apple")
     email.isEnabled = !working
-    let field = SignInFieldRow(field: email, buttonID: "signin.continueEmail", disabled: working) { [weak self] in self?.continueWithEmail(account) }
+    let field = SignInFieldRow(field: email, buttonID: "signin.continueEmail", disabled: working, submit: act { $0.continueWithEmail($1) })
     // Setup's Sync asked for an account: what it's for instead of the welcome (no intro plays then).
+    let setupAsk = account == nil ? nil : self.setupAsk
     var rows: [SignInColumn.Row] = setupAsk.map { step("Sign in to Dew", $0) } ?? [.init(SignInWelcomeTitle(), 0)]
     rows += [.init(google, 26), .init(apple, 9), .init(SignInOrDivider(), 9 + 2), .init(field, 9 + 2)]
     // From the list ("Use another account"): Back to it at the start of Skip's line.
@@ -316,7 +331,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
       back = SignInLink(title: "Back", size: SignInField.fontSize) { [weak self] in self?.backToList() }
       back?.tagE2E("signin.backToAccounts")
     }
-    rows += statusRows(account, back: back)
+    if let account { rows += statusRows(account, back: back) }
     return SignInColumn(rows: rows)
   }
 

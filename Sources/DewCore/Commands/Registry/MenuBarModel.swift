@@ -160,6 +160,8 @@ public extension CommandEnvironment {
         .separator("developer.sep2"),
         commandItem(.developerCopyPageReport, DeveloperAction.copyPageReport.title(runsWithoutDew: false)),
         .separator("developer.sep3"),
+        commandItem(.developerReplayIntro, DeveloperAction.replayIntro.title(runsWithoutDew: false)),
+        .separator("developer.sep4"),
       ] + speeds),
     ]
     return MenuBarModel(menus: [

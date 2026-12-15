@@ -65,7 +65,8 @@ extension UISuites {
         env.modals.dismiss()
         try await ctx.waitUntil("the Developer menu", timeout: 3) { developerMenu() != nil }
         ctx.expectEqual(developerMenu()?.items.filter { !$0.isSeparatorItem }.map(\.title),
-                        ["Run this page without Dew", "Extension diagnostics", "Copy page report", "Speed", "Slow the whole clock"],
+                        ["Run this page without Dew", "Extension diagnostics", "Copy page report", "Replay intro", "Speed",
+                         "Slow the whole clock"],
                         "the menu's items")
       }
 
@@ -330,6 +331,114 @@ extension UISuites {
         let text = NSPasteboard.general.string(forType: .string) ?? ""
         ctx.expect(text.contains("Page: a private page") && text.contains(DeveloperPageReport.privateNote), "the report says so")
         ctx.expect(!text.contains("n=private"), "nothing of the private page's address")
+      }
+    }
+
+    // In front: the intro takes the focus and gives it back, and its glass covers the screen (captured whole).
+    s.test("developer mode: Replay intro plays over a card of its own and leaves the account, setup and the played flag",
+           timeout: 240, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem, "command system").env
+      let prefs = app.preferences
+      let (wasShown, wasOn) = (prefs.developerModeShown, prefs.developerMode)
+      ctx.onCleanup {
+        IntroReplayWindow.current?.end()
+        NSApp.appearance = nil
+        app.setDeveloperSpeed(.normal)
+        prefs.developerModeShown = true
+        app.setBoolPreference(.developerMode, wasOn)
+        prefs.developerModeShown = wasShown
+        app.services.developer.settingChanged()
+      }
+      let screen = try ctx.unwrap(w.screen ?? NSScreen.main, "the screen")
+      @MainActor func developerMenu() -> NSMenu? { NSApp.mainMenu?.items.first { $0.submenu?.title == "Developer" }?.submenu }
+      /// What the replay must leave as it was: signed in, setup done, the intro's played flag, the pages.
+      @MainActor func untouched() -> String {
+        let played = app.machineDefaults.object(forKey: FirstLaunchIntroStore.playedKey).map { "\($0)" } ?? "unset"
+        let setup = OnboardingStateStore(userDataDirectory: app.services.dataDirectory).load().completed
+        let pages = app.services.library.workspaces.map(\.tabs.count)
+        return "signIn \(app.requiresSignIn) setup \(setup) played \(played) pages \(pages)"
+      }
+      @MainActor func press(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) throws {
+        let event = try ctx.unwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                                                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                    context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                                    isARepeat: false, keyCode: code), "a key")
+        NSApp.sendEvent(event)
+      }
+      @MainActor func story() -> Double { IntroReplayWindow.current?.storyTime ?? -.infinity }
+      ctx.expect(!app.requiresSignIn, "signed in")
+      let before = untouched()
+
+      try await ctx.step("developer mode off: no Developer menu, and the command does nothing") {
+        prefs.developerModeShown = true
+        app.setBoolPreference(.developerMode, false)
+        app.services.developer.settingChanged()
+        try await ctx.waitUntil("no Developer menu", timeout: 3) { developerMenu() == nil }
+        ctx.captureScreen(screen, "developer/replay-intro-off-menu-bar")
+        env.run(.developerReplayIntro)
+        await ctx.sleep(1)
+        ctx.expect(IntroReplayWindow.current == nil, "no replay")
+        ctx.expect(!env.paletteCommands().contains { $0.id == .developerReplayIntro }, "no command-bar row")
+      }
+
+      app.setBoolPreference(.developerMode, true)
+      app.services.developer.settingChanged()
+      try await ctx.waitUntil("the Developer menu", timeout: 3) { developerMenu() != nil }
+      ctx.expect(developerMenu()?.items.contains { $0.title == "Replay intro" } == true, "Replay intro in the Developer menu")
+      ctx.expect(!env.paletteCommands().contains { $0.id == .developerReplayIntro }, "still no command-bar row")
+
+      // The whole intro, light then dark: the ripple, the name, the welcome waiting, Get started (Return), the card at
+      // rest, then Escape.
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        try await ctx.step("the replay, \(scheme.rawValue)") {
+          NSApp.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
+          await ctx.sleep(0.5)
+          env.run(.developerReplayIntro)
+          let replay = try ctx.unwrap(IntroReplayWindow.current, "a replay")
+          let card = replay.cardWindow
+          try await ctx.waitUntil("the card's window shows", timeout: 3) { card.isVisible }
+          ctx.expect(card !== w && card.contentView is SignInCard, "a card window of its own")
+          try await ctx.waitUntil("the glass plays", timeout: 10) { story() >= 1.2 }
+          ctx.expect(NSApp.windows.contains { $0.isVisible && $0.level.rawValue > NSWindow.Level.screenSaver.rawValue },
+                     "the glass over everything")
+          ctx.captureScreen(screen, "developer/replay-intro-\(scheme.rawValue)-1-ripple")
+          try await ctx.waitUntil("the name writes itself", timeout: 15) { story() >= 6.8 }
+          ctx.captureScreen(screen, "developer/replay-intro-\(scheme.rawValue)-2-name")
+          try await ctx.waitUntil("the welcome waits", timeout: 10) { story() >= IntroTiming.current.holdAt }
+          await ctx.sleep(2.5)
+          ctx.expectEqual(story(), IntroTiming.current.holdAt, "held at the welcome")
+          ctx.captureScreen(screen, "developer/replay-intro-\(scheme.rawValue)-3-welcome")
+          try press(36, "\r", in: card)
+          try await ctx.waitUntil("the card at rest, the windows back", timeout: 40) { replay.isAtRest }
+          await ctx.sleep(1)
+          ctx.captureScreen(screen, "developer/replay-intro-\(scheme.rawValue)-4-rest")
+          ctx.expect(card.isKeyWindow, "the card has the focus at rest")
+          try press(53, "\u{1b}", in: card)
+          try await ctx.waitUntil("Escape closes it", timeout: 3) { IntroReplayWindow.current == nil }
+          ctx.expect(!card.isVisible, "the card's window gone")
+          try await ctx.waitUntil("the window it came from has the focus", timeout: 3) { w.isKeyWindow }
+          ctx.expectEqual(untouched(), before, "nothing of the account, setup, played flag or pages changed")
+        }
+      }
+      NSApp.appearance = nil
+
+      try await ctx.step("at Speed 4× slower its clock runs 4× slower, and ⌘W ends it at once") {
+        app.setDeveloperSpeed(.fourTimesSlower)
+        env.run(.developerReplayIntro)
+        let replay = try ctx.unwrap(IntroReplayWindow.current, "a replay")
+        // The card shows the story only once the ring starts (about 4 s in), 4× longer here.
+        try await ctx.waitUntil("the story shows on the card", timeout: 40) { story() > 0.05 }
+        let (s0, t0) = (story(), CACurrentMediaTime())
+        await ctx.sleep(2)
+        let rate = (story() - s0) / (CACurrentMediaTime() - t0)
+        ctx.expect(rate > 0.2 && rate < 0.3, "a quarter of the clock", "\(rate)")
+        try press(13, "w", .command, in: replay.cardWindow)
+        ctx.expect(replay.cardWindow.alphaValue == 0, "the card out of sight at once")
+        try await ctx.waitUntil("it ends, the windows back", timeout: 30) { IntroReplayWindow.current == nil }
+        ctx.expect(w.isVisible, "the browser window still there")
+        ctx.expectEqual(untouched(), before, "⌘W closed no page")
       }
     }
 

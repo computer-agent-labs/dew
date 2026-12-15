@@ -880,7 +880,15 @@ final class SignInIntro: NSObject {
 
   private let app: AppState
   private let window: NSWindow
-  private let store: FirstLaunchIntroStore
+  /// Where a first launch's intro is counted as played; nil for developer mode's replay, which never is.
+  private let store: FirstLaunchIntroStore?
+  /// Developer mode's Replay intro (`replay(app:window:rate:layerStretch:atRest:)`): played again over a card window of
+  /// its own, on a clock at `rate`. A first launch's is never a replay, at rate 1.
+  // Design exception P4: the replay's own path beside the first launch's, which it leaves as it is.
+  private let isReplay: Bool
+  private let rate: Double
+  /// The replay is asked to end while it plays (⌘W or ⌘.): its owner ends it (`IntroReplay`).
+  var onReplayEnd: () -> Void = {}
   private let model = SignInIntroModel()
   private var clock = FirstLaunchIntroClock()
   /// Held until it's gone (its fade can outlast the card's intro).
@@ -972,13 +980,44 @@ final class SignInIntro: NSObject {
     }
   }
 
+  /// Developer mode's Replay intro (`IntroReplay`): the intro a first launch would play now, over `window`, a card of its
+  /// own already sized and placed, before it shows: the glass with the card building on it (returned, to keep while it
+  /// plays), Reduce Motion's fade, or the card as it is. Its clock runs at `rate`; Core Animation's moves of it are
+  /// `layerStretch` times longer. Nothing is counted as played. `atRest` runs once the card is at rest and the other
+  /// windows are back (more than once, it may be: the caller takes the first).
+  static func replay(app: AppState, window: NSWindow, rate: Double, layerStretch: Double,
+                     atRest: @escaping @MainActor () -> Void) -> SignInIntro? {
+    let mode = IntroReplay.mode(animationsAllowed: AnimationPolicy.app.enabled,
+                                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                                canDrawRipple: MetalDevice.preferred != nil)
+    log.notice("intro replay: \(String(describing: mode), privacy: .public) at \(rate, privacy: .public)")
+    switch mode {
+    case .none:
+      DispatchQueue.main.async { atRest() }
+      return nil
+    case .fade:
+      fadeIn(window, duration: FirstLaunchIntro.fadeDuration * layerStretch, done: atRest)
+      return nil
+    case .ripple:
+      IntroStage.clearAgainForReplay()
+      let intro = SignInIntro(app: app, window: window, store: nil, capture: nil, watch: nil, replayRate: rate)
+      guard intro.begin() else {
+        fadeIn(window, duration: FirstLaunchIntro.fadeDuration * layerStretch, done: atRest)
+        return nil
+      }
+      intro.onFinished = atRest
+      return intro
+    }
+  }
+
   /// Reduce Motion: the card fades in once shown; `done` once it's in.
   ///
   /// In Core Animation (the app has no `.animator()`): the window goes to full alpha at once and everything it draws,
   /// its frame view (the traffic lights too) and so the content, fades in on that view's layer. WindowServer draws the
   /// shadow from the window, not the layer, so it's off while the card fades and comes back once it's in (it would
   /// otherwise sit round a card still clear).
-  private static func fadeIn(_ window: NSWindow, done: @escaping @MainActor () -> Void) {
+  private static func fadeIn(_ window: NSWindow, duration: CFTimeInterval = FirstLaunchIntro.fadeDuration,
+                             done: @escaping @MainActor () -> Void) {
     guard let view = window.contentView?.superview ?? window.contentView else {
       window.alphaValue = 1
       DispatchQueue.main.async { done() }
@@ -1007,7 +1046,7 @@ final class SignInIntro: NSObject {
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = 0
       fade.toValue = 1
-      fade.duration = FirstLaunchIntro.fadeDuration  // motion: as designed — the first-launch intro
+      fade.duration = duration  // motion: as designed — the first-launch intro (a replay's stretched by Speed)
       // `NSAnimationContext`'s default timing.
       fade.timingFunction = CAMediaTimingFunction(name: .default)
       layer.add(fade, forKey: "dew.signInIntro.fadeIn")
@@ -1016,11 +1055,13 @@ final class SignInIntro: NSObject {
     }
   }
 
-  private init(app: AppState, window: NSWindow, store: FirstLaunchIntroStore, capture: SignInIntroCapture?,
-               watch: SignInIntroWatch?) {
+  private init(app: AppState, window: NSWindow, store: FirstLaunchIntroStore?, capture: SignInIntroCapture?,
+               watch: SignInIntroWatch?, replayRate: Double? = nil) {
     self.app = app
     self.window = window
     self.store = store
+    isReplay = replayRate != nil
+    rate = replayRate ?? 1
     self.capture = capture
     self.watch = watch
     super.init()
@@ -1051,6 +1092,7 @@ final class SignInIntro: NSObject {
   private func begin() -> Bool {
     guard let glass = GlassIntro(over: window, look: .signIn, level: Self.glassLevel,
                                  done: { [weak self] in self?.glassDone() }) else { return false }
+    glass.rate = rate
     self.glass = glass
     if capture == nil {
       glass.onAside = { [weak self] in
@@ -1105,7 +1147,7 @@ final class SignInIntro: NSObject {
     }
     if capture == nil {
       let now = CACurrentMediaTime()
-      if origin == nil { origin = now - t }
+      if origin == nil { origin = now - t / rate }
       noteFrame(at: now)
     }
     lastClock = t
@@ -1140,8 +1182,8 @@ final class SignInIntro: NSObject {
     guard let origin else { return }
     let now = CACurrentMediaTime()
     noteFrame(at: now)
-    watch?.frame(self, clock: now - origin)
-    show(clock.frame(rippleTime: now - origin))
+    watch?.frame(self, clock: (now - origin) * rate)
+    show(clock.frame(rippleTime: (now - origin) * rate))
   }
 
   private func noteFrame(at now: CFTimeInterval) {
@@ -1161,7 +1203,8 @@ final class SignInIntro: NSObject {
   /// `frame` on the card.
   fileprivate func show(_ frame: IntroFrame) {
     guard !frame.isFinished else { return finish(playedThrough: true) }
-    guard app.requiresSignIn else { return finish() }
+    // A replay plays over its own card, whoever is signed in.
+    guard isReplay || app.requiresSignIn else { return finish() }
     // Until the name starts and the glass comes, nothing on the card changes: no updates (each one redraws it).
     let ringNamesIt = IntroTiming.current.nameByRing > 0 && frame.rippleTime >= (model.ring?.start ?? .infinity)
     if frame.signTime >= 0 || frame.glass > 0 || ringNamesIt || capture != nil {
@@ -1344,6 +1387,13 @@ final class SignInIntro: NSObject {
   /// Click or Escape advances to Welcome. The press must not also activate Get started.
   private func intercept(_ event: NSEvent) -> Bool {
     guard !isFinished, capture == nil, FirstLaunchIntro.isPress(event.type) else { return false }
+    // A replay: ⌘W or ⌘. ends it, ⌘Q quits as ever, and Dew's other shortcuts wait (they'd act on a window under it).
+    if isReplay, event.type == .keyDown, event.modifierFlags.contains(.command) {
+      let key = event.charactersIgnoringModifiers?.lowercased()
+      if key == "q" { return false }
+      if key == "w" || key == "." { onReplayEnd() }
+      return true
+    }
     if event.type == .keyDown, event.modifierFlags.contains(.command) { return false }
     if event.type == .keyDown { watch?.key() }
     let click = event.type == .leftMouseDown
@@ -1391,7 +1441,7 @@ final class SignInIntro: NSObject {
     shadow = nil
     (NSApp as? DewApplication)?.interceptsEvent = nil
     // Played to the end, the sign-in card now at rest: only then is it the profile's one intro.
-    if playedThrough { store.markPlayed() }
+    if playedThrough { store?.markPlayed() }
     // Ordering a normal-level card while Show Desktop is still on can itself exit Show Desktop, racing its flip
     // back. Its exit also restores the previous app's focus/order. Lower and focus the card only after the return.
     IntroStage.slideBack { [self] in

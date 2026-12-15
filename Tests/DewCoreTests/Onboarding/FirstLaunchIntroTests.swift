@@ -380,6 +380,22 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertEqual(FirstLaunchIntro.mode(signedOut: true, firstLaunch: true, automated: true, reduceMotion: true), .none)
   }
 
+  /// Developer mode's replay plays what a first launch would on this Mac now, whatever the first launch's gates say
+  /// (signed in, past the first launch, a dev copy): the ripple, Reduce Motion's fade (or the fade without the GPU for the
+  /// ripple), the card as it is with the app's animations off. Its clock runs at Speed, either way Speed slows, within
+  /// Speed's range; a Core Animation move of it is stretched only where the window's clock doesn't slow it already.
+  func testAReplayPlaysWhatAFirstLaunchWouldAtSpeed() {
+    XCTAssertEqual(IntroReplay.mode(animationsAllowed: true, reduceMotion: false, canDrawRipple: true), .ripple)
+    XCTAssertEqual(IntroReplay.mode(animationsAllowed: true, reduceMotion: true, canDrawRipple: true), .fade)
+    XCTAssertEqual(IntroReplay.mode(animationsAllowed: true, reduceMotion: false, canDrawRipple: false), .fade)
+    XCTAssertEqual(IntroReplay.mode(animationsAllowed: false, reduceMotion: false, canDrawRipple: true), .none)
+    for (factor, rate) in [(1.0, 1.0), (10, 0.1), (0.5, 2), (1000, 0.01), (0, 2)] {
+      XCTAssertEqual(IntroReplay.rate(speedFactor: factor), rate, accuracy: 1e-12, "Speed \(factor)")
+    }
+    XCTAssertEqual(IntroReplay.layerStretch(speedFactor: 10, slowsWholeClock: true), 1, "the window's clock slows it")
+    XCTAssertEqual(IntroReplay.layerStretch(speedFactor: 10, slowsWholeClock: false), 10, accuracy: 1e-12)
+  }
+
   /// At the intro's end only prompts come in front of the card with the focus: an agent's window or a prompt owner's,
   /// never an ordinary app's (otherwise Get started would give the focus back to the app they were on).
   func testOnlyPromptsArePopups() {

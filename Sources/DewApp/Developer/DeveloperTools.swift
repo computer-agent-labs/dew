@@ -135,6 +135,8 @@ final class DeveloperTools {
                               text: "What the page sees, its console errors and the extensions. Addresses cut to the host, no cookies.",
                               icon: "doc.on.clipboard", iconColorRole: .success))
       }
+    case .replayIntro:
+      IntroReplayWindow.start(from: app)
     }
   }
 

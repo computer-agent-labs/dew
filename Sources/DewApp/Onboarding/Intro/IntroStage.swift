@@ -87,6 +87,19 @@ enum IntroStage {
   /// The intro's endings may bring Dew forward (activate, key, order front, pop-ups): not once it let go, nor quitting.
   static var mayActivate: Bool { !quitting && !relinquished }
 
+  /// Developer mode's Replay intro (`IntroReplay`) starting: the desk may be cleared again, once more, as a first launch
+  /// clears it. Not while an intro's desk is still aside or coming back, and never once Dew let go of Show Desktop
+  /// (`relinquished`): the windows then stay where they are.
+  // Design exception P4: for the replay only; a first launch's desk is untouched by it.
+  static func clearAgainForReplay() {
+    guard desk == .done, !relinquished, !quitting else { return }
+    desk = .untouched
+    asideFlip = nil
+    backFlip = nil
+    seenOn = false
+    backUnconfirmed = false
+  }
+
   /// Slides the other windows aside, `keeping` Dew's: once, not under `--no-activate`, nor if Show Desktop is on
   /// already (then it's the user's, left as it is).
   static func slideAside(keeping windows: [NSWindow]) {

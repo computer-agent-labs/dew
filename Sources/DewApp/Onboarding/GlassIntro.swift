@@ -90,6 +90,10 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   private var limit: CFTimeInterval = 0
   /// Called once, as the screen starts to darken.
   var onAside: (() -> Void)?
+  /// How fast its clock runs: 1, but for developer mode's Replay intro at a Speed (`IntroReplay.rate`). Set before it
+  /// plays.
+  // Design exception P4: the replay's clock only; a first launch keeps 1.
+  var rate: Double = 1
 
   /// Lines the glass up with `window` (sized and placed), its own window at `level`. Nil without Metal: the window shows
   /// as it is instead. `done` runs once the glass is gone.
@@ -184,7 +188,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
       view.isPaused = steppedTime != nil
       Self.log.info("Glass intro: on screen")
       // Never outstay the intro, even if no frames come (an asleep display draws none).
-      deadline = CACurrentMediaTime() + limit
+      deadline = CACurrentMediaTime() + limit / rate
       Task { @MainActor [weak self] in
         while let self, !revealed, steppedTime == nil {
           let left = deadline - CACurrentMediaTime()
@@ -312,7 +316,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   func draw(in view: MTKView) {
     let now = CACurrentMediaTime()
     if start == 0 { start = now }
-    let clock = steppedTime ?? now - start
+    let clock = steppedTime ?? (now - start) * rate
     var t = clock
     if t >= look.asideAt, let onAside, steppedTime == nil {
       self.onAside = nil
@@ -325,7 +329,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
       let nextSheet = max(0, given.sheet)
       sheet = Float(nextSheet)
       // A wait for a press isn't playing: the limit counts from where the story is.
-      if given.holding, deadline.isFinite { deadline = max(deadline, now + limit - t) }
+      if given.holding, deadline.isFinite { deadline = max(deadline, now + (limit - t) / rate) }
       if nextSheet <= 0, t >= look.glowEnd, steppedTime == nil { return reveal(fading: 0) }
     }
     guard pipelines != nil, let drawable = view.currentDrawable, let cmd = queue.makeCommandBuffer() else { return }

@@ -308,6 +308,7 @@ public extension CommandID {
   static let developerRunWithoutDew: CommandID = "developer.runWithoutDew"
   static let developerExtensions: CommandID = "developer.extensions"
   static let developerCopyPageReport: CommandID = "developer.copyPageReport"
+  static let developerReplayIntro: CommandID = "developer.replayIntro"
 
   // MARK: Popup modal
   static let closePopup: CommandID = "closePopup"
