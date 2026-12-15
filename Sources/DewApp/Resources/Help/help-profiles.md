@@ -1,5 +1,5 @@
 # Profiles keep accounts separate
-keywords: two accounts gmail work personal different logins cookies sessions signed in twice switch profile
+keywords: two accounts gmail work personal different logins cookies sessions signed in twice switch profile logged out another workspace signed out
 
 Two workspaces using the same profile share website logins. To use two accounts on the same site, open Settings › Profiles and make a separate profile for the second account. In the second workspace, use [[command:editWorkspaceSettings]] and choose that profile. Sign in to the site there. Keep the original workspace on its original profile.
 
