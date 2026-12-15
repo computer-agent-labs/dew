@@ -52,7 +52,14 @@ How it decides, file by file (the run is the union; one ALL makes it ALL):
 - a test file, changed or new: the classes it declares (not its file name), plus the test files that name what it
   declares;
 - Sources/DewEngine: all of DewEngineTests (and the source scans for .swift);
-- a file a test reads: its readers; the app, docs, E2E, the iOS app and scripts: nothing more.
+- a file a test reads: its readers; the app, docs, E2E, the iOS app and scripts: nothing more;
+- a changed Swift file under Sources/ or in a unit target whose code is the same in every version of the change (the
+  base, each commit's in between, the head) once its comments (//, ///, /* */, nested) and whitespace are out: only
+  its readers ("comments only: …"), whatever the rules above say, shared or not, since what compiles it is the same.
+  String literals, #/regex/# literals and names in backticks count as code, multi-line and raw ones too, so a `//`
+  inside one is no comment; a comment or whitespace that spans lines counts as a line break. Never a new, deleted or
+  renamed file, and not one the lexer can't follow: a comment, literal or backtick name that doesn't close, or a `/`
+  that may start a bare /regex/ (any `/` not followed by whitespace, `/=` included).
 
 It runs everything (ALL) when it can't tell:
 - the base (or head) can't be resolved, the diff or the class discovery fails, or --xcodebuild is asked for a HEAD
@@ -72,6 +79,8 @@ It runs everything (ALL) when it can't tell:
 - a selected class no test declares (a reader renamed);
 - any path no rule knows;
 - Private/ as a checkout of its own with no main to compare with, or no commit in common with it.
+A Swift file with comments only (above) goes by its readers once the build files, the fixtures, a deletion and an
+unlisted reader are ruled out: test support, shared code and no test mapping to it don't make it ALL.
 Files outside the unit targets (Sources/DewApp, DewCLI, Helper, docs, E2E, scripts, the iOS app) select
 only their readers, or nothing, whether changed, new or deleted: no unit test compiles them.
 
@@ -305,6 +314,7 @@ class Repo:
         self.test_words = {p: set(WORD.findall(head_tree.text(p))) for p in self.test_files}
         self._source_words = None
         self._core_declared = None
+        self.comments_only = set()   # select() fills it
 
         # Test classes: XCTestCase subclasses, directly or through another test class.
         parents, where = {}, {}
@@ -409,6 +419,148 @@ def top_level_names(text):
     return names
 
 
+# Comments only: a Swift file whose code is the same in every version of the change once its comments and whitespace
+# are out compiles to the same thing, so only what reads its text can see the change (decide()).
+
+class _Unsure(Exception):
+    """swift_code() can't tell where a comment or a literal ends."""
+
+
+def swift_code(text):
+    """Swift source with its comments out, to compare two versions: a comment or a run of whitespace counts as one
+    line break when it spans lines (\\n or \\r), as Swift reads it, else as one space; string literals, #/regex/#
+    literals and names in backticks stay as they are written, so a `//` in one is text. None when it can't tell: a
+    comment, literal or backtick name that doesn't close, or a `/` that may start a bare /regex/ (one not followed by
+    whitespace, `/=` included, or a `\\/`): it doesn't follow those."""
+    out = []
+    try:
+        _code(text, 0, out, interpolation=False)
+    except _Unsure:
+        return None
+    return "".join(out).strip()
+
+
+def _space(out, ws):
+    if out and out[-1] in (" ", "\n"):
+        out[-1] = "\n" if "\n" in (ws, out[-1]) else " "
+    else:
+        out.append(ws)
+
+
+def _break(ws):
+    """What a run of whitespace, or a comment, is to Swift: a line break (\\n, \\r) or a space."""
+    return "\n" if "\n" in ws or "\r" in ws else " "
+
+
+def _code(text, i, out, interpolation):
+    """Code from i to the end, or to the `)` that closes a string interpolation: the index after it."""
+    n, depth = len(text), 0
+    while i < n:
+        c = text[i]
+        if c.isspace():
+            j = i
+            while j < n and text[j].isspace():
+                j += 1
+            _space(out, _break(text[i:j]))
+            i = j
+        elif text.startswith("//", i):
+            ends = [j for j in (text.find("\n", i), text.find("\r", i)) if j >= 0]
+            i = min(ends) if ends else n
+            _space(out, " ")
+        elif text.startswith("/*", i):
+            start, nested, i = i, 1, i + 2   # block comments nest
+            while nested:
+                opens, closes = text.find("/*", i), text.find("*/", i)
+                if closes < 0:
+                    raise _Unsure
+                if 0 <= opens < closes:
+                    nested, i = nested + 1, opens + 2
+                else:
+                    nested, i = nested - 1, closes + 2
+            _space(out, _break(text[start:i]))   # one that spans lines is a line break to Swift
+        elif c == "/" and i + 1 < n and not text[i + 1].isspace():
+            raise _Unsure   # maybe a bare /regex/, which it doesn't follow: a/b, a /= b (a//b, a/*b are comments above)
+        elif c == "\\" and text.startswith("\\/", i):
+            raise _Unsure
+        elif c == "`":   # an identifier in backticks, which can hold // or /* (`opens http://a`)
+            j = text.find("`", i + 1)
+            if j < 0 or _break(text[i:j]) == "\n":
+                raise _Unsure
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif c == '"' or c == "#":
+            k = 0   # raw delimiters: #"…"#, ##"""…"""##, #/regex/#
+            while text.startswith("#", i + k):
+                k += 1
+            after = text[i + k] if i + k < n else ""
+            if after == '"':
+                i = _string(text, i, k, out)
+            elif after == "/" and k:
+                end = text.find("/" + "#" * k, i + k + 1)
+                if end < 0:
+                    raise _Unsure
+                out.append(text[i:end + 1 + k])
+                i = end + 1 + k
+            else:
+                out.append(c)
+                i += 1
+        elif interpolation and c == ")" and not depth:
+            return i + 1
+        else:
+            depth += (c == "(") - (c == ")")
+            out.append(c)
+            i += 1
+    if interpolation:
+        raise _Unsure
+    return i
+
+
+def _string(text, i, k, out):
+    """The string literal at i (k raw delimiters, then its quotes), as written: the index after it."""
+    start, i = i, i + k
+    multiline = text.startswith('"""', i)
+    i += 3 if multiline else 1
+    close, escape = ('"""' if multiline else '"') + "#" * k, "\\" + "#" * k
+    out.append(text[start:i])
+    while True:
+        if i >= len(text) or (text[i] in "\n\r" and not multiline):
+            raise _Unsure
+        if text.startswith(close, i):
+            out.append(close)
+            return i + len(close)
+        if text.startswith(escape, i):
+            j = i + len(escape)
+            if text[j:j + 1] == "(":
+                out.append(text[i:j + 1])
+                i = _code(text, j + 1, out, interpolation=True)
+                out.append(")")
+            else:   # the escaped character: \", \\, \n …
+                out.append(text[i:j + 1])
+                i = j + 1
+            continue
+        out.append(text[i])
+        i += 1
+
+
+def comments_only(repo, path, ranges):
+    """A changed Swift file the build compiles (under Sources/ or in a unit target) whose every version in the change
+    has its base's code (swift_code): the head, and each commit's in between, so a code change made and then undone
+    still counts. `ranges`: {path prefix: (checkout, base, head)}."""
+    if not (path.endswith(".swift") and (in_unit_target(path) or own_path(path).startswith("Sources/"))):
+        return False
+    code = swift_code(repo.base.text(path))
+    if code is None or swift_code(repo.head.text(path)) != code:
+        return False
+    prefix = max((p for p in ranges if path.startswith(p)), key=len)
+    cwd, base, head = ranges[prefix]
+    rel = path[len(prefix):]
+    for sha in git("log", "--format=%H", "--full-history", f"{base}..{head}", "--", rel, cwd=cwd).split():
+        blob = subprocess.run(["git", "cat-file", "blob", f"{sha}:{rel}"], capture_output=True, cwd=cwd)
+        if blob.returncode or swift_code(blob.stdout.decode("utf-8", "replace")) != code:
+            return False
+    return True
+
+
 def readers_of(repo, path):
     out = set()
     for prefix, ext, classes in READERS:
@@ -424,8 +576,9 @@ def read_by(classes):
     return "read at run time by " + ", ".join(sorted(names))
 
 
-def decide(repo, status, path, seen=frozenset()):
-    """(ALL | SOME, classes, reason) for one changed file."""
+def decide(repo, status, path, seen=frozenset(), own=True):
+    """(ALL | SOME, classes, reason) for one changed file. `own`: for its own change (False: asked for another file's,
+    which goes by what the file is, not by how it changed)."""
     local = own_path(path)
     readers = readers_of(repo, local)
 
@@ -444,6 +597,10 @@ def decide(repo, status, path, seen=frozenset()):
     if in_unit_target(path) and status == "D":
         return "ALL", set(), "deleted or renamed inside a unit target"
     new = "new; " if status == "A" else ""
+
+    # Comments and whitespace only: what compiles it is the same, so only what reads its text runs.
+    if own and path in repo.comments_only:
+        return "SOME", readers, "comments only: " + (", ".join(sorted(c.split("/")[-1] for c in readers)) or "NONE")
 
     if path.startswith(CORE_TEST_ROOTS):
         if not path.endswith(".swift"):
@@ -492,7 +649,7 @@ def decide(repo, status, path, seen=frozenset()):
                 return "ALL", set(), "a DewCore resource no source names"
             out = set()
             for u in users:
-                verdict, classes, why = decide(repo, "M", u)
+                verdict, classes, why = decide(repo, "M", u, own=False)
                 if verdict == "ALL":
                     return "ALL", set(), f"a resource of {u} ({why})"
                 out |= classes
@@ -516,7 +673,7 @@ def decide(repo, status, path, seen=frozenset()):
             for decl in repo.declaring_files(t):
                 if decl == path or decl in seen:
                     continue
-                verdict, cls, why = decide(repo, "M", decl, seen | {path})
+                verdict, cls, why = decide(repo, "M", decl, seen | {path}, own=False)
                 if verdict == "ALL":
                     return "ALL", set(), f"extends {t}, declared in {decl} ({why})"
                 through_type |= cls
@@ -560,6 +717,7 @@ def select(base, head=None):
     base_tree, head_tree = Tree(base), Tree(None) if with_worktree else Tree(head)
     changes = with_reverts(changed_files(base, head, with_worktree), committed_files(base, head or checkout),
                            base_tree, head_tree)
+    ranges = {"": (None, base, head or checkout)}
     private = private_checkout()
     if isinstance(private, str):
         return "ALL", set(), [], [f"Private/ (its own checkout): {private}"]
@@ -572,7 +730,9 @@ def select(base, head=None):
         head_tree.nest(phead_tree)
         changes += with_reverts(changed_files(pbase, None, True, cwd=root), committed_files(pbase, "HEAD", cwd=root),
                                 pbase_tree, phead_tree, PRIVATE)
+        ranges[PRIVATE] = (root, pbase, "HEAD")
     repo = Repo(base_tree, head_tree)
+    repo.comments_only = {p for status, p in changes if status == "M" and comments_only(repo, p, ranges)}
     known = {f"DewCoreTests/{c}" for c in repo.test_classes} | repo.all_engine_tests
     if not repo.test_classes or not repo.all_engine_tests:
         return "ALL", set(), [], ["class discovery found no test classes"]

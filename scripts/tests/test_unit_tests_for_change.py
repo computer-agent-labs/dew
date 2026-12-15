@@ -16,6 +16,8 @@ selector = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(selector)
 
 SCANS = {f"DewCoreTests/{c}" for c in selector.SOURCE_SCANS}
+# A code change that declares nothing other files could name. A comment is no change to what compiles (comments only).
+EDIT = "private let edited = 1\n"
 
 FILES = {
     "project.yml": "name: Dew\n",
@@ -167,7 +169,7 @@ class SelectorTests(unittest.TestCase):
         for path in ("Sources/DewShared/DewWire.swift", "project.yml", "Makefile", "Tests/DewCoreTests/Fixtures.swift",
                      "Sources/DewCore/DesignSystem/Resources/DesignSystem.xcassets/Contents.json"):
             with self.subTest(path=path):
-                self.write(path, Path(path).read_text() + "// changed\n")
+                self.write(path, Path(path).read_text() + EDIT)
                 verdict, _, why = self.run_selector()
                 self.assertEqual(verdict, "ALL")
                 self.assertIn(path, why[0])
@@ -176,20 +178,36 @@ class SelectorTests(unittest.TestCase):
                 self.base = self.git("rev-parse", "HEAD").strip()
 
     def test_a_file_many_dewcore_files_use_is_shared(self):
-        # In any folder, Model/ included: a hub is a file, not the folder it's in.
+        # In any folder, Model/ included: a hub is a file, not the folder it's in. A file extending it counts as it, and
+        # a change to either that only touches comments and whitespace runs only what reads its text: the source scans.
+        scans = "comments only: " + ", ".join(sorted(selector.SOURCE_SCANS))
         for path, name, text in (("Sources/DewCore/Search/SearchHistory.swift", "SearchHistory",
                                   "final class SearchHistory { var n = 0 }\n"),
                                  ("Sources/DewCore/Model/Workspace.swift", "Workspace",
                                   "public struct Workspace { var n = 0 }\n")):
             with self.subTest(path=path):
-                for i in range(selector.HUB_USERS):
+                extension = f"Sources/DewCore/Sidebar/{name}+More.swift"
+                for i in range(selector.HUB_USERS - 1):   # and the extension
                     self.write(f"Sources/DewCore/Sidebar/User{i}.swift", f"struct User{i} {{ let h: {name} }}\n")
+                self.write(extension, f"extension {name} {{\n  var more: Int {{ 1 }}\n}}\n")
                 self.base = self.commit("users")
-                self.write(path, text)
-                verdict, _, why = self.run_selector()
-                self.assertEqual(verdict, "ALL")
-                self.assertIn(f"{path}: shared: what it declares is used by {selector.HUB_USERS} other DewCore files",
-                              why[0])
+                for changed, edit, expected in (
+                        (path, text, f"shared: what it declares is used by {selector.HUB_USERS} other DewCore files"),
+                        (extension, f"extension {name} {{\n  var more: Int {{ 2 }}\n}}\n",
+                         f"extends {name}, declared in {path} (shared"),
+                        (path, f"/// Kept for the strip.\n{text}", scans),
+                        (extension, f"extension {name} {{\n  /// Also in the sheet.\n  var more: Int {{ 2 }}\n}}\n",
+                         scans)):
+                    self.write(changed, edit)
+                    verdict, classes, why = self.run_selector()
+                    if expected == scans:
+                        self.assertEqual((verdict, classes), ("SOME", SCANS), changed)
+                        reasons = selector.select(self.base, self.git("rev-parse", "HEAD").strip())[2]
+                        self.assertEqual(reasons, [("M", changed, "SOME", len(SCANS), scans)])
+                    else:
+                        self.assertEqual(verdict, "ALL")
+                        self.assertIn(f"{changed}: {expected}", why[0])
+                    self.base = self.git("rev-parse", "HEAD").strip()
 
     def test_a_file_in_a_folder_much_of_dewcore_uses_goes_by_its_own_use(self):
         # Shell/ is used across DewCore, but RightPanelState only by a few files: its tests, one step out, Shell/'s.
@@ -202,6 +220,53 @@ class SelectorTests(unittest.TestCase):
             "DewCoreTests/ActionEffectsTests",   # named after ActionEffects, which uses it
             "DewCoreTests/LayoutTests",          # Shell/'s tests
         } | SCANS)
+
+    def test_comments_and_whitespace_only_run_only_what_reads_the_file(self):
+        # Each row's texts are committed one after another onto the base; True: comments and whitespace only.
+        path = "Sources/DewCore/Search/SearchHistory.swift"
+        before = ('final class SearchHistory {\n  let link = "https://example.com/a"\n'
+                  '  let script = """\n    // a script comment\n    """\n'
+                  '  let pattern = #"\\d+ // "#\n  let label = "\\(count("// one")) of them"\n'
+                  '  let call = g /* one */ (1)\n  let apart = g /* two\n  */ (2)\n'
+                  '  func `opens http://a`() { f(1) }\n}\n')
+        self.write(path, before)
+        start = self.base = self.commit("strings")
+        self.write(path, before.replace("{\n", "{\n  var limit = 1\n", 1))
+        code_change = self.run_selector()[:2]   # what a code change in this file runs
+        self.assertIn("DewCoreTests/SearchHistoryTests", code_change[1])
+        for name, texts, comments in (
+                ("doc, line and nested block comments, blank lines and indent",
+                 ["/// What was searched.\n" + before.replace("  let link", "  // The newest first.\n\n    let link")
+                  .replace("}\n", "} /* kept /* nested */ */\n")], True),
+                ("a comment added and a code change", ["// Old.\n" + before.replace("{\n", "{\n  var limit = 1\n", 1)],
+                 False),
+                ("a // inside a string", [before.replace("example.com/a", "example.com/b")], False),
+                ("a // inside a multi-line string", [before.replace("script comment", "script comments")], False),
+                ("a // inside a raw string", [before.replace("// \"#", "// x\"#")], False),
+                ("a // inside an interpolation's string", [before.replace("// one", "// two")], False),
+                ("a comment that doesn't close", ["/* Searches.\n" + before], False),
+                ("text in a comment that spans lines", [before.replace("/* two\n", "/* two, three\n")], True),
+                # A comment that spans lines is a line break: g(1) becomes g and a separate (1), and back.
+                ("a comment in a call made to span lines", [before.replace("/* one */", "/* one\n  */")], False),
+                ("a comment between two statements made one line", [before.replace("/* two\n  */", "/* two */")], False),
+                ("code after a // in a name in backticks", [before.replace("f(1)", "f(2)")], False),
+                ("a code change made and undone in the change", [before.replace("https", "http"), "// Again.\n" + before],
+                 False)):
+            with self.subTest(name):
+                self.git("reset", "-q", "--hard", start)
+                for text in texts:
+                    self.write(path, text)
+                    head = self.commit(name)
+                verdict, classes, reasons, _ = selector.select(start, head)
+                self.assertEqual((verdict, classes), ("SOME", SCANS) if comments else code_change)
+                self.assertEqual(reasons[0][4].startswith("comments only: "), comments)
+        # Where it can't follow Swift it gives up, a real change: a bare /regex/, which can hold a quote. A lone \r ends
+        # a // comment and breaks a line, as in Swift.
+        self.assertIsNone(selector.swift_code('let r = /"/; let u = "http://a"\n'))
+        self.assertIsNone(selector.swift_code('let r = /= "/ ; let s = "http://a"\n'))   # x /= 2 gives up too
+        self.assertNotEqual(selector.swift_code("let a = 1 // one\rlet b = 2\n"),
+                            selector.swift_code("let a = 1 // one\rlet b = 3\n"))
+        self.assertEqual(selector.swift_code("let a = 1 /* one\r */ let b = 2"), selector.swift_code("let a = 1\rlet b = 2"))
 
     def test_a_file_with_no_mapping_runs_everything(self):
         self.write("Sources/DewCore/Search/Lonely.swift", "struct Lonely {}\n")
@@ -289,9 +354,14 @@ class SelectorTests(unittest.TestCase):
         self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift",
                    "import XCTest\nfinal class QueryRankerTests: XCTestCase {\n  func testNew() {}\n}\n")
         self.assertEqual(self.run_selector()[:2], ("SOME", {"DewCoreTests/QueryRankerTests"}))
+        # Comments only, in a test file or test support: nothing reads its text, so nothing runs.
+        self.base = self.git("rev-parse", "HEAD").strip()
+        for path in ("Tests/DewCoreTests/Search/QueryRankerTests.swift", "Tests/DewCoreTests/Fixtures.swift"):
+            self.write(path, "// Ranks.\n" + Path(path).read_text())
+        self.assertEqual(self.run_selector()[:2], ("SOME", set()))
 
     def test_a_test_file_others_use_runs_them_too(self):
-        self.write("Tests/DewCoreTests/Help/HelpPagesTests.swift", FILES["Tests/DewCoreTests/Help/HelpPagesTests.swift"] + "//\n")
+        self.write("Tests/DewCoreTests/Help/HelpPagesTests.swift", FILES["Tests/DewCoreTests/Help/HelpPagesTests.swift"] + EDIT)
         self.assertEqual(self.run_selector()[1], {"DewCoreTests/HelpPagesTests", "DewCoreTests/HelpGuideTests"})
 
     # The rest of the map.
@@ -327,13 +397,13 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(self.run_selector()[:2], ("SOME", {"DewEngineTests/PumpWatchTests"}))
 
     def test_the_working_tree_counts_uncommitted_and_untracked_files(self):
-        self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift", FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"] + "//\n")
+        self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift", FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"] + EDIT)
         self.write("Sources/DewApp/Sidebar/Untracked.swift", "struct Untracked {}\n")
         verdict, classes, _ = self.run_selector(committed=False)
         self.assertEqual((verdict, classes), ("SOME", {"DewCoreTests/QueryRankerTests"} | SCANS))
 
     def test_the_xcodebuild_line(self):
-        self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift", FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"] + "//\n")
+        self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift", FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"] + EDIT)
         head = self.commit("change")
         out = subprocess.run(["python3", str(SCRIPT), "--xcodebuild", self.base, head], capture_output=True, text=True)
         self.assertEqual(out.stdout, "-only-testing:DewCoreTests/QueryRankerTests\n")
@@ -385,7 +455,7 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(selector.select(self.base)[:2], ("SOME", set()), "a Private/ that isn't a checkout")
         self.private_checkout()
         query_ranker = FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"]
-        self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift", query_ranker + "//\n")
+        self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift", query_ranker + EDIT)
         head = self.commit("change")
 
         def run():
@@ -491,7 +561,7 @@ class SelectorTests(unittest.TestCase):
     def test_test_support_runs_everything(self):
         for path in ("Tests/DewCoreTests/Shell/ShellTestCase.swift", "Tests/DewCoreTests/Backend/SyncTestSupport.swift"):
             with self.subTest(path=path):
-                self.write(path, Path(path).read_text() + "// changed\n")
+                self.write(path, Path(path).read_text() + EDIT)
                 verdict, _, why = self.run_selector()
                 self.assertEqual(verdict, "ALL")
                 self.assertIn("test support", why[0])
@@ -499,16 +569,16 @@ class SelectorTests(unittest.TestCase):
 
     def test_a_test_file_named_fixture_tests_is_a_test_file(self):
         self.write("Tests/DewCoreTests/Backend/RecordsFixtureTests.swift",
-                   FILES["Tests/DewCoreTests/Backend/RecordsFixtureTests.swift"] + "//\n")
+                   FILES["Tests/DewCoreTests/Backend/RecordsFixtureTests.swift"] + EDIT)
         self.assertEqual(self.run_selector()[:2], ("SOME", {"DewCoreTests/RecordsFixtureTests"}))
 
     def test_a_file_with_several_classes_runs_them_all(self):
         self.write("Tests/DewCoreTests/Autofill/AutofillCoreTests.swift",
-                   FILES["Tests/DewCoreTests/Autofill/AutofillCoreTests.swift"] + "//\n")
+                   FILES["Tests/DewCoreTests/Autofill/AutofillCoreTests.swift"] + EDIT)
         self.assertEqual(self.run_selector()[1], {"DewCoreTests/AutofillCoreTests", "DewCoreTests/AutofillMatchTests"})
 
     def test_a_subclass_of_a_base_class_runs_alone(self):
-        self.write("Tests/DewCoreTests/Shell/LayoutTests.swift", FILES["Tests/DewCoreTests/Shell/LayoutTests.swift"] + "//\n")
+        self.write("Tests/DewCoreTests/Shell/LayoutTests.swift", FILES["Tests/DewCoreTests/Shell/LayoutTests.swift"] + EDIT)
         self.assertEqual(self.run_selector()[1], {"DewCoreTests/LayoutTests"})
 
     def test_a_deleted_file_outside_the_unit_targets_runs_only_its_readers(self):
@@ -568,6 +638,15 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(verdict, "SOME")
         self.assertIn("DewCoreTests/PasswordsPageScriptDOMTests", classes)
         self.assertIn("DewCoreTests/FieldDetectorTests", classes)
+        # The type's own file changing only its comments beside it: the extension still runs what the type runs.
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.write("Sources/DewCore/Autofill/FieldDetectorPatterns.swift",
+                   'extension FieldDetector {\n  static let chromiumPatterns = "r"\n}\n')
+        self.write("Sources/DewCore/Autofill/FieldDetector.swift",
+                   '/// Finds the fields.\n' + FILES["Sources/DewCore/Autofill/FieldDetector.swift"])
+        verdict, classes, _ = self.run_selector()
+        self.assertEqual(verdict, "SOME")
+        self.assertIn("DewCoreTests/PasswordsPageScriptDOMTests", classes)
 
     def test_a_dewcore_file_runs_the_tests_named_after_its_users(self):
         # LeftoverPages calls SiteMatching; LeftoverPagesTests is in another folder and never names SiteMatching.
@@ -610,7 +689,7 @@ class SelectorTests(unittest.TestCase):
         self.base = self.git("rev-parse", "HEAD").strip()
         # A change to a test file still maps to its classes.
         self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift",
-                   FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"] + "//\n")
+                   FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"] + EDIT)
         self.assertEqual(self.run_selector()[:2], ("SOME", {"DewCoreTests/QueryRankerTests"}))
 
     def test_this_repository_lists_every_test_that_reads_its_files(self):
@@ -752,7 +831,7 @@ class DefaultBaseTests(SelectorTests):
         self.assertEqual(len(runs), 1)
         self.assertNotIn("-only-testing", runs[0])
 
-        self.branch_with("Sources/DewCore/Search/SearchHistory.swift", "final class SearchHistory {}\n// edit\n")
+        self.branch_with("Sources/DewCore/Search/SearchHistory.swift", "final class SearchHistory {}\n" + EDIT)
         mode, runs = self.make_test()
         self.assertEqual(mode, f"unit tests: selective, base {self.base[:9]} (the merge-base of HEAD and main); "
                                "UNIT_ALL=1 runs everything")
