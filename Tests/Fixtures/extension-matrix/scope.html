@@ -1,0 +1,10 @@
+<!doctype html>
+<html data-fixture="extension-matrix.scope">
+<head><meta charset="utf-8"><title>A page with a frame of its own site</title></head>
+<body>
+<h1>A page with a frame of its own site</h1>
+<p>Its frame starts on this site; an extension's content script in it can send it elsewhere.</p>
+<iframe id="own" src="/extension-matrix/light.html?n=scope-frame" style="width:400px;height:200px"></iframe>
+<script>window.__ready = true;</script>
+</body>
+</html>

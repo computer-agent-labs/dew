@@ -152,8 +152,12 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   }
   private var started = false
 
-  /// Extensions loaded for WebKit pages (their clone folders: what `removeCSS` from a file reads).
+  /// Extensions loaded for WebKit pages (their clone folders: what `removeCSS` from a file reads), and their copies' base
+  /// addresses.
   private(set) var cloneFolders: [String: URL] = [:]
+  /// Each loaded extension's namespace stand-in (`namespaceStandIn`), as JSON for a page that isn't private and for one
+  /// that is: built once per load.
+  private var namespaces: [String: (normal: String, private: String)] = [:]
 
   func start() {
     guard !started, isAvailable else { return }
@@ -255,6 +259,7 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
 
   func extensionUnloaded(_ id: String, on pages: [WebKitBrowserHandle]) {
     cloneFolders[id] = nil
+    namespaces[id] = nil
     withdraw(id, from: pages)
   }
 
@@ -277,7 +282,54 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   private var handlers: [ObjectIdentifier: Set<String>] = [:]
 
   /// Extension `id`'s clone folder (what `removeCSS` from a file reads).
-  func extensionLoaded(_ id: String, folder: URL) { cloneFolders[id] = folder }
+  func extensionLoaded(_ id: String, folder: URL, baseURL: URL) {
+    cloneFolders[id] = folder
+    namespaces[id] = Self.namespaceJSON(id, folder: folder, baseURL: baseURL)
+  }
+
+  /// What WebKit's own namespace gives extension `id`'s content-script world, for the shim in a world WebKit never set
+  /// up: a page open before the extension loaded, where it has no content script of its own, which its worker covers
+  /// with `scripting.executeScript` (as password managers do). Its id, its copy's base address, its manifest, the
+  /// messages of its locale for this Mac's languages, and whether the page is private; nothing more. JSON, for its own
+  /// world only (`__dewNamespace`); nil when the copy isn't known.
+  func namespaceStandIn(_ id: String, private isPrivate: Bool) -> String? {
+    namespaces[id].map { isPrivate ? $0.private : $0.normal }
+  }
+
+  /// The namespace stand-in's JSON for extension `id`'s copy in `folder` at `baseURL`, for a page that isn't private and
+  /// for one that is (read from its files once, as it loads).
+  static func namespaceJSON(_ id: String, folder: URL, baseURL: URL) -> (normal: String, private: String)? {
+    let manifest = (try? JSONSerialization.jsonObject(with: Data(contentsOf: folder.appending(path: "manifest.json")))) as? [String: Any] ?? [:]
+    let (locale, messages) = Self.messages(in: folder, defaultLocale: manifest["default_locale"] as? String, languages: Locale.preferredLanguages)
+    let uiLocale = (Locale.preferredLanguages.first ?? "en").replacingOccurrences(of: "-", with: "_")
+    let json = { (isPrivate: Bool) -> String? in
+      let namespace: [String: Any] = ["id": id, "base": baseURL.absoluteString, "manifest": manifest, "messages": messages,
+                                      "locale": locale, "uiLocale": uiLocale, "incognito": isPrivate]
+      return (try? JSONSerialization.data(withJSONObject: namespace)).map { String(decoding: $0, as: UTF8.self) }
+    }
+    guard let normal = json(false), let privatePage = json(true) else { return nil }
+    return (normal, privatePage)
+  }
+
+  /// An extension's messages as Chrome picks them: its default locale's, with those of the first of `languages` it has
+  /// (`en_US`, then `en`) over them; keys lowercased, as `i18n.getMessage` looks names up.
+  nonisolated static func messages(in folder: URL, defaultLocale: String?, languages: [String]) -> (locale: String, messages: [String: Any]) {
+    guard let defaultLocale else { return ("", [:]) }
+    let read = { (locale: String) -> [String: Any]? in
+      (try? JSONSerialization.jsonObject(with: Data(contentsOf: folder.appending(path: "_locales/\(locale)/messages.json")))) as? [String: Any]
+    }
+    let candidates = languages.flatMap { language -> [String] in
+      let tag = language.replacingOccurrences(of: "-", with: "_")
+      let parts = tag.split(separator: "_")
+      return parts.count > 1 ? [tag, "\(parts[0])_\(parts[parts.count - 1])", String(parts[0])] : [tag]
+    }
+    let chosen = candidates.first { read($0) != nil } ?? defaultLocale
+    var merged: [String: Any] = [:]
+    for locale in [defaultLocale, chosen] {
+      for (key, value) in read(locale) ?? [:] { merged[key.lowercased()] = value }
+    }
+    return (chosen, merged)
+  }
 
   /// Extension `id`'s handler on `pages`, before it loads into their host (what its content scripts there reach).
   func prepare(_ id: String, on pages: [WebKitBrowserHandle]) {
@@ -720,6 +772,8 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     if op == "frameEvent" {
       if let event = body["event"] as? String, ["domContentLoaded", "completed", "removed"].contains(event) {
         reportFrame(standIn, extensionID, frame, event)
+        // Its document gone: forgotten, so nothing is sent to it, or run in its frame, under the address it had.
+        if event == "removed", !Self.keepsRemovedFrames { forget(standIn, frame.token) }
       }
       return replyHandler(nil, nil)
     }
@@ -1152,11 +1206,14 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       DewExtensionBridge.answerInjection(request, frames: nil, error: "The page isn't available.")
       return
     }
-    // Its access was checked for this address: elsewhere by now, it's refused.
-    if let checked = event["url"] as? String, page.webView.url?.absoluteString != checked {
+    // Its access was checked for this address: elsewhere by now, it's refused. The script checks the same in the page
+    // itself (its origin), for a navigation between now and when it runs.
+    let checked = event["url"] as? String
+    if let checked, page.webView.url?.absoluteString != checked {
       DewExtensionBridge.answerInjection(request, frames: nil, error: "The page has moved on.")
       return
     }
+    let topOrigin = Self.origin(of: (checked.flatMap(URL.init(string:))) ?? page.webView.url)
     let kind = event["kind"] as? String ?? "script"
     let sources = event["sources"] as? [String] ?? []
     let files = event["files"] as? [String] ?? []
@@ -1171,16 +1228,18 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       if let seen = known[frame.frameID], seen.extensions.contains(extensionID) || !frame.extensions.contains(extensionID) { continue }
       known[frame.frameID] = frame
     }
-    let entry = { (frame: Frame) -> (id: Int, token: String?, info: WKFrameInfo?) in (frame.frameID, frame.token, frame.frameID == 0 ? nil : frame.info) }
+    let entry = { (frame: Frame) -> (id: Int, token: String?, info: WKFrameInfo?, origin: String?) in
+      (frame.frameID, frame.token, frame.frameID == 0 ? nil : frame.info, frame.frameID == 0 ? nil : frame.origin)
+    }
     // The frames it's for: the top frame by default, all with `allFrames`, or those named.
-    var targets: [(id: Int, token: String?, info: WKFrameInfo?)] = []
+    var targets: [(id: Int, token: String?, info: WKFrameInfo?, origin: String?)] = []
     if !documentIDs.isEmpty {
       targets = known.values.filter { documentIDs.contains($0.token.uppercased()) }.map(entry)
     } else if allFrames {
-      targets = [(0, known[0]?.token, nil)] + known.values.filter { $0.frameID != 0 }.sorted { $0.frameID < $1.frameID }.map(entry)
+      targets = [(0, known[0]?.token, nil, nil)] + known.values.filter { $0.frameID != 0 }.sorted { $0.frameID < $1.frameID }.map(entry)
     } else {
       let ids = frameIDs.isEmpty ? [0] : frameIDs
-      targets = ids.sorted().compactMap { id in id == 0 ? (0, known[0]?.token, nil) : known[id].map(entry) }
+      targets = ids.sorted().compactMap { id in id == 0 ? (0, known[0]?.token, nil, nil) : known[id].map(entry) }
     }
     guard !targets.isEmpty else {
       DewExtensionBridge.answerInjection(request, frames: nil, error: "No frame with that id in the tab.")
@@ -1204,25 +1263,56 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       for target in targets {
         var result: [String: Any] = ["frameId": target.id]
         if let token = target.token { result["documentId"] = token }
+        // Access was checked for the document a subframe's content script said hello from, and for the top frame's address
+        // when the request came; WebKit runs script in whatever document the frame holds when it runs. So the script
+        // itself first checks, before anything else runs, that it's still that document: in a subframe in the extension's
+        // world, Dew's bridge there with that document's token (never put there here first); in the page's world, and in
+        // the top frame (whose bridge, if any, Dew may put there below), the origin that was checked. Unconfirmed, nothing
+        // runs (`Self.refused`).
+        let byOrigin = mainWorld || target.id == 0
+        let checkedOrigin = target.id == 0 ? topOrigin : target.origin
+        let guardArguments: [String: Any] = byOrigin ? ["__dewOrigin": checkedOrigin ?? ""] : ["__dewToken": target.token ?? ""]
+        let guardScript = byOrigin ? Self.pageWorldGuard : Self.extensionWorldGuard
+        if byOrigin ? (checkedOrigin ?? "null") == "null" : target.token == nil {
+          result["error"] = Self.refusedError
+          results.append(result)
+          continue
+        }
         do {
           switch kind {
           case "insertCSS", "removeCSS":
-            _ = try await page.webView.callAsyncJavaScript(Self.styleScript, arguments: ["sheets": cssSources, "add": kind == "insertCSS"],
-                                                           in: target.info, contentWorld: Self.world(extensionID))
+            let answer = try await page.webView.callAsyncJavaScript(guardScript + Self.styleScript,
+                                                                    arguments: ["sheets": cssSources, "add": kind == "insertCSS"].merging(guardArguments) { a, _ in a },
+                                                                    in: target.info, contentWorld: Self.world(extensionID))
+            if answer as? String == Self.refused { result["error"] = Self.refusedError }
           default:
             var value: Any?
             // Code run in the extension's world talks to the extension through Dew's shim, there already when the
             // extension's own content scripts ran in the frame, else put there first (an extension with none, whose
-            // popup injects its script on a click).
-            if !mainWorld {
-              _ = try? await page.webView.callAsyncJavaScript(WebKitExtensionShim.source, arguments: [:], in: target.info,
-                                                              contentWorld: world)
+            // popup injects its script on a click). In a world WebKit never set up (the page was open before the
+            // extension loaded), the shim stands on what WebKit's namespace would have given it; never in the page's
+            // own world.
+            // A subframe already has its bridge (its document's token is checked): the shim goes only into the top frame,
+            // and only into the document that was checked.
+            var refusedHere = false
+            if !mainWorld, target.id == 0 {
+              let namespace = self.namespaceStandIn(extensionID, private: page.profile.isIncognito)
+              let shimmed = try? await page.webView.callAsyncJavaScript(guardScript + WebKitExtensionShim.source,
+                                                                       arguments: (namespace.map { ["__dewNamespace": $0] } ?? [:]).merging(guardArguments) { a, _ in a },
+                                                                       in: target.info, contentWorld: world)
+              refusedHere = shimmed as? String == Self.refused
             }
-            for source in sources {
-              value = try await page.webView.callAsyncJavaScript("return await (0, eval)(source);", arguments: ["source": source],
+            for source in sources where !refusedHere {
+              value = try await page.webView.callAsyncJavaScript(guardScript + "return await (0, eval)(source);",
+                                                                 arguments: ["source": source].merging(guardArguments) { a, _ in a },
                                                                  in: target.info, contentWorld: world)
+              if value as? String == Self.refused { refusedHere = true }
             }
-            if let value, JSONSerialization.isValidJSONObject([value]) { result["result"] = value }
+            if refusedHere {
+              result["error"] = Self.refusedError
+            } else if let value, JSONSerialization.isValidJSONObject([value]) {
+              result["result"] = value
+            }
           }
         } catch {
           result["error"] = String(describing: error)
@@ -1234,6 +1324,28 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   }
 
   /// insertCSS / removeCSS in a frame: style elements of the extension's, added or removed by their text.
+  /// For an E2E step that sets it: frames are kept when their document says it's gone ("removed" doesn't arrive, as after
+  /// a crash in the old document or a `document.open()`), so what injection then finds is checked only in the script
+  /// itself. Ignored outside E2E.
+  static var testKeepRemovedFrames = false
+  static var keepsRemovedFrames: Bool { testKeepRemovedFrames && TestLaunch.isE2E() }
+
+  /// What a guarded injection answers when its frame no longer holds the document that was checked (nothing else ran).
+  static let refused = "__dewFrameMovedOn"
+  static let refusedError = "Cannot access contents of the frame: its document has changed."
+  /// The first lines of a script run in an extension's world in a subframe: it goes on only in the document whose token
+  /// was checked (Dew's bridge there, made by that document's content script).
+  static let extensionWorldGuard = """
+    if (!(globalThis.__dewBridge && globalThis.__dewBridge.frame === __dewToken)) return '\(refused)';
+
+    """
+  /// The same by origin (`world: 'MAIN'`, and the top frame in either world): the frame's document still on the origin
+  /// that was checked.
+  static let pageWorldGuard = """
+    if (location.origin !== __dewOrigin) return '\(refused)';
+
+    """
+
   static let styleScript = """
     const marker = 'data-dew-extension-style';
     for (const sheet of sheets) {
@@ -1318,10 +1430,21 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
 
   // MARK: Helpers
 
+  /// An origin as the page's `location.origin` writes it: an IPv6 host in brackets, no default port; "null" for none.
   static func origin(_ origin: WKSecurityOrigin) -> String {
-    guard !origin.protocol.isEmpty, !origin.host.isEmpty else { return "null" }
-    let defaultPort = (origin.protocol == "https" && origin.port == 443) || (origin.protocol == "http" && origin.port == 80) || origin.port == 0
-    return "\(origin.protocol)://\(origin.host)" + (defaultPort ? "" : ":\(origin.port)")
+    Self.origin(scheme: origin.protocol, host: origin.host, port: origin.port)
+  }
+
+  static func origin(of url: URL?) -> String {
+    guard let url, let scheme = url.scheme, let host = url.host(percentEncoded: true) else { return "null" }
+    return origin(scheme: scheme.lowercased(), host: host.lowercased(), port: url.port ?? 0)
+  }
+
+  static func origin(scheme: String, host: String, port: Int) -> String {
+    guard !scheme.isEmpty, !host.isEmpty else { return "null" }
+    let defaultPort = (scheme == "https" && port == 443) || (scheme == "http" && port == 80) || port == 0
+    let shownHost = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+    return "\(scheme)://\(shownHost)" + (defaultPort ? "" : ":\(port)")
   }
 
   /// A WebKit frame's identity, the same in every content world (WebKit's frame handle, `-[WKFrameInfo _handle]`); the

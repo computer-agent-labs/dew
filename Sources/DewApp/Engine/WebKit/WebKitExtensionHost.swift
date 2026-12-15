@@ -277,7 +277,7 @@ final class WebKitExtensionHost: NSObject {
         try controller.load(context)
         loaded[source.id] = (source, context, folder)
         failures[source.id] = nil
-        bridge.extensionLoaded(source.id, folder: folder)
+        bridge.extensionLoaded(source.id, folder: folder, baseURL: context.baseURL)
         wakeRelay(source.id)
         if compilesAtLoad { watchForCopy(source.id, changedFrom: compiledBefore) }
       } catch {

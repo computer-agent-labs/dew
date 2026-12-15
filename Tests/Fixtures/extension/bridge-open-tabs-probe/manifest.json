@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Dew Bridge Open Tabs Probe",
+  "version": "1.0",
+  "description": "C2 E2E: no content scripts; as it installs, its worker injects a script into every open tab (as a password manager or blocker covers tabs open before it), hands the script's result back to the page, and the script messages the worker with what its namespace says (id, addresses, manifest, a localized message).",
+  "permissions": [
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "sw.js"
+  },
+  "default_locale": "en"
+}

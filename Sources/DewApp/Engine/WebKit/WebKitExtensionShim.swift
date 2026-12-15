@@ -14,7 +14,38 @@ enum WebKitExtensionShim {
   static let source = #"""
 (() => {
   if (globalThis.__dewBridge) return;
-  const real = globalThis.chrome || globalThis.browser;
+  // WebKit's namespace in this world; in one WebKit never set up (a page open before the extension loaded, which Dew
+  // injects into for scripting.executeScript), what it would have given, from Dew: the id, the base address, the
+  // manifest, the locale's messages and whether the page is private (`__dewNamespace`, an argument of Dew's call).
+  const standInNamespace = (n) => {
+    const getURL = (path) => new URL(String(path == null ? '' : path), n.base).href;
+    const getMessage = (name, substitutions) => {
+      const key = String(name);
+      if (key === '@@extension_id') return n.id;
+      if (key === '@@ui_locale') return n.uiLocale;
+      if (key === '@@bidi_dir') return 'ltr';
+      if (key === '@@bidi_reversed_dir') return 'rtl';
+      if (key === '@@bidi_start_edge') return 'left';
+      if (key === '@@bidi_end_edge') return 'right';
+      const entry = n.messages[key.toLowerCase()];
+      if (!entry || typeof entry.message !== 'string') return '';
+      const values = substitutions == null ? [] : (Array.isArray(substitutions) ? substitutions : [substitutions]).map(String);
+      const fill = (text) => text.replace(/\$(\d)/g, (all, d) => values[Number(d) - 1] ?? '');
+      const placeholders = {};
+      for (const [k, v] of Object.entries(entry.placeholders || {})) placeholders[k.toLowerCase()] = v;
+      return entry.message
+        .replace(/\$([A-Za-z0-9_@]+)\$/g, (all, k) => placeholders[k.toLowerCase()] ? fill(String(placeholders[k.toLowerCase()].content || '')) : all)
+        .replace(/\$(\d)/g, (all, d) => values[Number(d) - 1] ?? '')
+        .replace(/\$\$/g, '$');
+    };
+    return {
+      runtime: { id: n.id, getURL, getManifest: () => JSON.parse(JSON.stringify(n.manifest)) },
+      i18n: { getMessage, getUILanguage: () => n.uiLocale.replace(/_/g, '-') },
+      extension: { inIncognitoContext: !!n.incognito },
+    };
+  };
+  const given = typeof __dewNamespace === 'string' ? JSON.parse(__dewNamespace) : null;
+  const real = globalThis.chrome || globalThis.browser || (given && standInNamespace(given));
   if (!real || !real.runtime) return;
   // Dew's handler, looked up at each call: WebKit runs an extension's content scripts only where Dew serves it, but can
   // start them a moment before Dew's handler is there (a page the extension opens as it installs). Calls wait for it,

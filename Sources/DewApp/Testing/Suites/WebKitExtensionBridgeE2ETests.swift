@@ -334,7 +334,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
       }
 
-      s.test("a script an extension with no content scripts injects on a click talks to its Chromium worker from the WebKit page",
+      s.test("a script an extension with no content scripts injects on a click talks to its Chromium worker from the WebKit page; and script or CSS an extension sends to a frame its own content script moved to a site it has no access to never runs there (by frame id, in all frames, in its world and the page's), also when the frame's removal never reaches Dew",
              timeout: 120, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
         guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
@@ -355,6 +355,65 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let answer = try await ctx.waitForJS(page, "document.documentElement.dataset.bipAnswer || ''", timeout: 20).string ?? ""
         ctx.log("injected script's answer: \(answer)")
         ctx.expectEqual(answer, #"{"ok":true}"#, "the injected script's message reached Chromium's worker and its answer came back")
+        // A frame of a site the extension may access, which its own content script sends to a site it may not: what the
+        // extension then sends that frame (script by its id, in the extension's world and the page's, in all frames, and
+        // CSS) never reaches the other site's document. Chrome refuses it; WebKit would run it in whatever document the
+        // frame holds now.
+        let scope = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-frame-scope-probe"))
+        ctx.onCleanup { try? await extensions.uninstall(scope) }
+        await extensions.refresh()
+        try await ctx.waitUntil("the scope probe in WebKit", timeout: 15) { host.statuses.first { $0.id == scope }?.loaded == true }
+        let (_, scopePage) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/scope.html", query: ["n": "scope"])
+        ctx.expectEqual(scopePage.pageEngine, .webkit, "the scope page: WebKit")
+        try await ctx.waitForJS(scopePage, "document.documentElement.dataset.dewScopeProbe === 'yes'", timeout: 20)
+        await ctx.sleep(1.5)
+        // The other site: the fixture server by another name (the extension's access is to 127.0.0.1, any port).
+        var elsewhere = try ctx.unwrap(URLComponents(url: try ctx.unwrap(ctx.fixtures, "fixtures").url("/extension-matrix/scope-target.html", ["n": "scope-target"], alt: true),
+                                                     resolvingAgainstBaseURL: false), "the other site's address")
+        elsewhere.host = "localhost"
+        let elsewhereURL = try ctx.unwrap(elsewhere.url, "the other site's address").absoluteString
+        _ = try await ctx.js(scopePage, "(window.postMessage({ dewScopeLeave: \(WebKitExtensionBridge.jsonString(elsewhereURL)) }, '*'), true)")
+        let outlineBefore = try await ctx.waitForJS(scopePage, "(document.documentElement.dataset.dewScopeOutline || '').includes('localhost') ? document.documentElement.dataset.dewScopeOutline : ''",
+                                                     timeout: 20).string ?? ""
+        _ = try await ctx.js(scopePage, "(delete document.documentElement.dataset.dewScopeAnswer, window.postMessage({ dewScopeAsk: true }, '*'), true)")
+        let scopeAnswer = try await ctx.waitForJS(scopePage, "document.documentElement.dataset.dewScopeAnswer || ''", timeout: 30).string ?? ""
+        await ctx.sleep(1.5)
+        let ranIn = (try? await ctx.js(scopePage, "document.documentElement.dataset.dewScopeRan || '[]'"))?.string ?? "-"
+        let outlineAfter = (try? await ctx.js(scopePage, "document.documentElement.dataset.dewScopeOutline || ''"))?.string ?? "-"
+        ctx.log("FRAME-SCOPE|the frame sent to the other site: outline \(outlineBefore); the worker's answers \(scopeAnswer); ran in \(ranIn); outline after \(outlineAfter)")
+        ctx.expect(!ranIn.contains("localhost"), "script the extension sent to the frame never ran in the other site's document (by its id, in all frames, either world)", ranIn)
+        ctx.expect(!scopeAnswer.contains("localhost"), "no answer came from the other site's document", scopeAnswer)
+        ctx.expect(!outlineAfter.contains("rgb(9, 8, 7)"), "CSS the extension sent to the frame never reached the other site's document", outlineAfter)
+        // The top frame, still the page that was checked, takes script in the page's world: its origin is the one checked.
+        let scopeJSON = (try? JSONSerialization.jsonObject(with: Data(scopeAnswer.utf8))) as? [String: Any] ?? [:]
+        let topOrigin = WebKitExtensionBridge.origin(of: scopePage.state.url)
+        ctx.expectEqual((scopeJSON["topMain"] as? [String])?.first, topOrigin, "script in the page's world runs in the top frame, whose origin was checked")
+
+        // The same when the frame's "removed" never reaches Dew (a crash in its old document, a document.open()): the
+        // frame is still known, under the address that was checked, and only the check in the script itself (its
+        // document's token in the extension's world, its origin in the page's) keeps the script and CSS out.
+        WebKitExtensionBridge.testKeepRemovedFrames = true
+        ctx.onCleanup { WebKitExtensionBridge.testKeepRemovedFrames = false }
+        let (_, keptPage) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/scope.html", query: ["n": "scope-kept"])
+        try await ctx.waitForJS(keptPage, "document.documentElement.dataset.dewScopeProbe === 'yes'", timeout: 20)
+        await ctx.sleep(1.5)
+        _ = try await ctx.js(keptPage, "(window.postMessage({ dewScopeLeave: \(WebKitExtensionBridge.jsonString(elsewhereURL)) }, '*'), true)")
+        let keptOutlineBefore = try await ctx.waitForJS(keptPage, "(document.documentElement.dataset.dewScopeOutline || '').includes('localhost') ? document.documentElement.dataset.dewScopeOutline : ''",
+                                                         timeout: 20).string ?? ""
+        _ = try await ctx.js(keptPage, "(delete document.documentElement.dataset.dewScopeAnswer, window.postMessage({ dewScopeAsk: true }, '*'), true)")
+        let keptAnswer = try await ctx.waitForJS(keptPage, "document.documentElement.dataset.dewScopeAnswer || ''", timeout: 30).string ?? ""
+        await ctx.sleep(1.5)
+        let keptRanIn = (try? await ctx.js(keptPage, "document.documentElement.dataset.dewScopeRan || '[]'"))?.string ?? "-"
+        let keptOutlineAfter = (try? await ctx.js(keptPage, "document.documentElement.dataset.dewScopeOutline || ''"))?.string ?? "-"
+        WebKitExtensionBridge.testKeepRemovedFrames = false
+        ctx.log("FRAME-SCOPE|\"removed\" not reaching Dew: outline \(keptOutlineBefore); the worker's answers \(keptAnswer); ran in \(keptRanIn); outline after \(keptOutlineAfter)")
+        let checkError = WebKitExtensionBridge.refusedError
+        let keptJSON = (try? JSONSerialization.jsonObject(with: Data(keptAnswer.utf8))) as? [String: Any] ?? [:]
+        ctx.expect(!keptRanIn.contains("localhost"), "\"removed\" not reaching Dew: script sent to the frame never ran in the other site's document", keptRanIn)
+        ctx.expect("\(keptJSON["byFrameId"] ?? "-")".contains(checkError), "\"removed\" not reaching Dew: script by the frame's id refused by the check in the script (its document's token)", keptAnswer)
+        ctx.expect("\(keptJSON["mainWorld"] ?? "-")".contains(checkError) || "\(keptJSON["mainWorld"] ?? "-")".contains("Cannot access contents of the page"),
+                   "\"removed\" not reaching Dew: script in the page's world refused (its origin, or Chromium's own check)", keptAnswer)
+        ctx.expect(!keptOutlineAfter.contains("rgb(9, 8, 7)"), "\"removed\" not reaching Dew: CSS sent to the frame never reached the other site's document", keptOutlineAfter)
       }
 
       s.test("tab calls on a WebKit page's stand-in act on the page: navigate, back, reload, front, mute, duplicate, a refused discard, and remove; the tab is complete, and follows the page's History API address for tabs.get and a script",
@@ -761,7 +820,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         ctx.log("taken back: \(off.brief())")
       }
 
-      s.test("a WebKit page open before the extension loads: the content scripts WebKit puts into it talk to the extension's Chromium copy through Dew's shim, none to WebKit's own runtime",
+      s.test("a WebKit page open before the extension loads: an extension covering open tabs itself as it installs (scripting.executeScript from its worker) runs there, gets the script's result back, and the script reaches the worker; the content scripts WebKit puts into the page talk to the extension's Chromium copy through Dew's shim (macOS 26 on; on macOS 15, as in Chrome, from the page's next load), none to WebKit's own runtime",
              timeout: 120, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
         guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
@@ -769,11 +828,56 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "before-load"])
         let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
         let extensions = ctx.engine.extensions
+        let address = try ctx.unwrap((page as? WebKitBrowserHandle)?.webView.url?.absoluteString, "the page's address")
+        /// The page's own world: what extension namespaces it has (WebKit's own `browser` for web pages, if any, by its
+        /// keys), and Dew's shim or namespace stand-in.
+        let pageWorldScript = "JSON.stringify({ chrome: typeof chrome, browser: typeof browser, browserKeys: typeof browser === 'object' && browser ? Object.keys(browser).sort() : [], runtimeKeys: typeof browser === 'object' && browser && browser.runtime ? Object.keys(browser.runtime).sort() : [], shim: typeof __dewBridge, namespace: typeof __dewNamespace })"
+        let pageWorldBefore = try await ctx.js(page, pageWorldScript).string ?? "-"
+        // An extension that covers the tabs open as it installs itself (as password managers and blockers do): its worker
+        // injects a script into each, gets its result, and the script messages the worker.
+        let covering = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-open-tabs-probe"))
+        ctx.onCleanup { try? await extensions.uninstall(covering) }
         let id = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-page-probe"))
         ctx.onCleanup { try? await extensions.uninstall(id) }
         await extensions.refresh()
-        try await ctx.waitUntil("the probe in WebKit", timeout: 20) { host.statuses.first { $0.id == id }?.loaded == true }
-        try await ctx.waitForJS(page, "document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
+        try await ctx.waitUntil("the probes in WebKit", timeout: 20) { [id, covering].allSatisfy { p in host.statuses.contains { $0.id == p && $0.loaded } } }
+        let ran = try await ctx.waitForJS(page, "document.documentElement.dataset.botRan || ''", timeout: 30).string ?? ""
+        let result = try await ctx.waitForJS(page, "document.documentElement.dataset.botResult || ''", timeout: 30).string ?? ""
+        let covered = try await ctx.waitForJS(page, "document.documentElement.dataset.botAnswer || ''", timeout: 30).string ?? ""
+        ctx.log("OPEN-PAGE|macOS \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)|executeScript as it installs: ran \(ran), its result back \(result), the script's message \(covered)")
+        ctx.expectEqual(ran, "yes", "the worker's executeScript ran on the open WebKit page")
+        let returned = (try? JSONSerialization.jsonObject(with: Data(result.utf8))) as? [String]
+        ctx.expectEqual(returned ?? [], [address], "the injected script's result (the page's address) came back to the worker")
+        let coveredJSON = (try? JSONSerialization.jsonObject(with: Data(covered.utf8))) as? [String: Any] ?? [:]
+        let answer = coveredJSON["answer"] as? [String: Any] ?? [:]
+        ctx.expect(answer["ok"] as? Bool == true && answer["tabUrl"] as? String == address, "the injected script's message reached the worker, from the page's tab", covered)
+        // What its namespace said: as WebKit gives a world it set up (the copy's id and base address, its manifest, its
+        // locale's messages, a page that isn't private).
+        let namespace = coveredJSON["namespace"] as? [String: Any] ?? [:]
+        let base = try ctx.unwrap(host.context(for: covering)?.baseURL, "the copy's base address")
+        ctx.expectEqual(namespace["id"] as? String, covering, "runtime.id in the injected script")
+        ctx.expectEqual(namespace["url"] as? String, base.appending(path: "cover.js").absoluteString, "runtime.getURL: the copy's base address")
+        ctx.expectEqual(namespace["name"] as? String, "Dew Bridge Open Tabs Probe", "runtime.getManifest")
+        ctx.expectEqual(namespace["greeting"] as? String, "Hello, Dew!", "i18n.getMessage with a placeholder")
+        ctx.expectEqual(namespace["incognito"] as? Bool, false, "extension.inIncognitoContext on a page that isn't private")
+        // The page's own world sees none of it.
+        let pageWorld = try await ctx.js(page, pageWorldScript).string ?? "-"
+        ctx.log("OPEN-PAGE|the page's own world before the extensions loaded: \(pageWorldBefore); after the injection: \(pageWorld)")
+        ctx.expectEqual(pageWorld, pageWorldBefore, "the page's own world as before the extensions loaded: nothing of theirs or of Dew's in it")
+        ctx.expect(pageWorld.contains(#""shim":"undefined""#) && pageWorld.contains(#""namespace":"undefined""#), "no shim or namespace stand-in in the page's own world", pageWorld)
+        // The content scripts WebKit put into the page as the extension loaded. macOS 15 gives them no extension API there;
+        // as in Chrome, they reach it at the page's next load.
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26 {
+          try await ctx.waitForJS(page, "document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
+          _ = try? await ctx.js(page, "(delete document.documentElement.dataset.bppPong, delete document.documentElement.dataset.bppError, window.postMessage({bpp: 'ping', v: 1, n: 1}, '*'), true)")
+          let before = await WebKitExtensionMatrixE2ESuites.poll(8) { ((try? await ctx.js(page, "document.documentElement.dataset.bppPong || document.documentElement.dataset.bppError || ''"))?.string ?? "").isEmpty == false }
+          ctx.log("OPEN-PAGE|macOS 15: the open page's content script before a reload: \(before ? ((try? await ctx.js(page, "document.documentElement.dataset.bppPong || document.documentElement.dataset.bppError"))?.string ?? "-") : "no answer")")
+          _ = try await ctx.js(page, "(window.__bppOld = true, true)")
+          page.reload(ignoringCache: false)
+          try await ctx.waitForJS(page, "!window.__bppOld && document.readyState !== 'loading' && document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 15)
+        } else {
+          try await ctx.waitForJS(page, "document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
+        }
         let pong = try await Self.ask(ctx, page, "ping", "'before-load'", key: "bppPong", timeout: 20)
         ctx.log("the page's ping: \(pong.brief())")
         ctx.expect(pong.brief().contains("before-load"), "Chromium's worker answered the page's content script", pong.brief())

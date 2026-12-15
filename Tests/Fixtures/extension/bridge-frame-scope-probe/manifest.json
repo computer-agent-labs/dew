@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Dew Bridge Frame Scope Probe",
+  "version": "1.0",
+  "description": "C2 E2E: access to one site only; its content script in a frame of that site sends the frame to another site, then its worker asks to run script and insert CSS in that frame (by id, and in all frames), which must not reach the other site's document.",
+  "permissions": ["scripting"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "sw.js" },
+  "content_scripts": [{ "matches": ["http://127.0.0.1/*"], "js": ["cs.js"], "all_frames": true, "run_at": "document_end" }]
+}

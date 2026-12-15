@@ -1,0 +1,3 @@
+{
+  "greeting": { "message": "Hello, $who$!", "placeholders": { "who": { "content": "$1" } } }
+}

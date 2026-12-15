@@ -1,0 +1,12 @@
+<!doctype html>
+<html data-fixture="extension-matrix.scope-target">
+<head><meta charset="utf-8"><title>Another site, framed</title></head>
+<body>
+<h1>Another site, framed</h1>
+<p>It tells the page framing it, every quarter second, the outline its body has (CSS an extension may have inserted).</p>
+<script>
+setInterval(() => parent.postMessage({ dewScopeOutline: getComputedStyle(document.body).outlineColor, from: location.origin }, '*'), 250);
+window.__ready = true;
+</script>
+</body>
+</html>
