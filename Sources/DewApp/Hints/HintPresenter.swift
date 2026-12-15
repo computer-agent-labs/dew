@@ -759,6 +759,7 @@ final class HintPresenter {
       gotIt: { [weak self] in self?.end(.gotIt) }, later: { [weak self] in self?.end(.later) },
       skip: { [weak self] in self?.app?.hints?.tourSkip() }, showMe: { [weak self] in self?.app?.hints?.tourShowMe() },
       finish: { [weak self] in self?.app?.hints?.tourFinish() },
+      openOffer: { [weak self] in self?.app?.hints?.tourOpenOffer() },
       goAhead: { [weak self] in self?.app?.hints?.tourDewAgentSetupGoAhead() },
       notNow: { [weak self] in self?.app?.hints?.tourDewAgentSetupNotNow() },
       next: { [weak self] in self?.app?.hints?.tourNext() },

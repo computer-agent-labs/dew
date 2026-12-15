@@ -1393,17 +1393,25 @@ final class HintSystem {
 
   // MARK: Settings and commands
 
+  /// What setup offers on the last card (`SetupAgentsStep.finaleOffer`), kept only for the tour that follows it.
+  private var setupOffer: TourOffer?
+  private var countedOffer = false
+
   /// Setup finished (`OnboardingSystem.finish`). `tour`: a new account's first time (a returning account gets none),
   /// and only with Tips on.
   /// `dewAgentSetup`: the welcome card's Set Up with Dew tick was kept: onboarding starts the setup out of sight
   /// (`AppExtras.hints`' `backgroundSetup`), and the tour's `dewAgentSetup` step shows its plan.
   /// `pause`: its first step (the sidebar sliding out, its card) waits this long, the grown window seen standing still
   /// first (`OnboardingSystem.tourPause`); the tour is under way meanwhile.
+  /// `offer`: what the last card offers once setup ends; only the tour that follows setup keeps it.
   /// Returns whether the tour runs.
   @discardableResult
-  func setupFinished(cohort: TourCohort, tour: Bool, dewAgentSetup: Bool = false, after pause: Duration = .zero) -> Bool {
+  func setupFinished(cohort: TourCohort, tour: Bool, dewAgentSetup: Bool = false, offer: TourOffer? = nil,
+                     after pause: Duration = .zero) -> Bool {
     guard isEnabled, services != nil else { return false }
     let tours = toursAfterSetup(tour)
+    setupOffer = tours && !dewAgentSetup ? offer : nil
+    countedOffer = false
     if tours { defaults.set(dewAgentSetup, forKey: Self.dewAgentSetupKey) }
     if tours, pause > .zero {
       tourPreparesAt = ProcessInfo.processInfo.systemUptime + Double(pause.components.seconds)
@@ -1425,6 +1433,7 @@ final class HintSystem {
   func restartTour(cohort: TourCohort? = nil) {
     guard isEnabled else { return }
     tourAskedFor = true
+    setupOffer = nil
     // A restart is never the welcome card's tour: a tick still stored (kept by a build before it went with its tour)
     // doesn't ask Set Up with Dew.
     defaults.removeObject(forKey: Self.dewAgentSetupKey)
@@ -1530,6 +1539,22 @@ final class HintSystem {
     }
     skipReceiptApp = tour?.app ?? keyApp
     send(.tourSkip)
+  }
+
+  private func canOpenOffer(in app: AppState?) -> Bool {
+    guard let app, !app.isClosed, let setupOffer, backgroundSetup == nil else { return false }
+    return setupOffer.canOpen(app)
+  }
+
+  /// The last card's offer button: ends the tour, then opens what setup offered.
+  func tourOpenOffer() {
+    guard tourCard?.offerButton != nil, tourCard?.hidden == false, let offer = setupOffer,
+          let app = tour?.app, canOpenOffer(in: app) else { return }
+    tourFinish()
+    // Ending the tour drops `setupOffer`; recheck the window and the page with the offer kept above. Closing practice
+    // pages can change the active page and its privacy settings.
+    guard !app.isClosed, backgroundSetup == nil, offer.canOpen(app) else { return }
+    offer.open(app)
   }
 
   /// The last card's "Start browsing" (and Return or Esc while it's up).
@@ -1703,6 +1728,8 @@ final class HintSystem {
       guard page.displayInSideView else { return }
       stepDone(.split, said: result(of: .split), performed: false)
     case .workspaces:
+      // The first run teaches where the list lives. Only the full tour opened from Help practices a switch.
+      if !tourAskedFor { return send(.tourStepDone(.workspaces, performed: false)) }
       guard let app = tour.app, app === keyApp else { return }
       // Beat 1 (row mode, switcher not yet open): ignore repeats mid-press/mid-drop so a double-tap cannot skip Beat 2,
       // and otherwise demonstrate clicking the highlighted workspace name to open the row.
@@ -2212,7 +2239,7 @@ final class HintSystem {
       let stage = resolveStageWorkspace(for: app)
       // Which steps this tour leaves out: decided at its first card, as things are then.
       if run.leftOut == nil {
-        var out: Set<TourStep> = [.workspaceRow, .split]
+        var out = omittedExercises
         if stage == nil {
           out.insert(.sidebar)
           out.insert(.lazySearch)
@@ -2292,10 +2319,14 @@ final class HintSystem {
           actions.hints.automated { actions.goToWorkspace(stage, userInitiated: false) }
           app.refreshDisplayedTabs(immediately: true)
         }
-        run.quickInOtherWindow = services.library.isShownInOtherWindow(actions.ensureQuick())
         if !sidebarOut(app) {
           run.showedSidebar = true
           showSidebarForTour(in: app)
+        }
+        if tourAskedFor {
+          run.quickInOtherWindow = services.library.isShownInOtherWindow(actions.ensureQuick())
+        } else if rowIsOn(app) {
+          app.workspaceRow?.pinOpen()
         }
       case .askDew:
         if !dewAgentAvailable || run.leftOut?.contains(.askDew) == true {
@@ -2339,7 +2370,7 @@ final class HintSystem {
         actions.stagePracticePages(in: stage, needsFrontPage: false, pages: [PlaygroundPages.pageTwo])
         app.refreshDisplayedTabs(immediately: true)
       }
-    case .workspaces where run.result == nil:
+    case .workspaces where tourAskedFor && run.result == nil:
       if rowIsOn(app), app.workspaceRow?.phase == .opening || app.workspaceRow?.phase == .open {
         cancelWorkspaceOpenDemo()
       }
@@ -2428,6 +2459,8 @@ final class HintSystem {
     let copy: TourCopy
     if step == .sidebar, HintLook.sidebarOneAtATime {
       copy = TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, pinned: PinnedSection.isEnabled)
+    } else if step == .workspaces && !tourAskedFor {
+      copy = TourScript.workspaceList(row: app.map(rowIsOn) == true)
     } else {
       // Set Up with Dew's card names what it would sort, as it is now, and asks for a new chat when Dew Agent shows one
       // with something in it.
@@ -2615,6 +2648,10 @@ final class HintSystem {
     guard let tour, tour.step == .workspaces, tour.prepared, !tourSilenced, tour.result == nil,
           let app = tour.app, let stageID = tour.stageWorkspaceID else { return }
     cancelWorkspaceOpenDemo()
+    if !tourAskedFor {
+      if app.currentWorkspace?.id != stageID { send(.tourStepDone(.workspaces, performed: true)) }
+      return
+    }
     if app.currentWorkspace?.id != stageID {
       if !tour.hopped {
         let quickEmpty = app.currentWorkspace.map { $0.isQuick && $0.tabs.allSatisfy(\.isFreshNewPage) && currentStageWorkspace(for: app) != nil } ?? false
@@ -2669,7 +2706,7 @@ final class HintSystem {
     case .workspaceRow: "There they are"
     case .workspaces: "Back in your workspace"
     case .split: "Side by side"
-    case .askDew: "Dew Agent is open. Ask it anything"
+    case .askDew: "Use the same shortcut or click Close Chat to close it."
     case .sidebar, .dewAgentSetup, .finale: ""
     }
   }
@@ -2718,6 +2755,10 @@ final class HintSystem {
     return app.recentWorkspace === stage
   }
 
+  private var omittedExercises: Set<TourStep> {
+    tourAskedFor ? [.workspaceRow, .split] : [.workspaceRow, .split, .lazySearch, .done]
+  }
+
   /// The steps this tour runs, for its dots: dormant steps (`.workspaceRow`, `.split`) stay out unless
   /// explicitly being shown (e.g. a UI scenario).
   private func tourSteps(including step: TourStep) -> [TourStep] {
@@ -2725,7 +2766,7 @@ final class HintSystem {
     if let decided = tour?.leftOut {
       out = decided
     } else {
-      var now: Set<TourStep> = [.workspaceRow, .split]
+      var now = omittedExercises
       if !dewAgentAvailable { now.insert(.askDew) }
       if !dewAgentSetupWanted { now.insert(.dewAgentSetup) }
       out = now
@@ -2822,6 +2863,10 @@ final class HintSystem {
     model.waiting = hidden && !covered
     model.waitingForWorkspaceRow = waitingForRowOpen && !covered
     if tourCard != model { tourCard = model }
+    if model.offerButton != nil && !model.hidden && !countedOffer {
+      countedOffer = true
+      setupOffer?.shown()
+    }
     watchFinaleKeys(model.step == .finale && !model.hidden)
     watchResultKeys(model.result != nil && !model.hidden)
     // While Lazy Search is open, show the tour's pill over its field (the New Page's own search's, `NewPageSearchHost`, or
@@ -2897,7 +2942,14 @@ final class HintSystem {
     // Show me took them there: its button is Hop back wherever they are; its words say where it took them, Junk
     // drawer, only while they're still there.
     let demo = away && hopDemo && copy.bodyDemo != nil
-    let text = copy.text(hasKey: hasKey, hasControl: pointsAtControl, away: away, demo: demo && awayInQuick, hasKey2: hasKey2)
+    let offer = step == .finale && canOpenOffer(in: shownApp) ? setupOffer : nil
+    let text: String
+    if let offer {
+      let lead = services?.actions.hasAnyPracticePages == true ? "The practice pages close now. " : ""
+      text = lead + offer.text
+    } else {
+      text = copy.text(hasKey: hasKey, hasControl: pointsAtControl, away: away, demo: demo && awayInQuick, hasKey2: hasKey2)
+    }
     if text.contains("{keys}/{keys2}"), keys.count > 1, keys2.count == keys.count, keys.dropLast() == keys2.dropLast() {
       keys2 = Array(keys2.suffix(1))
     }
@@ -2913,7 +2965,7 @@ final class HintSystem {
     let needsSidebar = shownApp.map { asksForSidebar(step, in: $0) } ?? false
     let rowOpen = step == .workspaces && !away && !needsSidebar && workspaceRowShowsOpen(shownApp)
     // Its button says Next before the hop too: it takes them to Junk drawer (no Lazy Search), not a demo of a key.
-    let usesNext = step == .workspaces && !away && !needsSidebar && (rowOpen || shownApp.map(rowIsOn) != true)
+    let usesNext = step == .workspaces && !away && !needsSidebar && (!tourAskedFor || rowOpen || shownApp.map(rowIsOn) != true)
     return TourCardModel(step: step, subtitle: copy.subtitle, title: copy.title,
                          bodyParts: HintText.parts(text, keys: shownKeys, keys2: shownKeys2),
                          keys: shownKeys + shownKeys2, anchor: step == .lazySearch && result != nil ? nil : anchor,
@@ -2921,12 +2973,13 @@ final class HintSystem {
                          stepIndex: stepIndex, stepCount: steps.count + parts - 1,
                          needsAI: (step == .dewAgentSetup || step == .askDew) && !askDewOn, away: away, asks: copy.anchor,
                          rowOpen: rowOpen, needsSidebar: needsSidebar, demo: demo, usesNextButton: usesNext, result: result,
-                         setup: step == .dewAgentSetup ? tourSetupCard : nil)
+                         setup: step == .dewAgentSetup ? tourSetupCard : nil, offerButton: offer?.button)
   }
 
   /// The tour is over (finished, skipped, or given up after two launches without a step done): cancel demos, close card,
   /// sweep practice pages cleanly.
   private func endTour() {
+    setupOffer = nil
     cancelSearchDemo()
     closeTourRow()
     watchFinaleKeys(false)
@@ -3260,6 +3313,8 @@ struct TourCardModel: Equatable {
   var result: String?
   /// Sort with Dew's card: onboarding's setup that ran during the tour, as it shows it (nil: the card asks for one).
   var setup: TourSetupCard?
+  /// The last card's offer from setup (`TourOffer.button`), or nil for none.
+  var offerButton: String?
 }
 
 /// A hint's sentence and its `{keys}` placeholder, in the shapes its surfaces need.

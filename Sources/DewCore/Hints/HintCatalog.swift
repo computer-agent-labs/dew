@@ -690,6 +690,11 @@ public enum TourScript {
     return all.filter { pinned || $0.2 != .sidebarPinned }
   }
 
+  public static func workspaceList(row: Bool) -> TourCopy {
+    let body = row ? "Click your workspace name to see this list anytime." : "Pick a workspace here to switch projects."
+    return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: body, command: nil, anchor: .workspaceRow)
+  }
+
   /// `doneButton`: page rows show their ✓ (the person didn't hide it); without it the Done step asks for the row's menu.
   /// `setup`: what Set Up with Dew would sort, for its card ("your 214 pages and 1,300 bookmarks"). `setupRun`:
   /// onboarding's setup that ran during the tour, as its card shows it. `setupWaits`: the person chose to see that
@@ -797,17 +802,16 @@ public enum TourScript {
                       bodyWithoutKey: "See two pages side by side. Drag this page to the right side.",
                       command: .sendToSideView, anchor: .playgroundPageRow)
     case .askDew:
-      // What to ask it: how to do something, to change something, or to get tasks done. Lazy Search finds "Ask
-      // Dew Agent" by name.
-      let what = "Ask Dew Agent how to use Dew, or let it change settings and get tasks done for you."
+      // What to ask it, then how to open the chat and close it again. Lazy Search finds "Ask Dew Agent" by name.
+      let what = "Ask Dew Agent about your tabs."
       // AI off: Dew Agent is still where to ask, once it's on; its button turns AI on.
       guard dewAgent else {
         let off = "\(what) Turn on AI first."
         return TourCopy(subtitle: "", title: "Ask Dew", body: off, bodyWithoutKey: off)
       }
       return TourCopy(subtitle: "", title: "Ask Dew",
-                      body: "\(what) Press {keys} to open it.",
-                      bodyWithoutKey: "\(what) Click Ask Dew up here.",
+                      body: "\(what) Press {keys} or click Ask Dew. Use the same shortcut or click Close Chat to close it.",
+                      bodyWithoutKey: "\(what) Click Ask Dew to open chat and Close Chat to close it.",
                       bodyWithoutControl: "\(what) Open Lazy Search and type “Ask Dew”.",
                       command: .toggleAssistant, anchor: .dewAgentButton)
     case .dewAgentSetup:

@@ -404,7 +404,12 @@ private enum HintCardPlanner {
       // right, or one main button across the row (the last card). One row whatever the step.
       let skipTour = HintCardAction(title: "Skip tour", id: "tour.card.skip", perform: actions.skip)
       let notNow = HintCardAction(title: "Not now", id: "tour.card.notNow", perform: actions.notNow)
-      if model.result == nil, model.step == .finale {
+      if model.result == nil, model.step == .finale, let offer = model.offerButton {
+        let row = CGRect(x: inset.x, y: y, width: width, height: mainHeight)
+        plan.quiet = (HintCardAction(title: "Start browsing", id: "tour.card.finish", perform: actions.finish), row)
+        plan.main = (HintCardAction(title: offer, id: "tour.card.offer", perform: actions.openOffer), row, false)
+        y += mainHeight
+      } else if model.result == nil, model.step == .finale {
         // (Return and Esc too, while it's up: `HintSystem.finaleKeys`.)
         let row = CGRect(x: inset.x, y: y, width: width, height: wideHeight)
         plan.main = (HintCardAction(title: "Start browsing", id: "tour.card.finish", perform: actions.finish), row, true)
@@ -481,6 +486,7 @@ struct HintCardActions {
   var skip: () -> Void = {}
   var showMe: () -> Void = {}
   var finish: () -> Void = {}
+  var openOffer: () -> Void = {}
   var goAhead: () -> Void = {}
   var notNow: () -> Void = {}
   /// A step's result card: on to the next step (`HintSystem.tourNext`).

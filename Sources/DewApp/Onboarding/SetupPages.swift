@@ -64,7 +64,7 @@ extension OnboardingSystem {
     case .appIcon:
       // The Dock under the window, the icon picked in it.
       spec.overlay = .dock(icon: appIcon.rawValue)
-    case .look, .basics, .ai, .agents, .sync, .defaultBrowser, .joinSync, .welcome:
+    case .look, .basics, .ai, .passwords, .agents, .sync, .defaultBrowser, .joinSync, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = previewMagicTint.opacity(0.15) }
@@ -77,11 +77,9 @@ extension OnboardingSystem {
         spec.accentDark = SetupPreviewColor(red: dark.r, green: dark.g, blue: dark.b, opacity: dark.a).opacity(0.45)
       }
     }
-    if model.page == .basics || model.page == .ai {
-      // The AI step lights Dew Agent's row (it comes and goes with the switch), Search your way the search's.
-      var look = lazySearchLook
-      look.aiLit = model.page == .ai
-      spec.overlay = .lazySearch(look)
+    if model.page == .basics {
+      // Search your way lights the search's row.
+      spec.overlay = .lazySearch(lazySearchLook)
     }
     // macOS's prompt, until Dew is the default (then there's nothing to confirm). While the real one is up, not the
     // picture (two prompts at once, the picture's looking like the one to click): the preview waits for it instead.
@@ -131,8 +129,12 @@ final class SetupView: NSView {
   private var columnKey = ""
   private var page: OnboardingPage
   private var showsWelcome = false
-  /// What the right side shows: the app, two Macs syncing (the Sync step) or the member card (the welcome).
-  private enum Right { case app, sync, welcome }
+  /// What the right side shows: the app, two Macs syncing (the Sync step), the member card (the welcome), a page's own
+  /// picture or the import going.
+  private enum Right: Equatable { case app, sync, welcome, picture(SetupPicture), transfer(finished: Bool, issue: Bool) }
+  private var transfer: TransferPicture?
+  /// A page's own picture (`SetupAgentsStep.picture`).
+  private var pagePicture: NSView?
   private var right = Right.app
   private var preview: SetupAppPreview?
   private var syncPicture: SetupSyncPicture?
@@ -168,6 +170,7 @@ final class SetupView: NSView {
     observation = StateObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.currentColumnKey
+      _ = self.rightFor(self.model.page)
       _ = self.model.isBack
       if self.model.page == .sync { _ = self.system.syncOn }
       if self.model.page == .welcome {
@@ -200,7 +203,8 @@ final class SetupView: NSView {
       switch model.importStage {
       case .pick: return "import.pick"
       case .profiles: return "import.profiles"
-      case .what, .importing, .done: return "import.what"
+      case .what: return "import.what"
+      case .importing, .done: return "import.transfer"
       }
     }
     if model.page == .look, system.editingCustomTheme { return "look.custom" }
@@ -287,9 +291,9 @@ final class SetupView: NSView {
     case .appIcon: return AppIconColumn(app: app, system: system)
     case .basics: return SearchColumn(app: app, system: system)
     case .sync: return SyncColumn(app: app, system: system)
-    case .ai: return AIColumn(app: app, system: system)
-    // A build without it has no such page (`OnboardingModel.path`).
-    case .agents: return system.agents?.column(app: app, system: system) ?? NSView()
+    case .passwords: return PasswordsColumn(app: app, system: system)
+    // A build without it has no such page (`OnboardingModel.path`); AI's page is part of it now, never on the path.
+    case .ai, .agents: return system.agents?.column(app: app, system: system) ?? NSView()
     case .browsing: return BrowsingColumn(app: app, system: system)
     case .defaultBrowser:
       // See what’s shared: What Dew shares in the column (`UsageStatsColumn`).
@@ -307,9 +311,14 @@ final class SetupView: NSView {
 
   private func rightFor(_ page: OnboardingPage) -> Right {
     switch page {
+    case .importData where model.importStage == .importing || model.importStage == .done:
+      return .transfer(finished: model.importStage == .done, issue: model.importStage == .done && system.importHasIssue)
     case .welcome: return .welcome
     // The wait for the key: two Macs syncing, as Sync's step shows them on.
     case .sync, .joinSync: return .sync
+    case .passwords, .agents:
+      if let picture = system.agents?.picture(on: page) { return .picture(picture) }
+      return .app
     default: return .app
     }
   }
@@ -327,7 +336,31 @@ final class SetupView: NSView {
     if kind != .app { preview = nil; shownSpec = nil }
     if kind != .sync, let syncPicture { SetupTransition.remove(syncPicture, animation: animation) }
     if kind != .sync { syncPicture = nil }
+    if let pagePicture {
+      SetupTransition.remove(pagePicture, animation: animation)
+      self.pagePicture = nil
+    }
+    if let transfer {
+      SetupTransition.remove(transfer, animation: animation)
+      self.transfer = nil
+    }
     switch kind {
+    case .transfer(let finished, let issue):
+      let picture = TransferPicture(app: app, system: system, finished: finished, issue: issue)
+      slot.addSubview(picture)
+      picture.frame = slot.bounds
+      picture.autoresizingMask = [.width, .height]
+      ViewAnchors.tag(picture, "setup.transfer")
+      SetupTransition.insert(picture, animation: animation)
+      transfer = picture
+    case .picture(let made):
+      let picture = made.make(app)
+      slot.addSubview(picture)
+      picture.frame = slot.bounds
+      picture.autoresizingMask = [.width, .height]
+      ViewAnchors.tag(picture, "setup.picture")
+      SetupTransition.insert(picture, animation: animation)
+      pagePicture = picture
     case .welcome:
       // `MemberCard`: it fills the right side and tilts toward the pointer anywhere over it.
       let cardView = MemberCardView(content: .init(name: system.memberName, memberSince: system.memberSince, look: system.memberLook),
@@ -496,6 +529,12 @@ final class SetupView: NSView {
 }
 
 // MARK: - A step's column
+
+extension SetupSecondaryButton {
+  static func later(_ system: OnboardingSystem) -> SetupSecondaryButton {
+    SetupSecondaryButton(title: "Set up the rest later", id: "setup.later") { [weak system] in system?.setUpLater() }
+  }
+}
 
 /// A step's column with its header, following the setup's state (the header's step, count and chevron, and what the
 /// step's own column reads): `readState` reads it, `refresh` shows it (under the change's animation).
@@ -1018,20 +1057,56 @@ private final class ImportWhatColumn: SetupPageColumn {
     super.readState()
     _ = contentState()
     _ = primaryState()
+    _ = transferDetail
+    _ = system.importHasIssue
     _ = sourceName
   }
 
   override func refresh(animation: Animation?) {
     super.refresh(animation: animation)
-    let title = done ? BrowserImportSummary.doneHeading(summary: flow?.summary, hasProblem: flow?.problem != nil) : "What comes over"
-    titleView.update(title: title, subtitle: "")
+    let transferring = stage == .importing
+    let issue = done && system.importHasIssue
+    let title = done ? BrowserImportSummary.doneHeading(summary: flow?.summary, hasProblem: issue)
+      : transferring ? "Moving to Dew" : "What comes over"
+    titleView.update(title: title, subtitle: transferring || done ? transferDetail : "")
+    needsLayout = true
     let p = primaryState()
     primary.update(title: p.title, progress: p.progress, action: p.action, animation: animation)
+    primary.isHidden = issue && flow?.problem != nil
+    primary.disabled = primary.isHidden
+    if done && !issue {
+      if shown != nil {
+        shown = nil
+        setContent(NSView(), animation: animation)
+      }
+      return
+    }
     let state = contentState()
     guard state != shown else { return }
     let first = shown == nil
     shown = state
     setContent(makeContent(state), animation: first ? nil : animation)
+  }
+
+  private var transferDetail: String {
+    if done, let summary = flow?.summary {
+      let totals = [(summary.tabs, "page"), (summary.favorites, "favorite"), (summary.bookmarks, "bookmark"),
+                    (summary.workspaces, "workspace"), (summary.historyItems, "history item"), (summary.passwords, "password")]
+      let brought = totals.filter { $0.0 > 0 }.prefix(3).map { count, name in
+        "\(count) \(name)\(count == 1 ? "" : "s")"
+      }
+      if !brought.isEmpty { return brought.joined(separator: " · ") }
+      return summary.hasAppliedData ? "Imported from \(sourceName)" : ""
+    }
+    guard stage == .importing else { return "" }
+    if let progress = flow?.progress, let kind = progress.current, progress.phase == .reading {
+      let matches = system.importRows.filter { $0.types.contains(kind) && system.isOn($0) }
+      if let first = matches.first {
+        let item = matches.count > 1 ? "Sidebar" : first.title
+        return "\(item) from \(sourceName)"
+      }
+    }
+    return "From \(sourceName)"
   }
 
   private func primaryState() -> (title: String, progress: Double?, action: () -> Void) {
@@ -1053,7 +1128,11 @@ private final class ImportWhatColumn: SetupPageColumn {
   }
 
   private func contentState() -> ContentState {
-    let rows = system.importRows
+    let moving = stage == .importing
+    let rows = system.importRows.filter { !moving || system.isOn($0) }
+    let progress = flow?.progress
+    let read = Set(progress?.done ?? [])
+    let active = progress?.current.flatMap { kind in rows.first { $0.types.contains(kind) }?.id }
     let summary = flow?.summary
     let states = rows.map { row -> RowState in
       let on = system.isOn(row)
@@ -1069,18 +1148,20 @@ private final class ImportWhatColumn: SetupPageColumn {
           text = count
           mono = true
         }
-        let progress = flow?.progress
-        if stage == .importing, on, let progress, row.types.isSubset(of: Set(progress.done)) {
-          control = .check
-        } else if stage == .importing, on, let current = progress?.current, row.types.contains(current) {
-          control = .spinner
-        } else {
+        if !moving {
           control = .box(on)
+        } else if row.types.isSubset(of: read) {
+          control = .check
+        } else if row.id == active {
+          // Several rows can belong to the same sidebar read. Only the first needs a spinner.
+          control = .spinner
         }
       }
+      let lit = moving ? control != nil : (result?.outcome.isLit ?? on)
       // Done: what landed (whole or partial) is lit, the rest (failed, left out) dimmed; green badge only when whole.
-      return RowState(id: row.id, symbol: row.symbol, badge: result?.outcome.showsDoneBadge ?? (row.target != nil), done: done, title: row.title,
-                      landsAs: row.landsAs, trailingText: text, trailingMono: mono, control: control, lit: result?.outcome.isLit ?? on, on: on)
+      return RowState(id: row.id, symbol: row.symbol, badge: result?.outcome.showsDoneBadge ?? (!moving && row.target != nil),
+                      done: done, title: moving ? (row.landsAs ?? row.title) : row.title,
+                      landsAs: moving ? nil : row.landsAs, trailingText: text, trailingMono: mono, control: control, lit: lit, on: on)
     }
     return ContentState(scanning: flow?.scanning == true && rows.allSatisfy { $0.count == nil }, rows: states,
                         callout: callout(), hits: stage == .what)
@@ -1110,9 +1191,9 @@ private final class ImportWhatColumn: SetupPageColumn {
     } else if let prompt = flow.activePrompt ?? flow.upcomingPrompts.first {
       switch prompt {
       case .keychain:
-        return Callout(icon: "key.fill", title: "Your Mac will ask for your password", detail: "The one you unlock it with. Then click **Allow**.",
-                       e2e: "setup.importHeadsUp")
+        return nil
       case .touchID:
+        guard ImportSystem.canUseTouchID() else { return nil }
         let headsUp = ImportSystem.touchIDHeadsUp()
         return Callout(icon: headsUp.icon, title: headsUp.title, detail: headsUp.detail,
                        e2e: "setup.importHeadsUp")
@@ -1165,6 +1246,10 @@ private final class ImportWhatColumn: SetupPageColumn {
         if let system, let rowModel { system.toggle(rowModel) }
       }
       item.allowsHits = state.hits
+      if !state.hits {
+        item.setAccessibilityRole(.staticText)
+        item.setAccessibilityValue(row.done ? "" : row.control == .check ? "Read" : row.control == .spinner ? "Reading" : "Waiting")
+      }
       ViewAnchors.tag(item, "setup.importItem.\(row.id)")
       return item
     }
@@ -1351,13 +1436,11 @@ private final class PickAppsColumn: SetupPageColumn {
 
   init(app: AppState, system: OnboardingSystem) {
     grid = SetupAppsGrid(system: system)
-    let primary = SetupPrimaryButton(title: "Continue") { [weak system] in
+    let primary = SetupPrimaryButton(title: system.favoritesAction) { [weak system] in
       guard let system else { return }
       Task { await system.model.next() }
     }
-    let secondary = SetupSecondaryButton(title: "Not now", id: "setup.skipApps") { [weak system] in system?.skipApps() }
-    super.init(app: app, system: system, title: "Pick your favorites", subtitle: "", primary: primary,
-               secondary: secondary)
+    super.init(app: app, system: system, title: "Pick your favorites", subtitle: "", primary: primary)
     setContent(grid, animation: nil)
     start()
   }
@@ -1369,14 +1452,11 @@ private final class PickAppsColumn: SetupPageColumn {
     super.readState()
     _ = system.pickedApps
     _ = system.favoritePlaces
-    _ = system.newPickCount
   }
 
   override func refresh(animation: Animation?) {
     super.refresh(animation: animation)
-    // The picks not yet in the sidebar: back on this page (or after a relaunch), the ones already added aren't counted.
-    let adding = system.newPickCount
-    primary.update(title: adding == 0 ? "Continue" : "Add \(adding) favorite\(adding == 1 ? "" : "s")", progress: nil, animation: animation)
+    primary.update(title: system.favoritesAction, progress: nil, animation: animation)
     grid.update(picked: system.pickedApps, count: countText)
   }
 
@@ -1732,7 +1812,7 @@ private final class LookColumn: SetupPageColumn {
       guard let system else { return }
       Task { await system.model.next() }
     }
-    super.init(app: app, system: system, title: "Pick your look", subtitle: "", primary: primary)
+    super.init(app: app, system: system, title: "Pick your look", subtitle: "", primary: primary, secondary: .later(system))
     // Magic and System side by side, Personal under them (Light and Dark are the picker's sun and moon).
     let looks: [(ColorSchemeSetting, String)] = [(.magic, "Tinted by each site"), (.system, "Follows your Mac")]
     tiles = looks.map { look, detail in
@@ -2313,5 +2393,96 @@ private final class SetupKeepInDock: SetupButton {
     label.textColor = .labelColor
     let s = SetupText.size(label)
     SetupText.place(label, x: 27, y: (bounds.height - s.height) / 2, width: s.width)
+  }
+}
+
+/// A pulse travels from the selected browser to Dew.
+@MainActor
+private final class TransferPicture: SetupSkyPicture {
+  private let source = NSImageView()
+  private let destination = SetupFaviconView(.dew, size: 84)
+  private let sender: NSTextField
+  private let receiver = SetupText.line("Dew", size: 12.5, weight: .medium, color: .labelColor)
+  private let trail = SetupDecor()
+  private let dots = (0..<SetupSyncPicture.dotsPerLane).map { _ in SetupLayers.quiet(CALayer()) }
+  private let outcome: SetupSymbol
+  private let finished: Bool
+  private var span: CGFloat = 0
+
+  init(app: AppState, system: OnboardingSystem, finished: Bool, issue: Bool) {
+    self.finished = finished
+    sender = SetupText.line(system.selectedSourceName, size: 12.5, weight: .medium, color: .labelColor)
+    outcome = SetupSymbol(issue ? "exclamationmark.circle.fill" : "checkmark.circle.fill",
+                          pointSize: 30, weight: .medium, color: issue ? .accentMain : .systemGreen)
+    super.init(app: app)
+    holder.addSubview(trail)
+    for dot in dots {
+      dot.backgroundColor = SetupColors.accent.cgColor
+      dot.cornerRadius = 4
+      trail.layer?.addSublayer(dot)
+    }
+    if let browser = system.selectedBrowser { source.image = system.importer?.iconImage(for: browser) }
+    if source.image == nil { source.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil) }
+    source.imageScaling = .scaleProportionallyUpOrDown
+    for view in [source, destination, sender, receiver, outcome] as [NSView] { holder.addSubview(view) }
+    outcome.isHidden = !finished
+    NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(optionsChanged),
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  @objc private func optionsChanged() {
+    DispatchQueue.main.async { [weak self] in self?.animate() }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    animate()
+  }
+
+  override func layout() {
+    super.layout()
+    let box = holder.bounds, y = box.height * 0.46
+    let left = box.width * 0.23, right = box.width - left
+    source.frame = CGRect(x: left - 42, y: y - 42, width: 84, height: 84)
+    destination.frame = CGRect(x: right - 42, y: y - 42, width: 84, height: 84)
+    for (label, x) in [(sender, left), (receiver, right)] {
+      let width = min(2 * left, SetupText.size(label).width)
+      SetupText.place(label, x: x - width / 2, y: y + 52, width: width)
+    }
+    trail.frame = box
+    let extent = max(0, right - left - 116)
+    for (index, dot) in dots.enumerated() {
+      let x = box.midX + extent * (CGFloat(index) / CGFloat(dots.count - 1) - 0.5)
+      dot.frame = CGRect(x: x - 4, y: y - 4, width: 8, height: 8)
+    }
+    let size = outcome.intrinsicContentSize
+    outcome.frame = CGRect(x: right + 29 - size.width / 2, y: y + 29 - size.height / 2, width: size.width, height: size.height)
+    if span != extent {
+      span = extent
+      animate()
+      if finished, !Motion.reduceMotion { SetupTransition.insert(outcome, animation: AnimationPolicy.app(.slowSmooth), scale: 0.6) }
+    }
+  }
+
+  private func animate() {
+    let moving = !finished && span > 0 && window != nil && !Motion.reduceMotion && Motion.animationsAllowed && AnimationPolicy.app.enabled
+    let now = CACurrentMediaTime(), period = SetupSyncPicture.period
+    for (index, dot) in dots.enumerated() {
+      dot.removeAnimation(forKey: "transfer")
+      dot.opacity = moving ? 0.22 : 0.8
+      guard moving else { continue }
+      let pulse = CAKeyframeAnimation(keyPath: "opacity")
+      pulse.values = [0.22, 1, 0.22, 0.22]
+      pulse.keyTimes = [0, 0.15, 0.3, 1]
+      // motion: match Sync's deliberate loop period (design rule M1).
+      pulse.duration = period
+      pulse.repeatCount = .infinity
+      // motion: stagger the dots from left to right.
+      pulse.beginTime = dot.convertTime(now, from: nil) - period + period * 0.1 * Double(index)
+      dot.add(pulse, forKey: "transfer")
+    }
   }
 }

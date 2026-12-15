@@ -585,7 +585,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     }
   }
 
-  /// Setup's Sync asked for an account (`AppServices.setupAsksSignIn`): what needs it, in one line.
+  /// Setup's Sync (or Later, which passes it) asked for an account (`AppServices.setupAsksSignIn`): what needs it, in one line.
   private var setupAsk: String? {
     guard app.services.setupAsksSignIn, let setup = app.onboarding else { return nil }
     let what = setup.aiOn && setup.syncOn ? "AI and Sync need" : setup.aiOn ? "AI needs" : "Sync needs"

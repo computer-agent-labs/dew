@@ -1402,7 +1402,8 @@ final class HintEngineTests: XCTestCase {
     XCTAssertFalse(newPageStep.text(hasKey: false, hasKey2: false).contains("{keys"), "no key at all: the button only")
     XCTAssertEqual(newPageStep.text(hasKey: true, hasControl: false), newPageStep.bodyWithoutControl,
                    "New Page's row hidden: no click on it, whatever the keys")
-    for word in ["how", "change", "done for you"] { XCTAssertTrue(TourScript.copy(.askDew, cohort: .fresh).body.contains(word), word) }
+    let askDew = TourScript.copy(.askDew, cohort: .fresh)
+    for body in [askDew.body, askDew.bodyWithoutKey] { XCTAssertTrue(body.contains("Close Chat"), "the card says how to close the chat: \(body)") }
     XCTAssertEqual(TourScript.copy(.workspaceRow, cohort: .fresh).anchor, .workspaceRow)
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true).title, "Workspaces")
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true).anchor, .workspaceRow)

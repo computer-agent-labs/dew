@@ -40,16 +40,6 @@ extension SetupWideTile {
   }
 }
 
-/// The AI step's lines (SetupBasicsPages.swift's `AIColumn.groups`): what each of Settings › AI's headline capabilities
-/// does, in a line.
-extension AIColumn {
-  static let groups: [(symbol: String, title: String, detail: String)] = [
-    ("bubble.left.and.text.bubble.right", "Dew Agent", "Ask questions or run tasks"),
-    ("terminal", "Agents", "Work with Claude Code & Codex"),
-    ("folder", "Organizing", "Names and tidies your pages"),
-  ]
-}
-
 /// A setting row's detail line (`SetupRowDetail`): its size and its room.
 enum SetupRowDetail {
   static let size: CGFloat = 11.5
@@ -299,6 +289,24 @@ final class SetupKeycap: SetupDecor {
 /// A column's content laid out top to bottom by its own code (`frames`).
 @MainActor
 final class SetupStack: SetupBox {
+  /// A short stack of setup rows and wrapping labels, measured at the column width.
+  static func vertical(_ parts: [NSView], spacing: CGFloat) -> SetupStack {
+    SetupStack(parts: parts) { width in
+      var y: CGFloat = 0
+      var frames: [(NSView, CGRect)] = []
+      for part in parts {
+        if !frames.isEmpty { y += spacing }
+        let h: CGFloat
+        if let label = part as? NSTextField { h = SetupText.height(label, width: width) }
+        else if let row = part as? ListRow { h = row.height(width: width) }
+        else { h = part.fittingSize.height }
+        frames.append((part, CGRect(x: 0, y: y, width: width, height: h)))
+        y += h
+      }
+      return (frames, y)
+    }
+  }
+
   /// Each part's frame at a width, and the stack's height.
   private let frames: (CGFloat) -> (frames: [(NSView, CGRect)], height: CGFloat)
 
@@ -372,74 +380,7 @@ final class SearchColumn: SetupPageColumn {
   }
 }
 
-// MARK: - AI
-
-/// AI, your call (SetupBasicsPages.swift's `AIColumn`): the one switch
-/// Settings › AI has above every feature's, then "What it does" 20 pt under it and Settings' groups as 44 pt rows 8 apart
-/// (a 15 pt medium gray symbol in a 24 pt box, its name 13.5 pt semibold over its line 11.5 pt gray, 11 apart, 12 pt in,
-/// on a choice's card), dimmed to 45 % while AI is off (ease-in-out 0.2 s at the app's length, a raw `.animation`, so
-/// not gated).
-@MainActor
-final class AIColumn: SetupPageColumn {
-  private let ai: SetupSettingRow
-  private let groups = SetupBox()
-  private var shownOn: Bool?
-
-  init(app: AppState, system: OnboardingSystem) {
-    ai = SetupSettingRow(id: "setup.basics.ai", title: "AI features", state: AIColumn.aiState(system)) { [weak system] in
-      guard let system else { return }
-      system.setAI(!system.aiOn)
-    }
-    let primary = SetupPrimaryButton(title: "Continue") { [weak system] in
-      guard let system else { return }
-      Task { await system.model.next() }
-    }
-    super.init(app: app, system: system, title: "AI, your call", subtitle: "", primary: primary)
-    let rows = AIColumn.groups.map { SetupAIGroupRow(symbol: $0.symbol, title: $0.title, detail: $0.detail) }
-    for row in rows { groups.addSubview(row) }
-    let label = SetupSectionLabel("What it does")
-    let ai = self.ai, groups = self.groups
-    let stack = SetupStack(parts: [ai, label, groups]) { width in
-      var out: [(NSView, CGRect)] = [(ai, CGRect(x: 0, y: 0, width: width, height: SetupMetrics.settingRowHeight))]
-      var y: CGFloat = SetupMetrics.settingRowHeight + 20
-      let lh = label.height(width: width)
-      out.append((label, CGRect(x: 0, y: y, width: width, height: lh)))
-      y += lh
-      for (k, row) in rows.enumerated() { row.frame = CGRect(x: 0, y: CGFloat(k) * (SetupMetrics.groupRowHeight + 8), width: SetupMetrics.columnWidth, height: SetupMetrics.groupRowHeight) }
-      let gh = CGFloat(rows.count) * SetupMetrics.groupRowHeight + CGFloat(max(0, rows.count - 1)) * 8
-      out.append((groups, CGRect(x: 0, y: y, width: width, height: gh)))
-      return (out, y + gh)
-    }
-    setContent(stack, animation: nil)
-    start()
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  private static func aiState(_ system: OnboardingSystem) -> SetupSettingRow.State {
-    let on = system.aiOn
-    return .init(detail: "", toggle: on, symbol: "slider.horizontal.3", symbolColor: on ? SetupColors.fig : .secondaryLabelColor)
-  }
-
-  override func readState() {
-    super.readState()
-    _ = system.aiOn
-  }
-
-  override func refresh(animation: Animation?) {
-    super.refresh(animation: animation)
-    ai.update(Self.aiState(system), animation: animation)
-    let on = system.aiOn
-    guard on != shownOn, let layer = groups.layer else { return }
-    // `.opacity(on ? 1 : 0.45).animation(Motion.scaled(.easeInOut(duration: 0.2)), value: on)`: at once the first time.
-    let animated = shownOn != nil
-    shownOn = on
-    LayerMotion.set(layer, "opacity", to: on ? 1 : 0.45, animation: animated ? Motion.scaled(.easeInOut(duration: 0.2)) : nil, gated: false)
-  }
-}
-
-/// One of the AI step's groups (`AIColumn`'s rows): what a group of Settings › AI does, read as one element.
+/// One of the sync step's groups: what a group of Settings › AI does, read as one element.
 @MainActor
 final class SetupAIGroupRow: SetupDecor {
   private let card = SetupSelectableCard(selected: false, cornerRadius: 12)
@@ -483,22 +424,18 @@ final class SetupAIGroupRow: SetupDecor {
 // MARK: - Browse in peace
 
 /// Browse in peace (SetupBasicsPages.swift's `BrowsingColumn`): the ad blocker's switch (off, or back to what blocked ads
-/// before), Passwords (what fills them in; a click opens the choices in Dew's glass under the row, picked once it has
-/// closed), and Shortcuts as two cards, Classic and Modern, each with a new page's key. A new profile starts on Classic
+/// before), and Shortcuts as two cards, Classic and Modern, each with a new page's key. A new profile starts on Classic
 /// (`OnboardingSystem.shortcutsStartClassic`).
 @MainActor
 final class BrowsingColumn: SetupPageColumn {
   private let adBlocker: SetupSettingRow
-  private let passwords: SetupSettingRow
   private let cards: [(ShortcutMappingMode, SetupShortcutCard)]
-  private let passwordsMenu = SetupGlassMenuPresenter()
 
   init(app: AppState, system: OnboardingSystem) {
     adBlocker = SetupSettingRow(id: "setup.basics.adBlocker", title: "Ad blocker", state: BrowsingColumn.adBlockerState(system)) { [weak system] in
       guard let system else { return }
       system.setAdBlocker(on: !system.adBlockerOn)
     }
-    passwords = SetupSettingRow(id: "setup.basics.passwords", title: "Passwords", state: BrowsingColumn.passwordsState(system), chevron: true) {}
     cards = [ShortcutMappingMode.classic, .modern].map { mode in
       (mode, SetupShortcutCard(mode: mode, on: system.settings.shortcutMappingMode == mode) { [weak system] in system?.setShortcutMode(mode) })
     }
@@ -506,18 +443,12 @@ final class BrowsingColumn: SetupPageColumn {
       guard let system else { return }
       Task { await system.model.next() }
     }
-    super.init(app: app, system: system, title: "Browse in peace", subtitle: "", primary: primary)
-    passwords.action = { [weak self] in
-      guard let self else { return }
-      self.passwordsMenu.toggle(id: "setup.passwordsMenu", choices: Self.passwordChoices(self.system), under: self.passwords)
-    }
+    super.init(app: app, system: system, title: "Browse in peace", subtitle: "", primary: primary, secondary: .later(system))
     let label = SetupSectionLabel("Shortcuts")
-    let ad = adBlocker, pw = passwords, cardViews = cards.map(\.1)
-    let stack = SetupStack(parts: [ad, pw, label] + cardViews) { width in
+    let ad = adBlocker, cardViews = cards.map(\.1)
+    let stack = SetupStack(parts: [ad, label] + cardViews) { width in
       var out: [(NSView, CGRect)] = [(ad, CGRect(x: 0, y: 0, width: width, height: SetupMetrics.settingRowHeight))]
-      var y: CGFloat = SetupMetrics.settingRowHeight + 16
-      out.append((pw, CGRect(x: 0, y: y, width: width, height: SetupMetrics.settingRowHeight)))
-      y += SetupMetrics.settingRowHeight + 22
+      var y: CGFloat = SetupMetrics.settingRowHeight + 24
       let lh = label.height(width: width)
       out.append((label, CGRect(x: 0, y: y, width: width, height: lh)))
       y += lh
@@ -548,55 +479,18 @@ final class BrowsingColumn: SetupPageColumn {
     return .init(detail: "", toggle: on, symbol: on ? "checkmark.shield" : "shield.slash", symbolColor: on ? .systemGreen : .secondaryLabelColor)
   }
 
-  private static func passwordsState(_ system: OnboardingSystem) -> SetupSettingRow.State {
-    let provider = system.extensionDefaults
-    // An extension not installed yet installs quietly behind the setup, with no store page (`DefaultExtensionInstalls`):
-    // the row shows the pick at once, as it will once it's in (Dew Keychain fills meanwhile).
-    let current = provider?.shownDefault(.passwordManager) ?? ExtensionDefaults.builtIn
-    let name = provider?.passwordManagerChoices.first { $0.id == current }?.title
-    // What fills them in, beside the chevron (`SetupPasswordsRow.value`).
-    let value: String
-    switch current {
-    case ExtensionDefaults.builtIn: value = "Dew Keychain"
-    case ExtensionDefaults.off: value = "Off"
-    default: value = name ?? "Extension"
-    }
-    let off = current == ExtensionDefaults.off
-    return .init(detail: "", toggle: nil, symbol: off ? "key.slash" : "key", symbolColor: off ? .secondaryLabelColor : .accentMain,
-                 value: value)
-  }
-
-  private static func passwordChoices(_ system: OnboardingSystem) -> [SetupGlassMenu.Choice] {
-    guard let provider = system.extensionDefaults else { return [] }
-    let current = provider.shownDefault(.passwordManager)
-    return provider.passwordManagerChoices.map { choice in
-      let builtIn = choice.id == ExtensionDefaults.builtIn
-      // "On this Mac" under a manager whose Mac app is here; Dew Keychain stays as it was, first and plain.
-      return SetupGlassMenu.Choice(id: choice.id, title: choice.title, subtitle: builtIn ? nil : choice.subtitle,
-                                       icon: builtIn ? nil : choice.icon, logo: builtIn, selected: choice.id == current) {
-        provider.setDefaultInSetup(choice.id, kind: .passwordManager)
-      }
-    }
-  }
-
   override func readState() {
     super.readState()
     _ = Self.adBlockerState(system)
-    _ = Self.passwordsState(system)
     _ = system.settings.shortcutMappingMode
   }
 
   override func refresh(animation: Animation?) {
     super.refresh(animation: animation)
     adBlocker.update(Self.adBlockerState(system), animation: animation)
-    passwords.update(Self.passwordsState(system), animation: animation)
     for (mode, card) in cards { card.on = system.settings.shortcutMappingMode == mode }
   }
 
-  override func removeFromSuperview() {
-    passwordsMenu.close()
-    super.removeFromSuperview()
-  }
 }
 
 /// A shortcut mode's card on Browse in peace: its name (13.5 pt semibold) over a new page's keys as keycaps with "New
@@ -942,7 +836,7 @@ final class AppIconColumn: SetupPageColumn {
       Task { await system.model.next() }
     }
     super.init(app: app, system: system, title: "Pick your icon", subtitle: "",
-               primary: primary)
+               primary: primary, secondary: .later(system))
     let views = tiles.map(\.1)
     let stack = SetupStack(parts: views) { _ in
       let frames = views.enumerated().map { k, tile in
@@ -1098,7 +992,7 @@ final class SetupPersonalTile: SetupButton {
 
 /// Personal picked (SetupPages.swift's `PersonalLookColumn`): the theme picker in the column on its own glass, scaled to
 /// fit the room, the app on the right in the colors as they
-/// change; Continue, and See the other looks back to the tiles.
+/// change. Back returns to the other looks.
 @MainActor
 final class PersonalLookColumn: SetupBox, SetupLeavable {
   private let system: OnboardingSystem
@@ -1123,7 +1017,7 @@ final class PersonalLookColumn: SetupBox, SetupLeavable {
       guard let system else { return }
       Task { await system.model.next() }
     }
-    secondary = SetupSecondaryButton(title: "See the other looks", id: "setup.look.others") { [weak system] in system?.closeCustomTheme() }
+    secondary = .later(system)
     super.init(frame: .zero)
     addSubview(header)
     addSubview(panelShadow)

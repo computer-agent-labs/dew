@@ -86,10 +86,10 @@ extension DewAccountSuites {
   }
 
   /// The setup's dots in this build: every page (Pick your apps only when `apps`) less those it leaves out
-  /// (`OnboardingModel.leftOut`: AI and Connect agents in a build without them, Sync without Dew's server).
+  /// (`OnboardingModel.leftOut`: the agents page in a build without it, Sync without Dew's server).
   @MainActor
   static func dots(_ setup: OnboardingSystem, apps: Bool) -> Int {
-    (apps ? 11 : 10) - setup.model.leftOut().count
+    (apps ? 10 : 9) - setup.model.leftOut().count
   }
 
   /// `page`'s dot in this build: `full`, its dot with every page on the path, less the pages left out before it.
@@ -106,6 +106,61 @@ extension DewAccountSuites {
 
   func addSetupTests(_ s: E2ESuite) {
     let ui: Set<E2ERequirement> = [.fixtures, .shellDriver, .foreground]
+
+    s.test("setup: Later on each optional page sets its defaults and still offers the default browser", requires: ui) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      try await E2EDew.signIn(ctx, email: "setup-later@example.com", name: "Setup Tester")
+      let restore = SetupRestore(app: app)
+      ctx.onCleanup {
+        app.commandSystem?.env.modals.dismiss()
+        app.onboarding = nil
+        await restore.restore()
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      setup.setUpWithDew = false
+      app.onboarding = setup
+      try await Self.waitForSetupCard(w, app, ctx)
+      setup.model.go(to: .look)
+      setup.defaultBrowserForSnapshots = URL(fileURLWithPath: "/Applications/Safari.app")
+      let originalIcon = setup.appIcon
+      ctx.onCleanup { AppIconController.shared.select(originalIcon) }
+      let originalSync = backend.sync?.autoSync
+      for page in [OnboardingPage.look, .appIcon, .browsing, .sync] {
+        _ = try await ctx.visibleControl("setup.page.\(page.rawValue)", in: w, "Optional step")
+        if page == .look || page == .appIcon {
+          setup.colorScheme = .dark
+          setup.appIcon = .luna
+        }
+        if page != .sync {
+          setup.setAdBlocker(on: false)
+          setup.setShortcutMode(.modern)
+        }
+        try await Self.click("setup.later", "Defer the rest", in: w, ctx)
+        _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Still offer the default choice")
+        ctx.expect(!setup.model.completed && !setup.askingForDefault, "Wait for the person to choose")
+        ctx.expect(backend.sync?.autoSync == originalSync, "Later leaves sync alone")
+        if page == .look { ctx.expect(setup.colorScheme == .system, "Use the Mac’s appearance") }
+        if page == .appIcon { ctx.expect(setup.colorScheme == .dark, "Keep the completed appearance choice") }
+        if page == .look || page == .appIcon { ctx.expect(setup.appIcon == .dew, "Use Dew’s icon") }
+        if page != .sync {
+          ctx.expect(setup.adBlockerOn && setup.settings.shortcutMappingMode == .classic, "Block ads and use Classic")
+        }
+        try await Self.click("setup.back", "Back to where setup was deferred", in: w, ctx)
+        _ = try await ctx.visibleControl("setup.page.\(page.rawValue)", in: w, "Back to the same page")
+        if page != .sync { try await Self.click("setup.primary", "Continue", in: w, ctx) }
+      }
+      try await Self.click("setup.later", "Defer Sync", in: w, ctx)
+      try await Self.click("setup.notNow", "Keep the current browser", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.welcome", in: w, "The regular welcome card follows")
+    }
+
+    // The agents page's own tests, in a build that has it.
+    s.addTests(at: "setup.agents")
 
     s.test("setup: the Arc path in the card, five steps; the import lands, each page's choice applies, Let's go back to the browser frame",
            requires: ui) { ctx in
@@ -137,6 +192,7 @@ extension DewAccountSuites {
         await Self.waitForWindowToSettle(w, ctx)
       }
       let setup = try Self.makeSetup(app, dock: dock, keychain: keychain, ctx)
+      SetupFlowAgents.fixAgents?(setup)
       var finished = 0
       let finish = setup.onFinished
       setup.onFinished = { finished += 1; finish() }
@@ -165,8 +221,8 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.importItem.spaces", in: w, "Spaces → Workspaces")
       ctx.expectEqual(setup.importRows.first { $0.id == "spaces" }?.count, "3", "Arc's three spaces counted")
       ctx.expect(flow.selectedTypes.contains(.extensions) && flow.selectedTypes.contains(.session), "the sidebar ticked, extensions too")
-      ctx.expectEqual(flow.upcomingPrompts.first, .keychain, "the password heads-up comes first")
-      _ = try await ctx.visibleControl("setup.importHeadsUp", in: w, "the heads-up before macOS asks")
+      ctx.expectEqual(flow.upcomingPrompts.first, .keychain, "macOS will still ask for Keychain access")
+      ctx.expect(E2EViewFrames.frame("setup.importHeadsUp", in: w) == nil, "no extra password prompt on the choices page")
       // The step slides in from 12 pt to the right while the last one fades: measure once it's the only one, at rest.
       try await ctx.waitUntil("the step's slide ended", timeout: 3) {
         let frames = E2EViewFrames.frames("setup.primary", in: w)
@@ -184,7 +240,7 @@ extension DewAccountSuites {
       ctx.expectEqual(summary.passwords, 1, "the login came in")
       ctx.expectEqual(keychain.asked, 1, "the Keychain asked once")
       ctx.expect(flow.problem == nil, "nothing left out", flow.problem?.message ?? "")
-      _ = try await ctx.visibleControl("setup.importItem.favorites", in: w, "Applets, landed")
+      _ = try await ctx.visibleControl("setup.transfer", in: w, "The transfer shows its result")
       let favorites = summary.favorites
       // Pick your apps comes only when no favorites came over and the profile has none (a real profile may be full).
       let showsApps = favorites == 0 && favoritesBefore == 0
@@ -222,18 +278,99 @@ extension DewAccountSuites {
         ctx.expect(setup.previewSpec.workspaceRow, "the preview draws the workspace row")
         ctx.capture(w, "setup-import-done-row")
       }
+      try await ctx.waitUntil("clean import moves on without confirmation", timeout: 5) { setup.model.page != .importData }
+      if setup.model.page == .apps { try await Self.click("setup.primary", "Not now", in: w, ctx) }
+      let env = try ctx.unwrap(app.commandSystem?.env, "commands")
+      ctx.expectEqual(env.settings.settings.preferredSearchEngine, .duckDuckGo, "search follows the imported profile")
+
+      let leftOut = setup.model.leftOut()
+      _ = try await ctx.visibleControl("setup.page.passwords", in: w, "Choose a password manager")
+      ctx.expectEqual(setup.model.step, Self.dot(setup, .passwords, full: showsApps ? 3 : 2), "Passwords before agents")
+      try await SetupFlowAgents.passwords?(setup, w, ctx)
+      // The password managers: in Dew's glass, its own window beside the card (`dewPopover`). 1Password's Mac app on
+      // this Mac (a fake lookup): "On this Mac" under it, the rest as before, Dew Keychain first.
+      let savedLocator = extensions.appLocator
+      extensions.appLocator = { $0 == "com.1password.1password" ? URL(fileURLWithPath: "/Applications/1Password.app") : nil }
+      ctx.onCleanup { extensions.appLocator = savedLocator }
+      try await Self.click("setup.basics.passwords", "Passwords", in: w, ctx)
+      try await ctx.waitUntil("the password managers open in Dew's glass", timeout: 3) { windowShowing("setup.passwordsMenu") != nil }
+      await ctx.sleep(0.35)
+      ctx.capture(w, "setup-browsing-passwords")
+      if let (mw, _) = windowShowing("setup.passwordsMenu") {
+        _ = ctx.capture(mw, "setup-browsing-passwords-menu")
+        // Its rows in both appearances ("On this Mac" under 1Password).
+        let scheme = app.preferences.colorScheme
+        for look in [ColorSchemeSetting.light, .dark] {
+          app.colorScheme = look
+          await ctx.sleep(0.8)
+          _ = ctx.capture(mw, "setup-browsing-passwords-menu-\(look.rawValue)")
+        }
+        app.colorScheme = scheme
+        await ctx.sleep(0.5)
+      }
+      let (rw, row) = try ctx.unwrap(windowShowing("setup.passwordsMenu.\(ExtensionDefaults.off)"), "\"No password manager\" is a choice")
+      await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: rw)
+      try await ctx.waitUntil("the menu goes, then the pick applies", timeout: 3) {
+        windowShowing("setup.passwordsMenu") == nil && extensions.currentPasswordManager == ExtensionDefaults.off
+      }
+      extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+      // One not installed (Bitwarden): it installs quietly behind the setup, no store page; Dew Keychain until it's in,
+      // and the row reads as before. The store here is slow and then unreachable: the pick stays for the next launch.
+      let bitwarden = ExtensionDefaults.passwordManagers[4].id
+      if extensions.model.info(bitwarden) == nil {
+        let tabsBefore = env.context.tabs.count
+        extensions.installsDefaultExtensions = true
+        extensions.defaultsStore = SetupSlowStore()
+        ctx.onCleanup {
+          extensions.installsDefaultExtensions = false
+          extensions.defaultsStore = nil
+          extensions.model.cancelExpectedInstall(bitwarden)
+        }
+        try await Self.click("setup.basics.passwords", "Passwords", in: w, ctx)
+        try await ctx.waitUntil("the password managers again", timeout: 3) { windowShowing("setup.passwordsMenu.\(bitwarden)") != nil }
+        let (bw, bitwardenRow) = try ctx.unwrap(windowShowing("setup.passwordsMenu.\(bitwarden)"), "Bitwarden is a choice")
+        await E2EInput.click(at: NSPoint(x: bitwardenRow.midX, y: bitwardenRow.midY), in: bw)
+        try await ctx.waitUntil("installing in the background", timeout: 3) {
+          extensions.defaultInstall(.passwordManager) == DefaultExtensionInstall(name: "Bitwarden", isInstalling: true)
+        }
+        for look in [ColorSchemeSetting.light, .dark] {
+          setup.colorScheme = look
+          await ctx.sleep(0.4)
+          ctx.capture(w, "setup-passwords-bitwarden-\(look.rawValue)")
+        }
+        setup.colorScheme = .light
+        ctx.expect(env.context.webStoreTabID(for: bitwarden) == nil && env.context.tabs.count == tabsBefore, "no store page behind the setup")
+        ctx.expectEqual(extensions.currentPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain until it's in")
+        ctx.expectEqual(extensions.shownDefault(.passwordManager), bitwarden, "the row shows the pick meanwhile")
+        try await ctx.waitUntil("the store unreachable: not installed yet", timeout: 10) {
+          extensions.defaultInstall(.passwordManager) == DefaultExtensionInstall(name: "Bitwarden", isInstalling: false, hasFailed: true)
+        }
+        ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "the pick stays for the next launch's try")
+        extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        // On for Bitwarden only: off before Continue, so leaving Browse in peace with the ad blocker on doesn't begin
+        // uBlock Origin Lite's install from this store, an installer the tests after this one in the launch would find.
+        extensions.installsDefaultExtensions = false
+        extensions.defaultsStore = nil
+      }
       try await Self.click("setup.primary", "Continue", in: w, ctx)
-      if setup.model.page == .apps { try await Self.click("setup.skipApps", "Skip for now", in: w, ctx) }
+
+      // The agents page, in a build that has it (`OnboardingModel.leftOut`): its checks are the build's own.
+      if !leftOut.contains(.agents), let agentsPage = SetupFlowAgents.agentsPage {
+        _ = try await ctx.visibleControl("setup.page.agents", in: w, "Your agents")
+        ctx.expectEqual(setup.model.step, Self.dot(setup, .agents, full: showsApps ? 4 : 3), "Your agents after Passwords")
+        try await agentsPage(setup, w, ctx)
+      }
 
       // Look: three choices (Light and Dark are the picker's); System applies at once.
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
+      _ = try await ctx.visibleControl("setup.later", in: w, "Can defer from here on")
       ctx.expect(E2EViewFrames.frame("setup.look.light", in: w) == nil && E2EViewFrames.frame("setup.look.dark", in: w) == nil,
                  "no Light or Dark tile")
       try await Self.click("setup.look.system", "System", in: w, ctx)
       try await ctx.waitUntil("System applies", timeout: 2) { app.preferences.colorScheme == .system }
       try await Task.sleep(for: .milliseconds(400))
       ctx.capture(w, "setup-look")
-      // Personal: its tile picks Custom and puts the theme picker in the column; See the other looks goes back to the tiles.
+      // Personal: its tile picks Custom and puts the theme picker in the column; Back returns to the tiles.
       let oldTheme = app.preferences.customTheme
       app.customTheme = .default
       try await Self.click("setup.look.custom", "Personal", in: w, ctx)
@@ -253,7 +390,11 @@ extension DewAccountSuites {
       try await Task.sleep(for: .milliseconds(1000))
       ctx.capture(w, "setup-look-custom-gradient-dark")
       setup.customTheme.appearance = .auto
-      try await Self.click("setup.look.others", "See the other looks", in: w, ctx)
+      try await Self.click("setup.later", "Defer from Personal", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "From Personal to default browser")
+      try await Self.click("setup.back", "Back to Personal", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.look.custom", in: w, "The same theme picker")
+      try await Self.click("setup.back", "See the other looks", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Look's tiles again")
       ctx.expectEqual(app.preferences.colorScheme, .custom, "Personal stays picked")
       try await Task.sleep(for: .milliseconds(700))
@@ -281,37 +422,11 @@ extension DewAccountSuites {
       try await ctx.waitUntil("Dew's own again", timeout: 2) { icons.choice == .dew }
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 
-      // Search your way: the search engine, every choice on the page, picked with the pointer; Lazy Search shows it where
-      // the app opens it. Brave Search is offered, Ecosia isn't (it stays in Settings).
-      _ = try await ctx.visibleControl("setup.page.basics", in: w, "Search your way")
-      let env = try ctx.unwrap(app.commandSystem?.env, "commands")
-      ctx.expect(E2EViewFrames.frame("setup.search.brave", in: w) != nil && E2EViewFrames.frame("setup.search.ecosia", in: w) == nil,
-                 "Brave Search's tile, not Ecosia's")
-      try await Self.click("setup.search.duckDuckGo", "DuckDuckGo", in: w, ctx)
-      ctx.expectEqual(env.settings.settings.preferredSearchEngine, .duckDuckGo, "search engine")
-      if case .lazySearch(let search) = setup.previewSpec.overlay {
-        ctx.expect(search.search == "DuckDuckGo" && !search.aiLit, "Lazy Search shows the pick, its search row lit", "\(search)")
-      } else {
-        ctx.expect(false, "Lazy Search shows over the window on Search your way")
-      }
-      // Every engine's name fits its tile at full size (nothing shrunk or cut).
-      for name in SearchEngine.setupChoices.map(\.displayTitle) {
-        ctx.expect(SetupWideTile.fits(name), "\"\(name)\" fits its tile")
-      }
-      for look in [ColorSchemeSetting.light, .dark] {
-        setup.colorScheme = look
-        try await Task.sleep(for: .milliseconds(400))
-        ctx.capture(w, "setup-search-\(look.rawValue)")
-      }
-      try await Self.withWorkspaceRow(app) { ctx.capture(w, "setup-search-row-light") }
-      setup.colorScheme = .light
-      try await Self.click("setup.primary", "Continue", in: w, ctx)
-
       // Browse in peace: the ad blocker starts off and the spam ad stays, so there's time to try it; on pops it, off
       // brings it back, on pops it again. The password managers open in Dew's glass,
       // not AppKit's menu; Classic is a card.
       _ = try await ctx.visibleControl("setup.page.browsing", in: w, "Browse in peace")
-      ctx.expectEqual(setup.model.step, showsApps ? 6 : 5, "Browse in peace: after Search your way")
+      ctx.expectEqual(setup.model.step, Self.dot(setup, .browsing, full: showsApps ? 7 : 6), "No standalone search step")
       try await ctx.waitUntil("the blocker starts off", timeout: 2) { !setup.adBlockerOn }
       ctx.expect(setup.previewSpec.page == .adDemo && !setup.previewSpec.adBlocked && extensions.currentAdBlocker == ExtensionDefaults.off,
                  "the ad page, with the blocker off")
@@ -377,67 +492,6 @@ extension DewAccountSuites {
         }
         ctx.log("ad clip: \(frames.count) frames over \(frames.last?.ms ?? 0) ms")
       }
-      // The password managers: in Dew's glass, its own window beside the card (`dewPopover`). 1Password's Mac app on
-      // this Mac (a fake lookup): "On this Mac" under it, the rest as before, Dew Keychain first.
-      let savedLocator = extensions.appLocator
-      extensions.appLocator = { $0 == "com.1password.1password" ? URL(fileURLWithPath: "/Applications/1Password.app") : nil }
-      ctx.onCleanup { extensions.appLocator = savedLocator }
-      try await Self.click("setup.basics.passwords", "Passwords", in: w, ctx)
-      try await ctx.waitUntil("the password managers open in Dew's glass", timeout: 3) { windowShowing("setup.passwordsMenu") != nil }
-      await ctx.sleep(0.35)
-      ctx.capture(w, "setup-browsing-passwords")
-      if let (mw, _) = windowShowing("setup.passwordsMenu") {
-        _ = ctx.capture(mw, "setup-browsing-passwords-menu")
-        // Its rows in both appearances ("On this Mac" under 1Password).
-        let scheme = app.preferences.colorScheme
-        for look in [ColorSchemeSetting.light, .dark] {
-          app.colorScheme = look
-          await ctx.sleep(0.8)
-          _ = ctx.capture(mw, "setup-browsing-passwords-menu-\(look.rawValue)")
-        }
-        app.colorScheme = scheme
-        await ctx.sleep(0.5)
-      }
-      let (rw, row) = try ctx.unwrap(windowShowing("setup.passwordsMenu.\(ExtensionDefaults.off)"), "\"No password manager\" is a choice")
-      await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: rw)
-      try await ctx.waitUntil("the menu goes, then the pick applies", timeout: 3) {
-        windowShowing("setup.passwordsMenu") == nil && extensions.currentPasswordManager == ExtensionDefaults.off
-      }
-      extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
-      // One not installed (Bitwarden): it installs quietly behind the setup, no store page; Dew Keychain until it's in,
-      // and the row reads as before. The store here is slow and then unreachable: the pick stays for the next launch.
-      let bitwarden = ExtensionDefaults.passwordManagers[4].id
-      if extensions.model.info(bitwarden) == nil {
-        let tabsBefore = env.context.tabs.count
-        extensions.installsDefaultExtensions = true
-        extensions.defaultsStore = SetupSlowStore()
-        ctx.onCleanup {
-          extensions.installsDefaultExtensions = false
-          extensions.defaultsStore = nil
-          extensions.model.cancelExpectedInstall(bitwarden)
-        }
-        try await Self.click("setup.basics.passwords", "Passwords", in: w, ctx)
-        try await ctx.waitUntil("the password managers again", timeout: 3) { windowShowing("setup.passwordsMenu.\(bitwarden)") != nil }
-        let (bw, bitwardenRow) = try ctx.unwrap(windowShowing("setup.passwordsMenu.\(bitwarden)"), "Bitwarden is a choice")
-        await E2EInput.click(at: NSPoint(x: bitwardenRow.midX, y: bitwardenRow.midY), in: bw)
-        try await ctx.waitUntil("installing in the background", timeout: 3) {
-          extensions.defaultInstall(.passwordManager) == DefaultExtensionInstall(name: "Bitwarden", isInstalling: true)
-        }
-        await ctx.sleep(0.4)
-        ctx.capture(w, "setup-browsing-passwords-bitwarden-picked")
-        ctx.expect(env.context.webStoreTabID(for: bitwarden) == nil && env.context.tabs.count == tabsBefore, "no store page behind the setup")
-        ctx.expectEqual(extensions.currentPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain until it's in")
-        ctx.expectEqual(extensions.shownDefault(.passwordManager), bitwarden, "the row shows the pick meanwhile")
-        try await ctx.waitUntil("the store unreachable: not installed yet", timeout: 10) {
-          extensions.defaultInstall(.passwordManager) == DefaultExtensionInstall(name: "Bitwarden", isInstalling: false, hasFailed: true)
-        }
-        ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "the pick stays for the next launch's try")
-        extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
-        // On for Bitwarden only: off before Continue, so leaving Browse in peace with the ad blocker on doesn't begin
-        // uBlock Origin Lite's install from this store, an installer the tests after this one in the launch would find.
-        extensions.installsDefaultExtensions = false
-        extensions.defaultsStore = nil
-      }
       // Shortcuts: Classic first and picked, for a new profile; Modern then Classic again apply.
       ctx.expectEqual(env.settings.settings.shortcutMappingMode, .classic, "a new profile starts on Classic")
       let classicCard = try ctx.unwrap(E2EViewFrames.frame("setup.shortcuts.classic", in: w), "the Classic card")
@@ -455,62 +509,10 @@ extension DewAccountSuites {
       setup.colorScheme = .light
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 
-      // AI: its own step, the one switch; off turns every feature off, each keeping its own switch.
-      // Lazy Search lights Dew Agent's row while it's on.
-      // In a build that has it (`OnboardingModel.leftOut`).
-      let leftOut = setup.model.leftOut()
-      if !leftOut.contains(.ai) {
-        _ = try await ctx.visibleControl("setup.page.ai", in: w, "AI")
-        ctx.expectEqual(setup.model.step, Self.dot(setup, .ai, full: showsApps ? 7 : 6), "AI: after Browse in peace")
-        if setup.aiOn, case .lazySearch(let search) = setup.previewSpec.overlay {
-          ctx.expect(search.ai && search.aiLit, "on: Dew Agent's row shows, lit", "\(search)")
-          for look in [ColorSchemeSetting.light, .dark] {
-            setup.colorScheme = look
-            try await Task.sleep(for: .milliseconds(400))
-            ctx.capture(w, "setup-ai-on-\(look.rawValue)")
-          }
-          setup.colorScheme = .light
-        }
-        if setup.aiOn { try await Self.click("setup.basics.ai", "AI's switch", in: w, ctx) }
-        try await ctx.waitUntil("AI's switch turns it off", timeout: 2) { !setup.aiOn }
-        ctx.expect(!backend.ai.enabled && !backend.ai.isOn(.names) && !backend.ai.isOn(.previews) && backend.ai.isSwitchedOn(.names),
-                   "AI off: every feature, each keeping its own switch")
-        if case .lazySearch(let search) = setup.previewSpec.overlay {
-          ctx.expect(search.search == "DuckDuckGo" && !search.ai, "off: Dew Agent's row goes", "\(search)")
-        } else {
-          ctx.expect(false, "Lazy Search shows over the window on the AI step")
-        }
-        for group in AIColumn.groups {
-          ctx.expect(SetupRowDetail.fits(group.detail), "\"\(group.detail)\" fits its row")
-        }
-        for look in [ColorSchemeSetting.light, .dark] {
-          setup.colorScheme = look
-          try await Task.sleep(for: .milliseconds(400))
-          ctx.capture(w, "setup-ai-off-\(look.rawValue)")
-        }
-        setup.colorScheme = .light
-        SetupFlowAgents.fixAgents?(setup)
-        try await Self.click("setup.primary", "Continue", in: w, ctx)
-      }
-
-      if let loaded = SetupFlowAgents.loaded, !leftOut.contains(.agents) {
-        // Connect your agents: detected agents pre-selected, others shown clearly as Not installed.
-        _ = try await ctx.visibleControl("setup.page.agents", in: w, "Connect your agents")
-        ctx.expectEqual(setup.model.step, Self.dot(setup, .agents, full: showsApps ? 8 : 7), "Connect your agents: after AI")
-        try await ctx.waitUntil("agents loaded", timeout: 3) { loaded(setup) }
-        for look in [ColorSchemeSetting.light, .dark] {
-          setup.colorScheme = look
-          try await Task.sleep(for: .milliseconds(400))
-          ctx.capture(w, "setup-agents-\(look.rawValue)")
-        }
-        setup.colorScheme = .light
-        try await Self.click("setup.primary", "Connect agents", in: w, ctx)
-      }
-
-      // Sync, after Connect your agents (or AI): what syncs and its switch, two Macs syncing on
+      // Sync, after Browse in peace: what syncs and its switch, two Macs syncing on
       // the right. On by default when signed in, but only a choice until Continue: nothing turns on while the person decides.
       _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync")
-      ctx.expectEqual(setup.model.step, Self.dot(setup, .sync, full: showsApps ? 9 : 8), "Sync: after Connect your agents")
+      ctx.expectEqual(setup.model.step, Self.dot(setup, .sync, full: showsApps ? 8 : 7), "Sync: after Browse in peace")
       _ = try await ctx.visibleControl("setup.syncPicture", in: w, "two Macs syncing on the right")
       let syncBefore = backend.sync?.autoSync ?? []
       ctx.expect(setup.syncOn, "the switch starts on")
@@ -541,8 +543,8 @@ extension DewAccountSuites {
 
       // Default browser: never changed in a test; Not now moves on.
       _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Default browser")
-      ctx.expectEqual(setup.model.step, Self.dot(setup, .defaultBrowser, full: showsApps ? 10 : 9),
-                      "Default browser's step: after Look, Pick your icon, Search, Browsing, AI, Agents and Sync")
+      ctx.expectEqual(setup.model.step, Self.dot(setup, .defaultBrowser, full: showsApps ? 9 : 8),
+                      "Default browser's step: after Passwords, Agents, Look, Pick your icon, Browsing and Sync")
       // Share usage stats: the tick is Settings' switch; See what's shared opens What Dew shares in the column, its switch
       // the same setting, Done (or the chevron) back to the step.
       let sharedBefore = app.preferences.shareUsageStats
@@ -643,6 +645,8 @@ extension DewAccountSuites {
       ctx.expect(setup.importSummary == nil && app.library.workspaces.allSatisfy { workspace in restore.workspaces.contains { $0 === workspace } }, "nothing was imported")
       // The preview zooms in on the favorites as the page comes.
       try await Task.sleep(for: .milliseconds(400))
+      ctx.expect(E2EViewFrames.frame("setup.skipApps", in: w) == nil, "Favorites has one action")
+      if setup.pickedApps.isEmpty { ctx.expectEqual(setup.favoritesAction, "Not now", "Nothing picked") }
       ctx.capture(w, "setup-apps")
       guard let scope = app.currentWorkspace?.editableFavoriteScope else {
         try ctx.skip("this profile's current workspace is private: nothing to pick")
@@ -661,10 +665,12 @@ extension DewAccountSuites {
       let before = Set(app.library.favorites(for: app.currentWorkspace).map(\.id))
       let active = app.library.activeFavorite
       try await Self.click("setup.app.github", "GitHub", in: w, ctx)
+      if setup.pickedApps.count == 1 { ctx.expectEqual(setup.favoritesAction, "Add 1 favorite", "One pick") }
       try await Self.click("setup.app.linear", "Linear", in: w, ctx)
       ctx.expectEqual(setup.pickedApps, ["github", "linear"], "two picks, in order")
       ctx.expectEqual(Array(setup.previewSpec.favorites.compactMap { $0 }.suffix(2)), [.asset("github"), .asset("linear")],
                       "the picks land in the preview's applets")
+      ctx.expectEqual(setup.favoritesAction, "Add 2 favorites", "Use the visible count")
       // The picks on the zoomed preview's tiles, in each look, then Light again.
       for look in [ColorSchemeSetting.light, .dark] {
         setup.colorScheme = look
@@ -673,7 +679,7 @@ extension DewAccountSuites {
       }
       setup.colorScheme = .light
       try await Self.click("setup.primary", "Continue", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
+      _ = try await ctx.visibleControl("setup.page.passwords", in: w, "After favorites")
       @MainActor func added() -> [String] {
         app.library.favorites(for: app.currentWorkspace).filter { !before.contains($0.id) }.compactMap { $0.url?.host() }
       }
@@ -683,7 +689,7 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps again")
       try await Self.click("setup.app.linear", "Linear", in: w, ctx)
       try await Self.click("setup.primary", "Continue", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look again")
+      _ = try await ctx.visibleControl("setup.page.passwords", in: w, "After favorites")
       ctx.expectEqual(added(), ["github.com"], "unpicking Linear took its applet off; GitHub stays")
       setup.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
@@ -878,7 +884,7 @@ extension DewAccountSuites {
         await gesture.hover(0.2)
         ctx.expectEqual(setup.previewSpec.dropSlot, first + 2, "over the free place")
         E2EInput.pressNow(.returnKey, in: w)
-        _ = try await ctx.visibleControl("setup.page.look", in: w, "Look, after Return")
+        _ = try await ctx.visibleControl("setup.page.passwords", in: w, "After favorites")
         ctx.expect(setup.pickDrag == nil, "the drag ended with its page")
         await gesture.hover(0.1)
         await gesture.release()
@@ -894,7 +900,7 @@ extension DewAccountSuites {
       try await drag("github", toSlot: first)
       ctx.expectEqual(setup.pickedApps, ["github", "notion"], "GitHub in Notion's place")
       try await Self.click("setup.primary", "Continue", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look again")
+      _ = try await ctx.visibleControl("setup.page.passwords", in: w, "After favorites")
       ctx.expectEqual(added(), ["github.com", "www.notion.so"], "the pinned pages follow the new order")
       setup.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
@@ -929,13 +935,13 @@ extension DewAccountSuites {
         try await Task.sleep(for: .milliseconds(700))
       }
       try await doubleClick("setup.primary", "Continue on Pick your apps")
-      ctx.expectEqual(setup.model.page, .look, "a double-click on Continue moves one page: Pick your look")
-      setup.model.go(to: .basics)
+      ctx.expectEqual(setup.model.page, .passwords, "a double-click on Continue moves one page")
+      setup.model.go(to: .appIcon)
       try await Task.sleep(for: .milliseconds(500))
       try await doubleClick("setup.primary", "Continue on Search your way")
       ctx.expectEqual(setup.model.page, .browsing, "a double-click on Continue moves one page: Browse in peace")
       try await doubleClick("setup.back", "Back on Browse in peace")
-      ctx.expectEqual(setup.model.page, .basics, "a double-click on Back moves one page: Search your way")
+      ctx.expectEqual(setup.model.page, .appIcon, "a double-click on Back moves to the icon")
       setup.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
     }
@@ -956,7 +962,7 @@ extension DewAccountSuites {
         return (BackgroundPress.movesWindow(from: hit), "\(type(of: hit))")
       }
       var controls = ["themePicker.canvas", "themePicker.intensity", "themePicker.grain", "themePicker.add",
-                      "themePicker.appearance.light", "themePicker.appearance.dark", "setup.primary", "setup.look.others", "setup.back"]
+                      "themePicker.appearance.light", "themePicker.appearance.dark", "setup.primary", "setup.later", "setup.back"]
       // The first page of presets (the default theme is a color).
       controls += CustomTheme.colorPresets.prefix(3).map { "themePicker.preset.\($0.name)" }
       for id in controls {
@@ -1289,7 +1295,7 @@ extension DewAccountSuites {
       let places = first.favoritePlaces
       try await Self.click("setup.app.github", "GitHub", in: w, ctx)
       try await Self.click("setup.primary", "Add 1 app", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
+      _ = try await ctx.visibleControl("setup.page.passwords", in: w, "After favorites")
       ctx.expectEqual(hosts(), ["github.com"], "GitHub became an applet")
       app.onboarding = nil
       let again = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
@@ -1305,7 +1311,7 @@ extension DewAccountSuites {
       try await Self.click("setup.app.linear", "Linear", in: w, ctx)
       ctx.expectEqual(again.newPickCount, 1, "Continue says \"Add 1 app\": GitHub is already there")
       try await Self.click("setup.primary", "Add 1 app", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look after the second run")
+      _ = try await ctx.visibleControl("setup.page.passwords", in: w, "After favorites")
       ctx.expectEqual(hosts().sorted(), ["github.com", "linear.app"], "Linear added, GitHub not twice")
       // And unpicking GitHub there takes it off, as before the relaunch.
       try await Self.click("setup.back", "Back", in: w, ctx)
@@ -1313,7 +1319,7 @@ extension DewAccountSuites {
       try await Self.click("setup.app.github", "GitHub", in: w, ctx)
       ctx.expectEqual(again.newPickCount, 0, "nothing new to add: Continue")
       try await Self.click("setup.primary", "Continue", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look, GitHub unpicked")
+      _ = try await ctx.visibleControl("setup.page.passwords", in: w, "After favorites")
       ctx.expectEqual(hosts(), ["linear.app"], "unpicking GitHub took it off")
       again.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
@@ -1342,28 +1348,20 @@ extension DewAccountSuites {
       try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
       try await Self.click("setup.primary", "Continue", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
-      try await Self.click("setup.primary", "Continue", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.appIcon", in: w, "Pick your icon")
-      try await Self.click("setup.primary", "Continue", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.basics", in: w, "Search your way")
-      ctx.expectEqual(first.store.load().resumePage, .basics, "the page reached is kept")
+      _ = try await ctx.visibleControl("setup.page.passwords", in: w, "After favorites")
+      ctx.expectEqual(first.store.load().resumePage, .passwords, "the page reached is kept")
       // The app quits; the next launch's setup reads the same folder.
       app.onboarding = nil
       let again = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx,
                                      directory: first.store.url.deletingLastPathComponent())
       again.allowsDockChange = false
       app.onboarding = again
-      _ = try await ctx.visibleControl("setup.page.basics", in: w, "Search your way again, not the browsers", timeout: 5)
-      ctx.expectEqual(again.model.page, .basics, "picks up at Search your way")
-      ctx.expectEqual(again.model.stepCount, Self.dots(again, apps: true), "Start fresh's path: Pick your apps on it")
-      ctx.expectEqual(again.model.step, 5, "the fifth dot")
-      ctx.expect(again.startedFresh, "Start fresh remembered: the preview shows the user's own library")
-      ctx.capture(w, "setup-resumed-basics")
-      try await Self.click("setup.back", "Back", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.appIcon", in: w, "Back to Pick your icon")
-      try await Self.click("setup.back", "Back", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.look", in: w, "Back to Look")
+      _ = try await ctx.visibleControl("setup.page.passwords", in: w, "Resumes after favorites", timeout: 5)
+      ctx.expectEqual(again.model.page, .passwords, "resumes on the saved page")
+      ctx.expectEqual(again.model.stepCount, Self.dots(again, apps: true), "Pick your apps stays on the path")
+      ctx.expectEqual(again.model.step, 3, "the third dot")
+      ctx.expect(again.startedFresh, "Start fresh remembered")
+      ctx.capture(w, "setup-resumed")
       try await Self.click("setup.back", "Back", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Back to Pick your apps")
       try await Self.click("setup.back", "Back", in: w, ctx)
@@ -1411,14 +1409,14 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
       try await Self.click("setup.app.github", "GitHub", in: w, ctx)
       try await Self.click("setup.primary", "Add 1 app", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
+      _ = try await ctx.visibleControl("setup.page.passwords", in: w, "After favorites")
       // The app quits on Look; the next launch's setup reads the same folder.
       app.onboarding = nil
       let again = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx,
                                      directory: first.store.url.deletingLastPathComponent())
       again.allowsDockChange = false
       app.onboarding = again
-      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look again", timeout: 5)
+      _ = try await ctx.visibleControl("setup.page.passwords", in: w, "After favorites", timeout: 5)
       ctx.expect(again.importLanded, "the import is remembered: the preview keeps the user's library")
       ctx.expectEqual(again.model.stepCount, Self.dots(again, apps: true), "Pick your apps still on the path, though the library has GitHub now")
       try await Self.click("setup.back", "Back", in: w, ctx)
@@ -1745,7 +1743,7 @@ extension DewAccountSuites {
       ctx.expect(app.library.workspaces.contains { $0.title == "Dew E2E Work" }, "its workspace is in the sidebar's list")
       ctx.expect(app.library.shelves.contains { $0.title == "Dew E2E tag" }, "its tag is a shelf")
       ctx.expectEqual(setup.importRows.map(\.id), rows, "the same rows once in")
-      _ = try await ctx.visibleControl("setup.page.import.what", in: w, "All moved in")
+      _ = try await ctx.visibleControl("setup.page.import.transfer", in: w, "All moved in")
       try await shot("setup-sigmaos-done")
 
       ctx.expect(SigmaOSFolderAccess.wasRead(in: importer.defaults), "its folder read once: listed at the next pick")
@@ -2157,10 +2155,14 @@ extension OnboardingSystem {
   var previewSpec: SetupPreviewSpec { appPreviewSpec }
 }
 
-/// Connect agents' page in setup's tests: the agents it shows as found (fixed, for its captures) and whether it has
-/// looked. Set by the agents' tests' provider; nil in a build without the page.
+/// The agents page's part of setup's tests, set by the build that has the page (nil in one without it): `fixAgents` fixes
+/// the agents it shows as found, for the walk's captures; `passwords` checks the Passwords page's extra rows,
+/// `agentsPage` walks the agents page and leaves it, and `signedOut` checks it without an account.
 @MainActor
 enum SetupFlowAgents {
+  typealias Check = @MainActor (OnboardingSystem, NSWindow, E2EContext) async throws -> Void
   static var fixAgents: (@MainActor (OnboardingSystem) -> Void)?
-  static var loaded: (@MainActor (OnboardingSystem) -> Bool)?
+  static var passwords: Check?
+  static var agentsPage: Check?
+  static var signedOut: Check?
 }

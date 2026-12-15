@@ -57,6 +57,18 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertFalse(fixture.locator.hasData(for: .brave))
   }
 
+  func testSearchEngineAcceptsOnlyRecognizedProviders() throws {
+    try fixture.makeChrome()
+    let profile = try XCTUnwrap(fixture.locator.profiles(for: .chrome).first).directory
+    for (template, engine) in [("https://duckduckgo.com/?q={searchTerms}", SearchEngine.duckDuckGo as SearchEngine?),
+                               ("{google:baseURL}search?q={searchTerms}", .google),
+                               ("https://google.com.other.example/?q={searchTerms}", nil)] {
+      let prefs = ["default_search_provider_data": ["template_url_data": ["url": template]]]
+      try JSONSerialization.data(withJSONObject: prefs).write(to: profile.appendingPathComponent("Preferences"))
+      XCTAssertEqual(ChromiumImportReader.searchEngine(profile: profile), engine)
+    }
+  }
+
   func testChromiumHistoryBookmarksAndExtensions() throws {
     try fixture.makeChrome()
     let payload = importer().read(browser: .chrome, profile: nil, types: [.history, .bookmarks, .extensions], now: now)

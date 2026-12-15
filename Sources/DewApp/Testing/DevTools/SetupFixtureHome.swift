@@ -22,7 +22,9 @@ enum SetupFixtureHome {
     let chrome = support.appendingPathComponent("Google/Chrome/Default")
     let arc = support.appendingPathComponent("Arc/User Data/Default")
     try fm.createDirectory(at: arc, withIntermediateDirectories: true)
-    try JSONSerialization.data(withJSONObject: ["profile": [:] as [String: Any]]).write(to: arc.appendingPathComponent("Preferences"))
+    let preferences: [String: Any] = ["profile": [:] as [String: Any],
+                                      "default_search_provider_data": ["template_url_data": ["url": "https://duckduckgo.com/?q={searchTerms}"]]]
+    try JSONSerialization.data(withJSONObject: preferences).write(to: arc.appendingPathComponent("Preferences"))
     try fm.copyItem(at: chrome.appendingPathComponent("History"), to: arc.appendingPathComponent("History"))
     if extraVisits > 0 { try addVisits(extraVisits, to: arc.appendingPathComponent("History")) }
     try fm.copyItem(at: chrome.appendingPathComponent("Extensions"), to: arc.appendingPathComponent("Extensions"))

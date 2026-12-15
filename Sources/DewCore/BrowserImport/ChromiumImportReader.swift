@@ -4,6 +4,27 @@ import GRDB
 /// Readers for a Chromium-family profile directory (Chrome, Brave, Arc, Edge, Opera, Vivaldi, Ardia, Sidekick). Pure and
 /// synchronous: run them off the main actor.
 public enum ChromiumImportReader {
+  /// A single selected profile's known provider. Never install an imported URL template or guess from history.
+  public static func searchEngine(profile: URL) -> SearchEngine? {
+    let file = profile.appendingPathComponent("Preferences")
+    guard let data = try? Data(contentsOf: file, options: .mappedIfSafe),
+          let prefs = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let provider = prefs["default_search_provider_data"] as? [String: Any],
+          let engine = provider["template_url_data"] as? [String: Any],
+          let template = engine["url"] as? String else { return nil }
+    if template.hasPrefix("{google:baseURL}search?") { return .google }
+    guard let url = URL(string: template), url.scheme == "https", let host = url.host?.lowercased() else { return nil }
+    switch host {
+    case "google.com", "www.google.com": return .google
+    case "duckduckgo.com", "www.duckduckgo.com": return .duckDuckGo
+    case "bing.com", "www.bing.com": return .bing
+    case "search.brave.com": return .brave
+    case "kagi.com": return .kagi
+    case "ecosia.org", "www.ecosia.org": return .ecosia
+    default: return nil
+    }
+  }
+
   /// Chromium timestamps: microseconds since 1601-01-01 UTC.
   public static let windowsEpochOffset: Double = 11_644_473_600
 

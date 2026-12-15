@@ -4,99 +4,57 @@ import XCTest
 @MainActor
 final class OnboardingModelTests: XCTestCase {
   func testPages() {
-    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .appIcon, .basics, .browsing, .ai, .agents, .sync, .defaultBrowser,
-                                             .joinSync, .welcome])
     let model = OnboardingModel()
     XCTAssertEqual(model.page, .importData)
     XCTAssertEqual(model.importStage, .pick)
   }
 
-  /// Arc / Zen: the import brings favorites, so Pick your apps is off the path: ten steps (Pick your icon after the look,
-  /// Search your way, Browse in peace, AI, Connect your agents, Sync).
-  func testArcPathHasTenSteps() async {
+  func testImportedFavoritesLeadToAgentSetupBeforeOptionalSettings() async {
     let model = OnboardingModel()
     model.showsApps = false
-    XCTAssertEqual(model.path, [.importData, .look, .appIcon, .basics, .browsing, .ai, .agents, .sync, .defaultBrowser, .welcome])
-    XCTAssertEqual(model.stepCount, 10)
-    XCTAssertEqual(model.step, 1)
     model.importStage = .done
-    await model.next()
-    XCTAssertEqual(model.page, .look)
-    XCTAssertEqual(model.step, 2)
-    await model.next()
-    XCTAssertEqual(model.page, .appIcon)
-    XCTAssertEqual(model.step, 3)
-    await model.next()
-    XCTAssertEqual(model.page, .basics)
-    XCTAssertEqual(model.step, 4)
-    model.back()
-    XCTAssertEqual(model.page, .appIcon, "back from Search your way: Pick your icon")
-    await model.next()
-    await model.next()
-    XCTAssertEqual(model.page, .browsing, "Browse in peace: after Search your way")
-    XCTAssertEqual(model.step, 5)
-    await model.next()
-    XCTAssertEqual(model.page, .ai)
-    XCTAssertEqual(model.step, 6)
-    await model.next()
-    XCTAssertEqual(model.page, .agents)
-    XCTAssertEqual(model.step, 7)
-    await model.next()
-    XCTAssertEqual(model.page, .sync, "Sync: after Connect your agents")
-    XCTAssertEqual(model.step, 8)
-    await model.next()
-    XCTAssertEqual(model.page, .defaultBrowser)
-    XCTAssertEqual(model.step, 9)
-    model.back()
-    XCTAssertEqual(model.page, .sync, "back from the default browser: Sync")
-    model.back()
-    XCTAssertEqual(model.page, .agents, "then Connect your agents")
-    model.back()
-    XCTAssertEqual(model.page, .ai, "then AI")
-    model.back()
-    XCTAssertEqual(model.page, .browsing, "then Browse in peace")
-    model.back()
-    XCTAssertEqual(model.page, .basics, "then Search your way")
-    model.go(to: .defaultBrowser)
-    await model.next()
-    XCTAssertEqual(model.page, .welcome)
-    XCTAssertEqual(model.step, 10)
+    XCTAssertFalse(model.path.contains(.basics))
+    XCTAssertFalse(model.path.contains(.ai), "the old AI page is folded into the agents page")
+    for page in [OnboardingPage.passwords, .agents, .look, .appIcon, .browsing, .sync, .defaultBrowser, .welcome] {
+      let previous = model.page
+      await model.next()
+      XCTAssertEqual(model.page, page)
+      if previous != .importData {
+        model.back()
+        XCTAssertEqual(model.page, previous)
+        await model.next()
+      }
+    }
+    XCTAssertEqual(model.step, model.stepCount)
   }
 
-  /// A build without AI or Dew's server leaves those pages out (`leftOut`): Browse in peace goes on to the default
-  /// browser and back, and the dots count only what's on the path.
   func testLeftOutPagesAreOffThePath() async {
     let model = OnboardingModel()
     model.showsApps = false
-    model.leftOut = { [.ai, .agents, .sync] }
-    XCTAssertEqual(model.path, [.importData, .look, .appIcon, .basics, .browsing, .defaultBrowser, .welcome])
-    XCTAssertEqual(model.stepCount, 7)
+    model.leftOut = { [.agents, .sync] }
     model.go(to: .sync)
-    XCTAssertEqual(model.page, .importData, "a page left out can't be gone to")
-    model.go(to: .browsing)
+    XCTAssertEqual(model.page, .importData)
     await model.next()
-    XCTAssertEqual(model.page, .defaultBrowser, "past the pages left out")
-    XCTAssertEqual(model.step, 6)
-    model.back()
-    XCTAssertEqual(model.page, .browsing, "and back over them")
-  }
-
-  /// Start fresh (or a browser that brings no favorites): Pick your apps second, eleven steps.
-  func testFreshPathHasElevenSteps() async {
-    let model = OnboardingModel()
-    model.showsApps = true
-    XCTAssertEqual(model.stepCount, 11)
-    model.go(to: .apps)
-    XCTAssertEqual(model.page, .apps)
-    XCTAssertEqual(model.step, 2)
+    XCTAssertEqual(model.page, .passwords)
     await model.next()
     XCTAssertEqual(model.page, .look)
-    XCTAssertEqual(model.step, 3)
+    model.go(to: .browsing)
     await model.next()
-    XCTAssertEqual(model.page, .appIcon)
-    XCTAssertEqual(model.step, 4)
-    model.go(to: .welcome)
-    XCTAssertEqual(model.step, 11)
+    XCTAssertEqual(model.page, .defaultBrowser)
+    model.back()
+    XCTAssertEqual(model.page, .browsing)
+  }
+
+  func testFreshPathShowsFavoritesThenPasswords() async {
+    let model = OnboardingModel()
+    await model.next()
+    XCTAssertEqual(model.page, .apps)
+    await model.next()
+    XCTAssertEqual(model.page, .passwords)
+    model.back()
+    XCTAssertEqual(model.page, .apps)
+    model.back()
+    XCTAssertEqual(model.page, .importData)
   }
 
   func testGoToSkipsPagesOffThePath() {
@@ -149,19 +107,10 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertFalse(model.showsBack, "the chevron goes")
     model.showsApps = false
     model.advance()
-    XCTAssertTrue(model.showsBack)
-    XCTAssertEqual(model.page, .look)
+    XCTAssertFalse(model.showsBack)
+    XCTAssertEqual(model.page, .passwords)
     model.back()
-    XCTAssertEqual(model.page, .importData)
-    XCTAssertEqual(model.importStage, .done, "back to what landed")
-    XCTAssertTrue(model.isBack)
-
-    model.showsApps = true
-    model.advance()
-    XCTAssertEqual(model.page, .apps)
-    model.advance()
-    model.back()
-    XCTAssertEqual(model.page, .apps, "back from Look on the fresh path: Pick your apps")
+    XCTAssertEqual(model.page, .passwords, "Back cannot start the same import twice")
   }
 
   func testGates() async {

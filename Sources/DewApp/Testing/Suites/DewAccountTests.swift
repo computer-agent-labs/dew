@@ -582,9 +582,9 @@ final class DewAccountSuites: E2ESuiteProvider {
       }
 
       // Skip for now (the account is only for AI and Sync): the link under the email goes straight into
-      // setup, signed out. AI says it needs an account; Sync (after Connect agents) starts off and says so too. Leaving
+      // setup, signed out. AI says it needs an account; Sync (after the agents page) starts off and says so too. Leaving
       // Sync with either on brings the sign-in card back, with Not now (AI and Sync off, on past Sync); both off goes on
-      // without it; signing in there goes on past Sync with AI kept on.
+      // without it; Later (which passes Sync) asks the same first; signing in there goes on past Sync with AI kept on.
       // Light, dark and Classic sidebar on of each page: about 70 s.
       s.test("welcome: Skip for now opens setup signed out; leaving Sync with AI or Sync on asks for an account, Not now turns them off",
              timeout: 150, requires: ui) { ctx in
@@ -666,18 +666,10 @@ final class DewAccountSuites: E2ESuiteProvider {
         @MainActor func shots(_ name: String) async { await capture(name) { setup.colorScheme = $0 } }
         await shots("setup-skipped-import")
 
-        // AI: on, as for everyone, in a build with the AI page (`OnboardingModel.leftOut`).
-        let leftOut = setup.model.leftOut()
-        if !leftOut.contains(.ai) {
-          setup.model.go(to: .ai)
-          _ = try await ctx.visibleControl("setup.page.ai", in: w, "AI")
-          ctx.expect(setup.aiOn && setup.needsAccount, "AI on, no account")
-          await shots("setup-ai-no-account")
-          try await Self.click("setup.primary", "Continue", in: w, ctx)
-          if !leftOut.contains(.agents) { _ = try await ctx.visibleControl("setup.page.agents", in: w, "Connect agents") }
-        }
+        // The agents page without an account, in a build that has it (`OnboardingModel.leftOut`).
+        if !setup.model.leftOut().contains(.agents) { try await SetupFlowAgents.signedOut?(setup, w, ctx) }
 
-        // Sync: after Connect agents, off to start with no account.
+        // Sync: off to start with no account.
         setup.model.go(to: .sync)
         _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync")
         ctx.expectEqual(setup.model.step, setup.model.path.firstIndex(of: .sync).map { $0 + 1 }, "Sync's dot")
@@ -720,6 +712,23 @@ final class DewAccountSuites: E2ESuiteProvider {
         try await Self.click("setup.primary", "Continue", in: w, ctx)
         _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "both off: on without an account", timeout: 5)
         ctx.expect(!app.requiresSignIn, "no sign-in card")
+
+        // Later passes Sync, so with Sync on it asks first too; Not now goes on to the default browser with Sync off.
+        setup.model.go(to: .sync)
+        _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync, to turn it on")
+        try await Self.click("setup.sync.toggle", "Sync's switch", in: w, ctx)
+        try await ctx.waitUntil("Sync on", timeout: 2) { setup.syncOn }
+        // Later on Look sets Dew's icon: the run's own comes back after.
+        let originalIcon = setup.appIcon
+        ctx.onCleanup { AppIconController.shared.select(originalIcon) }
+        setup.model.go(to: .look)
+        _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
+        try await Self.click("setup.later", "Later", in: w, ctx)
+        let laterNotNow = try await ctx.visibleControl("signin.notNow", in: w, "Later asks for the account first", timeout: 5)
+        ctx.expectEqual(setup.model.page, .look, "setup waits where Later was pressed")
+        await E2EInput.click(at: NSPoint(x: laterNotNow.midX, y: laterNotNow.midY), in: w)
+        _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Not now: on to the default browser", timeout: 5)
+        ctx.expect(!app.services.setupAsksSignIn && !setup.syncOn && sync.autoSync.isEmpty, "Sync off, nothing turned on")
 
         // A build without AI (the public repository's) has no AI switch to ask an account for.
         if DewExtras.hasPrivateFeatures {

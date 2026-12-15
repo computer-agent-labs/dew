@@ -1,16 +1,17 @@
 import Foundation
 import Observation
 
-/// The setup after sign-in, in the sign-in's card: bring your things over from another browser, pick your apps (only
-/// when the import brought none), the look, Dew's icon in the Dock, how you search, the ad blocker and the rest of the
-/// basics, the default browser, then the welcome card. Sign-in itself is the card's first state, before these.
-/// `appIcon`: Settings' App icon choices, after the look. Then Search your way (`basics`, keeping the raw value of the
-/// single basics page it replaced, so a setup saved on it picks up there), Browse in peace (`browsing`, the add-ons
-/// page), AI (`ai`: on or off), Connect agents, then Sync (`sync`: what syncs, how, and its switch). Leaving Sync with
-/// AI or Sync on and no account asks for one (`OnboardingSystem.asksForAccount`). `joinSync`: the short setup's wait for an
-/// encrypted account's key (`OnboardingModel.waitsForKey`), never on the whole setup's path.
+/// The setup after sign-in, in the sign-in's card. Essentials come before the look and other optional choices: bring
+/// your things over from another browser, pick your apps (only when the import brought none), passwords, the agents page,
+/// then the look, Dew's icon in the Dock (`appIcon`), Browse in peace (`browsing`, the add-ons page), Sync (`sync`: what
+/// syncs, how, and its switch), the default browser, then the welcome card. Sign-in itself is the card's first state,
+/// before these. `basics` (the old search page) and `ai` (the old AI page, now part of the agents page) keep their raw
+/// values and are never on the path, so a setup saved on one resumes where it went. Leaving Sync with AI or Sync on and
+/// no account asks for one (`OnboardingSystem.asksForAccount`). `joinSync`: the short setup's wait for an encrypted
+/// account's key (`OnboardingModel.waitsForKey`), never on the whole setup's path.
 public enum OnboardingPage: String, CaseIterable, Sendable {
-  case importData = "import", apps, look, appIcon, basics, browsing, ai, agents, sync, defaultBrowser, joinSync, welcome
+  case importData = "import", apps, passwords, ai, agents, look, appIcon, basics, browsing, sync, defaultBrowser, joinSync,
+       welcome
 }
 
 /// Where the import page is: picking a browser, picking its profiles (when it has two or more), what comes over,
@@ -19,9 +20,7 @@ public enum OnboardingImportStage: String, Sendable {
   case pick, profiles, what, importing, done
 }
 
-/// The setup's pages and where it is among them. The path skips Pick your apps when the import brought favorites (Arc's
-/// favorites, Zen's essentials), so the step dots count 10 there and 11 when apps show. Continue runs the page's gate (the
-/// default-browser prompt) and moves on; back is the header's chevron; the last page completes.
+/// Skip Favorites when an import already populated them. Page gates apply only when moving forward.
 @MainActor
 @Observable
 public final class OnboardingModel {
@@ -53,7 +52,7 @@ public final class OnboardingModel {
 
   public init() {}
 
-  /// Pages this build has nothing for: AI and Connect agents without Dew Agent, Sync without Dew's server. They're never
+  /// Pages this build has nothing for: the agents page without Dew Agent, Sync without Dew's server. They're never
   /// on the path. Read each time (the server is known once the backend is installed at launch).
   @ObservationIgnored public var leftOut: () -> Set<OnboardingPage> = { [] }
 
@@ -61,7 +60,8 @@ public final class OnboardingModel {
   public var path: [OnboardingPage] {
     if isShort { return waitsForKey ? [.defaultBrowser, .joinSync, .welcome] : [.defaultBrowser, .welcome] }
     let leftOut = leftOut()
-    return OnboardingPage.allCases.filter { ($0 != .apps || showsApps) && $0 != .joinSync && !leftOut.contains($0) }
+    let never: Set<OnboardingPage> = [.basics, .ai, .joinSync]
+    return OnboardingPage.allCases.filter { !never.contains($0) && ($0 != .apps || showsApps) && !leftOut.contains($0) }
   }
 
   /// The short setup's Mac found it waits for the account's key: its step comes after the default browser's. Only while
@@ -103,16 +103,11 @@ public final class OnboardingModel {
   /// and not before the first page (sign-in is done).
   public var canGoBack: Bool {
     if page == .importData { return importStage == .profiles || importStage == .what }
-    return page != path.first
+    return page != path.first && !(importStage == .done && page == path.dropFirst().first)
   }
 
-  /// The header shows the chevron: everywhere but the first step's browsers (nothing before them) and what landed (no way
-  /// back from a finished import); there the step dots take its place.
-  public var showsBack: Bool {
-    if page == .importData { return importStage != .pick && importStage != .done }
-    // The short setup's first page has nothing before it.
-    return page != path.first
-  }
+  /// Keep the chevron off the transfer and the first page after a completed import.
+  public var showsBack: Bool { canGoBack }
 
   /// Continue: the page's gate, then the next page (or completion on the last).
   public func next() async {

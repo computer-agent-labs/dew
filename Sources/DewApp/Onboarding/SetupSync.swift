@@ -32,7 +32,7 @@ final class SyncColumn: SetupPageColumn {
       guard let system else { return }
       Task { await system.model.next() }
     }
-    super.init(app: app, system: system, title: "Every Mac, in sync", subtitle: "", primary: primary)
+    super.init(app: app, system: system, title: "Every Mac, in sync", subtitle: "", primary: primary, secondary: .later(system))
     let groupRows = SyncColumn.synced.map { SetupAIGroupRow(symbol: $0.symbol, title: $0.title, detail: $0.detail) }
     for row in groupRows { rows.addSubview(row) }
     let label = SetupSectionLabel("What syncs")
@@ -288,6 +288,75 @@ final class SyncJoinColumn: SetupPageColumn, NSTextFieldDelegate {
 
 // MARK: - The picture
 
+/// The same pixel-art sky, window proportions and glass frame hold both kinds of transfer.
+@MainActor
+class SetupSkyPicture: NSView {
+  let holder = SetupDecor()
+  private let shadowView = CardShadow(style: .glassPanel)
+  private let glass: PanelGlass
+  /// The clouds, clipped to the frame's corners, drawn as the new page draws its picture (aspect fill, no smoothing).
+  private let sky = SetupDecor()
+  private let skyPicture = StillLayer()
+
+  init(app: AppState) {
+    glass = PanelGlass(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(holder)
+    holder.addSubview(shadowView)
+    glass.fillColor = .staticBackground
+    holder.addSubview(glass)
+    holder.addSubview(sky)
+    sky.wantsLayer = true
+    sky.layer?.masksToBounds = true
+    sky.layer?.cornerCurve = .continuous
+    skyPicture.contentsGravity = .resize
+    skyPicture.magnificationFilter = .nearest
+    skyPicture.minificationFilter = .nearest
+    sky.layer?.addSublayer(skyPicture)
+    setAccessibilityElement(false)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func accessibilityChildren() -> [Any]? { [] }
+
+  override func layout() {
+    super.layout()
+    let size = SetupPreviewSpec.windowSize
+    let scale = max(0.0001, min(bounds.width / size.width, bounds.height / size.height))
+    let w = size.width * scale, h = size.height * scale
+    holder.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+    let local = holder.bounds
+    let radius = 16 * scale
+    shadowView.frame = local
+    shadowView.show([CardShadow.Card(rect: local, cornerRadius: radius, coverRadius: radius)], animation: nil)
+    glass.frame = local
+    glass.cornerRadius = radius
+    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let art = NewPageBackdrop.lavenderSky.look(dark: dark).picture
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    sky.frame = local
+    sky.layer?.cornerRadius = radius
+    skyPicture.contents = art?.image
+    if let art {
+      // Its edges on the screen's pixels, as the new page places it (`NewPage.filledFrame`).
+      skyPicture.frame = NewPage.filledFrame(width: art.image.width, height: art.image.height, in: local,
+                                             scale: window?.backingScaleFactor ?? 2)
+    }
+    CATransaction.commit()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+}
+
 /// Two Macs syncing, on the right of the Sync step: the app picture's glass frame (`SetupAppPreview`'s: the window's
 /// size scaled to fit, 16 × scale corners, the floating panel's shadow) filled with the clouds picture (Lavender to sky's
 /// dithered art, light or dark with the window: sync goes through the cloud), with this Mac and another side by side, and two
@@ -295,18 +364,12 @@ final class SyncJoinColumn: SetupPageColumn, NSTextFieldDelegate {
 /// in turn in the accent (a 1.6 s loop); off, they stop and go gray and quiet. Loops pause with Reduce Motion or
 /// animations off (design rule M7): the dots stay lit. Hidden from VoiceOver and from clicks.
 @MainActor
-final class SetupSyncPicture: NSView {
+final class SetupSyncPicture: SetupSkyPicture {
   static let dotsPerLane = 7
   /// The loop's period, and the share of it a dot stays lit.
   static let period: CFTimeInterval = 1.6
 
   private(set) var on: Bool
-  private let holder = SetupDecor()
-  private let shadowView = CardShadow(style: .glassPanel)
-  private let glass: PanelGlass
-  /// The clouds, clipped to the frame's corners, drawn as the new page draws its picture (aspect fill, no smoothing).
-  private let sky = SetupDecor()
-  private let skyPicture = StillLayer()
   /// The laptops' screens, solid in the window's own color so the clouds don't show through them: under the glyphs,
   /// filling the hole each one draws around.
   private let screensView = SetupDecor()
@@ -323,21 +386,7 @@ final class SetupSyncPicture: NSView {
 
   init(app: AppState, on: Bool) {
     self.on = on
-    glass = PanelGlass(app: app)
-    super.init(frame: .zero)
-    wantsLayer = true
-    addSubview(holder)
-    holder.addSubview(shadowView)
-    glass.fillColor = .staticBackground
-    holder.addSubview(glass)
-    holder.addSubview(sky)
-    sky.wantsLayer = true
-    sky.layer?.masksToBounds = true
-    sky.layer?.cornerCurve = .continuous
-    skyPicture.contentsGravity = .resize
-    skyPicture.magnificationFilter = .nearest
-    skyPicture.minificationFilter = .nearest
-    sky.layer?.addSublayer(skyPicture)
+    super.init(app: app)
     holder.addSubview(screensView)
     for screen in screens {
       screen.cornerCurve = .continuous
@@ -357,7 +406,6 @@ final class SetupSyncPicture: NSView {
     }
     lanes.opacity = on ? 1 : 0.5
     for layer in macLayers { layer.opacity = on ? 1 : Self.offMacs }
-    setAccessibilityElement(false)
     // Reduce Motion turned on or off while it shows: the loop stops or starts (as the setup spinner, `PreviewOverlays`).
     NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged),
                                                       name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
@@ -368,10 +416,6 @@ final class SetupSyncPicture: NSView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-  override func accessibilityChildren() -> [Any]? { [] }
 
   /// The Macs and their names, quieter while sync is off.
   private static let offMacs: Float = 0.6
@@ -400,36 +444,13 @@ final class SetupSyncPicture: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    needsLayout = true
     colorDots()
   }
 
   override func layout() {
     super.layout()
-    let size = SetupPreviewSpec.windowSize
-    let scale = max(0.0001, min(bounds.width / size.width, bounds.height / size.height))
-    let w = size.width * scale, h = size.height * scale
-    holder.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
     let local = holder.bounds
-    let radius = 16 * scale
-    shadowView.frame = local
-    shadowView.show([CardShadow.Card(rect: local, cornerRadius: radius, coverRadius: radius)], animation: nil)
-    glass.frame = local
-    glass.cornerRadius = radius
-    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    let art = NewPageBackdrop.lavenderSky.look(dark: dark).picture
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    sky.frame = local
-    sky.layer?.cornerRadius = radius
-    skyPicture.contents = art?.image
-    if let art {
-      // Its edges on the screen's pixels, as the new page places it (`NewPage.filledFrame`).
-      skyPicture.frame = NewPage.filledFrame(width: art.image.width, height: art.image.height, in: local,
-                                             scale: window?.backingScaleFactor ?? 2)
-    }
-    CATransaction.commit()
-
+    let scale = local.width / SetupPreviewSpec.windowSize.width
     // The Macs at 23 % and 77 % across, a little above the middle, their names 10 pt under them: each
     // 120 pt in the window's points, scaled with it.
     let point = (120 * scale).rounded()

@@ -2815,7 +2815,7 @@ extension UISuites {
       let (w, app, hints, env, film) = try await tourVariant(ctx, "v6", rowAndPinned: true, aiOn: true)
       ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: true), "the tour runs")
       try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
-      try await driveTour(ctx, film, app, hints, w, env, way: .showMe, stopAt: .done)
+      try await driveTour(ctx, film, app, hints, w, env, way: .showMe, stopAt: .workspaces)
       hints.launched(ordinary: true)
       try await wait(ctx, hints, "the card says it picked up where it was", timeout: 8) { hints.tourCard?.resumed == true && hints.tourCard?.hidden == false }
       try await driveTour(ctx, film, app, hints, w, env, way: .showMe, skipAt: .workspaces)

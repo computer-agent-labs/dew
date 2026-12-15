@@ -70,6 +70,8 @@ enum SetupSnapshots {
       await until(seconds: 30) { system.model.importStage == .done && system.importFlow?.stage != .importing }
       await shot("S2b-import-done", window)
       system.leaveImport()
+      // Straight to Look: the pages between (Passwords, the agents) would save real choices on Next.
+      system.model.go(to: .look)
       await shot("S4-look", window)
       // Personal: the picker in the column (its first color, then a gradient), then the tiles with Personal picked.
       let oldTheme = system.customTheme

@@ -75,7 +75,7 @@ final class OnboardingSystem {
 
   // MARK: Agents
 
-  /// Connect agents' page (`OnboardingExtras.agentsStep`): nil in a build without it, whose setup has no such page.
+  /// The agents page (`OnboardingExtras.agentsStep`): nil in a build without it, whose setup has no such page.
   @ObservationIgnored private(set) lazy var agents: (any SetupAgentsStep)? = AppExtras.onboarding?.agentsStep(self)
 
   // MARK: Default browser
@@ -188,9 +188,9 @@ final class OnboardingSystem {
     }
     model.canLeave = { [weak self] page in await self?.canLeave(page) ?? true }
     model.onComplete = { [weak self] in self?.finish() }
-    // A build without Dew Agent has no AI or Connect agents page; one without Dew's server has no Sync.
+    // A build without Dew Agent has no agents page; one without Dew's server has no Sync.
     model.leftOut = { [weak commands] in
-      var out: Set<OnboardingPage> = AppExtras.onboarding == nil ? [.ai, .agents] : []
+      var out: Set<OnboardingPage> = AppExtras.onboarding == nil ? [.agents] : []
       if commands?.env.backend == nil { out.insert(.sync) }
       return out
     }
@@ -245,20 +245,35 @@ final class OnboardingSystem {
     case .agents: return await agents?.apply() ?? true
     case .browsing: installDewAdBlocker()
     case .sync:
-      // AI or Sync on with no account here: the sign-in card asks for one first; signed in, the choice applies and setup
-      // goes on (`followSignIn`); Not now turns both off (`declineAccount`).
-      if asksForAccount {
-        // The switch as shown, kept: signing in changes its default (no account: off), never what was chosen.
-        if syncChoice == nil { syncChoice = syncOn }
-        app?.services.setupAsksSignIn = true
-        return false
-      }
+      if askForAccount() { return false }
       applySyncChoice()
     case .defaultBrowser: return await makeDewDefault()
     case .welcome: keepInDockIfAsked()
     default: break
     }
     return true
+  }
+
+  /// AI or Sync on with no account here: the sign-in card asks for one first; signed in, setup goes on (`followSignIn`);
+  /// Not now turns both off (`declineAccount`). True when it asks.
+  private func askForAccount() -> Bool {
+    guard asksForAccount else { return false }
+    // The switch as shown, kept: signing in changes its default (no account: off), never what was chosen.
+    if syncChoice == nil { syncChoice = syncOn }
+    app?.services.setupAsksSignIn = true
+    return true
+  }
+
+  /// Past the account ask, signed in or not: Later's jump to the default browser (sync left alone), or on from Sync with
+  /// its choice.
+  private func goOnPastAccountAsk() {
+    if laterAsked {
+      laterAsked = false
+      model.go(to: .defaultBrowser)
+    } else if model.page == .sync {
+      applySyncChoice()
+      model.advance()
+    }
   }
 
   /// A relaunch mid-setup (a quit, the import's Quit & Reopen): setup opens at the page it had reached, with what was
@@ -268,12 +283,14 @@ final class OnboardingSystem {
     guard let page = state.resumePage, !model.completed else { return }
     startedFresh = state.startedFresh ?? false
     importLanded = state.importLanded ?? false
+    if importLanded { model.importStage = .done }
     keptShowsApps = state.showsApps
     keptImportEligible = state.importEligibleForDewAgent
     keptImportBroughtSpaces = state.importBroughtSpaces
     keptImportBroughtAdBlocker = state.importBroughtAdBlocker
     updatePath()
-    model.go(to: page)
+    // Pages a saved setup may name that this setup folds into others.
+    model.go(to: page == .basics ? .browsing : page == .ai ? .agents : page)
     setUpWithDew = state.setUpWithDew ?? true
     syncChoice = state.syncOn
   }
@@ -333,7 +350,7 @@ final class OnboardingSystem {
     case .importData:
       prepareImportIfNeeded()
     case .apps: adoptAppsAlreadyAdded()
-    case .agents: Task { await agents?.load() }
+    case .passwords, .agents: Task { await agents?.load() }
     case .defaultBrowser: refreshDefaultBrowser()
     case .joinSync:
       // The step stands for the page that lets this Mac in: that page doesn't open by itself after setup too.
@@ -369,6 +386,25 @@ final class OnboardingSystem {
   /// about a second of stillness.
   static let tourPause: Duration = .milliseconds(800)
 
+  /// Back from the default-browser choice should retrace the jump, including the Personal picker.
+  @ObservationIgnored private var deferredFrom: (page: OnboardingPage, personal: Bool)?
+  /// Later passes Sync, so it asks for the account Sync would have asked for first (`askForAccount`).
+  @ObservationIgnored private var laterAsked = false
+
+  func setUpLater() {
+    guard !model.completed, [.look, .appIcon, .browsing, .sync].contains(model.page) else { return }
+    // Default only the choices being deferred. Keep pages already confirmed with Continue.
+    if model.page == .look { colorScheme = .system }
+    if model.page == .look || model.page == .appIcon { appIcon = .dew }
+    if model.page != .sync {
+      if !adBlockerOn { setAdBlocker(on: true) }
+      if settings.shortcutMappingMode != .classic { setShortcutMode(.classic) }
+    }
+    deferredFrom = (model.page, editingCustomTheme)
+    laterAsked = askForAccount()
+    if !laterAsked { model.go(to: .defaultBrowser) }
+  }
+
   private func finish() {
     cachedLaunchState = nil
     LaunchPrefetch.clearOnboardingState()
@@ -383,10 +419,11 @@ final class OnboardingSystem {
     let cohort: TourCohort = broughtSpaces ? .imported : .fresh
     guard let app else { return }
     guard setsUp, let extras = AppExtras.onboarding, let setUpWithDew = extras.setUpWithDew(app) else {
+      let offer = !model.isShort && !model.skipped && env.backend?.account.isSignedIn == true ? agents?.finaleOffer() : nil
       // The tour once the window has grown to the browser (its card and rings in the growth's frames took them), and has
       // stood still for a moment (`tourPause`).
       app.afterWelcomeCardGoes { [weak app] in
-        app?.hints?.setupFinished(cohort: cohort, tour: walks, dewAgentSetup: false, after: Self.tourPause)
+        app?.hints?.setupFinished(cohort: cohort, tour: walks, dewAgentSetup: false, offer: offer, after: Self.tourPause)
         app?.services.extensionPagesAfterTour.tourStartAnswered()
       }
       return
@@ -633,16 +670,52 @@ final class OnboardingSystem {
     followImport()
   }
 
+  var importHasIssue: Bool {
+    guard let flow = importFlow, let result = flow.summary else { return true }
+    return flow.problem != nil || !result.failures.isEmpty || !result.hasAppliedData
+  }
+
+  /// Read the chosen profile only when some data came over. A fresh profile already uses Google.
+  private func useImportedSearch(_ flow: ImportFlow) async {
+    guard settings.preferredSearchEngine == .google, flow.browser?.family == .chromium,
+          flow.includedProfiles.count == 1, let directory = flow.includedProfiles.first?.directory else { return }
+    let engine = await Task.detached(priority: .userInitiated) {
+      ChromiumImportReader.searchEngine(profile: directory)
+    }.value
+    guard !Task.isCancelled, !model.completed, model.page == .importData, let engine,
+          settings.preferredSearchEngine == .google else { return }
+    setSearchEngine(engine)
+  }
+
   /// Mirrors the flow on the page until the import is over (or the page is left).
   private func followImport() {
     importFollower?.cancel()
     importFollower = Task { @MainActor [weak self] in
+      var searchRead = false
       while !Task.isCancelled {
         guard let self, let flow = self.importFlow, self.model.page == .importData else { return }
         let stage = Self.stage(of: flow)
+        if stage == .done, !searchRead, flow.summary?.hasAppliedData == true {
+          // Resolve the preference before enabling Continue, including after a partial import (once: a partial one
+          // can stay done here while it waits).
+          searchRead = true
+          await self.useImportedSearch(flow)
+          guard !Task.isCancelled, self.model.page == .importData else { return }
+          // Another try started meanwhile (macOS's access answered): keep following it.
+          if Self.stage(of: flow) != .done { continue }
+        }
         if self.model.importStage != stage { self.model.importStage = stage }
         if stage == .done { self.updatePath() }
-        if flow.stage == .finished, flow.progress == nil { return }
+        if flow.stage == .finished, flow.progress == nil {
+          if stage == .done, !self.importHasIssue {
+            // A brief success state on the transfer page. No extra confirmation and no timer on a partial result.
+            try? await Task.sleep(for: .milliseconds(1800))
+            guard !Task.isCancelled, !self.model.completed, self.model.page == .importData,
+                  self.model.importStage == .done, !self.importHasIssue else { return }
+            self.leaveImport()
+          }
+          return
+        }
         try? await Task.sleep(for: .milliseconds(150))
       }
     }
@@ -681,7 +754,7 @@ final class OnboardingSystem {
     if importSummary != nil {
       importer.finishWithoutDeclined(flow)
       model.importStage = .done
-      updatePath()
+      leaveImport()
     } else if flow.problem?.canContinueWithout == true {
       // Nothing came over yet, but some of it can (Safari's second folder left private).
       importer.finishWithoutDeclined(flow)
@@ -695,6 +768,7 @@ final class OnboardingSystem {
 
   /// Continue on what landed: what's left out stays out.
   func leaveImport() {
+    guard model.page == .importData else { return }
     if let importer, let flow = importFlow {
       if flow.problem != nil { importer.finishWithoutDeclined(flow) }
     }
@@ -709,6 +783,14 @@ final class OnboardingSystem {
     if model.page == .agents { agents?.wentBack() }
     if model.page == .look, editingCustomTheme { closeCustomTheme(); return }
     if model.page == .defaultBrowser, showingUsageStats { closeUsageStats(); return }
+    if model.page == .defaultBrowser, let origin = deferredFrom {
+      deferredFrom = nil
+      model.go(to: origin.page)
+      model.moveWithinPage(back: true)
+      if origin.personal { colorScheme = .custom }
+      editingCustomTheme = origin.personal
+      return
+    }
     if model.page == .importData, model.importStage == .what {
       importFollower?.cancel()
       if stopWaitingForSwitch() { importFlow?.problem = nil }
@@ -735,10 +817,7 @@ final class OnboardingSystem {
         if app.onboarding === self, app.services.setupAsksSignIn, let account = app.backend?.account, account.isSignedIn,
            account.signInStep != .askForName {
           app.services.setupAsksSignIn = false
-          if self.model.page == .sync {
-            self.applySyncChoice()
-            self.model.advance()
-          }
+          self.goOnPastAccountAsk()
         }
         self.followSignIn(app)
       }
@@ -869,13 +948,12 @@ final class OnboardingSystem {
     }
   }
 
-  /// Picks Continue will add (not already favorites): what its "Add N apps" counts.
+  /// Picks that still need to be added when revisiting the page.
   var newPickCount: Int { pickedApps.filter { addedFavorites[$0] == nil }.count }
 
-  /// "Skip for now".
-  func skipApps() {
-    pickedApps = Array(addedFavorites.keys)
-    model.advance()
+  var favoritesAction: String {
+    let count = pickedApps.count
+    return count == 0 ? "Not now" : "Add \(count) favorite\(count == 1 ? "" : "s")"
   }
 
   // MARK: Look
@@ -989,14 +1067,12 @@ final class OnboardingSystem {
   /// Leaving Sync asks for an account: none here, and AI or Sync on. Both off: setup goes on without one.
   var asksForAccount: Bool { needsAccount && (aiOn || syncOn) }
 
-  /// "Not now" on the sign-in card Sync asked for: AI and Sync off, and on with the setup.
+  /// "Not now" on the sign-in card Sync (or Later, which passes it) asked for: AI and Sync off, and on with the setup.
   func declineAccount() {
     setAI(false)
     syncChoice = false
     app?.services.setupAsksSignIn = false
-    guard model.page == .sync else { return }
-    applySyncChoice()
-    model.advance()
+    goOnPastAccountAsk()
   }
 
   /// The ad blocker isn't off (Dew's own, or an extension).

@@ -1020,7 +1020,7 @@ final class SetupTitle: SetupBox {
 /// The step's main action (SetupPieces.swift's `SetupPrimaryButton` in `SignInCardButtonStyle(.action)`): flat mandarin,
 /// full width, 40 pt, r9, no shadow (no glow under action buttons), its title 14 pt semibold in the paper/ink that sits
 /// on the accent, an optional symbol 7 pt after it (12 pt bold); Return presses it. While something runs, its progress
-/// fills it from the left in white at 22 % (ease-out 0.3 s), and it takes no clicks. `disabled` (Connect agents while
+/// fills it from the left in white at 22 % (ease-out 0.3 s), and it takes no clicks. `disabled` (the agents page while
 /// they're still being found): at 55 %, no clicks, no Return.
 @MainActor
 final class SetupPrimaryButton: SetupButton {
