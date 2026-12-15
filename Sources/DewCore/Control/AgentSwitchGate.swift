@@ -18,7 +18,7 @@ public struct AgentSwitchGate: Sendable, Equatable {
   public static let answeredWhileOff: Set<String> = ["help", "version", "catalog", "catalogue"]
 
   public enum Decision: Sendable, Equatable {
-    /// The switch is on, or the request is one Dew answers anyway.
+    /// The switch is on, the request is one Dew answers anyway, or it's Dew Agent's.
     case run
     /// Ask the person (or wait on the question already open).
     case ask
@@ -64,9 +64,11 @@ public struct AgentSwitchGate: Sendable, Equatable {
   }
 
   /// `argv` is the request's, its command first; `asks` whether this Dew asks agents at all; `signedOut` whether Dew
-  /// shows its sign-in card.
-  public func decide(_ argv: [String], isOn: Bool, asks: Bool, signedOut: Bool = false, now: Date = Date()) -> Decision {
-    if isOn || Self.isAnsweredWhileOff(argv) { return .run }
+  /// shows its sign-in card. `dewAgent`: the request is Dew Agent's own, from inside Dew. The switch is for outside
+  /// agents; Dew Agent goes with Ask Dew, so it runs whatever the switch says. Each site still asks it as before.
+  public func decide(_ argv: [String], isOn: Bool, asks: Bool, signedOut: Bool = false, dewAgent: Bool = false,
+                     now: Date = Date()) -> Decision {
+    if isOn || dewAgent || Self.isAnsweredWhileOff(argv) { return .run }
     guard asks, !paused else { return .refuse(.off) }
     if signedOut { return .refuse(.signedOut) }
     if let quietEnd = quietEnd(at: now), now < quietEnd { return .refuse(.notNow) }

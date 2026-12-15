@@ -1,18 +1,20 @@
 import DewCore
 
 /// While the agents' switch (`AgentSwitchText`) is off, a Dew that asks (`AgentPermissions.asks`)
-/// keeps its socket open only to ask the person "Let Claude Code use Dew?" (`AgentSwitchGate`). Nothing else runs until
-/// they allow it.
+/// keeps its socket open only to ask the person "Let Claude Code use Dew?" (`AgentSwitchGate`). No outside agent's
+/// request runs until they allow it; Dew Agent's own, from inside Dew, aren't held by the switch.
 extension DewCommands {
-  /// Nil when the request may run: the switch is on, the request is one Dew answers anyway, or the person just allowed
-  /// it. Otherwise its refusal: exit 4 (off, or Not now) or 8 (not answered yet).
+  /// Nil when the request may run: the switch is on, the request is one Dew answers anyway, it's Dew Agent's, or the
+  /// person just allowed it. Otherwise its refusal: exit 4 (off, or Not now) or 8 (not answered yet).
   func admitWhileOff(_ request: DewRequest, caller: AgentIdentity, notice: @escaping @Sendable (String) -> Void) async -> DewResponse? {
     let name = request.argv.first?.lowercased() ?? "help"
     func refused(_ message: String, code: Int32 = 4) -> DewResponse { DewResponse(exitCode: code, stderr: "dew \(name): \(message)") }
     var isOn: Bool { delegate?.services?.preferences.allowCommandLineControl ?? false }
     guard let permissions = delegate?.agentPermissions else { return isOn ? nil : refused(Self.switchIsOffMessage) }
     let signedOut = delegate?.appState?.requiresSignIn == true
-    switch permissions.gate.decide(request.argv, isOn: isOn, asks: permissions.asks, signedOut: signedOut) {
+    // Dew Agent's own requests (`AgentIdentity.dewAgent`, set only in Dew's process) aren't an outside agent's.
+    switch permissions.gate.decide(request.argv, isOn: isOn, asks: permissions.asks, signedOut: signedOut,
+                                   dewAgent: AgentPermissions.isDewAgent(caller)) {
     case .run: return nil
     case .refuse(.off): return refused(Self.switchIsOffMessage)
     case .refuse(.notNow): return refused(Self.notNowMessage(waiting: permissions.gate.timeLeftText()))

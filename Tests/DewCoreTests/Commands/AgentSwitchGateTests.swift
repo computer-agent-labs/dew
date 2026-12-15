@@ -25,6 +25,18 @@ final class AgentSwitchGateTests: XCTestCase {
     }
   }
 
+  func testDewAgentRunsWhateverTheSwitchSays() {
+    // Dew Agent goes with Ask Dew, not the outside agents' switch: never asked, refused, quieted or paused by it.
+    var gate = AgentSwitchGate()
+    XCTAssertEqual(gate.decide(["text"], isOn: false, asks: true, dewAgent: true, now: now), .run, "a Dew that asks")
+    XCTAssertEqual(gate.decide(["click", "@3"], isOn: false, asks: false, dewAgent: true, now: now), .run, "one that doesn't")
+    gate.declined(at: now)
+    XCTAssertEqual(gate.decide(["text"], isOn: false, asks: true, dewAgent: true, now: now), .run, "after a Not now")
+    XCTAssertEqual(gate.decide(["text"], isOn: false, asks: true, now: now), .refuse(.notNow), "an outside agent still waits")
+    gate.paused = true
+    XCTAssertEqual(gate.decide(["text"], isOn: false, asks: true, dewAgent: true, now: now), .run, "paused")
+  }
+
   func testOffRefusesAtOnceInADewThatDoesntAsk() {
     // Dev copies and test runs (`AgentPermissions.asks` off): off means off, as before.
     XCTAssertEqual(AgentSwitchGate().decide(["tabs"], isOn: false, asks: false, now: now), .refuse(.off))
