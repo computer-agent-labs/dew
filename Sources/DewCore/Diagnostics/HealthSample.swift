@@ -32,7 +32,7 @@ public struct HealthSample: Codable, Sendable, Equatable {
     public var cpu: Double
     /// The kernel's billed energy since the last sample, in its own units (shown relative to the rest).
     public var energy: UInt64
-    /// Idle and interrupt wakeups per second.
+    /// Interrupt wakeups per second.
     public var wakeups: Double
     public var diskRead: UInt64
     public var diskWritten: UInt64

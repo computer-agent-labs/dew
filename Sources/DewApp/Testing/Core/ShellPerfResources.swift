@@ -88,7 +88,7 @@ enum ShellPerfResources {
       guard let u = usage(p) else { continue }
       procs[Key(pid: p, start: u.ri_proc_start_abstime)] = Proc(
         cls: cls(p, root: root), cpuNs: ns(fromTicks: u.ri_user_time + u.ri_system_time), energyNJ: u.ri_energy_nj,
-        footprint: u.ri_phys_footprint, resident: u.ri_resident_size, wakeups: u.ri_pkg_idle_wkups + u.ri_interrupt_wkups)
+        footprint: u.ri_phys_footprint, resident: u.ri_resident_size, wakeups: u.ri_interrupt_wkups)
     }
     return Tree(time: ProcessInfo.processInfo.systemUptime, abs: abs, procs: procs)
   }

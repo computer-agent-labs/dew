@@ -228,7 +228,8 @@ private enum ProcessUse {
     let read = withUnsafeMutablePointer(to: &info) { ptr in
       ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
     }
-    return (cpu, read == 0 ? info.ri_pkg_idle_wkups + info.ri_interrupt_wkups : 0)
+    // Interrupt wakeups alone: package idle wakeups (Intel) are those of them that woke the whole package.
+    return (cpu, read == 0 ? info.ri_interrupt_wkups : 0)
   }
 }
 

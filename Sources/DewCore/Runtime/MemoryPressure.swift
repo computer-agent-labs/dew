@@ -12,7 +12,7 @@ public struct ProcessCensus: Sendable {
     /// A renderer that runs an extension (`--extension-process`), counted apart from pages' renderers.
     public var isExtension = false
     /// The kernel's lifetime counters (`rusage_info_v4`), for the flight recorder's rates (`HealthSampler`): user and
-    /// system CPU time in mach ticks, billed energy (its own units), idle and interrupt wakeups, disk bytes.
+    /// system CPU time in mach ticks, billed energy (its own units), interrupt wakeups, disk bytes.
     public var cpuTicks: UInt64 = 0
     public var billedEnergy: UInt64 = 0
     public var wakeups: UInt64 = 0
@@ -91,7 +91,8 @@ public struct ProcessCensus: Sendable {
         process.isExtension = isExtension
         process.cpuTicks = info.ri_user_time &+ info.ri_system_time
         process.billedEnergy = info.ri_billed_energy
-        process.wakeups = info.ri_pkg_idle_wkups &+ info.ri_interrupt_wkups
+        // Interrupt wakeups alone: package idle wakeups (Intel) are those of them that woke the whole package.
+        process.wakeups = info.ri_interrupt_wkups
         process.diskReadBytes = info.ri_diskio_bytesread
         process.diskWrittenBytes = info.ri_diskio_byteswritten
         out.append(process)
