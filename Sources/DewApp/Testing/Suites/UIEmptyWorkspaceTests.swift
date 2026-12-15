@@ -20,6 +20,53 @@ extension UISuites {
       _ = try await ctx.workspace(d, "Empty", tree: [])
       try await expectEmptyWorkspaceShowsAtOnce(ctx, app, w, since: Date())
     }
+
+    // The picture is the day's (`NewPageBackdrop.pick`): a New Page left on screen moves on to the next day's when the
+    // system says the day changed (midnight, a clock or time zone change, waking on a new day), and the frame follows.
+    s.test("empty workspace: a New Page on screen moves on to the next day's picture, and the frame's color, when the day changes",
+           requires: [.shellDriver]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let (pinned, scheme) = (NewPageLook.pinnedDate, app.colorScheme)
+      defer {
+        NewPageLook.pinnedDate = pinned
+        app.colorScheme = scheme
+      }
+      func day(_ n: Int) -> Date? { Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: n, hour: 12)) }
+      app.colorScheme = .light
+      NewPageLook.pinnedDate = day(1)
+      _ = try await ctx.workspace(d, "Empty", tree: [])
+      // A theme change redraws a New Page already on screen with the pinned day; Magic: the frame takes the picture's colors.
+      app.colorScheme = .magic
+      try await ctx.waitUntil("the New Page shows", timeout: 5) {
+        app.palette.showsWallpaper && E2EViewFrames.frame("content.newPageBackground", in: w) != nil
+      }
+      let content = try ctx.unwrap(w.contentView, "content view")
+      @MainActor func newPages(_ view: NSView) -> [NewPage] { ((view as? NewPage).map { [$0] } ?? []) + view.subviews.flatMap(newPages) }
+      @MainActor func shows(_ look: NewPageBackdrop.Look) -> Bool {
+        guard let art = look.picture?.image else { return false }
+        return newPages(content).contains { page in page.layer?.sublayers?.contains { ($0.contents as AnyObject?) === art } ?? false }
+      }
+      // The frame as Magic colors it for a picture: its average, or a neutral of it (`Palette.wallpaperFrame`).
+      @MainActor func frame(_ look: NewPageBackdrop.Look) -> String {
+        let palette = Palette(setting: .magic, systemIsDark: app.palette.systemIsDark, showsWallpaper: true)
+        palette.apply(wallpaper: look.wallpaperColors, showsWallpaper: true)
+        return palette.background.rgba(for: w.effectiveAppearance).hex
+      }
+      let first = NewPageLook.look(app.palette)
+      try await ctx.waitUntil("the first day's picture shows", timeout: 5) { shows(first) }
+      ctx.expect(app.palette.background.rgba(for: w.effectiveAppearance).hex == frame(first), "the frame has the first day's color")
+
+      // The clock passes midnight: nothing on screen changes until the system says the day did.
+      NewPageLook.pinnedDate = day(2)
+      let next = NewPageLook.look(app.palette)
+      ctx.expect(first.art != next.art, "the two days have different pictures", "\(first.art ?? "-") and \(next.art ?? "-")")
+      NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+      try await ctx.waitUntil("the next day's picture shows", timeout: 2) { shows(next) }
+      let color = app.palette.background.rgba(for: w.effectiveAppearance).hex
+      ctx.log("frame \(frame(first)) -> \(color) (expected \(frame(next)))")
+      ctx.expect(color == frame(next), "the frame has the next day's color", "\(color) vs \(frame(next))")
+    }
   }
 }
 

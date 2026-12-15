@@ -9,8 +9,9 @@ import IOSurface
 /// it mixes in sRGB like CSS, linear along its angle or radial in its ellipse, the last color carrying on past the
 /// end. Drawn by RenderBox as SwiftUI's `Canvas` fill draws it (`SwiftUIGradient`), dither included; Core Graphics only
 /// where RenderBox can't be reached. While it shows, the palette takes its colors from it (`apply(wallpaper:)`, and
-/// `showsWallpaper` while any backdrop is counted shown); it's looked at again every minute, so one left on screen past
-/// midnight moves on to the next day's. An incognito new page is `IncognitoNewPage`'s.
+/// `showsWallpaper` while any backdrop is counted shown); it's looked at again when the day changes (the system's
+/// `NSCalendarDayChanged`: at midnight, on a clock or time zone change, on waking on a new day), so one left on screen
+/// moves on to the next day's. An incognito new page is `IncognitoNewPage`'s.
 ///
 /// Frosted (`NewPageFrost`: a Dew Agent chat's tab, where the picture's dots fought the words over it):
 /// the picture blurred to its soft colors (28 pt, its edges normalized to keep the picture's color, as an opaque
@@ -206,14 +207,15 @@ final class NewPage: NSView {
   /// its 28 spreads like a 26.5 pt deviation (53 px; at 28 the clouds came out about 1 % flatter).
   static let frostBlurSigma: CGFloat = 26.5
   static func frostVeilOpacity(dark: Bool) -> CGFloat { CGFloat(NewPageBackdrop.Frost.veilOpacity(dark: dark)) }
-  /// What it draws: read when it appears, on a theme change and each minute, never in layout or drawing.
+  /// What it draws: read when it appears, on a theme change and when the day changes, never in layout or drawing.
   private var look: NewPageBackdrop.Look
-  private var timer: Timer?
+  /// The day-changed observer (`NSCalendarDayChanged`), held while it shows: the picture is the day's.
+  private var dayChange: NSObjectProtocol?
   private var observation: StateObservation?
 
   /// A stand-in for the backdrop in a swipe chain's cover (`PageCard.coverBackdrop`): drawn as the backdrop is, but not
   /// counted as one and writing nothing to the palette, which waits for the chain to settle as the page does. Its look is
-  /// read each time it shows (no observation, no minute's timer: it shows only while a chain holds).
+  /// read each time it shows (no observation, no day-change observer: it shows only while a chain holds).
   private let standIn: Bool
 
   /// One blur at a time for a card, even across a quick release, reversal or resize. The cover
@@ -365,19 +367,23 @@ final class NewPage: NSView {
     // kind: a plain one on screen keeps the frame on the picture's raw colors.
     countedFrosted = frosted
     app.palette.backdropAppeared(frosted: frosted)
-    timer?.invalidate()
-    timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+    stopDayChange()
+    dayChange = NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.refresh() }
     }
     needsLayout = true
   }
 
   private func disappeared() {
-    timer?.invalidate()
-    timer = nil
+    stopDayChange()
     guard !standIn else { return }
     // `NewPageBackgroundView.onDisappear`'s `backdropDisappeared`: off only when no other backdrop still shows.
     app.palette.backdropDisappeared(frosted: countedFrosted)
+  }
+
+  private func stopDayChange() {
+    if let dayChange { NotificationCenter.default.removeObserver(dayChange) }
+    dayChange = nil
   }
 
   private func refresh() {
