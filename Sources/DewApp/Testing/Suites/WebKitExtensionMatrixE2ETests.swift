@@ -308,6 +308,257 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
         ctx.log("UBOL-STRICT|\(ends.joined(separator: "; "))")
       }
 
+      s.test("live: Bitwarden signed in to a local test vault fills a WebKit page from its inline menu: the menu's frames are its own at chrome-extension://, reach its Chromium copy, and a click on its login fills the field, as on a Chromium page (a throwaway local server and account)",
+             timeout: 600, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let vault = try await E2EVaultwarden.start(ctx)
+        let account = try await vault.makeAccount()
+        let fixtures = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let loginURL = fixtures.url("/extension-matrix/fields.html", ["n": "bitwarden"])
+        let origin = try ctx.unwrap(loginURL.scheme.flatMap { s in loginURL.host.map { "\(s)://\($0)\(loginURL.port.map { ":\($0)" } ?? "")" } }, "the page's origin")
+        // A placeholder that names nothing (the row's window pictures show Bitwarden's menu with it); the password stays
+        // random and never shows.
+        let username = "fill-check"
+        // The account's name as Bitwarden shows it (its address's first part): masked wherever the popup's text is logged.
+        let accountName = String(account.email.split(separator: "@").first ?? "")
+        let itemPassword = UUID().uuidString
+        try await vault.addLogin(account, name: "Fixture", username: username, password: itemPassword, uri: origin)
+        // The same page on the fixtures' other origin opens in Chromium (the reference): a login for it too.
+        let altURL = try ctx.unwrap(fixtures.altOrigin.map { _ in fixtures.url("/extension-matrix/fields.html", ["n": "bitwarden-c"], alt: true) }, "the other origin")
+        let altOrigin = "\(altURL.scheme ?? "http")://\(altURL.host ?? "")\(altURL.port.map { ":\($0)" } ?? "")"
+        try await vault.addLogin(account, name: "Fixture C", username: username, password: UUID().uuidString, uri: altOrigin)
+        ctx.log("BITWARDEN|local vault: an account and one login made")
+
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "bitwarden-first"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let id = "nngceckbapebfimnlniiiahkandclblb"
+        // Bitwarden's welcome page (bitwarden.com, which it opens as it installs) closed as soon as it opens: the row's
+        // net log then has next to nothing from Bitwarden's own site.
+        var welcomeClosed = 0
+        @MainActor func closeWelcome() {
+          for tab in app.library.allTabs {
+            let address = app.runtime.browser(for: tab)?.state.url ?? tab.url
+            guard let host = address?.host?.lowercased(), host == "bitwarden.com" || host.hasSuffix(".bitwarden.com") else { continue }
+            app.closeTab(tab.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
+            welcomeClosed += 1
+          }
+        }
+        let watcher = Task { @MainActor in
+          while !Task.isCancelled { closeWelcome(); try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        ctx.onCleanup { watcher.cancel() }
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, id, "Bitwarden")
+        try await ctx.waitUntil("Bitwarden in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+
+        /// Its popup (Chromium's), kept open; `body` runs as an async function's body there, its answer a string.
+        @MainActor func popup() async throws -> any BrowserHandle {
+          try await ctx.waitUntil("Dew lists Bitwarden", timeout: 30) { system.model.info(id) != nil }
+          if system.popup?.extensionID != id { system.togglePopup(id) }
+          try await ctx.waitUntil("Bitwarden's popup", timeout: 30) { system.popup?.extensionID == id && system.popup?.handle != nil }
+          let handle = try ctx.unwrap(system.popup?.handle, "the popup")
+          try await ctx.waitUntil("the popup's chrome", timeout: 30) { (try? await ctx.js(handle, "!!(window.chrome && chrome.storage)"))?.truthy == true }
+          return handle
+        }
+        @MainActor func run(_ handle: any BrowserHandle, _ body: String, timeout: TimeInterval = 20) async -> String {
+          _ = try? await ctx.js(handle, "(() => { window.__dewRun = null; (async () => { \(body) })().then((r) => { window.__dewRun = String(r); }, (e) => { window.__dewRun = 'error: ' + e; }); return true; })()")
+          // Polled quietly (a missing answer is the step's own outcome, not the test's failure).
+          var answer: String?
+          _ = await Self.poll(timeout) {
+            answer = (try? await ctx.js(handle, "window.__dewRun"))?.string
+            return answer != nil
+          }
+          return answer ?? "no answer"
+        }
+        /// The popup's fields and buttons, by kind only (no values): what the sign-in steps look for.
+        @MainActor func shape(_ handle: any BrowserHandle) async -> String {
+          await run(handle, """
+            const inputs = [...document.querySelectorAll('input')].map((i) => i.type + (i.getAttribute('formcontrolname') ? ':' + i.getAttribute('formcontrolname') : ''));
+            const buttons = [...document.querySelectorAll('button')].map((b) => (b.getAttribute('type') || '-') + ':' + b.textContent.trim().replace(/\\s+/g, ' ').slice(0, 30));
+            return location.hash + ' inputs ' + JSON.stringify(inputs) + ' buttons ' + JSON.stringify(buttons.slice(0, 12));
+            """).replacingOccurrences(of: accountName, with: "<account>")
+        }
+
+        // Pointed at the local server before any sign-in (as localhost: some clients take plain http only there), then
+        // started again so it reads it.
+        let serverURL = vault.base.absoluteString.replacingOccurrences(of: "127.0.0.1", with: "localhost")
+        ctx.log("BITWARDEN|local server over \(vault.base.scheme ?? "-")")
+        var handle = try await popup()
+        // Set, then read back (a popup that's still starting can leave the call unanswered): up to three tries, each in a
+        // fresh popup.
+        var pointed = "no answer"
+        for attempt in 1...3 {
+          pointed = await run(handle, """
+            await chrome.storage.local.set({ global_environment_environment: { region: 'Self-hosted', urls: { base: \(Self.jsonString(serverURL)) } } });
+            const e = (await chrome.storage.local.get('global_environment_environment')).global_environment_environment;
+            return e && e.urls && e.urls.base === \(Self.jsonString(serverURL)) ? 'set' : 'not set';
+            """)
+          if pointed == "set" { break }
+          ctx.log("BITWARDEN|pointing at the local server, try \(attempt): \(pointed)")
+          system.closePopup()
+          await ctx.sleep(3)
+          handle = try await popup()
+        }
+        ctx.log("BITWARDEN|pointed at the local server: \(pointed)")
+        try ctx.require(pointed == "set", "setup settled: Bitwarden pointed at the local server")
+        _ = await run(handle, "setTimeout(() => chrome.runtime.reload(), 200); return 'reloading';", timeout: 2)
+        system.closePopup()
+        await ctx.sleep(3)
+        try await ctx.waitUntil("Bitwarden back in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
+        handle = try await popup()
+        var fields = await Self.poll(30) { (await run(handle, "return document.querySelectorAll('input').length")) != "0" }
+        if !fields {
+          ctx.log("BITWARDEN|no field yet: \(await shape(handle))")
+          _ = await run(handle, "const b = [...document.querySelectorAll('button, a')].find((b) => /log in|sign in/i.test(b.textContent)); if (b) b.click(); return !!b;")
+          fields = await Self.poll(20) { (await run(handle, "return document.querySelectorAll('input').length")) != "0" }
+        }
+        try ctx.require(fields, "its sign-in page has a field")
+        ctx.log("BITWARDEN|sign-in page: \(await shape(handle))")
+        let environment = await run(handle, "return JSON.stringify((await chrome.storage.local.get('global_environment_environment')).global_environment_environment || null)")
+        ctx.expect(environment.contains(serverURL), "still pointed at the local server", environment.contains("localhost") ? "local" : "not local")
+        ctx.log("BITWARDEN|its welcome page closed \(welcomeClosed) times")
+        // Errors the popup reports from here on (their text only, the account's address masked).
+        _ = await run(handle, """
+          window.__dewErrors = [];
+          const keep = (s) => { if (window.__dewErrors.length < 20) window.__dewErrors.push(String(s).replace(/\\s+/g, ' ').slice(0, 160)); };
+          const original = console.error.bind(console);
+          console.error = (...a) => { keep(a.map((x) => (x && x.message) || x).join(' ')); original(...a); };
+          addEventListener('error', (e) => keep('error: ' + e.message));
+          addEventListener('unhandledrejection', (e) => keep('rejection: ' + ((e.reason && e.reason.message) || e.reason)));
+          return true;
+          """)
+
+        // Sign in through its own pages: the address, Continue, then the password.
+        let secrets = Self.jsonString(String(data: try JSONSerialization.data(withJSONObject: ["e": account.email, "p": account.password]), encoding: .utf8) ?? "{}")
+        let set = """
+          const put = (el, v) => { el.focus(); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+          const press = (re) => { const b = [...document.querySelectorAll('button')].find((b) => re.test(b.textContent) && !b.disabled); if (b) b.click(); return !!b; };
+          """
+        let first = await run(handle, set + """
+          const email = document.querySelector('input[type=email], input[formcontrolname=email]');
+          if (!email) return 'no address field';
+          put(email, JSON.parse(\(secrets)).e);
+          await new Promise((r) => setTimeout(r, 300));
+          return press(/continue/i) ? 'continued' : 'no continue button';
+          """)
+        ctx.log("BITWARDEN|address step: \(first)")
+        _ = await Self.poll(20) { (await run(handle, "return !!document.querySelector('input[type=password]')")) == "true" }
+        ctx.log("BITWARDEN|password page: \(await shape(handle))")
+        let second = await run(handle, set + """
+          const field = document.querySelector('input[type=password]');
+          if (!field) return 'no password field';
+          put(field, JSON.parse(\(secrets)).p);
+          await new Promise((r) => setTimeout(r, 300));
+          const submit = [...document.querySelectorAll('button[type=submit]')].find((b) => !b.disabled);
+          if (submit) { submit.click(); return 'submitted'; }
+          return press(/^\\s*(log in|unlock)\\s*$/i) ? 'submitted' : 'no log-in button';
+          """)
+        ctx.log("BITWARDEN|password step: \(second)")
+        let signedIn = await Self.poll(60) {
+          guard vault.tokenAnswers > 1 else { return false }
+          return (await run(handle, "return location.hash")).hasPrefix("#/tabs")
+        }
+        // The hosts its popup reached (resource timing; hosts only): never Bitwarden's own servers.
+        let hosts = await run(handle, """
+          const seen = {};
+          for (const e of performance.getEntriesByType('resource')) { try { const h = new URL(e.name).host; if (!e.name.startsWith('chrome-extension:')) seen[h] = (seen[h] || 0) + 1; } catch (x) {} }
+          return JSON.stringify(seen);
+          """)
+        ctx.log("BITWARDEN|hosts its popup reached: \(hosts)")
+        ctx.expect(!hosts.lowercased().contains("bitwarden.com") && !hosts.lowercased().contains("bitwarden.eu"), "no request to Bitwarden's own servers", hosts)
+        ctx.log("BITWARDEN|signed in \(signedIn); token answers at the local server \(vault.tokenAnswers); popup now: \(await shape(handle))")
+        if !signedIn {
+          // Why not: the server's answers (paths and status codes) and the popup's own message (its UI text, short).
+          ctx.log("BITWARDEN|server answers: \(vault.answers.suffix(16))")
+          let message = await run(handle, """
+            const el = [...document.querySelectorAll('[role=alert], bit-toast, .toast, bit-callout, .tw-text-danger, bit-error, .error')]
+              .map((e) => e.textContent.trim().replace(/\\s+/g, ' ')).filter((s) => s).slice(0, 3);
+            return JSON.stringify(el.map((s) => s.slice(0, 80)));
+            """)
+          ctx.log("BITWARDEN|popup message: \(message.replacingOccurrences(of: accountName, with: "<account>"))")
+          let errors = await run(handle, "return JSON.stringify(window.__dewErrors || null)")
+          ctx.log("BITWARDEN|popup errors: \(errors.replacingOccurrences(of: account.email, with: "<address>").replacingOccurrences(of: accountName, with: "<account>"))")
+          let typed = await run(handle, "const e = document.querySelector('input[type=email]'), p = document.querySelector('input[type=password]'); return (e ? e.value.length : -1) + ' ' + (p ? p.value.length : -1)")
+          ctx.log("BITWARDEN|field lengths now (address, password): \(typed)")
+        }
+        ctx.expect(vault.tokenAnswers > 1, "its sign-in went to the local server (the account exists nowhere else; the first is the test's own)")
+        ctx.log("BITWARDEN|its Chromium popup's getURL: \(await run(handle, "return chrome.runtime.getURL('') + ' id ' + chrome.runtime.id + '; typeof browser ' + typeof browser + (typeof browser !== 'undefined' && browser.runtime ? ' browser.getURL ' + browser.runtime.getURL('') : '')"))")
+        try ctx.require(signedIn, "Bitwarden signed in to the local vault")
+        // Set up only once it has the vault: its items are what its inline menu offers, so without them no menu shows on
+        // either engine. The server's answers by path, counts only.
+        let synced = await Self.poll(60) { vault.syncAnswers > 0 }
+        // And its popup lists the vault's login (by its name, a placeholder): what its inline menu then offers.
+        var listed = await Self.poll(30) { (await run(handle, "return document.body.innerText.includes('Fixture') ? 'yes' : 'no'")) == "yes" }
+        if !listed {
+          system.closePopup()
+          await ctx.sleep(2)
+          handle = try await popup()
+          listed = await Self.poll(30) { (await run(handle, "return document.body.innerText.includes('Fixture') ? 'yes' : 'no'")) == "yes" }
+        }
+        let shapes = vault.answers.map { $0.replacingOccurrences(of: #"[0-9a-fA-F-]{20,}"#, with: "<id>", options: .regularExpression) }
+        let byPath = Dictionary(shapes.map { ($0, 1) }, uniquingKeysWith: +).sorted { $0.key < $1.key }.map { "\($0.key) ×\($0.value)" }
+        ctx.log("BITWARDEN|vault fetched from the local server \(vault.syncAnswers) times; its answers: \(byPath.joined(separator: ", "))")
+        try ctx.require(synced, "setup settled: Bitwarden fetched the vault from the local server (else no menu shows on either engine)")
+        if !listed { ctx.log("BITWARDEN|popup without the login: \(await shape(handle))") }
+        try ctx.require(listed, "setup settled: Bitwarden's popup lists the vault's login (else no menu shows on either engine)")
+        system.closePopup()
+
+        // The login page on WebKit: its inline menu's frames are its own, and a person's clicks (into the field, then on the
+        // login in its menu) fill it.
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/fields.html", query: ["n": "bitwarden"])
+        // (Its address names no sign-in, which would keep the page in Chromium: `EngineSwitchLock`.)
+        ctx.expectEqual(page.pageEngine, .webkit, "the login page is a WebKit page")
+        let webkit = try ctx.unwrap(page as? WebKitBrowserHandle, "the WebKit page")
+        page.reload(ignoringCache: false)
+        try await ctx.waitForJS(page, "document.readyState === 'complete'", timeout: 20)
+        await ctx.sleep(2)
+        _ = try? await ctx.js(page, "(document.getElementById('u').focus(), document.getElementById('u').click(), true)", userGesture: true)
+        let menu = await Self.poll(20) { WebKitExtensionBridge.shared.ownFrames(of: id, on: webkit).count > 0 }
+        let frames = WebKitExtensionBridge.shared.ownFrames(of: id, on: webkit)
+        ctx.log("BITWARDEN|its own frames on the page: \(frames.count) (\(frames.compactMap { $0.request.url?.path }.sorted().joined(separator: ", ")))")
+        ctx.expect(menu, "its inline menu's frames came, as its own frames reaching Chromium")
+        @MainActor func pagePoint(_ target: any BrowserHandle, _ x: Double, _ y: Double) -> NSPoint {
+          let zoom = pow(1.2, target.state.zoomLevel), v = target.view
+          return v.convert(NSPoint(x: x * zoom, y: v.isFlipped ? y * zoom : v.bounds.height - y * zoom), to: nil)
+        }
+        /// A click into the field, then where its list's first login sits (just under the field), the same on either
+        /// engine; then whether the field holds the vault's username.
+        @MainActor func mouseFill(_ target: any BrowserHandle) async -> Bool {
+          _ = try? await ctx.js(target, "(document.getElementById('u').value = '', document.activeElement && document.activeElement.blur(), true)")
+          let r = ((try? await ctx.js(target, "(() => { const b = document.getElementById('u').getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })()"))?.array ?? []).compactMap(\.double)
+          guard r.count == 4 else { return false }
+          await E2EInput.click(at: pagePoint(target, r[0] + 20, (r[1] + r[3]) / 2), in: w)
+          await ctx.sleep(3)
+          // The window as a person sees it then (the page only; Bitwarden's popup with the account is never pictured).
+          _ = ctx.capture(w, "bitwarden/\(target.pageEngine.rawValue)-menu-open")
+          for dy in [28.0, 40, 55] {
+            await E2EInput.click(at: pagePoint(target, r[0] + 60, r[3] + dy), in: w)
+            if await Self.poll(3, { (try? await ctx.js(target, "document.getElementById('u').value"))?.string == username }) {
+              _ = ctx.capture(w, "bitwarden/\(target.pageEngine.rawValue)-filled")
+              return true
+            }
+          }
+          _ = ctx.capture(w, "bitwarden/\(target.pageEngine.rawValue)-after-clicks")
+          return false
+        }
+        // The clicks need Dew in front (a background run's app isn't): said as the cause, not as a fill that failed.
+        guard NSApp.isActive, w.isKeyWindow else {
+          let front = NSWorkspace.shared.frontmostApplication.map { "\($0.localizedName ?? "?") (\($0.bundleIdentifier ?? "?"))" } ?? "none"
+          throw E2EFailure(description: "the app wasn't frontmost at the click (in front: \(front); key window \(w.isKeyWindow)): run it in the foreground")
+        }
+        let mouseWebKit = await mouseFill(page)
+        ctx.log("BITWARDEN|WebKit: filled by mouse \(mouseWebKit)")
+        // The reference: the same page in Chromium.
+        let (_, chromium) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/fields.html", query: ["n": "bitwarden-c"], alt: true)
+        try await ctx.waitForJS(chromium, "document.readyState === 'complete'", timeout: 20)
+        await ctx.sleep(2)
+        let mouseChromium = await mouseFill(chromium)
+        ctx.log("BITWARDEN|reference: \(chromium.pageEngine.rawValue) filled by mouse \(mouseChromium)")
+        ctx.expect(mouseWebKit, "a click in its inline menu filled the page's field with the vault's login")
+      }
+
       s.test("live: uBlock Origin Lite's popup over a WebKit page reads its tab and turns filtering off and on for the site, as over a Chromium page (activeTab from the toolbar click)",
              timeout: 300, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
@@ -2064,6 +2315,11 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
       let errors = Dictionary(grouping: (host.context(for: id)?.errors ?? []).map { String($0.localizedDescription.prefix(60)) }, by: { $0 }).mapValues(\.count)
       ctx.log("FRAME-KINDS|\(label)|page frames \(kinds)|reports \(reports)|errors \(errors.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: " // "))")
     }
+  }
+
+  /// `text` as a JavaScript string literal.
+  static func jsonString(_ text: String) -> String {
+    (try? String(data: JSONSerialization.data(withJSONObject: [text]), encoding: .utf8)).map { String($0.dropFirst().dropLast()) } ?? "\"\""
   }
 
   /// Extension `id`'s popup over the page in front (Dew's toolbar click), running `body` (an async function's body that
