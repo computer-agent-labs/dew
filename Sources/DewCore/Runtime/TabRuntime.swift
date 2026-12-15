@@ -36,8 +36,12 @@ public protocol TabRuntimeHost: AnyObject {
   /// are filed as its opener's; its page's own stay with the page), and they show on top of `source`'s (or its Peek's)
   /// list, asked as `source`'s.
   func movePopup(_ popup: any BrowserHandle, to source: BrowserTab)
-  /// The mini-window showing `tab` comes forward (an extension bringing forward its window sent there).
+  /// The mini-window showing `tab` comes forward (an extension bringing forward its window sent there): only among Dew's
+  /// windows on the desktop showing, with Dew active; never Dew with it, or the person to another desktop.
   func bringMiniWindowForward(of tab: BrowserTab)
+  /// `tab`'s workspace changed its page in a window that isn't the active one (`TabRuntime.pageAskedToBeShown`): that
+  /// window shows it, where it is.
+  func refreshWindow(showing tab: BrowserTab)
   /// The engine asked to bring `tab` forward while it has a floating video or Document Picture-in-Picture window
   /// (`ActivationReason.pictureInPictureReturn`: its back to tab, and also the page's `window.focus()` or an extension's
   /// `tabs.update` meanwhile): the window showing it comes forward, out of the Dock if it was minimized, and Dew with it
@@ -104,6 +108,7 @@ public extension TabRuntimeHost {
   func popupInFront() -> (any BrowserHandle)? { nil }
   func movePopup(_ popup: any BrowserHandle, to source: BrowserTab) {}
   func bringMiniWindowForward(of tab: BrowserTab) {}
+  func refreshWindow(showing tab: BrowserTab) {}
   func bringPageForward(_ tab: BrowserTab) {}
   func pageInFocusedMiniWindow() -> BrowserTab? { nil }
   func pageInFocusedWindow() -> BrowserTab? { nil }
@@ -4849,12 +4854,24 @@ public final class TabRuntime {
       host?.bringMiniWindowForward(of: tab)
       return
     }
-    actions.goToTab(tab, userInitiated: false)
-    host?.flushDisplayedTabsImmediately()
     // Back to tab (or any request to bring the page forward while it floats: the engine labels them alike): the page's
     // window comes forward too. Chromium leaves Dew's activation to Dew, and the click on the float brings forward only a
     // window on screen on this desktop as the float goes: a minimized one stayed in the Dock.
-    if reason == .pictureInPictureReturn { host?.bringPageForward(tab) }
+    guard reason == .pictureInPictureReturn else { return pageAskedToBeShown(tab) }
+    actions.goToTab(tab, userInitiated: false)
+    host?.flushDisplayedTabsImmediately()
+    host?.bringPageForward(tab)
+  }
+
+  /// The page asked to be shown itself: its `window.focus()` or `opener.focus()`, an extension's `tabs.update({active})`
+  /// or `windows.update({focused})` (the engine passes them all up as `.pageFocus`). It's shown in its window, as Chrome
+  /// selects the tab, and nothing more: no window brought forward or made the active one (a workspace another window
+  /// shows stays there, `goToTab`'s `inItsWindow`), Dew not activated, the person not taken to another desktop. Any
+  /// exception for an ask the person started goes here.
+  private func pageAskedToBeShown(_ tab: BrowserTab) {
+    actions.goToTab(tab, userInitiated: false, inItsWindow: true)
+    host?.flushDisplayedTabsImmediately()
+    host?.refreshWindow(showing: tab)
   }
 
   /// An extension asked to bring its popup window forward (`chrome.windows.update(id, {focused: true})`; Chromium

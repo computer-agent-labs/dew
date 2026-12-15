@@ -315,9 +315,10 @@ final class MiniWindowRegistry {
     handingKeyboardBack = false
     handBackCleanup?()
     handBackCleanup = nil
-    // Still active: the window in front takes the keyboard, as AppKit would have given it.
+    // Still active: the window in front on this desktop takes the keyboard, as AppKit would have given it (one on another
+    // desktop would take the person there).
     if NSApp.isActive, NSApp.keyWindow == nil {
-      NSApp.orderedWindows.first { $0.isVisible && !$0.isMiniaturized && $0.canBecomeKey }?.makeKeyAndOrderFront(nil)
+      NSApp.orderedWindows.first { $0.isVisible && !$0.isMiniaturized && $0.isOnActiveSpace && $0.canBecomeKey }?.makeKeyAndOrderFront(nil)
     }
   }
 

@@ -855,8 +855,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
         returnFromMiniWindow(tab)
       } else {
         app.actions.goToTab(tab)
-        app.services.windows?.showActiveWindow()
       }
+      // Dew isn't in front yet (the link came from another app), so the window's own bring-forward can't tell it's the
+      // person's (`DesktopFollow.follows`): on another desktop, the person is taken there.
+      app.services.windows?.showActiveWindow(followToDesktop: true)
       presentOpenedToast(for: tab, alreadyOpen: alreadyOpen != nil)
       AppActivation.activate()
     } else {
@@ -1084,9 +1086,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.updateMouseShield()
   }
 
-  /// The mini-window showing `tab` comes forward (`TabRuntimeHost.bringMiniWindowForward`).
+  /// The mini-window showing `tab` comes forward (`TabRuntimeHost.bringMiniWindowForward`): an extension's ask, so only
+  /// with Dew active and the mini-window on the desktop showing (never Dew brought forward, or the person to its desktop).
   func bringMiniWindowForward(of tab: BrowserTab) {
-    guard miniWindows.isOpen(tab) else { return }
+    guard miniWindows.isOpen(tab), NSApp.isActive, miniWindows.window(for: tab.id)?.isOnActiveSpace == true else { return }
     miniWindows.bringForward(tabID: tab.id)
   }
 

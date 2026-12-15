@@ -972,7 +972,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !AppActivation.startedInBackground { AppActivation.activate() }
         // Key: regular main browser window (`MainWindow`), never a floating panel that can steal keyboard from other apps.
-        early.makeKeyAndOrderFront(nil)
+        DesktopFollow.leavingAlone { early.makeKeyAndOrderFront(nil) }
         earlyMountedBrowser?.focusContent()
         CATransaction.flush()
         app.engine.startMessagePump()

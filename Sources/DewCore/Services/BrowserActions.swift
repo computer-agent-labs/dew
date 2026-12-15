@@ -401,11 +401,14 @@ public final class BrowserActions {
 
   // MARK: - Navigation between tabs
 
-  public func goToTab(_ tab: BrowserTab, userInitiated: Bool = true) {
+  /// - Parameter inItsWindow: the page's own ask (`TabRuntime.pageAskedToBeShown`): with its workspace in another window,
+  ///   it's that window's page, the window left where it is, not made the active one (the host shows it there).
+  public func goToTab(_ tab: BrowserTab, userInitiated: Bool = true, inItsWindow: Bool = false) {
     if tab.isFavorite { goToFavorite(tab); return }
     guard let workspace = tab.workspace else { return }
+    let elsewhere = inItsWindow && library.isShownInOtherWindow(workspace)
     // Shown in another window: it comes forward first, so the page (and a split screen it opens) shows there.
-    if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
+    if library.isShownInOtherWindow(workspace), !elsewhere { goToWorkspace(workspace, userInitiated: false) }
     // A fresh New Page brought forward (⌘T finding one that isn't shown): it goes back here if it leaves unused.
     if tab.isFreshNewPage { rememberShownBefore(tab, in: workspace, inSide: tab.displayInSideView) }
     if !tab.displayInSideView, library.activeFavorite != nil, workspace === library.currentWorkspace {
@@ -441,6 +444,7 @@ public final class BrowserActions {
         fx.setSplitScreen(open: true)
       }
     }
+    if elsewhere { return }
     if !sameWorkspace {
       sideAskedFor = tab.displayInSideView && workspace.attachedMain(of: tab) == nil ? tab : nil
       goToWorkspace(workspace, userInitiated: false)

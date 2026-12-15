@@ -230,7 +230,7 @@ enum DewActivation: Equatable {
     restores = nil
     if choosing, hasKeyboard, let to, to.isVisible {
       // Key: a regular window: the mini-window coming forward, or the main window, as activation would have raised it
-      if raising, NSApp.isActive { to.makeKeyAndOrderFront(nil) } else { to.makeKey() }
+      if raising, NSApp.isActive { DesktopFollow.leavingAlone { to.makeKeyAndOrderFront(nil) } } else { to.makeKey() }
     }
     hasKeyboard = false
     if let to, to.isKeyWindow, !to.isMainWindow, to.canBecomeMain { to.makeMain() }

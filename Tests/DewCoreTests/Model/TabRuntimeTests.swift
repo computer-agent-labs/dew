@@ -4149,4 +4149,28 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(library.currentWorkspace === other)
     XCTAssertTrue(other.primaryTab === page)
   }
+
+  // A page's own `window.focus()` (or an extension's `tabs.update`) with its workspace in another window: it's that
+  // workspace's page there, and the active window's workspace stays (that window isn't brought forward). Back to tab
+  // from its floating video still goes there.
+  func testAPageAskingToBeShownInAnotherWindowStaysThere() throws {
+    let shown = openTab("https://shown.test/")
+    let other = Workspace(title: "B")
+    library.addToWorkspaces(other)
+    let first = actions.createTab(in: other, url: URL(string: "https://first.test")!, switchToTab: false)!
+    let page = actions.createTab(in: other, url: URL(string: "https://asks.test")!, switchToTab: false)!
+    actions.setPrimary(first, in: other)
+    library.currentWorkspace = ws
+    library.otherWindowsWorkspaces = [other]
+    runtime.ensureBrowser(for: page)
+    let handle = try XCTUnwrap(runtime.browser(for: page) as? MockBrowserHandle)
+
+    handle.delegate?.browser(handle, requestsActivation: .pageFocus)
+    XCTAssertTrue(library.currentWorkspace === ws, "the active window keeps its workspace")
+    XCTAssertTrue(ws.primaryTab === shown)
+    XCTAssertTrue(other.primaryTab === page, "shown in its own window")
+
+    handle.delegate?.browser(handle, requestsActivation: .pictureInPictureReturn)
+    XCTAssertTrue(library.currentWorkspace === other, "back to tab goes to its window")
+  }
 }

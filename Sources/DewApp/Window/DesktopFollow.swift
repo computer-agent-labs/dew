@@ -13,6 +13,12 @@ import os
 /// a tip, a tooltip: unlinked where they are, linked again above it). Chromium likewise never attaches a child window to
 /// one that isn't on the desktop showing (`NativeWidgetNSWindowBridge::OrderChildren`).
 ///
+/// Every way the person brings a browser window forward ends in its `makeKeyAndOrderFront` (`MainWindow`): ⌥O and "Keep
+/// in" from a mini-window, a modal asked for there, a page in a workspace another window shows, the Window menu. That
+/// asks here (`follows`), and comes here when the person did it: Dew active, not keeping itself back, no `dew` command,
+/// AppleScript command or agent's input behind it, and not code that brings the window forward for reasons of its own (`leavingAlone`: the
+/// window shown at launch, the activation stand-in).
+///
 /// The window comes to the person's desktop instead (`.moveToActiveSpace` while it's ordered front, as a link's
 /// mini-window does), its children back on it first so they come along, when macOS won't go there: Desktop & Dock's "When
 /// switching to an application, switch to a Space with open windows for the application" off, Dew keeping itself from
@@ -34,6 +40,10 @@ import os
   }
 
   private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "desktopFollow")
+  /// While this orders a window itself: its own `makeKeyAndOrderFront` isn't the person's.
+  private static var ordering = 0
+  /// While code that brings a browser window forward for reasons of its own runs (`leavingAlone`).
+  private static var heldBack = 0
   private static var started: TimeInterval = 0
   private static var request = 0
   private static var cleanup: [() -> Void] = []
@@ -47,6 +57,37 @@ import os
   private static func note(_ outcome: String, _ window: NSWindow) {
     let ms = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
     log.notice("window \(window.windowNumber, privacy: .public): \(outcome, privacy: .public) after \(ms, privacy: .public) ms")
+    trace("window \(window.windowNumber): \(outcome) after \(ms) ms")
+  }
+
+  /// E2E: what happened, newest last (requests and the window's own bring-forward from another desktop).
+  static private(set) var traceForTests: [String] = []
+  static func trace(_ line: @autoclosure () -> String) {
+    guard TestLaunch.isCompiled else { return }
+    traceForTests.append(line())
+    if traceForTests.count > 200 { traceForTests.removeFirst(traceForTests.count - 200) }
+  }
+
+  /// `body` brings a browser window forward for reasons of its own (the window shown at launch, the activation stand-in):
+  /// it doesn't take the person to another desktop.
+  static func leavingAlone<T>(_ body: () throws -> T) rethrows -> T {
+    heldBack += 1
+    defer { heldBack -= 1 }
+    return try body()
+  }
+
+  /// `window`'s `makeKeyAndOrderFront` from another desktop is the person's (`MainWindow`): it comes here (`go`).
+  static func follows(_ window: NSWindow) -> Bool {
+    ordering == 0 && heldBack == 0 && target !== window && NSApp.isActive && !AppActivation.suppressed
+      && !AgentInput.isActive && DewCommands.caller == nil && NSScriptCommand.current() == nil && !TestLaunch.keepsOwnDesktop
+      && window.isVisible && !window.isMiniaturized && !window.isOnActiveSpace && !window.styleMask.contains(.fullScreen)
+  }
+
+  /// `window` made key and ordered front by this, not taken for the person's own.
+  private static func order(_ window: NSWindow) {
+    ordering += 1
+    defer { ordering -= 1 }
+    window.makeKeyAndOrderFront(nil)
   }
 
   /// To `window`'s desktop (on another desktop, not in full screen), or `window` to the person's.
@@ -73,7 +114,7 @@ import os
     if !keepsChildrenForTests { takeOffChildren(of: window) }
     // Activated first, as Chromium does (ordered front before, a window of an app that isn't active doesn't become key).
     NSApp.activate(ignoringOtherApps: true)
-    window.makeKeyAndOrderFront(nil)
+    order(window)
     DispatchQueue.main.asyncAfter(deadline: .now() + switchWait) { MainActor.assumeIsolated { if request == mine { settle() } } }
   }
 
@@ -114,7 +155,7 @@ import os
   }
 
   private static func front(_ window: NSWindow) {
-    window.makeKeyAndOrderFront(nil)
+    order(window)
     if !NSApp.isActive { AppActivation.activate(ignoringOtherApps: true) }
   }
 

@@ -456,7 +456,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         other.order(.below, relativeTo: window.windowNumber)
       }
     } else {
-      window.makeKeyAndOrderFront(nil)
+      DesktopFollow.leavingAlone { window.makeKeyAndOrderFront(nil) }
       // If Dew launched in background or another app stole focus during launch, `makeKeyAndOrderFront` leaves this
       // window non-key without firing `windowDidResignKey`: show the lightweight AppKit dim without mounting all 4
       // deferred overlay layers.

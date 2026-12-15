@@ -321,6 +321,8 @@ final class BrowserWindows {
   /// Makes `app` the active window and brings its window forward.
   /// - Parameter followToDesktop: left on another desktop (not minimized, not in full screen: macOS goes to those), the
   ///   person is taken to it (`DesktopFollow`): with Dew already active, ordering it front makes it key there unseen.
+  ///   Without it, the window's own bring-forward still does when it can tell the person asked (`DesktopFollow.follows`):
+  ///   pass it where it can't, as when Dew isn't active yet.
   func bringForward(_ app: AppState, followToDesktop: Bool = false) {
     ensureFirstWindow?()
     NotificationCenter.default.post(name: ExitKeyKeeper.windowChosen, object: nil)  // a mini-window leaving full screen lets it be
@@ -348,10 +350,30 @@ final class BrowserWindows {
   /// full screen on screen, nothing more: macOS brings Dew forward with the window that was in front, as in any Mac app
   /// (a mini-window stays in front, not the main window). With none (all closed or minimized), the
   /// active window comes back, or a new one opens. Hidden (⌘H), Dew shows its windows first: they count as on screen.
+  /// With none on the desktop showing and a browser window the one in front, the person is taken to the active window's
+  /// (`DesktopFollow`): macOS would go there itself, but not with the page's own window attached to it. A mini-window or a
+  /// page's full screen in front is left to macOS, as above.
   func reopen() {
     if NSApp.isHidden { NSApp.unhideWithoutActivation() }
-    guard !Self.hasWindowOnScreen else { return }
+    guard !Self.hasWindowOnScreen else {
+      if !Self.hasWindowOnActiveSpace, Self.frontWindowOnScreen is MainWindow { showActiveWindow(followToDesktop: true) }
+      return
+    }
     showActiveWindow()
+  }
+
+  /// The front-most of the windows `hasWindowOnScreen` counts, on any desktop (the window server's order).
+  static var frontWindowOnScreen: NSWindow? {
+    (NSWindow.windowNumbers(options: [.allSpaces]) ?? []).lazy.compactMap { NSApp.window(withWindowNumber: $0.intValue) }.first {
+      ($0 is MainWindow || $0 is MiniWindow || $0 is HTMLFullscreenWindow) && $0.isVisible && !$0.isMiniaturized
+    }
+  }
+
+  /// One of the windows `hasWindowOnScreen` counts is on the desktop showing.
+  static var hasWindowOnActiveSpace: Bool {
+    NSApp.windows.contains {
+      ($0 is MainWindow || $0 is MiniWindow || $0 is HTMLFullscreenWindow) && $0.isVisible && !$0.isMiniaturized && $0.isOnActiveSpace
+    }
   }
 
   /// A browser window, mini-window or page full screen is shown and not minimized (in any Space). Panels (the quick
@@ -792,6 +814,13 @@ extension BrowserWindows: TabRuntimeHost {
     guard !target.popupIsOnTop(popup, for: source) else { return }
     let questions = entries.isEmpty ? activeEffects.withdrawPopup(popup) : entries.flatMap { $0.app.effects.withdrawPopup(popup) }
     target.movePopup(popup, to: source, carrying: questions)
+  }
+
+  func refreshWindow(showing tab: BrowserTab) {
+    DesktopFollow.trace("page \(tab.id) asked to be shown: in its window, left where it is")
+    for entry in entries where entry.app !== active && !entry.app.isClosed && entry.app.currentWorkspace === tab.workspace {
+      entry.app.refreshDisplayedTabs(immediately: true)
+    }
   }
 
   func bringMiniWindowForward(of tab: BrowserTab) {

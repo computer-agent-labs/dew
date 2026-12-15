@@ -6,6 +6,22 @@ import ObjectiveC
 final class MainWindow: StaysClosedWindow {
   override func cancelOperation(_ sender: Any?) {}
 
+  /// The person bringing it forward from another desktop (`DesktopFollow.follows`) is taken there: with the page's own
+  /// window attached to it, ordering it front alone left it key on its desktop, unseen.
+  // Key: a regular window (`MainWindow`), never a panel that takes the Mac's keyboard while Dew is behind.
+  override func makeKeyAndOrderFront(_ sender: Any?) {
+    // Not while it goes into or out of full screen: AppKit orders it front itself then, from the full-screen Space.
+    if !isClosed, DesktopFollow.follows(self), let app = (windowController as? MainWindowController)?.app, !app.fullScreenTransitionUnderWay {
+      DesktopFollow.trace("window \(windowNumber): its bring-forward caught (active \(NSApp.isActive)) from \(InputLog.callers(depth: 6))")
+      return DesktopFollow.go(to: self, engine: app.engine)
+    }
+    if isVisible, !isOnActiveSpace {
+      DesktopFollow.trace("window \(windowNumber): its bring-forward off this desktop, not followed (active \(NSApp.isActive)) from \(InputLog.callers(depth: 6))")
+    }
+    // Key: a regular window, as above.
+    super.makeKeyAndOrderFront(sender)
+  }
+
   /// Never under `Metrics.windowMinSize`. The root, an NSHostingView with no sizing options of its own (`sizingOptions =
   /// []`), sets the window's content minimum from them on its first constraints pass, and none comes out as 0 × 0: the
   /// minimum set at init was gone at launch, the window could be dragged down to its title bar, and a page card laid out
