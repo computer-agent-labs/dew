@@ -158,7 +158,7 @@ extension UIAnchors {
     "classic-sidebar": SettingPlace(Preferences.classicSidebarTitle(), .advanced, shownWhen: "for the accounts in its test cohort"),
     "play-protected-video-with-webkit": SettingPlace("Play protected video with WebKit", .advanced),
     "per-page-profiles": SettingPlace("Per-page profiles", .advanced),
-    "stoplight-island": SettingPlace("Stoplight island", .advanced),
+    "stoplight-island": SettingPlace("Stoplight island", .advanced, shownWhen: "with the address bar in a sidebar on the right"),
     "developer-mode": SettingPlace("Developer mode", .advanced, shownWhen: "in a dev build, or for testers"),
     "ai": SettingPlace("Use AI", .dewAgent),
     "translation-language": SettingPlace("Translate into", .dewAgent, shownWhen: "in Page features, with AI and Reword and translate on"),

@@ -627,13 +627,13 @@ public enum DewSettings {
   /// mini-window first (not a security switch), the search engine, the translation language, Shortcuts' mapping,
   /// conflicts and modifiers, Advanced's performance switches, and the plain switches Dew Agent could otherwise only
   /// explain (Page previews, Suggestions, Ask before quitting, Blur behind Lazy Search, One shortcut enters and leaves
-  /// Focus mode, the cheat sheet's Expert Mode, Label windows in Mission Control). Never cookies, notifications from pages, AI's switches, agents' access
+  /// Focus mode, the cheat sheet's Expert Mode, Label windows in Mission Control, the Stoplight island). Never cookies, notifications from pages, AI's switches, agents' access
   /// (`command-line`), sync or anything else a page's injected text would want changed.
   /// The one AI setting a card may change is Tidy's instructions: it sends nothing new anywhere and
   /// only shapes how Tidy sorts, within Tidy's own rules. Site Search's keywords take cards too: a keyword only
   /// searches when the person types it, and the card shows the address it would search.
   public static let helpCardKeys: Set<String> = [
-    "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "address-bar-in-sidebar", "sidebar-spacing", "text-size", "url-in-title-bar",
+    "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "address-bar-in-sidebar", "stoplight-island", "sidebar-spacing", "text-size", "url-in-title-bar",
     "reduce-hints", "tips", "page-previews", "suggestions", "pinned-pages-first", "downloads-folder", "nightly-updates",
     "preview-links", "peek-favorite-links", "peek-pinned-page-links", "link-preview", "new-page-position", "workspace-switch-landing", "fit-wide-pages", "auto-picture-in-picture", "remember-side-page-per-workspace",
     "search-engine", "translation-language",

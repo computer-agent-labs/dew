@@ -1419,7 +1419,8 @@ final class TopBar: NSView, WindowMoveHolding {
     sidebarToggle.setAccessibilityLabel(s.toggleTitle)
     sidebarToggle.symbol = s.toggleSymbol
     sidebarToggle.chosen = s.toggleIcon
-    let dockLightsInRightSidebar = (held?.lights ?? (s.stoplightPlacement == .rightSidebar)) && buttonsHome == .sidebar && rightColumnWidth != nil
+    // Not once the island has them, even while a column that held them still slides: it places them itself.
+    let dockLightsInRightSidebar = s.stoplightPlacement != .island && (held?.lights ?? (s.stoplightPlacement == .rightSidebar)) && buttonsHome == .sidebar && rightColumnWidth != nil
     // Not while the left segment or the right column still holds the page's buttons as it leaves (`leftKeepsCluster`,
     // `rightHold`): the floating panel is off screen then (hidden into Focus), and its header takes them once that's over.
     let leftKeeps = keepClusterInLeavingLeft(geometry, motion: motion)

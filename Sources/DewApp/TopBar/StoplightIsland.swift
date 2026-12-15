@@ -221,9 +221,22 @@ final class StoplightIsland: NSView {
     guard pending == nil, shown || (canOpen && canReveal) else { return }
     pending = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .milliseconds(shown ? 100 : 50)) } catch { return }
+      // Into the fig light's window menu: macOS draws it in a window of its own over ours, so the pointer left the
+      // window. Kept open while that menu is up (or it would go with its button); where the pointer is decides after.
+      while shown, Self.windowMenuShown() {
+        do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+      }
       guard let self, !Task.isCancelled else { return }
       self.pending = nil
       self.show(wantsOpen && self.canReveal && self.window?.isKeyWindow == true)
+    }
+  }
+
+  /// macOS's window menu from the fig light: a window of ThemeWidgetControlViewService's at the pop-up menus' level.
+  private static func windowMenuShown() -> Bool {
+    (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).contains {
+      ($0[kCGWindowOwnerName as String] as? String) == "ThemeWidgetControlViewService"
+        && ($0[kCGWindowLayer as String] as? Int ?? 0) >= NSWindow.Level.popUpMenu.rawValue
     }
   }
 

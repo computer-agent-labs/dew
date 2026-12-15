@@ -650,7 +650,7 @@
       "place" : "Settings › Advanced › Experimental"
     },
     {
-      "description" : "Stoplight island, in Settings › Advanced.",
+      "description" : "Stoplight island, in Settings › Advanced (with the address bar in a sidebar on the right).",
       "id" : "settings.stoplight-island",
       "name" : "Stoplight island",
       "place" : "Settings › Advanced › Experimental"
