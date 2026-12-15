@@ -9,8 +9,9 @@
 </head>
 <body>
 <h1>A page with ads</h1>
-<p>Loads two ad networks' scripts, as pages with ads do. An ad blocker's filter lists block both (the script errors);
-with no blocker they load. `window.__ads` says which, once both have answered.</p>
+<p>Loads two ad networks' scripts, as pages with ads do. An ad blocker's filter lists block both (the script errors) or
+swap in its own stand-in (it loads with no request to the network); with no blocker they load. `window.__ads` says
+loaded or blocked, and `window.__adsSource` network, blocked or stand-in, once both have answered.</p>
 <!-- uBlock Origin Lite doesn't block adsbygoogle.js or gpt.js: it hands the page harmless stand-ins of its own, which
 load as if nothing were blocked. So the page asks for each network's loader under its other name, which it has no
 stand-in for and its lists block outright (the whole ad host is on them): adsbygoogle_direct.js and gpt_mobile.js. -->
@@ -29,9 +30,15 @@ stand-in for and its lists block outright (the whole ad host is on them): adsbyg
     s.onerror = function () { done(name, 'blocked'); };
     document.head.appendChild(s);
   });
+  // Where each script came from: the network, nowhere (blocked), or a blocker's stand-in (its redirect rule: the script
+  // loads, with no network request, so no resource timing entry). `window.__adsSource`, with `window.__ads`.
+  var source = {};
+  window.__adsSource = null;
   function done(name, how) {
     result[name] = how;
-    if (--left === 0) { window.__ads = result; F.ready(); }
+    var fetched = performance.getEntriesByType('resource').some(function (e) { return e.name.indexOf(ads[name]) === 0; });
+    source[name] = how === 'blocked' ? 'blocked' : (fetched ? 'network' : 'stand-in');
+    if (--left === 0) { window.__adsSource = source; window.__ads = result; F.ready(); }
   }
 })();
 </script>

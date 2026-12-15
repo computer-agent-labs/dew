@@ -1645,17 +1645,41 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         let started = Date()
         var blocked = try await ctx.waitForJS(ads, "window.__ads", timeout: 30)
         ctx.log("on, first load: \(blocked.brief())")
-        while blocked["adsense"].string != "blocked" || blocked["gpt"].string != "blocked", Date().timeIntervalSince(started) < 90 {
+        // The same page on Chromium, as uBlock Origin Lite leaves it there.
+        var chromiumSource: JSONValue?
+        if let (_, chromiumAds) = try? await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/adblock/ads.html", query: ["n": "wkx-ads-chromium"], alt: true),
+           (try? await ctx.waitForJS(chromiumAds, "window.__ads", timeout: 30)) != nil {
+          chromiumSource = try? await ctx.waitForJS(chromiumAds, "window.__adsSource", timeout: 10)
+          ctx.log("the Chromium page's ad scripts: \(chromiumSource?.brief() ?? "-")")
+        }
+        // Kept from the network: blocked, or a blocker's stand-in in its place (uBlock Origin Lite redirects both scripts to
+        // its own, on Chromium pages too).
+        var source = (try? await ctx.waitForJS(ads, "window.__adsSource", timeout: 30)) ?? .null
+        let kept = { (s: JSONValue) in ["adsense", "gpt"].allSatisfy { ["blocked", "stand-in"].contains(s[$0].string ?? "") } }
+        while !kept(source), Date().timeIntervalSince(started) < 90 {
           await ctx.sleep(5)
           _ = try await ctx.js(ads, "(window.__wkxOld = true)")
           ads.reload(ignoringCache: true)
-          try await ctx.waitUntil("the page loaded again", timeout: 15) { (try? await ctx.js(ads, "window.__wkxOld !== true")).map(\.truthy) == true }
+          // A reload as the relay's compile lands has been seen to take longer: how long, and what the page was doing.
+          let reloaded = Date()
+          let again = await WebKitExtensionMatrixE2ESuites.poll(60) { (try? await ctx.js(ads, "window.__wkxOld !== true")).map(\.truthy) == true }
+          let took = Date().timeIntervalSince(reloaded)
+          if took > 15 || !again {
+            let doing = (try? await ctx.js(ads, "[document.readyState, location.search, !!window.__wkxOld].join(' ')"))?.string ?? "no answer"
+            ctx.log("ADS-RELOAD|the reload at \(Int(reloaded.timeIntervalSince(started))) s: \(again ? "loaded after \(Int(took)) s" : "not loaded in 60 s"); the page: \(doing); loading \((ads as? WebKitBrowserHandle)?.webView.isLoading.description ?? "-"); compiling \(host.compiling.contains(ublock))")
+          }
+          ctx.expect(again && took <= 15, "the page loaded again within 15 s", "\(Int(took)) s")
+          guard again else { break }
           blocked = try await ctx.waitForJS(ads, "window.__ads", timeout: 30)
-          ctx.log("on, \(Int(Date().timeIntervalSince(started))) s: \(blocked.brief())")
+          source = (try? await ctx.waitForJS(ads, "window.__adsSource", timeout: 30)) ?? .null
+          ctx.log("on, \(Int(Date().timeIntervalSince(started))) s: \(blocked.brief()), from \(source.brief())")
         }
         ctx.metric("webkit_extensions.ublock_blocks_after_s", Date().timeIntervalSince(started), unit: "s")
-        ctx.expectEqual(blocked["adsense"].string, "blocked", "uBlock Origin Lite blocked AdSense on the WebKit page")
-        ctx.expectEqual(blocked["gpt"].string, "blocked", "uBlock Origin Lite blocked Google's ad tag on the WebKit page")
+        ctx.expect(["blocked", "stand-in"].contains(source["adsense"].string ?? ""), "uBlock Origin Lite kept AdSense's script from the WebKit page (blocked or its stand-in)", source.brief())
+        ctx.expect(["blocked", "stand-in"].contains(source["gpt"].string ?? ""), "uBlock Origin Lite kept Google's ad tag from the WebKit page (blocked or its stand-in)", source.brief())
+        if let chromiumSource {
+          ctx.expectEqual(source.brief(), chromiumSource.brief(), "the WebKit page's ad scripts as the Chromium page's")
+        }
         _ = ctx.capture(w, "webkit-extensions/live-ads")
         // Bitwarden's toolbar button over a WebKit page in front: Chromium's popup, its own page, over the WebKit page.
         _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "wkx-bitwarden"])
@@ -1716,19 +1740,20 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
             let asked = Date()
             while Date().timeIntervalSince(asked) < 30 {
               try? await Task.sleep(for: .milliseconds(100))
-              let state = (try? await view.evaluateJavaScript("location.search.includes('n=\(n)') && window.__ads ? JSON.stringify(window.__ads) : ''")) as? String ?? ""
+              let state = (try? await view.evaluateJavaScript("location.search.includes('n=\(n)') && window.__adsSource ? JSON.stringify(window.__adsSource) : ''")) as? String ?? ""
               guard !state.isEmpty else { continue }
               last = state
               break
             }
             let ads = (try? JSONSerialization.jsonObject(with: Data(last.utf8))) as? [String: Any] ?? [:]
-            if ads["adsense"] as? String == "blocked", ads["gpt"] as? String == "blocked" {
+            // Kept from the network: blocked, or its stand-in in the script's place (its redirect rules).
+            if ["adsense", "gpt"].allSatisfy({ ["blocked", "stand-in"].contains(ads[$0] as? String ?? "") }) {
               let seconds = Date().timeIntervalSince(started)
-              ctx.log("\(label): blocked \(String(format: "%.2f", seconds)) s after the load (\(load) page loads so far)")
+              ctx.log("\(label): kept from the network \(String(format: "%.2f", seconds)) s after the load (\(load) page loads so far): \(last)")
               return seconds
             }
           }
-          throw E2EFailure(description: "\(label): never blocked in 90 s (last: \(last))")
+          throw E2EFailure(description: "\(label): never kept from the network in 90 s (last: \(last))")
         }
         let cold = UUID()
         ctx.onCleanup { WebKitExtensionHost.removeAllData(identifier: cold) }
