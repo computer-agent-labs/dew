@@ -4,7 +4,8 @@ import DewCore
 
 /// "Archived Workspaces" (Modals/Screens/ArchivedWorkspacesModalView.swift's `ArchivedWorkspacesModalView`, its cards and
 /// placeholders, in AppKit), 840 pt wide: the header (the tray in the accent and "Archived Workspaces", title bold, centered;
-/// "‹ All workspaces" at its left, back to the Workspaces sheet; "Delete all" at its right while there are any), "Nice place you got, …" in secondary, then a horizontal strip of
+/// "‹ All workspaces" at its left, back to the Workspaces sheet; "Delete all" at its right while there are any: both the
+/// canonical button on the raised key, design rules K1, K7 and G14), "Nice place you got, …" in secondary, then a horizontal strip of
 /// 300 × 500 cards, 20 apart, 45 pt in, newest first, padded with placeholders to three; the cards fade out at the sides
 /// (a mask). No archived ones: the strip blurred (2 pt) and "Looks like you have no archived workspaces!" over it. On the
 /// panel glass (r18, rim 1 pt in) with the panel outline.
@@ -23,8 +24,20 @@ final class ArchivedWorkspaces: NSView {
   private let trayIcon = StillLayer()
   private let title = Label(labelWithString: "Archived Workspaces")
   private let subtitle = Label(labelWithString: "Nice place you got, want to revive an old workspace?")
-  private let deleteAll = DeleteAllButton()
-  private let allWorkspaces = BackToWorkspacesButton()
+  /// "Delete all": the quiet delete (design rule K7's `.surpriseDanger`: the cancel role's gray and quiet ink at rest, the
+  /// destructive color under the pointer), the trash before its words, on the raised key (design rule G14).
+  private lazy var deleteAll = PromptCard.ActionButton(app: app, raised: true, spec: PromptCard.Button(
+    title: "Delete all", role: .surpriseDanger, testID: "archivedWorkspaces.deleteAll", shortcutEnabled: false, symbol: "trash",
+    action: { [weak self] in
+      guard let self else { return }
+      self.env.modals.present(.deleteWorkspace(.multiple(workspacesCount: self.archived.count)))
+    }))
+  /// "‹ All workspaces", back to the Workspaces sheet (`WorkspaceOverviewModalView`), which has the way here: the quiet
+  /// partner (design rule K7's `.cancelAction`, no esc on it: Esc isn't its key here), the chevron before its words, on
+  /// the raised key (design rule G14).
+  private lazy var allWorkspaces = PromptCard.ActionButton(app: app, raised: true, spec: PromptCard.Button(
+    title: "All workspaces", role: .cancelAction, testID: "archivedWorkspaces.allWorkspaces", shortcutEnabled: false,
+    symbol: "chevron.left", action: { [weak self] in self?.env.modals.present(.workspaceOverview) }))
   private let scroll = NSScrollView()
   private let strip = Flipped()
   private let stripHost = Flipped()
@@ -75,14 +88,7 @@ final class ArchivedWorkspaces: NSView {
     DewType.track(subtitle, 13)
     subtitle.textColor = .secondaryLabelColor
     for label in [title, subtitle] { label.isSelectable = false; addSubview(label) }
-    deleteAll.action = { [weak self] in
-      guard let self else { return }
-      let count = self.archived.count
-      self.env.modals.present(.deleteWorkspace(.multiple(workspacesCount: count)))
-    }
     addSubview(deleteAll)
-    // Back to the Workspaces sheet (`WorkspaceOverviewModalView`), which has the way here.
-    allWorkspaces.action = { [weak self] in self?.env.modals.present(.workspaceOverview) }
     addSubview(allWorkspaces)
     scroll.drawsBackground = false
     scroll.hasHorizontalScroller = false
@@ -135,7 +141,6 @@ final class ArchivedWorkspaces: NSView {
     let blurred = archived.isEmpty
     cards += (0..<max(0, 3 - cards.count)).map { _ in ArchivedWorkspacePlaceholder(background: colors.background, blurred: blurred) as NSView }
     cards.forEach(strip.addSubview)
-    deleteAll.ink = colors.background
     deleteAll.isHidden = archived.isEmpty
     needsLayout = true
     hover.syncSoon()
@@ -214,98 +219,6 @@ final class ArchivedWorkspaces: NSView {
   final class Flipped: NSView {
     override var isFlipped: Bool { true }
   }
-
-  /// "Delete all" (`StandardButtonStyle`: secondary at 30 %, the alert red hovered, the background's color on it; the
-  /// trash fills while hovered).
-  final class DeleteAllButton: StandardButton {
-    /// The theme's background, its words' and glyph's color.
-    var ink: NSColor = .white { didSet { if ink != oldValue { needsLayout = true } } }
-    private let glyph = StillLayer()
-    private let label = Label(labelWithString: "Delete all")
-
-    override init(frame: NSRect) {
-      super.init(frame: frame)
-      color = NSColor.secondaryLabelColor.opacity(0.3)
-      hoveredColor = .alert
-      content.layer?.addSublayer(glyph)
-      DewType.track(label, 13, weight: .semibold)
-      content.addSubview(label)
-      setAccessibilityLabel("Delete all")
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var fittingSize: NSSize {
-      let s = label.intrinsicContentSize
-      return NSSize(width: 10 + 16 + 8 + s.width - 4 + 10, height: 8 + max(16, s.height) + 8)
-    }
-
-    override func hoverChanged() { needsLayout = true }
-
-    override func layout() {
-      super.layout()
-      let appearance = effectiveAppearance
-      label.textColor = ink
-      if let image = SymbolImages.image(hovering ? "trash.fill" : "trash", pointSize: 13, weight: .semibold, color: ink, appearance: appearance,
-                                       scale: window?.backingScaleFactor ?? 2) {
-        image.apply(to: glyph)
-        glyph.frame = CGRect(x: 10 + (16 - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
-      }
-      let s = label.intrinsicContentSize
-      label.frame = CGRect(x: 10 + 16 + 8 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
-    }
-  }
-}
-
-extension ArchivedWorkspaces {
-  /// "‹ All workspaces" (`StandardButtonStyle`: secondary at 12 %, 20 % hovered, r10, 10 × 8 pt in): the chevron and the
-  /// words, 13 pt medium in primary, 5 pt apart.
-  final class BackToWorkspacesButton: StandardButton {
-    private let glyph = StillLayer()
-    private let label = Label(labelWithString: "All workspaces")
-
-    override init(frame: NSRect) {
-      super.init(frame: frame)
-      color = NSColor.secondaryLabelColor.opacity(0.12)
-      hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
-      radius = 10
-      glyph.actions = ["contents": NSNull(), "frame": NSNull()]
-      content.layer?.addSublayer(glyph)
-      DewType.track(label, 13, weight: .medium)
-      label.textColor = .labelColor
-      label.isSelectable = false
-      content.addSubview(label)
-      setAccessibilityLabel("All workspaces")
-      ViewAnchors.tag(self, "archivedWorkspaces.allWorkspaces")
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    private var glyphWidth: CGFloat {
-      SymbolImages.image("chevron.left", pointSize: 13, weight: .medium, color: .labelColor, appearance: effectiveAppearance,
-                        scale: window?.backingScaleFactor ?? 2)?.size.width ?? 8
-    }
-
-    override var fittingSize: NSSize {
-      let s = label.intrinsicContentSize
-      return NSSize(width: 10 + glyphWidth + 5 + s.width - 4 + 10, height: 8 + max(16, s.height) + 8)
-    }
-
-    override func layout() {
-      super.layout()
-      var x: CGFloat = 10
-      if let image = SymbolImages.image("chevron.left", pointSize: 13, weight: .medium, color: .labelColor, appearance: effectiveAppearance,
-                                       scale: window?.backingScaleFactor ?? 2) {
-        image.apply(to: glyph)
-        glyph.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
-        x += image.size.width
-      }
-      let s = label.intrinsicContentSize
-      label.frame = CGRect(x: x + 5 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
-    }
-  }
 }
 
 /// An archived workspace's card: "archived 3 days ago" over it (caption medium, secondary at 50 %; none for an
@@ -313,7 +226,7 @@ extension ArchivedWorkspaces {
 /// is hovered) and its icon on a 28 pt chip (the accent's complement at 15 %, r10); its pages (Main, then Side, each
 /// with its label when both are there), 36 pt rows of the icon and the title (secondary at 80 %), a sub-page 14 pt in,
 /// a pin for a pinned one, under a 40 pt fade of the card's color; Revive (the accent desaturated, the accent
-/// hovered, its word coming in after a second on the card) and the trash (secondary at 30 %, the alert red hovered). At
+/// hovered, its word coming in after a second on the card) and the trash (the quiet delete, `TrashButton`). At
 /// rest what's on the card is at 70 % and nearly gray (saturation 0.2) over the card's color, all of it 2 % darker;
 /// hovered it lifts 2 pt with a soft shadow, at full color and opacity, the 2 % back while Revive is hovered. No Core
 /// Image filter on a layer: at rest a picture of what's on the card, grayed and darkened once per look (`bakeRest`),
@@ -425,7 +338,7 @@ final class ArchivedWorkspaceCard: NSView {
       self?.needsLayout = true
     }
     revive.setAccessibilityLabel("Revive \(workspace.title)")
-    trash.ink = colors.background
+    trash.colors = colors
     trash.action = { [weak self] in
       guard let self else { return }
       self.env.modals.present(.deleteWorkspace(.single(workspaceID: self.workspace.id)))
@@ -896,24 +809,40 @@ final class ArchivedWorkspaceCard: NSView {
     }
   }
 
-  /// The trash (its filled one hovered), on secondary at 30 % (the alert red hovered), r10.
+  /// The trash (its filled one hovered), 16 pt semibold, r10: Revive's quiet partner, in the quiet delete's colors on the
+  /// card (design rule K7's `.surpriseDanger`, from `ActionColors`: the cancel role's fill a step up from the card and the
+  /// quiet ink that reads on it at rest; the destructive color under the pointer, the card's own color on it), the flat
+  /// button's press.
   final class TrashButton: StandardButton {
-    /// The theme's background, its glyph's color.
-    var ink: NSColor = .white { didSet { if ink != oldValue { needsLayout = true } } }
+    /// The card's colors (its background under the fill): the fills and inks are made from them once, as they change.
+    var colors = PaletteColors() { didSet { if colors != oldValue { recolor() } } }
     var onHoverChange: ((Bool) -> Void)?
+    /// The glyph's ink at rest, and while hovered or pressed.
+    private var ink: NSColor = .secondaryLabelColor
+    private var hoveredInk: NSColor = .white
     private let glyph = StillLayer()
 
     override init(frame: NSRect) {
       super.init(frame: frame)
       radius = 10
-      color = NSColor.secondaryLabelColor.opacity(0.3)
-      hoveredColor = .alert
       glyph.actions = ["contents": NSNull(), "frame": NSNull()]
       content.layer?.addSublayer(glyph)
+      recolor()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    private func recolor() {
+      let role = ActionColors.colors(for: .surpriseDanger, background: colors.background, accent: colors.accent, onAccent: colors.onAccent)
+      color = role.fill
+      hoveredColor = role.hovered
+      // Pressed: the hovered fill a step up (`StandardButton`'s own), which the hovered ink reads on too.
+      pressedColor = nil
+      ink = role.ink
+      hoveredInk = role.hoveredInk
+      needsLayout = true
+    }
 
     override func hoverChanged() {
       onHoverChange?(hovering)
@@ -922,7 +851,7 @@ final class ArchivedWorkspaceCard: NSView {
 
     override func layout() {
       super.layout()
-      if let image = SymbolImages.image(hovering ? "trash.fill" : "trash", pointSize: 16, weight: .semibold, color: ink,
+      if let image = SymbolImages.image(hovering ? "trash.fill" : "trash", pointSize: 16, weight: .semibold, color: hovering ? hoveredInk : ink,
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
