@@ -666,6 +666,14 @@ final class IncognitoNewPage: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// The 194 pt hat drawn now (`WindowOpenPrewarm`): the first incognito New Page finds it in `SymbolImages`' cache. Its
+  /// ink is the same in light and dark.
+  static func prewarmHat(scale: CGFloat) {
+    guard let appearance = NSAppearance(named: .darkAqua) else { return }
+    _ = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 194, color: InkGlass.text.withAlphaComponent(0.07),
+                           appearance: appearance, scale: scale)
+  }
+
   /// `content.incognitoNewPage` is set on a container that isn't an element: each element in it carries the id
   /// (`AccessibilityFixes.identified`), except its search's, which keep their own (`newPageSearch…`, `lazySearch…`, as
   /// on an ordinary New Page).

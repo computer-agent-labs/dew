@@ -376,6 +376,9 @@ final class CommandSystem {
   private let viewWarmUp = DelayedAction()
   /// Set by the first Lazy Search presentation or warm-up.
   private var lazySearchViewsWarm = false
+  /// A Lazy Search bar was built for real (a New Page's own search, `NewPageSearchHost`): AppKit's first-use costs are paid,
+  /// so the warm-up skips them.
+  func lazySearchBarBuilt() { lazySearchViewsWarm = true }
 
   /// Lays the command bar out once, detached from any window, so the first real presentation doesn't pay AppKit's
   /// first-use costs (view metadata, fonts, symbol images, text field) on top of its own (~15 ms at launch scale).
@@ -387,6 +390,46 @@ final class CommandSystem {
     layOutLazySearchOnce(model)
     // Its page indexes too: the first opening starts from their tokens (`LazySearchIndexCache.tabTokenSource`).
     model.makeSnapshotIndexes()
+  }
+
+  /// `warmUpLazySearchViews` as small steps for a launch warm-up (`WindowOpenPrewarm`): the model, the views made, laid
+  /// out, then drawn once. Not its page indexes, which take as long as the pages are many (the first opening makes them
+  /// after its commit). Each does nothing once a Lazy Search was presented or warmed, or one is up.
+  func lazySearchWarmUpSteps() -> [(name: String, run: @MainActor () -> Void)] {
+    let made = WarmUp()
+    let wanted = { @MainActor [weak self] in self.map { !$0.lazySearchViewsWarm && $0.env.modals.modal == nil } ?? false }
+    return [
+      (name: "lazySearchModel", run: { @MainActor [weak self] in
+        guard let self, wanted() else { return }
+        made.model = LazySearchModel(env: self.env, request: LazySearchRequest())
+      }),
+      (name: "lazySearchViewsMade", run: { @MainActor [weak self] in
+        guard let self, wanted(), let model = made.model else { return }
+        made.view = self.lazySearchWarmUpView(model)
+      }),
+      (name: "lazySearchViewsLaidOut", run: { @MainActor in
+        guard wanted(), let view = made.view else { return }
+        view.layoutSubtreeIfNeeded()
+      }),
+      (name: "lazySearchViewsFitted", run: { @MainActor in
+        guard wanted(), let view = made.view else { return }
+        view.frame.size.height = view.fittingHeight
+        view.layoutSubtreeIfNeeded()
+      }),
+      (name: "lazySearchViewsDrawn", run: { @MainActor [weak self] in
+        defer { made.view = nil; made.model = nil }
+        guard let self, wanted(), let view = made.view else { return }
+        self.lazySearchViewsWarm = true
+        view.display()
+        view.dismantle()
+      }),
+    ]
+  }
+
+  /// What `lazySearchWarmUpSteps`' steps hand on to the next.
+  @MainActor private final class WarmUp {
+    var model: LazySearchModel?
+    var view: LazySearch?
   }
 
   private let historyRewarm = DelayedAction()

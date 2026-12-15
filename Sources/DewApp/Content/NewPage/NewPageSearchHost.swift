@@ -276,6 +276,7 @@ final class NewPageSearchHost: NSView {
       if search.model === model { search.resume(sessionID: id) } else { search.reopen(model: model, sessionID: id) }
     } else {
       let bar = LazySearch(system: system, app: app, model: model, sessionID: id)
+      system.lazySearchBarBuilt()
       bar.embed(spec)
       bar.onEmbeddedHeightChange = { [weak self] modeChanged in
         if modeChanged { self?.layOutAtOnce = true }
