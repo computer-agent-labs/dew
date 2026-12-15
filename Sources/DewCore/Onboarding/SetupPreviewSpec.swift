@@ -95,8 +95,6 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
   /// Over the page.
   public enum Overlay: Hashable, Sendable {
-    /// Lazy Search, with the search engine picked (The basics).
-    case lazySearch(LazySearch)
     /// macOS's "change your default web browser" prompt, naming the current default (Default browser).
     case defaultBrowserAlert(current: String)
     /// macOS's real prompt is up (Default browser): the preview dims and blurs under "Answer macOS's prompt", rather
@@ -107,31 +105,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     case dock(icon: String)
   }
 
-  /// What Lazy Search shows over the page on The basics: a search in the engine picked, and Dew Agent's while AI is on.
-  public struct LazySearch: Hashable, Sendable {
-    public var search: String
-    public var searchIcon: Icon
-    public var ai: Bool
-    public init(search: String, searchIcon: Icon, ai: Bool) {
-      self.search = search
-      self.searchIcon = searchIcon
-      self.ai = ai
-    }
-  }
-
   /// The app window the preview draws, in points, before it's scaled to fit.
   public static let windowSize = CGSize(width: 880, height: 860)
-
-  /// Where Lazy Search opens in the preview's window: where the app opens it in a window that size, not over the page
-  /// alone near its top. Centered on the whole window, sidebar too, as wide as the app makes it, its top 26 % down plus
-  /// the top bar (`ModalLayout`, `CommandModalLayer`); the height is the card's own.
-  public static var lazySearchFrame: CGRect {
-    let modal = Modal.lazySearch(LazySearchRequest())
-    let width = min(ModalLayout.dimensions(for: modal).width ?? windowSize.width, windowSize.width)
-    let top = ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)
-      + (ModalLayout.addsTopBarHeight(modal) ? Metrics.topBarHeight : 0)
-    return CGRect(x: (windowSize.width - width) / 2, y: top, width: width, height: 0)
-  }
 
   /// Six favorite places; nil: an empty place.
   public var favorites: [Icon?]

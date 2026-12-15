@@ -77,10 +77,6 @@ extension OnboardingSystem {
         spec.accentDark = SetupPreviewColor(red: dark.r, green: dark.g, blue: dark.b, opacity: dark.a).opacity(0.45)
       }
     }
-    if model.page == .basics {
-      // Search your way lights the search's row.
-      spec.overlay = .lazySearch(lazySearchLook)
-    }
     // macOS's prompt, until Dew is the default (then there's nothing to confirm). While the real one is up, not the
     // picture (two prompts at once, the picture's looking like the one to click): the preview waits for it instead.
     if model.page == .defaultBrowser, !dewIsDefault {
@@ -90,11 +86,6 @@ extension OnboardingSystem {
     // Pinned section follows the same switch), one already set the way it was keeps its column.
     spec.workspaceRow = app?.preferences.pinnedSectionEnabled ?? PinnedSection.isEnabled
     return spec
-  }
-
-  private var lazySearchLook: SetupPreviewSpec.LazySearch {
-    let search = settings.preferredSearchEngine
-    return SetupPreviewSpec.LazySearch(search: search.displayTitle, searchIcon: Self.previewIcon(for: search), ai: aiOn)
   }
 
   /// A search engine's icon (`icon(for:)`): bundled for the usual ones, else its site's.

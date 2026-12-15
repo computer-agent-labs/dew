@@ -391,7 +391,6 @@ final class PreviewWindow: NSView {
   private let stage = PreviewFlipped()
   private let base = PreviewCanvas()
   private let veil = PreviewCanvas()
-  private var lazySearch: PreviewLazySearch?
   private var toast: PreviewGlassPane?
   private let marks = PreviewCanvas()
   private var alert: DefaultBrowserAlert?
@@ -1468,19 +1467,6 @@ final class PreviewWindow: NSView {
     let t = PreviewTheme(dark: dark)
     let motion = AnimationPolicy.app(animation)
 
-    // Dew's new page has nothing on it, as in the app: no search bar, which the app doesn't have there.
-    // Lazy Search over the whole window, sidebar and the step's marks too, where the app opens it
-    // (`SetupPreviewSpec.lazySearchFrame`); the page's color on its selected row.
-    if case .lazySearch(let search) = spec.overlay {
-      let view = lazySearch ?? insert(PreviewLazySearch(app: app), above: marks, animation: motion)
-      lazySearch = view
-      view.frame = bounds
-      view.update(search: search, theme: t, selection: accent(t), scale: scale, ink: inkScale, animation: motion)
-    } else if let view = lazySearch {
-      remove(view, animation: motion)
-      lazySearch = nil
-    }
-
     // A glass note over the top of the page ("Imported from Arc"): a capsule 48 pt high, centered on the page, 64 pt down.
     if let text = spec.toast {
       let pane = toast ?? insert(PreviewGlassPane(), below: marks, animation: motion)
@@ -1598,7 +1584,6 @@ private extension SetupPreviewSpec {
     }
     items.forEach(add)
     if case .image(_, let icon, _) = page { icons.append(icon) }
-    if case .lazySearch(let search) = overlay { icons.append(search.searchIcon) }
     return icons
   }
 }
