@@ -441,6 +441,96 @@ extension UISuites {
       p.w.makeKeyAndOrderFront(nil)
     }
 
+    // Over another app's full screen, as the system's own floating video is: joining every Space isn't enough there.
+    s.test("now playing: the floating video stays on screen over another app's full-screen Space, where its play / pause works without leaving that Space",
+           timeout: 90, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      @MainActor func float() -> NSWindow? {
+        NSApp.windows.first { $0.isVisible && $0.level == .floating && NSStringFromClass(type(of: $0)).contains("NativeWidgetMac") }
+      }
+      /// On screen as the window server has it now, not just ordered in.
+      @MainActor func floatOnScreen() -> Bool {
+        guard let number = float()?.windowNumber else { return false }
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+        return list.contains { ($0[kCGWindowNumber as String] as? Int) == number }
+      }
+      @MainActor func paused() async -> Bool { (try? await ctx.js(p.browser, "document.getElementById('a').paused")) == .bool(true) }
+      /// The whole screen, the other app's window included (a run with screen captures on: `--screen-capture`).
+      @MainActor func screenShot(_ name: String) { if let screen = NSScreen.main { ctx.captureScreen(screen, name) } }
+      try await p.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      try await p.leave()
+      _ = try await p.waitForCard()
+      try await p.click("pip")
+      try await ctx.waitUntil("the video floats", timeout: 8) { p.tab.liveState.isInPictureInPicture && floatOnScreen() }
+      await ctx.sleep(0.6)
+      _ = ctx.capture(p.w, "media-card-with-the-video-floating")
+      if let w = float() { _ = ctx.capture(w, "floating-video") }
+
+      let other = try await E2EOtherAppFullScreen(ctx)
+      try await other.waitForFullScreen(ctx, away: p.w)
+      await ctx.sleep(1.5)  // the switch's animation ends
+      ctx.expect(floatOnScreen(), "the float is on screen over the other app's full screen",
+                 "float ordered in \(float() != nil), on the active Space \(float()?.isOnActiveSpace ?? false)")
+      screenShot("floating-video-over-another-apps-full-screen")
+
+      // Its play / pause from there: the video pauses, and macOS stays on that Space (Dew isn't brought forward
+      // with its browser window).
+      if floatOnScreen(), let frame = float()?.frame {
+        let before = await paused()
+        let middle = NSPoint(x: frame.midX, y: frame.midY)
+        await FloatMouse.move(to: middle)
+        await ctx.sleep(0.6)
+        await FloatMouse.click(at: middle)
+        let toggled = await ctx.poll(timeout: 3, interval: 0.1) { await paused() != before }
+        ctx.expect(toggled, "play / pause on the float reaches the page")
+        await ctx.sleep(1.0)
+        ctx.expect(!p.w.isOnActiveSpace && floatOnScreen(), "still on the other app's full-screen Space, the float on screen")
+      }
+      // Closed and opened again from there (Chromium shows the same window again): on screen over that full screen still.
+      p.browser.exitPictureInPicture()
+      try await ctx.waitUntil("the float closes", timeout: 8) { !p.tab.liveState.isInPictureInPicture && !floatOnScreen() }
+      p.app.togglePictureInPicture(of: p.tab)
+      try await ctx.waitUntil("floating again", timeout: 8) { p.tab.liveState.isInPictureInPicture && float() != nil }
+      await ctx.sleep(1.0)
+      ctx.expect(!p.w.isOnActiveSpace && floatOnScreen(), "opened again over the other app's full screen, the float is on screen there")
+      other.close()
+      try await ctx.waitUntil("back on the browser window's desktop", timeout: 10) { p.w.isOnActiveSpace }
+      ctx.expect(floatOnScreen(), "the float is on screen back on the desktop")
+      NSApp.activate(ignoringOtherApps: true)
+      p.w.makeKeyAndOrderFront(nil)
+    }
+
+    // Automatic: the page left by going to another app's full screen floats there. Run it in a launch of its own
+    // (`;;`) for the process's first float window, which Chromium makes then and shows on that Space.
+    s.test("auto picture in picture: a video playing in Dew floats on its own over another app's window going full screen in front of it",
+           timeout: 90, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      let pips = AutoPictureInPictureScene(ctx, p.app)
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      /// On screen as the window server has it now, not just ordered in.
+      @MainActor func floatOnScreen() -> Bool {
+        let numbers = Set(pips.windows().map(\.windowNumber))
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+        return list.contains { numbers.contains($0[kCGWindowNumber as String] as? Int ?? 0) }
+      }
+      try await p.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      ctx.expect(pips.windows().isEmpty, "nothing floats while the page is in sight")
+      let other = try await E2EOtherAppFullScreen(ctx)
+      try await other.waitForFullScreen(ctx, away: p.w)
+      try await ctx.waitUntil("the video floats on its own", timeout: 8) { p.tab.liveState.isInPictureInPicture && !pips.windows().isEmpty }
+      await ctx.sleep(1.0)  // shown, and the switch's animation over
+      ctx.expect(!p.w.isOnActiveSpace && floatOnScreen(), "the float is on screen over the other app's full screen",
+                 "float windows \(pips.windows().count), on screen \(floatOnScreen())")
+      if let screen = NSScreen.main { ctx.captureScreen(screen, "automatic-float-over-another-apps-full-screen") }
+      other.close()
+      try await ctx.waitUntil("back on the browser window's desktop", timeout: 10) { p.w.isOnActiveSpace }
+      NSApp.activate(ignoringOtherApps: true)
+      p.w.makeKeyAndOrderFront(nil)
+    }
+
     // Picture in Picture shows a window on every desktop: only with the app in front.
     s.test("now playing: a page's video offers Picture in Picture in the grown card's row, out and back; ✕ closes it with the card",
            requires: web.union([.foreground])) { ctx in

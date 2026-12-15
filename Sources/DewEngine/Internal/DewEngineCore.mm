@@ -316,6 +316,82 @@ void InstallAppsFolderIconGuard() {
 CGFloat g_pipCornerRadius = 10;
 BOOL g_pipCornersContinuous = YES;
 
+// The floating video on another app's full-screen Space too, as the system's own Picture in Picture is. Joining all
+// Spaces and being a full-screen auxiliary isn't enough there: the window server shows a window of an app that isn't in
+// front on another app's full-screen Space only with a window tag AppKit gives non-activating panels (and every window
+// of an app without a Dock icon). Measured on macOS 26 and 27: Chromium's floating video and a floating all-Spaces
+// window of Dew's were off screen there, a non-activating panel on screen; with that one tag (0x200000000000, read from
+// the panel) the window showed there too, even one first shown while that Space was in front. AppKit decides it once,
+// when the window server's window is made (-_allowedInOtherAppsFullScreenSpaceWithCollectionBehavior:, asked from
+// -_commonAwake), and Chromium makes the float's at init, before anything says it's the float; asking again later
+// changes nothing. So the tag is set here, on the floating video alone (floating, joining all Spaces, a full-screen
+// auxiliary), as it's ordered in, once per window-server window. Only that: no "prevents activation", the panel's
+// other tag, so a click on it still activates Dew as before.
+constexpr uint64_t kAllowedInOtherAppsFullScreenTag = 0x200000000000ULL;
+
+void AllowInOtherAppsFullScreenSpaces(NSWindow* window) {
+  using MainConnection = int (*)();
+  using SetTags = int (*)(int, uint32_t, const uint64_t*, int);
+  static MainConnection connection = nullptr;
+  static SetTags setTags = nullptr;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    void* sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
+    connection = sky ? (MainConnection)dlsym(sky, "SLSMainConnectionID") : nullptr;
+    setTags = sky ? (SetTags)dlsym(sky, "SLSSetWindowTags") : nullptr;
+    if (!connection || !setTags) {
+      dew::Log("SkyLight's window tags missing: the floating video stays off other apps' full-screen Spaces");
+    }
+  });
+  if (!connection || !setTags) {
+    return;
+  }
+  const uint64_t tags = kAllowedInOtherAppsFullScreenTag;
+  if (const int error = setTags(connection(), (uint32_t)window.windowNumber, &tags, 64)) {
+    dew::Log("floating video: SLSSetWindowTags failed (%d)", error);
+  }
+}
+
+void InstallPictureInPictureOverOtherAppsFullScreen(Class cls) {
+  static const void* kTaggedWindowNumber = &kTaggedWindowNumber;
+  SEL order = @selector(orderWindow:relativeTo:);
+  Method orderMethod = class_getInstanceMethod(cls, order);
+  if (!orderMethod) {
+    return;
+  }
+  // The class's own, or (inherited) the superclass's as it is at each call: Dew's ghost-window hooks go on Chromium's
+  // base window class later, and a frameless window must still reach them.
+  const BOOL ownsOrder =
+      method_getImplementation(orderMethod) != class_getMethodImplementation(class_getSuperclass(cls), order);
+  IMP ownOrder = ownsOrder ? method_getImplementation(orderMethod) : nullptr;
+  IMP orderReplacement = imp_implementationWithBlock(^(NSWindow* window, NSWindowOrderingMode place, NSInteger other) {
+    const NSWindowCollectionBehavior both =
+        NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    const BOOL isFloat = place != NSWindowOut && window.level == NSFloatingWindowLevel &&
+                         (window.collectionBehavior & both) == both;
+    // Before it's ordered in when the window server's window is there already (Chromium's are made at init), so it
+    // shows at once on the Space in front; else as soon as there is one.
+    auto tagOnce = ^{
+      if (window.windowNumber > 0 &&
+          [objc_getAssociatedObject(window, kTaggedWindowNumber) integerValue] != window.windowNumber) {
+        objc_setAssociatedObject(window, kTaggedWindowNumber, @(window.windowNumber), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        AllowInOtherAppsFullScreenSpaces(window);
+      }
+    };
+    if (isFloat) {
+      tagOnce();
+    }
+    IMP next = ownOrder ?: class_getMethodImplementation(class_getSuperclass(cls), order);
+    ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))next)(window, order, place, other);
+    if (isFloat) {
+      tagOnce();
+    }
+  });
+  if (!class_addMethod(cls, order, orderReplacement, method_getTypeEncoding(orderMethod))) {
+    method_setImplementation(orderMethod, orderReplacement);
+  }
+}
+
 void InstallPictureInPictureCorners() {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
@@ -350,6 +426,7 @@ void InstallPictureInPictureCorners() {
     if (!class_addMethod(cls, sel, replacement, method_getTypeEncoding(m))) {
       method_setImplementation(m, replacement);
     }
+    InstallPictureInPictureOverOtherAppsFullScreen(cls);
   });
 }
 
