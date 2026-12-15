@@ -886,7 +886,7 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
         ctx.expect(settled.allSatisfy { $0.hasPrefix("adsense blocked") }, "settled, AdBlock blocks the adsense script on new tabs", settled.joined(separator: " / "))
       }
 
-      s.test("live: AdBlock's pause on a site reaches that site's open and new WebKit pages at once, other sites and another extension's rules untouched, and its resume still lands (requests each page makes; counts only)",
+      s.test("live: AdBlock's pause on a site reaches that site's open and new WebKit pages at once, other sites and another extension's rules untouched, and its resume blocks again at once and still lands, and a pause again before the resume lands pauses at once (requests each page makes; counts only)",
              timeout: 1800, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
         guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
@@ -1018,8 +1018,47 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
                         "once WebKit's compile lands, the pause holds on the site and nowhere else")
         // The resume: blocking returns on the site when its compile lands.
         _ = try await sitePage("resume")
-        let resumeAnswers = host.relayAnswerHistory[adblock]?.count ?? 0
+        var resumeAnswers = host.relayAnswerHistory[adblock]?.count ?? 0
         let resumed = await call(calls.resume)
+        // At once, before WebKit's compile of the resume lands: the site's open page and a new page there block again (the
+        // list from before the pause, as a pause takes the list off at once).
+        let resumeLanded = { (host.relayAnswerHistory[adblock]?.count ?? 0) > resumeAnswers }
+        // The open page's list goes back as Dew puts it on (the web process takes it a moment): up to 3 s, logged.
+        let resumeAsked = Date()
+        var openResumedNow = await meets(open)
+        while openResumedNow != "adsense blocked, other blocked", Date().timeIntervalSince(resumeAsked) < 3 {
+          await ctx.sleep(0.25)
+          openResumedNow = await meets(open)
+        }
+        ctx.log("PAUSE-AT-ONCE|the open page blocked again \(String(format: "%.2f", Date().timeIntervalSince(resumeAsked))) s after the resume was asked")
+        let freshResumed = try await sitePage("resume-fresh")
+        let freshResumedNow = await meets(freshResumed)
+        let resumeCompiling = !resumeLanded()
+        ctx.log("PAUSE-AT-ONCE|resumed (\(resumed)), \(resumeCompiling ? "compiling" : "landed"): the site's open page \(openResumedNow); a new page there \(freshResumedNow)")
+        ctx.log("PAUSE-AT-ONCE|copies at the resume: \(host.copyLog.filter { !$0.contains("no compiled list") }.suffix(12).joined(separator: " ; "))|relay \(host.relayConnects.filter { $0.contains(adblock) }.suffix(8).map { $0.replacingOccurrences(of: adblock, with: "") })")
+        ctx.expect(resumeCompiling, "the resume's checks ran before WebKit's compile of the resume landed")
+        ctx.expectEqual(openResumedNow, "adsense blocked, other blocked", "at once (3 s at most): the site's open page blocks again on the resume")
+        ctx.expectEqual(freshResumedNow, "adsense blocked, other blocked", "at once: a new page on the site blocks again on the resume")
+        // Paused again before the resume's compile lands (WebKit's applied state still has the first pause): the site is
+        // paused at once again, not kept on the list from before the pause until a compile lands.
+        let repauseAnswers = host.relayAnswerHistory[adblock]?.count ?? 0
+        let repaused = await call(calls.pause)
+        await ctx.sleep(1)
+        let openRepausedNow = await meets(open)
+        let freshRepausedNow = await meets(try await sitePage("repause-fresh"))
+        let repauseEarly = !resumeLanded()
+        ctx.log("PAUSE-AT-ONCE|paused again (\(repaused)) during the resume's compile, \(repauseEarly ? "compiling" : "landed"): the site's open page \(openRepausedNow); a new page there \(freshRepausedNow)")
+        ctx.log("PAUSE-AT-ONCE|copies at the second pause: \(host.copyLog.filter { !$0.contains("no compiled list") }.suffix(12).joined(separator: " ; "))|relay \(host.relayConnects.filter { $0.contains(adblock) }.suffix(8).map { $0.replacingOccurrences(of: adblock, with: "") })")
+        ctx.expect(repauseEarly, "the second pause went before WebKit's compile of the resume landed")
+        ctx.expectEqual(openRepausedNow, "adsense goes, other blocked", "paused again during the resume's compile: the site's open page is paused at once")
+        ctx.expectEqual(freshRepausedNow, "adsense goes, other blocked", "paused again during the resume's compile: a new page on the site is paused at once")
+        try await ctx.waitUntil("the second pause's compile", timeout: 600, poll: 1) {
+          (host.relayAnswerHistory[adblock]?.count ?? 0) > repauseAnswers && !host.compiling.contains(adblock)
+        }
+        // Resumed again, for the rest of the row.
+        _ = try await sitePage("resume-again")
+        resumeAnswers = host.relayAnswerHistory[adblock]?.count ?? 0
+        _ = await call(calls.resume)
         try await ctx.waitUntil("the resume's compile", timeout: 600, poll: 1) {
           (host.relayAnswerHistory[adblock]?.count ?? 0) > resumeAnswers && !host.compiling.contains(adblock)
         }
@@ -2081,6 +2120,11 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
     }
     ctx.expect(webkitResumed.count <= chromiumResumed + 2, "\(entry.name) resumed: its WebKit page blocked again, as on Chromium",
                "Chromium \(chromiumResumed), WebKit \(webkitResumed.count)")
+    // At once by design (the list from before the pause goes back on the site's pages as the resume arrives); 20 s leaves
+    // room for the visits that measure it.
+    if webkitResumed.count <= chromiumResumed + 2 {
+      ctx.expect(webkitResumed.seconds <= 20, "\(entry.name) resumed: its WebKit page blocked again within 20 s", "after \(webkitResumed.seconds) s")
+    }
   }
 
   @MainActor static func popup(_ ctx: E2EContext, _ app: AppState, _ d: any E2EShellDriving, _ w: NSWindow,

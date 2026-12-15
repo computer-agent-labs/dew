@@ -114,6 +114,9 @@ final class WebKitExtensionHost: NSObject {
   /// A site pause each extension sent and WebKit hasn't compiled yet: the sites, whose pages go without its list
   /// meanwhile.
   private(set) var pausing: [String: [String]] = [:]
+  /// The sites each extension resumed (a site pause WebKit applied that its state no longer has), until WebKit's compile
+  /// of the resume lands: their pages have the extension's list from before the pause meanwhile.
+  private(set) var resuming: [String: [String]] = [:]
   /// The site-wide allow rules (`allowAllRequests`) of the state last sent to each relay, and of the last state it
   /// applied, as sorted JSON: one new against the applied state is a site pause.
   private var sentAllows: [String: Set<String>] = [:]
@@ -204,6 +207,7 @@ final class WebKitExtensionHost: NSObject {
       loadCompiling.remove(id)
       firstInstalls.remove(id)
       pausing[id] = nil
+      resuming[id] = nil
       sentAllows[id] = nil
       appliedAllows[id] = nil
       bridge.extensionUnloaded(id, on: pages)
@@ -353,6 +357,7 @@ final class WebKitExtensionHost: NSObject {
   /// Every extension's WebKit data here goes (its profile was deleted; call after `unloadAll`).
   func removeAllData() {
     removals.append(Self.removeStorage(in: storageFolder) { _ in true })
+    listCopies.removeAll()
   }
 
   /// The extensions' WebKit data in the storage `identifier` names, without a host (a deleted profile's never opened this
@@ -427,6 +432,7 @@ final class WebKitExtensionHost: NSObject {
     compiling.remove(id)
     loadCompiling.remove(id)
     pausing[id] = nil
+    resuming[id] = nil
     sentAllows[id] = nil
     appliedAllows[id] = nil
     relayed[id] = nil
@@ -920,8 +926,14 @@ final class WebKitExtensionHost: NSObject {
     let allowed = Set(loaded.filter { !privatePage || $0.value.source.incognito }.keys)
     let host = initialURL?.host?.lowercased()
     let paused = Set(pausing.filter { _, sites in host.map { Self.site($0, isIn: sites) } ?? false }.keys)
-    let given = listCopies.give(to: configuration.userContentController, ids: allowed, except: paused)
-    noteCopy(Self.stamp() + "a new page got \(given.count) copies \(given)" + (paused.isEmpty ? "" : ", not \(paused.sorted()) (pausing its site)"))
+    // Resuming the site and holding the list from before the pause: that list instead of its copy (one without keeps its
+    // copy).
+    let resumed = Set(resuming.filter { _, sites in host.map { Self.site($0, isIn: sites) } ?? false }.keys).intersection(allowed)
+      .filter { listCopies.hasBeforePause($0) }
+    let given = listCopies.give(to: configuration.userContentController, ids: allowed, except: paused.union(resumed))
+    for id in resumed { listCopies.giveBeforePause(to: configuration.userContentController, id: id) }
+    noteCopy(Self.stamp() + "a new page got \(given.count) copies \(given)" + (paused.isEmpty ? "" : ", not \(paused.sorted()) (pausing its site)")
+      + (resumed.isEmpty ? "" : ", \(resumed.sorted()) from before the pause (resuming its site)"))
   }
 
   /// A site pause in the state about to go to extension `id`'s relay (an `allowAllRequests` rule for a site, new since
@@ -940,9 +952,32 @@ final class WebKitExtensionHost: NSObject {
     // (an allowlist arriving with them), not that a site was just paused. An allowlist update counted as a pause only
     // lifts early what the landed rules allow.
     guard let applied = appliedAllows[id] else { return }
-    let sites = allows.filter { !applied.contains($0.key) }.values.flatMap { $0 }
+    // A resume: a site pause WebKit applied that this state no longer has. Its pages get the list from before the pause
+    // at once, as a pause takes the list off at once, until WebKit's compile of the resume lands.
+    let resumed = applied.subtracting(allows.keys).flatMap { key -> [String] in
+      ((try? JSONSerialization.jsonObject(with: Data(key.utf8))) as? [String: Any]).map(Self.pausedSites) ?? []
+    }
+    if !resumed.isEmpty { resume(id, sites: resumed) }
+    // A site paused again while its resume compiles: WebKit's applied state still has the pause, so it isn't new against
+    // it, but its pages have the list from before the pause. Out of `resuming`, and paused as any new pause.
+    let pausedNow = Set(allows.values.flatMap { $0 })
+    let repaused = (resuming[id] ?? []).filter { pausedNow.contains($0) }
+    if !repaused.isEmpty {
+      let left = (resuming[id] ?? []).filter { !pausedNow.contains($0) }
+      resuming[id] = left.isEmpty ? nil : left
+    }
+    let sites = Array(Set(allows.filter { !applied.contains($0.key) }.values.flatMap { $0 } + repaused))
     guard !sites.isEmpty, WebKitRuleListCopies.available, let entry = loaded[id] else { return }
     pausing[id] = Array(Set((pausing[id] ?? []) + sites))
+    // The list as it is now, before this pause compiles in (kept at the first of the pauses in force).
+    if !listCopies.hasBeforePause(id), let storage = storageFolder {
+      let file = storage.appendingPathComponent(id, isDirectory: true).appendingPathComponent(WebKitRuleListCopies.fileName)
+      let base = entry.context.baseURL, context = entry.context
+      Task { @MainActor [weak self] in
+        // Kept only while this load of it is (not unloaded, its profile's data not removed, meanwhile).
+        await self?.listCopies.keepBeforePause(id, from: file, baseURL: base) { [weak self] in self?.loaded[id]?.context === context }
+      }
+    }
     let onSite = pages.filter { page in
       (!page.profile.isIncognito || entry.source.incognito) && (page.webView.url?.host?.lowercased()).map { Self.site($0, isIn: sites) } == true
     }
@@ -950,10 +985,25 @@ final class WebKitExtensionHost: NSObject {
     noteCopy(Self.stamp() + "\(id) pausing \(sites.count) site(s): its list off \(onSite.count) open pages there")
   }
 
+  /// Extension `id` resumed `sites`: its list from before the pause back on their open pages at once (when one was kept).
+  private func resume(_ id: String, sites: [String]) {
+    guard let entry = loaded[id], listCopies.hasBeforePause(id) else { return }
+    resuming[id] = Array(Set((resuming[id] ?? []) + sites))
+    let onSite = pages.filter { page in
+      (!page.profile.isIncognito || entry.source.incognito) && (page.webView.url?.host?.lowercased()).map { Self.site($0, isIn: sites) } == true
+    }
+    for page in onSite { listCopies.giveBeforePause(to: page.webView.configuration.userContentController, id: id) }
+    noteCopy(Self.stamp() + "\(id) resuming \(sites.count) site(s): its list from before the pause on \(onSite.count) open pages")
+  }
+
   /// `page` (of this host) is about to load `url` in its main frame (a typed address, a link, a new tab's first load):
   /// on a site an extension is pausing, that extension's list comes off it first, as off the site's open pages.
   func pageNavigating(_ page: WebKitBrowserHandle, to url: URL) {
-    guard !pausing.isEmpty, let host = url.host?.lowercased() else { return }
+    guard !pausing.isEmpty || !resuming.isEmpty, let host = url.host?.lowercased() else { return }
+    for (id, sites) in resuming where Self.site(host, isIn: sites) {
+      guard let entry = loaded[id], !page.profile.isIncognito || entry.source.incognito else { continue }
+      listCopies.giveBeforePause(to: page.webView.configuration.userContentController, id: id)
+    }
     for (id, sites) in pausing where Self.site(host, isIn: sites) {
       guard let entry = loaded[id], !page.profile.isIncognito || entry.source.incognito else { continue }
       _ = page.webView.configuration.userContentController.perform(WebKitRuleListCopies.removeSelector, with: id)
@@ -1075,7 +1125,14 @@ extension WebKitExtensionHost: WKWebExtensionControllerDelegate {
           // Its first apply ended: no longer an install's (`firstInstalls`).
           self.firstInstalls.remove(id)
           self.pausing[id] = nil
-          if answer["applied"] as? Bool == true, let sent = self.sentAllows[id] { self.appliedAllows[id] = sent }
+          self.resuming[id] = nil
+          if answer["applied"] as? Bool == true, let sent = self.sentAllows[id] {
+            self.appliedAllows[id] = sent
+            // No site pause in force: the list kept from before them goes (the next pause keeps a fresh one).
+            if sent.allSatisfy({ key in ((try? JSONSerialization.jsonObject(with: Data(key.utf8))) as? [String: Any]).map(Self.pausedSites)?.isEmpty ?? true }) {
+              self.listCopies.dropBeforePause(id)
+            }
+          }
           if answer["applied"] as? Bool == true { self.reloadAfterMend.remove(id) }
           self.refreshCopy(id, landed: true)
         }
@@ -1097,6 +1154,7 @@ extension WebKitExtensionHost: WKWebExtensionControllerDelegate {
         self.relayed[id] = nil
         self.compiling.remove(id)
         self.pausing[id] = nil
+        self.resuming[id] = nil
         self.sentAllows[id] = nil
         // WebKit can stop a background it started on request while it still waits on a compile: started again while the
         // extension is loaded (it finds what WebKit already has, and applies the rest).

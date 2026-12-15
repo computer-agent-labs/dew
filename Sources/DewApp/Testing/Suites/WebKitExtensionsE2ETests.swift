@@ -979,6 +979,118 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         ctx.expect(skipped.count >= 2 && skipped.allSatisfy { !$0 }, "the pause and the resume each apply their dynamic rules, none left as WebKit held them (\(skipped))")
       }
 
+      s.test("relay: a site paused again with the same rule while its resume compiles is paused at once on its WebKit pages (open and new), and stays paused once WebKit's compiles land",
+             timeout: 900, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appending(path: "e2e-repause-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        ctx.onCleanup { try? fm.removeItem(at: folder) }
+        try JSONSerialization.data(withJSONObject: ["manifest_version": 3, "name": "Dew re-pause probe", "version": "1.0",
+                                                    "permissions": ["declarativeNetRequest", "scripting"], "host_permissions": ["<all_urls>"],
+                                                    "action": ["default_popup": "popup.html"], "background": ["service_worker": "bg.js"]] as [String: Any])
+          .write(to: folder.appending(path: "manifest.json"))
+        try Data("chrome.runtime.onInstalled.addListener(() => {});".utf8).write(to: folder.appending(path: "bg.js"))
+        try Data("<!doctype html><meta charset=utf-8><p>quick resume probe</p>".utf8).write(to: folder.appending(path: "popup.html"))
+        try Data("document.documentElement.dataset.dewQuickResume = '1';".utf8).write(to: folder.appending(path: "cs.js"))
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "repause-first"])
+        // The site by a host name, as sites have (an address like 127.0.0.1 isn't one a pause names): the fixture server
+        // as `localhost`, its WebKit pages routed there too.
+        let fixtureBase = try ctx.fixture("/")
+        let port = try ctx.unwrap(fixtureBase.port, "the fixture port")
+        let site = "localhost"
+        DRMRouteMatcher.e2eHosts.insert("\(site):\(port)")
+        let onSite = { (n: String) in URL(string: "http://\(site):\(port)/extension-matrix/light.html?n=\(n)")! }
+        let host = try await Self.host(ctx, app)
+        let extensions = ctx.engine.extensions
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+        let id = try await extensions.loadUnpacked(at: folder)
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        try await ctx.waitUntil("the probe in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
+        try await ctx.waitUntil("its relay connected", timeout: 60) { host.connectedRelays.contains(id) }
+        let lines = { host.relayConnects.filter { $0.contains(id) }.map { $0.replacingOccurrences(of: id, with: "") } }
+        try await ctx.waitUntil("Dew lists the probe", timeout: 30) { system.model.info(id) != nil }
+        // Its popup (a page opened in the window closes it: opened again for each change).
+        @MainActor func openPopup() async throws -> any BrowserHandle {
+          if system.popup?.extensionID != id { system.togglePopup(id) }
+          try await ctx.waitUntil("the probe's popup", timeout: 30) { system.popup?.extensionID == id && system.popup?.handle != nil }
+          let popup = try ctx.unwrap(system.popup?.handle, "the popup")
+          try await ctx.waitUntil("the popup's chrome", timeout: 30) { (try? await ctx.js(popup, "!!(window.chrome && chrome.declarativeNetRequest)"))?.truthy == true }
+          return popup
+        }
+        var popup = try await openPopup()
+        // Its rules: a block, 10,000 others (each apply a compile of some seconds), and last an allowlist (rule 2) that
+        // pauses the sites it names: a pause and its resume each take rule 2 out and put it back last, so the resume's
+        // rules are the ones from before the pause, in the same order.
+        let allow = { (sites: [String]) in "{ id: 2, priority: 2, action: { type: 'allowAllRequests' }, condition: { requestDomains: [\(sites.map { "'\($0)'" }.joined(separator: ", "))], resourceTypes: ['main_frame'] } }" }
+        let setAllow = { (sites: [String]) in "(chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [2], addRules: [\(allow(sites))] }), true)" }
+        // A content script it registers (as Chrome gives it back: its world named), left registered by every later apply
+        // (WebKit puts a script registered again into every open page).
+        _ = try await ctx.js(popup, "(chrome.scripting.registerContentScripts([{ id: 'probe', matches: ['<all_urls>'], js: ['cs.js'], runAt: 'document_start' }]), true)")
+        await ctx.sleep(1)
+        _ = try await ctx.js(popup, """
+          (chrome.declarativeNetRequest.updateDynamicRules({ addRules: [{ id: 1, priority: 1, action: { type: 'block' },
+            condition: { urlFilter: 'dew-pause=1', resourceTypes: ['xmlhttprequest'] } }].concat(Array.from({ length: 10000 }, (_, i) => ({
+            id: 100 + i, priority: 1, action: { type: 'block' }, condition: { urlFilter: '||resume' + i + '.example^', domainType: 'thirdParty' } })),
+            [\(allow(["elsewhere.example"]))]) }), true)
+          """)
+        let applied = { (after: Int) in (host.relayAnswerHistory[id] ?? []).dropFirst(after).contains { $0["applied"] as? Bool == true && ($0["report"] as? [String: Any])?["superseded"] as? Bool != true } }
+        try await ctx.waitUntil("its rules applied", timeout: 300, poll: 0.5) {
+          (host.relayAnswerHistory[id] ?? []).contains { $0["applied"] as? Bool == true && ((($0["report"] as? [String: Any])?["dynamicRules"] as? NSNumber)?.intValue ?? 0) > 10_000 }
+        }
+        if system.popup?.extensionID == id { system.closePopup() }
+        var answers = host.relayAnswerHistory[id]?.count ?? 0
+        @MainActor func blocks() async throws -> String {
+          let (_, page) = try await WebKitExtensionMatrixE2ESuites.open(ctx, app, d, w, "/", at: onSite("repause-\(UUID().uuidString.prefix(6))"))
+          return (try? await ctx.js(page, "fetch('/index.html?dew-pause=1&t=' + Math.random(), { cache: 'no-store' }).then(() => 'goes', () => 'blocked')"))?.string ?? "-"
+        }
+        // A page on the site, open throughout: what its own requests meet now.
+        let (_, open) = try await WebKitExtensionMatrixE2ESuites.open(ctx, app, d, w, "/", at: onSite("repause-open"))
+        ctx.expectEqual(open.pageEngine, .webkit, "the site's page: WebKit")
+        @MainActor func meets(_ page: any BrowserHandle) async -> String {
+          (try? await ctx.js(page, "fetch('/index.html?dew-pause=1&t=' + Math.random(), { cache: 'no-store' }).then(() => 'goes', () => 'blocked')"))?.string ?? "-"
+        }
+        let before = await meets(open)
+        /// The rules state `sites` (the allowlist rule, the same rule each time for the same sites), sent; until it's sent.
+        @MainActor func set(_ sites: [String], _ label: String) async throws {
+          popup = try await openPopup()
+          let sent = lines().filter { $0.contains("sent a state") }.count
+          _ = try await ctx.js(popup, setAllow(sites))
+          try await ctx.waitUntil("\(label) sent", timeout: 60, poll: 0.05) { lines().filter { $0.contains("sent a state") }.count > sent }
+          if system.popup?.extensionID == id { system.closePopup() }
+        }
+        answers = host.relayAnswerHistory[id]?.count ?? 0
+        // The pause, landed: the site's pages go without its rules.
+        try await set(["elsewhere.example", site], "the pause")
+        _ = await WebKitExtensionMatrixE2ESuites.poll(300) { !host.compiling.contains(id) && (host.relayAnswerHistory[id] ?? []).count > answers }
+        let paused = await meets(open)
+        let lastReport = host.relayAnswers[id]?["report"] as? [String: Any] ?? [:]
+        ctx.log("REPAUSE|after the pause: Dew's pages \(host.pages.map { $0.webView.url.map { "\($0.host ?? "-"):\($0.port ?? 0)" } ?? "-" }); open page at \((open as? WebKitBrowserHandle)?.webView.url?.absoluteString ?? "not a WebKit page"); answer applied \(host.relayAnswers[id]?["applied"] ?? "-"), dynamic \(lastReport["dynamicRules"] ?? "-"), refused \(lastReport["refused"] ?? "-"), refusals \(lastReport["refusals"] ?? [])")
+        // The resume, then, while its compile runs (10,000 rules: seconds), the same pause again.
+        answers = host.relayAnswerHistory[id]?.count ?? 0
+        try await set(["elsewhere.example"], "the resume")
+        let resumeAnswers = host.relayAnswerHistory[id]?.count ?? 0
+        try await set(["elsewhere.example", site], "the same pause again")
+        await ctx.sleep(1)
+        let early = (host.relayAnswerHistory[id]?.count ?? 0) == resumeAnswers
+        let openNow = await meets(open)
+        let freshNow = try await blocks()
+        ctx.log("REPAUSE|site \(site)|before \(before)|paused \(paused)|paused again during the resume's compile (\(early ? "compiling" : "landed")): open \(openNow), new \(freshNow)|copies \(host.copyLog.filter { $0.contains(id) }.suffix(6).map { $0.replacingOccurrences(of: id, with: "") })")
+        ctx.expectEqual(before, "blocked", "before the pause, its block rule reaches the site's WebKit page")
+        ctx.expectEqual(paused, "goes", "the pause, landed: the site's open page goes without its rules")
+        ctx.expect(early, "the same pause went again before the resume's compile landed (else the row checked nothing)")
+        ctx.expectEqual(openNow, "goes", "paused again during the resume's compile: the site's open page is paused at once")
+        ctx.expectEqual(freshNow, "goes", "paused again during the resume's compile: a new page on the site is paused at once")
+        _ = await WebKitExtensionMatrixE2ESuites.poll(300) { !host.compiling.contains(id) && (host.relayAnswerHistory[id]?.count ?? 0) >= resumeAnswers + 2 }
+        await ctx.sleep(2)
+        let settled = "open \(await meets(open)); new \(try await blocks())"
+        ctx.log("REPAUSE|after WebKit's compiles landed: \(settled)")
+        ctx.expectEqual(settled, "open goes; new goes", "once WebKit's compiles land, the site stays paused")
+      }
+
       s.test("an extension without rulesets (content scripts only) doesn't count as compiling: no load-compile wait, no file watch, and new WebKit pages get no copies of it (others the profile has loaded are logged)",
              timeout: 300, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
@@ -1390,6 +1502,26 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         let given = set.give(to: controller)
         ctx.log("COPY-FALLBACK|refresh from a cut-short file: \(refreshed), copies \(set.copies.count), given to a page \(given)")
         ctx.expect(!refreshed && set.copies.isEmpty && given.isEmpty, "no copy from a file that doesn't open, nothing given")
+        // A copy and a list kept from before a pause are off disk once their extension goes (uninstalled or turned off:
+        // unloaded), and every one once its profile's extension data goes.
+        let kept = WebKitRuleListCopies(folder: copies)
+        let keptBase = try ctx.unwrap(URL(string: "chrome-extension://dew-kept/"), "a base")
+        let copyFile = copies.appending(path: "ContentRuleList-dew-kept"), beforeFile = copies.appending(path: "before-pause/ContentRuleList-dew-kept")
+        _ = await kept.refresh("dew-kept", from: good, baseURL: keptBase)
+        await kept.keepBeforePause("dew-kept", from: good, baseURL: keptBase)
+        kept.dropBeforePause("dew-kept")
+        ctx.expect(!fm.fileExists(atPath: beforeFile.path) && fm.fileExists(atPath: copyFile.path),
+                   "no pause in force any more: the list from before it is off disk, the copy stays", "")
+        for round in ["unloaded", "profile removed"] {
+          _ = await kept.refresh("dew-kept", from: good, baseURL: keptBase)
+          await kept.keepBeforePause("dew-kept", from: good, baseURL: keptBase)
+          ctx.expect(kept.hasBeforePause("dew-kept") && fm.fileExists(atPath: copyFile.path) && fm.fileExists(atPath: beforeFile.path),
+                     "\(round): the copy and the list from before a pause are kept on disk", "")
+          if round == "unloaded" { kept.forget("dew-kept") } else { kept.removeAll() }
+          ctx.expect(!kept.hasBeforePause("dew-kept") && !fm.fileExists(atPath: copyFile.path) && !fm.fileExists(atPath: beforeFile.path),
+                     "\(round): both are off disk", "")
+        }
+        ctx.expect(!fm.fileExists(atPath: copies.path), "profile removed: the copies' folder is gone", "")
       }
 
       s.test("a rule that swaps a page's script for the extension's own stand-in (as uBlock Origin Lite's do) works on a WebKit page as on a Chromium page, a dynamic-URL stand-in too",
