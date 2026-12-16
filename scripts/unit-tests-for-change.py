@@ -179,6 +179,8 @@ READERS = [
     ("Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv", None, ["EmojiSearchTests"]),
     ("docs/analytics.md", None, ["AnalyticsClientTests"]),
     ("scripts/mock-dew/sync.mjs", None, ["LiveSyncEncryptedHistoryTests"]),
+    # The error card's raccoon must be the game's own: the test runs the game's sprite code.
+    ("Sources/DewApp/Resources/FindTheRaccoon.html", None, ["ErrorPageContentTests"]),
 ]
 
 # Fixtures unit tests read are test support: a change to one runs everything. That is every file in a test
@@ -203,7 +205,7 @@ def reads_repo(text):
 # repository-level doc (a top-level *.md, such as the instructions for coding agents) needs no entry: any .md no reader
 # reads runs nothing (decide()).
 NOTHING_COMPILES = (
-    "docs/", "artifacts/", "Tests/E2E/", "Tests/Fixtures/", "scripts/",
+    "docs/", "artifacts/", "Tests/E2E/", "Tests/Fixtures/", "Tests/FindTheRaccoon/", "scripts/",
     "Sources/DewApp/", "Sources/DewCLI/", "Sources/Helper/", ".github/",
 )
 NOTHING_COMPILES_FILES = ("README.md", "CONTRIBUTING.md", "LICENSE", "NOTICE", ".gitignore")
