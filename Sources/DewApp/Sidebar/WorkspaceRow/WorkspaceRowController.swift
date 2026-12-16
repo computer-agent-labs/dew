@@ -1406,11 +1406,12 @@ final class WorkspaceRowController {
   /// While the row is out, the pointer is read every 100 ms as well as from its moves: over a page the moves can go to
   /// the page's own views and windows, and a row opened by a hover would stay out after the mouse moved away.
   @ObservationIgnored private var pointerPoll: Timer?
+  static let pointerPollInterval: TimeInterval = 0.1
 
   private func updatePointerPoll() {
     let want = handlesWorkspaceTiles && state.isVisible
     if want, pointerPoll == nil {
-      let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+      let timer = Timer(timeInterval: Self.pointerPollInterval, repeats: true) { [weak self] _ in
         MainActor.assumeIsolated {
           guard let self else { return }
           guard !self.app.sidebar.isDragging, self.view?.window?.isKeyWindow == true else {
