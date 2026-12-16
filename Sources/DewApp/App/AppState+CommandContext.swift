@@ -665,10 +665,20 @@ extension AppState: CommandContext {
     return true
   }
 
-  /// "🦝 Play Find the Raccoon" (the "No internet!" card, in either pane, or the game page's offer in the side pane): the
-  /// game's page (`DewPage.findTheRaccoon`) in Main, with the keyboard. The one this workspace has, brought to Main if it
-  /// sits in the split screen, else a new one. The page the button was on stays where it is.
+  /// "🦝 Play Find the Raccoon" (the "No internet!" card, in either pane or a mini-window, or the game page's offer in the
+  /// side pane): the game's page (`DewPage.findTheRaccoon`) in Main, with the keyboard. The one this workspace has,
+  /// brought to Main if it sits in the split screen, else a new one. The page the button was on stays where it is, except
+  /// in a mini-window: that page goes back to the main window first (`returnFromMiniWindow`, as its way back does) and
+  /// the game opens over it there, so the game ending (`raccoonGameIsOver`) lands on it in Main as anywhere else. The
+  /// window it goes back to is the one showing its workspace, or for a favorite (in no workspace) the active one, as
+  /// `returnFromMiniWindow` picks it.
   func playFindTheRaccoon(offeredBy origin: BrowserTab? = nil) {
+    if let origin, origin.liveState.miniWindowID != nil {
+      effects.returnFromMiniWindow(origin)
+      guard origin.liveState.miniWindowID == nil else { return }
+      let target = origin.workspace.flatMap(services.windows.window(showing:)) ?? activeApp
+      return target.playFindTheRaccoon(offeredBy: origin)
+    }
     guard let ws = currentWorkspace else { return }
     var game = ws.tabs.first(where: { $0.dewPage == .findTheRaccoon })
     if let open = game {

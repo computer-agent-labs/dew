@@ -187,12 +187,10 @@ final class ErrorPageContentTests: XCTestCase {
   // MARK: Find the Raccoon (the game on the no-internet card)
 
   func testTheGameIsOfferedOnlyWithNoInternetAndInACardItFits() {
-    XCTAssertTrue(RaccoonGame.offered(code: -106, inMiniWindow: false))
-    // A mini-window's no-internet card has no game: it opens in the main window and would take the mini-window's page
-    // back there when it's over.
-    XCTAssertFalse(RaccoonGame.offered(code: -106, inMiniWindow: true), "a mini-window's no-internet card: no game")
+    // Wherever the no-internet card shows, a mini-window's included: its page goes back to the main window for the game.
+    XCTAssertTrue(RaccoonGame.offered(code: -106))
     for code in [-105, -102, -101, -21, -7, -118, -137, -22, -200, -1234] {
-      XCTAssertFalse(RaccoonGame.offered(code: code, inMiniWindow: false), "\(code)")
+      XCTAssertFalse(RaccoonGame.offered(code: code), "\(code)")
     }
     // A split or side pane at the smallest window (280 pt) still offers it.
     XCTAssertTrue(RaccoonGame.fits(CGSize(width: 280, height: 400)))

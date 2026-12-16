@@ -449,7 +449,7 @@ final class ErrorPage: NSView {
     // The card is the area under the band: its size decides the game's offer.
     let card = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
     cardArea.frame = card
-    let offersGame = popup == nil && RaccoonGame.offered(code: error.code, inMiniWindow: tab.liveState.miniWindowID != nil)
+    let offersGame = popup == nil && RaccoonGame.offered(code: error.code)
       && RaccoonGame.fits(card.size)
     // A Peek's or pop-up's warning is always compact.
     let compact = popup != nil || offersGame && (card.height < 420 || card.width < 360)

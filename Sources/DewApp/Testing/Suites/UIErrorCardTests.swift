@@ -743,15 +743,21 @@ extension UISuites {
       smaller.orderOut(nil)
     }
 
-    s.test("error card: a mini-window with no internet shows Dew's card without the game",
-           timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+    s.test("error card: a mini-window with no internet offers Find the Raccoon; Play brings its page back to the main window and opens the game over it there; when that page loads again, the game closes and the page shows in Main; a favorite's mini-window too",
+           timeout: 420, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+      let origin = try ctx.unwrap(f.comebackOrigin, "comeback origin")
+      await f.setComeback(up: false)
+      ctx.onCleanup { await f.setComeback(up: false); RaccoonE2E.closeModal(app) }
       let tree = try await ctx.workspace(d, "Raccoon mini", tree: [("page", [])], urls: [try ctx.fixture("/nav/a.html")])
       let id = tree["page"]
       try await ctx.clickRow(d, w, id)
       _ = try await ctx.readyBrowser(d, w, id)
       let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
+      let workspace = try ctx.unwrap(tab.workspace, "the page's workspace")
+      ctx.onCleanup { await RaccoonE2E.closeGamePages(d, workspace) }
       await d.e2eOpenMiniWindow(tabID: id)
       try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: id) != nil }
       let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "mini-window")
@@ -760,11 +766,96 @@ extension UISuites {
         tab.liveState.loadState = .loaded(nil)
         if tab.liveState.miniWindowID != nil { app.effects.returnFromMiniWindow(tab) }
       }
-      tab.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil))
+      mini.makeKeyAndOrderFront(nil)
+      // A real failed load (the engine's error, so the card's retries run), shown as no internet (a test machine can't
+      // take its own network away). The engine's report of a failed retry can land just after: −106 goes back until the
+      // card offers the game.
+      app.runtime.navigate(tab, to: origin.appending(path: "nav/b.html"))
+      try await ctx.waitUntil("the load failed (server down)", timeout: 15) { tab.liveState.loadState.error?.code == -102 }
+      let failed = try ctx.unwrap(tab.liveState.loadState.error?.failedURL, "the failed address")
+      for _ in 0..<5 {
+        tab.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: failed))
+        var offered = false
+        for _ in 0..<20 {
+          if tab.liveState.loadState.error?.code != -106 { break }
+          if E2EViewFrames.frame(RaccoonE2E.play, in: mini) != nil { offered = true; break }
+          await ctx.sleep(0.1)
+        }
+        if offered, tab.liveState.loadState.error?.code == -106 { break }
+        await ctx.sleep(0.3)
+      }
+      let card = try ctx.unwrap(E2EViewFrames.frame("content.errorPage", in: mini), "Dew's card in the mini-window")
+      let play = try ctx.unwrap(E2EViewFrames.frame(RaccoonE2E.play, in: mini), "Play on the mini-window's card")
+      ctx.expect(card.contains(play), "Play fits in the mini-window's card (\(card.size))")
+      await ctx.sleep(0.8)  // the card springs in
+      ctx.capture(mini, "mini-window-raccoon-card")
+
+      // Play, by mouse: the mini-window closes, its page is Main's again, and the game opens over it there.
+      let web = try await RaccoonE2E.open(ctx, mini)
+      let gamePage = try ctx.unwrap(RaccoonE2E.gamePage(workspace), "the game's page")
+      try await ctx.waitUntil("the page is back in the main window, the game over it in Main", timeout: 5) {
+        tab.liveState.miniWindowID == nil && d.e2eMiniWindow(tabID: id) == nil && workspace.primaryTab === gamePage
+          && gamePage.liveState.raccoonOfferedBy == tab.id && web.window === w
+      }
       await ctx.sleep(1)
-      ctx.expect(E2EViewFrames.frame("content.errorPage", in: mini) != nil, "Dew's card in the mini-window")
-      ctx.expect(E2EViewFrames.frame(RaccoonE2E.play, in: mini) == nil, "no game in the mini-window")
-      ctx.expect(RaccoonGameWebView.live == nil, "no game anywhere")
+      ctx.capture(w, "mini-window-raccoon-played-in-main")
+
+      // The internet is back: the page retries behind the game (1 s, 5 s, 30 s and 60 s apart), loads, and the game
+      // closes on it, in Main.
+      let up = await f.setComeback(up: true)
+      ctx.expect(up, "the server is back")
+      try await ctx.waitUntil("the page loaded again, the game closed and the page shows in Main", timeout: 150) {
+        tab.liveState.loadState == .loaded(nil) && tab.title == "Nav B" && RaccoonE2E.gamePage(workspace) == nil
+          && workspace.primaryTab === tab && RaccoonGameWebView.live == nil && tab.liveState.miniWindowID == nil
+      }
+      try await ctx.waitUntil("its page is in the main window", timeout: 3) { app.runtime.browser(for: tab)?.view.window === w }
+
+      // A favorite (in no workspace) in a mini-window: Play brings it back to the window in front, the game opens over it
+      // there, and the game ending lands on the favorite.
+      await f.setComeback(up: false)
+      let favorites = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { UISuites.removeFavorites(app, except: favorites) }
+      let fav = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true), "a page to pin")
+      try await ctx.waitUntil("the page to pin loaded", timeout: 15) {
+        app.runtime.browser(for: fav).map { !$0.state.isLoading && $0.state.url != nil } ?? false
+      }
+      try ctx.require(app.actions.makeFavorite(fav), "made a favorite")
+      ctx.expect(fav.workspace == nil, "a favorite is in no workspace")
+      app.effects.openMiniWindows(for: [fav])
+      try await ctx.waitUntil("the favorite's mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: fav.id.uuidString) != nil }
+      let favMini = try ctx.unwrap(d.e2eMiniWindow(tabID: fav.id.uuidString), "the favorite's mini-window")
+      ctx.env.registerOwnWindow(favMini)
+      ctx.onCleanup {
+        fav.liveState.loadState = .loaded(nil)
+        if fav.liveState.miniWindowID != nil { app.effects.returnFromMiniWindow(fav) }
+      }
+      favMini.makeKeyAndOrderFront(nil)
+      app.runtime.navigate(fav, to: origin.appending(path: "nav/b.html"))
+      try await ctx.waitUntil("the favorite's load failed (server down)", timeout: 15) { fav.liveState.loadState.error?.code == -102 }
+      let favFailed = try ctx.unwrap(fav.liveState.loadState.error?.failedURL, "the favorite's failed address")
+      for _ in 0..<5 {
+        fav.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: favFailed))
+        var offered = false
+        for _ in 0..<20 {
+          if fav.liveState.loadState.error?.code != -106 { break }
+          if E2EViewFrames.frame(RaccoonE2E.play, in: favMini) != nil { offered = true; break }
+          await ctx.sleep(0.1)
+        }
+        if offered, fav.liveState.loadState.error?.code == -106 { break }
+        await ctx.sleep(0.3)
+      }
+      let favWeb = try await RaccoonE2E.open(ctx, favMini)
+      try await ctx.waitUntil("the favorite is back in the main window, the game over it in Main", timeout: 5) {
+        guard let game = app.currentWorkspace?.primaryTab else { return false }
+        return fav.liveState.miniWindowID == nil && d.e2eMiniWindow(tabID: fav.id.uuidString) == nil
+          && game.dewPage == .findTheRaccoon && game.liveState.raccoonOfferedBy == fav.id && favWeb.window === w
+      }
+      let favUp = await f.setComeback(up: true)
+      ctx.expect(favUp, "the server is back")
+      try await ctx.waitUntil("the favorite loaded again, the game closed and the favorite shows in Main", timeout: 150) {
+        fav.liveState.loadState == .loaded(nil) && fav.title == "Nav B" && RaccoonGameWebView.live == nil
+          && app.library.activeFavorite === fav && fav.liveState.miniWindowID == nil
+      }
     }
   }
 }
