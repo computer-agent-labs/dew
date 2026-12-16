@@ -1,0 +1,15 @@
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index a20b962..9868238 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -2466,7 +2466,9 @@ void VideoOverlayWindowViews::OnInitialTitleTimerFired() {
+   if (user_interacted_before_timer_fired_) {
+     meets_user_interaction_ = true;
+   }
+-  UpdateControlsVisibility(false);
++  // Dew: the title's first seconds are up, but controls showing under the pointer stay until it leaves or rests
++  // (hide_controls_timer_). Hidden here, a press on a button hit-tests as the window's caption and drags it instead.
++  UpdateControlsVisibility(AreControlsVisible());
+ }
+ 
+ bool VideoOverlayWindowViews::AreTitleAndScrimVisible() const {

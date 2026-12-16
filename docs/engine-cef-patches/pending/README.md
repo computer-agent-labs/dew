@@ -20,7 +20,15 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
+Waiting now:
+
+- `0100-pip-controls-stay-under-pointer.patch`: the floating video window's controls stay up under the pointer when the
+  title's first 5 seconds end. Upstream hides them then (`OnInitialTitleTimerFired`) until a press on that window has
+  counted as interaction, so on a page's first float a pointer resting on back to tab, close or minimize across that
+  moment pressed the window's caption and dragged the float instead. One line in `video_overlay_window_views.cc`, no
+  export: on the release engine the old behaviour stays.
+
+`0026-COVERAGE.md` stays here, which code links to.
 
 On 2026-12-14: 0089 (an extension can't move a Dew page's tab out of its window or put a tab into it: `tabs.move`,
 `windows.create({tabId})`, `tabs.group`, `tabGroups.move`) moved to the top level, with the official 158 engine that

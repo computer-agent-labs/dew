@@ -1595,6 +1595,77 @@ extension UISuites {
       }
     }
 
+    // Back to tab pressed from another app, on 15 floats of one page in a row (another app's window over the video). With
+    // Chromium patch 0100, the first float is pressed at a set time: the pointer comes onto the button about 4 s after it
+    // shows and presses about 1.5 s later without moving, across the 5 s a page's first float keeps its title up. Its
+    // controls must stay up under the pointer then, or the press drags the float instead. Without the patch, the first is
+    // pressed as the others are. The others come from the main display's menu bar (across displays when the float is on
+    // another one) or from just off the float.
+    s.test("auto picture in picture: back to tab pressed from another app works on every float, the first one too",
+           timeout: 600, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      let pips = AutoPictureInPictureScene(ctx, p.app)
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      @MainActor func paused() async -> Bool { (try? await ctx.js(p.browser, "document.getElementById('a').paused")) == .bool(true) }
+      try await p.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      let timedFirst = ctx.hasChromiumPatch("pip-controls-stay-under-pointer")
+      if !timedFirst { ctx.log("this engine has no Chromium patch 0100: press 1 isn't held across the float's first 5 s") }
+      var times: [Int] = [], failed: [Int] = []
+      for i in 1...15 {
+        NSApp.activate(ignoringOtherApps: true); p.w.makeKeyAndOrderFront(nil)
+        _ = await ctx.poll(timeout: 5, interval: 0.1) { NSApp.isActive && p.w.isKeyWindow }
+        if p.d.e2eActiveTabID() == p.other { try? await p.back(); await ctx.sleep(0.6) }
+        if await paused() { try? await p.play() }
+        await ctx.sleep(0.5)
+        let video = try await pips.videoOnScreen(p.browser, id: "a")
+        let cover = try await CoverWindow(ctx, video.insetBy(dx: -20, dy: -20))
+        let floated = await ctx.poll(timeout: 8, interval: 0.05) { p.tab.liveState.isInPictureInPicture && !pips.windows().isEmpty }
+        let shown = Date()
+        guard floated, let w = pips.windows().first else { ctx.expect(false, "press \(i): it floats"); cover.close(); continue }
+        let f = w.frame
+        let at = NSPoint(x: f.maxX - 40, y: f.maxY - 17)
+        @MainActor func since() -> Double { Date().timeIntervalSince(shown) }
+        if i == 1 && timedFirst {
+          // From just above the button: a short move, so the pointer is on it well before the 5 s, however wide the float.
+          FloatMouse.post(.mouseMoved, NSPoint(x: at.x, y: at.y + 40))
+          await ctx.sleep(max(0, 3.6 - since()))
+          let moving = since()
+          await FloatMouse.move(to: at)
+          let still = since()
+          await ctx.sleep(max(0, 5.5 - since()))
+          let pressing = since()
+          ctx.log(String(format: "press 1: onto the button from %.2f s to %.2f s after the float showed, pressed at %.2f s", moving, still, pressing))
+          ctx.expect(still < 4.85 && pressing > 5.2, "press 1 comes onto the button before the float's 5 s and presses after them, without moving",
+                     String(format: "on it %.2f s, pressed %.2f s", still, pressing))
+        } else {
+          await ctx.sleep(0.8)
+          let main = NSScreen.screens.first?.frame ?? .zero
+          FloatMouse.post(.mouseMoved, i % 2 == 1 ? NSPoint(x: main.midX, y: main.maxY - 12) : NSPoint(x: f.minX - 80, y: f.maxY + 40))
+          await ctx.sleep(0.4)
+          await FloatMouse.move(to: at)
+          await ctx.sleep(0.6)
+        }
+        FloatMouse.post(.leftMouseDown, at); try? await Task.sleep(nanoseconds: 80_000_000); FloatMouse.post(.leftMouseUp, at)
+        let start = Date()
+        let ok = await ctx.poll(timeout: 6, interval: 0.02) {
+          NSWorkspace.shared.frontmostApplication == .current && p.d.e2eActiveTabID() == p.id && !p.tab.liveState.isInPictureInPicture
+        }
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        ctx.log("press \(i): \(ok ? "back in \(ms) ms" : "MISSED") | float at \(NSStringFromRect(f)) | still floating \(p.tab.liveState.isInPictureInPicture)")
+        if ok { times.append(ms) } else {
+          failed.append(i)
+          if let w2 = pips.windows().first { _ = ctx.capture(w2, "press-\(i)-missed") }
+        }
+        cover.close()
+        if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() }
+        await ctx.sleep(0.8)
+      }
+      let sorted = times.sorted()
+      ctx.log("back to tab: \(times.count) back, missed \(failed); ms median \(sorted.isEmpty ? 0 : sorted[sorted.count / 2]) max \(sorted.last ?? 0)")
+      ctx.expect(failed.isEmpty, "back to tab brings Dew forward with the page every time", "missed presses \(failed)")
+    }
+
     s.test("auto picture in picture: Settings › Pages & Links has its switch, on by default", requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
