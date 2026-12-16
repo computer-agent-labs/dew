@@ -877,8 +877,9 @@ extension SelfTestRunner {
         let ok = held && item.danger == .none && (keep ? item.state == .completed && saved : item.state == .cancelled && !saved)
         outcomes.append("\(keep ? "keep" : "delete") \(ok ? "ok" : "FAIL") held=\(held) state=\(item.state) danger=\(item.danger) saved=\(saved)")
       }
-      // The page closes while the download is still receiving data: Chrome cancels it then (it couldn't have been
-      // flagged yet), and the engine reports that end itself since CEF stops reporting with the page gone.
+      // The page closes while the download is still receiving data: as in Chrome, the download goes on and is saved
+      // whole (it couldn't have been flagged yet), and the engine reports its completion itself, once, since CEF stops
+      // reporting with the page gone.
       do {
         let tab = await openTab(fixture("downloads.html"), select: false)
         let known = Set(harness.downloads.keys)
@@ -892,13 +893,15 @@ extension SelfTestRunner {
           started = self.harness.downloads.first { !known.contains($0.key) }?.value
           return started != nil
         }
+        // The fixture holds the second half of the body for 1.5 s: the page must close before it arrives.
+        let midway = started.map { $0.state == .inProgress && $0.receivedBytes < 5000 } ?? false
         tab.handle.close(force: true)
         if let item = started {
           _ = await waitUntil(8) { item.state != .inProgress && item.state != .paused }
-          let reported = harness.downloadEvents.contains { $0.hasSuffix(" dew-held.bin") && !$0.hasPrefix("start ") }
-          let left = item.destination.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
-          let ok = item.state != .inProgress && item.state != .paused && item.danger == .none && reported && !left
-          outcomes.append("page closed mid-download \(ok ? "ok" : "FAIL") state=\(item.state) reported=\(reported) left=\(left)")
+          let completions = harness.downloadEvents.filter { $0 == "complete dew-held.bin" }.count
+          let size = item.destination.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int }
+          let ok = midway && item.state == .completed && item.danger == .none && completions == 1 && size == 5000
+          outcomes.append("page closed mid-download \(ok ? "ok" : "FAIL") midway=\(midway) state=\(item.state) completions=\(completions) size=\(size.map(String.init) ?? "none")")
         } else {
           outcomes.append("page closed mid-download FAIL: no download")
         }
