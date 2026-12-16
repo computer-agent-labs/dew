@@ -332,7 +332,7 @@ final class WebKitRuleGuardTests: XCTestCase {
     // One WebKit's check refused is left as it was.
     let again = try XCTUnwrap(WebKitRuleGuard.guarded(Data(file.utf8), unsupported: [lowered]))
     XCTAssertEqual(again.lowered, 0)
-    // A file whose only regex needs nothing is left as it is.
-    XCTAssertNil(WebKitRuleGuard.guarded(Data(#"[{"id":1,"action":{"type":"block"},"condition":{"regexFilter":"^https://a\\.example/"}}]"#.utf8)))
+    // A file whose only regex needs nothing is left as it is: `(?:…)` alone too, as WebKit takes it.
+    XCTAssertNil(WebKitRuleGuard.guarded(Data(#"[{"id":1,"action":{"type":"block"},"condition":{"regexFilter":"^https://(?:www\\.)?a\\.example/"}}]"#.utf8)))
   }
 }
