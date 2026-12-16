@@ -482,7 +482,7 @@ extension UISuites {
                       "chrome://downloads", "chrome://password-manager", "chrome://gpu", "chrome://net-internals", "chrome://terms",
                       "chrome://new-tab-page", "chrome://newtab", "chrome://webui-gallery", "chrome://critical-actions-internals",
                       "chrome://credits", "chrome://license", "chrome://dew-e2e-no-such-page", "chrome:settings", "about:version",
-                      "about:credits"] {
+                      "about:credits", "about:newtab"] {
         let url = try typed(address)
         app.runtime.navigate(tab, to: url)
         let host = address.hasPrefix("about:") ? String(address.dropFirst(6)) : (address.hasPrefix("chrome:settings") ? "settings" : URL(string: address)?.host ?? "")
@@ -529,6 +529,20 @@ extension UISuites {
           try await fails("Forward to chrome://kill", url)
         }
       }
+      // Left on the card for a typed New Tab page, freed while hidden and shown again: Dew loads the entry the page is on
+      // again, which still fails as a refused page rather than opening a blank one.
+      let newTab = try typed("chrome://newtab")
+      app.runtime.navigate(tab, to: newTab)
+      try await fails("typed chrome://newtab, before it's freed", newTab, host: "new-tab-page")
+      b.setVisible(false)
+      try ctx.require(b.discard(), "the page on the card is freed while hidden")
+      b.setVisible(true)
+      try await ctx.waitUntil("shown again: it loads again", timeout: 8) { !b.state.isDiscarded }
+      try await fails("typed chrome://newtab, shown again after it was freed", newTab, host: "new-tab-page")
+      await ctx.sleep(0.5)
+      ctx.expect(b.state.url?.absoluteString != "about:blank" && b.state.lastError?.code == code,
+                 "shown again after it was freed: still the card, not a blank page", "\(b.state.url?.absoluteString ?? "nil")")
+
       let after = try ctx.fixture("/tab", ["n": "after"])
       app.runtime.navigate(tab, to: after)
       try await ctx.waitUntil("a web page again", timeout: 8) { b.state.url == after && b.state.lastError == nil && !b.state.isLoading }
@@ -611,6 +625,42 @@ extension UISuites {
       await ctx.sleep(0.5)
       ctx.expect(blank.browser.state.url?.absoluteString == "about:blank" && blank.browser.state.lastError == nil,
                  "tabs.update '\(devtools)': the tab stays blank", "\(blank.browser.state.url?.absoluteString ?? "nil")")
+
+      // Chrome's New Tab page in place of an extension's tab on a website (tabs.update): Dew's blank page, as
+      // tabs.create({}), never a refused Chromium page. Typed, chrome://newtab still fails (above).
+      let site = try ctx.fixture("/tab", ["n": "extension-site"])
+      let onSite = try await create(site.absoluteString)
+      let onSiteID = try ctx.unwrap(onSite.answer["tabId"].int, "tabs.create '\(site)': a tab (\(onSite.answer))")
+      try await ctx.waitUntil("tabs.create '\(site)': the website", timeout: 10) { onSite.browser.state.url == site && !onSite.browser.state.isLoading }
+      _ = try await ctx.js(b, "document.documentElement.removeAttribute('data-dewprobe-updatetab'), " +
+                              "(window.postMessage({type: 'dewprobe-request', what: 'update-tab', tabId: \(onSiteID), url: 'chrome://newtab'}, '*'), true)")
+      let toNewTab = JSONValue.parse(try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe-updatetab')", timeout: 10).string ?? "")
+      ctx.expect(toNewTab["error"].string == nil, "tabs.update 'chrome://newtab': no error", "\(toNewTab)")
+      try await ctx.waitUntil("tabs.update 'chrome://newtab': about:blank, not a refused page", timeout: 10) {
+        onSite.browser.state.url?.absoluteString == "about:blank" && onSite.browser.state.lastError == nil && !onSite.browser.state.isLoading
+      }
+      ctx.expect(onSite.tab.liveState.loadState.error == nil, "tabs.update 'chrome://newtab': no card")
+
+      // An extension reloading with one of its own pages open (runtime.reload; a password manager does after a permission
+      // grant): Chrome sends that page's tab to the New Tab page, which opens Dew's blank page too.
+      let reloading = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-reload-\(UUID().uuidString)")
+      try FileManager.default.createDirectory(at: reloading, withIntermediateDirectories: true)
+      try #"{"manifest_version": 3, "name": "Dew E2E Reload", "version": "1.0"}"#
+        .write(to: reloading.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+      try "<!doctype html><title>Reload</title>".write(to: reloading.appendingPathComponent("page.html"), atomically: true, encoding: .utf8)
+      let reloadingID = try await ctx.engine.extensions.loadUnpacked(at: reloading)
+      ctx.onCleanup {
+        _ = try? await ctx.engine.extensions.uninstall(reloadingID)
+        try? FileManager.default.removeItem(at: reloading)
+      }
+      let own = try ctx.unwrap(URL(string: "chrome-extension://\(reloadingID)/page.html"), "the extension's own page")
+      app.runtime.navigate(onSite.tab, to: own)
+      try await ctx.waitUntil("the extension's own page", timeout: 10) { onSite.browser.state.url == own && !onSite.browser.state.isLoading }
+      _ = try? await ctx.js(onSite.browser, "(setTimeout(() => chrome.runtime.reload(), 0), true)")
+      try await ctx.waitUntil("runtime.reload: its page's tab is about:blank, not a refused page", timeout: 15) {
+        onSite.browser.state.url?.absoluteString == "about:blank" && onSite.browser.state.lastError == nil && !onSite.browser.state.isLoading
+      }
+      ctx.expect(onSite.tab.liveState.loadState.error == nil, "runtime.reload: no card")
     }
 
     // Chromium patch 0089: an extension can't pull a Dew page out of its window, or put a tab in with it. Without the
