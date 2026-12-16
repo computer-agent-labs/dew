@@ -23,12 +23,14 @@ import Observation
 /// 0094): the front goes back to it before the float closes, so no browser window comes forward over it. Either one, from
 /// anywhere, holds the page back from floating again on its own (`AutoPictureInPicture.closedByPerson`).
 ///
-/// Coverage is read 0.5 s after Dew goes to the back (once the other app's windows have come forward; at the switch
-/// itself they usually aren't yet), when a window's occlusion changes, the desktop does or another app comes forward,
-/// hides, shows or quits, and once a second while it could matter (`coverageCheckNeeded`: Dew in the background, a video
-/// that may float playing in sight in a window that can be seen, nothing floating, the screen on). That last read runs
+/// Coverage is read as Dew goes to the back and a few times over the half-second after (`switchReads`: the other app's
+/// windows come forward a moment after the switch), until its videos are out of sight; when a window's occlusion
+/// changes, the desktop does or another app comes forward, hides, shows or quits; and once a second while it could
+/// matter (`coverageCheckNeeded`: Dew in the background, a video that may float playing in sight in a window that can be
+/// seen, nothing floating, the screen on). That last read runs
 /// off the main thread (`AutoPictureInPictureCoverageWatch`) and wakes it only when the video's coverage changes: it
-/// finds another app's window moved over the video later on.
+/// finds another app's window moved over the video later on. A video found out of sight within `sightDelay` of the
+/// switch floats `sightDelay` after the switch itself (`AutoPictureInPicture.outOfSight`), whichever read found it.
 @MainActor
 final class AutoPictureInPictureController {
   private unowned let services: AppServices
@@ -69,7 +71,15 @@ final class AutoPictureInPictureController {
   private var readingWindows = false
   private var afterRead: [@MainActor () -> Void] = []
   private var wake: Task<Void, Never>?
+  /// The reads after the switch to another app (`switchReads`).
   private var settle: Task<Void, Never>?
+  /// When the person went to another app, while they're there (not back through a float's click either).
+  private var away: Date?
+  /// After the switch to another app, the waits before each read of the windows until the videos shown are out of sight:
+  /// at once, then about 0.1, 0.25 and 0.4 s after it, the last just inside `AutoPictureInPicture.sightDelay` (0.5 s), so a
+  /// window that comes forward late in it is still found within it (found after it, the float waits `sightDelay` from
+  /// then).
+  private static let switchReads: [Duration] = [.zero, .milliseconds(100), .milliseconds(150), .milliseconds(150)]
   /// The once-a-second coverage read, off the main thread (`updateCoverageCheck`).
   private lazy var coverageWatch = AutoPictureInPictureCoverageWatch { [weak self] in
     MainActor.assumeIsolated { self?.coverageMayHaveChanged() }
@@ -196,6 +206,7 @@ final class AutoPictureInPictureController {
     pageWatchSerial &+= 1
     settle?.cancel()
     settle = nil
+    away = nil
     activeThroughFloat = false
     frontOnly = nil
     outWake?.cancel()
@@ -230,23 +241,31 @@ final class AutoPictureInPictureController {
     }
   }
 
-  /// Another app came forward: a look now (a window no longer seen at all), and one with the windows on screen once that
-  /// app's are up.
+  /// Another app came forward: a look now (a window no longer seen at all), and with the windows on screen as that app's
+  /// come up (`switchReads`), until no video that could float is in sight.
   private func wentToTheBack() {
     if let pending = closeInBack {
       closeInBack = nil
       pending.close()
     }
+    away = Date()
     activeThroughFloat = false
     frontOnly = nil
     videoPlaces = [:]
     refresh()
     settle?.cancel()
     settle = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(0.5))
-      guard !Task.isCancelled, let self, self.coverageReadsOn else { return }
-      self.readWindows { [weak self] in self?.refresh() }
+      for wait in Self.switchReads {
+        if wait > .zero { try? await Task.sleep(for: wait) }
+        guard !Task.isCancelled, let self, self.coverageReadsOn, self.playingInSight else { return }
+        self.readWindows { [weak self] in self?.refresh() }
+      }
     }
+  }
+
+  /// A page shown and in sight at the last look plays: other apps' windows may still come over it.
+  private var playingInSight: Bool {
+    seenNow.contains { services.runtime.anyTab(withID: $0)?.liveState.mediaSession?.isPlaying == true }
   }
 
   /// Windows are read (for partial cover), and the player card told about floats out of sight, only with the setting on
@@ -412,6 +431,7 @@ final class AutoPictureInPictureController {
   /// The person is back in Dew: with every window (`front` nil), or with the one window that came forward.
   private func cameBack(front: Int?) {
     activeThroughFloat = false
+    away = nil
     settle?.cancel()
     settle = nil
     windowList = nil
@@ -512,7 +532,7 @@ final class AutoPictureInPictureController {
     shownIn = places
     seenNow = seen
     for id in seen { leftFrom[id] = nil }
-    carryOut(rule.update(seen: seen, back: back, left: left, at: now))
+    carryOut(rule.update(seen: seen, back: back, left: left, at: now, away: active ? nil : away))
     updateOutOfSight(at: now)
     // Back with the last of those floats (or it closed): Dew in front is in sight again, and nothing is read for it.
     if let front = frontOnly, !floatElsewhere(than: front) {
@@ -531,7 +551,8 @@ final class AutoPictureInPictureController {
     outWake?.cancel()
     outWake = nil
     let coming = rule.floatsComing(anyPictureInPicture: !services.runtime.pictureInPictureTabIDs.isEmpty) { [self] in page($0) }
-    outSince = coverageReadsOn ? outNow.intersection(coming).reduce(into: [:]) { $0[$1] = outSince[$1] ?? now } : [:]
+    let gone = AutoPictureInPicture.outOfSight(at: now, away: personInDew ? nil : away)
+    outSince = coverageReadsOn ? outNow.intersection(coming).reduce(into: [:]) { $0[$1] = outSince[$1] ?? gone } : [:]
     var due: Set<UUID> = coverageReadsOn ? Set(rule.opened.filter { $0.value == .sight }.keys) : []
     var waiting: Set<UUID> = [], next: Date?
     for (id, since) in outSince {

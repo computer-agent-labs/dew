@@ -821,7 +821,7 @@ extension UISuites {
     }
 
     // Out of sight: another app's window over the video or over the whole window, then back to Dew.
-    s.test("auto picture in picture: another app's window over the video (at once or moved there later) or the whole window floats it after a second and coming back to Dew closes it; a window over a corner, a glance away or Mission Control floats nothing",
+    s.test("auto picture in picture: another app's window over the video (at once or moved there later) or the whole window floats it after half a second and coming back to Dew closes it; a window over a corner, a glance away or Mission Control floats nothing",
            timeout: 150, requires: web.union([.foreground])) { ctx in
       let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
       let pips = AutoPictureInPictureScene(ctx, p.app)
@@ -838,8 +838,12 @@ extension UISuites {
       // Another app's window over the video for a moment, then moved off (that app still in front): a look at the float's
       // due time finds the video in sight again, nothing floats.
       var cover = try await CoverWindow(ctx, video.insetBy(dx: -20, dy: -20))
-      // Off about 0.6 s after Dew went to the back: past the look 0.5 s after that, before the float's due time (1 s).
-      await ctx.sleep(0.4)
+      // Off as soon as it's found over the video, before the float's due time (half a second after the switch).
+      let controller = try ctx.unwrap(p.app.services.autoPictureInPicture, "the Automatic Picture in Picture controller")
+      let found = await ctx.poll(timeout: 0.35, interval: 0.02) {
+        controller.outOfSight.waiting.contains(p.tab.id) || controller.outOfSight.ids.contains(p.tab.id)
+      }
+      try ctx.require(found, "the window over the video is found before it moves off")
       cover.move(to: NSPoint(x: p.w.frame.maxX + 40, y: video.minY))
       await pips.expectNone(p.tab, "a window that passed over the video floats nothing", wait: 2.5)
       cover.close()

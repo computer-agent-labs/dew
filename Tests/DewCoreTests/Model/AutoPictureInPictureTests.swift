@@ -142,7 +142,7 @@ final class AutoPictureInPictureTests: XCTestCase {
     return auto
   }
 
-  func testAVideoOutOfSightFloatsAfterASecondAndOnlyComingBackToDewClosesIt() {
+  func testAVideoOutOfSightFloatsAfterHalfASecondAndOnlyComingBackToDewClosesIt() {
     let id = UUID()
     var auto = shown(id)
     // Another app in front, covering the video.
@@ -154,7 +154,7 @@ final class AutoPictureInPictureTests: XCTestCase {
     var muted = video(id)
     muted.isMuted = true
     XCTAssertEqual(auto.floatsComing(anyPictureInPicture: false) { _ in muted }, [], "a muted page floats nothing")
-    XCTAssertEqual(auto.takeDue(at: at(0.5), enabled: true, anyPictureInPicture: false) { _ in self.video(id) }, [])
+    XCTAssertEqual(auto.takeDue(at: at(0.3), enabled: true, anyPictureInPicture: false) { _ in self.video(id) }, [])
     XCTAssertEqual(auto.takeDue(at: at(AutoPictureInPicture.sightDelay), enabled: true, anyPictureInPicture: false) { _ in self.video(id) },
                    [.enter(id)])
     XCTAssertEqual(auto.floatsComing(anyPictureInPicture: true) { _ in self.video(id) }, [id], "asked: its own float opening")
@@ -170,9 +170,32 @@ final class AutoPictureInPictureTests: XCTestCase {
     let id = UUID()
     var auto = shown(id)
     _ = auto.update(seen: [], back: [], left: [id: .sight], at: t0)
-    XCTAssertEqual(auto.update(seen: [id], back: [id], left: [:], at: at(0.6)), [], "⌘-Tab and straight back")
+    XCTAssertEqual(auto.update(seen: [id], back: [id], left: [:], at: at(0.3)), [], "⌘-Tab and straight back")
     XCTAssertNil(auto.nextDue)
     XCTAssertEqual(auto.floatsComing(anyPictureInPicture: false) { _ in self.video(id) }, [], "in sight again: no float coming")
+    // The same counted from the switch: its windows found over the video a moment after it, and back before the
+    // half-second.
+    var switched = shown(id)
+    _ = switched.update(seen: [], back: [], left: [id: .sight], at: at(0.2), away: t0)
+    XCTAssertEqual(switched.update(seen: [id], back: [id], left: [:], at: at(0.45)), [])
+    XCTAssertNil(switched.nextDue)
+    XCTAssertEqual(switched.takeDue(at: at(0.5), enabled: true, anyPictureInPicture: false) { _ in self.video(id) }, [])
+  }
+
+  /// Out of sight after a switch to another app: due `sightDelay` after the switch, however late its windows are found
+  /// over the video within that half-second; found later than that, or with Dew still in front, from when it was found.
+  func testOutOfSightAfterASwitchCountsFromTheSwitch() {
+    let id = UUID()
+    var auto = shown(id)
+    XCTAssertEqual(auto.update(seen: [], back: [], left: [id: .sight], at: at(0.35), away: t0), [])
+    XCTAssertEqual(auto.nextDue, at(AutoPictureInPicture.sightDelay))
+    XCTAssertEqual(auto.takeDue(at: at(AutoPictureInPicture.sightDelay), enabled: true, anyPictureInPicture: false) { _ in self.video(id) },
+                   [.enter(id)])
+    for (found, away, due) in [(0.45, Optional(t0), 0.5), (0.75, Optional(t0), 1.25), (0.7, nil, 1.2), (0.4, Optional(at(0.6)), 0.9)] {
+      var auto = shown(id)
+      _ = auto.update(seen: [], back: [], left: [id: .sight], at: at(found), away: away)
+      XCTAssertEqual(auto.nextDue?.timeIntervalSince(t0) ?? -1, due, accuracy: 0.001, "found at \(found)")
+    }
   }
 
   /// Back with Dew before the page answered: what opens closes at once.

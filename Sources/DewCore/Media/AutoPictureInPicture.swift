@@ -10,7 +10,9 @@ import Foundation
 ///   workspace in its pane, the window minimized (a mini-window too). It floats `delay` later.
 /// - **Out of sight** (`.sight`): still shown, its window can't be seen any more (fully covered, on another desktop,
 ///   behind another app's full screen, Dew hidden), or, with another app in front, other apps' windows cover
-///   `coveredShare` of the video. It floats `sightDelay` later, so ⌘-Tab away and straight back floats nothing.
+///   `coveredShare` of the video. It floats `sightDelay` later, so ⌘-Tab away and straight back floats nothing. Gone
+///   out of sight within `sightDelay` of the person going to another app (`away`), it counts from that switch: the other
+///   app's windows come forward a moment after it, and the float is due `sightDelay` after the switch itself.
 /// Closing the page, its window or Dew, a mini-window ending, the account switching, and the page going into
 /// a mini-window, Peek, a split pane or full screen (still shown) never count. The video floats if the page is still out
 /// of sight when it's due and still `qualifies`, and only while no Picture in Picture is open anywhere: one already
@@ -77,7 +79,7 @@ public struct AutoPictureInPicture: Equatable, Sendable {
   /// A page left in Dew: it floats this long after (a quick hop through pages floats nothing). The player card's own delay.
   public static let delay: TimeInterval = 0.4
   /// A page out of sight while still shown: it floats once it has been so this long (a glance away floats nothing).
-  public static let sightDelay: TimeInterval = 1.0
+  public static let sightDelay: TimeInterval = 0.5
   /// Covered this much by other apps' windows, the video counts as out of sight.
   public static let coveredShare = 0.8
 
@@ -105,9 +107,11 @@ public struct AutoPictureInPicture: Equatable, Sendable {
 
   /// The pages in sight now, and those the person is with (`back`: Dew in front, the page shown in a window that can be
   /// seen). `left`: those that went out of sight in a way that counts, and how (see the type); any other page that went
-  /// out of sight is forgotten. A page in sight again stops waiting, and closes what Dew opened for it in Dew; what Dew
-  /// opened for it out of sight closes once the person is back with it.
-  public mutating func update(seen now: Set<UUID>, back: Set<UUID>, left: [UUID: Leave], at date: Date) -> [Action] {
+  /// out of sight is forgotten. `away`: when the person went to another app, while they're there. A page in sight again
+  /// stops waiting, and closes what Dew opened for it in Dew; what Dew opened for it out of sight closes once the person
+  /// is back with it.
+  public mutating func update(seen now: Set<UUID>, back: Set<UUID>, left: [UUID: Leave], at date: Date,
+                              away: Date? = nil) -> [Action] {
     var actions: [Action] = []
     for id in now.subtracting(seen) {
       due[id] = nil
@@ -126,12 +130,19 @@ public struct AutoPictureInPicture: Equatable, Sendable {
     }
     for id in seen.subtracting(now) {
       guard let leave = left[id] else { continue }
-      due[id] = date.addingTimeInterval(leave == .page ? Self.delay : Self.sightDelay)
+      due[id] = leave == .page ? date.addingTimeInterval(Self.delay) : Self.outOfSight(at: date, away: away).addingTimeInterval(Self.sightDelay)
       leaves[id] = leave
     }
     seen = now
     with = back
     return actions
+  }
+
+  /// When a page found out of sight at `date` counts as gone: at the switch to another app (`away`) when that was less
+  /// than `sightDelay` before, else then.
+  public static func outOfSight(at date: Date, away: Date?) -> Date {
+    guard let away, away <= date, date.timeIntervalSince(away) < sightDelay else { return date }
+    return away
   }
 
   /// When the next float falls due, if one waits.
