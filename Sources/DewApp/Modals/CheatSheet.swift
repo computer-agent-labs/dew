@@ -117,7 +117,7 @@ final class CheatSheet: NSView {
       r.add(self.model.resets)
       r.add(self.model.showings)
       return r
-    }, changed: { [weak self] _ in self?.takeState() })
+    }, changed: { [weak self] _ in self?.stateChanged() })
     takeState()
     // A Text size change: the rows laid out again at the new size (the kept sheet's too, as a theme change does).
     DewType.observe(self) { [weak self] in
@@ -132,6 +132,14 @@ final class CheatSheet: NSView {
     model.shown()
     takeState()
     observation?.resync()
+  }
+
+  /// A kept sheet hidden with the panel closed (`KeptCheatSheetSlotView.park`) leaves its changes until it shows
+  /// (`shown` reads them all then): ⌘T's New Page changes the shortcuts it lists, and its rows, worked out and built
+  /// again unseen, were most of the work in ⌘T's first frame after the New Page's own.
+  private func stateChanged() {
+    guard !isHidden else { return }
+    takeState()
   }
 
   /// Reads what the sheet shows (outside layout): the colors, Expert Mode, the sections for what's typed and the switches.
