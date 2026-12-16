@@ -148,7 +148,7 @@ extension TitlePill {
   static let showSiteSettings = Notification.Name("dew.titleBar.showSiteSettings")
 }
 
-// From the agent suites' helpers (the shared keyboard and focus code reads it too, for Find the Raccoon).
+// From the agent suites' helpers (the shared keyboard and focus code reads it too, for Catch the Raccoon).
 
 // Names of views that shared code calls, doing what the app needs of them.
 

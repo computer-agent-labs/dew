@@ -706,10 +706,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let shouldDeferOverlays: @MainActor () -> Bool = { [weak app] in
         guard let app else { return false }
         let ws = app.library.currentWorkspace
-        let showsRaccoon = app.displayedPrimaryTab?.dewPage == .findTheRaccoon
-          || app.displayedSecondaryTab?.dewPage == .findTheRaccoon
-          || ws?.primaryTab?.dewPage == .findTheRaccoon
-          || ws?.secondaryTab?.dewPage == .findTheRaccoon
+        let showsRaccoon = app.displayedPrimaryTab?.dewPage == .catchTheRaccoon
+          || app.displayedSecondaryTab?.dewPage == .catchTheRaccoon
+          || ws?.primaryTab?.dewPage == .catchTheRaccoon
+          || ws?.secondaryTab?.dewPage == .catchTheRaccoon
         return firstLaunch && !LaunchAfterShow.sameTurn && !app.showsWelcomeCard
           && !wantsFullScreen
           && !hasPendingDewURL

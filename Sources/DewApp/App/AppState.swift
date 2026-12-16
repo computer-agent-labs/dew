@@ -205,9 +205,9 @@ final class AppState {
   @ObservationIgnored var pointerOnHintCard = false
   /// The pointer is on the strip's open drawer: it covers the page under it, which gets no moves meanwhile.
   @ObservationIgnored var pointerOnStripDrawer = false
-  /// This window's layer for Find the Raccoon's raccoons out at the sidebar (`RaccoonLayerView`).
+  /// This window's layer for Catch the Raccoon's raccoons out at the sidebar (`RaccoonLayerView`).
   @ObservationIgnored weak var raccoonLayer: RaccoonLayerView?
-  /// Find the Raccoon is on screen in this window: the window is in the Dark theme while it is, whatever the theme
+  /// Catch the Raccoon is on screen in this window: the window is in the Dark theme while it is, whatever the theme
   /// setting, which is not touched (`updatePalette`).
   var raccoonNight: Bool { raccoonGames > 0 }
   /// The games on screen in this window: counted, since one game's view can appear before another's has gone.
@@ -747,7 +747,7 @@ final class AppState {
           }
         }
       }
-      if primary?.dewPage == .findTheRaccoon || secondary?.dewPage == .findTheRaccoon {
+      if primary?.dewPage == .catchTheRaccoon || secondary?.dewPage == .catchTheRaccoon {
         self.ensureOverlayLayer?(.raccoon)
       }
       let hadPrimaryBrowser = primary.map { self.runtime.browser(for: $0) != nil } ?? false
@@ -1350,7 +1350,7 @@ final class AppState {
     // Only on a change: an observed write re-renders its readers even when the value is the same, and this runs at
     // every page switch and color change (`DEW_PALETTE_WRITE_ALWAYS=1`: every input written, as before).
     let always = Self.paletteWritesAlways
-    // (Find the Raccoon on screen: the Dark theme for as long as it is, `raccoonNight`.)
+    // (Catch the Raccoon on screen: the Dark theme for as long as it is, `raccoonNight`.)
     let theme = effectiveTheme
     if always || palette.setting != theme.setting { palette.setting = theme.setting }
     if always || palette.customTheme != theme.customTheme { palette.customTheme = theme.customTheme }
@@ -1361,7 +1361,7 @@ final class AppState {
     palette.apply(page: displayedPageColors)
   }
 
-  /// The theme this window shows (`WorkspaceTheme.effective`): Find the Raccoon's night, the app's while its picker is
+  /// The theme this window shows (`WorkspaceTheme.effective`): Catch the Raccoon's night, the app's while its picker is
   /// open here, the current workspace's own colors, else the app's.
   var effectiveTheme: WorkspaceTheme.Effective {
     WorkspaceTheme.effective(app: preferences.colorScheme, appTheme: preferences.customTheme, workspace: shownWorkspaceTheme,

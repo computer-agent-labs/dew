@@ -3,7 +3,7 @@ import DewCore
 import ImageIO
 import WebKit
 
-/// Find the Raccoon outside its page, an experiment: the raccoons grab tabs from the sidebar and steal them, in colors
+/// Catch the Raccoon outside its page, an experiment: the raccoons grab tabs from the sidebar and steal them, in colors
 /// close to the sidebar's so they're harder to see, and the flashlight works on the sidebar too, to scare them off.
 /// While the game is on screen with the sidebar's rows as its tabs (the window is in the Dark theme then,
 /// `AppState.raccoonNight`):

@@ -406,7 +406,7 @@ extension UISuites {
       try await ctx.clickRow(d, w, id)
       _ = try await ctx.visibleControl(play, in: w, "the card, with the game's page open behind", timeout: 5)
       _ = try await RaccoonE2E.open(ctx, w)
-      ctx.expect(workspace.tabs.filter { $0.dewPage == .findTheRaccoon }.count == 1 && workspace.primaryTab?.dewPage == .findTheRaccoon,
+      ctx.expect(workspace.tabs.filter { $0.dewPage == .catchTheRaccoon }.count == 1 && workspace.primaryTab?.dewPage == .catchTheRaccoon,
                  "Play goes to the game page that is open: one game page")
 
       // Away to another workspace and back: the game's page shows a new game, and it has
@@ -437,7 +437,7 @@ extension UISuites {
       ctx.onCleanup { app.setLeftPanel(showing: sidebarBefore.0, floating: sidebarBefore.1) }
       app.setLeftPanel(showing: false, floating: true)
       await ctx.sleep(0.6)
-      _ = app.actions.createTab(in: workspace, url: DewPage.findTheRaccoon.url, switchToTab: true)
+      _ = app.actions.createTab(in: workspace, url: DewPage.catchTheRaccoon.url, switchToTab: true)
       var hiddenGame: LockedWebView?
       // (Sooner than `RaccoonGame.dealWait`: it does not wait for rows that are not coming.)
       try await ctx.waitUntil("with the sidebar hidden the game opens at once", timeout: 0.8) { hiddenGame = RaccoonGameWebView.live; return hiddenGame != nil }
@@ -481,7 +481,7 @@ extension UISuites {
       }
     }
 
-    s.test("error card: the light on the sidebar finds a raccoon out at a row; when the page that offered Find the Raccoon loads again (the internet is back), the game closes and that page shows",
+    s.test("error card: the light on the sidebar finds a raccoon out at a row; when the page that offered Catch the Raccoon loads again (the internet is back), the game closes and that page shows",
            timeout: 300, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -555,7 +555,7 @@ extension UISuites {
     }
 
 
-    s.test("error card: Find the Raccoon plays only for rows the sidebar shows: with more pages than fit, scrolled, its tabs are rows on screen, and still are after another workspace and back",
+    s.test("error card: Catch the Raccoon plays only for rows the sidebar shows: with more pages than fit, scrolled, its tabs are rows on screen, and still are after another workspace and back",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -594,7 +594,7 @@ extension UISuites {
         ctx.expect(app.raccoonLayer?.rowsOnScreenNow() == (1 << RaccoonGame.tabCount) - 1 && app.raccoonLayer?.isDark == true,
                    "\(when): each of them is on screen for the raccoons, and the window is dimmed (mask \(app.raccoonLayer?.rowsOnScreenNow() ?? -1))")
       }
-      _ = app.actions.createTab(in: workspace, url: DewPage.findTheRaccoon.url, switchToTab: true)
+      _ = app.actions.createTab(in: workspace, url: DewPage.catchTheRaccoon.url, switchToTab: true)
       var first: LockedWebView?
       try await ctx.waitUntil("the game", timeout: 10) { first = RaccoonGameWebView.live; return first != nil }
       try await checkTabs(try ctx.unwrap(first, "the game"), "first open")
@@ -723,7 +723,7 @@ extension UISuites {
 
       // The game opened without a page that offered it, then its page sent to the side pane (⇧→): no game there, only the
       // offer; its button brings it back to Main.
-      app.playFindTheRaccoon()
+      app.playCatchTheRaccoon()
       var opened: LockedWebView?
       try await ctx.waitUntil("the game opened again", timeout: 10) { opened = RaccoonGameWebView.live; return opened != nil }
       let gamePage = try ctx.unwrap(RaccoonE2E.gamePage(workspace), "the game's page, opened by itself")
@@ -744,7 +744,7 @@ extension UISuites {
       try await ctx.waitUntil("the offer's button brought the game back to Main, with the keyboard", timeout: 5) {
         workspace.primaryTab === gamePage && !gamePage.displayInSideView && RaccoonE2E.hasKeyboard(w, again)
       }
-      ctx.expect(workspace.tabs.filter { $0.dewPage == .findTheRaccoon }.count == 1, "still one game page")
+      ctx.expect(workspace.tabs.filter { $0.dewPage == .catchTheRaccoon }.count == 1, "still one game page")
     }
 
     s.test("error card: at 240×200 pt, the smallest card with Catch the Raccoon's button, the raccoon, the text and the button fit; smaller, the raccoon alone",
@@ -784,7 +784,7 @@ extension UISuites {
       smaller.orderOut(nil)
     }
 
-    s.test("error card: a mini-window with no internet offers Find the Raccoon; Play brings its page back to the main window and opens the game over it there; when that page loads again, the game closes and the page shows in Main; a favorite's mini-window too",
+    s.test("error card: a mini-window with no internet offers Catch the Raccoon; its button brings its page back to the main window and opens the game over it there; when that page loads again, the game closes and the page shows in Main; a favorite's mini-window too",
            timeout: 420, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -892,7 +892,7 @@ extension UISuites {
       try await ctx.waitUntil("the favorite is back in the main window, the game over it in Main", timeout: 5) {
         guard let game = app.currentWorkspace?.primaryTab else { return false }
         return fav.liveState.miniWindowID == nil && d.e2eMiniWindow(tabID: fav.id.uuidString) == nil
-          && game.dewPage == .findTheRaccoon && game.liveState.raccoonOfferedBy == fav.id && favWeb.window === w
+          && game.dewPage == .catchTheRaccoon && game.liveState.raccoonOfferedBy == fav.id && favWeb.window === w
       }
       let favUp = await f.setComeback(up: true)
       ctx.expect(favUp, "the server is back")
@@ -1022,11 +1022,11 @@ enum RaccoonE2E {
   }
 
   /// The workspace's Catch the Raccoon page, if it has one.
-  static func gamePage(_ workspace: Workspace) -> BrowserTab? { workspace.tabs.first { $0.dewPage == .findTheRaccoon } }
+  static func gamePage(_ workspace: Workspace) -> BrowserTab? { workspace.tabs.first { $0.dewPage == .catchTheRaccoon } }
 
   /// Closes the workspace's game pages (a test's cleanup).
   static func closeGamePages(_ d: any E2EShellDriving, _ workspace: Workspace) async {
-    await d.e2eCloseTabs(ids: workspace.tabs.filter { $0.dewPage == .findTheRaccoon }.map(\.id.uuidString))
+    await d.e2eCloseTabs(ids: workspace.tabs.filter { $0.dewPage == .catchTheRaccoon }.map(\.id.uuidString))
   }
 
   static func closeModal(_ app: AppState) {

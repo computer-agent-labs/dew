@@ -106,7 +106,7 @@ final class Favicon: NSView {
     var loading = false
     /// The picked app icon, whose Dew mark shows when there's no icon (read only then).
     var markPick: String?
-    /// Find the Raccoon: a raccoon has this page's tab and left trash where its icon was (`TabFaviconView`'s
+    /// Catch the Raccoon: a raccoon has this page's tab and left trash where its icon was (`TabFaviconView`'s
     /// `takenByRaccoon`, a look only): the first of its bits (`RaccoonTrash`), at the size less 3 pt.
     var trash: String?
     /// An agent thread's chat: Dew Agent's mark: the picked app icon's, in its own colors.

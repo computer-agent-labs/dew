@@ -773,7 +773,7 @@ final class KeyboardMonitor {
     }
   }
 
-  /// Find the Raccoon has the keyboard (a `LockedWebView` that takes keys): its plain keys (Space, arrows, P, M, Esc)
+  /// Catch the Raccoon has the keyboard (a `LockedWebView` that takes keys): its plain keys (Space, arrows, P, M, Esc)
   /// are the game's, before any of Dew's single-key shortcuts (Space is Lazy Search on a page); Esc also hands the
   /// keyboard back to Dew (`handKeyboardBack`). ⇧ changes nothing: ⇧→ is still the light's (Dew's ⇧ single keys move
   /// pages between panes, which would end the game on a slip of the finger), and Esc gives them back. A key with ⌘, ⌃ or ⌥

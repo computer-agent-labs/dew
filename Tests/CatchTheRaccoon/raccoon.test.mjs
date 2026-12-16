@@ -1,5 +1,5 @@
-// Headless checks for Sources/DewApp/Resources/FindTheRaccoon.html (the game on Dew's "No internet!" card).
-// Run: NODE_PATH=<a node_modules with playwright> node Tests/FindTheRaccoon/raccoon.test.mjs
+// Headless checks for Sources/DewApp/Resources/CatchTheRaccoon.html (the game on Dew's "No internet!" card).
+// Run: NODE_PATH=<a node_modules with playwright> node Tests/CatchTheRaccoon/raccoon.test.mjs
 // The page is loaded from a temp copy with Dew's policy put right after <head>, as RaccoonGameWebView.document does.
 // Nothing is written to the repo. Prints PASS/FAIL lines and a total; exits 1 on any failure.
 import { createRequire } from 'node:module';
@@ -13,7 +13,7 @@ const { chromium } = require('playwright');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
-const GAME = path.join(root, 'Sources/DewApp/Resources/FindTheRaccoon.html');
+const GAME = path.join(root, 'Sources/DewApp/Resources/CatchTheRaccoon.html');
 
 // Dew's policy, read from the Swift source so the test can't drift from it.
 function dewPolicy() {
@@ -24,8 +24,8 @@ function dewPolicy() {
 }
 const CSP = dewPolicy();
 const source = fs.readFileSync(GAME, 'utf8');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'find-the-raccoon-test-'));
-const copy = path.join(tmp, 'FindTheRaccoon.html');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'catch-the-raccoon-test-'));
+const copy = path.join(tmp, 'CatchTheRaccoon.html');
 const headAt = source.indexOf('<head>');
 fs.writeFileSync(copy, source.slice(0, headAt + 6) + `<meta http-equiv="Content-Security-Policy" content="${CSP}">` + source.slice(headAt + 6));
 const URL_BASE = 'file://' + copy;

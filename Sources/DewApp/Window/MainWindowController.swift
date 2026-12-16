@@ -216,7 +216,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       if app.cards.windowTop != nil { ensureModalLayer() }
       if !app.modals.corner.isEmpty { ensureCornerLayer() }
       if app.isCommandModalShowing || app.commandSystem?.env.recentPages.isVisible == true { ensureCommandLayer() }
-      if app.displayedPrimaryTab?.dewPage == .findTheRaccoon || app.displayedSecondaryTab?.dewPage == .findTheRaccoon {
+      if app.displayedPrimaryTab?.dewPage == .catchTheRaccoon || app.displayedSecondaryTab?.dewPage == .catchTheRaccoon {
         ensureRaccoonLayer()
       }
     } else {

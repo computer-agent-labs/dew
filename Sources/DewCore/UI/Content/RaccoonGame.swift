@@ -1,9 +1,9 @@
 import Foundation
 
-/// Catch the Raccoon (once Find the Raccoon), the game the "No internet!" card offers:
+/// Catch the Raccoon, the game the "No internet!" card offers:
 /// a flashlight, raccoons in an alley, pretend tabs they steal and Pashmak the Pomeranian. The game is one bundled HTML
-/// file (`Sources/DewApp/Resources/FindTheRaccoon.html`) in a locked `WKWebView`; this is what Dew decides about it.
-/// It plays on its own page, `DewPage.findTheRaccoon`, over Main's whole page area; the card (in Main, in the split
+/// file (`Sources/DewApp/Resources/CatchTheRaccoon.html`) in a locked `WKWebView`; this is what Dew decides about it.
+/// It plays on its own page, `DewPage.catchTheRaccoon`, over Main's whole page area; the card (in Main, in the split
 /// screen's side pane or in a mini-window) has the game's raccoon and the button that open it. A mini-window's page goes
 /// back to the main window as the game opens over it there.
 ///
@@ -12,13 +12,25 @@ import Foundation
 /// send back its best score, its sound switch and which of those tabs a raccoon has (`Message.taken`): Dew shows that on
 /// the pages' sidebar rows and nowhere else. No page is closed, moved or changed. A private page's game gets no names.
 public enum RaccoonGame {
-  /// The bundled page (`Bundle.main`, `FindTheRaccoon.html`).
-  public static let resource = "FindTheRaccoon"
+  /// The bundled page (`Bundle.main`, `CatchTheRaccoon.html`).
+  public static let resource = "CatchTheRaccoon"
   /// The page's one message handler (`window.webkit.messageHandlers.raccoon`).
   public static let handler = "raccoon"
   /// `UserDefaults` keys: the best score and the sound switch (off until the player turns it on).
-  public static let bestKey = "FindTheRaccoon.best"
-  public static let soundKey = "FindTheRaccoon.sound"
+  public static let bestKey = "CatchTheRaccoon.best"
+  public static let soundKey = "CatchTheRaccoon.sound"
+  /// The same keys from before the game's rename: their values go to the new keys once (`carryFormerKeys`).
+  static let formerKeys = [bestKey: "FindTheRaccoon.best", soundKey: "FindTheRaccoon.sound"]
+
+  /// A best score or sound switch kept under its key from before the rename goes to its own key, once: only when its own
+  /// key has nothing yet, and the old key is removed after.
+  public static func carryFormerKeys(_ defaults: UserDefaults) {
+    for (key, former) in formerKeys {
+      guard let value = defaults.object(forKey: former) else { continue }
+      if defaults.object(forKey: key) == nil { defaults.set(value, forKey: key) }
+      defaults.removeObject(forKey: former)
+    }
+  }
   /// Scores above this are not a score the game can make; the message is dropped.
   public static let maxScore = 999_999
   /// The smallest card the game's button fits in (points): below it the card offers no game. Split and side panes are 280 to
@@ -27,7 +39,7 @@ public enum RaccoonGame {
 
   /// The card offers the game: only when the Mac has no internet (Chromium's ERR_INTERNET_DISCONNECTED), as other errors
   /// have a page to fix or a server to wait for. In a mini-window too: its page goes back to the main window, where the
-  /// game plays over it (`AppState.playFindTheRaccoon`).
+  /// game plays over it (`AppState.playCatchTheRaccoon`).
   public static func offered(code: Int) -> Bool {
     code == ErrorPageContent.NetError.internetDisconnected
   }

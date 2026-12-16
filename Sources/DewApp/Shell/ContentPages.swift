@@ -203,7 +203,7 @@ final class ErrorPage: NSView {
     if window != nil, popup == nil {
       keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
         guard let self, self.returnPlays(event) else { return event }
-        self.app.playFindTheRaccoon(offeredBy: self.tab)
+        self.app.playCatchTheRaccoon(offeredBy: self.tab)
         return nil
       }
     }
@@ -578,7 +578,7 @@ final class ErrorPage: NSView {
   private func showRaccoon(_ shown: Bool) {
     if shown, raccoon == nil {
       let view = RaccoonCardView(app: app)
-      view.action = { [weak app, weak tab] in app?.playFindTheRaccoon(offeredBy: tab) }
+      view.action = { [weak app, weak tab] in app?.playCatchTheRaccoon(offeredBy: tab) }
       column.addSubview(view)
       raccoon = view
     } else if !shown, let view = raccoon {

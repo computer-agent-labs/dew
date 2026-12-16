@@ -1615,7 +1615,7 @@ final class TabRow: NSView {
       // Only while hovered, its only use: a row at rest doesn't read the page's address.
       backToPinned = hovered && tab.canGoBackToPinnedURL
       emoji = (report?.emoji).map { "\($0)" }
-      // Find the Raccoon: a raccoon has this page's tab: trash where its name was (`TabRowTitle`'s `shownTitle`). The row
+      // Catch the Raccoon: a raccoon has this page's tab: trash where its name was (`TabRowTitle`'s `shownTitle`). The row
       // still opens its page on a click, and its tooltip keeps the page's name.
       title = tab.liveState.takenByRaccoon ? TabRow.raccoonTrash(tab)
         : (report?.title).map { "\($0)" } ?? titleFed?.title ?? tab.drawnRowTitle

@@ -76,7 +76,7 @@ final class NewPage: NSView {
   static func backdrop(for tab: BrowserTab?, incognito: Bool, liveChat: Bool = false) -> Backdrop? {
     if liveChat { return .frosted }
     if let page = tab?.dewPage {
-      guard page != .findTheRaccoon else { return nil }
+      guard page != .catchTheRaccoon else { return nil }
       return page.isFrosted || NativePages.isLive(tab?.url) ? .frosted : .plain
     }
     return !incognito && (tab?.isNewPage ?? true) ? .plain : nil

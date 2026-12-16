@@ -665,26 +665,26 @@ extension AppState: CommandContext {
     return true
   }
 
-  /// "🦝 Play Find the Raccoon" (the "No internet!" card, in either pane or a mini-window, or the game page's offer in the
-  /// side pane): the game's page (`DewPage.findTheRaccoon`) in Main, with the keyboard. The one this workspace has,
+  /// "Catch the Raccoon!" (the "No internet!" card, in either pane or a mini-window, or the game page's offer in the
+  /// side pane): the game's page (`DewPage.catchTheRaccoon`) in Main, with the keyboard. The one this workspace has,
   /// brought to Main if it sits in the split screen, else a new one. The page the button was on stays where it is, except
   /// in a mini-window: that page goes back to the main window first (`returnFromMiniWindow`, as its way back does) and
   /// the game opens over it there, so the game ending (`raccoonGameIsOver`) lands on it in Main as anywhere else. The
   /// window it goes back to is the one showing its workspace, or for a favorite (in no workspace) the active one, as
   /// `returnFromMiniWindow` picks it.
-  func playFindTheRaccoon(offeredBy origin: BrowserTab? = nil) {
+  func playCatchTheRaccoon(offeredBy origin: BrowserTab? = nil) {
     if let origin, origin.liveState.miniWindowID != nil {
       effects.returnFromMiniWindow(origin)
       guard origin.liveState.miniWindowID == nil else { return }
       let target = origin.workspace.flatMap(services.windows.window(showing:)) ?? activeApp
-      return target.playFindTheRaccoon(offeredBy: origin)
+      return target.playCatchTheRaccoon(offeredBy: origin)
     }
     guard let ws = currentWorkspace else { return }
-    var game = ws.tabs.first(where: { $0.dewPage == .findTheRaccoon })
+    var game = ws.tabs.first(where: { $0.dewPage == .catchTheRaccoon })
     if let open = game {
       if open.displayInSideView { actions.toggleTabInSideView(open) } else { actions.goToTab(open) }
     } else {
-      game = actions.createTab(in: ws, url: DewPage.findTheRaccoon.url, switchToTab: true)
+      game = actions.createTab(in: ws, url: DewPage.catchTheRaccoon.url, switchToTab: true)
     }
     // The page that offered it (never the game's own): the game closes when that page loads again (`raccoonGameIsOver`).
     if let origin, origin.dewPage == nil {
@@ -697,7 +697,7 @@ extension AppState: CommandContext {
     setKeyboardFocus(.primary)
   }
 
-  /// The page that offered Find the Raccoon loaded again (the internet is back): that page is shown, and the game's page
+  /// The page that offered Catch the Raccoon loaded again (the internet is back): that page is shown, and the game's page
   /// closes (its view going gives every row back). A game opened by its address has no such page and stays. So does a
   /// game's page with pages under it (they would go with it, and nothing brings them back) or a pinned one.
   func raccoonGameIsOver(_ game: BrowserTab) {
@@ -710,7 +710,7 @@ extension AppState: CommandContext {
     refreshDisplayedTabs(immediately: true)
   }
 
-  /// Find the Raccoon says which of the pages its tabs are named after a raccoon is out at the sidebar for (`raid`) and
+  /// Catch the Raccoon says which of the pages its tabs are named after a raccoon is out at the sidebar for (`raid`) and
   /// which it has (`taken`): the rows show what is taken (`raccoonsHave`), and the window's raccoon layer shows the trip
   /// between the game and the rows (`RaccoonLayerView`).
   func raccoons(raid: Int, taken: Int, of pages: [UUID]) {
@@ -728,7 +728,7 @@ extension AppState: CommandContext {
     raccoonLayer?.update(raid: out, fromEdge: fromEdge, fromTop: fromTop, taken: gone, indexes: indexes)
   }
 
-  /// Find the Raccoon's page is in, with the sidebar's rows as its tabs: the window goes dark around the game, the light
+  /// Catch the Raccoon's page is in, with the sidebar's rows as its tabs: the window goes dark around the game, the light
   /// works over the sidebar too, and its raccoons may come out for the rows (`RaccoonLayerView.begin`).
   func raccoonGameBegan(_ game: BrowserTab, pages: [UUID], sprites: RaccoonSprites?) {
     guard let web = RaccoonGameWebView.game(for: game.id) else { return }
@@ -736,7 +736,7 @@ extension AppState: CommandContext {
     raccoonLayer?.begin(game: web, pages: pages, sprites: sprites)
   }
 
-  /// Find the Raccoon says which of the pages its tabs are named after a raccoon has now (`RaccoonGame.takenFlags`): those
+  /// Catch the Raccoon says which of the pages its tabs are named after a raccoon has now (`RaccoonGame.takenFlags`): those
   /// pages' sidebar rows show it (`TabLiveState.takenByRaccoon`). A look only: no page is closed, moved or renamed.
   func raccoonsHave(_ mask: Int, of pages: [UUID]) {
     let flags = RaccoonGame.takenFlags(mask, count: pages.count)
@@ -747,7 +747,7 @@ extension AppState: CommandContext {
     }
   }
 
-  /// Find the Raccoon on page `tab` took the keyboard (its launch, or a click on it): that page's pane is the focused
+  /// Catch the Raccoon on page `tab` took the keyboard (its launch, or a click on it): that page's pane is the focused
   /// one, as a page's own focus change does (`TabRuntime.focusChanged`), so a modal closing gives the keyboard back to it.
   func gameTookKeyboard(_ tab: BrowserTab) {
     guard let ws = currentWorkspace else { return }
@@ -755,7 +755,7 @@ extension AppState: CommandContext {
     else if tab.id == displayedPrimaryTab?.id { ws.liveState.focusedOn = .primary }
   }
 
-  /// The page is Find the Raccoon's: the keyboard goes to the game (the page has no engine view).
+  /// The page is Catch the Raccoon's: the keyboard goes to the game (the page has no engine view).
   private func focusGame(of tab: BrowserTab, area: FocusArea, in ws: Workspace) -> Bool {
     guard let game = RaccoonGameWebView.game(for: tab.id), let window, game.window === window else { return false }
     ws.liveState.focusedOn = area == .secondary ? .secondary : .primary
@@ -1259,7 +1259,7 @@ extension AppState: CommandContext {
       if commandSystem?.env.modals.showingInMiniWindow == true { return }
       if let window, !(window.firstResponder is NSTextView) { window.makeFirstResponder(nil) }
     } else if let tab = focusedTab, let game = RaccoonGameWebView.game(for: tab.id), let window, game.window === window {
-      // The focused page is Find the Raccoon's: the keyboard goes back to the game (the page has no engine view), unless
+      // The focused page is Catch the Raccoon's: the keyboard goes back to the game (the page has no engine view), unless
       // Esc gave it to Dew (`KeyboardMonitor.handKeyboardBack`): then it stays Dew's until the game is clicked.
       if !game.gaveKeyboardBack { window.makeFirstResponder(game) }
     } else {
@@ -1484,7 +1484,7 @@ extension AppState: CommandContext {
   /// Web area whose browser view contains `responder` (keyboard focus snapshot).
   func webArea(containing responder: NSResponder) -> FocusArea? {
     guard var view = responder as? NSView else { return nil }
-    // Find the Raccoon holds the keyboard: its page's area (the page has no engine view).
+    // Catch the Raccoon holds the keyboard: its page's area (the page has no engine view).
     if let game = RaccoonGameWebView.game(containing: view), let tabID = game.gameTabID {
       if tabID == displayedPrimaryTab?.id { return .primary }
       if tabID == displayedSecondaryTab?.id { return .secondary }

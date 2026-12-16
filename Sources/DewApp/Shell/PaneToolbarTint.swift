@@ -22,7 +22,7 @@ struct PaneToolbarTint: Equatable {
       self.init(color: palette.titleBar, colorScheme: .dark, palette: palette)
       return
     }
-    if tab?.dewPage == .findTheRaccoon {
+    if tab?.dewPage == .catchTheRaccoon {
       // The game's page: the band is its night sky, so the bar and the game are one piece.
       self.init(color: RaccoonGame.nightColor, colorScheme: .dark)
       ink = ToolbarInk(backgrounds: [RaccoonGame.nightRGBA], isDark: true)

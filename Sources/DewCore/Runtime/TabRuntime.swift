@@ -1721,7 +1721,7 @@ public final class TabRuntime {
                                visible: shownForRetry(tab).map(isOnScreen) ?? false, failures: state.loadFailureCount)
   }
 
-  /// The page that shows `tab`, for the error card's retries: itself, or Find the Raccoon's page while the game `tab`
+  /// The page that shows `tab`, for the error card's retries: itself, or Catch the Raccoon's page while the game `tab`
   /// offered is the one shown (`TabLiveState.raccoonOfferedBy`; the game covers it). Its retries go on, so it loads again
   /// when the internet is back, and the game then closes (`RaccoonGamePage`). Nil: neither is shown.
   private func shownForRetry(_ tab: BrowserTab) -> BrowserTab? {

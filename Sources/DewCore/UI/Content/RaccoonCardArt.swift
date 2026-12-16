@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// The raccoon on the "No internet!" card: the game's own pixel art, the same rows and colors Catch the Raccoon draws
-/// (`Sources/DewApp/Resources/FindTheRaccoon.html`: its `SRC` parts put together by its `compose` calls into `SPR`, in
+/// (`Sources/DewApp/Resources/CatchTheRaccoon.html`: its `SRC` parts put together by its `compose` calls into `SPR`, in
 /// its `PAL` colors), lit as the game's title draws it (`spr(name, 'lit')`: an eye's `e` is dark, `0` its glint).
 /// `RaccoonCardArtTests` runs the game's own sprite code and checks every row and color here equals it, so a change to
 /// the game's raccoon fails that test until this file is made again from it.

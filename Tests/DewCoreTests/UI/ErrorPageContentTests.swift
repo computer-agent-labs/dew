@@ -202,6 +202,25 @@ final class ErrorPageContentTests: XCTestCase {
     XCTAssertTrue(RaccoonGame.keeps(isPrivate: false))
   }
 
+  /// A best score and sound switch kept before the game's rename (its former keys) carry over to its own keys,
+  /// once, and never over a value the new keys already have.
+  func testTheGamesSavedScoreAndSoundCarryOverFromItsFormerKeys() throws {
+    let suite = "RaccoonGameKeys.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(4200, forKey: "FindTheRaccoon.best")
+    defaults.set(true, forKey: "FindTheRaccoon.sound")
+    RaccoonGame.carryFormerKeys(defaults)
+    XCTAssertEqual(defaults.integer(forKey: RaccoonGame.bestKey), 4200)
+    XCTAssertTrue(defaults.bool(forKey: RaccoonGame.soundKey))
+    XCTAssertNil(defaults.object(forKey: "FindTheRaccoon.best"), "read once")
+    // A score made since stays.
+    defaults.set(9000, forKey: RaccoonGame.bestKey)
+    defaults.set(100, forKey: "FindTheRaccoon.best")
+    RaccoonGame.carryFormerKeys(defaults)
+    XCTAssertEqual(defaults.integer(forKey: RaccoonGame.bestKey), 9000)
+  }
+
   /// The page's only messages: a whole score in range, the sound switch, or which of its five tabs a raccoon has.
   /// Anything else is dropped.
   func testTheGameMayOnlySendItsBestScoreAndItsSoundSwitch() {
@@ -281,7 +300,7 @@ final class ErrorPageContentTests: XCTestCase {
   func testTheCardsRaccoonIsTheGamesOwnArt() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent()
-    let page = try String(contentsOf: root.appendingPathComponent("Sources/DewApp/Resources/FindTheRaccoon.html"), encoding: .utf8)
+    let page = try String(contentsOf: root.appendingPathComponent("Sources/DewApp/Resources/CatchTheRaccoon.html"), encoding: .utf8)
     func slice(from start: String, through end: String) throws -> String {
       let from = try XCTUnwrap(page.range(of: start), "the game has no \(start)")
       let last = try XCTUnwrap(page.range(of: end, range: from.upperBound..<page.endIndex), "the game has no \(end)")

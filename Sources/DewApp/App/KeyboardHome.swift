@@ -126,7 +126,7 @@ extension AppState {
   /// Something of Dew's has this window's keyboard on purpose, or there's no page for it to go to (design rule M12):
   /// the sign-in, the setup, a swipe chain, a command modal or a question (dialogs hold the keys themselves; a Peek or
   /// a pop-up is a page, its own home), customizing the buttons, a rename, a workspace's name or icon being edited, a
-  /// New Page, Find the Raccoon after its Esc, Dew Agent's shortcut card waiting for a key.
+  /// New Page, Catch the Raccoon after its Esc, Dew Agent's shortcut card waiting for a key.
   var holdsKeyboardOffPage: Bool {
     if requiresSignIn || onboarding != nil || isClosed || presentationHold != nil || isCommandModalShowing { return true }
     if let modal = modals.current, !Self.isPageModal(modal) { return true }
@@ -144,7 +144,7 @@ extension AppState {
     return false
   }
 
-  /// The keyboard goes home (`KeyboardHome`): the Peek's or pop-up's page on top, the game of Find the Raccoon, else the
+  /// The keyboard goes home (`KeyboardHome`): the Peek's or pop-up's page on top, the game of Catch the Raccoon, else the
   /// shown page's pass (`focusDisplayedPage`, with its own rules).
   func keyboardHomePass() {
     guard let window else { return }

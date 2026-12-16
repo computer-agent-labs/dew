@@ -7,11 +7,11 @@ import WebKit
 final class LockedWebView: WKWebView {
   /// The page is taller than the view: the wheel scrolls it. Otherwise the chat scrolls past it.
   var scrollsInside = false
-  /// Its page plays with single keys (Find the Raccoon: Space, arrows, P, M, Esc): while it has the keyboard, those go
+  /// Its page plays with single keys (Catch the Raccoon: Space, arrows, P, M, Esc): while it has the keyboard, those go
   /// straight to it, before Dew's single-key shortcuts (Space opens Lazy Search); keys with ⌘, ⌃ or ⌥ still go through
   /// Dew (`KeyboardMonitor.gameTakes`).
   var takesKeys = false
-  /// The page whose card shows this game (Find the Raccoon): Dew's focus finds the game by its page
+  /// The page whose card shows this game (Catch the Raccoon): Dew's focus finds the game by its page
   /// (`RaccoonGameWebView.game(for:)`, `AppState.webArea(containing:)`).
   var gameTabID: UUID?
   /// Called when it takes the keyboard (Dew's own `makeFirstResponder` or the person's click), so Dew's focused pane

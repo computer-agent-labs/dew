@@ -19,7 +19,7 @@ public enum WorkspaceTheme {
     }
   }
 
-  /// The theme a window shows, first that applies: Find the Raccoon's night (Dark), the app's theme while the app's
+  /// The theme a window shows, first that applies: Catch the Raccoon's night (Dark), the app's theme while the app's
   /// picker is open over the window (`previewsApp`: the window is its preview), the workspace's own colors,
   /// the app's theme. Incognito's Ink glass wins over all of them in the palette
   /// itself (`Palette.incognito`). The workspace's colors take the app's light or dark (`inheritedAppearance`), whatever

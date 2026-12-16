@@ -3,9 +3,9 @@ import DewCore
 import WebKit
 
 
-/// Find the Raccoon on its own page: the bundled page in macOS's own `WKWebView`, never Dew's engine, made only when
+/// Catch the Raccoon on its own page: the bundled page in macOS's own `WKWebView`, never Dew's engine, made only when
 /// the person asks for the game and gone with its page (`RaccoonGamePage`). Locked down:
-/// - our own file, read from the app (`FindTheRaccoon.html`) and loaded as a string with no base address, so its origin
+/// - our own file, read from the app (`CatchTheRaccoon.html`) and loaded as a string with no base address, so its origin
 ///   is shared with nothing;
 /// - no network: an offline page's policy (`OfflinePagePolicy.contentSecurityPolicy`) first in its `<head>` and its rule
 ///   list (`OfflinePageRules`), which blocks every address; nothing loads without the rule list;
@@ -83,6 +83,7 @@ final class RaccoonGameWebView: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     config.mediaTypesRequiringUserActionForPlayback = .all
     config.defaultWebpagePreferences.allowsContentJavaScript = true
     config.defaultWebpagePreferences.isLockdownModeEnabled = true
+    RaccoonGame.carryFormerKeys(defaults)
     let keeps = RaccoonGame.keeps(isPrivate: isPrivate)
     let best = keeps ? defaults.integer(forKey: RaccoonGame.bestKey) : 0
     let sound = keeps ? defaults.bool(forKey: RaccoonGame.soundKey) : false
@@ -105,13 +106,13 @@ final class RaccoonGameWebView: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     web.allowsMagnification = false
     web.allowsLinkPreview = false
     web.isInspectable = false
-    web.setAccessibilityLabel(DewPage.findTheRaccoon.title)
+    web.setAccessibilityLabel(DewPage.catchTheRaccoon.title)
     // Hidden until its page is in (`didFinish`): a web view draws white before that.
     web.alphaValue = 0
     Self.live = web
 
     guard let html = Self.document() else {
-      NSLog("Find the Raccoon: the app carries no FindTheRaccoon.html")
+      NSLog("Catch the Raccoon: the app carries no CatchTheRaccoon.html")
       DispatchQueue.main.async { failed() }
       return
     }
@@ -215,7 +216,7 @@ final class RaccoonGameWebView: NSObject, WKNavigationDelegate, WKUIDelegate, WK
   }
 }
 
-/// Find the Raccoon's own page (RaccoonGameView.swift's `RaccoonGamePage`, in AppKit; PageCard's `showDewPage`). In
+/// Catch the Raccoon's own page (RaccoonGameView.swift's `RaccoonGamePage`, in AppKit; PageCard's `showDewPage`). In
 /// Main the game fills the whole page area under the top bar, on the game's night sky (the band too, `PaneToolbarTint`):
 /// nothing but the sky until its tabs are dealt (`RaccoonTabs.settle`), then the game. While it is on screen the window is
 /// in the Dark theme (`AppState.setRaccoonNight`). In the split screen's side pane it never plays: the offer (the raccoon,
@@ -235,7 +236,7 @@ final class RaccoonGamePage: NSView, DewPageView {
   /// The page area under the band: the game's place (`content.raccoonGame`), or the offer's.
   private let board = Flipped()
   /// Its id (`content.raccoonGame`, in Main) goes to the element in it, the game's web view, which reads it (axids,
-  /// 26 Nov: AXGroup "Find the Raccoon").
+  /// 26 Nov: AXGroup "Catch the Raccoon").
   private final class Flipped: NSView {
     override var isFlipped: Bool { true }
     override func accessibilityChildren() -> [Any]? {
@@ -428,7 +429,7 @@ final class RaccoonGamePage: NSView, DewPageView {
 @MainActor
 final class RaccoonOffer: NSView {
   private let icon = Label(labelWithString: "🦝")
-  private let title = WrapLabel(wrappingLabelWithString: DewPage.findTheRaccoon.title)
+  private let title = WrapLabel(wrappingLabelWithString: DewPage.catchTheRaccoon.title)
   private let text = WrapLabel(wrappingLabelWithString: "Needs more room. It plays in Main.")
   private let button: ContentNavigationButton
 
@@ -484,7 +485,7 @@ final class RaccoonOffer: NSView {
 
 /// "Catch the Raccoon!": the "No internet!" card's main button, with ↩ (design rule K4), filled in the accent (the side's
 /// in a side page, `ErrorPage`), and the game page's offer in the side pane ("Play in Main", filled, the side's accent).
-/// Either way the game opens in Main (`AppState.playFindTheRaccoon`). `offeredBy`: the page whose "No internet!" card
+/// Either way the game opens in Main (`AppState.playCatchTheRaccoon`). `offeredBy`: the page whose "No internet!" card
 /// the button is on (the game closes when it loads again). On the card it's as wide as the buttons it's stacked with: the
 /// card's layout sets its width (`ErrorPage`), and its title stays centered in it.
 @MainActor
@@ -495,7 +496,7 @@ enum RaccoonPlayButton {
   static func make(app: AppState, style: ContentNavigationButton.Style, title: String = RaccoonPlayButton.title,
                    keys: [String] = [], offeredBy: BrowserTab? = nil) -> ContentNavigationButton {
     let button = ContentNavigationButton(app: app, title: title, style: style, keys: keys)
-    button.action = { [weak app, weak offeredBy] in app?.playFindTheRaccoon(offeredBy: offeredBy) }
+    button.action = { [weak app, weak offeredBy] in app?.playCatchTheRaccoon(offeredBy: offeredBy) }
     button.setAccessibilityIdentifier(RaccoonGame.playButtonID)
     ViewAnchors.tag(button, RaccoonGame.playButtonID)
     return button

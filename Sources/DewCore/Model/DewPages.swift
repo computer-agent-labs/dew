@@ -16,7 +16,7 @@ public enum DewPage: String, CaseIterable, Sendable {
   /// Catch the Raccoon (`RaccoonGame`), the offline game the "No internet!" card opens: the whole page area in Main.
   /// Its address from before the game's rename, `dew://find-the-raccoon`, still opens it (`page(_:)`), so saved and
   /// restored pages keep working.
-  case findTheRaccoon = "catch-the-raccoon"
+  case catchTheRaccoon = "catch-the-raccoon"
   /// The recovery code page: making, checking and typing the account's code.
   /// Hidden from agents, and no window screenshot while it shows (`DewCommands.showsRecoveryCode`): the code is a
   /// credential.
@@ -33,7 +33,7 @@ public enum DewPage: String, CaseIterable, Sendable {
     case .acknowledgements: return "Acknowledgements"
     case .agents: return "Agent threads"
     case .agentThread: return "Dew Agent"
-    case .findTheRaccoon: return "Catch the Raccoon"
+    case .catchTheRaccoon: return "Catch the Raccoon"
     case .recoveryCode: return "Recovery code"
     }
   }
@@ -56,7 +56,7 @@ public enum DewPage: String, CaseIterable, Sendable {
   }
 
   /// Addresses a page had before it was renamed, which still open it.
-  private static let formerNames: [String: DewPage] = ["find-the-raccoon": .findTheRaccoon]
+  private static let formerNames: [String: DewPage] = ["find-the-raccoon": .catchTheRaccoon]
 
   /// Whether the page at `url` may go into a mini-window. Not an agent thread's chat: a mini-window holds a web page, and
   /// the chat stays in the Agents hub. ⌥O, ⇧⌥O, the row's Open in mini-window, a drag out of the window and Dew Agent's

@@ -1,6 +1,6 @@
 import Foundation
 
-/// A page Dew draws in a web view of its own that may never reach the network or the Mac's files (Find the Raccoon, the
+/// A page Dew draws in a web view of its own that may never reach the network or the Mac's files (Catch the Raccoon, the
 /// views in Dew Agent's answers): its policy and its content rule list.
 public enum OfflinePagePolicy {
   /// The page's policy, first in the document's `<head>`: inline styles and scripts, pictures, fonts and media only from

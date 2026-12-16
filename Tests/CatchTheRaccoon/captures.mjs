@@ -1,6 +1,6 @@
 // Captures of every screen of Catch the Raccoon, for review. Not a test.
-// Run: NODE_PATH=<a node_modules with playwright> node Tests/FindTheRaccoon/captures.mjs [out dir] [only-name]
-// Writes 1280x720 PNGs, sprite-sheet.png (every sprite at 8x) and fit-915x515.png to /tmp/find-the-raccoon/shots by default.
+// Run: NODE_PATH=<a node_modules with playwright> node Tests/CatchTheRaccoon/captures.mjs [out dir] [only-name]
+// Writes 1280x720 PNGs, sprite-sheet.png (every sprite at 8x) and fit-915x515.png to /tmp/catch-the-raccoon/shots by default.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const here = path.dirname(fileURLToPath(import.meta.url));
-const GAME = path.resolve(here, '../../Sources/DewApp/Resources/FindTheRaccoon.html');
-const OUT = process.argv[2] || '/tmp/find-the-raccoon/shots';
+const GAME = path.resolve(here, '../../Sources/DewApp/Resources/CatchTheRaccoon.html');
+const OUT = process.argv[2] || '/tmp/catch-the-raccoon/shots';
 const ONLY = process.argv[3] || '';
 fs.mkdirSync(OUT, { recursive: true });
 

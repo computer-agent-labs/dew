@@ -255,7 +255,7 @@ final class PageCard: NSView {
     var isNativePage = true
     var dewPage: DewPage?
     var backdrop: NewPage.Backdrop?
-    /// Find the Raccoon's page: which game it is (`RaccoonGamePage.Identity`: its page, and whether it's private).
+    /// Catch the Raccoon's page: which game it is (`RaccoonGamePage.Identity`: its page, and whether it's private).
     var raccoon: RaccoonGamePage.Identity?
     var incognito = false
     var isFinding = false
@@ -586,7 +586,7 @@ final class PageCard: NSView {
     guard let tab = liveTab else { return p }
     p.isNativePage = tab.isNativePage
     p.dewPage = tab.dewPage
-    if p.dewPage == .findTheRaccoon { p.raccoon = .init(tab: tab.id, isPrivate: app.runtime.isPrivate(tab)) }
+    if p.dewPage == .catchTheRaccoon { p.raccoon = .init(tab: tab.id, isPrivate: app.runtime.isPrivate(tab)) }
     let live = tab.liveState
     p.isFinding = live.isFinding
     p.miniWindow = live.miniWindowID != nil
@@ -966,8 +966,8 @@ final class PageCard: NSView {
     r.add(tab.isNewPage)
     r.add(tab.dewPage)
     r.add(dewRoute(tab))
-    // Find the Raccoon's game is made again for a page turned private: that page has a game of its own.
-    if tab.dewPage == .findTheRaccoon { r.add(app.runtime.isPrivate(tab)) }
+    // Catch the Raccoon's game is made again for a page turned private: that page has a game of its own.
+    if tab.dewPage == .catchTheRaccoon { r.add(app.runtime.isPrivate(tab)) }
     // A settled page going to a native one (dew://…) changes nothing else here (its address alone, a pushState, isn't
     // read by `updatePage`).
     r.add(tab.isNativePage)
@@ -1388,8 +1388,8 @@ final class PageCard: NSView {
       // A setup started in the hub over a chat with words: its own chat here, whatever the page under it is (Agents at
       // work too).
       made = agent.make
-    } else if page == .findTheRaccoon, let raccoon, let tab, tab.id == raccoon.tab {
-      // Find the Raccoon: the whole page area under the top bar, on the game's own night sky (no New Page backdrop).
+    } else if page == .catchTheRaccoon, let raccoon, let tab, tab.id == raccoon.tab {
+      // Catch the Raccoon: the whole page area under the top bar, on the game's own night sky (no New Page backdrop).
       made = { RaccoonGamePage(app: app, tab: tab) }
     } else if page == .unpackedExtensions, let extensions = self.page.extensions {
       made = { UnpackedExtensionsPage(app: app, system: extensions) }
@@ -1560,9 +1560,9 @@ final class PageCard: NSView {
       poppedOut?.removeFromSuperview()
       poppedOut = nil
       showEngineFullscreenCard(nil)
-      // Dew's own page sits on New Page's backdrop, in incognito too (`NewPageBackgroundView`); Find the Raccoon's on its
+      // Dew's own page sits on New Page's backdrop, in incognito too (`NewPageBackgroundView`); Catch the Raccoon's on its
       // own night sky instead.
-      showNewPage(live || page.dewPage != .findTheRaccoon, dewPage: live || page.dewPage != nil)
+      showNewPage(live || page.dewPage != .catchTheRaccoon, dewPage: live || page.dewPage != nil)
       showDewPage(page.dewPage)
       dropFindBar(slide: nil)
       dropLeavingFindBar()
