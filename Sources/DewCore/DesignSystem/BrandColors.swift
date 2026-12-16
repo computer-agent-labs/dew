@@ -114,7 +114,7 @@ public enum DewImage {
 
   private static let pickedLogo = Mutex("dew")
 
-  static func logoName(_ icon: String) -> String { icon == "dew" ? "logo_icon" : "logo_icon_\(icon)" }
+  public static func logoName(_ icon: String) -> String { icon == "dew" ? "logo_icon" : "logo_icon_\(icon)" }
 
   /// The Dew mark's picture (`DewMark`) for an icon drawn `points` across: the small one (made for a 15-18 pt row) up
   /// to `DewMark.smallUpTo`, else the big one. Each holds its Light and Dark look.

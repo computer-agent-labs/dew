@@ -1042,6 +1042,13 @@ final class SignInLogo: NSView {
   }
   private var icon = Icon(choice: "dew", macDark: false)
   private var iconObservation: StateObservation?
+  /// What the tile's picture was last drawn for (`showTile`).
+  private var tileDrawn: TileDrawn?
+  private struct TileDrawn: Equatable {
+    var icon: Icon
+    var points: CGFloat
+    var scale: CGFloat
+  }
 
   private static func readIcon() -> Icon {
     Icon(choice: AppIconController.shared.choice.rawValue, macDark: AppIconController.shared.macDark)
@@ -1064,6 +1071,8 @@ final class SignInLogo: NSView {
     super.init(frame: frame)
     wantsLayer = true
     tile.contentsGravity = .resizeAspect
+    // Mipmapped for the glide, which shrinks the picture drawn for the glass (`showTile`) to the tile's place.
+    tile.minificationFilter = .trilinear
     mark.addSublayer(tile)
     edge.fillColor = nil
     edge.lineWidth = 0.5
@@ -1098,18 +1107,26 @@ final class SignInLogo: NSView {
     needsLayout = true
   }
 
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
+  /// The tile's picture, drawn at its pixels (`DewMarkImage.tile`) for the size it shows at: 42 pt at rest, and while
+  /// the intro plays as large as the glass shows the name (`nameScale`), the glide shrinking it from there. The 512 px
+  /// picture handed to the layer whole came out jagged, shrunk by the layer's own filter.
+  private func showTile() {
+    let large = reveal.isComplete ? 1 : max(1, CGFloat(IntroTiming.current.nameScale))
+    let drawn = TileDrawn(icon: icon, points: 42 * large, scale: window?.backingScaleFactor ?? 2)
+    guard drawn != tileDrawn else { return }
+    tileDrawn = drawn
+    tile.contents = DewMarkImage.tile(points: drawn.points, icon: icon.choice, dark: icon.macDark, scale: drawn.scale)
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    let choice = icon.choice
-    if let image = DewImage.nsImage(named: choice == "dew" ? "logo_icon" : "logo_icon_\(choice)") {
-      var cg: CGImage?
-      NSAppearance(named: icon.macDark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
-        cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-      }
-      tile.contents = cg
-    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     mark.bounds = CGRect(x: 0, y: 0, width: 42, height: 42)
@@ -1140,6 +1157,7 @@ final class SignInLogo: NSView {
     let t = reveal.frame.writeTime
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    showTile()
     for i in 0..<3 {
       let ink = reveal.isComplete ? nil : SignInReveal.ink(glyph: 1 + i, frame: reveal.frame, dark: dark)
       let opacity = reveal.isComplete ? 1 : timing.dewLetterOpacity(at: t, index: i)
