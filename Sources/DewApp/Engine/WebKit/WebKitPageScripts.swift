@@ -253,7 +253,7 @@ enum WebKitPageScripts {
         if (d !== docId || !el) return;
         if (action === 'play') { const r = el.play(); if (r && r.catch) r.catch(() => {}); } else if (action === 'pause') el.pause();
       } });
-      let last = '', pending = false;
+      let last = '', pending = false, lookAgain = 0;
       const compute = () => {
         pending = false;
         let video = false, prot = false, audible = false, sounding = null;
@@ -276,15 +276,17 @@ enum WebKitPageScripts {
         if (!current && lastPlayer) { if (loadingNext(lastPlayer)) current = lastPlayer; else if (!lastPlayer.isConnected) lastPlayer = null; }
         if (current) lastPlayer = null;
         tellSession(false);
+        // Looked at again every 2 s while something plays or a session lasts: its metadata, or its element leaving the
+        // page, says nothing. With nothing playing and no session, no timer: the media events above start it again.
+        const looks = (last !== '' && last !== '000') || lastSession !== 'null';
+        if (looks && !lookAgain) lookAgain = setInterval(schedule, 2000);
+        else if (!looks && lookAgain) { clearInterval(lookAgain); lookAgain = 0; }
       };
       const schedule = () => { if (!pending) { pending = true; setTimeout(compute, 50); } };
       const onMedia = e => { if (isMedia(e.target)) known.add(e.target); schedule(); };
       for (const t of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange', 'loadeddata', 'loadedmetadata', 'encrypted',
                        'waitingforkey', 'durationchange', 'canplay', 'loadstart'])
         document.addEventListener(t, onMedia, true);
-      // Looked at again while something plays or a session lasts: its metadata, or its element leaving the page, says
-      // nothing.
-      setInterval(() => { if ((last !== '' && last !== '000') || lastSession !== 'null') schedule(); }, 2000);
       // The document goes (a frame taken out, the page left): its session ends; back from the back/forward cache, it's
       // said again.
       window.addEventListener('pagehide', () => { if (lastSession !== 'null') post('\(sessionHandler)', { d: docId, s: null }); }, true);
