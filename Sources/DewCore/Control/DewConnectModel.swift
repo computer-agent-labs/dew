@@ -78,12 +78,17 @@ public final class DewConnectModel {
   public func load() async {
     isLoading = true
     defer { isLoading = false }
-    let variables = Self.homeOverride == nil ? await DewCommandInstall.loginShellVariables(DewRequest.connectVariables) ?? [:] : [:]
-    machine = Self.machine(environment: variables)
+    machine = await Self.loadMachine()
     dew = Self.thisDew?()
     notes = [:]
     mcpIssue = nil
     refresh(initial: true)
+  }
+
+  /// Share the login shell's paths and the test home with other setup entry points.
+  public static func loadMachine() async -> DewConnect.Machine {
+    let variables = homeOverride == nil ? await DewCommandInstall.loginShellVariables(DewRequest.connectVariables) ?? [:] : [:]
+    return machine(environment: variables)
   }
 
   /// With the switch off: only whether an agent is still connected, without the login shell or every agent's settings:
