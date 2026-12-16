@@ -212,6 +212,11 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
           }
         }
         try await expectStandIn("the WebKit page in front")
+        // The stand-in's size is its page's, as extensions read it off the tab (a hidden browser is otherwise 1280 by 800).
+        let size = (try? await Self.ask(ctx, page, "activeTabs", key: "bpp_activeTabs")) ?? .null
+        let viewport = webkit.webView.bounds.size
+        ctx.expect(size["current"]["width"].double == Double(Int(viewport.width)) && size["current"]["height"].double == Double(Int(viewport.height)),
+                   "the stand-in's tab has its page's size", "\(size["current"]["width"].brief())x\(size["current"]["height"].brief()) vs \(viewport)")
         // A Chromium page in front: its own tab.
         let (chromiumTab, chromium) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "current-tab-c"], alt: true)
         ctx.expectEqual(chromium.pageEngine, .chromium, "the other site's page is a Chromium page")

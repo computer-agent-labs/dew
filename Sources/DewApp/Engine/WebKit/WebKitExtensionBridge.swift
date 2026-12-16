@@ -118,6 +118,8 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     var placeholderWaiters: [@MainActor () -> Void] = []
     /// Its handle's delegate (`StandInDelegate`), kept here (a handle's delegate is weak).
     var delegate: StandInDelegate?
+    /// Its page's size changes (`followSize`).
+    var sizeObserver: NSObjectProtocol?
     init(page: WebKitBrowserHandle, handle: any BrowserHandle, profile: ProfileKind) {
       self.page = page
       self.handle = handle
@@ -126,6 +128,20 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   }
 
   private var standIns: [ObjectIdentifier: StandIn] = [:]
+
+  /// `standIn` keeps `page`'s size: a hidden browser left without one is 1280 by 800 points, whatever the page's.
+  private func followSize(of page: WebKitBrowserHandle, in standIn: StandIn) {
+    let view = page.webView
+    view.postsFrameChangedNotifications = true
+    standIn.handle.setDetachedSize(view.bounds.size)
+    standIn.sizeObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view,
+                                                                  queue: .main) { [weak view, weak standIn] _ in
+      MainActor.assumeIsolated {
+        guard let view, let standIn else { return }
+        standIn.handle.setDetachedSize(view.bounds.size)
+      }
+    }
+  }
 
   /// What Chromium asks of a stand-in as of any Chromium page (`tabs.remove` closes it, `tabs.update({active})` and
   /// `windows.update({focused})` ask for it in front): asked of its WebKit page instead.
@@ -191,10 +207,14 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     guard isAvailable, let chromium = page.engine?.chromiumEngine else { return nil }
     start()
     let profile = page.profile
-    let handle = chromium.createBrowser(BrowserConfig(initialURL: nil, profile: profile, startsHidden: true))
+    // The page's own size, as extensions read it off the tab (`tab.width`, `height`), and the most its surface takes.
+    let size = page.webView.bounds.size
+    let handle = chromium.createBrowser(BrowserConfig(initialURL: nil, profile: profile, startsHidden: true,
+                                                      initialSize: size.width >= 50 && size.height >= 50 ? size : .zero))
     let standIn = StandIn(page: page, handle: handle, profile: profile)
     standIn.delegate = StandInDelegate(page: page)
     handle.delegate = standIn.delegate
+    followSize(of: page, in: standIn)
     standIns[ObjectIdentifier(page)] = standIn
     if let url = page.webView.url { placeholder(standIn, url, page.webView.title ?? "") }
     Task { @MainActor [weak self, weak standIn] in
@@ -526,6 +546,7 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     handlers[ObjectIdentifier(page)] = nil
     frameListeners[ObjectIdentifier(page)] = nil
     guard let standIn = standIns.removeValue(forKey: ObjectIdentifier(page)) else { return }
+    if let observer = standIn.sizeObserver { NotificationCenter.default.removeObserver(observer) }
     let waiting = standIn.waiting + standIn.heldForDocument
     standIn.waiting = []
     standIn.heldForDocument = []

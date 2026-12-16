@@ -109,7 +109,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   }
   // What the worker takes as the current tab: the current window's and the last-focused window's active tab.
   if (m && m.activeTabs) {
-    const brief = (t) => (t ? { id: t.id, url: t.url || null } : null);
+    const brief = (t) => (t ? { id: t.id, url: t.url || null, width: t.width, height: t.height } : null);
     Promise.all([chrome.tabs.query({ active: true, currentWindow: true }), chrome.tabs.query({ active: true, lastFocusedWindow: true }),
                  chrome.windows.getLastFocused({ populate: true })]).then(([current, lastFocused, w]) => reply({
       current: brief(current[0]), lastFocused: brief(lastFocused[0]), window: brief((w.tabs || []).find((t) => t.active)) }),
