@@ -59,7 +59,10 @@ final class E2EOtherAppFullScreen {
   /// Written to have the applet leave full screen and enter it again (`waitForFullScreen`).
   private let retryPath: String
 
-  init(_ ctx: E2EContext) async throws {
+  /// - Parameter window: its window opens on that window's display, whose Space then switches to its full screen
+  ///   (displays have Spaces of their own: on another display, that window's Space never changes).
+  init(_ ctx: E2EContext, on window: NSWindow? = nil) async throws {
+    let frame = (window?.screen ?? NSScreen.screens.first)?.frame ?? .zero
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-full-screen-\(UUID().uuidString.prefix(8))")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let source = dir.appendingPathComponent("full-screen.js")
@@ -74,7 +77,7 @@ final class E2EOtherAppFullScreen {
       let w = null, asked = false, askedAt = -1, fullAt = -1, again = false, retries = 0, inFront = 0;
       function run() {
         const app = $.NSApplication.sharedApplication;
-        w = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(100, 100, 600, 400), 15, 2, false);
+        w = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(\(frame.minX + 100), \(frame.minY + 100), 600, 400), 15, 2, false);
         w.collectionBehavior = 128;
         w.backgroundColor = $.NSColor.colorWithSRGBRedGreenBlueAlpha(0.2, 0.45, 0.55, 1);
         w.makeKeyAndOrderFront(null);
@@ -151,7 +154,7 @@ final class E2EOtherAppFullScreen {
     if await ctx.poll(timeout: 12, interval: 0.2, { Self.othersInFront && !window.isOnActiveSpace }) { return }
     // The applet in full screen and the Space never switched: out of full screen and in again, once.
     let first = (try? String(contentsOfFile: statePath, encoding: .utf8)) ?? "nothing"
-    ctx.log("the other app's full screen isn't in front after 12 s (the applet said: \(first); \(Self.dew(window))): out of it and in again")
+    ctx.log("the other app's full screen isn't in front after 12 s (the applet said: \(first)): out of it and in again")
     FileManager.default.createFile(atPath: retryPath, contents: Data())
     let there = await ctx.poll(timeout: max(timeout - 12, 5), interval: 0.2) { Self.othersInFront && !window.isOnActiveSpace }
     guard !there else { return }

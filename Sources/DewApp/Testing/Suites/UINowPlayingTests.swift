@@ -469,7 +469,7 @@ extension UISuites {
       _ = ctx.capture(p.w, "media-card-with-the-video-floating")
       if let w = float() { _ = ctx.capture(w, "floating-video") }
 
-      let other = try await E2EOtherAppFullScreen(ctx)
+      let other = try await E2EOtherAppFullScreen(ctx, on: p.w)
       try await other.waitForFullScreen(ctx, away: p.w)
       await ctx.sleep(1.5)  // the switch's animation ends
       ctx.expect(floatOnScreen(), "the float is on screen over the other app's full screen",
@@ -519,7 +519,7 @@ extension UISuites {
       try await p.play()
       try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
       ctx.expect(pips.windows().isEmpty, "nothing floats while the page is in sight")
-      let other = try await E2EOtherAppFullScreen(ctx)
+      let other = try await E2EOtherAppFullScreen(ctx, on: p.w)
       try await other.waitForFullScreen(ctx, away: p.w)
       try await ctx.waitUntil("the video floats on its own", timeout: 8) { p.tab.liveState.isInPictureInPicture && !pips.windows().isEmpty }
       await ctx.sleep(1.0)  // shown, and the switch's animation over
