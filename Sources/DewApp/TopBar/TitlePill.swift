@@ -2011,10 +2011,11 @@ final class TitlePill: NSView {
       if button == .project {
         project.ink = ink
         project.accent = s.accent
-        project.label = step.project == .icon ? s.project?.iconOnly : s.project
+        let arriving = !project.isShown || project.frame.isEmpty
+        // Its words and dot fade out or in on the row's move, as one change (`setLabel`); arriving, it shows as it is.
+        project.setLabel(step.project == .icon ? s.project?.iconOnly : s.project, animation: arriving ? nil : layoutMotion)
         project.errors = s.projectErrors
         projectWidth = buttonWidth
-        let arriving = !project.isShown || project.frame.isEmpty
         if arriving, !turnedBack.contains(.project) { LayerMotion.set(project, frame: frame, animation: nil) } else { put(project, frame) }
         if arriving { fadeProject(in: true, animation: foldFade(.project)) }
         project.needsLayout = true
@@ -2228,6 +2229,8 @@ final class TitlePill: NSView {
     let plateStart = leftControlsEnd.map { $0 + gap } ?? 0
     let plateEnd = plateButtons?.maxX ?? (hasRightButtons ? right - gap : bounds.width)
     let x = min(maxX, s.showsURL ? left : max(left, (plateStart + plateEnd) / 2 - groupWidth / 2))
+    // Where the title shows now (part way through a move, where the move has it), for the page's marker after it.
+    let groupShown = titleGroup.isHidden ? nil : titleGroup.layer?.presentation()?.frame ?? titleGroup.frame
     Self.setHidden(titleGroup, hideAddress || groupWidth <= 0)
     let snappedGroup = PixelSnap.snap(CGRect(x: x, y: 0, width: groupWidth, height: height), in: self)
     put(titleGroup, snappedGroup)
@@ -2242,15 +2245,14 @@ final class TitlePill: NSView {
         let fx = addressTrailingEnd + 4
         let frame = PixelSnap.snap(CGRect(x: fx + (focusBox - image.size.width) / 2, y: (height - image.size.height) / 2,
                                               width: image.size.width, height: image.size.height), in: self)
-        if focusIndicator.frame != frame { focusIndicator.frame = frame }
+        placeMarker(frame, after: snappedGroup, shown: groupShown)
         let host = CGRect(x: fx, y: 0, width: focusBox, height: height)
         if focusHost.frame != host { focusHost.frame = host }
         addressTrailingEnd = fx + focusBox
       }
-      if focusIndicator.isHidden { focusIndicator.isHidden = false }
       Self.setHidden(focusHost, false)
     } else {
-      if !focusIndicator.isHidden { focusIndicator.isHidden = true }
+      removeMarker(after: snappedGroup, shown: groupShown)
       Self.setHidden(focusHost, true)
     }
     // The title's plate: from the left-hand controls (a plate's gap after reload) through copy link's end, 28 pt tall, the
@@ -2406,6 +2408,65 @@ final class TitlePill: NSView {
       shownHoverFill = fill
       LayerMotion.replace(hoverFill, "fillColor", to: NSColor.labelColor.opacity(fill).cgColor(in: appearance),
                               animation: eases ? AnimationPolicy.app(.easeOut(duration: 0.1)) : nil)
+    }
+  }
+
+  /// The page's marker after the title (its pane, typing, a video) leaving: it fades out as it goes with the title.
+  private var markerLeaving = false
+  /// Each marker move: only the last one's end hides it.
+  private var markerToken = 0
+
+  /// The page's marker at `frame`, a few points after the title's group (`group`, where this layout puts it). On the
+  /// layout's move it goes with the title on the same curve, so it never lies over the words; coming in, it starts
+  /// beside where the title shows now (`shown`) and fades in as it goes. Without a move, at once.
+  private func placeMarker(_ frame: CGRect, after group: CGRect, shown: CGRect?) {
+    let wasLeaving = markerLeaving
+    let arriving = focusIndicator.isHidden || wasLeaving
+    markerLeaving = false
+    markerToken &+= 1
+    guard let motion = layoutMotion, AnimationPolicy.app.enabled else {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      LayerMotion.set(focusIndicator, frame: frame, animation: nil)
+      LayerMotion.set(focusIndicator, "opacity", to: 1, animation: nil)
+      focusIndicator.isHidden = false
+      CATransaction.commit()
+      return
+    }
+    if arriving, !wasLeaving {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      LayerMotion.set(focusIndicator, frame: frame.offsetBy(dx: (shown?.maxX ?? group.maxX) - group.maxX, dy: 0), animation: nil)
+      LayerMotion.set(focusIndicator, "opacity", to: 0, animation: nil)
+      focusIndicator.isHidden = false
+      CATransaction.commit()
+    }
+    LayerMotion.set(focusIndicator, frame: frame, animation: motion)
+    LayerMotion.set(focusIndicator, "opacity", to: 1, animation: motion)
+  }
+
+  /// The page's marker going: on the layout's move it fades out as it goes with the title (to beside where `group` ends
+  /// up, from beside `shown`), then hides; without one, at once.
+  private func removeMarker(after group: CGRect, shown: CGRect?) {
+    guard !focusIndicator.isHidden, !markerLeaving else { return }
+    markerToken &+= 1
+    guard let motion = layoutMotion, AnimationPolicy.app.enabled, window != nil else {
+      focusIndicator.isHidden = true
+      return
+    }
+    markerLeaving = true
+    let token = markerToken
+    let dx = group.maxX - (shown?.maxX ?? group.maxX)
+    LayerMotion.set(focusIndicator, frame: focusIndicator.frame.offsetBy(dx: dx, dy: 0), animation: motion)
+    LayerMotion.set(focusIndicator, "opacity", to: 0, animation: motion)
+    LayerMotion.after(motion, on: focusIndicator) { [weak self] in
+      guard let self, self.markerToken == token, self.markerLeaving else { return }
+      self.markerLeaving = false
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      self.focusIndicator.isHidden = true
+      LayerMotion.set(self.focusIndicator, "opacity", to: 1, animation: nil)
+      CATransaction.commit()
     }
   }
 

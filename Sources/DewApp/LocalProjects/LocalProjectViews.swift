@@ -122,9 +122,134 @@ final class LocalProjectChip: NSView {
     setAccessibilityLabel(label.map { LocalProjectButtonMetrics.accessibility($0, errors: errors) })
   }
 
+  /// The label, changed on `animation` (its row's move). Its words and changed-files dot going (the row short of room
+  /// for them, `ProjectFold.icon`) fade out together where they are, cut by the button's edge as it narrows, and are
+  /// gone once the fade ends; coming back, they fade in at their places as it widens. One change: the two on one curve.
+  /// A red errors badge after them moves to its new place on the same curve, and the words and dot are cut at its
+  /// leading edge as it passes, so it covers them as the button's edge does and is never drawn over them (`layout`,
+  /// `badgeMove`). Without an animation (or with animations off), at once. Going, the words fade as a picture of them (`wordsGhost`):
+  /// AppKit draws a view only inside its superview's frame, which is already the narrow one, so the words themselves
+  /// were cut to it at once.
+  func setLabel(_ new: LocalProjectChipLabel?, animation: Animation?) {
+    let old = label
+    guard new != old else { return }
+    func parts(_ label: LocalProjectChipLabel?) -> Bool { label.map { $0.text != nil || $0.dot } ?? false }
+    // Turned back mid-fade counts from what shows: the parts still leaving.
+    let had = parts(old) || partsLeaving
+    let going = old != nil && new != nil && had && !parts(new)
+    let coming = old != nil && new != nil && (!parts(old) || partsLeaving) && parts(new)
+    guard let motion = animation, AnimationPolicy.app.enabled, window != nil, !isHidden, going || coming else {
+      endPartsFade()
+      label = new
+      return
+    }
+    partsToken &+= 1
+    let token = partsToken
+    badgeMove = motion
+    words.wantsLayer = true
+    layer?.masksToBounds = true
+    if going {
+      // The words (as their picture) and dot keep their places (`layout` leaves them) while they fade.
+      partsLeaving = true
+      if wordsGhost == nil, !words.isHidden { wordsGhost = ghost(of: words) }
+      // Out of the button while its picture fades: hidden alone, its layer stayed a few frames more (until AppKit's next
+      // display pass) and the words showed twice, darker. Removed, its layer goes with the picture's coming.
+      words.isHidden = true
+      words.removeFromSuperview()
+      label = new
+      for part in [wordsGhost, dot].compactMap({ $0 }) { LayerMotion.set(part, "opacity", to: 0, animation: motion) }
+    } else {
+      // Coming back (or turned back while going): placed by the next layout, from clear (or from where the fade got to).
+      let wasLeaving = partsLeaving
+      let shown = wasLeaving ? CGFloat(wordsGhost.map { ($0.presentation() ?? $0).opacity } ?? 0) : 0
+      dropGhost()
+      partsLeaving = false
+      label = new
+      if let wordsLayer = words.layer { LayerMotion.set(wordsLayer, "opacity", to: shown, animation: nil) }
+      if !wasLeaving { LayerMotion.set(dot, "opacity", to: 0, animation: nil) }
+      for part in [words.layer, dot].compactMap({ $0 }) { LayerMotion.set(part, "opacity", to: 1, animation: motion) }
+    }
+    if let layer {
+      LayerMotion.after(motion, on: layer) { [weak self] in
+        guard let self, self.partsToken == token else { return }
+        self.endPartsFade()
+      }
+    }
+  }
+  /// The words and dot fading out (`setLabel`): `layout` leaves them where they were until the fade ends.
+  private var partsLeaving = false
+  /// The words' picture while they fade out, over the (hidden) words.
+  private var wordsGhost: CALayer?
+  /// A `setLabel` fade's curve, for the next `layout`: the errors badge moves on it rather than at once.
+  private var badgeMove: Animation?
+
+  /// A layer showing `view` as it's drawn now, at its place: its layer's own drawing when it has one (the same pixels),
+  /// else the view drawn again into a picture.
+  private func ghost(of view: NSView) -> CALayer? {
+    guard let layer, let source = view.layer else { return nil }
+    let ghost = CALayer()
+    if let contents = source.contents {
+      ghost.contents = contents
+      ghost.contentsScale = source.contentsScale
+      ghost.contentsGravity = source.contentsGravity
+      ghost.contentsRect = source.contentsRect
+      ghost.contentsCenter = source.contentsCenter
+    } else if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds), let context = NSGraphicsContext(bitmapImageRep: rep) {
+      // Without font smoothing, as text on a clear layer is drawn: with it, into a clear picture, the words came out
+      // heavier and darker than on screen.
+      context.cgContext.setAllowsFontSmoothing(false)
+      context.cgContext.setShouldSmoothFonts(false)
+      view.displayIgnoringOpacity(view.bounds, in: context)
+      ghost.contents = rep.cgImage
+      ghost.contentsScale = window?.backingScaleFactor ?? 2
+    } else {
+      return nil
+    }
+    ghost.compositingFilter = source.compositingFilter
+    // As faded as the words show now (turned back while fading in), so it fades out from there.
+    ghost.opacity = (source.presentation() ?? source).opacity
+    ghost.frame = source.frame
+    layer.insertSublayer(ghost, above: source)
+    return ghost
+  }
+
+  /// The picture gone, and the words back in the button (in their place, before the dot and badge).
+  private func dropGhost() {
+    wordsGhost?.removeFromSuperlayer()
+    wordsGhost = nil
+    if words.superview == nil { addSubview(words, positioned: .above, relativeTo: mark) }
+  }
+  /// Each `setLabel` fade: only the last one's end puts things back.
+  private var partsToken = 0
+
+  /// A words-and-dot fade over (or cut short): they're whole and placed by the label again, and nothing is cut.
+  private func endPartsFade() {
+    partsToken &+= 1
+    let wasLeaving = partsLeaving
+    partsLeaving = false
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    dropGhost()
+    if wasLeaving {
+      applyLabel()
+      if !(label?.dot ?? false) { dot.isHidden = true }
+    }
+    for part in [words.layer, dot].compactMap({ $0 }) {
+      LayerMotion.set(part, "opacity", to: 1, animation: nil)
+      part.mask = nil
+    }
+    badgeMove = nil
+    layer?.masksToBounds = false
+    CATransaction.commit()
+    needsLayout = true
+  }
+
   private func applyLabel() {
-    words.stringValue = label?.text ?? ""
-    words.isHidden = label?.text == nil
+    // Fading out (`setLabel`), the words keep what they said until they're gone.
+    if !partsLeaving {
+      words.stringValue = label?.text ?? ""
+      words.isHidden = label?.text == nil
+    }
     applyAccessibility()
     if label == nil { closeCard() }
     needsLayout = true
@@ -158,7 +283,8 @@ final class LocalProjectChip: NSView {
     let iconOnly = label.text == nil && label.server == nil && !label.dot && errors == 0
     if iconOnly {
       serverDot.isHidden = true
-      dot.isHidden = true
+      // Fading out (`setLabel`), the dot stays as it was until it's gone.
+      if !partsLeaving { dot.isHidden = true }
       mark.frame = plateFrame
     } else {
       var x = plateFrame.minX + LocalProjectButtonMetrics.horizontalPadding
@@ -170,7 +296,7 @@ final class LocalProjectChip: NSView {
       }
       mark.frame = CGRect(x: x, y: plateFrame.minY, width: LocalProjectButtonMetrics.markRoom, height: plateFrame.height)
       x += LocalProjectButtonMetrics.markRoom
-      if label.text != nil {
+      if label.text != nil, !partsLeaving {
         x += LocalProjectButtonMetrics.spacing
         words.textColor = inkColor
         let room = plateFrame.maxX - LocalProjectButtonMetrics.horizontalPadding - (label.dot ? LocalProjectButtonMetrics.dotRoom : 0) - badgeWidth - x
@@ -179,14 +305,32 @@ final class LocalProjectChip: NSView {
                              width: max(0, min(room, ceil(size.width))) + 2 * TitlePill.textInset, height: ceil(size.height))
         x += min(room, ceil(size.width) - 2 * TitlePill.textInset)
       }
-      dot.isHidden = !label.dot
-      if label.dot {
+      if !partsLeaving { dot.isHidden = !label.dot }
+      if label.dot, !partsLeaving {
         dot.frame = CGRect(x: x + LocalProjectButtonMetrics.spacing, y: plateFrame.midY - 3, width: 6, height: 6)
         dot.backgroundColor = accent.cgColor(in: appearance)
         x += LocalProjectButtonMetrics.dotRoom
       }
       if errors > 0 {
-        badge.frame = CGRect(x: x + LocalProjectButtonMetrics.spacing, y: plateFrame.midY - 8, width: badgeWidth - LocalProjectButtonMetrics.spacing, height: 16)
+        let frame = CGRect(x: x + LocalProjectButtonMetrics.spacing, y: plateFrame.midY - 8, width: badgeWidth - LocalProjectButtonMetrics.spacing, height: 16)
+        if let motion = badgeMove, !badge.frame.isEmpty, badge.frame != frame {
+          // A `setLabel` fade: on its curve, cutting the words and dot at its leading edge as it goes.
+          badgeMove = nil
+          let from = (badge.layer?.presentation()?.frame ?? badge.frame).minX
+          LayerMotion.set(badge, frame: frame, animation: motion)
+          for part in [wordsGhost ?? words.layer, dot].compactMap({ $0 }) {
+            let cut = CALayer()
+            cut.backgroundColor = NSColor.black.cgColor
+            func shown(_ edge: CGFloat) -> CGRect {
+              CGRect(x: -4000, y: -40, width: max(0, edge - part.frame.minX + 4000), height: part.bounds.height + 80)
+            }
+            LayerMotion.set(cut, frame: shown(from), animation: nil)
+            part.mask = cut
+            LayerMotion.set(cut, frame: shown(frame.minX), animation: motion)
+          }
+        } else {
+          badge.frame = frame
+        }
       }
     }
     // Pressed in to 0.97 about its middle, matching unified top bar plates.
