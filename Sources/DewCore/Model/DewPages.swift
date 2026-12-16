@@ -13,8 +13,10 @@ public enum DewPage: String, CaseIterable, Sendable {
   /// the pane where a page would be. The id in its path is the thread's (`AgentThread`): how the tab finds its chat again
   /// after a relaunch.
   case agentThread = "agent-thread"
-  /// Find the Raccoon (`RaccoonGame`), the offline game the "No internet!" card opens: the whole page area in Main.
-  case findTheRaccoon = "find-the-raccoon"
+  /// Catch the Raccoon (`RaccoonGame`), the offline game the "No internet!" card opens: the whole page area in Main.
+  /// Its address from before the game's rename, `dew://find-the-raccoon`, still opens it (`page(_:)`), so saved and
+  /// restored pages keep working.
+  case findTheRaccoon = "catch-the-raccoon"
   /// The recovery code page: making, checking and typing the account's code.
   /// Hidden from agents, and no window screenshot while it shows (`DewCommands.showsRecoveryCode`): the code is a
   /// credential.
@@ -31,7 +33,7 @@ public enum DewPage: String, CaseIterable, Sendable {
     case .acknowledgements: return "Acknowledgements"
     case .agents: return "Agent threads"
     case .agentThread: return "Dew Agent"
-    case .findTheRaccoon: return "Find the Raccoon"
+    case .findTheRaccoon: return "Catch the Raccoon"
     case .recoveryCode: return "Recovery code"
     }
   }
@@ -50,8 +52,11 @@ public enum DewPage: String, CaseIterable, Sendable {
   /// The page `url` is (`dew://unpacked-extensions`); nil for any other address.
   public static func page(_ url: URL?) -> DewPage? {
     guard let url, BrowserTab.isInternal(url), let host = url.host()?.lowercased() else { return nil }
-    return DewPage(rawValue: host)
+    return DewPage(rawValue: host) ?? formerNames[host]
   }
+
+  /// Addresses a page had before it was renamed, which still open it.
+  private static let formerNames: [String: DewPage] = ["find-the-raccoon": .findTheRaccoon]
 
   /// Whether the page at `url` may go into a mini-window. Not an agent thread's chat: a mini-window holds a web page, and
   /// the chat stays in the Agents hub. ⌥O, ⇧⌥O, the row's Open in mini-window, a drag out of the window and Dew Agent's

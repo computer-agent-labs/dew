@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Find the Raccoon</title>
+<title>Catch the Raccoon</title>
 <style>
 html,body{margin:0;width:100%;height:100%;background:#0b0e22;overflow:hidden}
 canvas{position:absolute;display:block;background:#0b0e22;outline:none;image-rendering:crisp-edges;image-rendering:pixelated;-webkit-user-select:none;user-select:none}
@@ -11,10 +11,10 @@ canvas{position:absolute;display:block;background:#0b0e22;outline:none;image-ren
 </style>
 </head>
 <body>
-<canvas id="board" width="320" height="180" tabindex="0" role="application" aria-label="Find the Raccoon. A flashlight game: aim with the mouse or the arrows, hold the light on a raccoon, or click or press Space to flash. P pauses."></canvas>
+<canvas id="board" width="320" height="180" tabindex="0" role="application" aria-label="Catch the Raccoon. A flashlight game: aim with the mouse or the arrows, hold the light on a raccoon, or click or press Space to flash. P pauses."></canvas>
 <div id="say" aria-live="polite"></div>
 <script>
-/* Find the Raccoon: Dew's no-internet game. One file, no network, no dependencies.
+/* Catch the Raccoon: Dew's no-internet game. One file, no network, no dependencies.
    Layout of this script: CFG, palette + sprites, font, scene, sim (fixed 1/60 s steps, seeded), render, input, sound, boot. */
 (function(){'use strict';
 const W=320,H=180,TOP=14,HUD=170,GY=128;
@@ -1907,7 +1907,7 @@ function band(g,y0,y1){
 function centered(g,s,y,col,sc,rim){text(g,s,W/2,y,col,sc||1,rim===undefined?PAL.k:rim,.5)}
 function drawLogo(g){
   const t=S.t,bob=RM?0:Math.round(Math.sin(t*2)*1);
-  centered(g,'FIND THE',21,PAL.w,2,PAL.k);
+  centered(g,'CATCH THE',21,PAL.w,2,PAL.k);
   const lw=textW('RACCOON',5),lx=Math.round(W/2-lw/2),ly=36;
   g.drawImage(textC('RACCOON',PAL.k,5),lx+2,ly+3);
   for(const d of[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,1],[1,-1],[-1,1]])g.drawImage(textC('RACCOON',PAL.k,5),lx+d[0],ly+d[1]);

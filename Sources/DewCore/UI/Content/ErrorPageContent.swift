@@ -120,7 +120,10 @@ public struct ErrorPageContent: Equatable, Sendable {
       return .init(icon: "😵‍💫", title: "Diiizzzzyyyy",
                    text: "This website is jumping you around too much. Definitely doesn't sound right.", action: .reload)
     case NetError.internetDisconnected:
-      return .init(icon: "😭", title: "No internet!", text: "Oops, it looks like your internet connection is down.", action: .reload)
+      // It loads by itself once the Mac is back online (`ErrorAutoRetry`); where the card offers the game, Catch the
+      // Raccoon takes Try Again's place (`ErrorPage`).
+      return .init(icon: "😭", title: "No internet!",
+                   text: "Oops, your internet connection is down. This page loads again by itself once you're back online.", action: .reload)
     case NetError.invalidResponse, NetError.emptyResponse:
       return .init(icon: "😵‍💫", title: "Confused!",
                    text: "This website is trying to say something, but it's speaking back gibberish.\nIf it means anything to you, in the lingo we say \"can not parse response\".",

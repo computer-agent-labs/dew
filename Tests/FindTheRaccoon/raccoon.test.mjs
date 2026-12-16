@@ -1074,7 +1074,7 @@ section('page contract: state, Dew, messages, storage');
   check('with __dew nothing touches localStorage at load', s.ls.length === 0, s.ls.join());
   check('nothing is posted at load', s.msgs.length === 0, s.msgs.join());
   check('one canvas, focused, on the night-sky background, nothing scrolls', s.canvases === 1 && s.focus === 'CANVAS' && s.bg === 'rgb(11, 14, 34)' && s.scroll[0] && s.scroll[1], s);
-  check('the canvas has a label and there is a polite live region', /Find the Raccoon/.test(s.label) && s.live, s.label);
+  check('the canvas has a label and there is a polite live region', /Catch the Raccoon/.test(s.label) && s.live, s.label);
 
   // The Mac test's flow, with real keys and clicks (UIErrorCardTests.swift, RaccoonE2E).
   const st = (f) => page.evaluate((f) => String(f.split('.').reduce((o, k) => o[k], window.__raccoonState())), f);

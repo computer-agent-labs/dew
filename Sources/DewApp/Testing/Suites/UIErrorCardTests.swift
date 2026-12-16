@@ -159,7 +159,7 @@ extension UISuites {
       }
       ctx.expectEqual(app.mainPaneTab?.id, tab.id, "its opener is the page in front again")
     }
-    s.test("error card: with no internet it offers Find the Raccoon, which opens on its own page over Main's whole page area; real keys and clicks play it offline, and it keeps only its best score and sound",
+    s.test("error card: with no internet it offers Catch the Raccoon: the game's raccoon, which plays its moves once (none under Reduce Motion), and the main button with no Try Again; Return opens the game on its own page over Main's whole page area; real keys and clicks play it offline, and it keeps only its best score and sound",
            timeout: 180, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -196,15 +196,39 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame(play, in: w) == nil, "a name that didn't resolve offers no game")
 
       let offline = LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil)
+      // Under Reduce Motion the raccoon only sits: no move starts.
+      let reduce = Motion.reduceMotionOverride
+      ctx.onCleanup { Motion.reduceMotionOverride = reduce }
+      Motion.reduceMotionOverride = true
       tab.liveState.loadState = .loaded(offline)
-      _ = try await ctx.visibleControl(play, in: w, "Play Find the Raccoon", timeout: 5)
+      let still = try await RaccoonE2E.raccoon(ctx, w)
+      var moved = false
+      for _ in 0..<15 {
+        moved = moved || still.isMoving
+        await ctx.sleep(0.1)
+      }
+      ctx.expect(!moved, "under Reduce Motion the raccoon never moves")
+      Motion.reduceMotionOverride = reduce
+      // Another card and back: a new showing, with moves.
+      tab.liveState.loadState = .loaded(LoadError(code: -105, description: "ERR_NAME_NOT_RESOLVED", failedURL: nil))
+      try await ctx.waitUntil("the other card", timeout: 5) { E2EViewFrames.frame(RaccoonCardView.id, in: w) == nil }
+      tab.liveState.loadState = .loaded(offline)
+      _ = try await ctx.visibleControl(play, in: w, RaccoonPlayButton.title, timeout: 5)
+      let raccoon = try await RaccoonE2E.raccoon(ctx, w)
+      try await ctx.waitUntil("the raccoon runs in", timeout: 3) { raccoon.isMoving }
       await ctx.sleep(0.8)  // the card springs in
-      let action = try ctx.unwrap(E2EViewFrames.frame("content.errorPage.action", in: w), "Try Again")
-      let offer = try ctx.unwrap(E2EViewFrames.frame(play, in: w), "Play")
-      ctx.expect(offer.maxY <= action.minY || offer.minY >= action.maxY, "Play is its own row, apart from the card's button (\(offer) vs \(action))")
+      ctx.expect(E2EViewFrames.frame("content.errorPage.action", in: w) == nil, "no Try Again: the page loads again by itself")
+      let offer = try ctx.unwrap(E2EViewFrames.frame(play, in: w), "Catch the Raccoon!")
+      let shown = try ctx.unwrap(E2EViewFrames.frame(RaccoonCardView.id, in: w), "the raccoon")
+      ctx.expect(shown.minY > offer.maxY, "the raccoon is the card's icon, over its button (\(shown) over \(offer))")
       let pageArea = try ctx.unwrap(E2EViewFrames.frame("content.errorPage", in: w), "the card's area (the page area)")
       ctx.capture(w, "raccoon-main-card")
-      let web = try await RaccoonE2E.open(ctx, w)
+      // Its moves end by themselves (about 9 s), and nothing runs after.
+      try await ctx.waitUntil("the raccoon's moves ended", timeout: 15) { !raccoon.isMoving }
+      // Return, through the app's own key handling, opens the game.
+      try await ctx.waitUntil("the page has the keyboard (no field)", timeout: 5) { !(w.firstResponder is NSText) }
+      await E2EInput.press(.returnKey, in: w)
+      let web = try await RaccoonE2E.opened(ctx)
       let gamePage = try ctx.unwrap(RaccoonE2E.gamePage(workspace), "the game's page")
       try await ctx.waitUntil("the game's page is Main's page", timeout: 5) {
         workspace.primaryTab === gamePage && app.displayedPrimaryTab === gamePage && !gamePage.displayInSideView
@@ -587,7 +611,7 @@ extension UISuites {
       try await checkTabs(try ctx.unwrap(second, "the game, back"), "back from another workspace")
     }
 
-    s.test("error card: a side page with no internet offers Find the Raccoon (not below 240 pt) and Play opens it in Main; the game's page in the side pane only offers it",
+    s.test("error card: a side page with no internet offers Catch the Raccoon (below 240 pt the raccoon alone, which a click plays) and its button opens it in Main; the game's page in the side pane only offers it",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -616,28 +640,43 @@ extension UISuites {
       }
       let browser = try ctx.unwrap(d.e2eBrowser(tabID: side.id.uuidString), "the side page's browser")
       // Loaded first: a load that ends later would take the error (and the card) away.
-      try await ctx.waitUntil("the side page loaded", timeout: 20) { !browser.state.isLoading && browser.state.url != nil }
+      // Its title too: just shown, a browser can report no load before its first one starts.
+      try await ctx.waitUntil("the side page loaded", timeout: 20) {
+        !browser.state.isLoading && browser.state.url != nil && side.title == "Nav C"
+      }
       ctx.expect(app.commandSystem?.env.modals.modal == nil, "nothing over the window")
       side.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil))
       let play = RaccoonE2E.play
 
-      // The narrowest side pane (200 pt) is below the card's 240: it offers no game there.
+      // The narrowest side pane (200 pt) is below the card's 240: no button there, the raccoon alone is the way in.
       panel.width = 200
       try await ctx.waitUntil("the card in a 200 pt side pane", timeout: 5) {
         (E2EViewFrames.frame("content.errorPage", in: w)?.width ?? 999) < 240
       }
-      await ctx.sleep(0.5)
-      ctx.expect(E2EViewFrames.frame(play, in: w) == nil, "no game below 240 pt")
+      let narrow = try await RaccoonE2E.raccoon(ctx, w)
       await ctx.sleep(0.8)  // the card springs in
+      ctx.expect(E2EViewFrames.frame(play, in: w) == nil && E2EViewFrames.frame("content.errorPage.action", in: w) == nil,
+                 "below 240 pt no button")
+      ctx.expect(!narrow.isMoving, "too small for the game's button: the raccoon sits")
       ctx.capture(w, "raccoon-side-card-narrow")
+      // A click on it plays: the game opens in Main.
+      _ = try await RaccoonE2E.open(ctx, w, clicking: RaccoonCardView.id)
+      try await ctx.waitUntil("the raccoon's click opened the game in Main", timeout: 5) {
+        RaccoonE2E.gamePage(workspace).map { workspace.primaryTab === $0 && !$0.displayInSideView } ?? false
+      }
+      await RaccoonE2E.closeGamePages(d, workspace)
+      try await ctx.waitUntil("the game closed", timeout: 5) { RaccoonGameWebView.live == nil && RaccoonE2E.gamePage(workspace) == nil }
+      ctx.expect(workspace.secondaryTab === side && side.liveState.loadState.error?.code == -106, "the side page kept its card")
 
       panel.width = 300
-      _ = try await ctx.visibleControl(play, in: w, "Play in the side card", timeout: 5)
+      _ = try await ctx.visibleControl(play, in: w, "Catch the Raccoon! in the side card", timeout: 5)
       await ctx.sleep(0.8)  // the pane widens and the card springs in
-      let card = try ctx.unwrap(E2EViewFrames.frame(play, in: w), "Play in the side card")
-      let tryAgain = try ctx.unwrap(E2EViewFrames.frame("content.errorPage.action", in: w), "Try Again in the side card")
+      let card = try ctx.unwrap(E2EViewFrames.frame(play, in: w), "Catch the Raccoon! in the side card")
       let whole = try ctx.unwrap(E2EViewFrames.frame("content.errorPage", in: w), "the side card")
-      ctx.expect(whole.contains(card) && whole.contains(tryAgain) && !card.intersects(tryAgain), "both buttons fit in the compact card (\(whole.size))")
+      let raccoonFrame = try ctx.unwrap(E2EViewFrames.frame(RaccoonCardView.id, in: w), "the raccoon in the side card")
+      ctx.expect(whole.contains(card) && whole.contains(raccoonFrame) && !card.intersects(raccoonFrame),
+                 "the raccoon and the button fit in the compact card (\(whole.size))")
+      ctx.expect(E2EViewFrames.frame("content.errorPage.action", in: w) == nil, "no Try Again")
       ctx.capture(w, "raccoon-side-card")
 
       // Play on the side card, by mouse: the game opens on its own page in Main, with the keyboard. Nothing plays in the
@@ -671,9 +710,9 @@ extension UISuites {
         await RaccoonE2E.state(web, "mode") == "play" && env.modals.modal == nil
       }
 
-      // The side card's Try Again loads its page (the fixture is up): the card goes, the game goes on in Main.
-      try await E2EWindowHelpers.click(ctx, "content.errorPage.action", in: w)
-      try await ctx.waitUntil("Try Again loaded the side page", timeout: 15) {
+      // A try (as `dew reload` on the card) loads the side page (the fixture is up): the card goes, the game goes on in Main.
+      app.runtime.tryAgain(side)
+      try await ctx.waitUntil("the try loaded the side page", timeout: 15) {
         side.liveState.loadState == .loaded(nil) && E2EViewFrames.frame("content.errorPage", in: w) == nil
       }
       // That was the page that offered the game: with it loaded (the internet is back) the game closes by itself.
@@ -708,7 +747,7 @@ extension UISuites {
       ctx.expect(workspace.tabs.filter { $0.dewPage == .findTheRaccoon }.count == 1, "still one game page")
     }
 
-    s.test("error card: at 240×200 pt, the smallest card that offers Find the Raccoon, the text and both buttons fit",
+    s.test("error card: at 240×200 pt, the smallest card with Catch the Raccoon's button, the raccoon, the text and the button fit; smaller, the raccoon alone",
            timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -726,20 +765,22 @@ extension UISuites {
         small.contentView = RaccoonE2E.smallCard(app: app, tab: tab, error: LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil),
                                                  size: size)
         small.orderFront(nil)
-        try await ctx.waitUntil("the card", timeout: 5) { E2EViewFrames.frame("content.errorPage.action", in: small) != nil }
+        try await ctx.waitUntil("the card", timeout: 5) { E2EViewFrames.frame(RaccoonCardView.id, in: small) != nil }
         await ctx.sleep(0.8)  // the card springs in
         return small
       }
       let small = try await card(CGSize(width: 240, height: 200))
       let bounds = NSRect(x: 0, y: 0, width: 240, height: 200)
-      let play = try ctx.unwrap(E2EViewFrames.frame(RaccoonE2E.play, in: small), "Play at 240×200")
-      let action = try ctx.unwrap(E2EViewFrames.frame("content.errorPage.action", in: small), "Try Again at 240×200")
-      ctx.expect(bounds.contains(play) && bounds.contains(action) && !play.intersects(action),
-                 "both buttons inside 240×200 and apart (Play \(play), Try Again \(action))")
+      let play = try ctx.unwrap(E2EViewFrames.frame(RaccoonE2E.play, in: small), "Catch the Raccoon! at 240×200")
+      let raccoon = try ctx.unwrap(E2EViewFrames.frame(RaccoonCardView.id, in: small), "the raccoon at 240×200")
+      ctx.expect(bounds.contains(play) && bounds.contains(raccoon) && !play.intersects(raccoon),
+                 "the raccoon and the button inside 240×200 and apart (button \(play), raccoon \(raccoon))")
+      ctx.expect(E2EViewFrames.frame("content.errorPage.action", in: small) == nil, "no Try Again")
       ctx.capture(small, "raccoon-card-240x200")
       small.orderOut(nil)
       let smaller = try await card(CGSize(width: 239, height: 200))
-      ctx.expect(E2EViewFrames.frame(RaccoonE2E.play, in: smaller) == nil, "no game at 239 pt")
+      ctx.expect(E2EViewFrames.frame(RaccoonE2E.play, in: smaller) == nil, "no button at 239 pt")
+      ctx.expect(E2EViewFrames.frame(RaccoonCardView.id, in: smaller) != nil, "the raccoon is still there at 239 pt")
       smaller.orderOut(nil)
     }
 
@@ -785,8 +826,11 @@ extension UISuites {
         await ctx.sleep(0.3)
       }
       let card = try ctx.unwrap(E2EViewFrames.frame("content.errorPage", in: mini), "Dew's card in the mini-window")
-      let play = try ctx.unwrap(E2EViewFrames.frame(RaccoonE2E.play, in: mini), "Play on the mini-window's card")
-      ctx.expect(card.contains(play), "Play fits in the mini-window's card (\(card.size))")
+      let play = try ctx.unwrap(E2EViewFrames.frame(RaccoonE2E.play, in: mini), "Catch the Raccoon! on the mini-window's card")
+      ctx.expect(card.contains(play), "Catch the Raccoon! fits in the mini-window's card (\(card.size))")
+      // The same card as Main's: the game's raccoon, and no Try Again.
+      ctx.expect(E2EViewFrames.frame(RaccoonCardView.id, in: mini).map(card.contains) ?? false, "the raccoon on the mini-window's card")
+      ctx.expect(E2EViewFrames.frame("content.errorPage.action", in: mini) == nil, "no Try Again on the mini-window's card")
       await ctx.sleep(0.8)  // the card springs in
       ctx.capture(mini, "mini-window-raccoon-card")
 
@@ -857,10 +901,96 @@ extension UISuites {
           && app.library.activeFavorite === fav && fav.liveState.miniWindowID == nil
       }
     }
+
+    // Pictures for people, at 2x in a 2x run (`DEW_E2E_PIXEL_2X=1`): in front, so the raccoon's moves play (a window on a
+    // hidden desktop is covered, and the card's raccoon sits there).
+    s.test("error card: pictures of the no-internet card, light and dark: Main, a side page at 300 and 200 pt, the card alone at 240×200 and 239×200, and the raccoon's moves",
+           timeout: 180, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      try await PixelScreen.moveToTwoX(w, ctx)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let raccoonID = "content.errorPage.raccoonGame.raccoon"
+      let ids = try await ctx.workspace(d, "Raccoon pictures", tree: [("page", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let pageID = try ctx.unwrap(ids["page"], "page")
+      try await ctx.clickRow(d, w, pageID)
+      _ = try await ctx.readyBrowser(d, w, pageID)
+      let tab = try ctx.unwrap(UUID(uuidString: pageID).flatMap { app.library.tab(withID: $0) }, "page tab")
+      let workspace = try ctx.unwrap(tab.workspace, "workspace")
+      let panel = app.rightPanel
+      let (wasType, wasShowing, wasWidth) = (panel.sideViewType, panel.showing, panel.savedWidth)
+      ctx.onCleanup {
+        tab.liveState.loadState = .loaded(nil)
+        workspace.liveState.focusedOn = .primary
+        panel.width = wasWidth
+        if panel.isShowingOrOpening { app.toggleSplitScreen() }
+        panel.sideViewType = wasType
+        if wasShowing { panel.showing = true }
+      }
+      let offline = LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil)
+      tab.liveState.loadState = .loaded(offline)
+      try await ctx.waitUntil("the card", timeout: 5) { E2EViewFrames.frame("content.errorPage", in: w) != nil }
+      // The moves as they play, at set times after the card came.
+      let shown = Date()
+      for (at, name) in [(0.45, "run"), (0.7, "run-2"), (1.5, "look"), (2.85, "rummage"), (3.0, "rummage-2"), (3.15, "rummage-3")] {
+        let wait = at - Date().timeIntervalSince(shown)
+        if wait > 0 { await ctx.sleep(wait) }
+        ctx.capture(w, "raccoon-moves-\(name)")
+      }
+      await ctx.sleep(8)  // the moves end
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "raccoon-main", always: true)
+      if let raccoon = E2EViewFrames.frame(raccoonID, in: w) {
+        await E2EInput.hover(to: NSPoint(x: raccoon.midX, y: raccoon.midY), in: w)
+        await ctx.sleep(0.6)
+        ctx.capture(w, "raccoon-main-hover")
+        await E2EInput.hover(to: NSPoint(x: raccoon.midX, y: raccoon.minY - 120), in: w)
+      }
+      // The game's title screen (its name in pixel letters), opened from the card.
+      let web = try await RaccoonE2E.open(ctx, w)
+      try await ctx.waitUntil("the title screen", timeout: 5) { await RaccoonE2E.state(web, "mode") == "title" }
+      await ctx.sleep(1)
+      ctx.capture(w, "raccoon-game-title")
+      await RaccoonE2E.closeGamePages(d, workspace)
+      try await ctx.waitUntil("the game closed", timeout: 5) { RaccoonGameWebView.live == nil }
+      tab.liveState.loadState = .loaded(nil)
+
+      let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                      displayInSideView: true), "side page")
+      ctx.onCleanup { side.liveState.loadState = .loaded(nil) }
+      try await ctx.waitUntil("the split screen shows the side page", timeout: 10) {
+        panel.showing && d.e2eBrowser(tabID: side.id.uuidString)?.view.window === w
+      }
+      let browser = try ctx.unwrap(d.e2eBrowser(tabID: side.id.uuidString), "the side page's browser")
+      try await ctx.waitUntil("the side page loaded", timeout: 20) {
+        !browser.state.isLoading && browser.state.url != nil && side.title == "Nav C"
+      }
+      side.liveState.loadState = .loaded(offline)
+      for width in [300, 200] as [CGFloat] {
+        panel.width = width
+        try await ctx.waitUntil("the card in a \(Int(width)) pt side pane", timeout: 5) {
+          abs((E2EViewFrames.frame("content.errorPage", in: w)?.width ?? 0) - width) < 40
+        }
+        await ctx.sleep(1.5)
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "raccoon-side-\(Int(width))", always: true)
+      }
+
+      for size in [CGSize(width: 240, height: 200), CGSize(width: 239, height: 200)] {
+        let small = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        small.isReleasedWhenClosed = false
+        ctx.env.registerOwnWindow(small)
+        ctx.onCleanup { small.orderOut(nil) }
+        small.contentView = RaccoonE2E.smallCard(app: app, tab: tab, error: offline, size: size)
+        small.orderFront(nil)
+        try await PixelScreen.moveToTwoX(small, ctx)
+        try await ctx.waitUntil("the small card", timeout: 5) { E2EViewFrames.frame("content.errorPage", in: small) != nil }
+        await ctx.sleep(1)
+        try await E2EWindowHelpers.captureBothAppearances(ctx, small, "raccoon-card-\(Int(size.width))x\(Int(size.height))", always: true)
+        small.orderOut(nil)
+      }
+    }
   }
 }
 
-/// Find the Raccoon (the error card's button and the game's page), for the E2E above.
+/// Catch the Raccoon (the error card's raccoon and button, and the game's page), for the E2E above.
 @MainActor
 enum RaccoonE2E {
   static let play = RaccoonGame.playButtonID
@@ -891,7 +1021,7 @@ enum RaccoonE2E {
     return KeyboardFocusResolver.takesKeys(view)
   }
 
-  /// The workspace's Find the Raccoon page, if it has one.
+  /// The workspace's Catch the Raccoon page, if it has one.
   static func gamePage(_ workspace: Workspace) -> BrowserTab? { workspace.tabs.first { $0.dewPage == .findTheRaccoon } }
 
   /// Closes the workspace's game pages (a test's cleanup).
@@ -903,16 +1033,33 @@ enum RaccoonE2E {
     if let modals = app.commandSystem?.env.modals, modals.modal != nil { modals.clickOut(keyboardShortcut: true) }
   }
 
-  /// Clicks Play and waits for the game's page to draw.
-  static func open(_ ctx: E2EContext, _ w: NSWindow) async throws -> LockedWebView {
-    // The card springs in from a dot: click Play once it has its size.
-    var last = NSRect.zero
-    try await ctx.waitUntil("Play settled", timeout: 5) {
-      let frame = E2EViewFrames.frame(play, in: w) ?? .zero
-      defer { last = frame }
-      return frame.width > 60 && frame == last
+  /// The card's raccoon once it's on screen in `w` (`RaccoonCardView`).
+  static func raccoon(_ ctx: E2EContext, _ w: NSWindow) async throws -> RaccoonCardView {
+    var found: RaccoonCardView?
+    try await ctx.waitUntil("the card's raccoon", timeout: 5) {
+      // The tag is a probe view inside the raccoon.
+      let tagged = UIAnchors.tagged(RaccoonCardView.id, in: w)?.view
+      found = (tagged as? RaccoonCardView) ?? (tagged?.superview as? RaccoonCardView)
+      return found != nil
     }
-    try await E2EWindowHelpers.click(ctx, play, in: w)
+    return try ctx.unwrap(found, "the card's raccoon")
+  }
+
+  /// Clicks `id` (Play, by default) and waits for the game's page to draw.
+  static func open(_ ctx: E2EContext, _ w: NSWindow, clicking id: String = play) async throws -> LockedWebView {
+    // The card springs in from a dot: click once it has its size.
+    var last = NSRect.zero
+    try await ctx.waitUntil("\(id) settled", timeout: 5) {
+      let frame = E2EViewFrames.frame(id, in: w) ?? .zero
+      defer { last = frame }
+      return frame.width > 40 && frame == last
+    }
+    try await E2EWindowHelpers.click(ctx, id, in: w)
+    return try await opened(ctx)
+  }
+
+  /// The game's page, once it drew.
+  static func opened(_ ctx: E2EContext) async throws -> LockedWebView {
     var found: LockedWebView?
     try await ctx.waitUntil("the game's web view", timeout: 10) { found = RaccoonGameWebView.live; return found != nil }
     let web = try ctx.unwrap(found, "the game")
@@ -959,7 +1106,7 @@ import AppKit
 import DewCore
 
 extension RaccoonE2E {
-  /// The error card alone at `size`, for "at 240×200 pt, the smallest card that offers Find the Raccoon"
+  /// The error card alone at `size`, for "at 240×200 pt, the smallest card with Catch the Raccoon's button"
   /// (UIErrorCardTests.swift): the app's `ErrorPage`, with no band over it.
   static func smallCard(app: AppState, tab: BrowserTab, error: LoadError, size: CGSize) -> NSView {
     let card = ErrorPage(app: app, tab: tab, error: error)

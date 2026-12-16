@@ -9,6 +9,9 @@ import DewCore
 /// - cancel: secondary on the background (a step lighter in a modal); cancel on a color: secondary on that color a step
 ///   lighter.
 /// - plain filled: the title in the background color on the color (secondary at 30 %).
+/// With `keys` (design rule K4), its shortcut as plain glyphs at its trailing end, `keysGap` after the title's room, in the
+/// title's color at 50 % (all of it hovered), as a dialog button's keys (`PromptCard`'s `layoutCaps`); the same width
+/// kept free before the title, so the title stays centered (on buttons stacked in a column too, design rule K3).
 /// Hovered, a step lighter (secondary at 50 %). Pressed, it shrinks to 98 % on an interactive spring and springs back
 /// (response 0.2, damping 0.3) when let go (`ContentBouncyPrimitiveButtonStyle`); a click acts 0.15 s after it's let go
 /// (a click before then moves it on).
@@ -28,6 +31,9 @@ final class ContentNavigationButton: NSView {
   private let icon: String?
   private let inModal: Bool
   private let bloated: Bool
+  /// Its shortcut's keys (`Keycap` tokens: "return"), shown after its title; none by default.
+  private let keys: [String]
+  private var keyLayers: [CALayer] = []
   private let label = Label(labelWithString: "")
   private let glyph = StillLayer()
   var action: (() -> Void)?
@@ -46,10 +52,12 @@ final class ContentNavigationButton: NSView {
     var background: NSColor
   }
 
-  init(app: AppState, title: String, icon: String? = nil, style: Style, inModal: Bool = false, bloated: Bool = false) {
+  init(app: AppState, title: String, icon: String? = nil, style: Style, inModal: Bool = false, bloated: Bool = false,
+       keys: [String] = []) {
     self.app = app
     self.style = style
     self.icon = icon
+    self.keys = keys
     self.inModal = inModal
     self.bloated = bloated
     super.init(frame: .zero)
@@ -88,12 +96,25 @@ final class ContentNavigationButton: NSView {
 
   private var padding: CGFloat { bloated ? 10 : inModal ? 6 : 8 }
 
-  /// Its size not filling its space (the label's intrinsic size carries 2 pt of padding each side).
+  /// Its size not filling its space (the label's intrinsic size carries 2 pt of padding each side); with keys, their
+  /// room after the title and the same before it.
   override var fittingSize: NSSize {
     let s = label.intrinsicContentSize
     let iconWidth: CGFloat = icon == nil ? 0 : 20 + 4
     let height = max(ceil(s.height), icon == nil ? 0 : 15)
-    return NSSize(width: iconWidth + ceil(s.width - 4) + padding * 2, height: height + padding * 2)
+    let keysRoom = drawnKeys(color: .labelColor).map { 2 * (Self.keysGap + ceil($0.layout.width)) } ?? 0
+    return NSSize(width: iconWidth + ceil(s.width - 4) + padding * 2 + keysRoom, height: height + padding * 2)
+  }
+
+  /// The gap between the title and its keys.
+  static let keysGap: CGFloat = 6
+
+  /// Its keys as one line of plain glyphs at the title's size (`Keycap.textLine`), nil without keys.
+  private func drawnKeys(color: NSColor) -> Keycap.Drawn? {
+    guard !keys.isEmpty else { return nil }
+    // text-size: the keys are a keycap's glyphs, which keep their size (`Keycap.textLine`: 72 % of `size`).
+    return Keycap.textLine(ShortcutModifiers.menuOrdered(keys), size: 12 / 0.72, ink: color, appearance: effectiveAppearance,
+                           scale: window?.backingScaleFactor ?? 2)
   }
 
   private func colors(appearance: NSAppearance) -> (background: NSColor, text: NSColor) {
@@ -118,7 +139,9 @@ final class ContentNavigationButton: NSView {
     layer?.backgroundColor = c.background.cgColor(in: appearance)
     label.textColor = c.text
     let s = label.intrinsicContentSize
-    let textWidth = min(s.width, max(0, bounds.width - padding * 2 + 4))
+    // With keys, the title keeps clear of them and of the same room before it.
+    let keysRoom = drawnKeys(color: c.text).map { 2 * (Self.keysGap + ceil($0.layout.width)) } ?? 0
+    let textWidth = min(s.width, max(0, bounds.width - padding * 2 + 4 - keysRoom))
     var iconWidth: CGFloat = 0
     if let icon, let drawn = SymbolImages.image(icon, pointSize: 12, color: c.text, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       iconWidth = 20 + 4
@@ -132,6 +155,18 @@ final class ContentNavigationButton: NSView {
     }
     let x = ((bounds.width - iconWidth - (textWidth - 4)) / 2).rounded() + iconWidth - 2
     label.frame = CGRect(x: x, y: (bounds.height - s.height) / 2, width: textWidth, height: s.height)
+    layoutKeys(color: c.text)
+  }
+
+  /// Its keys at its trailing end, `padding` in, on the title's middle.
+  private func layoutKeys(color: NSColor) {
+    for layer in keyLayers { layer.removeFromSuperlayer() }
+    keyLayers = []
+    let ink = color.withAlphaComponent(color.alphaComponent * (hovering ? 1 : 0.5))
+    guard let host = layer, let drawn = drawnKeys(color: ink) else { return }
+    let scale = window?.backingScaleFactor ?? 2
+    Keycap.place([drawn], in: &keyLayers, parent: host, x: bounds.width - padding - drawn.layout.width, midY: bounds.height / 2,
+                 scale: scale)
   }
 
   override func updateTrackingAreas() {

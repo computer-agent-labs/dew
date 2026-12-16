@@ -1,4 +1,4 @@
-// Captures of every screen of Find the Raccoon, for review. Not a test.
+// Captures of every screen of Catch the Raccoon, for review. Not a test.
 // Run: NODE_PATH=<a node_modules with playwright> node Tests/FindTheRaccoon/captures.mjs [out dir] [only-name]
 // Writes 1280x720 PNGs, sprite-sheet.png (every sprite at 8x) and fit-915x515.png to /tmp/find-the-raccoon/shots by default.
 import { createRequire } from 'node:module';

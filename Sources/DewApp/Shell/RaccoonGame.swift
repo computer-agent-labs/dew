@@ -105,7 +105,7 @@ final class RaccoonGameWebView: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     web.allowsMagnification = false
     web.allowsLinkPreview = false
     web.isInspectable = false
-    web.setAccessibilityLabel("Find the Raccoon")
+    web.setAccessibilityLabel(DewPage.findTheRaccoon.title)
     // Hidden until its page is in (`didFinish`): a web view draws white before that.
     web.alphaValue = 0
     Self.live = web
@@ -428,12 +428,12 @@ final class RaccoonGamePage: NSView, DewPageView {
 @MainActor
 final class RaccoonOffer: NSView {
   private let icon = Label(labelWithString: "🦝")
-  private let title = WrapLabel(wrappingLabelWithString: "Find the Raccoon")
+  private let title = WrapLabel(wrappingLabelWithString: DewPage.findTheRaccoon.title)
   private let text = WrapLabel(wrappingLabelWithString: "Needs more room. It plays in Main.")
   private let button: ContentNavigationButton
 
   init(app: AppState) {
-    button = RaccoonPlayButton.make(app: app, prominent: true, title: "Play in Main")
+    button = RaccoonPlayButton.make(app: app, style: .mainAlt, title: "Play in Main")
     super.init(frame: .zero)
     appearance = NSAppearance(named: .darkAqua)
     DewType.track(icon, 30, weight: .bold)
@@ -482,16 +482,19 @@ final class RaccoonOffer: NSView {
   }
 }
 
-/// "🦝 Play Find the Raccoon": on the "No internet!" card (quiet: cancel on the frame's background) and on the game
-/// page's offer in the side pane (filled, the side's accent). Either way the game opens in Main
-/// (`AppState.playFindTheRaccoon`). `offeredBy`: the page whose "No internet!" card the button is on (the game closes
-/// when it loads again). On the card it's as wide as the buttons it's stacked with: the card's layout sets its width
-/// (`ErrorPage`), and its title stays centered in it.
+/// "Catch the Raccoon!": the "No internet!" card's main button, with ↩ (design rule K4), filled in the accent (the side's
+/// in a side page, `ErrorPage`), and the game page's offer in the side pane ("Play in Main", filled, the side's accent).
+/// Either way the game opens in Main (`AppState.playFindTheRaccoon`). `offeredBy`: the page whose "No internet!" card
+/// the button is on (the game closes when it loads again). On the card it's as wide as the buttons it's stacked with: the
+/// card's layout sets its width (`ErrorPage`), and its title stays centered in it.
 @MainActor
 enum RaccoonPlayButton {
-  static func make(app: AppState, prominent: Bool = false, title: String = "🦝 Play Find the Raccoon",
-                   offeredBy: BrowserTab? = nil) -> ContentNavigationButton {
-    let button = ContentNavigationButton(app: app, title: title, style: prominent ? .mainAlt : .cancelOn(app.palette.background))
+  /// The game's name as the card offers it: the button's title, and the card's raccoon's tooltip and VoiceOver name.
+  static let title = "Catch the Raccoon!"
+
+  static func make(app: AppState, style: ContentNavigationButton.Style, title: String = RaccoonPlayButton.title,
+                   keys: [String] = [], offeredBy: BrowserTab? = nil) -> ContentNavigationButton {
+    let button = ContentNavigationButton(app: app, title: title, style: style, keys: keys)
     button.action = { [weak app, weak offeredBy] in app?.playFindTheRaccoon(offeredBy: offeredBy) }
     button.setAccessibilityIdentifier(RaccoonGame.playButtonID)
     ViewAnchors.tag(button, RaccoonGame.playButtonID)

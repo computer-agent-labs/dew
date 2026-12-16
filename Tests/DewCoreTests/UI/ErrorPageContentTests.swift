@@ -1,3 +1,4 @@
+import JavaScriptCore
 import XCTest
 @testable import DewCore
 
@@ -77,7 +78,7 @@ final class ErrorPageContentTests: XCTestCase {
     }
     let offline = try XCTUnwrap(page(-106))
     XCTAssertEqual(offline.title, "No internet!")
-    XCTAssertEqual(offline.text, "Oops, it looks like your internet connection is down.")
+    XCTAssertEqual(offline.text, "Oops, your internet connection is down. This page loads again by itself once you're back online.")
   }
 
   func testRedirectsAndGibberish() throws {
@@ -184,7 +185,7 @@ final class ErrorPageContentTests: XCTestCase {
     XCTAssertEqual(SiteName.origin(of: URL(string: "https://intranet.example.com:8443/a")), "https://intranet.example.com:8443")
   }
 
-  // MARK: Find the Raccoon (the game on the no-internet card)
+  // MARK: Catch the Raccoon (the game on the no-internet card)
 
   func testTheGameIsOfferedOnlyWithNoInternetAndInACardItFits() {
     // Wherever the no-internet card shows, a mini-window's included: its page goes back to the main window for the game.
@@ -272,6 +273,47 @@ final class ErrorPageContentTests: XCTestCase {
     for row in waits {
       XCTAssertEqual(RaccoonGame.dealWaits(eligible: row.eligible, onScreen: row.onScreen, steadyLooks: row.steady, sidebarShown: row.sidebar,
                                            waited: row.waited), row.expected, "\(row)")
+    }
+  }
+
+  /// The card's raccoon is the game's own: the game's sprite code (its `PAL`, its `SRC` parts and the `compose` calls
+  /// that make `SPR`), run in JavaScriptCore from the bundled page, gives the very rows and colors `RaccoonCardArt` has.
+  func testTheCardsRaccoonIsTheGamesOwnArt() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let page = try String(contentsOf: root.appendingPathComponent("Sources/DewApp/Resources/FindTheRaccoon.html"), encoding: .utf8)
+    func slice(from start: String, through end: String) throws -> String {
+      let from = try XCTUnwrap(page.range(of: start), "the game has no \(start)")
+      let last = try XCTUnwrap(page.range(of: end, range: from.upperBound..<page.endIndex), "the game has no \(end)")
+      let lineEnd = page[last.upperBound...].firstIndex(of: "\n") ?? page.endIndex
+      return String(page[from.lowerBound..<lineEnd])
+    }
+    let palette = try slice(from: "const PAL={", through: "};")
+    let sprites = try slice(from: "const SRC={", through: "compose('rac_peek1'")
+    let names = RaccoonCardArt.Frame.allCases.map(\.rawValue)
+    let context = try XCTUnwrap(JSContext())
+    let made = context.evaluateScript("""
+      (function(){\(palette)
+      \(sprites)
+      const out={};for(const n of \(names))out[n]=SPR[n];return JSON.stringify({pal:PAL,spr:out})})()
+      """)?.toString()
+    XCTAssertNil(context.exception, "the game's sprite code: \(String(describing: context.exception))")
+    let game = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(made).utf8)) as? [String: Any])
+    let gamePalette = try XCTUnwrap(game["pal"] as? [String: String])
+    let gameRows = try XCTUnwrap(game["spr"] as? [String: [String]])
+    for name in names {
+      XCTAssertEqual(RaccoonCardArt.rows[name], gameRows[name], "\(name): make RaccoonCardArt's rows again from the game")
+    }
+    var used = Set<Character>()
+    for rows in RaccoonCardArt.rows.values { for row in rows { for c in row where c != "." { used.insert(c == "e" ? "k" : c) } } }
+    XCTAssertEqual(Set(RaccoonCardArt.palette.keys), used, "the palette is the colors the frames use")
+    for (key, rgb) in RaccoonCardArt.palette {
+      XCTAssertEqual(String(format: "#%06x", rgb), gamePalette[String(key)]?.lowercased(), "\(key)'s color")
+    }
+    for frame in RaccoonCardArt.Frame.allCases {
+      let image = try XCTUnwrap(RaccoonCardArt.image(frame), "\(frame)")
+      XCTAssertEqual(image.width, RaccoonCardArt.size(frame).width)
+      XCTAssertEqual(image.height, RaccoonCardArt.size(frame).height)
     }
   }
 

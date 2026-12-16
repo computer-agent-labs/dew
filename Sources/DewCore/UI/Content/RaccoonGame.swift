@@ -1,11 +1,11 @@
 import Foundation
 
-/// Find the Raccoon, the game the "No internet!" card offers:
+/// Catch the Raccoon (once Find the Raccoon), the game the "No internet!" card offers:
 /// a flashlight, raccoons in an alley, pretend tabs they steal and Pashmak the Pomeranian. The game is one bundled HTML
 /// file (`Sources/DewApp/Resources/FindTheRaccoon.html`) in a locked `WKWebView`; this is what Dew decides about it.
 /// It plays on its own page, `DewPage.findTheRaccoon`, over Main's whole page area; the card (in Main, in the split
-/// screen's side pane or in a mini-window) only has the button that opens it. A mini-window's page goes back to the main
-/// window as the game opens over it there.
+/// screen's side pane or in a mini-window) has the game's raccoon and the button that open it. A mini-window's page goes
+/// back to the main window as the game opens over it there.
 ///
 /// The page gets its own best score and sound switch and, as an experiment, the names of up to five of
 /// the workspace's Main pages for its tabs (`tabNames`), so the raccoons steal the person's own pages by name. It can

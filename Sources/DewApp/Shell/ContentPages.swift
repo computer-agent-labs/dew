@@ -5,10 +5,16 @@ import DewCore
 /// secondary title-3 light text (at most 600 wide), the one button 25 + 10 pt under it; on the palette's background
 /// below the band; it springs in from 1 % and fades in (`.spring()`) when it appears.
 ///
-/// With no internet (−106) and room for it (`RaccoonGame.fits`, 240×200 pt) a second button under the first, "🦝 Play
-/// Find the Raccoon" (`RaccoonPlayButton`), opens the game on its own page in Main. A small card offering it (under 420
-/// pt high or 360 pt wide) is compact: the emoji 30 pt in 34, 10 pt above the 18 pt title, 4 pt above the callout text
-/// (at most 3 lines), the buttons 10 pt under it and 6 pt apart (10 apart, 10 + 25 pt under the text, otherwise).
+/// With no internet (−106; not over a Peek or pop-up: `RaccoonGame.offered`) the card offers the
+/// game, Catch the Raccoon, as Chrome's offline page offers its dino: the game's raccoon (`RaccoonCardView`) in the
+/// emoji's place, 3 pt a game pixel, and, with room for it (`RaccoonGame.fits`, 240×200 pt), the main button "Catch the
+/// Raccoon! ↩" (`RaccoonPlayButton`, filled: the side's accent in a side page) in Try Again's place: the page loads
+/// again by itself once the Mac is back online (`ErrorAutoRetry`), and ⌘R still tries at once. The button, a click on
+/// the raccoon or Return (while the card's page has the keyboard) opens the game on its own page in Main. Below 240×200
+/// the raccoon alone is the way in, still, with no button. A small card offering it (under 420 pt high or 360 pt wide)
+/// is compact: the raccoon 2 pt a game pixel (the emoji 30 pt in 34 over a Peek's or pop-up's warning), 10 pt above the
+/// 18 pt title, 4 pt above the callout text (at most 3 lines), the buttons 10 pt under it and 6 pt apart (10 apart,
+/// 10 + 25 pt under the text, otherwise).
 ///
 /// A WebKit page that failed to load (`WebKitRouting.offersChromium`, read with the tab's engine first so the card
 /// follows a switch) adds "Open in Chromium" under them (quiet: cancel on the frame's background), and the card's
@@ -46,8 +52,12 @@ final class ErrorPage: NSView {
   private var proceed: ContentNavigationButton?
   /// What the content depends on that can change while the card is up: whether the page has history to go back to.
   private var historyObservation: StateObservation?
-  /// "🦝 Play Find the Raccoon", while the card offers the game (`offersGame`).
+  /// "Catch the Raccoon! ↩", the main button while the card has room for the game's (`offersGame`).
   private var play: ContentNavigationButton?
+  /// The game's raccoon in the emoji's place, while the card offers the game at any size (`offersRaccoon`).
+  private var raccoon: RaccoonCardView?
+  /// Return plays while the card offers the game and its page has the keyboard (`returnPlays`).
+  private var keyMonitor: Any?
   /// "Open in Chromium", while the card offers it (`offersChromium`).
   private var chromium: ContentNavigationButton?
   /// `WebKitRouting.offersChromium`, read in its observation: `layout()` reads only this.
@@ -102,11 +112,12 @@ final class ErrorPage: NSView {
     background = app.palette.background
     super.init(frame: .zero)
     wantsLayer = true
+    // The raccoon runs in from the card's left edge: nothing shows past the card.
+    clipsToBounds = true
     observation = StateObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
       guard let self else { return }
       self.background = self.app.palette.background
-      // The quiet button is on the frame's background (`.cancelOn(palette.background)`).
-      self.play?.style = .cancelOn(self.background)
+      // The quiet buttons are on the frame's background (`.cancelOn(palette.background)`).
       self.proceed?.style = .cancelOn(self.background)
       self.copyCommand?.style = .cancelOn(self.background)
       self.chromium?.style = .cancelOn(self.background)
@@ -186,6 +197,15 @@ final class ErrorPage: NSView {
       portWatch = nil
     } else if portWatch == nil, localAddress != nil {
       watchPort()
+    }
+    if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+    keyMonitor = nil
+    if window != nil, popup == nil {
+      keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        guard let self, self.returnPlays(event) else { return event }
+        self.app.playFindTheRaccoon(offeredBy: self.tab)
+        return nil
+      }
     }
     guard window != nil, !appeared else { return }
     appeared = true
@@ -449,14 +469,19 @@ final class ErrorPage: NSView {
     // The card is the area under the band: its size decides the game's offer.
     let card = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
     cardArea.frame = card
-    let offersGame = popup == nil && RaccoonGame.offered(code: error.code)
-      && RaccoonGame.fits(card.size)
+    let gameHere = offersRaccoon
+    let offersGame = gameHere && RaccoonGame.fits(card.size)
     // A Peek's or pop-up's warning is always compact.
-    let compact = popup != nil || offersGame && (card.height < 420 || card.width < 360)
+    let compact = popup != nil || gameHere && (card.height < 420 || card.width < 360)
     showPlay(offersGame)
+    showRaccoon(gameHere && RaccoonCardView.available)
     showChromium(offersChromium)
     guard let content else { column.isHidden = true; return }
     column.isHidden = false
+    emoji.isHidden = raccoon != nil
+    raccoon?.pixel = compact ? 2 : 3
+    // It moves only on a card with room for the game's button; smaller, it sits (and still plays when clicked).
+    raccoon?.moves = offersGame
     emoji.stringValue = content.icon
     title.stringValue = content.title
     text.stringValue = content.text
@@ -471,7 +496,7 @@ final class ErrorPage: NSView {
     if text.font != textFont { text.font = textFont }
     text.maximumNumberOfLines = compact ? 3 : 0
     text.cell?.truncatesLastVisibleLine = compact
-    let iconBox: CGFloat = compact ? 34 : 55
+    let iconBox: CGFloat = raccoon.map { $0.intrinsicContentSize.height } ?? (compact ? 34 : 55)
     let outer: CGFloat = compact ? 10 : 25, inner: CGFloat = compact ? 4 : 10
     let buttonsTop: CGFloat = compact ? 0 : 10, buttonGap: CGFloat = compact ? 6 : 10
     // The area under the band, 10 pt in; the column centered in it.
@@ -485,7 +510,8 @@ final class ErrorPage: NSView {
     switch localMode {
     case .server where serverStatus != nil: stack = [serverStatus, serverAction].compactMap { $0 }
     case .start where startButton != nil: stack = [startButton, copyCommand, agreement].compactMap { $0 }
-    default: stack = [button, copyCommand, proceed].compactMap { $0 }
+    // With the game offered, Catch the Raccoon (or, too small for it, the raccoon alone) is the card's way: no Try Again.
+    default: stack = gameHere ? [] : [button, copyCommand, proceed].compactMap { $0 }
     }
     stack += [play, chromium].compactMap { $0 }
     for view in [button, copyCommand, proceed, startButton, agreement, serverStatus, serverAction].compactMap({ $0 }) as [NSView] {
@@ -501,11 +527,18 @@ final class ErrorPage: NSView {
       return view.fittingSize.height
     }
     let buttons = heights.reduce(0, +) + CGFloat(max(0, stack.count - 1)) * buttonGap
-    let total = iconBox + outer + th + inner + xh + outer + buttonsTop + buttons
+    // No buttons (the raccoon alone, below the game's size): no room kept for them.
+    let total = iconBox + outer + th + inner + xh + (stack.isEmpty ? 0 : outer + buttonsTop + buttons)
     column.frame = CGRect(x: area.minX, y: area.minY + max(0, (area.height - total) / 2), width: area.width, height: total)
     var y: CGFloat = 0
     let es = emoji.intrinsicContentSize
     emoji.frame = CGRect(x: (area.width - es.width) / 2, y: (iconBox - es.height) / 2, width: es.width, height: es.height)
+    if let raccoon {
+      let rs = raccoon.intrinsicContentSize
+      raccoon.frame = CGRect(x: ((area.width - rs.width) / 2).rounded(), y: 0, width: rs.width, height: rs.height)
+      // Its run starts just past the card's left edge.
+      raccoon.runFrom = column.frame.minX + raccoon.frame.maxX
+    }
     y += iconBox + outer
     title.frame = CGRect(x: 0, y: y, width: titleWidth, height: th)
     y += th + inner
@@ -522,18 +555,52 @@ final class ErrorPage: NSView {
     }
   }
 
-  /// "🦝 Play Find the Raccoon" under the card's button while it offers the game (Dew's offline game):
-  /// made, or taken away, as the card's size says.
+  /// The card offers the game (`RaccoonGame.offered`): with no internet, the page's own card (not a Peek's or pop-up's),
+  /// in Main, a side pane or a mini-window.
+  private var offersRaccoon: Bool {
+    popup == nil && RaccoonGame.offered(code: error.code)
+  }
+
+  /// "Catch the Raccoon! ↩", the card's main button while it has room for the game's (Dew's offline game): made, or
+  /// taken away, as the card's size says.
   private func showPlay(_ shown: Bool) {
     if shown, play == nil {
-      let view = RaccoonPlayButton.make(app: app, offeredBy: tab)
-      view.style = .cancelOn(background)
+      let view = RaccoonPlayButton.make(app: app, style: Self.mainStyle(tab: tab, popup: popup), keys: ["return"], offeredBy: tab)
       column.addSubview(view)
       play = view
     } else if !shown, let view = play {
       view.removeFromSuperview()
       play = nil
     }
+  }
+
+  /// The game's raccoon in the emoji's place while the card offers the game: made, or taken away.
+  private func showRaccoon(_ shown: Bool) {
+    if shown, raccoon == nil {
+      let view = RaccoonCardView(app: app)
+      view.action = { [weak app, weak tab] in app?.playFindTheRaccoon(offeredBy: tab) }
+      column.addSubview(view)
+      raccoon = view
+    } else if !shown, let view = raccoon {
+      view.removeFromSuperview()
+      raccoon = nil
+    }
+  }
+
+  /// Return (or the keypad's Enter), no modifier keys, plays while the card offers the game and its page has the
+  /// keyboard: the card on screen in its window; no field has the keyboard (the find bar's, a page's rename); no page
+  /// card, modal or command bar is up; in split view, its pane is the focused one (`PageCards.takesKeys`).
+  private func returnPlays(_ event: NSEvent) -> Bool {
+    guard let window, event.window === window, raccoon != nil || play != nil, !isHiddenOrHasHiddenAncestor,
+          event.keyCode == 36 || event.keyCode == 76, !event.isARepeat,
+          event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return false }
+    guard PageCards.takesKeys(app, tabID: tab.id, inBrowserWindow: window is MainWindow, keysBlocked: false),
+          !PageCards.hasCard(tab.id), !(window is MainWindow) || app.focusedTab?.id == tab.id else { return false }
+    // The page has the keyboard: the window itself (the card's page has no engine view to hold it), or a view in the
+    // page's own place that isn't a field.
+    guard let responder = window.firstResponder, responder !== window else { return true }
+    guard let view = responder as? NSView, !(view is NSText), !(view is NSTextField), let place = superview else { return false }
+    return view.isDescendant(of: place)
   }
 
   /// "Open in Chromium" under the card's buttons while it's offered: made, or taken away, as `offersChromium` says.
