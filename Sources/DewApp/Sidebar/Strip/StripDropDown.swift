@@ -231,7 +231,7 @@ final class StripListPanel: NSView {
   static let shadowRoom: CGFloat = 16
   static let cornerRadius: CGFloat = 14
   private let panelShadow = CardShadow(style: .floatingSidebar)
-  private let clip = StripPagesList.Flipped()
+  private let clip = StripDropPanel()
   private let background: FloatingPanel
   let content: StripPagesList
 

@@ -109,7 +109,7 @@ final class StripFavoritesDrawer: NSView {
   private let app: AppState
   private let panelShadow = CardShadow(style: .floatingSidebar)
   private let background: FloatingPanel
-  private let clip = StripPagesList.Flipped()
+  private let clip = StripDropPanel()
   /// The rows scroll past `maxHeight`, as a long folder's drawer does.
   private let scroll = NSScrollView()
   private let content = StripPagesList.Flipped()

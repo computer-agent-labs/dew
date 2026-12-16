@@ -37,7 +37,7 @@ final class StripDrawer: NSView {
   weak var space: NSView? { didSet { headingPress.space = space } }
   private let panelShadow = CardShadow(style: .floatingSidebar)
   private let background: FloatingPanel
-  private let clip = StripPagesList.Flipped()
+  private let clip = StripDropPanel()
   private let name = Label(labelWithString: "")
   /// A folder's title row: the column folder row's ✓ (`StripRowDone.folder`), while the pointer is on the title row;
   /// hovered, the name struck through, as the column's.

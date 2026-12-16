@@ -116,10 +116,24 @@ final class SidebarStrip: NSView {
     observations.append(StateObservation(value: { [weak app] in app?.currentWorkspace?.id }, changed: { [weak self] _ in
       self?.cancelDragForWorkspaceSwitch()
     }))
-    // A link or a file dropped on the visible page list (pills row or open drawer) opens it as a page, as the column's
-    // list does (`Sidebar`).
+    // A link or a file dropped on the visible page list (pills row, open drawer or All Pages list) opens it as a page, as
+    // the column's list does (`Sidebar`). Those views register for the drag and hand it here (`dropTarget`), not the
+    // strip: AppKit gives a drag to the frontmost registered view under the pointer whatever its `hitTest` says, so the
+    // strip, as big as the window, would take every file dragged over the page and the page would never get it. The
+    // drawers and the All Pages list register their panels (`StripDropPanel`), not their frames with the shadow's room.
     // Pointer action: sidebar-drop
-    registerForDraggedTypes([.URL, .fileURL])
+    panel.registerForDraggedTypes(Self.dropTypes)
+  }
+
+  /// What the pills row, a drawer and the All Pages list take from another app or a page.
+  static let dropTypes: [NSPasteboard.PasteboardType] = [.URL, .fileURL]
+
+  /// The strip that `view`'s drops go to: the pills row's panel and the drawers' and All Pages list's panels hand theirs
+  /// to it.
+  static func dropTarget(of view: NSView) -> SidebarStrip? {
+    var v = view.superview
+    while let next = v, !(next is SidebarStrip) { v = next.superview }
+    return v as? SidebarStrip
   }
 
   // MARK: Workspace switch drag cancellation
@@ -496,6 +510,10 @@ final class SidebarStrip: NSView {
   final class Panel: NSView {
     var shown = false
     override var isFlipped: Bool { true }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { SidebarStrip.dropTarget(of: self)?.draggingEntered(sender) ?? [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { SidebarStrip.dropTarget(of: self)?.draggingUpdated(sender) ?? [] }
+    // Pointer action: sidebar-drop
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { SidebarStrip.dropTarget(of: self)?.performDragOperation(sender) ?? false }
     override func isAccessibilityElement() -> Bool { false }
     override func accessibilityChildren() -> [Any]? { shown ? super.accessibilityChildren() : [] }
   }
@@ -2394,4 +2412,24 @@ extension AppState {
 
   /// What's open holds a hover-revealed strip out: ☰'s list, or a drawer with its folder or page there.
   var stripHoldsOut: Bool { sidebar.stripDropDown == SidebarUIState.stripAllPagesID || stripDrawerItem != nil }
+}
+
+/// A drawer's or the All Pages list's panel, its frame what shows of it (not the shadow's room round it). A link or a
+/// file dragged over it goes to its strip (`SidebarStrip.dropTarget`), which opens it as a page over a folder's drawer
+/// or the All Pages list and refuses it over the favorites' drawer, so it never reaches the page behind the panel.
+final class StripDropPanel: NSView {
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    // Pointer action: sidebar-drop
+    registerForDraggedTypes(SidebarStrip.dropTypes)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { SidebarStrip.dropTarget(of: self)?.draggingEntered(sender) ?? [] }
+  override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { SidebarStrip.dropTarget(of: self)?.draggingUpdated(sender) ?? [] }
+  // Pointer action: sidebar-drop
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { SidebarStrip.dropTarget(of: self)?.performDragOperation(sender) ?? false }
 }

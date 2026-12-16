@@ -2418,6 +2418,9 @@ final class UISuites: E2ESuiteProvider {
       addTopStripFeedbackTests(s)
       addStripMouseReview(s)
 
+      // MARK: A file dropped on a page reaches it, wherever the sidebar is (UIPageFileDropTests.swift)
+      addPageFileDropTests(s)
+
       // MARK: ⌘→ shows the side page on the next turn, not after the 100 ms debounce (UISidePageNextTurnTests.swift)
       addSidePageNextTurnTests(s)
       // MARK: A pop-up popped out from a Side page is a Side subpage (UISidePopupPopOutTests.swift)
