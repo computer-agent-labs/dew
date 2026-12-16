@@ -816,11 +816,15 @@ extension UISuites {
       }
       mini.makeKeyAndOrderFront(nil)
       // A real failed load (the engine's error, so the card's retries run), shown as no internet (a test machine can't
-      // take its own network away). The engine's report of a failed retry can land just after: −106 goes back until the
-      // card offers the game.
+      // take its own network away). Offline, as the Mac is then, the card's retries wait for the connection to come back
+      // (`ErrorAutoRetry.setOnline`), so a retry's −102 can't take the card's −106 away. A report of a retry already under
+      // way can still land just after: −106 goes back until the card offers the game.
+      let retry = app.runtime.errorRetry
+      ctx.onCleanup { if !retry.online { retry.setOnline(true) } }
       app.runtime.navigate(tab, to: origin.appending(path: "nav/b.html"))
       try await ctx.waitUntil("the load failed (server down)", timeout: 15) { tab.liveState.loadState.error?.code == -102 }
       let failed = try ctx.unwrap(tab.liveState.loadState.error?.failedURL, "the failed address")
+      retry.setOnline(false)
       for _ in 0..<5 {
         tab.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: failed))
         var offered = false
@@ -853,10 +857,11 @@ extension UISuites {
       await ctx.sleep(1)
       ctx.capture(w, "mini-window-raccoon-played-in-main")
 
-      // The internet is back: the page retries behind the game (1 s, 5 s, 30 s and 60 s apart), loads, and the game
-      // closes on it, in Main.
+      // The internet is back: the page retries behind the game at once (`setOnline`), loads, and the game closes on it,
+      // in Main.
       let up = await f.setComeback(up: true)
       ctx.expect(up, "the server is back")
+      retry.setOnline(true)
       try await ctx.waitUntil("the page loaded again, the game closed and the page shows in Main", timeout: 150) {
         tab.liveState.loadState == .loaded(nil) && tab.title == "Nav B" && RaccoonE2E.gamePage(workspace) == nil
           && workspace.primaryTab === tab && RaccoonGameWebView.live == nil && tab.liveState.miniWindowID == nil
@@ -886,6 +891,7 @@ extension UISuites {
       app.runtime.navigate(fav, to: origin.appending(path: "nav/b.html"))
       try await ctx.waitUntil("the favorite's load failed (server down)", timeout: 15) { fav.liveState.loadState.error?.code == -102 }
       let favFailed = try ctx.unwrap(fav.liveState.loadState.error?.failedURL, "the favorite's failed address")
+      retry.setOnline(false)
       for _ in 0..<5 {
         fav.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: favFailed))
         var offered = false
@@ -905,6 +911,7 @@ extension UISuites {
       }
       let favUp = await f.setComeback(up: true)
       ctx.expect(favUp, "the server is back")
+      retry.setOnline(true)
       try await ctx.waitUntil("the favorite loaded again, the game closed and the favorite shows in Main", timeout: 150) {
         fav.liveState.loadState == .loaded(nil) && fav.title == "Nav B" && RaccoonGameWebView.live == nil
           && app.library.activeFavorite === fav && fav.liveState.miniWindowID == nil
@@ -963,6 +970,7 @@ extension UISuites {
       pictureView.image = NSImage(cgImage: picture, size: pictureSize)
       pictureWindow.contentView = pictureView
       pictureWindow.orderFront(nil)
+      try await PixelScreen.moveToTwoX(pictureWindow, ctx)
       await ctx.sleep(0.3)
       ctx.capture(pictureWindow, "raccoon-dew-screenshot")
       pictureWindow.orderOut(nil)
@@ -991,11 +999,13 @@ extension UISuites {
       try await ctx.waitUntil("the side page loaded", timeout: 20) {
         !browser.state.isLoading && browser.state.url != nil && side.title == "Nav C"
       }
+      // The page's own late load report can still clear the card shown over it: it goes back until the card shows.
       side.liveState.loadState = .loaded(offline)
       for width in [300, 200] as [CGFloat] {
         panel.width = width
         try await ctx.waitUntil("the card in a \(Int(width)) pt side pane", timeout: 5) {
-          abs((E2EViewFrames.frame("content.errorPage", in: w)?.width ?? 0) - width) < 40
+          if side.liveState.loadState.error == nil { side.liveState.loadState = .loaded(offline) }
+          return abs((E2EViewFrames.frame("content.errorPage", in: w)?.width ?? 0) - width) < 40
         }
         await ctx.sleep(1.5)
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, "raccoon-side-\(Int(width))", always: true)
