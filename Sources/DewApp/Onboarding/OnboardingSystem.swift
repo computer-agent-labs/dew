@@ -718,7 +718,15 @@ final class OnboardingSystem {
           }
           return
         }
-        try? await Task.sleep(for: .milliseconds(150))
+        // Until the flow or the page moves on: every input above is the observed flow's or the setup model's.
+        await ObservedChange.next {
+          _ = self.model.page
+          _ = flow.stage
+          _ = flow.access
+          _ = flow.progress
+          _ = flow.summary
+          _ = flow.problem
+        }
       }
     }
   }
