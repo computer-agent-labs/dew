@@ -21,10 +21,32 @@ Older release tooling refuses any pending patch named like a top-level one: it s
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
 - `0077-extension-bridge-for-other-engines.patch`: one extension, Chromium's, for pages in another engine: ports opened
-  as a stand-in tab's content script or frame, stand-ins free of content scripts, their scripting calls and captures to
-  the embedder, and chrome.storage for the embedder. Exports `dew_extension_bridge_*_v1` and
-  `dew_extension_storage_v1`; engine self-test `extbridge`. Without its exports (`DewExtensionBridge.available`) WebKit
-  pages run no extensions.
+  as a stand-in tab's content script or frame, stand-ins free of content scripts, their scripting calls, captures and
+  tab calls (`tabs.update`, `reload`, `goBack`, `goForward`, `duplicate`) to the embedder, and chrome.storage for the
+  embedder. A stand-in's document is a placeholder the engine serves at the page's address, and a stand-in is never
+  discarded. `dew_extension_bridge_frame_v1` names the page's subframes, as an extension's content scripts there see
+  them: that extension's webNavigation lists them (`getAllFrames`, `getFrame`) and gets their documents' events.
+  `dew_extension_bridge_tab_id_v1` is a stand-in's tab id as extensions see it. `dew_extension_state_v1` is what an
+  extension set up at run time (its enabled rulesets, static rules turned off, dynamic and session rules, registered
+  content scripts), and an `extensionStateChanged` event says when that changes. A stand-in is closed still marked:
+  its going ends its channels, scripts, captures and tab calls. Exports `dew_extension_bridge_*_v1`,
+  `dew_extension_storage_v1` and `dew_extension_state_v1`; engine self-test `extbridge`. Without its exports
+  (`DewExtensionBridge.available`) WebKit pages run no extensions.
+- `0101-stand-ins-share-a-process.patch`: 0077's stand-ins of every site go in one renderer process kept for stand-ins
+  (`EmbedderIsolationInfo::CreateForDewStandIn`, a mark on the process lock and site info), instead of a process per
+  site. Sharing it, a stand-in commits nothing but Dew's placeholder and follows no redirect, and its frames bind only
+  an allowlist of interfaces; what would reach outside it (downloads, dialogs, fullscreen, new windows and URLs opened
+  elsewhere, protocol handlers, menus and drags, history, focus and its window) is refused, by name in the log. Data:
+  the process hosts its placeholders' origins but reads data for none (`CanAccessDataForCommittedOrigin` fails with
+  `dew_stand_in_restrictions`, as a PDF process's does), and its frames get no cookie manager, IndexedDB, Cache Storage,
+  storage buckets, file system manager, service worker container or workers. Network: every loader factory its frames
+  get (their own, their isolated worlds', keepalive and prefetch) refuses each request with `ERR_ACCESS_DENIED`, by
+  scheme in the log. Only the C++ process policy is patched: Chromium's Rust one (`ChildProcessSecurityPolicyRust` and
+  `ChildProcessSecurityPolicyRustProcessState`, off by default, and Dew turns neither on) has none of it, and its lock
+  transition already refuses the re-lock below. A stand-in's first site re-locks an unused any-site process with the
+  stand-in's isolation info; upstream plans to remove the C++ path's leave to lock an any-site process twice
+  (crbug.com/568893320), and 0101 then needs another way to mark that process. No export: it needs 0077, and on an
+  engine without it each stand-in takes the process its site would.
 - `0104-security-warnings-ask-embedder.patch`: Chrome's full-page security warnings for a form sent from a secure page
   to an insecure address and for a lookalike site ask the embedder, and Chrome's safety tip bubble never shows. Where
   the insecure-form and lookalike throttles turn a page away with their warning, they call the hook set with

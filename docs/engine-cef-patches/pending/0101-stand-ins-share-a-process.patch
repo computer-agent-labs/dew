@@ -1,0 +1,279 @@
+diff --git a/content/browser/embedder_isolation_info.cc b/content/browser/embedder_isolation_info.cc
+index e18ffe6..9da3baa 100644
+--- a/content/browser/embedder_isolation_info.cc
++++ b/content/browser/embedder_isolation_info.cc
+@@ -35,6 +35,11 @@ EmbedderIsolationInfo EmbedderIsolationInfo::CreateForPrivileged(
+   return EmbedderIsolationInfo(Mode::kPrivileged, feature_id);
+ }
+ 
++// static
++EmbedderIsolationInfo EmbedderIsolationInfo::CreateForDewStandIn() {
++  return EmbedderIsolationInfo(Mode::kDewStandIn, /*instance_id=*/0);
++}
++
+ EmbedderIsolationInfo::EmbedderIsolationInfo() = default;
+ EmbedderIsolationInfo::EmbedderIsolationInfo(const EmbedderIsolationInfo&) =
+     default;
+@@ -57,6 +62,8 @@ std::string EmbedderIsolationInfo::ToDebugString() const {
+     case Mode::kPrivileged:
+       return base::StringPrintf("privileged(feature_id=%" PRId64 ")",
+                                 instance_id_);
++    case Mode::kDewStandIn:
++      return "dew_stand_in";
+   }
+ }
+ 
+diff --git a/content/browser/embedder_isolation_info.h b/content/browser/embedder_isolation_info.h
+index 6e5c98a..5f0c398 100644
+--- a/content/browser/embedder_isolation_info.h
++++ b/content/browser/embedder_isolation_info.h
+@@ -37,6 +37,11 @@ namespace content {
+ //                      the same site. Forces a dedicated process; JIT is
+ //                      left ON (the content is trusted and wants
+ //                      performance, unlike kPdf).
++//   - kDewStandIn:     Dew (patch 0101): a stand-in, the hidden tab that
++//                      stands for a page shown by another engine. Its only
++//                      document is Dew's one-line placeholder, so stand-ins
++//                      of every site share one process, which nothing but
++//                      stand-ins ever uses.
+ class CONTENT_EXPORT EmbedderIsolationInfo {
+  public:
+   enum class Mode {
+@@ -44,6 +49,7 @@ class CONTENT_EXPORT EmbedderIsolationInfo {
+     kPdf,
+     kUniqueInstance,
+     kPrivileged,
++    kDewStandIn,
+   };
+ 
+   static EmbedderIsolationInfo CreateNone();
+@@ -62,6 +68,9 @@ class CONTENT_EXPORT EmbedderIsolationInfo {
+   // equal and may share a process. Must be non-negative.
+   static EmbedderIsolationInfo CreateForPrivileged(int64_t feature_id);
+ 
++  // kDewStandIn factory (patch 0101): every stand-in compares equal.
++  static EmbedderIsolationInfo CreateForDewStandIn();
++
+   EmbedderIsolationInfo(const EmbedderIsolationInfo&);
+   EmbedderIsolationInfo& operator=(const EmbedderIsolationInfo&);
+   ~EmbedderIsolationInfo();
+@@ -71,6 +80,7 @@ class CONTENT_EXPORT EmbedderIsolationInfo {
+   bool is_pdf() const { return mode_ == Mode::kPdf; }
+   bool is_unique_instance() const { return mode_ == Mode::kUniqueInstance; }
+   bool is_privileged() const { return mode_ == Mode::kPrivileged; }
++  bool is_dew_stand_in() const { return mode_ == Mode::kDewStandIn; }
+ 
+   // Returns the instance id when mode() == kUniqueInstance, otherwise
+   // `std::nullopt`.
+diff --git a/content/browser/process_lock.cc b/content/browser/process_lock.cc
+index 1b4c50b..c0a69f0 100644
+--- a/content/browser/process_lock.cc
++++ b/content/browser/process_lock.cc
+@@ -21,7 +21,8 @@ ProcessLock ProcessLock::CreateAllowAnySite(
+     const WebExposedIsolationInfo& web_exposed_isolation_info,
+     const std::optional<AgentClusterKey::CrossOriginIsolationKey>&
+         cross_origin_isolation_key,
+-    const base::UnguessableToken& browser_context_id) {
++    const base::UnguessableToken& browser_context_id,
++    const EmbedderIsolationInfo& embedder_isolation_info) {
+   WebExposedIsolationLevel web_exposed_isolation_level =
+       SiteInfo::ComputeWebExposedIsolationLevelForEmptySite(
+           web_exposed_isolation_info);
+@@ -43,8 +44,8 @@ ProcessLock ProcessLock::CreateAllowAnySite(
+       web_exposed_isolation_level, /*is_guest=*/false,
+       /*does_site_request_dedicated_process_for_coop=*/false,
+       /*is_jit_disabled=*/false, /*are_v8_optimizations_disabled=*/false,
+-      /*is_fenced=*/false, browser_context_id,
+-      EmbedderIsolationInfo::CreateNone(), SiteShard::kDefault));
++      /*is_fenced=*/false, browser_context_id, embedder_isolation_info,
++      SiteShard::kDefault));
+ }
+ 
+ // static
+diff --git a/content/browser/process_lock.h b/content/browser/process_lock.h
+index 2d52efb..4d3eabe 100644
+--- a/content/browser/process_lock.h
++++ b/content/browser/process_lock.h
+@@ -68,7 +68,10 @@ class CONTENT_EXPORT ProcessLock {
+       const WebExposedIsolationInfo& web_exposed_isolation_info,
+       const std::optional<AgentClusterKey::CrossOriginIsolationKey>&
+           cross_origin_isolation_key,
+-      const base::UnguessableToken& browser_context_id);
++      const base::UnguessableToken& browser_context_id,
++      // Dew (patch 0101): a stand-in's unlocked process keeps it.
++      const EmbedderIsolationInfo& embedder_isolation_info =
++          EmbedderIsolationInfo::CreateNone());
+ 
+   // Create a lock for a specific UrlInfo. This method can be called from both
+   // the UI and IO threads. Locks created with the same parameters must always
+diff --git a/content/browser/renderer_host/navigation_request.cc b/content/browser/renderer_host/navigation_request.cc
+index 9144a31..1a59fcd 100644
+--- a/content/browser/renderer_host/navigation_request.cc
++++ b/content/browser/renderer_host/navigation_request.cc
+@@ -88,6 +88,8 @@
+ #include "content/browser/renderer_host/frame_navigation_entry.h"
+ #include "content/browser/renderer_host/frame_tree.h"
+ #include "content/browser/renderer_host/frame_tree_node.h"
++#include "content/browser/web_contents/web_contents_impl.h"
++#include "content/public/browser/dew_stand_in.h"
+ #include "content/browser/renderer_host/local_network_access_util.h"
+ #include "content/browser/renderer_host/navigation_controller_impl.h"
+ #include "content/browser/renderer_host/navigation_entry_impl.h"
+@@ -1195,6 +1197,12 @@ EmbedderIsolationInfo ResolveEmbedderIsolationInfo(
+     return EmbedderIsolationInfo::CreateForUniqueInstance(navigation_id);
+   }
+ 
++  // Dew (patch 0101): every frame of a stand-in, from its mark (set before its
++  // first navigation), whatever the navigation asked for.
++  if (IsDewStandIn(WebContentsImpl::FromFrameTreeNode(frame_tree_node))) {
++    return EmbedderIsolationInfo::CreateForDewStandIn();
++  }
++
+   // A privileged WebContents (see //chrome's PrivilegedWebContents) marks every
+   // frame it hosts as privileged, keyed on its constant feature id. Derive this
+   // from the WebContents' immutable creation-time marker (reached via the
+@@ -3032,6 +3040,24 @@ void NavigationRequest::BeginNavigationImpl() {
+          NavigationFastFetchManager::EligibilityReason::kEligible);
+   }
+ 
++  // Dew (patch 0101): a stand-in's process is shared by the stand-ins of every
++  // site, so a stand-in commits nothing but Dew's placeholder, which Dew's
++  // interceptor serves for its main frame's http(s) navigations: no other
++  // scheme (data:, blob:, about:, javascript:, file:, an extension's page) and
++  // no frame of its own (the placeholder has none).
++  if (embedder_isolation_info_.is_dew_stand_in() &&
++      (!frame_tree_node_->IsOutermostMainFrame() ||
++       !common_params_->url.SchemeIsHTTPOrHTTPS())) {
++    StartNavigation();
++    OnRequestFailedInternal(
++        network::URLLoaderCompletionStatus(net::ERR_ABORTED),
++        false /* skip_throttles */, std::nullopt /* error_page_content */,
++        false /* collapse_frame */);
++    // DO NOT ADD CODE after this. The previous call to OnRequestFailedInternal
++    // has destroyed the NavigationRequest.
++    return;
++  }
++
+   // Check Content Security Policy before the NavigationThrottles run. This
+   // gives CSP a chance to modify requests that NavigationThrottles would
+   // otherwise block. Similarly, the NavigationHandle is created afterwards, so
+@@ -3901,6 +3927,18 @@ void NavigationRequest::OnRequestRedirected(
+               perfetto::Flow::FromPointer(this));
+   ScopedCrashKeys crash_keys(*this);
+ 
++  // Dew (patch 0101): Dew's placeholder never redirects; a stand-in follows no
++  // redirect (it would commit another response in the shared process).
++  if (embedder_isolation_info_.is_dew_stand_in()) {
++    OnRequestFailedInternal(
++        network::URLLoaderCompletionStatus(net::ERR_ABORTED),
++        false /* skip_throttles */, std::nullopt /* error_page_content */,
++        false /* collapse_frame */);
++    // DO NOT ADD CODE after this. The previous call to OnRequestFailedInternal
++    // has destroyed the NavigationRequest.
++    return;
++  }
++
+   if (!was_redirected_ &&
+       !IsAllowedByConnectionAllowlist(/*is_redirect=*/true,
+                                       /*should_report=*/true)) {
+diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
+index 232d1c2..90d780c 100644
+--- a/content/browser/renderer_host/render_process_host_impl.cc
++++ b/content/browser/renderer_host/render_process_host_impl.cc
+@@ -5490,6 +5490,25 @@ RenderProcessHost* RenderProcessHostImpl::GetProcessHostForSiteInstance(
+     }
+   }
+ 
++  // Dew (patch 0101): a stand-in goes in the stand-ins' process of its browser
++  // context, when there is one: a process whose lock has the stand-in
++  // isolation info (never a spare, an unused one or another page's; those
++  // locks never have it, see IsSuitableHost).
++  if (!render_process_host &&
++      site_info.embedder_isolation_info().is_dew_stand_in()) {
++    for (iterator iter(AllHostsIterator()); !iter.IsAtEnd(); iter.Advance()) {
++      RenderProcessHost* host = iter.GetCurrentValue();
++      if (!host->IsSpare() &&
++          host->GetProcessLock().embedder_isolation_info().is_dew_stand_in() &&
++          MayReuseAndIsSuitable(host, site_instance)) {
++        render_process_host = host;
++        site_instance->set_process_assignment(
++            SiteInstanceProcessAssignment::REUSED_EXISTING_PROCESS);
++        break;
++      }
++    }
++  }
++
+   // If not, attempt to reuse an existing process with an unmatched service
+   // worker for this site. Exclude cases where the policy is DEFAULT and the
+   // site instance is for a service worker. We use DEFAULT when we have failed
+diff --git a/content/browser/security/cpsp/child_process_security_policy_impl.cc b/content/browser/security/cpsp/child_process_security_policy_impl.cc
+index fd0190f..ec31213 100644
+--- a/content/browser/security/cpsp/child_process_security_policy_impl.cc
++++ b/content/browser/security/cpsp/child_process_security_policy_impl.cc
+@@ -2926,6 +2926,15 @@ bool ChildProcessSecurityPolicyImpl::PerformJailAndCitadelChecks(
+         return true;
+       }
+ 
++      // Dew (patch 0101): the stand-ins' shared process commits Dew's
++      // placeholder at the address of each page it stands for, of every site
++      // (its navigations commit nothing else: NavigationRequest). This is the
++      // one relaxation: its renderer, if compromised, could ask for any site's
++      // data.
++      if (actual_process_lock.embedder_isolation_info().is_dew_stand_in()) {
++        return true;
++      }
++
+       // See the ProcessLock::Create() call above regarding why we pass kNone
+       // for |origin_isolation_request| below.
+       SiteInfo site_info = SiteInfo::Create(
+diff --git a/content/browser/site_info.cc b/content/browser/site_info.cc
+index a6d41c5..50d8834 100644
+--- a/content/browser/site_info.cc
++++ b/content/browser/site_info.cc
+@@ -1440,6 +1440,12 @@ bool SiteInfo::RequiresDedicatedProcessInternal(
+     bool is_sandboxed,
+     const EmbedderIsolationInfo& embedder_isolation_info,
+     bool cross_origin_isolated_through_dip) {
++  // Dew (patch 0101): stand-ins of every site share one unlocked process, kept
++  // for stand-ins alone by its lock's embedder isolation info.
++  if (embedder_isolation_info.is_dew_stand_in()) {
++    return false;
++  }
++
+   // If --site-per-process is enabled, site isolation is enabled everywhere.
+   if (SiteIsolationPolicy::UseDedicatedProcessesForAllSites()) {
+     return true;
+diff --git a/content/browser/site_instance_impl.cc b/content/browser/site_instance_impl.cc
+index 030dd24..6cffd3e 100644
+--- a/content/browser/site_instance_impl.cc
++++ b/content/browser/site_instance_impl.cc
+@@ -1587,11 +1587,28 @@ void SiteInstanceImpl::LockProcessIfNeeded() {
+       auto new_process_lock = ProcessLock::CreateAllowAnySite(
+           storage_partition->GetConfig(), GetWebExposedIsolationInfo(),
+           /*cross_origin_isolation_key=*/std::nullopt,
+-          GetBrowserContext()->UniqueToken());
++          GetBrowserContext()->UniqueToken(),
++          site_info_.embedder_isolation_info());
+       process->SetProcessLock(GetIsolationContext(), new_process_lock);
+     } else {
+       CHECK(process_lock.AllowsAnySite())
+           << "Unexpected process lock " << process_lock.ToString();
++      // Dew (patch 0101): a stand-in's first site in a process that so far
++      // held only its initial empty document: the lock takes the stand-in's
++      // isolation info, so no other page is put in it later.
++      if (process_lock.embedder_isolation_info() !=
++          site_info_.embedder_isolation_info()) {
++        CHECK(process_lock.is_unused())
++            << "A used process " << process_lock.ToString()
++            << " can't change its isolation to " << site_info_;
++        process->SetProcessLock(
++            GetIsolationContext(),
++            ProcessLock::CreateAllowAnySite(
++                storage_partition->GetConfig(), GetWebExposedIsolationInfo(),
++                /*cross_origin_isolation_key=*/std::nullopt,
++                GetBrowserContext()->UniqueToken(),
++                site_info_.embedder_isolation_info()));
++      }
+     }
+   }
+ 

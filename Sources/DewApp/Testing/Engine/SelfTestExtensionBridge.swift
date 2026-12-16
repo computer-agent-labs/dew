@@ -13,6 +13,8 @@ import DewEngine
 /// - The worker's `tabs.sendMessage` to the stand-in comes back to the embedder, whose answer reaches the worker.
 /// - chrome.storage through the export: set, read by the worker, the change told to the embedder with its access level; a
 ///   content script's call to an area it may not reach (session) is refused.
+/// - Patch 0101: stand-ins of two sites share one renderer process, a normal page of a stand-in's site isn't in it, and
+///   it's still alive at the end of the run. The patch has no export, so on an engine with 0077 but not 0101 these fail.
 extension SelfTestRunner {
   var bridgeProbeExtensionURL: URL { probeExtensionURL.deletingLastPathComponent().appendingPathComponent("bridge-probe") }
   /// The local bridge probe's folder (`bridge-probe-local`).
@@ -93,6 +95,36 @@ extension SelfTestRunner {
             && (placed.dropFirst(2).first as? NSNumber)?.intValue == 0, placeholder ?? "nil")
     let quiet = await eval(standIn.handle, "document.documentElement.dataset.bridgeProbe || 'none'")
     check("extbridge-stand-in-runs-no-content-script", quiet == "\"none\"", quiet ?? "nil")
+
+    // Patch 0101: stand-ins of every site share one renderer process, which no other page uses (a normal page of a
+    // stand-in's site included).
+    func pids(_ tab: HarnessTab) async -> Set<Int32> {
+      let deadline = Date().addingTimeInterval(5)
+      while Date() < deadline {
+        let found = Set(await tab.handle.rendererProcessIDs())
+        if !found.isEmpty { return found }
+        await sleepSeconds(0.1)
+      }
+      return []
+    }
+    let otherStandIn = harness.newTab(url: nil)
+    var otherWaited = 0.0
+    while otherStandIn.handle.id.rawValue <= 0, otherWaited < 10 {
+      await sleepSeconds(0.05)
+      otherWaited += 0.05
+    }
+    let otherBrowser = otherStandIn.handle.id.rawValue
+    let otherSite = URL(string: "https://example.org/shared")!
+    if otherBrowser > 0, DewExtensionBridge.setStandIn(true, browser: otherBrowser),
+       DewExtensionBridge.loadPlaceholder(inBrowser: otherBrowser, url: otherSite, title: "Other site") {
+      _ = await waitLoaded(otherStandIn.handle)
+    }
+    let standInPIDs = await pids(standIn), otherPIDs = await pids(otherStandIn), normalPIDs = await pids(normal)
+    check("extbridge-stand-ins-share-a-process", standInPIDs.count == 1 && otherPIDs == standInPIDs,
+          "\(page.host ?? "?") \(standInPIDs), \(otherSite.host ?? "?") \(otherPIDs)")
+    check("extbridge-normal-page-not-in-stand-ins-process", !normalPIDs.isEmpty && !standInPIDs.isEmpty
+            && normalPIDs.isDisjoint(with: standInPIDs), "normal page \(normalPIDs), stand-ins \(standInPIDs)")
+    harness.closeTab(otherStandIn)
 
     // A port as the content script of the stand-in's top frame.
     var started = Date()
@@ -676,6 +708,13 @@ extension SelfTestRunner {
     let tookStandIn = anyDiscard["error"] == nil && (anyDiscard["id"] as? NSNumber) == (anyDiscard["of"] as? NSNumber)
     check("extbridge-discard-any-skips-stand-in", !tookStandIn && stillThere != nil, "\(anyDiscard); port after: \(stillThere != nil)")
     if let stillThere { DewExtensionBridge.closePort(stillThere, error: nil) }
+
+    // Patch 0101: after all of the above, the stand-in is still in the stand-ins' process from the start, and it's
+    // alive: nothing a stand-in was refused ended it.
+    let endPIDs = await pids(standIn)
+    let sharedPID = standInPIDs.count == 1 ? standInPIDs.first : nil
+    check("extbridge-stand-ins-process-alive-at-end", sharedPID.map { endPIDs == Set([$0]) && kill($0, 0) == 0 } ?? false,
+          "start \(standInPIDs), end \(endPIDs)")
 
     // A stand-in that closes ends its channels.
     events.removeAll()
