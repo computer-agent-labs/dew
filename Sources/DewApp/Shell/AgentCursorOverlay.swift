@@ -219,7 +219,6 @@ final class AgentPointer: NSView {
   private var tip: CGPoint?
   private var serial: Int?
   private var movedAt = Date()
-  private var swayTimer: Timer?
 
   init() {
     super.init(frame: .zero)
@@ -265,8 +264,8 @@ final class AgentPointer: NSView {
   private var moves: Bool { AnimationPolicy.app.enabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
   func stop() {
-    swayTimer?.invalidate()
-    swayTimer = nil
+    sway.removeAnimation(forKey: Self.swayInKey)
+    sway.removeAnimation(forKey: Self.swayKey)
   }
 
   /// `background`: the palette's, under the tag's tint.
@@ -343,7 +342,7 @@ final class AgentPointer: NSView {
     LayerMotion.replace(glyph, "transform", to: NSValue(caTransform3D: t), animation: animation)
   }
 
-  /// Still after 0.8 s with no move: the sway's clock runs only then (none while it glides).
+  /// Still after 0.8 s with no move: the sway starts only then (none while it glides).
   private func waitForStill() {
     stop()
     sway.transform = CATransform3DIdentity
@@ -351,19 +350,54 @@ final class AgentPointer: NSView {
     let at = movedAt
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
       guard let self, self.movedAt == at, self.superview != nil else { return }
-      self.swayTimer = Timer.scheduledTimer(timeInterval: 1.0 / 30, target: self, selector: #selector(self.swayTick), userInfo: nil, repeats: true)
+      self.startSway()
     }
   }
 
-  @objc private func swayTick() {
-    let now = Date()
-    let amount = max(0, min(1, (now.timeIntervalSince(movedAt) - 0.8) / 0.6))
-    let phase = now.timeIntervalSinceReferenceDate * 2 * .pi / 1.8
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    var t = CATransform3DMakeTranslation(0, CGFloat(sin(phase * 0.5 + 1) * 1.2 * amount), 0)
-    t = CATransform3DRotate(t, CGFloat(sin(phase) * 4 * amount * .pi / 180), 0, 0, 1)
-    sway.transform = t
-    CATransaction.commit()
+  static let swayInKey = "agentPointer.swayIn"
+  static let swayKey = "agentPointer.sway"
+  /// The sway fades in over this long, then repeats every `swayCycle` (its two motions' periods, 1.8 s and 3.6 s, meet).
+  static let swayFadeIn: Double = 0.6
+  static let swayCycle: Double = 3.6
+
+  /// The sway at `t` seconds on the wall clock (`timeIntervalSinceReferenceDate`, or that reduced by `swayCycle`, the
+  /// same), `amount` (0…1) of the way faded in: ±4° every 1.8 s, and about a point up and down every 3.6 s. On the wall
+  /// clock, every pointer that waits is at the same point of it: two in sight at once sway together.
+  static func swayTransform(at t: Double, amount: Double) -> CATransform3D {
+    let phase = t * 2 * .pi / 1.8
+    var m = CATransform3DMakeTranslation(0, CGFloat(sin(phase * 0.5 + 1) * 1.2 * amount), 0)
+    m = CATransform3DRotate(m, CGFloat(sin(phase) * 4 * amount * .pi / 180), 0, 0, 1)
+    return m
+  }
+
+  /// The sway as the render server's animations (nothing wakes the app while it sways): its fade in, then its cycle
+  /// repeating until the next move or `stop`. Both are `swayTransform` sampled 30 times a second, from the wall clock's
+  /// point in the cycle as it starts (read once), so it keeps the phase every other waiting pointer has.
+  private func startSway() {
+    let now = sway.convertTime(CACurrentMediaTime(), from: nil)
+    let clock = Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.swayCycle)
+    func frames(from start: Double, length: Double, amount: (Double) -> Double) -> [NSValue] {
+      let count = Int((length * 30).rounded())
+      return (0...count).map { i in
+        let t = length * Double(i) / Double(count)
+        return NSValue(caTransform3D: Self.swayTransform(at: start + t, amount: amount(t)))
+      }
+    }
+    let fadeIn = CAKeyframeAnimation(keyPath: "transform")
+    fadeIn.values = frames(from: clock, length: Self.swayFadeIn) { $0 / Self.swayFadeIn }
+    // motion: the sway's own clock, a loop at its designed pace (as its timer was)
+    fadeIn.duration = Self.swayFadeIn
+    fadeIn.beginTime = now  // motion: starts now
+    fadeIn.fillMode = .forwards
+    fadeIn.isRemovedOnCompletion = false
+    let cycle = CAKeyframeAnimation(keyPath: "transform")
+    cycle.values = frames(from: clock + Self.swayFadeIn, length: Self.swayCycle) { _ in 1 }
+    // motion: the sway's own clock, a loop at its designed pace (as its timer was)
+    cycle.duration = Self.swayCycle
+    cycle.beginTime = now + Self.swayFadeIn  // motion: once the fade in is over
+    cycle.repeatCount = .infinity
+    // Added after the fade in, so once it begins it's the one shown.
+    sway.add(fadeIn, forKey: Self.swayInKey)
+    sway.add(cycle, forKey: Self.swayKey)
   }
 }
