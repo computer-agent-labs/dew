@@ -250,6 +250,10 @@ final class DewAgentChip: NSView {
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
+    overhangMoved()
+  }
+  override var frame: NSRect {
+    didSet { if frame != oldValue { overhangMoved() } }
   }
 
   func setHover(_ on: Bool) {
@@ -290,7 +294,10 @@ final class DewAgentChip: NSView {
   }
 
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { setHover(true) }
+  override func mouseEntered(with event: NSEvent) {
+    stopOverhang()
+    setHover(true)
+  }
   // Pointer action: none — the hover look (onto its ✕, past the chip's edge, it stays)
   override func mouseExited(with event: NSEvent) { pointerLeft(event.locationInWindow) }
 
@@ -307,27 +314,38 @@ final class DewAgentChip: NSView {
     setHover(false)
   }
 
-  /// The pointer on the part of the ✕ past the chip's edge, where no tracking area of the chip's reaches: followed (a
-  /// frame at a time) until it's back on the chip, whose tracking takes over, or off the ✕, when the hover ends.
-  private var overhang: Timer?
+  /// The pointer on the part of the ✕ past the chip's edge, where no tracking area of the chip's or the ✕'s reaches (both
+  /// are clipped to the chip): a tracking area over the ✕ on the window's content view, which nothing clips, until the
+  /// pointer leaves it. Back on the chip, the chip's tracking takes over; off the ✕, the hover ends.
+  private var overhang: (area: NSTrackingArea, host: NSView)?
+  private lazy var overhangExit = DewAgentChipOverhangExit { [weak self] at in self?.leftOverhang(at) }
   private func followOverhang() {
-    overhang?.invalidate()
-    overhang = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-      MainActor.assumeIsolated { self?.checkOverhang() }
-    }
+    stopOverhang()
+    guard let remove, let host = window?.contentView else { return }
+    // Pointer action: none — the hover look (its end, past the chip's edge)
+    let area = NSTrackingArea(rect: host.convert(remove.bounds, from: remove), options: [.mouseEnteredAndExited, .activeAlways, .assumeInside],
+                              owner: overhangExit)
+    host.addTrackingArea(area)
+    overhang = (area, host)
   }
-  private func checkOverhang() {
-    guard let window, hovering else { return stopOverhang() }
-    let at = window.mouseLocationOutsideOfEventStream
-    if bounds.contains(convert(at, from: nil)) { return stopOverhang() }
-    if !pointerOnBadge(at) {
-      stopOverhang()
-      setHover(false)
-    }
+  /// Off the ✕'s part past the edge (`windowPoint`, where it left).
+  private func leftOverhang(_ windowPoint: NSPoint) {
+    guard overhang != nil else { return }
+    stopOverhang()
+    guard hovering, !bounds.contains(convert(windowPoint, from: nil)) else { return }
+    setHover(false)
   }
   private func stopOverhang() {
-    overhang?.invalidate()
+    if let overhang { overhang.host.removeTrackingArea(overhang.area) }
     overhang = nil
+  }
+  /// The chip moved while the pointer was on the ✕'s part past its edge (a chip before it taken off, its row laid out
+  /// again, a scroll): the area over the ✕ goes with it while the pointer is still on the ✕, and otherwise the hover ends
+  /// as it would have had the pointer left (`pointerLeft`), though the pointer didn't move.
+  private func overhangMoved() {
+    guard overhang != nil, let window else { return }
+    stopOverhang()
+    pointerLeft(window.mouseLocationOutsideOfEventStream)
   }
   override func viewWillMove(toWindow newWindow: NSWindow?) {
     super.viewWillMove(toWindow: newWindow)
@@ -374,6 +392,24 @@ final class DewAgentChip: NSView {
     return true
   }
   override func isAccessibilityEnabled() -> Bool { action != nil }
+}
+
+/// Hears the pointer leave a chip's ✕ past the chip's edge (`DewAgentChip.followOverhang`): an owner of its own, so the
+/// chip's own enter and exit stay the chip's.
+@MainActor
+final class DewAgentChipOverhangExit: NSResponder {
+  private let left: (NSPoint) -> Void
+
+  init(left: @escaping (NSPoint) -> Void) {
+    self.left = left
+    super.init()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  // Pointer action: none — the hover look (the pointer off the ✕ past the chip's edge)
+  override func mouseExited(with event: NSEvent) { left(event.locationInWindow) }
 }
 
 /// A picture chip's ✕ (`DewAgentChip`): a 16 pt squircle plate (design rule R4) centered on the chip's top-trailing
