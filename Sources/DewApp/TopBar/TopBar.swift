@@ -81,6 +81,9 @@ final class TopBar: NSView, WindowMoveHolding {
   /// Focus moving between the pages: the curve the pinned extensions crossfade between the rows on, whether or not the
   /// rows' own buttons glide (not with Reduce Motion).
   private var pinsCrossfade: Animation?
+  /// A focus change's glide (nil with Reduce Motion) and crossfade, for the next layout: at the next frame, with whatever
+  /// else asks for one then, rather than in the change itself.
+  private var refocusMotion: (layout: Animation?, crossfade: Animation?)?
   /// On the right, the page controls precede the sidebar toggle and Ask Dew. When the column is hidden
   /// the same controls sit inline at the right end of the page band.
   private let sidebarSegment = FlippedSegment()
@@ -266,13 +269,15 @@ final class TopBar: NSView, WindowMoveHolding {
         // With Reduce Motion every button is at its new place at once (design rule M7); the pinned extensions still
         // crossfade between the rows.
         let spring = AnimationPolicy.app(.fastSnap)
-        self.layoutMotion = Motion.reduceMotion ? nil : spring
-        self.pinsCrossfade = spring
+        self.refocusMotion = (Motion.reduceMotion ? nil : spring, spring)
         self.needsLayout = true
-        self.layoutSubtreeIfNeeded()
-        self.layoutMotion = nil
-        self.pinsCrossfade = nil
         return
+      }
+      // Another page or workspace in the same frame as a focus click (⌘1–9 right after it), or a Peek: laid out at once,
+      // as without the click; its glide was for its own rows.
+      if was.workspaceID != self.shown.workspaceID || was.mainPaneTab != self.shown.mainPaneTab || was.sideTab != self.shown.sideTab
+        || was.splitShowsSide != self.shown.splitShowsSide || was.peek != self.shown.peek {
+        self.refocusMotion = nil
       }
       guard self.shown.fullScreen != self.laidFullScreen else { self.needsLayout = true; return }
       self.laidFullScreen = self.shown.fullScreen
@@ -340,6 +345,13 @@ final class TopBar: NSView, WindowMoveHolding {
   private func relayout(_ motion: Animation?) {
     let was = layoutMotion
     layoutMotion = motion
+    // Each row (the pages' and the buttons') lays its buttons out on the curve now, whether or not its own observation
+    // has told it yet.
+    func relay(_ view: NSView) {
+      if view is TitlePill || view is ButtonCluster { view.needsLayout = true }
+      view.subviews.forEach(relay)
+    }
+    relay(self)
     needsLayout = true
     layoutSubtreeIfNeeded()
     layoutMotion = was
@@ -604,6 +616,9 @@ final class TopBar: NSView, WindowMoveHolding {
       LayerMotion.set(layer, "opacity", to: 1, animation: sidebarFade.isShown(sidebarSegment) ? fade ?? motion : nil)
     }
     if motion == nil, fade == nil, geometry == self.geometry { return }
+    // The shell's change with no curve of its own (a window resized in the same frame as a focus click) is at once: the
+    // pinned extensions still crossfade.
+    if motion == nil { refocusMotion?.layout = nil }
     self.geometry = geometry
     layoutMotion = motion
     layoutFade = fade
@@ -802,9 +817,11 @@ final class TopBar: NSView, WindowMoveHolding {
   }
 
   private func put(_ view: NSView, _ frame: CGRect) {
+    let moves = view.frame != frame
     LayerMotion.set(view, frame: frame, animation: layoutMotion)
-    // A pill lays its insides out on the same curve.
-    if let pill = view as? TitlePill, layoutMotion != nil {
+    // A pill lays its insides out on the same curve, when it moves or has something new to lay out: one with neither
+    // would lay out again what it already shows.
+    if let pill = view as? TitlePill, layoutMotion != nil, moves || pill.needsLayout {
       pill.layoutMotion = layoutMotion
       pill.needsLayout = true
       pill.layoutSubtreeIfNeeded()
@@ -1208,7 +1225,7 @@ final class TopBar: NSView, WindowMoveHolding {
       let nextFrame = CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight)
       let sizeChanged = abs(row.frame.width - nextFrame.width) > 0.5 || abs(row.frame.height - nextFrame.height) > 0.5
       put(row, nextFrame)
-      if sizeChanged || row.needsLayout || row.layoutMotion != nil || wasOverflow != row.showsOverflow {
+      if sizeChanged || row.needsLayout || wasOverflow != row.showsOverflow {
         row.needsLayout = true
         row.layoutSubtreeIfNeeded()
       }
@@ -1333,7 +1350,7 @@ final class TopBar: NSView, WindowMoveHolding {
       let nextFrame = CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight)
       let sizeChanged = abs(row.frame.width - nextFrame.width) > 0.5 || abs(row.frame.height - nextFrame.height) > 0.5
       put(row, nextFrame)
-      if sizeChanged || row.needsLayout || row.layoutMotion != nil || wasOverflow != row.showsOverflow {
+      if sizeChanged || row.needsLayout || wasOverflow != row.showsOverflow {
         row.needsLayout = true
         row.layoutSubtreeIfNeeded()
       }
@@ -1365,7 +1382,7 @@ final class TopBar: NSView, WindowMoveHolding {
       let nextFrame = CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight)
       let sizeChanged = abs(row.frame.width - nextFrame.width) > 0.5 || abs(row.frame.height - nextFrame.height) > 0.5
       put(row, nextFrame)
-      if sizeChanged || row.needsLayout || row.layoutMotion != nil || wasOverflow != row.showsOverflow {
+      if sizeChanged || row.needsLayout || wasOverflow != row.showsOverflow {
         row.needsLayout = true
         row.layoutSubtreeIfNeeded()
       }
@@ -1444,6 +1461,17 @@ final class TopBar: NSView, WindowMoveHolding {
   override func layout() {
     super.layout()
     guard let geometry else { return }
+    // A focus change's curves, unless this layout has its own (the shell's change).
+    var refocusSet = (layout: false, crossfade: false)
+    if let refocus = refocusMotion {
+      refocusMotion = nil
+      if layoutMotion == nil, let motion = refocus.layout { layoutMotion = motion; refocusSet.layout = true }
+      if pinsCrossfade == nil, let crossfade = refocus.crossfade { pinsCrossfade = crossfade; refocusSet.crossfade = true }
+    }
+    defer {
+      if refocusSet.layout { layoutMotion = nil }
+      if refocusSet.crossfade { pinsCrossfade = nil }
+    }
     defer { laidSidebarVisible = geometry.input.sidebarVisible }
     let s = shown
     let t = tints
