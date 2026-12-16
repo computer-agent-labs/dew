@@ -158,7 +158,7 @@ public struct ButtonLayout: Hashable, Sendable {
       case .dewAgent: return .custom(DewMark.symbol)
       case .downloads: return .symbol("arrow.down.circle")
       case .splitScreen: return .symbol("rectangle.split.2x1")
-      case .backForward: return .symbol("chevron.left")
+      case .backForward: return .symbol("arrow.left")
       case .reload: return .symbol("arrow.clockwise")
       case .copyLink: return .symbol("link")
       case .sidebarToggle: return .symbol("sidebar.left")

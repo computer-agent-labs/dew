@@ -1574,7 +1574,7 @@ final class TitlePill: NSView {
     let actualTitleW: CGFloat = (s.crumb.map { Breadcrumb.fixedWidth(icon: $0.icon) + 5 } ?? 0)
       + (s.titleInThreadHeader ? 0 : 19 + titleWordsWidth)
     let pinTitleFloor = min(ButtonFit.titleMinimum, max(64, actualTitleW))
-    // Keep complete < > ↻ intact on normal split panes: let long titles truncate to 64 pt (or natural width if shorter)
+    // Keep Back, Forward and Reload together on normal split panes: let long titles truncate to 64 pt (or natural width if shorter)
     // before ever folding Forward or Reload into "…".
     let navFoldFloor = max(32, min(64, actualTitleW))
 
@@ -1595,7 +1595,7 @@ final class TitlePill: NSView {
       if showForward {
         showForward = false
         forceOverflow = true
-        foldedNavExtras.append(.init(id: "\(tabKey):forward", icon: .symbol("chevron.right"), title: "Go Forward", disabled: !s.canForward) { [weak self] in
+        foldedNavExtras.append(.init(id: "\(tabKey):forward", icon: .symbol(forward.symbol), title: "Go Forward", disabled: !s.canForward) { [weak self] in
           self?.forward.action?()
         })
       }
@@ -1646,7 +1646,7 @@ final class TitlePill: NSView {
             showBack = false
             foldedBack = true
             forceOverflow = true
-            foldedNavExtras.insert(.init(id: "\(tabKey):back", icon: .symbol("chevron.left"), title: "Go Back", disabled: !s.canBack) { [weak self] in
+            foldedNavExtras.insert(.init(id: "\(tabKey):back", icon: .symbol(back.symbol), title: "Go Back", disabled: !s.canBack) { [weak self] in
               self?.back.action?()
             }, at: 0)
           }
@@ -2888,7 +2888,7 @@ final class PillTitleArea: NSView {
   }
 }
 
-/// Back or forward: `chevron.left` (turned for forward) at 16 pt in the band's icon ink, on a 28×28 r6 plate that shows
+/// A 16 pt Back or Forward arrow in the band's icon ink, on a 28×28 r6 plate that shows
 /// hovered (8 %) and held (14 %); held, the glyph shrinks to 0.97 and springs back. Its clicks, hold and hover come from
 /// its surface (`TopBarHistoryButtonNSView`): a click navigates, holding 0.5 s opens the history menu (the release is
 /// then swallowed), dragged out it no longer looks held.
@@ -2919,7 +2919,7 @@ final class NavButton: NSView {
       needsLayout = true
     }
   }
-  private let forward: Bool
+  fileprivate let symbol: String
   private let plate = StillLayer()
   private let glyph = StillLayer()
   private let scaleLayer = StillLayer()
@@ -2935,7 +2935,7 @@ final class NavButton: NSView {
   var isShown: Bool { !isHidden && !leaving }
 
   init(forward: Bool) {
-    self.forward = forward
+    symbol = forward ? "arrow.right" : "arrow.left"
     super.init(frame: .zero)
     wantsLayer = true
     isHidden = true
@@ -2969,7 +2969,7 @@ final class NavButton: NSView {
     }
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
-    setAccessibilityLabel(SymbolImages.spokenName("chevron.left").name ?? (forward ? "Forward" : "Back"))
+    setAccessibilityLabel(forward ? "Forward" : "Back")
     Pointer.button(self) { [weak self] in self?.isEnabled ?? false }
   }
 
@@ -3060,12 +3060,11 @@ final class NavButton: NSView {
       // Primary ink at band-verified disabled opacity (starts 0.50, steps up on strong bands to hold C10 >= 3:1).
       color = NSColor.labelColor.opacity(ink?.disabledIconOpacity() ?? 0.50)
     }
-    guard let image = SymbolImages.image("chevron.left", pointSize: Metrics.topBarSymbolSize, color: color, appearance: effectiveAppearance,
+    guard let image = SymbolImages.image(symbol, pointSize: Metrics.topBarSymbolSize, color: color, appearance: effectiveAppearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
     image.apply(to: glyph)
     PixelSnap.place(glyph, CGRect(x: bounds.midX - image.size.width / 2, y: bounds.midY - image.size.height / 2,
                                       width: image.size.width, height: image.size.height), in: self)
-    if forward { glyph.setAffineTransform(CGAffineTransform(rotationAngle: .pi)) }
   }
 
   override func viewDidHide() {

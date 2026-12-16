@@ -272,7 +272,7 @@ final class ButtonEditing {
     case .fixed(.sidebarToggle):
       app.toasts.post(Toast(title: "The sidebar button stays at the left", icon: "sidebar.left", iconColorRole: .failure))
     case .fixed:
-      app.toasts.post(Toast(title: "Back and forward stay at the left", icon: "chevron.left", iconColorRole: .failure))
+      app.toasts.post(Toast(title: "Back and forward stay at the left", icon: "arrow.left", iconColorRole: .failure))
     case .home(let b):
       // Customize Buttons edits the bars only: this is the sidebar rows' own (Dew Agent and `dew buttons`).
       app.toasts.post(Toast(title: "\(b.title) stays in \(b.defaultPlace.phrase)", icon: "rectangle.badge.xmark", iconColorRole: .failure))
