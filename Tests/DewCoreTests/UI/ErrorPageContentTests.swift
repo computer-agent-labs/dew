@@ -76,9 +76,14 @@ final class ErrorPageContentTests: XCTestCase {
       XCTAssertEqual(p.icon, "😭")
       XCTAssertEqual(p.title, "Internet dropped!")
     }
-    let offline = try XCTUnwrap(page(-106))
+    // Only a page the card retries by itself is promised it comes back (`RaccoonGame.replacesTryAgain`).
+    let offline = try XCTUnwrap(ErrorPageContent.make(code: -106, url: URL(string: "https://www.example.com/a"), canGoBack: false,
+                                                      seed: 1, reloadsByItself: true))
     XCTAssertEqual(offline.title, "No internet!")
     XCTAssertEqual(offline.text, "Oops, your internet connection is down. This page loads again by itself once you're back online.")
+    let notRetried = try XCTUnwrap(page(-106))
+    XCTAssertEqual(notRetried.text, "Oops, it looks like your internet connection is down.")
+    XCTAssertEqual(notRetried.action, .reload)
   }
 
   func testRedirectsAndGibberish() throws {
@@ -193,6 +198,13 @@ final class ErrorPageContentTests: XCTestCase {
     for code in [-105, -102, -101, -21, -7, -118, -137, -22, -200, -1234] {
       XCTAssertFalse(RaccoonGame.offered(code: code), "\(code)")
     }
+    // The game takes Try Again's place only for a page that comes back by itself: never a sent form, which a retry
+    // would resend without its form, nor an address the card doesn't retry.
+    let page = URL(string: "https://www.example.com/a")
+    XCTAssertTrue(RaccoonGame.replacesTryAgain(LoadError(code: -106, description: "", failedURL: page)))
+    XCTAssertFalse(RaccoonGame.replacesTryAgain(LoadError(code: -106, description: "", failedURL: page, isPost: true)), "a sent form")
+    XCTAssertFalse(RaccoonGame.replacesTryAgain(LoadError(code: -106, description: "", failedURL: URL(string: "ftp://example.com/a"))))
+    XCTAssertFalse(RaccoonGame.replacesTryAgain(LoadError(code: -105, description: "", failedURL: page)))
     // A split or side pane at the smallest window (280 pt) still offers it.
     XCTAssertTrue(RaccoonGame.fits(CGSize(width: 280, height: 400)))
     XCTAssertTrue(RaccoonGame.fits(CGSize(width: 240, height: 200)))

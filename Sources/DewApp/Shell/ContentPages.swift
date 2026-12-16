@@ -11,10 +11,11 @@ import DewCore
 /// Raccoon! ↩" (`RaccoonPlayButton`, filled: the side's accent in a side page) in Try Again's place: the page loads
 /// again by itself once the Mac is back online (`ErrorAutoRetry`), and ⌘R still tries at once. The button, a click on
 /// the raccoon or Return (while the card's page has the keyboard) opens the game on its own page in Main. Below 240×200
-/// the raccoon alone is the way in, still, with no button. A small card offering it (under 420 pt high or 360 pt wide)
-/// is compact: the raccoon 2 pt a game pixel (the emoji 30 pt in 34 over a Peek's or pop-up's warning), 10 pt above the
-/// 18 pt title, 4 pt above the callout text (at most 3 lines), the buttons 10 pt under it and 6 pt apart (10 apart,
-/// 10 + 25 pt under the text, otherwise).
+/// the raccoon alone is the way in, still, with no button. A page the card doesn't retry by itself (a sent form:
+/// `RaccoonGame.replacesTryAgain`) keeps Try Again and its text, the game's button quiet under it and no Return.
+/// A small card offering it (under 420 pt high or 360 pt wide) is compact: the raccoon 2 pt a game pixel (the emoji
+/// 30 pt in 34 over a Peek's or pop-up's warning), 10 pt above the 18 pt title, 4 pt above the callout text (at most 3
+/// lines), the buttons 10 pt under it and 6 pt apart (10 apart, 10 + 25 pt under the text, otherwise).
 ///
 /// A WebKit page that failed to load (`WebKitRouting.offersChromium`, read with the tab's engine first so the card
 /// follows a switch) adds "Open in Chromium" under them (quiet: cancel on the frame's background), and the card's
@@ -118,6 +119,7 @@ final class ErrorPage: NSView {
       guard let self else { return }
       self.background = self.app.palette.background
       // The quiet buttons are on the frame's background (`.cancelOn(palette.background)`).
+      if !self.gameIsMain { self.play?.style = .cancelOn(self.background) }
       self.proceed?.style = .cancelOn(self.background)
       self.copyCommand?.style = .cancelOn(self.background)
       self.chromium?.style = .cancelOn(self.background)
@@ -238,7 +240,7 @@ final class ErrorPage: NSView {
     let url = error.failedURL ?? tab.url
     return ErrorPageContent.make(code: error.code, url: url, canGoBack: app.runtime.canGoBack(tab), seed: seed,
                                  noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: url),
-                                 clock: ServerClock.shared.skew())
+                                 clock: ServerClock.shared.skew(), reloadsByItself: RaccoonGame.replacesTryAgain(error))
   }
 
   /// A refused local page's card: the project it names.
@@ -482,6 +484,8 @@ final class ErrorPage: NSView {
     raccoon?.pixel = compact ? 2 : 3
     // It moves only on a card with room for the game's button; smaller, it sits (and still plays when clicked).
     raccoon?.moves = offersGame
+    // VoiceOver: the button, when there is one, is the way in; the raccoon only below the game's size.
+    raccoon?.speaks = play == nil
     emoji.stringValue = content.icon
     title.stringValue = content.title
     text.stringValue = content.text
@@ -510,8 +514,9 @@ final class ErrorPage: NSView {
     switch localMode {
     case .server where serverStatus != nil: stack = [serverStatus, serverAction].compactMap { $0 }
     case .start where startButton != nil: stack = [startButton, copyCommand, agreement].compactMap { $0 }
-    // With the game offered, Catch the Raccoon (or, too small for it, the raccoon alone) is the card's way: no Try Again.
-    default: stack = gameHere ? [] : [button, copyCommand, proceed].compactMap { $0 }
+    // With the game offered for a page that comes back by itself, Catch the Raccoon (or, too small for it, the raccoon
+    // alone) is the card's way: no Try Again.
+    default: stack = gameHere && gameIsMain ? [] : [button, copyCommand, proceed].compactMap { $0 }
     }
     stack += [play, chromium].compactMap { $0 }
     for view in [button, copyCommand, proceed, startButton, agreement, serverStatus, serverAction].compactMap({ $0 }) as [NSView] {
@@ -561,11 +566,17 @@ final class ErrorPage: NSView {
     popup == nil && RaccoonGame.offered(code: error.code)
   }
 
+  /// The game is the card's way, in Try Again's place (`RaccoonGame.replacesTryAgain`): its button filled with ↩, and
+  /// Return plays. Otherwise (a sent form) Try Again stays the main button and the game's is quiet.
+  private var gameIsMain: Bool { offersRaccoon && RaccoonGame.replacesTryAgain(error) }
+
   /// "Catch the Raccoon! ↩", the card's main button while it has room for the game's (Dew's offline game): made, or
   /// taken away, as the card's size says.
   private func showPlay(_ shown: Bool) {
     if shown, play == nil {
-      let view = RaccoonPlayButton.make(app: app, style: Self.mainStyle(tab: tab, popup: popup), keys: ["return"], offeredBy: tab)
+      let view = gameIsMain
+        ? RaccoonPlayButton.make(app: app, style: Self.mainStyle(tab: tab, popup: popup), keys: ["return"], offeredBy: tab)
+        : RaccoonPlayButton.make(app: app, style: .cancelOn(background), offeredBy: tab)
       column.addSubview(view)
       play = view
     } else if !shown, let view = play {
@@ -587,11 +598,11 @@ final class ErrorPage: NSView {
     }
   }
 
-  /// Return (or the keypad's Enter), no modifier keys, plays while the card offers the game and its page has the
+  /// Return (or the keypad's Enter), no modifier keys, plays while the game is the card's way (`gameIsMain`) and its page has the
   /// keyboard: the card on screen in its window; no field has the keyboard (the find bar's, a page's rename); no page
   /// card, modal or command bar is up; in split view, its pane is the focused one (`PageCards.takesKeys`).
   private func returnPlays(_ event: NSEvent) -> Bool {
-    guard let window, event.window === window, raccoon != nil || play != nil, !isHiddenOrHasHiddenAncestor,
+    guard let window, event.window === window, gameIsMain, raccoon != nil || play != nil, !isHiddenOrHasHiddenAncestor,
           event.keyCode == 36 || event.keyCode == 76, !event.isARepeat,
           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return false }
     guard PageCards.takesKeys(app, tabID: tab.id, inBrowserWindow: window is MainWindow, keysBlocked: false),

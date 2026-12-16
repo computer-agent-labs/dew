@@ -195,7 +195,7 @@ extension UISuites {
       await ctx.sleep(0.5)
       ctx.expect(E2EViewFrames.frame(play, in: w) == nil, "a name that didn't resolve offers no game")
 
-      let offline = LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil)
+      let offline = RaccoonE2E.offline(ctx, app, tab)
       // Under Reduce Motion the raccoon only sits: no move starts.
       let reduce = Motion.reduceMotionOverride
       ctx.onCleanup { Motion.reduceMotionOverride = reduce }
@@ -645,7 +645,7 @@ extension UISuites {
         !browser.state.isLoading && browser.state.url != nil && side.title == "Nav C"
       }
       ctx.expect(app.commandSystem?.env.modals.modal == nil, "nothing over the window")
-      side.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil))
+      side.liveState.loadState = .loaded(RaccoonE2E.offline(ctx, app, side))
       let play = RaccoonE2E.play
 
       // The narrowest side pane (200 pt) is below the card's 240: no button there, the raccoon alone is the way in.
@@ -756,13 +756,13 @@ extension UISuites {
       try await ctx.clickRow(d, w, id)
       _ = try await ctx.readyBrowser(d, w, id)
       let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
-      @MainActor func card(_ size: CGSize) async throws -> NSWindow {
+      @MainActor func card(_ size: CGSize, isPost: Bool = false) async throws -> NSWindow {
         let small = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         small.isReleasedWhenClosed = false
         ctx.env.registerOwnWindow(small)
         ctx.onCleanup { small.orderOut(nil) }
         // The card alone at `size` (the app's `ErrorPage`).
-        small.contentView = RaccoonE2E.smallCard(app: app, tab: tab, error: LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil),
+        small.contentView = RaccoonE2E.smallCard(app: app, tab: tab, error: RaccoonE2E.offline(ctx, app, tab, isPost: isPost),
                                                  size: size)
         small.orderFront(nil)
         try await ctx.waitUntil("the card", timeout: 5) { E2EViewFrames.frame(RaccoonCardView.id, in: small) != nil }
@@ -782,6 +782,13 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame(RaccoonE2E.play, in: smaller) == nil, "no button at 239 pt")
       ctx.expect(E2EViewFrames.frame(RaccoonCardView.id, in: smaller) != nil, "the raccoon is still there at 239 pt")
       smaller.orderOut(nil)
+      // A sent form never loads again by itself (a retry would lose the form): its card keeps Try Again, the game's
+      // button under it.
+      let form = try await card(CGSize(width: 400, height: 500), isPost: true)
+      let tryAgain = try ctx.unwrap(E2EViewFrames.frame("content.errorPage.action", in: form), "Try Again for a sent form")
+      let formPlay = try ctx.unwrap(E2EViewFrames.frame(RaccoonE2E.play, in: form), "Catch the Raccoon! for a sent form")
+      ctx.expect(formPlay.minY != tryAgain.minY && !formPlay.intersects(tryAgain), "Try Again and the game's button apart (\(tryAgain), \(formPlay))")
+      form.orderOut(nil)
     }
 
     s.test("error card: a mini-window with no internet offers Catch the Raccoon; its button brings its page back to the main window and opens the game over it there; when that page loads again, the game closes and the page shows in Main; a favorite's mini-window too",
@@ -833,6 +840,8 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("content.errorPage.action", in: mini) == nil, "no Try Again on the mini-window's card")
       await ctx.sleep(0.8)  // the card springs in
       ctx.capture(mini, "mini-window-raccoon-card")
+      // Pictures for people (a shots run): the mini-window's card, light and dark.
+      try await E2EWindowHelpers.captureBothAppearances(ctx, mini, "mini-window-raccoon-card")
 
       // Play, by mouse: the mini-window closes, its page is Main's again, and the game opens over it there.
       let web = try await RaccoonE2E.open(ctx, mini)
@@ -926,7 +935,7 @@ extension UISuites {
         panel.sideViewType = wasType
         if wasShowing { panel.showing = true }
       }
-      let offline = LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil)
+      let offline = RaccoonE2E.offline(ctx, app, tab)
       tab.liveState.loadState = .loaded(offline)
       try await ctx.waitUntil("the card", timeout: 5) { E2EViewFrames.frame("content.errorPage", in: w) != nil }
       // The moves as they play, at set times after the card came.
@@ -1108,6 +1117,19 @@ import DewCore
 extension RaccoonE2E {
   /// The error card alone at `size`, for "at 240×200 pt, the smallest card with Catch the Raccoon's button"
   /// (UIErrorCardTests.swift): the app's `ErrorPage`, with no band over it.
+  /// No internet for `tab`'s page, as the Mac sees it: the card's retries paused (they don't run offline), and the error
+  /// with the page's own address, so the card treats it as a page that comes back by itself (`RaccoonGame.replacesTryAgain`).
+  /// `isPost`: a sent form, which never does. Online again at the test's end.
+  @MainActor
+  static func offline(_ ctx: E2EContext, _ app: AppState, _ tab: BrowserTab, isPost: Bool = false) -> LoadError {
+    let retry = app.runtime.errorRetry
+    if retry.online {
+      retry.setOnline(false)
+      ctx.onCleanup { if !retry.online { retry.setOnline(true) } }
+    }
+    return LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: tab.url, isPost: isPost)
+  }
+
   static func smallCard(app: AppState, tab: BrowserTab, error: LoadError, size: CGSize) -> NSView {
     let card = ErrorPage(app: app, tab: tab, error: error)
     card.frame = NSRect(origin: .zero, size: size)

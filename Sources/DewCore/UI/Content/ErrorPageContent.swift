@@ -84,9 +84,10 @@ public struct ErrorPageContent: Equatable, Sendable {
   /// nowhere to go) and Continue anyway. `noWayPast`: a host that only allows secure connections (HSTS,
   /// `CertificateErrorRequest.canProceed` false, `TabRuntime.certificateErrorHasNoWayPast`): no Continue anyway, and the
   /// line saying why. `clock`: which way the Mac's clock is off (`ServerClock.skew()`); a certificate's date error then
-  /// says the clock is the cause.
+  /// says the clock is the cause. `reloadsByItself`: no internet, and the card retries the page by itself and offers the
+  /// game in Try Again's place (`RaccoonGame.replacesTryAgain`): its text says the page comes back by itself.
   public static func make(code: Int, url: URL?, canGoBack: Bool, seed: UInt64, noWayPast: Bool = false,
-                          clock: ServerClock.Skew? = nil) -> ErrorPageContent? {
+                          clock: ServerClock.Skew? = nil, reloadsByItself: Bool = false) -> ErrorPageContent? {
     guard code != NetError.aborted else { return nil }
     var random = SeededRandom(seed: seed)
     let confused = confusedIcons[random.index(confusedIcons.count)]
@@ -120,8 +121,11 @@ public struct ErrorPageContent: Equatable, Sendable {
       return .init(icon: "😵‍💫", title: "Diiizzzzyyyy",
                    text: "This website is jumping you around too much. Definitely doesn't sound right.", action: .reload)
     case NetError.internetDisconnected:
-      // It loads by itself once the Mac is back online (`ErrorAutoRetry`); where the card offers the game, Catch the
-      // Raccoon takes Try Again's place (`ErrorPage`).
+      // `reloadsByItself` (`RaccoonGame.replacesTryAgain`): the card retries it (`ErrorAutoRetry`) and says so, and Catch
+      // the Raccoon takes Try Again's place (`ErrorPage`). A sent form, which never loads again by itself, keeps Try Again.
+      guard reloadsByItself else {
+        return .init(icon: "😭", title: "No internet!", text: "Oops, it looks like your internet connection is down.", action: .reload)
+      }
       return .init(icon: "😭", title: "No internet!",
                    text: "Oops, your internet connection is down. This page loads again by itself once you're back online.", action: .reload)
     case NetError.invalidResponse, NetError.emptyResponse:

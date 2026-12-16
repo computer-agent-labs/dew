@@ -44,6 +44,13 @@ public enum RaccoonGame {
     code == ErrorPageContent.NetError.internetDisconnected
   }
 
+  /// The game is the card's way instead of Try Again: no internet, and a failure the card retries by itself
+  /// (`ErrorAutoRetry.retries`), so the page comes back once the Mac is online. A sent form never loads again by itself
+  /// (a resent form would lose what it sent): its card keeps Try Again, and the game's button sits beside it.
+  public static func replacesTryAgain(_ error: LoadError) -> Bool {
+    offered(code: error.code) && ErrorAutoRetry.retries(error)
+  }
+
   /// The card offers the game at this size.
   public static func fits(_ size: CGSize) -> Bool { size.width >= minCardSize.width && size.height >= minCardSize.height }
 

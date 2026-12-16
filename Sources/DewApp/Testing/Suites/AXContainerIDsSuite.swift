@@ -72,7 +72,7 @@ final class AXContainerIDsRun {
       try await ctx.waitUntil("the card", timeout: 5) { E2EViewFrames.frame("content.errorPage", in: w) != nil }
       await settle()
       dump("error card", ids: [("content.errorPage", "content.errorPage")], in: w)
-      tab.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil))
+      tab.liveState.loadState = .loaded(RaccoonE2E.offline(ctx, app, tab))
       try await ctx.waitUntil("Play", timeout: 5) { E2EViewFrames.frame(RaccoonE2E.play, in: w) != nil }
       await settle()
       dump("offline card", ids: [("content.errorPage", "content.errorPage")], in: w)

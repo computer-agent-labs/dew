@@ -27,7 +27,7 @@ public final class ErrorAutoRetry {
   /// Chromium net errors (`net_error_list.h`) Chrome's `ShouldAutoReload` never retries, besides certificate errors
   /// (`ErrorPageContent.NetError.certErrors`, and -150 below: `net::IsCertificateError`). Chrome leaves a secure DNS failure
   /// alone too; a `LoadError` doesn't say which DNS failed, and Dew sets no secure DNS mode of its own.
-  public static let notRetried: Set<Int> = [
+  nonisolated public static let notRetried: Set<Int> = [
     -3,    // ERR_ABORTED: never an error page
     -150,  // ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN (a certificate error)
     -117,  // ERR_BAD_SSL_CLIENT_AUTH_CERT          (net::IsClientCertificateError)
@@ -48,8 +48,8 @@ public final class ErrorAutoRetry {
     -311,  // ERR_UNSAFE_REDIRECT
   ]
 
-  /// The error card retries this failure by itself.
-  public static func retries(_ error: LoadError) -> Bool {
+  /// The error card retries this failure by itself. A plain check, from anywhere (the card's readout, `RaccoonGame`).
+  nonisolated public static func retries(_ error: LoadError) -> Bool {
     guard !error.isPost, !notRetried.contains(error.code), !ErrorPageContent.NetError.certErrors.contains(error.code) else {
       return false
     }

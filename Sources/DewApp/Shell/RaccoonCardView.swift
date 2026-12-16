@@ -11,7 +11,7 @@ import DewCore
 /// card too small for the game's button), it only sits (design rule M7).
 ///
 /// It's a button: the pointing hand, a tooltip and a VoiceOver name, "Catch the Raccoon!" (`RaccoonPlayButton.title`);
-/// a click plays (`action`). With the pointer on it, it stands up (the game's `rac_up0`), with no motion.
+/// a click plays (`action`). VoiceOver skips it while the card's button of the same name is there (`speaks`). With the pointer on it, it stands up (the game's `rac_up0`), with no motion.
 @MainActor
 final class RaccoonCardView: NSView {
   /// What a click does: the game, as the card's button.
@@ -20,8 +20,16 @@ final class RaccoonCardView: NSView {
   var pixel: CGFloat = 3 {
     didSet { if pixel != oldValue { invalidateIntrinsicContentSize(); needsLayout = true } }
   }
-  /// Whether it plays its moves when the card shows.
-  var moves = true
+  /// Whether it plays its moves when the card shows. Turned off (the card shrank below the game's button), moves under
+  /// way come off: it sits.
+  var moves = true {
+    didSet { if !moves, oldValue { stop() } }
+  }
+  /// VoiceOver reads it as a button only when it's the card's one way in (no "Catch the Raccoon!" button beside it), so
+  /// the same name isn't read twice in a row.
+  var speaks = true {
+    didSet { if speaks != oldValue { setAccessibilityElement(speaks) } }
+  }
   /// How far left of where it rests the run starts (points): the card's left edge.
   var runFrom: CGFloat = 0
 
@@ -67,7 +75,6 @@ final class RaccoonCardView: NSView {
     setAccessibilityRole(.button)
     setAccessibilityLabel(RaccoonPlayButton.title)
     setAccessibilityIdentifier(Self.id)
-    ViewAnchors.tag(self, Self.id)
     ViewAnchors.tag(self, Self.id)
     Pointer.button(self)
     // design rule I5: an icon-only control has a tooltip; its words are the button's.
