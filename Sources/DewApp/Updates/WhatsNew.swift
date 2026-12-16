@@ -142,9 +142,6 @@ enum WhatsNew {
       layer?.addSublayer(background)
       layer?.addSublayer(edge)
       logo.contentsGravity = .resizeAspect
-      // Sampled straight from the 512 px tile, no mipmaps (measured 20 Nov: the 44 pt logo matched the reference
-      // capture 1.15 levels on average with linear sampling, 2.6 with trilinear).
-      logo.minificationFilter = .linear
       layer?.addSublayer(logo)
       layer?.addSublayer(logoEdge)
       DewType.track(title, 22, weight: .bold)
@@ -327,12 +324,8 @@ enum WhatsNew {
       var y = WhatsNew.inset
       let size = WhatsNew.iconSize
       logo.frame = CGRect(x: x, y: y, width: size, height: size)
-      let choice = AppIconController.shared.choice.rawValue
-      if let image = DewImage.nsImage(named: choice == "dew" ? "logo_icon" : "logo_icon_\(choice)") {
-        var cg: CGImage?
-        cardAppearance?.performAsCurrentDrawingAppearance { cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) }
-        logo.contents = cg
-      }
+      // Drawn at its pixels (`DewMarkImage.tile`): the 512 px picture shrunk by the layer itself came out jagged.
+      logo.contents = DewMarkImage.tile(points: size, dark: look.dark, scale: window?.backingScaleFactor ?? 2)
       logoEdge.frame = logo.frame
       logoEdge.path = Shapes.continuous(CGRect(x: 0.25, y: 0.25, width: size - 0.5, height: size - 0.5), radius: size * 0.225)
       logoEdge.fillColor = nil

@@ -743,7 +743,7 @@ final class SetupGlassMenu: NSView {
       iconLayer.frame = box
       let scale = window?.backingScaleFactor ?? 2
       if logo {
-        iconLayer.contents = SetupLogo.image()
+        iconLayer.contents = SetupLogo.image(points: box.width, scale: scale)
       } else if let iconSpec, let drawn = IconGlyph.draw(iconSpec, .init(color: nil, fontSize: 14, size: 18, height: 18), cache: nil,
                                                              offline: false, appearance: appearance, scale: scale) {
         drawn.apply(to: iconLayer)

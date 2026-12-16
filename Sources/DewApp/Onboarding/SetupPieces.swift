@@ -303,13 +303,21 @@ enum SetupTransition {
 enum SetupLogo {
   static func image() -> CGImage? {
     let icons = AppIconController.shared
-    let choice = icons.choice.rawValue
-    guard let image = DewImage.nsImage(named: choice == "dew" ? "logo_icon" : "logo_icon_\(choice)") else { return nil }
+    guard let image = DewImage.nsImage(named: DewImage.logoName(icons.choice.rawValue)) else { return nil }
     var cg: CGImage?
     NSAppearance(named: icons.macDark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
       cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
     return cg
+  }
+
+  /// The pick and the Mac's look, as `image` reads them (for a view that keeps them and draws in `layout()`).
+  static var pick: (icon: String, dark: Bool) { (AppIconController.shared.choice.rawValue, AppIconController.shared.macDark) }
+
+  /// The tile `points` across at `scale` for a layer, drawn at its pixels (`DewMarkImage.tile`): `image`'s 512 px
+  /// picture shrunk by the layer itself comes out jagged.
+  static func image(points: CGFloat, scale: CGFloat, pick: (icon: String, dark: Bool) = pick) -> CGImage? {
+    DewMarkImage.tile(points: points, icon: pick.icon, dark: pick.dark, scale: scale)
   }
 
   /// Reads what the logo shows (for an observation).
@@ -2302,10 +2310,10 @@ final class SetupFaviconView: SetupDecor {
   private let plate = SetupLayers.quiet(StillLayer())
   private let picture = SetupLayers.quiet(StillLayer())
   private var observation: StateObservation?
-  /// The page's favicon and Dew's logo as `observation` last read them (layout draws these, never the favicon cache or
-  /// the icon pick).
+  /// The page's favicon and Dew's logo (the icon picked and the Mac's look) as `observation` last read them (layout draws
+  /// these, never the favicon cache or the icon pick).
   private var shownSite: NSImage?
-  private var shownLogo: CGImage?
+  private var shownLogo: (icon: String, dark: Bool)?
 
   /// Favicons that vanish on dark glass (a dark mark on no plate).
   private static let darkInk: Set<String> = ["verge", "perplexity", "x", "github", "notion"]
@@ -2357,7 +2365,7 @@ final class SetupFaviconView: SetupDecor {
   /// What the icon shows now: the page's favicon (`.site`), Dew's logo (`.dew`).
   private func take() {
     shownSite = siteImage
-    if case .dew = icon { shownLogo = SetupLogo.image() } else { shownLogo = nil }
+    if case .dew = icon { shownLogo = SetupLogo.pick } else { shownLogo = nil }
   }
 
   private var siteImage: NSImage? {
@@ -2389,7 +2397,7 @@ final class SetupFaviconView: SetupDecor {
     case .asset(let name):
       picture.contents = NSImage(named: "signin-fav-\(name)")?.layerContents(forContentsScale: scale)
     case .dew:
-      picture.contents = shownLogo
+      picture.contents = shownLogo.flatMap { SetupLogo.image(points: side, scale: scale, pick: $0) }
     case .site:
       if let image = shownSite {
         picture.contents = image.layerContents(forContentsScale: scale)
