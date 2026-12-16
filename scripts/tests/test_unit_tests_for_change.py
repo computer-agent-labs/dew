@@ -377,32 +377,58 @@ class SelectorTests(unittest.TestCase):
         self.write(".github/CODEOWNERS", "/LICENSE @someone\n")
         self.assertEqual(self.run_selector()[:2], ("SOME", set()))
 
-    def test_the_selector_alone_runs_nothing_and_with_any_other_file_everything(self):
-        # Its Python tests cover the selector; any other file in the change is judged by the changed selector.
-        for name, paths, other in (
-                ("the script", ["scripts/unit-tests-for-change.py"], None),
-                ("its tests and its private paths", ["scripts/tests/test_unit_tests_for_change.py",
-                                                     "Private/scripts/unit_test_paths.py"], None),
-                ("and a doc", ["scripts/unit-tests-for-change.py", "docs/testing.md"], "docs/testing.md"),
-                ("and a file only a reader reads", ["Private/scripts/unit_test_paths.py", "docs/analytics.md"],
-                 "docs/analytics.md"),
-                ("and an app file", ["scripts/unit-tests-for-change.py", "Sources/DewApp/Sidebar/Sidebar.swift"],
-                 "Sources/DewApp/Sidebar/Sidebar.swift"),
-                ("and a comment in a test file", ["scripts/unit-tests-for-change.py",
-                                                  "Tests/DewCoreTests/Search/QueryRankerTests.swift"],
-                 "Tests/DewCoreTests/Search/QueryRankerTests.swift")):
+    def test_the_selector_alone_runs_nothing_and_a_change_to_its_code_with_any_other_file_everything(self):
+        # Its Python tests cover the selector. Any other file in the change is judged by the changed selector: a change
+        # to its code runs everything, one to its rule tables' rows (or comments, docstrings, its tests) goes by them
+        # and the base's, so a row it drops still counts for the change's own files.
+        script, paths, tests = ("scripts/unit-tests-for-change.py", "Private/scripts/unit_test_paths.py",
+                                "scripts/tests/test_unit_tests_for_change.py")
+        fixtures = ('UNIT_TEST_FIXTURES = ("Tests/Fixtures/autofill/", ',
+                    'UNIT_TEST_FIXTURES = ("Tests/Fixtures/autofill/", "Tests/Fixtures/engine/", ')
+        self.write(script, SCRIPT.read_text().replace(*fixtures))
+        self.write(paths, 'NAMES = ["HelpPagesTests"]\nREADERS = [("server/", None, NAMES)]\n'
+                          'NOTHING_COMPILES = ("server/",)\n\n\ndef rows():\n    return READERS\n')
+        self.base = self.commit("the selector")
+        code = {script: ("HUB_USERS = ", "HUB_USERS = 1 + ")}
+        row = {script: ('"Tests/E2E/", ', '"Tests/E2E/", "Elsewhere/", ')}
+        built = {script: ('NOTHING_COMPILES_FILES = ("README.md", ', 'NOTHING_COMPILES_FILES = tuple(("README.md", '),
+                 tests: None}
+        prose = {script: ('"""Which unit test classes', '# More.\n"""Which of the unit test classes')}
+        doc, app, test = "docs/testing.md", "Sources/DewApp/Sidebar/Sidebar.swift", (
+            "Tests/DewCoreTests/Search/QueryRankerTests.swift")
+        code_changed = "the selector's code changed, and it judges this change's other files"
+        tables = ("the selector's rule tables: its Python tests cover them, and the change's other files go by the new "
+                  "rows")
+        for name, edits, other, expect in (
+                ("its code alone", code, None, set()),
+                ("its tests and its private paths' code", {tests: None, paths: ("return READERS", "return ()")},
+                 None, set()),
+                ("its code and a doc", code, doc, f"{script}: {code_changed} ({doc})"),
+                ("its private paths' code and an app file", {paths: ("return ()", "return NAMES")}, app,
+                 f"{paths}: {code_changed} ({app})"),
+                ("a row and an app file", row, app, SCANS),
+                ("a private row, its tests, a comment and a docstring, and a doc",
+                 {paths: ('("server/",)', '("server/", "site/")'), tests: None, **prose}, doc, set()),
+                ("a fixture row dropped and a fixture it covered", {script: fixtures[::-1]},
+                 "Tests/Fixtures/engine/page.html",
+                 "Tests/Fixtures/engine/page.html: test support (a fixture unit tests read) (by the base's rules)"),
+                ("a table built by code and a comment in a test file", built, test, f"{script}: {code_changed} ({test})")):
             with self.subTest(name):
-                for path in paths:
+                for path, change in {**edits, **({other: None} if other else {})}.items():
                     old = Path(path).read_text() if Path(path).exists() else ""
-                    self.write(path, ("// More.\n" + old) if path.endswith(".swift") else old + "# more\n")
+                    self.write(path, old.replace(*change) if change else
+                               ("// More.\n" + old) if path.endswith(".swift") else old + "# more\n")
                 head = self.commit(name)
                 verdict, classes, reasons, why = selector.select(self.base, head)
-                if other:
+                if isinstance(expect, str):
                     self.assertEqual(verdict, "ALL")
-                    self.assertIn(f": the selector changed, and it judges this change's other files ({other})", why[0])
+                    self.assertIn(expect, why)
                 else:
-                    self.assertEqual((verdict, classes), ("SOME", set()))
-                    self.assertEqual({r[4] for r in reasons}, {"the selector itself: its Python tests cover it"})
+                    self.assertEqual((verdict, classes), ("SOME", expect))
+                    self.assertLessEqual({r[4] for r in reasons if r[1] in edits}, {
+                        "the selector itself: its Python tests cover it", tables})
+                    self.assertIn(tables if other else "the selector itself: its Python tests cover it",
+                                  {r[4] for r in reasons if r[1] in (script, paths)})
                 self.base = head
 
     def test_an_unknown_path_runs_everything(self):
@@ -619,6 +645,36 @@ class SelectorTests(unittest.TestCase):
         self.base = self.git("rev-parse", "HEAD").strip()
         os.remove("Sources/DewApp/Sidebar/SidebarView.swift")
         self.assertEqual(self.run_selector()[:2], ("SOME", SCANS))
+        # A folder the change moves, with its row: the old files go by the base's rules, which know them, and a page a
+        # test read runs that test, the base's reader. A deleted file neither side's rules know runs everything.
+        script = SCRIPT.read_text()
+        self.write("scripts/unit-tests-for-change.py", script.replace('"Tests/E2E/", ', '"Tests/E2E/", "Tests/OldGame/", ')
+                   .replace("READERS = [\n", 'READERS = [\n    ("Sources/DewApp/Resources/OldGame.html", None, '
+                                             '["SettingsSearchSourceTests"]),\n'))
+        self.write("Tests/OldGame/game.test.mjs", "//\n")
+        self.write("Sources/DewApp/Resources/OldGame.html", "<p></p>\n")
+        self.write("Somewhere/old.txt", "?\n")
+        self.base = self.commit("the game")
+        self.write("scripts/unit-tests-for-change.py", script)
+        self.git("mv", "Tests/OldGame", "Tests/E2E/game")
+        os.remove("Sources/DewApp/Resources/OldGame.html")
+        self.assertEqual(self.run_selector()[:2], ("SOME", {"DewCoreTests/SettingsSearchSourceTests"}))
+        self.base = self.git("rev-parse", "HEAD").strip()
+        os.remove("Somewhere/old.txt")
+        verdict, _, why = self.run_selector()
+        self.assertEqual(verdict, "ALL")
+        self.assertEqual(why, ["Somewhere/old.txt: no rule knows this path"])
+        # A base whose tables it can't read (one built by code) leaves the head's alone, which don't know the old folder.
+        self.write("scripts/unit-tests-for-change.py", script.replace('"Tests/E2E/", ', '"Tests/E2E/", "Tests/OldGame/", ')
+                   .replace('NOTHING_COMPILES_FILES = ("README.md", ', 'NOTHING_COMPILES_FILES = tuple(("README.md", ')
+                   .replace('".gitignore")\n', '".gitignore"))\n'))
+        self.write("Tests/OldGame/game.test.mjs", "//\n")
+        self.base = self.commit("the game, again")
+        self.write("scripts/unit-tests-for-change.py", script)
+        os.remove("Tests/OldGame/game.test.mjs")
+        verdict, _, why = self.run_selector()
+        self.assertEqual(verdict, "ALL")
+        self.assertIn("Tests/OldGame/game.test.mjs: no rule knows this path", why)
 
     def test_the_private_paths_run_their_readers(self):
         rows = selector.private_paths()[0]

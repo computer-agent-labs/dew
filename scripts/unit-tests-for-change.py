@@ -83,16 +83,20 @@ It runs everything (ALL) when it can't tell:
   test target that isn't code (Tests/DewCoreTests/*/Fixtures/…), and the Tests/Fixtures folders unit tests read;
 - a test that reads repository files and isn't in READERS (for every change but a test file's);
 - the build: lint, Makefile, project.yml, Config/, xcconfigs, test plans, the build scripts;
-- this script (or its tests, or Private/scripts/unit_test_paths.py) with any other file in the same change: the
-  changed selector is what judges that file. Alone it runs no unit test ("the selector itself"): its Python tests in
-  scripts/tests cover it;
+- a change to this script's code (or Private/scripts/unit_test_paths.py's) with any other file in the same change: the
+  changed selector is what judges that file. A change to its rule tables alone (RULE_TABLES' rows, comments and
+  docstrings: the code is otherwise the same, statement for statement) judges the other files by the new rows and the
+  base's (below), so it never picks less than the base's rows would, and so does a change to its tests. Alone the
+  selector runs no unit test ("the selector itself"): its Python tests in scripts/tests cover it;
 - shared code: any DewCore file whose top-level names HUB_USERS or more other DewCore files use (judged file by file,
   whatever its folder), or that extends a type declared in one; SHARED_DEWCORE (Extras/, and the asset catalog,
   reached by names built at run time); Sources/DewShared, DewCore.swift, DewCore's top level; a DewCore resource no
   source names; a DewCore file Extras/ uses (the bridge DewExtras finds by name: one step out can't reach its
   callers' tests);
 - a selected class no test declares (a reader renamed);
-- any path no rule knows;
+- any path no rule knows. When the base's rule tables differ from the head's, every file goes by both: by the side
+  that knows it where only one does (a moved folder's old files are known to the base's alone), else the stricter
+  (ALL if either says so, else both sides' classes);
 - Private/ as a checkout of its own with no main to compare with, or no commit in common with it.
 A Swift file with comments only (above) goes by its readers once the build files, the fixtures, a deletion and an
 unlisted reader are ruled out: test support, shared code and no test mapping to it don't make it ALL.
@@ -110,6 +114,7 @@ The full run is `make test UNIT_ALL=1`: the run of every new main, and by hand b
 shared or risky.
 """
 
+import ast
 import glob
 import importlib.util
 import json
@@ -153,10 +158,19 @@ BUILD_FILES = (
     "scripts/embed-cef.sh", "scripts/bootstrap-cef.sh", "scripts/dev-name.sh",
 )
 # The selector itself: no unit test runs it, its Python tests (scripts/tests) do, so alone it runs no unit test. With
-# any other file in the same change it runs everything: the changed selector is what judges that file.
+# any other file in the same change, a change to the code of the files that judge (SELECTOR_CODE) runs everything: the
+# changed selector is what judges that file. A change to their rule tables alone, or to the tests, doesn't (rules_only()).
 SELECTOR_FILES = (
     "scripts/unit-tests-for-change.py", "scripts/tests/test_unit_tests_for_change.py",
     "Private/scripts/unit_test_paths.py",
+)
+SELECTOR_CODE = ("scripts/unit-tests-for-change.py", "Private/scripts/unit_test_paths.py")
+# The rule tables: rows of paths and classes, here and in Private/scripts/unit_test_paths.py, that decide() matches a
+# file against. A change that edits only their rows leaves the code that reads them as it was, so the selector trusts
+# the new rows for the change's other files. Everything else in those files is code, this list included.
+RULE_TABLES = (
+    "READERS", "NOTHING_COMPILES", "NOTHING_COMPILES_FILES", "UNIT_TEST_FIXTURES", "FIXTURE_READERS",
+    "BUILD_FILES", "BUILD_PREFIXES", "BUILD_SUFFIXES",
 )
 BUILD_PREFIXES = ("Config/", "Dew.xcodeproj/", "scripts/lint")
 BUILD_SUFFIXES = (".xcconfig", ".xctestplan", ".xcscheme")
@@ -226,6 +240,106 @@ _readers, _nothing, _fixture_readers = private_paths()
 READERS += _readers
 NOTHING_COMPILES += _nothing
 FIXTURE_READERS += _fixture_readers
+
+
+# The rule tables of one version of the selector: the head's are this script's own (above); the base's are read from
+# its text (rule_tables()), to judge a file the change deletes.
+
+class Rules:
+    """RULE_TABLES' values, by name: this script's (head_rules()) or a version's read from its text."""
+
+    def __init__(self, tables):
+        self.__dict__.update(tables)
+
+
+def head_rules():
+    return Rules({name: globals()[name] for name in RULE_TABLES})
+
+
+def _rows(node, names):
+    """The value of a rule table's rows: literals in tuples and lists, and the names of constants made of them read
+    before it (`names`). A ValueError for anything else (a call, a comprehension, an operator, a name that isn't
+    such a constant: code)."""
+    if isinstance(node, ast.Constant) and (node.value is None or isinstance(node.value, (str, int))):
+        return node.value
+    if isinstance(node, (ast.Tuple, ast.List)):
+        items = [_rows(e, names) for e in node.elts]
+        return tuple(items) if isinstance(node, ast.Tuple) else items
+    if isinstance(node, ast.Name) and node.id in names:
+        return names[node.id]
+    raise ValueError(ast.dump(node))
+
+
+def _constant(stmt):
+    """The name a top-level `NAME = …` (upper case) assigns, or None."""
+    if (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)
+            and stmt.targets[0].id.isupper()):
+        return stmt.targets[0].id
+    return None
+
+
+def _row_constants(tree):
+    """{name: value} of a module's top-level constants made of rows, in order (_rows()), or None when a rule table
+    among them isn't rows."""
+    names = {}
+    for stmt in tree.body:
+        name = _constant(stmt)
+        if name is None:
+            continue
+        try:
+            names[name] = _rows(stmt.value, names)
+        except ValueError:
+            if name in RULE_TABLES:
+                return None
+    return names
+
+
+def rule_tables(script, private=""):
+    """The Rules of one version of the selector, from its text and Private/scripts/unit_test_paths.py's (added as
+    private_paths() adds them), or None when they can't be read: a file that doesn't parse, or a table that isn't rows."""
+    found = []
+    for text in (script, private):
+        try:
+            names = _row_constants(ast.parse(text))
+        except SyntaxError:
+            return None
+        if names is None:
+            return None
+        found.append(names)
+    tables, extra = found
+    if any(name not in tables for name in RULE_TABLES):
+        return None
+    tables = {name: tables[name] for name in RULE_TABLES}
+    tables["READERS"] = list(tables["READERS"]) + list(extra.get("READERS", []))
+    tables["NOTHING_COMPILES"] = tuple(tables["NOTHING_COMPILES"]) + tuple(extra.get("NOTHING_COMPILES", ()))
+    tables["FIXTURE_READERS"] = list(tables["FIXTURE_READERS"]) + list(extra.get("FIXTURE_READERS", []))
+    return Rules(tables)
+
+
+def rules_only(base, head):
+    """Two versions of a file that judges (SELECTOR_CODE) differ only in RULE_TABLES' rows: the same statements, the
+    same code, once each table's value is set aside (it must be rows, _rows()), and comments and docstrings, which
+    aren't code. Anything else (a file that doesn't parse, a table built by code, a new or moved table) is a change to
+    the code that judges."""
+    def skeleton(text):
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return None
+        if _row_constants(tree) is None:
+            return None
+        for node in ast.walk(tree):
+            body = getattr(node, "body", None)
+            if (isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and body
+                    and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+                    and isinstance(body[0].value.value, str)):
+                body[0].value.value = ""
+        for stmt in tree.body:
+            if _constant(stmt) in RULE_TABLES:
+                stmt.value = ast.Constant(None)
+        return ast.dump(tree)
+    a = skeleton(base)
+    return a is not None and a == skeleton(head)
 
 CORE_TESTS = "Tests/DewCoreTests/"
 ENGINE_TESTS = "Tests/DewEngineTests/"
@@ -343,7 +457,9 @@ class Repo:
         self.test_words = {p: set(WORD.findall(head_tree.text(p))) for p in self.test_files}
         self._source_words = None
         self._core_declared = None
-        self.comments_only = set()   # select() fills it
+        self.comments_only = set()   # select() fills these three
+        self.rules_only = set()   # the files of SELECTOR_CODE whose change is rule-table rows alone (rules_only())
+        self.base_rules = None   # the base's rule tables (rule_tables()); None: the head's, or unreadable
 
         # Test classes: XCTestCase subclasses, directly or through another test class.
         parents, where = {}, {}
@@ -590,9 +706,9 @@ def comments_only(repo, path, ranges):
     return True
 
 
-def readers_of(repo, path):
+def readers_of(repo, path, rules=None):
     out = set()
-    for prefix, ext, classes in READERS:
+    for prefix, ext, classes in (rules or head_rules()).READERS:
         if (path == prefix or path.startswith(prefix)) and (ext is None or path.endswith(ext)):
             out |= repo.help_classes if classes == HELP_TESTS else {f"DewCoreTests/{c}" for c in classes}
     return out
@@ -605,24 +721,32 @@ def read_by(classes):
     return "read at run time by " + ", ".join(sorted(names))
 
 
-def decide(repo, status, path, seen=frozenset(), own=True):
+UNKNOWN_PATH = "no rule knows this path"
+
+
+def decide(repo, status, path, seen=frozenset(), own=True, rules=None):
     """(ALL | SOME, classes, reason) for one changed file. `own`: for its own change (False: asked for another file's,
-    which goes by what the file is, not by how it changed)."""
+    which goes by what the file is, not by how it changed). `rules`: the rule tables it goes by (the head's: this
+    script's own)."""
+    rules = rules or head_rules()
     local = own_path(path)
-    readers = readers_of(repo, local)
+    readers = readers_of(repo, local, rules)
 
     if repo.unlisted_readers and not path.startswith((*CORE_TEST_ROOTS, ENGINE_TESTS)):
         return "ALL", set(), ("a test reads repository files and isn't in READERS: "
                               + ", ".join(os.path.basename(p) for p in repo.unlisted_readers[:3]))
 
-    if local.startswith(UNIT_TEST_FIXTURES):
+    if local.startswith(rules.UNIT_TEST_FIXTURES):
         return "ALL", set(), "test support (a fixture unit tests read)"
 
     if path in SELECTOR_FILES:
+        if path in repo.rules_only:
+            return "SOME", readers, ("the selector's rule tables: its Python tests cover them, and the change's other "
+                                     "files go by the new rows")
         return "SOME", readers, "the selector itself: its Python tests cover it"
 
-    if (path in BUILD_FILES or local in BUILD_FILES or local.startswith(BUILD_PREFIXES)
-            or path.endswith(BUILD_SUFFIXES)):
+    if (path in rules.BUILD_FILES or local in rules.BUILD_FILES or local.startswith(rules.BUILD_PREFIXES)
+            or path.endswith(rules.BUILD_SUFFIXES)):
         return "ALL", set(), "build or test setup"
 
     # A new file maps like a changed one (its declarations at HEAD); a deleted one can't: what it declared is gone.
@@ -726,10 +850,28 @@ def decide(repo, status, path, seen=frozenset(), own=True):
                                  f"more through the {len(users)} DewCore file(s) that use it, the {folder}/ tests, "
                                  "the source scans")
 
-    if local.startswith(NOTHING_COMPILES) or local in NOTHING_COMPILES_FILES or (local.endswith(".md") and not readers):
+    if (local.startswith(rules.NOTHING_COMPILES) or local in rules.NOTHING_COMPILES_FILES
+            or (local.endswith(".md") and not readers)):
         return "SOME", readers, read_by(readers) if readers else "no unit test compiles or reads it"
 
-    return "ALL", set(), "no rule knows this path"
+    return "ALL", set(), UNKNOWN_PATH
+
+
+def decide_change(repo, status, path):
+    """decide() for one changed file, by the head's rule tables and, where they differ, the base's: by the side that
+    knows it where only one does (a folder the change moves is known by its old name to the base's alone, by its new
+    one to the head's), else the stricter (ALL if either says so, else both sides' classes). So a change to the rows
+    never picks less for its own files than the base's rows would, and a test that read a deleted file is the base's
+    reader. Only the head's when the base's can't be read."""
+    verdict, got, why = decide(repo, status, path)
+    if repo.base_rules is None:
+        return verdict, got, why
+    b_verdict, b_got, b_why = decide(repo, status, path, rules=repo.base_rules)
+    if b_why == UNKNOWN_PATH or (verdict == "ALL" and why != UNKNOWN_PATH):
+        return verdict, got, why
+    if why == UNKNOWN_PATH or b_verdict == "ALL" or not b_got <= got:
+        return b_verdict, set() if b_verdict == "ALL" else got | b_got, b_why + " (by the base's rules)"
+    return verdict, got, why
 
 
 def with_reverts(changes, committed, base_tree, head_tree, prefix=""):
@@ -770,17 +912,21 @@ def select(base, head=None, private_from=None):
     known = {f"DewCoreTests/{c}" for c in repo.test_classes} | repo.all_engine_tests
     if not repo.test_classes or not repo.all_engine_tests:
         return "ALL", set(), [], ["class discovery found no test classes"]
+    base_rules = rule_tables(repo.base.text(SELECTOR_CODE[0]), repo.base.text(SELECTOR_CODE[1]))
+    repo.base_rules = base_rules if base_rules and vars(base_rules) != vars(head_rules()) else None
+    repo.rules_only = {p for status, p in changes if status == "M" and p in SELECTOR_CODE
+                       and rules_only(repo.base.text(p), repo.head.text(p))}
     reasons, classes, all_reasons = [], set(), []
     for status, path in changes:
-        verdict, got, why = decide(repo, status, path)
+        verdict, got, why = decide_change(repo, status, path)
         reasons.append((status, path, verdict, len(got), why))
         if verdict == "ALL":
             all_reasons.append(f"{path}: {why}")
         classes |= got
-    selector = sorted(p for _, p in changes if p in SELECTOR_FILES)
+    judges = sorted(p for _, p in changes if p in SELECTOR_CODE and p not in repo.rules_only)
     others = [p for _, p in changes if p not in SELECTOR_FILES]
-    if selector and others:
-        all_reasons.append(f"{selector[0]}: the selector changed, and it judges this change's other files "
+    if judges and others:
+        all_reasons.append(f"{judges[0]}: the selector's code changed, and it judges this change's other files "
                            f"({others[0]})")
     unknown = sorted(classes - known)
     if unknown:
