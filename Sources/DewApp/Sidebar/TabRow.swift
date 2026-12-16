@@ -298,11 +298,11 @@ final class TabRow: NSView {
       guard let self, !self.nudgeShown,
             !(self.app.preferences.pagePreviews && !self.app.runtime.visibleTabIDs.contains(self.tab.id)) else { return "" }
       // A hub chat: the agent and its name ("Claude Code, Fix login"), as its row drops "<Agent> · ".
-      if let row = self.shown.hubChat { return AgentHub.rowLabel(self.tab.drawnRowTitle, agentName: row.agentName) }
+      if let row = self.shown.hubChat { return AgentHub.rowLabel(AgentHub.rowName(self.tab, row), agentName: row.agentName) }
       return self.titleFed?.fullTitle ?? self.tab.title ?? self.tab.urlString
     }, shown: { [weak self] in
       self.map { row in
-        if let chat = row.shown.hubChat { return AgentHub.rowTitle(row.tab.drawnRowTitle, agentName: chat.agentName) }
+        if let chat = row.shown.hubChat { return AgentHub.rowTitle(AgentHub.rowName(row.tab, chat), agentName: chat.agentName) }
         return row.tab.liveState.takenByRaccoon ? TabRow.raccoonTrash(row.tab)
           : row.tab.liveState.pageReport?.title ?? row.titleFed?.title ?? row.tab.drawnRowTitle
       } ?? ""
@@ -1661,6 +1661,8 @@ final class TabRow: NSView {
         threadAgentName = thread?.agentName
         archivedThread = thread?.archivedAt != nil
         hubChat = AgentHub.chatRow(tab)
+        // An Activity entry: its agent's note or its pages' titles, not its chat's name.
+        if let name = hubChat?.name { title = name }
         // An agent thread's icon carries its own state (gray at rest, the accent working or waiting).
         faviconActive = true
       }
@@ -3162,7 +3164,7 @@ final class TabRow: NSView {
   override func accessibilityRole() -> NSAccessibility.Role? { .button }
   override func accessibilityLabel() -> String? {
     // A hub chat named with its agent ("Claude Code, Fix login").
-    let name = shown.hubChat.map { AgentHub.rowLabel(tab.drawnRowTitle, agentName: $0.agentName) } ?? title.stringValue
+    let name = shown.hubChat.map { AgentHub.rowLabel(AgentHub.rowName(tab, $0), agentName: $0.agentName) } ?? title.stringValue
     return [name, count.map { $0.isHidden ? "" : $0.stringValue } ?? "", nudge.map { $0.isHidden ? "" : $0.stringValue } ?? "",
             shown.ownProfile.map { "in \($0.name)" } ?? "", PeekBadge.spokenName(of: tab) ?? ""]
       .filter { !$0.isEmpty }.joined(separator: ", ")

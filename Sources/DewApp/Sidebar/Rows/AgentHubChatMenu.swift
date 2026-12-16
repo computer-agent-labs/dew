@@ -27,7 +27,7 @@ enum AgentHubChatMenu {
         .button("Paste Link into Chat", systemImage: "doc.on.clipboard") { FolderLinkActions.paste(into: folder, app: app) },
       ]
     }
-    let name = AgentHub.rowTitle(tab.drawnRowTitle, agentName: thread.agentName)
+    let name = AgentHub.rowTitle(AgentHub.rowName(tab, row), agentName: thread.agentName)
     items += [
       .divider,
       .button("Copy All Links", systemImage: "link") {

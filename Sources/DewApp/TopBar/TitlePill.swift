@@ -785,6 +785,10 @@ final class TitlePill: NSView {
     if tab.dewPage == .agentThread {
       let thread = app.library.agentThread(tab: tab.id)
       s.threadAgentName = thread?.agentName
+      // An Activity entry: named as its row and its header name it (its agent's note, else its pages' titles).
+      if let thread, AgentHub.isActivity(thread, library: app.library), let name = AgentHub.chatRow(tab)?.name {
+        s.title = AgentThread.displayTitle(agentName: thread.agentName, title: name)
+      }
       if let thread, thread.kind == .outside { s.titleInThreadHeader = AppExtras.topBar?.threadHasRun(thread.id) == true }
     }
     s.url = tab.url

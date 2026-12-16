@@ -184,6 +184,43 @@ final class AgentHubRowsTests: XCTestCase {
     XCTAssertEqual(start.map { rows[$0].debugID }, "hubHeader.working")
   }
 
+  /// An outside agent's run Dew found no conversation for is under Activity, after Working and in the lower part, newest
+  /// first, named by its agent's first note, else its pages' titles. Found, it's a chat; archived, it's in Archived.
+  func testUnmatchedOutsideRunsAreListedUnderActivity() throws {
+    thread("Done", minutes: 1)
+    func outside(_ agent: String, minutes: Double) -> AgentThread {
+      let made = AgentThread(kind: .outside, agentName: agent, sourceWorkspaceID: nil, sourceProfileID: BrowserProfile.personalID,
+                             surface: .outside, createdAt: t0)
+      actions.openAgentThread(made)
+      library.updateAgentThread(made.id) { $0.lastActivityAt = self.t0.addingTimeInterval(minutes * 60) }
+      return library.agentThread(made.id)!
+    }
+    let noted = outside("Claude Code", minutes: 2)
+    let paged = outside("Codex", minutes: 3)
+    let found = outside("T3 Code", minutes: 4)
+    library.addAgentThreadEvent(noted.id, kind: .say, author: .agent, text: "Checking the login page", now: t0.addingTimeInterval(5 * 60))
+    library.addAgentThreadEvent(noted.id, kind: .say, author: .agent, text: "Found it", now: t0.addingTimeInterval(6 * 60))
+    let page = try XCTUnwrap(actions.openInAgentThread(URL(string: "https://docs.example")!, thread: paged.id))
+    page.title = "Docs"
+    actions.toggleHubChatPages(try XCTUnwrap(library.agentThread(paged.id)))
+    library.agentThreadIsActivity = { $0.id != found.id }
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "T3 Code", "Dew Agent · Done", "#activity", "Claude Code", "Codex"])
+    let rows = SidebarRowsBuilder.rows(for: hub, drag: nil)
+    XCTAssertEqual(SidebarRowsBuilder.sideSectionStart(in: rows).map { rows[$0].debugID }, "hubHeader.activity", "the lower part")
+    func name(_ thread: AgentThread) throws -> String? {
+      try XCTUnwrap(AgentHub.chatRow(XCTUnwrap(library.agentThread(thread.id)?.tabID.flatMap(library.tab(withID:))))).name
+    }
+    XCTAssertEqual(try name(noted), "Checking the login page", "its agent's first note")
+    XCTAssertEqual(try name(paged), "Docs", "its pages' titles, its card folded or not")
+    XCTAssertNil(try name(found), "a chat keeps its name")
+    // Its conversation found: a chat.
+    library.agentThreadIsActivity = { $0.id == paged.id }
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Claude Code", "T3 Code", "Dew Agent · Done", "#activity", "Codex"])
+    XCTAssertNil(try name(noted))
+    library.updateAgentThread(paged.id) { $0.archivedAt = Date() }
+    XCTAssertEqual(Array(shown().suffix(1)), ["#archived(1)"], "archived, it's in Archived")
+  }
+
   /// Archived folded at the bottom with its count, its threads shown once it's opened; shown only while one is archived.
   func testArchivedIsFoldedWithACount() {
     let a = thread("A", minutes: 1)

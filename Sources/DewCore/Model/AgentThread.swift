@@ -248,7 +248,8 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   }
 
   /// Where its row is in the hub's sidebar: archived ones folded at the bottom, running ones in
-  /// Working, the rest (done, idle, waiting on the person) in Chats.
+  /// Working, the rest (done, idle, waiting on the person) in Chats. An outside agent's run with no conversation found is
+  /// under Activity instead, which only the library can tell (`AgentHub.section`).
   public var hubSection: AgentHubSection {
     if archivedAt != nil { return .archived }
     return state == .working ? .working : .chats
@@ -263,14 +264,16 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
 }
 
 /// The hub's sidebar sections, top to bottom: Chats (threads not running), Working
-/// (running now, in the lower part), Archived (folded at the very bottom, with a count).
+/// (running now, in the lower part), Activity (outside agents' runs with no conversation of theirs found: what they did
+/// in Dew, `AgentHub.isActivity`), Archived (folded at the very bottom, with a count).
 public enum AgentHubSection: String, Sendable, CaseIterable {
-  case chats, working, archived
+  case chats, working, activity, archived
 
   public var title: String {
     switch self {
     case .chats: return "Chats"
     case .working: return "Working"
+    case .activity: return "Activity"
     case .archived: return "Archived"
     }
   }

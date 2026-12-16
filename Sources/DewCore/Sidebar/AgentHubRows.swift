@@ -5,7 +5,8 @@ import Foundation
 ///
 /// Top to bottom: Agents at work (the live wall); New chat (lit while its chat, not asked anything yet, is in the middle:
 /// `AgentHub.showsNewChat`; that chat has no row of its own until its first question); Chats (threads not running: done, idle, waiting on the person, newest first); Working
-/// (running now); Archived, folded at the very bottom with its count. Every thread is one row, its chat's: its agent's icon
+/// (running now); Activity (outside agents' runs with no conversation found, `AgentHub.isActivity`, newest first);
+/// Archived, folded at the very bottom with its count. Every thread is one row, its chat's: its agent's icon
 /// and the chat's name. Its pages (the chat's sub-pages, then its folder's,
 /// `AgentThread.folderID`) are on a card under it that folds; the folder stays only as their storage. The sections
 /// follow the threads' states and times, never where a page was dropped.
@@ -17,10 +18,13 @@ extension SidebarRowsBuilder {
     let shown = AgentHub.threads(in: workspace)
     // New chat's own chat has no row until its first question; its tab isn't a loose page either.
     let listed = shown.filter { !AgentHub.isNewChat($0, in: workspace) }
-    hub.chats = listed.filter { $0.hubSection == .chats }
-    hub.working = listed.filter { $0.hubSection == .working }
+    let library = workspace.library
+    let sections = Dictionary(uniqueKeysWithValues: shown.map { ($0.id, AgentHub.section($0, library: library)) })
+    hub.chats = listed.filter { sections[$0.id] == .chats }
+    hub.working = listed.filter { sections[$0.id] == .working }
+    hub.activity = listed.filter { sections[$0.id] == .activity }
     // The latest archived first, whatever happened in them before.
-    hub.archived = shown.filter { $0.hubSection == .archived }.sorted {
+    hub.archived = shown.filter { sections[$0.id] == .archived }.sorted {
       ($0.archivedAt ?? .distantPast, $0.latestAt, $0.id.uuidString) > ($1.archivedAt ?? .distantPast, $1.latestAt, $1.id.uuidString)
     }
     hub.loose = AgentHub.loosePages(in: workspace, threads: shown)
@@ -54,6 +58,11 @@ extension SidebarRowsBuilder {
     if !hub.working.isEmpty {
       rows.append(.init(kind: .hubHeader(.working, count: hub.working.count)))
       hub.working.forEach(add)
+    }
+    // Outside agents' runs whose conversation wasn't found: what they did in Dew, apart from the chats.
+    if !hub.activity.isEmpty {
+      rows.append(.init(kind: .hubHeader(.activity, count: hub.activity.count)))
+      hub.activity.forEach(add)
     }
     // Shown once any thread is archived (by hand or by the automatic sweep), folded until opened; open, its threads'
     // chats and folders, their pages reachable.
@@ -98,6 +107,31 @@ public enum AgentHub {
       let root = page.parent ?? page
       return chats.contains(root.id) || root.folderID.map(folders.contains) == true
     }
+  }
+
+  /// An outside agent's run Dew found no conversation of the agent's for (yet), on this Mac: listed under the hub's
+  /// Activity, not among its chats (`BrowserLibrary.agentThreadIsActivity` says which). Dew Agent's chats never are.
+  public static func isActivity(_ thread: AgentThread, library: BrowserLibrary?) -> Bool {
+    thread.kind == .outside && !thread.isRemote && library?.agentThreadIsActivity?(thread) == true
+  }
+
+  /// The section a thread's row is in (`AgentThread.hubSection`), Activity included.
+  public static func section(_ thread: AgentThread, library: BrowserLibrary?) -> AgentHubSection {
+    if thread.archivedAt != nil { return .archived }
+    return isActivity(thread, library: library) ? .activity : thread.hubSection
+  }
+
+  /// An Activity entry's name in its row, when its thread has no words of its own: its agent's first note (`dew say`,
+  /// its task), else its pages' titles. Nil for a chat, or one named.
+  public static func activityName(_ thread: AgentThread, pages: [BrowserTab], library: BrowserLibrary) -> String? {
+    guard thread.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false, isActivity(thread, library: library) else { return nil }
+    let note = library.agentThreadEvents(thread.id).first { $0.kind == .say && $0.author == .agent }
+    if let line = note.flatMap({ AgentThread.provisionalTitle($0.text) }) { return line }
+    let titles = pages.compactMap { page -> String? in
+      let title = page.drawnRowTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+      return title.isEmpty ? nil : title
+    }
+    return titles.isEmpty ? nil : titles.joined(separator: ", ")
   }
 
   /// The threads with their chat's tab in `workspace` (the hub), newest first (`AgentThread.latestAt`, then id).
@@ -165,6 +199,8 @@ public enum AgentHub {
     public var agentName: String
     public var pages: Int
     public var folded: Bool
+    /// An Activity entry's words in place of its chat's name (`activityName`).
+    public var name: String? = nil
   }
 
   /// A page on a hub chat's card is drawn at the card's one depth: the chat's own sub-pages too, as the chat is the row
@@ -180,9 +216,13 @@ public enum AgentHub {
   public static func chatRow(_ tab: BrowserTab) -> ChatRow? {
     guard tab.dewPage == .agentThread, let workspace = tab.workspace, workspace.isAgents, let library = workspace.library,
           let thread = library.agentThread(tab: tab.id) else { return nil }
-    return ChatRow(threadID: thread.id, agentName: thread.agentName, pages: card(of: thread, chat: tab, in: workspace).count,
-                   folded: isFolded(thread, chat: tab, in: workspace))
+    let pages = card(of: thread, chat: tab, in: workspace)
+    return ChatRow(threadID: thread.id, agentName: thread.agentName, pages: pages.count, folded: isFolded(thread, chat: tab, in: workspace),
+                   name: activityName(thread, pages: pages, library: library))
   }
+
+  /// What a hub chat's row names it by: an Activity entry's words, else its chat's name.
+  public static func rowName(_ tab: BrowserTab, _ row: ChatRow) -> String { row.name ?? tab.drawnRowTitle }
 
   /// A hub row's name: the chat's name without "<Agent> · " for every agent, Dew Agent too; an untitled session keeps
   /// its agent's name, and a Dew Agent chat not asked anything yet is "New chat". The agent's name goes in the row's tooltip

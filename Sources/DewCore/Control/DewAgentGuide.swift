@@ -82,6 +82,8 @@ public enum DewAgentGuide {
     var settled: Bool
     var askHuman: Bool
     var sessions: Bool
+    /// `say`: a line for the person in the agent's chat in Dew's Agents.
+    var say: Bool
     /// `dialog ask`: a page's permission goes to the person.
     var askPrompts: Bool
     /// `point`, and `ask-human --point`: showing the person where on the page.
@@ -99,6 +101,7 @@ public enum DewAgentGuide {
       settled = commands.first { $0.name == "wait" }?.options.contains { $0.name == "settled" } ?? false
       askHuman = names.contains("ask-human")
       sessions = names.contains("session")
+      say = names.contains("say")
       askPrompts = commands.first { $0.name == "dialog" }?.usage.contains("ask") ?? false
       point = names.contains("point")
       askPoint = commands.first { $0.name == "ask-human" }?.options.contains { $0.name == "point" } ?? false
@@ -146,17 +149,21 @@ public enum DewAgentGuide {
       ? " A page asking for a permission (the camera, notifications, the location) isn't stopped: the command that made it ask (when it's up by the time it returns, or by `--settled`), and the next ones on that page, say what it wants. Only the person allows one: `dew dialog ask --tab <page>` puts it to them and waits for their answer, `dew dialog deny --tab <page>` turns it down (the page that asks, so you never answer someone else's)."
       : ""
     let sessions = features.sessions
-      ? "\n- `dew session start \"<task>\"` gives your work a chat of its own for that task in Dew's Agents (otherwise your first page makes one named after you): your pages open in its folder, `dew say` posts updates there and `dew replies` reads what the person writes back. Your next commands go to it (`dew session --help`)."
+      ? "\n- `dew session start \"<task>\"` gives your work a chat of its own for that task in Dew's Agents (otherwise your first page or `dew say` makes one named after you): your pages open in its folder, `dew say` posts updates there and `dew replies` reads what the person writes back. Your next commands go to it (`dew session --help`)."
       : ""
     let open = features.sessions
       ? "`dew open https://example.com --wait` opens a page in your chat in Dew's Agents, never switching the person's window to it. `dew navigate <url> --wait` loads your page in front instead. `dew go <page>` on one of yours takes the person to it, in your chat: only when they asked to see it or be taken there."
       : "`dew open https://example.com --wait` opens a new page and switches to it. `dew navigate <url> --wait` loads the active page instead."
     let front = features.sessions ? "your page in front" : "the active page"
+    // One line on the task first and one on what came of it: what the person reads in Dew about this work.
+    let say = features.say
+      ? "\nTell the person what you're doing: `dew say \"<your task, and why>\"` before or with your first page, and `dew say \"<what you found>\"` when you're done. One line each; they read them in Dew.\n"
+      : ""
     let yourPages = features.sessions ? """
 
       ## Your pages and the person's
 
-      You work in your own chat in Dew's Agents, apart from the person's pages. Your first page there makes it, and from \
+      You work in your own chat in Dew's Agents, apart from the person's pages. Your first page there or `dew say` makes it, and from \
       then on `dew tabs`, page numbers and "active" mean your pages. Until you have one, commands that read (`dew \
       snapshot`, `dew text`, `dew screenshot --page`) read the person's page in front, so "look at this page" works; \
       `dew tabs --all` lists every page, and `--tab <id>` reads any of the person's at any time.\(features.inPlace ? " The person's pages are theirs to change. A command that would change one (click, type, key, press, select, scroll, js, navigate, reload) first copies it into your chat (the same address and sign-ins; not its back history, nor anything typed into it) and acts on the copy. Its answer says so, with the copy's id (`copied` in `--json`), and the copy is your page in front from then on. The person's page's id still reads their page, so name the copy by its id (or leave out `--tab`), and look again before acting by number: refs don't carry over to the copy. `dew back` and `dew forward` on a page of theirs you have no copy of are refused (a copy has no history), and `dew close` leaves their pages open.\n\nPass `--in-place` to act on the person's page itself only when they asked you to work in that page, or when the work needs what only that open page has: a half-filled form, a checkout step, a page reached through clicks that a fresh load won't reproduce." : "")
@@ -184,7 +191,7 @@ public enum DewAgentGuide {
       `dew skill install` again (with `--project` for a repository's copy).
 
       ## The loop
-
+      \(say)
       1. Open: \(open)
       2. Look: \(look) `dew text` gives the page's text.
       3. Act by number: `dew click @3`, `dew type "hello" --into @2`, `dew type "query" --into @2 --submit`, \
@@ -254,7 +261,9 @@ public enum DewAgentGuide {
       Each tool is a command of the Dew browser, the person's own (their sign-ins are there; don't buy, send, post or \
       delete what they didn't ask for). The loop: open (args: [url], wait: true) → \(features.reader) (elements numbers \
       what can be clicked or typed into: @3) → click (args: ["@3"], wait: true when it loads a page) or type (args: \
-      [text], into: "@2") → text or screenshot to check. \(features.sessions ? "You work in your own chat in Dew's Agents, apart from the person's pages: open opens pages there, never switching the person's window (go on one of your pages takes the person to it: only when they asked to see it), and page tools work on your page in front unless given tab (a number from tabs, or an id from open with json: true). Until you have a page, reading tools read the person's page in front. " : "Page tools work on the active page unless given tab (a number from tabs, or an id from open with json: true). ")\
+      [text], into: "@2") → text or screenshot to check. \
+      \(features.say ? "Tell the person what you're doing: say (args: [\"<your task, and why>\"]) before or with your first page, and say what you found when you're done, one line each. " : "")\
+      \(features.sessions ? "You work in your own chat in Dew's Agents, apart from the person's pages: open opens pages there, never switching the person's window (go on one of your pages takes the person to it: only when they asked to see it), and page tools work on your page in front unless given tab (a number from tabs, or an id from open with json: true). Until you have a page, reading tools read the person's page in front. " : "Page tools work on the active page unless given tab (a number from tabs, or an id from open with json: true). ")\
       \(features.inPlace ? "The person's pages are theirs to change: a tool that would change one (click, type, key, press, select, scroll, js, navigate, reload) acts on a copy of it in your chat (same address and sign-ins) and says so with the copy's id; the person's page's id still reads theirs, so use the copy's id (or no tab) from then on, and look again before using @numbers. back and forward on their page are refused until you have a copy. in_place: true acts on the person's page itself: only when they asked you to work in that page, or the work needs what only it has (a half-filled form, a checkout step). " : "")\
       A page with an alert open does nothing until dialog answers it. \
       \(features.askPrompts ? "A page's permission (the camera, notifications…) only the person allows: dialog with args [\"ask\"] and the asking page's tab puts it to them, [\"deny\"] turns it down. " : "")\

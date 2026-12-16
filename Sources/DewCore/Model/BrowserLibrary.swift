@@ -111,6 +111,10 @@ public final class BrowserLibrary {
   /// (a first send still waiting isn't). The hub's New chat keeps its row while it is
   /// (`AgentHub.isNewChat`). Nil without Dew Agent.
   @ObservationIgnored public var agentThreadIsLive: (@MainActor (UUID) -> Bool)?
+  /// An outside agent's thread is a run of it that no conversation of the agent's was found for (yet): listed under the
+  /// hub's Activity, not among its chats (`AgentHub.isActivity`). Read where the hub's rows are built, so what it reads
+  /// is observed with them. Nil without outside agents: every thread is a chat.
+  @ObservationIgnored public var agentThreadIsActivity: (@MainActor (AgentThread) -> Bool)?
   /// Others told about the same threads leaving, by owner (`DewCommands`: an outside agent's session ends with its thread).
   @ObservationIgnored public var agentThreadsLeftObservers: [String: @MainActor ([UUID]) -> Void] = [:]
   /// Told about threads brought back from Archived (Undo, Unarchive), by owner.

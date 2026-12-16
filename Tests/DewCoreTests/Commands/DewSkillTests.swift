@@ -68,13 +68,17 @@ final class DewSkillTests: XCTestCase {
 
   func testTheSkillTakesInCommandsAddedLater() {
     let wait = DewCommandInfo(name: "wait", usage: "wait [--settled]", summary: "", options: [DewOptionInfo(name: "settled")], takesArguments: false)
-    let added = ["snapshot", "ask-human", "session"].map { DewCommandInfo(name: $0, usage: $0, summary: "", options: [], takesArguments: true) }
+    let added = ["snapshot", "ask-human", "session", "say"].map { DewCommandInfo(name: $0, usage: $0, summary: "", options: [], takesArguments: true) }
     let catalog = DewCatalog(version: "1", commands: [wait] + added, instructions: "")
     let skill = DewAgentGuide.skill(catalog)
     XCTAssertTrue(skill.contains("`dew snapshot` shows the page"))
     XCTAssertTrue(skill.contains("`dew wait --settled`"))
     XCTAssertTrue(skill.contains("`dew ask-human` asks them in Dew"))
     XCTAssertTrue(skill.contains("`dew session start \"<task>\"` gives your work a chat"))
+    // Every agent is asked for a line on its task first and one on what it found, which the person reads in Dew.
+    XCTAssertTrue(skill.contains("`dew say \"<your task, and why>\"` before or with your first page"), skill)
+    XCTAssertTrue(DewAgentGuide.mcpInstructions(catalog.commands).contains("say (args: [\"<your task, and why>\"]) before or with your first page"))
+    XCTAssertFalse(DewAgentGuide.skill(DewCatalog(version: "1", commands: [wait], instructions: "")).contains("dew say"), "not from a Dew without it")
     XCTAssertTrue(DewAgentGuide.agentsSnippet(catalog).contains("`dew snapshot`"))
     XCTAssertTrue(DewAgentGuide.mcpInstructions(catalog.commands).contains("→ snapshot"))
     // A Dew with sessions opens an agent's pages in its chat in Agents, never switching the person's window.

@@ -181,6 +181,8 @@ public enum SidebarRowsBuilder {
   public struct HubBase {
     public var chats: [AgentThread] = []
     public var working: [AgentThread] = []
+    /// Outside agents' runs whose conversation wasn't found (`AgentHub.isActivity`), newest first.
+    public var activity: [AgentThread] = []
     public var archived: [AgentThread] = []
     public var archivedOpen = false
     /// Pages of the hub that are no thread's (a page the person moved in, a folder they removed): listed under Chats.
@@ -534,15 +536,15 @@ public enum SidebarRowsBuilder {
     return (pinnedRows, rest)
   }
 
-  /// The index of the Side section's first row in `rows` (its label; in Agents, Working's or Archived's): from there on
-  /// the rows are the Side section's (`SideSectionPlacement`), or nil without one.
+  /// The index of the Side section's first row in `rows` (its label; in Agents, Working's, Activity's or Archived's):
+  /// from there on the rows are the Side section's (`SideSectionPlacement`), or nil without one.
   public static func sideSectionStart(in rows: [SidebarRow]) -> Int? {
     rows.firstIndex { row in
       switch row.kind {
       case .header(.side): return true
-      // The hub's lower part (Working in the lower half, Archived at the very bottom): placed as
+      // The hub's lower part (Working in the lower half, Activity, Archived at the very bottom): placed as
       // the Side section is, on the list's bottom edge once Chats fill it (`SideSectionPlacement`).
-      case .hubHeader(.working, _), .hubHeader(.archived, _): return true
+      case .hubHeader(.working, _), .hubHeader(.activity, _), .hubHeader(.archived, _): return true
       default: return false
       }
     }
