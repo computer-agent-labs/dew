@@ -987,10 +987,16 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         let folder = fm.temporaryDirectory.appending(path: "e2e-repause-\(UUID().uuidString)", directoryHint: .isDirectory)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         ctx.onCleanup { try? fm.removeItem(at: folder) }
+        // A static list of 20,000 rules, as a blocker has: WebKit compiles it again on every change, so the resume's
+        // compile lasts seconds though the relay sends it only the rule that changed.
         try JSONSerialization.data(withJSONObject: ["manifest_version": 3, "name": "Dew re-pause probe", "version": "1.0",
                                                     "permissions": ["declarativeNetRequest", "scripting"], "host_permissions": ["<all_urls>"],
+                                                    "declarative_net_request": ["rule_resources": [["id": "list", "enabled": true, "path": "rules.json"]]],
                                                     "action": ["default_popup": "popup.html"], "background": ["service_worker": "bg.js"]] as [String: Any])
           .write(to: folder.appending(path: "manifest.json"))
+        try JSONSerialization.data(withJSONObject: (0..<20_000).map { i -> [String: Any] in
+          ["id": i + 1, "priority": 1, "action": ["type": "block"], "condition": ["urlFilter": "||repause\(i).example^", "domainType": "thirdParty"]]
+        }).write(to: folder.appending(path: "rules.json"))
         try Data("chrome.runtime.onInstalled.addListener(() => {});".utf8).write(to: folder.appending(path: "bg.js"))
         try Data("<!doctype html><meta charset=utf-8><p>quick resume probe</p>".utf8).write(to: folder.appending(path: "popup.html"))
         try Data("document.documentElement.dataset.dewQuickResume = '1';".utf8).write(to: folder.appending(path: "cs.js"))
@@ -1022,7 +1028,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
           return popup
         }
         var popup = try await openPopup()
-        // Its rules: a block, 10,000 others (each apply a compile of some seconds), and last an allowlist (rule 2) that
+        // Its rules: a block, 10,000 others, and last an allowlist (rule 2) that
         // pauses the sites it names: a pause and its resume each take rule 2 out and put it back last, so the resume's
         // rules are the ones from before the pause, in the same order.
         let allow = { (sites: [String]) in "{ id: 2, priority: 2, action: { type: 'allowAllRequests' }, condition: { requestDomains: [\(sites.map { "'\($0)'" }.joined(separator: ", "))], resourceTypes: ['main_frame'] } }" }
@@ -1074,8 +1080,8 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         try await set(["elsewhere.example"], "the resume")
         let resumeAnswers = host.relayAnswerHistory[id]?.count ?? 0
         try await set(["elsewhere.example", site], "the same pause again")
-        await ctx.sleep(1)
         let early = (host.relayAnswerHistory[id]?.count ?? 0) == resumeAnswers
+        await ctx.sleep(1)
         let openNow = await meets(open)
         let freshNow = try await blocks()
         ctx.log("REPAUSE|site \(site)|before \(before)|paused \(paused)|paused again during the resume's compile (\(early ? "compiling" : "landed")): open \(openNow), new \(freshNow)|copies \(host.copyLog.filter { $0.contains(id) }.suffix(6).map { $0.replacingOccurrences(of: id, with: "") })")
@@ -1084,6 +1090,14 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         ctx.expect(early, "the same pause went again before the resume's compile landed (else the row checked nothing)")
         ctx.expectEqual(openNow, "goes", "paused again during the resume's compile: the site's open page is paused at once")
         ctx.expectEqual(freshNow, "goes", "paused again during the resume's compile: a new page on the site is paused at once")
+        // The resume's compile landing while the pause again still waits: WebKit puts the resume's list (no pause in it) on
+        // the site's pages then, and Dew takes it off again, as the pause is still on its way.
+        _ = await WebKitExtensionMatrixE2ESuites.poll(300) { (host.relayAnswerHistory[id]?.count ?? 0) > resumeAnswers }
+        await ctx.sleep(1)
+        let between = (host.relayAnswerHistory[id]?.count ?? 0) == resumeAnswers + 1
+        let afterResume = "open \(await meets(open)); new \(try await blocks())"
+        ctx.log("REPAUSE|after the resume's compile landed (the pause again \(between ? "still compiling" : "landed too")): \(afterResume)|copies \(host.copyLog.filter { $0.contains(id) }.suffix(4).map { $0.replacingOccurrences(of: id, with: "") })")
+        ctx.expectEqual(afterResume, "open goes; new goes", "the resume's compile landed before the pause again's: the site stays paused")
         _ = await WebKitExtensionMatrixE2ESuites.poll(300) { !host.compiling.contains(id) && (host.relayAnswerHistory[id]?.count ?? 0) >= resumeAnswers + 2 }
         await ctx.sleep(2)
         let settled = "open \(await meets(open)); new \(try await blocks())"

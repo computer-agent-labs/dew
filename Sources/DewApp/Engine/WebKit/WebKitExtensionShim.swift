@@ -561,8 +561,8 @@ enum WebKitExtensionShim {
   // Each step on its own: a step that fails is reported, and the others still run. `report.ms` has each step's time.
   async function apply(state) {
     // The hash Dew gave this state's dynamic rules, sent back with its answer (the record of what WebKit holds is of the
-    // state applied, not of the next one waiting).
-    const report = { refused: {}, ms: {}, errors: {}, dynamicHash: state.dynamicHash };
+    // state applied, not of the next one waiting), and the state's number, which says which state the answer is for.
+    const report = { refused: {}, ms: {}, errors: {}, dynamicHash: state.dynamicHash, seq: state.seq };
     // Static rules Chromium's copy turned off that Dew couldn't take out of the copy's ruleset files: they still block
     // here, so the apply isn't whole (Dew sends the state again).
     if (state.rewriteError) report.errors.rewrite = String(state.rewriteError);
@@ -881,7 +881,7 @@ enum WebKitExtensionShim {
           const report = await apply(state);
           port.postMessage({ applied: report.ok, report });
         } catch (e) {
-          port.postMessage({ applied: false, error: String((e && e.message) || e) });
+          port.postMessage({ applied: false, error: String((e && e.message) || e), seq: state.seq });
         }
       }
       busy = false;
