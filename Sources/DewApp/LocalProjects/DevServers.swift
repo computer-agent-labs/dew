@@ -259,9 +259,9 @@ extension DevServers.Run {
   var isRunning: Bool { phase == .running || phase == .stopping }
 }
 
-/// One server's process and log, watched on a queue of its own: new output four times a second, its process tree
-/// tracked and its end noticed once a second. Past `cutAt` read bytes, the disk under them is freed (the drawer keeps what
-/// it read), and the file is removed when the server ends.
+/// One server's process and log, watched on a queue of its own: new output read as it's written, four times a second at
+/// most (`readGap`); its end noticed as it comes; the processes it starts looked at every 5 s. Past `cutAt` read bytes,
+/// the disk under them is freed (the drawer keeps what it read), and the file is removed when the server ends.
 final class DevServerWatcher: @unchecked Sendable {
   static let cutAt: UInt64 = 8 * 1024 * 1024
   static let adoptTail: UInt64 = 512 * 1024
@@ -277,8 +277,14 @@ final class DevServerWatcher: @unchecked Sendable {
   private var punched: UInt64 = 0
   private var handle: FileHandle?
   private var timer: DispatchSourceTimer?
+  /// The file grew (any process's write): read at once, or once `readGap` after the last read (`outputCame`).
+  private var written: DispatchSourceFileSystemObject?
+  /// When the last read was (`DispatchTime` nanoseconds), and the one read waiting for `readGap` to pass, if any.
+  private var lastRead: UInt64?
+  private var pendingRead: DispatchWorkItem?
+  /// The process ended: its end handled at once.
+  private var exit: DispatchSourceProcess?
   private var tracked: [pid_t: UInt64] = [:]
-  private var ticks = 0
   private var ended = false
   private var output: (@MainActor @Sendable (Data) -> Void)?
   private var exited: (@MainActor @Sendable (Int32?) -> Void)?
@@ -297,13 +303,55 @@ final class DevServerWatcher: @unchecked Sendable {
       // What's there now, at once: a server taken back may write nothing more, and Dew behind other apps (App Nap) can
       // have its timers' first ticks put off.
       read()
-      // Strict, with a small leeway: not coalesced with others while Dew is in the background.
-      let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
-      timer.schedule(deadline: .now() + 0.1, repeating: 0.25, leeway: .milliseconds(20))
+      // Output is read as it's written, and the end noticed as it comes, with no clock: the file's own events, which
+      // come for every append, the server's too, and the process's exit (at once for one already gone). A server writing
+      // a stream of small appends is read four times a second at most, as the drawer was fed before (`outputCame`).
+      // Its own descriptor, for events only, closed once the source is done with it.
+      let fd = open(log.path, O_EVTONLY)
+      if fd >= 0 {
+        let written = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend], queue: queue)
+        written.setEventHandler { [weak self] in
+          guard let self, !self.ended else { return }
+          self.outputCame()
+        }
+        written.setCancelHandler { Darwin.close(fd) }
+        self.written = written
+        written.resume()
+      }
+      let exit = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
+      exit.setEventHandler { [weak self] in self?.checkEnd() }
+      self.exit = exit
+      exit.resume()
+      // What has no event: the processes it starts, kept for Stop (a tool that leaves its watcher behind). Each look
+      // also reads and checks the end, in case an event was missed.
+      let timer = DispatchSource.makeTimerSource(queue: queue)
+      timer.schedule(deadline: .now() + Self.lookEvery, repeating: Self.lookEvery, leeway: .seconds(1))
       timer.setEventHandler { [weak self] in self?.tick() }
       self.timer = timer
       timer.resume()
+      DevServerProcess.track(pid, into: &tracked)
     }
+  }
+
+  /// How often the processes it started are looked at again, with no event for them.
+  static let lookEvery: DispatchTimeInterval = .seconds(5)
+  /// The least time between two reads of new output: each read hands the drawer what came, on the main thread.
+  static let readGap: UInt64 = 250_000_000
+
+  /// The file grew: read now if the last read was `readGap` ago or more; otherwise once, when it will be (one waiting
+  /// at most: what comes meanwhile is read with it). Nothing waits while no output comes.
+  private func outputCame() {
+    guard pendingRead == nil else { return }
+    let now = DispatchTime.now().uptimeNanoseconds
+    guard let last = lastRead, now < last + Self.readGap else { return read() }
+    let pending = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.pendingRead = nil
+      guard !self.ended else { return }
+      self.read()
+    }
+    pendingRead = pending
+    queue.asyncAfter(deadline: DispatchTime(uptimeNanoseconds: last + Self.readGap), execute: pending)
   }
 
   /// For tests (`UIDevServerTests`): whether its file opened, how far it has read, and whether it stopped reading.
@@ -314,13 +362,17 @@ final class DevServerWatcher: @unchecked Sendable {
   private func tick() {
     guard !ended else { return }
     read()
-    ticks += 1
-    guard ticks % 4 == 0 else { return }
-    if let code = endedCode() {
-      finish(code)
-      return
-    }
+    if checkEnd() { return }
     DevServerProcess.track(pid, into: &tracked)
+  }
+
+  /// Finishes when the process has ended; true then.
+  @discardableResult
+  private func checkEnd() -> Bool {
+    guard !ended else { return true }
+    guard let code = endedCode() else { return false }
+    finish(code)
+    return true
   }
 
   /// The process's end: its code for Dew's child (reaped), nil code for one adopted. Nil while it runs.
@@ -349,6 +401,7 @@ final class DevServerWatcher: @unchecked Sendable {
 
   private func read() {
     guard let handle else { return }
+    lastRead = DispatchTime.now().uptimeNanoseconds
     do {
       try handle.seek(toOffset: offset)
       guard let data = try handle.readToEnd(), !data.isEmpty else { return }
@@ -371,11 +424,21 @@ final class DevServerWatcher: @unchecked Sendable {
   }
 
   private func close() {
-    timer?.cancel()
-    timer = nil
+    stopWatching()
     try? handle?.close()
     handle = nil
     try? FileManager.default.removeItem(at: log)
+  }
+
+  private func stopWatching() {
+    pendingRead?.cancel()
+    pendingRead = nil
+    timer?.cancel()
+    timer = nil
+    written?.cancel()
+    written = nil
+    exit?.cancel()
+    exit = nil
   }
 
   private func reap() {
@@ -412,8 +475,7 @@ final class DevServerWatcher: @unchecked Sendable {
   func detach() {
     queue.sync {
       ended = true
-      timer?.cancel()
-      timer = nil
+      stopWatching()
       try? handle?.close()
       handle = nil
     }
