@@ -748,12 +748,13 @@ public final class TabRuntime {
   }
 
   /// What a read of `tab` gets for `card` (`AgentErrorCard.readout`): its ways out as this page has them (Go Back or
-  /// Edit Link, Open in Chromium, the card's own retries). `local`: a refused local page's card (`LocalProjects`, the
+  /// Edit Link, Open in Chromium, the card's own retries, Catch the Raccoon in Try Again's place). `local`: a refused local page's card (`LocalProjects`, the
   /// app's).
   public func errorCardReadout(_ card: AgentErrorCard, on tab: BrowserTab, personOnly: Bool = false,
                                local: LocalProjectCopy.Refused? = nil) -> AgentErrorCard.Readout {
     let extras = AgentErrorCard.Extras(local: local, offersChromium: webKitRouting.offersChromium(onErrorOf: tab),
                                        retriesByItself: ErrorAutoRetry.retries(card.error),
+                                       offersGame: true,
                                        logsReadable: browsers[tab.id]?.capabilities.hasDevTools == true)
     return card.readout(canGoBack: canGoBack(tab), noWayPast: card.isCertificate && certificateErrorHasNoWayPast(tab, url: card.url),
                         personOnly: personOnly, extras: extras)

@@ -12,7 +12,8 @@ extension AgentErrorCard.Readout {
   /// A picture of the card for `dew screenshot --page` (and Dew Agent's screenshot tool), in the page's place: what's under
   /// it is never drawn. The card's layout and look (its icon, the title, the text, its own button in the accent and the
   /// others quiet: a certificate warning's Continue anyway, Open in Chromium…), drawn here rather than captured, so
-  /// it's the same for a page in no window and on both engines. `size` in points; text colors as `appearance` gives
+  /// it's the same for a page in no window and on both engines. A no-internet card that offers the game (`raccoon`) has
+  /// the game's raccoon (`RaccoonCardArt`, 3 pt a game pixel) in the icon's place and "Catch the Raccoon!" as its button. `size` in points; text colors as `appearance` gives
   /// them.
   public func picture(size: CGSize, scale: CGFloat = 2, appearance: NSAppearance, colors: Colors) -> CGImage? {
     var image: CGImage?
@@ -48,10 +49,11 @@ extension AgentErrorCard.Readout {
     let icon = attributed(self.icon, .systemFont(ofSize: 50), primary)
     let title = attributed(self.title, .boldSystemFont(ofSize: 28), primary)
     let text = attributed(self.text, .systemFont(ofSize: 15, weight: .light), secondary)
-    // The card's buttons: not "Wait" (a readout's way while it loads again, not a button). One set, as the card's
+    // The card's buttons: not "Wait" (a readout's way while it loads again, not a button), nor a way only a key has
+    // (`onCard`: the no-internet card's ⌘R). One set, as the card's
     // (`ErrorCardView`'s `ContentNavigationButton`s): every button as wide as the widest, a 12 pt medium label with 8 pt
     // padding.
-    let shown = waysOut.filter { $0.command != "dew wait" }
+    let shown = waysOut.filter { $0.command != "dew wait" && $0.onCard }
     let labels = shown.enumerated().map { pair in
       attributed(pair.element.button, .systemFont(ofSize: 12, weight: .medium), pair.offset == 0 ? .white : secondary)
     }
@@ -59,14 +61,29 @@ extension AgentErrorCard.Readout {
     let buttonHeight = (labels.map { ceil($0.size().height) }.max() ?? 0) + buttonPadding * 2
     let buttonWidth = (labels.map { ceil($0.size().width) }.max() ?? 0) + buttonPadding * 2
     let buttons = labels.count
-    let total = 55 + 25 + measured(title) + 10 + measured(text) + 25 + CGFloat(buttons) * buttonHeight + CGFloat(max(buttons - 1, 0)) * 10
+    // The raccoon's box, as the card lays it out (`RaccoonCardView`: 27 × 14 game pixels, 3 pt each), else the emoji's 55.
+    let pixel: CGFloat = 3
+    let raccoonArt = raccoon ? RaccoonCardArt.image(.run0) : nil
+    let iconBox: CGFloat = raccoonArt != nil ? 14 * pixel : 55
+    let total = iconBox + 25 + measured(title) + 10 + measured(text) + 25 + CGFloat(buttons) * buttonHeight + CGFloat(max(buttons - 1, 0)) * 10
     // From the top, the card centered in the page (Core Graphics' origin is at the bottom).
     var top = size.height - max((size.height - total) / 2, 12)
     func place(_ string: NSAttributedString, height h: CGFloat) {
       string.draw(with: CGRect(x: (size.width - column) / 2, y: top - h, width: column, height: h), options: [.usesLineFragmentOrigin])
       top -= h
     }
-    place(icon, height: 55)
+    if let raccoonArt {
+      // Drawn as the game draws it: scaled up with no smoothing, its feet on the box's bottom.
+      let art = CGSize(width: CGFloat(raccoonArt.width) * pixel, height: CGFloat(raccoonArt.height) * pixel)
+      context.saveGState()
+      context.interpolationQuality = .none
+      context.draw(raccoonArt, in: CGRect(x: ((size.width - 27 * pixel) / 2).rounded(), y: top - iconBox, width: art.width,
+                                          height: art.height))
+      context.restoreGState()
+      top -= iconBox
+    } else {
+      place(icon, height: 55)
+    }
     top -= 25
     place(title, height: measured(title))
     top -= 10

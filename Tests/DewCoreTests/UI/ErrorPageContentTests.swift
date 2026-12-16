@@ -363,6 +363,26 @@ final class ErrorPageContentTests: XCTestCase {
     XCTAssertEqual(commands(down), ["dew reload"])
     XCTAssertTrue(card(-102).refusal.contains("dew reload"), card(-102).refusal)
 
+    // No internet: the card as it looks, the raccoon and Catch the Raccoon! (the person's), no Try Again; ⌘R is
+    // still `dew reload`, a way the card's picture leaves out.
+    let offline = card(-106).readout(canGoBack: true, noWayPast: false, extras: .init(retriesByItself: true, offersGame: true))
+    XCTAssertEqual(offline.waysOut.map(\.button), ["Catch the Raccoon!", "⌘R"])
+    XCTAssertEqual(commands(offline), [nil, "dew reload"])
+    XCTAssertEqual(offline.waysOut.map(\.onCard), [true, false])
+    XCTAssertTrue(offline.raccoon)
+    XCTAssertEqual(offline.text, "Oops, your internet connection is down. This page loads again by itself once you're back online.")
+    // A sent form never loads again by itself: as its card shows it, the raccoon, Try Again, and the game's button under it.
+    let sent = AgentErrorCard(error: LoadError(code: -106, description: "ERR", failedURL: URL(string: "https://www.example.com/a")!, isPost: true))
+      .readout(canGoBack: true, noWayPast: false, extras: .init(offersGame: true))
+    XCTAssertEqual(sent.waysOut.map(\.button), ["Try Again", "Catch the Raccoon!"])
+    XCTAssertEqual(commands(sent), ["dew reload", nil])
+    XCTAssertTrue(sent.raccoon)
+    XCTAssertEqual(sent.text, "Oops, it looks like your internet connection is down.")
+    // A Peek's or pop-up's card offers no game.
+    let peek = card(-106).readout(canGoBack: true, noWayPast: false)
+    XCTAssertEqual(commands(peek), ["dew reload"])
+    XCTAssertFalse(peek.raccoon)
+
     XCTAssertEqual(commands(card(-6).readout(canGoBack: true, noWayPast: false)), ["dew back"], "not found: Go Back")
     XCTAssertEqual(commands(card(-6).readout(canGoBack: false, noWayPast: false)), ["dew navigate <url>"], "with nowhere to go: Edit Link")
     XCTAssertEqual(commands(card(-105).readout(canGoBack: true, noWayPast: false)), ["dew navigate <url>"], "a bad host: Edit Link")

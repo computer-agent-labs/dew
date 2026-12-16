@@ -14,6 +14,8 @@ import Foundation
 public enum RaccoonGame {
   /// The bundled page (`Bundle.main`, `CatchTheRaccoon.html`).
   public static let resource = "CatchTheRaccoon"
+  /// The card's button, and the raccoon's name for VoiceOver and agents.
+  public static let playTitle = "Catch the Raccoon!"
   /// The page's one message handler (`window.webkit.messageHandlers.raccoon`).
   public static let handler = "raccoon"
   /// `UserDefaults` keys: the best score and the sound switch (off until the player turns it on).

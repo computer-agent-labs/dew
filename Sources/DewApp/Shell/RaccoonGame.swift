@@ -491,7 +491,7 @@ final class RaccoonOffer: NSView {
 @MainActor
 enum RaccoonPlayButton {
   /// The game's name as the card offers it: the button's title, and the card's raccoon's tooltip and VoiceOver name.
-  static let title = "Catch the Raccoon!"
+  static let title = RaccoonGame.playTitle
 
   static func make(app: AppState, style: ContentNavigationButton.Style, title: String = RaccoonPlayButton.title,
                    keys: [String] = [], offeredBy: BrowserTab? = nil) -> ContentNavigationButton {

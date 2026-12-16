@@ -84,12 +84,17 @@ public struct AgentErrorCard: Equatable, Sendable {
     public var offersChromium: Bool
     /// The card retries by itself while it's on screen (`ErrorAutoRetry.retries`).
     public var retriesByItself: Bool
+    /// A page's own card (not a Peek's or pop-up's), which offers the game where it does: with no internet, for a page
+    /// that comes back by itself (`RaccoonGame.replacesTryAgain`), Catch the Raccoon in Try Again's place and the game's
+    /// raccoon in the icon's. A sent form keeps Try Again.
+    public var offersGame: Bool
     /// The page's logs can be read (`dew console`, `dew network`: a page with DevTools, Chromium's).
     public var logsReadable: Bool
 
     public init(local: LocalProjectCopy.Refused? = nil, offersChromium: Bool = false, retriesByItself: Bool = false,
-                logsReadable: Bool = false) {
+                offersGame: Bool = false, logsReadable: Bool = false) {
       self.local = local
+      self.offersGame = offersGame
       self.logsReadable = logsReadable
       self.offersChromium = offersChromium
       self.retriesByItself = retriesByItself
@@ -102,8 +107,12 @@ public struct AgentErrorCard: Equatable, Sendable {
   /// asking can't go past a certificate warning (`dew mcp`'s agent tool), so Continue anyway is the person's, with no
   /// command.
   public func readout(canGoBack: Bool, noWayPast: Bool, personOnly: Bool = false, extras: Extras = Extras()) -> Readout {
+    // The card offers the game (its raccoon, and its button): any no-internet page's own card. In Try Again's place only
+    // for a page that comes back by itself (`game`); a sent form's card keeps Try Again, the game's button under it.
+    let offersGame = extras.offersGame && extras.local == nil && RaccoonGame.offered(code: error.code)
+    let game = offersGame && RaccoonGame.replacesTryAgain(error)
     let content = ErrorPageContent.make(code: error.code, url: url, canGoBack: canGoBack, seed: Self.seed, noWayPast: noWayPast,
-                                        clock: ServerClock.shared.skew())
+                                        clock: ServerClock.shared.skew(), reloadsByItself: game)
     if isCertificate { return certificateReadout(content, noWayPast: noWayPast, personOnly: personOnly) }
     let local = extras.local
     let title = local?.title ?? content?.title ?? "Something is going on…"
@@ -115,11 +124,20 @@ public struct AgentErrorCard: Equatable, Sendable {
       ways.append(.init(button: ErrorPageContent.Action.goBack.rawValue, command: "dew back", note: nil))
     case .editURL?:
       ways.append(.init(button: ErrorPageContent.Action.editURL.rawValue, command: "dew navigate <url>", note: nil))
+    case _ where game:
+      // The card's button is the game, which is the person's; it has no Try Again, but ⌘R still tries at once.
+      ways.append(.init(button: RaccoonGame.playTitle, command: nil, note: "only the person can, in Dew"))
+      if !loading {
+        ways.append(.init(button: "⌘R", command: "dew reload",
+                          note: "no Try Again on the card: Dew tries again by itself once the Mac is back online",
+                          onCard: false))
+      }
     default:
       if !loading {
         ways.append(.init(button: ErrorPageContent.Action.reload.rawValue, command: "dew reload",
                           note: extras.retriesByItself ? "Dew also tries again by itself while the card is on screen" : nil))
       }
+      if offersGame { ways.append(.init(button: RaccoonGame.playTitle, command: nil, note: "only the person can, in Dew")) }
     }
     if loading { ways.insert(wait, at: 0) }
     // The card's own buttons for its project, as `ErrorPageView` draws them; no `dew` command starts a project.
@@ -137,7 +155,7 @@ public struct AgentErrorCard: Equatable, Sendable {
     }
     return Readout(kind: .page, icon: local != nil ? "💤" : content?.icon ?? "🧐", title: title, text: text, host: host, url: url,
                    error: error.description, code: error.code, noWayPast: false, waysOut: ways,
-                   logsReadable: extras.logsReadable && !refusesLogs)
+                   logsReadable: extras.logsReadable && !refusesLogs, raccoon: offersGame)
   }
 
   private func certificateReadout(_ content: ErrorPageContent?, noWayPast: Bool, personOnly: Bool) -> Readout {
@@ -176,6 +194,9 @@ public struct AgentErrorCard: Equatable, Sendable {
       /// Nil for a way out only the person can take.
       public let command: String?
       public let note: String?
+      /// A button on the card; false for a way only a key or command has (⌘R on the no-internet card), which its picture
+      /// leaves out.
+      public var onCard = true
     }
 
     public let kind: Kind
@@ -191,6 +212,8 @@ public struct AgentErrorCard: Equatable, Sendable {
     public let waysOut: [WayOut]
     /// `dew console` and `dew network` still read the page's logs under it (`refusesLogs`, a page with DevTools).
     public var logsReadable = false
+    /// The card shows the game's raccoon in the icon's place (`Extras.offersGame`): its picture draws it.
+    public var raccoon = false
 
     /// `--json`'s key for it.
     public var dataKey: String { kind == .certificate ? "certificateWarning" : "errorPage" }

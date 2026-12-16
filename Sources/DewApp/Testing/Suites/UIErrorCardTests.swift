@@ -947,6 +947,25 @@ extension UISuites {
       }
       await ctx.sleep(8)  // the moves end
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "raccoon-main", always: true)
+      // What `dew screenshot --page` draws in the card's place (`AgentErrorCard.Readout.picture`): the raccoon and its button.
+      let readout = app.runtime.errorCardReadout(AgentErrorCard(error: offline), on: tab)
+      ctx.expect(readout.raccoon && readout.waysOut.first?.button == RaccoonGame.playTitle, "an agent's card has the raccoon and its button")
+      let pictureSize = CGSize(width: 600, height: 420)
+      let picture = try ctx.unwrap(readout.picture(size: pictureSize, appearance: w.effectiveAppearance,
+                                                   colors: DewCommands.warningColors(app.palette, side: false)), "the card's picture")
+      let pictureWindow = NSWindow(contentRect: NSRect(origin: .zero, size: pictureSize), styleMask: [.borderless], backing: .buffered,
+                                   defer: false)
+      pictureWindow.isReleasedWhenClosed = false
+      ctx.env.registerOwnWindow(pictureWindow)
+      ctx.onCleanup { pictureWindow.orderOut(nil) }
+      let pictureView = NSImageView(frame: NSRect(origin: .zero, size: pictureSize))
+      pictureView.imageScaling = .scaleAxesIndependently
+      pictureView.image = NSImage(cgImage: picture, size: pictureSize)
+      pictureWindow.contentView = pictureView
+      pictureWindow.orderFront(nil)
+      await ctx.sleep(0.3)
+      ctx.capture(pictureWindow, "raccoon-dew-screenshot")
+      pictureWindow.orderOut(nil)
       if let raccoon = E2EViewFrames.frame(raccoonID, in: w) {
         await E2EInput.hover(to: NSPoint(x: raccoon.midX, y: raccoon.midY), in: w)
         await ctx.sleep(0.6)
@@ -1115,8 +1134,6 @@ import AppKit
 import DewCore
 
 extension RaccoonE2E {
-  /// The error card alone at `size`, for "at 240×200 pt, the smallest card with Catch the Raccoon's button"
-  /// (UIErrorCardTests.swift): the app's `ErrorPage`, with no band over it.
   /// No internet for `tab`'s page, as the Mac sees it: the card's retries paused (they don't run offline), and the error
   /// with the page's own address, so the card treats it as a page that comes back by itself (`RaccoonGame.replacesTryAgain`).
   /// `isPost`: a sent form, which never does. Online again at the test's end.
@@ -1130,6 +1147,8 @@ extension RaccoonE2E {
     return LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: tab.url, isPost: isPost)
   }
 
+  /// The error card alone at `size`, for "at 240×200 pt, the smallest card with Catch the Raccoon's button"
+  /// (UIErrorCardTests.swift): the app's `ErrorPage`, with no band over it.
   static func smallCard(app: AppState, tab: BrowserTab, error: LoadError, size: CGSize) -> NSView {
     let card = ErrorPage(app: app, tab: tab, error: error)
     card.frame = NSRect(origin: .zero, size: size)
