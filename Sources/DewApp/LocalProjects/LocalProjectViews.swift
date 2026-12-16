@@ -89,8 +89,21 @@ final class LocalProjectChip: NSView {
   override var isFlipped: Bool { true }
   /// A button, not the title bar under it (`TopBarButton`'s): a press opens the card, it doesn't move the window.
   override var mouseDownCanMoveWindow: Bool { false }
-  /// The whole button takes the press: its mark and words (which would move the window from the title bar) don't.
-  override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+  /// The whole button takes the press: its mark and words (which would move the window from the title bar) don't. Fading
+  /// out of its row (folded into the "…"), it takes none.
+  override func hitTest(_ point: NSPoint) -> NSView? { fade.leaving || super.hitTest(point) == nil ? nil : self }
+  override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && !fade.leaving }
+
+  /// In and out of its pill's row on `.transition(.opacity)`, under the row's curve.
+  private let fade = OpacityTransition()
+  /// Shown, or on its way in (not gone, not fading out).
+  var isShown: Bool { fade.isShown(self) }
+
+  /// Shown or hidden under `animation` (at once without one). Going, its card closes.
+  func show(_ on: Bool, animation: Animation?) {
+    if !on, isShown { closeCard() }
+    fade.show(self, on, animation: animation)
+  }
   /// A click while Dew's window isn't key (Dew behind another app) opens the card too.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 

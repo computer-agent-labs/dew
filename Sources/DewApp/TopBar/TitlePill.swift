@@ -898,6 +898,19 @@ final class TitlePill: NSView {
     /// sits after the plate.
     var inPlate: Bool { self == .project || self == .copyLink }
 
+    /// The button that shows `item` in the row (`item`'s inverse); nil for one that has none.
+    init?(item: ButtonLayout.Item) {
+      switch item {
+      case .builtIn(.reload): self = .reload
+      case .builtIn(.copyLink): self = .copyLink
+      case .builtIn(.backForward): return nil
+      case .builtIn(let b): self = .other(b)
+      case .command(let id): self = .command(id)
+      case .space(let n): self = .space(n)
+      case .unknown: return nil
+      }
+    }
+
     /// Its place in the layout; nil for the ones that only show when they apply, and the "…".
     var item: ButtonLayout.Item? {
       switch self {
@@ -1299,6 +1312,69 @@ final class TitlePill: NSView {
 
   /// The curve the next layout's moves run on (the top bar's, while it moves the pill with a shell change).
   var layoutMotion: Animation?
+  /// The layout under way is the top bar's move (a shell change, a focus click's glide): buttons folding into the row's
+  /// "…" on it go to the "…"'s place as they fade, and buttons coming out of it start there (`mergeFolds`).
+  var foldsMerge = false
+  /// Where each right-hand button was last laid out (pill points).
+  private var laidRightFrames: [PillButton: CGRect] = [:]
+  /// What the row's "…" listed at the last layout, of the buttons that can show in the row.
+  private var laidListed: Set<PillButton> = []
+
+  /// Merged into the "…" as it folds: a button, the local project's among them. Not the pinned extensions (they fold into
+  /// their own puzzle), the "…" itself, or a space.
+  private static func merges(_ key: PillButton) -> Bool { key != .overflow && key != .extensions && !key.isSpace }
+
+  /// Whether this layout lists `key` in the row's "…": one of the row's own buttons folded, the project's button folded,
+  /// or one of the side row's that gave way to the title (copy link, a reload placed after it).
+  private func listedInOverflow(_ key: PillButton, _ s: Shown, fold: ButtonFold?, project: ProjectFold, copyLinkOff: Bool,
+                                trailingReloadOff: Bool) -> Bool {
+    switch key {
+    case .project: return project == .folded && s.project != nil && listsProject
+    case .copyLink where copyLinkOff, .reload where trailingReloadOff: return true
+    default: return key.item.map { fold?.folded.contains($0) == true } ?? false
+    }
+  }
+
+  /// Buttons folding into the "…" on this move (`folding`) go to its place as they fade, and a "…" coming with them
+  /// starts in the middle of where they were; buttons coming out of it (`unfolding`) start at its place, and a "…" going
+  /// with them ends in the middle of where they go. Each keeps its size; only its center moves. Run after the layout
+  /// placed and faded everything: a view that isn't on its way out (or in) is left where the layout put it, and so is one
+  /// turned back mid-way (`turnedBack`), which the layout's move takes back from where it's drawn.
+  private func mergeFolds(folding: Set<PillButton>, unfolding: Set<PillButton>, turnedBack: Set<PillButton>, from before: [PillButton: CGRect],
+                          to now: [PillButton: CGRect], fixed: [PillButton: PillIconButton], motion: Animation) {
+    func view(_ key: PillButton) -> NSView? { key == .project ? project : fixed[key] ?? ownViews[key] }
+    func shown(_ key: PillButton) -> Bool {
+      if key == .project { return project.isShown }
+      return (view(key) as? PillIconButton)?.isShown ?? false
+    }
+    func centered(_ size: CGSize, on rect: CGRect) -> CGRect {
+      CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
+    }
+    func span(_ rects: [CGRect]) -> CGRect? { rects.dropFirst().reduce(rects.first) { $0?.union($1) } }
+    let dots = ownViews[.overflow]
+    if let target = now[.overflow] {
+      let going = folding.filter { !shown($0) }
+      for key in going {
+        guard let v = view(key), let old = before[key] else { continue }
+        LayerMotion.set(v, frame: centered(old.size, on: target), animation: motion)
+      }
+      if before[.overflow] == nil, !turnedBack.contains(.overflow), let dots, let from = span(going.compactMap { before[$0] }) {
+        LayerMotion.set(dots, frame: centered(target.size, on: from), animation: nil)
+        LayerMotion.set(dots, frame: target, animation: motion)
+      }
+    }
+    if let source = before[.overflow] {
+      let coming = unfolding.filter { shown($0) && !turnedBack.contains($0) }
+      for key in coming {
+        guard let v = view(key), let end = now[key] else { continue }
+        LayerMotion.set(v, frame: centered(end.size, on: source), animation: nil)
+        LayerMotion.set(v, frame: end, animation: motion)
+      }
+      if now[.overflow] == nil, let dots, !shown(.overflow), let to = span(coming.compactMap { now[$0] }) {
+        LayerMotion.set(dots, frame: centered(source.size, on: to), animation: motion)
+      }
+    }
+  }
   /// Where the row's clip cuts the pill off, in pill points (the row and its padding, leading-aligned in the room the
   /// top bar gives it): set by the top bar before it lays the pill out. Nothing outside it draws or takes the pointer.
   /// Nil: not cut (a mini-window's pill).
@@ -1819,17 +1895,47 @@ final class TitlePill: NSView {
     let fixed: [PillButton: PillIconButton] = [.reload: reload, .pip: pip, .passwords: passwords, .translator: translator, .copyLink: copyLink,
                                                    .widthFit: widthFit]
     let wanted = Set(buttons)
-    if !wanted.contains(.project), !project.isHidden { fadeProject(in: false) }
+    // The buttons going into this row's "…" on the bar's move, and those coming out of it (`mergeFolds`).
+    func listed(_ key: PillButton) -> Bool {
+      listedInOverflow(key, s, fold: fold, project: step.project, copyLinkOff: suppressCopyLink, trailingReloadOff: suppressTrailingReload)
+    }
+    // Not while customizing: a button's editing surface goes straight to its place, so a glyph sliding out of the "…"
+    // would trail its own badge.
+    let merges = foldsMerge && layoutMotion != nil && AnimationPolicy.app.enabled && !Motion.reduceMotion && !separate
+      && !s.editing
+    let folding = merges && wanted.contains(.overflow)
+      ? Set(laidRightFrames.keys.filter { Self.merges($0) && !wanted.contains($0) && listed($0) }) : []
+    let unfolding = merges && laidRightFrames[.overflow] != nil
+      ? Set(buttons.filter { Self.merges($0) && laidRightFrames[$0] == nil && laidListed.contains($0) }) : []
+    // Buttons (and the "…") turned back while still fading out where the last move took them: each comes back from where
+    // it's drawn, its motion under way kept and the new one added on top, never set at once to its old place first, which
+    // stopped the slide and jumped it there (design rule M6).
+    let turnedBack: Set<PillButton> = merges ? Set(buttons.filter { key in
+      guard key == .overflow || unfolding.contains(key) else { return false }
+      if key == .project { return !project.isShown && !project.isHidden && !project.frame.isEmpty }
+      guard let view = (fixed[key] ?? ownViews[key]) as? PillIconButton else { return false }
+      return !view.isShown && !view.isHidden && !view.frame.isEmpty
+    }) : []
+    /// A button's fade in or out of the row on this layout. Several folding into the "…" at once fade at twice the
+    /// move's speed, so they're nearly gone before they meet there; several coming out of it fade in at half its
+    /// speed, so they show once they're apart. One alone fades on the move's own curve.
+    func foldFade(_ key: PillButton) -> Animation? {
+      guard let motion = layoutMotion else { return nil }
+      if folding.count > 1, folding.contains(key) { return motion.speed(2) }
+      if unfolding.count > 1, unfolding.contains(key) { return motion.speed(0.5) }
+      return motion
+    }
+    if !wanted.contains(.project), project.isShown { fadeProject(in: false, animation: foldFade(.project)) }
     if !wanted.contains(.extensions), let cluster = extensionCluster, !cluster.isHidden { cluster.isHidden = true }
     for (key, button) in fixed {
       if key == .reload && (showLeadingReload || reloadAbove) { continue }
       button.ink = ink
       button.accent = s.accent
-      if !wanted.contains(key) { button.show(false, animation: button.frame.isEmpty ? nil : layoutMotion) }
+      if !wanted.contains(key) { button.show(false, animation: button.frame.isEmpty ? nil : foldFade(key)) }
     }
     for (key, view) in ownViews where !wanted.contains(key) {
       if let button = view as? PillIconButton {
-        button.show(false, animation: button.frame.isEmpty ? nil : layoutMotion)
+        button.show(false, animation: button.frame.isEmpty ? nil : foldFade(key))
       } else {
         view.isHidden = true
       }
@@ -1842,6 +1948,7 @@ final class TitlePill: NSView {
     var projectWidth: CGFloat = 0
     /// The plate's buttons' span (`PillButton.inPlate`), pill points.
     var plateButtons: (minX: CGFloat, maxX: CGFloat)?
+    var laidNow: [PillButton: CGRect] = [:]
     let reversedButtons = Array(buttons.reversed())
     for (idx, button) in reversedButtons.enumerated() {
       if idx > 0 {
@@ -1853,6 +1960,7 @@ final class TitlePill: NSView {
       let btnH = button != .project && button != .extensions ? Metrics.topBarButtonHeight : height
       let btnY = (height - btnH) / 2
       let frame = CGRect(x: right, y: btnY, width: buttonWidth, height: btnH)
+      laidNow[button] = frame
       if button.inPlate {
         plateButtons = (min(plateButtons?.minX ?? frame.minX, frame.minX), max(plateButtons?.maxX ?? frame.maxX, frame.maxX))
       }
@@ -1863,9 +1971,9 @@ final class TitlePill: NSView {
         project.label = step.project == .icon ? s.project?.iconOnly : s.project
         project.errors = s.projectErrors
         projectWidth = buttonWidth
-        let arriving = project.isHidden || project.frame.isEmpty
-        if arriving { LayerMotion.set(project, frame: frame, animation: nil) } else { put(project, frame) }
-        if arriving { fadeProject(in: true) }
+        let arriving = !project.isShown || project.frame.isEmpty
+        if arriving, !turnedBack.contains(.project) { LayerMotion.set(project, frame: frame, animation: nil) } else { put(project, frame) }
+        if arriving { fadeProject(in: true, animation: foldFade(.project)) }
         project.needsLayout = true
         continue
       } else if button == .extensions {
@@ -1879,8 +1987,8 @@ final class TitlePill: NSView {
         continue
       } else if let own = fixed[button] {
         let arriving = !own.isShown
-        own.show(true, animation: own.frame.isEmpty && !laidButtons ? nil : layoutMotion)
-        if arriving { LayerMotion.set(own, frame: frame, animation: nil) } else { put(own, frame) }
+        own.show(true, animation: own.frame.isEmpty && !laidButtons ? nil : foldFade(button))
+        if arriving, !turnedBack.contains(button) { LayerMotion.set(own, frame: frame, animation: nil) } else { put(own, frame) }
         view = own
       } else {
         let made = ownView(button)
@@ -1898,8 +2006,8 @@ final class TitlePill: NSView {
         }
         if let pillButton = made as? PillIconButton {
           let arriving = !pillButton.isShown || made.frame.isEmpty
-          pillButton.show(true, animation: made.frame.isEmpty && !laidButtons ? nil : layoutMotion)
-          if arriving { LayerMotion.set(made, frame: frame, animation: nil) } else { put(made, frame) }
+          pillButton.show(true, animation: made.frame.isEmpty && !laidButtons ? nil : foldFade(button))
+          if arriving, !turnedBack.contains(button) { LayerMotion.set(made, frame: frame, animation: nil) } else { put(made, frame) }
         } else {
           let arriving = made.isHidden || made.frame.isEmpty
           made.isHidden = false
@@ -1913,6 +2021,13 @@ final class TitlePill: NSView {
       }
     }
     laidButtons = true
+    if merges, let motion = layoutMotion {
+      mergeFolds(folding: folding, unfolding: unfolding, turnedBack: turnedBack, from: laidRightFrames, to: laidNow, fixed: fixed, motion: motion)
+    }
+    laidRightFrames = laidNow
+    // What this row's "…" lists now, for the next layout's buttons coming out of it.
+    let foldedKeys = (fold?.folded ?? []).compactMap(PillButton.init(item:))
+    laidListed = Set(foldedKeys + Array(fixed.keys) + Array(ownViews.keys) + [.project]).filter { !wanted.contains($0) && listed($0) }
     foldsExtensionsNow = foldsExtensions
     reportFoldAnchor()
     let hasRightButtons = !buttons.isEmpty
@@ -2249,23 +2364,11 @@ final class TitlePill: NSView {
     }
   }
 
-  /// The project's button in or out on `.transition(.opacity)`, under the layout's curve (at once without one).
-  private func fadeProject(in shown: Bool) {
-    project.wantsLayer = true
-    if shown {
-      project.isHidden = false
-      project.layer?.opacity = layoutMotion == nil || !laidButtons ? 1 : 0
-      if let layer = project.layer { LayerMotion.set(layer, "opacity", to: 1, animation: laidButtons ? layoutMotion : nil) }
-    } else {
-      project.closeCard()
-      guard let layer = project.layer, let motion = layoutMotion else { project.isHidden = true; return }
-      LayerMotion.set(layer, "opacity", to: 0, animation: motion)
-      let shownProject = { [weak self] in self?.shown.project != nil }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-        guard let self, !shownProject() else { return }
-        self.project.isHidden = true
-      }
-    }
+  /// The project's button in or out on `.transition(.opacity)`, under `animation` (the layout's curve; at once without
+  /// one, or before the row's first layout). Folded into the "…", it's hidden once faded, as when its page has none, so
+  /// the row widening again fades it back in.
+  private func fadeProject(in shown: Bool, animation: Animation?) {
+    project.show(shown, animation: laidButtons ? animation : nil)
   }
 
   /// The mini-window hover fill the last layout showed: it eases only when that changes.

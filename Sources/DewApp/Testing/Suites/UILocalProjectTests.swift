@@ -316,6 +316,71 @@ extension UISuites {
         E2EInput.pressNow(.escape, in: row.window)
       }
     }
+
+    // The panel's home opening in a window where the main page's row then has no room for its project button and Copy
+    // link (four pinned extensions, the sidebar docked): both fold into the row's "…" on the move. Closing it, the
+    // project button comes back out of the "…", not left clear (and still taking clicks) where it was.
+    s.test("local projects: the panel's home opening folds the project button into the …, and closing it brings the button back",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let model = try ctx.unwrap(app.extensions?.model, "extensions")
+      let panel = app.rightPanel
+      let prefs = app.preferences
+      let (wasOn, wasLayout, frame) = (prefs.localProjects, prefs.buttonLayout, w.frame)
+      let (sidebarShown, sidebarFloating) = (app.layout.showLeftPanel, app.layout.leftPanelFloatingEnabled)
+      ctx.onCleanup {
+        app.setBoolPreference(.localProjects, wasOn)
+        prefs.buttonLayout = wasLayout
+        if panel.isShowingOrOpening { panel.showing = false }
+        app.setLeftPanel(showing: sidebarShown, floating: sidebarFloating)
+        w.setFrame(frame, display: true)
+      }
+      app.setBoolPreference(.localProjects, true)
+      prefs.buttonLayout = .standard
+      app.setLeftPanel(showing: true, floating: false)
+      if panel.isShowingOrOpening { panel.showing = false }
+      let made = [try await ctx.probeExtension(),
+                  try await UISuites.madeExtension(ctx, name: "Reading List", symbol: "bookmark.fill", color: .systemOrange),
+                  try await UISuites.madeExtension(ctx, name: "Night Owl", symbol: "moon.fill", color: .systemPurple),
+                  try await UISuites.madeExtension(ctx, name: "Clip Notes", symbol: "paperclip", color: .systemGreen)]
+      for info in made {
+        try await ctx.waitUntil("Dew lists \(info.name)", timeout: 10) { model.installed.contains { $0.id == info.id } }
+      }
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 1040, height: frame.height), display: true)
+      // A page served from this checkout (a git work tree): its row has a project button.
+      let ids = try await ctx.workspace(d, "Local home", tree: [("main", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      _ = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["main"], "main page"))
+      for info in made { model.setPinned(info.id, in: ws.id, pinned: true) }
+      ctx.onCleanup { for info in made { model.setPinned(info.id, in: ws.id, pinned: false) } }
+      // The button itself (its anchor is a probe view inside it): shown, and not left clear.
+      @MainActor func chip() -> NSView? {
+        var view = UIAnchors.tagged("topbar.localProject", in: w)?.view
+        while let v = view, !(v is LocalProjectChip) { view = v.superview }
+        return view
+      }
+      @MainActor func chipShows() -> Bool {
+        guard let chip = chip() else { return false }
+        return !chip.isHiddenOrHasHiddenAncestor && (chip.layer?.opacity ?? 1) > 0.99
+      }
+      @MainActor func chipState() -> String {
+        chip().map { "hidden \($0.isHiddenOrHasHiddenAncestor), opacity \($0.layer?.opacity ?? -1)" } ?? "not shown"
+      }
+      try await ctx.waitUntil("the project button shows", timeout: 15) { chipShows() }
+      await ctx.sleep(0.6)
+      app.toggleSidePage()
+      try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
+      await ctx.sleep(1.0)
+      ctx.log("home open: project button \(chipState())")
+      ctx.expect(!chipShows(), "the panel's home opening folds the project button into the …", chipState())
+      app.toggleSidePage()
+      try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
+      await ctx.sleep(1.0)
+      ctx.log("home closed: project button \(chipState())")
+      ctx.expect(chipShows(), "the panel's home closing brings the project button back out of the …", chipState())
+    }
   }
 
   /// A project folder in the home folder ("storefront", a `package.json` and a `.git` on `branch`, a page titled `title`)

@@ -823,8 +823,10 @@ final class TopBar: NSView, WindowMoveHolding {
     // would lay out again what it already shows.
     if let pill = view as? TitlePill, layoutMotion != nil, moves || pill.needsLayout {
       pill.layoutMotion = layoutMotion
+      pill.foldsMerge = true
       pill.needsLayout = true
       pill.layoutSubtreeIfNeeded()
+      pill.foldsMerge = false
       pill.layoutMotion = nil
     }
   }
