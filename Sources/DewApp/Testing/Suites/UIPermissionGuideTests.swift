@@ -120,6 +120,9 @@ extension UISuites {
       ctx.expectEqual(kept.site, "meet.example", "the site")
       SystemPermission.statusOverride[.screenRecording] = .granted
       try await ctx.waitUntil("turned on: Quit & Reopen", timeout: 2) { guide.phase == .needsRelaunch }
+      // Seen by the half-second check while another app is in front, not System Settings: the strip says so there at
+      // once, not only once something else places it (the wait for System Settings would, 2.5 s after the guide came up).
+      try await ctx.waitUntil("Quit & Reopen shows wherever the user is", timeout: 1) { guide.window?.isVisible == true }
       ctx.expect(guide.isActive, "stays up until the user reopens or says later")
       try await ctx.waitUntil("no ‹ beside Later", timeout: 2) { guide.window.map { !hasBack($0) } == true }
       guide.cancel()
@@ -182,8 +185,8 @@ extension UISuites {
         ctx.expect(!guide.asksForLater, "never said Later over Dew")
       }
       try await ctx.step("the user leaves System Settings while the alert is up: on there, without Dew pulled forward") {
-        present()
         settingsFront = true
+        present()
         alertUp = true
         on = true
         try await ctx.waitUntil("says to click Later", timeout: 2) { guide.asksForLater }
@@ -191,8 +194,8 @@ extension UISuites {
         try await ctx.waitUntil("goes on", timeout: 1) { granted == 5 && !guide.isActive }
       }
       try await ctx.step("the password prompt, then the alert a moment after it: Later throughout, on once both are gone") {
-        present()
         settingsFront = true
+        present()
         alertUp = true
         on = true
         try await ctx.waitUntil("says to click Later", timeout: 2) { guide.asksForLater }

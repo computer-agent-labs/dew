@@ -150,8 +150,9 @@ final class PermissionGuide {
     }
     (request.openSettings ?? openSettings)(request.permission.settingsURL)
     showPanel()
-    startTracking()
+    observeFront()
     startPolling()
+    followFront()
   }
 
   /// The caller saw the grant itself (the import read Safari's folder).
@@ -186,6 +187,7 @@ final class PermissionGuide {
     sawSettings = false
     windowMissingSince = nil
     missingSince = Date()
+    placeAgain(after: Self.missingWait + 0.1)
     (request.openSettings ?? openSettings)(request.permission.settingsURL)
   }
 
@@ -304,8 +306,10 @@ final class PermissionGuide {
     return request.permission.status() == .granted
   }
 
-  /// Checks twice a second while the guide is up (each check is a status read or one folder listing), and as Dew comes
-  /// back to the front. Files & Folders isn't checked: a turned-down read brings a notice; the user says "Done".
+  /// Checks twice a second while the guide is up, whatever is in front (each check is a status read or one folder
+  /// listing: a grant that doesn't come through System Settings is seen too), and at once as any app comes to the front
+  /// or System Settings opens or quits (`frontChanged`). Files & Folders isn't checked: a turned-down read brings a
+  /// notice; the user says "Done".
   private func startPolling() {
     poller?.cancel()
     guard let request, request.permission.canPoll else { return }
@@ -325,6 +329,9 @@ final class PermissionGuide {
   private func granted() {
     guard let request, phase == .waiting else { return }
     poller?.cancel()
+    // The strip shows the check or "Quit & Reopen" wherever the user is now, not only once something else places it
+    // (System Settings isn't followed while another app is in front: `followFront`).
+    defer { place() }
     if request.permission.grantNeedsRelaunch {
       phase = .needsRelaunch
       return
@@ -438,29 +445,68 @@ final class PermissionGuide {
     place()
   }
 
-  /// Follows System Settings' window 30 times a second (the window server's list: no permission needed, about a
-  /// millisecond a read), and hides while another app than System Settings is in front, so it never floats over Dew or
-  /// what the user went to.
-  private func startTracking() {
-    tracker?.invalidate()
-    let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-      MainActor.assumeIsolated { self?.place() }
-    }
-    RunLoop.main.add(timer, forMode: .common)
-    tracker = timer
+  /// How long System Settings may be missing (not opened yet, or quit) before the guide says so (`settingsGone`).
+  static let missingWait: TimeInterval = 2.5
+
+  /// Follows what's in front for as long as the guide is up: an app coming to the front, System Settings opening or
+  /// quitting (`frontChanged`).
+  private func observeFront() {
     let center = NSWorkspace.shared.notificationCenter
     observers.append(center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated {
-        guard let self, self.phase == .waiting, let request = self.request else { return }
-        // Back in Dew: a grant macOS gave meanwhile is seen at once (Files & Folders: the user came back to try).
-        if NSRunningApplication.current.isActive, request.permission.canPoll, self.isGrantedNow() { self.granted() }
-        self.place()
-      }
+      MainActor.assumeIsolated { self?.frontChanged() }
     })
+    let settings = SystemSettingsWindow.bundleID
+    for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+      observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+        let app = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+        guard app == settings else { return }
+        MainActor.assumeIsolated { self?.frontChanged() }
+      })
+    }
     // The Mac's appearance switched while the strip is up: it follows, as System Settings does.
     appearanceObserver = DistributedNotificationCenter.default().addObserver(forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
                                                                             object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.panel?.appearance = Self.systemAppearance }
+    }
+  }
+
+  /// Another app came to the front, or System Settings opened or quit: a switch turned on just before is seen now, not up
+  /// to half a second later (`startPolling`), and System Settings is followed only while it's in front (`followFront`).
+  func frontChanged() {
+    guard let request else { return }
+    if phase == .waiting, request.permission.canPoll, isGrantedNow() { granted() }
+    followFront()
+  }
+
+  /// While System Settings (or a system agent over it) is in front: its window followed 30 times a second (the window
+  /// server's list: no permission needed, about a millisecond a read). Otherwise it isn't: the strip is placed once now,
+  /// and again only as something changes (`frontChanged`), so it never floats over Dew or what the user went to. The
+  /// switch's check runs either way (`startPolling`).
+  private func followFront() {
+    guard request != nil, !previewing else { return }
+    if settingsIsFront() {
+      if tracker == nil {
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+          MainActor.assumeIsolated { self?.place() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        tracker = timer
+      }
+    } else {
+      tracker?.invalidate()
+      tracker = nil
+    }
+    place()
+  }
+
+  /// The strip placed again in `seconds` while nothing follows System Settings (its wait for System Settings to open).
+  private func placeAgain(after seconds: TimeInterval) {
+    let current = session
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.session == current, self.tracker == nil else { return }
+        self.place()
+      }
     }
   }
 
@@ -481,8 +527,11 @@ final class PermissionGuide {
       settingsGone = false
     } else if phase == .waiting {
       // Never opened (or quit): after a moment the guide says so and offers it again.
-      if missingSince == nil { missingSince = Date() }
-      if let since = missingSince, Date().timeIntervalSince(since) > 2.5 { settingsGone = true }
+      if missingSince == nil {
+        missingSince = Date()
+        placeAgain(after: Self.missingWait + 0.1)
+      }
+      if let since = missingSince, Date().timeIntervalSince(since) > Self.missingWait { settingsGone = true }
     }
     if settingsFront { sawSettings = true }
     // Back in Dew without the switch, after System Settings was up: the request still waits, so the strip says so in Dew
