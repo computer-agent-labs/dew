@@ -684,20 +684,32 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
   }
   const bool post = request->GetMethod().ToString() == "POST";
   // A Chromium page or DevTools' front end reached some other way than Dew's own load (an extension's tabs.update, a
-  // tab Chrome made): what opens a stand-in opens that instead, and a tab Chrome made on a New Tab page opens
-  // about:blank (`DewBlockedPages.h`). Dew's own DevTools never comes here (its client resolves no page), and nothing but
-  // Dew reaches chrome-untrusted://.
+  // tab Chrome made): what opens a stand-in opens that instead, and a New Tab page opens about:blank
+  // (`DewBlockedPages.h`): in a tab Chrome made, and in any tab sent there by something other than Dew's own load, a
+  // back or forward, a redirect, or a load of the New Tab page the tab is already on (a reload; a freed page shown
+  // again): an extension's tabs.update, or Chrome's, for an extension's own page as the extension reloads (that one
+  // comes as a reload, from the extension's page). Dew's own load is one of those last: `loadURL:` gives the tab its
+  // address before the load starts, so typed, it fails as a refused page. Dew's own DevTools never comes here (its
+  // client resolves no page), and nothing but Dew reaches chrome-untrusted://.
   NSString* lowerScheme = url.scheme.lowercaseString;
   if (main && ([lowerScheme isEqualToString:@"chrome"] || [lowerScheme isEqualToString:@"devtools"])) {
     const bool standIn = BlockedPageStandIn(url) != nil;
-    const bool newTab = !standIn && [b isChromeMadeFirstPage] && IsEngineNewTabPage(url);
-    if (standIn || newTab) {
+    const cef_transition_type_t transition = request->GetTransitionType();
+    const bool newTabPage = !standIn && IsEngineNewTabPage(url);
+    const bool leftAlone =
+        is_redirect || (transition & TT_FORWARD_BACK_FLAG) != 0 || (newTabPage && IsEngineNewTabPage(b.url));
+    const bool chromeMade = newTabPage && [b isChromeMadeFirstPage];
+    const bool sentThere = newTabPage && !chromeMade && !leftAlone;
+    if (standIn || chromeMade || sentThere) {
       dispatch_async(dispatch_get_main_queue(), ^{
         if (b.isClosed) {
           return;
         }
-        if (newTab) {
+        if (chromeMade) {
           [b openBlankForChromeNewTabPage];
+        } else if (sentThere) {
+          Log("tab %ld sent to a New Tab page, not by Dew: opens about:blank", (long)b.handleIdentifier);
+          [b loadURL:[NSURL URLWithString:@"about:blank"]];
         } else {
           [b loadURL:url];
         }

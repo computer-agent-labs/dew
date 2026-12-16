@@ -90,11 +90,16 @@
 }
 
 - (void)testNewTabPages {
-  XCTAssertTrue(DewIsEngineNewTabPage(@"chrome", @"newtab"));
-  XCTAssertTrue(DewIsEngineNewTabPage(@"chrome", @"new-tab-page"));
-  XCTAssertTrue(DewIsEngineNewTabPage(@"chrome", @"new-tab-page-third-party"));
-  XCTAssertFalse(DewIsEngineNewTabPage(@"chrome", @"settings"));
-  XCTAssertFalse(DewIsEngineNewTabPage(@"https", @"newtab"));
+  XCTAssertTrue(DewIsEngineNewTabPage(@"chrome", @"newtab", @"/"));
+  XCTAssertTrue(DewIsEngineNewTabPage(@"chrome", @"new-tab-page", @"/"));
+  XCTAssertTrue(DewIsEngineNewTabPage(@"chrome", @"new-tab-page-third-party", @"/"));
+  XCTAssertFalse(DewIsEngineNewTabPage(@"chrome", @"settings", @"/"));
+  XCTAssertFalse(DewIsEngineNewTabPage(@"https", @"newtab", @"/"));
+  // about:<x> is Chromium's chrome://<x>, slashes or not.
+  XCTAssertTrue(DewIsEngineNewTabPage(@"about", @"", @"newtab"));
+  XCTAssertTrue(DewIsEngineNewTabPage(@"about", @"", @"//new-tab-page/"));
+  XCTAssertFalse(DewIsEngineNewTabPage(@"about", @"", @"blank"));
+  XCTAssertFalse(DewIsEngineNewTabPage(@"about", @"", @"settings"));
 }
 
 - (void)testTheStandInReportsTheAddressItStandsIn {

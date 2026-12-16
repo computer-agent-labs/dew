@@ -2178,7 +2178,7 @@ NSURL* BlockedPageStandIn(NSURL* url) {
 
 bool IsEngineNewTabPage(NSURL* url) {
   NSString *scheme, *host, *path;
-  return url && ParsedAddress(url, &scheme, &host, &path) && DewIsEngineNewTabPage(scheme, host);
+  return url && ParsedAddress(url, &scheme, &host, &path) && DewIsEngineNewTabPage(scheme, host, path);
 }
 
 }  // namespace dew

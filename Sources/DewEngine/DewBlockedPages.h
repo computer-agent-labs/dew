@@ -156,11 +156,16 @@ static inline BOOL DewBlockedAddressNeedsStandIn(NSString* address) {
   return DewBlockedPageNeedsStandIn(scheme, DewBlockedPageHostAfterColon(rest), @"/");
 }
 
-/// A New Tab page (Chrome's blank tab): a tab Chrome makes on one (an extension's `tabs.create({})`) opens about:blank.
-static inline BOOL DewIsEngineNewTabPage(NSString* scheme, NSString* host) {
-  return [scheme isEqualToString:@"chrome"] &&
-         ([host isEqualToString:@"newtab"] || [host isEqualToString:@"new-tab-page"] ||
-          [host isEqualToString:@"new-tab-page-third-party"]);
+/// A New Tab page (Chrome's blank tab), read as `DewBlockedPageNeedsStandIn` reads an address: a tab Chrome makes on one
+/// (an extension's `tabs.create({})`) opens about:blank. `about:newtab` is Chromium's `chrome://newtab`.
+static inline BOOL DewIsEngineNewTabPage(NSString* scheme, NSString* host, NSString* path) {
+  if ([scheme isEqualToString:@"about"]) {
+    host = DewBlockedPageHostAfterColon(host.length ? [NSString stringWithFormat:@"//%@%@", host, path] : path);
+  } else if (![scheme isEqualToString:@"chrome"]) {
+    return NO;
+  }
+  return [host isEqualToString:@"newtab"] || [host isEqualToString:@"new-tab-page"] ||
+         [host isEqualToString:@"new-tab-page-third-party"];
 }
 
 /// The stand-in for `address` (as given, view-source: and all): `chrome://dew-blocked/?<address, percent-encoded>`.
