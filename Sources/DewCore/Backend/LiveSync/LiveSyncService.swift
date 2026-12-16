@@ -17,7 +17,7 @@ public final class LiveSyncService: LiveSyncTap {
   public private(set) var isActive = false
   /// Last time a push or a pull went through.
   public private(set) var lastSynced: Date?
-  public private(set) var lastError: String?
+  public private(set) var lastError: String? { didSet { repickPoll() } }
   /// The account syncs with a newer format than this Dew's (`LiveUpdateRequired`, or the doorbell's `format`): nothing
   /// goes up or comes down until Dew is updated (a new launch tries again). This Mac's changes wait in its ledger. For
   /// that account only: turning sync off and on, or signing in to it again, keeps it; another account's sync starts
@@ -44,7 +44,7 @@ public final class LiveSyncService: LiveSyncTap {
     return !(ledger?.state.webextJoined ?? false)
   }
   /// The WebSocket doorbell answers (else polling).
-  public private(set) var isDoorbellConnected = false
+  public private(set) var isDoorbellConnected = false { didSet { repickPoll() } }
 
   public let account: DewAccount
   public let api: DewAPIClient
@@ -119,6 +119,10 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored public var urgentDelay: Duration = .seconds(1)
   @ObservationIgnored public var ambientDelay: Duration = .seconds(120)
   @ObservationIgnored public var pollInterval: Duration = .seconds(30)
+  /// How often the poll looks while it rests (`pollRests`): a net for a reason to poll that began without a change
+  /// picking it up (`repickPoll`). Five minutes: such a miss is caught well before anyone would wonder, at a tenth of the
+  /// 30-second poll's wakeups.
+  @ObservationIgnored public var restingPollInterval: Duration = .seconds(300)
   /// How often the cookies are read for changes (they have no change notification).
   @ObservationIgnored public var cookieInterval: Duration = .seconds(300)
   /// Whether the doorbell may be used (tests and the mock poll).
@@ -201,11 +205,11 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var keyConfirmedThisLaunch: String?
   /// This Mac's copy of the account's key.
   @ObservationIgnored private var historyKey: SyncKey? { didSet { hasHistoryKey = historyKey != nil; noteConfirmed() } }
-  public private(set) var hasHistoryKey = false
+  public private(set) var hasHistoryKey = false { didSet { repickPoll() } }
   /// The key this Mac holds, by its fingerprint (a restore names it: `restoreVersion`).
   var heldKeyID: String? { historyKey?.id }
   /// The key the account's history is sealed with (`synckey/account`'s `keyId`, kept in the state); nil: readable.
-  public private(set) var accountKeyID: String?
+  public private(set) var accountKeyID: String? { didSet { repickPoll() } }
   /// When the account's current recovery code was made, once the server has it under the account's key; nil: none
   /// for its key, or not saved yet (offline, or on its way).
   public private(set) var recoveryMade: Date?
@@ -364,6 +368,8 @@ public final class LiveSyncService: LiveSyncTap {
     pushTask = nil
     pushDue = nil
     pollTask = nil
+    pollRests = false
+    pollSleeps = false
     cookieTask = nil
     clearedHere = [:]
     cookieRestores = []
@@ -790,6 +796,8 @@ public final class LiveSyncService: LiveSyncTap {
   }
 
   private func schedulePush(urgent: Bool) {
+    // Changes wait to go up: polled for until they have (`pollNeeded`), as when the push can't go.
+    repickPoll()
     let due = ContinuousClock.now + (urgent ? urgentDelay : ambientDelay)
     if let pushDue, pushDue <= due, pushTask != nil { return }
     pushTask?.cancel()
@@ -1059,6 +1067,8 @@ public final class LiveSyncService: LiveSyncTap {
       await task.value
       syncTask = nil
     } while runAgain && isActive
+    // What went up or failed picks the poll's wait again.
+    repickPoll()
   }
 
   private func runOnce() async {
@@ -3122,13 +3132,25 @@ public final class LiveSyncService: LiveSyncTap {
   /// Without the doorbell, or with changes that couldn't go up (offline), sync every `pollInterval`. A Mac waiting for
   /// the account's key also looks in iCloud Keychain then (a read on this Mac, no request): its copy can come at any
   /// time, and nothing rings for it. Found, a sync takes everything in, readable.
+  var pollNeeded: Bool { !isDoorbellConnected || hasSendableChanges || lastError != nil || needsHistoryKey }
+
+  /// The poll rests (looks every `restingPollInterval`): the doorbell brings the other Macs' changes and nothing here
+  /// waits. Each look picks the next wait, and a change to what it depends on picks again (`repickPoll`).
+  @ObservationIgnored private(set) var pollRests = false
+  /// The poll is waiting for its next look (not in the middle of one: a sync or a keychain read is never cut off).
+  @ObservationIgnored private var pollSleeps = false
+
   private func startPolling() {
     pollTask?.cancel()
-    let interval = pollInterval
+    pollRests = !pollNeeded
+    pollSleeps = true
     pollTask = Task { [weak self] in
       while !Task.isCancelled {
+        guard let interval = self?.nextPoll() else { return }
+        self?.pollSleeps = true
         do { try await Task.sleep(for: interval) } catch { return }
         guard let self, self.isActive else { return }
+        self.pollSleeps = false
         let waited = self.needsHistoryKey
         if waited, !self.running { await self.takeICloudKeyIfThere() }
         if !self.isDoorbellConnected || self.hasSendableChanges || self.lastError != nil || (waited && !self.needsHistoryKey) {
@@ -3136,6 +3158,19 @@ public final class LiveSyncService: LiveSyncTap {
         }
       }
     }
+  }
+
+  private func nextPoll() -> Duration {
+    pollRests = !pollNeeded
+    return pollRests ? restingPollInterval : pollInterval
+  }
+
+  /// What the poll's wait depends on changed (`pollNeeded`): a sleeping poll whose wait is now the other one starts again
+  /// with it. A reason to poll wakes a resting poll at once; one that's over lets it rest from now. In the middle of a
+  /// look, it picks by itself after.
+  private func repickPoll() {
+    guard isActive, pollTask != nil, pollSleeps, pollRests == pollNeeded else { return }
+    startPolling()
   }
 }
 

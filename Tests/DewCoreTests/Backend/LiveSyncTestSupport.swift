@@ -722,7 +722,11 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
 final class FakeDoorbells: ConvexDoorbellDriverFactory, @unchecked Sendable {
   final class Driver: ConvexDoorbellDriver {
     var onRing: (@MainActor (ConvexDoorbell.Ring) -> Void)?
-    func connect(deploymentURL: String, onSocketConnectedChange: @escaping @MainActor (Bool) -> Void) { onSocketConnectedChange(true) }
+    var onSocket: (@MainActor (Bool) -> Void)?
+    func connect(deploymentURL: String, onSocketConnectedChange: @escaping @MainActor (Bool) -> Void) {
+      onSocket = onSocketConnectedChange
+      onSocketConnectedChange(true)
+    }
     func subscribe(query: String, token: String, onRing: @escaping @MainActor (ConvexDoorbell.Ring) -> Void,
                    onFailure: @escaping @MainActor (ConvexDoorbell.Failure) -> Void) { self.onRing = onRing }
     func stop() { onRing = nil }
@@ -741,6 +745,11 @@ final class FakeDoorbells: ConvexDoorbellDriverFactory, @unchecked Sendable {
   /// Every subscription hears the server's sync row, as after a push.
   func ring(_ server: FakeLiveServer) {
     for driver in drivers { driver.onRing?(server.ring) }
+  }
+
+  /// Every socket drops, as when the network goes.
+  func drop() {
+    for driver in drivers { driver.onSocket?(false) }
   }
 }
 

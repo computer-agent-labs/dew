@@ -515,6 +515,39 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     try await b.round()
   }
 
+  /// While the doorbell brings the other Macs' changes and nothing here waits, the poll rests; it polls again as soon as
+  /// it's needed: changes here waiting to go up, the doorbell dropping, a failed sync.
+  func testThePollRestsWhileTheDoorbellCarriesSyncAndWakesWhenItCant() async throws {
+    let bells = FakeDoorbells()
+    ConvexDoorbell.factoryForTests = bells
+    defer { ConvexDoorbell.factoryForTests = nil }
+    server.rings = true
+    a.configureLive = { live in live.usesDoorbell = true }
+    try await a.start()
+    XCTAssertFalse(a.live.isDoorbellConnected, "not until the doorbell answers")
+    XCTAssertTrue(a.live.pollNeeded)
+    bells.ring(server)
+    try await a.settle()
+    XCTAssertTrue(a.live.isDoorbellConnected)
+    XCTAssertFalse(a.live.pollNeeded, "the doorbell carries sync and nothing waits")
+    XCTAssertTrue(a.live.pollRests, "it rests")
+
+    Fixture.workspace("Waits to go up", in: a.library)
+    a.session.flush()
+    try await a.settle()
+    XCTAssertTrue(a.live.state.hasPending, "the push waits (its delay is an hour here)")
+    XCTAssertTrue(a.live.pollNeeded)
+    XCTAssertFalse(a.live.pollRests, "changes waiting: it polls")
+    await a.live.syncNow()
+    try await a.settle()
+    XCTAssertFalse(a.live.state.hasPending)
+    XCTAssertTrue(a.live.pollRests, "gone up: it rests again")
+
+    bells.drop()
+    XCTAssertFalse(a.live.isDoorbellConnected)
+    XCTAssertFalse(a.live.pollRests, "the doorbell dropped: it polls")
+  }
+
   func testWhatOneMacMakesShowsOnTheOther() async throws {
     let work = Fixture.workspace("Work", in: a.library)
     work.icon = "💼"
