@@ -51,12 +51,16 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate, @unc
       return
     }
     let isSites = NotificationCenterSharing.owner(ofUserInfo: response.notification.request.content.userInfo) == .sites
-    // A click on a site's banner brings Dew forward, as macOS does for a click on any app's notification and as Chrome
-    // does: Chromium's UN service asks macOS not to (`shouldBackgroundDefaultAction`) and only hands the click to the
-    // page. It's the person's own click. Also for a banner left from an earlier run, before Chromium's delegate
-    // is back.
-    if isSites, response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-      Task { @MainActor in AppActivation.activate(ignoringOtherApps: true) }
+    // A click on a site's banner (or one of its action buttons, `SiteNotificationClicks.clickActions`) does what the
+    // site chooses, as in Chrome, whose UN service asks macOS not to bring it forward (`shouldBackgroundDefaultAction`)
+    // and only hands the click to the page or its service worker: the page it then brings forward or opens comes forward
+    // with its window, and Dew with it, on that window's desktop
+    // (`SiteNotificationClicks`, recorded before Chromium hears the click). A click that brings nothing forward leaves
+    // Dew where it is. A banner left from an earlier run, before Chromium's delegate is back, has no one to hear it:
+    // Dew comes forward, as before.
+    if isSites, SiteNotificationClicks.clickActions.contains(response.actionIdentifier) {
+      SiteNotificationClicks.shared.clicked(userInfo: response.notification.request.content.userInfo)
+      if chromium == nil { Task { @MainActor in AppActivation.activate(ignoringOtherApps: true) } }
     }
     if isSites, let chromium,
        chromium.responds(to: #selector(UNUserNotificationCenterDelegate.userNotificationCenter(_:didReceive:withCompletionHandler:))) {

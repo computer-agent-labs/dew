@@ -39,6 +39,8 @@ final class TabRuntimeTests: XCTestCase {
     func movePopup(_ popup: any BrowserHandle, to source: BrowserTab) { moved.append((popup, source)) }
     var miniWindowsForward: [BrowserTab] = []
     func bringMiniWindowForward(of tab: BrowserTab) { miniWindowsForward.append(tab) }
+    var broughtForward: [BrowserTab] = []
+    func bringPageForward(_ tab: BrowserTab) { broughtForward.append(tab) }
   }
 
   var engine: MockBrowserEngine!
@@ -4172,5 +4174,60 @@ final class TabRuntimeTests: XCTestCase {
 
     handle.delegate?.browser(handle, requestsActivation: .pictureInPictureReturn)
     XCTAssertTrue(library.currentWorkspace === other, "back to tab goes to its window")
+  }
+
+  // A click on a site's notification: the one page of that site that then asks to come forward (from the notification's
+  // click handler or the site's worker) comes forward with its window and Dew, once, as in Chrome. Any other request to
+  // come forward only switches to the page.
+  func testAPageComingForwardAfterItsSitesNotificationClickBringsItsWindowForwardOnce() throws {
+    var now: TimeInterval = 50
+    let clicks = SiteNotificationClicks(now: { now })
+    runtime.notificationClicks = clicks
+    _ = openTab("https://shown.test/")
+    let other = Workspace(title: "A")
+    library.addToWorkspaces(other)
+    let mail = actions.createTab(in: other, url: URL(string: "https://mail.example.com/inbox")!)!
+    let news = actions.createTab(in: other, url: URL(string: "https://news.example.com/")!)!
+    runtime.ensureBrowser(for: mail)
+    runtime.ensureBrowser(for: news)
+    func ask(_ tab: BrowserTab, _ reason: ActivationReason) {
+      let handle = mock(tab)
+      handle.delegate?.browser(handle, requestsActivation: reason)
+    }
+
+    ask(mail, .pageFocus)
+    XCTAssertTrue(other.primaryTab === mail, "the page shows, as before")
+    XCTAssertTrue(host.broughtForward.isEmpty, "no click: a page's own focus brings no window forward")
+
+    clicks.clicked(userInfo: ["notificationId": "n#https://mail.example.com/#1", "notificationOrigin": "https://mail.example.com/"])
+    ask(news, .pageFocus)
+    XCTAssertTrue(host.broughtForward.isEmpty, "another site's page")
+    now += 0.2
+    ask(mail, .pageFocus)
+    XCTAssertEqual(host.broughtForward.map(\.id), [mail.id], "the clicked site's page")
+    ask(mail, .pageFocus)
+    XCTAssertEqual(host.broughtForward.count, 1, "once")
+
+    clicks.clicked(userInfo: ["notificationId": "p#https://mail.example.com/#2", "notificationOrigin": "https://mail.example.com/"])
+    now += SiteNotificationClicks.lifetime + 1
+    ask(mail, .pageFocus)
+    XCTAssertEqual(host.broughtForward.count, 1, "a worker's focus after the click stopped counting")
+
+    // A WebKit page's (its notification's click, its worker's `client.focus()`) comes labeled.
+    ask(news, .notificationClick)
+    XCTAssertEqual(host.broughtForward.map(\.id), [mail.id, news.id])
+
+    // A page Chrome opens for the click, nothing in Dew asking (a worker's `clients.openWindow()`, of any site): it comes
+    // forward once. One a page opened, or one opened with no click counting, only shows.
+    _ = engine.simulateUnparentedBrowser(url: URL(string: "https://elsewhere.example/")!, disposition: .newForegroundTab)
+    XCTAssertEqual(host.broughtForward.count, 2, "no click counting")
+    clicks.clicked(userInfo: ["notificationId": "p#https://mail.example.com/#3", "notificationOrigin": "https://mail.example.com/"])
+    _ = engine.simulateUnparentedBrowser(url: URL(string: "https://mail.example.com/a")!, disposition: .newForegroundTab,
+                                         opener: mock(news))
+    XCTAssertEqual(host.broughtForward.count, 2, "a page's own pop-up")
+    _ = engine.simulateUnparentedBrowser(url: URL(string: "https://app.example.net/thread")!, disposition: .newForegroundTab)
+    XCTAssertEqual(host.broughtForward.last?.url?.host(), "app.example.net", "the page the worker opened")
+    _ = engine.simulateUnparentedBrowser(url: URL(string: "https://app.example.net/again")!, disposition: .newForegroundTab)
+    XCTAssertEqual(host.broughtForward.count, 3, "once")
   }
 }

@@ -848,10 +848,13 @@ extension BrowserWindows: TabRuntimeHost {
     // On another desktop: the person is taken there (`DesktopFollow`); the click on the float has made Dew active, so
     // ordering it front alone left it key there, unseen.
     if window.isVisible, !window.isOnActiveSpace, !window.styleMask.contains(.fullScreen), !TestLaunch.keepsOwnDesktop {
-      DesktopFollow.go(to: window, engine: owner.engine)
+      // Not again when its own bring-forward already went there (`DesktopFollow.follows`, as the switch to the page can).
+      if !DesktopFollow.isGoing(to: window) { DesktopFollow.go(to: window, engine: owner.engine) }
     } else {
       window.makeKeyAndOrderFront(nil)
-      if !NSApp.isActive { AppActivation.activate() }
+      // Past another app in front, as `DesktopFollow` does: after a notification's click Dew isn't active (macOS leaves
+      // the click to the site), and a plain `activate()` waits for the app in front to yield, which it never does.
+      if !NSApp.isActive { AppActivation.activate(ignoringOtherApps: true) }
     }
     services.autoPictureInPicture?.cameBackByBackToTab(in: window)
   }

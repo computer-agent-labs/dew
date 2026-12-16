@@ -44,7 +44,8 @@ public protocol TabRuntimeHost: AnyObject {
   func refreshWindow(showing tab: BrowserTab)
   /// The engine asked to bring `tab` forward while it has a floating video or Document Picture-in-Picture window
   /// (`ActivationReason.pictureInPictureReturn`: its back to tab, and also the page's `window.focus()` or an extension's
-  /// `tabs.update` meanwhile): the window showing it comes forward, out of the Dock if it was minimized, and Dew with it
+  /// `tabs.update` meanwhile), or just after a click on its site's notification (`SiteNotificationClicks`): the window
+  /// showing it comes forward, out of the Dock if it was minimized, and Dew with it, on its desktop
   /// (`TabRuntime.activationRequested`).
   func bringPageForward(_ tab: BrowserTab)
   /// The page in the mini-window in focus, if any (the key one; behind another app, the one that was key last): an
@@ -241,6 +242,9 @@ public final class TabRuntime {
   public static let mediaDismissalPause: TimeInterval = 3
   /// The time media sessions are stamped with (tests move it).
   var mediaNow: () -> Date = { Date() }
+  /// Clicks on sites' notifications: the one page each lets come forward takes the person to its window's desktop
+  /// (`activationRequested`).
+  var notificationClicks = SiteNotificationClicks.shared
 
   private var browsers: [UUID: any BrowserHandle] = [:]
   private var tabIDByBrowser: [BrowserID: UUID] = [:]
@@ -4854,10 +4858,17 @@ public final class TabRuntime {
       host?.bringMiniWindowForward(of: tab)
       return
     }
+    // Just after a click on its site's notification (`SiteNotificationClicks`, once): the page the site chose to show,
+    // from the notification's click handler or the site's service worker (`client.focus()`), or any page an extension
+    // shows after a click on its own. A page Chrome opens for the click comes through `unparented`. A WebKit page's
+    // comes labeled.
+    let notificationClick = reason == .notificationClick
+      || (reason == .pageFocus && !browser.profile.isIncognito && notificationClicks.claim(pageURL: browser.state.url ?? tab.url))
     // Back to tab (or any request to bring the page forward while it floats: the engine labels them alike): the page's
     // window comes forward too. Chromium leaves Dew's activation to Dew, and the click on the float brings forward only a
-    // window on screen on this desktop as the float goes: a minimized one stayed in the Dock.
-    guard reason == .pictureInPictureReturn else { return pageAskedToBeShown(tab) }
+    // window on screen on this desktop as the float goes: a minimized one stayed in the Dock. After a notification's
+    // click, the site's choice: the click alone left Dew where it was, as Chrome does.
+    guard reason == .pictureInPictureReturn || notificationClick else { return pageAskedToBeShown(tab) }
     actions.goToTab(tab, userInitiated: false)
     host?.flushDisplayedTabsImmediately()
     host?.bringPageForward(tab)
@@ -5115,6 +5126,11 @@ public final class TabRuntime {
       adopt(browser, for: tab)
       if foreground, !here { actions.goToTab(tab, userInitiated: false) }
       if foreground { host?.flushDisplayedTabsImmediately() }
+      // Just after a click on a notification: the page its site opened for it (`SiteNotificationClicks.claimOpenedPage`)
+      // comes forward with its window and Dew, as Chrome shows the window it opens it in.
+      if foreground, asker == nil, !browser.profile.isIncognito, notificationClicks.claimOpenedPage() {
+        host?.bringPageForward(tab)
+      }
     }
   }
 

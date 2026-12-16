@@ -121,15 +121,17 @@ extension SelfTestRunner {
     center.removeDeliveredNotifications(withIdentifiers: [own])
 
     // `SELFTEST_NOTIFICATION_REAL_CLICK=1` (a foreground run, Notification Center running): a real click on a site's
-    // banner brings Dew forward, whether or not the page's click handler calls window.focus(). Finder comes forward
+    // banner reaches the page and leaves Dew where it is, as in Chrome: macOS doesn't bring Dew forward for it
+    // (`shouldBackgroundDefaultAction`), and Dew doesn't either. A click handler that calls window.focus() asks for its
+    // tab; what the app then does with its window (forward, to its desktop) is the desktop E2E's. Finder comes forward
     // first and Dew must be in the background before the banner is posted; the run then clicks the banner itself
     // (`clickNotificationBanner`: found in Notification Center's accessibility tree, then a mouse click posted at its
     // center, AXPress if that can't be posted; needs Accessibility and PostEvent for this Dew, which the test Macs grant
-    // the dev id), and macOS hands the click to Dew. No banner found is ENV; a click that doesn't bring Dew forward or
-    // doesn't reach the page fails.
+    // the dev id), and macOS hands the click to Dew. No banner found is ENV; a click that brings Dew forward by itself,
+    // doesn't reach the page, or whose page's focus doesn't ask for its tab fails.
     if ProcessInfo.processInfo.environment["SELFTEST_NOTIFICATION_REAL_CLICK"] == "1" {
       for focus in [false, true] {
-        let checkName = "notifications-real-click-activates-dew-\(focus ? "with" : "without")-focus"
+        let checkName = "notifications-real-click-reaches-page-\(focus ? "with" : "without")-focus"
         NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
         let inBackground = await waitUntil(5) { !NSApp.isActive }
         guard inBackground else {
@@ -141,6 +143,7 @@ extension SelfTestRunner {
           continue
         }
         let name = "Dew self-test click \(focus ? "focus" : "nofocus") \(UUID().uuidString.prefix(4))"
+        let activationsBefore = harness.activationRequests.count
         _ = await eval(page.handle, "notify('\(name)', false, \(focus))")
         var how: String?, activeBefore = true
         for _ in 0..<40 where how == nil {
@@ -157,11 +160,14 @@ extension SelfTestRunner {
         let clicked = await waitUntilAsync(8) {
           (await self.eval(page.handle, "note('\(name)')") ?? "").split(separator: ",").dropFirst().first == "1"
         }
-        let active = await waitUntil(3) { NSApp.isActive }
+        let asked = await waitUntil(focus ? 3 : 1) { [self] in
+          harness.activationRequests.dropFirst(activationsBefore).contains { $0.0 == page.handle.id && $0.1 == .pageFocus }
+        }
+        let active = NSApp.isActive
         let stays = await Self.delivered(titled: name) != nil
-        check(checkName, !activeBefore && clicked && active,
+        check(checkName, !activeBefore && clicked && !active && asked == focus,
               "banner clicked by=\(how) Dew active before=\(activeBefore) page clicked=\(clicked) Dew active after=\(active) "
-                + "banner still in Notification Center=\(stays)")
+                + "its tab asked to come forward=\(asked) banner still in Notification Center=\(stays)")
         _ = await eval(page.handle, "closeNote('\(name)')")
       }
     }
@@ -180,11 +186,12 @@ extension SelfTestRunner {
 
   /// The response macOS makes for a click on the notification's body (`+[UNNotificationResponse
   /// responseWithNotification:actionIdentifier:]`, not public: test only).
-  static func clickResponse(for notification: UNNotification) -> UNNotificationResponse? {
+  static func clickResponse(for notification: UNNotification,
+                            action: String = UNNotificationDefaultActionIdentifier) -> UNNotificationResponse? {
     let make = NSSelectorFromString("responseWithNotification:actionIdentifier:")
     guard (UNNotificationResponse.self as AnyObject).responds(to: make) else { return nil }
     return (UNNotificationResponse.self as AnyObject)
-      .perform(make, with: notification, with: UNNotificationDefaultActionIdentifier)?
+      .perform(make, with: notification, with: action)?
       .takeUnretainedValue() as? UNNotificationResponse
   }
 

@@ -76,6 +76,9 @@ import os
     return try body()
   }
 
+  /// A request for `window` is under way (its own bring-forward already came here, `follows`).
+  static func isGoing(to window: NSWindow) -> Bool { target === window }
+
   /// `window`'s `makeKeyAndOrderFront` from another desktop is the person's (`MainWindow`): it comes here (`go`).
   static func follows(_ window: NSWindow) -> Bool {
     ordering == 0 && heldBack == 0 && target !== window && NSApp.isActive && !AppActivation.suppressed

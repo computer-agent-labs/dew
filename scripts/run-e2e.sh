@@ -202,6 +202,10 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
     extension-pages-relaunch)   # ExtensionPagesRelaunchE2ESuites, with Tips on
       PHASES=("extension-pages-held:1" "extension-pages-back:0")
       PHASE_EXTRA=(extension-pages-held "--hints" extension-pages-back "--hints") ;;
+    # Sites' notifications through macOS, as for its users (test launches keep them in Chromium's own pop-ups):
+    # UIDesktopNotificationTests.
+    "ui/desktop: a click on a site's notification"*)
+      PHASES=("$spec:1"); PHASE_EXTRA=("$spec" "--system-notifications") ;;
     *) PHASES=("$spec:1") ;;
   esac
 }

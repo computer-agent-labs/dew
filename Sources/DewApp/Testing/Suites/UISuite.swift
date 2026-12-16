@@ -2155,6 +2155,7 @@ final class UISuites: E2ESuiteProvider {
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)
       addDesktopFollowTests(s)
+      addDesktopNotificationTests(s)
 
       // MARK: A click on a modal's card keeps it; only a click beside it is a click out (UIModalClickInsideTests.swift)
       addModalClickInsideTests(s)
