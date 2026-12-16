@@ -2200,7 +2200,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         }
       }
 
-      s.test("rules WebKit refused aren't tried again: a regex WebKit can't take found before any call, a second apply of the same rules is one WebKit call, a refused rule that changed is asked about again, and after the copy loads again (as at a relaunch) the refusals are still known",
+      s.test("rules WebKit refused aren't tried again: a regex WebKit can't take found before any call, a second apply of the same rules is one WebKit call, a refused rule that changed is asked about again, and after the copy loads again (as at a relaunch) the refusals are still known; a change sends only the rules that changed, a refused one among them leaves WebKit holding the rest, and an apply cut short is followed by a full replace",
              timeout: 240, requires: [.fixtures]) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
         let fm = FileManager.default
@@ -2241,13 +2241,14 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         }
         ctx.onCleanup { if let context { try? controller.unload(context) } }
         /// The relay's report for dynamic rules `rules`.
-        @MainActor func relay(_ rules: [[String: Any]], _ label: String) async throws -> [String: Any] {
+        @MainActor func relay(_ rules: [[String: Any]], _ label: String, session: [[String: Any]] = [], extra: [String: Any] = [:]) async throws -> [String: Any] {
           let before = catcher.messages.count
-          catcher.port?.sendMessage(["enabledRulesets": ["main"], "dynamicRules": rules, "sessionRules": [], "contentScripts": []]) { _ in }
+          let state: [String: Any] = ["enabledRulesets": ["main"], "dynamicRules": rules, "sessionRules": session, "contentScripts": []]
+          catcher.port?.sendMessage(state.merging(extra) { $1 }) { _ in }
           @MainActor func answer() -> [String: Any]? { catcher.messages.dropFirst(before).last { $0["progress"] == nil } }
           try await ctx.waitUntil("the relay answers (\(label))", timeout: 60) { answer() != nil }
           let report = answer()?["report"] as? [String: Any] ?? [:]
-          ctx.log("REFUSED-MEMORY|\(label)|calls \(report["ruleCalls"] ?? "-")|refused calls \(report["refusedCalls"] ?? "-")|regexes left out \(report["regexUnsupported"] ?? "-")|known refused \(report["knownRefused"] ?? 0)|refused \(report["refused"] ?? "-")|refusals \(report["refusals"] ?? [])|memory \(report["refusedMemory"] ?? "-")")
+          ctx.log("REFUSED-MEMORY|\(label)|calls \(report["ruleCalls"] ?? "-")|refused calls \(report["refusedCalls"] ?? "-")|regexes left out \(report["regexUnsupported"] ?? "-")|known refused \(report["knownRefused"] ?? 0)|refused \(report["refused"] ?? "-")|refusals \(report["refusals"] ?? [])|memory \(report["refusedMemory"] ?? "-")|diff \(report["diff"] ?? "-")|full \(report["full"] ?? "-")|errors \(report["errors"] ?? "-")")
           return report
         }
         // Three rules WebKit refuses (a regex lookahead, which its rule lists don't support) among two it takes.
@@ -2276,7 +2277,8 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         // A refused rule that changed is asked about again (still unsupported here: found up front, no call more).
         let changed = try await relay([ok(1, "dew-refused=c")] + [bad(11, "^https?://g(?=h)")] + refused.dropFirst() + [ok(2, "dew-refused=b")], "a refused rule changed")
         ctx.expectEqual((changed["regexUnsupported"] as? NSNumber)?.intValue ?? -1, 1, "the changed rule asked about again")
-        ctx.expectEqual((changed["ruleCalls"] as? NSNumber)?.intValue ?? -1, 1, "still one WebKit call")
+        // Nothing WebKit takes changed (the changed rule is still refused, up front): no call at all.
+        ctx.expectEqual((changed["ruleCalls"] as? NSNumber)?.intValue ?? -1, 0, "no WebKit call: nothing it holds changed")
         ctx.expectEqual((changed["knownRefused"] as? NSNumber)?.intValue ?? -1, 2, "the other two still left out")
         // Loaded again (a relaunch): still known. WebKit writes an extension's storage to disk a few seconds after the
         // call (a copy loaded again 0.2 or 3 s after it read the save before; 4.7 s after, this one).
@@ -2302,6 +2304,53 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         ctx.expectEqual((remembered["refusedCalls"] as? NSNumber)?.intValue ?? -1, 0, "applied again: no call refused (all remembered)")
         ctx.expectEqual((remembered["ruleCalls"] as? NSNumber)?.intValue ?? -1, 1, "applied again: one call")
         ctx.expectEqual((remembered["knownRefused"] as? NSNumber)?.intValue ?? -1, 3 + walkedCalls, "applied again: the walk's refusals left out up front")
+
+        // A change sends only what changed (the relay's record of what WebKit holds): rule 1 changed, rule 2 left alone.
+        let diff = { (report: [String: Any], kind: String) -> String in
+          let d = (report["diff"] as? [String: Any])?[kind] as? [String: Any] ?? [:]
+          return ["add", "remove", "untouched"].map { "\($0) \((d[$0] as? NSNumber)?.intValue ?? -1)" }.joined(separator: ", ")
+        }
+        let full = { (report: [String: Any], kind: String) in (report["full"] as? [String: Any])?[kind] as? String ?? "-" }
+        let heldIDs = { (report: [String: Any]) in ((report["dynamicIds"] as? [NSNumber]) ?? []).map(\.intValue).sorted() }
+        let one = try await relay([ok(1, "dew-refused=g")] + rest + invalid, "one rule changed")
+        ctx.expectEqual(diff(one, "dynamic"), "add 1, remove 1, untouched 1", "one rule changed: it alone removed and added, the other left alone")
+        ctx.expectEqual(full(one, "dynamic"), "-", "not a full replace")
+        ctx.expectEqual((one["ruleCalls"] as? NSNumber)?.intValue ?? -1, 1, "one WebKit call")
+        ctx.expectEqual(heldIDs(one), [1, 2], "WebKit holds rules 1 and 2")
+        // A refused rule among the changes: the rest go in, WebKit holds the untouched and accepted ones, and the same
+        // state again makes no call (the refusal remembered, nothing else changed).
+        let refusedAdd: [String: Any] = ["id": 32, "priority": 1, "action": ["type": "block"], "condition": ["urlFilter": "dew-refused=i", "resourceTypes": ["dew-no-such-type"]]]
+        let withNew = [ok(1, "dew-refused=g")] + rest + invalid + [ok(31, "dew-refused=h"), refusedAdd]
+        let added = try await relay(withNew, "a refused rule among the changes")
+        ctx.expectEqual(diff(added, "dynamic"), "add 2, remove 0, untouched 2", "two rules added, the two held left alone")
+        ctx.expectEqual((added["refusedCalls"] as? NSNumber)?.intValue ?? -1, 1, "one call refused for the bad one")
+        ctx.expectEqual(full(added, "dynamic"), "-", "still not a full replace")
+        ctx.expectEqual(heldIDs(added), [1, 2, 31], "WebKit holds the untouched rules and the good new one")
+        let same = try await relay(withNew, "the same state again")
+        ctx.expectEqual((same["ruleCalls"] as? NSNumber)?.intValue ?? -1, 0, "the same state again: no WebKit call")
+        ctx.expectEqual(heldIDs(same), [1, 2, 31], "and WebKit holds the same")
+        // An apply cut short (its call turned away as busy, no tries left): its record dropped, so the next apply is a
+        // full replace, and WebKit ends as wanted.
+        let cut = try await relay([ok(1, "dew-refused=j")] + rest + invalid + [ok(31, "dew-refused=h")], "cut short", extra: ["failCalls": 1, "busyWaits": [Int]()])
+        ctx.expect(((cut["errors"] as? [String: Any])?["dynamic"]) != nil, "the cut-short apply failed (else this checked nothing)", "\(cut["errors"] ?? "-")")
+        let afterCut = try await relay([ok(1, "dew-refused=k")] + rest + invalid + [ok(31, "dew-refused=h")], "after one cut short")
+        ctx.expectEqual(full(afterCut, "dynamic"), "no record", "after an apply cut short, a full replace")
+        ctx.expectEqual(heldIDs(afterCut), [1, 2, 31], "WebKit holds what was sent (the refused rule left out)")
+        let next = try await relay([ok(1, "dew-refused=l")] + rest + invalid + [ok(31, "dew-refused=h")], "after the full replace")
+        ctx.expectEqual(diff(next, "dynamic"), "add 1, remove 1, untouched 2", "and the next change is a diff again")
+        // Session rules after the copy loads again (as at a relaunch): whatever WebKit kept of them, it ends holding what
+        // was sent; a record its ids no longer match is a full replace.
+        let session: [[String: Any]] = [["id": 41, "priority": 1, "action": ["type": "block"], "condition": ["urlFilter": "dew-refused=s", "resourceTypes": ["xmlhttprequest"]]]]
+        let rulesNow = [ok(1, "dew-refused=l")] + rest + invalid + [ok(31, "dew-refused=h")]
+        _ = try await relay(rulesNow, "a session rule", session: session)
+        await ctx.sleep(8)
+        try await load()
+        let reloaded = try await relay(rulesNow, "after loading again, the session rule sent again", session: session)
+        let heldSession = (((reloaded["held"] as? [String: Any])?["session"] as? [String: Any])?["count"] as? NSNumber)?.intValue ?? -1
+        ctx.log("REFUSED-MEMORY|after loading again: session \(full(reloaded, "session") == "-" ? "a diff (\(diff(reloaded, "session")))" : "a full replace (\(full(reloaded, "session")))"), dynamic \(full(reloaded, "dynamic") == "-" ? "a diff (\(diff(reloaded, "dynamic")))" : full(reloaded, "dynamic"))")
+        ctx.expectEqual(heldSession, 1, "after loading again, WebKit holds the session rule")
+        ctx.expectEqual(heldIDs(reloaded), [1, 2, 31], "and the dynamic ones it kept")
+        ctx.expectEqual(diff(reloaded, "dynamic"), "add 0, remove 0, untouched 3", "the dynamic rules WebKit kept: nothing sent")
       }
 
       s.test("rules with tab conditions through the relay: one for requests outside any tab and one for named tabs left out (the page stays blocked), one for every tab but another kept, and a note when the excluded tab is a WebKit page's",

@@ -331,6 +331,44 @@ enum WebKitExtensionShim {
       knownState.saved = String(known.size);
     } catch (e) { knownState.saved = 'failed: ' + String((e && e.message) || e).slice(0, 120); }
   };
+  // What WebKit holds of each kind as the relay last left it (rule id → a hash of the rule's content), trusted only while
+  // WebKit's own ids are exactly these: an apply then sends only the rules that changed. Each call still has WebKit
+  // compile all of the extension's rules again, but a few rules go through its checks and conversion in a fraction of the
+  // time thousands take (a pause of DuckDuckGo's resent its 2,900 dynamic rules to change one: 6 to 14 s, against 2 to
+  // 3 s for a one-rule call). Kept in the copy's storage with the refusal memory (WebKit keeps dynamic rules across a
+  // relaunch), saved once per apply, and dropped for a kind whose apply didn't finish (the next one replaces it all).
+  const heldKey = '__dewRelayHeldRules';
+  const heldRules = { dynamic: null, session: null };
+  let heldChanged = false;
+  const heldReady = knownStore
+    ? knownStore.get(heldKey).then((r) => {
+      const saved = r && r[heldKey];
+      if (!saved || saved.webkit !== webkit) return;
+      for (const kind of ['dynamic', 'session']) if (Array.isArray(saved[kind])) heldRules[kind] = new Map(saved[kind]);
+    }, () => {})
+    : Promise.resolve();
+  let heldSaving = Promise.resolve();
+  // Not waited for: the apply's answer doesn't wait on a write (each waits on the one before, so they land in order).
+  const saveHeld = () => {
+    if (!heldChanged || !knownStore) return;
+    heldChanged = false;
+    const value = { webkit };
+    for (const kind of ['dynamic', 'session']) value[kind] = heldRules[kind] ? [...heldRules[kind]] : null;
+    heldSaving = heldSaving.then(() => knownStore.set({ [heldKey]: value })).catch(() => {});
+  };
+  // A 53-bit hash of a rule's content (cyrb53): the record stays small (some 25 bytes a rule) for a blocker's thousands.
+  const ruleHash = (rule) => {
+    const text = ruleKey(rule);
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+  };
   // Dew's own session rule ids (`reload` below), apart from the extension's.
   const reloadRuleIds = [2147483646, 2147483645];
   // `rules` in place of `remove` (rule ids): when a call refuses them, halves until each refused rule is alone.
@@ -342,7 +380,10 @@ enum WebKitExtensionShim {
   // most it can, highest priority first. Never halved: halving can only find the cap by thousands of compiles.
   const capped = (e) => /Maximum number of dynamic and session rules exceeded/.test(String((e && e.message) || e));
   let capLeftOut = 0;
+  // This kind's rules refused or left out for the cap, this apply (by id): WebKit mustn't hold any of them afterwards.
+  let leftOutIds = new Set();
   const refuse = (rule, reason) => {
+    leftOutIds.add(rule.id);
     if (refusedIds.length < 10) refusedIds.push(rule.id);
     if (refusals.length < 50) refusals.push({ id: rule.id, reason: String(reason || '').slice(0, 200) });
     // Every refusal counted by its reason (ids and numbers taken out).
@@ -381,9 +422,12 @@ enum WebKitExtensionShim {
       }
     }
   }
-  async function put(update, rules, remove) {
+  // `whole` (a diff's): the full list and every id WebKit held, for a diff refused for the cap (`fitUnderCap` assumes it
+  // has every rule; a diff's untouched ones would be counted twice), its `fellBack` then set.
+  async function put(update, rules, remove, whole) {
     let kept = rules.slice();
     let refused = 0;
+    const gone = new Set();
     for (let tries = 0; tries <= rules.length; tries++) {
       try {
         calls++;
@@ -392,6 +436,10 @@ enum WebKitExtensionShim {
         return refused;
       } catch (e) {
         if (busy(e)) throw e;
+        if (capped(e) && whole) {
+          whole.fellBack = 'cap';
+          return refused + await fitUnderCap(update, whole.rules.filter((r) => !gone.has(r)), whole.remove);
+        }
         if (capped(e)) return refused + await fitUnderCap(update, kept, remove);
         const text = String((e && e.message) || e);
         const named = /rule at index (\d+): Rule with id (-?\d+) is invalid\.?\s*(.*)$/.exec(text);
@@ -401,6 +449,7 @@ enum WebKitExtensionShim {
         }
         refuse(kept[index], named[3]);
         remember(kept[index], named[3]);
+        gone.add(kept[index]);
         kept.splice(index, 1);
         refused++;
         refusedCalls++;
@@ -459,6 +508,7 @@ enum WebKitExtensionShim {
     }
     const left = order.length - lo;
     capLeftOut += left;
+    for (const r of order.slice(lo)) leftOutIds.add(r.id);
     return invalid + left;
   }
   // `rules` in place of `remove`: when a call refuses them, halves until each refused rule is alone.
@@ -471,7 +521,7 @@ enum WebKitExtensionShim {
     } catch (e) {
       if (busy(e)) throw e;
       // Over the cap: halving finds no bad rule there (`fitUnderCap` keeps what fits); these are left out.
-      if (capped(e)) { capLeftOut += rules.length; return rules.length; }
+      if (capped(e)) { capLeftOut += rules.length; for (const r of rules) leftOutIds.add(r.id); return rules.length; }
       if (remove.length) await call(update, { removeRuleIds: remove, addRules: [] }).catch(() => {});
       if (rules.length <= 1) {
         if (rules.length) {
@@ -574,9 +624,15 @@ enum WebKitExtensionShim {
         const update = kind === 'dynamic' ? dnr.updateDynamicRules : dnr.updateSessionRules;
         if (!get || !update) continue;
         await step(kind, async () => {
+          leftOutIds = new Set();
           const rules = state[kind + 'Rules'] || [];
           const current = (await get.call(dnr)).filter((r) => !reloadRuleIds.includes(r.id));
-          if (!rules.length && !current.length) { if (kind === 'dynamic') report.dynamicIds = []; return; }
+          if (!rules.length && !current.length) {
+            await heldReady;
+            if (!heldRules[kind] || heldRules[kind].size) { heldRules[kind] = new Map(); heldChanged = true; }
+            if (kind === 'dynamic') report.dynamicIds = [];
+            return;
+          }
           // What WebKit already has (a relaunch: WebKit keeps the dynamic rules) isn't applied again: Dew says when these
           // rules are the ones last applied, with the ids WebKit had then. Each call is a compile, and the first after a
           // load can leave a page unblocked while it runs.
@@ -681,10 +737,54 @@ enum WebKitExtensionShim {
             });
             if (kept.length < before) { report.regexUnsupported = (report.regexUnsupported || 0) + before - kept.length; await saveKnown(); }
           }
-          report.refused[kind] = (rules.length - kept.length) + await put((o) => update.call(dnr, o), kept, ids);
+          // Only the rules that changed since the relay last left WebKit, when its record of that holds (WebKit's ids
+          // exactly the record's); else, and over WebKit's cap, all of them replaced (`report.full` says why).
+          await heldReady;
+          const send = (o) => update.call(dnr, o);
+          const hashes = new Map(kept.map((r) => [r.id, ruleHash(r)]));
+          const record = heldRules[kind];
+          // Dropped until this apply ends: one cut short (busy past the tries, the relay restarted) leaves WebKit unknown.
+          heldRules[kind] = null;
+          heldChanged = true;
+          const sameIds = !!record && ids.length === record.size && ids.every((id) => record.has(id));
+          let full = !record ? 'no record' : !sameIds ? 'ids differ' : '';
+          let refusedNow = 0;
+          if (!full) {
+            const remove = ids.filter((id) => hashes.get(id) !== record.get(id));
+            const add = kept.filter((r) => record.get(r.id) !== hashes.get(r.id));
+            report.diff = report.diff || {};
+            report.diff[kind] = { add: add.length, remove: remove.length, untouched: kept.length - add.length };
+            const whole = { rules: kept, remove: ids };
+            if (add.length || remove.length) refusedNow = await put(send, add, remove, whole);
+            if (whole.fellBack) full = whole.fellBack;
+          } else {
+            refusedNow = await put(send, kept, ids);
+          }
           await saveKnown();
-          held(kind, kept, await get.call(dnr));
-          if (kind === 'dynamic') report.dynamicIds = (await get.call(dnr)).map((r) => r.id);
+          let now = await get.call(dnr);
+          // What WebKit holds against what was wanted: a rule it holds that wasn't sent, a rule left alone that's gone,
+          // or one refused or left out this apply that it still holds (its old version, a removal that didn't go): the
+          // diff was wrong, and the rules are replaced once more, whole.
+          const wrong = (list) => {
+            const have = new Set(list.map((r) => r.id));
+            return list.some((r) => !reloadRuleIds.includes(r.id) && (!hashes.has(r.id) || leftOutIds.has(r.id)))
+              || (!!record && kept.some((r) => record.get(r.id) === hashes.get(r.id) && !leftOutIds.has(r.id) && !have.has(r.id)));
+          };
+          if (!full && wrong(now)) {
+            full = 'held mismatch';
+            refusedNow = await put(send, kept.filter((r) => !known.has(ruleKey(r))), now.map((r) => r.id).filter((id) => !reloadRuleIds.includes(id)));
+            await saveKnown();
+            now = await get.call(dnr);
+          }
+          if (full) { report.full = report.full || {}; report.full[kind] = full; }
+          report.refused[kind] = (rules.length - kept.length) + refusedNow;
+          held(kind, kept, now);
+          // The record: what WebKit now holds of what was sent. Anything else there (a rule not sent, or one refused that
+          // it still holds) and there's none: the next apply replaces them all.
+          const nowIds = now.map((r) => r.id).filter((id) => !reloadRuleIds.includes(id));
+          heldRules[kind] = nowIds.every((id) => hashes.has(id) && !leftOutIds.has(id))
+            ? new Map(nowIds.map((id) => [id, hashes.get(id)])) : null;
+          if (kind === 'dynamic') report.dynamicIds = now.map((r) => r.id);
         });
       }
       // A ruleset whose file Dew rewrote, turned on by a call (already on): WebKit reads the files again as it does, and
@@ -740,6 +840,8 @@ enum WebKitExtensionShim {
       });
     }
     report.ms.all = Date.now() - started;
+    // The record of what WebKit holds, written once per apply (after its checks), the answer not waiting on it.
+    saveHeld();
     report.ruleCalls = calls;
     report.refusedCalls = refusedCalls;
     if (capLeftOut) {
