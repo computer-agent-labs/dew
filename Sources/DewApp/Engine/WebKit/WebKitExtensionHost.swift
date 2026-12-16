@@ -281,7 +281,14 @@ final class WebKitExtensionHost: NSObject {
         // pages getting copies, and its file looked at every 2 s, for 15 minutes.
         let compilesAtLoad = Self.declaresRulesets(webExtension.manifest)
         let compiledBefore = compilesAtLoad ? await compiledListDate(source.id) : nil
-        if compilesAtLoad { loadCompiling.insert(source.id) }
+        // A load whose rules hash as the list WebKit has (`WebKitListReuse`) uses it and compiles nothing: not counted as
+        // compiling (new pages would get copies for 15 minutes, and its file be looked at every 2 s), though its file is
+        // still watched below in case WebKit compiles after all.
+        let reuses = compilesAtLoad && WebKitListReuse.expectsReuse(
+          recorded: WebKitListReuse.read(in: folder), current: Self.listInputs(of: folder, sessionRules: nil),
+          listExists: compiledBefore != nil)
+        if compilesAtLoad, !reuses { loadCompiling.insert(source.id) }
+        if reuses { noteCopy(Self.stamp() + "\(source.id) load uses its compiled list") }
         if compilesAtLoad, compiledBefore == nil {
           firstInstalls.insert(source.id)
           let id = source.id
@@ -464,6 +471,7 @@ final class WebKitExtensionHost: NSObject {
     // And Dew's record of the rules last applied: it's of the broken store (what it held after its refusal), and kept,
     // the new store's first apply took the same rules as applied already (none held either way) and left them out.
     try? FileManager.default.removeItem(at: entry.clone.appending(path: Self.relayAppliedFileName))
+    WebKitListReuse.clear(in: entry.clone)
     // Noted now, before anything can load it again (the engine's own sync can, before a task here runs): one file stat.
     if let file = storageFolder?.appendingPathComponent(id, isDirectory: true).appendingPathComponent(WebKitRuleListCopies.fileName),
        let date = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date {
@@ -607,6 +615,8 @@ final class WebKitExtensionHost: NSObject {
           self.nextStateSeq += 1
           self.notePause(id, state)
           self.relaySentDynamic[id, default: []].append(hash)
+          // Until it applied, WebKit's rules are unknown: a load meanwhile (a relaunch mid-call) counts as compiling.
+          WebKitListReuse.clear(in: clone)
           self.keepRelayLoaded(id)
           self.noteRelay(Self.stamp() + "\(id) sent a state")
           port.sendMessage(state) { [weak self] error in
@@ -655,6 +665,13 @@ final class WebKitExtensionHost: NSObject {
   nonisolated static let webKitVersion: String = Bundle(for: WKWebView.self).object(forInfoDictionaryKey: "CFBundleVersion") as? String
     ?? ProcessInfo.processInfo.operatingSystemVersionString
 
+  /// The inputs of a load's rule list in `clone` (`WebKitListReuse`) besides WebKit's own store, with `sessionRules`.
+  static func listInputs(of clone: URL, sessionRules: Int?) -> WebKitListReuse.Inputs {
+    let read = { (name: String) in (try? String(contentsOf: clone.appending(path: name), encoding: .utf8)) ?? "" }
+    return WebKitListReuse.Inputs(webkit: webKitVersion, clone: read(WebKitExtensionClone.stampFileName),
+                                  disabled: read(WebKitExtensionClone.disabledRulesFileName), sessionRules: sessionRules)
+  }
+
   static func dynamicHash(_ state: [String: Any]) -> String {
     let rules = state["dynamicRules"] as? [Any] ?? []
     let data = (try? JSONSerialization.data(withJSONObject: rules, options: .sortedKeys)) ?? Data()
@@ -693,6 +710,11 @@ final class WebKitExtensionHost: NSObject {
     }
     if applied {
       relayFailures[id] = nil
+      // What the next load's list depends on, now that WebKit holds this state's rules (see `apply`).
+      if !brokenStore, (report["errors"] as? [String: Any] ?? [:]).isEmpty, relaySentDynamic[id]?.isEmpty != false,
+         let clone = loaded[id]?.clone {
+        WebKitListReuse.write(Self.listInputs(of: clone, sessionRules: WebKitListReuse.sessionRulesHeld(report: report)), in: clone)
+      }
       return
     }
     let failures = relayFailures[id, default: 0] + 1

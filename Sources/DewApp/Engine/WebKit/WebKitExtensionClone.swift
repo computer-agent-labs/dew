@@ -41,7 +41,7 @@ enum WebKitExtensionClone {
     let shim = SHA256.hash(data: Data((WebKitExtensionShim.source + WebKitExtensionShim.relaySource).utf8))
       .map { String(format: "%02x", $0) }.joined()
     let stamp = "\(folder.standardizedFileURL.path)|\(shim)"
-    let stampURL = target.appending(path: ".dew-clone")
+    let stampURL = target.appending(path: stampFileName)
     if (try? String(contentsOf: stampURL, encoding: .utf8)) == stamp, fm.fileExists(atPath: target.appending(path: "manifest.json").path) {
       return target
     }
@@ -135,6 +135,8 @@ enum WebKitExtensionClone {
 
   /// The clone's own record of the static rules it leaves out (`disabledRules`), by ruleset id.
   static let disabledRulesFileName = ".dew-disabled-rules"
+  /// What the clone was made from (its source folder and Dew's scripts).
+  static let stampFileName = ".dew-clone"
 
   /// Leaves out of `clone`'s static ruleset files the rules Chromium's copy turned off (`updateStaticRules`:
   /// `disabled`, rule ids by ruleset id), from Chromium's files in `original`. WebKit has no call to turn a static rule
