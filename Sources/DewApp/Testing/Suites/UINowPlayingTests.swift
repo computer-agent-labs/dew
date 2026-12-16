@@ -1113,10 +1113,44 @@ extension UISuites {
       ctx.expect(abs(float().minX - start.minX) > 40, "the drag moves the float", "\(float()) from \(start)")
       stillAway("a drag of the float")
       await playPause("partly covered, play")
+      // A float that is a non-activating panel (Chromium patch 0098) kept the keyboard for that click, with the other
+      // app in front: the pointer off it hands the keyboard back, the other app stays in front and the video floats on.
+      if NSClassFromString("NativeWidgetMacFramelessNSPanel") != nil {
+        await FloatMouse.move(to: NSPoint(x: float().minX - 40, y: float().midY))
+        await ctx.sleep(1.5)
+        ctx.expect(!(pips.windows().first?.isKeyWindow ?? true), "the pointer off the float: it hands the keyboard back")
+        ctx.expect(NSWorkspace.shared.frontmostApplication != NSRunningApplication.current,
+                   "the pointer off the float: the other app stays in front", NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")
+        stillAway("the pointer off the float")
+      }
       // A click in the browser window (its page's right side, clear of the other app's window): the person is back.
       await FloatMouse.click(at: NSPoint(x: p.w.frame.maxX - 60, y: p.w.frame.midY))
       try await ctx.waitUntil("a click in the browser window: Dew in front", timeout: 5) { NSApp.isActive }
       await closed("a click in the browser window is coming back: it closes")
+      // Back by a click, the keyboard is Dew's: a key lands in the page, ⌘L opens the address bar, ⌘F the find bar, and
+      // ⌘C copies the page's selection (through the responder chain, which a window made key without AppKit's key
+      // window leaves with nothing to act on).
+      _ = try? await ctx.js(p.browser, "(function () { let i = document.getElementById('kb'); if (!i) { i = document.createElement('input'); i.id = 'kb'; document.body.prepend(i); } i.value = ''; i.focus(); return 1; })()")
+      await ctx.sleep(0.4)
+      FloatMouse.key(7)
+      let typed = await ctx.poll(timeout: 2, interval: 0.1) { (try? await ctx.js(p.browser, "document.getElementById('kb').value")) == .string("x") }
+      ctx.expect(typed, "back by a click: a key lands in the page", "key window \(NSApp.keyWindow.map { NSStringFromClass(type(of: $0)) } ?? "none")")
+      ctx.expect(p.w.isKeyWindow && NSApp.keyWindow === p.w, "back by a click: the browser window has the keyboard",
+                 "key window \(NSApp.keyWindow.map { NSStringFromClass(type(of: $0)) } ?? "none"), browser key \(p.w.isKeyWindow)")
+      FloatMouse.key(37, .maskCommand)
+      let opened = await ctx.poll(timeout: 2, interval: 0.05) { p.app.commandSystem?.env.modals.modal != nil }
+      ctx.expect(opened, "back by a click: ⌘L opens the address bar")
+      if opened { FloatMouse.key(53); _ = await ctx.poll(timeout: 2, interval: 0.05) { p.app.commandSystem?.env.modals.modal == nil } }
+      FloatMouse.key(3, .maskCommand)
+      let finding = await ctx.poll(timeout: 2, interval: 0.05) { p.tab.liveState.isFinding }
+      ctx.expect(finding, "back by a click: ⌘F opens the page's find bar")
+      if finding { FloatMouse.key(53); _ = await ctx.poll(timeout: 2, interval: 0.05) { !p.tab.liveState.isFinding } }
+      NSPasteboard.general.clearContents()
+      _ = try? await ctx.js(p.browser, "(function () { const i = document.getElementById('kb'); i.value = 'copied-float'; i.focus(); i.select(); return 1; })()")
+      await ctx.sleep(0.3)
+      FloatMouse.key(8, .maskCommand)
+      let copied = await ctx.poll(timeout: 2, interval: 0.1) { NSPasteboard.general.string(forType: .string) == "copied-float" }
+      ctx.expect(copied, "back by a click: ⌘C copies the page's selection", "pasteboard \(NSPasteboard.general.string(forType: .string) ?? "nil")")
       try await done(cover)
 
       // Covered whole: a click on the float's video, then the covering window gone: the browser window showing again
@@ -1479,9 +1513,17 @@ extension UISuites {
           if otherDesktop {
             // The person goes to another desktop of the display (⌃→, one added in Mission Control when there's one only):
             // the page's window left out of sight on its own, the float with them.
+            ctx.log("\(what): the window on \(DesktopSpaces.desktops(of: p.w)), showing \(DesktopSpaces.active()); displays \(DesktopSpaces.layout())")
             let home = try ctx.unwrap(DesktopSpaces.desktops(of: p.w).first, "\(what): the window's desktop")
-            if DesktopSpaces.other(than: home) == nil { MissionControlDesktops.addDesktop() }
-            let away = try ctx.unwrap(DesktopSpaces.other(than: home), "\(what): a second desktop")
+            // Mission Control adds a desktop to the main display only: on another (the Mac hosts' foreground screen has
+            // one desktop), the case is left out.
+            if DesktopSpaces.other(than: home) == nil, p.w.screen == NSScreen.screens.first { MissionControlDesktops.addDesktop() }
+            guard let away = DesktopSpaces.other(than: home) else {
+              ctx.log("\(what): no second desktop on the window's display, case left out")
+              p.browser.exitPictureInPicture()
+              try await ctx.waitUntil("\(what): the float gone", timeout: 5) { !floatUp() }
+              return
+            }
             ctx.onCleanup {
               if DesktopSpaces.desktops(of: p.w) != [home] { DesktopSpaces.move(p.w, to: home) }
               if DesktopSpaces.active() != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.active(), ctx) }
@@ -1565,8 +1607,14 @@ extension UISuites {
         if let desktops {
           if let screen = NSScreen.screens.first { ctx.captureScreen(screen, "back-to-tab-other-desktop-after") }
           let now = DesktopSpaces.active(), on = DesktopSpaces.desktops(of: p.w)
-          ctx.expect(now == desktops.window && on == [desktops.window], "\(what): the person is taken to the window's desktop",
-                     "desktop \(now), the window's \(desktops.window), the person's \(desktops.person); the window on \(on)")
+          if DesktopFollow.macOSSwitches {
+            ctx.expect(now == desktops.window && on == [desktops.window], "\(what): the person is taken to the window's desktop",
+                       "desktop \(now), the window's \(desktops.window), the person's \(desktops.person); the window on \(on)")
+          } else {
+            ctx.expect(now == desktops.person && on == [desktops.person],
+                       "\(what): with macOS not switching desktops, the window comes to the person's",
+                       "desktop \(now), the window's \(desktops.window), the person's \(desktops.person); the window on \(on)")
+          }
           let kids = p.w.childWindows ?? []
           ctx.expect(!kids.isEmpty && kids.allSatisfy(\.isVisible), "\(what): the page's own window is attached to its window again, shown",
                      "\(kids.count) child windows, \(kids.filter(\.isVisible).count) shown")
@@ -1586,12 +1634,279 @@ extension UISuites {
         ctx.log("no Finder: its case is left out")
       }
       try await backToTabCase("floated by ⌘M, another app in front", minimized: true, finderInFront: false, automatic: true)
-      // Its window on another desktop, the person moved away from it: only where macOS goes to another desktop at all (not
-      // the Mac hosts), with Accessibility (Mission Control's button) and event posting (⌃→): a test Mac's VM.
-      if DesktopFollow.macOSSwitches, AXIsProcessTrusted(), CGPreflightPostEventAccess() {
+      // Its window on another desktop, the person moved away from it, with Accessibility (Mission Control's button) and
+      // event posting (⌃→). macOS goes to the window's desktop where "switch to a Space with open windows" is on (a test
+      // Mac's VM); where it's off (the Mac hosts) the window comes to the person's.
+      if AXIsProcessTrusted(), CGPreflightPostEventAccess() {
         try await backToTabCase("on another desktop, another app in front", minimized: false, finderInFront: false, otherDesktop: true)
+        // Where macOS switches, the other way too: as if it didn't (the window comes to the person's desktop).
+        if DesktopFollow.macOSSwitches {
+          DesktopFollow.switchesOffForTests = true
+          defer { DesktopFollow.switchesOffForTests = false }
+          try await backToTabCase("on another desktop, macOS not switching, another app in front", minimized: false, finderInFront: false,
+                                  otherDesktop: true)
+        }
       } else {
-        ctx.log("on another desktop: \"switch to a Space with open windows\" off, or no Accessibility or event posting here, case left out")
+        ctx.log("on another desktop: no Accessibility or event posting here, case left out")
+      }
+    }
+
+    // A video floating on its own opens behind the app the person went to: that app keeps the keyboard. Keys typed as
+    // the float opens go to its text field, none to Dew, and the float isn't key at any point.
+    s.test("auto picture in picture: a video that floats on its own with another app in front leaves that app the keyboard, keys typed as it opens reaching that app",
+           timeout: 90, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      let pips = AutoPictureInPictureScene(ctx, p.app)
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      try await p.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      let video = try await pips.videoOnScreen(p.browser, id: "a")
+      var dewKeys = 0
+      let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { e in MainActor.assumeIsolated { dewKeys += 1 }; return e }
+      ctx.onCleanup { if let monitor { NSEvent.removeMonitor(monitor) } }
+      let cover = try await CoverWindow(ctx, video.insetBy(dx: -20, dy: -40), typing: true)
+      ctx.onCleanup { cover.close() }
+      try await ctx.waitUntil("the covered video floats", timeout: 5) { p.tab.liveState.isInPictureInPicture && !pips.windows().isEmpty }
+      // From the float's first look, every 20 ms for 3 s: a line whenever the keyboard's state changes; a, b and c typed
+      // at 0.2, 1 and 2 s.
+      let opened = Date()
+      var keyAt: [Int] = []
+      var last = ""
+      var sent = 0
+      let keys: [(Double, CGKeyCode)] = [(0.2, 0), (1.0, 11), (2.0, 8)]
+      while Date().timeIntervalSince(opened) < 3.0 {
+        let ms = Int(Date().timeIntervalSince(opened) * 1000)
+        let floatKey = pips.windows().contains { $0.isKeyWindow }
+        if floatKey { keyAt.append(ms) }
+        let state = "float key \(floatKey), key window \(NSApp.keyWindow.map { NSStringFromClass(type(of: $0)) } ?? "none"), " +
+          "active \(NSApp.isActive), front \(NSWorkspace.shared.frontmostApplication?.processIdentifier == cover.pid ? "the other app" : NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")"
+        if state != last { ctx.log("+\(ms) ms: \(state)"); last = state }
+        if sent < keys.count, Date().timeIntervalSince(opened) >= keys[sent].0 { FloatMouse.key(keys[sent].1); ctx.log("+\(ms) ms: key \(sent + 1) sent"); sent += 1 }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+      }
+      await ctx.sleep(0.5)
+      let typed = cover.typed()
+      ctx.log("the other app's field holds \"\(typed)\"; key presses Dew saw: \(dewKeys)")
+      ctx.expect(keyAt.isEmpty, "the float doesn't take the keyboard as it opens", "key from +\(keyAt.first ?? -1) to +\(keyAt.last ?? -1) ms")
+      ctx.expect(typed == "abc" && dewKeys == 0, "keys typed as it opens reach the other app", "its field \"\(typed)\", Dew saw \(dewKeys)")
+      ctx.expect(NSWorkspace.shared.frontmostApplication?.processIdentifier == cover.pid, "the other app stays in front")
+    }
+
+    // The floating video is a non-activating panel (Chromium patch 0098), as the system's own is: used from another
+    // app, that app stays in front. A first click on play / pause acts (with its controls hidden before), a drag moves
+    // it, a corner drag sizes it, and once clicked the space bar and the arrows reach it.
+    s.test("now playing: the floating video clicked, dragged, sized and typed into from another app leaves that app in front, and a first click on play / pause acts",
+           timeout: 300, requires: web.union([.foreground])) { ctx in
+      guard NSClassFromString("NativeWidgetMacFramelessNSPanel") != nil else {
+        try ctx.skip("the engine's floating video isn't a non-activating panel (Chromium patch 0098)")
+      }
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      @MainActor func float() -> NSWindow? { NSApp.windows.first { $0.isVisible && $0.level == .floating && NSStringFromClass(type(of: $0)).contains("NativeWidgetMac") } }
+      @MainActor func paused() async -> Bool { (try? await ctx.js(p.browser, "document.getElementById('a').paused")) == .bool(true) }
+      @MainActor func seekTo() async -> Double { if case .number(let n)? = try? await ctx.js(p.browser, "window.__seekTo") { return n }; return -1 }
+      @MainActor func otherInFront(_ what: String) {
+        ctx.expect(NSWorkspace.shared.frontmostApplication != NSRunningApplication.current, "\(what): the other app stays in front",
+                   NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")
+      }
+      @MainActor func press(_ at: NSPoint) async {
+        await FloatMouse.move(to: at); await ctx.sleep(0.5)
+        FloatMouse.post(.leftMouseDown, at); try? await Task.sleep(nanoseconds: 80_000_000); FloatMouse.post(.leftMouseUp, at)
+        await ctx.sleep(1.0)
+      }
+      try await p.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      try await p.leave()
+      _ = try await p.waitForCard()
+      try await p.click("pip")
+      try await ctx.waitUntil("floating", timeout: 8) { p.tab.liveState.isInPictureInPicture && float() != nil }
+      let w = try ctx.unwrap(float(), "the float")
+      ctx.expect(w.isKind(of: NSPanel.self) && w.styleMask.contains(.nonactivatingPanel), "the float is a non-activating panel",
+                 "\(NSStringFromClass(type(of: w))) style \(String(w.styleMask.rawValue, radix: 16))")
+      let cover = try await E2EOtherAppWindow(ctx, NSRect(x: 40, y: 600, width: 400, height: 250))
+      ctx.onCleanup { cover.close() }
+      await ctx.sleep(0.8)
+      // Away from the float until its controls hide: the click below is a first click.
+      await FloatMouse.move(to: NSPoint(x: 60, y: 60)); await ctx.sleep(3.5)
+      let before = await paused()
+      await press(NSPoint(x: w.frame.midX, y: w.frame.midY))
+      ctx.expect(await paused() != before, "a first click on play / pause acts")
+      otherInFront("a click on the float")
+      if await paused() { await press(NSPoint(x: w.frame.midX, y: w.frame.midY)) }
+      let start = w.frame
+      await FloatMouse.drag(from: NSPoint(x: start.minX + start.width * 0.25, y: start.maxY - start.height * 0.22), by: CGVector(dx: -90, dy: 60))
+      await ctx.sleep(0.8)
+      ctx.expect(abs(w.frame.minX - start.minX) > 40, "a drag moves the float", "\(w.frame) from \(start)")
+      otherInFront("a drag of the float")
+      let sized = w.frame
+      await FloatMouse.drag(from: NSPoint(x: sized.minX + 3, y: sized.minY + 3), by: CGVector(dx: -60, dy: -40))
+      await ctx.sleep(0.8)
+      ctx.expect(w.frame.width > sized.width + 20, "a corner drag sizes the float", "\(Int(sized.width)) to \(Int(w.frame.width)) wide")
+      otherInFront("a corner drag")
+      // A click on the float gives it the keyboard (the other app still in front), for as long as the pointer stays on
+      // it: the space bar and the arrows reach it.
+      await press(NSPoint(x: w.frame.minX + w.frame.width * 0.25, y: w.frame.maxY - w.frame.height * 0.22))
+      ctx.expect(w.isKeyWindow, "a click on the float gives it the keyboard", "key window \(NSApp.keyWindow.map { NSStringFromClass(type(of: $0)) } ?? "none")")
+      let playing = await paused()
+      FloatMouse.key(49); await ctx.sleep(1.0)
+      ctx.expect(await paused() != playing, "the space bar plays or pauses the floating video")
+      // The arrows, on the video paused (the clip is 6 s and loops): where each seek went, read as it starts.
+      _ = try? await ctx.js(p.browser, "(function () { const v = document.getElementById('a'); v.pause(); window.__seekTo = -1; v.addEventListener('seeking', function () { window.__seekTo = v.currentTime; }); v.currentTime = 0.5; return 1; })()")
+      await ctx.sleep(0.5)
+      FloatMouse.key(124); await ctx.sleep(1.0)
+      let ahead = await seekTo()
+      ctx.expect(ahead > 0.5, "→ skips the floating video ahead", "from 0.5 to \(ahead)")
+      _ = try? await ctx.js(p.browser, "(function () { window.__seekTo = -1; document.getElementById('a').currentTime = 3; return 1; })()")
+      await ctx.sleep(0.5)
+      FloatMouse.key(123); await ctx.sleep(1.0)
+      let back = await seekTo()
+      ctx.expect(back >= 0 && back < 3, "← skips it back", "from 3 to \(back)")
+      otherInFront("keys on the float")
+      // A press held on the float past the idle time (below) keeps the keyboard there until it's let go.
+      let held = NSPoint(x: w.frame.midX, y: w.frame.midY)
+      await FloatMouse.move(to: held); await ctx.sleep(0.5)
+      FloatMouse.post(.leftMouseDown, held)
+      await ctx.sleep(3.8)
+      let keptHeld = w.isKeyWindow
+      FloatMouse.post(.leftMouseUp, held)
+      await ctx.sleep(1.0)
+      ctx.expect(keptHeld, "a press held on the float keeps the keyboard there past the idle time")
+      cover.close()
+
+      // The keyboard goes back once the pointer leaves the float or after a few seconds with nothing pressed on it, keys
+      // typed then reaching the app in front: with the browser window on screen, minimized, or Dew hidden (no window of
+      // Dew's to hand it to).
+      ctx.onCleanup {
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        if p.w.isMiniaturized { p.w.deminiaturize(nil) }
+      }
+      for how in ["idle, the pointer on the float", "the pointer off the float", "the window minimized", "Dew hidden"] {
+        if how == "the window minimized" {
+          p.w.miniaturize(nil)
+          try await ctx.waitUntil("\(how): the window minimized", timeout: 5) { p.w.isMiniaturized }
+        } else if how == "Dew hidden" {
+          NSApp.hide(nil)
+          try await ctx.waitUntil("\(how): Dew hidden", timeout: 5) { NSApp.isHidden }
+        }
+        await ctx.sleep(0.5)
+        // The float stays up minimized or hidden: these are the cases with no window of Dew's to hand the keyboard to.
+        guard ctx.expect(w.isVisible, "\(how): the float stays up") else {
+          if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+          if p.w.isMiniaturized { p.w.deminiaturize(nil) }
+          continue
+        }
+        // The other app's window, with a text field that has its keyboard, on the side of the screen the float isn't.
+        let area = try ctx.unwrap(NSScreen.screens.first, "the main display").visibleFrame
+        let left = w.frame.midX > area.midX
+        let rect = NSRect(x: left ? area.minX + 40 : area.maxX - 460, y: area.midY - 60, width: 420, height: 120)
+        let typer = try await CoverWindow(ctx, rect, typing: true)
+        try await ctx.waitUntil("\(how): the other app in front", timeout: 5) {
+          NSWorkspace.shared.frontmostApplication?.processIdentifier == typer.pid
+        }
+        let at = NSPoint(x: w.frame.midX, y: w.frame.midY)
+        let clicked = Date()
+        await press(at)
+        ctx.expect(w.isKeyWindow, "\(how): a click on the float gives it the keyboard",
+                   "key window \(NSApp.keyWindow.map { NSStringFromClass(type(of: $0)) } ?? "none")")
+        if how.hasPrefix("idle") {
+          // Still on it: the press itself was the last input.
+          FloatMouse.post(.mouseMoved, NSPoint(x: at.x + 6, y: at.y))
+        } else {
+          await FloatMouse.move(to: NSPoint(x: rect.midX, y: rect.maxY - 30))
+        }
+        let back = await ctx.poll(timeout: how.hasPrefix("idle") ? 4.5 : 2, interval: 0.05) { !w.isKeyWindow }
+        let backMs = Int(Date().timeIntervalSince(clicked) * 1000)
+        ctx.expect(back, "\(how): the float gives the keyboard back", "still key \(backMs) ms after the click")
+        let playing = await paused()
+        for key: CGKeyCode in [0, 11, 8] { FloatMouse.key(key); try? await Task.sleep(nanoseconds: 100_000_000) }
+        await ctx.sleep(0.6)
+        ctx.expect(typer.typed() == "abc", "\(how): keys typed then reach the app in front", "its field \"\(typer.typed())\"")
+        ctx.expect(await paused() == playing, "\(how): the keys don't reach the float")
+        otherInFront(how)
+        // NSApp.isActive, which reads true while the float has the keyboard, reads false again after the hand-back (about
+        // 1.2 s after it).
+        let inactive = await ctx.poll(timeout: 4, interval: 0.05) { !NSApp.isActive }
+        let inactiveMs = Int(Date().timeIntervalSince(clicked) * 1000)
+        ctx.expect(inactive, "\(how): Dew isn't active after the hand-back",
+                   "NSApp.isActive still true \(inactiveMs) ms after the click, key window " +
+                   (NSApp.keyWindow.map { NSStringFromClass(type(of: $0)) } ?? "none"))
+        ctx.log("\(how): keyboard back \(backMs) ms after the click; NSApp.isActive false \(inactiveMs) ms after it")
+        typer.close()
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        if p.w.isMiniaturized {
+          p.w.deminiaturize(nil)
+          try await ctx.waitUntil("\(how): the window back", timeout: 5) { !p.w.isMiniaturized }
+        }
+      }
+      // Back in Dew after: its browser window takes the keyboard as usual.
+      NSApp.activate(ignoringOtherApps: true)
+      p.w.makeKeyAndOrderFront(nil)
+      let dewKey = await ctx.poll(timeout: 3, interval: 0.05) { NSApp.isActive && NSApp.keyWindow === p.w }
+      ctx.expect(dewKey, "back in Dew, its browser window has the keyboard",
+                 "active \(NSApp.isActive), key window \(NSApp.keyWindow.map { NSStringFromClass(type(of: $0)) } ?? "none")")
+    }
+
+    // The float's three center buttons (play / pause, back 10 s, forward 10 s) on a page with its own Media Session
+    // handlers (its own play / pause, seekbackward / seekforward / seekto): each reaches the page, and the float stays,
+    // with another app in front or Dew. A click on the float from another app isn't the person coming back.
+    s.test("now playing: the floating video's play / pause, back 10 s and forward 10 s reach a page with its own media handlers, from another app or Dew, and the float stays",
+           timeout: 300, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video", "own": "1"])
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      @MainActor func float() -> NSWindow? { NSApp.windows.first { $0.isVisible && $0.level == .floating && NSStringFromClass(type(of: $0)).contains("NativeWidgetMac") } }
+      @MainActor func number(_ e: String) async -> Double { if case .number(let n)? = try? await ctx.js(p.browser, e) { return n }; return -1 }
+      try await p.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      _ = try? await ctx.js(p.browser, """
+        (function () { const v = document.getElementById('a'); window.__seek = {back: 0, fwd: 0, to: 0, by: 0};
+          navigator.mediaSession.setActionHandler('seekbackward', function (d) { window.__seek.back++; window.__seek.by = -((d && d.seekOffset) || 10); });
+          navigator.mediaSession.setActionHandler('seekforward', function (d) { window.__seek.fwd++; window.__seek.by = (d && d.seekOffset) || 10; });
+          navigator.mediaSession.setActionHandler('seekto', function (d) { window.__seek.to++; window.__seek.by = d.seekTime - v.currentTime; });
+          return 1; })()
+        """)
+      try await p.leave()
+      _ = try await p.waitForCard()
+      try await p.click("pip")
+      try await ctx.waitUntil("floating", timeout: 8) { p.tab.liveState.isInPictureInPicture && float() != nil }
+      // Past the title the page's first float shows for its first 5 s: as it goes it hides the controls under a pointer
+      // resting there, so a press then drags the float instead (a fix of its own).
+      await ctx.sleep(5.5)
+      let w = try ctx.unwrap(float(), "the float")
+      let panel = NSClassFromString("NativeWidgetMacFramelessNSPanel") != nil
+      for other in [true, false] {
+        let from = other ? "from another app" : "from Dew"
+        var cover: E2EOtherAppWindow?
+        if other { cover = try await E2EOtherAppWindow(ctx, NSRect(x: 40, y: 600, width: 400, height: 250)) } else {
+          NSApp.activate(ignoringOtherApps: true); p.w.makeKeyAndOrderFront(nil)
+        }
+        await ctx.sleep(1.0)
+        for button in ["play / pause", "back 10 s", "forward 10 s"] {
+          let f = w.frame
+          let y = f.minY + f.height / 2 + 15
+          let at = button == "play / pause" ? NSPoint(x: f.midX, y: y) : NSPoint(x: f.midX + (button == "back 10 s" ? -54 : 54), y: y)
+          let paused0 = await number("document.getElementById('a').paused ? 1 : 0")
+          let seeks0 = await number("window.__seek.back + window.__seek.fwd + window.__seek.to")
+          // Over the button first, as a person's pointer comes (the controls show on hover).
+          await FloatMouse.move(to: at); await ctx.sleep(0.8)
+          FloatMouse.post(.leftMouseDown, at); try? await Task.sleep(nanoseconds: 80_000_000); FloatMouse.post(.leftMouseUp, at)
+          await ctx.sleep(1.2)
+          if button == "play / pause" {
+            ctx.expect(await number("document.getElementById('a').paused ? 1 : 0") != paused0, "\(from), \(button) plays or pauses the page")
+            if await number("document.getElementById('a').paused ? 1 : 0") == 1 { _ = try? await ctx.js(p.browser, "document.getElementById('a').play(), 1") }
+          } else {
+            // The clip is 6 s and loops: the handler's asked offset, not the time after, says which way it went.
+            let by = await number("window.__seek.by")
+            ctx.expect(await number("window.__seek.back + window.__seek.fwd + window.__seek.to") > seeks0, "\(from), \(button) reaches the page's handler")
+            ctx.expect(button == "back 10 s" ? by < 0 : by > 0, "\(from), \(button) seeks that way", "by \(by) s")
+          }
+          ctx.expect(p.tab.liveState.isInPictureInPicture && float() === w, "\(from), after \(button) the float stays (not closed and opened again)")
+          if other && panel {
+            ctx.expect(NSWorkspace.shared.frontmostApplication != NSRunningApplication.current, "\(from), after \(button) the other app stays in front")
+          }
+          await FloatMouse.move(to: NSPoint(x: 60, y: 60)); await ctx.sleep(0.5)
+        }
+        cover?.close()
+        await ctx.sleep(0.5)
       }
     }
 
@@ -1876,7 +2191,9 @@ final class CoverWindow {
   var pid: Int32 { process.processIdentifier }
   private let control = FileManager.default.temporaryDirectory.appending(path: "cover-window-\(UUID().uuidString).txt")
 
-  init(_ ctx: E2EContext, _ rect: NSRect) async throws {
+  /// - Parameter typing: a text field with the keyboard in it (a titled window, which can be key), what's typed in it
+  ///   read by `typed()`.
+  init(_ ctx: E2EContext, _ rect: NSRect, typing: Bool = false) async throws {
     FileManager.default.createFile(atPath: control.path, contents: Data())
     let control = self.control
     let script = """
@@ -1884,8 +2201,10 @@ final class CoverWindow {
       const app = $.NSApplication.sharedApplication;
       app.setActivationPolicy(0);
       const w = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
-        $.NSMakeRect(\(rect.minX), \(rect.minY), \(rect.width), \(rect.height)), 0, 2, false);
+        $.NSMakeRect(\(rect.minX), \(rect.minY), \(rect.width), \(rect.height)), \(typing ? 1 : 0), 2, false);
       w.backgroundColor = $.NSColor.colorWithSRGBRedGreenBlueAlpha(0.2, 0.45, 0.55, 1);
+      const field = \(typing) ? $.NSTextField.alloc.initWithFrame($.NSMakeRect(10, 10, \(max(rect.width - 20, 40)), 24)) : null;
+      if (field) { w.contentView.addSubview(field); w.makeFirstResponder(field); }
       w.makeKeyAndOrderFront(null);
       // Asks for the front until it has it (2 s at most) or the test says it's settled, then never again, so Dew can take
       // it back; each other line of the control file ("x y") moves the window there.
@@ -1894,7 +2213,15 @@ final class CoverWindow {
         if (!asked && turns++ < 40) {
           if (app.isActive) { asked = true; } else { app.activateIgnoringOtherApps(true); w.makeKeyAndOrderFront(null); }
         }
-        $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.05));
+        if (field) {
+          // Events handed out by hand (no app.run here), so keys reach the field; what it holds written each turn.
+          const until = $.NSDate.dateWithTimeIntervalSinceNow(0.05);
+          let e;
+          while (!(e = app.nextEventMatchingMaskUntilDateInModeDequeue(4294967295, until, $.NSDefaultRunLoopMode, true)).isNil()) app.sendEvent(e);
+          field.stringValue.writeToFileAtomicallyEncodingError('\(control.path).typed', true, 4, null);
+        } else {
+          $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.05));
+        }
         const text = $.NSString.stringWithContentsOfFileEncodingError('\(control.path)', 4, null);
         if (text.isNil()) continue;
         const lines = ObjC.unwrap(text).split('\\n').filter(l => l.length);
@@ -1932,6 +2259,9 @@ final class CoverWindow {
     handle.write(Data("\(line)\n".utf8))
     try? handle.close()
   }
+
+  /// What its text field holds (`typing`).
+  func typed() -> String { (try? String(contentsOf: URL(fileURLWithPath: control.path + ".typed"), encoding: .utf8)) ?? "" }
 
   /// Its window's bottom-left corner to `origin` (screen points), its app still in front.
   func move(to origin: NSPoint) {
@@ -2380,6 +2710,18 @@ private enum FloatMouse {
       }
     }
     return nil
+  }
+
+  /// A key pressed (and released), with ⌘ held around it when asked: to whatever has the keyboard.
+  static func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
+    if flags.contains(.maskCommand) { let d = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: true); d?.flags = .maskCommand; d?.post(tap: .cghidEventTap) }
+    for down in [true, false] {
+      let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+      e?.flags = flags
+      e?.post(tap: .cghidEventTap)
+      usleep(40_000)
+    }
+    if flags.contains(.maskCommand) { let u = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: false); u?.flags = []; u?.post(tap: .cghidEventTap) }
   }
 
   static func drag(from p: NSPoint, by d: CGVector) async {

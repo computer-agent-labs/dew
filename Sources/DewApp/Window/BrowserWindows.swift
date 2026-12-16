@@ -857,9 +857,11 @@ extension BrowserWindows: TabRuntimeHost {
       if !DesktopFollow.isGoing(to: window) { DesktopFollow.go(to: window, engine: owner.engine) }
     } else {
       window.makeKeyAndOrderFront(nil)
-      // Past another app in front, as `DesktopFollow` does: after a notification's click Dew isn't active (macOS leaves
-      // the click to the site), and a plain `activate()` waits for the app in front to yield, which it never does.
-      if !NSApp.isActive { AppActivation.activate(ignoringOtherApps: true) }
+      // In front, not `isActive`, and past the app in front. After a notification's click Dew isn't active (macOS leaves
+      // the click to the site); back to tab on a float that is a non-activating panel finds Dew "active" with another app
+      // still in front, and its click doesn't make Dew active. A plain `activate()` waits for the app in front to yield,
+      // which it never does, and macOS 26 refused it for the float (as `MiniWindows.requestActivation` found for links).
+      if !MiniWindowRegistry.inFront { AppActivation.activate(ignoringOtherApps: true) }
     }
     services.autoPictureInPicture?.cameBackByBackToTab(in: window)
   }

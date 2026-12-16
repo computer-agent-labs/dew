@@ -98,7 +98,7 @@ final class E2EOtherAppFullScreen {
         if (w) {
           const fs = (w.styleMask & 16384) != 0;
           if (fs && fullAt < 0) fullAt = Date.now() - started;
-          $('at ' + (Date.now() - started) + ' ms: active ' + app.isActive + ', full screen asked at ' + askedAt + ' ms, on at ' + fullAt + ' ms, retries ' + retries + ', key ' + w.isKeyWindow + ', on the active Space ' + w.isOnActiveSpace)
+          $('at ' + (Date.now() - started) + ' ms: active ' + app.isActive + ', full screen asked at ' + askedAt + ' ms, on at ' + fullAt + ' ms, retries ' + retries + ', key ' + w.isKeyWindow + ', on the active Space ' + w.isOnActiveSpace + ', on the display at ' + (w.screen ? w.screen.frame.origin.x + ',' + w.screen.frame.origin.y : 'none'))
             .writeToFileAtomicallyEncodingError('\(statePath)', true, 4, null);
         }
         return 1;
@@ -134,13 +134,26 @@ final class E2EOtherAppFullScreen {
   /// enters it again, and if the Space still doesn't come, with Dew in the back and the applet in front, the test is ENV
   /// (its premise didn't happen). Anything else is a failure: Dew in front again (it took the front back), or the applet
   /// never in full screen at all. Either says what the applet last said.
+  /// Another app in front (not `NSApp.isActive`: a floating video that is a non-activating panel makes that true with
+  /// another app in front while it has the keyboard).
+  private static var othersInFront: Bool { NSWorkspace.shared.frontmostApplication != NSRunningApplication.current }
+
+  /// Dew's side, for a Space that didn't switch: the displays its window and its key window are on (displays have Spaces
+  /// of their own, and macOS puts the applet's window on the display it takes to be in use).
+  @MainActor private static func dew(_ window: NSWindow) -> String {
+    func at(_ w: NSWindow?) -> String { w?.screen.map { "\(Int($0.frame.minX)),\(Int($0.frame.minY))" } ?? "none" }
+    let key = NSApp.keyWindow
+    return "Dew's window on the display at \(at(window)), its key window \(key.map { NSStringFromClass(type(of: $0)) } ?? "none") at \(at(key)), " +
+      "the menu bar's display at \(NSScreen.main.map { "\(Int($0.frame.minX)),\(Int($0.frame.minY))" } ?? "none")"
+  }
+
   func waitForFullScreen(_ ctx: E2EContext, away window: NSWindow, timeout: TimeInterval = 30) async throws {
-    if await ctx.poll(timeout: 12, interval: 0.2, { !NSApp.isActive && !window.isOnActiveSpace }) { return }
+    if await ctx.poll(timeout: 12, interval: 0.2, { Self.othersInFront && !window.isOnActiveSpace }) { return }
     // The applet in full screen and the Space never switched: out of full screen and in again, once.
     let first = (try? String(contentsOfFile: statePath, encoding: .utf8)) ?? "nothing"
-    ctx.log("the other app's full screen isn't in front after 12 s (the applet said: \(first)): out of it and in again")
+    ctx.log("the other app's full screen isn't in front after 12 s (the applet said: \(first); \(Self.dew(window))): out of it and in again")
     FileManager.default.createFile(atPath: retryPath, contents: Data())
-    let there = await ctx.poll(timeout: max(timeout - 12, 5), interval: 0.2) { !NSApp.isActive && !window.isOnActiveSpace }
+    let there = await ctx.poll(timeout: max(timeout - 12, 5), interval: 0.2) { Self.othersInFront && !window.isOnActiveSpace }
     guard !there else { return }
     let said = (try? String(contentsOfFile: statePath, encoding: .utf8)) ?? "nothing"
     // The applet went full screen and in front, Dew in the back, and macOS never moved to its Space (seen on a busy test
@@ -148,7 +161,7 @@ final class E2EOtherAppFullScreen {
     // float or window taking the front back) is a failure.
     if !NSApp.isActive, said.contains("active true"), said.contains("on at "), !said.contains("on at -1 ms") {
       try ctx.envBlocked("macOS didn't switch to the other app's full-screen Space within \(Int(timeout)) s (Dew's window still " +
-                         "on the active Space; the applet said: \(said))")
+                         "on the active Space; the applet said: \(said); \(Self.dew(window)))")
     }
     try ctx.fail("another app's window in full screen, on a Space of its own: not within \(Int(timeout)) s (Dew active " +
                  "\(NSApp.isActive), its window on the active Space \(window.isOnActiveSpace); the applet said: \(said))")

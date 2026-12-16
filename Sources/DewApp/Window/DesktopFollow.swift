@@ -157,9 +157,11 @@ import os
     }
   }
 
+  /// Past the app in front, not `!NSApp.isActive`: back to tab on the floating video (a non-activating panel) finds Dew
+  /// "active" with another app still in front (as `bringPageForward`).
   private static func front(_ window: NSWindow) {
     order(window)
-    if !NSApp.isActive { AppActivation.activate(ignoringOtherApps: true) }
+    if !MiniWindowRegistry.inFront { AppActivation.activate(ignoringOtherApps: true) }
   }
 
   /// Ends the request under way, on every path (a switch, no switch, a newer request): the page windows are the engine's

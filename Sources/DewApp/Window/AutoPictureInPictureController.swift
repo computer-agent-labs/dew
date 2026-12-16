@@ -332,13 +332,13 @@ final class AutoPictureInPictureController {
     // would come forward.
     if let pending = closeInBack {
       if pause { closeInBack = (pending.serial, close) }
-      if NSApp.isActive, let other = previousApp, !other.isTerminated {
+      if MiniWindowRegistry.inFront, let other = previousApp, !other.isTerminated {
         NSApp.yieldActivation(to: other)
         _ = other.activate()
       }
       return true
     }
-    guard NSApp.isActive, activeThroughFloat, let other = previousApp, !other.isTerminated else { return false }
+    guard MiniWindowRegistry.inFront, activeThroughFloat, let other = previousApp, !other.isTerminated else { return false }
     NSApp.yieldActivation(to: other)
     guard other.activate() else { return false }
     closeSerial &+= 1
@@ -365,8 +365,12 @@ final class AutoPictureInPictureController {
     cameBack(front: window.windowNumber)
   }
 
-  /// The person is in Dew: it's the active app, and not only through a click on a floating video.
-  private var personInDew: Bool { NSApp.isActive && !activeThroughFloat }
+  /// The person is in Dew: it's the active app, and not only through a click on a floating video. A float that is a
+  /// non-activating panel (Chromium patch 0098) takes the keyboard on a click with another app still in front, and
+  /// `NSApp.isActive` reads true then with no activation to tell it by: that is still out of sight.
+  private var personInDew: Bool {
+    NSApp.isActive && !activeThroughFloat && !(Self.isFloat(NSApp.keyWindow) && !MiniWindowRegistry.inFront)
+  }
 
   /// Chromium's floating video window (Picture in Picture), one of Dew's own windows.
   static func isFloat(_ window: NSWindow?) -> Bool {

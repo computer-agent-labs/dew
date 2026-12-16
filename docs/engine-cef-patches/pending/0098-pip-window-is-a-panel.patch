@@ -1,0 +1,535 @@
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm b/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm
+@@ -19,6 +19,10 @@
+ void VideoOverlayWindowNativeWidgetMac::PopulateCreateWindowParams(
+     const views::Widget::InitParams& widget_params,
+     remote_cocoa::mojom::CreateWindowParams* params) {
+-  params->window_class = remote_cocoa::mojom::WindowClass::kFrameless;
+-  params->style_mask = NSWindowStyleMaskFullSizeContentView;
++  // Dew (patch 0098): a non-activating panel, as the system's own floating
++  // video is: a click, a drag or a key press in it leaves another app in
++  // front. The style takes effect only on a real NSPanel, made at init.
++  params->window_class = remote_cocoa::mojom::WindowClass::kFramelessPanel;
++  params->style_mask =
++      NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskNonactivatingPanel;
+ }
+diff --git a/components/remote_cocoa/app_shim/BUILD.gn b/components/remote_cocoa/app_shim/BUILD.gn
+--- a/components/remote_cocoa/app_shim/BUILD.gn
++++ b/components/remote_cocoa/app_shim/BUILD.gn
+@@ -47,8 +47,10 @@ component("app_shim") {
+     "mouse_capture_delegate.h",
+     "native_widget_mac_frameless_nswindow.h",
+     "native_widget_mac_frameless_nswindow.mm",
++    "native_widget_mac_nspanel.mm",
+     "native_widget_mac_nswindow.h",
+     "native_widget_mac_nswindow.mm",
++    "native_widget_mac_nswindow_interface.inc",
+     "native_widget_mac_nswindow_headless.h",
+     "native_widget_mac_nswindow_headless.mm",
+     "native_widget_mac_overlay_nswindow.h",
+diff --git a/components/remote_cocoa/app_shim/bridged_content_view.mm b/components/remote_cocoa/app_shim/bridged_content_view.mm
+--- a/components/remote_cocoa/app_shim/bridged_content_view.mm
++++ b/components/remote_cocoa/app_shim/bridged_content_view.mm
+@@ -16,6 +16,7 @@
+ #include "base/time/time.h"
+ #include "base/trace_event/trace_event.h"
+ #import "components/remote_cocoa/app_shim/drag_drop_client.h"
++#import "components/remote_cocoa/app_shim/native_widget_mac_nswindow.h"
+ #import "components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h"
+ #include "components/remote_cocoa/app_shim/native_widget_ns_window_host_helper.h"
+ #include "components/remote_cocoa/common/native_widget_ns_window_host.mojom.h"
+@@ -455,7 +456,7 @@ - (void)processCapturedMouseEvent:(NSEvent*)theEvent {
+   // the parent menu's BridgedContentView, but tooltips must be set on the
+   // submenu's view for them to display correctly.
+   auto* event_window =
+-      base::apple::ObjCCast<NativeWidgetMacNSWindow>(theEvent.window);
++      remote_cocoa::AsNativeWidgetMacNSWindow(theEvent.window);
+   remote_cocoa::NativeWidgetNSWindowBridge* event_bridge =
+       [event_window bridge];
+   BridgedContentView* event_view =
+diff --git a/components/remote_cocoa/app_shim/native_widget_mac_frameless_nswindow.h b/components/remote_cocoa/app_shim/native_widget_mac_frameless_nswindow.h
+--- a/components/remote_cocoa/app_shim/native_widget_mac_frameless_nswindow.h
++++ b/components/remote_cocoa/app_shim/native_widget_mac_frameless_nswindow.h
+@@ -14,4 +14,10 @@
+ @interface NativeWidgetMacFramelessNSWindow : NativeWidgetMacNSWindow
+ @end
+ 
++// Dew (patch 0098): the frameless window as a panel (see
++// NativeWidgetMacNSPanel).
++REMOTE_COCOA_APP_SHIM_EXPORT
++@interface NativeWidgetMacFramelessNSPanel : NativeWidgetMacNSPanel
++@end
++
+ #endif  // COMPONENTS_REMOTE_COCOA_APP_SHIM_NATIVE_WIDGET_MAC_FRAMELESS_NSWINDOW_H_
+diff --git a/components/remote_cocoa/app_shim/native_widget_mac_frameless_nswindow.mm b/components/remote_cocoa/app_shim/native_widget_mac_frameless_nswindow.mm
+--- a/components/remote_cocoa/app_shim/native_widget_mac_frameless_nswindow.mm
++++ b/components/remote_cocoa/app_shim/native_widget_mac_frameless_nswindow.mm
+@@ -28,3 +28,14 @@ + (Class)frameViewClassForStyleMask:(NSUInteger)windowStyle {
+ }
+ 
+ @end
++
++@implementation NativeWidgetMacFramelessNSPanel
++
+++ (Class)frameViewClassForStyleMask:(NSUInteger)windowStyle {
++  if ([NativeWidgetMacFramelessNSWindowFrame class]) {
++    return [NativeWidgetMacFramelessNSWindowFrame class];
++  }
++  return [super frameViewClassForStyleMask:windowStyle];
++}
++
++@end
+diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nspanel.mm b/components/remote_cocoa/app_shim/native_widget_mac_nspanel.mm
+new file mode 100644
+--- /dev/null
++++ b/components/remote_cocoa/app_shim/native_widget_mac_nspanel.mm
+@@ -0,0 +1,8 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Dew (patch 0098): NativeWidgetMacNSPanel, NativeWidgetMacNSWindow's
++// implementation compiled on NSPanel (see native_widget_mac_nswindow.h).
++#define NWM_CLASS NativeWidgetMacNSPanel
++#include "components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm"
+diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.h b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.h
+--- a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.h
++++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.h
+@@ -39,105 +39,32 @@ REMOTE_COCOA_APP_SHIM_EXPORT
+ // can only be accomplished by overriding methods.
+ REMOTE_COCOA_APP_SHIM_EXPORT
+ @interface NativeWidgetMacNSWindow : NSWindow <CommandDispatchingWindow>
++#include "components/remote_cocoa/app_shim/native_widget_mac_nswindow_interface.inc"
++@end
+ 
+-// Set a CommandDispatcherDelegate, i.e. to implement key event handling.
+-- (void)setCommandDispatcherDelegate:(id<CommandDispatcherDelegate>)delegate;
+-
+-// Set a WindowTouchBarDelegate to allow creation of a custom TouchBar when
+-// AppKit follows the responder chain and reaches the NSWindow when trying to
+-// create one.
+-- (void)setWindowTouchBarDelegate:(id<WindowTouchBarDelegate>)delegate;
+-
+-// Enforce that this window never be made visible. In the event that it is made
+-// visible, it will log a crash report.
+-// https://crbug.com/960904
+-- (void)enforceNeverMadeVisible;
+-
+-// `- [NSWindow orderWindow:]` does not have any effect when called on child
+-// windows. If you need to order a child window, use this method. Important:
+-// this method adds or removes children from the parent. If you're observing
+-// events related to adding or removing children, this could lead to issues. To
+-// check whether ordering is currently in progress, inspect the
+-// `isShufflingForOrdering` property on the child window.
+-- (void)orderWindowByShuffling:(NSWindowOrderingMode)place
+-                    relativeTo:(NSInteger)otherWin;
+-
+-// "Activation independence" allows the activation of the window to be
+-// independent of the activation of the owning app. This is a combination of two
+-// different properties:
++// Dew (patch 0098): NativeWidgetMacNSWindow on NSPanel instead of NSWindow,
++// built from the same implementation (native_widget_mac_nspanel.mm), for
++// windows that must be real panels: the non-activating style takes effect only
++// on an NSPanel, and with it a click, a drag or a key press in the window
++// leaves another app in front, as the system's own floating video does. Only
++// the floating video window uses it (mojom::WindowClass::kFramelessPanel).
+ //
+-// - !NSWindow.canHide
+-// - The equivalent of NSWindowStyleMaskNonactivatingPanel being set, if that
+-//   were possible on NSWindows.
+-- (void)setActivationIndependence:(BOOL)independence;
+-
+-- (bool)activationIndependence;
+-
+-// Order the window to the front (space switch if necessary), and ensure that
+-// the window maintains its key state. A space switch will normally activate a
+-// window, so this function prevents that if the window is currently inactive.
+-- (void)orderFrontKeepWindowKeyState;
+-
+-// Overrides NSWindow's frame constraining to prevent AppKit's adjustments
+-// so child windows aren't pushed down due to invisible collision.
+-- (NSRect)constrainFrameRect:(NSRect)frameRect toScreen:(NSScreen*)screen;
+-
+-// Is the window a part of a browser window tree that is currently in an
+-// immersive fullscreen session.
+-- (BOOL)immersiveFullscreen;
+-
+-// The sheet parent that should be used. In immersive fullscreen the preferred
+-// sheet parent is the root window (the browser window).
+-- (NSWindow*)preferredSheetParent;
+-
+-// Returns headless window extra info or nullptr if this window is not headless.
+-- (NativeWidgetMacNSWindowHeadlessInfo*)headlessInfo;
+-
+-// Returns actual platform window visibility state which in headless mode is
+-// expected to be hidden.
+-- (BOOL)invokeOriginalIsVisibleForTesting;
+-
+-// Returns whether this window keeps the toolbar revealed in immersive
+-// fullscreen only while it is the key window, rather than whenever it is a
+-// child of the overlay window. Defaults to NO.
+-- (BOOL)immersiveRevealLockRequiresKey;
+-
+-// Identifier for the NativeWidgetMac from which this window was created. This
+-// may be used to look up the NativeWidgetMacNSWindowHost in the browser process
+-// or the NativeWidgetNSWindowBridge in a display process.
+-@property(assign, nonatomic) uint64_t bridgedNativeWidgetId;
+-
+-// The NativeWidgetNSWindowBridge that this will use to call back to the host.
+-@property(assign, nonatomic) remote_cocoa::NativeWidgetNSWindowBridge* bridge;
+-
+-// Whether this window functions as a tooltip.
+-@property(assign, nonatomic) BOOL isTooltip;
+-
+-// Whether this window is headless.
+-@property(assign, nonatomic) BOOL isHeadless;
+-
+-// Whether this window is currently being added to and removed from parent for
+-// ordering.
+-@property(assign, nonatomic) BOOL isShufflingForOrdering;
+-
+-// Prevents the window from becoming the key window.
+-@property(assign, nonatomic) BOOL preventKeyWindow;
+-
+-// Called whenever a child window is added to the receiver.
+-@property(nonatomic, copy) void (^childWindowAddedHandler)(NSWindow* child);
+-
+-// Called whenever a child window is removed to the receiver.
+-@property(nonatomic, copy) void (^childWindowRemovedHandler)(NSWindow* child);
++// It has every method and property of NativeWidgetMacNSWindow but isn't one,
++// so code that may meet it reaches it through remote_cocoa::
++// AsNativeWidgetMacNSWindow() (typed as NativeWidgetMacNSWindow*, which every
++// message to it can use) rather than ObjCCast or isKindOfClass:.
++REMOTE_COCOA_APP_SHIM_EXPORT
++@interface NativeWidgetMacNSPanel : NSPanel <CommandDispatchingWindow>
++#include "components/remote_cocoa/app_shim/native_widget_mac_nswindow_interface.inc"
++@end
+ 
+-// Called whenever a child window of the receiver becomes or resigns key.
+-@property(nonatomic, copy) void (^childWindowKeyChangedHandler)(NSWindow*);
++namespace remote_cocoa {
+ 
+-// Window to dispatch commands to. Needed for situations where the window that
+-// needs to handle events is not the target's immediate parent; for example
+-// alerts in immersive fullscreen.
+-@property(nonatomic, weak)
+-    NSWindow<CommandDispatchingWindow>* commandDispatchParentOverride;
++// The window as a NativeWidgetMacNSWindow when it is one or a
++// NativeWidgetMacNSPanel, else nil.
++REMOTE_COCOA_APP_SHIM_EXPORT NativeWidgetMacNSWindow* AsNativeWidgetMacNSWindow(
++    id window);
+ 
+-@end
++}  // namespace remote_cocoa
+ 
+ #endif  // COMPONENTS_REMOTE_COCOA_APP_SHIM_NATIVE_WIDGET_MAC_NSWINDOW_H_
+diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+--- a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
++++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+@@ -2,6 +2,14 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++// Dew (patch 0098): native_widget_mac_nspanel.mm compiles this file a second
++// time as NativeWidgetMacNSPanel, with NWM_CLASS defined; the classes and
++// functions outside NWM_CLASS are compiled once, here.
++#ifndef NWM_CLASS
++#define NWM_CLASS NativeWidgetMacNSWindow
++#define NWM_FIRST_PASS 1
++#endif
++
+ #import "components/remote_cocoa/app_shim/native_widget_mac_nswindow.h"
+ 
+ #include <memory>
+@@ -154,7 +162,7 @@ @interface NSWindow (NSWindow_Fill)
+ - (void)_zoomFill:(id)sender;
+ @end
+ 
+-@interface NativeWidgetMacNSWindow () <NSKeyedArchiverDelegate>
++@interface NWM_CLASS () <NSKeyedArchiverDelegate>
+ - (ViewsNSWindowDelegate*)viewsNSWindowDelegate;
+ - (BOOL)hasViewsMenuActive;
+ - (id<NSAccessibility>)rootAccessibilityObject;
+@@ -167,12 +175,27 @@ - (NSWindow*)topmostVisibleChildModalWindow;
+ - (BOOL)_isTitleHidden;
+ @end
+ 
++#if defined(NWM_FIRST_PASS)
++namespace remote_cocoa {
++
++NativeWidgetMacNSWindow* AsNativeWidgetMacNSWindow(id window) {
++  if ([window isKindOfClass:[NativeWidgetMacNSWindow class]] ||
++      [window isKindOfClass:[NativeWidgetMacNSPanel class]]) {
++    return (NativeWidgetMacNSWindow*)window;
++  }
++  return nil;
++}
++
++}  // namespace remote_cocoa
++#endif
++
+ // Use this category to implement mouseDown: on multiple frame view classes
+ // with different superclasses.
+ @interface NSView (CRFrameViewAdditions)
+ - (void)cr_mouseDownOnFrameView:(NSEvent*)event;
+ @end
+ 
++#if defined(NWM_FIRST_PASS)
+ @implementation NSView (CRFrameViewAdditions)
+ // If a mouseDown: falls through to the frame view, turn it into a window drag.
+ - (void)cr_mouseDownOnFrameView:(NSEvent*)event {
+@@ -211,7 +234,9 @@ - (BOOL)usesCustomDrawing {
+ }
+ @end
+ 
+-@implementation NativeWidgetMacNSWindow {
++#endif  // defined(NWM_FIRST_PASS)
++
++@implementation NWM_CLASS {
+  @private
+   CommandDispatcher* __strong _commandDispatcher;
+   DefaultCommandDispatcherDelegate* __strong _defaultCommandDispatcherDelegate;
+@@ -340,7 +365,7 @@ - (void)resignKeyWindow {
+ // fullscreen reveal locks.
+ - (void)notifyParentOfKeyChange {
+   NativeWidgetMacNSWindow* parent =
+-      base::apple::ObjCCast<NativeWidgetMacNSWindow>(self.parentWindow);
++      remote_cocoa::AsNativeWidgetMacNSWindow(self.parentWindow);
+   if (parent.childWindowKeyChangedHandler) {
+     parent.childWindowKeyChangedHandler(self);
+   }
+@@ -353,7 +378,7 @@ - (void)removeChildWindow:(NSWindow*)childWin {
+   // Handle ordering groups for AppKit native windows. For instance, the
+   // `TUINSWindow` is added and removed by AppKit when caps lock is active.
+   // See https://crbug.com/369970893 for more details.
+-  if (![childWin isKindOfClass:[NativeWidgetMacNSWindow class]]) {
++  if (!remote_cocoa::AsNativeWidgetMacNSWindow(childWin)) {
+     [self maybeRemoveTreeFromOrderingGroups];
+   }
+   [super removeChildWindow:childWin];
+@@ -832,7 +857,7 @@ - (void)sendEvent:(NSEvent*)event {
+ - (void)orderWindowByShuffling:(NSWindowOrderingMode)orderingMode
+                     relativeTo:(NSInteger)otherWindowNumber {
+   NativeWidgetMacNSWindow* parent =
+-      static_cast<NativeWidgetMacNSWindow*>([self parentWindow]);
++      remote_cocoa::AsNativeWidgetMacNSWindow([self parentWindow]);
+ 
+   // This is not a child window. No need to patch.
+   if (!parent) {
+@@ -1278,7 +1303,7 @@ - (NSWindow*)rootWindow {
+ 
+ - (BOOL)immersiveFullscreen {
+   NativeWidgetMacNSWindow* rootWidgetWindow =
+-      base::apple::ObjCCast<NativeWidgetMacNSWindow>([self rootWindow]);
++      remote_cocoa::AsNativeWidgetMacNSWindow([self rootWindow]);
+   if (rootWidgetWindow &&
+       (rootWidgetWindow.styleMask & NSWindowStyleMaskFullScreen) &&
+       rootWidgetWindow.bridge &&
+diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow_interface.inc b/components/remote_cocoa/app_shim/native_widget_mac_nswindow_interface.inc
+new file mode 100644
+--- /dev/null
++++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow_interface.inc
+@@ -0,0 +1,105 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Dew (patch 0098): the declarations NativeWidgetMacNSWindow and
++// NativeWidgetMacNSPanel share, included in both @interface blocks of
++// native_widget_mac_nswindow.h.
++
++// Set a CommandDispatcherDelegate, i.e. to implement key event handling.
++- (void)setCommandDispatcherDelegate:(id<CommandDispatcherDelegate>)delegate;
++
++// Set a WindowTouchBarDelegate to allow creation of a custom TouchBar when
++// AppKit follows the responder chain and reaches the NSWindow when trying to
++// create one.
++- (void)setWindowTouchBarDelegate:(id<WindowTouchBarDelegate>)delegate;
++
++// Enforce that this window never be made visible. In the event that it is made
++// visible, it will log a crash report.
++// https://crbug.com/960904
++- (void)enforceNeverMadeVisible;
++
++// `- [NSWindow orderWindow:]` does not have any effect when called on child
++// windows. If you need to order a child window, use this method. Important:
++// this method adds or removes children from the parent. If you're observing
++// events related to adding or removing children, this could lead to issues. To
++// check whether ordering is currently in progress, inspect the
++// `isShufflingForOrdering` property on the child window.
++- (void)orderWindowByShuffling:(NSWindowOrderingMode)place
++                    relativeTo:(NSInteger)otherWin;
++
++// "Activation independence" allows the activation of the window to be
++// independent of the activation of the owning app. This is a combination of two
++// different properties:
++//
++// - !NSWindow.canHide
++// - The equivalent of NSWindowStyleMaskNonactivatingPanel being set, if that
++//   were possible on NSWindows.
++- (void)setActivationIndependence:(BOOL)independence;
++
++- (bool)activationIndependence;
++
++// Order the window to the front (space switch if necessary), and ensure that
++// the window maintains its key state. A space switch will normally activate a
++// window, so this function prevents that if the window is currently inactive.
++- (void)orderFrontKeepWindowKeyState;
++
++// Overrides NSWindow's frame constraining to prevent AppKit's adjustments
++// so child windows aren't pushed down due to invisible collision.
++- (NSRect)constrainFrameRect:(NSRect)frameRect toScreen:(NSScreen*)screen;
++
++// Is the window a part of a browser window tree that is currently in an
++// immersive fullscreen session.
++- (BOOL)immersiveFullscreen;
++
++// The sheet parent that should be used. In immersive fullscreen the preferred
++// sheet parent is the root window (the browser window).
++- (NSWindow*)preferredSheetParent;
++
++// Returns headless window extra info or nullptr if this window is not headless.
++- (NativeWidgetMacNSWindowHeadlessInfo*)headlessInfo;
++
++// Returns actual platform window visibility state which in headless mode is
++// expected to be hidden.
++- (BOOL)invokeOriginalIsVisibleForTesting;
++
++// Returns whether this window keeps the toolbar revealed in immersive
++// fullscreen only while it is the key window, rather than whenever it is a
++// child of the overlay window. Defaults to NO.
++- (BOOL)immersiveRevealLockRequiresKey;
++
++// Identifier for the NativeWidgetMac from which this window was created. This
++// may be used to look up the NativeWidgetMacNSWindowHost in the browser process
++// or the NativeWidgetNSWindowBridge in a display process.
++@property(assign, nonatomic) uint64_t bridgedNativeWidgetId;
++
++// The NativeWidgetNSWindowBridge that this will use to call back to the host.
++@property(assign, nonatomic) remote_cocoa::NativeWidgetNSWindowBridge* bridge;
++
++// Whether this window functions as a tooltip.
++@property(assign, nonatomic) BOOL isTooltip;
++
++// Whether this window is headless.
++@property(assign, nonatomic) BOOL isHeadless;
++
++// Whether this window is currently being added to and removed from parent for
++// ordering.
++@property(assign, nonatomic) BOOL isShufflingForOrdering;
++
++// Prevents the window from becoming the key window.
++@property(assign, nonatomic) BOOL preventKeyWindow;
++
++// Called whenever a child window is added to the receiver.
++@property(nonatomic, copy) void (^childWindowAddedHandler)(NSWindow* child);
++
++// Called whenever a child window is removed to the receiver.
++@property(nonatomic, copy) void (^childWindowRemovedHandler)(NSWindow* child);
++
++// Called whenever a child window of the receiver becomes or resigns key.
++@property(nonatomic, copy) void (^childWindowKeyChangedHandler)(NSWindow*);
++
++// Window to dispatch commands to. Needed for situations where the window that
++// needs to handle events is not the target's immediate parent; for example
++// alerts in immersive fullscreen.
++@property(nonatomic, weak)
++    NSWindow<CommandDispatchingWindow>* commandDispatchParentOverride;
+diff --git a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+--- a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
++++ b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+@@ -374,7 +374,7 @@ NSUInteger CountBridgedWindows(NSArray* child_windows) {
+ NativeWidgetNSWindowBridge* NativeWidgetNSWindowBridge::GetFromNSWindow(
+     NSWindow* window) {
+   if (NativeWidgetMacNSWindow* widget_window =
+-          base::apple::ObjCCast<NativeWidgetMacNSWindow>(window)) {
++          remote_cocoa::AsNativeWidgetMacNSWindow(window)) {
+     return GetFromId([widget_window bridgedNativeWidgetId]);
+   }
+   return nullptr;
+@@ -413,6 +413,20 @@ NSUInteger CountBridgedWindows(NSArray* child_windows) {
+                       backing:NSBackingStoreBuffered
+                         defer:NO];
+       break;
++    case mojom::WindowClass::kFramelessPanel: {
++      NativeWidgetMacFramelessNSPanel* panel =
++          [[NativeWidgetMacFramelessNSPanel alloc]
++              initWithContentRect:ui::kWindowSizeDeterminedLater
++                        styleMask:params->style_mask
++                          backing:NSBackingStoreBuffered
++                            defer:NO];
++      // A panel hides when its app stops being the active one unless told
++      // otherwise; this one stays like any other widget window.
++      panel.hidesOnDeactivate = NO;
++      // Same methods and properties (native_widget_mac_nswindow.h).
++      ns_window = (NativeWidgetMacNSWindow*)panel;
++      break;
++    }
+   }
+   ns_window.releasedWhenClosed = NO;
+ 
+@@ -2074,7 +2088,7 @@ NSUInteger CountBridgedWindows(NSArray* child_windows) {
+     // This cast may fail, and if so, the message send to the nil pointer will
+     // (intentionally) silently fail.
+     NativeWidgetMacNSWindow* nwm_window =
+-        base::apple::ObjCCast<NativeWidgetMacNSWindow>(window);
++        remote_cocoa::AsNativeWidgetMacNSWindow(window);
+     [nwm_window setActivationIndependence:independence];
+   }
+ }
+@@ -2408,7 +2422,7 @@ NSUInteger CountBridgedWindows(NSArray* child_windows) {
+ 
+   NSWindow* parent_window = parent_->ns_window();
+   if (NativeWidgetMacNSWindow* parent_widget_window =
+-          base::apple::ObjCCast<NativeWidgetMacNSWindow>(parent_window)) {
++          remote_cocoa::AsNativeWidgetMacNSWindow(parent_window)) {
+     parent_window = [parent_widget_window preferredSheetParent];
+   }
+   DCHECK(parent_window);
+diff --git a/components/remote_cocoa/common/native_widget_ns_window.mojom b/components/remote_cocoa/common/native_widget_ns_window.mojom
+--- a/components/remote_cocoa/common/native_widget_ns_window.mojom
++++ b/components/remote_cocoa/common/native_widget_ns_window.mojom
+@@ -28,6 +28,9 @@ enum WindowClass {
+   kFrameless,
+   // NativeWidgetMacOverlayNSWindow
+   kOverlay,
++  // NativeWidgetMacFramelessNSPanel (Dew, patch 0098): a real NSPanel, not a
++  // NativeWidgetMacNSWindow subclass.
++  kFramelessPanel,
+ };
+ 
+ // Parameters used to described creation of an NSWindow.
+diff --git a/ui/views/cocoa/native_widget_mac_ns_window_host.mm b/ui/views/cocoa/native_widget_mac_ns_window_host.mm
+--- a/ui/views/cocoa/native_widget_mac_ns_window_host.mm
++++ b/ui/views/cocoa/native_widget_mac_ns_window_host.mm
+@@ -626,7 +626,7 @@ void HandleAccelerator(const ui::Accelerator& accelerator,
+   NSWindow* window = native_window.GetNativeNSWindow();
+ 
+   if (NativeWidgetMacNSWindow* widget_window =
+-          base::apple::ObjCCast<NativeWidgetMacNSWindow>(window)) {
++          remote_cocoa::AsNativeWidgetMacNSWindow(window)) {
+     return GetFromId([widget_window bridgedNativeWidgetId]);
+   }
+ 
+@@ -638,7 +638,7 @@ void HandleAccelerator(const ui::Accelerator& accelerator,
+     NSWindow* original =
+         remote_cocoa::OriginalHostingWindowFromFullScreenWindow(window);
+     if (NativeWidgetMacNSWindow* widget_window =
+-            base::apple::ObjCCast<NativeWidgetMacNSWindow>(original)) {
++            remote_cocoa::AsNativeWidgetMacNSWindow(original)) {
+       return GetFromId([widget_window bridgedNativeWidgetId]);
+     }
+   }
+diff --git a/ui/views/widget/native_widget_mac.mm b/ui/views/widget/native_widget_mac.mm
+--- a/ui/views/widget/native_widget_mac.mm
++++ b/ui/views/widget/native_widget_mac.mm
+@@ -1295,7 +1295,7 @@ void OnDidChangeFocus(View* focused_before, View* focused_now) override {
+     // Ignore any windows that couldn't have been created by NativeWidgetMac or
+     // a subclass. GetNativeWidgetForNativeWindow() will later interrogate the
+     // NSWindow delegate, but we can't trust that delegate to be a valid object.
+-    if (![window isKindOfClass:[NativeWidgetMacNSWindow class]]) {
++    if (!remote_cocoa::AsNativeWidgetMacNSWindow(window)) {
+       continue;
+     }
+ 

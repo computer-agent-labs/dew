@@ -393,14 +393,13 @@ void InstallPictureInPictureOverOtherAppsFullScreen(Class cls) {
   }
 }
 
-void InstallPictureInPictureCorners() {
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    Class cls = NSClassFromString(@"NativeWidgetMacFramelessNSWindow");
+void InstallPictureInPicturePanelFocus(Class cls);
+
+void InstallPictureInPictureCornersOn(Class cls) {
+  {
     SEL sel = @selector(setContentView:);
-    Method m = cls ? class_getInstanceMethod(cls, sel) : nullptr;
+    Method m = class_getInstanceMethod(cls, sel);
     if (!m) {
-      dew::Log("NativeWidgetMacFramelessNSWindow missing: Picture-in-Picture windows keep square corners");
       return;
     }
     IMP original = method_getImplementation(m);
@@ -427,7 +426,25 @@ void InstallPictureInPictureCorners() {
     if (!class_addMethod(cls, sel, replacement, method_getTypeEncoding(m))) {
       method_setImplementation(m, replacement);
     }
+  }
+}
+
+void InstallPictureInPictureCorners() {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    Class cls = NSClassFromString(@"NativeWidgetMacFramelessNSWindow");
+    if (!cls) {
+      dew::Log("NativeWidgetMacFramelessNSWindow missing: Picture-in-Picture windows keep square corners");
+      return;
+    }
+    InstallPictureInPictureCornersOn(cls);
     InstallPictureInPictureOverOtherAppsFullScreen(cls);
+    // Chromium patch 0098: the floating video is a non-activating panel of its own class. AppKit gives a
+    // non-activating panel the window tag for other apps' full-screen Spaces itself.
+    if (Class panel = NSClassFromString(@"NativeWidgetMacFramelessNSPanel")) {
+      InstallPictureInPictureCornersOn(panel);
+      InstallPictureInPicturePanelFocus(panel);
+    }
   });
 }
 
@@ -435,6 +452,110 @@ void InstallPictureInPictureCorners() {
 // (`setPictureInPictureCloseHandler:`). The handler takes the close or leaves it to Chromium; one that takes it closes
 // the window later through the patch's proceed, once (a second call does nothing).
 BOOL (^g_pipCloseHandler)(BOOL, dispatch_block_t) = nil;
+
+// Dew is the app macOS has in front (not NSApp.isActive: a non-activating panel with the keyboard makes that true
+// with another app in front).
+bool DewIsFrontmost() {
+  return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == NSProcessInfo.processInfo.processIdentifier;
+}
+
+double g_pipLastInputMs = 0;
+
+// A click on the float from another app gives it the keyboard (space, the arrows) with that app still in front. Left
+// with it, a later click into one of Dew's windows goes wrong: AppKit makes that window key, then has the float resign,
+// and with Dew made active only through the non-activating panel the app is left with no key window (NSApp.keyWindow
+// nil, the window's own key flag set): menu actions through the responder chain, ⌘C, did nothing until another window
+// took the keyboard, and nothing done after the click (making it key again, deactivating and activating, ordering it out
+// and in) put it back; nor did making it key as the press came in (macOS 27). Handed back while Dew is still in the
+// background (a window of Dew's made key, which it can't be then: the float resigns and Dew is in the background as
+// before the float's click), the next click into Dew activates it as any click does. So the float keeps the keyboard
+// only while the person is on it: until the pointer leaves it, or a few seconds with nothing pressed (not while a press
+// on it is held). With no window of Dew's to hand it to (each minimized, Dew hidden), Dew steps back instead: the float
+// resigns, and the app in front has the keyboard again.
+constexpr double kPipKeyboardIdleMs = 3000;
+
+void PictureInPictureMaybeHandKeyboardBack(NSWindow* float_) {
+  if (!float_.isKeyWindow || DewIsFrontmost() || NSEvent.pressedMouseButtons != 0) {
+    return;
+  }
+  const bool pointerOff = !NSPointInRect(NSEvent.mouseLocation, float_.frame);
+  if (!pointerOff && NowMs() - g_pipLastInputMs < kPipKeyboardIdleMs) {
+    return;
+  }
+  NSWindow* to = NSApp.mainWindow;
+  if (!to || to == float_ || [to isKindOfClass:[NSPanel class]] || !to.isVisible) {
+    to = nil;
+    for (NSWindow* w in NSApp.orderedWindows) {
+      if (w != float_ && w.isVisible && ![w isKindOfClass:[NSPanel class]] && w.level == NSNormalWindowLevel &&
+          w.canBecomeKeyWindow) {
+        to = w;
+        break;
+      }
+    }
+  }
+  if (!to) {
+    [NSApp deactivate];
+    Log("floating video: keyboard handed back (%s, no window: deactivated)", pointerOff ? "pointer off it" : "idle");
+    return;
+  }
+  [to makeKeyWindow];
+  Log("floating video: keyboard handed back (%s)", pointerOff ? "pointer off it" : "idle");
+}
+
+void InstallPictureInPicturePanelFocus(Class cls) {
+  // The last press, key or scroll on it, and the pointer leaving it.
+  SEL send = @selector(sendEvent:);
+  Method sendMethod = class_getInstanceMethod(cls, send);
+  IMP originalSend = method_getImplementation(sendMethod);
+  IMP sendReplacement = imp_implementationWithBlock(^(NSWindow* window, NSEvent* event) {
+    if (event.type == NSEventTypeKeyDown || event.type == NSEventTypeLeftMouseDown ||
+        event.type == NSEventTypeLeftMouseDragged || event.type == NSEventTypeScrollWheel) {
+      g_pipLastInputMs = NowMs();
+    }
+    ((void (*)(id, SEL, NSEvent*))originalSend)(window, send, event);
+    if (event.type == NSEventTypeMouseExited) {
+      PictureInPictureMaybeHandKeyboardBack(window);
+    }
+  });
+  if (!class_addMethod(cls, send, sendReplacement, method_getTypeEncoding(sendMethod))) {
+    method_setImplementation(sendMethod, sendReplacement);
+  }
+  // While the float has the keyboard with another app in front, a look every 0.15 s (and on the float's mouse exits)
+  // hands it back once the pointer is off the float or nothing was pressed on it for a while.
+  SEL becomeKey = @selector(becomeKeyWindow);
+  Method becomeMethod = class_getInstanceMethod(cls, becomeKey);
+  IMP originalBecome = method_getImplementation(becomeMethod);
+  IMP becomeReplacement = imp_implementationWithBlock(^(NSWindow* window) {
+    ((void (*)(id, SEL))originalBecome)(window, becomeKey);
+    g_pipLastInputMs = NowMs();
+    if (DewIsFrontmost()) {
+      return;
+    }
+    static NSTimer* watch = nil;
+    [watch invalidate];
+    __weak NSWindow* weakFloat = window;
+    watch = [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:YES block:^(NSTimer* timer) {
+      NSWindow* float_ = weakFloat;
+      if (!float_ || !float_.isKeyWindow || !float_.isVisible || DewIsFrontmost()) {
+        [timer invalidate];
+        return;
+      }
+      PictureInPictureMaybeHandKeyboardBack(float_);
+    }];
+  });
+  if (!class_addMethod(cls, becomeKey, becomeReplacement, method_getTypeEncoding(becomeMethod))) {
+    method_setImplementation(becomeMethod, becomeReplacement);
+  }
+  // Never Dew's main window: a click on it leaves the browser window that was main as it was.
+  SEL main = @selector(canBecomeMainWindow);
+  IMP never = imp_implementationWithBlock(^BOOL(NSWindow*) {
+    return NO;
+  });
+  Method mainMethod = class_getInstanceMethod(cls, main);
+  if (!class_addMethod(cls, main, never, method_getTypeEncoding(mainMethod))) {
+    method_setImplementation(mainMethod, never);
+  }
+}
 
 bool PictureInPictureCloseAsked(bool pause) {
   BOOL (^handler)(BOOL, dispatch_block_t) = g_pipCloseHandler;
@@ -4501,10 +4622,12 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
 // Chromium Views windows still alive (any visibility): ghosts, Chrome-created browser windows, PiP, bubbles.
 static NSArray<NSWindow*>* DewChromiumWidgetWindows() {
   Class cls = NSClassFromString(@"NativeWidgetMacNSWindow");
+  Class panel = NSClassFromString(@"NativeWidgetMacNSPanel");  // Chromium patch 0098: the floating video
   NSMutableArray* out = [NSMutableArray array];
   for (NSWindow* w in NSApp.windows) {
     // A destroyed widget's NSWindow can linger (autoreleased) without content; only live ones count.
-    if (cls && [w isKindOfClass:cls] && (w.isVisible || w.contentView.subviews.count > 0)) {
+    if (((cls && [w isKindOfClass:cls]) || (panel && [w isKindOfClass:panel])) &&
+        (w.isVisible || w.contentView.subviews.count > 0)) {
       [out addObject:w];
     }
   }

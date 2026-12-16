@@ -483,6 +483,17 @@ extension UISuites {
     return nil
   }
 
+  /// Each display's desktops (ManagedSpaceID:type) and the one it shows, for a test's log.
+  static func layout() -> String {
+    guard let copy = symbol("SLSCopyManagedDisplaySpaces", DisplaySpaces.self),
+          let displays = copy(connection)?.takeRetainedValue() as? [[String: Any]] else { return "no SkyLight" }
+    return displays.map { display in
+      let spaces = ((display["Spaces"] as? [[String: Any]]) ?? []).map { "\(($0["ManagedSpaceID"] as? NSNumber)?.uint64Value ?? 0):\(($0["type"] as? Int) ?? -1)" }
+      let shown = ((display["Current Space"] as? [String: Any])?["ManagedSpaceID"] as? NSNumber)?.uint64Value ?? 0
+      return "[\(spaces.joined(separator: " ")) shown \(shown)]"
+    }.joined(separator: " ")
+  }
+
   static func desktops(of window: NSWindow) -> [UInt64] {
     guard let copy = symbol("SLSCopySpacesForWindows", SpacesForWindows.self) else { return [] }
     return ((copy(connection, 0x7, [NSNumber(value: window.windowNumber)] as CFArray)?.takeRetainedValue() as? [NSNumber]) ?? []).map(\.uint64Value)
