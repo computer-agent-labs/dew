@@ -1,3 +1,4 @@
+import DewCore
 import Foundation
 
 /// The page side of one extension, Chromium's, on a WebKit page. First in every content-script list of the copy WebKit
@@ -285,6 +286,7 @@ enum WebKitExtensionShim {
 
   static let relaySource = #"""
 (() => {
+\#(WebKitRuleGuard.source)
   const shim = 'dew-extension-bridge.js';
   let calls = 0;
   // Calls WebKit refused naming a rule (each one rule found the slow way), for the relay's answer.
@@ -619,6 +621,31 @@ enum WebKitExtensionShim {
             }
             return true;
           });
+          // A regex beside `requestDomains`, which WebKit would read on every site its regex matches
+          // (`WebKitRuleGuard`): folded, split or rewritten so the sites hold, else left out; every regex first lowered
+          // into WebKit's subset where that's exact. The regexes it wrote are asked of WebKit first: a rule with one it
+          // can't take goes the next way instead.
+          {
+            const caps = { perRule: \#(WebKitRuleGuard.splitPerRule), perList: \#(WebKitRuleGuard.splitPerList) };
+            let pass = dewRuleGuard.guard(kept, \#(WebKitRuleGuard.foldLimit), {}, caps);
+            if (pass.report.regexes.length && typeof dnr.isRegexSupported === 'function') {
+              const refused = {};
+              const asked = [...new Set(pass.report.regexes)];
+              const answers = await Promise.all(asked.map((regex) => dnr.isRegexSupported({ regex }).then((a) => !!(a && a.isSupported), () => false)));
+              asked.forEach((regex, i) => { if (!answers[i]) refused[regex] = true; });
+              if (Object.keys(refused).length) pass = dewRuleGuard.guard(kept, \#(WebKitRuleGuard.foldLimit), refused, caps);
+            }
+            const r = pass.report;
+            if (r.lowered || r.rewritten || r.folded || r.split || r.leftOut) {
+              report.guarded = { lowered: r.lowered, rewritten: r.rewritten, folded: r.folded, split: r.split, splitRules: r.splitRules, leftOut: r.leftOut, overCap: r.overCap };
+            }
+            // Split ids against the rules they came from, for reading WebKit's answers (a few, for the report).
+            if (r.splits.length) report.splitIds = (report.splitIds || []).concat(r.splits.slice(0, 20));
+            const out = new Set(r.leftOutIds);
+            const whyOf = new Map(r.notes.map((n) => [n.id, n.why]));
+            for (const rule of kept) if (out.has(rule.id)) refuse(rule, 'WebKit would apply it on every site: ' + (whyOf.get(rule.id) || 'its sites ignored'));
+            kept = pass.rules;
+          }
           // Rules WebKit refused before, as they are now: left out without a call each.
           await knownReady;
           kept = kept.filter((rule) => {

@@ -1,5 +1,7 @@
 import CryptoKit
+import DewCore
 import Foundation
+import WebKit
 
 /// The copy WebKit loads of a Chromium extension's folder when the extension is one extension, Chromium's (the C series):
 /// the same files (hard links to Chromium's), and its manifest with no background (Chromium's copy runs it) and Dew's shim
@@ -33,7 +35,7 @@ enum WebKitExtensionClone {
   }
 
   /// The clone of `folder` (extension `id`, `version`), made if it isn't there or is from another folder or shim.
-  static func make(from folder: URL, id: String, version: String, root: URL) throws -> URL {
+  static func make(from folder: URL, id: String, version: String, root: URL) async throws -> URL {
     let fm = FileManager.default
     let target = root.appending(path: "\(id)/\(version)", directoryHint: .isDirectory)
     let shim = SHA256.hash(data: Data((WebKitExtensionShim.source + WebKitExtensionShim.relaySource).utf8))
@@ -53,6 +55,8 @@ enum WebKitExtensionClone {
     for item in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where item.lastPathComponent != "manifest.json" {
       try mirror(item, to: target.appending(path: item.lastPathComponent))
     }
+    // Its static rules as WebKit should read them (a regex beside a site list, which WebKit would read on every site).
+    for path in rulesetPaths(manifest).values { await guardRules(at: target.appending(path: path)) }
     manifest = rewritten(manifest)
     let out = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
     // Written as new files (`atomic`: a file of the same name in Chromium's folder is a hard link here, and writing into
@@ -135,7 +139,7 @@ enum WebKitExtensionClone {
   /// off, so its copy of the ruleset goes without them: a ruleset with rules left out is a file of its own (written new,
   /// never into the hard link to Chromium's), and one with none again is the hard link again. Returns the ids of the
   /// rulesets whose file changed, for WebKit to read again (turned off and on: `WebKitExtensionShim.relaySource`).
-  static func applyDisabledRules(_ disabled: [String: Set<Int>], clone: URL, original: URL) throws -> [String] {
+  static func applyDisabledRules(_ disabled: [String: Set<Int>], clone: URL, original: URL) async throws -> [String] {
     let fm = FileManager.default
     let recordURL = clone.appending(path: disabledRulesFileName)
     let before = ((try? JSONSerialization.jsonObject(with: Data(contentsOf: recordURL))) as? [String: [Int]] ?? [:])
@@ -146,11 +150,7 @@ enum WebKitExtensionClone {
           let manifest = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
       throw Failure(description: "the clone's manifest can't be read")
     }
-    let resources = ((manifest["declarative_net_request"] as? [String: Any])?["rule_resources"] as? [[String: Any]]) ?? []
-    var paths: [String: String] = [:]
-    for resource in resources {
-      if let id = resource["id"] as? String, let path = resource["path"] as? String { paths[id] = path }
-    }
+    let paths = rulesetPaths(manifest)
     var changed: [String] = []
     var applied: [String: [Int]] = [:]
     for id in Set(before.keys).union(wanted.keys).sorted() {
@@ -163,6 +163,7 @@ enum WebKitExtensionClone {
       if rules.isEmpty {
         try? fm.removeItem(at: target)
         try mirror(source, to: target)
+        await guardRules(at: target)
       } else {
         guard let all = (try? JSONSerialization.jsonObject(with: Data(contentsOf: source))) as? [Any] else {
           throw Failure(description: "the ruleset \(id) can't be read")
@@ -173,11 +174,59 @@ enum WebKitExtensionClone {
         }
         // `atomic`: a new file in the hard link's place, so Chromium's file is untouched.
         try JSONSerialization.data(withJSONObject: kept).write(to: target, options: .atomic)
+        await guardRules(at: target)
       }
       changed.append(id)
     }
     try JSONSerialization.data(withJSONObject: applied, options: .sortedKeys).write(to: recordURL, options: .atomic)
     return changed
+  }
+
+  /// Each static ruleset's file, by the ruleset's id.
+  static func rulesetPaths(_ manifest: [String: Any]) -> [String: String] {
+    let resources = ((manifest["declarative_net_request"] as? [String: Any])?["rule_resources"] as? [[String: Any]]) ?? []
+    var paths: [String: String] = [:]
+    for resource in resources {
+      if let id = resource["id"] as? String, let path = resource["path"] as? String { paths[id] = path }
+    }
+    return paths
+  }
+
+  /// The clone's rule file at `target` as WebKit should read it (`WebKitRuleGuard`): written in the hard link's place
+  /// (`atomic`, so Chromium's file is untouched) when a rule changes. Each regex it folded is asked of WebKit first: a
+  /// static rule with a regex WebKit can't take is dropped without a word (its ruleset still compiles), so one it refuses
+  /// goes the next way instead. A backstop against refusals only: the fold's shape is what keeps it right.
+  static func guardRules(at target: URL) async {
+    guard let data = try? Data(contentsOf: target), var outcome = WebKitRuleGuard.guarded(data) else { return }
+    let refused = await regexesWebKitRefuses(outcome.regexes)
+    if !refused.isEmpty {
+      guard let again = WebKitRuleGuard.guarded(data, unsupported: refused) else { return }
+      outcome = again
+    }
+    try? outcome.data.write(to: target, options: .atomic)
+  }
+
+  /// The regexes WebKit's rule compiler refuses, compiled as a throwaway list in a temporary store: all at once, then one
+  /// by one only when that fails. It answers as `isRegexSupported` does (both refuse `a|b` and `{8,15}`, both take a
+  /// one-site fold and a backreference, on macOS 15, 26 and 27).
+  @MainActor static func regexesWebKitRefuses(_ regexes: [String]) async -> Set<String> {
+    let unique = Array(Set(regexes))
+    guard !unique.isEmpty else { return [] }
+    let folder = FileManager.default.temporaryDirectory.appending(path: "dew-regex-check-\(UUID().uuidString)", directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
+          let store = WKContentRuleListStore(url: folder) else { return [] }
+    func compiles(_ list: [String]) async -> Bool {
+      let rules = list.map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] }
+      guard let json = try? JSONSerialization.data(withJSONObject: rules), let text = String(data: json, encoding: .utf8) else { return false }
+      return await withCheckedContinuation { done in
+        store.compileContentRuleList(forIdentifier: "check", encodedContentRuleList: text) { list, _ in done.resume(returning: list != nil) }
+      }
+    }
+    if await compiles(unique) { return [] }
+    var refused: Set<String> = []
+    for regex in unique where !(await compiles([regex])) { refused.insert(regex) }
+    return refused
   }
 
   /// What an extension needs for its WebKit copy to get the relay: rules or content scripts it can set up at run time.

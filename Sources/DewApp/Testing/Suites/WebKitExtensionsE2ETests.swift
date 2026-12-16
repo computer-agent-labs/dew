@@ -1591,7 +1591,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         }
         let id = "abcdefghijklmnopabcdefghijklmnop", other = "ponmlkjihgfedcbaponmlkjihgfedcba"
         let v1 = try extensionFolder("one-1", version: "1")
-        let old = try WebKitExtensionClone.make(from: v1, id: id, version: "1", root: root)
+        let old = try await WebKitExtensionClone.make(from: v1, id: id, version: "1", root: root)
         ctx.expectEqual(try String(contentsOf: v1.appending(path: WebKitExtensionShim.fileName), encoding: .utf8), "theirs",
                         "the extension's file named as the shim is untouched")
         ctx.expectEqual(try String(contentsOf: v1.appending(path: ".dew-clone"), encoding: .utf8), "theirs",
@@ -1599,8 +1599,8 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(try String(contentsOf: old.appending(path: WebKitExtensionShim.fileName), encoding: .utf8), WebKitExtensionShim.source,
                         "the clone has the shim")
         let v2 = try extensionFolder("one-2", version: "2")
-        let new = try WebKitExtensionClone.make(from: v2, id: id, version: "2", root: root)
-        let gone = try WebKitExtensionClone.make(from: try extensionFolder("other", version: "1"), id: other, version: "1", root: root)
+        let new = try await WebKitExtensionClone.make(from: v2, id: id, version: "2", root: root)
+        let gone = try await WebKitExtensionClone.make(from: try extensionFolder("other", version: "1"), id: other, version: "1", root: root)
         // An update loaded (version 2 in use) and the other extension uninstalled: only version 2's clone stays.
         WebKitExtensionClone.prune(keeping: [new], root: root)
         ctx.expect(!fm.fileExists(atPath: old.path), "the old version's clone went")
@@ -1611,7 +1611,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
           ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).allSatisfy { !$0.hasPrefix(".gone-") }
         }
         // Made again right after, a clone starts afresh.
-        let again = try WebKitExtensionClone.make(from: v1, id: id, version: "1", root: root)
+        let again = try await WebKitExtensionClone.make(from: v1, id: id, version: "1", root: root)
         ctx.expect(fm.fileExists(atPath: again.appending(path: "cs.js").path), "a clone made again after a prune is whole")
       }
 
@@ -1713,7 +1713,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         try await Self.installFromStore(ctx, ublock, "uBlock Origin Lite")
         let engine = try ctx.unwrap(app.runtime.engine.routing?.webKit as? WebKitBrowserEngine, "the WebKit engine")
         let source = try ctx.unwrap(await engine.chromiumExtensionSources(for: .shared).first { $0.id == ublock }, "uBlock Origin Lite in Chromium")
-        let clone = try WebKitExtensionClone.make(from: source.folder, id: ublock, version: source.version,
+        let clone = try await WebKitExtensionClone.make(from: source.folder, id: ublock, version: source.version,
                                                   root: FileManager.default.temporaryDirectory.appending(path: "e2e-compile-\(UUID().uuidString)"))
         ctx.onCleanup { try? FileManager.default.removeItem(at: clone.deletingLastPathComponent().deletingLastPathComponent()) }
         var load = 0
@@ -2214,7 +2214,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         ]
         try JSONSerialization.data(withJSONObject: manifest).write(to: original.appending(path: "manifest.json"))
         try Data("[]".utf8).write(to: original.appending(path: "rules.json"))
-        let clone = try WebKitExtensionClone.make(from: original, id: "dewrelayrefusedprobeaaaaaaaaaaaa", version: "1.0",
+        let clone = try await WebKitExtensionClone.make(from: original, id: "dewrelayrefusedprobeaaaaaaaaaaaa", version: "1.0",
                                                   root: root.appending(path: "clones"))
         let store = UUID()
         ctx.onCleanup { WebKitExtensionHost.removeAllData(identifier: store) }
@@ -2319,7 +2319,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         try JSONSerialization.data(withJSONObject: manifest).write(to: original.appending(path: "manifest.json"))
         let block: [[String: Any]] = [["id": 1, "priority": 10000, "action": ["type": "block"], "condition": ["urlFilter": "dew-tabs=a"]]]
         try JSONSerialization.data(withJSONObject: block).write(to: original.appending(path: "rules.json"))
-        let clone = try WebKitExtensionClone.make(from: original, id: "dewrelaytabsprobeaaaaaaaaaaaaaaa", version: "1.0",
+        let clone = try await WebKitExtensionClone.make(from: original, id: "dewrelaytabsprobeaaaaaaaaaaaaaaa", version: "1.0",
                                                   root: root.appending(path: "clones"))
         let catcher = NativePortCatcher()
         let controller = WKWebExtensionController(configuration: .nonPersistent())
@@ -3341,7 +3341,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         try fm.createDirectory(at: original.appending(path: "rules"), withIntermediateDirectories: true)
         let rulesData = try JSONSerialization.data(withJSONObject: rules)
         try rulesData.write(to: original.appending(path: "rules/main.json"))
-        let clone = try WebKitExtensionClone.make(from: original, id: "dewstaticoffprobeaaaaaaaaaaaaaaa", version: "1.0",
+        let clone = try await WebKitExtensionClone.make(from: original, id: "dewstaticoffprobeaaaaaaaaaaaaaaa", version: "1.0",
                                                   root: root.appending(path: "clones"))
         let store = UUID()
         ctx.onCleanup { WebKitExtensionHost.removeAllData(identifier: store) }
@@ -3394,11 +3394,11 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         var context = try await load()
         try await expect("a blocked, b blocked", "as loaded")
 
-        let changed = try WebKitExtensionClone.applyDisabledRules(["main": [1]], clone: clone, original: original)
+        let changed = try await WebKitExtensionClone.applyDisabledRules(["main": [1]], clone: clone, original: original)
         try ctx.require(changed == ["main"], "the ruleset changed: \(changed)")
         try ctx.require(try Data(contentsOf: original.appending(path: "rules/main.json")) == rulesData, "Chromium's ruleset is untouched")
-        try ctx.require(try WebKitExtensionClone.applyDisabledRules(["main": [1]], clone: clone, original: original).isEmpty,
-                       "the same rules off again change nothing")
+        let again = try await WebKitExtensionClone.applyDisabledRules(["main": [1]], clone: clone, original: original)
+        try ctx.require(again.isEmpty, "the same rules off again change nothing")
         try await relay(changed)
         try await expect("a goes, b blocked", "rule 1 off, ruleset read again")
 
@@ -3406,14 +3406,14 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         context = try await load()
         try await expect("a goes, b blocked", "after a reload (its compiled rules kept on disk)")
 
-        let back = try WebKitExtensionClone.applyDisabledRules([:], clone: clone, original: original)
+        let back = try await WebKitExtensionClone.applyDisabledRules([:], clone: clone, original: original)
         try ctx.require(back == ["main"], "the ruleset changed back: \(back)")
         try await relay(back)
         try await expect("a blocked, b blocked", "rule 1 on again")
 
         // Measured, not required: does a session-rule change alone (no turn-off and on) make WebKit read a rewritten
         // ruleset file again? One compile instead of two if it does.
-        _ = try WebKitExtensionClone.applyDisabledRules(["main": [1]], clone: clone, original: original)
+        _ = try await WebKitExtensionClone.applyDisabledRules(["main": [1]], clone: clone, original: original)
         let unrelated: [String: Any] = ["id": 99, "priority": 1, "action": ["type": "block"],
                                         "condition": ["urlFilter": "dew-static=unrelated", "resourceTypes": ["xmlhttprequest"]]]
         try await relay([], session: [unrelated])

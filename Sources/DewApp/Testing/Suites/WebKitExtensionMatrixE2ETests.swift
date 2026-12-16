@@ -241,6 +241,63 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
         }
       }
 
+      s.test("live: uBlock Origin Lite's strict-block rules (any address on a list of sites) don't send a WebKit page to its block page: WebKit gets them with their sites kept, as a list without the regex",
+             timeout: 600, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (_, before) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "ubol-strict-before"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let id = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+        let answersAtInstall = host.relayAnswerHistory[id]?.count ?? 0
+        // WebKit's memory before the install and after the strict-block apply lands (a list of about 98,000 sites).
+        await ctx.sleep(3)
+        let memoryBefore = WebKitExtensionMatrixE2ESuites.webKitFootprint()
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, id, "uBlock Origin Lite")
+        ctx.onCleanup { try? await ctx.engine.extensions.uninstall(id) }
+        try await ctx.waitUntil("it in WebKit", timeout: 120) { host.statuses.first { $0.id == id }?.loaded == true }
+        try await ctx.waitUntil("its first rules applied", timeout: 180) {
+          (host.relayAnswerHistory[id] ?? []).dropFirst(answersAtInstall).contains { $0["applied"] as? Bool == true } && !host.compiling.contains(id)
+        }
+        // What the relay did with its rules: the strict-block ones (a regex for any address, beside thousands of sites)
+        // rewritten to the list alone, as WebKit would apply the regex on every site. uBO Lite sets them up after its lists load, a while after
+        // its first rules: waited for, then the compile of the apply that carried them.
+        let guardedSoFar = { @MainActor () -> [String: Int] in
+          var guarded: [String: Int] = [:]
+          for answer in (host.relayAnswerHistory[id] ?? []).dropFirst(answersAtInstall) {
+            for (kind, n) in ((answer["report"] as? [String: Any])?["guarded"] as? [String: Any] ?? [:]) { guarded[kind, default: 0] += (n as? NSNumber)?.intValue ?? 0 }
+          }
+          return guarded
+        }
+        _ = await WebKitExtensionMatrixE2ESuites.poll(240) {
+          let g = guardedSoFar()
+          return (g["rewritten"] ?? 0) > 0 && !host.compiling.contains(id)
+        }
+        await ctx.sleep(5)
+        let guarded = guardedSoFar()
+        ctx.log("UBOL-STRICT|guarded \(guarded.sorted { $0.key < $1.key })")
+        let memoryAfter = WebKitExtensionMatrixE2ESuites.webKitFootprint()
+        ctx.log("UBOL-STRICT|memory: before the install \(memoryBefore); after the strict-block apply \(memoryAfter)")
+        ctx.expect((guarded["rewritten"] ?? 0) > 0, "its strict-block rules were rewritten for WebKit (else this checked nothing)",
+                   "\(guarded)")
+        // A page open from before, loaded again, and new pages of the fixture's site: each stays on its own address.
+        before.reload(ignoringCache: false)
+        _ = await WebKitExtensionMatrixE2ESuites.poll(15) { !before.state.isLoading }
+        var pages: [(String, any BrowserHandle)] = [("open before", before)]
+        for path in ["/drm/plain.html", "/adblock/ads.html"] {
+          pages.append((path, try await Self.open(ctx, app, d, w, path, query: ["n": "ubol-strict-after"]).1))
+        }
+        var ends: [String] = []
+        for (label, page) in pages {
+          await ctx.sleep(3)
+          let url = page.state.url?.absoluteString ?? ""
+          ends.append("\(label): \(url.contains("strictblock") ? "its block page" : "its own address")")
+          ctx.expect(page.pageEngine == .webkit && !url.contains("strictblock") && !url.hasPrefix("chrome-extension:"),
+                     "a WebKit page (\(label)) isn't sent to uBlock Origin Lite's block page", url.contains("strictblock") ? "its block page" : url)
+        }
+        ctx.log("UBOL-STRICT|\(ends.joined(separator: "; "))")
+      }
+
       s.test("live: uBlock Origin Lite's popup over a WebKit page reads its tab and turns filtering off and on for the site, as over a Chromium page (activeTab from the toolbar click)",
              timeout: 300, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
@@ -1620,6 +1677,29 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
   }
 
   /// `check` true within `timeout` seconds; nothing is recorded either way (a step tried again).
+  /// WebKit's WebContent and Networking processes charged to this app (XPC services: not its children, so found by name
+  /// and by the process macOS holds responsible for them), each kind's phys_footprint summed, in MB, with its count.
+  static func webKitFootprint() -> String {
+    typealias Responsible = @convention(c) (pid_t) -> pid_t
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") else { return "no responsibility lookup" }
+    let responsible = unsafeBitCast(symbol, to: Responsible.self)
+    let me = getpid()
+    var pids = [pid_t](repeating: 0, count: 8192)
+    let n = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+    var kinds: [String: (mb: Double, count: Int)] = [:]
+    for pid in pids.prefix(Int(max(0, n))) where pid > 0 && responsible(pid) == me {
+      var path = [CChar](repeating: 0, count: 4096)
+      guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { continue }
+      let name = String(cString: path)
+      guard let kind = ["WebContent", "Networking"].first(where: { name.contains("com.apple.WebKit.\($0)") }),
+            let sample = E2EProcess.sample(pid) else { continue }
+      let cur = kinds[kind] ?? (0, 0)
+      kinds[kind] = (cur.mb + Double(sample.footprintBytes) / 1_048_576, cur.count + 1)
+    }
+    return ["WebContent", "Networking"].map { k in kinds[k].map { String(format: "%@ %.0f MB (%d)", k, $0.mb, $0.count) } ?? "\(k) none" }
+      .joined(separator: ", ")
+  }
+
   @MainActor static func poll(_ timeout: TimeInterval, _ check: @MainActor () async -> Bool) async -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {

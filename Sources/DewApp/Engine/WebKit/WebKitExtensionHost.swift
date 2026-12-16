@@ -239,7 +239,7 @@ final class WebKitExtensionHost: NSObject {
       if WebKitExtensionBridge.notOnWebKitPages.contains(source.id) { continue }
       let folder: URL
       do {
-        folder = try WebKitExtensionClone.make(from: source.folder, id: source.id, version: source.version, root: cloneRoot)
+        folder = try await WebKitExtensionClone.make(from: source.folder, id: source.id, version: source.version, root: cloneRoot)
       } catch {
         failures[source.id] = String(describing: error)
         continue
@@ -554,7 +554,7 @@ final class WebKitExtensionHost: NSObject {
           await previous?.value
           let (reload, rewriteError) = await Task.detached(priority: .userInitiated) { () -> ([String], String?) in
             do {
-              return (try WebKitExtensionClone.applyDisabledRules(disabled, clone: clone, original: original), nil)
+              return (try await WebKitExtensionClone.applyDisabledRules(disabled, clone: clone, original: original), nil)
             } catch {
               Self.log.error("static rules turned off in \(id, privacy: .public) not applied to its WebKit copy: \(String(describing: error), privacy: .public)")
               return ([], String(describing: error))
