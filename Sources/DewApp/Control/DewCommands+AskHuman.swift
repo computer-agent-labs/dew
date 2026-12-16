@@ -109,7 +109,9 @@ extension DewCommands {
     let needsYou = delegate?.appState?.services.needsYou
     let onScreen = delegate?.appState.map { app in needsYou?.pageAskOnScreen(summary.id, thread: thread, in: app) ?? false } ?? false
     let cardShows = !forPrompt && !onScreen && needsYou?.notifies("askHuman.\(questionID.uuidString)") == false
-    if !NSApp.isActive || !onScreen, !cardShows, delegate?.options.isDevOrTestLaunch == false {
+    // Dew in the background: another app in front, not `!NSApp.isActive` (true while a panel of Dew's, the floating
+    // video or ⌥⌘N's bar, has the keyboard over another app).
+    if !MiniWindowRegistry.inFront || !onScreen, !cardShows, delegate?.options.isDevOrTestLaunch == false {
       let id = "dew.ask-human.\(UUID().uuidString)"
       notification = id
       Task { await Self.notify(id: id, title: "\(caller.label) needs you", body: message, tabID: summary.id, questionID: questionID) }

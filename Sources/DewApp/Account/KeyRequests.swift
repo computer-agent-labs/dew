@@ -145,8 +145,10 @@ enum KeyRequestNotification {
   @MainActor private static var bounces: [String: Int] = [:]
 
   /// `stillOpen`: asked again when macOS answers about notifications (the request may be settled by then).
+  /// In the background means another app in front (`MiniWindowRegistry.inFront`), not `NSApp.isActive`: that reads true
+  /// while a non-activating panel of Dew's (the floating video, ⌥⌘N's bar) has the keyboard over another app.
   @MainActor static func post(_ approval: LiveKeyRequests.Approval, stillOpen: @escaping @MainActor @Sendable () -> Bool) {
-    guard Bundle.main.bundleIdentifier != nil, !NSApp.isActive, approval.answeredOn == nil else { return }
+    guard Bundle.main.bundleIdentifier != nil, !MiniWindowRegistry.inFront, approval.answeredOn == nil else { return }
     let now = Date()
     posted = posted.filter { now.timeIntervalSince($0.value) < 3600 }
     guard posted[approval.id] == nil, posted.count < anHour else { return }
@@ -165,7 +167,7 @@ enum KeyRequestNotification {
         notifies = status == .authorized || status == .provisional
       }
       // No notification can show it: Dew's Dock icon bounces once instead (not on dev and test launches).
-      if mayAsk, LiveKeyRequests.bouncesDock(inFront: NSApp.isActive, notifies: notifies, stillOpen: stillOpen(),
+      if mayAsk, LiveKeyRequests.bouncesDock(inFront: MiniWindowRegistry.inFront, notifies: notifies, stillOpen: stillOpen(),
                                              alreadyBounced: bounces[approval.id] != nil) {
         bounces[approval.id] = NSApp.requestUserAttention(.informationalRequest)
       }

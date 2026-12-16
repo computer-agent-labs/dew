@@ -230,11 +230,13 @@ final class NeedsYou {
   // MARK: Which window
 
   /// The key browser window (a main window or a mini-window), else the frontmost on-screen main window, while Dew is
-  /// active (`PanelKeyboard.appIsActive`: a background test run counts as in front); never one showing the sign-in card
+  /// active and in front (`PanelKeyboard.appIsActive` and `dewInFront`: `NSApp.isActive` alone reads true while a panel of
+  /// Dew's, the floating video or ⌥⌘N's bar, has the keyboard over another app; a background test run counts as in
+  /// front); never one showing the sign-in card
   /// or setup. A window's own sheet or panel being key counts as that window (`KeyboardOwner`): the list a card's ⌄
   /// opens takes the keyboard, and the card stays where it is, its list open.
   func pickHost() -> Host? {
-    guard NSApp != nil, PanelKeyboard.appIsActive, !NSApp.isHidden, let services, let windows = services.windows else { return nil }
+    guard NSApp != nil, PanelKeyboard.appIsActive, PanelKeyboard.dewInFront, !NSApp.isHidden, let services, let windows = services.windows else { return nil }
     func eligible(_ app: AppState) -> Bool {
       !app.isClosed && !app.requiresSignIn && app.onboarding == nil && Self.isOnScreen(app, in: windows)
     }

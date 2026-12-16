@@ -415,11 +415,13 @@ final class AgentPermissions {
     return question
   }
 
-  /// Shows a question, with a Dock bounce and a notification when Dew is in the background. One in a thread's chat
-  /// gets its notification from `present`: also while Dew is in front with the chat out of sight.
+  /// Shows a question, with a Dock bounce and a notification when Dew is in the background: another app in front, not
+  /// `!NSApp.isActive` (true while a panel of Dew's, the floating video or ⌥⌘N's bar, has the keyboard over another
+  /// app). One in a thread's chat gets its notification from `present`: also while Dew is in front with the chat out of
+  /// sight.
   private func show(_ ask: AgentAsk, title: String) {
     present(ask)
-    if drawsAttention && !NSApp.isActive {
+    if drawsAttention && !MiniWindowRegistry.inFront {
       NSApp.requestUserAttention(.informationalRequest)
       if ask.threadID == nil { AgentPermissionNotification.post(for: ask, title: title) }
     }
