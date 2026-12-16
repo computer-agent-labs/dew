@@ -466,6 +466,7 @@ bool Client::DoClose(CefRefPtr<CefBrowser> browser) {
 void Client::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
   Log("OnBeforeClose id=%d", browser->GetIdentifier());
   LiveBrowsers().erase(browser->GetIdentifier());
+  [[DewEngineCore current] downloadPageClosed:browser->GetIdentifier()];
   if (kind_ == Kind::kPictureInPicture) {
     if (DewBrowser* opener = pip_opener_) {
       [opener onProcessMessage:"dew.docpip.closed" args:nullptr frame:nullptr];

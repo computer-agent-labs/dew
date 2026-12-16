@@ -6,6 +6,7 @@
 #include "DewQuitMarks.h"
 #include "DewFeatureSwitches.h"
 #include "DewQuietInstallOwner.h"
+#include "DewOrphanedDownloads.h"
 
 #import <objc/runtime.h>
 #import <UserNotifications/UserNotifications.h>
@@ -4048,9 +4049,47 @@ static NSString* const kWebStoreLabelScript =
 }
 
 // CEF stops reporting a download once the page that started it closes (CefDownloadManagerDelegateImpl::
-// OnBrowserDestroyed): its progress, Safe Browsing verdict and end are then read by GUID (patch 0007) every second.
+// OnBrowserDestroyed): its progress, Safe Browsing verdict and end are then read by GUID (patch 0007) every second,
+// only while such a download is left. Armed when a download starts on no live page, and when a page with one closes.
+- (void)downloadPageClosed:(int)cefIdentifier {
+  BOOL had = NO;
+  for (DewDownload* d in _downloads.allValues) {
+    if (d.browserIdentifier == cefIdentifier) {
+      d.pageClosed = YES;
+      had = YES;
+    }
+  }
+  if (had) {
+    [self watchOrphanedDownloads];
+  }
+}
+
+- (std::set<int>)liveDownloadPages {
+  std::set<int> live;
+  for (DewBrowser* b in _browsers.allValues) {
+    live.insert(b.cefIdentifier);
+  }
+  return live;
+}
+
+static dew::DownloadPage DownloadPageOf(DewDownload* d) {
+  dew::DownloadPage page;
+  page.page = (int)d.browserIdentifier;
+  page.awaiting_destination = d.awaitingDestination;
+  page.page_closed = d.pageClosed;
+  return page;
+}
+
+- (BOOL)anyDownloadOrphaned {
+  std::vector<dew::DownloadPage> pages;
+  for (DewDownload* d in _downloads.allValues) {
+    pages.push_back(DownloadPageOf(d));
+  }
+  return dew::AnyDownloadOrphaned(pages, [self liveDownloadPages]);
+}
+
 - (void)watchOrphanedDownloads {
-  if (_orphanedDownloadsTimer || !dew::DownloadDangerSupported()) {
+  if (_orphanedDownloadsTimer || !dew::DownloadDangerSupported() || ![self anyDownloadOrphaned]) {
     return;
   }
   __weak DewEngineCore* weakSelf = self;
@@ -4061,18 +4100,15 @@ static NSString* const kWebStoreLabelScript =
 }
 
 - (void)pollOrphanedDownloads {
-  if (_quitting || _shutDown || !_downloads.count) {
+  if (_quitting || _shutDown || ![self anyDownloadOrphaned]) {
     [_orphanedDownloadsTimer invalidate];
     _orphanedDownloadsTimer = nil;
     return;
   }
-  NSMutableSet<NSNumber*>* livePages = [NSMutableSet set];
-  for (DewBrowser* b in _browsers.allValues) {
-    [livePages addObject:@(b.cefIdentifier)];
-  }
+  const std::set<int> livePages = [self liveDownloadPages];
   for (NSString* key in _downloads.allKeys) {
     DewDownload* d = _downloads[key];
-    if (d.awaitingDestination || [livePages containsObject:@(d.browserIdentifier)]) {
+    if (!dew::DownloadIsOrphaned(DownloadPageOf(d), livePages)) {
       continue;
     }
     const DewDownloadRefresh refresh = [d refreshFromChrome];

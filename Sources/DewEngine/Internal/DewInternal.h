@@ -632,6 +632,8 @@ void DewForgetProfileExtensionStates(void);
 - (void)handleDownloadUpdated:(CefRefPtr<CefBrowser>)browser
                          item:(CefRefPtr<CefDownloadItem>)item
                      callback:(CefRefPtr<CefDownloadItemCallback>)callback;
+/// A CEF browser closed (`Client::OnBeforeClose`): its downloads are now read from Chrome, if it had any.
+- (void)downloadPageClosed:(int)cefIdentifier;
 - (void)adoptUnparentedBrowser:(CefRefPtr<CefBrowser>)browser;
 /// FedCM is about to have Chromium open its IdP pop-up at `url` for `opener` (`Client::OnOpenURLFromTab`, patch 0055):
 /// the next unparented browser in `opener`'s profile, within a second (and on that URL's origin once it has a URL), gets
@@ -1081,4 +1083,7 @@ typedef NS_ENUM(NSInteger, DewDownloadRefresh) { DewDownloadRefreshUnchanged, De
 - (DewDownloadRefresh)refreshFromChrome;
 /// Waiting for the app to choose a folder ("Ask me first"): not reported to the delegate yet.
 @property(nonatomic) BOOL awaitingDestination;
+/// The page that started it has closed (`Client::OnBeforeClose`): CEF reports nothing more about it, so the engine
+/// reads it from Chrome (-[DewEngineCore watchOrphanedDownloads]).
+@property(nonatomic) BOOL pageClosed;
 @end
