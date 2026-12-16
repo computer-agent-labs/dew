@@ -887,7 +887,8 @@ final class HintPresenter {
   }
 
   /// Looks at the control's place while a card is up: 30 times a second while the place changes, three times a second
-  /// once it has been still for a second; not at all for a card with no control, nor while Dew isn't in front.
+  /// once it has been still for a second; not at all for a card with no control, while Dew isn't in front, nor while its
+  /// window is in the Dock.
   private func startTicker(_ rate: TickRate) {
     // (A card holding for the next step looks too, whatever it points at: it's waiting for the next control.)
     guard content?.anchor != nil || holding, looksNow else { return stopTicker() }
@@ -912,7 +913,9 @@ final class HintPresenter {
   private func tick() {
     guard let app, let window = app.window, panel != nil, content != nil else { return }
     guard looksNow else { return stopTicker() }
-    guard window.isVisible, !window.isMiniaturized else { return startTicker(.slow) }
+    // In the Dock: nothing to follow until it's back (`didDeminiaturize` looks again).
+    guard !window.isMiniaturized else { return stopTicker() }
+    guard window.isVisible else { return startTicker(.slow) }
     guard !inFullScreenTransition, !gliding else { return }
     // Between two steps (is the next step's control in its place yet?), or the card was taken down meanwhile:
     if holding || wanted == nil {
@@ -959,6 +962,10 @@ final class HintPresenter {
     on(NSWindow.didExitFullScreenNotification) { $0.fullScreenTransition(false) }
     on(NSWindow.willCloseNotification) { $0.close() }
     on(NSWindow.willStartLiveResizeNotification) { $0.startTicker(.fast) }
+    on(NSWindow.didDeminiaturizeNotification) { presenter in
+      presenter.lastMoved = ProcessInfo.processInfo.systemUptime
+      presenter.startTicker(.fast)
+    }
     observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self, self.content != nil else { return }
