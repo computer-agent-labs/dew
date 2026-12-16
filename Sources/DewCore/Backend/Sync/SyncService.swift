@@ -404,6 +404,16 @@ public final class SyncService {
     return formatter.localizedString(for: date, relativeTo: now.addingTimeInterval(1))
   }
 
+  /// Seconds from `now` until `relative(date)` says something else: at a minute, then at each whole unit it shows (a
+  /// minute, an hour, a day, a week), counted a second on as it counts them. At least a second.
+  public static func relativeChange(_ date: Date, now: Date = Date()) -> TimeInterval {
+    let elapsed = now.timeIntervalSince(date)
+    if elapsed < 60 { return max(1, 60 - elapsed) }
+    let counted = elapsed + 1
+    let unit: TimeInterval = counted < 3_600 ? 60 : counted < 86_400 ? 3_600 : counted < 604_800 ? 86_400 : 604_800
+    return max(1, ((counted / unit).rounded(.down) + 1) * unit - counted)
+  }
+
   static func message(_ error: any Error) -> String {
     if let error = error as? DewAPIError { return error.errorDescription ?? "\(error)" }
     if let error = error as? LocalizedError, let text = error.errorDescription { return text }

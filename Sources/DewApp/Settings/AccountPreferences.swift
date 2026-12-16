@@ -53,8 +53,9 @@ enum AccountPreferences {
       }
       return groups
     }
-    // "Last synced 3 min. ago" refreshes every 30 s while shown.
-    Refresher.start(page, every: 30)
+    // "Last synced 3 min. ago" moves on as its time does while shown; Dew coming to the front reads it again too.
+    Refresher.start(page) { env.backend?.sync?.lastSync.map { SyncService.relativeChange($0) } }
+    page.reloadsOnActivation()
     guard let backend = env.backend else { return page }
     // Signed in, their member card stands on the left and the groups scroll beside it. One page either
     // way, so its scroll position survives the card arriving.
@@ -428,25 +429,58 @@ final class AccountProfileRow: NSView {
   }
 }
 
-/// Builds a settings page again every few seconds while it's on screen, until it's gone.
+/// Builds a settings page again when the time it shows says something else (`next`: seconds until then, nil for never),
+/// while it's on screen. A change to what `next` reads (a new sync's time) times it again, and so do waking the Mac and
+/// changing its clock, which a timer's wait doesn't follow; its window coming forward reads it again (Settings opened
+/// once more while Dew was already in front). Kept alive by the page.
 @MainActor
 final class Refresher: NSObject {
   private weak var page: SettingsPage?
+  private let next: () -> TimeInterval?
   private var timer: Timer?
+  private nonisolated(unsafe) static var key: UInt8 = 0
 
-  static func start(_ page: SettingsPage, every interval: TimeInterval) {
-    let refresher = Refresher()
-    refresher.page = page
-    refresher.timer = Timer.scheduledTimer(timeInterval: interval, target: refresher, selector: #selector(tick), userInfo: nil, repeats: true)
+  private init(page: SettingsPage, next: @escaping () -> TimeInterval?) {
+    self.page = page
+    self.next = next
   }
 
-  @objc private func tick() {
-    guard let page else {
-      timer?.invalidate()
-      timer = nil
-      return
+  static func start(_ page: SettingsPage, next: @escaping () -> TimeInterval?) {
+    let refresher = Refresher(page: page, next: next)
+    objc_setAssociatedObject(page, &key, refresher, .OBJC_ASSOCIATION_RETAIN)
+    NSWorkspace.shared.notificationCenter.addObserver(refresher, selector: #selector(fire), name: NSWorkspace.didWakeNotification, object: nil)
+    NotificationCenter.default.addObserver(refresher, selector: #selector(fire), name: .NSSystemClockDidChange, object: nil)
+    NotificationCenter.default.addObserver(refresher, selector: #selector(windowCameForward), name: NSWindow.didBecomeKeyNotification, object: nil)
+    refresher.arm()
+  }
+
+  private func arm() {
+    timer?.invalidate()
+    timer = nil
+    guard page != nil else { return }
+    let wait = withObservationTracking { next() } onChange: { [weak self] in
+      Task { @MainActor [weak self] in self?.arm() }
     }
+    guard let wait else { return }
+    // Half a second past the change, so the label has moved when it's read. The timer holds the refresher only until
+    // it fires: the page keeps it.
+    let timer = Timer(timeInterval: wait + 0.5, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated { self?.fire() }
+    }
+    timer.tolerance = 0.5
+    RunLoop.main.add(timer, forMode: .common)
+    self.timer = timer
+  }
+
+  @objc private func windowCameForward(_ note: Notification) {
+    guard let page, let window = page.window, note.object as? NSWindow === window else { return }
+    page.reload()
+  }
+
+  @objc private func fire() {
+    guard let page else { return }
     if page.window != nil { page.reload() }
+    arm()
   }
 }
 

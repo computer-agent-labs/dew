@@ -177,4 +177,20 @@ final class SyncServiceTests: XCTestCase {
     XCTAssertNotEqual(a, SyncService.accountUUID("jd7f3k2m9y"))
     XCTAssertEqual(a.uuidString.dropFirst(14).first, "5", "a name-based (version 5) UUID")
   }
+
+  /// "Last synced …" is read again only when it says something else (Settings › Account times its next build by it): the
+  /// label holds until `relativeChange` and has moved just after it, under a minute, in minutes, hours, days and weeks.
+  func testLastSyncedLabelChangesWhenItsTimeSays() {
+    let last = Date(timeIntervalSince1970: 1_800_000_000)
+    for elapsed: TimeInterval in [0, 30, 59.5, 60, 61, 119, 150, 3_000, 3_598, 3_599, 5_000, 86_000, 86_399, 90_000, 600_000, 700_000] {
+      let now = last.addingTimeInterval(elapsed)
+      let change = SyncService.relativeChange(last, now: now)
+      XCTAssertGreaterThanOrEqual(change, 1, "at \(elapsed) s")
+      let label = SyncService.relative(last, now: now)
+      if change > 1 {
+        XCTAssertEqual(SyncService.relative(last, now: now.addingTimeInterval(change - 0.5)), label, "holds until then, at \(elapsed) s")
+      }
+      XCTAssertNotEqual(SyncService.relative(last, now: now.addingTimeInterval(change + 0.5)), label, "moves on then, at \(elapsed) s")
+    }
+  }
 }
