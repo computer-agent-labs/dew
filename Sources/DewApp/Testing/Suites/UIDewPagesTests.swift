@@ -256,6 +256,11 @@ extension UISuites {
         ctx.expect(false, "a mini-window to try: this profile opens links from other apps in the main window")
         return
       }
+      // Tips off while it shows: the first link from another app's tip (orange) would lie in the middle the colors are
+      // counted in, as colorful as the card.
+      let tipsOn = app.preferences.enableNudges
+      ctx.onCleanup { app.preferences.enableNudges = tipsOn }
+      app.preferences.enableNudges = false
       let (_, miniTab, mini) = try await ctx.externalMiniWindow(d, "/tab", makeKey: false)  // drawn whether key or not
       let mb = try ctx.unwrap(d.e2eBrowser(tabID: miniTab.id.uuidString), "mini-window browser")
       try await ctx.waitUntil("the mini-window's page loaded", timeout: 10) { !mb.state.isLoading && mb.state.lastError == nil }
