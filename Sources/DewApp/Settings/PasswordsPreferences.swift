@@ -23,6 +23,8 @@ final class PasswordsPage: NSView {
   /// "Ask for your Mac password" was in the group (`PasswordsSystem.offersUnlockChoice`): a lid opened or closed while
   /// Settings was away rebuilds it.
   private var listedFillUnlock = false
+  /// The Passwords tab as shown: Apple Passwords' row (`applePasswordsPage`), or Dew Keychain's list.
+  private var showsApplePasswords = false
   private var tabs: [AutofillTab] = []
   private var section: AutofillSection
   private var content: NSView?
@@ -109,6 +111,7 @@ final class PasswordsPage: NSView {
   private func managerGroup() -> Settings.Group? {
     guard let provider = env.extensions as? any ExtensionDefaultsProviding else { return nil }
     listedIDs = provider.passwordManagerChoices.map(\.id)
+    _ = provider.currentPasswordManager  // the Passwords tab follows the choice (`showGroup`)
     var rows = [Settings.defaultPicker(.passwordManager, provider: provider)]
     // Where Touch ID can't answer, how long one Mac password keeps Dew Keychain open.
     listedFillUnlock = system?.offersUnlockChoice == true
@@ -154,6 +157,7 @@ final class PasswordsPage: NSView {
       group = view
     }
     shownShape = shape
+    if (system?.usesApplePasswords == true) != showsApplePasswords { showSection() }
     needsLayout = true
   }
 
@@ -169,6 +173,7 @@ final class PasswordsPage: NSView {
     let view: NSView
     if let system {
       switch section {
+      case .passwords where system.usesApplePasswords: view = Self.applePasswordsPage(app: app, system: system)
       case .passwords: view = PasswordManager(app: app, system: system)
       case .addresses where system.autofill != nil: view = AddressManager(app: app, system: system.autofill!)
       case .cards where system.autofill != nil: view = CardManager(app: app, system: system.autofill!)
@@ -180,9 +185,40 @@ final class PasswordsPage: NSView {
     } else {
       view = SettingsPage(app: app, id: nil) { [Settings.Group(title: nil, footer: nil, rows: [Settings.Row(title: "The password manager isn't in this build.")])] }
     }
+    showsApplePasswords = system?.usesApplePasswords == true
     column.addSubview(view)
     content = view
     needsLayout = true
+  }
+
+  /// With Apple Passwords chosen, the Passwords tab's one row in place of the list: Apple's helper answers by site, so
+  /// the full list, and editing it, stay in the Passwords app. Disconnect ends the pairing; Dew Keychain fills again.
+  /// With no pairing (none yet: the helper keeps one only while it runs), the row offers Connect instead. Under it,
+  /// whether the pairing outlives Dew's quit ("Stay connected", `ApplePasswordsStore.stayConnected`).
+  private static func applePasswordsPage(app: AppState, system: PasswordsSystem) -> NSView {
+    SettingsPage(app: app, id: nil) { [weak system, weak app] in
+      var stay = Settings.Row(title: "Stay connected after you quit Dew",
+                              subtitle: "Until you log out or restart, with no new code each time Dew opens.",
+                              control: .toggle(id: "applePasswords.stayConnected", disabled: false, disabledValue: false,
+                                               get: { app?.preferences.passwordsStayConnected ?? true },
+                                               set: { app?.setBoolPreference(.passwordsStayConnected, $0) }))
+      stay.frameID = "preferences.passwords.applePasswordsStayConnected"
+      guard system?.applePasswordsPaired != false else {
+        var row = Settings.Row(title: "Apple Passwords isn't connected",
+                               control: .button(title: "Connect", prominent: true, id: "applePasswords.connect") {
+                                 system?.connectApplePasswords {}
+                               })
+        row.frameID = "preferences.passwords.applePasswords"
+        return [Settings.Group(title: nil, footer: nil, rows: [row, stay])]
+      }
+      var row = Settings.Row(title: "Your logins are in the Passwords app",
+                             control: .button(title: "Open Passwords", prominent: false, id: "applePasswords.open") {
+                               PasswordsSystem.openPasswordsApp()
+                             })
+      row.sideButton = .init(title: "Disconnect", id: "applePasswords.disconnect") { system?.disconnectApplePasswords() }
+      row.frameID = "preferences.passwords.applePasswords"
+      return [Settings.Group(title: nil, footer: nil, rows: [row, stay])]
+    }
   }
 
   override func layout() {

@@ -1,9 +1,9 @@
 import CryptoKit
 import Foundation
 
-/// A pairing with Apple's Passwords helper: the session's TID and the key the pairing made. Kept in Dew's own Keychain
-/// item, on this Mac only (`ApplePasswordsPairingStore`).
-public struct ApplePasswordsSession: Codable, Equatable, Sendable {
+/// A pairing with Apple's Passwords helper: the session's TID and the key the pairing made. Kept in memory only: the
+/// helper itself keeps it only while it runs (`ApplePasswordsTransport.run`), so a pairing never outlives Dew.
+public struct ApplePasswordsSession: Equatable, Sendable {
   /// The session's id, which every message carries.
   public let tid: String
   /// K from the pairing: its first 16 bytes are the AES-GCM key.
@@ -77,16 +77,20 @@ public actor ApplePasswordsClient {
 
   private let transport: any ApplePasswordsTransport
   public private(set) var session: ApplePasswordsSession?
+  /// The helper run `session` was made with: the only one that knows it.
+  private var pairedRun: Int?
   /// The pairing under way: from `requestCode()` until `verify(code:)` succeeds or a new code is asked for.
   private var pending: (srp: ApplePasswordsSRP, salt: Data, serverKey: Data)?
 
   public init(transport: any ApplePasswordsTransport, session: ApplePasswordsSession? = nil) {
     self.transport = transport
     self.session = session
+    pairedRun = session == nil ? nil : transport.run
   }
 
   public func forget() {
     session = nil
+    pairedRun = nil
     pending = nil
   }
 
@@ -153,6 +157,7 @@ public actor ApplePasswordsClient {
           hamk == proof.expectedServerProof else { throw Failure.unreadable("the helper's proof") }
     let session = ApplePasswordsSession(tid: pending.srp.username, key: proof.sessionKey)
     self.session = session
+    pairedRun = transport.run
     self.pending = nil
     return session
   }
@@ -172,10 +177,25 @@ public actor ApplePasswordsClient {
     return all.first { $0.username == username && $0.password != nil }
   }
 
+  /// Saves `username`'s login for `host` in the Passwords app: a "maybe add", naming no login it replaces, as the iCloud
+  /// Passwords extension sends it. The helper works out whether it's a new login or a new password for a saved one, and
+  /// its own panel asks to save or update.
+  public func save(host: String, username: String, password: String) async throws {
+    _ = try await command(6, query: "CmdSetPassword4LoginName_URL", url: nil, [
+      ("ACT", .int(4)), ("URL", .string("")), ("USR", .string("")), ("PWD", .string("")),
+      ("NURL", .string(host)), ("NUSR", .string(username)), ("NPWD", .string(password)),
+    ], replies: [6, 4])
+  }
+
   /// Sends one encrypted command and returns its decrypted reply (status 0, or 3: nothing matched).
   private func command(_ cmd: Int, query: String, url: String?, _ fields: [(String, OrderedJSON.Value)],
                        replies: Set<Int>? = nil) async throws -> [String: Any] {
-    guard let session else { throw Failure.notPaired }
+    guard let session, let pairedRun else { throw Failure.notPaired }
+    // A helper that quit took the pairing with it: the one started next would leave the message unanswered.
+    guard transport.run == pairedRun else {
+      forget()
+      throw Failure.notPaired
+    }
     let sdata = try session.seal(OrderedJSON.object(fields))
     let payload = try OrderedJSON.object([("QID", .string(query)), ("SMSG", .raw(OrderedJSON.object([
       ("TID", .string(session.tid)), ("SDATA", .string(sdata.base64EncodedString())),
@@ -183,7 +203,16 @@ public actor ApplePasswordsClient {
     var envelope: [(String, OrderedJSON.Value)] = [("cmd", .int(cmd)), ("tabId", .int(0)), ("frameId", .int(0))]
     if let url { envelope.append(("url", .string(url))) }
     envelope.append(("payload", .string(String(decoding: payload, as: UTF8.self))))
-    let reply = try object(await transport.send(OrderedJSON.object(envelope), replies: replies ?? [cmd]))
+    let sent: Data
+    do { sent = try await transport.send(OrderedJSON.object(envelope), replies: replies ?? [cmd]) } catch {
+      // No answer, and the run that knew the pairing has ended (it quit, or it was stopped for taking too long).
+      if transport.run != pairedRun {
+        forget()
+        throw Failure.notPaired
+      }
+      throw error
+    }
+    let reply = try object(sent)
     guard let raw = reply["payload"] else {
       let status = (reply["STATUS"] as? NSNumber)?.intValue
       if status == 9 { throw Failure.notPaired }

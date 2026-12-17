@@ -37,6 +37,73 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertTrue(scripts.isEmpty)
   }
 
+  /// A store that answers by site (Apple Passwords): not connected yet (it pairs once each launch), only the person's
+  /// click asks to connect it, and a Cancel loads nothing; the list opens once the site's logins come, on the field still
+  /// focused, with no import row (the Passwords app imports for itself), and a fill asks for the password first.
+  func testAStoreThatAnswersBySiteLoadsAsTheFieldShows() async throws {
+    let store = BySiteStore(["github.com": [("octo", "hunter2")]])
+    store.needsConnecting = true
+    let controller = PasswordsController(store: store, importedPasswords: false)
+    controller.runScript = { [unowned self] _, script in scripts.append(script) }
+    controller.mainFrameURL = { [unowned self] _ in pageURL }
+    var asks = 0, connects = false
+    controller.onConnectNeeded = { _ in
+      asks += 1
+      store.needsConnecting = !connects
+      return connects
+    }
+    focus(controller)
+    await controller.siteLoads["github.com"]?.value
+    XCTAssertEqual(asks, 0, "a field the page focused by itself asks nothing")
+    var personInput: Date?
+    controller.lastPersonFocusInput = { _ in personInput }
+    personInput = Date()
+    focus(controller)
+    await controller.siteLoads["github.com"]?.value
+    XCTAssertEqual(asks, 1, "the person's click asks to connect")
+    XCTAssertEqual(store.loads, ["github.com"], "canceled: only the page's own focus reached the store")
+    // Connected: the dialog closing gives the field its focus back (a newer focus, with nothing to list yet) before the
+    // logins come; the list opens on that field once they do.
+    connects = true
+    personInput = Date()
+    func focusMessage(_ seq: Int) -> String {
+      #"{"type":"focus","token":"\#(token)","field":"password","rect":{"x":100,"y":200,"width":240,"height":30},"dpr":2,"empty":true,"typed":"","seq":\#(seq)}"#
+    }
+    controller.onConnectNeeded = { [unowned self] _ in
+      asks += 1
+      store.needsConnecting = false
+      send(controller, focusMessage(6))
+      return true
+    }
+    send(controller, focusMessage(5))
+    XCTAssertNotEqual(controller.suggestions[tab]?.visible, true, "nothing loaded yet")
+    await controller.siteLoads["github.com"]?.value
+    XCTAssertEqual(asks, 2)
+    XCTAssertEqual(controller.suggestions[tab]?.credentials.map(\.username), ["octo"], "opened on the field once they came")
+    XCTAssertEqual(controller.suggestions[tab]?.showsImportRow, false, "nothing imported yet, still no import row")
+    XCTAssertEqual(store.loads, ["github.com", "github.com"])
+    focus(controller)
+    await controller.siteLoads["github.com"]?.value
+    XCTAssertEqual(asks, 2, "connected: not asked again")
+    XCTAssertEqual(store.loads, ["github.com", "github.com", "github.com"], "asked again, nothing changed, nothing redone")
+
+    let octo = SavedCredential(host: "github.com", username: "octo")
+    try await controller.fillAndConfirm(tabID: tab, credential: octo)
+    XCTAssertEqual(store.readied, [octo.id])
+    XCTAssertTrue(scripts.last!.contains("hunter2"))
+
+    // A sign-in: the saved password is asked for before the ask, so the same one asks nothing and a new one asks Replace.
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"hunter2"}"#)
+    await controller.saveChecks[tab]?.value
+    XCTAssertNil(controller.pendingSaves[tab], "already saved")
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"hunter3"}"#)
+    await controller.saveChecks[tab]?.value
+    XCTAssertEqual(controller.pendingSaves[tab]?.isUpdate, true)
+    try await controller.confirmSaveBySite(host: "github.com", originalUsername: "octo", username: "octo", password: "hunter3")
+    XCTAssertEqual(store.savedBySite, ["github.com octo hunter3"])
+    XCTAssertNil(controller.pendingSaves[tab])
+  }
+
   func testSuggestionsForTheSiteAndKeyboard() throws {
     let controller = makeController([(SavedCredential(host: "github.com", username: "octo"), "hunter2"),
                                      (SavedCredential(host: "gist.github.com", username: "amy"), "pw"),
@@ -114,6 +181,15 @@ final class PasswordsControllerTests: XCTestCase {
       XCTAssertEqual(controller.touchRow(tabID: tab), row, "row \(index)")
       XCTAssertEqual(controller.armTouch(tabID: tab) == nil, row == nil, "row \(index) arms only where a touch picks it")
     }
+    // The logins' source asks for itself (Apple's helper with Touch ID): no touch on a login, so a fill asks once; Dew's
+    // passkey keeps its touch.
+    controller.sourceAsksToFill = { true }
+    reopen()
+    for (index, row) in [(0, ListTouchRow.passkey(Data([1]))), (2, nil), (3, nil)] as [(Int, ListTouchRow?)] {
+      controller.highlight(tabID: tab, index: index)
+      XCTAssertEqual(controller.touchRow(tabID: tab), row, "row \(index) while the source asks")
+    }
+    controller.sourceAsksToFill = { false }
 
     // Armed on the first login, then the highlight moved to the second: the touch for the first picks nothing.
     controller.highlight(tabID: tab, index: 2)
@@ -1509,4 +1585,41 @@ private final class FlakyPasswordStore: PasswordStore, @unchecked Sendable {
   }
   func save(host: String, username: String, password: String, label: String) throws {}
   func delete(host: String, username: String) throws {}
+}
+
+/// A store that can't list every login and answers by site, as Apple Passwords does.
+private final class BySiteStore: PasswordStore, @unchecked Sendable {
+  private let saved: [String: [(String, String)]]
+  private var loaded: Set<String> = []
+  private var ready: Set<String> = []
+  private(set) var loads: [String] = []
+  private(set) var readied: [String] = []
+
+  init(_ saved: [String: [(String, String)]]) { self.saved = saved }
+
+  var answersBySite: Bool { true }
+  var needsConnecting = false
+  func credentials() throws -> [SavedCredential] {
+    loaded.sorted().flatMap { host in (saved[host] ?? []).map { SavedCredential(host: host, username: $0.0) } }
+  }
+  func password(host: String, username: String) throws -> String? {
+    let id = SavedCredential(host: host, username: username).id
+    guard ready.remove(id) != nil else { return nil }
+    return saved[host]?.first { $0.0 == username }?.1
+  }
+  private(set) var savedBySite: [String] = []
+  func save(host: String, username: String, password: String, label: String) throws {}
+  func delete(host: String, username: String) throws {}
+  func saveBySite(host: String, username: String, password: String) async throws {
+    savedBySite.append("\(host) \(username) \(password)")
+  }
+  func loadLogins(forHost host: String) async -> Bool {
+    loads.append(host)
+    return !needsConnecting && loaded.insert(host).inserted
+  }
+  func loadPassword(host: String, username: String) async {
+    let id = SavedCredential(host: host, username: username).id
+    readied.append(id)
+    ready.insert(id)
+  }
 }

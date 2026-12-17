@@ -137,6 +137,9 @@ final class DewApplication: DewEngineApplication {
   }
 }
 
+// `Dew --ap-keeper`: Apple Passwords' keeper, a plain process that holds the pairing past Dew's quit
+// (`ApplePasswordsKeeper`). It never starts Dew.
+ApplePasswordsKeeperProcess.runIfKeeper()
 // A `dew` link made before the command moved to Contents/Helpers reaches this executable (on a case-insensitive disk
 // Contents/MacOS/dew is Contents/MacOS/Dew). It never starts Dew: it fixes the link where it can, says so, and fails.
 if DewInstaller.startedAsOldTool(arguments: CommandLine.arguments) {

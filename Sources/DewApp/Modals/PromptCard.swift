@@ -323,6 +323,15 @@ final class PromptCard: NSView {
     }
   }
 
+  /// A button's words changed while it shows, its action and place kept: Connect Apple Passwords' main button as "Try
+  /// again" after the helper didn't answer (design rule K27's retry where the failed action was).
+  func retitleButton(_ testID: String, to title: String) {
+    for case let button as ActionButton in buttons where button.accessibilityIdentifier() == testID {
+      button.retitle(title)
+    }
+    needsLayout = true
+  }
+
   /// The prompt's id is set on the card from outside, a container that isn't an element: each element in it carries the
   /// id (`AccessibilityFixes.identified`). Set by the prompts checked against the reference accessibility tree; the
   /// others keep their elements' own ids.
@@ -901,7 +910,7 @@ final class PromptCard: NSView {
   final class ActionButton: NSView {
     static let height: CGFloat = 16 + 24
     private let app: AppState
-    private let spec: Button
+    private var spec: Button
     private let label = Label(labelWithString: "")
     private let glyph = StillLayer()
     /// The fill while `partsOpacity` fades it: a layer of its own at that opacity (each part fades on its own; in the
@@ -972,6 +981,14 @@ final class PromptCard: NSView {
       guard !hasGlyph else { return 15 }
       let content = label.intrinsicContentSize.width - 4 + (caps > 0 ? caps + 5 : 0)
       return min(15, max(PromptCard.minimumInset, (bounds.width - content) / 2))
+    }
+
+    func retitle(_ title: String) {
+      guard spec.title != title else { return }
+      spec.title = title
+      label.stringValue = title
+      setAccessibilityLabel(title)
+      needsLayout = true
     }
 
     /// `raised`: a modal's button, the raised key (`ModalKeyFace`); else the flat fill.

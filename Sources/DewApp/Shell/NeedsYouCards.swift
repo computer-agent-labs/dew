@@ -561,7 +561,7 @@ enum CornerCards {
     let key = entry.kind == .keyRequest || entry.kind == .keyAsk
     // An extension asking to be the default password manager (its line, then Not now and Use), or the default's Mac app
     // to get or connect (Not now or Done, then Get or Open): nowhere else to go.
-    let passwords = entry.kind == .passwordDefault || entry.kind == .passwordApp
+    let passwords = entry.kind == .passwordDefault || entry.kind == .passwordApp || entry.kind == .passwordRemove
     let here = needsYou.answersInCard(entry)
     let below = NeedsYouBelow(app: app, entry: entry, host: host, need: split || t3 ? entry.need : nil, quiet: t3, here: here)
     // A T3 Code thread's card has one button, Open T3: no Go to it.
@@ -573,6 +573,8 @@ enum CornerCards {
       guard let needsYou, !AgentInput.refuse(NeedsYou.onlyYouAnswer) else { return }
       if entry.kind == .passwordApp {
         needsYou.answerPasswordApp(entry, main: false, in: host)
+      } else if entry.kind == .passwordRemove {
+        needsYou.answerPasswordRemove(entry, remove: false, in: host)
       } else if passwords {
         needsYou.answerPasswordDefault(entry, use: false, in: host)
       } else if let modal = needsYou.heldModal(entry) {
@@ -763,6 +765,18 @@ final class NeedsYouBelow: NSView, CornerPart {
         },
         PromptCard.Button(title: Text.use(name), role: .mainAction, testID: "needsYou.passwordDefault.use", shortcutEnabled: false) { [weak needsYou] in
           needsYou?.answerPasswordDefault(entry, use: true, in: host)
+        },
+      ])
+    }
+    if entry.kind == .passwordRemove {
+      // Keep, then Remove: the main one on the right.
+      typealias Text = ExtensionsSystem.ICloudPasswordsRemoveText
+      return CornerButtonRow(app: app, buttons: [
+        PromptCard.Button(title: Text.keep, role: .cancelAction, testID: "needsYou.passwordRemove.keep", shortcutEnabled: false) { [weak needsYou] in
+          needsYou?.answerPasswordRemove(entry, remove: false, in: host)
+        },
+        PromptCard.Button(title: Text.remove, role: .mainAction, testID: "needsYou.passwordRemove.remove", shortcutEnabled: false) { [weak needsYou] in
+          needsYou?.answerPasswordRemove(entry, remove: true, in: host)
         },
       ])
     }

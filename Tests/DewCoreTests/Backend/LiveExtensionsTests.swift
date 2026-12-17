@@ -166,6 +166,10 @@ final class LiveExtensionsRecordsTests: XCTestCase {
     XCTAssertTrue(m.syncedInstallsWanted.isEmpty, "the default's own install brings it")
     m.takeSyncedDefault("not an id!", kind: .passwordManager)
     XCTAssertEqual(m.pendingDefaults[.passwordManager], bitwarden)
+    // Apple Passwords pairs with each Mac on its own: another Mac's isn't taken.
+    m.takeSyncedDefault(ExtensionDefaults.applePasswords, kind: .passwordManager)
+    XCTAssertEqual(m.pendingDefaults[.passwordManager], bitwarden)
+    XCTAssertEqual(m.settings.defaultPasswordManager, ExtensionDefaults.builtIn)
   }
 }
 

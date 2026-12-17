@@ -10,12 +10,26 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
   var passwordManagerChoices: [ExtensionDefaultChoice] {
     [ExtensionDefaultChoice(id: ExtensionDefaults.builtIn, title: "Dew Keychain", subtitle: "Dew default", icon: .symbol("key.icloud.fill"),
                             help: "Dew uses Apple’s iCloud Keychain to safely store passwords across your devices.")]
+      + [applePasswordsChoice].compactMap { $0 }
       + ExtensionDefaults.listedPasswordManagers(kept: { [shown = shownDefault(.passwordManager), current = currentPasswordManager] id in
           id == shown || id == current || self.model.info(id) != nil
         }, appFound: { self.desktopApp(for: $0) != nil }).map(choice)
       + [otherPasswordManagerChoice].compactMap { $0 }
       + [ExtensionDefaultChoice(id: ExtensionDefaults.off, title: "No password manager", icon: .symbol("viewfinder"))]
   }
+
+  /// Apple Passwords, offered only where this Mac's Passwords helper starts for Dew (a choice that can't connect isn't
+  /// listed), and kept while it's the choice.
+  private var applePasswordsChoice: ExtensionDefaultChoice? {
+    guard Self.applePasswordsOffered() || currentPasswordManager == ExtensionDefaults.applePasswords else { return nil }
+    return ExtensionDefaultChoice(id: ExtensionDefaults.applePasswords, title: "Apple Passwords",
+                                  subtitle: "The Passwords app's logins, on every Apple device", icon: .symbol("person.badge.key.fill"),
+                                  help: "Dew fills and saves the logins in the Passwords app, through macOS. Connect once with a code your Mac shows.")
+  }
+
+  /// Whether this Mac's Passwords helper starts for Dew, read once a run (E2E sets another).
+  static var applePasswordsOffered: () -> Bool = { applePasswordsRoute == .accepts }
+  private static let applePasswordsRoute = ApplePasswordsHelperRoute.current(bundleID: Bundle.main.bundleIdentifier ?? "")
 
   /// The default password manager when it's an installed extension Dew's lists don't name: its own icon and name.
   private var otherPasswordManagerChoice: ExtensionDefaultChoice? {
@@ -69,6 +83,13 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
   /// Dew Keychain picked again while an extension still holds the browser's password saving off: that's the answer to
   /// asking about it (`PasswordDefaultAsk`).
   func setDefaultPasswordManager(_ id: String) {
+    // Apple Passwords connects first, once per Mac: the choice changes only when its code checks out.
+    if id == ExtensionDefaults.applePasswords, let passwords = commands.passwords {
+      return passwords.connectApplePasswords { [weak self] in
+        self?.pickDefault(id, kind: .passwordManager, install: .now(announce: true))
+        self?.passwordDefaultMayAsk()
+      }
+    }
     if id == ExtensionDefaults.builtIn { model.notePasswordDefaultAsked(controller.passwordSavingControllers) }
     pickDefault(id, kind: .passwordManager, install: .now(announce: true))
     passwordDefaultMayAsk()
@@ -79,6 +100,12 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
   /// Setup's picks: quiet. Dew's own ad blocker waits until the person leaves Browse in peace (`installDewAdBlocker`);
   /// a password manager installs at once, behind the setup.
   func setDefaultInSetup(_ id: String, kind: ExtensionDefaultKind) {
+    if id == ExtensionDefaults.applePasswords, let passwords = commands.passwords {
+      return passwords.connectApplePasswords { [weak self] in
+        self?.pickDefault(id, kind: kind, install: .later)
+        self?.passwordAppCardMayShow()
+      }
+    }
     pickDefault(id, kind: kind, install: id == ExtensionDefaults.builtIn ? .later : .now(announce: false))
   }
 

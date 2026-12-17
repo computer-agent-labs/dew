@@ -21,6 +21,9 @@ final class ScriptedTouchIDAuthenticator: PasswordsAuthenticating {
   /// control size. A real sensor's wait at any other size is canceled at once ("View did layout with invalid
   /// dimensions"), which the stand-in alone would never show. Specs check it's empty.
   private(set) var sizeMismatches: [String] = []
+  /// The words each wait was asked with. macOS's own throws on an empty one (`LAContext.evaluatePolicy`), ending Dew:
+  /// specs check none is.
+  private(set) var reasons: [String] = []
 
   func authenticate(reason: String) async -> Bool {
     sheetReasons.append(reason)
@@ -35,6 +38,7 @@ final class ScriptedTouchIDAuthenticator: PasswordsAuthenticating {
     guard available else { return nil }
     let session = Session(size: TouchIDGlyph.size(for: controlSize))
     session.controlSize = controlSize
+    session.onEvaluate = { [weak self] in self?.reasons.append($0) }
     current = session
     started += 1
     return session
@@ -84,6 +88,7 @@ final class ScriptedTouchIDAuthenticator: PasswordsAuthenticating {
     private var answered: EmbeddedTouchIDResult?
     private(set) var isWaiting = false
     var controlSize: NSControl.ControlSize = .small
+    var onEvaluate: ((String) -> Void)?
 
     /// The live glyph, drawn unlike Dew's resting `touchid` symbol (smaller, bolder), as macOS's own is: a glyph shown
     /// at rest that isn't a copy of the live one looks different here too. E2E has no sensor.
@@ -108,6 +113,7 @@ final class ScriptedTouchIDAuthenticator: PasswordsAuthenticating {
     static let paintDelay: TimeInterval = 0.3
 
     func evaluate(reason: String) async -> EmbeddedTouchIDResult {
+      onEvaluate?(reason)
       if let answered { return answered }
       Task { @MainActor [weak self] in
         try? await Task.sleep(for: .seconds(Self.paintDelay))

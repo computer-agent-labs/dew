@@ -68,10 +68,29 @@ public protocol PasswordStore: Sendable {
   /// Whether a save can land now. False while logins are each account's own and no account owns the open data (signed
   /// out): Dew doesn't ask "Save password?" for a save that would fail.
   var canSave: Bool { get }
+  /// True for a store that can't list every login and answers by site instead (Apple Passwords): the controller loads
+  /// a site's logins (`loadLogins`) as its login field shows, and readies a password (`loadPassword`) before filling it.
+  var answersBySite: Bool { get }
+  /// True for a store that answers by site but isn't connected yet (Apple Passwords pairs once each launch): its logins
+  /// come once the person connects it.
+  var needsConnecting: Bool { get }
+  /// Loads `host`'s logins into `credentials()`; true when they changed.
+  func loadLogins(forHost host: String) async -> Bool
+  /// Readies the login's password for the next `password(host:username:)`.
+  func loadPassword(host: String, username: String) async
+  /// Saves a login from a save prompt, for a store that answers by site: a new one, or a new password for a saved one.
+  func saveBySite(host: String, username: String, password: String) async throws
 }
 
 public extension PasswordStore {
   var canSave: Bool { true }
+  var answersBySite: Bool { false }
+  var needsConnecting: Bool { false }
+  func loadLogins(forHost host: String) async -> Bool { false }
+  func loadPassword(host: String, username: String) async {}
+  func saveBySite(host: String, username: String, password: String) async throws {
+    try upsert(host: host, username: username, password: password)
+  }
 
   /// Stores without one-time codes (the iOS app's own wrappers) keep none.
   func oneTimeCode(host: String, username: String) throws -> OneTimeCodeSeed? { nil }

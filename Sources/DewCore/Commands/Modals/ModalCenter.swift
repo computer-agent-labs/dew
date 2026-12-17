@@ -222,7 +222,7 @@ public enum ModalLayout {
     switch modal {
     case .popup, .autoSyncPreferences: return (548, 548)
     case .savePassword, .saveCardDetails, .saveAddress, .addNewCreditCard, .installExtensionPrompt, .extensionPermissionsPrompt,
-         .extensionRequestPrompt: return (350, nil)
+         .extensionRequestPrompt, .connectApplePasswords: return (350, nil)
     case .displayCapturePermissionPrompt, .askForName: return (350, 350)
     case .lazySearch: return (822, nil)
     // The Workspaces sheet sizes itself from the window (`WorkspaceOverviewLayout`).

@@ -707,7 +707,7 @@ public enum LiveSyncRecords {
                                                                 .preloadTopSites, .askBeforeKeepingLoaded,
                                                                 .enableAnimations, .playProtectedVideoWithWebKit,
                                                                 .developerMode, .missionControlOverlay, .continueAgentsAfterRestarts,
-                                                                .agentsFullAccess]
+                                                                .agentsFullAccess, .passwordsStayConnected]
   /// Switches another Mac can only turn off here: "Let agents control Dew" is turned on on each Mac by the person, in Dew
   /// (`Preferences.installAgentSwitchSeals`), never by a record, which the sync ledger in the data folder could replay
   /// forged. Its "on" still goes to the account.

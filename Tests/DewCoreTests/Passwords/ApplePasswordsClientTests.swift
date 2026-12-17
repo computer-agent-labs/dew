@@ -69,14 +69,141 @@ final class ApplePasswordsClientTests: XCTestCase {
     await assertThrows(.status(1)) { _ = try await paired.logins(host: "a.com") }
   }
 
+  /// The store over the client: a site's logins as they come, a password readied for one fill only, "not answering"
+  /// until the helper answers again, and a pairing the helper no longer knows dropped.
+  func testTheStoreLoadsBySiteAndTracksTheHelper() async throws {
+    let helper = FakeAppleHelper(code: "123456", logins: ["github.com": [["USR": "octo", "PWD": "hunter2"]]])
+    let store = ApplePasswordsStore(transport: helper)
+    XCTAssertEqual(store.state, .notConnected)
+    let notConnected = await store.loadLogins(forHost: "github.com")
+    XCTAssertFalse(notConnected, "nothing is asked before pairing")
+    try await store.client.requestCode()
+    await store.connected(try await store.client.verify(code: "123456"))
+
+    let changed = await store.loadLogins(forHost: "github.com")
+    XCTAssertTrue(changed)
+    XCTAssertEqual(try store.credentials(), [SavedCredential(host: "github.com", username: "octo")])
+    XCTAssertNil(try store.password(host: "github.com", username: "octo"), "not readied")
+    await store.loadPassword(host: "github.com", username: "octo")
+    XCTAssertEqual(try store.password(host: "github.com", username: "octo"), "hunter2")
+    XCTAssertNil(try store.password(host: "github.com", username: "octo"), "once")
+
+    // Saving: a new login and a new password for a saved one go the same way, naming no login they replace (the helper
+    // works out which, and its own panel asks), so Dew reads no password first: that would ask for Touch ID for nothing.
+    XCTAssertTrue(store.canSave)
+    try await store.saveBySite(host: "github.com", username: "mona", password: "lisa-1")
+    XCTAssertEqual(helper.saves.last?["URL"], "")
+    XCTAssertEqual(helper.saves.last?["NUSR"], "mona")
+    XCTAssertEqual(try store.credentials().map(\.username), ["mona", "octo"], "shows at once")
+    let asked = helper.requests
+    try await store.saveBySite(host: "github.com", username: "octo", password: "hunter3")
+    XCTAssertEqual(helper.saves.last, ["URL": "", "USR": "", "PWD": "", "NURL": "github.com", "NUSR": "octo", "NPWD": "hunter3"])
+    XCTAssertEqual(helper.requests, asked + 1, "the save alone, no password read first")
+    XCTAssertEqual(helper.logins["github.com"]?.count, 2, "replaced, not added")
+    await store.loadPassword(host: "github.com", username: "octo")
+    XCTAssertEqual(try store.password(host: "github.com", username: "octo"), "hunter3")
+
+    store.freshFor = 0
+    helper.status = 1
+    _ = await store.loadLogins(forHost: "github.com")
+    XCTAssertEqual(store.state, .notAnswering)
+    helper.status = nil
+    _ = await store.loadLogins(forHost: "github.com")
+    XCTAssertEqual(store.state, .connected, "back once it answers")
+    helper.status = 9
+    _ = await store.loadLogins(forHost: "github.com")
+    XCTAssertEqual(store.state, .notConnected)
+    XCTAssertEqual(try store.credentials(), [])
+    XCTAssertFalse(store.canSave, "no ask for a save that would fail")
+  }
+
+  /// Apple's helper keeps a pairing only while it runs: once another run answers (the helper quit and started again),
+  /// or Dew quits it (another password manager chosen), the pairing is gone and Dew asks nothing of the new run.
+  func testAPairingEndsWithTheHelpersRun() async throws {
+    let helper = FakeAppleHelper(code: "123456", logins: ["github.com": [["USR": "octo", "PWD": "hunter2"]]])
+    let store = ApplePasswordsStore(transport: helper)
+    try await store.client.requestCode()
+    await store.connected(try await store.client.verify(code: "123456"))
+    let loaded = await store.loadLogins(forHost: "github.com")
+    XCTAssertTrue(loaded)
+    let asked = helper.requests
+    store.freshFor = 0
+    helper.run = 1
+    _ = await store.loadLogins(forHost: "github.com")
+    XCTAssertEqual(store.state, .notConnected, "a new run doesn't know the pairing")
+    XCTAssertEqual(helper.requests, asked, "nothing sent to it")
+    XCTAssertEqual(try store.credentials(), [])
+
+    try await store.client.requestCode()
+    await store.connected(try await store.client.verify(code: "123456"))
+    XCTAssertEqual(store.state, .connected, "paired with the new run")
+    store.quitHelper()
+    XCTAssertEqual(store.state, .notConnected, "quitting the helper ends the pairing")
+  }
+
+  /// Connecting: a code to type, a wrong one gets a new code, the right one keeps the pairing; Cancel changes nothing;
+  /// a helper that doesn't answer can be tried again.
+  @MainActor
+  func testConnectingStepByStep() async throws {
+    let helper = FakeAppleHelper(code: "246810")
+    let store = ApplePasswordsStore(transport: helper)
+    let connect = ApplePasswordsConnect(store: store)
+    connect.start()
+    await connect.settle()
+    XCTAssertEqual(connect.step, .enterCode)
+    connect.submit("12345")
+    XCTAssertEqual(connect.step, .enterCode, "not 6 digits: not sent")
+    connect.submit("111111")
+    await connect.settle()
+    XCTAssertEqual(connect.step, .wrongCode)
+    XCTAssertEqual(helper.offers, 2, "a new code for the next try")
+    connect.submit("246810")
+    await connect.settle()
+    XCTAssertEqual(connect.step, .connected)
+    XCTAssertEqual(store.state, .connected)
+
+    let other = ApplePasswordsStore(transport: FakeAppleHelper(code: "246810"))
+    let cancelled = ApplePasswordsConnect(store: other)
+    cancelled.start()
+    cancelled.cancel()
+    await cancelled.settle()
+    XCTAssertEqual(cancelled.step, .cancelled)
+    XCTAssertEqual(other.state, .notConnected)
+
+    let silent = ApplePasswordsStore(transport: ApplePasswordsProcessTransport(executable: { nil }))
+    let failing = ApplePasswordsConnect(store: silent)
+    failing.start()
+    await failing.settle()
+    XCTAssertEqual(failing.step, .notAnswering)
+  }
+
   /// The helper as a process: one framed message out, one back (`cat` hands Dew's own message back).
   func testFramesOverARealProcess() async throws {
     let transport = ApplePasswordsProcessTransport(executable: { URL(fileURLWithPath: "/bin/cat") }, arguments: [])
     let long = String(repeating: "x", count: 70_000)
+    XCTAssertNil(transport.run, "not started before a message")
     for message in [#"{"cmd":14}"#, #"{"cmd":4,"payload":"\#(long)"}"#] {
       let reply = try await transport.send(Data(message.utf8), replies: [14, 4])
       XCTAssertEqual(String(decoding: reply, as: UTF8.self), message)
     }
+    XCTAssertEqual(transport.run, 1, "one run for both")
+    transport.stop()
+    XCTAssertNil(transport.run)
+    _ = try await transport.send(Data(#"{"cmd":14}"#.utf8), replies: [14])
+    XCTAssertEqual(transport.run, 2, "started again: a new run")
+    transport.stop()
+  }
+
+  /// A save is answered once the person answers Apple's Save panel, which can take far longer than any other message:
+  /// a slow answer to it isn't a helper that stopped, and the helper, and the pairing it holds, go on.
+  func testASaveWaitsForThePanel() async throws {
+    // Hands each message back a second late: past the 300 ms any other message gets.
+    let transport = ApplePasswordsProcessTransport(executable: { URL(fileURLWithPath: "/bin/sh") },
+                                                   arguments: ["-c", "sleep 1; exec cat"], timeout: .milliseconds(300))
+    let save = #"{"cmd":6}"#
+    let reply = try await transport.send(Data(save.utf8), replies: [6, 4])
+    XCTAssertEqual(String(decoding: reply, as: UTF8.self), save)
+    XCTAssertEqual(transport.run, 1, "the helper runs on")
     transport.stop()
   }
 
@@ -142,16 +269,23 @@ final class ApplePasswordsClientTests: XCTestCase {
 }
 
 /// Apple's Passwords helper, as far as Dew's client sees it, written from the helper's side.
-private final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendable {
+final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendable {
   private let lock = NSLock()
   private let code: String
-  private let logins: [String: [[String: Any]]]
+  private(set) var logins: [String: [[String: Any]]]
+  /// The save requests the helper got, decrypted.
+  private(set) var saves: [[String: String]] = []
   var forgeHAMK = false
   /// Replies under another TID, with another key, or with this status instead of the real one.
   var replyTID: String?
   var replyKey: Data?
   var status: Int?
   private(set) var sessionKey: Data?
+  /// How many codes macOS would have shown.
+  private(set) var offers = 0
+  /// The run answering (a new value: the helper started again), and the encrypted requests it got.
+  var run: Int? = 0
+  private(set) var requests = 0
   private var tid = "", salt = Data(), b = BigUInt(), B = BigUInt(), v = BigUInt(), A = BigUInt()
 
   private let N = BigUInt("""
@@ -191,12 +325,28 @@ private final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendabl
       let payload = try JSONSerialization.jsonObject(with: Data((m["payload"] as! String).utf8)) as! [String: Any]
       let smsg = payload["SMSG"] as! [String: Any]
       let sealed = Data(base64Encoded: smsg["SDATA"] as! String)!
+      requests += 1
       // Requests: ciphertext, tag, then the IV.
       let iv = sealed.suffix(16), body = sealed.dropLast(16)
       let key = SymmetricKey(data: sessionKey!.prefix(16))
       let plain = try AES.GCM.open(.init(nonce: .init(data: iv), ciphertext: body.dropLast(16), tag: body.suffix(16)), using: key)
       let request = try JSONSerialization.jsonObject(with: plain) as! [String: Any]
       var reply: [String: Any] = ["STATUS": 0]
+      if cmd == 6 {
+        // A "maybe add": a new login, or a new password for the site's saved login of that username (Apple's helper
+        // asks "Update Password?" then).
+        let fields = request.compactMapValues { $0 as? String }
+        saves.append(fields)
+        let host = fields["NURL"]!, entry: [String: Any] = ["USR": fields["NUSR"]!, "sites": [host], "PWD": fields["NPWD"]!]
+        var site = logins[host] ?? []
+        if let old = site.firstIndex(where: { $0["USR"] as? String == fields["NUSR"] }) {
+          site[old] = entry
+        } else {
+          site.append(entry)
+        }
+        logins[host] = site
+        return try sealedReply(cmd: cmd, reply)
+      }
       let site = logins[request["URL"] as! String] ?? []
       if site.isEmpty { reply["STATUS"] = 3 }
       for (i, entry) in site.enumerated() {
@@ -205,6 +355,12 @@ private final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendabl
         if cmd == 5, e["USR"] as? String != request["USR"] as? String { continue }
         reply["Entry_\(i)"] = e
       }
+      return try sealedReply(cmd: cmd, reply)
+    }
+  }
+
+  private func sealedReply(cmd: Int, _ reply: [String: Any]) throws -> Data {
+      var reply = reply
       if let status { reply["STATUS"] = status }
       // Replies: the IV, then ciphertext and tag.
       let replyIV = Data((0..<16).map { _ in UInt8.random(in: 0...255) })
@@ -213,11 +369,11 @@ private final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendabl
       let out = replyIV + box.ciphertext + box.tag
       let smsgOut = try json(["TID": replyTID ?? tid, "SDATA": out.base64EncodedString()])
       return try json(["cmd": cmd, "payload": String(decoding: try json(["QID": "x", "SMSG": String(decoding: smsgOut, as: UTF8.self)]), as: UTF8.self)])
-    }
   }
 
   /// MSG 0 → MSG 1: B and the salt, and macOS would show the code.
   private func offer(_ pake: [String: Any]) throws -> Data {
+    offers += 1
     tid = pake["TID"] as! String
     A = BigUInt(Data(base64Encoded: pake["A"] as! String)!)
     salt = Data((0..<16).map { _ in UInt8.random(in: 1...255) })

@@ -417,6 +417,7 @@ public final class Preferences {
   /// Settings › General "Suggestions" (default on): Dew offers a change when the person repeats something (`Suggestions`).
   public var suggestions: Bool { didSet { defaults.set(suggestions, forKey: Keys.suggestions) } }
   public var fillCardsAndAddresses: Bool { didSet { defaults.set(fillCardsAndAddresses, forKey: Keys.fillCardsAndAddresses) } }
+  public var passwordsStayConnected: Bool { didSet { defaults.set(passwordsStayConnected, forKey: Keys.passwordsStayConnected) } }
   /// Settings › General "Share usage stats" (default on): Dew tells PostHog which features are used
   /// (`AnalyticsClient`, docs/analytics.md). Off: nothing is queued or sent.
   public var shareUsageStats: Bool { didSet { defaults.set(shareUsageStats, forKey: Keys.shareUsageStats) } }
@@ -507,6 +508,7 @@ public final class Preferences {
     agentsFullAccess = defaults.object(forKey: Keys.agentsFullAccess) as? Bool ?? false
     suggestions = defaults.object(forKey: Keys.suggestions) as? Bool ?? true
     fillCardsAndAddresses = defaults.object(forKey: Keys.fillCardsAndAddresses) as? Bool ?? true
+    passwordsStayConnected = defaults.object(forKey: Keys.passwordsStayConnected) as? Bool ?? true
     shareUsageStats = defaults.object(forKey: Keys.shareUsageStats) as? Bool ?? true
     preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
     languagesWithTranslationDisabled = defaults.stringArray(forKey: Keys.languagesWithTranslationDisabled) ?? []
@@ -566,6 +568,7 @@ public final class Preferences {
     case .agentsFullAccess: return agentsFullAccess
     case .suggestions: return suggestions
     case .fillCardsAndAddresses: return fillCardsAndAddresses
+    case .passwordsStayConnected: return passwordsStayConnected
     case .shareUsageStats: return shareUsageStats
     case .developerMode: return developerMode
     }
@@ -608,6 +611,7 @@ public final class Preferences {
     case .agentsFullAccess: agentsFullAccess = value
     case .suggestions: suggestions = value
     case .fillCardsAndAddresses: fillCardsAndAddresses = value
+    case .passwordsStayConnected: passwordsStayConnected = value
     case .shareUsageStats: shareUsageStats = value
     case .developerMode: developerMode = value
     }
@@ -701,6 +705,7 @@ public final class Preferences {
     public static let agentsFullAccessSeal = "agentsFullAccessSeal"
     public static let suggestions = "suggestions"
     public static let fillCardsAndAddresses = "fillCardsAndAddresses"
+    public static let passwordsStayConnected = "passwordsStayConnected"
     public static let shareUsageStats = "shareUsageStats"
     public static let preferredLanguage = "preferredLanguage"
     public static let languagesWithTranslationDisabled = "languagesWithTranslationDisabled"

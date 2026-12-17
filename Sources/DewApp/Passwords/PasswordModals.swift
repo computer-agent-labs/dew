@@ -20,6 +20,9 @@ enum PasswordCommandModals {
       return CredentialLists.cards(env: env, app: app, system: autofill, action: action)
     case let .savePassword(host, username, password, editing):
       return SavePasswordModal.card(app: app, system: system.passwords, host: host, username: username, password: password, editing: editing)
+    case .connectApplePasswords:
+      guard let passwords = system.passwords else { return nil }
+      return ApplePasswordsConnectCard.card(app: app, system: passwords)
     case .saveCardDetails(let tabID):
       return SaveCardModal(app: app, system: system.passwords?.autofill, tabID: tabID)
     case .saveAddress(let tabID):
@@ -40,7 +43,8 @@ enum SavePasswordModal {
   static func card(app: AppState, system: PasswordsSystem?, host: String, username: String, password: String, editing: Bool) -> NSView {
     let verb = editing ? "Replace" : "Save"
     return PromptCard(app: app, title: "\(verb) password?", iconSpec: .symbol("key.fill"),
-                          text: "Would you like to \(editing ? "replace the saved password" : "save this password") for \(host)?",
+                          text: "Would you like to \(editing ? "replace the saved password" : "save this password") for \(host)"
+                            + (system?.usesApplePasswords == true ? " in Apple Passwords?" : "?"),
                           buttons: [
                             PromptCard.Button(title: "\(verb) password", role: .mainAction) { [weak system] in
                               system?.confirmSave(host: host, originalUsername: username, username: username, password: password)
