@@ -223,9 +223,9 @@ extension UISuites {
       await ctx.sleep(0.16)
       let carried = try ctx.unwrap(r.carried, "the carried pill")
       let m = try r.pill(other.id)
-      ctx.log("pinned pair sourceWidth=\(original.width) carried=\(carried.entry.id == side.id ? "side" : carried.entry.id == main.id ? "main" : "?") carriedWidth=\(carried.frame.width)")
+      ctx.log("pinned pair sourceWidth=\(original.width) carried=\(carried.entry?.id == side.id ? "side" : carried.entry?.id == main.id ? "main" : "?") carriedWidth=\(carried.frame.width)")
       r.state("paired-pin-side-lift", g)
-      ctx.expect(carried.entry.id == side.id && carried.frame.width == 36, "the right favicon carries the single side page")
+      ctx.expect(carried.entry?.id == side.id && carried.frame.width == 36, "the right favicon carries the single side page")
       await g.move(to: NSPoint(x: m.maxX - 4, y: m.midY), duration: 0.24)
       await g.release()
       await ctx.sleep(0.2)
@@ -484,9 +484,9 @@ extension UISuites {
       let g = try await r.lift(main.id, fraction: 0.73)
       await ctx.sleep(0.16)
       let copy = try ctx.unwrap(r.carried, "carried copy")
-      ctx.log("compact pair width=\(pair.width) carried=\(copy.entry.id == main.id ? "main" : copy.entry.id == side.id ? "side" : "?") width=\(copy.frame.width)")
+      ctx.log("compact pair width=\(pair.width) carried=\(copy.entry?.id == main.id ? "main" : copy.entry?.id == side.id ? "side" : "?") width=\(copy.frame.width)")
       r.state("compact-pair-right", g)
-      ctx.expect(copy.entry.id == side.id && copy.frame.width == 36, "grabbing the visible right favicon lifts only its page")
+      ctx.expect(copy.entry?.id == side.id && copy.frame.width == 36, "grabbing the visible right favicon lifts only its page")
       let target = try r.pill(roots[5].id)
       await g.move(to: NSPoint(x: target.maxX - 3, y: target.midY), duration: 0.26)
       await g.release()
@@ -518,7 +518,7 @@ extension UISuites {
         let count = copy.subviews.filter { $0 is Favicon && !$0.isHidden }.count
         let width: CGFloat = right ? 36 : 55
         ctx.log("right=\(right) ghostWidth=\(f.width) slotWidth=\(slot.width) dxFromCenter=\(g.position.x - f.midX) visibleIcons=\(count)")
-        ctx.expect(copy.entry.id == (right ? b.id : a.id) && count == (right ? 1 : 2), "the carried icon(s) identify the right payload")
+        ctx.expect(copy.entry?.id == (right ? b.id : a.id) && count == (right ? 1 : 2), "the carried icon(s) identify the right payload")
         ctx.expect(f.width == width && slot.width == width && abs(g.position.x - f.midX) <= 1, "the icon and slot match and sit under the pointer")
         r.state(right ? "wide-pair-side" : "wide-pair-main", g)
         // Releasing in genuine non-target dead space (the split divider gutter when pane cards are live) cancels cleanly.

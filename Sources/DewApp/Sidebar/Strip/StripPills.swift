@@ -24,7 +24,14 @@ final class StripPills: NSView {
   private let app: AppState
   let kind: StripDrag.RowKind
   /// The drawer's item (`kind == .drawer`).
-  var drawerItem: SidebarStripItem? { didSet { if drawerItem != oldValue { refresh(motion: nil) } } }
+  var drawerItem: SidebarStripItem? {
+    didSet {
+      if drawerItem != oldValue {
+        refresh(readShown(), motion: nil)
+        observation?.resync()
+      }
+    }
+  }
   /// The strip's drag (the row's), and the view its coordinates are in.
   private let drag: StripDrag
   weak var space: NSView?
@@ -32,6 +39,34 @@ final class StripPills: NSView {
   private let content = Content()
   private let fade = CAGradientLayer()
   private var pillViews: [UUID: StripPill] = [:]
+  /// Recycled off-screen pills ready for immediate reuse during horizontal scroll or workspace changes.
+  private var pillPool: [StripPill] = []
+  private static let mountOverscan: CGFloat = 320
+  private static let keepOverscan: CGFloat = 720
+  private static let recycleThreshold = 64
+  private static let maxPoolSize = 48
+  private var lastScrollMountRange: Range<Int>?
+  private var lastScrollKeepRange: Range<Int>?
+  private var lastFadeState: (moreBefore: Bool, moreAfter: Bool, width: CGFloat)?
+  nonisolated(unsafe) private var prewarmTask: DispatchWorkItem?
+  private var lastScrollTime: CFTimeInterval = 0
+  private var entryByID: [UUID: StripRowEntry] = [:]
+  private var entryIndexByID: [UUID: Int] = [:]
+  private var pageToEntryID: [ObjectIdentifier: UUID] = [:]
+  private var laidPills: [LaidPill] = []
+  private var laidSpans: [SidebarStripViewport.Span] = []
+  private var laidIndexByID: [UUID: Int] = [:]
+  private var laidSlot: CGRect?
+  private var laidSelectedWidth: CGFloat = 0
+  /// Guards `hover`'s bounds-change callback from re-entering while `layout()` resizes `scroll` or `content`.
+  private var inLayout = false
+
+  private struct LaidPill {
+    var id: UUID
+    var frame: CGRect
+    var iconOnly: Bool
+    var lifted: Bool
+  }
   private let pinnedRule = StripRule()
   /// The line after the pinned pages, between them and Main: it must read clearly (2026-12-07; as a hairline, 1 pt at
   /// primary 12 %, it read as faint on the bar's glass). 2 × 18 with round ends, primary at 26 %, in the middle of its
@@ -71,9 +106,8 @@ final class StripPills: NSView {
   private let stuckPin = StripDropTile(symbol: "dew.pin.fill", title: "Pin", identifier: "strip.pin.stuck")
   private let slot = StripDropSlot()
   private var observation: StateObservation?
+  private var selectionObservation: StateObservation?
   private var layoutMotion: Animation?
-  /// The cells' frames as laid out (in the content), and the label's while it shows.
-  private var laid: [UUID: CGRect] = [:]
   /// The pills laid out as lifted or carried (nothing wide) the last time.
   private var laidGone = Set<UUID>()
   /// The slot's last place in the row was in the Pinned section (`readShown`).
@@ -97,8 +131,10 @@ final class StripPills: NSView {
   /// The pill under the pointer, by entry, from one hit test for the row (`ScrollHover`, `.frontmost`): read again on
   /// each scroll, on a pill's enter or exit and as the pills glide to new widths.
   private lazy var hover: ScrollHover<UUID> = ScrollHover(scroll, pointer: .frontmost, scrolled: { [weak self] sync in
-    guard let self else { return }
-    self.reportFrames(self.laid, label: self.laidLabel)
+    guard let self, !self.inLayout else { return }
+    self.lastScrollTime = CACurrentMediaTime()
+    self.updateVisiblePills(animation: nil, fromScroll: true)
+    self.reportFrames()
     self.updateFade()
     // Scrolled (momentum too) under a still pointer: lit only the pill under it, and a drag aims where the pills now are.
     sync()
@@ -107,7 +143,7 @@ final class StripPills: NSView {
     self.lastScrollX = x
     self.drag.retrack(scrolled: moved)
   }, row: { [weak self] sample in
-    sample.row(in: self?.pillViews.values.map { $0 } ?? [])?.entry.id
+    self.flatMap { sample.row(in: $0.pillViews.values)?.entry?.id }
   }, changed: { [weak self] old, new in
     if let old { self?.pillViews[old]?.setHover(false) }
     if let new { self?.pillViews[new]?.setHover(true) }
@@ -117,15 +153,19 @@ final class StripPills: NSView {
       guard shownOnScreen != oldValue else { return }
       for pill in pillViews.values { pill.shownOnScreen = shownOnScreen }
       // As the strip first shows, a page far along the row starts in view.
-      if shownOnScreen { scrollToSelected(animated: false) }
+      if shownOnScreen {
+        scrollToSelected(animated: false)
+        schedulePoolPrewarm(after: 0.15)
+      } else {
+        cancelPoolPrewarm()
+      }
     }
   }
 
-  /// What the row lays out from, read in the observation (`layout()` reads only this).
+  /// What the row lays out from, read in the structural observation (`layout()` reads only this and `selection`).
   private struct Shown: Equatable {
     var entries: [StripRowEntry] = []
     var sideStart: Int?
-    var shownPages: [ObjectIdentifier] = []
     // The drag, as this row draws it.
     var lifted: UUID?
     var liftedWidth: CGFloat = 0
@@ -178,6 +218,10 @@ final class StripPills: NSView {
     var openDrawer: UUID?
   }
   private var shown = Shown()
+
+  /// Active/secondary selection and pill-modal state, observed separately from `Shown` so switching tabs within the
+  /// same workspace never rebuilds `SidebarStripRow.strip(for:)` or wakes off-selection pills.
+  private var selection = SidebarStripSelection()
 
   init(app: AppState, drag: StripDrag, kind: StripDrag.RowKind = .strip) {
     self.app = app
@@ -233,34 +277,56 @@ final class StripPills: NSView {
     fade.startPoint = CGPoint(x: 0, y: 0.5)
     fade.endPoint = CGPoint(x: 1, y: 0.5)
     fade.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
-    shown = readShown()
-    sync()
-    observation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] motion in
+    observation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, first: { [weak self] initial in
+      self?.shown = initial
+    }, onChange: { [weak self] new, motion in
       guard let self else { return }
-      let dragMoved = self.shown.dragging || self.readShown().dragging
-      self.refresh(motion: dragMoved ? AnimationPolicy.app(.fastSnap) : motion)
+      let dragMoved = self.shown.dragging || new.dragging
+      self.refresh(new, motion: dragMoved ? AnimationPolicy.app(.fastSnap) : motion)
     })
+    selectionObservation = StateObservation(value: { [weak self] in self?.readSelection() ?? SidebarStripSelection() }, first: { [weak self] initial in
+      self?.selection = initial
+    }, onChange: { [weak self] new, motion in
+      self?.applySelectionChange(new, motion: motion)
+    })
+    rebuildEntryIndex()
     // A new Text size: the flags and drop areas measured again.
     DewType.observe(self) { [weak self] in self?.needsLayout = true }
+  }
+
+  deinit {
+    prewarmTask?.cancel()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      cancelPoolPrewarm()
+    } else {
+      schedulePoolPrewarm(after: 0.15)
+    }
+  }
+
   override var isFlipped: Bool { true }
   override func isAccessibilityElement() -> Bool { false }
 
-  private func refresh(motion: Animation?) {
+  private func refresh(_ newShown: Shown, motion: Animation?) {
     let wasSelected = selectedID
     let oldEntries = shown.entries
     let wasCount = shown.entries.count
     let wasDragging = shown.dragging
     let wereDropAreas = shown.dropAreas
-    shown = readShown()
+    shown = newShown
+    // Keep selection in sync when structural changes and selection changes arrive together (e.g. workspace switch).
+    selection = readSelection()
+    rebuildEntryIndex()
     noteDropAreas(were: wereDropAreas)
     // Taken over the page by the page drag: the pointer has left the stuck labels' place (`stuckWaits`).
     if stuckWaits, !shown.slotLit { stuckWaits = false }
-    sync()
+    syncMountedEntries()
     // A page that comes or goes: the others glide to their new widths (as tabs do), not at once.
     layoutMotion = motion ?? (shown.entries.count != wasCount && laidPillCount > 0 ? AnimationPolicy.app(.fastSnap) : nil)
     needsLayout = true
@@ -276,6 +342,63 @@ final class StripPills: NSView {
     }
   }
 
+  private func readSelection() -> SidebarStripSelection {
+    guard let workspace = app.currentWorkspace else { return SidebarStripSelection() }
+    return SidebarStripSelection(
+      primaryTab: workspace.primaryTab,
+      secondaryTab: workspace.secondaryTab,
+      splitShowsSide: app.splitScreenShowsSideTab,
+      focusedOnSecondary: workspace.liveState.focusedOn == .secondary,
+      renamingTabID: app.sidebar.renamingTabID,
+      renamingFolderItemID: app.sidebar.renamingFolderItemID,
+      iconPickerItemID: app.sidebar.iconPickerItemID
+    )
+  }
+
+  /// O(1) active/secondary/focus update: pushes selection only to the old and newly affected pills without rebuilding
+  /// `SidebarStripRow.strip(for:)` or touching unselected pills.
+  private func applySelectionChange(_ new: SidebarStripSelection, motion: Animation?) {
+    guard new != selection else { return }
+    let oldAffected = selection.affectedEntryIDs(pageToEntryID: pageToEntryID) { entryByID[$0] != nil }
+    let oldSelectedID = selectedID
+    let hadAnySelected = !selection.shownEntryIDs(pageToEntryID: pageToEntryID).isEmpty
+    selection = new
+    let newAffected = selection.affectedEntryIDs(pageToEntryID: pageToEntryID) { entryByID[$0] != nil }
+    let newSelectedID = selectedID
+    let hasAnySelected = !selection.shownEntryIDs(pageToEntryID: pageToEntryID).isEmpty
+    for id in oldAffected.union(newAffected) {
+      guard let pill = pillViews[id], let entry = entryByID[id] else { continue }
+      let sel = selection.pillState(for: entry, pageToEntryID: pageToEntryID)
+      pill.setSelection(shownPage: sel.shownPage, sideLit: sel.sideLit)
+    }
+    let widthsChanged = (laidSelectedWidth != laidEven) || (hadAnySelected != hasAnySelected)
+    if widthsChanged {
+      layoutMotion = motion
+      needsLayout = true
+      layoutSubtreeIfNeeded()
+      layoutMotion = nil
+    } else {
+      for id in pinnedPillIDs() where pillViews[id] == nil {
+        guard let index = laidIndexByID[id], let entry = entryByID[id] else { continue }
+        mountPill(entry: entry, laid: laidPills[index])
+      }
+    }
+    if newSelectedID != oldSelectedID { scrollToSelected(animated: true) }
+  }
+
+  private func rebuildEntryIndex() {
+    entryByID.removeAll(keepingCapacity: true)
+    entryIndexByID.removeAll(keepingCapacity: true)
+    pageToEntryID.removeAll(keepingCapacity: true)
+    for (index, entry) in shown.entries.enumerated() {
+      entryByID[entry.id] = entry
+      entryIndexByID[entry.id] = index
+      for page in entry.pages {
+        pageToEntryID[ObjectIdentifier(page)] = entry.id
+      }
+    }
+  }
+
   private func readShown() -> Shown {
     guard let workspace = app.currentWorkspace else { return Shown() }
     var s = Shown()
@@ -283,7 +406,6 @@ final class StripPills: NSView {
       : SidebarStripRow.strip(for: workspace)
     s.entries = row.entries
     s.sideStart = kind == .strip ? row.sideStart : nil
-    s.shownPages = [workspace.primaryTab, workspace.secondaryTab].compactMap { $0 }.map(ObjectIdentifier.init)
     s.dragging = drag.isDragging
     s.dropAreas = drag.showsDropAreas
     // The Pinned section takes pages, folders and dividers alike (`TabDropResolver.dropOnPinnedSection`), where the
@@ -393,33 +515,205 @@ final class StripPills: NSView {
   }
 
   /// + became the drag's place, or no longer is (`StripRow.showCreateTarget`; the drag's own place isn't observed).
-  func createTargetChanged() { refresh(motion: AnimationPolicy.app(.fastSnap)) }
+  func createTargetChanged() {
+    refresh(readShown(), motion: AnimationPolicy.app(.fastSnap))
+    observation?.resync()
+  }
 
-  /// A view for each entry, made here (outside layout); a gone entry's view goes.
-  private func sync() {
-    var pillIDs = Set<UUID>()
-    for entry in shown.entries {
-      pillIDs.insert(entry.id)
-      if let pill = pillViews[entry.id] {
-        if pill.entry != entry { pill.entry = entry }
-      } else {
-        let pill = StripPill(app: app, entry: entry, drag: drag, kind: kind)
-        pill.owner = self
-        if hover.current == entry.id { pill.setHover(true) }
-        pill.shownOnScreen = shownOnScreen
-        content.addSubview(pill)
-        pillViews[entry.id] = pill
+  /// Updates already-mounted pills whose entries changed and recycles any whose entry left `shown.entries`.
+  /// Mounting of newly visible pills happens in `updateVisiblePills(animation:)` from `layout()` / scroll.
+  private func syncMountedEntries() {
+    lastScrollMountRange = nil
+    lastScrollKeepRange = nil
+    for (id, pill) in pillViews {
+      guard let entry = entryByID[id] else {
+        if hover.current == id { hover.forget() }
+        recyclePill(id: id, pill: pill)
+        continue
       }
-    }
-    for (id, pill) in pillViews where !pillIDs.contains(id) {
-      if hover.current == id { hover.forget() }
-      pill.removeFromSuperview()
-      pillViews[id] = nil
-      laid[id] = nil
+      if pill.entry != entry { pill.entry = entry }
+      let sel = selection.pillState(for: entry, pageToEntryID: pageToEntryID)
+      pill.setSelection(shownPage: sel.shownPage, sideLit: sel.sideLit)
     }
   }
 
-  func pill(_ id: UUID) -> StripPill? { pillViews[id] }
+  private func recyclePill(id: UUID, pill: StripPill) {
+    pillViews[id] = nil
+    pill.prepareForReuse()
+    pill.removeFromSuperview()
+    if pillPool.count < Self.maxPoolSize { pillPool.append(pill) }
+  }
+
+  private func cancelPoolPrewarm() {
+    prewarmTask?.cancel()
+    prewarmTask = nil
+  }
+
+  /// Pre-warms blank `StripPill` views into `pillPool` across idle main-thread turns after dock so the first
+  /// horizontal scroll reuses warm views instead of allocating fresh pills mid-scroll, while keeping pool memory
+  /// bounded by `maxPoolSize`.
+  private func schedulePoolPrewarm(after delay: TimeInterval) {
+    guard kind == .strip, shownOnScreen, window != nil, !shown.dragging, prewarmTask == nil else { return }
+    let target = SidebarStripViewport.prewarmTarget(total: laidPills.count, mounted: pillViews.count, cap: Self.maxPoolSize)
+    guard pillPool.count < target else { return }
+    let work = DispatchWorkItem { [weak self] in
+      MainActor.assumeIsolated { self?.stepPoolPrewarm() }
+    }
+    prewarmTask = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+
+  private func stepPoolPrewarm() {
+    prewarmTask = nil
+    guard kind == .strip, shownOnScreen, window != nil, !shown.dragging else { return }
+    let target = SidebarStripViewport.prewarmTarget(total: laidPills.count, mounted: pillViews.count, cap: Self.maxPoolSize)
+    guard pillPool.count < target else { return }
+    if CACurrentMediaTime() - lastScrollTime < 0.2 {
+      schedulePoolPrewarm(after: 0.2)
+      return
+    }
+    let batch = min(2, target - pillPool.count)
+    for _ in 0..<batch {
+      pillPool.append(StripPill(app: app, entry: nil, drag: drag, kind: kind, owner: self))
+    }
+    if pillPool.count < target {
+      schedulePoolPrewarm(after: 0.016)
+    }
+  }
+
+  @discardableResult
+  private func mountPill(entry: StripRowEntry, laid: LaidPill) -> StripPill {
+    let sel = selection.pillState(for: entry, pageToEntryID: pageToEntryID)
+    let pill = pillPool.popLast() ?? StripPill(app: app, entry: nil, drag: drag, kind: kind, owner: self)
+    pill.configure(entry: entry, shownPage: sel.shownPage, sideLit: sel.sideLit,
+                   iconOnly: laid.iconOnly, shownOnScreen: shownOnScreen, hovering: hover.current == entry.id)
+    pill.alphaValue = laid.lifted ? 0 : 1
+    pill.frame = laid.frame
+    content.addSubview(pill)
+    pillViews[entry.id] = pill
+    return pill
+  }
+
+  private func pinnedPillIDs() -> Set<UUID> {
+    var pinned = selection.affectedEntryIDs(pageToEntryID: pageToEntryID) { entryByID[$0] != nil }
+    func pin(_ id: UUID?) {
+      if let id, laidIndexByID[id] != nil { pinned.insert(id) }
+    }
+    pin(hover.current)
+    pin(press?.entry.id)
+    pin((press?.view as? StripPill)?.entry?.id)
+    pin(shown.lifted)
+    pin(shown.openDrawer)
+    pin(drag.heldFolder?.id)
+    pin(drag.slotFolder?.id)
+    pin(drag.pageDropOffer?.pageID)
+    if let held = drag.heldPage { pin(pageToEntryID[ObjectIdentifier(held)]) }
+    pin(selection.renamingTabID)
+    pin(selection.renamingFolderItemID)
+    pin(selection.iconPickerItemID)
+    return pinned
+  }
+
+  private func recycleOutside(_ keepRange: Range<Int>, pinned: Set<UUID>) {
+    for id in SidebarStripViewport.recyclableIDs(mountedIDs: pillViews.keys, indexByID: laidIndexByID,
+                                                 keepRange: keepRange, pinned: pinned) {
+      guard let pill = pillViews[id] else { continue }
+      if hover.current == id { hover.forget() }
+      recyclePill(id: id, pill: pill)
+    }
+  }
+
+  /// Mounts pills covering the visible clip rect plus overscan buffer (and any pinned active/drag/rename/open pills),
+  /// recycling far off-screen pills back into `pillPool` with hysteresis so scrolling does not thrash subviews.
+  /// Pills outside the overscan window are unmounted and absent from the VoiceOver accessibility tree until scrolled
+  /// near the viewport.
+  private func updateVisiblePills(animation: Animation?, fromScroll: Bool = false) {
+    guard !laidPills.isEmpty else {
+      cancelPoolPrewarm()
+      lastScrollMountRange = nil
+      lastScrollKeepRange = nil
+      for (id, pill) in pillViews {
+        if hover.current == id { hover.forget() }
+        recyclePill(id: id, pill: pill)
+      }
+      return
+    }
+    let visible = scroll.contentView.bounds
+    let mountRange = SidebarStripViewport.visibleRange(in: laidSpans, visibleMin: visible.minX, visibleMax: visible.maxX,
+                                                       overscan: Self.mountOverscan)
+    if fromScroll {
+      if mountRange != lastScrollMountRange {
+        for i in mountRange {
+          let laid = laidPills[i]
+          if pillViews[laid.id] == nil, let entry = entryByID[laid.id] {
+            mountPill(entry: entry, laid: laid)
+          }
+        }
+        lastScrollMountRange = mountRange
+      }
+      if pillViews.count > Self.recycleThreshold {
+        let keepRange = SidebarStripViewport.visibleRange(in: laidSpans, visibleMin: visible.minX, visibleMax: visible.maxX,
+                                                          overscan: Self.keepOverscan)
+        if keepRange != lastScrollKeepRange {
+          lastScrollKeepRange = keepRange
+          recycleOutside(keepRange, pinned: pinnedPillIDs())
+        }
+      }
+      return
+    }
+
+    lastScrollMountRange = mountRange
+    let pinned = pinnedPillIDs()
+    if pillViews.count > Self.recycleThreshold {
+      let keepRange = SidebarStripViewport.visibleRange(in: laidSpans, visibleMin: visible.minX, visibleMax: visible.maxX,
+                                                        overscan: Self.keepOverscan)
+      lastScrollKeepRange = keepRange
+      recycleOutside(keepRange, pinned: pinned)
+    } else {
+      lastScrollKeepRange = nil
+      for (id, pill) in pillViews where laidIndexByID[id] == nil {
+        if hover.current == id { hover.forget() }
+        recyclePill(id: id, pill: pill)
+      }
+    }
+    func updateOrMount(_ id: UUID) {
+      guard let index = laidIndexByID[id], let entry = entryByID[id] else { return }
+      let laid = laidPills[index]
+      if let pill = pillViews[id] {
+        if pill.entry != entry { pill.entry = entry }
+        pill.setWidth(laid.frame.width, iconOnly: laid.iconOnly)
+        pill.alphaValue = laid.lifted ? 0 : 1
+        let landing = !laid.lifted && laidGone.contains(id)
+        LayerMotion.set(pill, frame: laid.frame, animation: laid.lifted || landing ? nil : animation)
+      } else {
+        mountPill(entry: entry, laid: laid)
+      }
+    }
+    for id in Array(pillViews.keys) { updateOrMount(id) }
+    for i in mountRange {
+      let id = laidPills[i].id
+      if pillViews[id] == nil { updateOrMount(id) }
+    }
+    for id in pinned {
+      if pillViews[id] == nil { updateOrMount(id) }
+    }
+    if shown.dragging {
+      cancelPoolPrewarm()
+    } else {
+      schedulePoolPrewarm(after: 0.15)
+    }
+  }
+
+  func laidFrame(for id: UUID) -> CGRect? {
+    if id == Self.slotID { return laidSlot }
+    return laidIndexByID[id].map { laidPills[$0].frame }
+  }
+
+  func pill(_ id: UUID) -> StripPill? {
+    if let existing = pillViews[id] { return existing }
+    guard let entry = entryByID[id], let index = laidIndexByID[id] else { return nil }
+    return mountPill(entry: entry, laid: laidPills[index])
+  }
 
   /// A pinned page's pill: its icon, or a pair's two favicons side by side (`StripPill.iconPairWidth`), as a pair shrunk
   /// to icons shows them.
@@ -534,7 +828,16 @@ final class StripPills: NSView {
   func syncHover() { hover.sync() }
 
   private var selectedID: UUID? {
-    shown.entries.first { entry in entry.pages.contains { shown.shownPages.contains(ObjectIdentifier($0)) } }?.id
+    let p = selection.primaryID.flatMap { pageToEntryID[$0] }
+    let s = selection.secondaryID.flatMap { pageToEntryID[$0] }
+    switch (p, s) {
+    case (let a?, let b?):
+      return (entryIndexByID[a] ?? .max) <= (entryIndexByID[b] ?? .max) ? a : b
+    case (let a?, nil), (nil, let a?):
+      return a
+    case (nil, nil):
+      return nil
+    }
   }
 
   /// The cells as drawn: the entries, and the slot among them while a pill is dragged in this row.
@@ -558,7 +861,10 @@ final class StripPills: NSView {
     let total = content.frame.width
     let moreAfter = visible.maxX < total - 1
     let moreBefore = visible.minX > 1
-    let edge = min(0.2, 24 / max(1, fade.bounds.width))
+    let width = fade.bounds.width
+    if let last = lastFadeState, last.moreBefore == moreBefore, last.moreAfter == moreAfter, last.width == width { return }
+    lastFadeState = (moreBefore, moreAfter, width)
+    let edge = min(0.2, 24 / max(1, width))
     let black = NSColor.black.cgColor, clear = NSColor.clear.cgColor
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -599,28 +905,38 @@ final class StripPills: NSView {
   }
 
   override func layout() {
+    inLayout = true
+    defer { inLayout = false }
     super.layout()
     scroll.frame = bounds
     if scroll.layer?.mask !== fade { scroll.wantsLayer = true; scroll.layer?.mask = fade }
     fade.frame = scroll.bounds
     defer { updateFade() }
     let entries = shown.entries
-    let byID = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     let order = cells()
     func isPinned(_ e: StripRowEntry) -> Bool { if case .item(.pinned) = e.kind { return true } else { return false } }
     // The Pinned section: its pages (icons) and its pinned folders (pills), before the line.
     func inPinned(_ e: StripRowEntry) -> Bool { if case .item(let item) = e.kind { return item.inPinnedSection } else { return false } }
-    let pinnedSection = entries.contains(where: inPinned)
-    let pillCount = entries.filter { !isPinned($0) && $0.id != shown.lifted && !shown.carried.contains($0.id) }.count
-      + (shown.slotShown ? 1 : 0)
-    let selected = entries.contains { e in e.pages.contains { shown.shownPages.contains(ObjectIdentifier($0)) } }
+    var pinnedSection = false
+    var pillCount = shown.slotShown ? 1 : 0
+    var pinnedPillsWidth: CGFloat = 0
+    for entry in entries {
+      if inPinned(entry) { pinnedSection = true }
+      let pinned = isPinned(entry)
+      let carried = shown.carried.contains(entry.id)
+      if pinned {
+        if !carried { pinnedPillsWidth += Self.pinnedPillWidth(entry) + 4 }
+      } else if entry.id != shown.lifted && !carried {
+        pillCount += 1
+      }
+    }
+    let selectedEntryIDs = selection.shownEntryIDs(pageToEntryID: pageToEntryID)
+    let selected = !selectedEntryIDs.isEmpty
     let cellWidth = pinCell.fittingWidth
     let pinCellShown = kind == .strip && shown.pinCell
     // The Pinned section's line: after its pills, or after its cell with nothing pinned.
     let hasLine = pinnedSection || pinCellShown
-    let pinnedWidth = entries.filter { isPinned($0) && !shown.carried.contains($0.id) }.reduce(CGFloat(0)) { $0 + Self.pinnedPillWidth($1) + 4 }
-      + (hasLine ? 12 : 0)
-      + (pinCellShown ? cellWidth + 4 : 0)
+    let pinnedWidth = pinnedPillsWidth + (hasLine ? 12 : 0) + (pinCellShown ? cellWidth + 4 : 0)
     let sideCellShown = kind == .strip && shown.sideCell
     let sideCellWidth = sideCell.fittingWidth
     let mainCellShown = kind == .strip && shown.mainCell
@@ -640,12 +956,13 @@ final class StripPills: NSView {
     // A pill closed under the pointer: the others keep their width until it leaves the row; one more page lets go.
     if pillCount > laidPillCount || shown.dragging { heldWidth = nil }
     if kind == .strip, pointerInside, pillCount < laidPillCount, laidPillCount > 0, heldWidth == nil { heldWidth = laidEven }
-    let widths = SidebarStripItems.pillWidths(count: max(1, pillCount), selected: selected ? 0 : nil,
-                                              room: bounds.width - pinnedWidth - labelWidth - 2 * pad, cap: heldWidth)
-    let even = widths.count > 1 ? widths[1] : widths.first ?? 112
-    let selectedWidth = max(widths.first ?? even, even)
+    let widthPair = SidebarStripItems.pillWidthPair(count: max(1, pillCount), hasSelected: selected,
+                                                    room: bounds.width - pinnedWidth - labelWidth - 2 * pad, cap: heldWidth)
+    let even = widthPair.even
+    let selectedWidth = max(widthPair.selected, even)
     laidPillCount = pillCount
     laidEven = even
+    laidSelectedWidth = selectedWidth
     let spacing = Self.cellSpacing
     // Keep the gap before the first pin inside the viewport, including ahead of an empty folder (2026-12-06).
     var x: CGFloat = kind == .strip && shown.dragging && pinnedSection ? spacing : pad
@@ -667,7 +984,14 @@ final class StripPills: NSView {
       x += w + Self.flagMargin
       return frame
     }
-    var frames: [UUID: CGRect] = [:]
+    var newLaidPills: [LaidPill] = []
+    var newLaidSpans: [SidebarStripViewport.Span] = []
+    var newLaidIndex: [UUID: Int] = [:]
+    newLaidPills.reserveCapacity(entries.count)
+    newLaidSpans.reserveCapacity(entries.count)
+    newLaidIndex.reserveCapacity(entries.count)
+    var slotFrame: CGRect?
+    var pinnedUnion: CGRect?
     var labelFrame: CGRect?
     let mainFlagFrame = mainFlagShown ? advanceFlag(mainFlag) : nil
     var pinnedRuleAt: CGFloat?
@@ -695,16 +1019,18 @@ final class StripPills: NSView {
       placeMainCell()
     }
     var lastPinned = true
+    var gone = Set<UUID>()
     for id in order {
       if id == Self.slotID {
         // Main's first place: the Pinned section's end first, so the slot shows on the side of the line it lands on.
         if !shown.slotInPinned, lastPinned { placeLine() }
-        frames[id] = CGRect(x: advance(shown.liftedWidth), y: 2, width: shown.liftedWidth, height: 30)
+        slotFrame = CGRect(x: advance(shown.liftedWidth), y: 2, width: shown.liftedWidth, height: 30)
         continue
       }
-      guard let e = byID[id] else { continue }
-      if !inPinned(e), lastPinned { placeLine() }
-      lastPinned = inPinned(e)
+      guard let e = entryByID[id] else { continue }
+      let entryInPinned = inPinned(e)
+      if !entryInPinned, lastPinned { placeLine() }
+      lastPinned = entryInPinned
       if let start = shown.sideStart, entries.indices.contains(start), entries[start].id == id {
         placeMainCell()
         labelFrame = advanceFlag(sideLabel)
@@ -712,24 +1038,36 @@ final class StripPills: NSView {
       if id == shown.lifted || shown.carried.contains(id) {
         // Stays in the row (its press with it), nothing wide: it follows the pointer over the row. The other pills it
         // carries too: one slot stands for them all.
-        frames[id] = CGRect(x: x, y: 2, width: 0, height: 30)
+        gone.insert(id)
+        let frame = CGRect(x: x, y: 2, width: 0, height: 30)
+        newLaidIndex[id] = newLaidPills.count
+        newLaidPills.append(LaidPill(id: id, frame: frame, iconOnly: false, lifted: true))
+        newLaidSpans.append(SidebarStripViewport.Span(min: frame.minX, max: frame.maxX))
         continue
       }
+      let frame: CGRect
+      let iconOnly: Bool
       switch e.kind {
       case .item(.pinned):
         let w = Self.pinnedPillWidth(e)
-        frames[id] = CGRect(x: advance(w), y: 2, width: w, height: 30)
-        pillViews[id]?.setWidth(w, iconOnly: true)
+        frame = CGRect(x: advance(w), y: 2, width: w, height: 30)
+        iconOnly = true
       default:
-        let isShown = e.pages.contains { shown.shownPages.contains(ObjectIdentifier($0)) }
+        let isShown = selectedEntryIDs.contains(id)
         var w = isShown ? selectedWidth : even
         // Shrunk to an icon, a pair keeps both favicons side by side (`StripPill.iconPairWidth`): it still says it's a pair.
         if w < 60, case .item(.page(let page, _)) = e.kind, !page.displayInSideView, page.workspace?.attachedSide(of: page) != nil {
           w = max(w, StripPill.iconPairWidth)
         }
-        frames[id] = CGRect(x: advance(w), y: 2, width: w, height: 30)
-        pillViews[id]?.setWidth(w, iconOnly: w < 60)
+        frame = CGRect(x: advance(w), y: 2, width: w, height: 30)
+        iconOnly = w < 60
       }
+      if entryInPinned, frame.width > 0 {
+        pinnedUnion = pinnedUnion.map { $0.union(frame) } ?? frame
+      }
+      newLaidIndex[id] = newLaidPills.count
+      newLaidPills.append(LaidPill(id: id, frame: frame, iconOnly: iconOnly, lifted: false))
+      newLaidSpans.append(SidebarStripViewport.Span(min: frame.minX, max: frame.maxX))
     }
     // Nothing but pinned pills: the section's end after them.
     if lastPinned { placeLine() }
@@ -765,10 +1103,7 @@ final class StripPills: NSView {
     laidPinCell = pinCellFrame
     // The Pinned section's outline mid-drag, while the drag's place is elsewhere: round its pills, 3 pt out, kept inside
     // the row. Never round the slot: the slot's own outline is the place's one outline (2026-12-07).
-    let pinnedCells = order.filter { id in id != Self.slotID && byID[id].map(inPinned) ?? false }
-      .compactMap { frames[$0] }.filter { $0.width > 0 }
-    if kind == .strip, shown.pinnedOutline, let first = pinnedCells.first {
-      let union = pinnedCells.dropFirst().reduce(first) { $0.union($1) }
+    if kind == .strip, shown.pinnedOutline, let union = pinnedUnion {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       pinnedOutline.layer.isHidden = false
@@ -796,25 +1131,22 @@ final class StripPills: NSView {
     // Lit, as the column's slot is while it stands for a place (`TabDragSession.showsSlot`), in its section's color.
     slot.accent = shown.slotInSide ? shown.sideAccent : shown.accent
     slot.lit = shown.slotLit
-    var gone = Set<UUID>()
-    for (id, frame) in frames {
-      if id == Self.slotID { continue }
-      guard let view = pillViews[id] else { continue }
-      let isNew = laid[id] == nil
-      let lifted = id == shown.lifted || shown.carried.contains(id)
-      if lifted { gone.insert(id) }
-      view.alphaValue = lifted ? 0 : 1
-      // Let go, it's in its place at once, as the column's dropped row is where its slot was: no glide from where it
-      // was picked up.
-      let landing = !lifted && laidGone.contains(id)
-      LayerMotion.set(view, frame: frame, animation: isNew || lifted || landing ? nil : layoutMotion)
-    }
+    laidPills = newLaidPills
+    laidSpans = newLaidSpans
+    laidIndexByID = newLaidIndex
+    laidSlot = slotFrame
+    laidLabel = labelFrame
+    laidMainFlag = mainFlagFrame
+    laidRuleX = pinnedRuleAt.map { $0 + 4.5 }
+    let total = x + 2 + pad
+    content.frame = CGRect(x: 0, y: 0, width: max(total, bounds.width), height: bounds.height)
+    updateVisiblePills(animation: layoutMotion)
     laidGone = gone
     // The slot: where the dragged pill lands (the sidebar's dashed slot, design rule G8).
     let slotArriving = shown.slotShown && slot.isHidden
     slot.isHidden = !shown.slotShown
     slot.alphaValue = shown.holdsRow || shown.slotUndrawn ? 0 : 1
-    if let frame = frames[Self.slotID] {
+    if let frame = slotFrame {
       // The child slot recedes from the window edge. Hit testing keeps the full frame for stable depth bands (2026-12-06).
       var outline = frame
       if shown.slotIndented {
@@ -823,18 +1155,13 @@ final class StripPills: NSView {
       }
       if slotArriving { slot.frame = outline } else { LayerMotion.set(slot, frame: outline, animation: layoutMotion) }
     }
-    laid = frames
-    let total = x + 2 + pad
-    content.frame = CGRect(x: 0, y: 0, width: max(total, bounds.width), height: bounds.height)
     let used = min(x + pad, bounds.width)
     if abs(used - usedWidth) > 0.5 {
       usedWidth = used
       if let onUsedWidthChange { DispatchQueue.main.async { onUsedWidthChange() } }
     }
-    laidLabel = labelFrame
-    laidMainFlag = mainFlagFrame
-    laidRuleX = pinnedRuleAt.map { $0 + 4.5 }
-    reportFrames(frames, label: labelFrame)
+    lastScrollX = scroll.contentView.bounds.minX
+    reportFrames()
     if pointerInside { syncHover() }
     if !scrolledFirst, shownOnScreen, bounds.width > 0 {
       scrolledFirst = true
@@ -844,16 +1171,23 @@ final class StripPills: NSView {
 
   /// The pills' frames in the drag's space, for `StripDrag` (and the label's): only those in view (a pill scrolled
   /// out of the row isn't under the pointer, whatever is there: +, ☰, the chip).
-  private func reportFrames(_ frames: [UUID: CGRect], label: CGRect?) {
+  private func reportFrames() {
     guard let space else { return }
     let visible = scroll.contentView.bounds
+    let range = SidebarStripViewport.visibleRange(in: laidSpans, visibleMin: visible.minX, visibleMax: visible.maxX, overscan: 0)
     var out: [UUID: CGRect] = [:]
-    for (id, frame) in frames where id != Self.slotID && !shown.carried.contains(id) && (frame.width == 0 || visible.intersects(frame)) {
-      out[id] = space.convert(frame, from: content)
+    out.reserveCapacity(range.count + 1)
+    for i in range {
+      let item = laidPills[i]
+      guard !shown.carried.contains(item.id), item.frame.width == 0 || visible.intersects(item.frame) else { continue }
+      out[item.id] = space.convert(item.frame, from: content)
     }
-    let sideBoundary = label.map { space.convert($0, from: content).minX }
-    let label = label.flatMap { visible.intersects($0) ? $0 : nil }
-    let slotFrame = frames[Self.slotID].map { space.convert($0, from: content) }
+    if let lifted = shown.lifted, out[lifted] == nil, let idx = laidIndexByID[lifted] {
+      out[lifted] = space.convert(laidPills[idx].frame, from: content)
+    }
+    let sideBoundary = laidLabel.map { space.convert($0, from: content).minX }
+    let label = laidLabel.flatMap { visible.intersects($0) ? $0 : nil }
+    let slotFrame = laidSlot.map { space.convert($0, from: content) }
     if kind == .strip {
       func cellHit(_ frame: CGRect?) -> CGRect? {
         guard let hit = frame?.intersection(visible), !hit.isEmpty, !hit.isNull else { return nil }
@@ -917,7 +1251,7 @@ final class StripPills: NSView {
   /// The open drawer's pill (where it shows of the row), in the drag's space.
   private func reportAnchor() {
     guard kind == .strip, let space, window != nil else { return }
-    if let id = shown.openDrawer, let frame = laid[id] {
+    if let id = shown.openDrawer, let frame = laidFrame(for: id) {
       drag.anchorDrawer(space.convert(frame, from: content))
     } else if shown.openDrawer == nil {
       drag.anchorDrawer(nil)
@@ -926,7 +1260,7 @@ final class StripPills: NSView {
 
   /// The shown pill brought into view, the least scroll that does it.
   private func scrollToSelected(animated: Bool) {
-    guard let id = selectedID, let frame = laid[id] else { return }
+    guard let id = selectedID, let frame = laidFrame(for: id) else { return }
     let clip = scroll.contentView
     let visible = clip.bounds
     var x = visible.minX
@@ -971,7 +1305,7 @@ final class StripPills: NSView {
     guard let press, press.view === view, let dragged = press.entry.dragged, press.entry.gapBefore >= 0, press.cancels == drag.cancels
     else { return false }
     let now = point(event)
-    let frame = laid[press.entry.id].flatMap { f in space.map { $0.convert(f, from: content) } } ?? .zero
+    let frame = laidFrame(for: press.entry.id).flatMap { f in space.map { $0.convert(f, from: content) } } ?? .zero
     if drag.lifted == nil {
       // The column's pickup (`TabRow.mouseDragged`, `FolderRowView`): 10 pt from where it went down, no drag already on,
       // nothing it never picks up.
@@ -1126,15 +1460,6 @@ final class StripDropSlot: NSView {
   }
 }
 
-extension SidebarStripItem {
-  var rootPage: BrowserTab? {
-    switch self {
-    case .page(let tab, _), .side(let tab, _), .pinned(let tab, _): return tab
-    case .folder: return nil
-    }
-  }
-}
-
 /// A drop area of the strip while a page is dragged (design rule G8): the favorites' tile at the well's end (a star), the Pinned
 /// section's at the pills' start (the pin and "Pin"), as the column's (`Favorites.DropArea`, `PinDropArea`): the dashed
 /// outline in the accent at 50 %, lit (the accent, its 12 % fill) while the page is over it; the glyph and word in the
@@ -1234,7 +1559,7 @@ enum StripPointer {
   static func hit(in window: NSWindow?) -> NSView? {
     guard let window, window.isVisible, let content = window.contentView else { return nil }
     let screen = NSEvent.mouseLocation
-    guard NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) == window.windowNumber else { return nil }
+    guard FrontmostWindowCache.isFrontmost(window, at: screen) else { return nil }
     let point = window.convertPoint(fromScreen: screen)
     return content.hitTest(content.superview.map { $0.convert(point, from: nil) } ?? point)
   }

@@ -22,6 +22,14 @@ public enum SidebarStripItem: Identifiable, Equatable {
     }
   }
 
+  /// The root page for a single-page item; nil for a folder.
+  public var rootPage: BrowserTab? {
+    switch self {
+    case .page(let tab, _), .side(let tab, _), .pinned(let tab, _): return tab
+    case .folder: return nil
+    }
+  }
+
   /// Every page the item holds, its own first.
   public var pages: [BrowserTab] {
     switch self {
@@ -80,8 +88,14 @@ public enum SidebarStripItems {
       }
     }
     let side = workspace.secondaryTabs
+    var sideChildren: [ObjectIdentifier: [BrowserTab]] = [:]
+    for tab in side {
+      if let parent = tab.parent {
+        sideChildren[ObjectIdentifier(parent), default: []].append(tab)
+      }
+    }
     for tab in side where tab.parent == nil {
-      items.append(.side(tab, subpages: side.filter { $0.parent === tab }))
+      items.append(.side(tab, subpages: sideChildren[ObjectIdentifier(tab)] ?? []))
     }
     return pinned + items
   }
@@ -106,6 +120,23 @@ extension SidebarStripItems {
     items.first { $0.pages.contains { $0 === tab } }
   }
 
+  /// The width of the selected pill and the width of every other pill in `room` points, without allocating an array of
+  /// `count` elements.
+  public static func pillWidthPair(count: Int, hasSelected: Bool, room: CGFloat, ideal: CGFloat = 180, least: CGFloat = 112,
+                                   icon: CGFloat = 36, spacing: CGFloat = 4, cap: CGFloat? = nil) -> (selected: CGFloat, even: CGFloat) {
+    guard count > 0 else { return (least, least) }
+    let top = max(icon, min(ideal, cap ?? ideal))
+    let gaps = spacing * CGFloat(count - 1)
+    let even = ((room - gaps) / CGFloat(count)).rounded(.down)
+    guard even < least, hasSelected, count > 1 else {
+      let width = max(icon, min(top, even))
+      return (width, width)
+    }
+    let shown = min(top, least)
+    let others = max(icon, min(top, ((room - gaps - shown) / CGFloat(count - 1)).rounded(.down)))
+    return (shown, others)
+  }
+
   /// The pills' widths in `room` points, as Chrome's and Safari's tabs shrink: each as wide as `ideal`, all shrinking
   /// evenly as pages come; under `least` the shown pill keeps `least` and the others go on shrinking evenly, down to
   /// their icon (`icon` wide). Only past that does the caller scroll. `cap` (a pill closed under the pointer,
@@ -114,12 +145,143 @@ extension SidebarStripItems {
   public static func pillWidths(count: Int, selected: Int?, room: CGFloat, ideal: CGFloat = 180, least: CGFloat = 112,
                                 icon: CGFloat = 36, spacing: CGFloat = 4, cap: CGFloat? = nil) -> [CGFloat] {
     guard count > 0 else { return [] }
-    let top = max(icon, min(ideal, cap ?? ideal))
-    let gaps = spacing * CGFloat(count - 1)
-    let even = ((room - gaps) / CGFloat(count)).rounded(.down)
-    guard even < least, let selected, count > 1 else { return Array(repeating: max(icon, min(top, even)), count: count) }
-    let shown = min(top, least)
-    let others = max(icon, min(top, ((room - gaps - shown) / CGFloat(count - 1)).rounded(.down)))
-    return (0..<count).map { $0 == selected ? shown : others }
+    let pair = pillWidthPair(count: count, hasSelected: selected != nil, room: room, ideal: ideal, least: least,
+                             icon: icon, spacing: spacing, cap: cap)
+    guard let selected, pair.selected != pair.even else { return Array(repeating: pair.even, count: count) }
+    return (0..<count).map { $0 == selected ? pair.selected : pair.even }
+  }
+}
+
+/// Pure viewport-window range selection and recycling helpers for virtualized strip rows (horizontal pills and the
+/// vertical All Pages list). Given monotonically non-decreasing `[min, max]` spans (including zero-extent lifted slots
+/// sitting between neighbors), finds the contiguous index range intersecting `[visibleMin - overscan, visibleMax + overscan]`
+/// in O(log N) via binary search.
+public enum SidebarStripViewport {
+  public struct Span: Equatable, Sendable {
+    public var min: CGFloat
+    public var max: CGFloat
+
+    public init(min: CGFloat, max: CGFloat) {
+      self.min = min
+      self.max = max
+    }
+  }
+
+  public static func visibleRange(in spans: [Span], visibleMin: CGFloat, visibleMax: CGFloat,
+                                  overscan: CGFloat = 0) -> Range<Int> {
+    guard !spans.isEmpty else { return 0..<0 }
+    let loBound = visibleMin - overscan
+    let hiBound = visibleMax + overscan
+    guard hiBound >= loBound else { return 0..<0 }
+    // First index where span.max >= loBound
+    var lo = 0
+    var hi = spans.count
+    while lo < hi {
+      let mid = (lo + hi) >> 1
+      if spans[mid].max < loBound { lo = mid + 1 } else { hi = mid }
+    }
+    let start = lo
+    guard start < spans.count else { return spans.count..<spans.count }
+    // First index where span.min > hiBound
+    lo = start
+    hi = spans.count
+    while lo < hi {
+      let mid = (lo + hi) >> 1
+      if spans[mid].min <= hiBound { lo = mid + 1 } else { hi = mid }
+    }
+    return start..<lo
+  }
+
+  /// Mounted IDs outside `keepRange` and not in `pinned` that are eligible for recycling into the reuse pool.
+  public static func recyclableIDs(mountedIDs: some Sequence<UUID>, indexByID: [UUID: Int],
+                                   keepRange: Range<Int>, pinned: Set<UUID>) -> [UUID] {
+    var out: [UUID] = []
+    for id in mountedIDs {
+      guard !pinned.contains(id) else { continue }
+      if let idx = indexByID[id], keepRange.contains(idx) { continue }
+      out.append(id)
+    }
+    return out
+  }
+
+  /// Target count of pre-warmed pooled views bounded by `cap` and the unmounted remainder.
+  public static func prewarmTarget(total: Int, mounted: Int, cap: Int) -> Int {
+    min(max(0, cap), max(0, total - mounted))
+  }
+}
+
+/// Selection snapshot pushed to affected `StripPill` views in O(1) so off-selection pills don't observe
+/// `primaryTab`/`secondaryTab` independently.
+public struct SidebarStripSelection: Equatable {
+  public var primaryID: ObjectIdentifier?
+  public var secondaryID: ObjectIdentifier?
+  public weak var primaryTab: BrowserTab?
+  public weak var secondaryTab: BrowserTab?
+  public var splitShowsSide = false
+  public var focusedOnSecondary = false
+  public var renamingTabID: UUID?
+  public var renamingFolderItemID: UUID?
+  public var iconPickerItemID: UUID?
+
+  public init(primaryTab: BrowserTab? = nil, secondaryTab: BrowserTab? = nil,
+              splitShowsSide: Bool = false, focusedOnSecondary: Bool = false,
+              renamingTabID: UUID? = nil, renamingFolderItemID: UUID? = nil,
+              iconPickerItemID: UUID? = nil) {
+    self.primaryID = primaryTab.map(ObjectIdentifier.init)
+    self.secondaryID = secondaryTab.map(ObjectIdentifier.init)
+    self.primaryTab = primaryTab
+    self.secondaryTab = secondaryTab
+    self.splitShowsSide = splitShowsSide
+    self.focusedOnSecondary = focusedOnSecondary
+    self.renamingTabID = renamingTabID
+    self.renamingFolderItemID = renamingFolderItemID
+    self.iconPickerItemID = iconPickerItemID
+  }
+
+  public static func == (a: Self, b: Self) -> Bool {
+    a.primaryID == b.primaryID && a.secondaryID == b.secondaryID
+      && a.splitShowsSide == b.splitShowsSide && a.focusedOnSecondary == b.focusedOnSecondary
+      && a.renamingTabID == b.renamingTabID && a.renamingFolderItemID == b.renamingFolderItemID
+      && a.iconPickerItemID == b.iconPickerItemID
+  }
+
+  /// Entries holding `primaryTab` or `secondaryTab` (matching the strip's shown-pill width rule).
+  public func shownEntryIDs(pageToEntryID: [ObjectIdentifier: UUID]) -> Set<UUID> {
+    var ids = Set<UUID>()
+    if let p = primaryID, let id = pageToEntryID[p] { ids.insert(id) }
+    if let s = secondaryID, let id = pageToEntryID[s] { ids.insert(id) }
+    return ids
+  }
+
+  /// Entries whose pill look or side-half highlight depends on this selection.
+  @MainActor
+  public func affectedEntryIDs(pageToEntryID: [ObjectIdentifier: UUID], hasEntry: (UUID) -> Bool) -> Set<UUID> {
+    var ids = shownEntryIDs(pageToEntryID: pageToEntryID)
+    if let attachedTo = secondaryTab?.attachedToID, hasEntry(attachedTo) { ids.insert(attachedTo) }
+    return ids
+  }
+
+  /// Resolves `(shownPage, sideLit)` for one strip entry from this selection snapshot.
+  @MainActor
+  public func pillState(for entry: StripRowEntry, pageToEntryID: [ObjectIdentifier: UUID]) -> (shownPage: BrowserTab?, sideLit: Bool) {
+    let primaryMatches = primaryID.map { pageToEntryID[$0] == entry.id } ?? false
+    let secondaryMatches = secondaryID.map { pageToEntryID[$0] == entry.id } ?? false
+    let shownPage: BrowserTab?
+    if primaryMatches && secondaryMatches {
+      shownPage = entry.pages.first { $0 === primaryTab || $0 === secondaryTab }
+    } else if primaryMatches {
+      shownPage = primaryTab
+    } else if secondaryMatches {
+      shownPage = secondaryTab
+    } else {
+      shownPage = nil
+    }
+    var sideLit = false
+    if splitShowsSide, focusedOnSecondary, let secondary = secondaryTab,
+       case .item(let item) = entry.kind, let page = item.rootPage, !page.displayInSideView,
+       let side = page.workspace?.attachedSide(of: page), side === secondary {
+      sideLit = true
+    }
+    return (shownPage, sideLit)
   }
 }
