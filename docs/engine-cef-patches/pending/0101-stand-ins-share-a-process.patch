@@ -207,18 +207,17 @@ index 232d1c2..90d780c 100644
    // worker for this site. Exclude cases where the policy is DEFAULT and the
    // site instance is for a service worker. We use DEFAULT when we have failed
 diff --git a/content/browser/security/cpsp/child_process_security_policy_impl.cc b/content/browser/security/cpsp/child_process_security_policy_impl.cc
-index fd0190f..ec31213 100644
+index fd0190f..bee5fe4 100644
 --- a/content/browser/security/cpsp/child_process_security_policy_impl.cc
 +++ b/content/browser/security/cpsp/child_process_security_policy_impl.cc
-@@ -2926,6 +2926,15 @@ bool ChildProcessSecurityPolicyImpl::PerformJailAndCitadelChecks(
+@@ -2926,6 +2926,14 @@ bool ChildProcessSecurityPolicyImpl::PerformJailAndCitadelChecks(
          return true;
        }
  
 +      // Dew (patch 0101): the stand-ins' shared process commits Dew's
 +      // placeholder at the address of each page it stands for, of every site
-+      // (its navigations commit nothing else: NavigationRequest). This is the
-+      // one relaxation: its renderer, if compromised, could ask for any site's
-+      // data.
++      // (its navigations commit nothing else: NavigationRequest). It may host
++      // those origins, but never read their data (below).
 +      if (actual_process_lock.embedder_isolation_info().is_dew_stand_in()) {
 +        return true;
 +      }
@@ -226,6 +225,22 @@ index fd0190f..ec31213 100644
        // See the ProcessLock::Create() call above regarding why we pass kNone
        // for |origin_isolation_request| below.
        SiteInfo site_info = SiteInfo::Create(
+@@ -3041,6 +3049,15 @@ bool ChildProcessSecurityPolicyImpl::CanAccessMaybeOpaqueOrigin(
+     } else if (actual_process_lock.is_pdf() &&
+                !IsAccessAllowedForPdfProcess(access_type)) {
+       failure_reason = "pdf_restrictions";
++    } else if (actual_process_lock.embedder_isolation_info()
++                   .is_dew_stand_in() &&
++               access_type == AccessType::kCanAccessDataForCommittedOrigin) {
++      // Dew (patch 0101): as a PDF process, a stand-in's process hosts its
++      // placeholders' origins (they commit there, and may be a message's
++      // source) but never reads data for any origin: no cookies, storage or
++      // passwords. Its placeholder runs no script, and the stand-in no
++      // content scripts (patch 0077), so only a compromised renderer asks.
++      failure_reason = "dew_stand_in_restrictions";
+     } else {
+       switch (access_type) {
+         case AccessType::kHostsOrigin:
 diff --git a/content/browser/site_info.cc b/content/browser/site_info.cc
 index a6d41c5..50d8834 100644
 --- a/content/browser/site_info.cc
