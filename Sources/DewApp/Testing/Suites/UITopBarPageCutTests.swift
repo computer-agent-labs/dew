@@ -55,9 +55,12 @@ extension UISuites {
       let savedPlacement = app.sidebarPlacement
       let savedInSidebar = app.preferences.addressBarInSidebar
       let savedAutoHide = app.preferences.enableAutoHideTopBar
+      // The side page's width is the person's and kept: the test drags it to its least, which the next test would open at.
+      let savedPanelWidth = panel.savedWidth
       ctx.onCleanup {
         app.setBoolPreference(.enableAutoHideTopbar, savedAutoHide)
         Motion.reduceMotionOverride = nil
+        panel.width = savedPanelWidth
         if panel.isShowingOrOpening { panel.showing = false }
         app.preferences.buttonLayout = savedLayout
         app.sidebarPlacement = savedPlacement

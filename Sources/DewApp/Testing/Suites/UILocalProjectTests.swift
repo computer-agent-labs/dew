@@ -229,13 +229,15 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let panel = app.rightPanel
-      let (wasOn, frameBefore, wasShowing, wasWidth) = (app.preferences.localProjects, w.frame, panel.showing, panel.width)
+      // The side page's width as the person keeps it (`savedWidth`, kept while it's closed too): the test sets it to 300,
+      // which the next side page would open at.
+      let (wasOn, frameBefore, wasShowing, wasWidth) = (app.preferences.localProjects, w.frame, panel.showing, panel.savedWidth)
       app.setBoolPreference(.localProjects, true)
       ctx.onCleanup {
         app.setBoolPreference(.localProjects, wasOn)
         w.setFrame(frameBefore, display: true)
+        panel.width = wasWidth
         if panel.isShowingOrOpening != wasShowing { app.toggleSplitScreen() }
-        if wasShowing { panel.width = wasWidth }
       }
       let url = try await Self.serveProject(ctx, branch: "cart-drawer-redesign", title: "Northwind Coffee: order history")
       let t = try await ctx.workspace(d, "Local narrow", tree: [("page", [])], urls: [url])
