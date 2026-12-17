@@ -46,6 +46,8 @@ extension UISuites {
       env.run(.showTaskManager)
       try await ctx.waitUntil("its window", timeout: 5) { TaskManagerWindow.shown?.window.isVisible == true }
       let manager = try ctx.unwrap(TaskManagerWindow.shown, "Task Manager")
+      // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`), for the captures; nothing otherwise.
+      try await PixelScreen.moveToTwoX(manager.window, ctx)
       // The list taken now: the window's own refresh waits for it to be on screen, which a background run's may not be.
       @MainActor func waitForList(_ what: String, timeout: TimeInterval = 15, _ ok: (TaskList) -> Bool) async throws -> TaskList {
         let end = Date().addingTimeInterval(timeout)
@@ -210,13 +212,49 @@ extension UISuites {
         let named = try await waitForList("the team copy named", timeout: 30) { teamCopy($0) != nil }
         let row = try ctx.unwrap(teamCopy(named), "the team copy's row")
         ctx.expectEqual(row.label, "Extension: Dew E2E Probe", "named as the shared copy is")
-        ctx.expect(named.rows.contains { $0.extensionID == probe && $0.extensionProfile == .shared }, "the shared copy still listed")
-        await capture("profile-after")
-
+        let shared = try ctx.unwrap(named.rows.first { $0.extensionID == probe && $0.extensionProfile == .shared }, "the shared copy still listed")
+        let sharedPID = try ctx.unwrap(shared.endablePID, "the shared copy's process")
         let pid = try ctx.unwrap(row.endablePID, "the team copy's process")
+        ctx.expect(named.runsInSeveralProfiles(probe), "the probe runs in two profiles")
+
+        // The window: one row for the probe, its copies' numbers together, closed; opened, a row a copy by its profile.
+        let groupID = "extension:\(probe)"
+        let group = try ctx.unwrap(manager.rows.first { $0.id == groupID }, "one row for the probe")
+        ctx.expectEqual(group.label, "Extension: Dew E2E Probe", "the probe's row")
+        ctx.expectEqual(Set(group.pids), [sharedPID, pid], "both copies' processes")
+        ctx.expect(!manager.rows.contains { $0.extensionID == probe && $0.id != groupID }, "closed: no copy's row shown")
+        await capture("grouped-closed")
+        manager.turn(groupID, open: true)
+        let at = try ctx.unwrap(manager.rows.firstIndex { $0.id == groupID }, "the probe's row, open")
+        let under = Array(manager.rows.dropFirst(at + 1).prefix(2))
+        ctx.expectEqual(Set(under.map(\.id)), [shared.id, row.id], "its two copies under it")
+        ctx.expectEqual(Set(under.compactMap(\.profileName)), ["Personal", "E2E Tasks Team"], "each named by its profile")
+        await capture("grouped-open")
+        // Found by a profile's name: shown open, its chevron says so, and it closes as one opened by hand does.
+        manager.turn(groupID, open: false)
+        manager.search("Tasks Team")
+        ctx.expect(manager.shownOpen.contains(groupID), "found by the profile's name: shown open")
+        ctx.expect(manager.rows.contains { $0.id == row.id }, "the team copy's row under it")
+        manager.turn(groupID, open: false)
+        ctx.expect(!manager.shownOpen.contains(groupID) && !manager.rows.contains { $0.id == row.id }, "closed while the search stays")
+        manager.search("")
+        manager.turn(groupID, open: true)
+
+        // dew tasks: a row a process, each saying its profile.
+        let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+        let (dew, _) = try await dewTool(ctx, delegate)
+        let listed = await dew(["tasks", "--all"])
+        let probeRows = (((listed.json as? [String: Any])?["tasks"] as? [[String: Any]]) ?? []).filter { $0["extension"] as? String == probe }
+        ctx.expectEqual(Set(probeRows.compactMap { $0["profile"] as? String }), ["Personal", "E2E Tasks Team"], "dew tasks: each copy's profile")
+        ctx.expect(probeRows.contains { $0["title"] as? String == "Extension: Dew E2E Probe (E2E Tasks Team)" }, "dew tasks: the team copy's task says it",
+                   "\(probeRows.map { $0["title"] ?? "" })")
+
+        // End process on the team copy's row ends that copy alone.
         manager.select([row.id])
         manager.endPicked()
         try await ctx.waitUntil("its process gone", timeout: 5) { !ClosedWindowMemory.isRunning(pid) }
+        await ctx.sleep(1)
+        ctx.expect(ClosedWindowMemory.isRunning(sharedPID), "the shared copy's process still runs")
         let controller = try ctx.unwrap(app.services.extensions?.controller, "extensions")
         let script = "chrome.developerPrivate.getExtensionInfo(\(String(reflecting: probe))).then(i => i.state)"
         var state = ""

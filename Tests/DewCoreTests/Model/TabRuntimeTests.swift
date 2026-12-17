@@ -3767,6 +3767,31 @@ final class TabRuntimeTests: XCTestCase {
     for _ in 0..<1_000 where extensions.managementPageAsks.count == asked { await Task.yield() }
     XCTAssertEqual(extensions.managementPageAsks.dropFirst(asked).map(\.profile), [.isolated(id: "work")])
     XCTAssertEqual(extensions.managementPageAsks.last?.script, TaskManager.restartScript(["reader"]))
+
+    // A workspace ask waiting behind a long extension job (a sync): the list doesn't wait for it, no round starts beside
+    // it while the shared page is still asked, and the list after it answers names the copy.
+    final class Hold: @unchecked Sendable { var release: CheckedContinuation<Void, Never>? }
+    let hold = Hold()
+    extensions.isolatedAnswerHold = { await withCheckedContinuation { hold.release = $0 } }
+    extensions.isolatedManagementPageAnswers["work"] = #"[{"id":"reader","name":"Reader","processes":[12]},{"id":"notes","name":"Notes","processes":[16]}]"#
+    manager.workspaceNamingWait = .zero
+    state.census.processes.append(renderer(25, client: 16))
+    state.clock += 60
+    list = await manager.list()
+    XCTAssertNil(list.row("extension:notes:25"), "the list didn't wait for the held ask")
+    for _ in 0..<1_000 where hold.release == nil { await Task.yield() }
+    func workspaceAsks() -> Int { extensions.managementPageAsks.filter { $0.profile != .shared }.count }
+    let held = workspaceAsks()
+    extensions.managementPageAnswer = #"[{"id":"reader","name":"Reader","processes":[9]},{"id":"clip","name":"Clip","processes":[17]}]"#
+    state.census.processes.append(renderer(26, client: 17))
+    state.clock += 60
+    list = await manager.list()
+    XCTAssertEqual(workspaceAsks(), held, "no round beside the held one")
+    XCTAssertEqual(list.row("extension:clip:26")?.extensionProfile, .shared, "the shared page is still asked meanwhile")
+    hold.release?.resume()
+    await manager.workspaceNamingSettled()
+    list = await manager.list()
+    XCTAssertEqual(list.row("extension:notes:25")?.extensionProfile, .isolated(id: "work"), "named once it answered")
   }
 
   /// Task Manager's Unload: a hidden page as Dew's own unloading frees one, a shown main page with its side page beside it

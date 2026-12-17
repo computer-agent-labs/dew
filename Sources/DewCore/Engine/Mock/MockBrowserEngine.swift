@@ -1464,6 +1464,8 @@ public final class MockExtensionsController: ExtensionsController {
   public var isolatedManagementPageAnswers: [String: String] = [:]
   public private(set) var managementPageScripts: [String] = []
   public private(set) var managementPageAsks: [(profile: ProfileKind, script: String)] = []
+  /// Awaited before a workspace profile's page answers (tests: an ask waiting behind a sync).
+  public var isolatedAnswerHold: (@MainActor () async -> Void)?
   public func evaluateInManagementPage(_ script: String, profile: ProfileKind) async throws -> String? {
     managementPageAsks.append((profile, script))
     switch profile {
@@ -1472,6 +1474,7 @@ public final class MockExtensionsController: ExtensionsController {
       guard let managementPageAnswer else { throw DeveloperDiagnosticsUnavailable() }
       return managementPageAnswer
     case .isolated(let id):
+      if let isolatedAnswerHold { await isolatedAnswerHold() }
       guard let answer = isolatedManagementPageAnswers[id] else { throw DeveloperDiagnosticsUnavailable() }
       return answer
     case .incognito: throw DeveloperDiagnosticsUnavailable()

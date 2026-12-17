@@ -29,6 +29,46 @@ final class TaskListTests: XCTestCase {
     XCTAssertNil(list.row("extension:idle"))
   }
 
+  /// An extension whose copies run in two profiles is one row: the copies' memory, CPU and processes together, each copy
+  /// under it (the shared profile's first) and End process ending both. One in a single profile, and an unnamed extension
+  /// process, stay rows of their own.
+  func testAnExtensionsCopiesInSeveralProfilesAreOneRow() {
+    func renderer(_ pid: Int32, client: Int, mb: UInt64) -> ProcessCensus.Process {
+      var p = ProcessCensus.Process(pid: pid, type: "renderer", footprintBytes: mb << 20)
+      p.isExtension = true
+      p.clientID = client
+      return p
+    }
+    let work = ProfileKind.isolated(id: "work")
+    var list = TaskList.make(
+      census: ProcessCensus(processes: [renderer(20, client: 9, mb: 80), renderer(30, client: 12, mb: 40), renderer(40, client: 14, mb: 60),
+                                        renderer(50, client: 15, mb: 10)]),
+      root: 1, cpu: [20: 2.5, 30: 1, 40: 0, 50: 0], pages: [],
+      extensions: [TaskList.Extension(id: "reader", name: "Reader", clientIDs: [12], profile: work),
+                   TaskList.Extension(id: "reader", name: "Reader", clientIDs: [9]),
+                   TaskList.Extension(id: "notes", name: "Notes", clientIDs: [14])])
+    for i in list.rows.indices where list.rows[i].extensionProfile != nil {
+      list.rows[i].profileName = list.rows[i].extensionProfile == work ? "Work" : "Personal"
+    }
+    XCTAssertTrue(list.runsInSeveralProfiles("reader"))
+    XCTAssertFalse(list.runsInSeveralProfiles("notes"))
+
+    let grouped = list.grouped
+    XCTAssertEqual(grouped.map(\.id), ["extension:reader", "extension:notes:40", "process:50"])
+    let reader = grouped[0]
+    XCTAssertEqual(reader.label, "Extension: Reader")
+    XCTAssertEqual(reader.memoryBytes, 120 << 20)
+    XCTAssertEqual(reader.cpu, 3.5)
+    XCTAssertEqual(reader.pids, [20, 30])
+    XCTAssertEqual(reader.copies.map(\.profileName), ["Personal", "Work"])
+    XCTAssertEqual(reader.copies.map(\.id), ["extension:reader:20", "extension:reader:30"])
+    XCTAssertNil(reader.endTarget)
+    XCTAssertEqual(reader.endTargets.map(\.pid), [20, 30])
+    XCTAssertEqual(reader.endTargets.map(\.extensionProfile), [.shared, work])
+    XCTAssertEqual(grouped[1].endTargets.map(\.pid), [40])
+    XCTAssertTrue(grouped[1].copies.isEmpty)
+  }
+
   /// What a child's arguments say of it: Chromium's type, an extension's process, its engine id, a service, its name.
   func testAChildsArgumentsSayWhatItIs() {
     let renderer = ProcessCensus.Metadata(arguments: ["/Applications/Dew.app/Contents/Frameworks/Dew Helper (Renderer).app/Contents/MacOS/Dew Helper (Renderer)",

@@ -8,10 +8,13 @@ import DewCore
 ///
 /// In Dew's look: the window's frame glass (`FrameBackground`, a mini-window's), the title and Settings' search field on
 /// the stoplights' row, the list in one Settings card (design rule K14: primary 4.5 % with a primary 8 % edge, r10)
-/// whose rows are a list page's (`SelectableRow`: 13 pt, 14 pt in, the accent at 12 % picked and 6 % hovered, hairlines
+/// whose rows are a list page's (`SelectableRow`: 13 pt, `textInset` in, the accent at 12 % picked and 6 % hovered, hairlines
 /// from the text edge), its column names the card's own small labels (12 pt semibold), and the two actions on raised
 /// keys at the bottom right, one width (design rules K3, K7, G14): End process, gray until it's hovered (raspberry, a
 /// danger the person didn't ask for first), and Unload, the main one.
+///
+/// An extension whose copies run in more than one profile (a workspace with its own sign-ins runs its own) is one row,
+/// its copies' numbers together, with a chevron before its icon that opens it to one row a copy, named by its profile.
 @MainActor
 final class TaskManagerWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
   private static var current: TaskManagerWindow?
@@ -47,9 +50,17 @@ final class TaskManagerWindow: NSObject, NSWindowDelegate, NSTableViewDataSource
   private let root: TaskManagerView
   private var table: NSTableView { root.table }
   private var refresher: Task<Void, Never>?
-  /// The list as last taken, and the rows shown (searched and sorted).
+  /// The list as last taken, and the rows shown (searched and sorted): an extension's copies under it when it's open.
   private(set) var list: TaskList?
   private(set) var rows: [TaskList.Row] = []
+  /// The extensions shown open (`TaskList.grouped`'s rows, by id): opened by hand, or found by a profile's name and not
+  /// closed since. Then the ones opened and closed by hand (`shut` only while the search stays the same), and the copies'
+  /// rows shown under them.
+  private(set) var shownOpen: Set<String> = []
+  private var opened: Set<String> = []
+  private var shut: Set<String> = []
+  private var shutWords = ""
+  private var copyIDs: Set<String> = []
   /// The picked rows, by id, kept across refreshes.
   private var pickedIDs: Set<String> = []
   private var settingRows = false
@@ -82,7 +93,9 @@ final class TaskManagerWindow: NSObject, NSWindowDelegate, NSTableViewDataSource
     table.dataSource = self
     table.delegate = self
     table.target = self
+    table.action = #selector(clicked)
     table.doubleAction = #selector(openPicked)
+    root.table.turned = { [weak self] open in self?.turnPicked(open: open) }
     let menu = NSMenu()
     menu.delegate = self
     table.menu = menu
@@ -141,18 +154,38 @@ final class TaskManagerWindow: NSObject, NSWindowDelegate, NSTableViewDataSource
     show()
   }
 
-  /// The list, searched and sorted, with the picked rows kept.
+  /// The list, searched and sorted, with the picked rows kept. An extension found by a profile's name shows open.
   private func show() {
     guard let list else { return }
     let words = root.search.text.trimmingCharacters(in: .whitespacesAndNewlines)
-    var shown = words.isEmpty ? list.rows : list.rows.filter { $0.label.localizedCaseInsensitiveContains(words) }
+    func byProfile(_ row: TaskList.Row) -> Bool {
+      !words.isEmpty && row.copies.contains { $0.profileName?.localizedCaseInsensitiveContains(words) ?? false }
+    }
+    if words != shutWords { shut = []; shutWords = words }
+    let groups = list.grouped
+    var shown = words.isEmpty ? groups : groups.filter { $0.label.localizedCaseInsensitiveContains(words) || byProfile($0) }
     let sort = sort
-    shown.sort { a, b in
-      let order = Self.order(a, b, by: sort.column)
+    func before(_ a: TaskList.Row, _ b: TaskList.Row, copies: Bool) -> Bool {
+      let order = Self.order(a, b, by: sort.column, copies: copies)
       if order == .orderedSame { return a.id < b.id }
       return sort.ascending ? order == .orderedAscending : order == .orderedDescending
     }
-    rows = shown
+    shown.sort { before($0, $1, copies: false) }
+    var flat: [TaskList.Row] = []
+    var copies = Set<String>()
+    var open = Set<String>()
+    for row in shown {
+      flat.append(row)
+      let byName = byProfile(row) && !row.label.localizedCaseInsensitiveContains(words) && !shut.contains(row.id)
+      guard !row.copies.isEmpty, opened.contains(row.id) || byName else { continue }
+      open.insert(row.id)
+      let under = row.copies.sorted { before($0, $1, copies: true) }
+      flat += under
+      copies.formUnion(under.map(\.id))
+    }
+    rows = flat
+    copyIDs = copies
+    shownOpen = open
     // An extension's process named since (`process:<pid>` before, `extension:<id>:<pid>` now) stays picked.
     for row in list.rows where row.kind == .extensionProcess && !pickedIDs.contains(row.id) {
       if let pid = row.pids.first, pickedIDs.remove("process:\(pid)") != nil { pickedIDs.insert(row.id) }
@@ -174,10 +207,12 @@ final class TaskManagerWindow: NSObject, NSWindowDelegate, NSTableViewDataSource
     show()
   }
 
-  private static func order(_ a: TaskList.Row, _ b: TaskList.Row, by column: TaskColumn) -> ComparisonResult {
+  /// `copies`: two copies of one extension, by their profiles' names.
+  private static func order(_ a: TaskList.Row, _ b: TaskList.Row, by column: TaskColumn, copies: Bool = false) -> ComparisonResult {
+    func name(_ row: TaskList.Row) -> String { copies ? row.profileName ?? row.label : row.label }
     func compare<T: Comparable>(_ x: T, _ y: T) -> ComparisonResult { x == y ? .orderedSame : x < y ? .orderedAscending : .orderedDescending }
     switch column {
-    case .task: return a.label.localizedCaseInsensitiveCompare(b.label)
+    case .task: return name(a).localizedCaseInsensitiveCompare(name(b))
     case .memory: return compare(a.memoryBytes, b.memoryBytes)
     case .cpu: return compare(a.cpu ?? 0, b.cpu ?? 0)
     case .energy: return compare(a.energy ?? 0, b.energy ?? 0)
@@ -202,7 +237,7 @@ final class TaskManagerWindow: NSObject, NSWindowDelegate, NSTableViewDataSource
   private var picked: [TaskList.Row] { table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0] : nil } }
 
   private func updateButtons() {
-    let unload = picked.contains(where: \.canUnload), end = picked.contains { $0.endTarget != nil }
+    let unload = picked.contains(where: \.canUnload), end = picked.contains { !$0.endTargets.isEmpty }
     for (button, on) in [(root.unloadButton, unload), (root.endButton, end)] {
       button.isEnabled = on
       button.partsOpacity = on ? 1 : StandardButtonMetrics.disabledOpacity
@@ -215,9 +250,38 @@ final class TaskManagerWindow: NSObject, NSWindowDelegate, NSTableViewDataSource
   /// where it was.
   func unloadPicked() { unload(picked) }
 
-  /// The picked rows' processes end (`TaskManager.end`): a page's main renderer, an extension's process, each only while
-  /// it's still the one listed.
+  /// The picked rows' processes end (`TaskManager.end`): a page's main renderer, an extension's process (each of its
+  /// copies' for an extension's row), each only while it's still the one listed.
   func endPicked() { end(picked) }
+
+  /// The list searched for `words`, as typing them would (tests).
+  func search(_ words: String) { root.search.setText(words) }
+
+  /// Opens or closes an extension's row, as its chevron does (tests too).
+  func turn(_ id: String, open: Bool) {
+    guard open != shownOpen.contains(id) else { return }
+    mark(id, open: open)
+    show()
+  }
+
+  private func mark(_ id: String, open: Bool) {
+    if open { opened.insert(id); shut.remove(id) } else { opened.remove(id); shut.insert(id) }
+  }
+
+  /// The picked extensions' rows opened or closed (the arrow keys, as in Finder's list).
+  private func turnPicked(open: Bool) {
+    let groups = picked.filter { !$0.copies.isEmpty }.map(\.id)
+    guard !groups.isEmpty else { return }
+    for id in groups { mark(id, open: open) }
+    show()
+  }
+
+  /// A click on an extension's chevron opens or closes it.
+  @objc private func clicked() {
+    let index = table.clickedRow
+    guard rows.indices.contains(index), !rows[index].copies.isEmpty, onChevron() else { return }
+    turn(rows[index].id, open: !shownOpen.contains(rows[index].id))
+  }
 
   private func unload(_ rows: [TaskList.Row]) {
     let tabs = rows.compactMap { $0.pageID.flatMap(services.library.tab(withID:)) }
@@ -227,7 +291,8 @@ final class TaskManagerWindow: NSObject, NSWindowDelegate, NSTableViewDataSource
   }
 
   private func end(_ rows: [TaskList.Row]) {
-    let targets = rows.compactMap(\.endTarget)
+    var targets: [TaskList.EndTarget] = []
+    for target in rows.flatMap(\.endTargets) where !targets.contains(where: { $0.pid == target.pid }) { targets.append(target) }
     guard !targets.isEmpty, let shown = list else { return }
     // The pages the person sees in each process: one that joined it since isn't ended with it.
     let seen = Dictionary(targets.map { t in (t.pid, Set(shown.rows.filter { $0.kind == .page && $0.pids.contains(t.pid) }.compactMap(\.pageID))) },
@@ -246,11 +311,22 @@ final class TaskManagerWindow: NSObject, NSWindowDelegate, NSTableViewDataSource
     }
   }
 
-  /// A page's row, double-clicked or its menu's Go to page: that page in front, in its window.
+  /// A page's row, double-clicked or its menu's Go to page: that page in front, in its window. An extension's row with
+  /// copies opens or closes (on its chevron, the first click already did).
   @objc private func openPicked() {
     let row = table.clickedRow >= 0 ? table.clickedRow : table.selectedRow
     guard rows.indices.contains(row) else { return }
+    if !rows[row].copies.isEmpty {
+      if onChevron() { return }
+      return turn(rows[row].id, open: !shownOpen.contains(rows[row].id))
+    }
     go(to: rows[row])
+  }
+
+  /// The click being handled is in the gutter, where an extension's chevron is.
+  private func onChevron() -> Bool {
+    guard let event = NSApp.currentEvent else { return false }
+    return table.convert(event.locationInWindow, from: nil).x < TaskCell.iconLeft
   }
 
   private func go(to row: TaskList.Row) {
@@ -280,7 +356,7 @@ final class TaskManagerWindow: NSObject, NSWindowDelegate, NSTableViewDataSource
       menu.addItem(item)
     }
     add("Unload", enabled: targets.contains(where: \.canUnload)) { [weak self] in self?.unload(targets) }
-    add("End process", enabled: targets.contains { $0.endTarget != nil }) { [weak self] in self?.end(targets) }
+    add("End process", enabled: targets.contains { !$0.endTargets.isEmpty }) { [weak self] in self?.end(targets) }
     if targets.count == 1, let row = targets.first, row.kind == .page {
       menu.addItem(.separator())
       add("Go to page", enabled: true) { [weak self] in self?.go(to: row) }
@@ -314,8 +390,13 @@ final class TaskManagerWindow: NSObject, NSWindowDelegate, NSTableViewDataSource
     switch column {
     case .task:
       let cell = (tableView.makeView(withIdentifier: identifier, owner: self) as? TaskCell) ?? TaskCell(identifier: identifier)
-      let (image, isSymbol) = icon(for: row)
-      cell.set(label: row.label, icon: image, symbol: isSymbol)
+      if copyIDs.contains(row.id) {
+        // A copy: its profile's name where the extension's name starts, no icon.
+        cell.set(label: row.profileName ?? row.label, icon: nil, symbol: false)
+      } else {
+        let (image, isSymbol) = icon(for: row)
+        cell.set(label: row.label, icon: image, symbol: isSymbol, disclosure: row.copies.isEmpty ? nil : shownOpen.contains(row.id))
+      }
       return cell
     case .memory, .cpu, .energy, .pid:
       let cell = (tableView.makeView(withIdentifier: identifier, owner: self) as? NumberCell) ?? NumberCell(identifier: identifier)
@@ -422,9 +503,21 @@ final class TaskManagerView: NSView {
   }
   let actions: Actions
 
-  /// The window's edges to the card, and the card's to its words (design rule S1).
+  /// The window's edges to the card, and the card's to its words on both sides (design rule S1): the icons' left edge and
+  /// the numbers' right one, the hairlines' ends, and the summary under the card on the icons.
   static let margin: CGFloat = 16
-  static let textInset: CGFloat = 14
+  // Design exception K14: the list's inset is 18, not the Settings card's 14, so the extensions' chevron has room in the
+  // gutter before the icons (a maintainer's call, 2026-12-17).
+  static let textInset: CGFloat = 18
+
+  /// How far a label's last letter's ink stops short of where its advance ends (a digit's side bearing): a right-aligned
+  /// number ends its ink `textInset` from the card's edge, as the icons start `textInset` from the other.
+  static func trailingBearing(_ text: String, font: NSFont?) -> CGFloat {
+    guard let last = text.last, let font else { return 0 }
+    let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(last), attributes: [.font: font]))
+    let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+    return ink.isEmpty ? 0 : max(0, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - ink.maxX)
+  }
 
   init(app: AppState) {
     self.app = app
@@ -552,7 +645,7 @@ final class TaskManagerView: NSView {
     endButton.frame = CGRect(x: unloadButton.frame.minX - 8 - bw, y: by, width: bw, height: bh)
     summary.textColor = Settings.secondaryText
     let ss = summary.intrinsicContentSize
-    // On the icons' left edge (the card's edge, 1 pt, then its 14 pt inset), as the rows' content starts.
+    // On the icons' left edge (the card's edge, 1 pt, then its `textInset`), as the rows' content starts.
     let summaryX = m + 1 + Self.textInset - 2
     summary.frame = CGRect(x: summaryX, y: by + (bh - ss.height) / 2, width: max(0, endButton.frame.minX - 16 - summaryX), height: ss.height)
 
@@ -635,7 +728,8 @@ final class TaskHeaderView: NSView {
         label.frame = CGRect(x: rect.minX + TaskCell.textEdge - 2, y: y, width: s.width, height: s.height)
       } else {
         // Over the numbers' right edge; the sorted one's chevron goes before it, so the words stay on that edge.
-        label.frame = CGRect(x: rect.maxX - inset + 2 - s.width, y: y, width: s.width, height: s.height)
+        let bearing = TaskManagerView.trailingBearing(label.stringValue, font: label.font)
+        label.frame = CGRect(x: rect.maxX - inset + 2 + bearing - s.width, y: y, width: s.width, height: s.height)
       }
       guard on, let c = SymbolImages.image(sort.ascending ? "chevron.up" : "chevron.down", pointSize: DewType.icon(9), weight: .semibold,
                                            color: Settings.groupLabelText, appearance: appearance, scale: scale) else { continue }
@@ -651,11 +745,21 @@ final class TaskHeaderView: NSView {
   }
 }
 
-/// The list: a table without the system's header or highlight; the row under the pointer lights (`TaskRowView`).
+/// The list: a table without the system's header or highlight; the row under the pointer lights (`TaskRowView`). Right
+/// and Left arrow open and close the picked extensions' rows (`turned`).
 @MainActor
 final class TaskTable: NSTableView {
   private(set) var hoveredRow = -1
   private var tracking: NSTrackingArea?
+  var turned: ((Bool) -> Void)?
+
+  override func keyDown(with event: NSEvent) {
+    switch event.specialKey {
+    case .rightArrow?: turned?(true)
+    case .leftArrow?: turned?(false)
+    default: super.keyDown(with: event)
+    }
+  }
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -750,20 +854,29 @@ private final class MenuAction: NSObject {
   @objc func run() { action() }
 }
 
-/// The Task column's cell: the icon in a 16 pt box 14 pt in (a page's favicon and an extension's icon filling it, a
-/// helper's symbol centered in it, gray), then what it is, 13 pt, 10 pt after (as a list page's row).
+/// The Task column's cell: the icon in a 16 pt box `textInset` in (a page's favicon and an extension's icon filling it, a
+/// helper's symbol centered in it, gray), then what it is, 13 pt, 10 pt after (as a list page's row). An extension's row
+/// with copies has a chevron in the gutter before its icon, gray, 9 pt medium (the header's sort chevron's size): centered
+/// in the gutter between the card's edge and the icon, and on the row's words (design rule S6); right closed, down open.
+/// Its copies' names start where its name does.
 @MainActor
 final class TaskCell: NSTableCellView {
   static var iconSide: CGFloat { DewType.icon(16) }
-  /// Where the words start: 14 pt in, the 16 pt icon box, 10 pt.
+  /// Where the icon starts, and the words: `textInset` in, the 16 pt icon box, 10 pt.
+  static var iconLeft: CGFloat { TaskManagerView.textInset }
   static var textEdge: CGFloat { TaskManagerView.textInset + iconSide + 10 }
   private let icon = NSImageView()
+  private let chevron = NSImageView()
+  private var chevronSymbol = ""
   private let label = Label(labelWithString: "")
 
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)
     self.identifier = identifier
     label.lineBreakMode = .byTruncatingTail
+    chevron.imageScaling = .scaleNone
+    chevron.isHidden = true
+    addSubview(chevron)
     addSubview(icon)
     addSubview(label)
     imageView = icon
@@ -773,7 +886,15 @@ final class TaskCell: NSTableCellView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  func set(label text: String, icon image: NSImage?, symbol: Bool) {
+  /// `disclosure`: nil without copies, else whether they're shown.
+  func set(label text: String, icon image: NSImage?, symbol: Bool, disclosure: Bool? = nil) {
+    chevron.isHidden = disclosure == nil
+    if let disclosure {
+      chevronSymbol = disclosure ? "chevron.down" : "chevron.right"
+      chevron.image = NSImage(systemSymbolName: chevronSymbol, accessibilityDescription: disclosure ? "Close" : "Open")?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: DewType.icon(9), weight: .medium))
+      chevron.contentTintColor = Settings.secondaryText
+    }
     label.font = DewType.font(13)
     label.stringValue = text
     label.textColor = .labelColor
@@ -786,14 +907,25 @@ final class TaskCell: NSTableCellView {
   override func layout() {
     super.layout()
     let side = Self.iconSide
-    icon.frame = CGRect(x: TaskManagerView.textInset, y: (bounds.height - side) / 2, width: side, height: side)
+    icon.frame = CGRect(x: Self.iconLeft, y: (bounds.height - side) / 2, width: side, height: side)
+    // The gutter before the icon (the cell starts at the card's inner edge), all of it the chevron's to click
+    // (`onChevron`): the symbol's ink centered in it, and on the icon's middle. A chevron draws off its picture's middle
+    // (right's ink is about 0.4 pt right of it at 9 pt), so it goes by the ink, not the picture.
+    if let image = chevron.image {
+      let scale = window?.backingScaleFactor ?? 2
+      let key = "taskChevron|\(chevronSymbol)|\(DewType.icon(9))"
+      let ink = IconGlyph.inkBounds(image, key: key, appearance: effectiveAppearance)
+        ?? CGRect(origin: .zero, size: image.size)
+      chevron.frame = CGRect(x: Pixel.round(Self.iconLeft / 2 - ink.midX, scale: scale),
+                             y: Pixel.round(bounds.height / 2 - ink.midY, scale: scale), width: image.size.width, height: image.size.height)
+    }
     let ls = label.intrinsicContentSize
     let x = Self.textEdge - 2
     label.frame = CGRect(x: x, y: (bounds.height - ls.height) / 2, width: max(0, min(ls.width, bounds.width - x - 8)), height: ls.height)
   }
 }
 
-/// A number column's cell: right-aligned on the column's edge, 14 pt in, in even-width digits, gray (design rule C15).
+/// A number column's cell: right-aligned on the column's edge, its ink `textInset` in, in even-width digits, gray (design rule C15).
 @MainActor
 final class NumberCell: NSTableCellView {
   private let label = Label(labelWithString: "")
@@ -819,7 +951,8 @@ final class NumberCell: NSTableCellView {
   override func layout() {
     super.layout()
     let ls = label.intrinsicContentSize
-    label.frame = CGRect(x: bounds.width - TaskManagerView.textInset + 2 - ls.width, y: (bounds.height - ls.height) / 2, width: ls.width,
-                         height: ls.height)
+    let bearing = TaskManagerView.trailingBearing(label.stringValue, font: label.font)
+    label.frame = CGRect(x: bounds.width - TaskManagerView.textInset + 2 + bearing - ls.width, y: (bounds.height - ls.height) / 2,
+                         width: ls.width, height: ls.height)
   }
 }

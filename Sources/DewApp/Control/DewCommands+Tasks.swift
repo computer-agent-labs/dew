@@ -3,7 +3,8 @@ import DewCore
 
 /// `dew tasks`: Task Manager's list (`TaskManager`), and its two actions. The list is the window's: each loaded page,
 /// each running extension and Dew's own processes, heaviest first, with memory, CPU and Energy Impact (since a second
-/// before) and process ids. `unload` frees pages as the window's Unload does (they stay in their list and load again when opened, a hidden
+/// before) and process ids. An extension's process names its profile (`profile`), and its task says it when the extension
+/// runs in more than one: one row a process, where the window shows an extension's copies together. `unload` frees pages as the window's Unload does (they stay in their list and load again when opened, a hidden
 /// one where it was); `end` ends a page's or an extension's process as the window's End process does (its pages load
 /// again when shown).
 /// A private page is counted, never named, and can't be acted on from outside the app (`refusePrivatePage`); a job's
@@ -38,7 +39,9 @@ extension DewCommands {
     var table: [[String]] = [["MEMORY", "CPU", "ENERGY", "PROCESS", "KIND", "ID", "TASK"]]
     var data: [[String: Any]] = []
     for row in rows {
-      let named = taskName(row, app: app, own: own)
+      var named = taskName(row, app: app, own: own)
+      // An extension's copy, where it runs in more than one profile: "Extension: Reader (Work)".
+      if let ext = row.extensionID, let profile = row.profileName, list.runsInSeveralProfiles(ext) { named.title += " (\(profile))" }
       // The process End process would end first (a page's main renderer), then how many more it has.
       let pid = (row.endablePID ?? row.pids.first).map { row.pids.count > 1 ? "\($0) +\(row.pids.count - 1)" : "\($0)" } ?? ""
       table.append([TaskList.memoryText(row), TaskList.cpuText(row.cpu), TaskList.cpuText(row.energy), pid, row.kind.rawValue,
@@ -49,6 +52,7 @@ extension DewCommands {
       ]
       if let id = named.id { entry["id"] = id.uuidString }
       if let ext = row.extensionID { entry["extension"] = ext }
+      if let profile = row.profileName { entry["profile"] = profile }
       if row.kind == .page {
         entry["shown"] = row.isShown
         entry["sharesProcessWith"] = row.sharesProcessWith

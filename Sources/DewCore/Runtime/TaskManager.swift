@@ -52,6 +52,11 @@ public struct TaskList: Sendable, Equatable {
     public var extensionID: String?
     /// The profile a named extension's copy runs in: each workspace profile (`.isolated`) runs copies of its own.
     public var extensionProfile: ProfileKind?
+    /// That profile's name ("Personal", "Work"), as the app calls it.
+    public var profileName: String?
+    /// An extension whose copies run in more than one profile, as one row (`grouped`): each copy's row, named by its
+    /// profile. Empty for every other row.
+    public var copies: [Row] = []
     /// Its processes, the main one first.
     public var pids: [Int32]
     /// Physical footprint of its processes (Activity Monitor's Memory). A process two pages share counts in both.
@@ -83,6 +88,9 @@ public struct TaskList: Sendable, Equatable {
     /// The process End process ends (`endTarget`'s).
     public var endablePID: Int32? { endTarget?.pid }
 
+    /// What End process ends for it: its own process, or for an extension's copies together, each copy's.
+    public var endTargets: [EndTarget] { copies.isEmpty ? endTarget.map { [$0] } ?? [] : copies.compactMap(\.endTarget) }
+
     /// A page Unload can free (`Page.canUnload`).
     public var unloadable = true
     public var canUnload: Bool { kind == .page && unloadable }
@@ -110,6 +118,46 @@ public struct TaskList: Sendable, Equatable {
   }
 
   public func row(_ id: String) -> Row? { rows.first { $0.id == id } }
+
+  /// Whether this named extension's copies run in more than one profile now (a workspace with its own sign-ins runs one).
+  public func runsInSeveralProfiles(_ extensionID: String) -> Bool {
+    Set(rows.filter { $0.kind == .extensionProcess && $0.extensionID == extensionID }.map { $0.extensionProfile ?? .shared }).count > 1
+  }
+
+  /// The rows with each named extension whose copies run in more than one profile as one row, where its first copy was:
+  /// "Extension: Reader", its processes, memory, CPU and Energy Impact the copies' together, and the copies under it
+  /// (`copies`), the shared profile's first, then by profile name. Every other row as it is.
+  public var grouped: [Row] {
+    var byExtension: [String: [Row]] = [:]
+    for row in rows where row.kind == .extensionProcess {
+      if let id = row.extensionID { byExtension[id, default: []].append(row) }
+    }
+    let several = byExtension.filter { Set($0.value.map { $0.extensionProfile ?? .shared }).count > 1 }
+    var out: [Row] = []
+    var placed = Set<String>()
+    for row in rows {
+      guard row.kind == .extensionProcess, let id = row.extensionID, let copies = several[id] else { out.append(row); continue }
+      if placed.insert(id).inserted { out.append(Self.group(id, copies)) }
+    }
+    return out
+  }
+
+  private static func group(_ id: String, _ copies: [Row]) -> Row {
+    let ordered = copies.sorted { a, b in
+      let (x, y) = ((a.extensionProfile ?? .shared) == .shared, (b.extensionProfile ?? .shared) == .shared)
+      if x != y { return x }
+      return (a.profileName ?? "", a.pids.first ?? 0) < (b.profileName ?? "", b.pids.first ?? 0)
+    }
+    func total(_ value: (Row) -> Double?) -> Double? {
+      let values = ordered.compactMap(value)
+      return values.isEmpty ? nil : values.reduce(0, +)
+    }
+    var row = Row(id: "extension:\(id)", kind: .extensionProcess, title: ordered[0].title, extensionID: id, pids: ordered.flatMap(\.pids),
+                  memoryBytes: ordered.reduce(0) { $0 + $1.memoryBytes }, cpu: total(\.cpu))
+    row.energy = total(\.energy)
+    row.copies = ordered
+    return row
+  }
 
   // MARK: Making the list
 
@@ -333,6 +381,11 @@ public final class TaskManager {
   public var asksWorkspaceProfiles = true
   /// The least time between two asks for the extensions' processes.
   var extensionsInterval: TimeInterval = 5
+  /// The workspace profiles' asks, while they run. Each waits in the engine behind any extension job its profile has
+  /// running (a workspace's sync can take minutes), so a list waits for them `workspaceNamingWait` at most: what they
+  /// name later shows in the next list. No round starts while one runs; the shared profile's page is still asked.
+  private var namingWorkspaces: Task<Void, Never>?
+  var workspaceNamingWait: Duration = .seconds(2)
   /// How long after End process an extension Chromium stopped is loaded again: looked at twice, for one Chromium marks
   /// stopped late or a first ask that failed.
   var restartDelays: [Duration] = [.milliseconds(1_500), .seconds(5)]
@@ -378,8 +431,11 @@ public final class TaskManager {
                            isPrivate: isOffLimits(tab), canUnload: library.tab(withID: id) != nil)
     }
     let extensions = await extensionNames(for: census)
-    let list = TaskList.make(census: census, root: root, cpu: cpu.rates(census, at: at), energy: energy.rates(census, at: at), pages: pages,
+    var list = TaskList.make(census: census, root: root, cpu: cpu.rates(census, at: at), energy: energy.rates(census, at: at), pages: pages,
                              extensions: extensions)
+    for i in list.rows.indices {
+      if let profile = list.rows[i].extensionProfile { list.rows[i].profileName = profileName(profile) }
+    }
     last = list
     return list
   }
@@ -393,8 +449,9 @@ public final class TaskManager {
   /// The extensions' processes by name: Chromium's extensions page is asked (its views' and workers' process ids) only
   /// when an extension process shows up it hasn't been asked about, at most every `extensionsInterval`. The shared
   /// profile's page first; then, while some are still unnamed, each workspace profile's with pages open (a workspace with
-  /// its own sign-ins runs its own copy of every extension, which only its own page lists), until all are named. Each page
-  /// is the engine's hidden one, opened for the ask and closed a while after.
+  /// its own sign-ins runs its own copy of every extension, which only its own page lists), until all are named, waited
+  /// for a short while (`namingWorkspaces`). Each page is the engine's hidden one, opened for the ask and closed a while
+  /// after.
   private func extensionNames(for census: ProcessCensus) async -> [TaskList.Extension] {
     let live = Set(census.processes.compactMap { $0.isExtension ? $0.clientID : nil })
     names = names.filter { live.contains($0.key) }
@@ -402,15 +459,27 @@ public final class TaskManager {
     let new = live.subtracting(names.keys).filter { (unnamed[$0] ?? 0) < Self.namingAsks }
     if !new.isEmpty, extensionsAskedAt.map({ now().timeIntervalSince($0) >= extensionsInterval }) ?? true, let controller = extensions() {
       extensionsAskedAt = now()
-      for profile in [ProfileKind.shared] + (asksWorkspaceProfiles ? workspaceProfilesWithPages() : []) {
-        guard new.contains(where: { names[$0] == nil }) else { break }
-        guard let json = try? await controller.evaluateInManagementPage(Self.extensionProcessesScript, profile: profile) else { continue }
-        for e in Self.parseExtensionProcesses(json) {
-          for id in e.clientIDs where live.contains(id) && names[id] == nil { names[id] = (e.id, e.name, profile) }
-        }
+      if let json = try? await controller.evaluateInManagementPage(Self.extensionProcessesScript, profile: .shared) {
+        learn(json, in: .shared, live: live)
       }
-      // An ask that failed counts too, so a page that can't answer isn't opened again every few seconds.
-      for id in new where names[id] == nil { unnamed[id, default: 0] += 1 }
+      let profiles = asksWorkspaceProfiles ? workspaceProfilesWithPages() : []
+      if namingWorkspaces != nil {
+        // A workspace round still waiting: no second one, and no ask counted until it ends.
+      } else if new.contains(where: { names[$0] == nil }), !profiles.isEmpty {
+        let round = Task { @MainActor [weak self] in
+          for profile in profiles {
+            guard let self, new.contains(where: { self.names[$0] == nil }) else { break }
+            guard let json = try? await controller.evaluateInManagementPage(Self.extensionProcessesScript, profile: profile) else { continue }
+            self.learn(json, in: profile, live: live)
+          }
+          self?.counted(new)
+          self?.namingWorkspaces = nil
+        }
+        namingWorkspaces = round
+        await Self.wait(for: round, atMost: workspaceNamingWait)
+      } else {
+        counted(new)
+      }
     }
     var byCopy: [String: TaskList.Extension] = [:]
     for (clientID, e) in names {
@@ -418,6 +487,48 @@ public final class TaskManager {
       byCopy[key, default: TaskList.Extension(id: e.id, name: e.name, clientIDs: [], profile: e.profile)].clientIDs.insert(clientID)
     }
     return byCopy.sorted { $0.key < $1.key }.map(\.value)
+  }
+
+  private func learn(_ json: String, in profile: ProfileKind, live: Set<Int>) {
+    for e in Self.parseExtensionProcesses(json) {
+      for id in e.clientIDs where live.contains(id) && names[id] == nil { names[id] = (e.id, e.name, profile) }
+    }
+  }
+
+  /// A round's end: an ask that failed counts too, so a page that can't answer isn't opened again every few seconds.
+  private func counted(_ asked: Set<Int>) {
+    for id in asked where names[id] == nil { unnamed[id, default: 0] += 1 }
+  }
+
+  /// Back when `task` ends or `limit` has passed, whichever is first. (Not a task group: it waits for every child, and
+  /// one awaiting `task.value` isn't ended by a cancel, so it would wait for the task itself.)
+  private static func wait(for task: Task<Void, Never>, atMost limit: Duration) async {
+    await FirstOf().wait(task, limit)
+  }
+
+  @MainActor private final class FirstOf {
+    private var back: CheckedContinuation<Void, Never>?
+
+    func wait(_ task: Task<Void, Never>, _ limit: Duration) async {
+      await withCheckedContinuation { back in
+        self.back = back
+        Task { @MainActor in await task.value; self.fire() }
+        Task { @MainActor in try? await Task.sleep(for: limit); self.fire() }
+      }
+    }
+
+    private func fire() {
+      back?.resume()
+      back = nil
+    }
+  }
+
+  /// The workspace profiles' asks, once they've answered (tests).
+  func workspaceNamingSettled() async { await namingWorkspaces?.value }
+
+  /// A profile's name as the app calls it: Personal for the shared one.
+  private func profileName(_ profile: ProfileKind) -> String {
+    library.profiles.first { $0.engineProfile == profile }?.name ?? (profile == .shared ? BrowserProfile.personalName : "Profile")
   }
 
   /// The workspace profiles (`.isolated`) a loaded page runs in, a private page's as its parent's (its extensions are
