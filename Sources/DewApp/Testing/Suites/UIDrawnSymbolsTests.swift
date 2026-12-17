@@ -95,7 +95,9 @@ extension UISuites {
 
       @MainActor func own() -> [TopBarButton] {
         var out: [TopBarButton] = []
+        // Shown ones only: the sidebar panel's header keeps a hidden copy of them for when the sidebar floats on the right.
         func walk(_ v: NSView) {
+          guard !v.isHidden else { return }
           if let b = v as? TopBarButton, b.accessibilityIdentifier().hasPrefix("topbar.own.") { out.append(b) }
           v.subviews.forEach(walk)
         }
