@@ -134,6 +134,8 @@ extension UISuites {
 
       let side = try await r.lift(s2.id, dx: -12)
       await side.move(to: r.at(try r.frame("strip.sideLabel")), duration: 0.24)
+      // Leaving the pickup closes its slot and the row widens again, moving the label: aim at where it is now.
+      for _ in 0..<3 { await side.move(to: r.at(try r.frame("strip.sideLabel")), duration: 0.08) }
       await side.release()
       try await ctx.waitUntil("the Classic Side header puts the page first", timeout: 3) { ws.secondaryTabs.first === s2 }
 
