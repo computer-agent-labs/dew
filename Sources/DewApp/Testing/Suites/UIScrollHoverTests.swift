@@ -300,21 +300,24 @@ final class ScrollHoverProbe {
     rebuild(offset: 0)
   }
 
-  /// 40 rows, keyed from `offset`, made again in place.
+  /// 40 rows, keyed from `offset`, made again in place. They span what the list shows across (`contentSize`): with scroll
+  /// bars that always show (a mouse, or System Settings' "Always"), the scroller takes its width from the frame's, and a
+  /// row as wide as the frame is never whole in view.
   func rebuild(offset: Int) {
     for row in rows { row.removeFromSuperview() }
     rows = (0..<40).map { Row(key: offset + $0) }
+    let shown = scroll.contentSize
     for (k, row) in rows.enumerated() {
       row.frame = sideways
-        ? NSRect(x: CGFloat(k) * Self.width, y: 0, width: Self.width, height: scroll.frame.height)
-        : NSRect(x: 0, y: CGFloat(k) * Self.height, width: scroll.frame.width, height: Self.height)
+        ? NSRect(x: CGFloat(k) * Self.width, y: 0, width: Self.width, height: shown.height)
+        : NSRect(x: 0, y: CGFloat(k) * Self.height, width: shown.width, height: Self.height)
       row.lit = row.key == hover?.current
       row.crossed = { [weak self] in self?.hover.sync() }
       document.addSubview(row)
     }
     document.frame = sideways
-      ? NSRect(x: 0, y: 0, width: CGFloat(rows.count) * Self.width, height: scroll.frame.height)
-      : NSRect(x: 0, y: 0, width: scroll.frame.width, height: CGFloat(rows.count) * Self.height)
+      ? NSRect(x: 0, y: 0, width: CGFloat(rows.count) * Self.width, height: shown.height)
+      : NSRect(x: 0, y: 0, width: shown.width, height: CGFloat(rows.count) * Self.height)
     hover?.syncSoon()
   }
 
@@ -367,17 +370,19 @@ final class ScrollHoverPageProbe {
     scroll.hasVerticalScroller = true
     let document = ScrollHoverProbe.Flipped()
     let h = ScrollHoverProbe.height
+    // As wide as what the list shows: a scroll bar that always shows takes its width (`ScrollHoverProbe.rebuild`).
+    let width = scroll.contentSize.width
     // Ten groups of four rows, each group a view of its own with a header line above its rows.
     for g in 0..<10 {
-      let group = ScrollHoverProbe.Flipped(frame: NSRect(x: 0, y: CGFloat(g) * (4 * h + 20), width: frame.width, height: 4 * h + 20))
+      let group = ScrollHoverProbe.Flipped(frame: NSRect(x: 0, y: CGFloat(g) * (4 * h + 20), width: width, height: 4 * h + 20))
       for k in 0..<4 {
-        let row = Row(frame: NSRect(x: 0, y: 20 + CGFloat(k) * h, width: frame.width, height: h))
+        let row = Row(frame: NSRect(x: 0, y: 20 + CGFloat(k) * h, width: width, height: h))
         group.addSubview(row)
         rows.append(row)
       }
       document.addSubview(group)
     }
-    document.frame = NSRect(x: 0, y: 0, width: frame.width, height: 10 * (4 * h + 20))
+    document.frame = NSRect(x: 0, y: 0, width: width, height: 10 * (4 * h + 20))
     scroll.documentView = document
   }
 
