@@ -191,6 +191,8 @@ public final class PasswordsController {
   @ObservationIgnored private var recentUsernames: [UUID: (host: String, username: String, date: Date)] = [:]
   @ObservationIgnored private var hideTasks: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored private var cachedCredentials: [SavedCredential]?
+  /// Saved logins grouped by `SiteMatching.registrableSite(of:)`, built lazily from `cachedCredentials`.
+  @ObservationIgnored private var cachedCredentialsBySite: [String: [SavedCredential]]?
   /// The logins with a one-time code (`SavedCredential.id`), cached like the list.
   @ObservationIgnored private var cachedCodeLogins: Set<String>?
   /// When the store last refused to list logins (`allCredentials`).
@@ -270,6 +272,7 @@ public final class PasswordsController {
     do {
       let all = try store.credentials()
       cachedCredentials = all
+      cachedCredentialsBySite = nil
       failedReadAt = nil
       return all
     } catch {
@@ -278,8 +281,24 @@ public final class PasswordsController {
     }
   }
 
+  private func credentialsBySite() -> [String: [SavedCredential]] {
+    let all = allCredentials()
+    // Keep the index uncached while `cachedCredentials` is nil (refused-read backoff) so recovery rebuilds it.
+    guard cachedCredentials != nil else { return [:] }
+    if let cachedCredentialsBySite { return cachedCredentialsBySite }
+    var index: [String: [SavedCredential]] = [:]
+    for credential in all {
+      index[SiteMatching.registrableSite(of: credential.host), default: []].append(credential)
+    }
+    cachedCredentialsBySite = index
+    return index
+  }
+
   public func credentials(forPageHost host: String, typedUsername: String = "") -> [SavedCredential] {
-    SiteMatching.credentials(allCredentials(), forPageHost: host, typedUsername: typedUsername)
+    guard let normalized = SiteMatching.normalizedHost(host) else { return [] }
+    let pageSite = SiteMatching.registrableSite(of: normalized)
+    guard let matching = credentialsBySite()[pageSite], !matching.isEmpty else { return [] }
+    return SiteMatching.sortCredentials(matching, forNormalizedHost: normalized, typedUsername: typedUsername)
   }
 
   /// The logins that have a one-time code (`SavedCredential.id`s): none when the store won't say.
@@ -296,6 +315,7 @@ public final class PasswordsController {
   /// Call after any change to the store made elsewhere (manager, import).
   public func storeDidChange() {
     cachedCredentials = nil
+    cachedCredentialsBySite = nil
     cachedCodeLogins = nil
     failedReadAt = nil
     revision += 1
@@ -1206,7 +1226,8 @@ public final class PasswordsController {
   /// is touched (a username edited in the prompt is a new login; the one the page submitted under may be saved too).
   /// `overPlainHTTP`: sent from a plain-http page or card (the mark is the latest save's). Call `storeDidChange()` after.
   public func savePrompted(host: String, username: String, password: String, overPlainHTTP: Bool = false) throws {
-    let label = allCredentials().first { $0.host == host && $0.username == username }?.label ?? ""
+    let site = SiteMatching.registrableSite(of: host)
+    let label = credentialsBySite()[site]?.first { $0.host == host && $0.username == username }?.label ?? ""
     try store.upsert(host: host, username: username, password: password, label: label, overPlainHTTP: overPlainHTTP)
   }
 

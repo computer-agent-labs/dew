@@ -92,11 +92,26 @@ public final class PublicSuffixList: Sendable {
   /// Lowercased ASCII (IDNA) form of a host: non-ASCII labels become "xn--…" (Punycode, RFC 3492). Nil if a label
   /// cannot be encoded.
   public static func asciiHost(_ host: String) -> String? {
+    var isPureASCII = true
+    var hasUppercaseASCII = false
+    for byte in host.utf8 {
+      if byte >= 0x80 {
+        isPureASCII = false
+        break
+      }
+      if byte >= 0x41 && byte <= 0x5A {
+        hasUppercaseASCII = true
+      }
+    }
+    if isPureASCII {
+      guard hasUppercaseASCII else { return host }
+      return String(decoding: host.utf8.map { ($0 >= 0x41 && $0 <= 0x5A) ? ($0 + 32) : $0 }, as: UTF8.self)
+    }
     let lowered = host.precomposedStringWithCanonicalMapping.lowercased()
-    guard !lowered.unicodeScalars.allSatisfy(\.isASCII) else { return lowered }
+    guard !lowered.utf8.allSatisfy({ $0 < 0x80 }) else { return lowered }
     var labels: [String] = []
     for label in lowered.split(separator: ".", omittingEmptySubsequences: false) {
-      if label.unicodeScalars.allSatisfy(\.isASCII) {
+      if label.utf8.allSatisfy({ $0 < 0x80 }) {
         labels.append(String(label))
       } else {
         guard let encoded = Punycode.encode(String(label)) else { return nil }

@@ -50,7 +50,8 @@ public enum SiteMatching {
   }
 
   static func samePasswordSite(_ lhs: String, _ rhs: String) -> Bool {
-    registrableSite(of: lhs) == registrableSite(of: rhs)
+    if lhs == rhs { return true }
+    return registrableSite(of: lhs) == registrableSite(of: rhs)
   }
 
   /// Use the full public suffix list, keeping the exact host when the registry or hosting suffix is unknown.
@@ -65,15 +66,18 @@ public enum SiteMatching {
   /// with what the user typed first (old behavior), then alphabetical.
   public static func credentials(_ all: [SavedCredential], forPageHost pageHost: String, typedUsername: String = "") -> [SavedCredential] {
     guard let host = normalizedHost(pageHost) else { return [] }
-    let typed = typedUsername.lowercased()
     let pageSite = registrableSite(of: host)
-    return all
-      .filter { registrableSite(of: $0.host) == pageSite }
-      .sorted { lhs, rhs in
-        func key(_ c: SavedCredential) -> (Int, Int, String, String) {
-          (c.host == host ? 0 : 1, !typed.isEmpty && c.username.lowercased().hasPrefix(typed) ? 0 : 1, c.username.lowercased(), c.host)
-        }
-        return key(lhs) < key(rhs)
+    return sortCredentials(all.filter { registrableSite(of: $0.host) == pageSite }, forNormalizedHost: host, typedUsername: typedUsername)
+  }
+
+  static func sortCredentials(_ matching: [SavedCredential], forNormalizedHost host: String, typedUsername: String = "") -> [SavedCredential] {
+    guard matching.count > 1 else { return matching }
+    let typed = typedUsername.lowercased()
+    return matching.sorted { lhs, rhs in
+      func key(_ c: SavedCredential) -> (Int, Int, String, String) {
+        (c.host == host ? 0 : 1, !typed.isEmpty && c.username.lowercased().hasPrefix(typed) ? 0 : 1, c.username.lowercased(), c.host)
       }
+      return key(lhs) < key(rhs)
+    }
   }
 }

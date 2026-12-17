@@ -167,6 +167,22 @@ final class SiteMatchingTests: XCTestCase {
     XCTAssertFalse(SiteMatching.samePasswordSite("alpha.example.invalid", "beta.example.invalid"), "unknown suffix")
     XCTAssertTrue(SiteMatching.samePasswordSite("alpha.example.invalid", "alpha.example.invalid."), "exact host")
   }
+
+  func testASCIIHostHandlesPureASCIIAndDecomposedUnicodeIdentically() {
+    XCTAssertEqual(PublicSuffixList.asciiHost(""), "")
+    XCTAssertEqual(PublicSuffixList.asciiHost("login.github.com"), "login.github.com")
+    XCTAssertEqual(PublicSuffixList.asciiHost("Login.GitHub.COM"), "login.github.com")
+    XCTAssertEqual(PublicSuffixList.asciiHost("XN--BCHER-KVA.DE"), "xn--bcher-kva.de")
+    XCTAssertEqual(PublicSuffixList.asciiHost("A-Z_09.Example.Co.Uk"), "a-z_09.example.co.uk")
+    XCTAssertEqual(PublicSuffixList.asciiHost("bücher.de"), "xn--bcher-kva.de")
+    XCTAssertEqual(PublicSuffixList.asciiHost("BÜCHER.DE"), "xn--bcher-kva.de")
+    XCTAssertEqual(PublicSuffixList.asciiHost("bu\u{0308}cher.de"), "xn--bcher-kva.de", "decomposed NFD normalizes to NFC")
+    XCTAssertEqual(PublicSuffixList.asciiHost("BU\u{0308}CHER.DE"), "xn--bcher-kva.de")
+    XCTAssertEqual(PublicSuffixList.asciiHost("cafe\u{0301}.example.com"), PublicSuffixList.asciiHost("café.example.com"))
+    XCTAssertEqual(PublicSuffixList.asciiHost("www.例え.jp"), "www.xn--r8jz45g.jp")
+    XCTAssertEqual(PublicSuffixList.asciiHost("пример.рф"), "xn--e1afmkfd.xn--p1ai")
+    XCTAssertEqual(PublicSuffixList.asciiHost("\u{212A}.com"), "k.com", "non-ASCII that NFC-normalizes to ASCII")
+  }
 }
 
 final class PasswordStoreEditTests: XCTestCase {

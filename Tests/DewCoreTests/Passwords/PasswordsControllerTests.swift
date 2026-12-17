@@ -873,8 +873,11 @@ final class PasswordsControllerTests: XCTestCase {
     store.failing = false
     clock += controller.retryAfterFailedRead - 1
     XCTAssertEqual(controller.allCredentials(), [])
+    XCTAssertEqual(controller.credentials(forPageHost: "github.com"), [])
     XCTAssertEqual(store.reads, 1)
     clock += 1
+    XCTAssertEqual(controller.credentials(forPageHost: "github.com").map(\.username), ["octo"],
+                   "indexed lookup recovers once the retry delay passes")
     XCTAssertEqual(controller.allCredentials().map(\.username), ["octo"], "asked again once the retry delay passed")
     XCTAssertEqual(store.reads, 2)
 
@@ -1403,6 +1406,89 @@ final class PasswordsControllerTests: XCTestCase {
     } catch let err as PasswordsController.FillError {
       XCTAssertEqual(err, .noLoginField)
     }
+  }
+
+  func testIndexedCredentialLookupMatchesSiteMatchingAndInvalidatesOnStoreChanges() throws {
+    let seed: [(SavedCredential, String)] = [
+      (SavedCredential(host: "github.com", username: "zed"), "p1"),
+      (SavedCredential(host: "github.com", username: "octo", label: "work"), "p2"),
+      (SavedCredential(host: "github.com", username: "Alice"), "p3"),
+      (SavedCredential(host: "github.com", username: "alice"), "p4"),
+      (SavedCredential(host: "gist.github.com", username: "amy"), "p5"),
+      (SavedCredential(host: "login.github.com", username: "bob"), "p6"),
+      (SavedCredential(host: "example.co.uk", username: "root"), "p7"),
+      (SavedCredential(host: "login.example.co.uk", username: "sub"), "p8"),
+      (SavedCredential(host: "alice.wordpress.com", username: "alice"), "p9"),
+      (SavedCredential(host: "bob.wordpress.com", username: "bob"), "p10"),
+      (SavedCredential(host: "alpha.example.invalid", username: "a"), "p11"),
+      (SavedCredential(host: "beta.example.invalid", username: "b"), "p12"),
+      (SavedCredential(host: "localhost", username: "local"), "p13"),
+      (SavedCredential(host: "app.localhost", username: "applocal"), "p14"),
+      (SavedCredential(host: "127.0.0.1", username: "loop"), "p15"),
+      (SavedCredential(host: "192.168.1.10", username: "lan"), "p16"),
+      (SavedCredential(host: "[::1]", username: "v6bracket"), "p17"),
+      (SavedCredential(host: "::1", username: "v6raw"), "p18"),
+      (SavedCredential(host: "[2001:db8::1]", username: "v6doc"), "p19"),
+      (SavedCredential(host: "bücher.de", username: "idn"), "p20"),
+      (SavedCredential(host: "shop.bücher.de", username: "shop"), "p21"),
+      (SavedCredential(host: "xn--bcher-kva.de", username: "puny"), "p22"),
+      (SavedCredential(host: "MixedCase.Example.ORG", username: "mixed"), "p23"),
+    ]
+    let store = InMemoryPasswordStore(seed)
+    let controller = PasswordsController(store: store)
+    let all = controller.allCredentials()
+
+    let queries: [(String, String)] = [
+      ("github.com", ""),
+      ("github.com", "Ze"),
+      ("github.com", "al"),
+      ("gist.github.com", ""),
+      ("GITHUB.COM.", "oc"),
+      ("https://login.github.com:8443/signin", ""),
+      ("example.co.uk", ""),
+      ("login.example.co.uk", ""),
+      ("alice.wordpress.com", ""),
+      ("charlie.wordpress.com", ""),
+      ("alpha.example.invalid", ""),
+      ("localhost", ""),
+      ("localhost:3000", ""),
+      ("app.localhost", ""),
+      ("127.0.0.1", ""),
+      ("127.0.0.1:8080", ""),
+      ("192.168.1.10", ""),
+      ("[::1]", ""),
+      ("::1", ""),
+      ("[2001:db8::1]", ""),
+      ("bücher.de", ""),
+      ("bu\u{0308}cher.de", ""),
+      ("xn--bcher-kva.de", ""),
+      ("shop.bücher.de", "sh"),
+      ("mixedcase.example.org", ""),
+      ("unmatched.example.net", ""),
+      ("", ""),
+      ("not a host", "x"),
+    ]
+    for (host, typed) in queries {
+      XCTAssertEqual(
+        controller.credentials(forPageHost: host, typedUsername: typed),
+        SiteMatching.credentials(all, forPageHost: host, typedUsername: typed),
+        "mismatch for host=\(host) typed=\(typed)"
+      )
+    }
+
+    // Save, update, and delete invalidate the site index on `storeDidChange()`.
+    try store.save(host: "api.github.com", username: "ci", password: "pw", label: "")
+    controller.storeDidChange()
+    XCTAssertTrue(controller.credentials(forPageHost: "github.com").contains(SavedCredential(host: "api.github.com", username: "ci")))
+
+    try controller.savePrompted(host: "github.com", username: "octo", password: "updated")
+    controller.storeDidChange()
+    XCTAssertEqual(controller.credentials(forPageHost: "github.com").first { $0.username == "octo" }?.label, "work",
+                   "savePrompted preserves the existing label via the site index")
+
+    try store.delete(host: "api.github.com", username: "ci")
+    controller.storeDidChange()
+    XCTAssertFalse(controller.credentials(forPageHost: "github.com").contains(SavedCredential(host: "api.github.com", username: "ci")))
   }
 }
 
