@@ -1014,7 +1014,7 @@ final class StripPills: NSView {
 
   /// Room either side of a section's flag, past the row's spacing: it stands apart from the pills it names.
   static let flagMargin: CGFloat = 6
-  static let cellSpacing: CGFloat = 4
+  static let cellSpacing = SidebarStripRow.pillSpacing
 
   /// A section's flag in the row, as the column's section labels ("Main", "Side": `SectionLabel`): the word at 12 pt
   /// semibold, then 5 pt on the section's split-screen half (left for Main, right for Side) at 12 pt semibold, both in

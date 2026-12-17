@@ -276,6 +276,9 @@ public struct StripPlacement {
 /// (`TabDropResolver`), so they land, pin and undo as a drop in the list.
 @MainActor
 public struct SidebarStripRow {
+  /// The room between two pills in the strip. Past the row's last pill it still means "after it", as between two pills:
+  /// further on is blank, and a release there changes nothing.
+  public static let pillSpacing: CGFloat = 4
   /// A gap: where a page dropped there goes.
   public struct Gap {
     /// The page next to it and on which side; nil for an empty row (nothing to place by).
@@ -649,7 +652,7 @@ public struct SidebarStripRow {
       return .gap(first.0.gapBefore)
     }
     if x > last.1.upperBound {
-      guard viewport == nil || x - last.1.upperBound < DragEdgeScroll.rowsEndSlack else { return nil }
+      guard viewport == nil || x - last.1.upperBound < Self.pillSpacing else { return nil }
       // Past the Pinned section's last pill with nothing of Main's left in view: Main's first place, not the Pinned
       // section's end, for what isn't pinned (it pinned the only Main page lifted and let go a little to the right).
       let draggedPinned: Bool

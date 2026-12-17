@@ -402,6 +402,9 @@ final class SidebarStripRowTests: XCTestCase {
     XCTAssertNil(outside)
     let rounded = row.target(x: 98.5, frames: frames, slot: nil, current: nil, dragged: .page(c), viewport: 0...150)
     XCTAssertEqual(rounded, .gap(entry(row, "b").gapAfter))
+    // The spacing after the last pill is still "after it", as between two pills; past it, blank.
+    let inSpacing = row.target(x: 101, frames: frames, slot: nil, current: nil, dragged: .page(c), viewport: 0...150)
+    XCTAssertEqual(inSpacing, .gap(entry(row, "b").gapAfter))
     let pastEnd = row.target(x: 103, frames: frames, slot: nil, current: nil, dragged: .page(c), viewport: 0...150)
     XCTAssertNil(pastEnd)
     let dead = row.target(x: 132, frames: frames, slot: nil, current: nil, dragged: .page(c), viewport: 0...150)
