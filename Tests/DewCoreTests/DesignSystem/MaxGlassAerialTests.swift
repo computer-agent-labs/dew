@@ -428,6 +428,27 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertFalse(memo.hidden(display: display, space: space, storeOnly: goldenGate, storePlacement: nil).2)
   }
 
+  /// A solid color set as a picture file (System Events, a script: an image choice naming a Solid Colors file in its
+  /// configuration, its file list empty) reads as the same swatch from the settings file alone as with the file the
+  /// system names. So the file isn't taken to be behind, and a Space not seen yet shows that color, not live glass.
+  func testASolidColorSetAsAPictureFileReadsTheSameEitherWay() {
+    let gray = "\(MaxGlassDesktop.solidColors)/Space Gray.png"
+    let picture = entry("com.apple.wallpaper.choice.image",
+                        config: ["type": "imageFile", "url": ["relative": URL(fileURLWithPath: gray).absoluteString]])
+    let store: [String: Any] = ["AllSpacesAndDisplays": picture, "SystemDefault": picture]
+    let m = mac(existing: [gray])
+    let named = MaxGlassDesktop.resolve(store: store, display: display, space: space,
+                                        workspaceURL: URL(fileURLWithPath: gray), mac: m)
+    let storeOnly = MaxGlassDesktop.resolve(store: store, display: display, space: space, workspaceURL: nil, mac: m)
+    XCTAssertEqual(named, .swatch(URL(fileURLWithPath: gray)))
+    XCTAssertEqual(storeOnly, named, "the settings file alone reads the same desktop the system names")
+    var memo = MaxGlassDesktop.SpaceMemo()
+    memo.showing(display: display, space: space, source: named, storeOnly: storeOnly, placement: .fill)
+    let other = "015891A8-EC9D-4A5D-9C2F-000000000002"
+    XCTAssertEqual(memo.hidden(display: display, space: other, storeOnly: storeOnly, storePlacement: .fill).0,
+                   .swatch(URL(fileURLWithPath: gray)), "a Space not seen yet reads Space Gray")
+  }
+
   /// A hidden Space's entry changed under the same picture (Fit → Fill for the same file, or another entry now naming the
   /// same desktop): what was seen there isn't kept, so the picture is laid out again by the file's placement, or is
   /// live while that's unknown; never the old layout. A re-dated entry alone changes nothing.

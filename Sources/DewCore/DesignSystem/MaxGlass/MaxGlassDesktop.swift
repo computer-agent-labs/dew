@@ -589,7 +589,9 @@ public enum MaxGlassDesktop {
         return defaultAerial(mac) ?? .unreadable("picture not downloaded \(url.lastPathComponent)")
       }
       let count = mac.imageCount(url)
-      if count == 1 { return .file(url) }
+      // A solid color set as a picture file: its swatch, as when the system names that file (resolve), so the two
+      // readings agree and the settings file isn't taken to be behind.
+      if count == 1 { return url.standardizedFileURL.path.hasPrefix(solidColors + "/") ? .swatch(url) : .file(url) }
       // A dynamic or light/dark picture holds several images that macOS picks between: the one it shows now.
       return dynamicImage(url, count: count, mode: appearanceMode(optionsSet), mac: mac)
     case "com.apple.wallpaper.choice.aerials":
