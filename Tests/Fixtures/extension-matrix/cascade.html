@@ -1,0 +1,28 @@
+<!doctype html>
+<html data-fixture="extension-matrix.cascade">
+<head><meta charset="utf-8"><title>A cascade page</title>
+<style>
+  #a { color: rgb(1, 1, 1); }
+  #b { color: rgb(1, 1, 1) !important; }
+  #c { color: rgb(1, 1, 1); }
+  #d { color: rgb(1, 1, 1) !important; }
+</style>
+<script>
+  // What the page itself can see of styles added to it: style and link elements added, and its style sheets.
+  window.__styleAdds = 0;
+  new MutationObserver((records) => {
+    for (const r of records) for (const n of r.addedNodes) if (n.nodeName === 'STYLE' || n.nodeName === 'LINK') window.__styleAdds += 1;
+  }).observe(document, { childList: true, subtree: true });
+</script>
+</head>
+<body>
+<h1>A cascade page</h1>
+<p id="a">a: the page's rule and an extension's of the same weight</p>
+<p id="b">b: both !important</p>
+<p id="c">c: the extension's alone !important</p>
+<p id="d">d: the page's alone !important</p>
+<p id="e">e: the extension's alone</p>
+<iframe id="frame" src="cascade-frame.html" width="400" height="200"></iframe>
+<script>window.__ready = true;</script>
+</body>
+</html>

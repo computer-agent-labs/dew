@@ -93,6 +93,9 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// separate profile opened with the page installs it a moment later), and no channel opens while the placeholder
     /// loads (patch 0077).
     var documentStarted = Date()
+    /// The placeholders loaded for it so far, one for each new document of its page, counted as patch 0077 counts them: a
+    /// channel an extension opened carries the count it was opened at (`connect`).
+    var placeholderLoads = 0
     /// Calls that came before it could take them (its browser not made yet), in order: run once it's ready, answered
     /// with an error if it never is.
     var waiting: [(run: @MainActor () -> Void, fail: @MainActor () -> Void)] = []
@@ -103,6 +106,9 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// is taken only once the placeholder for it has started: WebKit doesn't order `didCommit` against a page's script
     /// messages, and until then the stand-in is still the old document.
     var documentGeneration = 0
+    /// CSS extensions inserted in its top document, as WebKit user stylesheets (`UserSheets`): taken off by removeCSS,
+    /// and all of them when the document goes.
+    var insertedSheets: [InsertedSheet] = []
     var tops: [String: (token: String, generation: Int)] = [:]
     /// The new document's address can't be stood in for (not http or https): its calls are refused.
     var unserved = false
@@ -118,6 +124,15 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     var placeholderWaiters: [@MainActor () -> Void] = []
     /// Its handle's delegate (`StandInDelegate`), kept here (a handle's delegate is weak).
     var delegate: StandInDelegate?
+    /// Its renderer ended and it hasn't loaded its placeholder again yet (`rendererEnded`); `down` once it ended too often
+    /// to come back (`StandInRevival`), until its page's next document.
+    var crashed = false
+    var down = false
+    var revival = StandInRevival()
+    /// How many times its renderer ended.
+    var rendererEnds = 0
+    /// Its placeholder is loading again after its renderer ended: one of the revivals under way (`revivalsAtOnce`).
+    var reviving = false
     /// Its page's size changes (`followSize`).
     var sizeObserver: NSObjectProtocol?
     init(page: WebKitBrowserHandle, handle: any BrowserHandle, profile: ProfileKind) {
@@ -147,7 +162,10 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   /// `windows.update({focused})` ask for it in front): asked of its WebKit page instead.
   @MainActor final class StandInDelegate: BrowserHandleDelegate {
     weak var page: WebKitBrowserHandle?
+    /// The stand-in's renderer ended (`WebKitExtensionBridge.rendererEnded`).
+    var rendererEnded: (@MainActor (String) -> Void)?
     init(page: WebKitBrowserHandle) { self.page = page }
+    func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) { rendererEnded?(reason) }
     func browserDidRequestClose(_ browser: any BrowserHandle) {
       guard let page else { return }
       page.delegate?.browserDidRequestClose(page)
@@ -213,6 +231,10 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
                                                       initialSize: size.width >= 50 && size.height >= 50 ? size : .zero))
     let standIn = StandIn(page: page, handle: handle, profile: profile)
     standIn.delegate = StandInDelegate(page: page)
+    standIn.delegate?.rendererEnded = { [weak self, weak standIn] reason in
+      guard let self, let standIn else { return }
+      self.rendererEnded(standIn, reason: reason)
+    }
     handle.delegate = standIn.delegate
     followSize(of: page, in: standIn)
     standIns[ObjectIdentifier(page)] = standIn
@@ -419,6 +441,7 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     let title = page.webView.title ?? ""
     if newDocument {
       trace(standIn, "new document")
+      dropInsertedSheets(standIn, from: page)
       standIn.frames.removeAll()
       standIn.frameIDs.removeAll()
       standIn.reportedFrames.removeAll()
@@ -438,10 +461,17 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   private func placeholder(_ standIn: StandIn, _ url: URL, _ title: String) {
     // Only once Chromium has marked it: a document it committed before the mark would run extensions' content scripts.
     guard standIn.gate.request((url, title)) != nil else { return }
+    // Loading it brings a stand-in whose renderer ended back (a new renderer): no revival left to do.
+    if standIn.crashed || standIn.down {
+      standIn.crashed = false
+      standIn.down = false
+      revivals.removeAll { $0 === standIn }
+    }
     let served = (url.scheme == "http" || url.scheme == "https")
       && DewExtensionBridge.loadPlaceholder(inBrowser: standIn.browserID, url: url, title: title)
     standIn.unserved = !served
     standIn.placeholderLoading = served
+    if served { standIn.placeholderLoads += 1 }
     trace(standIn, served ? "placeholder loading" : "placeholder not served")
     if served {
       // Chromium always says when it's done; should it not, what waits goes on after the retry window.
@@ -530,9 +560,87 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
           let standIn = standIns.values.first(where: { $0.browserID == browser }) else { return }
     trace(standIn, "placeholder in (committed \((event["committed"] as? Bool).map(String.init) ?? "-"))")
     standIn.placeholderLoading = false
+    revivalEnded(standIn)
     let waiters = standIn.placeholderWaiters
     standIn.placeholderWaiters = []
     for waiter in waiters { waiter() }
+  }
+
+  // MARK: Renderer endings
+
+  /// Stand-ins whose renderer ended, waiting their turn to load their placeholder again (`reviveNext`): the page in
+  /// front first, then as they ended.
+  private var revivals: [StandIn] = []
+  /// How many revivals load at once: a renderer that ended took every stand-in in it (with patch 0101, a profile's), and
+  /// 30 placeholders at once would be a burst.
+  static let revivalsAtOnce = 4
+  /// The message a page's call waiting for an answer gets when its stand-in's renderer ended (Chrome's, for a channel
+  /// closed before its answer).
+  static let closedBeforeAnswer = "The message port closed before a response was received."
+
+  /// `standIn`'s renderer ended: its channels close (Chromium's ended with it), and it loads its placeholder again in
+  /// the same browser (a new renderer), so extensions see its tab reloaded under the same id, not one closed and another
+  /// opened. Unless its renderer ended too often lately (`StandInRevival`): then it stays down until its page's next
+  /// document.
+  private func rendererEnded(_ standIn: StandIn, reason: String) {
+    guard standIns.values.contains(where: { $0 === standIn }), let page = standIn.page else { return }
+    trace(standIn, "renderer ended (\(reason))")
+    standIn.rendererEnds += 1
+    for (key, route) in routes where route.standIn === standIn {
+      DewExtensionBridge.closePort(key, error: nil)
+      disconnect(["port": key, "error": route.reply == nil ? "" : Self.closedBeforeAnswer])
+    }
+    // Chromium forgot the frames it was told of: told again once it's back.
+    standIn.reportedFrames.removeAll()
+    standIn.placeholderLoading = false
+    if standIn.reviving {
+      standIn.reviving = false
+      revivingCount -= 1
+    }
+    guard standIn.ready, !standIn.unserved, page.webView.url != nil else { return }
+    standIn.crashed = true
+    guard standIn.revival.rendererEnded(at: Date()) else {
+      standIn.down = true
+      revivals.removeAll { $0 === standIn }
+      trace(standIn, "left down: its renderer ended \(standIn.revival.ends.count) times in \(Int(standIn.revival.window)) s")
+      WebKitExtensionHost.log.error("A stand-in's renderer ended \(standIn.revival.ends.count, privacy: .public) times in a minute: left down until its page's next document")
+      // What waited for it goes on (and fails as Chromium answers), rather than waiting for a placeholder that won't come.
+      let waiters = standIn.placeholderWaiters
+      standIn.placeholderWaiters = []
+      for waiter in waiters { waiter() }
+      reviveNext()
+      return
+    }
+    if PageActivation.last === page { revivals.insert(standIn, at: 0) } else { revivals.append(standIn) }
+    reviveNext()
+  }
+
+  private var revivingCount = 0
+
+  /// The next stand-ins waiting to come back load their placeholder, `revivalsAtOnce` at a time.
+  private func reviveNext() {
+    while revivingCount < Self.revivalsAtOnce, !revivals.isEmpty {
+      let standIn = revivals.removeFirst()
+      guard standIn.crashed, !standIn.down, standIns.values.contains(where: { $0 === standIn }), let page = standIn.page,
+            let url = page.webView.url else { continue }
+      // Its frames as extensions knew them, told again after its top document's commit (patch 0077 holds them till then).
+      let told = standIn.frames.values.filter { $0.frameID > 0 && !$0.committedFor.isEmpty }.map { ($0, $0.committedFor) }
+      for (frame, _) in told { frame.committedFor = [] }
+      placeholder(standIn, url, page.webView.title ?? "")
+      guard standIn.placeholderLoading else { continue }
+      standIn.reviving = true
+      revivingCount += 1
+      trace(standIn, "reviving")
+      for (frame, extensions) in told { for id in extensions.sorted() { reportFrame(standIn, id, frame, "committed") } }
+    }
+  }
+
+  /// `standIn`'s revival is over (its placeholder in, or its page closed): the next one's turn.
+  private func revivalEnded(_ standIn: StandIn) {
+    guard standIn.reviving else { return }
+    standIn.reviving = false
+    revivingCount -= 1
+    reviveNext()
   }
 
   /// `page` is now the one in front: its stand-in, once ready, is Chrome's last-active browser (extensions' current window
@@ -546,6 +654,9 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     handlers[ObjectIdentifier(page)] = nil
     frameListeners[ObjectIdentifier(page)] = nil
     guard let standIn = standIns.removeValue(forKey: ObjectIdentifier(page)) else { return }
+    dropInsertedSheets(standIn, from: page)
+    revivals.removeAll { $0 === standIn }
+    revivalEnded(standIn)
     if let observer = standIn.sizeObserver { NotificationCenter.default.removeObserver(observer) }
     let waiting = standIn.waiting + standIn.heldForDocument
     standIn.waiting = []
@@ -622,6 +733,11 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   func standIn(for page: WebKitBrowserHandle) -> (any BrowserHandle)? { standIns[ObjectIdentifier(page)]?.handle }
   /// Whether `page`'s stand-in is ready (its placeholder loaded; what it's read through).
   func isStandInReady(for page: WebKitBrowserHandle) -> Bool { standIns[ObjectIdentifier(page)]?.ready == true }
+  /// How many times `page`'s stand-in's renderer ended, and whether it's waiting to come back (`rendererEnded`).
+  func standInRendererEnds(for page: WebKitBrowserHandle) -> (ended: Int, down: Bool) {
+    guard let standIn = standIns[ObjectIdentifier(page)] else { return (0, false) }
+    return (standIn.rendererEnds, standIn.crashed || standIn.down || standIn.placeholderLoading)
+  }
 
   /// The Chromium tab extension `id` acts on for `tab`: a WebKit page's stand-in when the bridge serves `id` there (the
   /// toolbar's state and badge for the page, its click, its popup's current tab); nil for any other page.
@@ -733,7 +849,7 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     let tops = standIn.tops.map { "\($0.key.prefix(6)):\($0.value.token.prefix(6))@\($0.value.generation)" }
     return "generation \(standIn.documentGeneration), tops \(tops), held \(standIn.heldForDocument.count), waiting "
       + "\(standIn.waiting.count), placeholder loading \(standIn.placeholderLoading) (\(standIn.placeholderWaiters.count) wait), "
-      + "unserved \(standIn.unserved), at \(standIn.handle.state.url?.absoluteString ?? "-"), tab calls \(tabCallCounts), channels \(routeLog)"
+      + "unserved \(standIn.unserved), renderer ended \(standIn.rendererEnds) (crashed \(standIn.crashed), down \(standIn.down)), at \(standIn.handle.state.url?.absoluteString ?? "-"), tab calls \(tabCallCounts), channels \(routeLog)"
   }
 
   /// The WebKit page `handle` stands in for (`chrome.action.openPopup()` names the stand-in).
@@ -817,8 +933,10 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     let event: [String: Any] = ["kind": "reply", "call": call, "value": value ?? NSNull(), "error": error ?? NSNull()]
     let previous = dispatchChain
     let encoded = Self.encode(event)
-    dispatchChain = Task { @MainActor [weak webView] in
+    dispatchesPending += 1
+    dispatchChain = Task { @MainActor [weak self, weak webView] in
       await previous?.value
+      defer { self?.dispatchesPending -= 1 }
       guard let json = await encoded.value, let webView else { return }
       _ = try? await webView.callAsyncJavaScript(Self.frameDispatch, arguments: ["json": json, "token": token, "origin": "chrome-extension://\(extensionID)"],
                                                 in: info, contentWorld: .page)
@@ -827,7 +945,13 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
 
   /// A page's call: from an extension's content script (`ownFrame` false, its world's handler) or from its own frame.
   private func receive(_ body: [String: Any], info: WKFrameInfo, webView: WKWebView?, extensionID: String, ownFrame: Bool,
-                       _ replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+                       _ answer: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+    // Its answer reaches the page after what's already on its way there, as in Chrome's renderers: a storage change
+    // comes before the answer to the set that made it.
+    let replyHandler: @MainActor @Sendable (Any?, String?) -> Void = { [weak self] value, error in
+      guard let self else { return answer(value, error) }
+      self.afterDispatches { answer(value, error) }
+    }
     guard let op = body["op"] as? String, let token = body["frame"] as? String,
           let standIn = standIns.values.first(where: { $0.page?.webView === webView }) else {
       return replyHandler(nil, "This page isn't connected to its extensions.")
@@ -905,7 +1029,13 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     // The stand-in's placeholder for the page's new document still loading: the call waits for it, behind the frame
     // reports held for it, as Chromium's own frames' first messages come after their commits. Sent now, it would reach
     // the extension before it was told of its frame, and Chromium would close its channel at the placeholder's commit.
-    if standIn.placeholderLoading {
+    // Its renderer ended and it's waiting its turn to come back: this page goes first, and the call waits for it.
+    if standIn.crashed, !standIn.down, !standIn.reviving {
+      revivals.removeAll { $0 === standIn }
+      revivals.insert(standIn, at: 0)
+      reviveNext()
+    }
+    if standIn.placeholderLoading || (standIn.crashed && !standIn.down) {
       frameCallOrder["held for the placeholder, \(frame.frameID > 0 ? "subframe" : "top")", default: 0] += 1
       standIn.placeholderWaiters.append { [weak self, weak standIn] in
         guard let self, let standIn, self.standIns.values.contains(where: { $0 === standIn }) else {
@@ -1176,6 +1306,12 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   // MARK: From Chromium
 
   private func event(_ event: [String: Any]) {
+    // E2E: a held channel's later events (its message, its close) wait with it, in order.
+    if let held = heldConnects, TestLaunch.isE2E(), let key = event["port"] as? String,
+       event["event"] as? String == "connect" || held.contains(where: { $0["port"] as? String == key }) {
+      heldConnects?.append(event)
+      return
+    }
     switch event["event"] as? String {
     case "message": message(event)
     case "disconnect": disconnect(event)
@@ -1250,6 +1386,15 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       if let key = event["port"] as? String { DewExtensionBridge.closePort(key, error: "Could not establish connection. Receiving end does not exist.") }
       return
     }
+    // Opened while the page still had an earlier document (before its latest placeholder): that document is gone, and
+    // the channel with it, as in Chrome. Never the page's new document, whose frames may be here by now (events come on
+    // a sequence of their own, so one can reach Dew after the page moved on).
+    let loads = (event["placeholderLoads"] as? NSNumber)?.intValue ?? -1
+    if loads != standIn.placeholderLoads {
+      noteRoute("connect \(key.prefix(8)) for an earlier document (\(loads) of \(standIn.placeholderLoads))")
+      DewExtensionBridge.closePort(key, error: "Could not establish connection. Receiving end does not exist.")
+      return
+    }
     let frameID = (event["frameId"] as? NSNumber)?.intValue ?? -1
     let documentID = event["documentId"] as? String ?? ""
     // Its content scripts' frames only: tabs.sendMessage and tabs.connect reach content scripts, never the extension's own
@@ -1258,9 +1403,14 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     // A document id names a WebKit subframe by its token; any other is the stand-in's own document, which Chromium
     // checked: the page's top frame (`sender.documentId` of a message from it).
     let named = frames.filter { $0.token.caseInsensitiveCompare(documentID) == .orderedSame }
-    let targets = documentID.isEmpty ? frames.filter { frameID < 0 || $0.frameID == frameID }
+    // Every frame: the top, and the subframes whose document Chromium had when it opened (a subframe that has moved on
+    // to another document since, or came after, isn't the one it was sent to).
+    let listed = Set(((event["frameDocuments"] as? [String]) ?? []).map { $0.lowercased() })
+    let targets = documentID.isEmpty
+      ? frames.filter { frameID < 0 ? ($0.frameID == 0 || listed.contains($0.token.lowercased())) : $0.frameID == frameID }
       : !named.isEmpty ? named : frames.filter { $0.frameID == 0 && (frameID < 0 || frameID == 0) }
     let channelType = event["channelType"] as? String ?? "sendMessage"
+    noteRoute("connect \(key.prefix(8)) frame \(frameID): \(targets.count) of \(frames.count) frames\(frameID < 0 ? ", \(listed.count) listed" : "")")
     guard !targets.isEmpty else {
       DewExtensionBridge.closePort(key, error: "Could not establish connection. Receiving end does not exist.")
       return
@@ -1343,6 +1493,8 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     let sources = event["sources"] as? [String] ?? []
     let files = event["files"] as? [String] ?? []
     let mainWorld = event["mainWorld"] as? Bool == true
+    let userOrigin = event["userOrigin"] as? Bool == true
+    let generation = standIn.documentGeneration
     let allFrames = event["allFrames"] as? Bool == true
     let frameIDs = Set((event["frameIds"] as? [NSNumber] ?? []).map(\.intValue))
     let documentIDs = Set((event["documentIds"] as? [String] ?? []).map { $0.uppercased() })
@@ -1405,9 +1557,28 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
         }
         do {
           switch kind {
+          case "insertCSS" where target.id == 0 && Self.userSheetsInTopFrame, "removeCSS" where target.id == 0 && Self.userSheetsInTopFrame:
+            // The top frame's CSS is a user stylesheet of WebKit's on this page alone: the page doesn't see it, and it
+            // cascades at the level the extension asked for, as in Chrome. Then a round trip into the frame, ordered after
+            // it, checks it's still the document that was checked (else it comes off) and has it in before the answer.
+            guard standIn.documentGeneration == generation else {
+              result["error"] = Self.refusedError
+              break
+            }
+            let changed = kind == "insertCSS"
+              ? insertSheets(standIn, page, extensionID, cssSources, user: userOrigin)
+              : removeSheets(standIn, page, extensionID, cssSources, user: userOrigin)
+            let answer = try await page.webView.callAsyncJavaScript(guardScript + "return true;", arguments: guardArguments, in: nil,
+                                                                    contentWorld: Self.world(extensionID))
+            if answer as? String == Self.refused || standIn.documentGeneration != generation {
+              if kind == "insertCSS" { removeSheets(standIn, page, changed) }
+              result["error"] = Self.refusedError
+            }
           case "insertCSS", "removeCSS":
+            if kind == "insertCSS" { Self.e2eStyleElementInserts += 1 }
             let answer = try await page.webView.callAsyncJavaScript(guardScript + Self.styleScript,
-                                                                    arguments: ["sheets": cssSources, "add": kind == "insertCSS"].merging(guardArguments) { a, _ in a },
+                                                                    arguments: ["sheets": cssSources, "add": kind == "insertCSS", "user": userOrigin]
+                                                                      .merging(guardArguments) { a, _ in a },
                                                                     in: target.info, contentWorld: Self.world(extensionID))
             if answer as? String == Self.refused { result["error"] = Self.refusedError }
           default:
@@ -1448,11 +1619,122 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     }
   }
 
+  // MARK: Inserted CSS
+
+  /// An extension's CSS in a page's top document, as a WebKit user stylesheet: what removeCSS matches it by (the
+  /// extension, the text and the level, as Chrome does).
+  struct InsertedSheet {
+    let extensionID: String
+    let css: String
+    let user: Bool
+    let sheet: NSObject
+  }
+
+  /// Whether the top frame's insertCSS goes in as WebKit user stylesheets (`UserSheets`): when this WebKit has them, and
+  /// not in an E2E step that asks for style elements.
+  static var userSheetsInTopFrame: Bool { UserSheets.available && !(testStyleElementsOnly && TestLaunch.isE2E()) }
+  /// For an E2E step that sets it: insertCSS always as style elements (the path a WebKit without user stylesheets takes).
+  static var testStyleElementsOnly = false
+  /// How many insertCSS went in as style elements (a subframe's, or every one without user stylesheets), for E2E steps.
+  static var e2eStyleElementInserts = 0
+
+  /// Extension `extensionID`'s `sources` in the top document of `standIn`'s page, at user or author level: the sheets
+  /// added.
+  @discardableResult
+  private func insertSheets(_ standIn: StandIn, _ page: WebKitBrowserHandle, _ extensionID: String, _ sources: [String],
+                            user: Bool) -> [InsertedSheet] {
+    let controller = page.webView.configuration.userContentController
+    var added: [InsertedSheet] = []
+    for css in sources {
+      guard let sheet = UserSheets.make(css, for: page.webView, user: user, world: Self.sheetWorld(extensionID)) else { continue }
+      _ = controller.perform(UserSheets.add, with: sheet)
+      added.append(InsertedSheet(extensionID: extensionID, css: css, user: user, sheet: sheet))
+    }
+    standIn.insertedSheets += added
+    trace(standIn, "\(extensionID.prefix(6)) inserted \(added.count) user stylesheets (\(user ? "user" : "author"))")
+    return added
+  }
+
+  /// Extension `extensionID`'s sheets of the same text and level taken off (every one: Chrome keeps one per text).
+  @discardableResult
+  private func removeSheets(_ standIn: StandIn, _ page: WebKitBrowserHandle, _ extensionID: String, _ sources: [String],
+                            user: Bool) -> [InsertedSheet] {
+    let texts = Set(sources)
+    let matching = standIn.insertedSheets.filter { $0.extensionID == extensionID && $0.user == user && texts.contains($0.css) }
+    removeSheets(standIn, page, matching)
+    return matching
+  }
+
+  private func removeSheets(_ standIn: StandIn, _ page: WebKitBrowserHandle, _ sheets: [InsertedSheet]) {
+    guard !sheets.isEmpty else { return }
+    let controller = page.webView.configuration.userContentController
+    for item in sheets { _ = controller.perform(UserSheets.remove, with: item.sheet) }
+    standIn.insertedSheets.removeAll { item in sheets.contains { $0.sheet === item.sheet } }
+  }
+
+  /// The page's top document went (a new one, or the page closed): every sheet inserted there comes off its content
+  /// controller (WebKit stops applying them to a new document, but would keep them).
+  private func dropInsertedSheets(_ standIn: StandIn, from page: WebKitBrowserHandle) {
+    removeSheets(standIn, page, standIn.insertedSheets)
+  }
+
+  /// The world a sheet is grouped under: one of Dew's per extension, so nothing that takes off a world's sheets reaches
+  /// WebKit's own for the extension's manifest CSS.
+  static func sheetWorld(_ id: String) -> WKContentWorld { WKContentWorld.world(name: "DewInsertedCSS-\(id)") }
+
+  /// For E2E steps: how many inserted sheets `page`'s top document has.
+  func insertedSheetCount(for page: WebKitBrowserHandle) -> Int { standIns[ObjectIdentifier(page)]?.insertedSheets.count ?? 0 }
+
+  /// WebKit's user stylesheets (`_WKUserStyleSheet`, SPI, the same on macOS 15, 26 and 27): one scoped to a web view's
+  /// top frame, at user or author level, added to and taken off its content controller. Used only when the class, its
+  /// initializer with the expected shape and both controller calls are there.
+  enum UserSheets {
+    static let initializer = NSSelectorFromString(
+      "initWithSource:forWKWebView:forMainFrameOnly:includeMatchPatternStrings:excludeMatchPatternStrings:baseURL:level:contentWorld:")
+    static let add = NSSelectorFromString("_addUserStyleSheet:")
+    static let remove = NSSelectorFromString("_removeUserStyleSheet:")
+    /// The initializer's type encoding: the object arguments, a BOOL, and the level as an NSInteger.
+    static let encoding = "@76@0:8@16@24B32@36@44@52q60@68"
+    /// `_WKUserStyleLevel`.
+    static let userLevel = 0, authorLevel = 1
+
+    static let available: Bool = {
+      guard let cls = NSClassFromString("_WKUserStyleSheet"), let method = class_getInstanceMethod(cls, initializer),
+            let types = method_getTypeEncoding(method), String(cString: types) == encoding,
+            WKUserContentController.instancesRespond(to: add), WKUserContentController.instancesRespond(to: remove) else { return false }
+      return true
+    }()
+
+    private typealias Alloc = @convention(c) (AnyClass, Selector) -> UnsafeMutableRawPointer?
+    private typealias Initialize = @convention(c) (UnsafeMutableRawPointer, Selector, NSString, WKWebView, Bool, NSArray?, NSArray?, NSURL?,
+                                                   Int, WKContentWorld) -> UnsafeMutableRawPointer?
+
+    /// A sheet of `css` for `view`'s top frame only. `alloc` and `init` hand back owned objects: taken as such.
+    @MainActor static func make(_ css: String, for view: WKWebView, user: Bool, world: WKContentWorld) -> NSObject? {
+      guard available, let cls = NSClassFromString("_WKUserStyleSheet"), let allocMethod = class_getClassMethod(cls, NSSelectorFromString("alloc")),
+            let initMethod = class_getInstanceMethod(cls, initializer) else { return nil }
+      let alloc = unsafeBitCast(method_getImplementation(allocMethod), to: Alloc.self)
+      let initialize = unsafeBitCast(method_getImplementation(initMethod), to: Initialize.self)
+      guard let blank = alloc(cls, NSSelectorFromString("alloc")),
+            let made = initialize(blank, initializer, css as NSString, view, true, nil, nil, nil, user ? userLevel : authorLevel, world) else { return nil }
+      return Unmanaged<NSObject>.fromOpaque(made).takeRetainedValue()
+    }
+  }
+
   /// insertCSS / removeCSS in a frame: style elements of the extension's, added or removed by their text.
   /// For an E2E step that sets it: frames are kept when their document says it's gone ("removed" doesn't arrive, as after
   /// a crash in the old document or a `document.open()`), so what injection then finds is checked only in the script
   /// itself. Ignored outside E2E.
   static var testKeepRemovedFrames = false
+  /// For an E2E step: channels the extension opens, and what follows on them, are held here (non-nil) until
+  /// `releaseHeldConnects`, as a busy events sequence holds them, so the page can move on to another document meanwhile.
+  /// Ignored outside E2E.
+  var heldConnects: [[String: Any]]?
+  func releaseHeldConnects() {
+    let held = heldConnects ?? []
+    heldConnects = nil
+    for held in held { event(held) }
+  }
   static var keepsRemovedFrames: Bool { testKeepRemovedFrames && TestLaunch.isE2E() }
 
   /// What a guarded injection answers when its frame no longer holds the document that was checked (nothing else ran).
@@ -1471,17 +1753,25 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
 
     """
 
+  /// The style elements cascade as Chrome's inserted CSS does: ahead of the page's own style (the page wins a tie, and
+  /// its !important wins), and at user level in the first cascade layer (any page rule wins, unless only ours is
+  /// !important, or both are and ours wins), in the order inserted.
   static let styleScript = """
     const marker = 'data-dew-extension-style';
+    const level = user ? 'user' : 'author';
+    const text = (sheet) => (user ? '@layer dew-extension-user { ' + sheet + ' }' : sheet);
+    const parent = document.head || document.documentElement;
     for (const sheet of sheets) {
       if (add) {
         const style = document.createElement('style');
-        style.setAttribute(marker, '');
-        style.textContent = sheet;
-        (document.head || document.documentElement).appendChild(style);
+        style.setAttribute(marker, level);
+        style.textContent = text(sheet);
+        let before = parent.firstChild;
+        while (before && before.nodeName === 'STYLE' && before.hasAttribute(marker)) before = before.nextSibling;
+        parent.insertBefore(style, before);
       } else {
-        for (const style of document.querySelectorAll('style[' + marker + ']')) {
-          if (style.textContent === sheet) { style.remove(); break; }
+        for (const style of document.querySelectorAll('style[' + marker + '="' + level + '"]')) {
+          if (style.textContent === text(sheet)) { style.remove(); break; }
         }
       }
     }
@@ -1515,15 +1805,30 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
 
   /// The last of `dispatch`'s sends: each waits for the one before, so events reach pages in the order they came.
   private var dispatchChain: Task<Void, Never>?
+  /// Steps on `dispatchChain` not yet done.
+  private var dispatchesPending = 0
 
   /// `event` to each of `tokens`' frames, encoded once, after what was sent before it.
   private func dispatch(_ standIn: StandIn, _ extensionID: String, _ tokens: [String], _ event: [String: Any]) {
     let previous = dispatchChain
     let encoded = Self.encode(event)
+    dispatchesPending += 1
     dispatchChain = Task { @MainActor [weak self] in
       await previous?.value
+      defer { self?.dispatchesPending -= 1 }
       guard let json = await encoded.value else { return }
       for token in tokens { _ = await self?.dispatchAwaiting(standIn, extensionID, token, json: json) }
+    }
+  }
+
+  /// `body` once what's on its way to pages (`dispatch`) has been handed over; at once when nothing is.
+  private func afterDispatches(_ body: @escaping @MainActor () -> Void) {
+    guard dispatchesPending > 0, let previous = dispatchChain else { return body() }
+    dispatchesPending += 1
+    dispatchChain = Task { @MainActor [weak self] in
+      await previous.value
+      self?.dispatchesPending -= 1
+      body()
     }
   }
 

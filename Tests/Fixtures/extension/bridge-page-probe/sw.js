@@ -102,6 +102,18 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     chrome.storage.local.set({ k: filters }).then(() => reply({ ok: true }), (e) => reply({ error: String(e) }));
     return true;
   }
+  // A message to the sender's tab (`pushLater`: { v, frameId }), answered at once: its own result goes to storage
+  // (`pushResult`), for a document the tab has by then to read.
+  if (m && m.pushLater) {
+    const { v, frameId } = m.pushLater;
+    chrome.storage.local.remove('pushResult').then(() => {
+      reply({ ok: true });
+      return chrome.tabs.sendMessage(tab.id, { fromBg: v, toFrame: v }, frameId === undefined ? {} : { frameId });
+    }).then((answer) => chrome.storage.local.set({ pushResult: { answer: answer === undefined ? null : answer } }),
+      (error) => chrome.storage.local.set({ pushResult: { error: String(error && error.message || error) } }));
+    return true;
+  }
+  if (m && m.pushResult) { chrome.storage.local.get('pushResult').then((r) => reply(r.pushResult || null)); return true; }
   if (m && m.push) {
     chrome.tabs.sendMessage(tab.id, { fromBg: m.push }, { frameId: sender.frameId }).then(
       (answer) => reply({ answer }), (error) => reply({ error: String(error && error.message || error) }));
@@ -163,6 +175,24 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m && m.css) {
     chrome.scripting.insertCSS({ target: { tabId: tab.id }, css: 'body { outline: 3px solid rgb(1, 2, 3) !important; }' }).then(
       () => reply({ ok: true }), (error) => reply({ error: String(error && error.message || error) }));
+    return true;
+  }
+  if (m && m.cssCall) {
+    // insertCSS or removeCSS on the sender's tab (its top frame, every frame, or its first subframe), then each frame's
+    // colors of the elements named, read as soon as the call's promise resolved.
+    const c = m.cssCall;
+    (async () => {
+      const target = { tabId: tab.id };
+      if (c.frames === 'all') target.allFrames = true;
+      if (c.frames === 'sub') {
+        const frames = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
+        target.frameIds = frames.filter((f) => f.frameId !== 0).map((f) => f.frameId).slice(0, 1);
+      }
+      await (c.remove ? chrome.scripting.removeCSS : chrome.scripting.insertCSS)({ target, css: c.css, origin: c.origin || 'AUTHOR' });
+      const read = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, args: [c.ids || []],
+        func: (ids) => ids.map((id) => { const el = document.getElementById(id); return el ? getComputedStyle(el).color : null; }) });
+      return { ok: true, frames: read.map((r) => ({ top: r.frameId === 0, colors: r.result })) };
+    })().then(reply, (error) => reply({ error: String(error && error.message || error) }));
     return true;
   }
   if (m && m.capture) {

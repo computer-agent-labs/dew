@@ -94,7 +94,7 @@ window.addEventListener('message', async (event) => {
       const port = chrome.runtime.connect({ name: 'echo' });
       port.onMessage.addListener((m) => { out('bppPort', m); port.disconnect(); });
       port.postMessage({ hi: d.v });
-    } else if (['activeTabs', 'navState', 'whoami', 'whoconnect', 'bgSet', 'push', 'pushAll', 'connectAll', 'exec', 'execAll', 'css', 'capture', 'tabs', 'lastFrame', 'badge', 'tabCall', 'navEvents', 'clearNav', 'frameCounts', 'bigSet', 'areaSet', 'burst', 'ticks', 'flood'].includes(d.bpp)) {
+    } else if (['pushLater', 'pushResult', 'activeTabs', 'navState', 'whoami', 'whoconnect', 'bgSet', 'push', 'pushAll', 'connectAll', 'exec', 'execAll', 'css', 'cssCall', 'capture', 'tabs', 'lastFrame', 'badge', 'tabCall', 'navEvents', 'clearNav', 'frameCounts', 'bigSet', 'areaSet', 'burst', 'ticks', 'flood'].includes(d.bpp)) {
       if (d.bpp === 'whoami' || d.bpp === 'whoconnect') listenWho();
       if (d.bpp === 'tabCall') document.documentElement.dataset.bppSent = String(Number(document.documentElement.dataset.bppSent || 0) + 1);
       out('bpp_' + d.bpp, await send({ [d.bpp]: d.v === undefined ? true : d.v }));
@@ -112,10 +112,18 @@ const listenWho = () => {
   chrome.runtime.onMessage.addListener((m, sender, reply) => { if (m && m.whoami) { reply('content script'); } return false; });
   chrome.runtime.onConnect.addListener((port) => { if (port.name === 'who') port.postMessage('content script'); });
 };
-// A frame's own message that failed (it tells its top document, which keeps it for the test).
+// A frame's own message that failed (it tells its top document, which keeps it for the test); and what a frame that
+// listens for tab messages (`listenFrame=1` in its address) got, kept by its top document in order.
+const frameGot = [];
 window.addEventListener('message', (event) => {
   if (window === window.top && event.data && event.data.bppFrameError) out('bppFrameError', event.data.bppFrameError);
+  if (window === window.top && event.data && event.data.bppFrameGot) { frameGot.push(event.data.bppFrameGot); out('bppFrameGot', frameGot); }
 });
+if (window !== window.top && new URLSearchParams(location.search).get('listenFrame') === '1') {
+  chrome.runtime.onMessage.addListener((m, sender, reply) => {
+    if (m && m.toFrame) { window.top.postMessage({ bppFrameGot: location.search + ' ' + m.toFrame }, '*'); reply(true); }
+  });
+}
 out('bppProbe', window === window.top ? 'top' : 'frame');
 // How many copies of this script run in the document, and how many tab calls they sent (a test's count).
 document.documentElement.dataset.bppCopies = String(Number(document.documentElement.dataset.bppCopies || 0) + 1);
