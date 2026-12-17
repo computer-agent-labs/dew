@@ -1648,6 +1648,14 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           ctx.expectEqual(app.chrome.focusMode, focusModeWas, "\(label): F didn't toggle Focus mode")
         }
 
+        // macOS offers an autocorrection for what's typed into a field (a bubble under it: jkdf → Jkdf), and on macOS 27
+        // a click while it's up goes to the bubble, which applies it, and never reaches the page: the field keeps the
+        // focus. With spell checking off the field gets no autocorrection, so the click on plain text below reaches the
+        // page; the page counts its mousedowns there, so the check can't pass on a click it never got.
+        _ = try await ctx.js(k, """
+          (() => { document.getElementById('text').spellcheck = false; window.__plainDowns = 0;
+            window.addEventListener('mousedown', e => { if (e.target.id === 'plain') window.__plainDowns++ }, true); return true })()
+          """)
         try await click("#text")
         let active = try? await ctx.js(k, "document.activeElement && document.activeElement.id")
         ctx.log("after the click: the page's focus \(active?.string ?? "nil"), key window \(w.isKeyWindow), first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
@@ -1662,13 +1670,13 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(typed, "the input took all four letters")
         stillHere("typed into the input")
 
-        // WebKit keeps a field's focus through a click on plain text (Chromium doesn't), and keys still type into it, so
-        // it stays reported: the page's own blur leaves it.
+        // A click on plain text takes the page's focus off the field (to the page's body), and the report follows it.
         try await click("#plain")
-        await ctx.sleep(0.3)
-        ctx.expect(k.state.isEditableFocused, "a click on plain text: WebKit keeps the field focused, and so does the report")
-        _ = try await ctx.js(k, "document.activeElement.blur(), true")
-        try await field("the field blurred", false)
+        let reached = await ctx.poll(timeout: 4) { ((try? await ctx.js(k, "window.__plainDowns"))?.double ?? 0) > 0 }
+        try ctx.require(reached, "a click on plain text: the page gets its mousedown")
+        try await field("a click on plain text: the field loses the page's focus", false)
+        let onField = (try? await ctx.js(k, "document.activeElement && document.activeElement.id === 'text'"))?.bool ?? true
+        ctx.expect(!onField, "a click on plain text: the page's focus left the field")
         try await click("#shadow-host")
         try await field("the shadow root's input", true)
         await E2EInput.type("dj", in: w)
