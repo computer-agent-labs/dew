@@ -264,15 +264,20 @@ extension UISuites {
       await ctx.sleep(0.6)
       let image = try ctx.unwrap(ctx.capture(w, "split-gradients"), "window capture")
       let scale = CGFloat(image.width) / w.frame.width, height = w.frame.height
+      // The focused card's corner marks (`SplitFocusCorners`: a 3 pt border reaching 24 pt from each corner) lie over
+      // its band's ends: the ends are read just inside them, at the same places on both cards.
+      let cornerMarkReach: CGFloat = 24
+      let inset = cornerMarkReach + 8
       for (label, browser) in [("main", mainBrowser), ("side", sideBrowser)] {
         let page = browser.view.convert(browser.view.bounds, to: nil)
-        for f in [0.04, 0.5, 0.96] {
-          let x = page.minX + (page.width - 4) * f
+        let places: [(String, CGFloat)] = [("left", page.minX + inset), ("middle", page.minX + (page.width - 4) / 2),
+                                           ("right", page.maxX - inset - 4)]
+        for (place, x) in places {
           let band = E2ERegion(image, NSRect(x: x, y: page.maxY + bandSampleY, width: 4, height: 2), windowHeight: height, scale: scale)
           let top = E2ERegion(image, NSRect(x: x, y: page.maxY - 12, width: 4, height: 8), windowHeight: height, scale: scale)
           guard let band, let top else { throw E2EFailure(description: "could not read the capture regions") }
-          ctx.log("\(label) @\(Int(f * 100))%: band \(band.mean), page top \(top.mean)")
-          ctx.expect(band.mean.close(to: top.mean, tolerance: 4), "\(label) card at \(Int(f * 100))%: the band is its page's top color",
+          ctx.log("\(label) @\(place): band \(band.mean), page top \(top.mean)")
+          ctx.expect(band.mean.close(to: top.mean, tolerance: 4), "\(label) card at its \(place): the band is its page's top color",
                      "band \(band.mean), page \(top.mean)")
         }
       }
