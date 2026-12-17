@@ -34,7 +34,9 @@ extension UISuites {
       // Settings beside where the card goes: its left quarter, the middle half of its height (the page list's rows).
       let beside = NSRect(x: settings.minX + 16, y: settings.midY - settings.height / 4, width: settings.width / 4 - 16,
                           height: settings.height / 2)
-      // The card's middle: a box around Settings' center (the card is centered on it).
+      // The card's middle: a box around Settings' center (the card is centered on it), its words included. How far the
+      // card has come is how far this box is, pixel by pixel, from the frame before the open: a light card over light
+      // Settings hardly moves the box's mean color, but its words and icon move its pixels.
       let middle = NSRect(x: settings.midX - 60, y: settings.midY - 20, width: 120, height: 40)
 
       let noop: @MainActor () -> Void = {}
@@ -121,10 +123,14 @@ extension UISuites {
                           ("close2", { env.modals.clickOut(keyboardShortcut: true) })] as [(String, () -> Void)] {
         let (frames, t0, held) = try await record(what, act)
         let kept = frames.filter { $0.contentScale == 1 }
-        let rows: [SheetSample] = kept.compactMap { f in
+        let shots: [(ms: Double, sharp: Double, middle: CGImage)] = kept.compactMap { f in
           guard let b = E2EScreenSampler.crop(f.image, part: beside, of: shotRect),
-                let m = E2EScreenSampler.mean(of: f.image, part: middle, of: shotRect, at: f.time) else { return nil }
-          return SheetSample(ms: (f.time - t0) * 1000, sharp: Self.sharpness(b), card: (m.r + m.g + m.b) / 3)
+                let m = E2EScreenSampler.crop(f.image, part: middle, of: shotRect) else { return nil }
+          return ((f.time - t0) * 1000, Self.sharpness(b), m)
+        }
+        let still = shots.last { $0.ms < 0 }?.middle
+        let rows: [SheetSample] = shots.map { r in
+          SheetSample(ms: r.ms, sharp: r.sharp, card: still.flatMap { Self.difference(r.middle, $0)?.mean } ?? 0)
         }
         let before = rows.last { $0.ms < 0 }
         let first = rows.first { r in
@@ -147,8 +153,11 @@ extension UISuites {
         // state): a card at full strength over a sharp Settings shows as card far ahead of blur. And how far
         // Settings' sharpness passed its end value (a step as the views came back after a close).
         if let before, let end = rows.last {
+          // The card's progress is held to 0...1: over a small change a level or two of overshoot on the way would
+          // otherwise read as the card far ahead of the blur.
           let progress = rows.filter { $0.ms >= 0 }.map { r -> (ms: Double, card: Double, blur: Double) in
-            let card = abs(end.card - before.card) < 0.5 ? 1 : (r.card - before.card) / (end.card - before.card)
+            let card = abs(end.card - before.card) < 0.5 ? 1
+              : min(max((r.card - before.card) / (end.card - before.card), 0), 1)
             let blur = abs(end.sharp - before.sharp) < 0.01 ? 1 : (r.sharp - before.sharp) / (end.sharp - before.sharp)
             return (r.ms, card, blur)
           }
@@ -164,7 +173,12 @@ extension UISuites {
           try ctx.require(range > 1, "\(what): Settings sharp at one end, blurred at the other", String(format: "%.3f", range))
           // Before: the card came in at full strength over sharp Settings (1.0). A close's card fades as the blur eases,
           // which comes back to sharp only at its end, so only an open's lead counts.
+          // Under 8 levels of change from end to end, a level or two of noise or overshoot is a quarter of it or more:
+          // too little to tell how far the card had come, so that fails rather than passing unjudged.
+          let cardRange = abs(end.card - before.card)
           if what.hasPrefix("open") {
+            try ctx.require(cardRange >= 8, "\(what): the card's sample changes enough to judge its lead",
+                            String(format: "%.1f levels", cardRange))
             try ctx.require(lead <= 0.3, "\(what): the card comes in with the blur", String(format: "ahead by %.2f", lead))
           }
           // Before: 13 % (a still's words, heavier than Settings' own, sharp for a frame before the views came back).
@@ -298,4 +312,5 @@ extension UISuites {
   }
 }
 
+/// `card`: how far the card's middle is from the frame before the open, in gray levels (`difference`'s mean).
 private struct SheetSample { let ms: Double; let sharp: Double; let card: Double }
