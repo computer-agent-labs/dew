@@ -13,6 +13,10 @@ import DewCore
 final class ArchivedWorkspaces: NSView {
   static let cardWidth: CGFloat = 300
   static let cardHeight: CGFloat = 500
+  static let cardSpacing: CGFloat = 20
+  static let stripInset: CGFloat = 45
+  static let cardOverscan = 1
+  static var cardStride: CGFloat { cardWidth + cardSpacing }
   static var buttonHeight: CGFloat { DewType.height(36) }
   static let archiveButtonWidth: CGFloat = 170
   static let width: CGFloat = 840
@@ -44,16 +48,34 @@ final class ArchivedWorkspaces: NSView {
   private let fadeMask = StillGradientLayer()
   private let empty = Label(labelWithString: "Looks like you have no archived workspaces!")
   private let emptyHint = Label(labelWithString: "Right-click > Archive")
-  private var cards: [NSView] = []
-  /// The card under the pointer, by its workspace: read again on each scroll sideways, on a card's enter or exit and
-  /// once the cards are made again (`ScrollHover`). A card lifts and crossfades as it gets or loses it
-  /// (`ArchivedWorkspaceCard.setHovered`).
-  private lazy var hover: ScrollHover<UUID> = ScrollHover(scroll, row: { [weak self] sample in
-    sample.row(in: self?.cards.compactMap { $0 as? ArchivedWorkspaceCard } ?? [])?.workspaceID
+  /// Only cards intersecting the visible strip (plus `cardOverscan` on each side) are mounted; off-screen cards are
+  /// released so opening or changing themes never builds or bakes every archived workspace.
+  private var mountedCards: [UUID: ArchivedWorkspaceCard] = [:]
+  private var placeholders: [ArchivedWorkspacePlaceholder] = []
+  private var placeholdersBlurred = false
+  private var visibleCardRange: Range<Int> = 0..<0
+  /// Visible cards' workspace IDs in left-to-right order, updated in `syncMountedCards` and pruned on reconcile so
+  /// visible cards always bake ahead of overscan cards.
+  private var visibleCardIDs: [UUID] = []
+  /// Mounted cards waiting to bake their rest picture (visible cards first, then overscan), drained one per run-loop
+  /// turn so entering cards never stall the main thread together.
+  private var bakeQueue: [UUID] = []
+  private var bakeQueued: Set<UUID> = []
+  nonisolated(unsafe) private var bakeWork: DispatchWorkItem?
+  private var hasLoaded = false
+  /// The card under the pointer, by its workspace: read again on each scroll sideways (after mounting any cards coming
+  /// into sight), on a card's enter or exit and once the list changes (`ScrollHover`). A card lifts and crossfades as it
+  /// gets or loses it (`ArchivedWorkspaceCard.setHovered`).
+  private lazy var hover: ScrollHover<UUID> = ScrollHover(scroll, scrolled: { [weak self] sync in
+    self?.syncMountedCards()
+    sync()
+  }, row: { [weak self] sample in
+    guard let self else { return nil }
+    return sample.row(in: self.mountedCards.values)?.workspaceID
   }, changed: { [weak self] old, new in
-    for case let card as ArchivedWorkspaceCard in self?.cards ?? [] where card.workspaceID == old || card.workspaceID == new {
-      card.setHovered(card.workspaceID == new)
-    }
+    guard let self else { return }
+    if let old, let card = self.mountedCards[old] { card.setHovered(false) }
+    if let new, let card = self.mountedCards[new] { card.setHovered(true) }
   })
   private var observation: StateObservation?
   /// The archived workspaces (newest first) and the theme as `observation` last read them: layout and the cards draw
@@ -110,17 +132,38 @@ final class ArchivedWorkspaces: NSView {
     layer?.addSublayer(outline)
     setAccessibilityIdentifier("modal.archivedWorkspaces")
     _ = hover
-    take(Read(env: env, app: app))
-    observation = StateObservation(value: { [weak self] in self.map { Read(env: $0.env, app: $0.app) } }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.take(Read(env: self.env, app: self.app))
-    })
+    observation = StateObservation(
+      value: { [weak self] in self.map { Read(env: $0.env, app: $0.app) } },
+      first: { [weak self] read in
+        guard let self, let read else { return }
+        self.take(read)
+      },
+      onChange: { [weak self] read, _ in
+        guard let self, let read else { return }
+        self.take(read)
+      })
+  }
+
+  deinit {
+    bakeWork?.cancel()
+  }
+
+  private static func sameCardColors(_ a: PaletteColors, _ b: PaletteColors) -> Bool {
+    a.background == b.background && a.onAccent == b.onAccent && a.accent == b.accent && a.accentAlt == b.accentAlt
   }
 
   private func take(_ read: Read) {
+    let archivedChanged = !hasLoaded || read.archived != archived
+    let colorsChanged = !hasLoaded || !Self.sameCardColors(read.colors, colors)
+    hasLoaded = true
+    guard archivedChanged || colorsChanged else { return }
     archived = read.archived
     colors = read.colors
-    rebuild()
+    if archivedChanged {
+      reconcileCards(colorsChanged: colorsChanged)
+    } else if colorsChanged {
+      applyColorsToMountedCards()
+    }
   }
 
   @available(*, unavailable)
@@ -128,22 +171,191 @@ final class ArchivedWorkspaces: NSView {
 
   override var isFlipped: Bool { true }
 
-  private func rebuild() {
-    for card in cards { card.removeFromSuperview() }
-    // The new cards are at rest: the hover is read again once they're laid out.
-    hover.forget()
-    cards = archived.map { summary in
-      let card = ArchivedWorkspaceCard(env: env, app: app, workspace: summary, colors: colors)
-      card.pointerCrossed = { [weak self] in self?.hover.sync() }
-      return card as NSView
+  private func applyColorsToMountedCards() {
+    for card in mountedCards.values { card.updateColors(colors) }
+    enqueueMountedBakes()
+    for placeholder in placeholders { placeholder.updateBackground(colors.background) }
+    needsLayout = true
+  }
+
+  private func reconcileCards(colorsChanged: Bool) {
+    let byID = Dictionary(archived.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    for (id, card) in Array(mountedCards) {
+      if let summary = byID[id], card.workspace == summary {
+        if colorsChanged { card.updateColors(colors) }
+      } else {
+        card.prepareForUnmount()
+        card.removeFromSuperview()
+        mountedCards[id] = nil
+        removeFromBakeQueue(id)
+      }
     }
+    visibleCardIDs.removeAll { mountedCards[$0] == nil }
+    if let hovered = hover.current, mountedCards[hovered] == nil { hover.forget() }
     // None archived: the placeholders blurred (2 pt), each its own picture drawn once (no filter on the strip).
+    let placeholderCount = max(0, 3 - archived.count)
     let blurred = archived.isEmpty
-    cards += (0..<max(0, 3 - cards.count)).map { _ in ArchivedWorkspacePlaceholder(background: colors.background, blurred: blurred) as NSView }
-    cards.forEach(strip.addSubview)
+    if placeholders.count != placeholderCount || placeholdersBlurred != blurred {
+      for placeholder in placeholders { placeholder.removeFromSuperview() }
+      placeholders = (0..<placeholderCount).map { _ in
+        ArchivedWorkspacePlaceholder(background: colors.background, blurred: blurred)
+      }
+      placeholdersBlurred = blurred
+      placeholders.forEach(strip.addSubview)
+    } else if colorsChanged {
+      for placeholder in placeholders { placeholder.updateBackground(colors.background) }
+    }
     deleteAll.isHidden = archived.isEmpty
     needsLayout = true
     hover.syncSoon()
+  }
+
+  private func cardFrame(at index: Int, height: CGFloat, stripHeight: CGFloat) -> CGRect {
+    CGRect(x: Self.stripInset + CGFloat(index) * Self.cardStride, y: (stripHeight - height) / 2,
+           width: Self.cardWidth, height: height)
+  }
+
+  /// Mounts only the cards intersecting the visible strip plus `cardOverscan` on each side, updates their frames,
+  /// releases cards scrolled further away, and schedules rest bakes (visible cards first, then overscan).
+  private func syncMountedCards() {
+    let viewportWidth = scroll.contentView.bounds.width > 0 ? scroll.contentView.bounds.width : stripHost.bounds.width
+    guard viewportWidth > 0 else { return }
+    let stripHeight = strip.bounds.height > 0 ? strip.bounds.height : stripHost.bounds.height
+    let scrollX = scroll.contentView.bounds.minX
+    let visible = scrollX...(scrollX + viewportWidth)
+    visibleCardRange = LazyStack.uniformNear(count: archived.count, leading: Self.stripInset, extent: Self.cardWidth,
+                                             spacing: Self.cardSpacing, visible: visible, margin: 0)
+    let mountedRange = LazyStack.uniformNear(count: archived.count, leading: Self.stripInset, extent: Self.cardWidth,
+                                             spacing: Self.cardSpacing, visible: visible,
+                                             margin: CGFloat(Self.cardOverscan) * Self.cardStride)
+    var keep = Set<UUID>()
+    keep.reserveCapacity(mountedRange.count)
+    for index in mountedRange { keep.insert(archived[index].id) }
+    for (id, card) in Array(mountedCards) where !keep.contains(id) {
+      if hover.current == id { hover.forget() }
+      card.prepareForUnmount()
+      card.removeFromSuperview()
+      mountedCards[id] = nil
+      removeFromBakeQueue(id)
+    }
+    var nextAttached: NSView? = placeholders.first { $0.superview === strip }
+    for index in mountedRange.reversed() {
+      let summary = archived[index]
+      let card: ArchivedWorkspaceCard
+      if let existing = mountedCards[summary.id] {
+        card = existing
+      } else {
+        let made = ArchivedWorkspaceCard(env: env, app: app, workspace: summary, colors: colors)
+        made.pointerCrossed = { [weak self] in self?.hover.sync() }
+        made.onNeedsRestBake = { [weak self] card in self?.enqueueRestBake(for: card) }
+        mountedCards[summary.id] = made
+        if let nextAttached {
+          strip.addSubview(made, positioned: .below, relativeTo: nextAttached)
+        } else {
+          strip.addSubview(made)
+        }
+        card = made
+      }
+      let frame = cardFrame(at: index, height: card.totalHeight, stripHeight: stripHeight)
+      if card.frame != frame { card.frame = frame }
+      nextAttached = card
+    }
+    visibleCardIDs = visibleCardRange.map { archived[$0].id }
+    enqueueMountedBakes(mountedRange: mountedRange)
+    for (offset, placeholder) in placeholders.enumerated() {
+      let frame = cardFrame(at: archived.count + offset, height: ArchivedWorkspacePlaceholder.totalHeight, stripHeight: stripHeight)
+      if placeholder.frame != frame { placeholder.frame = frame }
+    }
+  }
+
+  /// Enqueues visible cards left-to-right first, then overscan cards at lower priority so off-screen neighbors pre-bake
+  /// without delaying visible cards.
+  private func enqueueMountedBakes(mountedRange: Range<Int>? = nil) {
+    for id in visibleCardIDs {
+      if let card = mountedCards[id], card.needsRestBake { enqueueRestBake(for: card) }
+    }
+    if let mountedRange {
+      for index in mountedRange where !visibleCardRange.contains(index) {
+        if let card = mountedCards[archived[index].id], card.needsRestBake { enqueueRestBake(for: card) }
+      }
+    } else {
+      let visibleSet = Set(visibleCardIDs)
+      for (id, card) in mountedCards where !visibleSet.contains(id) {
+        if card.needsRestBake { enqueueRestBake(for: card) }
+      }
+    }
+  }
+
+  private func nextBakeCandidate() -> ArchivedWorkspaceCard? {
+    for id in visibleCardIDs where bakeQueued.contains(id) {
+      removeFromBakeQueue(id)
+      if let card = mountedCards[id], !card.isHovered, card.needsRestBake {
+        return card
+      }
+    }
+    while !bakeQueue.isEmpty {
+      let id = bakeQueue.removeFirst()
+      bakeQueued.remove(id)
+      if let card = mountedCards[id], !card.isHovered, card.needsRestBake {
+        return card
+      }
+    }
+    return nil
+  }
+
+  private func enqueueRestBake(for card: ArchivedWorkspaceCard) {
+    guard window != nil, !card.isHovered, card.needsRestBake else { return }
+    let id = card.workspaceID
+    guard bakeQueued.insert(id).inserted else { return }
+    bakeQueue.append(id)
+    scheduleNextBake()
+  }
+
+  private func removeFromBakeQueue(_ id: UUID) {
+    guard bakeQueued.remove(id) != nil else { return }
+    bakeQueue.removeAll { $0 == id }
+  }
+
+  private func cancelPendingBakes() {
+    bakeWork?.cancel()
+    bakeWork = nil
+    bakeQueue.removeAll()
+    bakeQueued.removeAll()
+  }
+
+  private func scheduleNextBake() {
+    guard bakeWork == nil, !bakeQueue.isEmpty, window != nil else { return }
+    let work = DispatchWorkItem { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.bakeWork = nil
+        guard self.window != nil else {
+          self.cancelPendingBakes()
+          return
+        }
+        if let card = self.nextBakeCandidate() {
+          card.bakeRestIfNeeded()
+        }
+        if !self.bakeQueue.isEmpty { self.scheduleNextBake() }
+      }
+    }
+    bakeWork = work
+    DispatchQueue.main.async(execute: work)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil {
+      needsLayout = true
+    } else {
+      cancelPendingBakes()
+      for card in mountedCards.values { card.cancelPendingWork() }
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
   }
 
   override var fittingSize: NSSize {
@@ -186,12 +398,15 @@ final class ArchivedWorkspaces: NSView {
     let stripFrame = CGRect(x: 0, y: y, width: bounds.width, height: 540)
     stripHost.frame = stripFrame
     scroll.frame = stripHost.bounds
-    let contentWidth = 45 * 2 + CGFloat(cards.count) * Self.cardWidth + CGFloat(max(0, cards.count - 1)) * 20
+    let slotCount = max(archived.count, 3)
+    let contentWidth = Self.stripInset * 2 + CGFloat(slotCount) * Self.cardWidth + CGFloat(max(0, slotCount - 1)) * Self.cardSpacing
     strip.frame = CGRect(x: 0, y: 0, width: max(contentWidth, stripFrame.width), height: stripFrame.height)
-    for (index, card) in cards.enumerated() {
-      let h = (card as? ArchivedWorkspaceCard)?.totalHeight ?? ArchivedWorkspacePlaceholder.totalHeight
-      card.frame = CGRect(x: 45 + CGFloat(index) * (Self.cardWidth + 20), y: (stripFrame.height - h) / 2, width: Self.cardWidth, height: h)
+    let maxScrollX = max(0, strip.frame.width - stripFrame.width)
+    if scroll.contentView.bounds.minX > maxScrollX {
+      scroll.contentView.scroll(to: CGPoint(x: maxScrollX, y: 0))
+      scroll.reflectScrolledClipView(scroll.contentView)
     }
+    syncMountedCards()
     // Faded at the sides: a mask on the glass.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -234,9 +449,23 @@ final class ArchivedWorkspaces: NSView {
 /// for the saturation and opacity in between), and the card's color takes the 2 %.
 @MainActor
 final class ArchivedWorkspaceCard: NSView {
+  private enum RowItem {
+    case section(title: String, icon: String?, isSide: Bool)
+    case page(TabSummary)
+  }
+
+  private struct RestKey: Equatable {
+    var appearance: NSAppearance.Name
+    var scale: CGFloat
+    var width: Int
+    var height: Int
+    var colorsGeneration: Int
+    var scrollY: Int
+  }
+
   private let env: CommandEnvironment
   private let app: AppState
-  private let workspace: WorkspaceSummary
+  let workspace: WorkspaceSummary
   private let when = Label(labelWithString: "")
   private let clock = StillLayer()
   /// Top-down, as its layout is: the card's color (2 % darker but while Revive is hovered), clipped r15.
@@ -245,8 +474,11 @@ final class ArchivedWorkspaceCard: NSView {
   private let content = Flipped()
   /// `content` as the card shows it at rest (saturation 0.2, brightness −0.02), drawn once per look, at 70 %.
   private let rest = StillLayer()
-  /// The rest picture's next drawing (after a layout, or once a hover's gone and its motions have settled).
-  private var restDue: DispatchWorkItem?
+  /// The rest picture's next drawing (after a hover's gone and its motions have settled, or after an unhovered scroll).
+  nonisolated(unsafe) private var restDue: DispatchWorkItem?
+  private var restKey: RestKey?
+  private var restDirty = true
+  private var colorsGeneration = 0
   private var reviveHovered = false
   /// The live card shows (from a hover until the rest picture is drawn again): its fade then takes the card's 2 %
   /// itself, as no picture darkens it.
@@ -257,7 +489,13 @@ final class ArchivedWorkspaceCard: NSView {
   private let icon = StillLayer()
   private let list = NSScrollView()
   private let rows = Flipped()
-  private var rowViews: [NSView] = []
+  private var rowItems: [RowItem] = []
+  private var rowRanges: [ClosedRange<CGFloat>] = []
+  private var rowLayoutHeights: (section: CGFloat, page: CGFloat) = (0, 0)
+  private var totalRowsHeight: CGFloat = 0
+  private var mountedRows: [Int: NSView] = [:]
+  private var lastListScrollY: CGFloat = 0
+  nonisolated(unsafe) private var listScrollObserver: NSObjectProtocol?
   private let fade = StillGradientLayer()
   private let border = StillShapeLayer()
   private let revive = ReviveButton()
@@ -267,10 +505,13 @@ final class ArchivedWorkspaceCard: NSView {
   /// The pointer came onto or off the card: the sheet reads the hover again from where it is (`ArchivedWorkspaces.hover`),
   /// which sets it here. With none the card sets its own.
   var pointerCrossed: (() -> Void)?
+  /// Asks the sheet to bake this card's rest picture on its paced queue (one card per turn, visible before overscan).
+  var onNeedsRestBake: ((ArchivedWorkspaceCard) -> Void)?
+  var isHovered: Bool { hovering }
   /// The archived workspace it shows: its key in the sheet's hover.
   var workspaceID: UUID { workspace.id }
   /// The theme as the sheet read it, and the command bar's image cache: layout draws these.
-  private let colors: PaletteColors
+  private var colors: PaletteColors
   private let cache: CommandImageCache?
 
   /// The "archived …" line above the card and its 5 pt.
@@ -325,6 +566,12 @@ final class ArchivedWorkspaceCard: NSView {
     list.autohidesScrollers = true
     list.scrollerStyle = .overlay
     list.documentView = rows
+    list.contentView.postsBoundsChangedNotifications = true
+    listScrollObserver = NotificationCenter.default.addObserver(
+      forName: NSView.boundsDidChangeNotification, object: list.contentView, queue: nil
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.listDidScroll() }
+    }
     content.addSubview(list)
     fade.actions = ["frame": NSNull(), "colors": NSNull()]
     content.layer?.addSublayer(fade)
@@ -351,7 +598,12 @@ final class ArchivedWorkspaceCard: NSView {
     border.lineWidth = 0.5
     border.actions = ["path": NSNull(), "strokeColor": NSNull(), "frame": NSNull()]
     layer?.addSublayer(border)
-    buildRows()
+    buildRowItems()
+  }
+
+  deinit {
+    restDue?.cancel()
+    if let listScrollObserver { NotificationCenter.default.removeObserver(listScrollObserver) }
   }
 
   @available(*, unavailable)
@@ -359,19 +611,118 @@ final class ArchivedWorkspaceCard: NSView {
 
   override var isFlipped: Bool { true }
 
-  private func buildRows() {
+  func updateColors(_ newColors: PaletteColors) {
+    colors = newColors
+    colorsGeneration += 1
+    revive.setColors(accent: colors.accent, ink: colors.background)
+    trash.colors = colors
+    for (index, view) in mountedRows {
+      if let label = view as? SectionLabel, case .section(_, _, let isSide) = rowItems[index] {
+        label.updateColor(isSide ? colors.accentAlt : colors.accent)
+      }
+    }
+    invalidateRestPicture()
+  }
+
+  func cancelPendingWork() {
+    restDue?.cancel()
+    restDue = nil
+    revive.cancelPendingWork()
+  }
+
+  func prepareForUnmount() {
+    cancelPendingWork()
+  }
+
+  private func buildRowItems() {
     let tabs = env.context.tabs(inWorkspace: workspace.id)
     let side = tabs.filter(\.isInSideView)
     let main = tabs.filter { !$0.isInSideView }
-    var views: [NSView] = []
-    if !side.isEmpty && !main.isEmpty { views.append(SectionLabel(title: "Main", icon: nil, color: colors.accent)) }
-    views += main.map { PageRow(tab: $0, cache: cache) }
+    var items: [RowItem] = []
+    items.reserveCapacity(tabs.count + 2)
+    if !side.isEmpty && !main.isEmpty { items.append(.section(title: "Main", icon: nil, isSide: false)) }
+    items += main.map(RowItem.page)
     if !side.isEmpty {
-      views.append(SectionLabel(title: "Side", icon: "rectangle.righthalf.inset.fill", color: colors.accentAlt))
-      views += side.map { PageRow(tab: $0, cache: cache) }
+      items.append(.section(title: "Side", icon: "rectangle.righthalf.inset.fill", isSide: true))
+      items += side.map(RowItem.page)
     }
-    rowViews = views
-    views.forEach(rows.addSubview)
+    rowItems = items
+    rowRanges = []
+  }
+
+  private func computeRowRangesIfNeeded() {
+    let sectionH = DewType.height(22)
+    let pageH = DewType.height(36)
+    guard rowRanges.count != rowItems.count || rowLayoutHeights != (sectionH, pageH) else { return }
+    rowLayoutHeights = (sectionH, pageH)
+    var ranges: [ClosedRange<CGFloat>] = []
+    ranges.reserveCapacity(rowItems.count)
+    var y: CGFloat = 0
+    for item in rowItems {
+      let h: CGFloat
+      switch item {
+      case .section: h = sectionH
+      case .page: h = pageH
+      }
+      ranges.append(y...(y + h))
+      y += h + 5
+    }
+    rowRanges = ranges
+    totalRowsHeight = y
+  }
+
+  /// Materializes only the rows intersecting the card's clipped list height at rest (or plus a 2-row buffer while
+  /// hovered/scrolling), keeping `rows.frame` at the full scrollable height.
+  private func materializeRows() {
+    let width = list.frame.width
+    let visibleHeight = list.contentView.bounds.height > 0 ? list.contentView.bounds.height : list.frame.height
+    guard width > 0, visibleHeight > 0 else { return }
+    computeRowRangesIfNeeded()
+    let visibleTop = list.contentView.bounds.minY
+    let visible = visibleTop...(visibleTop + visibleHeight)
+    let margin: CGFloat = hovering ? rowLayoutHeights.page * 2 : 0
+    let wanted = LazyStack.near(rowRanges, visible: visible, margin: margin)
+    for (index, view) in Array(mountedRows) where !wanted.contains(index) {
+      view.removeFromSuperview()
+      mountedRows[index] = nil
+    }
+    var nextAttached: NSView?
+    for index in wanted.reversed() {
+      let range = rowRanges[index]
+      let frame = CGRect(x: 0, y: range.lowerBound, width: width, height: range.upperBound - range.lowerBound)
+      let view: NSView
+      if let existing = mountedRows[index] {
+        view = existing
+      } else {
+        switch rowItems[index] {
+        case .section(let title, let icon, let isSide):
+          view = SectionLabel(title: title, icon: icon, color: isSide ? colors.accentAlt : colors.accent)
+        case .page(let tab):
+          let row = PageRow(tab: tab, cache: cache)
+          row.struck = trash.hovering
+          view = row
+        }
+        mountedRows[index] = view
+        if let nextAttached {
+          rows.addSubview(view, positioned: .below, relativeTo: nextAttached)
+        } else {
+          rows.addSubview(view)
+        }
+      }
+      if view.frame != frame { view.frame = frame }
+      nextAttached = view
+    }
+  }
+
+  private func listDidScroll() {
+    materializeRows()
+    let scrollY = list.contentView.bounds.minY
+    guard abs(scrollY - lastListScrollY) > 0.5 else { return }
+    lastListScrollY = scrollY
+    if !hovering {
+      restDirty = true
+      if rest.contents != nil, window != nil, restDue == nil { bakeRestLater(0.25) }
+    }
   }
 
   /// The title: title 2 medium, primary at 80 %, struck through in secondary at 70 % while the trash is hovered.
@@ -396,7 +747,7 @@ final class ArchivedWorkspaceCard: NSView {
 
   private func trashHoverChanged() {
     let struck = trash.hovering
-    for row in rowViews { (row as? PageRow)?.struck = struck }
+    for row in mountedRows.values { (row as? PageRow)?.struck = struck }
     needsLayout = true
   }
 
@@ -448,13 +799,9 @@ final class ArchivedWorkspaceCard: NSView {
     let buttonsTop = inner.maxY - ArchivedWorkspaces.buttonHeight
     let listFrame = CGRect(x: inner.minX + 2, y: chip.maxY + 5 + 10, width: inner.width - 4, height: max(0, buttonsTop - 10 - (chip.maxY + 15)))
     list.frame = listFrame
-    var y: CGFloat = 0
-    for row in rowViews {
-      let h: CGFloat = DewType.height(row is SectionLabel ? 22 : 36)
-      row.frame = CGRect(x: 0, y: y, width: listFrame.width, height: h)
-      y += h + 5
-    }
-    rows.frame = CGRect(x: 0, y: 0, width: listFrame.width, height: max(listFrame.height, y))
+    computeRowRangesIfNeeded()
+    rows.frame = CGRect(x: 0, y: 0, width: listFrame.width, height: max(listFrame.height, totalRowsHeight))
+    materializeRows()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     fade.frame = CGRect(x: listFrame.minX - 2, y: listFrame.maxY - 40, width: listFrame.width + 4, height: 40)
@@ -465,22 +812,37 @@ final class ArchivedWorkspaceCard: NSView {
     trash.frame = CGRect(x: inner.maxX - trashWidth, y: buttonsTop, width: trashWidth, height: ArchivedWorkspaces.buttonHeight)
     revive.frame = CGRect(x: inner.minX, y: buttonsTop, width: trash.frame.minX - 8 - inner.minX, height: ArchivedWorkspaces.buttonHeight)
     revive.cardHovered = hovering
-    // At rest, the rest picture drawn again for what's laid out now (a hover's own drawing waits for its motions).
-    if !hovering, restDue == nil { bakeRestLater(0) }
+    // At rest, bake the rest picture when this card is in a window and its baked picture is missing or stale.
+    if needsRestBake { requestRestBake() }
   }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if window != nil { needsLayout = true }
+    if window != nil {
+      needsLayout = true
+    } else {
+      cancelPendingWork()
+    }
   }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    needsLayout = true
+    invalidateRestPicture()
   }
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
+    invalidateRestPicture()
+  }
+
+  /// Appearance, palette, or display scale changed: drop any deferred post-hover bake so a non-hovered card re-bakes
+  /// immediately rather than displaying a stale-look bitmap until the settle timer fires.
+  private func invalidateRestPicture() {
+    if !hovering {
+      restDue?.cancel()
+      restDue = nil
+    }
+    restDirty = true
     needsLayout = true
   }
 
@@ -492,11 +854,46 @@ final class ArchivedWorkspaceCard: NSView {
     return [end.copy(alpha: 0) ?? end, end]
   }
 
+  private func currentRestKey() -> RestKey {
+    let scale = window?.backingScaleFactor ?? 2
+    return RestKey(
+      appearance: effectiveAppearance.name,
+      scale: scale,
+      width: Int((content.bounds.width * scale).rounded()),
+      height: Int((content.bounds.height * scale).rounded()),
+      colorsGeneration: colorsGeneration,
+      scrollY: Int((list.contentView.bounds.minY * scale).rounded()))
+  }
+
+  var needsRestBake: Bool {
+    guard window != nil, !hovering, restDue == nil else { return false }
+    if restDirty || rest.contents == nil { return true }
+    guard content.bounds.width > 0, content.bounds.height > 0 else { return true }
+    return restKey != currentRestKey()
+  }
+
+  var hasFreshRestBake: Bool {
+    rest.contents != nil && !restDirty && restDue == nil && !needsRestBake
+  }
+
+  private func requestRestBake() {
+    guard window != nil, !hovering else { return }
+    onNeedsRestBake?(self)
+  }
+
   private func bakeRestLater(_ delay: TimeInterval) {
     restDue?.cancel()
+    guard window != nil else {
+      restDue = nil
+      return
+    }
     let work = DispatchWorkItem { [weak self] in
-      self?.restDue = nil
-      self?.bakeRest()
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.restDue = nil
+        guard self.window != nil, !self.hovering else { return }
+        self.onNeedsRestBake?(self)
+      }
     }
     restDue = work
     DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -504,8 +901,12 @@ final class ArchivedWorkspaceCard: NSView {
 
   /// Draws `content` as it is now into the rest picture, grayed and darkened as the card is at rest (saturation 0.2,
   /// brightness −0.02: Core Image once, off screen), and shows it instead of the live card while not hovered.
-  private func bakeRest() {
-    guard window != nil, !hovering, let layer = content.layer, content.bounds.width > 0, content.bounds.height > 0 else { return }
+  func bakeRestIfNeeded() {
+    guard window != nil, !hovering else { return }
+    layoutSubtreeIfNeeded()
+    guard let layer = content.layer, content.bounds.width > 0, content.bounds.height > 0 else { return }
+    let key = currentRestKey()
+    guard restDirty || rest.contents == nil || restKey != key else { return }
     // Laid out and drawn first, so `render(in:)` draws what the screen would.
     content.layoutSubtreeIfNeeded()
     content.displayIfNeeded()
@@ -521,6 +922,8 @@ final class ArchivedWorkspaceCard: NSView {
     layer.opacity = opacity
     CATransaction.commit()
     guard let picture else { return }
+    restKey = key
+    restDirty = false
     rest.contents = picture
     rest.contentsScale = scale
     LayerMotion.set(layer, "opacity", to: 0, animation: nil)
@@ -598,8 +1001,10 @@ final class ArchivedWorkspaceCard: NSView {
       liveShown = true
       LayerMotion.replace(fade, "colors", to: fadeColors(effectiveAppearance), animation: nil)
     } else {
-      bakeRestLater(1)
+      restDirty = true
+      if window != nil { bakeRestLater(1) }
     }
+    materializeRows()
     LayerMotion.replace(layer!, "sublayerTransform", to: NSValue(caTransform3D: CATransform3DMakeTranslation(0, on ? -2 : 0, 0)), animation: spring)
     let appearance = effectiveAppearance
     layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor(in: appearance)
@@ -631,7 +1036,7 @@ final class ArchivedWorkspaceCard: NSView {
     private let label: NSTextField
     private let glyph = StillLayer()
     private let iconName: String?
-    private let color: NSColor
+    private var color: NSColor
     init(title: String, icon: String?, color: NSColor) {
       label = Label(labelWithString: title)
       iconName = icon
@@ -642,6 +1047,12 @@ final class ArchivedWorkspaceCard: NSView {
       label.textColor = color
       addSubview(label)
       layer?.addSublayer(glyph)
+    }
+    func updateColor(_ newColor: NSColor) {
+      guard newColor != color else { return }
+      color = newColor
+      label.textColor = newColor
+      needsLayout = true
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -739,13 +1150,22 @@ final class ArchivedWorkspaceCard: NSView {
       }
     }
     private var wordShown = false
-    private var pendingWord: DispatchWorkItem?
+    nonisolated(unsafe) private var pendingWord: DispatchWorkItem?
     /// The curve the next layout's moves run on (the word coming or going), nil otherwise.
     private var layoutMotion: Animation?
     private let empty = StillLayer()
     private let filled = StillLayer()
     private let word = Label(labelWithString: "Revive")
     private let wordMask = StillLayer()
+
+    func cancelPendingWork() {
+      pendingWord?.cancel()
+      pendingWord = nil
+    }
+
+    deinit {
+      pendingWord?.cancel()
+    }
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -871,7 +1291,7 @@ final class ArchivedWorkspacePlaceholder: NSView {
   /// How far the blurred picture reaches past the card: three times the blur's 2 pt.
   static let blurMargin: CGFloat = 6
   /// The theme's background as the sheet read it.
-  private let background: NSColor
+  private var background: NSColor
   private let blurred: Bool
   private let card = StillLayer()
   private let bars = StillLayer()
@@ -879,6 +1299,13 @@ final class ArchivedWorkspacePlaceholder: NSView {
   private let picture = StillLayer()
   /// The look `picture` was drawn for (appearance, scale, size).
   private var pictureKey = ""
+
+  func updateBackground(_ newBackground: NSColor) {
+    guard newBackground != background else { return }
+    background = newBackground
+    pictureKey = ""
+    needsLayout = true
+  }
 
   init(background: NSColor, blurred: Bool = false) {
     self.background = background

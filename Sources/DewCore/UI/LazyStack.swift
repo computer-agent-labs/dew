@@ -23,6 +23,22 @@ public enum LazyStack {
     return first..<max(first, lo)
   }
 
+  /// The items of a uniform strip (`count` items of `extent`, `spacing` apart, starting at `leading`) within `margin`
+  /// of the visible part, by index: one unbroken run (empty when none are), in O(1) without building row frames.
+  public static func uniformNear(count: Int, leading: CGFloat = 0, extent: CGFloat, spacing: CGFloat,
+                                 visible: ClosedRange<CGFloat>, margin: CGFloat = 0) -> Range<Int> {
+    let stride = extent + spacing
+    guard count > 0, extent > 0, stride > 0 else { return 0..<0 }
+    let top = visible.lowerBound - margin
+    let bottom = visible.upperBound + margin
+    let lastStart = leading + CGFloat(count - 1) * stride
+    if bottom < leading { return 0..<0 }
+    if top > lastStart + extent { return count..<count }
+    let first = top <= leading + extent ? 0 : min(count, Int(ceil((top - leading - extent) / stride)))
+    let end = bottom >= lastStart ? count : max(first, Int(floor((bottom - leading) / stride)) + 1)
+    return first..<end
+  }
+
   /// What stays where it is while rows take their own heights: the list's end, when it shows (scrolled to within a
   /// point of `end`, the scroll that shows it, or past it), as far past it as it was; else the first row in the visible
   /// part that the person has seen (`seen`: made before, not standing in at an estimate), or the first row in it when

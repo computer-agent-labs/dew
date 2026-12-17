@@ -33,6 +33,53 @@ final class LazyStackTests: XCTestCase {
     XCTAssertEqual(LazyStack.near(long, visible: 50_000...50_300, margin: 300), 994..<1013)
   }
 
+  func testUniformStripNearRangeMatchesVisibleAndOverscanBounds() {
+    // Matches `LazyStack.near` on uniform 40 pt rows, 10 pt apart.
+    let rows = stack(Array(repeating: 40, count: 100))
+    let cases: [(what: String, visible: ClosedRange<CGFloat>, margin: CGFloat, near: Range<Int>)] = [
+      ("its top, no margin", 0...300, 0, 0..<7),
+      ("its middle, a screen's margin each side", 2000...2300, 300, 34..<53),
+      ("its end", 4650...4990, 300, 87..<100),
+      ("a gap between rows is no row", 41...49, 0, 1..<1),
+      ("past its end", 6000...6300, 100, 100..<100),
+    ]
+    for c in cases {
+      let uniform = LazyStack.uniformNear(count: 100, extent: 40, spacing: 10, visible: c.visible, margin: c.margin)
+      XCTAssertEqual(uniform, c.near, c.what)
+      XCTAssertEqual(uniform, LazyStack.near(rows, visible: c.visible, margin: c.margin), "\(c.what) matches LazyStack.near")
+    }
+
+    // Horizontal card strip: 45 pt inset, 300 pt cards, 20 pt gap, 840 pt viewport.
+    let stripCases: [(what: String, count: Int, visible: ClosedRange<CGFloat>, margin: CGFloat, near: Range<Int>)] = [
+      ("empty strip", 0, 0...840, 320, 0..<0),
+      ("initial viewport, visible only", 50, 0...840, 0, 0..<3),
+      ("initial viewport, one-card overscan", 50, 0...840, 320, 0..<4),
+      ("scrolled to middle, visible only", 50, 3200...4040, 0, 9..<13),
+      ("scrolled to middle, one-card overscan", 50, 3200...4040, 320, 8..<14),
+      ("scrolled to end, one-card overscan", 50, 15_230...16_070, 320, 46..<50),
+      ("elastic rubber-band left still keeps first card", 10, -200...640, 320, 0..<3),
+      ("elastic rubber-band past right end still keeps last card with overscan", 3, 1000...1840, 320, 2..<3),
+      ("viewport entirely before leading inset", 10, 0...44, 0, 0..<0),
+      ("viewport in gap between card 0 and card 1", 10, 346...364, 0, 1..<1),
+      ("single card in view", 1, 0...840, 0, 0..<1),
+      ("single card past end", 1, 346...840, 0, 1..<1),
+    ]
+    for c in stripCases {
+      let uniform = LazyStack.uniformNear(count: c.count, leading: 45, extent: 300, spacing: 20,
+                                          visible: c.visible, margin: c.margin)
+      XCTAssertEqual(uniform, c.near, c.what)
+      let shifted = (0..<c.count).map { index -> ClosedRange<CGFloat> in
+        let start = 45 + CGFloat(index) * 320
+        return start...(start + 300)
+      }
+      XCTAssertEqual(uniform, LazyStack.near(shifted, visible: c.visible, margin: c.margin), "\(c.what) matches LazyStack.near")
+    }
+    XCTAssertEqual(LazyStack.uniformNear(count: 10, leading: 45, extent: 0, spacing: 20, visible: 0...840, margin: 0),
+                   0..<0, "zero extent")
+    XCTAssertEqual(LazyStack.uniformNear(count: 10, leading: 45, extent: 300, spacing: -300, visible: 0...840, margin: 0),
+                   0..<0, "non-positive stride")
+  }
+
   func testRowsMadeAboveWhatThePersonReadsDontMoveIt() {
     // Rows estimated 40 pt; the person reads from 1000 (row 20's top, 1000…1040).
     let before = stack(Array(repeating: 40, count: 60))

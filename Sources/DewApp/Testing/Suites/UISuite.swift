@@ -2086,6 +2086,8 @@ final class UISuites: E2ESuiteProvider {
       addShelfNameTests(s)
       // Shelves: sideways scrolls over a card move the strip, a card's ⋯, the sheet's Export (UIShelvesModalTests.swift)
       addShelvesModalTests(s)
+      // Archived Workspaces: virtualized strip cards and rows across scroll, hover, theme/tint switch, and revive (UIArchivedWorkspacesTests.swift)
+      addArchivedWorkspacesTests(s)
       // MARK: Quick, the one inbox Q goes to (UIQuickWorkspaceTests.swift)
       addQuickWorkspaceTests(s)
 
