@@ -555,6 +555,7 @@ final class PixelKit {
     schemeBefore = app.preferences.colorScheme
     DemoContent.seed(app: app, extraTabs: 0)
     UIScenarios.giveKnownExtensionsTheirIcons(app)
+    UIScenarios.giveKnownSitesFixedIcons(app)
     app.showsStandInDesktop = true
     app.toasts.clearAll()
     // The sweep's one window size (1200×760 content, here no taller than the screen leaves: a 1280×800 screen
@@ -709,6 +710,7 @@ final class PixelKit {
     let leaf = file ?? ((look?.name ?? "scenario") + (theme.map { "-\($0)" } ?? ""))
     await before("\(state)/\(leaf)-before")
     await scenario.perform(app: app, window: w)
+    UIScenarios.giveKnownSitesFixedIcons(app)   // the favorites a scenario adds
     if let look {
       app.colorScheme = look.scheme
       NSApp.appearance = NSAppearance(named: look.scheme == .dark ? .darkAqua : .aqua)

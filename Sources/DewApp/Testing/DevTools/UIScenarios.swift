@@ -235,6 +235,25 @@ enum UIScenarios {
     }
   }
 
+  /// Every page and favorite in the library on a well-known site gets that site's bundled icon (`signin-fav-<name>`) as
+  /// the icon its row or tile asks the network for (Google's service; a favorite asks the site's own `/favicon.ico`
+  /// first), so it draws the same icon every run. The network doesn't always send the same file: Google's service sent
+  /// youtube.com's in two encodings, which differ along the icon's edge, and a pixel capture then differed between two
+  /// runs of one build.
+  @MainActor
+  static func giveKnownSitesFixedIcons(_ app: AppState) {
+    let loader = FaviconLoader.shared
+    for tab in app.library.allTabs + app.library.allFavorites where tab.faviconURL == nil {
+      guard let url = tab.url, let name = SetupPreviewSpec.bundledFavicon(for: url),
+            let image = NSImage(named: "signin-fav-\(name)") else { continue }
+      if let site = FaviconLoader.faviconURL(forSite: url) { loader.store(image, for: site) }
+      // A favorite's own icon, where `FaviconLoader` looks first: `/favicon.ico` at the page's origin.
+      if tab.isFavorite, let host = url.host(), let own = URL(string: "\(url.scheme ?? "https")://\(host)/favicon.ico") {
+        loader.store(image, for: own)
+      }
+    }
+  }
+
   /// Scrolls every Settings page under `view` (a scroll view the page's height, or `height`) to its end.
   @MainActor
   static func scrollToBottom(in view: NSView?, height: CGFloat = SettingsMetrics.pageHeight) {

@@ -116,6 +116,7 @@ final class PixelGaps {
     schemeBefore = app.preferences.colorScheme
     DemoContent.seed(app: app, extraTabs: 0)
     UIScenarios.giveKnownExtensionsTheirIcons(app)
+    UIScenarios.giveKnownSitesFixedIcons(app)
     app.showsStandInDesktop = true
     app.toasts.clearAll()
     // The kit sweep's window: 1200 wide, no taller than 680, at one place (on the Retina screen in a 2x run).
