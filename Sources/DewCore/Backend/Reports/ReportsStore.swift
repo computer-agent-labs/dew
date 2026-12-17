@@ -253,9 +253,10 @@ public final class ReportsStore {
   /// What's new with just those (`present`) if there are any. A look that doesn't answer lifts the quiet (the next look
   /// toasts them instead); fixes found while a modal came up wait for it to close, for `attempts` waits of their own.
   /// Gives up after `attempts` waits (2 s each: an hour) each time, the quiet lifted; fixes found and not shown then get
-  /// their toasts after all. Whether What's new opened.
+  /// their toasts after all. `followed`: the update brought fixes the person followed (`FixWatches.arrived`), so What's
+  /// new opens even with no report fixed, or no answer. Whether What's new opened.
   @discardableResult
-  public func presentFixes(since: Int, build: Int, ready: @MainActor () -> Bool, present: @MainActor () -> Void,
+  public func presentFixes(since: Int, build: Int, followed: Bool = false, ready: @MainActor () -> Bool, present: @MainActor () -> Void,
                            attempts: Int = 1_800, wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(2)) }) async -> Bool {
     var left = attempts
     func waitUntilReady() async -> Bool {
@@ -273,11 +274,13 @@ public final class ReportsStore {
     await refresh()
     guard lastRefresh != before else {
       quietFixes = nil
-      return false
+      guard followed, await waitUntilReady() else { return false }
+      present()
+      return true
     }
     // (A look that answered has lifted the quiet already.)
     let fixed = DewFixedReports.shown(reports, after: since, currentBuild: build)
-    guard !fixed.isEmpty else { return false }
+    guard !fixed.isEmpty || followed else { return false }
     guard await waitUntilReady() else {
       // Quieted by the look, and never shown: the toasts they'd have had.
       for report in fixed.problems + fixed.ideas { onNotice?(report) }

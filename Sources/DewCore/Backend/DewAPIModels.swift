@@ -25,9 +25,11 @@ public struct DewUser: Decodable, Sendable, Equatable {
   /// The update feed the server moves this account's Macs to ("nightly" or "stable"; `NightlyUpdates.applyServerChannel`).
   /// Nil: none, or a server from before.
   public var updateChannel: String?
+  /// The fix links the account follows (`FixWatches`). Nil: a server from before them (what this Mac has stays).
+  public var fixes: [DewFix]?
 
   enum CodingKeys: String, CodingKey, CaseIterable {
-    case id, email, name, pictureUrl, createdAt, providers, setupFinished, hasSyncedLibrary, flags, updateChannel
+    case id, email, name, pictureUrl, createdAt, providers, setupFinished, hasSyncedLibrary, flags, updateChannel, fixes
   }
 
   public init(id: String, email: String, name: String = "", pictureURL: URL? = nil, createdAt: Date? = nil, providers: [DewSignInMethod] = [],
@@ -58,6 +60,8 @@ public struct DewUser: Decodable, Sendable, Equatable {
     hasSyncedLibrary = (try? c.decodeIfPresent(Bool.self, forKey: .hasSyncedLibrary)) ?? nil
     flags = (try? c.decodeIfPresent([String].self, forKey: .flags)) ?? nil
     updateChannel = (try? c.decodeIfPresent(String.self, forKey: .updateChannel)) ?? nil
+    // Each fix on its own: one this app can't read leaves the rest.
+    fixes = ((try? c.decodeIfPresent([DewFix.Lenient].self, forKey: .fixes)) ?? nil).map { $0.compactMap(\.value) }
   }
 }
 

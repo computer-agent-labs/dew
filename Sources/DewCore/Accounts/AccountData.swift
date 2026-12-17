@@ -943,7 +943,7 @@ public enum MachineSettings {
   public static func isMachineKey(_ key: String) -> Bool {
     let exact: Set<String> = [deviceIDKey, FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey, permissionResumeKey, appIconKey,
                               appIconOnBundleKey,
-                              NightlyUpdates.key, NightlyUpdates.chosenKey, RoutingEngine.storesUsedKey,
+                              NightlyUpdates.key, NightlyUpdates.chosenKey, FixWatches.key, FixLinksStore.stopsKey, RoutingEngine.storesUsedKey,
                               AgentSwitchGate.quietUntilKey, AgentSwitchGate.declinedBeforeKey]
     let prefixes = [DewAccount.defaultsPrefix, "crashReports.", "crashNote.", "browserImport.", "analytics.", "SU", "NS", "Apple", "com.apple."]
     return exact.contains(key) || prefixes.contains { key.hasPrefix($0) }

@@ -353,7 +353,7 @@ extension UISuites {
       try await E2EDew.signIn(ctx, email: "links@example.com", name: "Reporter")
       ctx.onCleanup {
         env.modals.dismiss()
-        ReportLinkWaiting.waiting = nil
+        OwnLinkWaiting.waiting = nil
       }
       let sent = try await backend.reports.send(DewReportSubmission(kind: .problem, text: "Pages go blank after my Mac wakes from sleep.",
                                                                     app: ReportDetails.current().app, mac: ReportDetails.current().mac))
@@ -396,14 +396,14 @@ extension UISuites {
       // Signed out: the link waits, and the report opens once its account signs in.
       try E2EDew.signOut(ctx)
       delegate.open(link)
-      try await ctx.waitUntil("the link waits for the sign-in", timeout: 5) { ReportLinkWaiting.waiting?.code == sent.code }
+      try await ctx.waitUntil("the link waits for the sign-in", timeout: 5) { OwnLinkWaiting.waiting?.link == .report(code: sent.code) }
       ctx.expect(env.modals.modal != .reports(code: sent.code), "not opened while signed out")
       _ = try await E2EDew.signIn(ctx, email: "links@example.com", name: "Reporter")
       try await threadShows("the report's thread once signed in")
       ctx.expectEqual(pages(), before, "still no page")
     }
 
-    s.test("reports: a report marked fixed in a later build says Fixed in that version and that it arrives with the next update; What's new for that build opens with Fixed what you reported",
+    s.test("reports: a report marked fixed in a later build says Fixed in that version and that it arrives with the next update; What's new for that build opens with Fixed for you",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -423,13 +423,27 @@ extension UISuites {
         "code": sent.code, "status": "fixed", "fixedInBuild": 44, "fixedInVersion": "0.0.41",
         "fixedNote": "Pages stay put after waking from sleep",
       ])
+      // The Dew team's fix link for it: the thread offers See the fix until this app has it.
+      try await E2EDew.mock(ctx, "POST", "/__mock/fix", body: ["token": "R4F1XL1NK2", "title": "Pages go blank after sleep", "state": "nightly",
+                                                               "build": 44, "version": "0.0.41", "reports": [sent.code]])
       await backend.reports.refresh()
       let fixed = try ctx.unwrap(backend.reports.reports.first, "the report")
       ctx.expectEqual(fixed.statusTitle(currentBuild: 43), "Fixed in 0.0.41", "the version it's fixed in")
       ctx.expectEqual(fixed.statusDetail(currentBuild: 43), "It arrives with your next update.", "not yet in this app")
       env.modals.present(.reports(code: sent.code))
-      await ctx.sleep(0.8)
-      ctx.capture(w, "reports-fixed-in-next-update")
+      let link = try await ctx.visibleControl("report.thread.fix", in: w, "See the fix")
+      // The link is as wide as its words, so none are cut.
+      let words = ceil(("See the fix" as NSString).size(withAttributes: [.font: DewType.font(12)]).width)
+      ctx.expect(link.width >= words, "See the fix fits its words: \(link.width) for \(words) pt")
+      let scheme = app.preferences.colorScheme
+      for dark in [false, true] {
+        app.preferences.colorScheme = dark ? .dark : .light
+        app.updatePalette()
+        await ctx.sleep(0.6)
+        ctx.capture(w, "reports-fixed-in-next-update-\(dark ? "dark" : "light")")
+      }
+      app.preferences.colorScheme = scheme
+      app.updatePalette()
       env.modals.dismiss()
 
       // The update to 44 (a relaunch: the toast from build 43 isn't there any more): What's new opens with it.
@@ -437,7 +451,7 @@ extension UISuites {
       app.modals.present(.whatsNew(WhatsNewCard(version: "0.0.41", build: 44,
                                                 releases: [.init(build: 44, version: "0.0.41", notes: ["Split view keeps both pages' zoom"])],
                                                 fromVersion: "0.0.40", fixesAfter: 43, fixesThrough: 44, afterUpdate: true)))
-      try await ctx.waitUntil("Fixed what you reported", timeout: 5) { E2EViewFrames.frame("whatsNew.fixed", in: w) != nil }
+      try await ctx.waitUntil("Fixed for you", timeout: 5) { E2EViewFrames.frame("whatsNew.fixed", in: w) != nil }
       await ctx.sleep(0.4)
       ctx.capture(w, "whats-new-fixed-what-you-reported")
       ctx.expect(E2EViewFrames.frame("whatsNew.added", in: w) == nil, "no ideas among them")

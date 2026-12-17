@@ -365,10 +365,11 @@ final class ReportsTests: XCTestCase {
   // MARK: Fixed in an update
 
   private func report(_ number: Int, kind: String = "problem", status: String = "fixed", build: Int?, version: String? = nil,
-                      note: String? = nil) throws -> DewReport {
+                      note: String? = nil, fix: String? = nil) throws -> DewReport {
     var json = Self.reportJSON(number: number, kind: kind, status: status, fixedInBuild: build)
     json["fixedInVersion"] = version ?? NSNull()
     json["fixedNote"] = note ?? NSNull()
+    json["fix"] = fix.map { ["token": $0, "state": "nightly"] as [String: Any] } ?? NSNull()
     return try JSONDecoder().decode(DewReport.self, from: JSONSerialization.data(withJSONObject: json))
   }
 
@@ -406,6 +407,20 @@ final class ReportsTests: XCTestCase {
     XCTAssertEqual(shown.problems.map(\.code), [c(4), c(6)], "the gap's fix (41) too, oldest first")
     XCTAssertEqual(shown.ideas.map(\.code), [c(7)])
     XCTAssertEqual(shown.problems.map(\.fixedLine), ["Downloads resume (DEW-0004)", "Sidebar keeps its width (DEW-0006)"])
+    // "Fixed for you": the problems, then the fix links followed; one that is the person's own report shows once.
+    let followed = [DewFix(token: "K7Q2M9XR4T", note: "Sidebar keeps its width", build: 42, state: .nightly, mode: .early),
+                    DewFix(token: "M3N4P5Q6R7", title: "Video stutters", note: "Videos play smoothly", build: 43, state: .stable, mode: .follow)]
+    XCTAssertEqual(shown.forYou(followed: followed),
+                   ["Downloads resume (DEW-0004)", "Sidebar keeps its width (DEW-0006)", "Videos play smoothly"])
+    // The report's own fix link, followed: once, by its token, whatever each one's line says (or with no line).
+    let linked = DewFixedReports.shown([try report(10, build: 42, note: "Tabs wake up fast now", fix: "A1B2C3D4E5"),
+                                        try report(11, build: 43, fix: "F6G7H8J9K0")], after: 40, currentBuild: 44)
+    let theirs = [DewFix(token: "A1B2C3D4E5", note: "Pages wake up fast now", build: 42, state: .nightly, mode: .follow),
+                  DewFix(token: "F6G7H8J9K0", title: "Video stutters", build: 43, state: .nightly, mode: .early),
+                  DewFix(token: "M3N4P5Q6R7", note: "Tabs wake up fast now", build: 43, state: .nightly, mode: .follow)]
+    XCTAssertEqual(linked.forYou(followed: theirs),
+                   ["Tabs wake up fast now (DEW-0010)", "Pages go blank (DEW-0011)", "Tabs wake up fast now"],
+                   "another link with the same line is another fix")
     XCTAssertTrue(DewFixedReports.shown(reports, after: nil, currentBuild: 44).isEmpty)
     XCTAssertTrue(DewFixedReports.shown(reports, after: 40, currentBuild: nil).isEmpty, "a development build has no build number")
   }
@@ -469,6 +484,10 @@ final class ReportsTests: XCTestCase {
     XCTAssertFalse(opened)
     XCTAssertEqual(shown, 0)
     XCTAssertNil(store.quietFixes, "lifted: the look didn't answer")
+    // A fix the person followed came in the update: What's new opens anyway.
+    let followed = await store.presentFixes(since: 43, build: 44, followed: true, ready: { true }, present: { shown += 1 }, wait: {})
+    XCTAssertTrue(followed)
+    XCTAssertEqual(shown, 1)
     transport.set("GET", "/v1/tickets", .json(["tickets": [fixed], "unread": 1]))
     await store.refresh()
     XCTAssertEqual(notices, [c(2)], "the next look toasts the fix")
@@ -494,6 +513,9 @@ final class ReportsTests: XCTestCase {
     let nothing = await store.presentFixes(since: 44, build: 45, ready: { true }, present: { shown += 1 }, wait: {})
     XCTAssertFalse(nothing, "no fixes in 45")
     XCTAssertNil(store.quietFixes)
+    let followed = await store.presentFixes(since: 44, build: 45, followed: true, ready: { true }, present: { shown += 1 }, wait: {})
+    XCTAssertTrue(followed, "a followed fix came in 45: it opens with that")
+    shown = 0
     transport.set("GET", "/v1/tickets", .json(["tickets": [fixed], "unread": 1]))
     var notices: [String] = []
     store.onNotice = { notices.append($0.code) }

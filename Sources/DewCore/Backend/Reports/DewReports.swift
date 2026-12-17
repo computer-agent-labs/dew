@@ -66,7 +66,7 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
   public var fixedInBuild: Int?
   /// The version of `fixedInBuild` ("0.0.41"), when the server knows it.
   public var fixedInVersion: String?
-  /// What the fix is, in users' words, as the Dew team wrote it (What's new's "Fixed what you reported").
+  /// What the fix is, in users' words, as the Dew team wrote it (What's new's "Fixed for you").
   public var fixedNote: String?
   /// Milliseconds since 1970, as the server sends them.
   public var createdAt: Double
@@ -76,11 +76,14 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
   public var app: App
   public var mac: Mac
   public var attachments: [Attachment]
+  /// The Dew team's fix link for it (`DewFix`): Your reports offers Follow and Get it early. Nil: none, or a server
+  /// from before them.
+  public var fix: DewFix?
 
   public var id: String { key }
 
   enum CodingKeys: String, CodingKey {
-    case key = "id", code, kind, title, text, status, closedReason, fixedInBuild, fixedInVersion, fixedNote, createdAt, updatedAt, unread, app, mac, attachments
+    case key = "id", code, kind, title, text, status, closedReason, fixedInBuild, fixedInVersion, fixedNote, createdAt, updatedAt, unread, app, mac, attachments, fix
   }
 
   public init(code: String, key: String? = nil, kind: DewReportKind, title: String, text: String, status: Status, closedReason: ClosedReason? = nil,
@@ -120,6 +123,7 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
     app = try c.decode(App.self, forKey: .app)
     mac = try c.decode(Mac.self, forKey: .mac)
     attachments = try c.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
+    fix = (try? c.decodeIfPresent(DewFix.self, forKey: .fix)) ?? nil
   }
 
   public var created: Date { Date(timeIntervalSince1970: createdAt / 1000) }
@@ -172,7 +176,8 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
   }
 }
 
-/// What's new's first section: the person's reports fixed (problems) or added (ideas) in the builds it shows.
+/// What's new's first sections: the person's reports fixed (problems) or added (ideas) in the builds it shows. Problems
+/// share "Fixed for you" with the fix links they followed (`forYou`).
 public struct DewFixedReports: Equatable, Sendable {
   public var problems: [DewReport]
   public var ideas: [DewReport]
@@ -187,6 +192,17 @@ public struct DewFixedReports: Equatable, Sendable {
       return build > after && build <= current
     }.sorted { $0.createdAt < $1.createdAt }
     return DewFixedReports(problems: fixed.filter { $0.kind == .problem }, ideas: fixed.filter { $0.kind == .idea })
+  }
+
+  /// "Fixed for you": the problems fixed, then the followed fixes the update brought (`FixWatches.arrived`), one line
+  /// each. A followed fix that is the person's own report shows once, as the report: the report's fix link is that fix
+  /// (their notes can differ, or one may have none), or, for a report with no link, its line is the fix's.
+  public func forYou(followed: [DewFix]) -> [String] {
+    let tokens = Set(problems.compactMap { $0.fix?.token })
+    let notes = Set(problems.filter { $0.fix == nil }.compactMap(\.fixedNote))
+    return problems.map(\.fixedLine) + followed.filter { fix in
+      !tokens.contains(fix.token) && !(fix.note.map(notes.contains) ?? false)
+    }.map(\.line)
   }
 }
 

@@ -166,6 +166,9 @@ public enum SettingsSearch {
     SettingsSearchEntry(anchor: "preferences.find.site-search", label: "Site Search", tab: .general, group: "Lazy Search",
                         subtitle: "Type a keyword, then Tab, to search one site: “yt” for YouTube.", keywords: "keywords shortcuts",
                         settingKey: "site-search", opens: .siteSearch),
+    // Under Nightly updates while the account follows a fix that isn't here yet (`shownNow`); it opens their list.
+    SettingsSearchEntry(anchor: "preferences.find.followed-fixes", label: "Fixes you follow", tab: .general, group: "Updates",
+                        keywords: "fix fixes follow following get it early bug stop"),
     // Shows while the sidebar is a strip (Sidebar position at the top or the bottom); otherwise the jump lands on that.
     SettingsSearchEntry(anchor: "preferences.find.always-show-tab-bar", label: "Always show the tab bar", tab: .appearance,
                         group: appearanceWindowGroup, keywords: "strip pills hide sidebar top bottom",
@@ -337,13 +340,14 @@ public enum SettingsSearch {
   }
 
   /// Whether the page shows `entry`'s row now, for a row only some states show: Sign in to Dew while signed out, Reset
-  /// account, Delete account and Restore a previous version while signed in.
+  /// account, Delete account and Restore a previous version while signed in, Fixes you follow while following one.
   /// The rest always show (or show their switch).
   public static func shownNow(_ entry: SettingsSearchEntry, env: CommandEnvironment) -> Bool {
     let signedIn = env.backend.map { $0.account.isSignedIn && $0.account.profile != nil } ?? false
     switch entry.anchor {
     case "preferences.find.sign-in": return !signedIn
     case "preferences.find.reset-account", "preferences.find.delete-account", "preferences.find.restore-version": return signedIn
+    case "preferences.find.followed-fixes": return env.backend.map { !$0.fixes.stillComing.isEmpty } ?? false
     case "preferences.find.reset-buttons": return !env.context.buttonLayout.placesAreStandard
     case "preferences.find.reset-icons": return !env.context.buttonLayout.icons.isEmpty
     case "preferences.find.buy-credits", "preferences.find.auto-top-up", "preferences.find.manage-billing":

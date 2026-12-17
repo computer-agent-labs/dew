@@ -689,7 +689,7 @@ final class PreferencesView: NSView {
       view = DialogHost(card: dialogCard(operation, close: close))
     case .signIn:
       // Sign-in finishes late (a link, a code check): its close ends this card only, never a sheet shown since.
-      let card = SignInModal(app: app, env: env, close: { [weak self, token = sheet.token] in self?.closeSheetIfShowing(token) })
+      let card = SignInModal(app: app, env: env, close: { [weak self, token = sheet.token] in self?.closeSheet(ifShowing: token) })
       let host = DialogHost(card: card)
       ViewAnchors.tag(host, "preferences.sheet.signIn")
       view = host
@@ -737,7 +737,8 @@ final class PreferencesView: NSView {
     SettingsSheetLayer.settle(settingsViews)
   }
 
-  private func closeSheetIfShowing(_ token: UUID) {
+  /// Closes the sheet `token` presented, if it's still the one showing (not one shown since in its place).
+  func closeSheet(ifShowing token: UUID) {
     if sheetLayer?.sheet.token == token { closeSheet() }
   }
 
@@ -982,14 +983,23 @@ enum GeneralPreferences {
     return parts.isEmpty ? nil : parts.joined(separator: ", ")
   }
 
+  /// This build offers the Nightly switch (`NightlyUpdates.isAvailable`). E2E runs of a development build (no feed) set it
+  /// to show General's Updates group as a published build has it.
+  static var nightlyAvailable: () -> Bool = { NightlyUpdates.isAvailable() }
+
   /// Basics' "Nightly updates" (`GeneralPreferencesView`): only in builds that carry a beta feed
   /// (`NightlyUpdates.isAvailable`), the switch read from and written to `NightlyUpdates` (app-wide, standard defaults).
-  static func nightlyUpdatesRows() -> [Settings.Row] {
-    guard NightlyUpdates.isAvailable() else { return [] }
+  /// Turning it off also stops getting a fix early (it's followed instead), so the switch never says off while Dew reads
+  /// Nightly for a fix.
+  static func nightlyUpdatesRows(fixes: FixLinksStore?) -> [Settings.Row] {
+    guard nightlyAvailable() else { return [] }
     return [
       Settings.Row(title: "Nightly updates", subtitle: "New versions every 3 hours. May have more bugs.",
                        control: .toggle(id: nil, disabled: false, disabledValue: false, get: { NightlyUpdates.isOn() },
-                                        set: { NightlyUpdates.set($0) })),
+                                        set: { on in
+                                          NightlyUpdates.set(on)
+                                          if !on, let fixes { Task { await fixes.stopGettingEarly() } }
+                                        })),
     ]
   }
 
@@ -1005,7 +1015,8 @@ enum GeneralPreferences {
       let folder = ctx.downloadsFolder
       // A custom engine (or one only Dew's older builds offered) shows as the pick, not an empty menu.
       let engines = SearchEngine.settingsChoices(current: settings.settings.preferredSearchEngine)
-      let nightly = nightlyUpdatesRows()
+      // Nightly updates, then the fixes the account follows: one row that opens their list (`FollowedFixesSettings`).
+      let nightly = nightlyUpdatesRows(fixes: app.backend?.fixes) + FollowedFixesSettings.rows(fixes: app.backend?.fixes, env: env, app: app)
       return [
         // The essentials first, in one card with no label: the default browser (the one place it's set; Pages & Links
         // only says when its links skip it), where downloads go, and quitting.
@@ -1088,6 +1099,8 @@ enum GeneralPreferences {
     built.reloadsOnActivation()
     // Nightly updates moved by the server's channel while the page is open (`NightlyUpdates.applyServerChannel`).
     built.reloads(on: NightlyUpdates.didChange)
+    // A fix link followed, stopped or brought by the check-in (`FixLinksStore`).
+    built.reloads(on: FixLinksStore.didChange)
     page = built
     return built
   }

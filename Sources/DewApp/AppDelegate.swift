@@ -325,7 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
          options.e2eSuite == nil, !options.engineHarness, !TestLaunch.isAutomated(),
          earlyCanPrewarmExternalLink {
         let earlyAPIBase = options.dewAPIBase ?? DewBackendConfig.Server.current?.api
-        // Dew's own links (a sign-in link, a report's) open no page, so nothing is started for them.
+        // Dew's own links (a sign-in link, a report's, a fix's) open no page, so nothing is started for them.
         let isDewLink = { (url: URL) in DewOwnLink.isOwn(url, apiBase: earlyAPIBase) }
         let earlyHasPendingDewURL = pendingURLs.contains { url in url.scheme?.lowercased() == "dew" || isDewLink(url) }
         let earlyFirstExternalHTTPURL = pendingURLs.first { url in
@@ -373,7 +373,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               services.earlyExternalMiniWindowSize = MiniWindowRegistry.initialSize(on: screen, defaults: app.defaults)
             }
             // A cached redirect can arrive in the first pump. Hold app-owned destinations for the backend's
-            // navigation interceptor so it can still handle sign-in, report links and billing before Chromium loads them.
+            // navigation interceptor so it can still handle sign-in, report and fix links and billing before Chromium loads
+            // them.
             if !plan.closePopOut {
               app.runtime.navigationInterceptor = { url, tabID in
                 guard tabID == externalTab.id,
@@ -2053,14 +2054,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     app.machineDefaults.set(build, forKey: WhatsNewSchedule.lastSeenBuildKey)
   }
 
-  /// What's new with only "Fixed what you reported", when the person's reports have fixes in builds after `since` up to
-  /// this one and no release in between had notes (so What's new didn't open by itself).
+  /// What's new with only "Fixed for you" (and "Added what you suggested"), when the person's reports have fixes in
+  /// builds after `since` up to this one, or a fix they followed came in them (`FixWatches.arrived`), and no release in
+  /// between had notes (so What's new didn't open by itself).
   /// Like What's new itself, it waits while the person is onboarding, signed out or answering another modal (looked at
   /// every 2 s, for up to an hour).
   private func presentFixesIfAny(app: AppState, since: Int, build: Int) {
     guard let reports = services?.backend?.reports else { return }
     Task { @MainActor [weak app] in
-      await reports.presentFixes(since: since, build: build, ready: { app.map(Self.isFreeForWhatsNew) ?? false }) {
+      let followed = !FixWatches.arrived(after: since, currentBuild: build).isEmpty
+      await reports.presentFixes(since: since, build: build, followed: followed, ready: { app.map(Self.isFreeForWhatsNew) ?? false }) {
         guard let app, let history = self.whatsNewHistory else { return }
         app.modals.present(.whatsNew(history.card(afterUpdateFrom: since, currentBuild: build, currentVersion: Self.shortVersion)))
         AppUpdater.log.notice("whatsNew fixes since=\(since) build=\(build)")
@@ -2544,7 +2547,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // the main window comes forward now (`ActivationStandIn`). A link kept for later (above) ends it when it's opened.
     defer { ActivationStandIn.linkHandled() }
     if handleDewURL(url) { return }
-    if app.handleReportLink(url) { return }
+    if app.handleOwnLink(url) { return }
     // Another app's `dew://` address that isn't one Dew answers (`DewOwnLink.fromOtherApps`): Dew comes forward and opens
     // nothing. Dew's own pages open only from inside Dew.
     if url.scheme?.lowercased() == BrowserTab.internalScheme {

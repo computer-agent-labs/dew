@@ -1,7 +1,7 @@
 import Foundation
 
-/// Links Dew handles itself instead of loading a page: a sign-in link (`DewMagicLink`) and a report's link. A launch that
-/// brings one opens no tab or mini-window for it, as for a `dew://` address.
+/// Links Dew handles itself instead of loading a page: a sign-in link (`DewMagicLink`), a report's link and a fix link
+/// (`DewFixLink`). A launch that brings one opens no tab or mini-window for it, as for a `dew://` address.
 ///
 /// A report's link is `<api>/reports/<code>` (clicked in a page, or opened by another app while Dew is the default
 /// browser) or `dew://report/<code>` (the Open in Dew button on the page that link shows in other browsers). It carries
@@ -10,13 +10,17 @@ public enum DewOwnLink: Equatable, Sendable {
   case signIn(DewMagicLink)
   /// A report, by its code (`DEW-7K2M`).
   case report(code: String)
+  /// A fix the Dew team sent a link for, by its token: `https://dewbrowser.com/fix/<token>` or `dew://fix/<token>` (the
+  /// fix page's Open in Dew button). It needs no server configured.
+  case fix(token: String)
 
   /// The `dew://` addresses Dew answers when another app opens them, by their host. Any other `dew://` from outside
   /// brings Dew forward and opens nothing: Dew's own pages open only from inside Dew.
-  static let fromOtherApps: Set<String> = ["report"]
+  static let fromOtherApps: Set<String> = ["report", "fix"]
 
   /// The link `url` is, or nil. `apiBase`: the configured server (nil: none configured, so `dew://` links only).
   public static func parse(_ url: URL, apiBase: URL?) -> DewOwnLink? {
+    if let token = DewFixLink.token(in: url) { return .fix(token: token) }
     let scheme = url.scheme?.lowercased()
     if scheme == BrowserTab.internalScheme {
       let host = url.host(percentEncoded: false)?.lowercased() ?? ""

@@ -2243,6 +2243,8 @@ final class UISuites: E2ESuiteProvider {
       addCrashNoteTests(s)
       // MARK: Help's reports: the send sheet, Your reports, the crash note's Report it (UIReportsTests.swift)
       addReportsTests(s)
+      // MARK: Fix links: the sheet, Follow and Get it early, Settings' row, What's new (UIFixLinksTests.swift)
+      addFixLinksTests(s)
       // MARK: The page in front's errors on the send sheet (UIReportPageErrorsTests.swift)
       addReportPageErrorsTests(s)
 

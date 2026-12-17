@@ -1819,6 +1819,11 @@ final class ReportThread: NSView {
     }
   }
 
+  /// The fix link's sheet, in place of Your reports.
+  fileprivate func openFix(_ fix: DewFix) {
+    app.openFixLink(fix.token)
+  }
+
   /// The paperclip by Send: an Open panel for pictures and movies.
   fileprivate func chooseMedia() { media.choose(in: window) }
 
@@ -2027,6 +2032,13 @@ final class ReportThread: NSView {
         }
         // Over the answer: nothing (and no gap) until a picture or recording is added.
         parts.append(owner.mediaStrip)
+        // The Dew team's fix link for it, until this app has the fix: its sheet offers Follow and Get it early.
+        if let fix = report.fix, !fix.isInstalled(currentBuild: build) {
+          let followed = owner.env.backend?.fixes.followed.contains { $0.token == fix.token } ?? false
+          let row = AttachmentRow(text: followed ? "You're following the fix." : "The Dew team has a fix for this.", symbol: "wrench.and.screwdriver",
+                                  link: ("See the fix", "report.thread.fix", { [weak owner] in owner?.openFix(fix) }))
+          parts.append(row)
+        }
         field.placeholderString = report.status == .needsInfo ? "Answer the Dew team" : "Add to it"
         // One message box: the field, then the paperclip and Send on its last line.
         let answer = Answer(field: field)
@@ -2251,18 +2263,26 @@ final class ReportThread: NSView {
     }
   }
 
-  /// "📎 Crash report sent (size)", "📎 Screen Recording.mov · 48 MB".
+  /// "📎 Crash report sent (size)", "📎 Screen Recording.mov · 48 MB"; with another symbol and a link after it, the team's
+  /// fix link (See the fix).
   final class AttachmentRow: NSView, DialogContent {
     private let clip = StillLayer()
     private let label: NSTextField
-    init(text: String) {
+    private let symbol: String
+    private let link: LinkButton?
+    init(text: String, symbol: String = "paperclip", link: (title: String, id: String, action: () -> Void)? = nil) {
       label = Label(labelWithString: text)
+      self.symbol = symbol
+      self.link = link.map { LinkButton($0.title, identifier: $0.id, action: $0.action) }
       super.init(frame: .zero)
       wantsLayer = true
       layer?.addSublayer(clip)
       DewType.track(label, 12)
       label.lineBreakMode = .byTruncatingMiddle
       addSubview(label)
+      if let link = self.link { addSubview(link) }
+      // Found by its id, as the thread's other links are.
+      if let button = self.link, let id = link?.id { ViewAnchors.tag(button, id) }
     }
 
     /// A picture's or recording's line: its name and size.
@@ -2280,7 +2300,7 @@ final class ReportThread: NSView {
     override func accessibilityChildren() -> [Any]? {
       var children = AccessibilityFixes.unignored(super.accessibilityChildren() ?? [])
       if !clip.frame.isEmpty,
-         let element = AccessibilityFixes.iconElement(.symbol("paperclip"), parent: self, frame: clip.frame, reuse: clipElement, namesUnnamed: true) {
+         let element = AccessibilityFixes.iconElement(.symbol(symbol), parent: self, frame: clip.frame, reuse: clipElement, namesUnnamed: true) {
         clipElement = element
         children.insert(element, at: 0)
       }
@@ -2291,14 +2311,17 @@ final class ReportThread: NSView {
     override func layout() {
       super.layout()
       var x: CGFloat = 0
-      if let image = SymbolImages.image("paperclip", pointSize: 12, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+      if let image = SymbolImages.image(symbol, pointSize: 12, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: clip)
         clip.frame = CGRect(x: 0, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x = image.size.width + 8
       }
       let s = label.intrinsicContentSize
-      // The name gives way (cut in its middle) at the row's end.
-      label.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: min(s.width, max(0, bounds.width - (x - 2))), height: s.height)
+      let d = link?.intrinsicContentSize ?? .zero
+      let room = link == nil ? 0 : d.width + 8 - 2
+      // The name gives way (cut in its middle) at the row's end, the link after it.
+      label.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: min(s.width, max(0, bounds.width - (x - 2) - room)), height: s.height)
+      link?.frame = CGRect(x: label.frame.maxX + 8 - 2, y: (bounds.height - d.height) / 2, width: d.width, height: d.height)
     }
   }
 

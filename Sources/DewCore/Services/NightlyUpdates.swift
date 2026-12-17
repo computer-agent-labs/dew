@@ -9,7 +9,8 @@ import Foundation
 /// nightly). The server can move a Mac to either feed
 /// (`updateChannel` in the account's answer), but only while nobody on this Mac has flipped
 /// the switch themselves (`chosenKey`). Installs from before the marker count as not chosen. Turning it off while a
-/// newer nightly is installed waits for stable to pass it (Sparkle never downgrades).
+/// newer nightly is installed waits for stable to pass it (Sparkle never downgrades). A fix link's Get it early reads
+/// the beta feed for a while without touching the switch (`FixWatches`).
 public enum NightlyUpdates {
   public static let key = "DewNightlyUpdates"
   /// Someone flipped the switch in Settings on this Mac: the server's channel no longer moves it.
@@ -68,11 +69,16 @@ public enum NightlyUpdates {
     return true
   }
 
-  /// The feed Sparkle should read instead of `SUFeedURL`: the beta one when the switch is on, else the stable one when
-  /// it isn't `SUFeedURL` (Intel's, on an Intel Mac), else nil.
+  /// The feed Sparkle should read instead of `SUFeedURL`: the beta one when the switch is on, or while this Mac gets a
+  /// fix early (`FixWatches.wantsNightly`: out on Nightly only, and this build is lower), else the stable one when it
+  /// isn't `SUFeedURL` (Intel's, on an Intel Mac), else nil. A fix never writes the switch: once the Mac has it, the feed
+  /// is the person's own again.
   public static func feedURL(info: [String: Any]? = Bundle.main.infoDictionary, defaults: UserDefaults = .standard,
                              appleSilicon: Bool = AppcastFeed.isAppleSilicon) -> String? {
-    if let beta = betaFeedURL(info: info, appleSilicon: appleSilicon), isOn(defaults: defaults) { return beta }
+    if let beta = betaFeedURL(info: info, appleSilicon: appleSilicon),
+       isOn(defaults: defaults) || FixWatches.wantsNightly(currentBuild: AppVersion.build(info: info), defaults: defaults) {
+      return beta
+    }
     return UpdateFeeds.stable(info: info, appleSilicon: appleSilicon)
   }
 }
