@@ -1522,15 +1522,46 @@ final class AppState {
   }
 
   func reopenClosedPage() {
+    // From a mini-window (a link's from another app): the page comes back where it was. Back in the browser window, that
+    // window comes forward with it, as a mini-window's page coming back does (`AppEffects.returnFromMiniWindow`), one
+    // opened first when every browser window is closed (the mini-window kept Dew running), so the page shows in it. A
+    // Peek closed over a page that's in a mini-window comes back there (`TabRuntime.closePeek`): that mini-window comes
+    // forward when it isn't the one in front, and the one in front stays there, as it does with nothing to reopen.
+    let fromMiniWindow = miniWindowTabID
+    let isClosedPage: (UndoStack.Action) -> Bool = { BrowserActions.closedPageTitles.contains($0.title) }
+    var forward: UndoReopensIn?
     // A step whose page is back already (picked from Recent Pages) undoes nothing: it's passed over, and the closed
     // page before it comes back.
     // (Only such a step: one that brought something back, or refused to, an incognito workspace in between, ends it.)
     while true {
       let passedOver = actions.undosPassedOver, run = actions.closeUndosRun
-      guard let title = undoStack.undoLast(where: { BrowserActions.closedPageTitles.contains($0.title) }) else { return }
+      let next = fromMiniWindow == nil ? nil : undoStack.actions.last(where: isClosedPage).map(reopensIn)
+      if next == .browserWindow, services.windows.active?.isClosed != false { services.windows.showActiveWindow() }
+      guard let title = undoStack.undoLast(where: isClosedPage) else { break }
       for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
-      if actions.undosPassedOver == passedOver || actions.closeUndosRun != run { return }
+      if actions.undosPassedOver == passedOver || actions.closeUndosRun != run {
+        forward = next
+        break
+      }
     }
+    switch forward {
+    case .browserWindow?: services.windows.showActiveWindow()
+    case .miniWindow(let tabID)? where tabID != fromMiniWindow: effects.miniWindows.bringForward(tabID: tabID)
+    default: break
+    }
+  }
+
+  /// Where a closed page's step brings it back.
+  private enum UndoReopensIn: Equatable {
+    case browserWindow
+    /// A closed Peek over the page that's this mini-window's: its Undo shows the Peek there (`TabRuntime.closePeek`).
+    case miniWindow(tabID: UUID)
+  }
+
+  private func reopensIn(_ step: UndoStack.Action) -> UndoReopensIn {
+    guard step.title == BrowserActions.peekClosedTitle,
+          let page = step.scope.pages.first(where: { findTab($0)?.liveState.miniWindowID != nil }) else { return .browserWindow }
+    return .miniWindow(tabID: page)
   }
 
   // MARK: Convenience used by views

@@ -2663,6 +2663,25 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.log.filter { $0.hasPrefix("closeTab") }, minis.map { "closeTab(\($0))" })
   }
 
+  /// ⇧⌘T did nothing while a mini-window had the keyboard (a link from another app, its page in Junk drawer). It reopens
+  /// the page closed last there too, in both styles, before the page as in the browser window, also while one of its
+  /// fields is typed in, and with the window itself holding the keyboard.
+  func testReopenClosedPageKeyWorksInAMiniWindow() {
+    let mini = context.tabs[2].id
+    context.miniWindowTabID = mini
+    for mode in [ShortcutMappingMode.classic, .modern] {
+      env.setMappingMode(mode)
+      for (responder, editable) in [(KeyboardFocusSnapshot.Responder.window, false), (.webContent(.primary), false),
+                                    (.webContent(.primary), true)] {
+        let name = "\(mode), \(responder), typing: \(editable)"
+        let snapshot = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: responder, editableFocused: editable)
+        let before = context.log.filter { $0 == "reopenClosedPage" }.count
+        XCTAssertEqual(pipeline.handleKeyDown(down("t", [.command, .shift]), snapshot: snapshot), .consume, name)
+        XCTAssertEqual(context.log.filter { $0 == "reopenClosedPage" }.count, before + 1, name)
+      }
+    }
+  }
+
   /// A just-opened mini-window, or one whose header was clicked, holds the keyboard itself: no page will hand a key
   /// back, so its layer-behind shortcuts (⌘W, ⌘R, ⌘[) run at once.
   func testLayerBehindShortcutsRunAtOnceWhenTheMiniWindowHoldsTheKeyboard() {

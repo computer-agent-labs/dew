@@ -656,5 +656,8 @@ public enum DefaultShortcuts {
     .closeWindow,
     // DevTools for its page, docked in the mini-window or a window of its own.
     .showInspectorMain, .showConsoleMain,
+    // Reopen closed page (⇧⌘T): the page closed last comes back where it was, as from the browser window, which comes
+    // forward with it (`AppState.reopenClosedPage`). It did nothing there.
+    .reopenClosedPage,
   ]
 }
