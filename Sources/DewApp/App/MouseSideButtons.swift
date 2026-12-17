@@ -18,6 +18,12 @@ enum MouseSideButtons {
   /// `taken`: a WebKit page's press, which Dew keeps from WebKit.
   private static var downs: [MouseSideButton: (window: Int, point: NSPoint, taken: Bool)] = [:]
 
+  #if DEBUG || DEW_E2E
+  /// Presses and swipes handled in a browser window or a mini-window, for tests of a press that moves nothing (a WebKit
+  /// page never sees it).
+  static var e2ePresses = 0
+  #endif
+
   /// Once per app.
   static func install() {
     guard monitor == nil else { return }
@@ -68,6 +74,9 @@ enum MouseSideButtons {
 
   private static func pressed(_ button: MouseSideButton, swipe: Bool, at point: NSPoint, in window: NSWindow) {
     guard let app = app(of: window) else { return }
+    #if DEBUG || DEW_E2E
+    e2ePresses += 1
+    #endif
     // From the frame view, as the press went: the toast layer sits beside the content view there (`ToastLayer`).
     let root = window.contentView?.superview ?? window.contentView
     if let hit = root?.hitTest(point), let page = app.browserHandle(containing: hit) {

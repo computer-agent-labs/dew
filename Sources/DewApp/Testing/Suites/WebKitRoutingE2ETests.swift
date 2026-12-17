@@ -1746,7 +1746,22 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         // Over B's link to C: Back, not the link.
         await E2EInput.click(at: try await ctx.windowPoint(for: "#to-c", handle: k), in: w, button: .back)
         try await settles(on: "a.html", "Back over a link: on A")
-        await E2EInput.click(at: try await ctx.windowPoint(for: "#to-c", handle: k), in: w, button: .back)
+        // Back with nothing behind moves nothing, and the page never sees the press (Dew keeps it from WebKit): the
+        // checks below would pass on a press that never came, so Dew's side-button handling must have had it first.
+        // A press it didn't get is posted once more.
+        var handled = false
+        for attempt in 0..<2 {
+          let before = MouseSideButtons.e2ePresses
+          await E2EInput.click(at: try await ctx.windowPoint(for: "#to-c", handle: k), in: w, button: .back)
+          handled = await ctx.poll(timeout: 1.5, interval: 0.03) { MouseSideButtons.e2ePresses > before }
+          if handled {
+            if attempt > 0 { ctx.log("Back with nothing behind: Dew had the press after a second one") }
+            break
+          }
+          ctx.runner.lostClicks += 1
+          ctx.log("Back with nothing behind: Dew had no press (window key \(w.isKeyWindow), app active \(NSApp.isActive))\(attempt == 0 ? ": pressing once more" : "")")
+        }
+        if !handled { try ctx.fail("the Back press didn't reach Dew") }
         await ctx.sleep(1)
         ctx.expectEqual(page(), "a.html", "Back with nothing behind: the page stays")
         ctx.expect(app.library.tab(withID: tab.id) != nil, "and the page is still there")
