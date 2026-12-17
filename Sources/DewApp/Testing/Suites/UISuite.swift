@@ -1586,6 +1586,115 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.env.ensureForeground(w)
       }
 
+      // Where macOS doesn't go to a window's desktop as Dew orders it front (the Dock's own key for "switch to a Space with
+      // open windows" off, Dew not activating, no switch in time), it stays in a video's full-screen Space as the
+      // browser window comes forward for a page the person asked for, so Dew brings that window into it
+      // (`DesktopFollow`). Another page's video
+      // there went full screen and straight back out (macOS takes a second window in a full-screen Space back out), its
+      // fullscreen ended, and macOS went to the desktop without the browser window. A window opened there (⌘N) is put
+      // in a full screen of its own by macOS; its video shows over it there.
+      s.test("html fullscreen: where macOS doesn't switch Spaces, a video from the browser window brought into another video's Space fills the screen there; so does one from a window opened there",
+             timeout: 120, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let windows = try ctx.unwrap(first.services.windows, "windows")
+        // As if macOS didn't switch (the Dock's own key off), whatever this Mac has.
+        DesktopFollow.switchesOffForTests = true
+        ctx.onCleanup { DesktopFollow.switchesOffForTests = false }
+        let one = try await ctx.workspace(d, "Switching off one", tree: [("A", []), ("B", [])])
+        let two = try await ctx.workspace(d, "Switching off two", tree: [("C", [])])
+        let idA = one.order[0], idB = one.order[1], idC = two.order[0]
+        await d.e2eSelectWorkspace(id: one.ws)
+        try await ctx.env.ensureForeground(w)
+        try await ctx.clickRow(d, w, idA)
+        let bA = try await ctx.readyBrowser(d, w, idA, fixtureReady: false)
+        let fwA = try await ctx.enterHTMLFullscreen(d, w, idA, bA)
+        ctx.onCleanup { if bA.state.isFullscreen { bA.exitFullscreen() } }
+        await ctx.sleep(1)
+        // Back to the browser window, as a page asked for brings it (Back to tab, "Open subpage?" Yes, a link with previews
+        // off), macOS not switching: into the video's Space.
+        windows.bringForward(first, followToDesktop: true)
+        try await ctx.waitUntil("the browser window in front again", timeout: 8) { w.isKeyWindow && w.isOnActiveSpace }
+        await ctx.sleep(0.8)
+        ctx.log("back to the browser window: \(E2ESpaces.describe(["browser": w, "video A": fwA]))")
+        ctx.expect(fwA.isOnActiveSpace && fwA.styleMask.contains(.fullScreen) && bA.state.isFullscreen,
+                   "the browser window came into the first video's full-screen Space, which stays")
+        var spaceChanges = 0
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        let spaceObserver = workspaceCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in
+          MainActor.assumeIsolated { spaceChanges += 1 }
+        }
+        ctx.onCleanup { workspaceCenter.removeObserver(spaceObserver) }
+        /// The page's video plays filling `covered`'s frame on the Space showing, with the keyboard, its page still fullscreen.
+        @MainActor func fillsScreen(_ id: String, _ b: any BrowserHandle, over covered: NSWindow, shot: String) async throws -> NSWindow {
+          try await ctx.loadFixture(b, "/media/fullscreen.html", ready: "window.__ready === true || !!document.querySelector('#enter')")
+          await E2EInput.click(at: try await ctx.windowPoint(for: "#enter", handle: b), in: try ctx.unwrap(b.view.window, "its window"))
+          // macOS took the window back out within the entry's first frames, the page's fullscreen with it: past that.
+          await ctx.sleep(2.5)
+          if let screen = covered.screen ?? w.screen { _ = ctx.captureScreen(screen, shot) }
+          ctx.log("after the click: page fullscreen \(b.state.isFullscreen), Dew active \(NSApp.isActive)")
+          let fw = try ctx.unwrap(d.e2eHTMLFullscreenWindow(tabID: id), "its video window")
+          ctx.log("video asked for: \(E2ESpaces.describe(["browser": w, "video A": fwA, "covered": covered, "video": fw]))")
+          ctx.expect(b.state.isFullscreen && b.view.window === fw, "the page stays fullscreen in its video window")
+          ctx.expect(fw.isVisible && fw.isOnActiveSpace && fw.isKeyWindow, "its video window is in front, with the keyboard")
+          ctx.expect(fw.frame == covered.frame && covered.frame == covered.screen?.frame,
+                     "it fills the screen", "\(NSStringFromRect(fw.frame)) over \(NSStringFromRect(covered.frame))")
+          return fw
+        }
+
+        // Another page of the browser window, in the first video's Space.
+        try await ctx.clickRow(d, w, idB)
+        let bB = try await ctx.readyBrowser(d, w, idB, fixtureReady: false)
+        ctx.onCleanup { if bB.state.isFullscreen { bB.exitFullscreen() } }
+        spaceChanges = 0
+        let fwB = try await fillsScreen(idB, bB, over: fwA, shot: "html-fullscreen-switching-off-from-the-video-space")
+        ctx.expectEqual(spaceChanges, 0, "no Space change: it shows where you are")
+        ctx.expect(w.isOnActiveSpace, "the browser window stays where you are")
+        await E2EInput.press(.escape, in: fwB)
+        try await ctx.waitUntil("Esc: the page back in the browser window", timeout: 6) { !bB.state.isFullscreen && bB.view.window === w }
+        try await ctx.waitUntil("its video window goes", timeout: 6) { !fwB.isVisible }
+        ctx.expect(w.isOnActiveSpace && bA.state.isFullscreen, "the browser window is still there, the first video in its full screen")
+
+        // The window it covers chosen over it (⌘`, the Window menu): the page leaves fullscreen rather than play on unseen
+        // behind that window.
+        let fwB2 = try await fillsScreen(idB, bB, over: fwA, shot: "html-fullscreen-switching-off-again")
+        fwA.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("the covered window chosen: the page back in the browser window", timeout: 6) {
+          !bB.state.isFullscreen && bB.view.window === w
+        }
+        try await ctx.waitUntil("its video window goes", timeout: 6) { !fwB2.isVisible }
+        ctx.expect(fwA.styleMask.contains(.fullScreen) && bA.state.isFullscreen, "the first video stays in its full screen")
+
+        // ⌘N there, as a person opens one, and its page's video.
+        let before = Set(windows.open.map(ObjectIdentifier.init))
+        try await ctx.env.ensureForeground(w)
+        await E2EInput.press("n", modifiers: .command, in: w)
+        var opened: AppState?
+        try await ctx.waitUntil("⌘N opens a second window", timeout: 8) {
+          opened = windows.open.first { !before.contains(ObjectIdentifier($0)) && !$0.isClosed }
+          return opened?.window?.isKeyWindow == true
+        }
+        let second = try ctx.unwrap(opened, "second window's state")
+        let w2 = try ctx.unwrap(second.window, "second window")
+        ctx.onCleanup { if !second.isClosed { w2.close() } }
+        await d.e2eSelectWorkspace(id: two.ws)
+        try await ctx.waitUntil("the second window shows its page", timeout: 10) { ctx.isDisplayed(d, w2, idC) }
+        let bC = try await ctx.readyBrowser(d, w2, idC, fixtureReady: false)
+        ctx.onCleanup { if bC.state.isFullscreen { bC.exitFullscreen() } }
+        // macOS puts a window opened in a full-screen Space in a full screen of its own (seen on macOS 26.6); else it's
+        // in the first video's, as the first window is.
+        ctx.log("the second window \(w2.styleMask.contains(.fullScreen) ? "is in a full screen of its own" : "is in the first video's Space")")
+        _ = try await fillsScreen(idC, bC, over: w2.styleMask.contains(.fullScreen) ? w2 : fwA, shot: "html-fullscreen-switching-off-from-a-new-window")
+        bC.exitFullscreen()
+        bA.exitFullscreen()
+        try await ctx.waitUntil("no video window left on screen", timeout: 10) {
+          !NSApp.windows.contains { $0 is HTMLFullscreenWindow && $0.isVisible }
+        }
+        w2.performClose(nil)
+        try await ctx.waitUntil("the second window closed", timeout: 6) { second.isClosed }
+        try await ctx.env.ensureForeground(w)
+      }
+
       // Found: with the browser window itself in full screen (its own Space), a video's full-screen button did nothing:
       // macOS took the video's window straight back out of the full screen it was asked for there, ending the page's.
       // The video now shows over the browser window in that Space. Each way out (Esc, ⌘W, ⌃⌘F, the browser window
@@ -4237,5 +4346,34 @@ extension UISuites {
         try await windowAtRest(ctx, "palette transition settled (\(label))", in: other, timeout: timeout)
       }
     }
+  }
+}
+
+/// Which Spaces windows are on, for a log (SkyLight's own ids; empty where it isn't there).
+@MainActor enum E2ESpaces {
+  private typealias ConnectionFn = @convention(c) () -> Int32
+  private typealias ActiveFn = @convention(c) (Int32) -> UInt64
+  private typealias WindowSpacesFn = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+
+  static func of(_ window: NSWindow) -> [UInt64] {
+    let handle = UnsafeMutableRawPointer(bitPattern: -2)   // RTLD_DEFAULT
+    guard window.windowNumber > 0, let c = dlsym(handle, "CGSMainConnectionID"), let f = dlsym(handle, "CGSCopySpacesForWindows")
+    else { return [] }
+    let ids = unsafeBitCast(f, to: WindowSpacesFn.self)(unsafeBitCast(c, to: ConnectionFn.self)(), 0x7,
+                                                          [NSNumber(value: window.windowNumber)] as CFArray)?
+      .takeRetainedValue() as? [NSNumber] ?? []
+    return ids.map(\.uint64Value)
+  }
+
+  static func active() -> UInt64? {
+    let handle = UnsafeMutableRawPointer(bitPattern: -2)
+    guard let c = dlsym(handle, "CGSMainConnectionID"), let f = dlsym(handle, "CGSGetActiveSpace") else { return nil }
+    return unsafeBitCast(f, to: ActiveFn.self)(unsafeBitCast(c, to: ConnectionFn.self)())
+  }
+
+  static func describe(_ windows: [String: NSWindow]) -> String {
+    "active Space \(active().map(String.init) ?? "?"); " + windows.sorted { $0.key < $1.key }.map { name, window in
+      "\(name) on \(of(window)) (full screen \(window.styleMask.contains(.fullScreen)), visible \(window.isVisible), key \(window.isKeyWindow))"
+    }.joined(separator: "; ")
   }
 }
