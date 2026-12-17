@@ -333,6 +333,13 @@ final class HTMLFullscreenWindowController: NSWindowController, NSWindowDelegate
     guard staysOpen else { return end() }
     if app.fullScreenTransitionUnderWay { return waitForBrowserTransition() }
     if let main = app.mainWindow, main.isVisible, main.styleMask.contains(.fullScreen) { return showInWindowSpace(of: main) }
+    // The browser window in another window's full-screen Space: brought there from a video's full screen where macOS
+    // doesn't switch Spaces (`DesktopFollow`'s fallback: the Dock's own key off, Dew not activating, no switch in time).
+    // macOS takes this window straight back out of full screen there too, and goes to the desktop: the page's fullscreen
+    // ended and the browser window was left behind.
+    if let main = app.mainWindow, main.isVisible, let holder = fullScreenWindowHolding(main) {
+      return showInWindowSpace(of: main, covering: holder)
+    }
     window.makeKeyAndOrderFront(nil)
     window.toggleFullScreen(nil)
     if let browser = app.runtime.browser(for: tab) { app.runtime.focusPage(browser, in: window) }
@@ -347,34 +354,56 @@ final class HTMLFullscreenWindowController: NSWindowController, NSWindowDelegate
     }
   }
 
+  /// Another window of Dew's whose full-screen Space `main` (not in full screen itself) is in, on the Space showing.
+  private func fullScreenWindowHolding(_ main: NSWindow) -> NSWindow? {
+    guard main.isOnActiveSpace, !main.styleMask.contains(.fullScreen) else { return nil }
+    return NSApp.windows.first { other in
+      other !== main && other !== window && other.isVisible && other.styleMask.contains(.fullScreen) && other.isOnActiveSpace
+        && other.screen == main.screen
+    }
+  }
+
   /// The browser window is in its own full screen: macOS takes a second window there straight back out of full screen
   /// (`windowWillExitFullScreen` within the entry's first frames), which ended the page's. The window shows over the
-  /// browser window instead, in its Space, without a full screen of its own: no Space change in or out.
-  private func showInWindowSpace(of main: NSWindow) {
+  /// browser window instead, in its Space, without a full screen of its own: no Space change in or out. In another
+  /// window's full-screen Space (`holder`), it covers that window's frame, and goes as that full screen ends.
+  private func showInWindowSpace(of main: NSWindow, covering holder: NSWindow? = nil) {
     guard let window else { return }
     // Its Space isn't the one in front (it didn't come forward in time): shown now, the window would cover another. Nor
     // over a sheet the browser window shows meanwhile.
     guard main.isOnActiveSpace, main.attachedSheet == nil else { return end() }
+    let covered = holder ?? main
     showsInWindowSpace = true
     window.styleMask = [.borderless]
     window.collectionBehavior = [.fullScreenAuxiliary]
     window.hasShadow = false
-    window.setFrame(main.frame, display: false)
+    window.setFrame(covered.frame, display: false)
     let center = NotificationCenter.default
-    // Over the browser window's frame as it changes (a display's resolution, its Space moved to another display).
+    // Over the covered window's frame as it changes (a display's resolution, its Space moved to another display).
     for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification, NSWindow.didChangeScreenNotification] {
-      browserObservers.append(center.addObserver(forName: name, object: main, queue: .main) { [weak self, weak main] _ in
+      browserObservers.append(center.addObserver(forName: name, object: covered, queue: .main) { [weak self, weak covered] _ in
         MainActor.assumeIsolated {
-          guard let self, let main, !self.state.isEnding, let window = self.window, window.frame != main.frame else { return }
-          window.setFrame(main.frame, display: true)
+          guard let self, let covered, !self.state.isEnding, let window = self.window, window.frame != covered.frame else { return }
+          window.setFrame(covered.frame, display: true)
         }
       })
     }
-    browserObservers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: main, queue: .main) { [weak self] _ in
-      // A turn later: a click on its title bar's green button makes it key just before it leaves full screen (which
-      // ends this window by then).
-      DispatchQueue.main.async { MainActor.assumeIsolated { self?.browserWindowChosen() } }
-    })
+    // That Space goes with the holder's full screen: left behind, the window would cover the desktop.
+    if let holder {
+      for name in [NSWindow.willExitFullScreenNotification, NSWindow.willCloseNotification] {
+        browserObservers.append(center.addObserver(forName: name, object: holder, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { if let self, !self.state.isEnding { self.end() } }
+        })
+      }
+    }
+    // The browser window, or the holder it covers (⌘`, the Window menu), taking the keyboard comes up over this window.
+    for chosen in [main, holder].compactMap({ $0 }) {
+      browserObservers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: chosen, queue: .main) { [weak self] _ in
+        // A turn later: a click on its title bar's green button makes it key just before it leaves full screen (which
+        // ends this window by then).
+        DispatchQueue.main.async { MainActor.assumeIsolated { self?.browserWindowChosen() } }
+      })
+    }
     // Before the sheet has the keyboard (this window may still have it, and the sheet can take it without the browser
     // window ever becoming key).
     browserObservers.append(center.addObserver(forName: NSWindow.willBeginSheetNotification, object: main, queue: .main) { [weak self] _ in
@@ -386,7 +415,7 @@ final class HTMLFullscreenWindowController: NSWindowController, NSWindowDelegate
   }
 
   /// The browser window under the video was chosen over it: it took the keyboard (Settings, a link opened from another
-  /// app, the Window menu, ⌘`) or a sheet. The page leaves fullscreen and shows in its pane, rather than cover what was
+  /// app, the Window menu, ⌘`) or a sheet; or, in another window's full-screen Space, that window took the keyboard. The page leaves fullscreen and shows in its pane, rather than cover what was
   /// asked for or play on unseen behind it; the browser window keeps the keyboard.
   private func browserWindowChosen(evenIfKey: Bool = false) {
     guard showsInWindowSpace, !state.isEnding, let window, window.isVisible, evenIfKey || !window.isKeyWindow,
