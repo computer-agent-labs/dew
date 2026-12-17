@@ -609,6 +609,69 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(ProjectFold.pillSteps(variants: 3, project: true).map(\.variant), [0, 0, 0, 1, 2])
     XCTAssertEqual(ProjectFold.pillSteps(variants: 3, project: true).map(\.project), [.whole, .icon, .folded, .folded, .folded])
     XCTAssertEqual(ProjectFold.pillSteps(variants: 3, project: false).map(\.variant), [0, 1, 2])
+    // The page's row walks one order (design rule M14): the project button to its icon, then the pinned extensions into
+    // the puzzle one at a time, then the project button into the … and the pill's own buttons (the steps above); a
+    // narrower row never shows more.
+    XCTAssertEqual(ProjectFold.pinsFoldAt([.whole, .icon, .folded, .folded]), 1)
+    XCTAssertEqual(ProjectFold.pinsFoldAt([.icon, .icon, .folded]), 0, "a project button already at its icon: pins first")
+    XCTAssertEqual(ProjectFold.pinsFoldAt([.whole]), 0)
+    func rowNeed(_ pins: Int, _ step: Int) -> CGFloat { [300, 270, 250, 230, 210][step] + CGFloat(pins) * 30 }
+    func walked(_ width: CGFloat) -> [Int] {
+      let walk = ProjectFold.walk(pins: 3, steps: 5, pinsFoldAt: 1) { rowNeed($0, $1) <= width }
+      return [walk.pins, walk.step]
+    }
+    XCTAssertEqual(walked(400), [3, 0])
+    XCTAssertEqual(walked(380), [3, 1], "the project button goes to its icon before a pin folds")
+    XCTAssertEqual(walked(345), [2, 1], "then a pin folds, the project button at its icon")
+    XCTAssertEqual(walked(280), [0, 1], "the pins all fold before the project button goes into the …")
+    XCTAssertEqual(walked(260), [0, 2], "then the project button goes into the …")
+    XCTAssertEqual(walked(100), [0, 4], "too narrow for any: all of them fold")
+    XCTAssertEqual(ProjectFold.walk(pins: 0, steps: 5) { rowNeed($0, $1) <= 400 }.step, 0)
+    // The title's floor through the walk: its own width (64 to 110 pt) while the pins and the project button fold, 110
+    // while the pill's own buttons do, and the breadcrumb's 40 with either.
+    XCTAssertEqual(ButtonFit.walkFloor(ownButtons: false, titleWidth: 55, breadcrumb: false), 64)
+    XCTAssertEqual(ButtonFit.walkFloor(ownButtons: false, titleWidth: 90, breadcrumb: true), 90 + ButtonFit.breadcrumbMinimum)
+    XCTAssertEqual(ButtonFit.walkFloor(ownButtons: false, titleWidth: 300, breadcrumb: true),
+                   ButtonFit.walkFloor(ownButtons: true, titleWidth: 300, breadcrumb: true),
+                   "a long title keeps as much with the breadcrumb before a pin folds as before an own button does")
+    XCTAssertEqual(ButtonFit.walkFloor(ownButtons: false, titleWidth: 300, breadcrumb: false), ButtonFit.titleMinimum)
+    XCTAssertEqual(ButtonFit.walkFloor(ownButtons: true, titleWidth: 55, breadcrumb: false), ButtonFit.titleMinimum)
+    XCTAssertEqual(ButtonFit.walkFloor(ownButtons: true, titleWidth: 55, breadcrumb: true), ButtonFit.titleMinimum + ButtonFit.breadcrumbMinimum)
+    // Which steps are judged at the own buttons' floor: those before an own button's fold with no pin inline, but not
+    // the project button's step into the "…", which keeps the title's own (as its icon did).
+    let projects: [ProjectFold] = [.whole, .icon, .folded, .folded, .folded], folds = [false, false, false, true, true]
+    XCTAssertEqual((0..<5).map { ProjectFold.floorsOwnButtons(projects: projects, own: folds, index: $0, pins: 0) },
+                   [false, false, false, true, true])
+    XCTAssertFalse(ProjectFold.floorsOwnButtons(projects: projects, own: folds, index: 3, pins: 1))
+    XCTAssertTrue(ProjectFold.floorsOwnButtons(projects: [.whole, .whole], own: [false, true], index: 0, pins: 0),
+                  "no project button: the own buttons' floor before the first folds")
+    XCTAssertTrue(ProjectFold.floorsOwnButtons(projects: [.folded, .folded], own: [false, true], index: 0, pins: 0),
+                  "a project button another row put in the …: the own buttons' floor")
+    // Split screen's side row at 1200 pt with a short title (about 55 pt), no pins: 260 pt for the title and the pill's
+    // buttons. The project button whole needs 200, its icon 160, in the "…" 132, then its own buttons fold (104, 76).
+    // Each step is judged at the floor of the next one's fold: the title's own before the project button's, 110 before
+    // an own button's. Its icon stays; judged at 110 throughout, it would hide with room for it.
+    let side: [CGFloat] = [200, 160, 132, 104, 76]
+    func sideWalk(_ room: CGFloat) -> Int {
+      ProjectFold.walk(pins: 0, steps: side.count) { pins, step in
+        side[step] + ButtonFit.walkFloor(ownButtons: ProjectFold.floorsOwnButtons(projects: projects, own: folds, index: step, pins: pins),
+                                         titleWidth: 55, breadcrumb: false) <= room
+      }.step
+    }
+    XCTAssertEqual(sideWalk(260), 1, "a short title keeps the project button's icon while there's room for it")
+    XCTAssertEqual(sideWalk(220), 2, "then the project button goes into the … alone, before an own button folds")
+    XCTAssertEqual(ProjectFold.walk(pins: 0, steps: side.count) { _, step in side[step] + ButtonFit.titleMinimum <= 260 }.step, 2)
+    var sideFolded = 0
+    for room in stride(from: CGFloat(320), through: 120, by: -2) {
+      XCTAssertGreaterThanOrEqual(sideWalk(room), sideFolded, "\(room) pt shows more than a wider row")
+      sideFolded = sideWalk(room)
+    }
+    var folded = 0
+    for width in stride(from: CGFloat(420), through: 180, by: -5) {
+      let w = walked(width), now = w[1] == 0 ? 0 : w[1] == 1 ? 4 - w[0] : 3 + w[1]
+      XCTAssertGreaterThanOrEqual(now, folded, "\(width) pt shows more than a wider row")
+      folded = now
+    }
     // The title is read only where it can change the answer.
     XCTAssertFalse(SidebarRowFold.dependsOnTitle(room: 600, parts: 52, reserve: 120, widths: widths))
     XCTAssertFalse(SidebarRowFold.dependsOnTitle(room: 100, parts: 52, reserve: 120, widths: widths))

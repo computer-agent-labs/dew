@@ -753,16 +753,31 @@ public struct ButtonLayout: Hashable, Sendable {
   }
 }
 
-/// When the window is too narrow for every button (the folded ones listed in a menu): the title shrinks
-/// first, to `titleMinimum`; then
-/// the title bar's buttons fold into a "…" at its end, the last-placed first, then the top bar's. Back and forward, reload
-/// (shown on hover, taking the title's room then) and the buttons that only show when they apply never fold. Decided as
-/// the bar is laid out (`TopBarRowLayout`, `ViewThatFits`), never from a width kept in state.
+/// When the window is too narrow for every button (the folded ones listed in a menu), a page's row folds in one order
+/// (design rule M14): the title shrinks first; then a local page's project button goes to its icon (`ProjectFold`); then
+/// the pinned extensions fold into the puzzle's list, the last-placed first; then the project button goes into the
+/// row's "…", the title
+/// keeping its own width for these (`walkFloor`: at least 64 pt, at most `titleMinimum`, and the breadcrumb its least), so a short title doesn't fold
+/// them while there's room, and the project button goes into the "…" alone (`ProjectFold.floorsOwnButtons`); then the
+/// title bar's buttons fold into the "…", the last-placed first, then the top bar's,
+/// the title keeping `titleMinimum` (and the breadcrumb's `breadcrumbMinimum`). Past them the title goes down to 64 pt,
+/// then Forward, Reload (and the side page's Copy link), the puzzle (one Extensions row in the "…"), the title to 32 pt
+/// and the address, Back, the buttons that only show when they apply and the tags (`TitlePill.layout`). Walked in that
+/// one order (`ProjectFold.walk`), a narrower row never shows more than a wider one. Decided as the bar is laid out,
+/// never from a width kept in state.
 public enum ButtonFit {
   /// The page title's least width before buttons fold: its icon and about ten characters.
   public static let titleMinimum: CGFloat = 110
   /// The workspace's name before the title, when the sidebar floats: its icon and the slash (its name shrinks first).
   public static let breadcrumbMinimum: CGFloat = 40
+
+  /// The title's least room at one step of the row's fold walk (`ProjectFold.walk`), by what the next step folds: a
+  /// pinned extension or the project button, the title's own width (`titleWidth`: its favicon and words), at least 64 pt
+  /// and at most `titleMinimum`; one of the row's own buttons (`ownButtons`), `titleMinimum`. With the breadcrumb, its
+  /// least too, so the title's words keep their room beside it.
+  public static func walkFloor(ownButtons: Bool, titleWidth: CGFloat, breadcrumb: Bool) -> CGFloat {
+    (ownButtons ? titleMinimum : min(titleMinimum, max(64, titleWidth))) + (breadcrumb ? breadcrumbMinimum : 0)
+  }
 }
 
 /// A right sidebar hidden in split screen puts its buttons at the end of the side card's row, after the right-hand ones
@@ -877,8 +892,8 @@ public enum SidebarRowFold {
 }
 
 /// How a local page's project button shows in a title pill short of room, the title keeping its least: whole (its
-/// mark, project and branch),
-/// its mark alone, or in the "…".
+/// mark, project and branch), its mark alone, or in the "…". It goes to its icon before the pinned extensions fold, and
+/// into the "…" after them (`walk`).
 public enum ProjectFold: Int, Comparable, Sendable {
   case whole, icon, folded
 
@@ -889,5 +904,45 @@ public enum ProjectFold: Int, Comparable, Sendable {
   public static func pillSteps(variants: Int, project: Bool) -> [(variant: Int, project: ProjectFold?)] {
     let rest = (0..<max(1, variants)).map { (variant: $0, project: project ? ProjectFold.folded : nil) }
     return project ? [(0, .whole), (0, .icon)] + rest : rest
+  }
+
+  /// A page's row's walk through its fold (design rule M14): the pill's `steps` (`pillSteps`) up to `pinsFoldAt` with
+  /// every pinned extension inline (the project button whole, then its icon); then the pinned extensions fold into the
+  /// puzzle, one at a time from `pins` inline (the last-placed first), at that step; then, none of them inline, the rest
+  /// of the steps in order (the project button into the "…", then the pill's own buttons). The first that `fits` (the
+  /// pins inline, the step's index); if none does, all of them fold. Walked in that one order, a narrower row never shows
+  /// more than a wider one.
+  public static func walk(pins: Int, steps: Int, pinsFoldAt: Int = 0,
+                          fits: (_ pins: Int, _ step: Int) -> Bool) -> (pins: Int, step: Int) {
+    let last = max(0, steps - 1)
+    let lead = min(max(0, pinsFoldAt), last)
+    var pins = max(0, pins)
+    var from = 0
+    if pins > 0 {
+      for step in 0..<lead where fits(pins, step) { return (pins, step) }
+      while pins > 0, !fits(pins, lead) { pins -= 1 }
+      if pins > 0 { return (pins, lead) }
+      from = lead
+    }
+    for step in from..<last where fits(0, step) { return (0, step) }
+    return (0, last)
+  }
+
+  /// The step of `pillSteps` the pinned extensions fold at (`walk`): the project button's icon, when it has one to go
+  /// to (design rule M14: the project button shrinks to its icon before a pinned extension folds); else the first.
+  public static func pinsFoldAt(_ projects: [ProjectFold]) -> Int {
+    guard projects.first == .whole, let icon = projects.firstIndex(of: .icon) else { return 0 }
+    return icon
+  }
+
+  /// Whether step `index` of a pill's walk (`walk`; the steps' project buttons and whether each folds any of the pill's
+  /// own buttons) is judged at the floor the pill's own buttons fold at (`ButtonFit.walkFloor`'s `ownButtons`): no
+  /// pinned extension inline and the next step folds one of them; but not the step that puts the project button into
+  /// the "…", which keeps the title's own floor, as its icon did, so the project button goes into the "…" alone before
+  /// any of the pill's own buttons fold (design rule M14).
+  public static func floorsOwnButtons(projects: [ProjectFold], own: [Bool], index: Int, pins: Int) -> Bool {
+    guard pins == 0, own.indices.contains(index), projects.indices.contains(index) else { return false }
+    guard own[min(index + 1, own.count - 1)] else { return false }
+    return !(index > 0 && projects[index] == .folded && projects[index - 1] != .folded)
   }
 }
