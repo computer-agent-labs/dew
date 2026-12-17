@@ -34,6 +34,9 @@ final class TitlePill: NSView {
   weak var sidebarAgent: TopBarButton?
   private let mirrorsFocus: Bool
   var inSidebar = false { didSet { if inSidebar != oldValue { refresh() } } }
+  /// Laid out with no page (the address in the sidebar in an empty workspace; not the split screen's mirror of the
+  /// focused page): Back, Forward and Reload dimmed, and a click on the address starts a New Page.
+  private var keepsEmptyRow: Bool { inSidebar && tab == nil && !mirrorsFocus }
 
   var tab: BrowserTab? {
     didSet {
@@ -44,6 +47,8 @@ final class TitlePill: NSView {
         hoverZone = nil
       }
       favicon.tab = tab; summary?.tab = tab; project.tab = tab; observe()
+      // In the sidebar the row stays with no page (`keepsEmptyRow`): laid out again as it empties or fills.
+      if inSidebar, (tab == nil) != (oldValue == nil) { needsLayout = true }
       // The side pill's "…" open as another page comes into the pane: its rows run on that one.
       if showsPageCommands { overflowList?.page = tab?.id }
     }
@@ -766,6 +771,9 @@ final class TitlePill: NSView {
       s.extensionWorkspace = ws.id
       s.extensionPlaces = extensions.pillLayout(in: ws.id).places
     }
+    // The bar's buttons are the person's layout, page or not: the sidebar's address keeps them with no page
+    // (`keepsEmptyRow`), dimmed where they act on one.
+    readButtons(into: &s)
     guard let tab else { return s }
     let live = tab.liveState
     s.tabID = tab.id
@@ -817,6 +825,12 @@ final class TitlePill: NSView {
     if showsWorkspace, !side, miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true), let ws = tab.workspace {
       s.crumb = Shown.Crumb(id: ws.id, icon: ws.workspaceIcon, glyph: SpecialWorkspaceGlyph.glyph(for: ws), title: ws.title)
     }
+    return s
+  }
+
+  /// The bar's buttons as the person laid them out (`ButtonLayout`), and the ones they added that show now: read from
+  /// the app alone, so the same with no page.
+  private func readButtons(into s: inout Shown) {
     let layout = app.preferences.buttonLayout
     s.titleBarItems = layout.titleBar
     s.hasBackForward = layout.contains(.backForward)
@@ -855,7 +869,6 @@ final class TitlePill: NSView {
       }
       s.foldable = ids.map(ButtonLayout.Item.command)
     }
-    return s
   }
 
   // MARK: "Your buttons" (TitlePill's `rightButtons`)
@@ -1578,7 +1591,7 @@ final class TitlePill: NSView {
     layoutRowClip()
     if inSidebar { layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor }
     let s = shown
-    guard s.tabID != nil else {
+    guard s.tabID != nil || keepsEmptyRow else {
       foldsExtensionsNow = false
       reportFoldAnchor()
       return
@@ -1799,6 +1812,8 @@ final class TitlePill: NSView {
       }
     }
     let reloadAbove = separate && hasReloadInBar
+    // Nothing to reload with no page (`keepsEmptyRow`): dimmed, as Back and Forward are.
+    reload.isEnabled = s.tabID != nil
     let reloadHost: NSView = reloadAbove ? sidebarNavigation : self
     if reload.superview !== reloadHost { reloadHost.addSubview(reload) }
     if reloadAbove {
@@ -2110,7 +2125,9 @@ final class TitlePill: NSView {
       titleGroup.alphaValue = CGFloat(opacity)
     }
     // The favicon and the words only: the workspace crumb stays.
-    if favicon.isHidden != s.titleInThreadHeader { favicon.isHidden = s.titleInThreadHeader }
+    // With no page (`keepsEmptyRow`) no favicon either: the empty address shows nothing of a page.
+    let hideFavicon = s.titleInThreadHeader || s.tabID == nil
+    if favicon.isHidden != hideFavicon { favicon.isHidden = hideFavicon }
     // (The label's own: with its room, below.)
     // Carried off by its title, the favicon and the words fade out of the bar on the fast snap (`carryMotion`); the
     // workspace crumb stays.
@@ -2697,9 +2714,13 @@ final class TitlePill: NSView {
   }
 
   /// The title's click: the command bar edits (replaces) this page's address. A look at the address counts towards the
-  /// website-name suggestion (`SuggestionSignal.addressChecked`).
+  /// website-name suggestion (`SuggestionSignal.addressChecked`). With no page (the sidebar's address in an empty
+  /// workspace) it starts a New Page, as ⌘T does.
   private func editAddress() {
-    guard let tab else { return }
+    guard let tab else {
+      if keepsEmptyRow { app.actions.newPage() }
+      return
+    }
     app.commandSystem?.env.recordSuggestionSignal?(.addressChecked, tab.id)
     app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
   }

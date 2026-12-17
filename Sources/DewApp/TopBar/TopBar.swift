@@ -1089,8 +1089,9 @@ final class TopBar: NSView, WindowMoveHolding {
       addressSidebar?.addressBar = nil
       focusedAddress = nil
     }
-    // Move the same control so editing, site details and extension popovers keep their real anchors.
-    let move = shown.addressInSidebar && !mirror && mainTab != nil && addressSidebar != nil
+    // Move the same control so editing, site details and extension popovers keep their real anchors. With no page (an
+    // empty workspace, the last page closed) too: the sidebar keeps its address and navigation, inert until a page opens.
+    let move = shown.addressInSidebar && !mirror && (mainTab != nil || !split) && addressSidebar != nil
     if move != mainPill.inSidebar {
       if move, let sidebar = addressSidebar {
         sidebar.addSubview(mainPill.sidebarNavigation)
@@ -2060,7 +2061,8 @@ final class TopBar: NSView, WindowMoveHolding {
     }
     // In the sidebar it isn't under the row's cover: hidden behind a Peek, as before.
     let pillPeekHidden = s.peek && mainPill.inSidebar
-    mainPill.isHidden = pillPeekHidden || mainPill.tab == nil
+    // In the sidebar it stays with no page (`TitlePill.keepsEmptyRow`).
+    mainPill.isHidden = pillPeekHidden || (mainPill.tab == nil && !mainPill.inSidebar)
     if !pillPeekHidden {
       let start = mainStart
       let end = mainEnd
