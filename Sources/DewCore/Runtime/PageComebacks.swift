@@ -36,11 +36,11 @@ public final class PageComeback {
   /// The picture decoded for display while it shows (from its first frame to the hand-over; not observed).
   @ObservationIgnored public var image: CGImage?
 
-  init(picture: ComebackPicture, tabID: UUID, pictures: PagePictures, inPlace: Bool, document: Int) {
-    pointSize = picture.pointSize
-    url = picture.url
-    background = picture.background
-    profile = picture.profile
+  init(metadata: PagePictures.PictureMetadata, tabID: UUID, pictures: PagePictures, inPlace: Bool, document: Int) {
+    pointSize = metadata.pointSize
+    url = metadata.url
+    background = metadata.background
+    profile = metadata.profile
     self.tabID = tabID
     self.pictures = pictures
     self.inPlace = inPlace
@@ -270,7 +270,7 @@ public final class PageComebacks {
   /// when it fits, waits for the page to be shown again.
   func freed(_ tab: BrowserTab, inPlace: Bool) {
     pages[tab.id] = nil
-    guard isEnabled, let runtime, !runtime.isPrivate(tab), let picture = pictures.picture(for: tab.id) else {
+    guard isEnabled, let runtime, !runtime.isPrivate(tab), let picture = pictures.metadata(for: tab.id) else {
       tab.liveState.comeback = nil
       return
     }
@@ -285,7 +285,7 @@ public final class PageComebacks {
       tab.liveState.comeback = nil
       return
     }
-    tab.liveState.comeback = PageComeback(picture: picture, tabID: tab.id, pictures: pictures, inPlace: inPlace,
+    tab.liveState.comeback = PageComeback(metadata: picture, tabID: tab.id, pictures: pictures, inPlace: inPlace,
                                           document: tab.liveState.documentGeneration)
     comebackTabs[tab.id] = Shown(tab)
   }

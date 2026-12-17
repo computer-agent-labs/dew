@@ -184,9 +184,32 @@ public final class PagePictures {
   /// The pages with a picture, least recently shown first.
   public var ids: [UUID] { order }
 
+  /// In-memory metadata of a stored picture, without its JPEG bytes (never touches disk for spilled entries).
+  public struct PictureMetadata: Equatable, Sendable {
+    public var pointSize: CGSize
+    public var url: URL
+    public var atTop: Bool
+    public var background: RGBA?
+    public var profile: ProfileKind?
+    public var isStale: Bool
+    public var takenAt: Date
+
+    public func isOf(_ url: URL?) -> Bool {
+      guard let url else { return false }
+      return ComebackPicture.withoutFragment(url) == ComebackPicture.withoutFragment(self.url)
+    }
+  }
+
   /// Fast metadata-only existence check that never touches disk for spilled entries.
   public func hasPicture(for id: UUID) -> Bool {
     pictures[id] != nil
+  }
+
+  /// Fast metadata-only lookup that never reads spilled JPEG bytes from disk.
+  public func metadata(for id: UUID) -> PictureMetadata? {
+    guard let p = pictures[id]?.picture else { return nil }
+    return PictureMetadata(pointSize: p.pointSize, url: p.url, atTop: p.atTop,
+                           background: p.background, profile: p.profile, isStale: p.isStale, takenAt: p.takenAt)
   }
 
   /// Removes this instance's temporary spill folder (called on clean termination).
@@ -201,9 +224,13 @@ public final class PagePictures {
     }
   }
 
+  /// Number of spilled JPEG reads from disk (`picture(for:)`, unit tests).
+  private(set) var spillReadsForTesting = 0
+
   public func picture(for id: UUID) -> ComebackPicture? {
     guard let stored = pictures[id] else { return nil }
     if let file = stored.spilledFile {
+      spillReadsForTesting += 1
       guard let jpeg = try? Data(contentsOf: file) else {
         remove(id)
         return nil

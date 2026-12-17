@@ -367,4 +367,44 @@ final class TabPinningUseCaseTests: XCTestCase {
   func testEmptySelection_staysEmpty() {
     XCTAssertEqual(TabPinningUseCase.selectionToPin(from: []), [])
   }
+
+  func testPinnedFirstOrderGroupsSubtreesKeepsOrphansAndScales() {
+    let u1 = tab("u1")
+    let u1SubU = tab("u1SubU", parent: u1)
+    let u1SubP = tab("u1SubP", parent: u1); u1SubP.pinned = true
+    let p1 = tab("p1"); p1.pinned = true
+    let p1SubU = tab("p1SubU", parent: p1)
+    let p1SubP = tab("p1SubP", parent: p1); p1SubP.pinned = true
+    let detachedParent = BrowserTab(url: URL(string: "https://example.com/gone")!, title: "gone")
+    let orphan = tab("orphan", parent: detachedParent)
+
+    let ordered = PinnedTabOrdering.pinnedFirstOrder(workspace.tabs)
+    XCTAssertEqual(ordered.map(\.title), ["p1", "p1SubP", "p1SubU", "u1", "u1SubP", "u1SubU", "orphan"])
+    _ = (u1SubU, p1SubU, orphan)
+
+    // Large workspace parity check.
+    var large: [BrowserTab] = []
+    large.reserveCapacity(1_000)
+    for i in 0..<500 {
+      let root = BrowserTab(url: URL(string: "https://example.com/r\(i)")!, title: "r\(i)")
+      root.pinned = i.isMultiple(of: 2)
+      let child = BrowserTab(url: URL(string: "https://example.com/c\(i)")!, title: "c\(i)")
+      child.parent = root
+      child.pinned = i.isMultiple(of: 3)
+      large.append(root)
+      large.append(child)
+    }
+    let result = PinnedTabOrdering.pinnedFirstOrder(large)
+    XCTAssertEqual(result.count, large.count)
+    XCTAssertEqual(Set(result.map(ObjectIdentifier.init)).count, large.count)
+    // First 250 roots (500 tabs with their children) are all pinned roots.
+    for pair in stride(from: 0, to: 500, by: 2) {
+      XCTAssertTrue(result[pair].pinned)
+      XCTAssertTrue(result[pair + 1].parent === result[pair])
+    }
+    for pair in stride(from: 500, to: 1_000, by: 2) {
+      XCTAssertFalse(result[pair].pinned)
+      XCTAssertTrue(result[pair + 1].parent === result[pair])
+    }
+  }
 }

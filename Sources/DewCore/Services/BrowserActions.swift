@@ -1343,9 +1343,7 @@ public final class BrowserActions {
       let current = workspace.tabsArray
       let ordered = PinnedTabOrdering.pinnedFirstOrder(current)
       guard ordered != current else { continue }
-      for (index, tab) in ordered.enumerated() where workspace.tabsArray[safe: index] !== tab {
-        workspace.insertIntoTabs(tab, at: index)
-      }
+      workspace.reorderTabs(ordered)
     }
   }
 

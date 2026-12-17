@@ -198,8 +198,100 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     scheduleFolderNormalize()
   }
 
+  private func removeBatchFromTabs(_ ids: Set<ObjectIdentifier>) {
+    var removed: [BrowserTab] = []
+    var kept: [BrowserTab] = []
+    kept.reserveCapacity(tabs.count)
+    for tab in tabs {
+      if ids.contains(ObjectIdentifier(tab)) {
+        removed.append(tab)
+      } else {
+        kept.append(tab)
+      }
+    }
+    guard !removed.isEmpty else { return }
+    tabs = kept
+    for tab in removed {
+      library?.changeLog.touch(tab)
+      if tab.workspace === self { tab._setWorkspace(nil) }
+    }
+    scheduleFolderNormalize()
+  }
+
+  /// Inserts (or moves) `newTabs` as a contiguous block at `index` in the post-removal list (`tabs` with any pages
+  /// already present in `newTabs` removed first, clamped to `0...remaining.count`). If `newTabs` repeats a page, its
+  /// last occurrence is kept.
   public func insertIntoTabs(_ newTabs: [BrowserTab], at index: Int) {
-    for (offset, tab) in newTabs.enumerated() { insertIntoTabs(tab, at: index + offset) }
+    guard !newTabs.isEmpty else { return }
+    if newTabs.count == 1 {
+      insertIntoTabs(newTabs[0], at: index)
+      return
+    }
+    var seen = Set<ObjectIdentifier>(minimumCapacity: newTabs.count)
+    var hasDuplicates = false
+    for tab in newTabs {
+      if !seen.insert(ObjectIdentifier(tab)).inserted { hasDuplicates = true; break }
+    }
+    let batch: [BrowserTab]
+    let batchIDs: Set<ObjectIdentifier>
+    if hasDuplicates {
+      var kept = Set<ObjectIdentifier>(minimumCapacity: newTabs.count)
+      var deduped: [BrowserTab] = []
+      deduped.reserveCapacity(newTabs.count)
+      for tab in newTabs.reversed() where kept.insert(ObjectIdentifier(tab)).inserted {
+        deduped.append(tab)
+      }
+      batch = deduped.reversed()
+      batchIDs = kept
+    } else {
+      batch = newTabs
+      batchIDs = seen
+    }
+
+    var otherWorkspaces: [ObjectIdentifier: (workspace: Workspace, ids: Set<ObjectIdentifier>)] = [:]
+    for tab in batch {
+      if tab.isFavorite {
+        tab.favoriteLibrary?.removeFavorite(tab)
+        if !tab.pinned { tab.pinnedURL = nil }
+      }
+      if isQuick { Self.settleIntoQuick(tab) }
+      if let other = tab.workspace, other !== self {
+        let key = ObjectIdentifier(other)
+        if otherWorkspaces[key] == nil {
+          otherWorkspaces[key] = (other, [ObjectIdentifier(tab)])
+        } else {
+          otherWorkspaces[key]?.ids.insert(ObjectIdentifier(tab))
+        }
+      }
+    }
+    for entry in otherWorkspaces.values {
+      entry.workspace.removeBatchFromTabs(entry.ids)
+    }
+
+    var nextTabs: [BrowserTab] = []
+    nextTabs.reserveCapacity(tabs.count + batch.count)
+    for tab in tabs where !batchIDs.contains(ObjectIdentifier(tab)) {
+      nextTabs.append(tab)
+    }
+    let insertAt = min(max(0, index), nextTabs.count)
+    nextTabs.insert(contentsOf: batch, at: insertAt)
+    tabs = nextTabs
+    for tab in batch { tab._setWorkspace(self) }
+
+    let lower = insertAt > 0 ? tabs[insertAt - 1].sortKey : nil
+    let upper = insertAt + batch.count < tabs.count ? tabs[insertAt + batch.count].sortKey : nil
+    if let keys = SortKey.between(count: batch.count, lower: lower, upper: upper) {
+      for (tab, key) in zip(batch, keys) {
+        tab.sortKey = key
+        library?.changeLog.touch(tab)
+      }
+    } else {
+      for (tab, key) in zip(tabs, SortKey.spaced(count: tabs.count)) {
+        tab.sortKey = key
+        library?.changeLog.touch(tab)
+      }
+    }
+    scheduleFolderNormalize()
   }
 
   /// Inserts an ephemeral tour practice page at `index` using `SortKey.between` without re-spacing or marking any
@@ -273,9 +365,27 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// Reorders the list to `ordered` (the same pages), moving only the pages out of place.
   public func reorderTabs(_ ordered: [BrowserTab]) {
     guard ordered.count == tabs.count, ordered != tabs else { return }
-    for (index, tab) in ordered.enumerated() where tabs[safe: index] !== tab {
-      insertIntoTabs(tab, at: index)
+    let existing = Set(tabs.map(ObjectIdentifier.init))
+    let incoming = Set(ordered.map(ObjectIdentifier.init))
+    guard incoming == existing else {
+      for (index, tab) in ordered.enumerated() where tabs[safe: index] !== tab {
+        insertIntoTabs(tab, at: index)
+      }
+      return
     }
+    tabs = ordered
+    if let rekeyed = SortKey.rekeyed(ordered.map(\.sortKey)) {
+      for (i, key) in rekeyed {
+        ordered[i].sortKey = key
+        library?.changeLog.touch(ordered[i])
+      }
+    } else {
+      for (tab, key) in zip(ordered, SortKey.spaced(count: ordered.count)) {
+        tab.sortKey = key
+        library?.changeLog.touch(tab)
+      }
+    }
+    scheduleFolderNormalize()
   }
 
   // MARK: Folders

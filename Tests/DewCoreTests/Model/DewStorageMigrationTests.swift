@@ -583,6 +583,25 @@ final class ItemRowEdgeTests: XCTestCase {
     XCTAssertEqual(SortKey.rekeyed([4, 1, 2, 3]), [0: 1 - SortKey.step])
     XCTAssertEqual(SortKey.rekeyed([1, 1, 1]), [1: 1 + SortKey.step, 2: 1 + 2 * SortKey.step])
     XCTAssertEqual(SortKey.rekeyed([1, 3, 2, 4])?.count, 1)
+
+    // Batch interpolation across wide gaps handles 100+ items without exhausting precision.
+    let bounded = SortKey.between(count: 100, lower: 0, upper: SortKey.step)
+    XCTAssertEqual(bounded?.count, 100)
+    if let bounded {
+      XCTAssertTrue(bounded.first! > 0 && bounded.last! < SortKey.step)
+      XCTAssertTrue(zip(bounded, bounded.dropFirst()).allSatisfy { $0 < $1 })
+    }
+    XCTAssertNil(SortKey.between(count: 100, lower: 0, upper: 1e-12))
+
+    // Large moved prefix (100 items) before 200 in-order items rekeys only the 100 moved items.
+    let keys = (200..<300).map { Double($0) * SortKey.step } + (0..<200).map { Double($0) * SortKey.step }
+    let updates = SortKey.rekeyed(keys)
+    XCTAssertEqual(updates?.count, 100)
+    if let updates {
+      var applied = keys
+      for (i, k) in updates { applied[i] = k }
+      XCTAssertTrue(zip(applied, applied.dropFirst()).allSatisfy { $0 < $1 })
+    }
   }
 
   /// Two Macs that imported the same history number its visits the same (the migration, and a visit recorded later);

@@ -34,19 +34,38 @@ public enum PinnedTabOrdering {
   /// otherwise). Pages whose parent isn't in the list keep their place at the end (never dropped
   /// from the workspace).
   public static func pinnedFirstOrder(_ tabs: [BrowserTab]) -> [BrowserTab] {
-    func sorted(_ group: [BrowserTab], parent: BrowserTab?) -> [BrowserTab] {
-      var pinned: [BrowserTab] = []
-      var unpinned: [BrowserTab] = []
-      for tab in group where tab.parent === parent {
-        let children = tabs.filter { $0.parent === tab }
-        let subtree = [tab] + (children.isEmpty ? [] : sorted(children, parent: tab))
-        if tab.pinned { pinned += subtree } else { unpinned += subtree }
+    guard tabs.count > 1 else { return tabs }
+    var roots: [BrowserTab] = []
+    var childrenByParent: [ObjectIdentifier: [BrowserTab]] = [:]
+    for tab in tabs {
+      if let parent = tab.parent {
+        childrenByParent[ObjectIdentifier(parent), default: []].append(tab)
+      } else {
+        roots.append(tab)
       }
-      return pinned + unpinned
     }
-    let result = sorted(tabs, parent: nil)
-    let placed = Set(result.map(ObjectIdentifier.init))
-    return result + tabs.filter { !placed.contains(ObjectIdentifier($0)) }
+    var result: [BrowserTab] = []
+    result.reserveCapacity(tabs.count)
+    var placed = Set<ObjectIdentifier>(minimumCapacity: tabs.count)
+    func appendSorted(_ group: [BrowserTab]) {
+      for pinnedPass in [true, false] {
+        for tab in group where tab.pinned == pinnedPass {
+          let id = ObjectIdentifier(tab)
+          guard placed.insert(id).inserted else { continue }
+          result.append(tab)
+          if let children = childrenByParent[id] {
+            appendSorted(children)
+          }
+        }
+      }
+    }
+    appendSorted(roots)
+    if result.count < tabs.count {
+      for tab in tabs where !placed.contains(ObjectIdentifier(tab)) {
+        result.append(tab)
+      }
+    }
+    return result
   }
 }
 

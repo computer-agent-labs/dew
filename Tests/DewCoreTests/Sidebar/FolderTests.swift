@@ -2291,4 +2291,73 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertNil(SearchNavigation.link(fromPasted: "mailto:me@x.com"))
     XCTAssertNil(SearchNavigation.link(fromPasted: ""))
   }
+
+  /// Linear `FolderLayout.normalize` preserves leading, trailing, attached, and interleaved Side tabs,
+  /// groups folders/dividers/pinned sections and subpages identically to sequential family moves, and is idempotent.
+  func testNormalizeMatchesReferenceAcrossPinnedFoldersDividersSubpagesAndSideTabs() {
+    func side(_ n: String, attachedTo main: BrowserTab? = nil) -> BrowserTab {
+      let t = tab(n)
+      t.displayInSideView = true
+      t.attachedToID = main?.id
+      return t
+    }
+    let s0 = side("s0")
+    let a = tab("a")
+    let s1 = side("s1")
+    let a1 = tab("a1", parent: a)
+    let b = tab("b")
+    let s2 = side("s2", attachedTo: b)
+    let c = tab("c")
+    let c1 = tab("c1", parent: c)
+    let p = tab("p"); p.pinned = true; p.pinnedURL = p.url
+    let p1 = tab("p1", parent: p)
+    let d = tab("d")
+    let s3 = side("s3")
+    let e = tab("e")
+    let s4 = side("s4")
+
+    let pf = folder("PF", dividers: ["PD1"])
+    pf.isPinned = true
+    let f = folder("F", dividers: ["D1", "D2"])
+    put(b, in: f, 1)
+    put(d, in: f, 0)
+    put(e, in: f, 1)
+    put(c, in: pf, 0)
+    c.pinned = true; c.pinnedURL = c.url
+
+    // Reference sequential move algorithm on the initial snapshot.
+    let initial = ws.tabs
+    let desired = FolderLayout.entries(of: ws).flatMap(\.families)
+    var expected = initial
+    var previousLast: BrowserTab?
+    for family in desired {
+      let start = previousLast.flatMap { last in expected.firstIndex { $0 === last }.map { $0 + 1 } } ?? 0
+      let nextMain = expected[start...].first(where: FolderLayout.isMain)
+      if nextMain !== family.root {
+        let moving = Set(family.tabs.map(ObjectIdentifier.init))
+        expected.removeAll { moving.contains(ObjectIdentifier($0)) }
+        let at = previousLast.flatMap { last in expected.firstIndex { $0 === last }.map { $0 + 1 } }
+          ?? expected.firstIndex(where: FolderLayout.isMain) ?? expected.count
+        expected.insert(contentsOf: family.tabs, at: at)
+      }
+      previousLast = family.tabs.last
+    }
+
+    XCTAssertEqual(FolderLayout.normalizedTabs(initial, desired: desired), expected)
+    FolderLayout.normalize(ws)
+    XCTAssertEqual(ws.tabs, expected)
+    XCTAssertEqual(ws.tabs.first, s0, "leading side tab stays first")
+    XCTAssertEqual(ws.tabs.last, s4, "trailing side tab stays last")
+    XCTAssertEqual(ws.allSideTabs, [s0, s1, s2, s3, s4], "relative order of side tabs preserved")
+    let keys = ws.tabs.map(\.sortKey)
+    XCTAssertEqual(Set(keys).count, keys.count, "sort keys unique")
+    XCTAssertEqual(keys, keys.sorted(), "sort keys strictly monotonic")
+    assertRuns(ws, "after complex normalize")
+
+    // Idempotent: a second normalize touches nothing.
+    _ = library.changeLog.drain()
+    FolderLayout.normalize(ws)
+    XCTAssertTrue(library.changeLog.drain().tabs.isEmpty, "already normalized: zero tab writes")
+    _ = (a1, c1, p1)
+  }
 }

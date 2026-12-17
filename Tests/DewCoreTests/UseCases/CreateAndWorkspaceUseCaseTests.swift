@@ -509,4 +509,64 @@ final class TabModelTests: XCTestCase {
     XCTAssertEqual(keys, keys.sorted())
     XCTAssertTrue(workspace.tabs.first === a)
   }
+
+  func testBatchInsertAtZeroAndMiddleKeepsMonotonicKeysWithoutRespacing() {
+    let existing = (0..<100).map { Fixture.tab("https://e\($0)", in: workspace) }
+    _ = library.changeLog.drain()
+
+    let front = (0..<150).map { BrowserTab(url: URL(string: "https://f\($0)")) }
+    workspace.insertIntoTabs(front, at: 0)
+    let drainedFront = library.changeLog.drain()
+    XCTAssertEqual(workspace.tabs, front + existing)
+    XCTAssertEqual(Set(drainedFront.tabs.map(\.id)), Set(front.map(\.id)),
+                   "batch insert at index 0 touches only the inserted tabs, with no full-workspace respace")
+    let keysAfterFront = workspace.tabs.map(\.sortKey)
+    XCTAssertEqual(Set(keysAfterFront).count, keysAfterFront.count)
+    XCTAssertEqual(keysAfterFront, keysAfterFront.sorted())
+
+    let middle = (0..<150).map { BrowserTab(url: URL(string: "https://m\($0)")) }
+    workspace.insertIntoTabs(middle, at: 150)
+    let drainedMid = library.changeLog.drain()
+    XCTAssertEqual(workspace.tabs, front + middle + existing)
+    XCTAssertEqual(Set(drainedMid.tabs.map(\.id)), Set(middle.map(\.id)),
+                   "batch insert between spaced neighbors interpolates without touching existing tabs")
+    let keysAfterMid = workspace.tabs.map(\.sortKey)
+    XCTAssertEqual(Set(keysAfterMid).count, keysAfterMid.count)
+    XCTAssertEqual(keysAfterMid, keysAfterMid.sorted())
+
+    // Cross-workspace batch move + duplicate dedup (last occurrence wins).
+    let other = Fixture.workspace("Other", in: library)
+    let moved = (0..<20).map { Fixture.tab("https://o\($0)", in: other) }
+    workspace.insertIntoTabs([moved[0], moved[1], moved[0]] + Array(moved.dropFirst(2)), at: 0)
+    XCTAssertTrue(other.tabs.isEmpty)
+    XCTAssertEqual(Array(workspace.tabs.prefix(20)), [moved[1], moved[0]] + Array(moved.dropFirst(2)))
+    let finalKeys = workspace.tabs.map(\.sortKey)
+    XCTAssertEqual(Set(finalKeys).count, finalKeys.count)
+    XCTAssertEqual(finalKeys, finalKeys.sorted())
+  }
+
+  func testReorderTabsTouchesOnlyMovedTabsAndHandlesLargeBlockMoves() {
+    let tabs = (0..<250).map { Fixture.tab("https://r\($0)", in: workspace) }
+    _ = library.changeLog.drain()
+
+    // Move the last 120 tabs to the front in one reorderTabs call.
+    let tail = Array(tabs.suffix(120))
+    let head = Array(tabs.prefix(130))
+    workspace.reorderTabs(tail + head)
+    let drained = library.changeLog.drain()
+    XCTAssertEqual(workspace.tabs, tail + head)
+    XCTAssertEqual(Set(drained.tabs.map(\.id)), Set(tail.map(\.id)),
+                   "only the 120 moved tabs are rekeyed; the 130 in-order tabs stay untouched")
+    let keys = workspace.tabs.map(\.sortKey)
+    XCTAssertEqual(Set(keys).count, keys.count)
+    XCTAssertEqual(keys, keys.sorted())
+
+    // When a gap between kept keys is already exhausted, reorderTabs respaces once cleanly.
+    tabs[0].sortKey = 1.0
+    tabs[1].sortKey = 1.0 + 1e-13
+    workspace.reorderTabs([tabs[0], tabs[2], tabs[1]] + Array(tabs.dropFirst(3)))
+    let respaced = workspace.tabs.map(\.sortKey)
+    XCTAssertEqual(Set(respaced).count, respaced.count)
+    XCTAssertEqual(respaced, respaced.sorted())
+  }
 }

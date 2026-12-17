@@ -893,6 +893,52 @@ final class PageComebackTests: XCTestCase {
     XCTAssertEqual(pictures.totalBytes, 2000)
     pictures.cleanUpSpillFolder()
   }
+
+  /// Freeing a tab whose picture spilled to disk captures metadata without reading the spilled JPEG from disk;
+  /// the JPEG is only read when the comeback actually displays, and a purged spill file ends the comeback cleanly.
+  func testFreedCapturesSpilledPictureMetadataWithoutReadingDiskAndReadsLazily() async {
+    let other = openTab("https://other.test/")
+    let page = openTab("https://spilled.test/")
+    let b = openTab("https://b.test/")
+    let c = openTab("https://c.test/")
+    let expectedJPEG = Data(repeating: 0xAB, count: 1 << 20)
+    let bg = RGBA(r: 0.1, g: 0.2, b: 0.3, a: 1)
+    let size = CGSize(width: 900, height: 700)
+    comebacks.pictures.store(ComebackPicture(jpeg: expectedJPEG, pixelSize: CGSize(width: 1800, height: 1400),
+                                             pointSize: size, url: URL(string: "https://spilled.test/")!,
+                                             atTop: true, background: bg, profile: .shared),
+                             for: page.id, isPrivate: false)
+    comebacks.pictures.store(picture(1 << 20, url: "https://b.test/"), for: b.id, isPrivate: false)
+    comebacks.pictures.store(picture(1 << 20, url: "https://c.test/"), for: c.id, isPrivate: false)
+    await comebacks.pictures.waitForPendingSpillsForTesting()
+    defer { comebacks.pictures.cleanUpSpillFolder() }
+
+    XCTAssertNotNil(comebacks.pictures.spilledFileForTesting(for: page.id), "oldest 1 MiB entry spilled past 2 MiB RAM cap")
+    XCTAssertEqual(comebacks.pictures.spillReadsForTesting, 0)
+
+    runtime.setVisibleTabs([other])
+    comebacks.freed(page, inPlace: true)
+
+    XCTAssertEqual(comebacks.pictures.spillReadsForTesting, 0, "freed must not synchronously read spilled JPEGs from disk")
+    let comeback = page.liveState.comeback
+    XCTAssertNotNil(comeback)
+    XCTAssertEqual(comeback?.pointSize, size)
+    XCTAssertEqual(comeback?.url.absoluteString, "https://spilled.test/")
+    XCTAssertEqual(comeback?.background, bg)
+    XCTAssertEqual(comeback?.profile, .shared)
+    XCTAssertEqual(comeback?.inPlace, true)
+
+    // Reading JPEG lazily when showing the comeback reads the spilled file once and returns exact bytes.
+    XCTAssertEqual(comeback?.jpeg, expectedJPEG)
+    XCTAssertEqual(comebacks.pictures.spillReadsForTesting, 1)
+
+    // If the OS purged the spilled file before display, reading jpeg returns nil and ends the waiting comeback cleanly.
+    if let spilled = comebacks.pictures.spilledFileForTesting(for: page.id) {
+      try? FileManager.default.removeItem(at: spilled)
+    }
+    XCTAssertNil(comeback?.jpeg)
+    XCTAssertNil(page.liveState.comeback, "purged spilled file clears the comeback via onRemove")
+  }
 }
 
 private extension ComebackPicture {

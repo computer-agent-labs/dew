@@ -480,6 +480,60 @@ public enum FolderLayout {
     return true
   }
 
+  /// Reorders Main families in `tabs` to match `desired` in a single O(N) pass, keeping Side tabs in place and
+  /// moving only out-of-place families right after the previous family's last tab (or before the first remaining
+  /// Main tab for the first family).
+  static func normalizedTabs(_ tabs: [BrowserTab], desired: [Family]) -> [BrowserTab] {
+    var out: [BrowserTab] = []
+    out.reserveCapacity(tabs.count)
+    var emitted = Set<ObjectIdentifier>(minimumCapacity: tabs.count)
+    var cursor = 0
+    var nextMain = 0
+    var isFirst = true
+
+    for family in desired {
+      if nextMain < cursor { nextMain = cursor }
+      while nextMain < tabs.count && (!isMain(tabs[nextMain]) || emitted.contains(ObjectIdentifier(tabs[nextMain]))) {
+        nextMain += 1
+      }
+      if isFirst {
+        isFirst = false
+        // Leading Side tabs stay before the first Main tab.
+        while cursor < nextMain {
+          let tab = tabs[cursor]
+          cursor += 1
+          if !emitted.contains(ObjectIdentifier(tab)) { out.append(tab) }
+        }
+      }
+      if nextMain < tabs.count, tabs[nextMain] === family.root {
+        // Family is already next in Main order: emit intervening Side tabs and the family in place.
+        if let last = family.tabs.last {
+          while cursor < tabs.count {
+            let tab = tabs[cursor]
+            cursor += 1
+            let id = ObjectIdentifier(tab)
+            if emitted.contains(id) { continue }
+            out.append(tab)
+            if isMain(tab) { emitted.insert(id) }
+            if tab === last { break }
+          }
+        }
+      } else {
+        for tab in family.tabs {
+          let id = ObjectIdentifier(tab)
+          if emitted.insert(id).inserted { out.append(tab) }
+        }
+      }
+    }
+
+    while cursor < tabs.count {
+      let tab = tabs[cursor]
+      cursor += 1
+      if !emitted.contains(ObjectIdentifier(tab)) { out.append(tab) }
+    }
+    return out
+  }
+
   /// `normalize`, with `away` the pages a drag just dropped: the folders without pages they were next to stay where the
   /// drag showed them (`placedEntries`).
   public static func normalize(_ workspace: Workspace, away: Away) {
@@ -487,25 +541,10 @@ public enum FolderLayout {
     guard !workspace.folders.isEmpty || (PinnedSection.isEnabled && workspace.tabs.contains(where: \.pinned)) else { return }
     let entries = entries(of: workspace, away: away)
     let desired = entries.flatMap(\.families)
-    var array = workspace.tabs
-    var changed = false
-    if !mainTabsMatch(array, desired: desired) {
-      var previousLast: BrowserTab?
-      for family in desired {
-        let start = previousLast.flatMap { last in array.firstIndex { $0 === last }.map { $0 + 1 } } ?? 0
-        let nextMain = array[start...].first(where: isMain)
-        if nextMain !== family.root {
-          let moving = Set(family.tabs.map(ObjectIdentifier.init))
-          array.removeAll { moving.contains(ObjectIdentifier($0)) }
-          let at = previousLast.flatMap { last in array.firstIndex { $0 === last }.map { $0 + 1 } }
-            ?? array.firstIndex(where: isMain) ?? array.count
-          array.insert(contentsOf: family.tabs, at: at)
-        }
-        previousLast = family.tabs.last
-      }
-      changed = true
+    let current = workspace.tabs
+    if !mainTabsMatch(current, desired: desired) {
+      workspace.reorderTabs(normalizedTabs(current, desired: desired))
     }
-    if changed { workspace.reorderTabs(array) }
     guard !workspace.folders.isEmpty else { return }
     noteAnchors(entries)
   }
