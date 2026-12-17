@@ -27,12 +27,23 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
   private let maxFrames: Int
 
   static var isAvailable: Bool { CGPreflightScreenCaptureAccess() }
+  /// Why ScreenCaptureKit refused this launch's first window stream for want of Screen Recording, though the preflight
+  /// (`isAvailable`) allowed it: later starts end the same way without asking again, since each ask puts up macOS's
+  /// Screen Recording alert.
+  @MainActor private static var declined: String?
   /// The frames kept so far (a recording under way).
   var frameCount: Int { lock.withLock { frames.count } }
 
   /// Starts recording `window` at up to 120 frames a second, keeping at most `maxFrames`. ScreenCaptureKit's window list
   /// and its start can hang on a host: each has `limit` seconds, and a hang fails with which step it was.
+  /// A refusal for want of Screen Recording (`SCStreamError.userDeclined`) is the machine's, not the test's: the test
+  /// ends `env-blocked`, with the reason.
   @MainActor static func start(_ window: NSWindow, maxFrames: Int = 240, within limit: TimeInterval = 10) async throws -> E2EWindowStream {
+    if let declined { throw E2EEnvBlocked(description: declined) }
+    do { return try await record(window, maxFrames: maxFrames, within: limit) } catch { throw blocked(error) }
+  }
+
+  @MainActor private static func record(_ window: NSWindow, maxFrames: Int, within limit: TimeInterval) async throws -> E2EWindowStream {
     let listed = Listed()
     try bounded(await withTimeout(limit) { listed.content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) },
                 "ScreenCaptureKit's window list", limit)
@@ -62,6 +73,16 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
     if started.isTimeout { recorder.abandon() }
     try bounded(started, "the window stream's start", limit)
     return recorder
+  }
+
+  /// `error`, or an environment block when it's ScreenCaptureKit refusing Screen Recording (kept for the launch).
+  @MainActor private static func blocked(_ error: Error) -> Error {
+    let ns = error as NSError
+    guard ns.domain == SCStreamErrorDomain, ns.code == SCStreamError.Code.userDeclined.rawValue else { return error }
+    let reason = "Screen Recording refused at the window stream's start though its preflight allows it (\(ns.domain) "
+      + "\(ns.code): \(ns.localizedDescription))"
+    declined = reason
+    return E2EEnvBlocked(description: reason)
   }
 
   private var isStopped: Bool { lock.withLock { stopped } }
