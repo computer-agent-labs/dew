@@ -366,6 +366,9 @@ final class WorkspaceSwipeView: NSView {
     return preview.rowKindsForTesting
   }
 
+  /// Test only: the accent `workspaceID`'s preview works out (`WorkspaceColumnPreview.accentForTesting`); nil without one.
+  func debugPreviewAccent(of workspaceID: UUID) -> String? { previews[workspaceID]?.accentForTesting }
+
   /// The UI regression rejects a blank neighbor: the next one's preview has drawn something (test only: it renders it).
   var nextPreviewHasInk: Bool {
     guard let id = offsets.first(where: { $0.value == 1 })?.key, let previewHost = previews[id],
@@ -666,6 +669,12 @@ final class WorkspaceColumnPreview: NSView {
   private let actions = ActionsPreview()
   private var rows: [NSView] = []
   private var observation: StateObservation?
+  /// Its workspace's colors as they will be once current, for its rows and titles (`PreviewColors`), read in an
+  /// observation of their own: a page's colors arriving as it loads don't build its rows again.
+  private let colors = PreviewColors()
+  private var colorsObservation: StateObservation?
+  /// Its colors changed while it slid away as the column just left (`leftInSwipe`).
+  private var heldColors = false
 
   /// On screen (a swipe under way, or standing in for the column): its draw-only page rows observe their pages; off screen
   /// they keep what they drew (`TabRow.setPreviewLive`). Rows built while it's on screen observe at once.
@@ -687,7 +696,16 @@ final class WorkspaceColumnPreview: NSView {
   /// Its rows changed while it slid away as the column just left (`leftInSwipe`).
   private var heldRows = false
 
+  /// On screen as the column just left: it keeps what it showed (`leftInSwipe`).
+  private var holdsWhatItShowed: Bool {
+    rowsLive && leftInSwipe && workspace.map { $0 !== app.currentWorkspace } == true
+  }
+
   private func showHeldRows() {
+    if heldColors, let workspace {
+      heldColors = false
+      colors.apply(PreviewColors.inputs(app, workspace), app: app)
+    }
     guard heldRows else { return }
     heldRows = false
     refresh()
@@ -713,6 +731,11 @@ final class WorkspaceColumnPreview: NSView {
     setAccessibilityElement(false)
     addSubview(title)
     addSubview(actions)
+    // Its colors first, so its rows are built with them.
+    colorsObservation = StateObservation(value: { [weak self] in
+      guard let self, let ws = self.workspace else { return PreviewColors.Inputs() }
+      return PreviewColors.inputs(self.app, ws)
+    }, first: { [weak self] inputs in self?.applyColors(inputs) }, onChange: { [weak self] inputs, _ in self?.applyColors(inputs) })
     // Built from what the observation read, its first reading and each change: the rows are built once per change.
     observation = StateObservation(value: { [weak self] in
       guard let self, let ws = self.workspace else { return Shown() }
@@ -723,8 +746,16 @@ final class WorkspaceColumnPreview: NSView {
   }
 
   private func stateChanged(_ given: Shown) {
-    guard let workspace, rowsLive, leftInSwipe, workspace !== app.currentWorkspace else { return rebuild(given) }
+    guard holdsWhatItShowed else { return rebuild(given) }
     heldRows = true
+  }
+
+  /// The colors from `inputs`, held with its rows while it slides away as the column just left (`showHeldRows`). The
+  /// preview keeps the window's appearance: it lies on the window's frame, which takes the landed workspace's colors
+  /// (and Magic's light or dark with them) as its page shows, the preview's colors resolving with it.
+  private func applyColors(_ inputs: PreviewColors.Inputs) {
+    guard !holdsWhatItShowed else { return heldColors = true }
+    colors.apply(inputs, app: app)
   }
 
   @available(*, unavailable)
@@ -764,7 +795,9 @@ final class WorkspaceColumnPreview: NSView {
   }
 
   /// Test only: no rebuild queued and its observation not waiting to fire.
-  var settledForTesting: Bool { !refreshQueued && !heldRows && observation?.pendingForTesting != true }
+  var settledForTesting: Bool {
+    !refreshQueued && !heldRows && observation?.pendingForTesting != true && colorsObservation?.pendingForTesting != true
+  }
 
   private func refreshSoon() {
     guard !refreshQueued else { return }
@@ -836,8 +869,16 @@ final class WorkspaceColumnPreview: NSView {
   /// The rows again (its height, or the color scheme).
   func refresh() { rebuild(nil) }
 
+  /// Test only: rebuilds since launch, every preview's (`rebuild`).
+  static var rebuildsForTesting = 0
+
+  /// Test only: the accent its colors give (`PreviewColors.colors`), in sRGB hex in its appearance; `-` before any. Its
+  /// rows off screen keep what they drew, so they don't show it until it's on screen.
+  var accentForTesting: String { colors.colors.map { $0.accent.rgba(for: effectiveAppearance).hex } ?? "-" }
+
   /// The rows from `given`, what its observation just read (its pages changed), or read again.
   private func rebuild(_ given: Shown?) {
+    Self.rebuildsForTesting += 1
     refreshQueued = false
     heldRows = false
     guard let workspace else { return }
@@ -886,10 +927,11 @@ final class WorkspaceColumnPreview: NSView {
         (view as? CreatePageRow)?.workspace = workspace
         // A section's title and a page row, one in a folder's card too, draw as they will once the workspace is current
         // (`\.sidebarPreview`, `PreviewLook`): no favorite over a page, its side page shown while the split screen will
-        // show it, its pane with the keyboard, nothing hovered.
-        (view as? SectionLabel)?.showPreview(shown.look)
+        // show it, its pane with the keyboard, its workspace's colors (`PreviewColors`), nothing hovered.
+        (view as? SectionLabel)?.showPreview(shown.look, colors: colors)
         if let pageRow = Self.pageRow(view) {
           pageRow.previewLook = shown.look
+          pageRow.previewColors = colors
           pageRow.isPreview = true
         }
       }

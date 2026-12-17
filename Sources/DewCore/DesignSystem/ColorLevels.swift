@@ -338,6 +338,23 @@ public struct ThemeLevels: Equatable, Sendable {
   }
 
   @MainActor private static var cache: [NSColor: ThemeLevels] = [:]
+
+  /// `init(base:)`, kept for the backgrounds last asked about. It reads only the background's light and dark values, so
+  /// a palette made new (a swipe's preview has its own) takes the levels another worked out for the same background.
+  @MainActor public static func formula(on background: NSColor) -> ThemeLevels {
+    let key = Resolved(light: background.rgba(for: aqua), dark: background.rgba(for: darkAqua))
+    if let hit = formulas[key] { return hit }
+    let levels = ThemeLevels(light: ColorLevels(base: key.light), dark: ColorLevels(base: key.dark))
+    if formulas.count >= 32 { formulas.removeAll(keepingCapacity: true) }
+    formulas[key] = levels
+    return levels
+  }
+
+  private struct Resolved: Hashable {
+    let light: RGBA
+    let dark: RGBA
+  }
+  @MainActor private static var formulas: [Resolved: ThemeLevels] = [:]
   private static var aqua: NSAppearance { NSAppearance(named: .aqua) ?? NSAppearance.currentDrawing() }
   private static var darkAqua: NSAppearance { NSAppearance(named: .darkAqua) ?? NSAppearance.currentDrawing() }
 }

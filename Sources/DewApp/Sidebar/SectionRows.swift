@@ -45,6 +45,13 @@ final class SectionLabel: NSView {
       icon.addSublayer(l)
     }
     fading.opacity = 0
+    observe()
+  }
+
+  /// Reads what it shows, and observes it: again as a swipe preview's title takes its colors (`showPreview`), so a
+  /// change of them is tracked.
+  private func observe() {
+    observation?.cancel()
     shown = readShown()
     observation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] motion in
       guard let self else { return }
@@ -56,14 +63,20 @@ final class SectionLabel: NSView {
     })
   }
 
-  /// A swipe preview's title: its workspace's pane with the keyboard and split as they will be once it's current, not
-  /// the window's now.
+  /// A swipe preview's title: its workspace's pane with the keyboard and split, and its colors, as they will be once
+  /// it's current (`PreviewLook`, `PreviewColors`), not the window's now.
   private var previewLook: PreviewLook?
+  private var previewColors: PreviewColors?
 
-  func showPreview(_ look: PreviewLook) {
-    guard look != previewLook else { return }
+  func showPreview(_ look: PreviewLook, colors: PreviewColors) {
+    guard look != previewLook || colors !== previewColors else { return }
     previewLook = look
-    shown = readShown()
+    if colors !== previewColors {
+      previewColors = colors
+      observe()
+    } else {
+      shown = readShown()
+    }
     needsLayout = true
   }
 
@@ -111,6 +124,15 @@ final class SectionLabel: NSView {
 
   /// E2E: the title is lit (its pane has the keyboard).
   var focusedForTesting: Bool { isFocused }
+  /// E2E: the title's color as laid out, in sRGB hex in its appearance.
+  var titleColorForTesting: String { (label.textColor ?? .clear).rgba(for: effectiveAppearance).hex }
+  /// E2E: the ink its symbol draws in (`iconInk`), in sRGB hex in its appearance.
+  var symbolColorForTesting: String { iconInk.rgba(for: effectiveAppearance).hex }
+
+  /// The symbol's ink: the icon accent while its area has the focus (design rule C9), else the title's quiet gray.
+  private var iconInk: NSColor {
+    isFocused ? (section == .side ? shown.colors.accentAltIcon : shown.colors.accentIcon) : .textTertiary
+  }
 
   /// The title's E2E id (`TabListDividerView`'s).
   static func e2eID(_ section: TabListSection) -> String { section == .main ? "sidebar.section.main" : "sidebar.section.side" }
@@ -149,7 +171,15 @@ final class SectionLabel: NSView {
     guard let look = previewLook else {
       return Shown(focus: app.currentWorkspace?.liveState.focusedOn, splitSide: app.splitScreenWillShowSideTab, colors: PaletteColors(app.palette))
     }
-    return Shown(focus: look.focus, splitSide: look.splitShowsSide, colors: PaletteColors(app.palette))
+    // Its fill is the frame it lies on, the window's; its tint and its symbol's ink the workspace's own.
+    var colors = PaletteColors(app.palette)
+    if let own = previewColors?.colors {
+      colors.accent = own.accent
+      colors.accentAlt = own.accentAlt
+      colors.accentIcon = own.accentIcon
+      colors.accentAltIcon = own.accentAltIcon
+    }
+    return Shown(focus: look.focus, splitSide: look.splitShowsSide, colors: colors)
   }
 
   /// A swipe is under way: the list's title takes what changes then at once (the pane with the keyboard moves as a
@@ -168,7 +198,7 @@ final class SectionLabel: NSView {
     layer?.backgroundColor = colors.frameFill.cgColor(in: appearance)
     let focused = isFocused
     let color: NSColor = focused ? (section == .side ? colors.accentAlt : colors.accent) : .textTertiary
-    let iconColor: NSColor = focused ? (section == .side ? colors.accentAltIcon : colors.accentIcon) : .textTertiary
+    let iconColor = iconInk
     if label.stringValue != title { label.stringValue = title }
     // The title tints on the interactive spring as its area takes or loses the focus: a copy of the title in its old
     // tint fades out over it as it fades in, a blend of the two colors. A live copy, not a still: the title draws with

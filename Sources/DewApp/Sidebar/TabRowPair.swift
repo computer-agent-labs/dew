@@ -84,7 +84,7 @@ struct PairShown: Equatable {
   @MainActor
   init?(tab: BrowserTab, app: AppState, drawOnly: Bool, pill: TabRowPill, hovered: Bool, space: RowSpace?,
         renamingTabID: UUID??, pageRow: PageRowLayout = PageRowLayout(), splitShowsSide: () -> Bool,
-        previewLook: PreviewLook? = nil) {
+        neutralTile: (() -> NSColor?)? = nil, previewLook: PreviewLook? = nil) {
     guard !tab.displayInSideView, let workspace = tab.workspace, !workspace.isAgents else { return nil }
     let attached = space.map { $0.side(of: tab) } ?? workspace.attachedSide(of: tab)
     guard let side = attached, !side.liveState.isDraggedInSidebar else { return nil }
@@ -110,7 +110,7 @@ struct PairShown: Equatable {
     hoveringSide = hovered && tab.liveState.sidebarHover == .pairSide
     if pill.fill == .tint {
       litHalf = splitShowsSide() && sideShown && focusSecondary ? .side : .main
-      neutralTile = app.palette.neutralSelection?.tile
+      self.neutralTile = neutralTile.map { $0() } ?? app.palette.neutralSelection?.tile
     }
     selectMode = space.map { !$0.selection.isEmpty } ?? workspace.isSelectMode
     self.pageRow = pageRow

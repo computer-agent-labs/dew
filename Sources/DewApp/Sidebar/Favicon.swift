@@ -63,6 +63,8 @@ final class Favicon: NSView {
   var cornerRadius: CGFloat = 3.2 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   /// The open page's row, or the tab shown (`TabFaviconView.lit`): an agent thread's icon takes the label's color.
   var lit = false { didSet { if lit != oldValue { observe() } } }
+  /// A swipe preview's row: its workspace's accent, for an agent thread's icon at work; nil: the window's.
+  var ownAccent: NSColor? { didSet { if ownAccent != oldValue { observe() } } }
   private let imageLayer = StillLayer()
   private let plate = StillLayer()
   private var observation: StateObservation?
@@ -138,7 +140,7 @@ final class Favicon: NSView {
 
     init() {}
 
-    @MainActor init(_ tab: BrowserTab?, _ feed: RowShownFields?, _ app: AppState, lit: Bool = false) {
+    @MainActor init(_ tab: BrowserTab?, _ feed: RowShownFields?, _ app: AppState, lit: Bool = false, ownAccent: NSColor? = nil) {
       guard let tab else { return }
       if tab.liveState.takenByRaccoon {
         trash = RaccoonTrash.bits(for: tab.id).first ?? "🍌"
@@ -146,7 +148,7 @@ final class Favicon: NSView {
       }
       if BrowserTab.isInternal(tab.url), DewPage.page(tab.url) == .agentThread {
         thread = AgentThreadIconLook(tab.workspace?.library?.agentThread(tab: tab.id), lit: lit)
-        accent = app.palette.accent
+        accent = ownAccent ?? app.palette.accent
         return
       }
       // A page row's: its fields as the feed took them (observed there, not on the page).
@@ -174,7 +176,7 @@ final class Favicon: NSView {
   private func observe() {
     observation?.cancel()
     observation = nil
-    shown = Shown(tab, feed, app, lit: lit)
+    shown = Shown(tab, feed, app, lit: lit, ownAccent: ownAccent)
     needsLayout = true
     guard observes else {
       observeLater.cancel()
@@ -183,12 +185,14 @@ final class Favicon: NSView {
     // Its observation on the next turn: a reused row hands it its page inside the table's layout (`ObserveLater`).
     observeLater.start { [weak self] in
       guard let self else { return }
-      self.observation = StateObservation(value: { [weak self] in self.map { Shown($0.tab, $0.feed, $0.app, lit: $0.lit) } ?? Shown() }, changed: { [weak self] _ in
+      self.observation = StateObservation(value: { [weak self] in
+        self.map { Shown($0.tab, $0.feed, $0.app, lit: $0.lit, ownAccent: $0.ownAccent) } ?? Shown()
+      }, changed: { [weak self] _ in
         guard let self else { return }
-        self.shown = Shown(self.tab, self.feed, self.app, lit: self.lit)
+        self.shown = Shown(self.tab, self.feed, self.app, lit: self.lit, ownAccent: self.ownAccent)
         self.needsLayout = true
       })
-      let now = Shown(self.tab, self.feed, self.app, lit: self.lit)
+      let now = Shown(self.tab, self.feed, self.app, lit: self.lit, ownAccent: self.ownAccent)
       if now != self.shown {
         self.shown = now
         self.needsLayout = true

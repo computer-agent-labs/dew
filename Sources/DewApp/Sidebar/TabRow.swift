@@ -668,12 +668,14 @@ final class TabRow: NSView {
 
   /// Tests: what the row draws now. `motions`: the motions running on its layers (and their masks), by layer
   /// class and key; `fillCurrent`: the load fill at the width its page's loading gives now, in the pill it was laid out
-  /// in; `face`: the icon slot's face; `pill`: its pill's fill, and whether it's embossed.
+  /// in; `face`: the icon slot's face; `pill`: its pill's fill, and whether it's embossed; `pillColor`: the pill's color
+  /// as drawn, in sRGB hex (`-` for none).
   struct DrawnForTesting {
     var motions: [String]
     var fillCurrent: Bool
     var face: String
     var pill: String
+    var pillColor: String
   }
   var drawnForTesting: DrawnForTesting {
     var motions: [String] = []
@@ -689,8 +691,12 @@ final class TabRow: NSView {
       let want = Self.loadFillRect(reading.progress, in: pill), have = fill.frame
       fillCurrent = abs(want.minX - have.minX) < 0.01 && abs(want.width - have.width) < 0.01 && abs(want.height - have.height) < 0.01
     }
+    let color = fill.backgroundColor.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }.map {
+      // color: reads back the drawn color for tests; nothing is drawn with it.
+      RGBA(r: Double($0.redComponent), g: Double($0.greenComponent), b: Double($0.blueComponent), a: Double($0.alphaComponent)).hex
+    }
     return DrawnForTesting(motions: motions, fillCurrent: fillCurrent, face: shownFace.map { "\($0)" } ?? "none",
-                           pill: "\(shown.pill.fill)\(shown.pill.isEmbossed ? " embossed" : "")")
+                           pill: "\(shown.pill.fill)\(shown.pill.isEmbossed ? " embossed" : "")", pillColor: color ?? "-")
   }
 
   /// `previewsDone` (✓ hovered while it shows): the title struck through, and the sub-pages' too (`setDonePreview`).
@@ -1492,6 +1498,8 @@ final class TabRow: NSView {
     /// thread's row quieter.
     var threadAgentName: String?
     var isThread = false
+    /// A swipe preview's thread row: its workspace's accent, for the icon of a thread at work (`Favicon.ownAccent`).
+    var threadAccent: NSColor?
     var archivedThread = false
     /// The profile its page loads in instead of its workspace's (`BrowserLibrary.shownOwnProfile`): the row's name to
     /// VoiceOver ("Notion, in Work"); the row draws nothing for it (the top bar's `PageProfileTag` shows it). Nil while
@@ -1682,6 +1690,7 @@ final class TabRow: NSView {
       pair = PairShown(tab: tab, app: app, drawOnly: row.drawOnly, pill: pill, hovered: hovered, space: space,
                            renamingTabID: common.map(\.renamingTabID), pageRow: pageRow,
                            splitShowsSide: { preview ? row.previewSplitShowsSide : row.windowSplitShowsSide },
+                           neutralTile: preview ? row.previewColors.map { own in { own.neutralTile } } : nil,
                            previewLook: preview ? row.previewLook : nil)
       // Only subscribe to palette accents / highlight when this row actually renders with them; inactive, unhovered
       // rows with `.none` pill fill draw no palette color, so Magic color flips never wake them.
@@ -1689,8 +1698,17 @@ final class TabRow: NSView {
         || attachTarget || pair != nil || pill.fill == .gray && pill.isEmbossed
       let needsHighlight = pill.fill == .hover || pill.fill == .gray || row.pressed || pair != nil
       magicScheme = common?.magicScheme ?? (app.effectiveTheme.setting == .magic)
+      // A swipe preview's row: its workspace's own colors (`PreviewColors`), once worked out.
+      let own = preview ? row.previewColors : nil
       if needsAccent {
-        if let inputs {
+        if let pal = own?.colors {
+          accent = pal.accent
+          accentAlt = pal.accentAlt
+          accentIcon = pal.accentIcon
+          accentAltIcon = pal.accentAltIcon
+          neutral = pal.neutralPage != nil
+          neutralPage = pal.neutralPage
+        } else if let inputs {
           let pal = inputs.palette
           accent = pal.accent
           accentAlt = pal.accentAlt
@@ -1710,9 +1728,10 @@ final class TabRow: NSView {
         }
       }
       if needsHighlight {
-        frameHighlight = inputs?.frameHighlight ?? app.palette.frameHighlight
+        frameHighlight = own?.frameHighlight ?? inputs?.frameHighlight ?? app.palette.frameHighlight
         if pill.fill == .hover { glow = app.palette.levels.raised }
       }
+      if isThread, let own { threadAccent = own.colors?.accent }
     }
   }
 
@@ -1839,6 +1858,15 @@ final class TabRow: NSView {
     }
   }
   private var previewSplitShowsSide: Bool { previewLook?.splitShowsSide == true }
+  /// A swipe preview row's colors, its workspace's as they will be once current (`PreviewColors`, the preview's).
+  var previewColors: PreviewColors? {
+    didSet {
+      guard isPreview, previewColors !== oldValue else { return }
+      shown = Shown(self)
+      observation?.resync()
+      needsLayout = true
+    }
+  }
 
   /// A swipe neighbor's preview row (`\.sidebarPreview`): drawn as it will look once its workspace is current.
   var isPreview = false {
@@ -2273,6 +2301,7 @@ final class TabRow: NSView {
       if width > 0 { title.frame.size.width = max(0, title.frame.width - width - 8) }
     }
     if favicon.lit != (shown.isThread && shown.highlighted) { favicon.lit = shown.isThread && shown.highlighted }
+    if favicon.ownAccent != shown.threadAccent { favicon.ownAccent = shown.threadAccent }
     LaunchTally.end("tabRow.text", textTally)
     // Renaming: Save / Cancel at the end (`SaveFromTextFieldButton`), the field up to it.
     var renameWidth = max(0, pillRect.maxX - Metrics.tabPadding - textX)

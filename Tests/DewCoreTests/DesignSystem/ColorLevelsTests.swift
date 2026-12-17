@@ -151,6 +151,20 @@ final class ColorLevelsTests: XCTestCase {
     }
   }
 
+  /// The kept formula gives a background's own levels, whichever color object brings it: a light value with another dark
+  /// one is another background.
+  func testTheKeptFormulaIsTheBackgroundsOwn() {
+    let light = RGBA(hex: "E8F5E9")!, dark = RGBA(hex: "202536")!, otherDark = RGBA(hex: "3A2440")!
+    for (a, b) in [(NSColor.dynamic(light: light, dark: dark), NSColor.dynamic(light: light, dark: dark)),
+                   (NSColor(themeRGBA: light), NSColor(themeRGBA: light))] {
+      XCTAssertEqual(ThemeLevels.formula(on: a), ThemeLevels(base: a))
+      XCTAssertEqual(ThemeLevels.formula(on: b), ThemeLevels(base: a))
+    }
+    let other = NSColor.dynamic(light: light, dark: otherDark)
+    XCTAssertEqual(ThemeLevels.formula(on: other), ThemeLevels(base: other))
+    XCTAssertNotEqual(ThemeLevels.formula(on: other), ThemeLevels.formula(on: NSColor.dynamic(light: light, dark: dark)))
+  }
+
   /// A role's mark and ink read on every background of the theme they're drawn on (design rule C17): a Magic or
   /// Personal base deeper than Light's moves them further than the fixed ones.
   func testRolesReadOnEveryTheme() {

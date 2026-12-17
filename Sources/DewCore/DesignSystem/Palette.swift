@@ -253,7 +253,7 @@ public final class Palette {
   /// The levels over a Magic or Personal background, kept while it stays the same.
   private func themeLevels(over bg: NSColor) -> ThemeLevels {
     if let memo = levelsMemo, memo.bg == bg { return memo.levels }
-    let levels = ThemeLevels(base: bg)
+    let levels = ThemeLevels.formula(on: bg)
     levelsMemo = (bg, levels)
     return levels
   }
@@ -274,14 +274,15 @@ public final class Palette {
   /// The target saturation (`ColorMath.colorfulTargetSaturation`), fixed at creation.
   @ObservationIgnored public let colorfulTargetSaturation: Double
 
+  /// `colorfulTargetSaturation`: another palette's, to derive the same accents (fixed from `systemIsDark` otherwise).
   public init(setting: ColorSchemeSetting = .magic, systemIsDark: Bool = false, includeFaviconColor: Bool = false, showsWallpaper: Bool = false,
-              incognito: Bool = false) {
+              incognito: Bool = false, colorfulTargetSaturation: Double? = nil) {
     self.setting = setting
     self.systemIsDark = systemIsDark
     self.includeFaviconColor = includeFaviconColor
     self.showsWallpaper = showsWallpaper
     self.incognito = incognito
-    self.colorfulTargetSaturation = ColorMath.colorfulTargetSaturation(systemIsDark: systemIsDark)
+    self.colorfulTargetSaturation = colorfulTargetSaturation ?? ColorMath.colorfulTargetSaturation(systemIsDark: systemIsDark)
     recompute()
   }
 
@@ -304,6 +305,21 @@ public final class Palette {
   /// *and* the previous-page memory. A page with no colors yet keeps showing the previous
   /// page's colors until its own arrive.
   public func apply(page: PageColors?) {
+    self.page = page
+    updatePageState()
+    recompute()
+  }
+
+  /// `apply(page: previous)` then `apply(page: page)`, from no memory of a page before, in one pass: the colors `page`
+  /// gives when it follows `previous` (a page with no color, title color or accent of its own keeps `previous`'s, as
+  /// `apply(page:)` does). For a palette that works out another window's colors ahead (a swipe's preview).
+  public func apply(page: PageColors?, after previous: PageColors?) {
+    self.page = nil
+    updatePageState()
+    if let previous {
+      self.page = previous
+      updatePageState()
+    }
     self.page = page
     updatePageState()
     recompute()

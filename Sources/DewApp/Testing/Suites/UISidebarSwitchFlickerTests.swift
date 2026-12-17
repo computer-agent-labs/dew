@@ -665,6 +665,194 @@ extension UISuites {
       row.debugSwipe(caught, amount: 0, ended: true)
       try await ctx.waitUntil("side-left: the chain settles", timeout: 5) { app.presentationHold == nil && !row.swipe.isActive }
     }
+
+    // A swipe's preview draws its workspace in the colors the list takes once it lands: the arriving workspace's own
+    // theme (Personal colors of its own, or the app's theme) and, in Magic, its page in front's colors, not the colors of
+    // the workspace being left. Each page row's pill and each section title's color are read mid-swipe and while the
+    // preview stands in, then from the list right after the hand-off, and must be the same.
+    s.test("sidebar: a swipe's preview draws the highlights, Main and Side in the colors the list has once it lands",
+           timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row: WorkspaceRowController = app.workspaceRow
+      let (scheme, appearance) = (app.colorScheme, NSApp.appearance)
+      ctx.onCleanup {
+        NSApp.appearance = appearance
+        app.colorScheme = scheme
+      }
+      // Home: a green page. Projects (made after, the next one): a red page in front and a blue one. Third (the one
+      // after): a blue page. Each page has colors of its own, so Magic gives each workspace other colors.
+      let h = try await ctx.workspace(d, "Swipe Colors Home", tree: [("h0", [])], urls: [try ctx.fixture("/theme/green.html")])
+      let p = try await ctx.workspace(d, "Swipe Colors Projects", tree: [("p0", []), ("p1", [])],
+                                      urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
+      let t = try await ctx.workspace(d, "Swipe Colors Third", tree: [("t0", [])], urls: [try ctx.fixture("/theme/blue.html")])
+      @MainActor func ws(_ t: E2ETree) throws -> Workspace { try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: t.ws)!), "workspace") }
+      @MainActor func page(_ t: E2ETree, _ i: Int) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: t.order[i]).flatMap(app.findTab), "page \(i)") }
+      let (home, projects, third) = (try ws(h), try ws(p), try ws(t))
+      var names: [UUID: String] = [:]
+      for (tree, prefix) in [(h, "h"), (p, "p"), (t, "t")] {
+        for (i, id) in tree.order.enumerated() { if let id = UUID(uuidString: id) { names[id] = "\(prefix)\(i)" } }
+      }
+      // Each page shown once, until it has told its colors (its theme color and the color at its top), Projects' red
+      // page left in front.
+      for (tree, n) in [(t, 1), (p, 2), (h, 1)] {
+        await d.e2eSelectWorkspace(id: tree.ws)
+        for i in (0..<n).reversed() {
+          let shown = try page(tree, i)
+          app.actions.goToTab(shown)
+          try await ctx.waitUntil("\(names[shown.id] ?? "page") told its colors", timeout: 10) {
+            shown.liveState.themeColor != nil && shown.liveState.pageTopColor != nil
+          }
+        }
+      }
+      // Projects' blue page in Side, its red one in front: both its section titles show, Main's lit.
+      await d.e2eSelectWorkspace(id: p.ws)
+      app.actions.toggleTabInSideView(try page(p, 1))
+      app.actions.goToTab(try page(p, 0))
+      await ctx.sleep(0.6)
+
+      /// The colors `space`'s rows draw: each page row's pill (`p0`…), each section title (`label:main`, `label:side`)
+      /// and its symbol (`symbol:main`, `symbol:side`), as its swipe preview draws them or, with `preview` false, the
+      /// list; `dark` the window's.
+      @MainActor func colors(_ space: Workspace, preview: Bool) -> [String: String] {
+        var out: [String: String] = [:]
+        @MainActor func walk(_ v: NSView, inPreview: Bool) {
+          if let column = v as? WorkspaceColumnPreview, !inPreview {
+            if preview, column.workspace === space { for sub in column.subviews { walk(sub, inPreview: true) } }
+            return
+          }
+          if !preview, v.isHidden { return }
+          if inPreview == preview {
+            let pageRow = preview ? v.superview is WorkspaceColumnPreview || v.superview is CardedTabRow : true
+            if let r = v as? TabRow, r.tab.workspace === space, pageRow, preview || (!r.isPreview && !r.drawOnly) {
+              out[names[r.tab.id] ?? r.tab.id.uuidString] = r.drawnForTesting.pillColor
+            }
+            if let label = v as? SectionLabel {
+              out["label:\(label.section)"] = label.titleColorForTesting
+              out["symbol:\(label.section)"] = label.symbolColorForTesting
+            }
+          }
+          for sub in v.subviews { walk(sub, inPreview: inPreview) }
+        }
+        if let content = w.contentView { walk(content, inPreview: false) }
+        if !out.isEmpty { out["dark"] = ColorMath.isDark(w.effectiveAppearance) ? "yes" : "no" }
+        return out
+      }
+      @MainActor func readable(_ colors: [String: String]) -> String {
+        colors.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
+      }
+      /// `preview` (read as `step`) draws in the colors `list` does, for each of the list's rows it draws.
+      @MainActor func same(_ step: String, _ preview: [String: String], _ list: [String: String]) {
+        let compared = preview.filter { list[$0.key] != nil && $0.key != "dark" }
+        let differ = compared.filter { list[$0.key] != $0.value }
+        ctx.log("\(step): preview \(readable(preview)); list \(readable(list))")
+        ctx.expect(!compared.isEmpty && differ.isEmpty, "\(step): the preview draws in the colors the list has",
+                   compared.isEmpty ? "preview: \(readable(preview)); list: \(readable(list))"
+                     : differ.keys.sorted().map { "\($0): preview \(preview[$0]!), list \(list[$0]!)" }.joined(separator: "; "))
+      }
+
+      /// From `from`, a swipe to the next workspace, `to`: its preview's colors mid-swipe (compared only when the window
+      /// lands in the same light or dark, as the preview resolves its colors in the window's) and as it stands in until
+      /// the hand-off, against the list's right after.
+      @MainActor func swipeCase(_ name: String, from: Workspace, to: Workspace) async throws {
+        app.actions.goToWorkspace(from)
+        let built = await ctx.poll(timeout: 5) {
+          guard let view = row.swipe.view else { return false }
+          return view.previewsSettledForTesting && view.debugPreviewID(at: 1) == to.id
+        }
+        try ctx.require(built, "\(name): the previews built, \(to.title) next")
+        await ctx.sleep(0.4)
+        let token = try ctx.unwrap(row.debugBeginSwipe(), "\(name): the swipe began")
+        var mid: [String: String] = [:]
+        for step in 1...12 {
+          row.debugSwipe(token, amount: -0.05 * CGFloat(step))
+          await ctx.sleep(0.016)
+          if step == 8 { mid = colors(to, preview: true) }
+        }
+        row.debugSwipe(token, amount: -0.6, ended: true)
+        await ctx.sleep(0.048)
+        row.debugSwipe(token, amount: -1, complete: true)
+        var standing: [String: String] = [:]
+        let started = ProcessInfo.processInfo.systemUptime
+        @MainActor func listed() -> Bool { app.dragController.tabList?.listedWorkspaceID == to.id }
+        repeat {
+          let now = colors(to, preview: true)
+          if !now.isEmpty { standing = now }
+          await ctx.sleep(0.004)
+        } while (row.swipe.isActive || row.swipe.view?.isCovered == true || !listed())
+          && ProcessInfo.processInfo.systemUptime - started < 5
+        w.contentView?.layoutSubtreeIfNeeded()
+        let list = colors(to, preview: false)
+        try ctx.require(app.currentWorkspace === to, "\(name): landed on \(to.title)")
+        same("\(name), as it lands", standing, list)
+        if mid["dark"] == list["dark"] {
+          same("\(name), mid-swipe", mid, list)
+        } else {
+          ctx.log("\(name): mid-swipe in another light or dark than it lands in, not compared: \(readable(mid))")
+        }
+      }
+
+      // Magic, from the page in front: Projects' red page after Home's green one, on a dark Mac.
+      NSApp.appearance = NSAppearance(named: .darkAqua)
+      try await ctx.waitUntil("the palette has the Mac's appearance (dark)", timeout: 3) { app.palette.systemIsDark }
+      app.colorScheme = .magic
+      try await swipeCase("magic", from: home, to: projects)
+      // Projects with Personal colors of its own, Home and Third on the app's theme: into Projects and out of it, on the
+      // app's Light theme, then on its Dark one (a workspace's colors take the app's light or dark).
+      projects.theme = CustomTheme.default.taking(CustomTheme.colorPresets[3])
+      for appTheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = appTheme
+        try await swipeCase("\(appTheme)-into-own-colors", from: home, to: projects)
+        try await swipeCase("\(appTheme)-out-of-own-colors", from: projects, to: third)
+      }
+      // On Projects, its Side page shown, Home and Third's previews waiting: a drag of the split screen's divider, and a
+      // page loading in Third under Magic, build no preview's rows again; only the colors are worked out again.
+      await d.e2eSelectWorkspace(id: p.ws)
+      app.actions.goToTab(try page(p, 1))
+      app.actions.goToTab(try page(p, 0))
+      let waiting = await ctx.poll(timeout: 5) {
+        guard let view = row.swipe.view else { return false }
+        return view.previewsSettledForTesting && view.debugPreviewID(at: 1) == third.id && app.rightPanel.showing
+      }
+      try ctx.require(waiting, "re-reads: on Projects, its Side page shown, the previews built")
+      await ctx.sleep(0.4)
+      let (rebuilds, applies) = (WorkspaceColumnPreview.rebuildsForTesting, PreviewColors.appliesForTesting)
+      let start = app.rightPanel.width
+      for step in 1...20 {
+        app.rightPanel.dragDivider(to: start + CGFloat(step % 10) * 6)
+        await ctx.sleep(0.016)
+      }
+      app.rightPanel.dividerDragging = false
+      await ctx.sleep(0.4)
+      let dragged = (WorkspaceColumnPreview.rebuildsForTesting - rebuilds, PreviewColors.appliesForTesting - applies)
+      ctx.log("re-reads: a divider drag of 20 steps: \(dragged.0) rebuilds, \(dragged.1) colors worked out")
+      ctx.expect(dragged == (0, 0), "re-reads: a divider drag builds no preview again and works out no colors", "\(dragged)")
+      // Under Magic, where a preview's colors come from its workspace's page in front.
+      app.colorScheme = .magic
+      try await ctx.waitUntil("re-reads: Magic's previews settled", timeout: 5) { row.swipe.view?.previewsSettledForTesting == true }
+      await ctx.sleep(0.4)
+      let (beforeLoad, writesBefore) = ((WorkspaceColumnPreview.rebuildsForTesting, PreviewColors.appliesForTesting), PreviewColors.writesForTesting)
+      let t0 = try page(t, 0)
+      let blue = t0.liveState.themeColor
+      @MainActor func told() -> String {
+        "theme \(t0.liveState.themeColor?.hex ?? "-") top \(t0.liveState.pageTopColor?.hex ?? "-"); Third's preview works out accent "
+          + (row.swipe.view?.debugPreviewAccent(of: third.id) ?? "none")
+      }
+      ctx.log("re-reads: before the load: \(told())")
+      app.runtime.navigate(t0, to: try ctx.fixture("/theme/green.html"))
+      let loaded = await ctx.poll(timeout: 10) { t0.title?.contains("green") == true }
+      try ctx.require(loaded, "re-reads: Third's page loaded the green page", t0.title ?? "-")
+      await ctx.sleep(1)
+      ctx.log("re-reads: Third's page's theme color \(t0.liveState.themeColor == blue ? "kept" : "changed") as it loaded; after: \(told())")
+      let loading = (WorkspaceColumnPreview.rebuildsForTesting - beforeLoad.0, PreviewColors.appliesForTesting - beforeLoad.1)
+      let writes = PreviewColors.writesForTesting - writesBefore
+      ctx.log("re-reads: a page loading in Third under Magic: \(loading.0) rebuilds, \(loading.1) colors worked out, \(writes) colors written")
+      ctx.expect(loading.0 == 0, "re-reads: a page loading in Third builds no preview again", "\(loading)")
+      // A page out of sight tells no colors of its own until it shows (theme and top color cleared as it loads): its
+      // preview works its colors out again once, and they come out as they were.
+      ctx.expect(loading.1 <= 3, "re-reads: a page loading in Third works its preview's colors out a few times at most", "\(loading)")
+    }
   }
 }
 
