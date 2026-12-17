@@ -293,6 +293,10 @@ extension DewAccountSuites {
       let savedLocator = extensions.appLocator
       extensions.appLocator = { $0 == "com.1password.1password" ? URL(fileURLWithPath: "/Applications/1Password.app") : nil }
       ctx.onCleanup { extensions.appLocator = savedLocator }
+      // Apple Passwords as on a Mac whose Passwords helper accepts Dew: second, under its line.
+      let savedOffered = ExtensionsSystem.applePasswordsOffered
+      ExtensionsSystem.applePasswordsOffered = { true }
+      ctx.onCleanup { ExtensionsSystem.applePasswordsOffered = savedOffered }
       try await Self.click("setup.basics.passwords", "Passwords", in: w, ctx)
       try await ctx.waitUntil("the password managers open in Dew's glass", timeout: 3) { windowShowing("setup.passwordsMenu") != nil }
       await ctx.sleep(0.35)

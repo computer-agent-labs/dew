@@ -480,6 +480,9 @@ public enum AppPreference: String, Sendable, CaseIterable {
   /// Settings › Passwords & AutoFill "Fill cards and addresses with Dew" (`AutofillController.isActive`): off, Dew offers
   /// no card or address and asks to save none; logins are the password manager's either way. On by default.
   case fillCardsAndAddresses
+  /// Settings › Passwords & AutoFill "Stay connected after you quit Dew", with Apple Passwords the password manager
+  /// (`ApplePasswordsStore.stayConnected`): the pairing outlives Dew's quit. On by default; per Mac.
+  case passwordsStayConnected
 }
 
 /// Web notification preference.

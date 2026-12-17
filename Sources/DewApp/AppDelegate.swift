@@ -1659,6 +1659,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let passwords = PasswordsSystem(commands: commands, userDataDirectory: options.dataDirectory, account: accountData?.passwordScope)
     passwords.autofill = AutofillSystem(passwords: passwords, account: accountData?.passwordScope)
     passwords.autofill?.setEnabled(app.preferences.fillCardsAndAddresses)
+    passwords.applePasswords.stayConnected = app.preferences.passwordsStayConnected
     passwords.unlockChoice = { [weak app] in app?.preferences.passwordsUnlock ?? .default }
     // Address and card suggestions take their keys first, before Dew's shortcuts (bare ↓ is "Next page").
     commands.monitor.listKeys = { [weak passwords] event in passwords?.autofill?.handleWindowKey(event) ?? false }
@@ -1777,11 +1778,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let settings = prefetched.loaded
       ? prefetched.settings
       : JSONFileExtensionSettingsPersistence(url: dataDirectory.appendingPathComponent("extensions.json")).load()
-    let isBuiltInDefault = (settings?.defaultPasswordManager ?? ExtensionDefaults.builtIn) == ExtensionDefaults.builtIn
+    let manager = settings?.defaultPasswordManager ?? ExtensionDefaults.builtIn
+    // Dew fills logins itself: from Dew Keychain or Apple Passwords.
+    let dewFills = manager == ExtensionDefaults.builtIn || manager == ExtensionDefaults.applePasswords
     // Gmail's promo stand-in from the same settings, so an early browser (a restored Gmail page, a Gmail link that
     // opened Dew) has it from its first document; `installExtensionsSystem` sets it again from the loaded model.
     PageScripts.gmailPromoStandIn = GmailPromoStandIn.applies(adBlocker: settings?.defaultAdBlocker ?? ExtensionDefaults.builtIn)
-    return PageScripts.all + (isBuiltInDefault ? [PasswordsPageScript.userScript] : []) + [AutofillPageScript.userScript]
+    return PageScripts.all + (dewFills ? [PasswordsPageScript.userScript] : []) + [AutofillPageScript.userScript]
   }
 
   /// E2E / UI-scenario / perf launches never show onboarding (`--e2e=<spec>` isn't matched by the model's own check).
@@ -2461,6 +2464,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Dev servers Dew started stop with it, unless Settings keeps them.
     services?.localProjects?.servers.quit()
     QuitMarks.mark("quit.devServersStopped")
+    // Apple Passwords' pairing outlives the quit when "Stay connected" was turned on after Dew paired (paired with it on,
+    // a keeper holds it already).
+    appState?.passwords?.applePasswords.handOverBeforeQuitting()
     // Done already when the quit came through `shutDownThenTerminate`; not when something terminates Dew directly.
     if let services { AppExtras.core?.savingRunningChats(services) }
     appState?.shutdown()

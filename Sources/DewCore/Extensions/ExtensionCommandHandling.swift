@@ -53,7 +53,7 @@ public struct ExtensionDefaultChoice: Identifiable, Equatable {
   public var subtitle: String?
   public var icon: IconSpec
   public var help: String?
-  public var isExtension: Bool { id != ExtensionDefaults.builtIn && id != ExtensionDefaults.off }
+  public var isExtension: Bool { !ExtensionDefaults.isNotAnExtension(id) }
 
   public init(id: String, title: String, subtitle: String? = nil, icon: IconSpec, help: String? = nil) {
     self.id = id

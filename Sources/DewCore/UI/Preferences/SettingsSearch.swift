@@ -291,9 +291,11 @@ public enum SettingsSearch {
     // The MCPs' sheets, whose row (Use MCPs) is searched: the add form, an MCP's parts, its states.
     "Add MCP", "Kind", "Address", "Command", "Chats share it", "Keep running", "Log", "Remove ", "No MCPs yet",
     "No tools", "Not read yet",
-    // Part of the searchable Password manager group. Only Dew Keychain shows this row, and only while Touch ID
-    // is unavailable. Closing or opening the lid can remove the target while Settings is open.
-    "Ask for your Mac password",
+    // Part of the searchable Password manager group, each shown only for one choice: Dew Keychain's row only while
+    // Touch ID is unavailable (closing or opening the lid can remove the target while Settings is open), Apple
+    // Passwords' rows (its state and Stay connected's switch) only while it's the choice (paired or not).
+    "Ask for your Mac password", "Your logins are in the Passwords app", "Apple Passwords isn't connected",
+    "Stay connected after you quit Dew",
     // Inside a sheet, not a Settings row: the version list's spinner while it loads (AppKit's rows need a title).
     "",
   ]

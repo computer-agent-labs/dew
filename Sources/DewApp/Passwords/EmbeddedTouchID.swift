@@ -441,8 +441,13 @@ final class TouchIDWait {
     self.session = session
     onChange?()
     onArmed?(.waiting)
+    // The words now, while the view that asks is here: macOS ends Dew for a wait asked with none.
+    let reason = reason()
     Task { @MainActor [weak self] in
-      let result = await session.evaluate(reason: self?.reason() ?? "")
+      // Stopped before it began (its view went in the same turn: Settings' lock swapped for another page), or gone:
+      // nothing to ask.
+      guard self?.session === session, !reason.isEmpty else { return }
+      let result = await session.evaluate(reason: reason)
       guard let self, self.session === session else { return }
       self.session = nil
       switch result {

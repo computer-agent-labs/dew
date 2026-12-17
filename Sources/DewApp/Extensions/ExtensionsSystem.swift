@@ -112,6 +112,8 @@ final class ExtensionsSystem {
   /// The needs-you card for the default password manager's Mac app (`PasswordAppCard`: Enpass), until it's ended or no
   /// longer applies.
   var passwordAppCard: PasswordAppCardShown?
+  /// The needs-you card asking to remove the iCloud Passwords extension while Apple Passwords fills (`ICloudPasswordsRemoveAsk`).
+  var iCloudPasswordsRemoveAsking = false
   /// Where a Mac app with this bundle id is (LaunchServices), nil when it isn't on this Mac. Tests: a fake.
   @ObservationIgnored var appLocator: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
   /// Opens a Mac app (the connect card's Open). Tests: a fake.

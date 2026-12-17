@@ -162,6 +162,8 @@ public final class PasswordsController {
   /// Last same-site field focus reported by the page script, tracked independently of `suggestions` (so focusing a
   /// code field with no saved codes still invalidates a pending password Touch-ID target).
   @ObservationIgnored private var lastFocusedField: [UUID: (token: String, frameOrigin: String, field: PasswordsPageMessage.Field, isCode: Bool, seq: Int?, fieldId: Int?)] = [:]
+  /// Per tab, the focus message behind `lastFocusedField`, to handle again once a connect and its logins are done.
+  @ObservationIgnored private var lastFocusMessage: [UUID: (body: String, origin: URL?, isMainFrame: Bool)] = [:]
   /// Monotonically incremented whenever a tab reports a field focus or resets focus, invalidating title-bar fills if focus changes during Touch ID.
   @ObservationIgnored private var focusGeneration: [UUID: Int] = [:]
   /// Every live frame that reported login fields in a tab (`fields` adds, `reset` withdraws), so resetting one iframe
@@ -197,6 +199,10 @@ public final class PasswordsController {
   @ObservationIgnored private var cachedCodeLogins: Set<String>?
   /// When the store last refused to list logins (`allCredentials`).
   @ObservationIgnored private var failedReadAt: Date?
+  /// Sites whose logins a store that answers by site is loading (`PasswordStore.loadLogins`).
+  @ObservationIgnored var siteLoads: [String: Task<Void, Never>] = [:]
+  /// A submitted login's check against a store that answers by site, by tab (its logins and password come first).
+  @ObservationIgnored var saveChecks: [UUID: Task<Void, Never>] = [:]
   /// Logins the user declined to save in a tab ("Not now"): not offered again until the tab closes.
   @ObservationIgnored private var declined: [UUID: Set<String>] = [:]
   /// Each page's answer to a server's sign-in (HTTP Basic or Digest) until the server takes it (the page loads,
@@ -230,6 +236,12 @@ public final class PasswordsController {
   @ObservationIgnored public var onTouchedRowAction: (UUID, RowAction, TouchProof) -> Void = { _, _, _ in }
   /// A save / update prompt is pending for a tab.
   @ObservationIgnored public var onPendingSave: (UUID, PendingSave) -> Void = { _, _ in }
+  /// A person clicked a login field while the store needs connecting (`PasswordStore.needsConnecting`): connect it, and
+  /// say whether it's connected now. The site's logins load after.
+  @ObservationIgnored public var onConnectNeeded: (UUID) async -> Bool = { _ in false }
+  /// The logins' own source asks before it hands over a password (Apple's helper, where Touch ID can answer): a touch in
+  /// the list picks no login or code, so a fill asks once, there.
+  @ObservationIgnored public var sourceAsksToFill: () -> Bool = { false }
   /// How long a list shows before a touch may pick a row (a finger already on the sensor mustn't).
   @ObservationIgnored public var touchDelay: TimeInterval = 0.5
   /// Whether a list may open on the tab now: false while one of its page's cards is up (Dew's fill card, a passkey card,
@@ -399,6 +411,7 @@ public final class PasswordsController {
         focusGeneration[tabID, default: 0] += 1
       }
       lastFocusedField[tabID] = (token: token, frameOrigin: frameOrigin, field: field, isCode: isCode, seq: seq, fieldId: fieldId)
+      lastFocusMessage[tabID] = (body, origin, isMainFrame)
       let byPerson = personFocused(tabID: tabID, token: token, frameOrigin: frameOrigin, field: field, fieldId: fieldId)
       let dismissPriorPicker = {
         if let prev = self.suggestions[tabID] {
@@ -418,16 +431,42 @@ public final class PasswordsController {
       // button still opens every login and Import.
       let credentials = isCode ? credentials(forPageHost: frameHost).filter(hasOneTimeCode) : credentials(forPageHost: frameHost, typedUsername: typed)
       let passkeyRequest = isCode ? nil : passkeyRequests[tabID]
+      // A store that answers by site (Apple Passwords) is asked for this one's logins now; if they change, the same
+      // focus is handled again once they're here, while the field is still the one focused.
+      if store.answersBySite, siteLoads[frameHost] == nil {
+        let connects = byPerson && store.needsConnecting
+        siteLoads[frameHost] = Task { @MainActor [weak self] in
+          guard let self else { return }
+          if connects, !(await self.onConnectNeeded(tabID)) {
+            self.siteLoads[frameHost] = nil
+            return
+          }
+          let changed = await self.store.loadLogins(forHost: frameHost)
+          // Still loading while the focus is handled again, so that doesn't ask a second time.
+          defer { self.siteLoads[frameHost] = nil }
+          guard changed else { return }
+          self.storeDidChange()
+          guard let focused = self.lastFocusedField[tabID], focused.token == token, focused.frameOrigin == frameOrigin else { return }
+          if focused.seq == seq {
+            self.handle(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
+          } else if connects, let latest = self.lastFocusMessage[tabID] {
+            // Connected from this field: the dialog took the page's focus, and the field's focus came back with nothing to
+            // list yet. Its latest focus is handled again, now with the logins here.
+            self.handle(name: name, body: latest.body, origin: latest.origin, isMainFrame: latest.isMainFrame, tabID: tabID)
+          }
+        }
+      }
       guard !credentials.isEmpty || passkeyRequest?.passkeys.isEmpty == false, opensLists(tabID) else {
         dismissPriorPicker()
         return true
       }
       cancelHide(tabID)
       let previous = suggestions[tabID]
+      // No import row for a store that answers by site: Apple Passwords imports in the Passwords app.
       var suggestion = Suggestion(
         token: token, frameOrigin: frameOrigin, isMainFrame: isMainFrame, pageHost: pageHost, field: field, rect: rect,
         devicePixelRatio: dpr, frameOffset: isMainFrame ? .zero : offsets[tabID]?[token], credentials: credentials,
-        showsImportRow: !importedPasswords && !isCode, selectedIndex: previous?.token == token && previous?.visible == true ? previous!.selectedIndex : 0,
+        showsImportRow: !importedPasswords && !isCode && !store.answersBySite, selectedIndex: previous?.token == token && previous?.visible == true ? previous!.selectedIndex : 0,
         visible: true, seq: seq)
       suggestion.shownAt = previous?.token == token && previous?.visible == true ? previous!.shownAt : now()
       suggestion.byPerson = byPerson
@@ -519,9 +558,28 @@ public final class PasswordsController {
          now().timeIntervalSince(recent.date) < 600 {
         username = recent.username
       }
-      var pending = username.isEmpty ? nil : pendingSave(frameHost: frameHost, username: username, password: password)
-      pending?.overPlainHTTP = origin.scheme?.lowercased() == "http"
-      offerSave(tabID: tabID, pending)
+      guard !username.isEmpty else { return true }
+      guard store.answersBySite else {
+        var pending = pendingSave(frameHost: frameHost, username: username, password: password)
+        pending?.overPlainHTTP = origin.scheme?.lowercased() == "http"
+        offerSave(tabID: tabID, pending)
+        return true
+      }
+      // Apple Passwords: the site's logins, and the password of any with this username, come from the helper first, so
+      // the ask is the same as Dew Keychain's (nothing when it's saved, Replace when it changed).
+      let overPlainHTTP = origin.scheme?.lowercased() == "http"
+      saveChecks[tabID] = Task { @MainActor [weak self] in
+        guard let self else { return }
+        defer { self.saveChecks[tabID] = nil }
+        _ = await self.store.loadLogins(forHost: frameHost)
+        let key = Self.usernameKey(username)
+        for credential in self.credentials(forPageHost: frameHost) where Self.usernameKey(credential.username) == key {
+          await self.store.loadPassword(host: credential.host, username: credential.username)
+        }
+        var pending = self.pendingSave(frameHost: frameHost, username: username, password: password)
+        pending?.overPlainHTTP = overPlainHTTP
+        self.offerSave(tabID: tabID, pending)
+      }
     }
     return true
   }
@@ -935,6 +993,7 @@ public final class PasswordsController {
   /// Same as `fill`, awaiting the renderer's confirmation when direct-frame IPC (`evaluateInFrame`) is wired so a
   /// rejected fill (vanished frame, rewritten document, or repurposed field) throws `.noLoginField`.
   public func fillAndConfirm(tabID: UUID, credential: SavedCredential, target expected: FillTarget? = nil) async throws {
+    await store.loadPassword(host: credential.host, username: credential.username)
     let payload = try prepareFillPayload(tabID: tabID, credential: credential, target: expected)
     if let evaluateInFrame {
       guard let answer = await evaluateInFrame(tabID, payload), Self.didFillLogin(answer) else {
@@ -1116,6 +1175,7 @@ public final class PasswordsController {
     }
     var password: String?
     if includePassword {
+      await store.loadPassword(host: credential.host, username: credential.username)
       guard let read = try? store.password(host: credential.host, username: credential.username) else { return AgentFill(.unavailable) }
       password = read
     }
@@ -1231,6 +1291,16 @@ public final class PasswordsController {
     try store.upsert(host: host, username: username, password: password, label: label, overPlainHTTP: overPlainHTTP)
   }
 
+  /// The prompt's save for a store that answers by site (Apple Passwords): the prompt goes at once, and the save lands
+  /// when the helper answers. Throws what the helper said.
+  public func confirmSaveBySite(host: String, originalUsername: String, username: String, password: String) async throws {
+    for (tabID, pending) in pendingSaves where pending.host == host && pending.username == originalUsername {
+      pendingSaves[tabID] = nil
+    }
+    try await store.saveBySite(host: host, username: username, password: password)
+    storeDidChange()
+  }
+
   /// "Not now" / Cancel: forget the prompt and don't offer this login again in the tab.
   public func dismissSave(tabID: UUID) {
     if let pending = pendingSaves[tabID] {
@@ -1257,6 +1327,7 @@ public final class PasswordsController {
     touchArms[tabID] = nil
     personFields[tabID] = nil
     lastFocusedField[tabID] = nil
+    lastFocusMessage[tabID] = nil
     focusGeneration[tabID] = nil
     passkeyRequests[tabID] = nil
     reportedForms[tabID] = nil
@@ -1329,13 +1400,14 @@ public final class PasswordsController {
 
 extension PasswordsController: ListTouchPicking {
   /// A login, a one-time code, or a passkey of Dew's: rows a touch fills or signs in with. Not "Use a phone or security
-  /// key", More Passwords, the import row, or Apple Passwords' passkeys (macOS asks for those itself). Only in a list
-  /// the person opened (`Suggestion.byPerson`).
+  /// key", More Passwords, the import row, Apple Passwords' passkeys (macOS asks for those itself), or a login or code
+  /// whose source asks for itself (`sourceAsksToFill`). Only in a list the person opened (`Suggestion.byPerson`).
   public func touchRow(tabID: UUID) -> ListTouchRow? {
     guard isActive, let suggestion = suggestions[tabID], suggestion.visible, suggestion.byPerson,
           suggestion.selectedIndex >= 0 else { return nil }
     let index = suggestion.selectedIndex
     if let passkey = suggestion.passkeys[safe: index] { return passkey.inDew ? .passkey(passkey.credentialID) : nil }
+    guard !sourceAsksToFill() else { return nil }
     let login = index - suggestion.firstCredentialRow
     guard login >= 0, let credential = suggestion.credentials[safe: login] else { return nil }
     return suggestion.isCode ? .code(credential.id) : .login(credential.id)

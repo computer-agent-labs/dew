@@ -319,7 +319,7 @@ public final class ExtensionsModel {
     if !checkedSavedDefaults {
       checkedSavedDefaults = true
       func neverInstalled(_ id: String, _ kind: ExtensionDefaultKind) -> Bool {
-        id != ExtensionDefaults.builtIn && id != ExtensionDefaults.off && !ids.contains(id) && pendingDefaults[kind] != id
+        !ExtensionDefaults.isNotAnExtension(id) && !ids.contains(id) && pendingDefaults[kind] != id
       }
       if neverInstalled(settings.defaultPasswordManager, .passwordManager) {
         settings.defaultPasswordManager = ExtensionDefaults.builtIn
@@ -993,7 +993,7 @@ public final class ExtensionsModel {
       quietInstalls.insert(installID)
     }
     // Installed, unless it's a withdrawn copy on its way out: that one waits for its install again.
-    guard id == ExtensionDefaults.builtIn || id == ExtensionDefaults.off || info(id) != nil && withdrawnRemovals[id] == nil else {
+    guard ExtensionDefaults.isNotAnExtension(id) || info(id) != nil && withdrawnRemovals[id] == nil else {
       pendingDefaults[kind] = id
       expectInstall(id, scope: .global)
       save()

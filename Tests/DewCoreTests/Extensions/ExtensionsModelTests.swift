@@ -764,6 +764,15 @@ final class ExtensionsModelTests: XCTestCase {
     let kept = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(saved))
     XCTAssertEqual(kept.settings.defaultPasswordManager, grammar, "installed but disabled stays")
     XCTAssertEqual(kept.settings.defaultAdBlocker, ExtensionDefaults.off, "None stays")
+
+    // Apple Passwords isn't an extension: it's never "never installed", and picking it waits for no install.
+    saved.defaultPasswordManager = ExtensionDefaults.applePasswords
+    let apple = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(saved))
+    apple.reloadInstalled()
+    XCTAssertEqual(apple.settings.defaultPasswordManager, ExtensionDefaults.applePasswords, "Apple Passwords stays")
+    apple.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+    XCTAssertTrue(apple.pickDefault(ExtensionDefaults.applePasswords, kind: .passwordManager), "the default at once")
+    XCTAssertNil(apple.pendingDefaults[.passwordManager])
   }
 
   func testARefusedUninstallChangesNothing() async {

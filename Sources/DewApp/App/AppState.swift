@@ -1504,6 +1504,8 @@ final class AppState {
       services.developer.settingChanged()
     case .fillCardsAndAddresses:
       passwords?.autofill?.setEnabled(preferences.fillCardsAndAddresses)
+    case .passwordsStayConnected:
+      passwords?.applePasswords.stayConnected = preferences.passwordsStayConnected
     }
   }
 

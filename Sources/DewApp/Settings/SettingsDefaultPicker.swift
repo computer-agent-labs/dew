@@ -28,13 +28,13 @@ extension Settings {
                                      if manager { provider.setDefaultPasswordManager(choices[k].id) } else { provider.setDefaultAdBlocker(choices[k].id) }
                                    }))
     if manager {
-      // "On this Mac" under the managers whose Mac app is here, looked up as the menu opens (Dew Keychain keeps its
-      // place, first, and its own words).
+      // "On this Mac" under the managers whose Mac app is here, and Apple Passwords' line, looked up as the menu opens
+      // (Dew Keychain keeps its place, first, and its own words).
       let ids = choices.map(\.id)
       row.pickerSubtitles = { [weak provider] in
         guard let now = provider?.passwordManagerChoices else { return [:] }
         return Dictionary(uniqueKeysWithValues: ids.enumerated().compactMap { index, id in
-          now.first { $0.id == id && $0.isExtension }?.subtitle.map { (index, $0) }
+          now.first { $0.id == id && ($0.isExtension || id == ExtensionDefaults.applePasswords) }?.subtitle.map { (index, $0) }
         })
       }
     }

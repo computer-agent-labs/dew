@@ -51,6 +51,9 @@ final class NeedsYou {
     /// The default password manager's Mac app must allow Dew (`PasswordAppCard`: Enpass): Get <name> when the app isn't
     /// here, Open <name> and allow Dew when it is; Done or Not now ends it. Answered on its card only.
     case passwordApp
+    /// Apple Passwords fills, and the iCloud Passwords extension is in too: Keep or Remove it, asked once on this Mac
+    /// (`ICloudPasswordsRemoveAsk`). Answered on its card only.
+    case passwordRemove
   }
 
   /// One card.
@@ -377,6 +380,12 @@ final class NeedsYou {
                          heading: Text.title(card.name, card.stage)),
                    Reach(isOnScreen: { false }, goTo: {})))
     }
+    if services.extensions?.iCloudPasswordsRemoveAsking == true {
+      typealias Text = ExtensionsSystem.ICloudPasswordsRemoveText
+      asks.append((Entry(id: Self.passwordRemoveID, kind: .passwordRemove, created: seen(Self.passwordRemoveID), agent: "Dew",
+                         need: Text.line, heading: Text.title),
+                   Reach(isOnScreen: { false }, goTo: {})))
+    }
     if let ask = app.keyAskShown {
       let id = Self.keyAskID(ask)
       var need = KeyAskText.line(ask)
@@ -404,6 +413,16 @@ final class NeedsYou {
   }
 
   static func passwordDefaultID(_ extensionID: String) -> String { "passwordDefault.\(extensionID)" }
+  static let passwordRemoveID = "passwordRemove.iCloudPasswords"
+
+  /// Keep (its ✕ too) or Remove on the iCloud Passwords card: the person's, out of the guard, while it still asks.
+  func answerPasswordRemove(_ entry: Entry, remove: Bool, in host: Host) {
+    guard mayAnswer(entry, in: host), let extensions = services?.extensions, extensions.iCloudPasswordsRemoveAsking,
+          entry.id == Self.passwordRemoveID else { return }
+    extensions.answerICloudPasswordsRemove(remove: remove)
+    keysBack(from: host, now: true)
+    refreshSoon()
+  }
 
   /// The card's stage is in its id: the app arriving makes the connect card in place of the get one.
   static func passwordAppID(_ card: PasswordAppCardShown) -> String { "passwordApp.\(card.id).\(card.stage.rawValue)" }
@@ -882,6 +901,7 @@ final class NeedsYou {
     }
     if let id = services?.extensions?.passwordDefaultAsking { ids.append(Self.passwordDefaultID(id)) }
     if let card = services?.extensions?.passwordAppCard { ids.append(Self.passwordAppID(card)) }
+    if services?.extensions?.iCloudPasswordsRemoveAsking == true { ids.append(Self.passwordRemoveID) }
     return ids
   }
 
@@ -1007,7 +1027,7 @@ extension NeedsYou {
   func answersInCard(_ entry: Entry) -> Bool {
     if heldModal(entry) != nil || agentAsk(entry) != nil { return true }
     if entry.kind == .t3Box || entry.kind == .keyRequest || entry.kind == .keyAsk || entry.kind == .passwordDefault
-      || entry.kind == .passwordApp { return true }
+      || entry.kind == .passwordApp || entry.kind == .passwordRemove { return true }
     if entry.kind == .askHuman { return pageAskAnswersInCard(entry) }
     return AppExtras.needsYouAgents?.answersInCard(entry, needsYou: self) ?? false
   }
