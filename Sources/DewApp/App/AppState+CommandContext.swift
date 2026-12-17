@@ -397,6 +397,8 @@ extension AppState: CommandContext {
     }
   }
 
+  func freePages(_ tabIDs: [UUID]) { actions.unloadByHand(tabIDs.compactMap(findTab)) }
+
   func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool) {
     guard let tab = findTab(tabID), let ws = library.workspace(withID: workspaceID) else { return }
     actions.moveTab(tab, to: ws, stackUndo: stackUndo)
@@ -1588,6 +1590,7 @@ extension AppState: CommandContext {
     snapshot.canPin = PinnedSection.canPin(tab)
     snapshot.keepLoaded = tab.keepLoaded
     snapshot.canKeepLoaded = BrowserActions.canKeepLoaded(tab)
+    snapshot.isLoaded = tab.liveState.hasBrowser
     if let state = browser?.state {
       snapshot.isCapturingCamera = state.isCapturingCamera
       snapshot.isCapturingMicrophone = state.isCapturingMicrophone

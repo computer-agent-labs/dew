@@ -338,9 +338,9 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(reloaded.appMapping[.nextPageInActive]?.first?.reserved, true)
   }
 
-  /// Keys new in these defaults (⌘J for the quick search in both styles; Modern's ⇧⌘T, ⇧⌘] and ⇧⌘[) give way to the same
-  /// key the person already put on another command: theirs runs, no clash they never made, and the new command keeps its
-  /// other keys. A key put on the quick search still takes Save page's `b`, as before.
+  /// Keys new in these defaults (⌘J for the quick search in both styles; Modern's ⇧⌘T, ⇧⌘] and ⇧⌘[; ⌃U and ⇧⌃U for Free
+  /// page and Free side page in both) give way to the same key the person already put on another command: theirs runs,
+  /// no clash they never made, and the new command keeps its other keys. A key put on the quick search still takes Save page's `b`, as before.
   func testNewDefaultKeysGiveWayToKeysThePersonAlreadyUses() {
     // (style, key, the command it's new on, what that command reads as)
     let rows: [(ShortcutMappingMode, Shortcut, CommandID, [Shortcut])] = [
@@ -349,10 +349,17 @@ final class ShortcutStoreTests: XCTestCase {
       (.modern, Shortcut("t", [.command, .shift]), .reopenClosedPage, []),
       (.modern, Shortcut("]", [.command, .shift]), .nextPageInActive, []),
       (.modern, Shortcut("[", [.command, .shift]), .previousPageInActive, []),
+      (.modern, Shortcut("u", .control), .freeMainPage, []),
+      (.classic, Shortcut("u", .control), .freeMainPage, []),
+      (.modern, Shortcut("u", [.shift, .control]), .freeSidePage, []),
+      (.classic, Shortcut("u", [.shift, .control]), .freeSidePage, []),
     ]
     for (mode, key, command, reads) in rows {
       var settings = CommandSettings()
       settings.shortcutMappingMode = mode
+      let (untouched, _) = makeStore(settings)
+      XCTAssertEqual(untouched.appMapping.pairs.filter { Shortcut($0.shortcut.key, $0.shortcut.modifiers) == key }.map(\.id), [command],
+                     "\(mode), \(key.dewDescription): the default, on nothing else")
       settings.remappedCommands[CommandID.reloadPage.rawValue] = [Shortcut("r", .command), key]
       let (store, _) = makeStore(settings)
       let row = "\(mode), \(key.dewDescription)"

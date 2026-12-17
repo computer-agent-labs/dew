@@ -90,10 +90,10 @@ enum PageRowButtons {
   }
 
   /// The page commands whose job the page's menu already lists in its own list (Mark as done, Pin, Rename, Indent,
-  /// Duplicate, Shift to Side page, Open in mini-window): folded there, they'd be that item twice. A submenu's (Share's
-  /// Copy link, Pinned URL's) aren't: as a button folded to the top, they're one step nearer.
+  /// Duplicate, Shift to Side page, Open in mini-window, Free (unload)): folded there, they'd be that item twice. A
+  /// submenu's (Share's Copy link, Pinned URL's) aren't: as a button folded to the top, they're one step nearer.
   static let listedInMenu: Set<CommandID> = [
-    .doneMainPage, .doneSidePage, .pinMainPage, .unpinMainPage, .pinSidePage, .unpinSidePage,
+    .doneMainPage, .doneSidePage, .pinMainPage, .unpinMainPage, .pinSidePage, .unpinSidePage, .freeMainPage, .freeSidePage,
     .renameMainPage, .renameSidePage, .makeSubpage, .removeSubpage, .makeSideSubpage, .removeSideSubpage,
     .duplicateMainPage, .duplicateSidePage, .sendToSideView, .sendToMainView,
     .toggleMainPagePopOut, .toggleSidePagePopOut,

@@ -4,8 +4,8 @@
 import AppKit
 import DewCore
 
-/// Free (unload) by hand on the shown page (`BrowserActions.unloadByHand`, what the page menu's item calls): its browser
-/// closes, the main pane shows the empty workspace's background, and nothing loads in its place, the workspace's last
+/// Free (unload) by hand on the shown page (`BrowserActions.unloadByHand`, what the page menu's item and Free page's ⌃U
+/// call): its browser closes, the main pane shows the empty workspace's background, and nothing loads in its place, the workspace's last
 /// loaded page too. Nothing selected stays so through a switch away and back, and through ⌘T then Esc; a click on a row
 /// opens a page from there.
 extension UISuites {
@@ -29,8 +29,8 @@ extension UISuites {
       try await ctx.waitUntil("a unloaded", timeout: 3) { runtime.browser(for: a) == nil }
       ctx.expect(ws.primaryTab === b && app.displayedPrimaryTab === b, "b is still shown")
 
-      // The shown page, the workspace's last loaded one.
-      app.actions.unloadByHand([b])
+      // The shown page, the workspace's last loaded one: with ⌃U (Free page), as the window's keyboard gets it.
+      try await pressFreePage(ctx, app, w)
       try await ctx.waitUntil("b unloaded, no page shown", timeout: 3) {
         runtime.browser(for: b) == nil && app.displayedPrimaryTab == nil
       }
@@ -117,6 +117,24 @@ private func openFavoriteInAnotherWindow(_ ctx: E2EContext, _ d: any E2EShellDri
   return (second, w2, favorite, other, firstPage)
 }
 
+/// ⌃U (Free page), a key-down and key-up through the window's key pipeline in Modern, which runs ⌃ keys before the
+/// page: Dew takes it.
+@MainActor
+private func pressFreePage(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow) async throws {
+  let system = try ctx.unwrap(app.commandSystem, "command system")
+  let mode = system.env.shortcuts.mappingMode
+  ctx.onCleanup { system.env.setMappingMode(mode) }
+  system.env.setMappingMode(.modern)
+  let code = try ctx.unwrap(USKeyLayout.keyCode(for: "u"), "U's key code")
+  let now = ProcessInfo.processInfo.systemUptime
+  let snapshot = system.resolver.snapshot(for: w)
+  let down = KeyEvent(keyCode: code, modifiers: .control, characters: "\u{15}", charactersIgnoringModifiers: "u", timestamp: now)
+  ctx.expectEqual(system.pipeline.handleKeyDown(down, snapshot: snapshot), .consume, "Dew takes ⌃U")
+  var up = down
+  up.timestamp = now + 0.05
+  _ = system.pipeline.handleKeyUp(up, snapshot: snapshot)
+}
+
 /// For `seconds`, every 20 ms: the main pane shows no page, and no page of `ws` gets a browser it didn't have.
 @MainActor
 private func expectNoPageLoads(_ ctx: E2EContext, _ app: AppState, _ ws: Workspace, for seconds: TimeInterval,
@@ -171,6 +189,60 @@ final class UIUnloadByHandCaptures: E2ESuiteProvider {
           try await ctx.waitUntil("no page shown", timeout: 3) { runtime.browser(for: second) == nil && app.displayedPrimaryTab == nil }
           await ctx.sleep(0.8)
           _ = ctx.capture(w, "unload-after-\(scheme.rawValue)")
+        }
+      }
+      s.test("free page: its keys in Settings › Shortcuts and the cheat sheet, and ⌃U before and after, light and dark", timeout: 120,
+             requires: [.shellDriver, .fixtures, .captures]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        let previousScheme = app.preferences.colorScheme
+        let expertBefore = env.settings.settings.expertMode
+        ctx.onCleanup {
+          app.preferences.colorScheme = previousScheme; app.updatePalette()
+          env.settings.settings.expertMode = expertBefore
+          env.modals.dismiss()
+          if app.rightPanel.isShowingOrOpening, app.rightPanel.sideViewType == .cheatSheet { app.toggleSideView(.cheatSheet) }
+        }
+        let content = try ctx.unwrap(w.contentView, "content view")
+        await E2EInput.move(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          let t = try await ctx.workspace(d, "Free page \(scheme.rawValue)", tree: [("first", []), ("second", []), ("third", [])])
+          let second = try ctx.unwrap(UUID(uuidString: t["second"]).flatMap(app.findTab), "the second page")
+          await d.e2eSelectTab(id: t["second"])
+          _ = try await ctx.readyBrowser(d, w, t["second"])
+
+          // Settings › Shortcuts, searched for "free".
+          env.modals.present(.accountPreferences(.shortcuts))
+          await ctx.sleep(0.6)
+          UIScenarios.typeText("free", intoFieldWithPlaceholder: "Search shortcuts", window: w)
+          await ctx.sleep(0.6)
+          _ = ctx.capture(w, "free-page-settings-\(scheme.rawValue)")
+          env.modals.dismiss()
+          await ctx.sleep(0.4)
+
+          // The cheat sheet, searched for "free" (it lists ⌃ keys in Expert Mode).
+          env.settings.settings.expertMode = true
+          app.toggleSideView(.cheatSheet)
+          await ctx.sleep(0.6)
+          UIScenarios.typeText("free", intoFieldWithPlaceholder: "Search Commands", window: w)
+          await ctx.sleep(0.6)
+          _ = ctx.capture(w, "free-page-cheat-sheet-\(scheme.rawValue)")
+          app.toggleSideView(.cheatSheet)
+          env.settings.settings.expertMode = expertBefore
+          await ctx.sleep(0.6)
+
+          // ⌃U: before, the page shown; after, no page, the page still in the sidebar, unloaded.
+          _ = try await ctx.readyBrowser(d, w, t["second"])
+          _ = ctx.capture(w, "free-page-before-\(scheme.rawValue)")
+          try await pressFreePage(ctx, app, w)
+          try await ctx.waitUntil("no page shown", timeout: 3) { app.runtime.browser(for: second) == nil && app.displayedPrimaryTab == nil }
+          ctx.expect(second.workspace != nil, "the page stays in the sidebar")
+          await ctx.sleep(0.8)
+          _ = ctx.capture(w, "free-page-after-\(scheme.rawValue)")
         }
       }
       s.test("unload by hand: the favorite open in another window, before and after", timeout: 120,

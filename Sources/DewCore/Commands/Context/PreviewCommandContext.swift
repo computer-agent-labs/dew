@@ -131,8 +131,10 @@ public final class PreviewCommandContext: CommandContext {
     let personal = WorkspaceSummary(title: "Personal", icon: "🏠", tabCount: 2, lastAccessed: Date(timeIntervalSinceNow: -3600))
     let research = WorkspaceSummary(title: "Research", icon: "r.circle.fill", tabCount: 1, lastAccessed: Date(timeIntervalSinceNow: -86400))
     func tab(_ title: String, _ url: String, _ ws: WorkspaceSummary, accessed: TimeInterval, audio: Bool = false) -> TabSummary {
-      TabSummary(workspaceID: ws.id, title: title, url: URL(string: url), faviconURL: FaviconURL.forPage(URL(string: url)!), isPlayingAudio: audio,
-                 lastAccessed: Date(timeIntervalSinceNow: -accessed))
+      var page = TabSummary(workspaceID: ws.id, title: title, url: URL(string: url), faviconURL: FaviconURL.forPage(URL(string: url)!),
+                            isPlayingAudio: audio, lastAccessed: Date(timeIntervalSinceNow: -accessed))
+      page.isLoaded = true
+      return page
     }
     let tabs = [
       tab("GitHub", "https://github.com", work, accessed: 10),
@@ -263,6 +265,10 @@ public final class PreviewCommandContext: CommandContext {
   }
   public func editPinnedURL(_ tabID: UUID, urlString: String) { record("editLockedURL(\(tabID),\(urlString))") }
   public func goBackToPinnedURL(_ tabIDs: [UUID]) { record("goBackToLockedURL(\(tabIDs))") }
+  public func freePages(_ tabIDs: [UUID]) {
+    for id in tabIDs { if let i = tabs.firstIndex(where: { $0.id == id }) { tabs[i].isLoaded = false } }
+    record("freePages(\(tabIDs))")
+  }
   public func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].workspaceID = workspaceID }
     undoChangeCount += 1; stackFlags.append(stackUndo)

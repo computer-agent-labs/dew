@@ -238,8 +238,20 @@ final class CommandRegistryTests: XCTestCase {
     let focusOff = env.row(.focusMode)?.title
     context.chrome.focusMode = true
     XCTAssertNotEqual(env.row(.focusMode)?.title, focusOff, "the row follows Focus Mode")
+    // Free page grays out with nothing loaded to free, as the page's menu does; Free side page frees the side page.
+    let main = context.tabs[0].id, side = context.tabs[1].id
+    XCTAssertEqual(env.row(.freeMainPage)?.disabled, false)
+    XCTAssertEqual(env.row(.freeSidePage)?.disabled, true, "no side page")
+    env.run(.freeMainPage)
+    XCTAssertEqual(context.log.last, "freePages([\(main)])")
+    XCTAssertEqual(env.row(.freeMainPage)?.disabled, true, "nothing left to free")
+    context.secondaryTabID = side
+    XCTAssertEqual(env.row(.freeSidePage)?.disabled, false)
+    env.run(.freeSidePage)
+    XCTAssertEqual(context.log.last, "freePages([\(side)])")
     context.selectedTabIDs = [context.tabs[0].id, context.tabs[1].id]
     XCTAssertEqual(env.row(.moveMainPage)?.subtitle?.contains("2"), true, "counts the selection")
+    XCTAssertEqual(env.row(.freeMainPage)?.disabled, false, "frees the selection, loaded or not")
     // The cookies row says what pressing it does: it changes with the setting (a Block / Allow mix-up shows here).
     context.setBoolPreference(.allowThirdPartyCookies, false)
     let cookiesBlocked = env.row(.toggleThirdPartyCookies)?.title
@@ -392,6 +404,9 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .workspaceMoveView(.selection(ids)))
     XCTAssertEqual(context.selectedTabIDs, ids, ".primaryTab variant keeps the selection")
     env.modals.dismiss()
+    env.run(.freeMainPage)
+    XCTAssertEqual(context.log.last, "freePages(\(ids))")
+    XCTAssertEqual(context.selectedTabIDs, ids, "Free page leaves the selection, as the page's menu does")
     env.run(.doneMainPage)
     XCTAssertEqual(context.selectedTabIDs, [], "selection is cleared after marking done")
     XCTAssertEqual(context.log.filter { $0.hasPrefix("closeTab") }.count, 2)

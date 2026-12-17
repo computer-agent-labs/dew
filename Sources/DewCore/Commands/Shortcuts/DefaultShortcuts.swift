@@ -209,6 +209,8 @@ public enum DefaultShortcuts {
       (.makeSideSubpage, Shortcut(.rightArrow, [.shift, .option])),
       (.goBackToMainPinnedUrl, Shortcut("r", .control)),
       (.goBackToSidePinnedUrl, Shortcut("r", [.shift, .control])),
+      (.freeMainPage, Shortcut("u", .control)),
+      (.freeSidePage, Shortcut("u", [.shift, .control])),
       (.mutePages, Shortcut("m", .control)),
 
       (.togglePipInMainPage, Shortcut("o")),
@@ -366,6 +368,8 @@ public enum DefaultShortcuts {
       (.makeSideSubpage, Shortcut(.rightArrow, [.shift, .option])),
       (.goBackToMainPinnedUrl, Shortcut("r", .control)),
       (.goBackToSidePinnedUrl, Shortcut("r", [.shift, .control])),
+      (.freeMainPage, Shortcut("u", .control)),
+      (.freeSidePage, Shortcut("u", [.shift, .control])),
       (.mutePages, Shortcut("m", .control)),
 
       (.togglePipInMainPage, Shortcut("o", [.command, .option])),
@@ -619,7 +623,8 @@ public enum DefaultShortcuts {
   /// another command takes the place of theirs (`ShortcutStore.rebuild`) instead of a conflict. Modern's New Window
   /// took ⌘N, which only New Workspace's classic alias had held: a key someone put there keeps it.
   public static func givingWayToRemaps(_ mode: ShortcutMappingMode) -> [CommandID] {
-    mode == .modern ? [.savePage, .saveSidePage, .showShelves, .newWindow] : [.savePage, .saveSidePage, .showShelves]
+    let pages: [CommandID] = [.savePage, .saveSidePage, .showShelves, .freeMainPage, .freeSidePage]
+    return mode == .modern ? pages + [.newWindow] : pages
   }
 
   /// Single default keys that came after people had remapped theirs, on commands whose other keys were already there: the

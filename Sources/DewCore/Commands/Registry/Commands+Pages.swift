@@ -179,6 +179,23 @@ extension Commands {
         inv.withSelectionTarget(.secondaryTab) { target in inv.context.goBackToPinnedURL(target.tabIDs) }
       },
 
+      // Free (unload), as the page's menu does: the pane goes empty, the page stays in the sidebar unloaded. The selected
+      // pages in select mode (which stay selected, as the menu leaves them).
+      CommandDefinition(.freeMainPage, row: { env in
+        CommandRow(title: "Free page", subtitle: pageSubtitle(env, secondary: false), icon: .symbol("bolt.fill"),
+                   disabled: nothingToFree(env, secondary: false), category: .pages, keywords: freeKeywords, priority: .medium)
+      }) { inv in
+        inv.withSelectionTarget(.primaryTab) { target in inv.context.freePages(target.tabIDs) }
+      },
+
+      CommandDefinition(.freeSidePage, row: { env in
+        CommandRow(title: "Free side page", subtitle: pageSubtitle(env, secondary: true), icon: .symbol("bolt.fill"),
+                   disabled: nothingToFree(env, secondary: true), shiftOption: true, category: .pages, keywords: freeKeywords,
+                   priority: .medium)
+      }) { inv in
+        inv.withSelectionTarget(.secondaryTab) { target in inv.context.freePages(target.tabIDs) }
+      },
+
       CommandDefinition(.editPinnedUrl, row: { env in
         CommandRow(title: "Edit pinned URL", subtitle: pageSubtitle(env, secondary: false, selectionAware: false), icon: .symbol("pencil"),
                    disabled: env.context.primaryTab.map { !$0.isPinned } ?? true, category: .customization, keywords: "go back", priority: .low)
@@ -196,6 +213,15 @@ extension Commands {
         inv.modals.present(.editPinnedUrl(tabID: tabID))
       },
     ]
+  }
+
+  static let freeKeywords = "unload suspend sleep memory ram tab"
+
+  /// Free page has nothing to free: no page there, or one that isn't loaded (as the page's menu grays out Free (unload)).
+  /// Never in select mode, where it frees the selected pages.
+  static func nothingToFree(_ env: CommandEnvironment, secondary: Bool) -> Bool {
+    if env.context.isSelectMode { return false }
+    return (secondary ? env.context.secondaryTab : env.context.primaryTab)?.isLoaded != true
   }
 }
 

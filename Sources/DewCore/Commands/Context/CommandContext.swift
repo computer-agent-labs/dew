@@ -126,6 +126,9 @@ public protocol CommandContext: AnyObject {
   func setKeepLoaded(_ tabID: UUID, _ on: Bool)
   func editPinnedURL(_ tabID: UUID, urlString: String)
   func goBackToPinnedURL(_ tabIDs: [UUID])
+  /// Free (unload) by hand, as the page's menu does (`BrowserActions.unloadByHand`): a page a pane shows leaves it empty,
+  /// and stays in the sidebar unloaded.
+  func freePages(_ tabIDs: [UUID])
   func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool)
   /// ⌥K / ⌥J on these pages, in this order: one undo step, a run of them on the same pages too (`BrowserActions.movePages`).
   func movePages(_ tabIDs: [UUID], up: Bool)

@@ -102,6 +102,9 @@ public extension CommandID {
   static let printPage: CommandID = "printPage"
   static let goBackToMainPinnedUrl: CommandID = "goBackToMainPinnedUrl"
   static let goBackToSidePinnedUrl: CommandID = "goBackToSidePinnedUrl"
+  /// Free page / Free side page: the page's Free (unload) (`BrowserActions.unloadByHand`), the selected pages' in select mode.
+  static let freeMainPage: CommandID = "freeMainPage"
+  static let freeSidePage: CommandID = "freeSidePage"
   static let zoomIn: CommandID = "zoomIn"
   static let zoomOut: CommandID = "zoomOut"
   static let zoomTextIn: CommandID = "zoomTextIn"
