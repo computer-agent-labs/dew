@@ -309,10 +309,11 @@ extension UISuites {
           try await self.prepareStripProof(t, placement: placement, dark: dark, ctx: ctx)
           let drag = try ctx.unwrap(t.app.dragController.strip?.row.drag, "strip drag")
           let space = try ctx.unwrap(drag.space, "strip space")
+          let pills = try ctx.unwrap(t.app.dragController.strip?.row.pills, "strip pills")
           let pill = try ctx.unwrap(E2EViewFrames.taggedView("strip.pill.\(source.id)", in: t.w), "the source pill view")
           let scroll = try ctx.unwrap(pill.enclosingScrollView, "the pills' scroll view")
           let clip = scroll.contentView
-          let neighborView = try ctx.unwrap(E2EViewFrames.taggedView("strip.pill.\(neighbor.id)", in: t.w), "the bare pill view")
+          let document = try ctx.unwrap(scroll.documentView, "the pills' document view")
           let before = StripProofState(t)
           let start = r.at(try r.pill(source.id))
           let mouse = await StripProofMouse.press(at: start, in: t.w)
@@ -323,7 +324,8 @@ extension UISuites {
           let earlyFrame = try ctx.unwrap(drag.stripFrames[early.id], "an early pill away from the edge")
           mouse.move(to: space.convert(CGPoint(x: earlyFrame.maxX + 1, y: earlyFrame.midY), to: nil))
           try await ctx.waitUntil("a slot opens before the scroll edge", timeout: 2) { drag.stripSlot != nil }
-          let nextX = space.convert(r.at(neighborView.bounds), from: neighborView).x
+          let neighborFrame = try ctx.unwrap(pills.laidFrame(for: neighbor.id), "the bare pill frame")
+          let nextX = space.convert(CGPoint(x: neighborFrame.midX, y: neighborFrame.midY), from: document).x
           clip.scroll(to: CGPoint(x: clip.bounds.minX + nextX - drag.pillsRect.maxX + 10, y: clip.bounds.minY))
           scroll.reflectScrolledClipView(clip)
           let heldFrame = try ctx.unwrap(drag.stripFrames[held.id], "a visible pill before the edge zone")

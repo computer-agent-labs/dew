@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 
 /// The row under the pointer in a list that scrolls, read again from where the pointer is.
 ///
@@ -141,20 +142,109 @@ final class ScrollHover<Key: Hashable> {
   private func sample(at windowPoint: NSPoint?) -> Sample? {
     guard let clip, let window = clip.window, window.isVisible, !clip.isHiddenOrHasHiddenAncestor else { return nil }
     let point: NSPoint
-    var hit: NSView?
+    let screen: NSPoint?
     switch pointer {
     case .window:
       point = windowPoint ?? window.mouseLocationOutsideOfEventStream
+      screen = nil
     case .frontmost:
-      let screen = windowPoint.map { window.convertPoint(toScreen: $0) } ?? NSEvent.mouseLocation
-      guard NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) == window.windowNumber,
+      if let windowPoint {
+        point = windowPoint
+        screen = nil
+      } else {
+        let s = NSEvent.mouseLocation
+        point = window.convertPoint(fromScreen: s)
+        screen = s
+      }
+    }
+    guard clip.bounds.contains(clip.convert(point, from: nil)) else { return nil }
+    var hit: NSView?
+    if pointer == .frontmost {
+      let screenPoint = screen ?? window.convertPoint(toScreen: point)
+      guard FrontmostWindowCache.isFrontmost(window, at: screenPoint),
             let content = window.contentView else { return nil }
-      point = window.convertPoint(fromScreen: screen)
       hit = content.hitTest(content.superview.map { $0.convert(point, from: nil) } ?? point)
       guard hit != nil else { return nil }
     }
-    guard clip.bounds.contains(clip.convert(point, from: nil)) else { return nil }
     return Sample(windowPoint: point, hit: hit, clip: clip)
+  }
+}
+
+/// Short-lived cache for the WindowServer cover check (`NSWindow.windowNumber(at:belowWindowWithWindowNumber:0)`),
+/// keeping 120 Hz scroll and mouse-move hover syncs off synchronous WindowServer IPC while invalidating immediately on
+/// app/window order changes or larger pointer travel.
+@MainActor
+enum FrontmostWindowCache {
+  private struct Entry {
+    var windowNumber: Int
+    var windowCount: Int
+    var visibleCount: Int
+    var visibleSignature: Int
+    var childCount: Int
+    var screenPoint: NSPoint
+    var frontmost: Bool
+    var checkedAt: CFTimeInterval
+  }
+
+  private static var cache: Entry?
+  private static var observersInstalled = false
+  static let ttl: CFTimeInterval = 0.08
+  private static let frontmostRadiusSquared: CGFloat = 12 * 12
+  private static let coveredRadiusSquared: CGFloat = 4 * 4
+
+  static func invalidate() { cache = nil }
+
+  static func isFrontmost(_ window: NSWindow, at screen: NSPoint, now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
+    installObserversIfNeeded()
+    let number = window.windowNumber
+    let windows = NSApp.windows
+    let windowCount = windows.count
+    var visibleCount = 0
+    var visibleSignature = 0
+    for w in windows where w.isVisible {
+      visibleCount += 1
+      visibleSignature ^= w.windowNumber &* 2654435761
+    }
+    let childCount = window.childWindows?.count ?? 0
+    if let entry = cache,
+       entry.windowNumber == number,
+       entry.windowCount == windowCount,
+       entry.visibleCount == visibleCount,
+       entry.visibleSignature == visibleSignature,
+       entry.childCount == childCount,
+       now - entry.checkedAt < ttl {
+      let dx = screen.x - entry.screenPoint.x
+      let dy = screen.y - entry.screenPoint.y
+      let limit = entry.frontmost ? frontmostRadiusSquared : coveredRadiusSquared
+      if dx * dx + dy * dy <= limit { return entry.frontmost }
+    }
+    let front = NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) == number
+    cache = Entry(windowNumber: number, windowCount: windowCount, visibleCount: visibleCount,
+                  visibleSignature: visibleSignature, childCount: childCount,
+                  screenPoint: screen, frontmost: front, checkedAt: now)
+    return front
+  }
+
+  private static func installObserversIfNeeded() {
+    guard !observersInstalled else { return }
+    observersInstalled = true
+    let nc = NotificationCenter.default
+    let names: [Notification.Name] = [
+      NSApplication.didBecomeActiveNotification,
+      NSApplication.didResignActiveNotification,
+      NSWindow.didBecomeKeyNotification,
+      NSWindow.didResignKeyNotification,
+      NSWindow.didBecomeMainNotification,
+      NSWindow.didResignMainNotification,
+      NSWindow.didMoveNotification,
+      NSWindow.didResizeNotification,
+      NSWindow.willCloseNotification,
+    ]
+    for name in names {
+      nc.addObserver(forName: name, object: nil, queue: nil) { _ in
+        MainActor.assumeIsolated { cache = nil }
+      }
+    }
   }
 }
 

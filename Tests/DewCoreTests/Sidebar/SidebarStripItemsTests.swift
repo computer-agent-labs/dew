@@ -89,5 +89,62 @@ final class SidebarStripItemsTests: XCTestCase {
     XCTAssertEqual(SidebarStripItems.pillWidths(count: 3, selected: 0, room: 1000, cap: 150), [150, 150, 150],
                    "held after a close under the pointer: they don't grow")
     XCTAssertEqual(SidebarStripItems.pillWidths(count: 0, selected: nil, room: 500), [])
+
+    // `pillWidthPair` matches `pillWidths` across every sizing regime without array allocation.
+    for (count, hasSelected, room, cap) in [
+      (1, true, CGFloat(500), nil as CGFloat?),
+      (3, true, CGFloat(1000), CGFloat(150)),
+      (6, true, CGFloat(500), nil),
+      (6, false, CGFloat(500), nil),
+      (10, true, CGFloat(500), nil),
+      (40, true, CGFloat(500), nil),
+    ] {
+      let pair = SidebarStripItems.pillWidthPair(count: count, hasSelected: hasSelected, room: room, cap: cap)
+      let array = SidebarStripItems.pillWidths(count: count, selected: hasSelected ? 0 : nil, room: room, cap: cap)
+      XCTAssertEqual(pair.selected, array[0])
+      XCTAssertEqual(pair.even, count > 1 ? array[1] : array[0])
+    }
+  }
+
+  func testSideSubpagesGroupedInOrderAcrossManySideRoots() {
+    let s1 = tab("s1", side: true)
+    let s2 = tab("s2", side: true)
+    let s3 = tab("s3", side: true)
+    tab("s1a", parent: s1, side: true)
+    tab("s2a", parent: s2, side: true)
+    tab("s1b", parent: s1, side: true)
+    tab("s2b", parent: s2, side: true)
+    XCTAssertEqual(shown, ["side(s1: s1a s1b)", "side(s2: s2a s2b)", "side(s3)"])
+  }
+
+  func testViewportVisibleRangeMatchesLinearIntersectionWithOverscanAndLiftedSlots() {
+    XCTAssertEqual(SidebarStripViewport.visibleRange(in: [], visibleMin: 0, visibleMax: 500, overscan: 100), 0..<0)
+
+    // 100 pills of width 36 spaced 4 apart (pitch 40), with a zero-width lifted slot at index 10.
+    var spans: [SidebarStripViewport.Span] = []
+    var x: CGFloat = 0
+    for i in 0..<100 {
+      if i == 10 {
+        spans.append(SidebarStripViewport.Span(min: x, max: x))
+      } else {
+        spans.append(SidebarStripViewport.Span(min: x, max: x + 36))
+        x += 40
+      }
+    }
+
+    for (vMin, vMax, overscan) in [
+      (CGFloat(0), CGFloat(200), CGFloat(0)),
+      (CGFloat(350), CGFloat(550), CGFloat(80)),
+      (CGFloat(390), CGFloat(410), CGFloat(0)),
+      (CGFloat(3500), CGFloat(4000), CGFloat(320)),
+      (CGFloat(-500), CGFloat(-100), CGFloat(0)),
+      (CGFloat(5000), CGFloat(5500), CGFloat(100)),
+    ] {
+      let got = SidebarStripViewport.visibleRange(in: spans, visibleMin: vMin, visibleMax: vMax, overscan: overscan)
+      let lo = vMin - overscan
+      let hi = vMax + overscan
+      let expected = spans.indices.filter { spans[$0].max >= lo && spans[$0].min <= hi }
+      XCTAssertEqual(Array(got), expected, "range mismatch for [\(vMin), \(vMax)] overscan \(overscan)")
+    }
   }
 }
