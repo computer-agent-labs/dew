@@ -41,6 +41,11 @@ final class UIPasswordDefaultAskSuites: E2ESuiteProvider {
         }
         /// Off and on again: it starts again and turns saving off again, as after a relaunch.
         @MainActor func restart() async throws {
+          // A pick just made (a synced one too) has Dew bring the browser's extensions in line with it, in a task of its
+          // own (`adoptDefault`): run after this turns the fixture off, it would turn it straight back on. Let it start,
+          // then wait behind it (the syncs run one at a time).
+          await Task.yield()
+          await model.syncChromeEnabledState(for: system.currentWorkspaceID)
           try await engine.setEnabled(bitwarden, enabled: false)
           try await ctx.waitUntil("the fixture let go of password saving", timeout: 8) { !engine.passwordSavingControllers.contains(bitwarden) }
           try await engine.setEnabled(bitwarden, enabled: true)
