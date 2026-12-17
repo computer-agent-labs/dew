@@ -1458,13 +1458,24 @@ public final class MockExtensionsController: ExtensionsController {
   public private(set) var openedActions: [String] = []
   public var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)?
   /// What the hidden extensions page answers a script (`evaluateInManagementPage`; nil: it throws, as an engine without
-  /// one), and the scripts it was given.
+  /// one), and the scripts it was given. A workspace profile's page answers `isolatedManagementPageAnswers[id]` (none:
+  /// it throws); `managementPageAsks` says which profile each script went to.
   public var managementPageAnswer: String?
+  public var isolatedManagementPageAnswers: [String: String] = [:]
   public private(set) var managementPageScripts: [String] = []
-  public func evaluateInManagementPage(_ script: String) async throws -> String? {
-    managementPageScripts.append(script)
-    guard let managementPageAnswer else { throw DeveloperDiagnosticsUnavailable() }
-    return managementPageAnswer
+  public private(set) var managementPageAsks: [(profile: ProfileKind, script: String)] = []
+  public func evaluateInManagementPage(_ script: String, profile: ProfileKind) async throws -> String? {
+    managementPageAsks.append((profile, script))
+    switch profile {
+    case .shared:
+      managementPageScripts.append(script)
+      guard let managementPageAnswer else { throw DeveloperDiagnosticsUnavailable() }
+      return managementPageAnswer
+    case .isolated(let id):
+      guard let answer = isolatedManagementPageAnswers[id] else { throw DeveloperDiagnosticsUnavailable() }
+      return answer
+    case .incognito: throw DeveloperDiagnosticsUnavailable()
+    }
   }
   /// Number of `isolatedProfileExtensionsDidChange()` calls (tests).
   public private(set) var isolatedProfileExtensionsChangeCount = 0

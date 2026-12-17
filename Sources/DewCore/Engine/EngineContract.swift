@@ -1479,9 +1479,11 @@ public struct ExtensionDebuggerSession: Hashable, Sendable {
 }
 
 @MainActor public protocol ExtensionsController: AnyObject {
-  /// Developer mode's extension diagnostics (`DeveloperExtensionReport`): runs `script` in the engine's extension
-  /// management page (Chrome's chrome://extensions, with `chrome.developerPrivate`), awaiting a promise; its JSON value.
-  func evaluateInManagementPage(_ script: String) async throws -> String?
+  /// Developer mode's extension diagnostics (`DeveloperExtensionReport`), Task Manager's names: runs `script` in the
+  /// engine's extension management page of `profile` (Chrome's chrome://extensions, with `chrome.developerPrivate`),
+  /// awaiting a promise; its JSON value. `.shared` is the shared profile's page; `.isolated` a workspace profile's own,
+  /// whose extension copies run apart (`evaluateInManagementPage(_:)` is the shared one's).
+  func evaluateInManagementPage(_ script: String, profile: ProfileKind) async throws -> String?
   /// Installed extensions for the shared profile.
   var installed: [ExtensionInfo] { get }
   /// Whether `installed` is Chrome's list: false until the first listing after launch, and after a failed one (then

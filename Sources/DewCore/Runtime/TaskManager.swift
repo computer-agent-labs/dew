@@ -30,11 +30,15 @@ public struct TaskList: Sendable, Equatable {
     public var startTime: UInt64
     /// The page whose main renderer it is; nil for an extension's process.
     public var pageID: UUID?
-    /// The engine's id for an extension's process (`ProcessCensus.Process.clientID`), and the extension, when named.
+    /// The engine's id for an extension's process (`ProcessCensus.Process.clientID`), and the extension, when named, with
+    /// the profile its copy runs in (a stopped one is loaded again there).
     public var clientID: Int?
     public var extensionID: String?
-    public init(pid: Int32, startTime: UInt64, pageID: UUID? = nil, clientID: Int? = nil, extensionID: String? = nil) {
+    public var extensionProfile: ProfileKind?
+    public init(pid: Int32, startTime: UInt64, pageID: UUID? = nil, clientID: Int? = nil, extensionID: String? = nil,
+                extensionProfile: ProfileKind? = nil) {
       self.pid = pid; self.startTime = startTime; self.pageID = pageID; self.clientID = clientID; self.extensionID = extensionID
+      self.extensionProfile = extensionProfile
     }
   }
 
@@ -46,6 +50,8 @@ public struct TaskList: Sendable, Equatable {
     public var title: String
     public var pageID: UUID?
     public var extensionID: String?
+    /// The profile a named extension's copy runs in: each workspace profile (`.isolated`) runs copies of its own.
+    public var extensionProfile: ProfileKind?
     /// Its processes, the main one first.
     public var pids: [Int32]
     /// Physical footprint of its processes (Activity Monitor's Memory). A process two pages share counts in both.
@@ -126,13 +132,17 @@ public struct TaskList: Sendable, Equatable {
     }
   }
 
-  /// An enabled extension and the engine's ids of the processes its views and worker run in (`ProcessCensus.Process
-  /// .clientID`).
+  /// An enabled extension's copy in one profile and the engine's ids of the processes its views and worker run in
+  /// (`ProcessCensus.Process.clientID`).
   public struct Extension: Sendable, Equatable {
     public var id: String
     public var name: String
     public var clientIDs: Set<Int>
-    public init(id: String, name: String, clientIDs: Set<Int>) { self.id = id; self.name = name; self.clientIDs = clientIDs }
+    /// The profile whose extensions page named it: the shared one, or a workspace profile with copies of its own.
+    public var profile: ProfileKind
+    public init(id: String, name: String, clientIDs: Set<Int>, profile: ProfileKind = .shared) {
+      self.id = id; self.name = name; self.clientIDs = clientIDs; self.profile = profile
+    }
   }
 
   /// The list from a census: each page with its processes, each extension with its own, then the rest of Dew's
@@ -179,8 +189,10 @@ public struct TaskList: Sendable, Equatable {
         claimed.insert(process.pid)
         var row = Row(id: "extension:\(e.id):\(process.pid)", kind: .extensionProcess, title: e.name, extensionID: e.id,
                       pids: [process.pid], memoryBytes: process.footprintBytes, cpu: usage([process.pid]))
+        row.extensionProfile = e.profile
         row.energy = impact([process.pid])
-        row.endTarget = EndTarget(pid: process.pid, startTime: process.startTime, clientID: process.clientID, extensionID: e.id)
+        row.endTarget = EndTarget(pid: process.pid, startTime: process.startTime, clientID: process.clientID, extensionID: e.id,
+                                  extensionProfile: e.profile)
         rows.append(row)
       }
     }
@@ -307,14 +319,18 @@ public final class TaskManager {
   private var energy = ProcessEnergy()
   /// A favorite open in a window whose workspace is private (`dewAgentIsOff` sees only the active window's): the app's.
   public var favoriteShownPrivately: (BrowserTab) -> Bool = { _ in false }
-  /// Each extension process's extension, by the engine's id for it: what Chromium's extensions page said, kept while the
-  /// process lives (its worker can go to sleep, and the page then gives no process for it).
-  private var names: [Int: (id: String, name: String)] = [:]
+  /// Each extension process's extension, by the engine's id for it: what Chromium's extensions page of its profile said,
+  /// kept while the process lives (its worker can go to sleep, and the page then gives no process for it).
+  private var names: [Int: (id: String, name: String, profile: ProfileKind)] = [:]
   /// Extension processes Chromium was asked about and didn't name, and how many times: one still starting is asked
-  /// about again, up to `namingAsks` times (a built-in extension's, another profile's never get a name).
+  /// about again, up to `namingAsks` times (a built-in extension's never gets a name). One round asks the shared
+  /// profile's page, then each workspace profile's with pages open while some are still unnamed: it counts once.
   private var unnamed: [Int: Int] = [:]
   static let namingAsks = 3
   private var extensionsAskedAt: Date?
+  /// Whether a workspace profile's own extensions page is asked about the processes the shared one didn't name (tests:
+  /// false shows the list as the shared page alone names it, for a before capture).
+  public var asksWorkspaceProfiles = true
   /// The least time between two asks for the extensions' processes.
   var extensionsInterval: TimeInterval = 5
   /// How long after End process an extension Chromium stopped is loaded again: looked at twice, for one Chromium marks
@@ -375,8 +391,10 @@ public final class TaskManager {
   }
 
   /// The extensions' processes by name: Chromium's extensions page is asked (its views' and workers' process ids) only
-  /// when an extension process shows up it hasn't been asked about, at most every `extensionsInterval`. The page is the
-  /// engine's hidden one, opened for the ask and closed a while after.
+  /// when an extension process shows up it hasn't been asked about, at most every `extensionsInterval`. The shared
+  /// profile's page first; then, while some are still unnamed, each workspace profile's with pages open (a workspace with
+  /// its own sign-ins runs its own copy of every extension, which only its own page lists), until all are named. Each page
+  /// is the engine's hidden one, opened for the ask and closed a while after.
   private func extensionNames(for census: ProcessCensus) async -> [TaskList.Extension] {
     let live = Set(census.processes.compactMap { $0.isExtension ? $0.clientID : nil })
     names = names.filter { live.contains($0.key) }
@@ -384,19 +402,35 @@ public final class TaskManager {
     let new = live.subtracting(names.keys).filter { (unnamed[$0] ?? 0) < Self.namingAsks }
     if !new.isEmpty, extensionsAskedAt.map({ now().timeIntervalSince($0) >= extensionsInterval }) ?? true, let controller = extensions() {
       extensionsAskedAt = now()
-      if let json = try? await controller.evaluateInManagementPage(Self.extensionProcessesScript) {
+      for profile in [ProfileKind.shared] + (asksWorkspaceProfiles ? workspaceProfilesWithPages() : []) {
+        guard new.contains(where: { names[$0] == nil }) else { break }
+        guard let json = try? await controller.evaluateInManagementPage(Self.extensionProcessesScript, profile: profile) else { continue }
         for e in Self.parseExtensionProcesses(json) {
-          for id in e.clientIDs where live.contains(id) { names[id] = (e.id, e.name) }
+          for id in e.clientIDs where live.contains(id) && names[id] == nil { names[id] = (e.id, e.name, profile) }
         }
       }
       // An ask that failed counts too, so a page that can't answer isn't opened again every few seconds.
       for id in new where names[id] == nil { unnamed[id, default: 0] += 1 }
     }
-    var byExtension: [String: TaskList.Extension] = [:]
+    var byCopy: [String: TaskList.Extension] = [:]
     for (clientID, e) in names {
-      byExtension[e.id, default: TaskList.Extension(id: e.id, name: e.name, clientIDs: [])].clientIDs.insert(clientID)
+      let key = "\(e.id) \(e.profile)"
+      byCopy[key, default: TaskList.Extension(id: e.id, name: e.name, clientIDs: [], profile: e.profile)].clientIDs.insert(clientID)
     }
-    return byExtension.values.sorted { $0.id < $1.id }
+    return byCopy.sorted { $0.key < $1.key }.map(\.value)
+  }
+
+  /// The workspace profiles (`.isolated`) a loaded page runs in, a private page's as its parent's (its extensions are
+  /// the parent's): the ones whose extension copies can be running.
+  private func workspaceProfilesWithPages() -> [ProfileKind] {
+    var ids = Set<String>()
+    for tabID in runtime.tabIDsWithBrowsers {
+      switch runtime.browser(forTabID: tabID)?.profile {
+      case .isolated(let id)?, .incognito(_, let id?)?: ids.insert(id)
+      default: break
+      }
+    }
+    return ids.sorted().map { .isolated(id: $0) }
   }
 
   /// Each enabled extension with the processes its views (worker, background page, popups) run in.
@@ -451,7 +485,7 @@ public final class TaskManager {
     for target in targets where !ended.contains(where: { $0.pid == target.pid }) && stillThere(target, in: byPID) && mayEnd(target) {
       if runtime.engine.endRendererProcess(target.pid, startTime: target.startTime) { ended.append(target) }
     }
-    restartStopped(ended.compactMap(\.extensionID))
+    restartStopped(ended.compactMap { t in t.extensionID.map { ($0, t.extensionProfile ?? .shared) } })
     return ended
   }
 
@@ -464,18 +498,20 @@ public final class TaskManager {
 
   /// An extension whose process was ended: Chromium may mark one with a background page stopped, rather than start it
   /// again when it's next needed. A moment later, and again a few seconds on, one stopped so is loaded again, as Chrome's
-  /// crash notice's Reload does. (An extension Chromium doesn't list for this profile, a built-in one, Chromium starts
-  /// again itself.)
-  private func restartStopped(_ ids: [String]) {
-    guard !ids.isEmpty, let controller = extensions() else { return }
-    let script = Self.restartScript(ids)
+  /// crash notice's Reload does, by the extensions page of the profile its copy runs in. (An extension Chromium doesn't
+  /// list for that profile, a built-in one, Chromium starts again itself.)
+  private func restartStopped(_ copies: [(id: String, profile: ProfileKind)]) {
+    guard !copies.isEmpty, let controller = extensions() else { return }
+    var byProfile: [ProfileKind: [String]] = [:]
+    for copy in copies where !(byProfile[copy.profile] ?? []).contains(copy.id) { byProfile[copy.profile, default: []].append(copy.id) }
+    let asks = byProfile.map { (profile: $0.key, script: Self.restartScript($0.value)) }
     let delays = restartDelays
     Task { @MainActor in
       var waited: Duration = .zero
       for delay in delays {
         try? await Task.sleep(for: delay - waited)
         waited = delay
-        _ = try? await controller.evaluateInManagementPage(script)
+        for ask in asks { _ = try? await controller.evaluateInManagementPage(ask.script, profile: ask.profile) }
       }
     }
   }

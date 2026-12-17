@@ -233,10 +233,16 @@ final class CEFExtensionsController: ExtensionsController {
     if installed != before { onChange?() }
   }
 
-  func evaluateInManagementPage(_ script: String) async throws -> String? {
+  func evaluateInManagementPage(_ script: String, profile: ProfileKind) async throws -> String? {
     guard let core = engine?.core else { throw DeveloperDiagnosticsUnavailable() }
+    let isolatedID: String?
+    switch profile {
+    case .shared: isolatedID = nil
+    case .isolated(let id): isolatedID = id
+    case .incognito: throw DeveloperDiagnosticsUnavailable()  // a private page's extensions are its parent profile's
+    }
     let (json, error) = await withCheckedContinuation { (c: CheckedContinuation<(String?, String?), Never>) in
-      core.evaluate(inExtensionManagement: script) { j, e in c.resume(returning: (j, e)) }
+      core.evaluate(inExtensionManagement: script, ofIsolatedProfile: isolatedID) { j, e in c.resume(returning: (j, e)) }
     }
     if let error { throw ExtensionManagementError(message: error) }
     return json

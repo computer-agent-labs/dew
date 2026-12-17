@@ -3,6 +3,7 @@
 #endif
 import AppKit
 import DewCore
+import DewEngine
 
 /// Task Manager (`TaskManagerWindow`, `TaskManager`) on the real engine: the command opens one window listing each loaded
 /// page with its renderer and memory, Dew's own processes and a CPU reading; every renderer carries the engine id an
@@ -170,6 +171,61 @@ extension UISuites {
         let unloaded = await dew(["tasks", "unload", end.id.uuidString])
         ctx.expect(unloaded.status == 0, "unloads it", unloaded.stderr)
         try await ctx.waitUntil("unloaded", timeout: 5) { runtime.browser(for: end) == nil || end.liveState.isDiscarded }
+      }
+      try await ctx.step("A workspace with its own sign-ins: its copy of the test extension is named too, and End process loads it again there") {
+        let team = app.actions.createProfile(name: "E2E Tasks Team")
+        let taskManager = app.services.taskManager
+        ctx.onCleanup {
+          taskManager.asksWorkspaceProfiles = true
+          app.actions.deleteProfile(team.id)
+        }
+        let page = try await ctx.workspace(d, "Task Manager Team", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+        ctx.onCleanup { await d.e2eDeleteWorkspace(id: page.ws) }
+        let ws = try ctx.unwrap(UUID(uuidString: page.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
+        let tab = try ctx.unwrap(UUID(uuidString: page["a"]).flatMap { app.library.tab(withID: $0) }, "its page")
+        // As main named them (the shared profile's page alone), for the before capture.
+        taskManager.asksWorkspaceProfiles = false
+        let earlier = try await waitForList("the list now") { _ in true }
+        let known = Set(earlier.rows.filter { $0.kind == .extensionProcess }.flatMap(\.pids))
+        try await ctx.clickRow(d, w, page["a"])
+        app.actions.setProfile(team.id, for: ws)
+        try await ctx.waitUntil("its page in the team profile, loaded", timeout: 60, poll: 0.1) {
+          runtime.browser(for: tab)?.profile == team.engineProfile && tab.liveState.loadState == .loaded(nil)
+        }
+        let probe = try ctx.unwrap(list.rows.first { $0.label == "Extension: Dew E2E Probe" }?.extensionID, "the probe's id")
+        let copied = await ctx.poll(timeout: 90, interval: 1) {
+          await DewEngineBootstrap.isolatedProfileExtensions(app.engine, profileID: team.id.uuidString)?.contains { $0.id == probe && $0.isEnabled } == true
+        }
+        ctx.expect(copied, "the team profile has its own copy of the probe")
+        func teamCopy(_ list: TaskList) -> TaskList.Row? {
+          list.rows.first { $0.extensionID == probe && $0.extensionProfile == team.engineProfile }
+        }
+        // Its worker wakes for the page's tab events: an extension process neither named nor the shared copy's.
+        let before = try await waitForList("the team copy's process, unnamed", timeout: 30) { list in
+          list.rows.contains { $0.kind == .extensionProcess && $0.extensionID == nil && !known.contains($0.pids.first ?? 0) }
+        }
+        ctx.expect(teamCopy(before) == nil, "asking the shared page alone leaves the team copy unnamed")
+        await capture("profile-before")
+        taskManager.asksWorkspaceProfiles = true
+        let named = try await waitForList("the team copy named", timeout: 30) { teamCopy($0) != nil }
+        let row = try ctx.unwrap(teamCopy(named), "the team copy's row")
+        ctx.expectEqual(row.label, "Extension: Dew E2E Probe", "named as the shared copy is")
+        ctx.expect(named.rows.contains { $0.extensionID == probe && $0.extensionProfile == .shared }, "the shared copy still listed")
+        await capture("profile-after")
+
+        let pid = try ctx.unwrap(row.endablePID, "the team copy's process")
+        manager.select([row.id])
+        manager.endPicked()
+        try await ctx.waitUntil("its process gone", timeout: 5) { !ClosedWindowMemory.isRunning(pid) }
+        let controller = try ctx.unwrap(app.services.extensions?.controller, "extensions")
+        let script = "chrome.developerPrivate.getExtensionInfo(\(String(reflecting: probe))).then(i => i.state)"
+        var state = ""
+        for _ in 0..<20 {
+          state = (try? await controller.evaluateInManagementPage(script, profile: team.engineProfile)) ?? ""
+          if state.contains("ENABLED") { break }
+          await ctx.sleep(0.5)
+        }
+        ctx.expect(state.contains("ENABLED"), "the team copy is enabled, not stopped", state)
       }
       ctx.expectEqual(crashes, 0, "no page crash counted")
     }

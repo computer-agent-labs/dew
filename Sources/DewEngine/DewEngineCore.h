@@ -500,6 +500,12 @@ NS_SWIFT_UI_ACTOR
 /// completion has the JSON value, or an error.
 - (void)evaluateInExtensionManagement:(NSString*)script
                            completion:(void (^)(NSString* _Nullable json, NSString* _Nullable error))completion;
+/// As `evaluateInExtensionManagement:completion:`, in an isolated profile's own chrome://extensions page (its extension
+/// copies; nil: the shared profile's). The page is asked between the profile's extension jobs (a sync never has it at the
+/// same time), and one this ask opened closes a while after. An answer from before an account switch is an error.
+- (void)evaluateInExtensionManagement:(NSString*)script
+                    ofIsolatedProfile:(nullable NSString*)profileID
+                           completion:(void (^)(NSString* _Nullable json, NSString* _Nullable error))completion;
 
 /// Tests: an import's install still has its quiet-tab window open (`installWebStoreExtension:…`).
 @property(nonatomic, readonly) BOOL testHasQuietExtensionInstalls;

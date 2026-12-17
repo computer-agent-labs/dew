@@ -323,9 +323,9 @@ final class AccountScopedExtensions: ExtensionsController {
 
   /// A script in the engine's hidden extensions page (Task Manager's names, developer mode's report): the account's own,
   /// and an answer that comes after it closed is dropped.
-  func evaluateInManagementPage(_ script: String) async throws -> String? {
+  func evaluateInManagementPage(_ script: String, profile: ProfileKind) async throws -> String? {
     try open()
-    let answer = try await wrapped.evaluateInManagementPage(script)
+    let answer = try await wrapped.evaluateInManagementPage(script, profile: profile)
     try open()
     return answer
   }

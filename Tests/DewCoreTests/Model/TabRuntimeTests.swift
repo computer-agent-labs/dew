@@ -3710,6 +3710,65 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(list.row("process:22")?.label, "Extension")
   }
 
+  /// A workspace with its own sign-ins runs its own copy of every extension, which only its profile's extensions page
+  /// lists: a process the shared page doesn't name is asked about there (for each profile a loaded page runs in), after
+  /// the shared page and only while some are unnamed, the few-asks cap counting a round once. Its copy's row says which
+  /// profile it is, and End process loads a stopped copy again through that profile's page.
+  func testTaskManagerNamesAWorkspaceProfilesOwnExtensionCopies() async {
+    let extensions = engine.mockExtensions
+    extensions.managementPageAnswer = #"[{"id":"reader","name":"Reader","processes":[9]}]"#
+    extensions.isolatedManagementPageAnswers["work"] = #"[{"id":"reader","name":"Reader","processes":[12]}]"#
+    let page = BrowserTab(url: URL(string: "https://work.test/")!, title: "Work")
+    let handle = engine.createBrowser(BrowserConfig(initialURL: page.url, profile: .isolated(id: "work"))) as! MockBrowserHandle
+    runtime.attach(handle, to: page)
+    func renderer(_ pid: Int32, client: Int) -> ProcessCensus.Process {
+      var p = ProcessCensus.Process(pid: pid, type: "renderer", footprintBytes: 10 << 20)
+      p.isExtension = true
+      p.clientID = client
+      p.startTime = UInt64(pid)
+      return p
+    }
+    final class State: @unchecked Sendable { var census = ProcessCensus(processes: []); var clock = Date(timeIntervalSince1970: 1_000) }
+    let state = State()
+    state.census = ProcessCensus(processes: [renderer(20, client: 9), renderer(21, client: 12)])
+    let manager = TaskManager(runtime: runtime, library: library) { extensions }
+    manager.census = { state.census }
+    manager.now = { state.clock }
+    var list = await manager.list()
+    XCTAssertEqual(extensions.managementPageAsks.map(\.profile), [.shared, .isolated(id: "work")], "the shared page first")
+    XCTAssertEqual(list.row("extension:reader:20")?.extensionProfile, .shared)
+    XCTAssertEqual(list.row("extension:reader:21")?.label, "Extension: Reader", "the workspace profile's copy is named")
+    XCTAssertEqual(list.row("extension:reader:21")?.extensionProfile, .isolated(id: "work"))
+
+    // One the shared page names: the workspace's page isn't asked.
+    extensions.managementPageAnswer = #"[{"id":"reader","name":"Reader","processes":[9]},{"id":"pass","name":"Pass","processes":[14]}]"#
+    state.census.processes.append(renderer(23, client: 14))
+    state.clock += 60
+    list = await manager.list()
+    XCTAssertEqual(extensions.managementPageAsks.count, 3)
+    XCTAssertEqual(list.row("extension:pass:23")?.extensionProfile, .shared)
+
+    // One neither names: each round asks both, up to the few asks, then never again.
+    state.census.processes.append(renderer(22, client: 13))
+    for _ in 0..<TaskManager.namingAsks + 1 {
+      state.clock += 60
+      list = await manager.list()
+    }
+    XCTAssertEqual(extensions.managementPageAsks.count, 3 + 2 * TaskManager.namingAsks)
+    XCTAssertEqual(list.row("process:22")?.label, "Extension")
+
+    // End process on the workspace's copy: a stopped one is loaded again by its own profile's page.
+    engine.endableProcesses = [21]
+    manager.restartDelays = [.zero]
+    guard let target = list.row("extension:reader:21")?.endTarget else { return XCTFail("the copy's end target") }
+    let asked = extensions.managementPageAsks.count
+    let ended = await manager.end([target])
+    XCTAssertEqual(ended.map(\.pid), [21])
+    for _ in 0..<1_000 where extensions.managementPageAsks.count == asked { await Task.yield() }
+    XCTAssertEqual(extensions.managementPageAsks.dropFirst(asked).map(\.profile), [.isolated(id: "work")])
+    XCTAssertEqual(extensions.managementPageAsks.last?.script, TaskManager.restartScript(["reader"]))
+  }
+
   /// Task Manager's Unload: a hidden page as Dew's own unloading frees one, a shown main page with its side page beside it
   /// (as the page menu's Free does, and named for a card first), never a page already asleep.
   func testTaskManagerUnloadsWhatItSaysAndLeavesAPageAlreadyAsleep() {

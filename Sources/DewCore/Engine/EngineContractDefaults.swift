@@ -273,5 +273,7 @@ public extension BrowserEngine {
 }
 
 public extension ExtensionsController {
-  func evaluateInManagementPage(_ script: String) async throws -> String? { throw DeveloperDiagnosticsUnavailable() }
+  func evaluateInManagementPage(_ script: String, profile: ProfileKind) async throws -> String? { throw DeveloperDiagnosticsUnavailable() }
+  /// The shared profile's page.
+  func evaluateInManagementPage(_ script: String) async throws -> String? { try await evaluateInManagementPage(script, profile: .shared) }
 }
