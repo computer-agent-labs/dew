@@ -868,12 +868,17 @@ extension UISuites {
         .max { $0.bounds.width < $1.bounds.width }, "main page card")
       // Just inside the card's top-left and bottom-left corners (outside their curve: what's behind the card shows), and
       // well inside the card.
+      // Beside them, just outside the card: the frame the corners show, in the same capture. A swipe's blend takes the
+      // frame toward the arriving workspace's colors, so mid-chain it isn't the frame from before.
       let corners = [NSPoint(x: 1.5, y: 1.5), NSPoint(x: 1.5, y: card.bounds.height - 1.5)]
+      let beside = corners.map { NSPoint(x: -3, y: $0.y) }
       let middle = NSPoint(x: card.bounds.midX, y: card.bounds.height * 0.75)
-      @MainActor func look() throws -> (corners: [WindowServerCapture.Pixel], middle: WindowServerCapture.Pixel) {
+      @MainActor func look() throws -> (corners: [WindowServerCapture.Pixel], frame: [WindowServerCapture.Pixel],
+                                        middle: WindowServerCapture.Pixel) {
         let image = try ctx.unwrap(E2ECapture.windowImage(w), "window capture")
         let at = try corners.map { try ctx.unwrap(E2ECapture.pixel(in: card, at: $0, image: image), "corner pixel") }
-        return (at, try ctx.unwrap(E2ECapture.pixel(in: card, at: middle, image: image), "middle pixel"))
+        let frame = try beside.map { try ctx.unwrap(E2ECapture.pixel(in: card, at: $0, image: image), "frame pixel") }
+        return (at, frame, try ctx.unwrap(E2ECapture.pixel(in: card, at: middle, image: image), "middle pixel"))
       }
       func near(_ a: WindowServerCapture.Pixel, _ b: WindowServerCapture.Pixel) -> Bool {
         abs(a.r - b.r) <= 6 && abs(a.g - b.g) <= 6 && abs(a.b - b.b) <= 6
@@ -902,7 +907,8 @@ extension UISuites {
       await ctx.sleep(0.15)
       let onNewPage = try look()
       _ = ctx.capture(w, "corners-chain-new-page")
-      ctx.expect(zip(onNewPage.corners, before.corners).allSatisfy(near), "on a New Page the card's corners stay rounded (\(before.corners) → \(onNewPage.corners))")
+      ctx.expect(zip(onNewPage.corners, onNewPage.frame).allSatisfy(near),
+                 "on a New Page the card's corners stay rounded: the frame beside them shows there (\(onNewPage.frame) → \(onNewPage.corners))")
       ctx.expect(near(onNewPage.middle, before.middle), "on a New Page the backdrop keeps its color (\(before.middle) → \(onNewPage.middle))")
 
       // On to the page: the cover hides the New Page still held, in the card's corners.
@@ -913,7 +919,8 @@ extension UISuites {
       let onPage = try look()
       _ = ctx.capture(w, "corners-chain-page")
       ctx.expect(onPage.middle.r > 200 && onPage.middle.g < 60 && onPage.middle.b < 60, "on the red page the cover hides the New Page held (\(onPage.middle))")
-      ctx.expect(zip(onPage.corners, before.corners).allSatisfy(near), "the cover keeps the card's rounded corners (\(before.corners) → \(onPage.corners))")
+      ctx.expect(zip(onPage.corners, onPage.frame).allSatisfy(near),
+                 "the cover keeps the card's rounded corners: the frame beside them shows there (\(onPage.frame) → \(onPage.corners))")
       try await ctx.waitUntil("the chain settles", timeout: 5) { app.presentationHold == nil }
       try await ctx.waitUntil("handed off", timeout: 3) { !row.swipe.isActive }
       await ctx.sleep(0.3)
@@ -927,7 +934,7 @@ extension UISuites {
                       "the chain back landed on a New Page", "\(String(describing: app.currentWorkspace?.title))")
       await ctx.sleep(0.15)
       let back = try look()
-      ctx.expect(near(back.middle, before.middle) && zip(back.corners, before.corners).allSatisfy(near),
+      ctx.expect(near(back.middle, before.middle) && zip(back.corners, back.frame).allSatisfy(near),
                  "back onto a New Page: its backdrop, in the card's rounded corners (\(back.corners), \(back.middle))")
       try await ctx.waitUntil("the chain back settles", timeout: 5) { app.presentationHold == nil }
       try await ctx.waitUntil("handed off back", timeout: 3) { !row.swipe.isActive }

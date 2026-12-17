@@ -152,7 +152,9 @@ final class FrameBackground: NSView {
       fill.frame = glassContent.bounds
       // Square: the window's corner mask rounds them.
       fill.layer?.cornerRadius = 0
-      fill.layer?.backgroundColor = look.background.cgColor(in: effectiveAppearance)
+      // A blend's color and opacity stay until it ends (`endBlend` lays it out again): a palette taking the held pages'
+      // colors at a chain's landing, or a resize, mid-blend would put the frame off the blend for a frame or more.
+      if !isBlending { fill.layer?.backgroundColor = look.background.cgColor(in: effectiveAppearance) }
       accent.zPosition = 1
       accent.frame = glassContent.bounds
       accent.cornerRadius = 0
@@ -160,13 +162,15 @@ final class FrameBackground: NSView {
       // The opacity on the layer, not in the color: the frame fill's opacity (`ThemeFrameFill`) is a view's, which
       // rounds the way a layer's does. The color carrying it (right for `shape.fill(color.opacity(a))`) put every
       // dark frame 1 level off (1x: sidebar-column dark 243,060 → 12,016,787 px).
-      LayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : (dark ? look.darkFill : look.lightFill), animation: motion)
+      if !isBlending || focusGlass {
+        LayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : (dark ? look.darkFill : look.lightFill), animation: motion)
+      }
       LayerMotion.set(accent, "opacity", to: focusGlass ? 1 : 0, animation: motion)
       removeFocusGlassView()
     } else {
       fill.frame = bounds
       fill.layer?.cornerRadius = 0
-      fill.layer?.backgroundColor = look.background.cgColor(in: effectiveAppearance)
+      if !isBlending { fill.layer?.backgroundColor = look.background.cgColor(in: effectiveAppearance) }
       layOutSolidFocusGlass(look)
       LayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : 1, animation: motion)
     }
@@ -214,9 +218,110 @@ final class FrameBackground: NSView {
     focusGlassView = nil
   }
 
+  // MARK: The swipe's blended background
+
+  /// Each window's frame, for the swipe view (`WorkspaceSwipeView.blendBackground`).
+  static let byWindow = NSMapTable<NSWindow, FrameBackground>.weakToWeakObjects()
+  private static let blendSpace = CGColorSpace(name: CGColorSpace.extendedSRGB)!
+  /// The ends as resolved (each in its own appearance), worked out only when an end changes: per frame only a mix.
+  private var blendEnds: (from: NSColor, fromDark: Bool, to: NSColor, toDark: Bool, a: CGColor, b: CGColor, ac: [CGFloat], bc: [CGFloat])?
+  private(set) var isBlending = false
+
+  /// One end of the blend: a frame color, its light or dark, and how much of it fills the glass there
+  /// (`Palette.frameGlassFillOpacity`: incognito's and a bold Custom theme's differ from the frame's own).
+  struct End {
+    var color: NSColor
+    var dark: Bool
+    var glassFill: Double
+  }
+
+  /// The frame's color `progress` of the way from `from` (nil: its own now) to `to`, each with its light or dark: one
+  /// layer color (and the glass fill's opacity, each end's own), set with no animation. Not with a theme's gradient or
+  /// the focus glass.
+  func blend(from: End?, to: End, progress: CGFloat) {
+    guard let layer = fill.layer, !focusGlass, look.gradient?.isEmpty != false, look.grain == 0 else { return }
+    let started = CACurrentMediaTime()
+    defer { SwitchCost.add("blend.frame", ms: (CACurrentMediaTime() - started) * 1000) }
+    let ownDark = ColorMath.isDark(effectiveAppearance)
+    let from = from ?? End(color: look.background, dark: ownDark, glassFill: ownDark ? look.darkFill : look.lightFill)
+    let known = blendEnds.map { $0.from === from.color && $0.fromDark == from.dark && $0.to === to.color && $0.toDark == to.dark }
+    if known != true {
+      func resolve(_ color: NSColor, _ dark: Bool) -> (CGColor, [CGFloat]) {
+        let cg = color.cgColor(in: NSAppearance(named: dark ? .darkAqua : .aqua)!)
+        let c = cg.converted(to: Self.blendSpace, intent: .defaultIntent, options: nil)?.components ?? [0, 0, 0, 1]
+        return (cg, c.count == 4 ? c : [0, 0, 0, 1])
+      }
+      let (a, ac) = resolve(from.color, from.dark)
+      let (b, bc) = resolve(to.color, to.dark)
+      blendEnds = (from.color, from.dark, to.color, to.dark, a, b, ac, bc)
+    }
+    guard let e = blendEnds else { return }
+    let p = min(1, max(0, progress))
+    let color: CGColor
+    if p <= 0 { color = e.a } else if p >= 1 { color = e.b } else {
+      let mixed = zip(e.ac, e.bc).map { $0 + ($1 - $0) * p }
+      // color: a mix of the two ends' own colors, which already come from the palette.
+      color = CGColor(colorSpace: Self.blendSpace, components: mixed) ?? e.b
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.backgroundColor = color
+    if glass is GlassView {
+      layer.opacity = Float(from.glassFill + (to.glassFill - from.glassFill) * Double(p))
+    }
+    CATransaction.commit()
+    isBlending = true
+  }
+
+  /// The light or dark of what lies under the frame color, ahead of the window's (nil: the window's): its glass and
+  /// the window's desktop picture (`MaxGlassWallpaperView`, glazed for light or dark), which show through the color
+  /// (`frameGlassFillOpacity`), so a blend to a light frame from a dark one ends on the landed frame only over the light
+  /// picture. One change, at the swipe's halfway point (`WorkspaceSwipeView.blendBackground`).
+  private var glassAhead: Bool?
+  func glassLook(dark: Bool?) {
+    guard glassAhead != dark else { return }
+    glassAhead = dark
+    let started = CACurrentMediaTime()
+    let look = dark.map { NSAppearance(named: $0 ? .darkAqua : .aqua)! }
+    glass?.appearance = look
+    for case let wallpaper as MaxGlassWallpaperView in superview?.subviews ?? [] { wallpaper.lookAhead = dark }
+    SwitchCost.add("blend.underlay", ms: (CACurrentMediaTime() - started) * 1000)
+  }
+
+  /// E2E: the light or dark the glass under the frame color shows: `window`, or `dark` or `light` ahead of it.
+  var glassLookForTesting: String { glassAhead.map { $0 ? "dark" : "light" } ?? "window" }
+
+  /// E2E: what draws the frame: its color and opacity, the glass's light or dark, the desktop picture's look ahead, and
+  /// whether it's blending.
+  var drawnForTesting: String {
+    let glassLook = glass.map { ColorMath.isDark($0.effectiveAppearance) ? "dark" : "light" } ?? "none"
+    let pictures = (superview?.subviews ?? []).compactMap { $0 as? MaxGlassWallpaperView }
+      .map { $0.lookAhead.map { $0 ? "dark" : "light" } ?? "window" }
+    return "\(colorForTesting) at \(String(format: "%.2f", fill.layer?.opacity ?? 0)), glass \(glassLook), picture " +
+      "\(pictures.isEmpty ? "none" : pictures.joined(separator: "/"))\(isBlending ? ", blending" : "")"
+  }
+
+  /// E2E: the frame's color as drawn, in sRGB hex (`-` for none).
+  var colorForTesting: String {
+    fill.layer?.backgroundColor.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }.map {
+      // color: reads back the drawn color for tests; nothing is drawn with it.
+      RGBA(r: Double($0.redComponent), g: Double($0.greenComponent), b: Double($0.blueComponent), a: Double($0.alphaComponent)).hex
+    } ?? "-"
+  }
+
+  /// The frame as the palette has it again (its next layout).
+  func endBlend() {
+    glassLook(dark: nil)
+    guard isBlending else { return }
+    isBlending = false
+    blendEnds = nil
+    needsLayout = true
+  }
+
   /// Which way the theme fill's sublayers run depends on the layers above it: set again once it's in the window.
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    if let window { Self.byWindow.setObject(self, forKey: window) }
     if window != nil { ThemeFrameFill.apply(app.palette, to: fill.layer, appearance: effectiveAppearance) }
   }
 

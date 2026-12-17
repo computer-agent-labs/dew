@@ -99,7 +99,11 @@ final class WorkspaceSwipeView: NSView {
       _ = WorkspaceRing.workspaces(in: self.app.library, showing: self.app.currentWorkspace).map(\.id)
       _ = self.app.palette.resolvedColorScheme
     }, changed: { [weak self] _ in self?.sync() })
+    // The previews' kept bitmaps were dropped: drawn again at idle.
+    NotificationCenter.default.addObserver(self, selector: #selector(lookDrawingsDropped), name: LookDrawingsEpoch.didChange, object: nil)
   }
+
+  @objc private func lookDrawingsDropped() { scheduleWarmup() }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -108,6 +112,12 @@ final class WorkspaceSwipeView: NSView {
   func uninstall() {
     observation?.cancel()
     swipe?.end()
+    // A blend a stand-in or a chain's hold kept ends with the view: the frame lays out the palette's own again (its
+    // layout leaves a blending frame alone).
+    releaseHeldBlend()
+    blendLooked?.appearance = nil
+    blendLooked = nil
+    glassTurnedTo = nil
   }
 
   /// `canWarm`: no build during a press, a drag, a swipe, or the row opening or closing.
@@ -202,7 +212,7 @@ final class WorkspaceSwipeView: NSView {
       preview.isHidden = k == 0 && cover?.id != id
     }
     CATransaction.commit()
-    if previews.count < wanted.count { scheduleWarmup() }
+    if previews.count < wanted.count || previews.values.contains(where: \.lookWarmOwed) { scheduleWarmup() }
   }
 
   private func scheduleWarmup(after delay: TimeInterval = 0.25) {
@@ -219,9 +229,15 @@ final class WorkspaceSwipeView: NSView {
     let wanted = neighbors
     // The next ones first, then the current one's (the next switch's "just left"), then the far ones.
     func rank(_ k: Int) -> Int { k == 0 ? 1 : abs(k) == 1 ? 0 : 2 }
-    guard let pick = wanted.filter({ previews[$0.value.id] == nil }).min(by: { rank($0.key) < rank($1.key) }) else { return }
-    build(pick.value, at: pick.key)
-    if wanted.contains(where: { previews[$0.value.id] == nil }) { scheduleWarmup(after: 0.05) }
+    if let pick = wanted.filter({ previews[$0.value.id] == nil }).min(by: { rank($0.key) < rank($1.key) }) {
+      build(pick.value, at: pick.key)
+    } else if let owed = previews.filter({ $0.value.lookWarmOwed }).min(by: { rank(offsets[$0.key] ?? 0) < rank(offsets[$1.key] ?? 0) }) {
+      // All built: each one's landed light or dark next (`WorkspaceColumnPreview.warmLandedLook`), one a turn.
+      owed.value.warmLandedLook()
+    }
+    if wanted.contains(where: { previews[$0.value.id] == nil }) || previews.values.contains(where: \.lookWarmOwed) {
+      scheduleWarmup(after: 0.05)
+    }
   }
 
   @discardableResult
@@ -232,6 +248,7 @@ final class WorkspaceSwipeView: NSView {
                                          cardRoom: cardRoom)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    preview.onLookWarmOwed = { [weak self] in self?.scheduleWarmup() }
     let slot = Slot(preview)
     strip.addSubview(slot)
     place(preview, at: k)
@@ -259,6 +276,9 @@ final class WorkspaceSwipeView: NSView {
     // A preview waiting for a live resize's size is not settled either.
     return Set(previews.keys) == ids && previews.values.allSatisfy { $0.settledForTesting } && !previewsNeedSize
   }
+
+  /// Test only: settled, and each preview's light and dark drawn ahead by the idle warm-up (`lookWarmOwed`).
+  var previewsWarmForTesting: Bool { previewsSettledForTesting && !previews.values.contains(where: \.lookWarmOwed) }
 
 
   /// Test only (renders both): how far the current workspace's parked preview differs from the real column, as the
@@ -436,6 +456,8 @@ final class WorkspaceSwipeView: NSView {
     let t = CATransform3DMakeTranslation(x, 0, 0)
     strip.layer?.transform = t
     live.layer?.transform = t
+    // In the same transaction: the frame's color goes to the window server with the column's move, in one commit.
+    blendBackground(at: x)
     CATransaction.commit()
     motionUpdates += 1
     ShellPerfCounters.touch()
@@ -497,6 +519,8 @@ final class WorkspaceSwipeView: NSView {
   func uncover(_ id: UUID) {
     guard let cover, cover.id == id else { return }
     self.cover = nil
+    holdBlend(cover.id, cover.host.landedFrame)
+    if displayLink == nil { endBlend() }
     // Off screen again, unless a swipe under way shows it (its end takes it off then).
     if displayLink == nil { cover.host.rowsLive = false }
     let k = neighbors.first(where: { $0.value.id == id })?.key
@@ -536,6 +560,7 @@ final class WorkspaceSwipeView: NSView {
     CATransaction.commit()
     handingOff = false
     pending = [:]
+    endBlend()
     // As in `begin`: a landing switched workspace this turn; the old neighbors flashed for a few frames before.
     wanted = neighbors
     placePreviews()
@@ -544,6 +569,123 @@ final class WorkspaceSwipeView: NSView {
     // The missing one (the far one ahead) is built once things are quiet: not during the hand-over, and a quick next swipe
     // finds its neighbors already waiting.
     if offsets.contains(where: { previews[$0.key] == nil }) { scheduleWarmup(after: 0.25) }
+  }
+
+  // MARK: The blended background
+
+  /// The window's frame (the sidebar's background, under the column) goes from the leaving workspace's colors to the
+  /// arriving one's with the swipe's progress (`FrameBackground.blend`), ending on the landed palette's. The arriving
+  /// preview takes its landed light or dark past halfway, only when that's not the window's (Magic, between a dark
+  /// page's workspace and a light one's), and gives it back only under `lookBack`, so a swipe held near halfway doesn't
+  /// switch it over and over. Through a chain's hold the frame stays on the workspace it landed on (`holdBlend`): the
+  /// window's own colors are the held pages' until the chain settles.
+  private weak var blendFrame: FrameBackground?
+  /// The preview given its landed appearance, and so given back.
+  private weak var blendLooked: WorkspaceColumnPreview?
+  /// The preview whose light or dark the frame's glass has taken (`FrameBackground.glassLook`), past halfway.
+  private weak var glassTurnedTo: WorkspaceColumnPreview?
+  /// Past this, the arriving preview takes its landed light or dark; under `lookBack` it gives it back.
+  private static let lookAt: CGFloat = 0.5, lookBack: CGFloat = 0.35
+  /// The frame a chain landed on, and that workspace, held until the chain settles (`holdBlend`).
+  private var heldFrame: (id: UUID, end: FrameBackground.End)?
+  /// The held frame of the workspace the chain is on: the one it held, or once the chain has gone on to another
+  /// workspace (one with no stand-in to hold its frame: a quick chain from a dark one through a light one to a dark
+  /// one), that one's.
+  private var heldHere: FrameBackground.End? {
+    guard let heldFrame else { return nil }
+    let here = app.currentWorkspace?.id
+    if let here, here != heldFrame.id, let frame = previews[here]?.landedFrame { return frame }
+    return heldFrame.end
+  }
+  private var holdWatch: StateObservation?
+
+  /// From `move(to:)`, each frame of a swipe: one color mixed and set, an appearance at most once a swipe.
+  private func blendBackground(at x: CGFloat) {
+    guard let window else { return }
+    if blendFrame?.window !== window { blendFrame = FrameBackground.byWindow.object(forKey: window) }
+    let pitch = bounds.width + 8
+    let k = x < 0 ? 1 : -1
+    let progress = pitch > 0 ? min(1, abs(x) / pitch) : 0
+    let target = x == 0 ? nil : offsets.first(where: { $0.value == k }).flatMap { previews[$0.key] }
+    // A landed workspace standing in (a caught swipe), or the one a chain landed on, is where the frame comes from.
+    let from = cover?.host.landedFrame ?? heldHere
+    let windowDark = ColorMath.isDark(window.effectiveAppearance)
+    let to = target?.landedFrame
+    let crosses = to.map { $0.dark != windowDark } ?? false
+    let looked = blendLooked != nil && blendLooked === target
+    let wantsLook = crosses && (looked ? progress >= Self.lookBack : progress >= Self.lookAt)
+    if let previous = blendLooked, previous !== target || !wantsLook, previous !== cover?.host {
+      // Parked out of sight (a chain's landed workspace, once the list shows it): given back when it shows again.
+      if previous.isHidden { previous.lookOwed = true } else { previous.appearance = nil }
+      blendLooked = nil
+    }
+    guard let target, let to else {
+      glassTurnedTo = nil
+      if let from {
+        blendFrame?.blend(from: nil, to: from, progress: 1)
+        blendFrame?.glassLook(dark: from.dark != windowDark ? from.dark : nil)
+      } else {
+        blendFrame?.endBlend()
+      }
+      return
+    }
+    blendFrame?.blend(from: from, to: to, progress: progress)
+    // The frame's glass with it: over the other appearance's glass the blend would end off the landed frame. Past
+    // halfway it's the arriving workspace's, also when that's the window's own and the leaving one's isn't (a quick
+    // chain swiping back from a workspace it landed on, the window still in its look from before the chain).
+    let glassTurned = glassTurnedTo === target ? progress >= Self.lookBack : progress >= Self.lookAt
+    glassTurnedTo = glassTurned ? target : nil
+    let glassDark = glassTurned ? to.dark : from?.dark
+    blendFrame?.glassLook(dark: glassDark.flatMap { $0 != windowDark ? $0 : nil })
+    if wantsLook, blendLooked !== target {
+      let started = CACurrentMediaTime()
+      let look: NSAppearance.Name = to.dark ? .darkAqua : .aqua
+      // A look it still has from an earlier swipe (`lookOwed`) is taken back as is.
+      if !(target.lookOwed && target.appearance?.name == look) { target.appearance = NSAppearance(named: look) }
+      target.lookOwed = false
+      blendLooked = target
+      SwitchCost.add("blend.appearance", ms: (CACurrentMediaTime() - started) * 1000)
+    }
+  }
+
+  /// The swipe ended, or the list shows the landed workspace again: the frame is the palette's again, and the preview's
+  /// appearance the window's; a landed workspace standing in keeps them until the list shows it (`uncover`), and while
+  /// a chain holds the panes, the frame stays on the landed workspace's colors until it settles (`holdBlend`).
+  private func endBlend() {
+    if let cover, let landed = cover.host.landedFrame {
+      blendFrame?.blend(from: nil, to: landed, progress: 1)
+      if let window { blendFrame?.glassLook(dark: landed.dark != ColorMath.isDark(window.effectiveAppearance) ? landed.dark : nil) }
+      return
+    }
+    if let heldHere, app.presentationHold != nil {
+      blendFrame?.blend(from: nil, to: heldHere, progress: 1)
+      return
+    }
+    releaseHeldBlend()
+    blendLooked?.appearance = nil
+    blendLooked = nil
+    glassTurnedTo = nil
+  }
+
+  /// A chain's hold took the landed workspace: its frame is held (`heldFrame`) until the hold ends, then the palette's
+  /// own, which has it by then.
+  private func holdBlend(_ id: UUID, _ landed: FrameBackground.End?) {
+    guard let landed, app.presentationHold != nil else { return }
+    heldFrame = (id, landed)
+    guard holdWatch == nil else { return }
+    holdWatch = StateObservation(value: { [weak self] in self?.app.presentationHold == nil },
+                                 onChange: { [weak self] released, _ in
+      guard released, let self else { return }
+      self.releaseHeldBlend()
+      if self.displayLink == nil, self.cover == nil { self.endBlend() }
+    })
+  }
+
+  private func releaseHeldBlend() {
+    heldFrame = nil
+    holdWatch?.cancel()
+    holdWatch = nil
+    blendFrame?.endBlend()
   }
 
   /// A preview `k` columns from the current one (the swipe's pitch, `WorkspaceSwipeState.pitch`, is the column's width + 8).
@@ -696,6 +838,17 @@ final class WorkspaceColumnPreview: NSView {
   /// Its rows changed while it slid away as the column just left (`leftInSwipe`).
   private var heldRows = false
 
+  /// The look a swipe gave it, given back while it's parked out of sight (`WorkspaceSwipeView.blendBackground`): it
+  /// keeps it until it shows again, so a chain's next swipe doesn't lay its rows out again for a look no one sees.
+  var lookOwed = false
+  override var isHidden: Bool {
+    didSet {
+      guard !isHidden, lookOwed else { return }
+      lookOwed = false
+      appearance = nil
+    }
+  }
+
   /// On screen as the column just left: it keeps what it showed (`leftInSwipe`).
   private var holdsWhatItShowed: Bool {
     rowsLive && leftInSwipe && workspace.map { $0 !== app.currentWorkspace } == true
@@ -750,12 +903,21 @@ final class WorkspaceColumnPreview: NSView {
     heldRows = true
   }
 
-  /// The colors from `inputs`, held with its rows while it slides away as the column just left (`showHeldRows`). The
-  /// preview keeps the window's appearance: it lies on the window's frame, which takes the landed workspace's colors
-  /// (and Magic's light or dark with them) as its page shows, the preview's colors resolving with it.
+  /// For the blended background: the window's frame color, light or dark and glass fill once its workspace is current
+  /// (`PreviewColors.frame`).
+  var landedFrame: FrameBackground.End? {
+    colors.frame.map { FrameBackground.End(color: $0, dark: colors.frameDark, glassFill: colors.frameGlassFill) }
+  }
+
+  /// The colors from `inputs`, held with its rows while it slides away as the column just left (`showHeldRows`). They
+  /// resolve in the preview's appearance: the window's, until a swipe into a workspace of the other light or dark takes
+  /// it past halfway (`WorkspaceSwipeView.blendBackground`), as the frame under it blends to the landed colors.
   private func applyColors(_ inputs: PreviewColors.Inputs) {
     guard !holdsWhatItShowed else { return heldColors = true }
     colors.apply(inputs, app: app)
+    // Its theme or color changed, and so maybe its landed look: that look is owed, but nothing kept is dropped, as no
+    // drawing reads a theme or color (their inks are the fixed text levels, light and dark by appearance).
+    oweLookWarm()
   }
 
   @available(*, unavailable)
@@ -871,6 +1033,8 @@ final class WorkspaceColumnPreview: NSView {
 
   /// Test only: rebuilds since launch, every preview's (`rebuild`).
   static var rebuildsForTesting = 0
+  /// Test only: bitmaps drawn since launch for previews' titles and lines (`LookDrawings`), each one not already kept.
+  static var drawsForTesting = 0
 
   /// Test only: the accent its colors give (`PreviewColors.colors`), in sRGB hex in its appearance; `-` before any. Its
   /// rows off screen keep what they drew, so they don't show it until it's on screen.
@@ -1036,6 +1200,7 @@ final class WorkspaceColumnPreview: NSView {
     // none to take: the walk passes it by, and covers the other rows (folders, dividers, New Page) only.
     // `DEW_PREVIEW_ROWS_FULL=1`: every row walked, as before.
     Self.stripTracking(self)
+    oweLookWarm()
   }
 
   /// As the column starts (`Sidebar.columnLead`), from the swipe view's own top (`Sidebar.columnLift`).
@@ -1069,6 +1234,41 @@ final class WorkspaceColumnPreview: NSView {
     let shares = SidebarSectionShares.heights(parts.map { .init(rows: $0.rows, ends: $0.ends) }, room: size.height - cardRoom - top)
     return zip(parts, shares).flatMap { part, share in zip(part.rows, part.ends).filter { $0.1 <= share + 0.5 }.map { $0.0 } }
   }
+
+  /// Its landed light or dark is still to be drawn ahead (`warmLandedLook`): after each layout, which may have shown
+  /// something new, and once what was kept is dropped (`LookDrawingsEpoch`), until the column's idle warm-up does it.
+  var lookWarmOwed: Bool { owesLookWarm || warmedEpoch != LookDrawingsEpoch.now }
+  private var owesLookWarm = true
+  private var warmedEpoch = -1
+  /// The column's: its warm-up, at idle, then gives it its turn (`WorkspaceSwipeView.warmOne`).
+  var onLookWarmOwed: (() -> Void)?
+
+  private func oweLookWarm() {
+    guard !owesLookWarm else { return }
+    owesLookWarm = true
+    onLookWarmOwed?()
+  }
+
+  /// Its title's and line's bitmaps drawn ahead in its landed light or dark when that isn't the window's (`LookDrawings`):
+  /// it takes that look at a swipe's halfway, and then shows them without drawing them in that frame. Its own look's too
+  /// when a new epoch dropped them since its last layout, for when it gives the landed one back. Only from the column's warm-up,
+  /// at idle (no swipe, press or drag); timed as `preview.warm` when it draws.
+  func warmLandedLook() {
+    owesLookWarm = false
+    warmedEpoch = LookDrawingsEpoch.now
+    guard let landed = landedFrame else { return }
+    var looks = [effectiveAppearance]
+    if landed.dark != ColorMath.isDark(effectiveAppearance), let look = NSAppearance(named: landed.dark ? .darkAqua : .aqua) { looks.append(look) }
+    let started = CACurrentMediaTime()
+    var drew = false
+    for look in looks {
+      drew = title.warm(look) || drew
+      drew = actions.warm(look) || drew
+      for case let row as ActionsPreviewRow in rows { drew = row.warm(look) || drew }
+    }
+    if drew { SwitchCost.add("preview.warm", ms: (CACurrentMediaTime() - started) * 1000) }
+  }
+
 
   /// An empty drop area at the list's height (`TabListController.rowHeight`): its line wrapped to the column's width.
   private func emptyAreaHeight(_ row: SidebarRow, width: CGFloat) -> CGFloat? {
@@ -1251,23 +1451,65 @@ final class WorkspaceColumnPreview: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    /// The hat and the icon in each light or dark it drew them in, with their ink's middles (`LookDrawings`).
+    private var drawings = LookDrawings<DrawnKey, Drawn>()
+    private struct DrawnKey: Equatable {
+      /// Its icon, image, glyph and name.
+      var info: Info
+      var scale: CGFloat
+      /// Text size's (`DewType.scale`): every size it draws at grows with it.
+      var textScale: CGFloat
+    }
+    private struct Drawn {
+      var hat: (image: SymbolImages.Rendered, inkMid: CGFloat)?
+      var icon: (image: WorkspaceIconImage.Drawn, inkMid: CGFloat)?
+    }
+
+    private func drawnKey(scale: CGFloat) -> DrawnKey { DrawnKey(info: info, scale: scale, textScale: DewType.scale) }
+
+    private func drawn(in appearance: NSAppearance, scale: CGFloat) -> Drawn {
+      let ws = info
+      return drawings.drawn(drawnKey(scale: scale), in: appearance) { appearance in
+        var drawn = Drawn()
+        // The custom symbol at its 14 pt symbol size, sized by its font (`WorkspaceRowTitle`'s hat).
+        if ws.isPrivate && !ws.incognitoIcon, let image = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: RowSize.symbol(14),
+                                                   color: .textSecondary, appearance: appearance, scale: scale) {
+          drawn.hat = (image, WorkspaceRowTitle.inkMiddle(image))
+        }
+        if let workspaceIcon = ws.icon,
+           let image = WorkspaceIconImage.title(workspaceIcon, glyph: ws.glyph, loaded: ws.loaded, appearance: appearance, scale: scale) {
+          drawn.icon = (image, WorkspaceRowTitle.inkMiddle(image))
+        }
+        return drawn
+      }
+    }
+
+    /// Its hat and icon drawn ahead in `appearance` (`WorkspaceColumnPreview.warmLandedLook`); whether it drew them (not
+    /// when it has them already).
+    func warm(_ appearance: NSAppearance) -> Bool {
+      guard info.icon != nil, let window, !drawings.has(drawnKey(scale: window.backingScaleFactor), in: appearance) else { return false }
+      _ = drawn(in: appearance, scale: window.backingScaleFactor)
+      return true
+    }
+
+
     override func layout() {
       super.layout()
       let ws = info
-      guard let workspaceIcon = ws.icon else { return }
+      guard ws.icon != nil else { return }
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
+      let drawn = self.drawn(in: appearance, scale: scale)
       let box = RowSize.workspaceTitleIcon
       let column = CGRect(x: Metrics.tabPadding, y: 0, width: RowSize.iconSlot, height: bounds.height)
       var x = column.maxX + WorkspaceRowTitle.nameGap
       hat.isHidden = !(ws.isPrivate && !ws.incognitoIcon)
       var hatInkMid: CGFloat?
-      // The custom symbol at its 14 pt symbol size, sized by its font (`WorkspaceRowTitle`'s hat).
-      if !hat.isHidden, let image = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: RowSize.symbol(14),
-                                                      color: .textSecondary, appearance: appearance, scale: scale) {
+      if !hat.isHidden, let drawnHat = drawn.hat {
+        let image = drawnHat.image
         image.apply(to: hat)
         hat.frame = CGRect(x: x, y: 0, width: image.size.width, height: image.size.height)
-        hatInkMid = WorkspaceRowTitle.inkMiddle(image)
+        hatInkMid = drawnHat.inkMid
         x += image.size.width - 3 + WorkspaceRowTitle.nameGap
       }
       // The name's room less the HStack's 5 pt gap (`nameGap`) before its Spacer, cut as SwiftUI cuts
@@ -1284,11 +1526,11 @@ final class WorkspaceColumnPreview: NSView {
       // The hat's and the icon's ink on the name's middle line, as the title's (design rule S6).
       let line = WorkspaceRowTitle.middleLine(of: name)
       if let hatInkMid { hat.frame.origin.y = line - hatInkMid }
-      if let drawn = WorkspaceIconImage.title(workspaceIcon, glyph: ws.glyph, loaded: ws.loaded, appearance: appearance, scale: scale) {
+      if let drawnIcon = drawn.icon {
+        let drawn = drawnIcon.image, inkMid = drawnIcon.inkMid
         let w = max(box, drawn.frame.width)
         drawn.apply(to: icon)
         icon.contentsScale = scale
-        let inkMid = WorkspaceRowTitle.inkMiddle(drawn)
         let top = WorkspaceRowTitle.iconBoxTop(drawn, inkMid: inkMid, on: line)
         var place = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: top)
         // A symbol: its own frame centered in the column (`SidebarIconView(ignoreSizeForIcons:)`).
@@ -1317,6 +1559,9 @@ final class WorkspaceColumnPreview: NSView {
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// `ActionsPreview.warm`.
+    func warm(_ appearance: NSAppearance) -> Bool { line.warm(appearance) }
 
     override func layout() {
       super.layout()
@@ -1378,6 +1623,66 @@ final class WorkspaceColumnPreview: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    /// The broom and the pin in each light or dark they were drawn in, for every preview: nothing they show is one
+    /// preview's own, so a preview built for the next swipe draws none it doesn't need (`LookDrawingsEpoch` as for
+    /// `LookDrawings`).
+    private static var drawings: [Kept: Drawn] = [:]
+    private struct Kept: Hashable {
+      var key: DrawnKey
+      var look: NSAppearance.Name
+      var epoch: Int
+    }
+    private struct DrawnKey: Hashable {
+      var showsTidy: Bool
+      var pagesAbove: Bool
+      var scale: CGFloat
+      var broomPoints: CGFloat
+      var pinPoints: CGFloat
+    }
+    private struct Drawn {
+      var broom: CGImage?
+      var pin: (rendered: SymbolImages.Rendered, ink: CGRect)?
+    }
+    private static var ink: NSColor { NSColor.textSecondary }
+
+    private func drawnKey(scale: CGFloat) -> DrawnKey {
+      DrawnKey(showsTidy: info.showsTidy, pagesAbove: info.pagesAbove, scale: scale, broomPoints: Pixel.round(RowSize.broom, scale: scale),
+               pinPoints: RowSize.favicon)
+    }
+
+    private func kept(_ appearance: NSAppearance, scale: CGFloat) -> Kept {
+      Kept(key: drawnKey(scale: scale), look: appearance.name, epoch: LookDrawingsEpoch.now)
+    }
+
+    private func drawn(in appearance: NSAppearance, scale: CGFloat) -> Drawn {
+      let kept = kept(appearance, scale: scale)
+      if let hit = Self.drawings[kept] { return hit }
+      let key = kept.key
+      var drawn = Drawn()
+      // AppKit's raster of the SVG, tinted.
+      if key.showsTidy, let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue) {
+        drawn.broom = WorkspaceRowTile.tint(image, Self.ink, pointSize: key.broomPoints, appearance: appearance, scale: scale)?.image
+      }
+      if key.pagesAbove {
+        let height = key.pinPoints
+        drawn.pin = SymbolImages.fitted("dew.pin.fill", pointSize: height, weight: .medium, in: CGSize(width: height + 4, height: height),
+                                        color: Self.ink, appearance: appearance, scale: scale)
+      }
+      WorkspaceColumnPreview.drawsForTesting += 1
+      // A handful of keys in each look and epoch: past that, an earlier epoch's.
+      if Self.drawings.count >= 32 { Self.drawings.removeAll(keepingCapacity: true) }
+      Self.drawings[kept] = drawn
+      return drawn
+    }
+
+    /// Its broom and pin drawn ahead in `appearance` (`WorkspaceColumnPreview.warmLandedLook`); whether it drew them (not
+    /// when it has them already).
+    func warm(_ appearance: NSAppearance) -> Bool {
+      guard hasInfo, let window, Self.drawings[kept(appearance, scale: window.backingScaleFactor)] == nil else { return false }
+      _ = drawn(in: appearance, scale: window.backingScaleFactor)
+      return true
+    }
+
     override func layout() {
       super.layout()
       guard hasInfo else { return }
@@ -1395,15 +1700,15 @@ final class WorkspaceColumnPreview: NSView {
       clear.frame = CGRect(x: clearBox.minX + 7 - 2, y: (bounds.height - cs.height) / 2, width: cs.width, height: cs.height)
       clear.alphaValue = canClear ? 1 : 0.45
       var left = clearBox.minX
+      let drawn = self.drawn(in: appearance, scale: scale)
       broom.isHidden = !showsTidy
       if showsTidy {
         let box = CGRect(x: clearBox.minX - 4 - 26, y: 0, width: 26, height: bounds.height)
         let side = Pixel.round(RowSize.broom, scale: scale)
         broom.frame = Pixel.centered(CGSize(width: side, height: side), on: CGPoint(x: box.midX, y: box.midY - RowSize.broomRise), scale: scale)
-        // AppKit's raster of the SVG, tinted, the 45 % on the picture's own layer.
-        if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
-           let tinted = WorkspaceRowTile.tint(image, ink, pointSize: side, appearance: appearance, scale: scale) {
-          broom.contents = tinted.image
+        // AppKit's raster of the SVG, tinted (`drawn`), the 45 % on the picture's own layer.
+        if let image = drawn.broom {
+          broom.contents = image
           broom.contentsScale = scale
           broom.opacity = canTidy ? 1 : 0.45
         }
@@ -1416,9 +1721,12 @@ final class WorkspaceColumnPreview: NSView {
       // With pinned pages above it, the pin first (`PinLineMark`: as tall as a favicon, primary at 65 %, centered in its
       // box 7 pt in), the line 6 pt after it.
       pin.isHidden = !info.pagesAbove
-      if info.pagesAbove {
-        RowGlyph.place("dew.pin.fill", weight: .medium, color: ink, in: pin,
-                       center: CGPoint(x: start + RowSize.favicon / 2, y: bounds.midY), appearance: appearance, scale: scale)
+      if info.pagesAbove, let fit = drawn.pin {
+        // As tall as a favicon, centered by its ink (`RowGlyph.place`).
+        let center = CGPoint(x: start + RowSize.favicon / 2, y: bounds.midY), size = fit.rendered.size
+        fit.rendered.apply(to: pin)
+        pin.frame = Pixel.origin(CGRect(x: center.x - fit.ink.midX, y: center.y - fit.ink.midY, width: size.width, height: size.height),
+                                 scale: scale)
         start += RowSize.favicon + 6
       }
       hairline.backgroundColor = NSColor.line.cgColor(in: appearance)
@@ -1429,6 +1737,64 @@ final class WorkspaceColumnPreview: NSView {
       } else {
         hairline.isHidden = true
       }
+    }
+  }
+}
+
+/// Bitmaps a preview's piece drew for each light or dark, kept with what they were drawn from: an arriving preview takes
+/// its landed look at a swipe's halfway (`WorkspaceSwipeView.blendBackground`), and its pieces' layout then shows the
+/// ones drawn ahead at idle (`warm`) instead of drawing them in that frame; given back, the window's are still there. Kept
+/// by the appearance's name, so one drawn in plain dark isn't shown in a high-contrast one, and dropped when the Mac's
+/// accent, contrast or transparency changes (`LookDrawingsEpoch`).
+@MainActor
+struct LookDrawings<Key: Equatable, Drawn> {
+  private var kept: [NSAppearance.Name: (key: Key, epoch: Int, drawn: Drawn)] = [:]
+
+  /// Whether it keeps one drawn in `appearance` from `key`.
+  func has(_ key: Key, in appearance: NSAppearance) -> Bool {
+    guard let hit = kept[appearance.name] else { return false }
+    return hit.key == key && hit.epoch == LookDrawingsEpoch.now
+  }
+
+  /// What `draw` drew in `appearance` from `key`, kept; drawn again when `key` changed since.
+  mutating func drawn(_ key: Key, in appearance: NSAppearance, draw: (NSAppearance) -> Drawn) -> Drawn {
+    if has(key, in: appearance), let hit = kept[appearance.name] { return hit.drawn }
+    let drawn = draw(appearance)
+    WorkspaceColumnPreview.drawsForTesting += 1
+    kept[appearance.name] = (key, LookDrawingsEpoch.now, drawn)
+    return drawn
+  }
+}
+
+/// What every `LookDrawings` was drawn under beyond its own key and appearance: the Mac's accent and highlight colors
+/// (system colors), and Increase Contrast and Reduce Transparency (display options). Each change starts a new epoch,
+/// so whatever was kept before is drawn again.
+@MainActor
+enum LookDrawingsEpoch {
+  /// Posted after a new epoch starts.
+  static let didChange = Notification.Name("LookDrawingsEpochDidChange")
+  static var now: Int {
+    watch()
+    return epoch
+  }
+  private static var epoch = 0
+  private static var watching = false
+
+  private static func bump() {
+    epoch += 1
+    NotificationCenter.default.post(name: didChange, object: nil)
+  }
+
+  private static func watch() {
+    guard !watching else { return }
+    watching = true
+    // For the app's life: one pair, never removed.
+    _ = NotificationCenter.default.addObserver(forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: .main) { _ in
+      MainActor.assumeIsolated { bump() }
+    }
+    _ = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil,
+                                                          queue: .main) { _ in
+      MainActor.assumeIsolated { bump() }
     }
   }
 }

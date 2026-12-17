@@ -21,6 +21,13 @@ final class PreviewColors {
   private(set) var frameHighlight: NSColor?
   /// A lit pair's tile where the theme has no accent (`Palette.neutralSelection.tile`).
   private(set) var neutralTile: NSColor?
+  /// The window's frame color and light or dark once it's current and its own pages show (`Palette.background`,
+  /// `resolvedColorScheme`), for the swipe's blended background: during a chain's hold, its own pages', not the held
+  /// ones', so the frame goes on to where the chain will settle. Read per frame by the swipe view only, never observed.
+  @ObservationIgnored private(set) var frame: NSColor?
+  @ObservationIgnored private(set) var frameDark = false
+  /// How much of `frame` fills the glass then (`Palette.frameGlassFillOpacity`), for the blend's opacity.
+  @ObservationIgnored private(set) var frameGlassFill = 0.0
 
   /// What the colors are made from, read in the preview's observation (compared there: only a change works them out).
   struct Inputs: Equatable {
@@ -39,6 +46,21 @@ final class PreviewColors {
     var plainBackdrops = 0
     var frostedBackdrops = 0
     var frostVeilDark = false
+    /// While a chain holds the panes: the same from the workspace's own pages, for its frame (`frame`).
+    var own: Pages?
+
+    /// What the colors take from a workspace's pages.
+    struct Pages: Equatable {
+      var page: PageColors?
+      var seed: Palette.Kept?
+      var plainBackdrops = 0
+      var frostedBackdrops = 0
+    }
+
+    var pages: Pages {
+      get { Pages(page: page, seed: seed, plainBackdrops: plainBackdrops, frostedBackdrops: frostedBackdrops) }
+      set { (page, seed, plainBackdrops, frostedBackdrops) = (newValue.page, newValue.seed, newValue.plainBackdrops, newValue.frostedBackdrops) }
+    }
   }
 
   /// Test only: colors worked out since launch, every preview's (`apply`, past its unchanged-inputs check), and the
@@ -48,6 +70,9 @@ final class PreviewColors {
 
   @ObservationIgnored private var palette: Palette?
   @ObservationIgnored private var backdrops = (plain: 0, frosted: 0)
+  /// During a chain's hold, the frame's from the workspace's own pages (`Inputs.own`).
+  @ObservationIgnored private var ownPalette: Palette?
+  @ObservationIgnored private var ownBackdrops = (plain: 0, frosted: 0)
   @ObservationIgnored private var applied: Inputs?
 
   /// `workspace`'s inputs as the window will read them once it's current (`AppState.updatePalette`,
@@ -71,27 +96,41 @@ final class PreviewColors {
     guard inputs.setting == .magic, !inputs.incognito else { return inputs }
     let look = PreviewLook(app, workspace)
     let side = look.splitShowsSide ? look.secondaryTabID.flatMap(app.findTab) : nil
-    let held = app.presentationHold != nil
-    let main = held ? app.displayedPrimaryTab : workspace.primaryTab
-    let shownSide = held ? app.displayedSecondaryTab : side
-    for (tab, isMain) in [(main, true), (shownSide, false)] {
-      guard let frosted = backdrop(tab, isMain: isMain) else { continue }
-      if frosted { inputs.frostedBackdrops += 1 } else { inputs.plainBackdrops += 1 }
+    let own = pages(workspace.primaryTab, side, front: (look.focus == .secondary ? side : nil) ?? workspace.primaryTab,
+                    systemIsDark: inputs.systemIsDark, palette: palette)
+    if app.presentationHold != nil {
+      inputs.pages = pages(app.displayedPrimaryTab, app.displayedSecondaryTab, held: app.displayedPageColors,
+                           systemIsDark: inputs.systemIsDark, palette: palette)
+      inputs.own = own
+    } else {
+      inputs.pages = own
     }
-    if inputs.frostedBackdrops > 0 { inputs.frostVeilDark = palette.frostVeilDark }
-    if held {
-      inputs.page = app.displayedPageColors
-    } else if let front = (look.focus == .secondary ? side : nil) ?? main, !front.isNewPage {
+    if inputs.frostedBackdrops + (inputs.own?.frostedBackdrops ?? 0) > 0 { inputs.frostVeilDark = palette.frostVeilDark }
+    return inputs
+  }
+
+  /// What the colors take from the pages `main` and `side` (a pane's New Page picture), and from `front`'s colors, or
+  /// `held`'s (the window's page in front while a chain holds the panes).
+  private static func pages(_ main: BrowserTab?, _ side: BrowserTab?, front: BrowserTab? = nil, held: PageColors? = nil,
+                            systemIsDark: Bool, palette: Palette) -> Inputs.Pages {
+    var pages = Inputs.Pages()
+    for (tab, isMain) in [(main, true), (side, false)] {
+      guard let frosted = backdrop(tab, isMain: isMain) else { continue }
+      if frosted { pages.frostedBackdrops += 1 } else { pages.plainBackdrops += 1 }
+    }
+    if let held {
+      pages.page = held
+    } else if let front, !front.isNewPage {
       let live = front.liveState
-      inputs.page = PageColors(sampledTop: live.pageTopColor, themeColor: live.themeColor, background: live.pageBackgroundColor,
-                               faviconAccent: live.faviconAccentColor, accentOverride: live.accentOverride)
+      pages.page = PageColors(sampledTop: live.pageTopColor, themeColor: live.themeColor, background: live.pageBackgroundColor,
+                              faviconAccent: live.faviconAccentColor, accentOverride: live.accentOverride)
     }
     // A page with no color, title color or accent of its own keeps what the window's palette has (`Palette.kept`: the
     // page before's, or one before that), as the palette's own tests find it (`Palette.apply(page:)`); only then is that
     // read, and only the parts the page lacks: its own always win there, so a white page's preview is worked out again
     // only when the window's kept accent changes, not its kept color or title color.
-    if let page = inputs.page {
-      let ownColor = page.pageColor(systemIsDark: inputs.systemIsDark) != nil
+    if let page = pages.page {
+      let ownColor = page.pageColor(systemIsDark: systemIsDark) != nil
       let ownTitle = page.pageTitleColor != nil
       let ownAccent = page.accentCandidate(targetSaturation: palette.colorfulTargetSaturation) != nil
       if !(ownColor && ownTitle && ownAccent) {
@@ -99,10 +138,10 @@ final class PreviewColors {
         if ownColor { seed.color = nil }
         if ownTitle { seed.title = nil }
         if ownAccent { seed.accent = nil }
-        inputs.seed = seed
+        pages.seed = seed
       }
     }
-    return inputs
+    return pages
   }
 
   /// A pane's New Page picture (`PageCard.applyPage`): nil for none, else whether it's frosted. An empty main pane shows
@@ -120,22 +159,9 @@ final class PreviewColors {
     Self.appliesForTesting += 1
     let started = CACurrentMediaTime()
     defer { SwitchCost.add("preview.colors", ms: (CACurrentMediaTime() - started) * 1000) }
-    let palette = self.palette ?? Palette(setting: inputs.setting, systemIsDark: inputs.systemIsDark,
-                                          includeFaviconColor: inputs.includeFaviconColor, incognito: inputs.incognito,
-                                          colorfulTargetSaturation: app.palette.colorfulTargetSaturation)
+    let palette = self.palette ?? Self.palette(inputs, app: app)
     self.palette = palette
-    if palette.setting != inputs.setting { palette.setting = inputs.setting }
-    if palette.customTheme != inputs.customTheme { palette.customTheme = inputs.customTheme }
-    if palette.systemIsDark != inputs.systemIsDark { palette.systemIsDark = inputs.systemIsDark }
-    if palette.includeFaviconColor != inputs.includeFaviconColor { palette.includeFaviconColor = inputs.includeFaviconColor }
-    if palette.glassFrame != inputs.glassFrame { palette.glassFrame = inputs.glassFrame }
-    if palette.incognito != inputs.incognito { palette.incognito = inputs.incognito }
-    if palette.frostVeilDark != inputs.frostVeilDark { palette.frostVeilDark = inputs.frostVeilDark }
-    if inputs.plainBackdrops + inputs.frostedBackdrops > 0 {
-      palette.apply(wallpaper: NewPageLook.look(app.palette).wallpaperColors)
-    }
-    setBackdrops(plain: inputs.plainBackdrops, frosted: inputs.frostedBackdrops, on: palette)
-    palette.apply(page: inputs.page, keeping: inputs.seed)
+    Self.configure(palette, inputs, inputs.pages, backdrops: &backdrops, app: app)
     let selection = palette.neutralSelection
     let colors = RowInputs.PaletteColors(accent: palette.accent, accentAlt: palette.accentAlt, accentIcon: palette.accentIcon,
                                          accentAltIcon: palette.accentAltIcon, neutralPage: selection?.page)
@@ -152,13 +178,40 @@ final class PreviewColors {
       neutralTile = selection?.tile
       Self.writesForTesting += 1
     }
+    var framed = palette
+    if let own = inputs.own {
+      framed = ownPalette ?? Self.palette(inputs, app: app)
+      ownPalette = framed
+      Self.configure(framed, inputs, own, backdrops: &ownBackdrops, app: app)
+    }
+    frame = framed.background
+    frameDark = framed.resolvedColorScheme == .dark
+    frameGlassFill = framed.frameGlassFillOpacity(dark: frameDark)
   }
 
-  /// The palette's counts of pictures on screen brought to `plain` and `frosted` (`Palette.backdropAppeared`).
-  private func setBackdrops(plain: Int, frosted: Int, on palette: Palette) {
-    while backdrops.plain < plain { palette.backdropAppeared(); backdrops.plain += 1 }
-    while backdrops.plain > plain { palette.backdropDisappeared(); backdrops.plain -= 1 }
-    while backdrops.frosted < frosted { palette.backdropAppeared(frosted: true); backdrops.frosted += 1 }
-    while backdrops.frosted > frosted { palette.backdropDisappeared(frosted: true); backdrops.frosted -= 1 }
+  private static func palette(_ inputs: Inputs, app: AppState) -> Palette {
+    Palette(setting: inputs.setting, systemIsDark: inputs.systemIsDark, includeFaviconColor: inputs.includeFaviconColor,
+            incognito: inputs.incognito, colorfulTargetSaturation: app.palette.colorfulTargetSaturation)
+  }
+
+  /// `palette` brought to `inputs`, with `pages`' colors and New Page pictures (`backdrops`: what it counts on screen).
+  private static func configure(_ palette: Palette, _ inputs: Inputs, _ pages: Inputs.Pages,
+                                backdrops: inout (plain: Int, frosted: Int), app: AppState) {
+    if palette.setting != inputs.setting { palette.setting = inputs.setting }
+    if palette.customTheme != inputs.customTheme { palette.customTheme = inputs.customTheme }
+    if palette.systemIsDark != inputs.systemIsDark { palette.systemIsDark = inputs.systemIsDark }
+    if palette.includeFaviconColor != inputs.includeFaviconColor { palette.includeFaviconColor = inputs.includeFaviconColor }
+    if palette.glassFrame != inputs.glassFrame { palette.glassFrame = inputs.glassFrame }
+    if palette.incognito != inputs.incognito { palette.incognito = inputs.incognito }
+    if palette.frostVeilDark != inputs.frostVeilDark { palette.frostVeilDark = inputs.frostVeilDark }
+    if pages.plainBackdrops + pages.frostedBackdrops > 0 {
+      palette.apply(wallpaper: NewPageLook.look(app.palette).wallpaperColors)
+    }
+    // The palette's counts of pictures on screen brought to the pages' (`Palette.backdropAppeared`).
+    while backdrops.plain < pages.plainBackdrops { palette.backdropAppeared(); backdrops.plain += 1 }
+    while backdrops.plain > pages.plainBackdrops { palette.backdropDisappeared(); backdrops.plain -= 1 }
+    while backdrops.frosted < pages.frostedBackdrops { palette.backdropAppeared(frosted: true); backdrops.frosted += 1 }
+    while backdrops.frosted > pages.frostedBackdrops { palette.backdropDisappeared(frosted: true); backdrops.frosted -= 1 }
+    palette.apply(page: pages.page, keeping: pages.seed)
   }
 }

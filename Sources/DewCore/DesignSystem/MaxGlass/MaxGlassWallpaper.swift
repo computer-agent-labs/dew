@@ -364,6 +364,9 @@ public enum MaxGlassWallpaper {
     prewarmScreens()
   }
 
+  /// Whether `window` last asked in look `dark`: the other screens are glazed for it as they were.
+  static func asksScreens(dark: Bool, by window: AnyHashable) -> Bool { screenLooks[window] == dark }
+
   /// `window` stops asking (it left, or shows no desktop picture): a look no other window has is let go (no read).
   static func stopPrewarmingScreens(by window: AnyHashable) {
     guard screenLooks.removeValue(forKey: window) != nil else { return }
@@ -1886,6 +1889,105 @@ public final class MaxGlassWallpaperView: NSView {
     if shownKey?.dark != dark { refresh(lookOnly: true) }
   }
 
+  /// Light or dark shown ahead of the window's (nil: the window's), as a swipe into a workspace of the other one shows
+  /// it before the window takes it: this desktop picture only. The other screens' pictures glazed ahead
+  /// (`MaxGlassWallpaper.prewarmScreens`: every screen read, 10-20 ms with more than one) stay in the window's look
+  /// until the window takes this one, so that read never lands in the middle of the swipe: it runs as the window
+  /// changes look (the swipe's landing), where the window's own change of look runs it, or else as this ends.
+  public var lookAhead: Bool? {
+    didSet {
+      guard lookAhead != oldValue else { return }
+      // Given back before the window took it: the refresh back to the window's look finds the titlebar as it was.
+      givenBack = lookAhead == nil && aheadOwed != nil
+      defer { givenBack = false }
+      // The other look's picture already made: it goes into the layer as is, and the appearance below finds the look
+      // shown (no refresh in the middle of the swipe). Else the refresh the appearance change runs.
+      if let window {
+        swapLook(dark: lookAhead ?? (window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua))
+      }
+      appearance = lookAhead.map { NSAppearance(named: $0 ? .darkAqua : .aqua)! }
+      windowLook = lookAhead == nil ? nil : window?.observe(\.effectiveAppearance) { [weak self] window, _ in
+        MainActor.assumeIsolated {
+          guard let self, let ahead = self.lookAhead,
+                window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == (ahead ? .darkAqua : .aqua) else { return }
+          self.payScreensOwed()
+          self.payAheadOwed()
+        }
+      }
+      // Back on the window's look with the picture already in it (the window took the look ahead): no refresh
+      // follows, so the read it still owes runs here. Given back before the window took it (a swipe taken back, or a
+      // quick chain swiping back to the window's look), the window's titlebar and other Spaces are as they were.
+      if lookAhead == nil {
+        payScreensOwed()
+        aheadOwed = nil
+      }
+    }
+  }
+  /// A look ahead, or given back, with the other look's picture of the same desktop already made: only the layer's
+  /// contents change, and what the look's refresh would do besides is done as that refresh does it in a look ahead
+  /// (the titlebar and the other Spaces owed to the window's look, the other screens read once it has it). Not across
+  /// displays, on a first show or with a stand-in up: those refresh.
+  private func swapLook(dark: Bool) {
+    guard let window, let screen = window.screen, let shown = shownKey, shown.dark != dark, shown.screen == screen.displayID,
+          !firstShow, spans.isEmpty, picture.contents != nil, drawnBackdrop == .wallpaper,
+          MaxGlassBackdrop.shared.backdrop == .wallpaper, !MaxGlassRecipe.drawsFlat,
+          !MaxGlass.tests.contains("nopicture"),
+          let cached = cachedDesktop, cached.displayID == screen.displayID,
+          cached.storeStamp == MaxGlassDesktop.storeStamp(), cached.macIsDark == MaxGlassDesktop.macIsDark,
+          cached.reading.desktop == pictureSource else { return }
+    let drawn = MaxGlassWallpaper.picture(for: screen, dark: dark, key: shown.key, viewer: ObjectIdentifier(self),
+                                          reading: cached.reading)
+    guard case let .ready(image) = drawn.picture else { return }
+    refreshGeneration &+= 1
+    wantedBase = drawn.base
+    wantedDark = dark
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    picture.contents = image
+    picture.backgroundColor = nil
+    CATransaction.commit()
+    shownKey = (shown.screen, dark, shown.key)
+    if lookAhead != nil {
+      aheadOwed = (true, (screen, cached.place, dark, cached.reading))
+      screensOwed = true
+    }
+    tellPictures()
+  }
+
+  /// A refresh in a look ahead skipped the other screens' read (`lookAhead`).
+  private var screensOwed = false
+  /// The look shown ahead is being given back before the window took it (`lookAhead`).
+  private var givenBack = false
+  /// What a refresh in a look ahead left for the window to take that look (`lookAhead`): the titlebar's match and the
+  /// other Spaces' pictures in it. Both are for the window's look, and in the middle of a swipe they'd cost its
+  /// halfway frame 3-5 ms (a walk of the window's views, the Spaces' settings read).
+  private var aheadOwed: (titlebar: Bool, spaces: (screen: NSScreen, place: MaxGlassDesktop.Where, dark: Bool,
+                                                    reading: MaxGlassDesktop.Reading)?)?
+
+  /// The window took the look shown ahead: on its next turn, what that look's refresh left (`aheadOwed`).
+  private func payAheadOwed() {
+    guard let owed = aheadOwed else { return }
+    aheadOwed = nil
+    Task { @MainActor [weak self] in
+      guard let self, self.window != nil else { return }
+      if owed.titlebar { self.matchTitlebar() }
+      if let spaces = owed.spaces, self.shownKey?.dark == spaces.dark, self.window?.screen == spaces.screen {
+        self.prewarmSpaces(screen: spaces.screen, place: spaces.place, dark: spaces.dark, reading: spaces.reading)
+      }
+    }
+  }
+  /// The window's light or dark, watched while a look is shown ahead of it (`lookAhead`).
+  private var windowLook: NSKeyValueObservation?
+
+  private func payScreensOwed() {
+    guard screensOwed, let dark = shownKey?.dark, drawnBackdrop == .wallpaper, !MaxGlassRecipe.drawsFlat,
+          !MaxGlass.tests.contains("noprewarm") else { return }
+    screensOwed = false
+    // Given back to the look the other screens are still glazed for (a swipe taken back): nothing to read.
+    guard !MaxGlassWallpaper.asksScreens(dark: dark, by: ObjectIdentifier(self)) else { return }
+    MaxGlassWallpaper.prewarmScreens(dark: dark, by: ObjectIdentifier(self))
+  }
+
   private func keyStateChanged() {
     if shownKey?.key != MaxGlassKeyLook.of(window) { refresh(lookOnly: true) }
   }
@@ -2073,7 +2175,9 @@ public final class MaxGlassWallpaperView: NSView {
         loggedWhy = (drawable ? (standsIn ? "stand-in until drawn: " : "") : "fallback, ") + drawn.source.kind
         #endif
         if drawable {
-          if lookOnly || firstShow {
+          if lookAhead != nil {
+            aheadOwed = (aheadOwed?.titlebar ?? false, (screen, place, dark, reading))
+          } else if lookOnly || firstShow {
             // Keep synchronous other-Spaces plist reads off the Magic appearance flip and first-show frames.
             Task { @MainActor [weak self] in
               guard let self, self.refreshGeneration == gen, let screen = self.window?.screen, !MaxGlassRecipe.drawsFlat,
@@ -2094,7 +2198,18 @@ public final class MaxGlassWallpaperView: NSView {
         // it made. An unreadable display lets its own viewer go (`picture`).
         if MaxGlassWallpaper.glazesScreensAhead(firstShow: firstShow, ownDrawable: drawable,
                                                  noPrewarm: MaxGlass.tests.contains("noprewarm")) {
-          MaxGlassWallpaper.prewarmScreens(dark: dark, by: ObjectIdentifier(self))
+          // A look shown ahead of the window's (`lookAhead`) isn't the window's yet: the other screens are read for
+          // it once the window has it, not in the middle of the swipe that shows it. Given back to the window's look
+          // before the window took it (a swipe taken back, or a quick chain swiping back to the window's look), they
+          // are still glazed for it: nothing to read, mid-swipe least of all.
+          if lookAhead != nil {
+            screensOwed = true
+          } else if screensOwed, MaxGlassWallpaper.asksScreens(dark: dark, by: ObjectIdentifier(self)) {
+            screensOwed = false
+          } else {
+            screensOwed = false
+            MaxGlassWallpaper.prewarmScreens(dark: dark, by: ObjectIdentifier(self))
+          }
         }
       }
     }
@@ -2139,7 +2254,8 @@ public final class MaxGlassWallpaperView: NSView {
     }
     #endif
     let nowBacked = MaxGlassWallpaper.backed(shows: shows)
-    if nowBacked != backed {
+    let backingChanged = nowBacked != backed
+    if backingChanged {
       backed = nowBacked
       // `seethrough`: the picture drawn, the window left see-through; the candidate default under study, so kept
       // while it's measured.
@@ -2165,7 +2281,13 @@ public final class MaxGlassWallpaperView: NSView {
       : backdrop == .wallpaper && nowBacked && !MaxGlass.tests.contains("nopicture") ? .pictures : .off
     timed += layOutSpans(window: window, screen: screen, dark: dark, key: key, fill: spanning)
     scheduleNextChange(timed)
-    matchTitlebar()
+    // In a look ahead with the window's opacity as it was, the titlebar's match waits for the window's look; given back
+    // before the window took it, it isn't owed at all.
+    if lookAhead != nil, !backingChanged {
+      aheadOwed = (true, aheadOwed?.spaces)
+    } else if !givenBack || backingChanged {
+      matchTitlebar()
+    }
     placedState = nil
     place()
     tellPictures()

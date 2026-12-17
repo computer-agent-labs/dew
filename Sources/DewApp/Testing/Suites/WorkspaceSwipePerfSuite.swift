@@ -133,6 +133,42 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
           }
         }
         ctx.log("visited: \(list.firstIndex { $0 === app.currentWorkspace } ?? -1) of \(list.count)")
+
+        // 3. Across light and dark: Magic on a light Mac, a dark page's workspace, a light one's and a dark one's again
+        //    (each switch changes the window's light or dark). Single swipes back and forth, then chains of two.
+        let (scheme, appearance) = (app.colorScheme, NSApp.appearance)
+        ctx.onCleanup {
+          NSApp.appearance = appearance
+          app.colorScheme = scheme
+        }
+        NSApp.appearance = NSAppearance(named: .aqua)
+        app.colorScheme = .magic
+        var crossing: [Workspace] = []
+        for (k, page) in ["/theme/night.html", "/theme/cream.html", "/theme/night.html"].enumerated() {
+          let tree = try await ctx.workspace(d, "Swipe perf cross \(k)", tree: [("cross page \(k)", [])], urls: [try ctx.fixture(page)])
+          // Shown once, so it tells its colors (a page out of sight tells none).
+          await d.e2eSelectWorkspace(id: tree.ws)
+          let tab = try ctx.unwrap(UUID(uuidString: tree.order[0]).flatMap(app.findTab), "cross page \(k)")
+          app.actions.goToTab(tab)
+          try await ctx.waitUntil("cross page \(k) told its colors", timeout: 10) { tab.liveState.themeColor != nil }
+          crossing.append(try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: tree.ws)!), "cross workspace \(k)"))
+        }
+        await d.e2eSelectWorkspace(id: crossing[0].id.uuidString)
+        try await ctx.waitUntil("on the first dark one", timeout: 5) { app.currentWorkspace === crossing[0] }
+        await ctx.sleep(2)
+        try await runCase("cross_single") {
+          for k in 0..<10 {
+            try await swipe(k % 2 == 0 ? -1 : 1, completes: true)
+            await ctx.sleep(0.5)
+          }
+        }
+        try await runCase("cross_chain") {
+          for k in 0..<4 {
+            let direction: CGFloat = k % 2 == 0 ? -1 : 1
+            try await swipe(direction, completes: false); try await swipe(direction, completes: true)
+            await ctx.sleep(0.5)
+          }
+        }
       }
     }]
   }

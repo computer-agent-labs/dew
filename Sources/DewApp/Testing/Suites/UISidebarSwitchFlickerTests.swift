@@ -689,6 +689,10 @@ extension UISuites {
                                       urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html"),
                                              try ctx.fixture("/theme/white.html")])
       let t = try await ctx.workspace(d, "Swipe Colors Third", tree: [("t0", [])], urls: [try ctx.fixture("/theme/blue.html")])
+      // For the blended background: a dark page's workspace, a light page's after it, and a green page's after that.
+      let bd = try await ctx.workspace(d, "Swipe Blend Dark", tree: [("bd0", [])], urls: [try ctx.fixture("/theme/night.html")])
+      let bl = try await ctx.workspace(d, "Swipe Blend Light", tree: [("bl0", [])], urls: [try ctx.fixture("/theme/cream.html")])
+      let bt = try await ctx.workspace(d, "Swipe Blend Third", tree: [("bt0", [])], urls: [try ctx.fixture("/theme/green.html")])
       @MainActor func ws(_ t: E2ETree) throws -> Workspace { try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: t.ws)!), "workspace") }
       @MainActor func page(_ t: E2ETree, _ i: Int) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: t.order[i]).flatMap(app.findTab), "page \(i)") }
       let (home, projects, third) = (try ws(h), try ws(p), try ws(t))
@@ -698,7 +702,7 @@ extension UISuites {
       }
       // Each page shown once, until it has told its colors (its theme color and the color at its top), Projects' red
       // page left in front.
-      for (tree, n) in [(t, 1), (p, 3), (h, 1)] {
+      for (tree, n) in [(bt, 1), (bl, 1), (bd, 1), (t, 1), (p, 3), (h, 1)] {
         await d.e2eSelectWorkspace(id: tree.ws)
         for i in (0..<n).reversed() {
           let shown = try page(tree, i)
@@ -905,6 +909,423 @@ extension UISuites {
       // A page out of sight tells no colors of its own until it shows (theme and top color cleared as it loads): its
       // preview works its colors out again once, and they come out as they were.
       ctx.expect(loading.1 <= 3, "re-reads: a page loading in Third works its preview's colors out a few times at most", "\(loading)")
+
+      // The bitmaps each preview's title and line keep, drawn ahead at idle in its light and dark: kept through a theme or
+      // color change and a switch back to a look already drawn (none draws with a theme's or color's ink), drawn again
+      // for a new name or a new accent.
+      @MainActor func drawnAhead(_ step: String) async throws -> Int {
+        try await ctx.waitUntil("drawings, \(step): the previews drawn ahead", timeout: 5) {
+          row.swipe.view?.previewsWarmForTesting == true
+        }
+        await ctx.sleep(0.3)
+        return WorkspaceColumnPreview.drawsForTesting
+      }
+      // On the Dark theme and back: each preview then keeps both looks, whichever its colors land in.
+      _ = try await drawnAhead("on Magic")
+      app.colorScheme = .dark
+      var draws = try await drawnAhead("the Dark theme")
+      app.colorScheme = .magic
+      var now = try await drawnAhead("Magic again")
+      ctx.expect(now == draws, "drawings: back on Magic, a look already drawn is drawn no more", "\(now - draws) drawn")
+      let accent = row.swipe.view?.debugPreviewAccent(of: third.id)
+      third.theme = CustomTheme.default.taking(CustomTheme.colorPresets[1])
+      try await ctx.waitUntil("drawings: Third's preview took its own colors", timeout: 5) {
+        row.swipe.view?.debugPreviewAccent(of: third.id).map { $0 != accent } == true
+      }
+      draws = now
+      now = try await drawnAhead("Third's own colors")
+      ctx.expect(now == draws, "drawings: Third's own colors draw no preview's title or line again", "\(now - draws) drawn")
+      let title = third.title
+      third.title = "Swipe Colors Third Renamed"
+      draws = now
+      now = try await drawnAhead("Third renamed")
+      ctx.expect(now > draws, "drawings: Third's new name draws its preview's title again", "\(now - draws) drawn")
+      NotificationCenter.default.post(name: NSColor.systemColorsDidChangeNotification, object: nil)
+      draws = now
+      now = try await drawnAhead("a new accent")
+      ctx.expect(now > draws, "drawings: a new accent draws the previews again", "\(now - draws) drawn")
+      third.title = title
+      third.theme = nil
+
+      // The blended background, on a light Mac under Magic: the frame goes from a dark page's workspace's colors to a
+      // light one's with the swipe, the arriving preview takes its light or dark once past halfway, and the frame ends
+      // on the palette's own colors as the list takes over.
+      NSApp.appearance = NSAppearance(named: .aqua)
+      try await ctx.waitUntil("blend: the palette has the Mac's appearance (light)", timeout: 3) { !app.palette.systemIsDark }
+      let (blendDark, blendLight, blendThird) = (try ws(bd), try ws(bl), try ws(bt))
+      let frame = try ctx.unwrap(FrameBackground.byWindow.object(forKey: w), "the window's frame")
+      @MainActor func paletteHex() -> String { app.palette.background.rgba(for: w.effectiveAppearance).hex }
+      @MainActor func blendReady(_ name: String, from: Workspace, next: Workspace) async throws {
+        app.actions.goToWorkspace(from)
+        let built = await ctx.poll(timeout: 5) {
+          guard let view = row.swipe.view else { return false }
+          return view.previewsSettledForTesting && view.debugPreviewID(at: 1) == next.id && !frame.isBlending
+        }
+        try ctx.require(built, "\(name): on \(from.title), \(next.title) next, the frame not blending")
+        await ctx.sleep(0.4)
+      }
+      @MainActor func looks() -> Int { SwitchCost.stats["blend.appearance"]?.count ?? 0 }
+      @MainActor func settled(_ name: String) async throws {
+        try await ctx.waitUntil("\(name): the frame is the palette's again", timeout: 5) {
+          !row.swipe.isActive && row.swipe.view?.isCovered != true && app.presentationHold == nil && !frame.isBlending
+        }
+        await ctx.sleep(0.3)
+        w.contentView?.layoutSubtreeIfNeeded()
+        ctx.expect(frame.colorForTesting.hasSuffix(paletteHex()),
+                   "\(name): the frame ends on the palette's color", "frame \(frame.colorForTesting), palette \(paletteHex())")
+      }
+      // A swipe from the dark one to the light one: one switch of the preview's light or dark, the frame moving on.
+      try await blendReady("blend-cross", from: blendDark, next: blendLight)
+      let darkFrame = frame.colorForTesting
+      SwitchCost.reset()
+      let cross = try ctx.unwrap(row.debugBeginSwipe(), "blend-cross: the swipe began")
+      var crossing: [String] = []
+      for step in 1...12 {
+        row.debugSwipe(cross, amount: -0.05 * CGFloat(step))
+        await ctx.sleep(0.016)
+        crossing.append(frame.colorForTesting)
+      }
+      row.debugSwipe(cross, amount: -0.6, ended: true)
+      await ctx.sleep(0.048)
+      row.debugSwipe(cross, amount: -1, complete: true)
+      try await settled("blend-cross")
+      ctx.log("blend-cross: frame from \(darkFrame) through \(Set(crossing).count) colors to \(frame.colorForTesting); \(looks()) switch(es) of light or dark")
+      ctx.expect(app.currentWorkspace === blendLight && looks() == 1, "blend-cross: the arriving preview switched its light or dark once",
+                 "\(looks())")
+      ctx.expect(Set(crossing).count >= 4, "blend-cross: the frame moved with the swipe", crossing.joined(separator: " "))
+      // A swipe held around halfway and taken back: the preview's light or dark switches once, not each time it crosses.
+      try await blendReady("blend-cancel", from: blendDark, next: blendLight)
+      SwitchCost.reset()
+      let cancel = try ctx.unwrap(row.debugBeginSwipe(), "blend-cancel: the swipe began")
+      for step in 1...14 {
+        row.debugSwipe(cancel, amount: -0.05 * CGFloat(step))
+        await ctx.sleep(0.016)
+      }
+      for k in 0..<12 {
+        row.debugSwipe(cancel, amount: k % 2 == 0 ? -0.45 : -0.55)
+        await ctx.sleep(0.016)
+      }
+      for step in (0...10).reversed() {
+        row.debugSwipe(cancel, amount: -0.05 * CGFloat(step))
+        await ctx.sleep(0.016)
+      }
+      // Held still back where it began, then let go: no fling either way.
+      for _ in 0..<8 {
+        row.debugSwipe(cancel, amount: 0)
+        await ctx.sleep(0.016)
+      }
+      row.debugSwipe(cancel, amount: 0, ended: true)
+      try await settled("blend-cancel")
+      ctx.log("blend-cancel: on \(app.currentWorkspace?.title ?? "-"), \(looks()) switch(es) of light or dark; frame \(frame.colorForTesting)")
+      ctx.expect(app.currentWorkspace === blendDark && looks() <= 1, "blend-cancel: held around halfway, the light or dark switched once at most",
+                 "\(looks())")
+      ctx.expect(frame.colorForTesting == darkFrame, "blend-cancel: taken back, the frame is the dark one's again",
+                 "before \(darkFrame), after \(frame.colorForTesting)")
+      // A quick chain from the dark one through the light one to the green one's: once it has left the dark one, the
+      // frame never goes back to its color, through the chain's hold.
+      try await blendReady("blend-chain", from: blendDark, next: blendLight)
+      let blendFirst = try ctx.unwrap(row.debugBeginSwipe(), "blend-chain: the first swipe began")
+      for step in 1...12 {
+        row.debugSwipe(blendFirst, amount: -0.05 * CGFloat(step))
+        await ctx.sleep(0.016)
+      }
+      row.debugSwipe(blendFirst, amount: -0.6, ended: true)
+      await ctx.sleep(0.016)
+      row.debugSwipe(blendFirst, amount: -0.75)
+      let blendSecond = try ctx.unwrap(row.debugBeginSwipe(), "blend-chain: the second swipe began")
+      try ctx.require(app.currentWorkspace === blendLight && app.presentationHold != nil, "blend-chain: the light one landed mid-chain, held")
+      var chain: [String] = []
+      for step in 1...12 {
+        row.debugSwipe(blendSecond, amount: -0.05 * CGFloat(step))
+        await ctx.sleep(0.016)
+        chain.append(frame.colorForTesting)
+      }
+      row.debugSwipe(blendSecond, amount: -0.6, ended: true)
+      await ctx.sleep(0.048)
+      row.debugSwipe(blendSecond, amount: -1, complete: true)
+      let chainStarted = ProcessInfo.processInfo.systemUptime
+      while (app.presentationHold != nil || frame.isBlending) && ProcessInfo.processInfo.systemUptime - chainStarted < 5 {
+        chain.append(frame.colorForTesting)
+        await ctx.sleep(0.008)
+      }
+      try ctx.require(app.currentWorkspace === blendThird, "blend-chain: landed on the green one's")
+      try await settled("blend-chain")
+      let back = chain.filter { $0 == darkFrame }.count
+      ctx.log("blend-chain: \(chain.count) frames read, \(back) with the dark one's color; ended \(frame.colorForTesting)")
+      ctx.expect(back == 0, "blend-chain: the frame never went back to the first workspace's color", "\(back) of \(chain.count)")
+      // A quick chain from a workspace with colors of its own (the dark one, given Personal colors) into the light one
+      // under Magic, ending there: at its landing the window's palette turns Magic from the held pages, the dark one's,
+      // and its layout must leave the held frame alone. Every frame from the landing until the hold lets go is the one
+      // the frame settles on.
+      blendDark.theme = CustomTheme.default.taking(CustomTheme.colorPresets[3])
+      try await blendReady("blend-own", from: blendDark, next: blendLight)
+      let ownFirst = try ctx.unwrap(row.debugBeginSwipe(), "blend-own: the first swipe began")
+      for step in 1...12 {
+        row.debugSwipe(ownFirst, amount: -0.05 * CGFloat(step))
+        await ctx.sleep(0.016)
+      }
+      row.debugSwipe(ownFirst, amount: -0.6, ended: true)
+      await ctx.sleep(0.016)
+      row.debugSwipe(ownFirst, amount: -0.75)
+      let ownSecond = try ctx.unwrap(row.debugBeginSwipe(), "blend-own: the second swipe began")
+      try ctx.require(app.currentWorkspace === blendLight && app.presentationHold != nil, "blend-own: the light one landed mid-chain, held")
+      // Taken back at once: the chain ends on the light one, held until it settles.
+      row.debugSwipe(ownSecond, amount: -0.02)
+      await ctx.sleep(0.016)
+      row.debugSwipe(ownSecond, amount: 0, ended: true)
+      var held: [String] = []
+      let ownStarted = ProcessInfo.processInfo.systemUptime
+      while (row.swipe.isActive || app.presentationHold != nil || frame.isBlending) && ProcessInfo.processInfo.systemUptime - ownStarted < 5 {
+        w.contentView?.layoutSubtreeIfNeeded()
+        held.append(frame.colorForTesting)
+        await ctx.sleep(0.008)
+      }
+      try ctx.require(app.currentWorkspace === blendLight, "blend-own: the chain ended on the light one")
+      try await settled("blend-own")
+      let landedOwn = frame.colorForTesting
+      let off = held.filter { $0 != landedOwn }
+      ctx.log("blend-own: \(held.count) frames read through the hold, \(off.count) off the landed frame \(landedOwn): \(Set(off).sorted().joined(separator: " "))")
+      ctx.expect(held.count >= 5 && off.isEmpty, "blend-own: through the hold, the frame is the light one's, never the palette's from the held pages",
+                 "\(off.count) of \(held.count) frames off \(landedOwn): \(Set(off).sorted().joined(separator: " "))")
+      blendDark.theme = nil
+      // A quick chain from the light one back to the dark one and on to the light one again: the dark one lands held,
+      // the window still light from before the chain, and past halfway the frame's glass takes the light one's look,
+      // the window's own, rather than keeping the dark one's until the chain settles.
+      try await blendReady("blend-back", from: blendLight, next: blendThird)
+      try ctx.require(row.swipe.view?.debugPreviewID(at: -1) == blendDark.id, "blend-back: the dark one before the light one")
+      let backFirst = try ctx.unwrap(row.debugBeginSwipe(), "blend-back: the first swipe began")
+      for step in 1...12 {
+        row.debugSwipe(backFirst, amount: 0.05 * CGFloat(step))
+        await ctx.sleep(0.016)
+      }
+      row.debugSwipe(backFirst, amount: 0.6, ended: true)
+      await ctx.sleep(0.016)
+      row.debugSwipe(backFirst, amount: 0.75)
+      let backSecond = try ctx.unwrap(row.debugBeginSwipe(), "blend-back: the second swipe began")
+      try ctx.require(app.currentWorkspace === blendDark && app.presentationHold != nil, "blend-back: the dark one landed mid-chain, held")
+      let heldWindowDark = ColorMath.isDark(w.effectiveAppearance)
+      var pastHalfway: [String] = []
+      for step in 1...16 {
+        row.debugSwipe(backSecond, amount: -0.05 * CGFloat(step))
+        await ctx.sleep(0.016)
+        if step >= 12 { pastHalfway.append(frame.glassLookForTesting) }
+      }
+      ctx.log("blend-back: window \(heldWindowDark ? "dark" : "light") under the hold; glass past halfway: \(pastHalfway.joined(separator: " "))")
+      ctx.expect(!heldWindowDark && pastHalfway.allSatisfy { $0 == "window" },
+                 "blend-back: past halfway back to the light one, the frame's glass is the window's light",
+                 "window \(heldWindowDark ? "dark" : "light"), glass \(pastHalfway.joined(separator: " "))")
+      row.debugSwipe(backSecond, amount: -0.85, ended: true)
+      await ctx.sleep(0.048)
+      row.debugSwipe(backSecond, amount: -1, complete: true)
+      try ctx.require(app.currentWorkspace === blendLight, "blend-back: landed on the light one")
+      try await settled("blend-back")
+      // A quick chain from the green one back through the light one to the dark one: as it lands on the dark one and
+      // once the hold lets go, the sidebar stays on the dark one's colors, never the light one's, which the window's
+      // own colors are for a moment after the held pages go. Read as the window server shows it.
+      app.actions.goToWorkspace(blendThird)
+      let flashReady = await ctx.poll(timeout: 5) {
+        guard let view = row.swipe.view else { return false }
+        return view.previewsSettledForTesting && view.debugPreviewID(at: -1) == blendLight.id && !frame.isBlending
+      }
+      try ctx.require(flashReady, "blend-flash: on the green one, the light one before it, the frame not blending")
+      await ctx.sleep(0.4)
+      let flashStream = E2EWindowStream.isAvailable ? try await E2EWindowStream.start(w, maxFrames: 600) : nil
+      if let flashStream {
+        ctx.onCleanup { _ = await flashStream.stop() }
+        try await ctx.waitUntil("blend-flash: the stream's first frame", timeout: 3) { flashStream.frameCount > 0 }
+      }
+      let flashFirst = try ctx.unwrap(row.debugBeginSwipe(), "blend-flash: the first swipe began")
+      for step in 1...12 {
+        row.debugSwipe(flashFirst, amount: 0.05 * CGFloat(step))
+        await ctx.sleep(0.016)
+      }
+      row.debugSwipe(flashFirst, amount: 0.6, ended: true)
+      await ctx.sleep(0.016)
+      row.debugSwipe(flashFirst, amount: 0.75)
+      let flashSecond = try ctx.unwrap(row.debugBeginSwipe(), "blend-flash: the second swipe began")
+      try ctx.require(app.currentWorkspace === blendLight && app.presentationHold != nil, "blend-flash: the light one landed mid-chain, held")
+      for step in 1...12 {
+        row.debugSwipe(flashSecond, amount: 0.05 * CGFloat(step))
+        await ctx.sleep(0.016)
+      }
+      row.debugSwipe(flashSecond, amount: 0.6, ended: true)
+      await ctx.sleep(0.048)
+      row.debugSwipe(flashSecond, amount: 1, complete: true)
+      try ctx.require(app.currentWorkspace === blendDark, "blend-flash: landed on the dark one")
+      var released: TimeInterval?
+      let flashLanded = ProcessInfo.processInfo.systemUptime
+      // What draws the sidebar, each time it changes, to name what a lighter frame comes from.
+      var drawn: [String] = []
+      while ProcessInfo.processInfo.systemUptime - flashLanded < 3 {
+        let state = "window \(ColorMath.isDark(w.effectiveAppearance) ? "dark" : "light"), palette " +
+          "\(app.palette.resolvedColorScheme == .dark ? "dark" : "light") \(paletteHex()), " +
+          "\(app.presentationHold != nil ? "held, " : "")frame \(frame.drawnForTesting)"
+        if drawn.last.map({ !$0.hasSuffix(state) }) ?? true {
+          drawn.append(String(format: "%+.0f ms ", (ProcessInfo.processInfo.systemUptime - flashLanded) * 1000) + state)
+        }
+        if released == nil, app.presentationHold == nil { released = ProcessInfo.processInfo.systemUptime }
+        if let released, ProcessInfo.processInfo.systemUptime - released > 0.3 { break }
+        await ctx.sleep(0.008)
+      }
+      ctx.log("blend-flash: from the landing: \(drawn.joined(separator: "; "))")
+      try await settled("blend-flash")
+      if let flashStream {
+        // The sidebar's background, under its rows (from a third to three fifths of the way down): how light it is, 0 to 1.
+        func sidebarLightness(_ image: CGImage) -> Double {
+          let (iw, ih) = (Double(image.width), Double(image.height))
+          guard let patch = image.cropping(to: CGRect(x: iw * 0.012, y: ih * 0.32, width: iw * 0.16, height: ih * 0.28).integral),
+                let context = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
+                                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+          context.interpolationQuality = .medium
+          context.draw(patch, in: CGRect(x: 0, y: 0, width: 8, height: 8))
+          guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+          var sum = 0.0
+          for i in 0..<64 { sum += 0.2126 * Double(data[i * 4]) + 0.7152 * Double(data[i * 4 + 1]) + 0.0722 * Double(data[i * 4 + 2]) }
+          return sum / 64 / 255
+        }
+        let frames = await flashStream.stop().filter { $0.contentScale == 1 }
+        let settledLightness = frames.last.map { sidebarLightness($0.image) } ?? 0
+        let after = frames.filter { $0.time >= flashLanded }
+        let flashes = after.filter { sidebarLightness($0.image) > settledLightness + 0.25 }
+        ctx.log("blend-flash: \(after.count) frames filmed from the landing, the hold let go after " +
+                "\(released.map { String(format: "%.0f ms", ($0 - flashLanded) * 1000) } ?? "never"); the sidebar settled at " +
+                String(format: "%.2f", settledLightness) + "; \(flashes.count) much lighter, " +
+                flashes.map { String(format: "%+.0f ms %.2f", ($0.time - flashLanded) * 1000, sidebarLightness($0.image)) }.joined(separator: ", "))
+        ctx.expect(after.count >= 10 && flashes.isEmpty, "blend-flash: landed on the dark one, the sidebar never shows the light one's colors",
+                   "\(flashes.count) of \(after.count) frames much lighter than it settles")
+      }
+    }
+
+    // A swipe between workspaces filmed as the window server shows it (the whole window: the frame around the card is
+    // the sidebar's background), to see the background blend from one workspace's colors to the next's. Each
+    // frame is kept with its time (`film-<case>/frames.ffconcat` for ffmpeg), and three stills: mid-swipe, the last
+    // frame before the hand-off and the first after it. Checks nothing.
+    s.test("sidebar: film of a swipe from one workspace's colors to another's (capture only)",
+           timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
+      guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording: the swipe can't be filmed") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row: WorkspaceRowController = app.workspaceRow
+      let (scheme, appearance) = (app.colorScheme, NSApp.appearance)
+      ctx.onCleanup {
+        NSApp.appearance = appearance
+        app.colorScheme = scheme
+      }
+      // Home: a green page and a night one. Projects (the next one): a red page and a cream one.
+      let h = try await ctx.workspace(d, "Film Home", tree: [("h0", []), ("h1", [])],
+                                      urls: [try ctx.fixture("/theme/green.html"), try ctx.fixture("/theme/night.html")])
+      let p = try await ctx.workspace(d, "Film Projects", tree: [("p0", []), ("p1", [])],
+                                      urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/cream.html")])
+      @MainActor func ws(_ t: E2ETree) throws -> Workspace { try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: t.ws)!), "workspace") }
+      @MainActor func page(_ t: E2ETree, _ i: Int) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: t.order[i]).flatMap(app.findTab), "page \(i)") }
+      let (home, projects) = (try ws(h), try ws(p))
+      for t in [p, h] {
+        await d.e2eSelectWorkspace(id: t.ws)
+        for i in [1, 0] {
+          let shown = try page(t, i)
+          app.actions.goToTab(shown)
+          try await ctx.waitUntil("\(shown.title ?? "page") told its colors", timeout: 10) {
+            shown.liveState.themeColor != nil && shown.liveState.pageTopColor != nil
+          }
+        }
+      }
+
+      @MainActor func film(_ name: String) async throws {
+        app.actions.goToWorkspace(home)
+        let built = await ctx.poll(timeout: 5) {
+          guard let view = row.swipe.view else { return false }
+          return view.previewsSettledForTesting && view.debugPreviewID(at: 1) == projects.id
+        }
+        try ctx.require(built, "\(name): back on Home, Projects' preview waiting")
+        let view = try ctx.unwrap(row.swipe.view, "the swipe view")
+        let content = try ctx.unwrap(w.contentView, "content view").bounds
+        await E2EInput.hover(to: NSPoint(x: content.maxX - 60, y: content.midY), in: w)
+        await ctx.sleep(0.6)
+        let leftDark = ColorMath.isDark(w.effectiveAppearance)
+        let stream = try await E2EWindowStream.start(w, maxFrames: 600)
+        ctx.onCleanup { _ = await stream.stop() }
+        try await ctx.waitUntil("\(name): the stream's first frame", timeout: 3) { stream.frameCount > 0 }
+        await ctx.sleep(0.25)
+        SwitchCost.reset()
+        let t0 = ProcessInfo.processInfo.systemUptime
+        let token = try ctx.unwrap(row.debugBeginSwipe(), "\(name): the swipe began")
+        var mid: TimeInterval = t0
+        // The fingers a little over halfway in a quarter of a second, then let go: the spring takes it the rest of the way.
+        for step in 1...16 {
+          row.debugSwipe(token, amount: -0.04 * CGFloat(step))
+          await ctx.sleep(0.016)
+          if step == 10 { mid = ProcessInfo.processInfo.systemUptime }
+        }
+        row.debugSwipe(token, amount: -0.66, ended: true)
+        var handoff = ProcessInfo.processInfo.systemUptime
+        let started = handoff
+        while row.swipe.isActive || view.isCovered, ProcessInfo.processInfo.systemUptime - started < 5 {
+          await ctx.sleep(0.004)
+          handoff = ProcessInfo.processInfo.systemUptime
+        }
+        try ctx.require(app.currentWorkspace === projects, "\(name): landed on Projects")
+        await ctx.sleep(0.8)
+        let costs = ["blend.frame", "blend.appearance", "blend.underlay", "preview.colors"].compactMap { part in
+          SwitchCost.stats[part].map { String(format: "%@ %d × %.3f ms avg, worst %.3f", part, $0.count, $0.count > 0 ? $0.ms / Double($0.count) : 0, $0.max) }
+        }
+        ctx.log("\(name): cost \(costs.isEmpty ? "none timed" : costs.joined(separator: "; "))")
+        let frames = await stream.stop().filter { $0.contentScale == 1 }
+        let landedDark = ColorMath.isDark(w.effectiveAppearance)
+        let dir = ctx.artifactDirectory.appendingPathComponent("film-\(name)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var concat = "ffconcat version 1.0\n"
+        var times = ""
+        for (i, f) in frames.enumerated() {
+          guard let jpeg = NSBitmapImageRep(cgImage: f.image).representation(using: .jpeg, properties: [.compressionFactor: 0.92]) else { continue }
+          let file = String(format: "frame-%04d.jpg", i)
+          try jpeg.write(to: dir.appendingPathComponent(file))
+          let next = i + 1 < frames.count ? frames[i + 1].time : f.time + 0.1
+          concat += "file '\(file)'\nduration \(String(format: "%.5f", max(0.001, next - f.time)))\n"
+          times += String(format: "%@ %+.1f ms from the swipe, %+.1f from the hand-off\n", file, (f.time - t0) * 1000, (f.time - handoff) * 1000)
+        }
+        if let lastIndex = frames.indices.last { concat += String(format: "file 'frame-%04d.jpg'\n", lastIndex) }
+        try concat.write(to: dir.appendingPathComponent("frames.ffconcat"), atomically: true, encoding: .utf8)
+        try times.write(to: dir.appendingPathComponent("times.txt"), atomically: true, encoding: .utf8)
+        let stills: [(String, E2EWindowStream.Frame?)] = [
+          ("1-mid-swipe", frames.first { $0.time >= mid }),
+          ("2-last-preview", frames.last { $0.time < handoff }),
+          ("3-first-real", frames.first { $0.time >= handoff } ?? frames.last { $0.time < handoff }),
+        ]
+        for (label, f) in stills {
+          guard let f, let png = NSBitmapImageRep(cgImage: f.image).representation(using: .png, properties: [:]) else { continue }
+          ctx.attach(png, name: String(format: "film-%@-%@-%+05.0fms.png", name, label, (f.time - handoff) * 1000), allowedWhenPrivate: true)
+        }
+        ctx.log("\(name): \(frames.count) frames, swipe to hand-off \(String(format: "%.0f", (handoff - t0) * 1000)) ms; " +
+                "left \(leftDark ? "dark" : "light"), landed \(landedDark ? "dark" : "light")")
+      }
+
+      // Magic on a dark Mac: Home's green page to Projects' red one.
+      NSApp.appearance = NSAppearance(named: .darkAqua)
+      try await ctx.waitUntil("the palette has the Mac's appearance (dark)", timeout: 3) { app.palette.systemIsDark }
+      app.colorScheme = .magic
+      try await film("magic")
+      // Magic on a light Mac, a dark page's workspace to a light page's: night's to cream's, where light or dark changes.
+      NSApp.appearance = NSAppearance(named: .aqua)
+      try await ctx.waitUntil("the palette has the Mac's appearance (light)", timeout: 3) { !app.palette.systemIsDark }
+      for (t, i) in [(p, 1), (h, 1)] {
+        await d.e2eSelectWorkspace(id: t.ws)
+        app.actions.goToTab(try page(t, i))
+        await ctx.sleep(0.6)
+      }
+      try await film("magic-dark-to-light")
+      for (t, i) in [(p, 0), (h, 0)] {
+        await d.e2eSelectWorkspace(id: t.ws)
+        app.actions.goToTab(try page(t, i))
+        await ctx.sleep(0.6)
+      }
+      // Projects with Personal colors of its own, Home on the app's theme: Light, then Dark.
+      projects.theme = CustomTheme.default.taking(CustomTheme.colorPresets[3])
+      for appTheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = appTheme
+        try await film("\(appTheme)-into-own-colors")
+      }
     }
   }
 }
