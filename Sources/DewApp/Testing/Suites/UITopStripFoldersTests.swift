@@ -618,10 +618,21 @@ extension UISuites {
       let down = await E2EDragGesture.begin(at: NSPoint(x: aPill.minX + 20, y: aPill.midY), in: w)
       await down.move(to: NSPoint(x: aPill.minX + 34, y: aPill.midY), duration: 0.1)
       try await ctx.waitUntil("a is lifted", timeout: 3) { E2EViewFrames.frame("strip.dropSlot", in: w) != nil }
-      let top = try ctx.unwrap(inFolder().first.flatMap { pill($0) }, "the drawer's first row")
-      // Along the strip to above the drawer, then down into it.
+      var top = try ctx.unwrap(inFolder().first.flatMap { pill($0) }, "the drawer's first row")
+      // Along the strip to above the drawer, then down into it. The drawer follows its pill along the strip, which the
+      // lifted pill's slot moves: aim at the row where it is once the pointer is above it.
       await down.move(to: NSPoint(x: top.minX + 40, y: aPill.midY), duration: 0.3)
+      for _ in 0..<3 {
+        top = try ctx.unwrap(inFolder().first.flatMap { pill($0) }, "the drawer's first row")
+        await down.move(to: NSPoint(x: top.minX + 40, y: aPill.midY), duration: 0.08)
+      }
       await down.move(to: NSPoint(x: top.minX + 40, y: top.maxY - 4), duration: 0.3)
+      // Leaving the strip closes the slot the pill had there and the drawer follows its pill again: aim at the row where
+      // it is now.
+      for _ in 0..<3 {
+        top = try ctx.unwrap(inFolder().first.flatMap { pill($0) }, "the drawer's first row")
+        await down.move(to: NSPoint(x: top.minX + 40, y: top.maxY - 4), duration: 0.08)
+      }
       try await ctx.waitUntil("the slot in the drawer", timeout: 3) { E2EViewFrames.frame("strip.drawerSlot", in: w) != nil }
       await down.release()
       try await ctx.waitUntil("a in the folder, first", timeout: 3) { inFolder().first == a.id }
