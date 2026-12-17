@@ -189,7 +189,7 @@ final class QuickMigrationTests: XCTestCase {
   }
 
   /// SigmaOS's quick workspaces brought in by the import: ordinary workspaces, but the unused "+" no site names.
-  func testImportedQuickWorkspacesAreOrdinaryButAnUnusedPlusIsSkipped() throws {
+  func testImportedQuickWorkspacesAreOrdinaryButAnUnusedPlusIsSkipped() async throws {
     func workspace(_ title: String, autoClosing: Bool, private isPrivate: Bool = false, url: String) -> SigmaOSWorkspace {
       SigmaOSWorkspace(id: UUID(), title: title, icon: "⚡️", iconURL: nil, isPrivate: isPrivate, separateCookies: false,
                        autoClosing: autoClosing, isArchived: false, archivedTimestamp: nil, showBadge: false,
@@ -209,7 +209,7 @@ final class QuickMigrationTests: XCTestCase {
                                                       notifications: nil, autoplay: nil, adBlocker: nil, popOutsEnabled: false,
                                                       zoomFactor: nil, userAgent: nil, openIn: named.id.uuidString)]
     let library = BrowserLibrary()
-    _ = try SigmaOSImportService(library: library, database: try AppDatabase.inMemory()).apply(snapshot)
+    _ = try await SigmaOSImportService(library: library, database: try AppDatabase.inMemory()).apply(snapshot)
     XCTAssertEqual(library.workspace(withID: used.id)?.closesWhenEmpty, false, "used: an ordinary workspace")
     XCTAssertNil(library.workspace(withID: unused.id), "the unused \"+\" isn't brought in")
     XCTAssertEqual(library.workspace(withID: named.id)?.closesWhenEmpty, false, "a site opens in it: kept")

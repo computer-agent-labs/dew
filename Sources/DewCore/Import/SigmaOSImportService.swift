@@ -83,10 +83,156 @@ public struct SigmaOSImportService {
       && !snapshot.pagePreferences.contains { $0.openIn == lw.id.uuidString }
   }
 
+  /// Chunk size for SQLite `IN (...)` prefetch queries (well below SQLite's bind parameter limit).
+  private nonisolated static let historyQueryChunkSize = 500
+
+  /// A visit's timestamp as GRDB stores it (`"yyyy-MM-dd HH:mm:ss.SSS"`), matching `BrowserImportApplier.visitKey`
+  /// without repeating the URL in every set entry.
+  private nonisolated static func visitStamp(_ date: Date) -> String {
+    visitStamp(stored: date.databaseValue)
+  }
+
+  private nonisolated static func visitStamp(stored value: DatabaseValue) -> String {
+    if let text = String.fromDatabaseValue(value) { return text }
+    if let date = Date.fromDatabaseValue(value), let text = String.fromDatabaseValue(date.databaseValue) { return text }
+    return "\(value)"
+  }
+
+  /// Writes SigmaOS history items and visits inside a single database transaction: prefetches existing items and their
+  /// visits/UUIDs in chunks instead of per-item queries, skips unchanged item updates (avoiding redundant FTS5
+  /// re-indexing), and precomputes visit UUIDs so `HistoryVisitRecord.willInsert` issues no per-visit lookups.
+  nonisolated static func writeHistory(_ history: [SigmaOSHistoryItem], in db: Database) throws -> (items: Int, visits: Int) {
+    guard !history.isEmpty else { return (0, 0) }
+    let now = Date()
+
+    /// Exact UTF-8 byte key matching SQLite's default binary `UNIQUE` / `IN (...)` comparison, where canonically
+    /// equivalent strings like `café` and `cafe\u{0301}` remain distinct rows.
+    struct DBURLKey: Hashable {
+      let string: String
+      init(_ string: String) { self.string = string }
+      static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.string.utf8.count == rhs.string.utf8.count && lhs.string.utf8.elementsEqual(rhs.string.utf8)
+      }
+      func hash(into hasher: inout Hasher) {
+        hasher.combine(string.utf8.count)
+        let hashed = string.utf8.withContiguousStorageIfAvailable {
+          hasher.combine(bytes: UnsafeRawBufferPointer($0))
+          return true
+        }
+        if hashed != true {
+          Array(string.utf8).withUnsafeBytes { hasher.combine(bytes: $0) }
+        }
+      }
+    }
+
+    let uniqueURLs = Array(Set(history.map { DBURLKey($0.url) }))
+
+    var existingItems: [DBURLKey: HistoryItemRecord] = [:]
+    existingItems.reserveCapacity(uniqueURLs.count)
+    for start in stride(from: 0, to: uniqueURLs.count, by: historyQueryChunkSize) {
+      let chunk = Array(uniqueURLs[start..<min(start + historyQueryChunkSize, uniqueURLs.count)])
+      let urls = chunk.map(\.string)
+      for item in try HistoryItemRecord.filter(urls.contains(Column("url"))).fetchAll(db) {
+        existingItems[DBURLKey(item.url)] = item
+      }
+    }
+
+    let existingIDs = existingItems.values.compactMap(\.id)
+    var knownVisits: [Int64: Set<String>] = [:]
+    var usedUUIDs: [Int64: Set<String>] = [:]
+    if !existingIDs.isEmpty {
+      knownVisits.reserveCapacity(existingIDs.count)
+      usedUUIDs.reserveCapacity(existingIDs.count)
+      for start in stride(from: 0, to: existingIDs.count, by: historyQueryChunkSize) {
+        let chunk = Array(existingIDs[start..<min(start + historyQueryChunkSize, existingIDs.count)])
+        let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+        let rows = try Row.fetchCursor(
+          db,
+          sql: "SELECT itemId, visitedAt, uuid FROM historyVisit WHERE itemId IN (\(placeholders))",
+          arguments: StatementArguments(chunk))
+        while let row = try rows.next() {
+          let itemID: Int64 = row["itemId"]
+          knownVisits[itemID, default: []].insert(visitStamp(stored: row["visitedAt"]))
+          if let uuid: String = row["uuid"], !uuid.isEmpty {
+            usedUUIDs[itemID, default: []].insert(uuid)
+          }
+        }
+      }
+    }
+
+    var items = 0, visits = 0
+    for h in history {
+      let key = DBURLKey(h.url)
+      let stored = existingItems[key]
+      var item = stored
+        ?? HistoryItemRecord(id: nil, url: h.url, title: nil, overriddenTitle: nil, faviconURL: nil, visitCountScore: 0, visitCount: 0, lastVisitAt: nil)
+      // The visits to bring: a time a corrupt store can't have is left out, and so is a visit already here (the same
+      // history brought before: the cloud session after the local store or the other way round, an import run again).
+      let known = stored?.id.flatMap { knownVisits[$0] } ?? []
+      let timed = h.visits.map { (visit: $0, time: $0.time ?? h.lastVisitTime ?? now) }
+        .filter { BrowserImportApplier.isPlausibleVisitDate($0.time, now: now) }
+      let fresh = timed.filter { !known.contains(visitStamp($0.time)) }
+      // The counts come with the visits: an item seen before adds only the new visits' share of them, and nothing when
+      // it brings no visits (the store's visits unreadable): its counts can't be told apart from the ones already here.
+      let share = stored == nil ? 1 : (h.visits.isEmpty ? 0 : Double(fresh.count) / Double(h.visits.count))
+      item.overriddenTitle = item.overriddenTitle ?? h.overriddenTitle
+      item.faviconURL = item.faviconURL ?? h.faviconURL
+      item.title = item.title ?? h.visits.last(where: { $0.title?.isEmpty == false })?.title
+      item.visitCountScore += h.visitCountScore * share
+      item.visitCount += Int((Double(h.visitCount) * share).rounded())
+      let lastVisit = h.lastVisitTime.flatMap { BrowserImportApplier.isPlausibleVisitDate($0, now: now) ? $0 : nil }
+      if let lastVisit {
+        if let existingLast = item.lastVisitAt {
+          if lastVisit > existingLast, visitStamp(lastVisit) != visitStamp(existingLast) {
+            item.lastVisitAt = lastVisit
+          }
+        } else {
+          item.lastVisitAt = lastVisit
+        }
+      }
+      if stored == nil {
+        try item.insert(db)
+      } else if item != stored {
+        try item.update(db)
+      }
+      let itemID = item.id!
+      items += 1
+      if !fresh.isEmpty {
+        var itemUUIDs = usedUUIDs.removeValue(forKey: itemID) ?? []
+        for v in fresh {
+          var occurrence = 0
+          var uuid: String
+          repeat {
+            uuid = HistoryVisitRecord.syncID(url: h.url, visitedAt: v.time, occurrence: occurrence)
+            occurrence += 1
+          } while !itemUUIDs.insert(uuid).inserted
+          var visit = HistoryVisitRecord(id: nil, itemId: itemID, visitedAt: v.time, title: v.visit.title, score: v.visit.score,
+                                         workspaceId: nil, tabId: nil, uuid: uuid)
+          try visit.insert(db)
+          visits += 1
+        }
+        usedUUIDs[itemID] = itemUUIDs
+        for v in fresh { knownVisits[itemID, default: []].insert(visitStamp(v.time)) }
+      }
+      existingItems[key] = item
+    }
+    return (items, visits)
+  }
+
   /// Applies the snapshot. `parts`: what to bring (all of it by default).
   @discardableResult
-  public func apply(_ snapshot: SigmaOSSnapshot, parts: Parts = .all) throws -> Summary {
+  public func apply(_ snapshot: SigmaOSSnapshot, parts: Parts = .all) async throws -> Summary {
     var summary = Summary()
+
+    // Heavy SQLite history writes run off the main actor first (matching `BrowserImportApplier.apply`), keeping the UI
+    // responsive and avoiding partial library state across the suspension point.
+    let history = snapshot.history
+    let tags = snapshot.tags
+    if parts.contains(.history), !history.isEmpty {
+      let counts = try await database.writer.write { db in try Self.writeHistory(history, in: db) }
+      summary.historyItems = counts.items
+      summary.visits = counts.visits
+    }
 
     let existingTabIDs = Set(library.allTabs.map(\.id) + library.archivedWorkspaces.flatMap(\.tabs).map(\.id) + library.allFavorites.map(\.id))
     // Where SigmaOS's Shared with me went: Junk drawer, or the id an incognito one got (for the window it was left on).
@@ -152,76 +298,35 @@ public struct SigmaOSImportService {
       library.currentWorkspace = current
     }
 
-    for lp in parts.contains(.workspaces) ? snapshot.pagePreferences : [] {
-      guard let host = lp.host else {
-        // The default row (Settings › Pages & Links, Websites › Default), unless it was already changed here.
-        let current = library.defaultPagePreference
-        guard SitePreferenceRules.matchesDefault(current, defaultPreference: current) else { continue }
-        Self.applyDefault(lp, to: current)
-        continue
-      }
-      if library.pagePreferences.contains(where: { PagePreference.normalizedHost($0.host) == PagePreference.normalizedHost(host) }) { continue }
-      let p = PagePreference(id: lp.id ?? UUID(), host: host)
-      p.camera = lp.camera.flatMap(PagePreference.Permission.init(rawValue:))
-      p.microphone = lp.microphone.flatMap(PagePreference.Permission.init(rawValue:))
-      p.location = lp.location.flatMap(PagePreference.Permission.init(rawValue:))
-      p.notifications = lp.notifications.flatMap(PagePreference.Permission.init(rawValue:))
-      p.autoPlay = lp.autoplay.flatMap(PagePreference.Permission.init(rawValue:))
-      p.adBlockSetting = lp.adBlocker.map { $0 == 1 ? .on : .off }
-      p.zoomFactor = lp.zoomFactor
-      p.userAgent = lp.userAgent
-      p.openInWorkspace = PagePreference.OpenInWorkspace(stringValue: lp.openIn)
-      library.addPagePreference(p)
-      summary.pagePreferences += 1
-    }
-    // SigmaOS's "Add to workspace" rows become "always open in" rules, and its "Preview links" switch the preview mode.
     if parts.contains(.workspaces) {
+      var knownHosts = Set(library.pagePreferences.compactMap { PagePreference.normalizedHost($0.host) })
+      for lp in snapshot.pagePreferences {
+        guard let host = lp.host else {
+          // The default row (Settings › Pages & Links, Websites › Default), unless it was already changed here.
+          let current = library.defaultPagePreference
+          guard SitePreferenceRules.matchesDefault(current, defaultPreference: current) else { continue }
+          Self.applyDefault(lp, to: current)
+          continue
+        }
+        guard let normalizedHost = PagePreference.normalizedHost(host), knownHosts.insert(normalizedHost).inserted else { continue }
+        let p = PagePreference(id: lp.id ?? UUID(), host: host)
+        p.camera = lp.camera.flatMap(PagePreference.Permission.init(rawValue:))
+        p.microphone = lp.microphone.flatMap(PagePreference.Permission.init(rawValue:))
+        p.location = lp.location.flatMap(PagePreference.Permission.init(rawValue:))
+        p.notifications = lp.notifications.flatMap(PagePreference.Permission.init(rawValue:))
+        p.autoPlay = lp.autoplay.flatMap(PagePreference.Permission.init(rawValue:))
+        p.adBlockSetting = lp.adBlocker.map { $0 == 1 ? .on : .off }
+        p.zoomFactor = lp.zoomFactor
+        p.userAgent = lp.userAgent
+        p.openInWorkspace = PagePreference.OpenInWorkspace(stringValue: lp.openIn)
+        library.addPagePreference(p)
+        summary.pagePreferences += 1
+      }
+      // SigmaOS's "Add to workspace" rows become "always open in" rules, and its "Preview links" switch the preview mode.
       library.adoptLegacyLinkRules()
       if library.defaultPagePreference.popOutSetting == .off, library.linkPreviewMode == .always { library.linkPreviewMode = .never }
     }
 
-    let history = snapshot.history
-    let tags = snapshot.tags
-    let counts = try database.writer.write { db -> (Int, Int) in
-      var items = 0, visits = 0
-      let now = Date()
-      for h in parts.contains(.history) ? history : [] {
-        let stored = try HistoryItemRecord.filter(Column("url") == h.url).fetchOne(db)
-        var item = stored
-          ?? HistoryItemRecord(id: nil, url: h.url, title: nil, overriddenTitle: nil, faviconURL: nil, visitCountScore: 0, visitCount: 0, lastVisitAt: nil)
-        // The visits to bring: a time a corrupt store can't have is left out, and so is a visit already here (the same
-        // history brought before: the cloud session after the local store or the other way round, an import run again).
-        var known = Set<String>()
-        if let id = stored?.id {
-          let rows = try Row.fetchCursor(db, sql: "SELECT visitedAt FROM historyVisit WHERE itemId = ?", arguments: [id])
-          while let row = try rows.next() { known.insert(BrowserImportApplier.visitKey(h.url, stored: row["visitedAt"])) }
-        }
-        let timed = h.visits.map { (visit: $0, time: $0.time ?? h.lastVisitTime ?? now) }
-          .filter { BrowserImportApplier.isPlausibleVisitDate($0.time, now: now) }
-        let fresh = timed.filter { !known.contains(BrowserImportApplier.visitKey(h.url, $0.time)) }
-        // The counts come with the visits: an item seen before adds only the new visits' share of them, and nothing when
-        // it brings no visits (the store's visits unreadable): its counts can't be told apart from the ones already here.
-        let share = stored == nil ? 1 : (h.visits.isEmpty ? 0 : Double(fresh.count) / Double(h.visits.count))
-        item.overriddenTitle = item.overriddenTitle ?? h.overriddenTitle
-        item.faviconURL = item.faviconURL ?? h.faviconURL
-        item.title = item.title ?? h.visits.last(where: { $0.title?.isEmpty == false })?.title
-        item.visitCountScore += h.visitCountScore * share
-        item.visitCount += Int((Double(h.visitCount) * share).rounded())
-        let lastVisit = h.lastVisitTime.flatMap { BrowserImportApplier.isPlausibleVisitDate($0, now: now) ? $0 : nil }
-        if let lastVisit { item.lastVisitAt = max(item.lastVisitAt ?? .distantPast, lastVisit) }
-        try item.save(db)
-        items += 1
-        for v in fresh {
-          var visit = HistoryVisitRecord(id: nil, itemId: item.id!, visitedAt: v.time, title: v.visit.title, score: v.visit.score,
-                                         workspaceId: nil, tabId: nil)
-          try visit.insert(db)
-          visits += 1
-        }
-      }
-      return (items, visits)
-    }
-    summary.historyItems = counts.0
-    summary.visits = counts.1
     // Its tags go on Shelves, as this Mac's own did (`TagShelves`), in the old order (the reader's).
     if parts.contains(.tags) { summary.shelves = library.shelveTags(Self.tagShelfSource(tags: tags, history: history)).shelves }
     return summary

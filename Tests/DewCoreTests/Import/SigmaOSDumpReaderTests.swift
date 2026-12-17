@@ -91,12 +91,12 @@ final class SigmaOSDumpReaderTests: XCTestCase {
     XCTAssertEqual(cloud.cookieCount, 3)
   }
 
-  func testTheImportMergesItLikeTheLocalDataOnce() throws {
+  func testTheImportMergesItLikeTheLocalDataOnce() async throws {
     let db = try AppDatabase.inMemory()
     let library = BrowserLibrary()
     let service = SigmaOSImportService(library: library, database: db)
     let cloud = try SigmaOSDumpReader.read(data(dump()))
-    let summary = try service.apply(cloud.snapshot)
+    let summary = try await service.apply(cloud.snapshot)
     XCTAssertEqual(summary.workspaces, 2, "Work and Secret; Shared with me is empty")
     XCTAssertEqual(summary.archivedWorkspaces, 1)
     XCTAssertEqual(summary.tabs, 4)

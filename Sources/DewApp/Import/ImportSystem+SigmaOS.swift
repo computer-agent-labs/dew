@@ -111,7 +111,7 @@ extension ImportSystem {
         flow.handle(.reading(first))
         await Task.yield()
         do {
-          let s = try SigmaOSImportService(library: library, database: database).apply(snapshot, parts: parts)
+          let s = try await SigmaOSImportService(library: library, database: database).apply(snapshot, parts: parts)
           if parts.contains(.workspaces) { places = s.extensions.madeNow }
           if parts.contains(.workspaces) {
             summary.workspaces = s.workspaces + s.archivedWorkspaces
@@ -272,7 +272,7 @@ extension ImportSystem {
         for type in merged { summary.failures[type] = .cancelled }
       } else if !merged.isEmpty {
         do {
-          let s = try SigmaOSImportService(library: library, database: database).apply(cloud.snapshot, parts: parts)
+          let s = try await SigmaOSImportService(library: library, database: database).apply(cloud.snapshot, parts: parts)
           // No extensions come with the account's session: places for the ones here, on the workspaces made now.
           if parts.contains(.workspaces) { commands.extensions?.takeSigmaOSPlaces(s.extensions.madeNow) }
           if parts.contains(.workspaces) {
