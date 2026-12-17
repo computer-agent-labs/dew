@@ -751,7 +751,14 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let origin = try ctx.unwrap(f.comebackOrigin, "comeback origin")
         let down = origin.appending(path: "nav/b.html")
         await f.setComeback(up: false)
-        ctx.onCleanup { await f.setComeback(up: false) }
+        // Dew's usual card: the fixture is on 127.0.0.1, where the refused local page's card would load the page by itself
+        // the moment its server answers (`UILocalProjectTests`), before the Try Again click below.
+        let localProjects = app.preferences.localProjects
+        app.preferences.localProjects = false
+        ctx.onCleanup {
+          await f.setComeback(up: false)
+          app.preferences.localProjects = localProjects
+        }
         @MainActor func tryAgain(_ tab: BrowserTab, _ name: String) async throws {
           try await ctx.waitUntil("the WebKit page's error card (\(name))", timeout: 20) { tab.liveState.loadState.error != nil }
           ctx.expectEqual(app.runtime.browser(for: tab)?.pageEngine, .webkit, "still the WebKit page (\(name))")
