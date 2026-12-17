@@ -11,10 +11,13 @@
 <h1>A page with ads</h1>
 <p>Loads two ad networks' scripts, as pages with ads do. An ad blocker's filter lists block both (the script errors);
 with no blocker they load. `window.__ads` says which, once both have answered.</p>
+<!-- uBlock Origin Lite doesn't block adsbygoogle.js or gpt.js: it hands the page harmless stand-ins of its own, which
+load as if nothing were blocked. So the page asks for each network's loader under its other name, which it has no
+stand-in for and its lists block outright (the whole ad host is on them): adsbygoogle_direct.js and gpt_mobile.js. -->
 <script>
 (function () {
-  var ads = { adsense: 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js',
-              gpt: 'https://securepubads.g.doubleclick.net/tag/js/gpt.js' };
+  var ads = { adsense: 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle_direct.js',
+              gpt: 'https://securepubads.g.doubleclick.net/tag/js/gpt_mobile.js' };
   var result = {}, left = Object.keys(ads).length;
   window.__ads = null;
   Object.keys(ads).forEach(function (name) {
