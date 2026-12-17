@@ -13,21 +13,17 @@ final class ApplePasswordsClientTests: XCTestCase {
       "github.com": [["USR": "octo", "PWD": "hunter2", "sites": ["github.com"]], ["USR": "work", "PWD": "s3cret", "sites": "github.com"]],
     ])
     let client = ApplePasswordsClient(transport: helper)
-    let capabilities = try await client.capabilities()
-    XCTAssertTrue(capabilities.canFillOneTimeCodes)
-    XCTAssertEqual(capabilities.macOSVersion?.majorVersion, 27)
-
     try await client.requestCode()
     let session = try await client.verify(code: "482913")
     XCTAssertEqual(session.key, helper.sessionKey, "both sides made the same key")
 
-    let logins = try await client.logins(host: "github.com")
+    let logins = try await client.siteLogins(host: "github.com").logins
     XCTAssertEqual(logins.map(\.username), ["octo", "work"], "Entry_0, Entry_1… in number order")
     XCTAssertEqual(logins.map(\.sites), [["github.com"], ["github.com"]], "a single site as a string too")
     XCTAssertNil(logins.first?.password, "the list carries no passwords")
     let login = try await client.password(host: "github.com", username: "work")
     XCTAssertEqual(login?.password, "s3cret")
-    let none = try await client.logins(host: "example.com")
+    let none = try await client.siteLogins(host: "example.com").logins
     XCTAssertEqual(none, [], "status 3: nothing saved for the site")
   }
 
@@ -58,15 +54,15 @@ final class ApplePasswordsClientTests: XCTestCase {
     try await paired.requestCode()
     try await paired.verify(code: "000001")
     helper.replyTID = "someone else"
-    await assertThrows(.unreadable("another session's reply")) { _ = try await paired.logins(host: "a.com") }
+    await assertThrows(.unreadable("another session's reply")) { _ = try await paired.siteLogins(host: "a.com") }
     helper.replyTID = nil
     helper.replyKey = Data(repeating: 9, count: 32)
-    await assertThrows(.unreadable("doesn't decrypt")) { _ = try await paired.logins(host: "a.com") }
+    await assertThrows(.unreadable("doesn't decrypt")) { _ = try await paired.siteLogins(host: "a.com") }
     helper.replyKey = nil
     helper.status = 9
-    await assertThrows(.notPaired) { _ = try await paired.logins(host: "a.com") }
+    await assertThrows(.notPaired) { _ = try await paired.siteLogins(host: "a.com") }
     helper.status = 1
-    await assertThrows(.status(1)) { _ = try await paired.logins(host: "a.com") }
+    await assertThrows(.status(1)) { _ = try await paired.siteLogins(host: "a.com") }
   }
 
   /// The store over the client: a site's logins as they come, a password readied for one fill only, "not answering"
@@ -117,9 +113,9 @@ final class ApplePasswordsClientTests: XCTestCase {
     XCTAssertFalse(store.canSave, "no ask for a save that would fail")
   }
 
-  /// Apple Passwords as part of Dew Keychain: one list, a fill from the Passwords app leaves a copy, a save goes to both
-  /// and says when the Passwords app didn't keep it, a login deleted there is kept and marked, and Dew Agent uses Dew's
-  /// own copies alone, never through the helper.
+  /// Apple Passwords as part of Dew Keychain: one list, a fill from the Passwords app leaves a copy, Dew's own prompt
+  /// saves to Dew Keychain alone, a sign-in's login goes through Apple's panel, a login deleted there is kept and marked,
+  /// and Dew Agent uses Dew's own copies alone, never through the helper.
   func testAppleAndDewKeychainAsOneStore() async throws {
     let helper = FakeAppleHelper(code: "123456", logins: ["github.com": [["USR": "octo", "PWD": "hunter2"], ["USR": "amy", "PWD": "amy-1"]]])
     let apple = ApplePasswordsStore(transport: helper)
@@ -128,7 +124,7 @@ final class ApplePasswordsClientTests: XCTestCase {
     let connected = LockedBox(false)
     let kept = LockedBox<Set<String>?>(nil)
     let links = ApplePasswordsLinks()
-    links.onChange = { copied, _ in kept.value = copied }
+    links.onChange = { kept.value = $0.copied }
     let store = MergedPasswordStore(keychain: keychain, apple: apple, links: links, usesApple: { connected.value })
     store.sleep = { _ in }
     let octo = SavedCredential(host: "github.com", username: "octo"), amy = SavedCredential(host: "github.com", username: "amy")
@@ -137,9 +133,14 @@ final class ApplePasswordsClientTests: XCTestCase {
     // Not connected: Dew Keychain alone, and a save is Dew Keychain's.
     XCTAssertFalse(store.answersBySite)
     XCTAssertEqual(try store.credentials().map(\.username), ["mona", "octo"])
-    let offline = try await store.saveBySite(host: "example.com", username: "x", password: "y")
-    XCTAssertEqual(offline, .saved)
+    try store.saveFromDew(host: "example.com", username: "x", password: "y", label: "", overPlainHTTP: false)
+    XCTAssertFalse(links.isKeptInDewOnly(SavedCredential(host: "example.com", username: "x").id), "no Passwords app to keep it from")
     XCTAssertEqual(try keychain.password(host: "example.com", username: "x"), "y")
+    XCTAssertFalse(store.savesThroughPanel, "Dew's own prompt asks")
+    do {
+      _ = try await store.saveThroughPanel(host: "example.com", username: "x", password: "z")
+      XCTFail("no panel to send it to")
+    } catch {}
 
     connected.value = true
     try await apple.client.requestCode()
@@ -181,15 +182,45 @@ final class ApplePasswordsClientTests: XCTestCase {
     _ = await store.loadLogins(forHost: "github.com")
     XCTAssertFalse(store.sourceAsksToFill(octo))
 
-    // A save goes to both; a site the Passwords app keeps nothing for says so, and Dew Keychain keeps it all the same.
-    let both = try await store.saveBySite(host: "github.com", username: "lin", password: "lin-1")
-    XCTAssertEqual(both, .saved)
+    // Dew's own prompt (shown only when the helper can't take a sign-in's login) saves to Dew Keychain alone: sent to the
+    // Passwords app as well, its panel would ask a second time.
+    let beforeDew = helper.saves.count
+    try store.saveFromDew(host: "github.com", username: "lin", password: "lin-1", label: "", overPlainHTTP: false)
     XCTAssertEqual(try keychain.password(host: "github.com", username: "lin"), "lin-1")
-    XCTAssertEqual(helper.logins["github.com"]?.count, 3)
-    helper.keepsNothingFor = ["127.0.0.1"]
-    let refused = try await store.saveBySite(host: "127.0.0.1", username: "lin", password: "lin-1")
-    XCTAssertEqual(refused, .savedInDewKeychainOnly)
-    XCTAssertEqual(try keychain.password(host: "127.0.0.1", username: "lin"), "lin-1")
+    XCTAssertTrue(links.isKeptInDewOnly(SavedCredential(host: "github.com", username: "lin").id))
+    XCTAssertEqual(helper.saves.count, beforeDew, "nothing sent to the Passwords app")
+
+    // A sign-in's login through Apple's panel alone: its Save (or Update) keeps Dew's copy too; its Not Now keeps
+    // nothing anywhere, on a new login or a new password; a site set to Never there gets nothing sent.
+    XCTAssertTrue(store.savesThroughPanel)
+    let pat = SavedCredential(host: "github.com", username: "pat")
+    let sent = helper.saves.count
+    var panel = try await store.saveThroughPanel(host: "github.com", username: "pat", password: "pat-1")
+    XCTAssertEqual(panel, .saved)
+    XCTAssertEqual(try keychain.password(host: "github.com", username: "pat"), "pat-1")
+    XCTAssertTrue(links.copied.contains(pat.id), "a copy of the Passwords app's")
+    panel = try await store.saveThroughPanel(host: "github.com", username: "pat", password: "pat-2")
+    XCTAssertEqual(panel, .saved, "Update: its date moved")
+    XCTAssertEqual(try keychain.password(host: "github.com", username: "pat"), "pat-2")
+    helper.keepsNothingFor = ["github.com"]
+    panel = try await store.saveThroughPanel(host: "github.com", username: "pat", password: "pat-3")
+    XCTAssertEqual(panel, .notSaved, "Not Now on a new password")
+    XCTAssertEqual(try keychain.password(host: "github.com", username: "pat"), "pat-2")
+    panel = try await store.saveThroughPanel(host: "github.com", username: "sam", password: "sam-1")
+    XCTAssertEqual(panel, .notSaved, "Not Now on a new login")
+    XCTAssertNil(try keychain.password(host: "github.com", username: "sam"))
+    // A helper that gives no dates: an update can't be told from a Not Now, so Dew keeps nothing new.
+    helper.keepsNothingFor = []
+    helper.givesDates = false
+    panel = try await store.saveThroughPanel(host: "github.com", username: "pat", password: "pat-4")
+    XCTAssertEqual(panel, .notSaved)
+    XCTAssertEqual(try keychain.password(host: "github.com", username: "pat"), "pat-2")
+    helper.givesDates = true
+    helper.neverFor = ["example.org"]
+    panel = try await store.saveThroughPanel(host: "example.org", username: "sam", password: "sam-1")
+    XCTAssertEqual(panel, .neverForSite)
+    XCTAssertEqual(helper.saves.count, sent + 5, "nothing sent for Never")
+    XCTAssertFalse(try store.credentials().contains { $0.host == "example.org" }, "Never isn't a login")
 
     // Deleted in the Passwords app: Dew's copy stays, marked, and Dew Agent stops using it; back again, unmarked.
     helper.deleteLogin(host: "github.com", username: "octo")
@@ -209,6 +240,59 @@ final class ApplePasswordsClientTests: XCTestCase {
     try store.delete(host: "github.com", username: "amy")
     XCTAssertFalse(links.copied.contains(amy.id))
     XCTAssertFalse(store.isDeletedInPasswords(amy))
+  }
+
+  /// A password Dew's own prompt (or an edit in Settings) kept in Dew Keychain alone (the helper couldn't take it) isn't
+  /// replaced by the Passwords app's older one on the next fill of that login, after a restart too: that fill puts in the
+  /// password the person saved, from Dew Keychain, and Dew's copy keeps it. Once the Passwords app's copy changes (a
+  /// newer password there), the login fills from it again.
+  func testADewOnlySaveIsntReplacedByTheNextFill() async throws {
+    let helper = FakeAppleHelper(code: "123456", logins: ["github.com": [["USR": "octo", "PWD": "old-in-apple",
+                                                                            "ModDate": "2026-12-17 09:00:00"]]])
+    let apple = ApplePasswordsStore(transport: helper)
+    let keychain = InMemoryPasswordStore([(SavedCredential(host: "github.com", username: "octo"), "old-in-apple")])
+    let kept = LockedBox(ApplePasswordsLinks.Kept())
+    let links = ApplePasswordsLinks()
+    links.onChange = { kept.value = $0 }
+    var store = MergedPasswordStore(keychain: keychain, apple: apple, links: links, usesApple: { true })
+    // Connected in Settings, but not paired this launch: Dew's own prompt, its Save.
+    try store.saveFromDew(host: "github.com", username: "octo", password: "changed-on-site", label: "", overPlainHTTP: false)
+    XCTAssertEqual(try keychain.password(host: "github.com", username: "octo"), "changed-on-site")
+
+    // Dew starts again, then pairs again, and the next fill of that login.
+    let restarted = ApplePasswordsLinks(kept.value)
+    restarted.onChange = { kept.value = $0 }
+    store = MergedPasswordStore(keychain: keychain, apple: apple, links: restarted, usesApple: { true })
+    try await apple.client.requestCode()
+    await apple.connected(try await apple.client.verify(code: "123456"))
+    _ = await store.loadLogins(forHost: "github.com")
+    let octo = SavedCredential(host: "github.com", username: "octo")
+    XCTAssertFalse(store.sourceAsksToFill(octo), "a fill from Dew Keychain: Dew asks for itself")
+    let asked = helper.requests
+    await store.loadPassword(host: "github.com", username: "octo")
+    XCTAssertEqual(try store.password(host: "github.com", username: "octo"), "changed-on-site", "fills the password saved")
+    XCTAssertEqual(try keychain.password(host: "github.com", username: "octo"), "changed-on-site", "Dew's copy kept")
+    XCTAssertEqual(helper.requests, asked, "no password asked of the helper")
+
+    // A newer password in the Passwords app (its date moved): the login fills from it again, and Dew's copy follows.
+    try await apple.client.save(host: "github.com", username: "octo", password: "newer-in-apple")
+    apple.freshFor = 0
+    _ = await store.loadLogins(forHost: "github.com")
+    XCTAssertTrue(store.fillsFromApple(octo))
+    await store.loadPassword(host: "github.com", username: "octo")
+    XCTAssertEqual(try store.password(host: "github.com", username: "octo"), "newer-in-apple")
+    XCTAssertEqual(try keychain.password(host: "github.com", username: "octo"), "newer-in-apple")
+    XCTAssertEqual(kept.value.keptInDewOnly, [:], "kept for the next launch as it is now")
+
+    // An import of older passwords isn't a save in Dew: the login still fills from the Passwords app.
+    _ = store.importLogins([PasswordCSV.Row(host: "github.com", username: "octo", password: "older-in-file")], keepingSaved: false)
+    XCTAssertTrue(store.fillsFromApple(octo))
+    // An edit in Settings is: the Passwords app didn't take it either, so the next fill keeps it.
+    try store.replace(octo, host: "github.com", username: "octo", password: "edited-in-settings", label: "")
+    _ = await store.loadLogins(forHost: "github.com")
+    XCTAssertFalse(store.fillsFromApple(octo))
+    await store.loadPassword(host: "github.com", username: "octo")
+    XCTAssertEqual(try store.password(host: "github.com", username: "octo"), "edited-in-settings")
   }
 
   /// Apple's helper keeps a pairing only while it runs: once another run answers (the helper quit and started again),
@@ -376,8 +460,13 @@ final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendable {
   var status: Int?
   /// Its `RequiresUserAuthenticationToFill`: Touch ID ready and Touch ID autofill on.
   var asksToFill = true
-  /// Sites whose saves it answers OK and keeps nothing for (as Apple's helper does for http://127.0.0.1).
+  /// Sites whose saves it answers OK and keeps nothing for (its panel's Not Now, or a site such as http://127.0.0.1).
   var keepsNothingFor: Set<String> = []
+  /// Sites the person chose Never for: its "Passwords not saved" entry.
+  var neverFor: Set<String> = []
+  /// A save writes the login's `ModDate`; off, its entries carry no date.
+  var givesDates = true
+  private var clock = 0
   private(set) var sessionKey: Data?
   /// How many codes macOS would have shown.
   private(set) var offers = 0
@@ -446,7 +535,10 @@ final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendable {
         let fields = request.compactMapValues { $0 as? String }
         saves.append(fields)
         if keepsNothingFor.contains(fields["NURL"]!) { return try sealedReply(cmd: cmd, reply) }
-        let host = fields["NURL"]!, entry: [String: Any] = ["USR": fields["NUSR"]!, "sites": [host], "PWD": fields["NPWD"]!]
+        let host = fields["NURL"]!
+        var entry: [String: Any] = ["USR": fields["NUSR"]!, "sites": [host], "PWD": fields["NPWD"]!]
+        clock += 1
+        if givesDates { entry["ModDate"] = "2026-12-17 10:00:\(clock)" }
         var site = logins[host] ?? []
         if let old = site.firstIndex(where: { $0["USR"] as? String == fields["NUSR"] }) {
           site[old] = entry
@@ -462,8 +554,13 @@ final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendable {
       for (i, entry) in site.enumerated() {
         var e = entry
         if cmd == 4 { e["PWD"] = nil }
+        if !givesDates { e["ModDate"] = nil }
         if cmd == 5, e["USR"] as? String != request["USR"] as? String { continue }
         reply["Entry_\(i)"] = e
+      }
+      if cmd == 4, neverFor.contains(request["URL"] as! String) {
+        reply["STATUS"] = 0
+        reply["Entry_\(site.count)"] = ["USR": "Passwords\u{a0}not\u{a0}saved", "sites": [request["URL"] as! String]]
       }
       return try sealedReply(cmd: cmd, reply)
     }

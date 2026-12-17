@@ -10,8 +10,8 @@ import DewCore
 enum ApplePasswordsConnectCard {
   static let title = "Connect Apple Passwords"
   static let text = "Enter the code your Mac shows."
-  static let wrongCode = "That code didn't match. Enter the new code your Mac shows."
-  static let notAnswering = "Apple Passwords isn't answering."
+  static let wrongCode = "Wrong code. Enter the new code."
+  static let notAnswering = "Apple Passwords didn't respond."
   static let connectID = "applePasswords.connect"
 
   static func card(app: AppState, system: PasswordsSystem) -> NSView {
@@ -34,12 +34,14 @@ enum ApplePasswordsConnectCard {
     return made
   }
 
-  /// The code field, its spinner, and the line under it (kept the same height with or without words, so nothing moves).
+  /// The code field, its spinner, and the line under it (the same height with or without words, so nothing moves).
   final class CodeEntry: NSView, NSTextFieldDelegate, WidthMeasured {
     private let connect: ApplePasswordsConnect
     let code = SignInField(placeholder: "6-digit code", size: 15, weight: .medium, design: .monospaced, contentType: .oneTimeCode)
     private let spinner = NSProgressIndicator()
     private let line = Label(labelWithString: "")
+    /// Measures the lines `line` can show, set up as it is.
+    private let measure = Label(labelWithString: "")
     var onStep: ((ApplePasswordsConnect.Step) -> Void)?
     private var observing = true
 
@@ -55,10 +57,12 @@ enum ApplePasswordsConnectCard {
       spinner.isIndeterminate = true
       spinner.isDisplayedWhenStopped = false
       addSubview(spinner)
-      DewType.track(line, 13)
+      for label in [line, measure] {
+        DewType.track(label, 13)
+        label.lineBreakMode = .byWordWrapping
+        label.maximumNumberOfLines = 2
+      }
       line.textColor = .alert
-      line.lineBreakMode = .byWordWrapping
-      line.maximumNumberOfLines = 2
       line.setAccessibilityIdentifier("applePasswords.error")
       ViewAnchors.tag(line, "applePasswords.error")
       addSubview(line)
@@ -121,13 +125,13 @@ enum ApplePasswordsConnectCard {
       }
     }
 
+    /// Room for the tallest line it can show at `width` (one that wraps takes two), whatever shows now: the card is
+    /// measured once, so a line that comes neither moves the buttons nor pushes them to its edge (design rule S4).
     private func lineHeight(width: CGFloat) -> CGFloat {
-      let probe = line.stringValue.isEmpty ? " " : line.stringValue
-      let font = DewType.font(13)
-      let rect = (probe as NSString).boundingRect(with: CGSize(width: width, height: 200), options: [.usesLineFragmentOrigin],
-                                                  attributes: [.font: font])
-      // One line's room at least, so a line that comes doesn't move the buttons (design rule S4).
-      return max(ceil(rect.height), ceil(font.ascender - font.descender + font.leading))
+      [" ", ApplePasswordsConnectCard.wrongCode, ApplePasswordsConnectCard.notAnswering].map { text in
+        measure.stringValue = text
+        return ceil(measure.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 200)).height ?? 0)
+      }.max() ?? 0
     }
 
     func height(width: CGFloat) -> CGFloat { code.height + 8 + lineHeight(width: width) }

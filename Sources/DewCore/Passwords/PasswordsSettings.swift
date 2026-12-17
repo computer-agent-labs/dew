@@ -14,6 +14,15 @@ public struct PasswordsSettings: Codable, Equatable, Sendable {
   /// Logins kept in Dew Keychain for Dew Agent while another password manager is the default (the person signed in with
   /// one after Dew Agent handed the sign-in over, and said Keep): with that manager, Dew Agent uses these and no other.
   public var dewAgentKept: Set<String> = []
+  /// The person connected Apple Passwords (Settings › Passwords' Connect), until they disconnect it: its logins are part
+  /// of Dew Keychain's list (`MergedPasswordStore`). Each launch of Dew pairs again unless a keeper held the pairing.
+  public var applePasswords = false
+  /// Dew Keychain logins copied from the Passwords app, and those of them it no longer has (`ApplePasswordsLinks`).
+  public var applePasswordsCopies: Set<String> = []
+  public var deletedInPasswords: Set<String> = []
+  /// Logins Dew's own prompt saved in Dew Keychain alone, each with the Passwords app's date for its copy since
+  /// (`ApplePasswordsLinks.Kept.keptInDewOnly`).
+  public var keptInDewOnly: [String: String] = [:]
 
   public init(importedPasswords: Bool = false, dewAgentNever: Set<String> = [], dewAgentAlways: Set<String> = [], dewAgentKept: Set<String> = []) {
     self.importedPasswords = importedPasswords
@@ -22,7 +31,9 @@ public struct PasswordsSettings: Codable, Equatable, Sendable {
     self.dewAgentKept = dewAgentKept
   }
 
-  enum CodingKeys: String, CodingKey, CaseIterable { case importedPasswords, dewAgentNever, dewAgentAlways, dewAgentKept }
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case importedPasswords, dewAgentNever, dewAgentAlways, dewAgentKept, applePasswords, applePasswordsCopies, deletedInPasswords, keptInDewOnly
+  }
 
   /// A file from before a key existed reads with that key's default (a missing key isn't a broken file).
   public init(from decoder: Decoder) throws {
@@ -31,6 +42,10 @@ public struct PasswordsSettings: Codable, Equatable, Sendable {
     dewAgentNever = try container.decodeIfPresent(Set<String>.self, forKey: .dewAgentNever) ?? []
     dewAgentAlways = try container.decodeIfPresent(Set<String>.self, forKey: .dewAgentAlways) ?? []
     dewAgentKept = try container.decodeIfPresent(Set<String>.self, forKey: .dewAgentKept) ?? []
+    applePasswords = try container.decodeIfPresent(Bool.self, forKey: .applePasswords) ?? false
+    applePasswordsCopies = try container.decodeIfPresent(Set<String>.self, forKey: .applePasswordsCopies) ?? []
+    deletedInPasswords = try container.decodeIfPresent(Set<String>.self, forKey: .deletedInPasswords) ?? []
+    keptInDewOnly = try container.decodeIfPresent([String: String].self, forKey: .keptInDewOnly) ?? [:]
   }
 
   public func dewAgentMayUse(_ credential: SavedCredential) -> Bool { !dewAgentNever.contains(credential.id) }

@@ -209,6 +209,10 @@ public final class PasswordsController {
   /// Each page's server sign-ins (origin and realm, `httpAuthKey`) that turned down Dew Keychain's fill, until its next
   /// document: their cards aren't filled again (`httpAuthChallenged`).
   @ObservationIgnored var httpAuthRefusedFills: [UUID: Set<String>] = [:]
+  /// Logins on their way to the password app's panel, by tab: the same submit again doesn't send a second.
+  @ObservationIgnored private var panelSaves: [UUID: [PendingSave]] = [:]
+  /// The latest save on its way to the panel (tests wait on it).
+  @ObservationIgnored public private(set) var lastPanelSave: Task<Void, Never>?
   /// Each tab's live passkey autofill request (Chromium patch 0067): its passkeys, and whether another device can
   /// answer. Gone when it ends, is used, or the page goes.
   public private(set) var passkeyRequests: [UUID: (passkeys: [PasskeyOffer], otherDevice: Bool)] = [:]
@@ -234,6 +238,8 @@ public final class PasswordsController {
   @ObservationIgnored public var onTouchedRowAction: (UUID, RowAction, TouchProof) -> Void = { _, _, _ in }
   /// A save / update prompt is pending for a tab.
   @ObservationIgnored public var onPendingSave: (UUID, PendingSave) -> Void = { _, _ in }
+  /// A login went through the password app's own panel and Dew Keychain keeps it (`PasswordStore.saveThroughPanel`).
+  @ObservationIgnored public var onSavedThroughPanel: () -> Void = {}
   /// A person clicked a login field while the store needs connecting (`PasswordStore.needsConnecting`): connect it, and
   /// say whether it's connected now. The site's logins load after.
   @ObservationIgnored public var onConnectNeeded: (UUID) async -> Bool = { _ in false }
@@ -566,13 +572,53 @@ public final class PasswordsController {
   }
 
   /// "Save password?" or "Update password?" for what a page's login (`pendingSave`) or a server's sign-in
-  /// (`httpAuthPendingSave`) asks, unless the person declined it in the tab.
+  /// (`httpAuthPendingSave`) asks, unless the person declined it in the tab. While the store saves through another app's
+  /// panel (Apple Passwords connected), that panel asks instead.
   func offerSave(tabID: UUID, _ pending: PendingSave?) {
     // With neither an account nor a folder to keep it, a save would only fail ("Sign in to save passwords"): no prompt.
     guard store.canSave, let pending, declined[tabID]?.contains(SavedCredential(host: pending.host, username: pending.username).id) != true,
           pendingSaves[tabID] != pending else { return }
+    if store.savesThroughPanel {
+      saveThroughPanel(tabID: tabID, pending)
+      return
+    }
     pendingSaves[tabID] = pending
     onPendingSave(tabID, pending)
+  }
+
+  /// The login to the password app, whose panel is the only ask. Its Not Now (or a site set to Never there) holds for
+  /// the tab, as Dew's own "Not now" does. When the app can't take it, Dew's own prompt asks after all.
+  private func saveThroughPanel(tabID: UUID, _ pending: PendingSave) {
+    guard panelSaves[tabID]?.contains(pending) != true else { return }
+    panelSaves[tabID, default: []].append(pending)
+    lastPanelSave = Task { @MainActor [weak self] in
+      guard let self else { return }
+      let result: PanelSave?
+      do {
+        result = try await store.saveThroughPanel(host: pending.host, username: pending.username, password: pending.password)
+      } catch {
+        result = nil
+      }
+      // Gone when the tab closed meanwhile: a save that went through still counts, but nothing is asked of the tab.
+      var tabOpen = false
+      if let at = panelSaves[tabID]?.firstIndex(of: pending) {
+        panelSaves[tabID]?.remove(at: at)
+        tabOpen = true
+        if panelSaves[tabID]?.isEmpty == true { panelSaves[tabID] = nil }
+      }
+      switch result {
+      case .saved?:
+        storeDidChange()
+        onSavedThroughPanel()
+      case .notSaved?, .neverForSite?:
+        storeDidChange()
+        if tabOpen { declined[tabID, default: []].insert(SavedCredential(host: pending.host, username: pending.username).id) }
+      case nil:
+        guard tabOpen else { return }
+        pendingSaves[tabID] = pending
+        onPendingSave(tabID, pending)
+      }
+    }
   }
 
   private nonisolated static func tokenHash(_ token: String) -> UInt64 {
@@ -1269,19 +1315,7 @@ public final class PasswordsController {
   public func savePrompted(host: String, username: String, password: String, overPlainHTTP: Bool = false) throws {
     let site = SiteMatching.registrableSite(of: host)
     let label = credentialsBySite()[site]?.first { $0.host == host && $0.username == username }?.label ?? ""
-    try store.upsert(host: host, username: username, password: password, label: label, overPlainHTTP: overPlainHTTP)
-  }
-
-  /// The prompt's save for a store that answers by site (Apple Passwords connected): the prompt goes at once, and the
-  /// save lands when the store has it (`SiteSave`). Throws what the store said.
-  @discardableResult
-  public func confirmSaveBySite(host: String, originalUsername: String, username: String, password: String) async throws -> SiteSave {
-    for (tabID, pending) in pendingSaves where pending.host == host && pending.username == originalUsername {
-      pendingSaves[tabID] = nil
-    }
-    let result = try await store.saveBySite(host: host, username: username, password: password)
-    storeDidChange()
-    return result
+    try store.saveFromDew(host: host, username: username, password: password, label: label, overPlainHTTP: overPlainHTTP)
   }
 
   /// "Not now" / Cancel: forget the prompt and don't offer this login again in the tab.
@@ -1343,6 +1377,7 @@ public final class PasswordsController {
     if promptedSave?.tabID == tabID { promptedSave = nil }
     tabDidNavigate(tabID)
     pendingSaves[tabID] = nil
+    panelSaves[tabID] = nil
     recentUsernames[tabID] = nil
     declined[tabID] = nil
     httpAuthAnswers[tabID] = nil
