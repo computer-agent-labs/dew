@@ -1129,12 +1129,15 @@ enum PixelShell {
       // way, then settled.
       if let area = E2EViewFrames.frame("miniWindow.titleArea", in: mini) {
         await snap(r, "mini-window", "title-rest", looks: [.light], window: mini)
-        // Frames back to back from the move onto the title, each with its time since the move.
+        // Frames back to back from the move onto the title, each with its time since the move in the log: named by
+        // their place alone, so one run's pair with another's.
         let start = CACurrentMediaTime()
         await E2EInput.hover(to: NSPoint(x: area.midX, y: area.midY), in: mini)
         for i in 0..<30 {
           let ms = Int((CACurrentMediaTime() - start) * 1000)
-          ctx.capture(mini, "pixel/shell/mini-window/title-hover-f\(String(format: "%02d", i))-\(ms)ms/light")
+          let name = "pixel/shell/mini-window/title-hover-f\(String(format: "%02d", i))/light"
+          ctx.log("\(name): \(ms) ms after the move")
+          ctx.capture(mini, name)
           try? await Task.sleep(nanoseconds: 20_000_000)
         }
         r.app.colorScheme = r.savedScheme

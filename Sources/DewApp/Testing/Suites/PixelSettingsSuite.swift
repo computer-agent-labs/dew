@@ -563,10 +563,17 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         ctx.onCleanup { Motion.factor = factor }
         await px.setLook(PixelSettings.looks[0])
         Motion.factor = factor * 8
+        // Each frame's time since the first is logged: the frames are of a moving card, so a run's differ from
+        // another's by when the sleeps ended.
         @MainActor func frames(_ surface: String, _ count: Int) async {
+          var start: CFTimeInterval?
           for f in 0..<count {
             await ctx.sleep(f == 0 ? 0.001 : 0.05)
-            ctx.capture(px.w, "pixel/settings/motion-\(surface)/" + String(format: "f%02d-light", f))
+            let now = CACurrentMediaTime()
+            let name = "pixel/settings/motion-\(surface)/" + String(format: "f%02d-light", f)
+            ctx.log("\(name): \(Int((now - (start ?? now)) * 1000)) ms after f00")
+            start = start ?? now
+            ctx.capture(px.w, name)
           }
         }
         if let content = px.w.contentView { await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 6, y: 6), in: px.w) }
