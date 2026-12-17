@@ -71,7 +71,7 @@ final class RecoveryCodePageModel {
   var canUse: Bool { RecoveryCode(entry) != nil && !using }
 
   func makeCode() {
-    let made = RecoveryCode.generate()
+    let made = (AppDelegate.isAutomatedRun ? RecoveryCodeActions.nextForTests : nil) ?? RecoveryCode.generate()
     code = made
     if AppDelegate.isAutomatedRun { RecoveryCodeActions.shownForTests = made }
     check = ""
@@ -167,6 +167,9 @@ final class RecoveryCodePageModel {
 enum RecoveryCodeActions {
   /// The code the page shows, for the E2E to type its third group (`recovery-code`); set only in automated runs.
   static var shownForTests: RecoveryCode?
+  /// The code Make my code shows next, in place of a random one, so a capture of it pairs from run to run; read only in
+  /// automated runs.
+  static var nextForTests: RecoveryCode?
 
   /// Copied for this Mac only (not Universal Clipboard), marked concealed and transient so clipboard managers don't keep
   /// it (nspasteboard.org), and gone after a minute, or when Dew quits first, unless something else was copied since.

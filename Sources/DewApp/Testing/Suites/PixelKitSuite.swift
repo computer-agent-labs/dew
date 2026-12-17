@@ -470,7 +470,10 @@ final class PixelKitSuites: E2ESuiteProvider {
         try await E2EDew.signIn(ctx, email: "flat-buttons@example.com")
         let savedAutoSync = sync.autoSync
         LiveKeyRequests.forgetCounts(in: app.defaults)
+        // One code every run (a random one differs in every capture of it).
+        RecoveryCodeActions.nextForTests = RecoveryCode("7KQ2-M9XD-4TWB-HZ3R-P6NC-8VFA")
         ctx.onCleanup {
+          RecoveryCodeActions.nextForTests = nil
           LiveKeyRequests.forgetCounts(in: app.defaults)
           liveSync.sealsHistory = false
           sync.setAutoSync(savedAutoSync, showNotification: false)
