@@ -962,6 +962,8 @@ extension UISuites {
           if target == .heldPill {
             ctx.log("held pill entry at \(destination), projection \(StripPillDragProbe.trace.suffix(5))")
             try await ctx.waitUntil("the still pointer settles the hold", timeout: 3) { drag.pageDropOffer?.pageID == neighbor.id }
+            // The offer is set a layout pass before its choices have frames.
+            try await ctx.waitUntil("the Subpage choice shows", timeout: 1) { E2EViewFrames.frame("strip.dropChoice.subpage", in: w) != nil }
             let choice = try r.frame("strip.dropChoice.subpage")
             mouse = RealMouse.screen(r.at(choice), in: w)
             RealMouse.post(.leftMouseDragged, mouse)
