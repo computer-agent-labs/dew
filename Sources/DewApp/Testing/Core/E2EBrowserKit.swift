@@ -335,18 +335,24 @@ extension E2EContext {
     }
     if let url {
       handle.load(url)
-      if waitForLoad { try await self.waitForLoad(b, url: url) }
+      if waitForLoad { try await self.waitForLoad(b, url: url, firstDocument: true) }
     }
     return b
   }
 
   /// Waits for the main-frame load of `url` to finish (state not loading, committed URL matches path) and the fixture's
-  /// `window.__ready` (when the page is a fixture).
-  func waitForLoad(_ b: E2EBrowser, url: URL? = nil, timeout: TimeInterval = 20, fixtureReady: Bool = true) async throws {
-    try await waitUntil("load \(url?.path ?? "page") finished", timeout: timeout) {
+  /// `window.__ready` (when the page is a fixture). `firstDocument`: a new browser's first load, which ends only with a
+  /// document (or an error): the empty one a browser starts with isn't the page, and a first load that ended without
+  /// one (aborted) didn't load it.
+  func waitForLoad(_ b: E2EBrowser, url: URL? = nil, timeout: TimeInterval = 20, fixtureReady: Bool = true,
+                   firstDocument: Bool = false) async throws {
+    try await waitUntil("load \(url?.path ?? "page") finished\(firstDocument ? " with its document" : "")", timeout: timeout) {
       let s = b.handle.state
       guard !s.isLoading, s.url != nil else { return false }
       if let url, s.url?.path != url.path { return false }
+      if firstDocument, s.lastError == nil, b.probe.mainDocumentStarts == 0, url == nil || s.documentURL?.path != url?.path {
+        return false
+      }
       return true
     }
     if fixtureReady, let url, url.host == fixtures?.baseURL.host || url.host == fixtures?.altOrigin?.host {

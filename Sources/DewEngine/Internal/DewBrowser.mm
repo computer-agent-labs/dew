@@ -1529,6 +1529,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   NSString* _title;
   NSURL* _titleURL;
   BOOL _isLoading;
+  BOOL _loadingHeldUntilCreated;  // `holdLoadingUntilCreated`: loading from a `loadURL:` before the browser existed
   BOOL _countedAsLoading;
   BOOL _loadingCapGranted;
   double _progress;
@@ -2430,6 +2431,11 @@ static NSString* DewSiteOfURL(NSURL* url) {
       [self onAfterCreated:b];
     }
   }
+  if (!_browserView) {
+    [self endLoadingHeldUntilCreated];  // never made: nothing will load
+  } else if (_cefBrowser) {
+    [self settleLoadingHeldUntilCreated];
+  }  // else made later (`onAfterCreated:` settles it)
 }
 
 - (void)adoptPopupBrowserView:(CefRefPtr<CefBrowserView>)browserView {
@@ -4616,6 +4622,14 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     dew::WatchLoginPopup(browser->GetIdentifier(), openerURL);
   }
   [self runAfterCreate];
+  if (_loadingHeldUntilCreated) {
+    // Called inside the creation, before Chromium starts the navigation it makes the browser with (CEF holds it until
+    // the creation returns): settled once that has.
+    __weak DewBrowser* weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf settleLoadingHeldUntilCreated];
+    });
+  }
   if (_pendingClose) {
     [self close:_pendingCloseForce];
     return;
@@ -4700,6 +4714,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   [self stopPageWidthFitObservation];
   DewEndChromeExtensionPromptsOfBrowser(self.cefIdentifier);  // before _closed: the id is still the page's
   [self endLoginPopupGrants];
+  [self endLoadingHeldUntilCreated];  // closed while held: no report will end it
   _closed = YES;
   [self updateLoadingPumpCount];
   _pendingInitialURL = nil;
@@ -4845,6 +4860,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   // feed the URL straight into CefBrowserView::CreateBrowserView instead of loading about:blank and issuing a second nav.
   if (!_cefBrowser && !_browserView && !_closed && !_foreignWindow) {
     _pendingInitialURL = url;
+    [self holdLoadingUntilCreated];
     if (_deferredCreate) {
       void (^create)(void) = _deferredCreate;
       _deferredCreate = nil;
@@ -4859,6 +4875,45 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
       s->_cefBrowser->GetMainFrame()->LoadURL(ToStd(url.absoluteString));
     }
   }];
+}
+
+// A load asked for before the browser exists (its profile still starting, a creation deferred or held for the next
+// commit) reads as loading from the ask. Before, the page reported the address and not loading, which reads as a load
+// that ended, and a script sent then ran in the empty document the browser starts with. Chromium's own loading state
+// takes over from its first report, which comes inside the creation (the navigation a browser is made with starts
+// before CEF's create returns). Once the browser exists without one, Chromium isn't loading it, and neither is the page
+// (`settleLoadingHeldUntilCreated`); a browser that's never made, or closed before it is, drops it too.
+- (void)holdLoadingUntilCreated {
+  if (_isLoading || _closed) {
+    return;
+  }
+  _loadingHeldUntilCreated = YES;
+  _isLoading = YES;
+  [self updateLoadingPumpCount];
+  [self notify:DewStateFieldLoading];
+}
+
+- (void)settleLoadingHeldUntilCreated {
+  if (!_loadingHeldUntilCreated || _closed) {
+    return;
+  }
+  if (_cefBrowser && _cefBrowser->IsLoading()) {
+    return;  // its report is on the way
+  }
+  Log("browser %ld: made without a load to report: not loading", (long)_handleIdentifier);
+  [self endLoadingHeldUntilCreated];
+}
+
+- (void)endLoadingHeldUntilCreated {
+  if (!_loadingHeldUntilCreated) {
+    return;
+  }
+  _loadingHeldUntilCreated = NO;
+  if (_isLoading) {
+    _isLoading = NO;
+    [self updateLoadingPumpCount];
+    [self notify:DewStateFieldLoading];
+  }
 }
 
 - (void)goBack {
@@ -6286,6 +6341,10 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
 }
 
 - (void)onLoadingState:(BOOL)loading canGoBack:(BOOL)back canGoForward:(BOOL)forward {
+  if (_loadingHeldUntilCreated && loading && _countedAsLoading) {
+    DewPumpRestartLoadingCap();  // the load itself starts now: its fast window runs from here, not from the ask
+  }
+  _loadingHeldUntilCreated = NO;  // Chromium's own state from here
   DewStateFields f = 0;
   if (loading && _discarded) {
     // The page's old error goes first, while it still reads as freed (a report of it never looks like a load that

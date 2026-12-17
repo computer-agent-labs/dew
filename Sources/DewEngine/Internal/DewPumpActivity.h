@@ -23,6 +23,9 @@ void DewPumpNotePendingNavigation(void);
 /// Tracks visible actively loading browsers (`+1` when loading starts/shows, `-1` when done/hidden/closed).
 /// `fresh_load` refreshes the burst safety cap only when a new load starts, not when switching back to a slow tab.
 void DewPumpNoteBrowserLoadingDelta(int delta, int fresh_load);
+/// Starts the burst safety cap over, for a browser already counted as loading whose load only starts now (a load asked
+/// for before its browser existed reads as loading from the ask).
+void DewPumpRestartLoadingCap(void);
 #ifdef __cplusplus
 }
 #endif

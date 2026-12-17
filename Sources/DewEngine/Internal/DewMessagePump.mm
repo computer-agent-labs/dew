@@ -724,6 +724,10 @@ void DewPumpNotePendingNavigation(void) {
   dew::g_pending_nav_until_ms.store(now + 400.0, std::memory_order_relaxed);
 }
 
+void DewPumpRestartLoadingCap(void) {
+  dew::g_loading_cap_until_ms.store(dew::PumpNowMs() + 8000.0, std::memory_order_relaxed);
+}
+
 void DewPumpNoteBrowserLoadingDelta(int delta, int fresh_load) {
   if (delta > 0) {
     dew::g_loading_browsers.fetch_add(delta, std::memory_order_relaxed);
