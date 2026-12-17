@@ -268,13 +268,20 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
           if fan { ctx.metric("wso.open.\(name).fan_end", samples: fanEnds) }
           // The fan is seen moving: the cards' names across the strip change over many frames as they slide out, not in
           // one or two (a slide timed from the first frame's layout reaches the screen mostly over, and seems to just
-          // appear).
-          if fan {
+          // appear). Recorded as the window server shows it (`E2EWindowStream`): the fan is one Core Animation
+          // animation, and a window capture (the sampler's) has only its end state, never the frames between. The
+          // stream needs Screen Recording; without it the timings above still count, and only this goes unchecked.
+          if fan && !E2EWindowStream.isAvailable {
+            ctx.log("\(name): the fan's frames not recorded (no Screen Recording permission, which the window stream needs)")
+          } else if fan {
             await parkPointer()
             await ctx.sleep(0.3)
             let band = NSRect(x: stripRect.minX + 20, y: stripRect.maxY - 50, width: stripRect.width - 40, height: 40)
-            let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: band, thumbnails: true), "sampler")
-            try await ctx.firstCapture(sampler)
+            let stream = try await E2EWindowStream.start(w, maxFrames: 200)
+            // Stopped however the test ends (a failed step mustn't leave it recording into later steps).
+            ctx.onCleanup { _ = await stream.stop() }
+            try await ctx.waitUntil("\(name): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
+            await ctx.sleep(0.05)
             let t0 = ProcessInfo.processInfo.systemUptime
             for event in events(showAll, modifiers: [.command, .shift]) { E2EInput.dispatch(event) }
             _ = await ctx.poll(timeout: 3) {
@@ -282,11 +289,21 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
               return state.fanEnded != nil
             }
             await ctx.sleep(0.3)
-            let samples = sampler.stop()
+            let frames = await stream.stop().filter { $0.contentScale == 1 }
+            let shotRect = NSRect(origin: .zero, size: w.frame.size)
+            let samples: [(time: TimeInterval, image: CGImage, thumb: [UInt8]?)] = frames.compactMap { f in
+              guard let image = E2EScreenSampler.crop(f.image, part: band, of: shotRect) else { return nil }
+              return (f.time, f.image, E2EScreenSampler.thumbnail(of: image))
+            }
             let state = WorkspaceOverviewState.shown
             let started = state?.fanStartedAt.flatMap { $0 >= t0 ? $0 : nil }, ended = state?.fanEnded
             if let started, let ended {
               let during = samples.filter { $0.time >= started && $0.time <= ended + 0.02 }
+              // The cards mid-slide: the recorded frame nearest the fan's middle.
+              let halfway = (started + ended) / 2
+              if let mid = during.min(by: { abs($0.time - halfway) < abs($1.time - halfway) }), let png = E2ECapture.pngData(mid.image) {
+                ctx.attach(png, name: "wso-fan-mid-\(name).png")
+              }
               let moving = zip(during.dropFirst(), during).filter { (E2EScreenSampler.changedFraction($0.thumb, $1.thumb) ?? 0) > 0.01 }.count
               ctx.metric("wso.open.\(name).fan_start", samples: [ms(t0, started) ?? 0])
               ctx.metric("wso.open.\(name).fan_frames_moving", samples: [Double(moving)], unit: "count")
@@ -300,14 +317,12 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
             ctx.metric("wso.open.\(name).row_glides", samples: [Double(state?.rowGlides ?? 0)], unit: "count")
             ctx.expect((state?.rowGlides ?? 0) > 0, "\(name): the other cards' pages glide in", "none did")
             try await closeSheet()
-            // Pictures of the motion, apart from the timed opening: the cards mid-slide, then their pages mid-glide.
+            // Pictures of the motion, apart from the timed opening: their pages mid-glide, then settled (the cards
+            // mid-slide are the recording's, above).
             await parkPointer()
             await ctx.sleep(0.3)
             let t1 = ProcessInfo.processInfo.systemUptime
             for event in events(showAll, modifiers: [.command, .shift]) { E2EInput.dispatch(event) }
-            _ = await ctx.poll(timeout: 3) { (WorkspaceOverviewState.shown?.fanStartedAt ?? 0) > t1 }
-            await ctx.sleep(0.12)
-            _ = ctx.capture(w, "wso-fan-mid-\(name)")
             _ = await ctx.poll(timeout: 3) { (WorkspaceOverviewState.shown?.fanEnded ?? 0) > t1 }
             await ctx.sleep(0.1)
             _ = ctx.capture(w, "wso-glide-mid-\(name)")
