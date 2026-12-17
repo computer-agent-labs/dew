@@ -128,6 +128,9 @@ final class ThemePickerPanel: NSView {
 
   final class Flipped: NSView {
     override var isFlipped: Bool { true }
+    /// As the panel's own (above): the stage takes the click beside the picker that puts it away, so a background test
+    /// run's posted press reaches it in a window that isn't key; a window-activating click still only brings it forward.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !ActivatingPress.isActivating(in: window) }
   }
 
   final class Probe: NSView {
