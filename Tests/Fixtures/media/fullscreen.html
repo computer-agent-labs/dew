@@ -3,12 +3,14 @@
 <head>
 <meta charset="utf-8">
 <title>HTML fullscreen</title>
-<!-- ?src=mp4: the video is H.264 (WebKit pages); else VP9. -->
+<!-- ?src=mp4: the video is H.264 (WebKit pages); else VP9. ?player=1: a video player, the video and its own
+     full-screen button #fs inside #stage (a double click on it toggles too), ready once the video can play. -->
 <link rel="stylesheet" href="/lib/fixture.css">
 <script src="/__config.js"></script>
 <script src="/lib/fixture.js"></script>
 <style>#stage{width:480px;height:270px;background:#123;color:#fff;display:flex;align-items:center;justify-content:center;border-radius:8px}
-#stage:fullscreen{width:100vw;height:100vh;border-radius:0;background:#0a5}</style>
+#stage:fullscreen{width:100vw;height:100vh;border-radius:0;background:#0a5}
+.player #stage{position:relative} .player #fs{position:absolute;right:8px;bottom:8px;min-width:0;margin:0}</style>
 </head>
 <body>
 <h1>element.requestFullscreen() (YouTube / Meet style)</h1>
@@ -33,7 +35,21 @@
   document.getElementById('video-fs').onclick = function () { document.getElementById('v').requestFullscreen().catch(function (e) { F.report('enterError', F.errorString(e)); }); };
   document.getElementById('exit').onclick = function () { if (document.fullscreenElement) document.exitFullscreen(); };
   F.report('viewport', {w: innerWidth, h: innerHeight});
-  F.ready();
+  if (F.params.get('player') === '1') {
+    // A player: the video and its full-screen button in the box that goes full screen, as on a video site.
+    const v = document.getElementById('v');
+    const fs = document.createElement('button');
+    fs.id = 'fs';
+    fs.textContent = 'Full screen';
+    const toggle = function () { if (document.fullscreenElement) document.exitFullscreen(); else stage.requestFullscreen().catch(function (e) { F.report('enterError', F.errorString(e)); }); };
+    fs.onclick = toggle;
+    stage.addEventListener('dblclick', function (e) { if (e.target !== fs) toggle(); });
+    stage.append(v, fs);
+    document.documentElement.classList.add('player');
+    if (v.readyState >= 3) F.ready(); else v.addEventListener('canplay', function () { F.ready(); }, { once: true });
+  } else {
+    F.ready();
+  }
 })();
 </script>
 </body>

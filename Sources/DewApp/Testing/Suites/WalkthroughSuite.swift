@@ -11,17 +11,28 @@ import DewCore
 /// Walkthroughs (explicit only): a hand check of a change in the real app on a real profile
 /// (`scripts/run-e2e.sh walkthrough --profile <snapshot>`), driven as a person would, with real clicks and keys. A real
 /// profile's run is private: the only shots kept are of public content the walkthrough opened itself (a public YouTube
-/// video, the page's pane cropped out of the browser window), never the sidebar or the profile's own pages.
+/// video or a fixture page, the page's pane cropped out of the browser window), never the sidebar or the profile's own
+/// pages.
 final class WalkthroughSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("walkthrough", explicitOnly: true) { s in
-      s.test("fullscreen video: two real YouTube videos in windows of their own, the browser usable, every way out",
-             timeout: 900, requires: [.shellDriver, .foreground, .realEngine]) { ctx in
+      s.test("fullscreen video: two videos in windows of their own (YouTube on a real profile), the browser usable, every way out",
+             timeout: 900, requires: [.shellDriver, .foreground, .realEngine, .fixtures]) { ctx in
+        // Bringing the browser window forward from a video's full-screen Space needs macOS to go to its Space.
+        try ctx.requireSpaceSwitching()
         let (d, w) = try await ctx.shell()
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         let windows = try ctx.unwrap(app.services.windows, "windows")
         try await ctx.env.ensureForeground(w)
-        let videoURL = URL(string: "https://www.youtube.com/watch?v=aqz-KE-bpKQ")!
+        // A local video player by default: YouTube's player often never gets ready on a machine it doesn't know (its bot
+        // check). A real profile's run (`--profile`, a private run) or `--walkthrough-youtube` plays a public YouTube video.
+        let youTube = E2EPrivacy.enabled || ctx.runner.options.passthroughSwitches["walkthrough-youtube"] != nil
+        let videoURL = try youTube ? URL(string: "https://www.youtube.com/watch?v=aqz-KE-bpKQ")! : ctx.fixture("/media/fullscreen.html", ["player": "1"])
+        // The player's own full-screen button, whether an ad is showing, and whether the page finished its setup.
+        let fullScreenButton = youTube ? ".ytp-fullscreen-button" : "#fs"
+        let adShowing = youTube ? "!!document.querySelector('.ad-showing')" : "false"
+        let pageReady = youTube ? "true" : "window.__ready === true"
+        ctx.log("video: \(youTube ? "YouTube" : "the fixture player")")
 
         @MainActor func shot(_ window: NSWindow, _ name: String, crop: NSRect? = nil) {
           guard let image = E2ECapture.windowImage(window) else { ctx.log("shot \(name): no image"); return }
@@ -39,7 +50,7 @@ final class WalkthroughSuites: E2ESuiteProvider {
         }
         @MainActor func allVideoWindows() -> Int { windows.open.reduce(0) { $0 + $1.htmlFullscreenWindows.count } }
 
-        /// A public video in `owner`'s workspace, shown, its player ready (muted, no ad).
+        /// The video in `owner`'s workspace, shown, its player ready (muted, no ad).
         @MainActor func openVideo(in owner: AppState) async throws -> (BrowserTab, any BrowserHandle) {
           let ws = try ctx.unwrap(owner.currentWorkspace, "workspace")
           let tab = try ctx.unwrap(app.actions.createTab(in: ws, url: videoURL, switchToTab: true), "video page")
@@ -52,9 +63,9 @@ final class WalkthroughSuites: E2ESuiteProvider {
           }
           let b = try ctx.unwrap(app.runtime.browser(for: tab), "video page browser")
           var ready = 0
-          try await ctx.waitUntil("YouTube player ready", timeout: 120, poll: 0.3) {
-            let q = try? await ctx.js(b, "(()=>{let v=document.querySelector('video');if(!v)return {ready:0};v.muted=true;v.play().catch(()=>{});return {ready:v.readyState,width:v.videoWidth,button:!!document.querySelector('.ytp-fullscreen-button'),ad:!!document.querySelector('.ad-showing')}})()", userGesture: true)
-            if (q?["ready"].double ?? 0) >= 2, (q?["width"].double ?? 0) > 0, q?["button"].bool == true, q?["ad"].bool == false { ready += 1 } else { ready = 0 }
+          try await ctx.waitUntil(youTube ? "YouTube player ready" : "the video player ready", timeout: 120, poll: 0.3) {
+            let q = try? await ctx.js(b, "(()=>{let v=document.querySelector('video');if(!v)return {ready:0};v.muted=true;v.play().catch(()=>{});return {ready:v.readyState,width:v.videoWidth,button:!!document.querySelector('\(fullScreenButton)'),ad:\(adShowing),page:\(pageReady)}})()", userGesture: true)
+            if (q?["ready"].double ?? 0) >= 2, (q?["width"].double ?? 0) > 0, q?["button"].bool == true, q?["ad"].bool == false, q?["page"].bool == true { ready += 1 } else { ready = 0 }
             return ready >= 3
           }
           return (tab, b)
@@ -71,7 +82,7 @@ final class WalkthroughSuites: E2ESuiteProvider {
           let video = try await ctx.windowPoint(for: "video", handle: b)
           await E2EInput.hover(to: video, in: window)
           await ctx.sleep(0.4)
-          let button = try? await ctx.windowPoint(for: ".ytp-fullscreen-button", handle: b)
+          let button = try? await ctx.windowPoint(for: fullScreenButton, handle: b)
           let page = b.view.convert(b.view.bounds, to: nil)
           if let button, page.insetBy(dx: 2, dy: 2).contains(button) {
             await E2EInput.hover(to: button, in: window)
@@ -80,7 +91,15 @@ final class WalkthroughSuites: E2ESuiteProvider {
           } else {
             await E2EInput.click(at: video, in: window, clickCount: 2)
           }
-          try await ctx.waitUntil("the video goes full screen in a window of its own", timeout: 15) {
+          if !(await ctx.poll(timeout: 15) { entered && tab.liveState.inFullscreenWindow && videoWindow(tab) != nil }) {
+            // Where it stopped: the page's full-screen state, Dew's video windows, and which Space each window is on.
+            let raw = windows.open.flatMap(\.htmlFullscreenWindows).first { $0.tab === tab }?.window
+            ctx.log("not full screen in its window: page fullscreen \(b.state.isFullscreen), in its window \(tab.liveState.inFullscreenWindow), "
+                    + "entered \(entered), video windows \(allVideoWindows()), browser window on the active Space \(window.isOnActiveSpace), "
+                    + "video window \(raw.map { "visible \($0.isVisible), on the active Space \($0.isOnActiveSpace)" } ?? "none")")
+            ctx.log("desktop follow: \(DesktopFollow.traceForTests.suffix(8).joined(separator: " | "))")
+          }
+          try await ctx.waitUntil("the video goes full screen in a window of its own", timeout: 1) {
             entered && tab.liveState.inFullscreenWindow && videoWindow(tab) != nil
           }
           await ctx.sleep(0.6)
@@ -180,10 +199,10 @@ final class WalkthroughSuites: E2ESuiteProvider {
         // 7. Again, out with the player's own button inside the video window.
         try await backTo(app)
         fw1 = try await goFullScreen(v1, b1, in: w)
-        let exitButton = try await ctx.windowPoint(for: ".ytp-fullscreen-button", handle: b1)
+        let exitButton = try await ctx.windowPoint(for: fullScreenButton, handle: b1)
         await E2EInput.hover(to: exitButton, in: fw1)
         await ctx.sleep(0.4)
-        await E2EInput.click(at: try await ctx.windowPoint(for: ".ytp-fullscreen-button", handle: b1), in: fw1)
+        await E2EInput.click(at: try await ctx.windowPoint(for: fullScreenButton, handle: b1), in: fw1)
         try await closed(fw1, "the player's button: video 1's window closes", within: 8)
         try await ctx.waitUntil("video 1 back after its button", timeout: 6) { b1.view.window === w }
 
