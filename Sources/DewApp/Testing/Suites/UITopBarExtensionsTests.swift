@@ -659,6 +659,1058 @@ extension UISuites {
       _ = try await Self.setProbeAction(ctx, page, badge: "12", textColor: "#ffeb3b")
       try await check("12", ink: E2ECapture.Pixel(hex: "#ffeb3b"), "two")
     }
+
+    s.test("topbar extensions: on the bar's move, the Extensions button's edge covers pins that fold and uncovers pins that unfold, each holding still on screen while it's cut; Back, Forward and Reload come in from under the title",
+           timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let model = try ctx.unwrap(app.extensions?.model, "extensions")
+      let panel = app.rightPanel
+      let prefs = app.preferences
+      let (wasLayout, frame) = (prefs.buttonLayout, w.frame)
+      let (sidebarShown, sidebarFloating) = (app.layout.showLeftPanel, app.layout.leftPanelFloatingEnabled)
+      let (placement, addressInSidebar) = (app.sidebarPlacement, prefs.addressBarInSidebar)
+      ctx.onCleanup {
+        prefs.buttonLayout = wasLayout
+        if panel.isShowingOrOpening { panel.showing = false }
+        app.setBoolPreference(.addressBarInSidebar, addressInSidebar)
+        app.sidebarPlacement = placement
+        app.setLeftPanel(showing: sidebarShown, floating: sidebarFloating)
+        w.setFrame(frame, display: true)
+      }
+      // The top bar's own title pill, where the pins are.
+      prefs.buttonLayout = .standard
+      app.sidebarPlacement = .left
+      app.setBoolPreference(.addressBarInSidebar, false)
+      app.setLeftPanel(showing: true, floating: false)
+      if panel.isShowingOrOpening { panel.showing = false }
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let root = try ctx.unwrap(content.layer, "content layer")
+      let made = [try await ctx.probeExtension(),
+                  try await Self.madeExtension(ctx, name: "Reading List", symbol: "bookmark.fill", color: .systemOrange),
+                  try await Self.madeExtension(ctx, name: "Night Owl", symbol: "moon.fill", color: .systemPurple),
+                  try await Self.madeExtension(ctx, name: "Clip Notes", symbol: "paperclip", color: .systemGreen)]
+      for info in made {
+        try await ctx.waitUntil("Dew lists \(info.name)", timeout: 10) { model.installed.contains { $0.id == info.id } }
+      }
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w)
+
+      /// Where `layer` is drawn now (its presentation), in the content view's layer, along x.
+      @MainActor func shownX(_ layer: CALayer) -> (minX: CGFloat, maxX: CGFloat)? {
+        var x: CGFloat = 0
+        var at: CALayer = layer
+        let width = (layer.presentation() ?? layer).bounds.width
+        while at !== root {
+          guard let parent = at.superlayer else { return nil }
+          x += (at.presentation() ?? at).frame.minX - (parent.presentation() ?? parent).bounds.minX
+          at = parent
+        }
+        return (x, x + width)
+      }
+      @MainActor func opacity(_ layer: CALayer) -> Float { (layer.presentation() ?? layer).opacity }
+      /// The page's own title pill (`titleTag`, set once the page is up) and its Extensions button: another workspace's
+      /// pill can still hold a tagged one.
+      var titleTag = ""
+      @MainActor func titlePill() -> TitlePill? {
+        var view = UIAnchors.taggedView(titleTag, in: w)
+        while let at = view, !(at is TitlePill) { view = at.superview }
+        return view as? TitlePill
+      }
+      /// What the Extensions button draws: its pins, the ghost and the puzzle (not the invisible anchor over it).
+      @MainActor func drawn(_ cluster: ExtensionPillCluster) -> [NSView] {
+        cluster.subviews.filter { !$0.isHidden && ($0 is ExtensionIconButton || $0 is ExtensionPillOverflowButton || $0 is ExtensionGhost) }
+      }
+      @MainActor func cluster() -> ExtensionPillCluster? {
+        titlePill()?.subviews.lazy.compactMap { $0 as? ExtensionPillCluster }.first
+      }
+
+      @MainActor func pillField(_ pill: TitlePill, _ name: String) -> NSView? {
+        Mirror(reflecting: pill).children.first { $0.label == name }?.value as? NSView
+      }
+      /// The row's items as drawn, against its start (`rowX`): its buttons, the project button, each pin and puzzle in
+      /// the Extensions button, and the title's end.
+      @MainActor func rowPlaces(_ pill: TitlePill, from rowX: CGFloat) -> [String: (minX: CGFloat, maxX: CGFloat)] {
+        var places: [String: (minX: CGFloat, maxX: CGFloat)] = [:]
+        if let group = pillField(pill, "titleGroup"), !group.isHidden, let at = group.layer.flatMap(shownX) {
+          places["title end"] = (at.maxX - rowX, at.maxX - rowX)
+        }
+        if let chip = pillField(pill, "project"), !chip.isHiddenOrHasHiddenAncestor, let at = chip.layer.flatMap(shownX) {
+          places["project"] = (at.minX - rowX, at.maxX - rowX)
+        }
+        for view in pill.subviews {
+          // Not one being covered or uncovered (cut): one that stays never is.
+          guard let button = view as? PillIconButton, !button.isHidden, button.layer?.mask == nil,
+                let at = button.layer.flatMap(shownX) else { continue }
+          places["\(button.symbol) \(ObjectIdentifier(button).hashValue % 10_000)"] = (at.minX - rowX, at.maxX - rowX)
+        }
+        if let cluster = cluster(), !cluster.isHidden {
+          // Not one being covered or uncovered (cut): a pin that stays never is.
+          for view in drawn(cluster) where view.layer?.mask == nil {
+            guard let at = view.layer.flatMap(shownX) else { continue }
+            places["\(type(of: view)) \(ObjectIdentifier(view).hashValue % 10_000)"] = (at.minX - rowX, at.maxX - rowX)
+          }
+        }
+        return places
+      }
+      /// Where the title's drawing ends: its words as far as its group lets them show, else its favicon. The group runs
+      /// past what it draws (its room before the words, or no words).
+      @MainActor func titleDrawnEnd(_ pill: TitlePill) -> CGFloat? {
+        func field(_ name: String) -> NSView? { Mirror(reflecting: pill).children.first { $0.label == name }?.value as? NSView }
+        guard let group = field("titleGroup"), !group.isHidden, let groupAt = group.layer.flatMap(shownX) else { return nil }
+        var end: CGFloat = groupAt.minX
+        if let favicon = field("favicon"), !favicon.isHidden, let at = favicon.layer.flatMap(shownX) { end = max(end, min(at.maxX, groupAt.maxX)) }
+        // Hidden when there are no words; at rest they can be drawn by their own layer in the label's place.
+        if let words = field("title"), !words.isHidden, let at = words.layer.flatMap(shownX), groupAt.maxX > at.minX + 0.5 {
+          end = max(end, min(at.maxX, groupAt.maxX))
+        }
+        return end
+      }
+      /// How much of `layer` (drawn at `at`) its mask, if any, lets show, along x.
+      @MainActor func visible(_ layer: CALayer, _ at: (minX: CGFloat, maxX: CGFloat)) -> (minX: CGFloat, maxX: CGFloat) {
+        guard let m = layer.mask else { return at }
+        let f = (m.presentation() ?? m).frame
+        return (max(at.minX, at.minX + f.minX), min(at.maxX, at.minX + f.maxX))
+      }
+      /// The last `sampled` move's timing: when the action ran, the first sample after it, the longest gap between two.
+      var sampling = ""
+      /// One move (`action`), sampled every 4 ms from before it until it's over: each pin's and the Extensions button's
+      /// place against the row's end and clip, how much of each shows, and how much of Back, Forward and Reload, the
+      /// Extensions button and the row's "…" shows against the title.
+      @MainActor func sampled(_ name: String, tabID: String, for seconds: TimeInterval = 1.2, _ action: () -> Void) async throws -> [PinFoldSample] {
+        let pill = try ctx.unwrap(titlePill(), "the main row")
+        let title = try ctx.unwrap(UIAnchors.tagged("topbar.title.\(tabID)", in: w)?.view, "the title")
+        let samples = PinFoldSamples()
+        let start = ProcessInfo.processInfo.systemUptime
+        let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent(), 0.004, 0, 0) { _ in
+          MainActor.assumeIsolated {
+            guard let pillLayer = pill.layer, let row = shownX(pillLayer) else { return }
+            // The row's clip (its mask while the bar moves), else where it's set.
+            let clipMaxX = (pillLayer.mask.map { m in row.minX + (m.presentation() ?? m).frame.maxX })
+              ?? row.minX + (pill.rowClip?.maxX ?? pill.bounds.width)
+            var sample = PinFoldSample(time: ProcessInfo.processInfo.systemUptime - start, rowMaxX: row.maxX, clipMaxX: clipMaxX)
+            if let cluster = cluster(), !cluster.isHidden {
+              if let layer = cluster.layer, let at = shownX(layer) {
+                sample.clusterX = (at.minX, at.maxX)
+                sample.clusterShown = visible(layer, at)
+              }
+              for view in drawn(cluster) {
+                guard let layer = view.layer, let at = shownX(layer) else { continue }
+                let shown = visible(layer, at)
+                sample.places[ObjectIdentifier(view)] = (at.minX, at.maxX, opacity(layer) * (cluster.layer.map(opacity) ?? 1),
+                                                         String(describing: type(of: view)), shown.minX, shown.maxX)
+              }
+            }
+            if let tag = pillField(pill, "incognitoTag"), !tag.isHidden, let at = tag.layer.flatMap(shownX) { sample.tagX = at }
+            sample.row = rowPlaces(pill, from: row.minX)
+            if let group = pillField(pill, "titleGroup"), !group.isHidden, let at = group.layer.flatMap(shownX) { sample.titleLeadX = at.minX }
+            if !title.isHiddenOrHasHiddenAncestor, let titleLayer = title.layer, let titleAt = shownX(titleLayer) {
+              let drawnEnd = titleDrawnEnd(pill) ?? titleAt.maxX
+              // What stands after the title (the Extensions button, the row's "…") drawn over what it draws.
+              var after: [(String, CALayer)] = []
+              if let layer = cluster()?.layer, cluster()?.isHidden == false { after.append(("the Extensions button", layer)) }
+              for view in pill.subviews where (view as? PillIconButton)?.symbol == "ellipsis" && !view.isHidden {
+                if let layer = view.layer { after.append(("the \u{2026}", layer)) }
+              }
+              for (name, layer) in after {
+                guard opacity(layer) > 0.05, let at = shownX(layer), at.minX > titleAt.minX else { continue }
+                let shown = visible(layer, at)
+                if shown.maxX - shown.minX > 0.5, shown.minX < drawnEnd - 0.5 {
+                  sample.overTitle.append("\(name) drawn from \(shown.minX), the title to \(drawnEnd)")
+                }
+              }
+              for view in pill.subviews where (view is NavButton || (view as? PillIconButton)?.symbol == "arrow.clockwise") {
+                guard !view.isHidden, let layer = view.layer, opacity(layer) > 0.05, let at = shownX(layer) else { continue }
+                // How far it's drawn: to its mask's edge when it has one.
+                let visibleMaxX = layer.mask.map { m in min(at.maxX, at.minX + (m.presentation() ?? m).frame.maxX) } ?? at.maxX
+                if visibleMaxX > titleAt.minX + 0.5, at.minX < titleAt.minX {
+                  sample.navOverTitle.append("\(type(of: view)) drawn to \(visibleMaxX), title from \(titleAt.minX)")
+                }
+              }
+            }
+            samples.list.append(sample)
+          }
+        }
+        CFRunLoopAddTimer(CFRunLoopGetMain(), timer, .commonModes)
+        await ctx.sleep(0.1)
+        let acted = ProcessInfo.processInfo.systemUptime - start
+        action()
+        await ctx.sleep(seconds)
+        CFRunLoopTimerInvalidate(timer)
+        ctx.log("\(name): \(samples.list.count) samples over \(String(format: "%.2f", samples.list.last?.time ?? 0)) s")
+        let times = samples.list.map(\.time)
+        let gap = zip(times, times.dropFirst()).map { $1 - $0 }.max() ?? 0
+        let after = times.first { $0 > acted }.map { String(format: "+%.0f ms", ($0 - acted) * 1000) } ?? "none"
+        sampling = String(format: "the action at %.3f s, the first sample after it %@, the longest gap %.0f ms", acted, after, gap * 1000)
+        return samples.list
+      }
+      /// A pin or the Extensions button stepping a place on its own between two samples: moving both against the row's
+      /// end and on screen. Those that stay ride the row's end; those being covered or uncovered hold still on screen.
+      @MainActor func steps(_ samples: [PinFoldSample], _ name: String) -> [String] {
+        var found: [String] = []
+        var first: Int?
+        for (i, (a, b)) in zip(samples, samples.dropFirst()).enumerated() {
+          for (id, now) in b.places where now.maxX - now.x >= 1 {
+            guard let was = a.places[id], was.shownMaxX - was.shownX > 0.5, now.shownMaxX - now.shownX > 0.5 else { continue }
+            let moved = (now.x - b.rowMaxX) - (was.x - a.rowMaxX)
+            if abs(moved) > 16, abs(now.x - was.x) > 16 {
+              found.append("at \(String(format: "%.3f", b.time)) s: \(Int(moved)) pt against the row's end")
+              first = first ?? i
+            }
+          }
+        }
+        // Around the first step, every sample: the row's end, the Extensions button and each place against it (at opacity).
+        if let first {
+          for s in samples[max(0, first - 6)...min(samples.count - 1, first + 6)] {
+            let places = s.places.values.sorted { $0.x < $1.x }
+              .map { "\($0.kind) \(Int(($0.x - s.rowMaxX).rounded()))+\(Int(($0.maxX - $0.x).rounded())) showing \(Int(($0.shownMaxX - $0.shownX).rounded()))@\(String(format: "%.2f", $0.opacity))" }.joined(separator: " ")
+            let box = s.clusterX.map { "\(Int(($0.minX - s.rowMaxX).rounded()))…\(Int(($0.maxX - s.rowMaxX).rounded()))" } ?? "-"
+            ctx.log("\(name) \(String(format: "%.3f", s.time)) s: row end \(Int(s.rowMaxX)), box \(box), places \(places)")
+          }
+        }
+        return found
+      }
+      /// A pin drawn past the row's clip.
+      @MainActor func pastClip(_ samples: [PinFoldSample]) -> [String] {
+        samples.flatMap { s in
+          s.places.values.filter { $0.opacity > 0.05 && $0.shownMaxX - $0.shownX > 0.5 && $0.shownMaxX > s.clipMaxX + 0.5 }
+            .map { "at \(String(format: "%.3f", s.time)) s: to \($0.shownMaxX), the clip at \(s.clipMaxX), opacity \($0.opacity)" }
+        }
+      }
+      /// A pin drawn before the Extensions button's leading edge (its cut), or part way faded: pins fold under the edge,
+      /// whole, never fading.
+      @MainActor func notCut(_ samples: [PinFoldSample]) -> [String] {
+        samples.flatMap { s -> [String] in
+          let edge = s.clusterShown?.minX ?? -.infinity
+          return s.places.values.compactMap { p in
+            let at = String(format: "%.3f", s.time)
+            if p.opacity > 0.01, p.opacity < 0.99 { return "at \(at) s: a \(p.kind) at opacity \(p.opacity)" }
+            if p.shownMaxX - p.shownX > 0.5, p.shownX < edge - 0.5 {
+              return "at \(at) s: a \(p.kind) drawn from \(p.shownX), the Extensions button's edge at \(edge)"
+            }
+            return nil
+          }
+        }
+      }
+      /// A pin shown over another pin, the ghost or the puzzle, or past the puzzle (the Extensions button's end): what stays
+      /// beside a pin covers it as it passes, from wherever it's drawn, a move turned back included.
+      @MainActor func under(_ samples: [PinFoldSample]) -> [String] {
+        samples.flatMap { s -> [String] in
+          let at = String(format: "%.3f", s.time)
+          let shown = s.places.values.filter { $0.opacity > 0.05 && $0.shownMaxX - $0.shownX > 0.5 }
+          let puzzle = shown.first { $0.kind == "ExtensionPillOverflowButton" }
+          return shown.filter { $0.kind == "ExtensionIconButton" }.compactMap { p in
+            if let puzzle, p.shownMaxX > puzzle.shownX + 0.5 {
+              return "at \(at) s: a pin shown to \(p.shownMaxX), the Extensions button from \(puzzle.shownX)"
+            }
+            let over = shown.first { o in o.x != p.x && min(o.shownMaxX, p.shownMaxX) - max(o.shownX, p.shownX) > 0.5 }
+            return over.map { "at \(at) s: a pin shown \(p.shownX)…\(p.shownMaxX) over a \($0.kind) at \($0.shownX)…\($0.shownMaxX)" }
+          }
+        }
+      }
+      /// The samples with a pin part way covered by the Extensions button's edge: the fold shows as a cut.
+      @MainActor func cutPart(_ samples: [PinFoldSample]) -> Int {
+        samples.filter { s in s.places.values.contains { $0.shownMaxX - $0.shownX > 2 && $0.shownMaxX - $0.shownX < $0.maxX - $0.x - 2 } }.count
+      }
+      /// A pin moving on screen while it's part way covered: one being covered or uncovered holds still in the window
+      /// while the edge passes over it (its drawn x within a point), whatever the row does around it.
+      @MainActor func movedWhileCut(_ samples: [PinFoldSample]) -> [String] {
+        var span: [ObjectIdentifier: (kind: String, minX: CGFloat, maxX: CGFloat)] = [:]
+        for s in samples {
+          for (id, p) in s.places where p.shownMaxX - p.shownX > 0.5 && p.shownMaxX - p.shownX < p.maxX - p.x - 0.5 {
+            let was = span[id] ?? (p.kind, p.x, p.x)
+            span[id] = (p.kind, min(was.minX, p.x), max(was.maxX, p.x))
+          }
+        }
+        return span.values.filter { $0.maxX - $0.minX > 1 }.map { "a \($0.kind) drawn from \($0.minX) to \($0.maxX) while cut" }
+      }
+      /// Every check of one move.
+      @MainActor func checkMove(_ samples: [PinFoldSample], _ name: String) {
+        let apart = togetherBreaks(samples.map { (time: $0.time, places: $0.row) })
+        ctx.expect(apart.isEmpty, "\(name): what stays moves together: two neighbors never close under their gap, and narrowing, "
+                   + "the left one stands still until the right one is its gap at rest from it", apart.prefix(4).joined(separator: "; "))
+        let kept = goesInPlace(samples)
+        ctx.expect(kept.isEmpty, "\(name): what goes keeps its place and shows until the edges have covered it",
+                   kept.prefix(4).joined(separator: "; "))
+        let stepped = steps(samples, name)
+        ctx.expect(stepped.isEmpty, "\(name): no pin or Extensions button steps a place on its own", stepped.prefix(4).joined(separator: "; "))
+        let uncut = notCut(samples)
+        ctx.expect(uncut.isEmpty, "\(name): pins fold whole under the Extensions button's edge, none fading or drawn before it",
+                   uncut.prefix(4).joined(separator: "; "))
+        let cut = cutPart(samples)
+        ctx.expect(cut >= 2, "\(name): a pin shows part way covered as the edge passes it", "\(cut) samples")
+        let moved = movedWhileCut(samples)
+        ctx.expect(moved.isEmpty, "\(name): a pin being covered or uncovered holds still on screen", moved.prefix(4).joined(separator: "; "))
+        let covered = under(samples)
+        ctx.expect(covered.isEmpty, "\(name): no pin shows over what stays beside it or past the Extensions button",
+                   covered.prefix(4).joined(separator: "; "))
+        let past = pastClip(samples)
+        ctx.expect(past.isEmpty, "\(name): no pin drawn past the row's clip", past.prefix(4).joined(separator: "; "))
+        let over = samples.flatMap { s in (s.navOverTitle + s.overTitle).map { "at \(String(format: "%.3f", s.time)) s: \($0)" } }
+        ctx.expect(over.isEmpty, "\(name): Back, Forward, Reload, the Extensions button and the \u{2026} never drawn over the title",
+                   over.prefix(4).joined(separator: "; "))
+      }
+      /// The pins and Extensions button drawn now.
+      @MainActor func drawnCount() -> Int { cluster().map { drawn($0).count } ?? 0 }
+      /// After the move: only the pins shown and the Extensions button are left, whole.
+      @MainActor func settled(_ what: String) -> Int {
+        guard let cluster = cluster() else { ctx.expect(false, "\(what): the Extensions button shows", "no cluster"); return 0 }
+        let views = drawn(cluster)
+        let faint = views.filter { $0.isHidden || ($0.layer?.opacity ?? 1) < 0.99 || $0.layer?.mask != nil }
+        ctx.expect(faint.isEmpty, "\(what): nothing left cut, fading or hidden in the Extensions button", "\(faint.count) of \(views.count)")
+        ctx.expect(!cluster.isHidden && (cluster.layer?.opacity ?? 1) > 0.99 && cluster.layer?.mask == nil,
+                   "\(what): the Extensions button shows whole",
+                   "hidden \(cluster.isHidden), opacity \(cluster.layer?.opacity ?? -1), cut \(cluster.layer?.mask != nil)")
+        return views.count
+      }
+
+      // Wide enough for every pin, until the panel's home opens: the pins fold, one place at a time against the row's end.
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 1040, height: frame.height), display: true)
+      let ids = try await ctx.workspace(d, "Folding pins", tree: [("main", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      let tabID = try ctx.unwrap(ids["main"], "main page")
+      _ = try await ctx.readyBrowser(d, w, tabID)
+      titleTag = "topbar.title.\(tabID)"
+      for info in made { model.setPinned(info.id, in: ws.id, pinned: true) }
+      ctx.onCleanup { for info in made { model.setPinned(info.id, in: ws.id, pinned: false) } }
+      do {
+        try await ctx.waitUntil("the pins show", timeout: 10) { cluster().map { $0.subviews.count >= 3 } == true }
+      } catch {
+        ctx.log("pins: \(model.pinnedExtensions(in: ws.id).count) pinned, the row \(titlePill() == nil ? "not found" : "found"), Extensions button \(cluster() == nil ? "not shown" : "with \(cluster()?.subviews.count ?? 0) views"), \(UIAnchors.frames("topbar.extensions", in: w).count) tagged")
+        throw error
+      }
+      await ctx.sleep(0.8)
+      // The widest window, from 1040 down, where every pin shows with the home closed and opening it folds one: the
+      // project button goes to its icon before any pin folds, so how wide depends on the row.
+      var foldWidth: CGFloat?
+      for width in stride(from: CGFloat(1040), through: 820, by: -20) {
+        w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
+        await ctx.sleep(0.6)
+        let closed = drawnCount()
+        app.toggleSidePage()
+        try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
+        await ctx.sleep(0.8)
+        let open = drawnCount()
+        app.toggleSidePage()
+        try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
+        await ctx.sleep(0.8)
+        if closed == made.count + 1, open < closed { foldWidth = width; break }
+      }
+      let tag = try ctx.unwrap(foldWidth.map { "\(Int($0))" }, "a window, 1040 pt or narrower, where the home opening folds a pin")
+      let wide = settled("\(tag), the home closed")
+      var opening = try await sampled("\(tag) home open", tabID: tabID) { app.toggleSidePage() }
+      try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
+      await ctx.sleep(0.6)
+      // Now and then a run folds the pins at once on this first sampled move, as main always does (the fold's gate,
+      // logged, says why): once more before it counts.
+      if cutPart(opening) < 2 {
+        ctx.log("\(tag) home open: no pin seen part way covered; \(sampling); the fold: \(cluster()?.lastFold ?? "none"); once more")
+        app.toggleSidePage()
+        try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
+        await ctx.sleep(0.8)
+        opening = try await sampled("\(tag) home open, again", tabID: tabID) { app.toggleSidePage() }
+        try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
+        await ctx.sleep(0.6)
+        ctx.log("\(tag) home open, again: \(sampling); the fold: \(cluster()?.lastFold ?? "none")")
+      }
+      let folded = settled("\(tag), the home open")
+      ctx.log("\(tag): \(wide) places with the home closed, \(folded) with it open")
+      try ctx.require(folded < wide, "the home opening folds a pin at \(tag)", "\(wide) → \(folded)")
+      checkMove(opening, "\(tag) home open")
+      let closing = try await sampled("\(tag) home close", tabID: tabID) { app.toggleSidePage() }
+      try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
+      await ctx.sleep(0.6)
+      ctx.expect(settled("\(tag), the home closed again") == wide, "\(tag): closing the home brings every pin back", "\(wide)")
+      checkMove(closing, "\(tag) home close")
+
+      // Narrow: the home closing unfolds the pins while the row's clip still widens, and Forward and Reload come back.
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 760, height: frame.height), display: true)
+      await ctx.sleep(0.8)
+      app.toggleSidePage()
+      try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
+      await ctx.sleep(1.0)
+      let narrow = settled("760, the home open")
+      let widening = try await sampled("760 home close", tabID: tabID) { app.toggleSidePage() }
+      try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
+      await ctx.sleep(0.6)
+      let back = settled("760, the home closed")
+      ctx.log("760: \(narrow) places with the home open, \(back) with it closed")
+      try ctx.require(back > narrow, "the home closing unfolds a pin at 760", "\(narrow) → \(back)")
+      checkMove(widening, "760 home close")
+
+      // Turned back: the home opened again and closed, then opened before the pins are out, so the edges that uncovered
+      // them cover them again from where they're drawn, their earlier motion still running under the new one.
+      app.toggleSidePage()
+      try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
+      await ctx.sleep(1.0)
+      let turned = try await sampled("760 home close turned back", tabID: tabID) {
+        app.toggleSidePage()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { app.toggleSidePage() }
+      }
+      try await ctx.waitUntil("the panel's home open again", timeout: 5) { panel.showing }
+      await ctx.sleep(0.6)
+      ctx.expect(settled("760, turned back") == narrow, "760 turned back: the pins fold again", "\(narrow)")
+      let turnedCovered = under(turned)
+      ctx.expect(turnedCovered.isEmpty, "760 home close turned back: no pin shows over what stays beside it or past the Extensions button",
+                 turnedCovered.prefix(4).joined(separator: "; "))
+      let turnedPast = pastClip(turned)
+      ctx.expect(turnedPast.isEmpty, "760 home close turned back: no pin drawn past the row's clip", turnedPast.prefix(4).joined(separator: "; "))
+      let turnedBreaks = turnedBackBreaks(turned.map { (time: $0.time, places: $0.row) }, toward: widening.last?.row ?? [:],
+                                          peaks: peakSpeeds(widening.map { (time: $0.time, places: $0.row) }))
+      ctx.expect(turnedBreaks.isEmpty, "760 home close turned back: what stays never closes under its gaps, nor jumps",
+                 turnedBreaks.prefix(4).joined(separator: "; "))
+
+      // A private page, narrow enough that the home opening takes the Extensions button into the row's "…" and Forward
+      // and Reload out from before the Incognito tag. The Extensions button doesn't stay, so nothing in it moves: it
+      // holds still while the edges beside it cover it, and closing, uncover it. The tag stays: it stands still until
+      // the title arrives the gap it keeps at rest from it, then goes on with it; closing, they go together.
+      app.toggleSidePage()
+      try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
+      await ctx.sleep(0.6)
+      app.actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
+      ctx.onCleanup { app.actions.editWorkspace(ws, isPrivate: false, userInitiated: false) }
+      await ctx.sleep(1.0)
+      @MainActor func tagMinX() -> CGFloat? {
+        titlePill().flatMap { pillField($0, "incognitoTag") }.flatMap { $0.isHidden ? nil : $0.layer.flatMap(shownX)?.minX }
+      }
+      var privateWidth: CGFloat?
+      for width in stride(from: CGFloat(800), through: 560, by: -20) {
+        w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
+        await ctx.sleep(0.6)
+        let (closedCount, closedTag) = (drawnCount(), tagMinX())
+        app.toggleSidePage()
+        try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
+        await ctx.sleep(0.8)
+        let (gone, openTag) = (cluster()?.isHidden ?? true, tagMinX())
+        app.toggleSidePage()
+        try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
+        await ctx.sleep(0.8)
+        ctx.log("private \(Int(width)): \(closedCount) places, Extensions button \(gone ? "folds" : "stays"), the tag \(closedTag.map { "\(Int($0))" } ?? "-") → \(openTag.map { "\(Int($0))" } ?? "-")")
+        if closedCount > 0, gone, let a = closedTag, let b = openTag, abs(a - b) > 10 { privateWidth = width; break }
+      }
+      let privateTag = try ctx.unwrap(privateWidth.map { "private \(Int($0))" },
+                                      "a window, 800 pt or narrower, where the home opening on a private page folds the Extensions button and moves the Incognito tag")
+      /// The Extensions button going into the "…" or coming out of it: it and each pin and the puzzle in it hold still on
+      /// screen while any of it shows.
+      @MainActor func movesNotStaying(_ samples: [PinFoldSample]) -> [String] {
+        var span: [ObjectIdentifier: (kind: String, minX: CGFloat, maxX: CGFloat)] = [:]
+        for s in samples {
+          for (id, p) in s.places where p.opacity > 0.05 && p.shownMaxX - p.shownX > 0.5 {
+            let was = span[id] ?? (p.kind, p.x, p.x)
+            span[id] = (p.kind, min(was.minX, p.x), max(was.maxX, p.x))
+          }
+        }
+        return span.values.filter { $0.maxX - $0.minX > 1 }.map { "a \($0.kind) drawn from \($0.minX) to \($0.maxX)" }
+      }
+      /// What goes (a pin, the puzzle, the ghost, drawn at the start and not at the end): its x within 1 pt of where it
+      /// started, and drawn, until the edges have covered it (no more than half a point of it shows, inside the Extensions
+      /// button's own cut and the row's clip too).
+      @MainActor func goesInPlace(_ samples: [PinFoldSample]) -> [String] {
+        guard let first = samples.first, let last = samples.last else { return [] }
+        func shown(_ p: (x: CGFloat, maxX: CGFloat, opacity: Float, kind: String, shownX: CGFloat, shownMaxX: CGFloat),
+                   _ s: PinFoldSample) -> CGFloat {
+          guard p.opacity > 0.05 else { return 0 }
+          let cut = s.clusterShown ?? (p.shownX, p.shownMaxX)
+          return min(p.shownMaxX, cut.maxX, s.clipMaxX) - max(p.shownX, cut.minX)
+        }
+        var found: [String] = []
+        for (id, start) in first.places where shown(start, first) > 0.5 && (last.places[id].map { shown($0, last) <= 0.5 } ?? true) {
+          var showing = shown(start, first)
+          for s in samples.dropFirst() {
+            let at = String(format: "at %.3f s: ", s.time)
+            guard let p = s.places[id] else {
+              found.append(at + "a \(start.kind) gone with \(showing) pt of it showing")
+              break
+            }
+            showing = shown(p, s)
+            if showing <= 0.5 { break }
+            if abs(p.x - start.x) > 1 {
+              found.append(at + "a \(start.kind) drawn at \(p.x), from \(start.x), with \(showing) pt of it showing")
+              break
+            }
+          }
+        }
+        return found
+      }
+      /// The Incognito tag moving while the title's leading edge is further from it than the gap they keep at rest.
+      @MainActor func tagAhead(_ samples: [PinFoldSample]) -> [String] {
+        guard let start = samples.first?.tagX, let end = samples.last?.tagX, let lead = samples.last?.titleLeadX else {
+          return ["no Incognito tag or title drawn"]
+        }
+        let gap = lead - end.maxX
+        return samples.compactMap { s in
+          guard let at = s.tagX, let title = s.titleLeadX, abs(at.minX - start.minX) > 0.5, abs(at.minX - end.minX) > 0.5 else { return nil }
+          let now = title - at.maxX
+          return abs(now - gap) > 1
+            ? "at \(String(format: "%.3f", s.time)) s: the tag at \(at.minX), \(now) pt before the title (\(gap) at rest)" : nil
+        }
+      }
+      // At normal speed, then 10× slower (Dew's moves slowed, as a developer can): a layout with no move of its own while
+      // the bar's runs must leave what's leaving as it is too.
+      let speed = app.developerSpeedFactor
+      let (modeShown, modeOn) = (app.preferences.developerModeShown, app.preferences.developerMode)
+      ctx.onCleanup {
+        app.setDeveloperSpeedFactor(speed)
+        app.preferences.developerModeShown = true
+        app.setBoolPreference(.developerMode, modeOn)
+        app.preferences.developerModeShown = modeShown
+        app.services.developer.settingChanged()
+      }
+      // The speed applies in developer mode.
+      app.preferences.developerModeShown = true
+      app.setBoolPreference(.developerMode, true)
+      app.services.developer.settingChanged()
+      for (opens, slow) in [(true, false), (false, false), (true, true), (false, true)] {
+        let name = "\(privateTag) home \(opens ? "open" : "close")\(slow ? ", 10\u{D7} slower" : "")"
+        app.setDeveloperSpeedFactor(slow ? 10 : 1)
+        let samples = try await sampled(name, tabID: tabID, for: slow ? 7 : 1.2) { app.toggleSidePage() }
+        if opens {
+          try await ctx.waitUntil("the panel's home opens", timeout: 15) { panel.showing }
+        } else {
+          try await ctx.waitUntil("the panel's home closes", timeout: 15) { !panel.isShowingOrOpening }
+        }
+        await ctx.sleep(slow ? 1.5 : 0.6)
+        let kept = goesInPlace(samples)
+        ctx.expect(kept.isEmpty, "\(name): what goes keeps its place and shows until the edges have covered it",
+                   kept.prefix(4).joined(separator: "; "))
+        let moved = movesNotStaying(samples)
+        ctx.expect(moved.isEmpty, "\(name): the Extensions button, leaving the row or coming back, never moves; nor does anything in it",
+                   moved.prefix(4).joined(separator: "; "))
+        let travel = (samples.first?.tagX?.minX).flatMap { a in (samples.last?.tagX?.minX).map { abs($0 - a) } } ?? 0
+        ctx.expect(travel > 10, "\(name): the Incognito tag moves", "\(travel) pt")
+        let apart = togetherBreaks(samples.map { (time: $0.time, places: $0.row) })
+        ctx.expect(apart.isEmpty, "\(name): what stays moves together: two neighbors never close under their gap, and narrowing, "
+                   + "the left one stands still until the right one is its gap at rest from it", apart.prefix(4).joined(separator: "; "))
+        let ahead = tagAhead(samples)
+        ctx.expect(ahead.isEmpty, "\(name): the Incognito tag doesn't move before the title is the gap at rest from it",
+                   ahead.prefix(4).joined(separator: "; "))
+        let over = samples.flatMap { s in (s.navOverTitle + s.overTitle).map { "at \(String(format: "%.3f", s.time)) s: \($0)" } }
+        ctx.expect(over.isEmpty, "\(name): Back, Forward, Reload, the Extensions button and the \u{2026} never drawn over the title",
+                   over.prefix(4).joined(separator: "; "))
+      }
+    }
+
+    s.test("topbar page row: on the bar's move, buttons folding into the row's \u{2026}, the project button's words and dot (with errors and without) and the page's marker are covered and uncovered by an edge passing over them, never fading or drawn over the title",
+           timeout: 300, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let panel = app.rightPanel
+      let prefs = app.preferences
+      let (wasOn, wasLayout, frame) = (prefs.localProjects, prefs.buttonLayout, w.frame)
+      let (sidebarShown, sidebarFloating) = (app.layout.showLeftPanel, app.layout.leftPanelFloatingEnabled)
+      ctx.onCleanup {
+        if panel.isShowingOrOpening { panel.showing = false }
+        app.setBoolPreference(.localProjects, wasOn)
+        prefs.buttonLayout = wasLayout
+        app.setLeftPanel(showing: sidebarShown, floating: sidebarFloating)
+        w.setFrame(frame, display: true)
+      }
+      app.setBoolPreference(.localProjects, true)
+      prefs.buttonLayout = .standard
+      app.setLeftPanel(showing: true, floating: false)
+      if panel.isShowingOrOpening { panel.showing = false; await ctx.sleep(1.0) }
+
+      // A project served from a folder of its own: its main page throws once loaded (counted once its errors are
+      // watched), its other page doesn't.
+      let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("dew-e2e-\(UUID().uuidString.prefix(6).lowercased())")
+      let folder = base.appendingPathComponent("shelf", isDirectory: true)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      ctx.onCleanup { try? FileManager.default.removeItem(at: base) }
+      try #"{"name": "shelf"}"#.write(to: folder.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+      // A branch: the project button's words.
+      try FileManager.default.createDirectory(at: folder.appendingPathComponent(".git"), withIntermediateDirectories: true)
+      try "ref: refs/heads/main\n".write(to: folder.appendingPathComponent(".git/HEAD"), atomically: true, encoding: .utf8)
+      try "<!doctype html><title>Shelf</title><h1 style='font:600 32px -apple-system;margin:48px'>Shelf</h1><script>setTimeout(() => { throw new TypeError('shelf') }, 50)</script>"
+        .write(to: folder.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+      try "<!doctype html><title>Notes</title><h1 style='font:600 32px -apple-system;margin:48px'>Notes</h1>"
+        .write(to: folder.appendingPathComponent("notes.html"), atomically: true, encoding: .utf8)
+      let port = try ctx.unwrap(Self.freePort(), "a free port")
+      let server = Process()
+      server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+      server.arguments = ["-m", "http.server", String(port), "--bind", "127.0.0.1"]
+      server.currentDirectoryURL = folder
+      server.standardOutput = FileHandle.nullDevice
+      server.standardError = FileHandle.nullDevice
+      try server.run()
+      ctx.onCleanup { server.terminate() }
+      try await ctx.waitUntil("the server listens", timeout: 20, poll: 0.2) { PortProbe.isListening(port: port) }
+      let t = try await ctx.workspace(d, "Page row", tree: [("m", []), ("s", [])],
+                                      urls: [try ctx.unwrap(URL(string: "http://localhost:\(port)/"), "url"),
+                                             try ctx.unwrap(URL(string: "http://localhost:\(port)/notes.html"), "url")])
+      let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: t.ws)
+      try await ctx.clickRow(d, w, t["m"])
+      try await ctx.waitUntil("main page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
+      let mainTab = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["m"] }, "main page")
+      let sideTab = try ctx.unwrap(ws.tabs.first { $0.id.uuidString == t["s"] }, "side page")
+      try await ctx.waitUntil("Dew finds the project serving the page", timeout: 15) { app.localProjects.found(for: mainTab.url) != nil }
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let root = try ctx.unwrap(content.layer, "content layer")
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w)
+
+      func field(_ name: String, of object: Any) -> Any? { Mirror(reflecting: object).children.first { $0.label == name }?.value }
+      /// The main page's row: the leftmost title pill shown.
+      @MainActor func mainPill() -> TitlePill? {
+        var pills: [TitlePill] = []
+        func walk(_ v: NSView) { if let p = v as? TitlePill { pills.append(p) }; for sub in v.subviews { walk(sub) } }
+        walk(content)
+        return pills.filter { !$0.isHiddenOrHasHiddenAncestor }.min { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+      }
+      /// Where `layer` is drawn now (its presentation), in the content view's layer, along x.
+      @MainActor func shownX(_ layer: CALayer) -> (minX: CGFloat, maxX: CGFloat)? {
+        var x: CGFloat = 0
+        var at: CALayer = layer
+        let width = (layer.presentation() ?? layer).bounds.width
+        while at !== root {
+          guard let parent = at.superlayer else { return nil }
+          x += (at.presentation() ?? at).frame.minX - (parent.presentation() ?? parent).bounds.minX
+          at = parent
+        }
+        return (x, x + width)
+      }
+      /// `layer`'s opacity as drawn, its ancestors' up to `top` included.
+      @MainActor func drawnOpacity(_ layer: CALayer, in top: CALayer) -> Float {
+        var o: Float = 1
+        var at: CALayer? = layer
+        while let l = at {
+          o *= (l.presentation() ?? l).opacity
+          if l === top { break }
+          at = l.superlayer
+        }
+        return o
+      }
+      /// `span` narrowed to what `layer`'s mask lets show (`at`: where `layer` is drawn).
+      @MainActor func masked(_ span: (minX: CGFloat, maxX: CGFloat), by layer: CALayer, at: (minX: CGFloat, maxX: CGFloat)) -> (minX: CGFloat, maxX: CGFloat) {
+        guard let m = layer.mask else { return span }
+        let f = (m.presentation() ?? m).frame
+        return (max(span.minX, at.minX + f.minX), min(span.maxX, at.minX + f.maxX))
+      }
+
+      /// One move (`action`), sampled every 4 ms from before it until it's over: each of the main row's items (the
+      /// project button, its words and dot and errors count, copy link, the "…", the page's marker), how much of it
+      /// shows, at what opacity, and the title's end.
+      @MainActor func sampled(_ name: String, _ action: () -> Void) async throws -> [PageRowSample] {
+        let pill = try ctx.unwrap(mainPill(), "the main row")
+        let samples = PageRowSamples()
+        let start = ProcessInfo.processInfo.systemUptime
+        let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent(), 0.004, 0, 0) { _ in
+          MainActor.assumeIsolated {
+            guard let pillLayer = pill.layer, let row = shownX(pillLayer) else { return }
+            var sample = PageRowSample(time: ProcessInfo.processInfo.systemUptime - start, rowX: row.minX)
+            if let group = field("titleGroup", of: pill) as? NSView, !group.isHidden, let layer = group.layer, let at = shownX(layer) {
+              // Where its drawing ends: its words as far as the group lets them show, else its favicon.
+              var end = at.minX
+              if let favicon = field("favicon", of: pill) as? NSView, !favicon.isHidden, let f = favicon.layer.flatMap(shownX) {
+                end = max(end, min(f.maxX, at.maxX))
+              }
+              if let words = field("title", of: pill) as? NSView, !words.isHidden, let w = words.layer.flatMap(shownX), at.maxX > w.minX + 0.5 {
+                end = max(end, min(w.maxX, at.maxX))
+              }
+              sample.titleMaxX = end
+            }
+            @MainActor func add(_ key: String, _ layer: CALayer, clip: (minX: CGFloat, maxX: CGFloat)? = nil, cut: CALayer? = nil) {
+              guard !layer.isHidden, let at = shownX(layer) else { return }
+              var shown = masked(at, by: layer, at: at)
+              if let clip { shown = (max(shown.minX, clip.minX), min(shown.maxX, clip.maxX)) }
+              if let cut, let cutAt = shownX(cut) { shown = masked(shown, by: cut, at: cutAt) }
+              sample.items[key] = PageRowItem(minX: at.minX, maxX: at.maxX, shownMinX: shown.minX, shownMaxX: max(shown.minX, shown.maxX),
+                                              opacity: drawnOpacity(layer, in: pillLayer))
+            }
+            if let chip = field("project", of: pill) as? NSView, !chip.isHiddenOrHasHiddenAncestor, let chipLayer = chip.layer, let chipAt = shownX(chipLayer) {
+              add("project", chipLayer)
+              // Its parts show only inside it (it cuts them to its bounds while its words go or come) and its own cut.
+              let inside = masked(chipAt, by: chipLayer, at: chipAt)
+              if let words = field("words", of: chip) as? NSView, words.superview != nil, !words.isHidden, let layer = words.layer {
+                add("words", layer, clip: inside)
+              }
+              if let ghost = field("wordsGhost", of: chip) as? CALayer { add("words", ghost, clip: inside) }
+              if let dot = field("dot", of: chip) as? CALayer { add("dot", dot, clip: inside) }
+              if let badge = field("badge", of: chip) as? NSView, !badge.isHidden, let layer = badge.layer { add("errors", layer, clip: inside) }
+              // Its icon as drawn: the mark's picture, centered in its view.
+              if let mark = field("mark", of: chip) as? NSImageView, !mark.isHidden, let layer = mark.layer, let at = shownX(layer) {
+                let half = (mark.image?.size.width ?? 0) / 2, mid = (at.minX + at.maxX) / 2
+                let shown = (max(mid - half, inside.minX), min(mid + half, inside.maxX))
+                sample.items["icon"] = PageRowItem(minX: mid - half, maxX: mid + half, shownMinX: shown.0, shownMaxX: max(shown.0, shown.1),
+                                                   opacity: drawnOpacity(layer, in: pillLayer))
+              }
+            }
+            for view in pill.subviews {
+              guard let button = view as? PillIconButton, !button.isHidden, let layer = button.layer else { continue }
+              if button.symbol == "ellipsis" { add("\u{2026}", layer) } else if button.symbol == "link" { add("copy link", layer) }
+            }
+            if let marker = field("focusIndicator", of: pill) as? CALayer { add("marker", marker) }
+            // The row's items as drawn, against its start: its buttons, the project button, each pin in the Extensions
+            // button that isn't being covered or uncovered, and the title's end.
+            if let group = field("titleGroup", of: pill) as? NSView, !group.isHidden, let at = group.layer.flatMap(shownX) {
+              sample.row["title end"] = (at.maxX - row.minX, at.maxX - row.minX)
+            }
+            if let chip = field("project", of: pill) as? NSView, !chip.isHiddenOrHasHiddenAncestor, let at = chip.layer.flatMap(shownX) {
+              sample.row["project"] = (at.minX - row.minX, at.maxX - row.minX)
+            }
+            for view in pill.subviews {
+              if let button = view as? PillIconButton, !button.isHidden, button.layer?.mask == nil, let at = button.layer.flatMap(shownX) {
+                sample.row["\(button.symbol) \(ObjectIdentifier(button).hashValue % 10_000)"] = (at.minX - row.minX, at.maxX - row.minX)
+              }
+              guard let cluster = view as? ExtensionPillCluster, !cluster.isHidden else { continue }
+              for pin in cluster.subviews where !pin.isHidden && pin.layer?.mask == nil && !(pin is ExtensionGhost) {
+                guard pin is ExtensionIconButton || pin is ExtensionPillOverflowButton, let at = pin.layer.flatMap(shownX) else { continue }
+                sample.row["\(type(of: pin)) \(ObjectIdentifier(pin).hashValue % 10_000)"] = (at.minX - row.minX, at.maxX - row.minX)
+              }
+            }
+            samples.list.append(sample)
+          }
+        }
+        CFRunLoopAddTimer(CFRunLoopGetMain(), timer, .commonModes)
+        await ctx.sleep(0.1)
+        action()
+        await ctx.sleep(1.2)
+        CFRunLoopTimerInvalidate(timer)
+        ctx.log("\(name): \(samples.list.count) samples over \(String(format: "%.2f", samples.list.last?.time ?? 0)) s")
+        return samples.list
+      }
+
+      /// Kinds seen part way covered on some move (two samples or more), over the spec.
+      var covered: [String: Int] = [:]
+      /// Whether the project button drew its dot in any sample.
+      var dotSeen = false
+      /// Moves where the "…" came or went while copy link stayed in the row (slides across its place).
+      var dotsBesideStayer = 0
+      /// Every check of one move: nothing that comes, goes or is covered fades; what's part way covered is counted; what
+      /// stands after the title is never drawn over it, and the words never under the errors count; the marker stands
+      /// still in its row while it's covered or uncovered, and the words and dot on screen (`holds`: not on a move
+      /// turned back, where what was going goes from where it's drawn back to its place).
+      @MainActor func checkMove(_ samples: [PageRowSample], _ name: String, holds: Bool = true, barMove: Bool = true) {
+        // Not on a move turned back: the gap the first layout was taking them to is in neither its start nor its end.
+        if barMove, holds {
+          let apart = togetherBreaks(samples.map { (time: $0.time, places: $0.row) })
+          ctx.expect(apart.isEmpty, "\(name): what stays moves together: two neighbors never close under their gap, and narrowing, "
+                     + "the left one stands still until the right one is its gap at rest from it", apart.prefix(4).joined(separator: "; "))
+        }
+        var fades: [String] = []
+        var overTitle: [String] = []
+        var underCount: [String] = []
+        var atIcon: [String] = []
+        var overDots: [String] = []
+        var partly: [String: Int] = [:]
+        var markerX: Set<Int> = []
+        var heldX: [String: (minX: CGFloat, maxX: CGFloat)] = [:]
+        var underIcon: [String] = []
+        for s in samples {
+          let at = String(format: "%.3f", s.time)
+          if let dot = s.items["dot"], dot.shownMaxX - dot.shownMinX > 0.5 { dotSeen = true }
+          for (key, item) in s.items where key != "\u{2026}" {
+            let width = item.shownMaxX - item.shownMinX
+            if width > 0.5, item.opacity > 0.01, item.opacity < 0.99 { fades.append("at \(at) s: \(key) at opacity \(item.opacity)") }
+            if width > 0.5, width < item.maxX - item.minX - 0.5 {
+              partly[key, default: 0] += 1
+              if key == "marker" { markerX.insert(Int(((item.minX - s.rowX) * 2).rounded())) }
+              if key == "words" || key == "dot" {
+                let was = heldX[key] ?? (item.minX, item.minX)
+                heldX[key] = (min(was.minX, item.minX), max(was.maxX, item.minX))
+              }
+            }
+          }
+          if let end = s.titleMaxX {
+            for (key, item) in s.items where item.minX > end - 40 && item.opacity > 0.05 && item.shownMaxX - item.shownMinX > 0.5 {
+              if item.shownMinX < end - 0.5 { overTitle.append("at \(at) s: \(key) drawn from \(item.shownMinX), the title to \(end)") }
+            }
+          }
+          // At its icon's width (no count), nothing of the words or dot shows: they're covered by then, not after.
+          if s.items["errors"] == nil, let button = s.items["project"], button.maxX - button.minX < Metrics.topBarButtonMaxWidth + 0.5 {
+            for key in ["words", "dot"] {
+              guard let part = s.items[key], part.shownMaxX - part.shownMinX > 0.5 else { continue }
+              atIcon.append("at \(at) s: \(key) drawn \(part.shownMinX)-\(part.shownMaxX), the button \(button.maxX - button.minX) pt wide")
+            }
+          }
+          // A "…" standing still as it comes or goes is cut by what stays beside it: never drawn where a button is.
+          if let dots = s.items["\u{2026}"], dots.opacity > 0.05, dots.shownMaxX - dots.shownMinX > 0.5 {
+            for key in ["copy link", "project"] {
+              guard let other = s.items[key], other.opacity > 0.05, other.shownMaxX - other.shownMinX > 0.5 else { continue }
+              let overlap = min(dots.shownMaxX, other.shownMaxX) - max(dots.shownMinX, other.shownMinX)
+              if overlap > 0.5 { overDots.append("at \(at) s: the \u{2026} drawn \(dots.shownMinX)-\(dots.shownMaxX), \(key) \(other.shownMinX)-\(other.shownMaxX)") }
+            }
+          }
+          // Nor under the button's icon: as the button's leading edge moves toward them, the icon covers them.
+          if let icon = s.items["icon"], icon.opacity > 0.05, icon.shownMaxX - icon.shownMinX > 0.5 {
+            for key in ["words", "dot"] {
+              guard let part = s.items[key], part.shownMaxX - part.shownMinX > 0.5 else { continue }
+              if min(part.shownMaxX, icon.shownMaxX) - max(part.shownMinX, icon.shownMinX) > 0.5 {
+                underIcon.append("at \(at) s: \(key) drawn \(part.shownMinX)-\(part.shownMaxX), the icon \(icon.shownMinX)-\(icon.shownMaxX)")
+              }
+            }
+          }
+          if let count = s.items["errors"], count.opacity > 0.05 {
+            for key in ["words", "dot"] {
+              guard let part = s.items[key], part.shownMaxX - part.shownMinX > 0.5 else { continue }
+              if part.shownMaxX > count.minX + 0.5 { underCount.append("at \(at) s: \(key) drawn to \(part.shownMaxX), the count from \(count.minX)") }
+            }
+          }
+        }
+        ctx.expect(fades.isEmpty, "\(name): nothing fades; an edge covers or uncovers it", fades.prefix(4).joined(separator: "; "))
+        ctx.expect(overTitle.isEmpty, "\(name): nothing after the title is drawn over it", overTitle.prefix(4).joined(separator: "; "))
+        ctx.expect(underCount.isEmpty, "\(name): the words and dot never show under the errors count", underCount.prefix(4).joined(separator: "; "))
+        ctx.expect(underIcon.isEmpty, "\(name): the words and dot never show under the project button's icon", underIcon.prefix(4).joined(separator: "; "))
+        ctx.expect(atIcon.isEmpty, "\(name): the words and dot are covered by the time the button is at its icon's width", atIcon.prefix(4).joined(separator: "; "))
+        ctx.expect(markerX.count <= 1, "\(name): the marker stands still in its row while it's covered or uncovered", "\(markerX.count) places")
+        if holds {
+          let moved = heldX.filter { $0.value.maxX - $0.value.minX > 1 }.sorted { $0.key < $1.key }
+            .map { "\($0.key) drawn from \($0.value.minX) to \($0.value.maxX) while cut" }
+          ctx.expect(moved.isEmpty, "\(name): the words and dot hold still on screen while an edge covers or uncovers them",
+                     moved.joined(separator: "; "))
+        }
+        ctx.expect(overDots.isEmpty, "\(name): the \u{2026} is never drawn where a button beside it is", overDots.prefix(4).joined(separator: "; "))
+        if let first = samples.first, let last = samples.last, (first.items["\u{2026}"] == nil) != (last.items["\u{2026}"] == nil),
+           first.items["copy link"] != nil, last.items["copy link"] != nil {
+          dotsBesideStayer += 1
+          ctx.log("\(name): the \u{2026} \(last.items["\u{2026}"] == nil ? "goes" : "comes") while copy link stays")
+        }
+        ctx.log("\(name): part way covered: \(partly.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
+        for (key, n) in partly where n >= 2 { covered[key, default: 0] += 1 }
+      }
+      /// After a move: nothing left cut or faded in the main row.
+      @MainActor func settled(_ what: String) {
+        guard let pill = mainPill(), let chip = field("project", of: pill) as? NSView else { return }
+        var left: [String] = []
+        let parts: [(String, CALayer?)] = [("project", chip.layer), ("words", (field("words", of: chip) as? NSView)?.layer),
+                                            ("dot", field("dot", of: chip) as? CALayer), ("marker", field("focusIndicator", of: pill) as? CALayer)]
+          + pill.subviews.compactMap { v in (v as? PillIconButton).map { ($0.symbol, $0.layer) } }
+        for (name, layer) in parts {
+          guard let layer else { continue }
+          if layer.mask != nil { left.append("\(name) cut") }
+          if !layer.isHidden, layer.opacity < 0.99 { left.append("\(name) at opacity \(layer.opacity)") }
+        }
+        ctx.expect(left.isEmpty, "\(what): nothing in the row left cut or faded", left.joined(separator: ", "))
+        ctx.expect(field("wordsGhost", of: chip) as? CALayer == nil, "\(what): the words' picture is gone")
+      }
+      @MainActor func projectForm() -> String {
+        guard let chip = mainPill().flatMap({ field("project", of: $0) as? NSView }) else { return "none" }
+        guard !chip.isHiddenOrHasHiddenAncestor else { return "folded" }
+        guard let words = field("words", of: chip) as? NSView else { return "-" }
+        return words.superview != nil && !words.isHidden ? "words" : "icon"
+      }
+
+      // A narrow side page: as it opens the main row runs short of room for the project's words and dot, and the page's
+      // marker comes after the title; closing, they come back and it goes. Then the same with the page's errors counted.
+      var roomy: CGFloat?
+      for width: CGFloat in [1100, 1250, 1400, 1560] {
+        w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
+        await ctx.sleep(0.6)
+        if projectForm() == "words" { roomy = width; break }
+      }
+      let windowWidth = try ctx.unwrap(roomy, "a window wide enough for the project's words (at 1560 pt: \(projectForm()))")
+      ctx.log("window at \(Int(windowWidth)) pt: the main row's project button \(projectForm())")
+      app.actions.toggleTabInSideView(sideTab)
+      if !panel.showing { app.effects.setSplitScreen(open: true) }
+      try await ctx.waitUntil("the side page shows", timeout: 10) { app.displayedSecondaryTab === sideTab }
+      ws.liveState.focusedOn = .primary
+      var narrowWidth: CGFloat?
+      for width in stride(from: windowWidth - 340, through: RightPanelState.minWidth, by: -20) {
+        panel.dragDivider(to: width)
+        panel.endDividerDrag()
+        await ctx.sleep(0.4)
+        if projectForm() == "icon" { narrowWidth = width } else if narrowWidth != nil { break }
+      }
+      // The narrowest side page that still puts it at its icon: its words have the most room to go.
+      if let narrowWidth {
+        panel.dragDivider(to: narrowWidth)
+        panel.endDividerDrag()
+        await ctx.sleep(0.4)
+      }
+      try ctx.require(narrowWidth != nil, "a side page narrow enough puts the main row's project button at its icon", projectForm())
+      ctx.log("side page at \(Int(narrowWidth ?? 0)) pt: the main row's project button \(projectForm())")
+      // Closed and opened again (as the moves below do), it's still at its icon: a side page opening may not come back
+      // at the width it was dragged to, so it's nudged until it does.
+      var target = narrowWidth ?? panel.width
+      @MainActor func reopensAtIcon(_ tag: String) async throws {
+        var reopens = false
+        for _ in 0..<12 {
+          app.toggleSplitScreen()
+          try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
+          await ctx.sleep(0.6)
+          app.toggleSplitScreen()
+          try await ctx.waitUntil("open", timeout: 3) { panel.showing }
+          await ctx.sleep(0.8)
+          let form = projectForm()
+          ctx.log("\(tag): reopened: side page \(Int(panel.width)) pt (dragged to \(Int(target))), project button \(form)")
+          if form == "icon" { reopens = true; break }
+          target += form == "words" ? 20 : -20
+          panel.dragDivider(to: target)
+          panel.endDividerDrag()
+          await ctx.sleep(0.4)
+        }
+        try ctx.require(reopens, "\(tag): a side page opened again puts the main row's project button at its icon", projectForm())
+      }
+      try await reopensAtIcon("no errors")
+      for errors in [false, true] {
+        let tag = errors ? "with errors" : "no errors"
+        if errors {
+          let watched = try ctx.unwrap(app.localProjects.found(for: mainTab.url)?.project.folder, "the project's folder")
+          app.localProjects.watchErrors(watched, true)
+          ctx.onCleanup { app.localProjects.watchErrors(watched, false) }
+          try await ctx.waitUntil("its page is watched", timeout: 5) { app.localProjects.errors.isWatching(mainTab) }
+          app.runtime.reload(mainTab)
+          try await ctx.waitUntil("the page's error is counted", timeout: 15) { app.localProjects.errors.count(for: mainTab) >= 1 }
+          await ctx.sleep(0.6)
+          // The count widens the button: the side page that puts it at its icon is narrower.
+          try await reopensAtIcon("with errors")
+        }
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
+        await ctx.sleep(0.8)
+        settled("side page closed, \(tag)")
+        let closedForm = projectForm()
+        let opening = try await sampled("side page open, \(tag)") { app.toggleSplitScreen() }
+        try await ctx.waitUntil("open", timeout: 3) { panel.showing }
+        await ctx.sleep(0.6)
+        settled("side page open, \(tag)")
+        ctx.log("\(tag): the project button \(closedForm) closed, \(projectForm()) open")
+        try ctx.require(closedForm == "words" && projectForm() == "icon", "\(tag): opening the side page puts the project button at its icon",
+                        "\(closedForm) → \(projectForm())")
+        checkMove(opening, "side page open, \(tag)")
+        let closing = try await sampled("side page close, \(tag)") { app.toggleSplitScreen() }
+        try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
+        await ctx.sleep(0.6)
+        settled("side page closed again, \(tag)")
+        checkMove(closing, "side page close, \(tag)")
+        // Turned back part way: the edge goes back over them from where it is, and nothing is left cut.
+        let back = try await sampled("side page open and back, \(tag)") {
+          app.toggleSplitScreen()
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { app.toggleSplitScreen() }
+        }
+        await ctx.sleep(0.6)
+        settled("side page turned back, \(tag)")
+        checkMove(back, "side page open and back, \(tag)", holds: false)
+        let backBreaks = turnedBackBreaks(back.map { (time: $0.time, places: $0.row) }, toward: opening.last?.row ?? [:],
+                                          peaks: peakSpeeds((opening + closing).map { (time: $0.time, places: $0.row) }))
+        ctx.expect(backBreaks.isEmpty, "side page open and back, \(tag): what stays never closes under its gaps, nor jumps",
+                   backBreaks.prefix(4).joined(separator: "; "))
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("open", timeout: 3) { panel.showing }
+        await ctx.sleep(0.8)
+      }
+      // The dot shows only for a project with one (none here has a server running): checked when it's drawn.
+      ctx.expect((covered["words"] ?? 0) >= 2 && (dotSeen ? (covered["dot"] ?? 0) >= 1 : true),
+                 "the project's words (and dot, when it has one) show part way covered as they go and come", "\(covered), dot \(dotSeen ? "drawn" : "never drawn")")
+      ctx.expect((covered["marker"] ?? 0) >= 1, "the page's marker shows part way covered or uncovered by the title's end", "\(covered)")
+
+      // Focus moving between the pages hands the Extensions button between their rows on the layout's spring. The main
+      // row taking it back runs short of room for the project's words while its end stays: the button goes to its icon,
+      // its leading edge moving toward the words, and the icon covers them, never drawn over them.
+      // The widest side page where the focus decides it: the main row's project button at its words with the focus on one
+      // page and at its icon with it on the other. The focus moving to the page that gives the icon narrows the button while
+      // the row's end stays, its leading edge moving toward the words: the icon covers them, never drawn over them.
+      var hand: (width: CGFloat, toIcon: FocusedPane)?
+      for width in stride(from: panel.width, through: RightPanelState.minWidth, by: -10) {
+        panel.dragDivider(to: width)
+        panel.endDividerDrag()
+        ws.liveState.focusedOn = .primary
+        await ctx.sleep(0.6)
+        let onMain = projectForm()
+        ws.liveState.focusedOn = .secondary
+        await ctx.sleep(0.6)
+        let onSide = projectForm()
+        ctx.log("hand-off search: side page \(Int(panel.width)) pt, focus on the main page: \(onMain), on the side page: \(onSide)")
+        if onMain == "icon", onSide == "words" { hand = (width, .primary); break }
+        if onMain == "words", onSide == "icon" { hand = (width, .secondary); break }
+        if onMain == "words", onSide == "words" { break }
+      }
+      let found = try ctx.unwrap(hand, "a side page width where the focus decides whether the main row's project button has its words")
+      let handTo = "focus moving to the \(found.toIcon == .primary ? "main" : "side") page, the main row's project button to its icon"
+      ws.liveState.focusedOn = found.toIcon == .primary ? .secondary : .primary
+      await ctx.sleep(0.8)
+      try ctx.require(projectForm() == "words", "before \(handTo): the main row's project button has its words", projectForm())
+      let handed = try await sampled(handTo) { ws.liveState.focusedOn = found.toIcon }
+      await ctx.sleep(0.6)
+      ctx.log("\(handTo): \(projectForm())")
+      try ctx.require(projectForm() == "icon", "\(handTo): it ends at its icon", projectForm())
+      settled(handTo)
+      checkMove(handed, handTo, barMove: false)
+      ws.liveState.focusedOn = .primary
+      await ctx.sleep(0.6)
+
+      // Under Reduce Motion, Back coming (the errors count going back to 0 with it): the marker and the project button's
+      // badge are covered and uncovered as on a move, never faded or drawn over the title's words.
+      let savedReduce = Motion.reduceMotionOverride
+      Motion.reduceMotionOverride = true
+      ctx.onCleanup { Motion.reduceMotionOverride = savedReduce }
+      let marker = try ctx.unwrap(mainPill().flatMap { field("focusIndicator", of: $0) as? CALayer }, "the main row's marker")
+      try ctx.require(!marker.isHidden, "the page's marker shows in the main row with the side page open")
+      let notes = try ctx.unwrap(URL(string: "http://localhost:\(port)/notes.html"), "url")
+      let reduced = "reduce motion, Back comes"
+      let backComing = try await sampled(reduced) { app.runtime.navigate(mainTab, to: notes) }
+      try await ctx.waitUntil("\(reduced): done", timeout: 10) { mainTab.liveState.canGoBack }
+      await ctx.sleep(0.4)
+      checkMove(backComing, reduced, barMove: false)
+      settled(reduced)
+      // Back again (Forward shows then), the row the narrow-window search below is set for.
+      app.runtime.goBack(mainTab)
+      try await ctx.waitUntil("Back goes", timeout: 10) { !mainTab.liveState.canGoBack }
+      await ctx.sleep(0.4)
+      Motion.reduceMotionOverride = savedReduce
+
+      // The panel's home in a narrow window: the project button goes into the row's "…" and comes back out of it.
+      app.toggleSplitScreen()
+      try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
+      // A window just narrow enough that the home's opening folds the project button into a new "…" while Copy link stays
+      // (it folds only at the narrowest widths): Copy link slides across the "…"'s place, its trailing edge uncovering it.
+      @MainActor func rowShows() -> (dots: Bool, copy: Bool) {
+        guard let pill = mainPill() else { return (false, false) }
+        func shows(_ symbol: String) -> Bool { pill.subviews.contains { ($0 as? PillIconButton)?.symbol == symbol && !$0.isHidden } }
+        return (shows("ellipsis"), shows("link"))
+      }
+      var besideWidth: CGFloat?
+      for width: CGFloat in stride(from: 1040, through: 780, by: -20) {
+        w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
+        await ctx.sleep(0.6)
+        let closed = rowShows()
+        app.toggleSidePage()
+        try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
+        await ctx.sleep(0.8)
+        let open = rowShows()
+        app.toggleSidePage()
+        try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
+        await ctx.sleep(0.8)
+        if !closed.dots, closed.copy, open.dots, open.copy { besideWidth = width; break }
+      }
+      let besideAt = try ctx.unwrap(besideWidth, "a window width where the panel's home folds a button into a new \u{2026} beside Copy link")
+      ctx.log("window at \(Int(besideAt)) pt: the home's opening brings a \u{2026} beside Copy link")
+      let besideOpen = try await sampled("home open beside copy link") { app.toggleSidePage() }
+      try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
+      await ctx.sleep(0.6)
+      settled("home open beside copy link")
+      checkMove(besideOpen, "home open beside copy link")
+      let besideClose = try await sampled("home close beside copy link") { app.toggleSidePage() }
+      try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
+      await ctx.sleep(0.6)
+      settled("home close beside copy link")
+      checkMove(besideClose, "home close beside copy link")
+
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 760, height: frame.height), display: true)
+      await ctx.sleep(0.8)
+      var homeFolds = false
+      for round in 0..<2 {
+        let before = projectForm()
+        let opening = try await sampled("home open \(round)") { app.toggleSidePage() }
+        try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
+        await ctx.sleep(0.6)
+        settled("home open \(round)")
+        let after = projectForm()
+        ctx.log("home \(round): the project button \(before) → \(after)")
+        checkMove(opening, "home open \(round)")
+        let closing = try await sampled("home close \(round)") { app.toggleSidePage() }
+        try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
+        await ctx.sleep(0.6)
+        settled("home close \(round)")
+        checkMove(closing, "home close \(round)")
+        if before != "folded", after == "folded" { homeFolds = true; break }
+        w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 640, height: frame.height), display: true)
+        await ctx.sleep(0.8)
+      }
+      try ctx.require(homeFolds, "the panel's home folds the project button into the row's \u{2026} in a narrow window")
+      // The edge crosses its icon in about a frame's time: seen part way on one move of the two is enough.
+      ctx.expect((covered["project"] ?? 0) >= 1, "the project button shows part way covered going into the \u{2026} or coming out", "\(covered)")
+      ctx.expect(dotsBesideStayer >= 1, "the \u{2026} comes or goes on the panel's home while copy link stays beside it", "\(dotsBesideStayer) moves")
+    }
   }
 
   /// An unpacked extension written to a temporary folder: a manifest with an action, and its icon, `symbol` in white on a
@@ -720,4 +1772,135 @@ extension UISuites {
 
   /// The largest channel difference.
   static func distance(_ a: E2ECapture.Pixel, _ b: E2ECapture.Pixel) -> Int { max(abs(a.r - b.r), abs(a.g - b.g), abs(a.b - b.b)) }
+}
+
+/// Moving together, on one bar move (design rule M14): for each two neighbors in the row after the
+/// title that stay (`rows`: each sample's places as drawn, against the row's start; the title's end as "title end"),
+/// their gap never closes under the smaller of their gaps before the move and at rest, less 1 pt, and narrowing, the left
+/// one stands still while the gap is still more than its gap at rest and 1 pt. What stays is what shows in every sample.
+/// Not for a move turned back (`turnedBackBreaks`): the gap its first layout was taking them to is in neither its start
+/// nor its end.
+@MainActor private func togetherBreaks(_ rows: [(time: TimeInterval, places: [String: (minX: CGFloat, maxX: CGFloat)])]) -> [String] {
+  guard let first = rows.first?.places, let last = rows.last?.places, let titleEnd = last["title end"]?.maxX else {
+    return ["no title drawn"]
+  }
+  let stays = last.keys.filter { key in last[key]!.minX >= titleEnd - 0.5 && rows.allSatisfy { $0.places[key] != nil } }
+    .sorted { last[$0]!.minX < last[$1]!.minX }
+  var found: [String] = []
+  for (left, right) in zip(stays, stays.dropFirst()) {
+    let rest = last[right]!.minX - last[left]!.maxX
+    let least = min(rest, first[right]!.minX - first[left]!.maxX) - 1
+    let start = first[left]!.minX
+    let narrowing = last[left]!.minX < start - 1
+    for row in rows {
+      let l = row.places[left]!, gap = row.places[right]!.minX - l.maxX
+      let at = String(format: "at %.3f s: ", row.time)
+      let r = row.places[right]!
+      let places = String(format: " (%@ %.1f-%.1f, %@ %.1f-%.1f; before %.1f and %.1f, at rest %.1f and %.1f)", left, l.minX, l.maxX,
+                          right, r.minX, r.maxX, first[left]!.maxX, first[right]!.minX, last[left]!.maxX, last[right]!.minX)
+      if gap < least { found.append(at + "\(left) and \(right) \(gap) pt apart, \(rest) at rest" + places) }
+      if narrowing, gap > rest + 1, abs(l.minX - start) > 1 {
+        found.append(at + "\(left) moved \(l.minX - start) pt with \(right) \(gap) pt from it, \(rest) at rest" + places)
+      }
+    }
+  }
+  return found
+}
+
+/// How long a step between two samples counts for: no less than a frame, since a drawn place changes once a frame
+/// however close together the samples are (and a late one, on a busy host, has its whole wait).
+private func stepTime(_ dt: TimeInterval) -> TimeInterval { max(dt, 1.0 / 60) }
+
+/// Each item's top speed on `rows` (points a second, `stepTime`), as sampled.
+@MainActor private func peakSpeeds(_ rows: [(time: TimeInterval, places: [String: (minX: CGFloat, maxX: CGFloat)])]) -> [String: CGFloat] {
+  var peak: [String: CGFloat] = [:]
+  for (before, after) in zip(rows, rows.dropFirst()) {
+    for (key, at) in after.places {
+      guard let was = before.places[key] else { continue }
+      peak[key] = max(peak[key] ?? 0, abs(at.minX - was.minX) / stepTime(after.time - before.time))
+    }
+  }
+  return peak
+}
+
+/// A move turned back part way, for what stays (as `togetherBreaks`): two neighbors never closer than the smallest of
+/// their gaps before, at rest, and at rest on the move it turned back (`toward`, that move's end), less 1 pt; and none
+/// of them goes faster between two samples than on the moves there and back (`peaks`, points a second), by more than a
+/// quarter and 2 pt: what moves runs on those moves' curves, without a jump of its own.
+@MainActor private func turnedBackBreaks(_ rows: [(time: TimeInterval, places: [String: (minX: CGFloat, maxX: CGFloat)])],
+                                         toward: [String: (minX: CGFloat, maxX: CGFloat)], peaks: [String: CGFloat]) -> [String] {
+  guard let first = rows.first?.places, let last = rows.last?.places, let titleEnd = last["title end"]?.maxX else {
+    return ["no title drawn"]
+  }
+  let stays = last.keys.filter { key in last[key]!.minX >= titleEnd - 0.5 && rows.allSatisfy { $0.places[key] != nil } }
+    .sorted { last[$0]!.minX < last[$1]!.minX }
+  var found: [String] = []
+  for (left, right) in zip(stays, stays.dropFirst()) {
+    let rest = last[right]!.minX - last[left]!.maxX
+    let there = toward[left].flatMap { l in toward[right].map { $0.minX - l.maxX } } ?? rest
+    let least = min(rest, there, first[right]!.minX - first[left]!.maxX) - 1
+    for row in rows {
+      let gap = row.places[right]!.minX - row.places[left]!.maxX
+      if gap < least {
+        found.append(String(format: "at %.3f s: %@ and %@ %.1f pt apart (%.1f at rest, %.1f where it was going)", row.time, left, right,
+                            gap, rest, there))
+      }
+    }
+  }
+  for key in stays {
+    for (before, after) in zip(rows, rows.dropFirst()) {
+      let dt = stepTime(after.time - before.time)
+      let step = abs(after.places[key]!.minX - before.places[key]!.minX)
+      if step > (peaks[key] ?? 0) * dt * 1.25 + 2 {
+        found.append(String(format: "at %.3f s: %@ stepped %.1f pt in %.0f ms (%.0f pt a second at most there and back)", after.time,
+                            key, step, dt * 1000, peaks[key] ?? 0))
+      }
+    }
+  }
+  return found
+}
+
+/// The page row's fold spec's samples, as they're taken.
+private final class PageRowSamples {
+  var list: [PageRowSample] = []
+}
+
+/// One sample of the page row's fold spec (window points, as drawn): the row's start, the title's end, and each item.
+private struct PageRowSample {
+  var time: TimeInterval
+  var rowX: CGFloat
+  var titleMaxX: CGFloat?
+  var items: [String: PageRowItem] = [:]
+  /// What's in the row as drawn, against its start (`togetherBreaks`).
+  var row: [String: (minX: CGFloat, maxX: CGFloat)] = [:]
+}
+
+/// One of the page row's items in a sample: where it's drawn, how much of it shows, and its opacity as drawn.
+private struct PageRowItem {
+  var minX, maxX, shownMinX, shownMaxX: CGFloat
+  var opacity: Float
+}
+
+/// The pins' fold spec's samples, as they're taken.
+private final class PinFoldSamples {
+  var list: [PinFoldSample] = []
+}
+
+/// One sample of the pins' fold spec: each pin's and the Extensions button's place and how much of it shows, the row's
+/// end and clip (window points, as drawn), and what's drawn over the title: Back, Forward or Reload before it, the
+/// Extensions button or the row's "…" after it.
+private struct PinFoldSample {
+  var time: TimeInterval
+  var rowMaxX: CGFloat
+  var clipMaxX: CGFloat
+  var places: [ObjectIdentifier: (x: CGFloat, maxX: CGFloat, opacity: Float, kind: String, shownX: CGFloat, shownMaxX: CGFloat)] = [:]
+  var clusterX: (minX: CGFloat, maxX: CGFloat)?
+  var clusterShown: (minX: CGFloat, maxX: CGFloat)?
+  var navOverTitle: [String] = []
+  var overTitle: [String] = []
+  /// The Incognito tag as drawn, and the title's leading edge.
+  var tagX: (minX: CGFloat, maxX: CGFloat)?
+  var titleLeadX: CGFloat?
+  /// What's in the row as drawn, against its start (`togetherBreaks`).
+  var row: [String: (minX: CGFloat, maxX: CGFloat)] = [:]
 }

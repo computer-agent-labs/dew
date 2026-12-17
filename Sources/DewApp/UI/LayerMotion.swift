@@ -421,6 +421,66 @@ enum LayerMotion {
     }
   }
 
+  /// `layer`, inside `container`, held still on screen along x while `container` moves: its own motions of `position`
+  /// are dropped, its x goes at once to `x` (in `container`'s points, where `container` is going), and each of
+  /// `container`'s position motions under way is added to it the other way along x (the same curve from the same start),
+  /// so on screen the two cancel and only what moves around it moves. A motion added to `container` later doesn't reach
+  /// it, nor does `container`'s superlayer's own.
+  static func holdStill(_ layer: CALayer, in container: CALayer, x: CGFloat) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    stop(layer, "position")
+    layer.position.x = x + layer.anchorPoint.x * layer.bounds.width
+    CATransaction.commit()
+    addMotions(of: container, to: layer, sign: -1)
+  }
+
+  /// A view's frame set at once to `frame` (in `container`'s points, where it's going), held there on screen along x as
+  /// `holdStill(_:in:x:)` holds a layer.
+  static func holdStill(_ view: NSView, in container: CALayer, frame: CGRect) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    view.frame = frame
+    if let layer = view.layer {
+      stop(layer, "position")
+      stop(layer, "bounds.size")
+    }
+    CATransaction.commit()
+    if let layer = view.layer { addMotions(of: container, to: layer, sign: -1) }
+  }
+
+  /// `layer` (inside something held still in `container`, a cut over it) moved along x by each of `container`'s
+  /// position motions under way, so it goes where `container` goes on screen, on its curves, the earlier ones still
+  /// running included.
+  static func follow(_ layer: CALayer, motionsOf container: CALayer) {
+    addMotions(of: container, to: layer, sign: 1)
+  }
+
+  /// Each of `container`'s position motions under way, added to `layer` along x (`sign` -1: the other way). Not a motion
+  /// held at its end (`slide`'s, never removed): copied, it would hold `layer` there for good.
+  private static func addMotions(of container: CALayer, to layer: CALayer, sign: CGFloat) {
+    func along(_ value: Any?) -> NSValue? {
+      (value as? NSValue).map { NSValue(point: CGPoint(x: sign * $0.pointValue.x, y: 0)) }
+    }
+    for key in container.animationKeys() ?? [] where key.hasPrefix("dew.position.") {
+      guard let running = container.animation(forKey: key) as? CAPropertyAnimation, running.isAdditive, running.isRemovedOnCompletion,
+            let copy = running.copy() as? CAPropertyAnimation else { continue }
+      if let basic = copy as? CABasicAnimation {
+        guard let from = along(basic.fromValue), let to = along(basic.toValue) else { continue }
+        basic.fromValue = from
+        basic.toValue = to
+      } else if let sampled = copy as? CAKeyframeAnimation, let values = sampled.values {
+        // A move along sampled ways (`RowPush`): the same samples.
+        sampled.values = values.compactMap(along)
+      } else {
+        continue
+      }
+      serial &+= 1
+      layer.add(copy, forKey: "dew.position.\(serial)")
+    }
+  }
+
+
   private static var serial = 0
 
   /// Stops every motion of `keyPath` on the layer (the value is already at its end).

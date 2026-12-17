@@ -1,6 +1,7 @@
 import Accessibility
 import AppKit
 import DewCore
+import os
 
 /// The workspace's extensions at the trailing edge of the main page's controls (`ExtensionPillCluster`):
 /// `[ghost] [pinned (newest leftmost, oldest nearest puzzle)] [puzzle]`, each a uniform 28 × 28 pt plate with
@@ -33,13 +34,41 @@ final class ExtensionPillCluster: NSView {
   private var _maxInlinePins: Int = .max
   var maxInlinePins: Int {
     get { _maxInlinePins }
-    set {
-      let clamped = max(0, newValue)
-      guard clamped != _maxInlinePins else { return }
-      _maxInlinePins = clamped
-      sync()
-    }
+    set { setInline(newValue, fold: nil) }
   }
+
+  /// Room for `count` pinned icons in the row, on the row's move (`fold`, its curve when folds go on the move,
+  /// `FoldMotion`). With one, a pin that folds holds still on screen where it is, whole, while what stays beside it in
+  /// the Extensions button (the pin or puzzle after it, the button's leading edge) slides over it; one that unfolds holds
+  /// still at its place from the start and they uncover it. The pins that stay and the puzzle move with the row's end on
+  /// the same curve, so none steps a place on its own (design rule M14). Without one, at once.
+  /// `gate`: why the row's move gave a fold or none, logged with the change (`lastFold`).
+  func setInline(_ count: Int, fold: Animation?, gate: @autoclosure () -> String = "") {
+    let clamped = max(0, count)
+    guard clamped != _maxInlinePins else {
+      staysFrom = 0
+      return
+    }
+    let was = _maxInlinePins
+    _maxInlinePins = clamped
+    let slides = puzzle != nil && window != nil && !isHidden ? fold : nil
+    lastFold = "\(was == .max ? "all" : "\(was)") to \(clamped) pins \(slides != nil ? "on the move" : "at once"): \(gate()), "
+      + "puzzle \(puzzle != nil), in a window \(window != nil), hidden \(isHidden)"
+    Self.log.debug("pins: \(self.lastFold, privacy: .public)")
+    sync(fold: slides)
+  }
+  /// The last change of the pin count (`setInline`): from and to, on the move or at once, and why.
+  private(set) var lastFold = ""
+  private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "topbar")
+  /// Where what stays in it on this layout's fold starts once the fold is over, from its leading edge: past the pins
+  /// coming, which hold still at their places until it uncovers them. That edge (the first pin that stays, else the
+  /// puzzle) is the one drawn passing over what stands before the button in its row; the button's own leading edge runs
+  /// ahead of it, over the pins it's covering or uncovering. 0 with no fold.
+  private(set) var staysFrom: CGFloat = 0
+
+  /// Taking no clicks: fading into its row's "…" (`TitlePill`).
+  var inert = false
+  override func hitTest(_ point: NSPoint) -> NSView? { inert ? nil : super.hitTest(point) }
 
   /// Tears down every icon, puzzle, ghost, observation and anchor before moving or removing the cluster.
   func leave() {
@@ -75,6 +104,9 @@ final class ExtensionPillCluster: NSView {
     for view in icons.values { view.leave() }
     puzzle?.leave()
     icons = [:]
+    folded = [:]
+    wiped = []
+    foldMotion = nil
     puzzle = nil
     ghost = nil
     order = []
@@ -87,6 +119,16 @@ final class ExtensionPillCluster: NSView {
   private var ghost: ExtensionGhost?
   private var order: [NSView] = []
   private var observation: StateObservation?
+  /// Pins folded into the Extensions button and still being covered by its edge, by key: one that comes back before it's
+  /// gone is the same icon, uncovered again from where the edge shows it now (design rule M6).
+  private var folded: [String: ExtensionIconButton] = [:]
+  /// This sync's fold (`setInline`), for `layout()`: the move, and the icons going in (`into`) and coming out, one of them
+  /// perhaps turned back on its way in (`back`).
+  private var foldMotion: Animation?
+  private var wiped: [(view: NSView, into: Bool, back: Bool)] = []
+  /// Where each view stood in the row before this sync's fold (`order`'s index): a pin going in is covered by what stood
+  /// beside it, wherever it's drawn (one not yet uncovered when the move turned back is drawn past the puzzle).
+  private var rankBefore: [ObjectIdentifier: Int] = [:]
   /// The icons it makes room for (`ExtensionPillLayout.places`), as last laid out.
   private(set) var places = 0
 
@@ -117,10 +159,11 @@ final class ExtensionPillCluster: NSView {
   override var isFlipped: Bool { true }
 
   /// The icons as the model has them now; with `motion` (the change's animation), the ones that come and go fade in and
-  /// out on it.
-  private func sync(motion: Animation? = nil) {
+  /// out on it. With `fold` (the row's move, `setInline`), the ones that come and go fold out of and into the puzzle.
+  private func sync(motion: Animation? = nil, fold: Animation? = nil) {
     let model = system.model
     let layout = system.pillLayout(in: workspaceID, maxInline: maxInlinePins)
+    let before = Set(icons.keys)
     var shown: [NSView] = []
     if let id = layout.ghost, let info = model.info(id) {
       if ghost?.info.id != id {
@@ -135,17 +178,41 @@ final class ExtensionPillCluster: NSView {
       old.removeFromSuperview()
     }
     var keep: Set<String> = []
+    // The fold's icons going in (still pinned, no longer inline).
+    let going = fold.map { _ in before.subtracting((layout.temporary.map { ["t:" + $0] } ?? []) + layout.inline) } ?? []
+    wiped = []
+    foldMotion = fold
+    rankBefore = Dictionary(order.enumerated().map { (ObjectIdentifier($0.element), $0.offset) }) { first, _ in first }
     func button(_ info: ExtensionInfo, temporary: Bool) -> ExtensionIconButton {
       let key = (temporary ? "t:" : "") + info.id
       keep.insert(key)
-      let view = icons[key] ?? {
-        let view = ExtensionIconButton(app: app, system: system, workspaceID: workspaceID)
+      if let view = icons[key] ?? folded.removeValue(forKey: key) {
+        if icons[key] == nil {
+          // Turned back on its way in: from where it's drawn, as much of it uncovered as shows (`layout()`).
+          icons[key] = view
+          view.wake()
+          if fold != nil {
+            wiped.append((view, into: false, back: true))
+          } else if let layer = view.layer {
+            // At once: uncut, and no longer held still (`layout()`), or it would stay put while the row moves, then snap.
+            layer.mask = nil
+            LayerMotion.stop(layer, "position")
+          }
+        }
         view.ink = ink
-        addSubview(view)
-        icons[key] = view
-        Self.fadeIn(view, motion: motion)
+        view.show(info, isTemporary: temporary)
         return view
-      }()
+      }
+      let view = ExtensionIconButton(app: app, system: system, workspaceID: workspaceID)
+      view.ink = ink
+      if let puzzle { addSubview(view, positioned: .below, relativeTo: puzzle) } else { addSubview(view) }
+      icons[key] = view
+      if fold != nil {
+        // Whole at once, uncovered by the button's edge (`layout()`).
+        wiped.append((view, into: false, back: false))
+      } else {
+        Self.fadeIn(view, motion: motion)
+      }
       view.ink = ink
       view.show(info, isTemporary: temporary)
       return view
@@ -173,10 +240,24 @@ final class ExtensionPillCluster: NSView {
     for (key, view) in icons where !keep.contains(key) {
       icons[key] = nil
       view.leave()
-      Self.fadeOut(view, motion: motion)
+      if let fold, going.contains(key), view.window != nil, let layer = view.layer {
+        // Covered by the button's edge where it is (`layout()`), gone once covered unless it came back meanwhile.
+        folded[key] = view
+        wiped.append((view, into: true, back: false))
+        LayerMotion.after(fold, on: layer) { [weak self, weak view] in
+          guard let self, let view, self.folded[key] === view else { return }
+          self.folded[key] = nil
+          view.removeFromSuperview()
+        }
+      } else {
+        Self.fadeOut(view, motion: motion)
+      }
     }
     order = shown
     places = layout.places
+    let comingIn = Set(wiped.filter { !$0.into }.map { ObjectIdentifier($0.view) })
+    let firstStay = shown.firstIndex { !comingIn.contains(ObjectIdentifier($0)) } ?? 0
+    staysFrom = CGFloat(firstStay) * (Self.placeWidth + Self.gap)
     invalidateIntrinsicContentSize()
     needsLayout = true
     superview?.needsLayout = true
@@ -217,12 +298,108 @@ final class ExtensionPillCluster: NSView {
 
   override func layout() {
     super.layout()
+    // A fold (`setInline`) moves each place on the row's move, which moves the cluster's own frame on the same curve:
+    // a pin that stays shifts a place inside the cluster as the cluster shifts the other way, so on screen it rides with
+    // the row's end. A pin coming or going holds still on screen instead, where it's drawn going and at its place coming
+    // (`LayerMotion.holdStill`: the cluster's move undone), and the edges beside it that stay cover or uncover it as
+    // they pass: the pin or puzzle after it, and the one before it (the cluster's leading edge when none is), so it's
+    // never drawn under one. Turned back, it goes from where it's drawn to its place. Otherwise at once.
+    let fold = foldMotion
+    foldMotion = nil
+    let wipes = wiped
+    wiped = []
+    var coming: [ObjectIdentifier: Bool] = [:]
+    for wipe in wipes where !wipe.into { coming[ObjectIdentifier(wipe.view)] = wipe.back }
+    var slots: [(view: NSView, frame: CGRect)] = []
     var x: CGFloat = 0
     let size = Self.placeWidth
     let y = (bounds.height - Metrics.topBarButtonHeight) / 2
     for view in order {
-      view.frame = CGRect(x: x, y: y, width: size, height: Metrics.topBarButtonHeight)
+      slots.append((view, CGRect(x: x, y: y, width: size, height: Metrics.topBarButtonHeight)))
       x += size + Self.gap
+    }
+    guard let fold, let layer, !wipes.isEmpty else {
+      for (view, frame) in slots {
+        if let fold, !view.frame.isEmpty { LayerMotion.set(view, frame: frame, animation: fold) } else { view.frame = frame }
+      }
+      return
+    }
+    // In the row's points (the cluster's superview's), as drawn now and where the move ends: the cluster's leading edge,
+    // and the places of the views that stay.
+    let clusterNow = (layer.presentation() ?? layer).frame.minX
+    let clusterEnd = frame.minX
+    func drawn(_ view: NSView) -> CGRect { view.layer.map { ($0.presentation() ?? $0).frame } ?? view.frame }
+    let ranks = rankBefore
+    rankBefore = [:]
+    let stays = slots.filter { coming[ObjectIdentifier($0.view)] == nil && !$0.view.frame.isEmpty }
+      .map { (now: drawn($0.view).offsetBy(dx: clusterNow, dy: 0), end: $0.frame.offsetBy(dx: clusterEnd, dy: 0),
+              rank: ranks[ObjectIdentifier($0.view)] ?? .max) }
+    /// The edges beside a pin: coming, what stands beside its place at the end (`at`, row points); going, what stood
+    /// beside it in the row (`rank`), drawn now.
+    func edges(_ at: CGRect, going rank: Int?) -> Edges {
+      typealias Stay = (now: CGRect, end: CGRect, rank: Int)
+      let before: Stay?, after: Stay?
+      if let rank {
+        before = stays.filter { $0.rank < rank }.max { $0.rank < $1.rank }
+        after = stays.filter { $0.rank > rank }.min { $0.rank < $1.rank }
+      } else {
+        before = stays.filter { $0.end.maxX <= at.minX + 1 }.max { $0.end.maxX < $1.end.maxX }
+        after = stays.filter { $0.end.minX >= at.maxX - 1 }.min { $0.end.minX < $1.end.minX }
+      }
+      return (left: before.map { (now: $0.now.maxX, end: $0.end.maxX) } ?? (now: clusterNow, end: clusterEnd),
+              right: after.map { (now: $0.now.minX, end: $0.end.minX) })
+    }
+    for (view, frame) in slots {
+      if let back = coming[ObjectIdentifier(view)] {
+        // At its place on screen from the start; turned back, from where it's drawn to its place.
+        let place = frame.offsetBy(dx: clusterEnd, dy: 0)
+        let at = back ? drawn(view).offsetBy(dx: clusterNow, dy: 0) : place
+        LayerMotion.holdStill(view, in: layer, frame: frame.offsetBy(dx: at.minX - place.minX, dy: 0))
+        Self.edgeWipe(view, at: (at.minX, place.minX), edges: edges(place, going: nil), in: layer, moved: clusterEnd - clusterNow,
+                      motion: fold, keeps: false)
+        LayerMotion.set(view, frame: frame, animation: fold)
+      } else if !view.frame.isEmpty {
+        LayerMotion.set(view, frame: frame, animation: fold)
+      } else {
+        view.frame = frame
+      }
+    }
+    for wipe in wipes where wipe.into {
+      let at = drawn(wipe.view).offsetBy(dx: clusterNow, dy: 0)
+      LayerMotion.holdStill(wipe.view, in: layer, frame: at.offsetBy(dx: -clusterEnd, dy: 0))
+      let rank = ranks[ObjectIdentifier(wipe.view)] ?? .max
+      Self.edgeWipe(wipe.view, at: (at.minX, at.minX), edges: edges(at, going: rank), in: layer, moved: clusterEnd - clusterNow,
+                    motion: fold, keeps: true)
+    }
+  }
+
+  /// The edges beside a pin that cut it on a fold, in its row's points, each as drawn now and where the move ends: the
+  /// trailing edge of what stays before it (the cluster's leading edge when nothing does) and the leading edge of what
+  /// stays after it (nil: none).
+  private typealias Edges = (left: (now: CGFloat, end: CGFloat), right: (now: CGFloat, end: CGFloat)?)
+
+  /// A pin coming or going on a fold (`layout()`), drawn at `at` (its minX in its row's points, now and once the move
+  /// ends), cut at `edges`: everything of it outside them is hidden. The edges ride the cluster (`container`, which the
+  /// fold `moved` this far), so the cut goes with the cluster's motions, an earlier one still running (turned back)
+  /// included, and on its own curve from the edges' places in it now to their places at the end. Coming, the cut is gone
+  /// once the move ends; going (`keeps`), it stays until the pin is removed.
+  private static func edgeWipe(_ view: NSView, at: (now: CGFloat, end: CGFloat), edges: Edges, in container: CALayer, moved: CGFloat,
+                               motion: Animation, keeps: Bool) {
+    guard let layer = view.layer else { return }
+    // Between the edges, in the pin's own points with it drawn at `x`.
+    func shown(_ left: CGFloat, _ right: CGFloat?, _ x: CGFloat) -> CGRect {
+      CGRect(x: left - x, y: -40, width: max(0, (right ?? left + 8000) - left), height: view.bounds.height + 80)
+    }
+    let mask = CALayer()
+    mask.backgroundColor = NSColor.black.cgColor
+    LayerMotion.set(mask, frame: shown(edges.left.now + moved, edges.right.map { $0.now + moved }, at.now), animation: nil)
+    layer.mask = mask
+    LayerMotion.set(mask, frame: shown(edges.left.end, edges.right?.end, at.end), animation: motion)
+    LayerMotion.follow(mask, motionsOf: container)
+    guard !keeps else { return }
+    LayerMotion.after(motion, on: mask) { [weak layer, weak mask] in
+      guard let layer, let mask, layer.mask === mask else { return }
+      layer.mask = nil
     }
   }
 }

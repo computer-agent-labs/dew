@@ -100,10 +100,11 @@ final class LocalProjectChip: NSView {
   /// Shown, or on its way in (not gone, not fading out).
   var isShown: Bool { fade.isShown(self) }
 
-  /// Shown or hidden under `animation` (at once without one). Going, its card closes.
-  func show(_ on: Bool, animation: Animation?) {
+  /// Shown or hidden under `animation` (at once without one). Going, its card closes; `fades` false, it stays whole
+  /// until `animation` is over (the edges beside it in its row cover it as it goes), then hides.
+  func show(_ on: Bool, animation: Animation?, fades: Bool = true) {
     if !on, isShown { closeCard() }
-    fade.show(self, on, animation: animation)
+    fade.show(self, on, animation: animation, fades: fades)
   }
   /// A click while Dew's window isn't key (Dew behind another app) opens the card too.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -124,65 +125,85 @@ final class LocalProjectChip: NSView {
   }
 
   /// The label, changed on `animation` (its row's move). Its words and changed-files dot going (the row short of room
-  /// for them, `ProjectFold.icon`) fade out together where they are, cut by the button's edge as it narrows, and are
-  /// gone once the fade ends; coming back, they fade in at their places as it widens. One change: the two on one curve.
-  /// A red errors badge after them moves to its new place on the same curve, and the words and dot are cut at its
-  /// leading edge as it passes, so it covers them as the button's edge does and is never drawn over them (`layout`,
-  /// `badgeMove`). Without an animation (or with animations off), at once. Going, the words fade as a picture of them (`wordsGhost`):
-  /// AppKit draws a view only inside its superview's frame, which is already the narrow one, so the words themselves
-  /// were cut to it at once.
+  /// for them, `ProjectFold.icon`) hold still on screen where they are, whole, while the button's trailing edge covers
+  /// them as it narrows and moves with its row, and are gone once the move ends; coming back, they hold still at their
+  /// places from the start and its edge uncovers them. The mark goes on with the button. One change: the two on one
+  /// curve, no fade (design rule M14's cut). A red errors badge after them
+  /// moves to its new place on the same curve, and the words and dot are cut at its leading edge as it passes, so it's
+  /// the edge that covers and uncovers them and is never drawn over them (`layout`, `badgeMove`). Without an animation
+  /// (or under Reduce Motion), at once, kept inside the button while its width still moves. Going, the words show as a
+  /// picture of them (`wordsGhost`): AppKit draws a view only inside its superview's frame, which is already the narrow
+  /// one, so the words themselves were cut to it at once.
   func setLabel(_ new: LocalProjectChipLabel?, animation: Animation?) {
     let old = label
     guard new != old else { return }
     func parts(_ label: LocalProjectChipLabel?) -> Bool { label.map { $0.text != nil || $0.dot } ?? false }
-    // Turned back mid-fade counts from what shows: the parts still leaving.
+    // Turned back mid-move counts from what shows: the parts still leaving.
     let had = parts(old) || partsLeaving
     let going = old != nil && new != nil && had && !parts(new)
     let coming = old != nil && new != nil && (!parts(old) || partsLeaving) && parts(new)
-    guard let motion = animation, AnimationPolicy.app.enabled, window != nil, !isHidden, going || coming else {
-      endPartsFade()
+    guard let motion = FoldMotion.slides(animation), window != nil, !isHidden, going || coming else {
+      endPartsMove()
       label = new
+      // At once, but the button's width can still move on `animation` (Reduce Motion keeps the row's moves): what's in it
+      // stays inside it until then, so words come back inside its edge rather than drawn past it.
+      if let animation, AnimationPolicy.app.enabled, window != nil, !isHidden, going || coming, let layer {
+        let token = partsToken
+        layer.masksToBounds = true
+        LayerMotion.after(animation, on: layer) { [weak self] in
+          guard let self, self.partsToken == token else { return }
+          self.layer?.masksToBounds = false
+        }
+      }
       return
     }
     partsToken &+= 1
     let token = partsToken
     badgeMove = motion
+    partsMove = motion
     words.wantsLayer = true
     layer?.masksToBounds = true
     if going {
-      // The words (as their picture) and dot keep their places (`layout` leaves them) while they fade.
+      // The words (as their picture) and dot keep their places on screen (`layout` leaves them, `cutParts`), whole,
+      // while the edges cover them.
+      partsTurnedBack = nil
       partsLeaving = true
       if wordsGhost == nil, !words.isHidden { wordsGhost = ghost(of: words) }
-      // Out of the button while its picture fades: hidden alone, its layer stayed a few frames more (until AppKit's next
+      // Out of the button while its picture shows: hidden alone, its layer stayed a few frames more (until AppKit's next
       // display pass) and the words showed twice, darker. Removed, its layer goes with the picture's coming.
       words.isHidden = true
       words.removeFromSuperview()
       label = new
-      for part in [wordsGhost, dot].compactMap({ $0 }) { LayerMotion.set(part, "opacity", to: 0, animation: motion) }
     } else {
-      // Coming back (or turned back while going): placed by the next layout, from clear (or from where the fade got to).
-      let wasLeaving = partsLeaving
-      let shown = wasLeaving ? CGFloat(wordsGhost.map { ($0.presentation() ?? $0).opacity } ?? 0) : 0
+      // Coming back (or turned back while going): placed whole by the next layout, the edges uncovering them from where
+      // they are now; turned back, from where they're drawn.
+      partsTurnedBack = partsLeaving ? .some(wordsGhost.map { ($0.presentation() ?? $0).frame.minX }) : nil
       dropGhost()
       partsLeaving = false
       label = new
-      if let wordsLayer = words.layer { LayerMotion.set(wordsLayer, "opacity", to: shown, animation: nil) }
-      if !wasLeaving { LayerMotion.set(dot, "opacity", to: 0, animation: nil) }
-      for part in [words.layer, dot].compactMap({ $0 }) { LayerMotion.set(part, "opacity", to: 1, animation: motion) }
     }
     if let layer {
       LayerMotion.after(motion, on: layer) { [weak self] in
         guard let self, self.partsToken == token else { return }
-        self.endPartsFade()
+        self.endPartsMove()
       }
     }
   }
-  /// The words and dot fading out (`setLabel`): `layout` leaves them where they were until the fade ends.
+  /// The words and dot going (`setLabel`): `layout` leaves them where they were until the move ends.
   private var partsLeaving = false
-  /// The words' picture while they fade out, over the (hidden) words.
+  /// The words' picture while they're covered, in place of the (removed) words.
   private var wordsGhost: CALayer?
-  /// A `setLabel` fade's curve, for the next `layout`: the errors badge moves on it rather than at once.
+  /// A `setLabel` move's curve, for the next `layout`: the errors badge moves on it rather than at once.
   private var badgeMove: Animation?
+  /// A `setLabel` move turned back while the words and dot were going, for the `layout` that cuts them (`cutParts`):
+  /// where the words' picture was drawn in the button then (nil inside: no picture).
+  private var partsTurnedBack: CGFloat??
+  /// The row's moving together on this layout (`RowPush`) and this button's way in it (its row sets it before it lays
+  /// the button out): its words' cut rides its edges' sampled ways rather than the move's curve. Nil when it doesn't.
+  var push: (push: RowPush, way: RowPush.Way, edge: [CGFloat]?)?
+  /// A `setLabel` move's curve, for the `layout` that sees the button's new width: with no count, the words and dot are
+  /// cut on it at the button's content edge.
+  private var partsMove: Animation?
 
   /// A layer showing `view` as it's drawn now, at its place: its layer's own drawing when it has one (the same pixels),
   /// else the view drawn again into a picture.
@@ -207,9 +228,9 @@ final class LocalProjectChip: NSView {
       return nil
     }
     ghost.compositingFilter = source.compositingFilter
-    // As faded as the words show now (turned back while fading in), so it fades out from there.
     ghost.opacity = (source.presentation() ?? source).opacity
-    ghost.frame = source.frame
+    // Where it's drawn: turned back on their way in, the words were still moving to their place (`cutParts`).
+    ghost.frame = (source.presentation() ?? source).frame
     layer.insertSublayer(ghost, above: source)
     return ghost
   }
@@ -220,11 +241,11 @@ final class LocalProjectChip: NSView {
     wordsGhost = nil
     if words.superview == nil { addSubview(words, positioned: .above, relativeTo: mark) }
   }
-  /// Each `setLabel` fade: only the last one's end puts things back.
+  /// Each `setLabel` move: only the last one's end puts things back.
   private var partsToken = 0
 
-  /// A words-and-dot fade over (or cut short): they're whole and placed by the label again, and nothing is cut.
-  private func endPartsFade() {
+  /// A words-and-dot move over (or cut short): they're placed by the label again, and nothing is cut.
+  private func endPartsMove() {
     partsToken &+= 1
     let wasLeaving = partsLeaving
     partsLeaving = false
@@ -238,15 +259,19 @@ final class LocalProjectChip: NSView {
     for part in [words.layer, dot].compactMap({ $0 }) {
       LayerMotion.set(part, "opacity", to: 1, animation: nil)
       part.mask = nil
+      // Cut short, what held them still (`cutParts`) goes too, or they'd stay put while the button moves, then snap.
+      LayerMotion.stop(part, "position")
     }
     badgeMove = nil
+    partsMove = nil
+    partsTurnedBack = nil
     layer?.masksToBounds = false
     CATransaction.commit()
     needsLayout = true
   }
 
   private func applyLabel() {
-    // Fading out (`setLabel`), the words keep what they said until they're gone.
+    // Going (`setLabel`), the words keep what they said until they're covered.
     if !partsLeaving {
       words.stringValue = label?.text ?? ""
       words.isHidden = label?.text == nil
@@ -286,7 +311,7 @@ final class LocalProjectChip: NSView {
     let iconOnly = label.text == nil && label.server == nil && !label.dot && errors == 0
     if iconOnly {
       serverDot.isHidden = true
-      // Fading out (`setLabel`), the dot stays as it was until it's gone.
+      // Going (`setLabel`), the dot stays as it was until it's covered.
       if !partsLeaving { dot.isHidden = true }
       mark.frame = plateFrame
     } else {
@@ -317,24 +342,45 @@ final class LocalProjectChip: NSView {
       if errors > 0 {
         let frame = CGRect(x: x + LocalProjectButtonMetrics.spacing, y: plateFrame.midY - 8, width: badgeWidth - LocalProjectButtonMetrics.spacing, height: 16)
         if let motion = badgeMove, !badge.frame.isEmpty, badge.frame != frame {
-          // A `setLabel` fade: on its curve, cutting the words and dot at its leading edge as it goes.
+          // A `setLabel` move: on its curve, cutting the words and dot at its leading edge as it goes.
           badgeMove = nil
           let from = (badge.layer?.presentation()?.frame ?? badge.frame).minX
+          // From where it's drawn now, on this curve alone, as the cut below: turned back part way, a move added to the
+          // one still running took the count on another path than its cut, and the words showed under it for a few frames.
+          if let layer = badge.layer, from != badge.frame.minX {
+            LayerMotion.stop(layer, "position")
+            LayerMotion.stop(layer, "bounds.size")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            badge.frame.origin.x = from
+            CATransaction.commit()
+          }
           LayerMotion.set(badge, frame: frame, animation: motion)
-          for part in [wordsGhost ?? words.layer, dot].compactMap({ $0 }) {
-            let cut = CALayer()
-            // color: a mask's coverage
-            cut.backgroundColor = NSColor.black.cgColor
-            func shown(_ edge: CGFloat) -> CGRect {
-              CGRect(x: -4000, y: -40, width: max(0, edge - part.frame.minX + 4000), height: part.bounds.height + 80)
-            }
-            LayerMotion.set(cut, frame: shown(from), animation: nil)
-            part.mask = cut
-            LayerMotion.set(cut, frame: shown(frame.minX), animation: motion)
+          if let (push, way, _) = push, let layer = badge.layer {
+            // Moving together: with the button's trailing edge (it ends a fixed gap before it), and its own way there.
+            let widths = push.left.indices.map { way.trail[$0] - way.lead[$0] }
+            let rel = push.left.indices.map { widths[$0] + (from - frame.minX - widths[0]) * push.left[$0] }
+            let drawn = CGRect(x: from, y: frame.minY, width: frame.width, height: frame.height)
+            push.move(layer, from: drawn, to: frame, RowPush.Way(lead: rel, trail: rel))
+            cutParts(at: (from, frame.minX), motion: motion, edgeWay: rel)
+          } else {
+            cutParts(at: (from, frame.minX), motion: motion)
           }
         } else {
           badge.frame = frame
         }
+      }
+    }
+    // With no count to cover them, the button's own trailing edge does, its padding in from its end, as its width moves:
+    // gone once it's at its icon. Its bounds alone (it clips them) left the words' first points beside the mark until the
+    // move ended.
+    if let motion = partsMove, errors == 0, let layer {
+      let pad = LocalProjectButtonMetrics.horizontalPadding
+      let from = (layer.presentation()?.bounds.width ?? bounds.width) - pad
+      let to = bounds.width - pad
+      if from != to {
+        partsMove = nil
+        cutParts(at: (from, to), motion: motion)
       }
     }
     // Pressed in to 0.97 about its middle, matching unified top bar plates.
@@ -342,6 +388,72 @@ final class LocalProjectChip: NSView {
     let c = CGPoint(x: bounds.midX, y: bounds.midY)
     layer?.sublayerTransform = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-c.x, -c.y, 0), CATransform3DMakeScale(k, k, 1)),
                                                    CATransform3DMakeTranslation(c.x, c.y, 0))
+  }
+
+  /// The words and dot on a `setLabel` move, cut at `edge` (button points, as drawn now and where it goes: the button's
+  /// trailing edge, or the count's leading edge) as it covers or uncovers them, and before the mark's trailing edge: when
+  /// the button's leading edge moves toward them (Back taking the row's room while its end stays), the mark covers them
+  /// rather than being drawn over them. They hold still on screen while the
+  /// button moves under them with its row (`LayerMotion.holdStill`: its move undone), where they're drawn going and
+  /// at their places coming, so only the edge moves over them. Turned back while going, they go from where they're
+  /// drawn to their places.
+  private func cutParts(at edge: (from: CGFloat, to: CGFloat), motion: Animation, edgeWay: [CGFloat]? = nil) {
+    guard let layer else { return }
+    let back = partsTurnedBack
+    partsTurnedBack = nil
+    // The button's x in its row, as drawn now and where it goes.
+    let buttonNow = (layer.presentation() ?? layer).frame.minX
+    let buttonEnd = frame.minX
+    // The mark's drawn trailing edge (button points): it's at its place in the button from the start of the move.
+    let markEnd = mark.frame.midX + (mark.image?.size.width ?? 0) / 2
+    var parts: [(layer: CALayer, view: NSView?, drawn: CGFloat?)] = []
+    if let wordsGhost {
+      parts.append((wordsGhost, nil, nil))
+    } else if words.superview != nil, let wordsLayer = words.layer {
+      parts.append((wordsLayer, words, back ?? nil))
+    }
+    parts.append((dot, nil, back != nil ? (dot.presentation() ?? dot).frame.minX : nil))
+    for (part, view, drawn) in parts {
+      // In its row's points: where it shows now and where it ends. Going, where it's drawn; coming, at its place (the
+      // label's) from the start, or turned back, from where it's drawn to there.
+      let place = view?.frame ?? part.frame
+      let now = partsLeaving ? buttonNow + (part.presentation() ?? part).frame.minX : drawn.map { buttonNow + $0 } ?? buttonEnd + place.minX
+      let end = partsLeaving ? now : buttonEnd + place.minX
+      let held = place.offsetBy(dx: now - buttonEnd - place.minX, dy: 0)
+      if let view {
+        LayerMotion.holdStill(view, in: layer, frame: held)
+        LayerMotion.set(view, frame: place, animation: motion)
+      } else {
+        LayerMotion.holdStill(part, in: layer, x: held.minX)
+        if !partsLeaving { LayerMotion.set(part, frame: place, animation: motion) }
+      }
+      if let (push, way, after) = push {
+        // Moving together: between the mark (with the button's leading edge) and the edge (the count's, else what comes
+        // after the button, the gap before it kept: nothing draws the button's own end, and the words are covered by the
+        // time the button is at its icon's width), each on its way, row points; the part stands still at `now`.
+        let width = push.left.indices.map { way.trail[$0] - way.lead[$0] }
+        let lead = push.left.indices.map { buttonEnd + markEnd + way.lead[$0] }
+        let own = push.left.indices.map { buttonEnd + edge.to + way.lead[$0] + width[$0] }
+        let trail = edgeWay.map { edgeWay in push.left.indices.map { buttonEnd + edge.to + way.lead[$0] + edgeWay[$0] } }
+          ?? after.flatMap { after in (after.last).flatMap { last in own.last.map { end in after.map { $0 - (last - end) } } } }
+          ?? own
+        push.cut(part, frame: CGRect(x: now, y: 0, width: place.width, height: place.height), from: lead, to: trail, going: false)
+        continue
+      }
+      let cut = CALayer()
+      cut.backgroundColor = NSColor.black.cgColor  // color: a mask's coverage
+      // Everything between the mark and the edge, in the part's own points with it drawn at `x` (row points). Both ride
+      // the button: the edge on its own curve from its place in it now to its place at the end, and both with the
+      // button's motions (an earlier one still running, turned back, included).
+      func shown(_ edge: CGFloat, _ x: CGFloat) -> CGRect {
+        let left = buttonEnd + markEnd - x
+        return CGRect(x: left, y: -40, width: max(0, edge - x - left), height: place.height + 80)
+      }
+      LayerMotion.set(cut, frame: shown(buttonEnd + edge.from, now), animation: nil)
+      part.mask = cut
+      LayerMotion.set(cut, frame: shown(buttonEnd + edge.to, end), animation: motion)
+      LayerMotion.follow(cut, motionsOf: layer)
+    }
   }
 
   override func updateTrackingAreas() {
