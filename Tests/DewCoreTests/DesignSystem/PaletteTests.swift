@@ -165,6 +165,40 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(palette.levels, .fixed, "no page: the fixed levels")
   }
 
+  /// A swipe's preview works out another window's colors ahead: a palette told what that window's keeps (`kept`) gives,
+  /// for the page the window will show, the colors the window gives once it shows it. A page with nothing of its own
+  /// keeps the colors the window had, from the page before it or further back (a white page after a white page keeps
+  /// the green page's accent before them).
+  func testKeepingAnotherPalettesPagesGivesItsColors() {
+    let green = PageColors(sampledTop: RGBA(hex: "1E7B3A"), themeColor: RGBA(hex: "1E7B3A"))
+    let white = PageColors(sampledTop: RGBA(hex: "FFFFFF"), background: RGBA(hex: "FFFFFF"))
+    let red = PageColors(sampledTop: RGBA(hex: "C0392B"), themeColor: RGBA(hex: "C0392B"))
+    let cases: [(name: String, before: [PageColors?], shown: PageColors?)] = [
+      ("a white page after a green one", [green], white),
+      ("a white page after a white one after a green one", [green, white], white),
+      ("a page without colors yet", [red, white], PageColors()),
+      ("a page with colors of its own", [green, white], red),
+      ("a white page after a New Page", [green, nil], white),
+      ("a New Page", [green], nil),
+    ]
+    for (name, before, shown) in cases {
+      for systemIsDark in [false, true] {
+        let window = Palette(setting: .magic, systemIsDark: systemIsDark)
+        before.forEach { window.apply(page: $0) }
+        let preview = Palette(setting: .magic, systemIsDark: systemIsDark, colorfulTargetSaturation: window.colorfulTargetSaturation)
+        preview.apply(page: shown, keeping: window.kept)
+        window.apply(page: shown)
+        let label = "\(name), \(systemIsDark ? "dark" : "light") Mac"
+        for look in [Appearances.light, Appearances.dark] {
+          XCTAssertEqual(preview.accent.rgba(for: look).hex, window.accent.rgba(for: look).hex, "\(label): accent")
+          XCTAssertEqual(preview.background.rgba(for: look).hex, window.background.rgba(for: look).hex, "\(label): background")
+          XCTAssertEqual(preview.titleBar.rgba(for: look).hex, window.titleBar.rgba(for: look).hex, "\(label): title bar")
+        }
+        XCTAssertEqual(preview.preferredColorScheme, window.preferredColorScheme, label)
+      }
+    }
+  }
+
   func testWallpaperDrivesColorsWhileShown() {
     let wallpaper = WallpaperColors(average: RGBA(hex: "1B2636"), neutral: RGBA(hex: "E9F0FC"), neutralDark: RGBA(hex: "1F2536"), accent: RGBA(hex: "FF6600"))
     let palette = Palette(setting: .magic, systemIsDark: true)

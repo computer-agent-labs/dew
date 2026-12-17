@@ -310,15 +310,26 @@ public final class Palette {
     recompute()
   }
 
-  /// `apply(page: previous)` then `apply(page: page)`, from no memory of a page before, in one pass: the colors `page`
-  /// gives when it follows `previous` (a page with no color, title color or accent of its own keeps `previous`'s, as
-  /// `apply(page:)` does). For a palette that works out another window's colors ahead (a swipe's preview).
-  public func apply(page: PageColors?, after previous: PageColors?) {
+  /// What a page with no color, title color or accent of its own keeps here (`apply(page:)`): the page in front's,
+  /// else those of the pages before it. Written only when it changes.
+  public struct Kept: Equatable {
+    public var color: PageColor?
+    public var title: RGBA?
+    public var accent: RGBA?
+  }
+
+  /// This palette's `Kept`, for a palette that works out its colors ahead (a swipe's preview, `apply(page:keeping:)`).
+  public private(set) var kept = Kept()
+
+  /// The colors `page` gives in a palette that keeps `kept` (another palette's) from the pages before it, as
+  /// `apply(page:)` gives them there. For a palette that works out another window's colors ahead (a swipe's preview).
+  public func apply(page: PageColors?, keeping kept: Kept?) {
     self.page = nil
     updatePageState()
-    if let previous {
-      self.page = previous
-      updatePageState()
+    if let kept {
+      lastPageColor = kept.color
+      lastPageTitleColor = kept.title
+      lastPageAccentColor = kept.accent
     }
     self.page = page
     updatePageState()
@@ -345,6 +356,11 @@ public final class Palette {
   // MARK: Page state
 
   private func updatePageState() {
+    defer {
+      let now = Kept(color: pageColor ?? lastPageColor, title: pageTitleColor ?? lastPageTitleColor,
+                     accent: pageAccentColor ?? lastPageAccentColor)
+      if kept != now { kept = now }
+    }
     guard let page else {
       pageColor = nil
       pageTitleColor = nil

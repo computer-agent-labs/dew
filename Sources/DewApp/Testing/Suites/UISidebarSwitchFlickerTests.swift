@@ -681,11 +681,13 @@ extension UISuites {
         NSApp.appearance = appearance
         app.colorScheme = scheme
       }
-      // Home: a green page. Projects (made after, the next one): a red page in front and a blue one. Third (the one
-      // after): a blue page. Each page has colors of its own, so Magic gives each workspace other colors.
+      // Home: a green page. Projects (made after, the next one): a red page in front, a blue one and a white one. Third
+      // (the one after): a blue page. Each page but the white one has colors of its own, so Magic gives each workspace
+      // other colors; a white page has none and keeps the colors of the page before it.
       let h = try await ctx.workspace(d, "Swipe Colors Home", tree: [("h0", [])], urls: [try ctx.fixture("/theme/green.html")])
-      let p = try await ctx.workspace(d, "Swipe Colors Projects", tree: [("p0", []), ("p1", [])],
-                                      urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
+      let p = try await ctx.workspace(d, "Swipe Colors Projects", tree: [("p0", []), ("p1", []), ("p2", [])],
+                                      urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html"),
+                                             try ctx.fixture("/theme/white.html")])
       let t = try await ctx.workspace(d, "Swipe Colors Third", tree: [("t0", [])], urls: [try ctx.fixture("/theme/blue.html")])
       @MainActor func ws(_ t: E2ETree) throws -> Workspace { try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: t.ws)!), "workspace") }
       @MainActor func page(_ t: E2ETree, _ i: Int) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: t.order[i]).flatMap(app.findTab), "page \(i)") }
@@ -696,13 +698,14 @@ extension UISuites {
       }
       // Each page shown once, until it has told its colors (its theme color and the color at its top), Projects' red
       // page left in front.
-      for (tree, n) in [(t, 1), (p, 2), (h, 1)] {
+      for (tree, n) in [(t, 1), (p, 3), (h, 1)] {
         await d.e2eSelectWorkspace(id: tree.ws)
         for i in (0..<n).reversed() {
           let shown = try page(tree, i)
+          let themed = !(tree.ws == p.ws && i == 2)
           app.actions.goToTab(shown)
           try await ctx.waitUntil("\(names[shown.id] ?? "page") told its colors", timeout: 10) {
-            shown.liveState.themeColor != nil && shown.liveState.pageTopColor != nil
+            (!themed || shown.liveState.themeColor != nil) && shown.liveState.pageTopColor != nil
           }
         }
       }
@@ -798,6 +801,56 @@ extension UISuites {
       try await ctx.waitUntil("the palette has the Mac's appearance (dark)", timeout: 3) { app.palette.systemIsDark }
       app.colorScheme = .magic
       try await swipeCase("magic", from: home, to: projects)
+      // …Projects' white page in front, which has no colors of its own: it keeps the colors the window has.
+      await d.e2eSelectWorkspace(id: p.ws)
+      app.actions.goToTab(try page(p, 2))
+      await ctx.sleep(0.6)
+      try await swipeCase("magic-white", from: home, to: projects)
+      await d.e2eSelectWorkspace(id: p.ws)
+      app.actions.goToTab(try page(p, 0))
+      await ctx.sleep(0.6)
+      // …and a quick chain from Home: the swipe to Projects is caught still settling, Projects lands with the panes held
+      // for the chain (the window's colors stay those of the pages they still show), and the chain goes on to Third.
+      // At each landing the preview standing in draws in the colors the list has.
+      app.actions.goToWorkspace(home)
+      let chainReady = await ctx.poll(timeout: 5) {
+        guard let view = row.swipe.view else { return false }
+        return view.previewsSettledForTesting && view.debugPreviewID(at: 1) == projects.id
+      }
+      try ctx.require(chainReady, "chain: the previews built, Projects next")
+      await ctx.sleep(0.4)
+      @MainActor func chainStep(_ step: String, _ space: Workspace, busy: @MainActor () -> Bool) async {
+        var standing: [String: String] = [:]
+        let started = ProcessInfo.processInfo.systemUptime
+        repeat {
+          let now = colors(space, preview: true)
+          if !now.isEmpty { standing = now }
+          await ctx.sleep(0.004)
+        } while (busy() || app.dragController.tabList?.listedWorkspaceID != space.id) && ProcessInfo.processInfo.systemUptime - started < 5
+        w.contentView?.layoutSubtreeIfNeeded()
+        same(step, standing, colors(space, preview: false))
+      }
+      let first = try ctx.unwrap(row.debugBeginSwipe(), "chain: the first swipe began")
+      for step in 1...12 {
+        row.debugSwipe(first, amount: -0.05 * CGFloat(step))
+        await ctx.sleep(0.016)
+      }
+      row.debugSwipe(first, amount: -0.6, ended: true)
+      await ctx.sleep(0.016)
+      row.debugSwipe(first, amount: -0.75)
+      let second = try ctx.unwrap(row.debugBeginSwipe(), "chain: the second swipe began")
+      try ctx.require(app.currentWorkspace === projects && app.presentationHold != nil, "chain: Projects landed mid-chain, the panes held")
+      await chainStep("chain, Projects mid-chain", projects) { row.swipe.view?.isCovered == true }
+      for step in 1...12 {
+        row.debugSwipe(second, amount: -0.05 * CGFloat(step))
+        await ctx.sleep(0.016)
+      }
+      row.debugSwipe(second, amount: -0.6, ended: true)
+      await ctx.sleep(0.048)
+      row.debugSwipe(second, amount: -1, complete: true)
+      await chainStep("chain, Third", third) { row.swipe.isActive || row.swipe.view?.isCovered == true }
+      try ctx.require(app.currentWorkspace === third, "chain: landed on Third")
+      try await ctx.waitUntil("chain: the chain settles", timeout: 5) { app.presentationHold == nil }
       // Projects with Personal colors of its own, Home and Third on the app's theme: into Projects and out of it, on the
       // app's Light theme, then on its Dark one (a workspace's colors take the app's light or dark).
       projects.theme = CustomTheme.default.taking(CustomTheme.colorPresets[3])

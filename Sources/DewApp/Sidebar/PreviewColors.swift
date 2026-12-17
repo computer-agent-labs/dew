@@ -11,7 +11,7 @@ import Observation
 /// Worked out when what it's made from changes (`Inputs`, read in the preview's own observation for it), never per
 /// frame, and apart from its rows' reading (`PreviewLook`): a page's colors arrive as it loads, and the rows aren't built
 /// again for them. A private `Palette` derives the colors, the window's own rules line for line
-/// (`Palette.apply(page:after:)`). Each part is written only when it changes, so a preview row is told only of the color
+/// (`Palette.apply(page:keeping:)`). Each part is written only when it changes, so a preview row is told only of the color
 /// it draws with (and only a row that draws with one reads it, as with `RowInputs`).
 @MainActor @Observable
 final class PreviewColors {
@@ -32,8 +32,9 @@ final class PreviewColors {
     var incognito = false
     /// The page in front's colors (`AppState.displayedPageColors` once it's current); nil on a New Page.
     var page: PageColors?
-    /// The window's page in front's, when the workspace's own lack one (the window keeps the last page's then).
-    var seed: PageColors?
+    /// What the window's palette keeps from its pages (`Palette.kept`), only the parts `page` has none of its own
+    /// for (the window keeps those then).
+    var seed: Palette.Kept?
     /// New Page pictures its panes would show (`NewPage`, `Palette.backdropAppeared`).
     var plainBackdrops = 0
     var frostedBackdrops = 0
@@ -51,7 +52,9 @@ final class PreviewColors {
 
   /// `workspace`'s inputs as the window will read them once it's current (`AppState.updatePalette`,
   /// `displayedPageColors`, `PageCard.showNewPage`): its theme, its main page, the page the split screen will show
-  /// beside it (`PreviewLook`), and that one's colors while it will have the keyboard.
+  /// beside it (`PreviewLook`), and that one's colors while it will have the keyboard. While a quick chain of swipes
+  /// holds the panes (`AppState.presentationHold`), the pages they still show: the window's colors stay theirs at each
+  /// landing until the chain settles.
   static func inputs(_ app: AppState, _ workspace: Workspace) -> Inputs {
     var inputs = Inputs()
     let palette = app.palette
@@ -68,22 +71,36 @@ final class PreviewColors {
     guard inputs.setting == .magic, !inputs.incognito else { return inputs }
     let look = PreviewLook(app, workspace)
     let side = look.splitShowsSide ? look.secondaryTabID.flatMap(app.findTab) : nil
-    let main = workspace.primaryTab
-    for (tab, isMain) in [(main, true), (side, false)] {
+    let held = app.presentationHold != nil
+    let main = held ? app.displayedPrimaryTab : workspace.primaryTab
+    let shownSide = held ? app.displayedSecondaryTab : side
+    for (tab, isMain) in [(main, true), (shownSide, false)] {
       guard let frosted = backdrop(tab, isMain: isMain) else { continue }
       if frosted { inputs.frostedBackdrops += 1 } else { inputs.plainBackdrops += 1 }
     }
     if inputs.frostedBackdrops > 0 { inputs.frostVeilDark = palette.frostVeilDark }
-    if let front = (look.focus == .secondary ? side : nil) ?? main, !front.isNewPage {
+    if held {
+      inputs.page = app.displayedPageColors
+    } else if let front = (look.focus == .secondary ? side : nil) ?? main, !front.isNewPage {
       let live = front.liveState
-      let page = PageColors(sampledTop: live.pageTopColor, themeColor: live.themeColor, background: live.pageBackgroundColor,
-                            faviconAccent: live.faviconAccentColor, accentOverride: live.accentOverride)
-      inputs.page = page
-      // A page with no color, title color or accent of its own keeps the page before's (`Palette.apply(page:)`): the
-      // window's page in front as it lands, so that one's are read too (only then).
-      let ownColor = page.sampledTop ?? page.themeColor ?? page.background
-      let ownAccent = page.accentOverride ?? page.themeColor ?? page.sampledTop ?? page.faviconAccent
-      if ownColor == nil || page.pageTitleColor == nil || ownAccent == nil { inputs.seed = app.displayedPageColors }
+      inputs.page = PageColors(sampledTop: live.pageTopColor, themeColor: live.themeColor, background: live.pageBackgroundColor,
+                               faviconAccent: live.faviconAccentColor, accentOverride: live.accentOverride)
+    }
+    // A page with no color, title color or accent of its own keeps what the window's palette has (`Palette.kept`: the
+    // page before's, or one before that), as the palette's own tests find it (`Palette.apply(page:)`); only then is that
+    // read, and only the parts the page lacks: its own always win there, so a white page's preview is worked out again
+    // only when the window's kept accent changes, not its kept color or title color.
+    if let page = inputs.page {
+      let ownColor = page.pageColor(systemIsDark: inputs.systemIsDark) != nil
+      let ownTitle = page.pageTitleColor != nil
+      let ownAccent = page.accentCandidate(targetSaturation: palette.colorfulTargetSaturation) != nil
+      if !(ownColor && ownTitle && ownAccent) {
+        var seed = palette.kept
+        if ownColor { seed.color = nil }
+        if ownTitle { seed.title = nil }
+        if ownAccent { seed.accent = nil }
+        inputs.seed = seed
+      }
     }
     return inputs
   }
@@ -118,7 +135,7 @@ final class PreviewColors {
       palette.apply(wallpaper: NewPageLook.look(app.palette).wallpaperColors)
     }
     setBackdrops(plain: inputs.plainBackdrops, frosted: inputs.frostedBackdrops, on: palette)
-    palette.apply(page: inputs.page, after: inputs.seed)
+    palette.apply(page: inputs.page, keeping: inputs.seed)
     let selection = palette.neutralSelection
     let colors = RowInputs.PaletteColors(accent: palette.accent, accentAlt: palette.accentAlt, accentIcon: palette.accentIcon,
                                          accentAltIcon: palette.accentAltIcon, neutralPage: selection?.page)
