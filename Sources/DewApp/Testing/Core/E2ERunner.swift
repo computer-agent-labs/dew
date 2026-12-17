@@ -195,7 +195,12 @@ final class E2ERunner {
                            assertions: [], steps: [], metrics: [], artifacts: [], log: [], tags: test.tags)
     }
     let ctx = E2EContext(runner: self, suiteContext: suiteCtx, test: test.name)
-    // Foreground runs: every test starts with the real pointer at the same neutral spot (`parkRealPointer`).
+    // Foreground runs: macOS's Login Items alert about this app, which takes the pointer in the screen's top right, is
+    // closed (`E2ELoginItemsAlert`), and every test starts with the real pointer at the same neutral spot (`parkRealPointer`).
+    if !E2EBackground.enabled {
+      let check = await E2ELoginItemsAlert.close()
+      ctx.log(String(format: "Login Items alert check: %.0f ms", check.ms) + (check.note.map { ", \($0)" } ?? ", none showing"))
+    }
     if let was = await E2EInput.parkRealPointer() { ctx.log("real pointer parked at the menu bar's middle; it was at \(was)") }
     E2EScreenshotsAppearActive.refresh()
     let ghostBefore = environment.ghostKeyEvents.count
