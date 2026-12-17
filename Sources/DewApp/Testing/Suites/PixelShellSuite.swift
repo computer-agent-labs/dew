@@ -804,6 +804,9 @@ enum PixelShell {
       let env = try ctx.unwrap(r.app.commandSystem?.env, "command environment")
       let urls = [try tabPage(r, 4), try ctx.fixture("/slow", ["ms": "120000", "title": "Slow"]),
                   URL(string: "http://127.0.0.1:9/")!, try tabPage(r, 15)]
+      // One emoji every run: the error card picks it at random.
+      ErrorPage.seedForTests = 1
+      ctx.onCleanup { ErrorPage.seedForTests = nil }
       let (_, tabs) = try await workspace(r, "Pixel card", urls)
       try await show(r, tabs[0])
 

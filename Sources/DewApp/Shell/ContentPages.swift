@@ -47,7 +47,9 @@ final class ErrorPage: NSView {
   let error: LoadError
   /// The Peek or pop-up whose warning it is, over that page; nil for the page's own card.
   private let popup: (any BrowserHandle)?
-  private let seed = UInt64.random(in: .min ... .max)
+  private let seed = ErrorPage.seedForTests ?? UInt64.random(in: .min ... .max)
+  /// The seed every card takes in its place, so its emoji is the same in every capture; set only by the E2E.
+  static var seedForTests: UInt64?
   private let column = SettingsPage.Flipped()  // top-down, as the layout below places it
   private let emoji = Label(labelWithString: "")
   private let title = WrapLabel(wrappingLabelWithString: "")
