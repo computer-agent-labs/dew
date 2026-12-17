@@ -404,7 +404,8 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
           ctx.capture(w, "webkit-\(name)")
           // That card answered no (another may have come up meanwhile).
           if let modal = app.cards.shownInWindow.last(where: shows) {
-            app.cards.windowPresenter.remove(id: modal.id)
+            // From whichever list holds it: the window's, or the page's own (a site's question lives with its page).
+            for list in ModalCards.allPresenters(app) where list.owns(modal.id) { list.remove(id: modal.id) }
             ModalPresenter.answerDefault(modal)
           }
           ctx.log("\(name): questions left \(app.cards.shownInWindow.map(\.id))")

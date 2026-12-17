@@ -2013,7 +2013,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let page = try ctx.unwrap(b as? WebKitBrowserHandle, "the WebKit page")
         step("the WebKit page is open")
         @MainActor func questions() -> [(ModalPresenter, ModalPresenter.Modal)] {
-          app.allWindows.map(\.modals).flatMap { presenter in
+          ModalCards.allPresenters(app).flatMap { presenter in  // every list: each window's, each page's
             presenter.all.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
           }
         }
@@ -2435,9 +2435,10 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     _ = try await ctx.js(b, "(() => { const a = document.createElement('a'); a.href = \(quoted(href)); document.body.appendChild(a); a.click(); a.remove(); return true })()")
   }
 
-  /// The page's questions up in any window (Download multiple files).
+  /// The page's questions up in any list (Download multiple files): each window's, and each page's own, where a site's
+  /// question lives.
   @MainActor static func downloadQuestions(_ app: AppState, _ tab: BrowserTab) -> [(ModalPresenter, ModalPresenter.Modal)] {
-    app.allWindows.map(\.modals).flatMap { presenter in
+    ModalCards.allPresenters(app).flatMap { presenter in
       presenter.all.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
     }
   }
