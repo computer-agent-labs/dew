@@ -1339,6 +1339,7 @@ extension AppState: CommandContext {
   func clearHistory() {
     // The pages closed lately go from Recent Pages with it (their Undo stays).
     actions.historyCleared()
+    services.historyRestoreGeneration += 1
     Task { @MainActor in
       try? await history.clear()
       liveSync?.historyCleared(since: nil)
@@ -1360,6 +1361,7 @@ extension AppState: CommandContext {
         restored()
         Task { @MainActor in
           guard let self else { return }
+          self.services.historyRestoreGeneration += 1
           try? await self.history.restore(removed)
           await self.reloadHistoryIndexAfterHistoryAnimates()
         }
@@ -1368,8 +1370,18 @@ extension AppState: CommandContext {
       // A site whose last pages these were: what suggestions saw of it goes too, as with Clear history (c1). On its own,
       // so History's and Lazy Search's reload doesn't wait for it.
       Task { @MainActor in await services.suggestions.pagesLeftHistory(urls, history: history) }
-      await reloadHistoryIndexAfterHistoryAnimates()
+      await updateHistoryIndexAfterHistoryAnimates(removing: removed)
     }
+  }
+
+  /// Updates the command bar's index once History's rows have slid (0.6 s): compacting or reloading on the main
+  /// thread (and re-indexing Lazy Search) mid-slide drops frames.
+  private func updateHistoryIndexAfterHistoryAnimates(removing removed: HistoryStore.Removed) async {
+    let restoreGen = services.historyRestoreGeneration
+    try? await Task.sleep(for: .milliseconds(800))
+    guard restoreGen == services.historyRestoreGeneration else { return }
+    if let deletedIDs = HistoryIndex.removableItemIDs(for: removed), historyIndex.removeItems(deletedIDs) { return }
+    await historyIndex.reload(from: history)
   }
 
   /// The command bar's index of all history, reloaded once History's rows have slid (0.6 s): applying it on the main

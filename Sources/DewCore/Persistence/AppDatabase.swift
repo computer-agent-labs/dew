@@ -550,7 +550,43 @@ public struct AppDatabase: Sendable {
       }
       try applyLearnedRecords(db, keys: workspaceThemeRecordKeys)
     }
+    // Indexes for history queries and a normalized `host` column on `historyItem`: host lookups
+    // (`HistoryStore.visitedHost`, `HistoryStore.sitesWithoutHistory`), visit lookups and `HistoryStore.indexSnapshot`
+    // use B-tree indexes instead of full scans and temp sorts.
+    m.registerMigration("v40-history-indexes", foreignKeyChecks: .immediate) { db in
+      if try !db.columns(in: "historyItem").contains(where: { $0.name == "host" }) {
+        try db.alter(table: "historyItem") { t in t.add(column: "host", .text) }
+      }
+      try backfillHistoryItemHosts(db)
+      try db.create(index: "historyItem_on_host", on: "historyItem", columns: ["host"], options: [.ifNotExists])
+      try db.execute(sql: """
+        CREATE INDEX IF NOT EXISTS "historyItem_on_visitCountScore_id" ON "historyItem"("visitCountScore" DESC, "id")
+        """)
+      try db.create(index: "historyVisit_on_itemId_visitedAt_id", on: "historyVisit", columns: ["itemId", "visitedAt", "id"],
+                    options: [.ifNotExists])
+    }
     return m
+  }
+
+  /// `v40-history-indexes`: fills `historyItem.host` for existing rows. Temporarily drops the FTS update trigger while
+  /// writing the new column only (none of the FTS columns change), then restores its exact SQL in the same transaction.
+  static func backfillHistoryItemHosts(_ db: Database) throws {
+    let rows = try Row.fetchAll(db, sql: "SELECT id, url FROM historyItem WHERE host IS NULL")
+    guard !rows.isEmpty else { return }
+    let triggerSQL = try String.fetchOne(db, sql: """
+      SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = '__historyItemFTS_au'
+      """)
+    if triggerSQL != nil {
+      try db.execute(sql: "DROP TRIGGER \"__historyItemFTS_au\"")
+    }
+    let update = try db.makeStatement(sql: "UPDATE historyItem SET host = ? WHERE id = ?")
+    for row in rows {
+      let id: Int64 = row["id"], url: String = row["url"]
+      try update.execute(arguments: [HistoryItemRecord.normalizedHost(for: url), id])
+    }
+    if let triggerSQL {
+      try db.execute(sql: triggerSQL)
+    }
   }
 
   /// `v21-snooze-retired`, first: a snoozed page of its own between another page and that page's last subpage goes,

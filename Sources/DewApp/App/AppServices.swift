@@ -47,6 +47,8 @@ final class AppServices {
   @ObservationIgnored let keyHandlerBox = KeyHandlerBox()
   /// In-memory history for the command bar (loaded at `start()`, updated per visit).
   @ObservationIgnored let historyIndex = HistoryIndex()
+  /// Bumped by `clearHistory` and Remove-from-History Undo so an animation-delayed in-place removal is skipped.
+  @ObservationIgnored var historyRestoreGeneration = 0
   /// Command registry, keyboard pipeline, Lazy Search and command modals (installed by `AppDelegate`; they act on the
   /// active window: `BrowserWindows.activate`).
   @ObservationIgnored var commandSystem: CommandSystem?

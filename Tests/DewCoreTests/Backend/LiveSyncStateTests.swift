@@ -787,6 +787,42 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertNotNil(b.page("New"))
     XCTAssertEqual(Set(b.workspace("Work")?.tabs.compactMap(\.title) ?? []), ["Root", "Child", "New"])
   }
+  /// `LiveSyncService` buffers touched history item IDs across `take()` passes, flips to a full reload above
+  /// `maxIncrementalHistoryItems`, and discards buffered IDs when local history is cleared.
+  func testSyncedHistoryBufferMergesThresholdAndClear() {
+    // 1. Multiple takes merge per item keeping the highest inserted visit ID.
+    a.live.noteSyncedHistory(insertedCount: 2, itemMaxVisitIDs: [1: 10, 2: 20], cleared: false)
+    a.live.noteSyncedHistory(insertedCount: 1, itemMaxVisitIDs: [1: 25, 3: 30], cleared: false)
+    var summary = LiveSyncApplySummary()
+    a.live.drainSyncedHistory(into: &summary)
+    XCTAssertFalse(summary.historyNeedsReload)
+    XCTAssertTrue(summary.historyChanged)
+    XCTAssertEqual(summary.historySyncedItemIDs, [1: 25, 2: 20, 3: 30])
+
+    // Draining resets the buffer.
+    var empty = LiveSyncApplySummary()
+    a.live.drainSyncedHistory(into: &empty)
+    XCTAssertFalse(empty.historyChanged)
+    XCTAssertTrue(empty.historySyncedItemIDs.isEmpty)
+
+    // 2. Exceeding `maxIncrementalHistoryItems` flips to a full reload and clears buffered IDs.
+    var overflow: [Int64: Int64] = [:]
+    for i in 1...Int64(LiveSyncService.maxIncrementalHistoryItems + 1) { overflow[i] = i }
+    a.live.noteSyncedHistory(insertedCount: overflow.count, itemMaxVisitIDs: overflow, cleared: false)
+    var reloadSummary = LiveSyncApplySummary()
+    a.live.drainSyncedHistory(into: &reloadSummary)
+    XCTAssertTrue(reloadSummary.historyNeedsReload)
+    XCTAssertTrue(reloadSummary.historyChanged)
+    XCTAssertTrue(reloadSummary.historySyncedItemIDs.isEmpty)
+
+    // 3. A local clear discards buffered synced IDs so cleared pages trigger reload rather than incremental apply.
+    a.live.noteSyncedHistory(insertedCount: 1, itemMaxVisitIDs: [7: 70], cleared: false)
+    a.live.historyCleared(since: nil)
+    var clearedSummary = LiveSyncApplySummary()
+    a.live.drainSyncedHistory(into: &clearedSummary)
+    XCTAssertTrue(clearedSummary.historyNeedsReload)
+    XCTAssertTrue(clearedSummary.historySyncedItemIDs.isEmpty)
+  }
 }
 
 /// A cookie store whose next read waits until `release()` (as an engine call can outlast its task's cancel).

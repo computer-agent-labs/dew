@@ -190,6 +190,7 @@ public struct SigmaOSImportService {
           item.lastVisitAt = lastVisit
         }
       }
+      item.ensureHost()
       if stored == nil {
         try item.insert(db)
       } else if item != stored {

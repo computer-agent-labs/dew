@@ -70,6 +70,9 @@ public enum DataFormat {
     "app:v38-keep-page-loaded",
     // Adds `workspace.theme` (nullable): an older build never reads it, and its upserts leave it as it is.
     "app:v39-workspace-theme",
+    // Adds `historyItem.host` (nullable) and history query indexes: an older build ignores them, and rows it inserts
+    // with a null host are still matched by the fallback path.
+    "app:v40-history-indexes",
     "hindsight:v1",
   ]
 

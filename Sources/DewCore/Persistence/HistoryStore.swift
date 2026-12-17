@@ -38,6 +38,7 @@ public struct AddToHistoryUseCase: Sendable {
     item.visitCountScore += Self.visitScore
     item.visitCount += 1
     item.lastVisitAt = max(item.lastVisitAt ?? .distantPast, request.visitTime)
+    item.ensureHost()
     try item.save(db)
 
     var visit = HistoryVisitRecord(id: nil, itemId: item.id!, visitedAt: request.visitTime, title: request.title,
@@ -95,6 +96,7 @@ public actor HistoryStore {
       )
       guard latestID == visitID, item.title != title else { return false }
       item.title = title
+      item.ensureHost()
       try item.update(db)
       return true
     }
@@ -108,47 +110,54 @@ public actor HistoryStore {
     try database.writer.read { db in try HistoryVisitRecord.fetchCount(db) }
   }
 
+  static let visitedHostSQL = """
+    SELECT historyItem.url FROM historyItem
+    WHERE historyItem.host = ?
+      AND EXISTS (SELECT 1 FROM historyVisit WHERE historyVisit.itemId = historyItem.id AND historyVisit.visitedAt < ?)
+    """
+
+  static let visitedHostNullFallbackSQL = """
+    SELECT historyItem.url FROM historyItem
+    WHERE historyItem.host IS NULL
+      AND EXISTS (SELECT 1 FROM historyVisit WHERE historyVisit.itemId = historyItem.id AND historyVisit.visitedAt < ?)
+    """
+
   /// Whether a page on `host` (with or without `www.`, over http or https, on any port) was visited before `date`: Dew Agent's
   /// site card draws a favicon only for a site the person knew before the chat. A look-alike
   /// (`githubb.com`, `github.com.evil.io`, `github.com:x@evil.io`) isn't the host.
   public func visitedHost(_ host: String, before date: Date) throws -> Bool {
-    let key = host.lowercased()
-    let escaped = key.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
-      .replacingOccurrences(of: "_", with: "\\_")
-    var exact: [String] = []
-    var ported: [String] = []
-    for scheme in ["http", "https"] {
-      for www in ["", "www."] {
-        let origin = "\(scheme)://\(www)\(escaped)"
-        exact += [origin, origin + "/%", origin + "?%", origin + "#%"]
-        ported.append(origin + ":%")
-      }
-    }
-    func matching(_ patterns: [String]) -> (String, StatementArguments) {
-      let matches = patterns.map { _ in "historyItem.url LIKE ? ESCAPE '\\'" }.joined(separator: " OR ")
-      var arguments: [(any DatabaseValueConvertible)?] = [date]
-      arguments += patterns.map { $0 as (any DatabaseValueConvertible)? }
-      return ("historyVisit.visitedAt < ? AND (\(matches))", StatementArguments(arguments))
-    }
+    guard !host.isEmpty, !host.contains(":") else { return false }
+    let key = Self.normalizedVisitedHostKey(host)
+    guard !key.isEmpty else { return false }
     return try database.writer.read { db in
-      let (exactWhere, exactArguments) = matching(exact)
-      if try Bool.fetchOne(db, sql: """
-        SELECT 1 FROM historyVisit JOIN historyItem ON historyItem.id = historyVisit.itemId WHERE \(exactWhere) LIMIT 1
-        """, arguments: exactArguments) == true { return true }
-      // With a port (`http://127.0.0.1:8123/`): what follows the colon could be a user name's password instead
-      // (`github.com:x@evil.io`), so each address is read whole and its host compared.
-      let (portedWhere, portedArguments) = matching(ported)
-      let urls = try String.fetchAll(db, sql: """
-        SELECT DISTINCT historyItem.url FROM historyVisit JOIN historyItem ON historyItem.id = historyVisit.itemId
-        WHERE \(portedWhere) LIMIT 20
-        """, arguments: portedArguments)
-      return urls.contains { url in
-        guard let parts = URLComponents(string: url), parts.user == nil, parts.password == nil, parts.port != nil,
-              var found = parts.host?.lowercased() else { return false }
-        if found.hasPrefix("www.") { found.removeFirst(4) }
-        return found == key || "www." + found == key
+      let urls = try String.fetchCursor(db, sql: Self.visitedHostSQL, arguments: [key, date])
+      while let url = try urls.next() {
+        if Self.matchesVisitedHost(url, key: key) { return true }
       }
+      // Rows written by an older build (or raw SQL) with `host IS NULL`: O(log N) empty lookup when none exist.
+      let nullURLs = try String.fetchCursor(db, sql: Self.visitedHostNullFallbackSQL, arguments: [date])
+      while let url = try nullURLs.next() {
+        if Self.matchesVisitedHost(url, key: key) { return true }
+      }
+      return false
     }
+  }
+
+  private static func normalizedVisitedHostKey(_ host: String) -> String {
+    var parts = URLComponents()
+    parts.scheme = "https"
+    parts.host = host
+    if let normalized = SuggestionSignal.host(of: parts.url) { return normalized }
+    let lowered = host.lowercased()
+    return PagePreference.normalizedHost(lowered) ?? lowered
+  }
+
+  private static func matchesVisitedHost(_ urlString: String, key: String) -> Bool {
+    guard let parts = URLComponents(string: urlString),
+          let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
+          parts.user == nil, parts.password == nil,
+          let host = SuggestionSignal.host(of: parts.url), !host.contains(":") else { return false }
+    return host == key
   }
 
   public func item(for url: URL) throws -> HistoryItemRecord? {
@@ -222,29 +231,38 @@ public actor HistoryStore {
     return removed
   }
 
+  static func sitesWithoutHistorySQL(count: Int) -> String {
+    let placeholders = Array(repeating: "?", count: count).joined(separator: ", ")
+    return """
+      SELECT DISTINCT historyItem.host FROM historyItem
+      WHERE historyItem.host IN (\(placeholders))
+        AND EXISTS (SELECT 1 FROM historyVisit WHERE historyVisit.itemId = historyItem.id)
+      """
+  }
+
+  static let sitesWithoutHistoryNullFallbackSQL = """
+    SELECT historyItem.url FROM historyItem
+    WHERE historyItem.host IS NULL
+      AND EXISTS (SELECT 1 FROM historyVisit WHERE historyVisit.itemId = historyItem.id)
+    """
+
   /// Of these sites (exact hosts, as `SuggestionSignal.host(of:)` gives them), the ones no page with a visit in history is
   /// at anymore: what suggestions saw of them goes (`Suggestions.pagesLeftHistory`). A tagged page with no visit left
   /// doesn't count, as Clear history keeps it and still clears suggestions.
   public func sitesWithoutHistory(_ sites: Set<String>) async throws -> Set<String> {
     guard !sites.isEmpty else { return [] }
     return try await database.writer.read { db in
-      // One pass over history for all the sites (a few hundred at a time, under SQLite's limit on arguments): a rough cut
-      // by text, then each address's own host decides, so docs.google.com isn't google.com and
-      // https://other.com/?u=example.com keeps neither.
       var left = sites
-      let all = Array(sites)
-      for start in stride(from: 0, to: all.count, by: 500) where !left.isEmpty {
-        let chunk = all[start..<min(start + 500, all.count)]
-        let patterns = chunk.map { site in
-          "%" + site.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
-            .replacingOccurrences(of: "_", with: "\\_") + "%"
-        }
-        let matches = Array(repeating: "url LIKE ? ESCAPE '\\'", count: patterns.count).joined(separator: " OR ")
-        let urls = try String.fetchCursor(db, sql: """
-          SELECT url FROM historyItem
-          WHERE (\(matches)) AND EXISTS (SELECT 1 FROM historyVisit WHERE historyVisit.itemId = historyItem.id)
-          """, arguments: StatementArguments(patterns))
-        while let url = try urls.next() {
+      let nonEmpty = Array(sites.filter { !$0.isEmpty })
+      for start in stride(from: 0, to: nonEmpty.count, by: 500) where !left.isEmpty {
+        let chunk = Array(nonEmpty[start..<min(start + 500, nonEmpty.count)])
+        let found = try String.fetchCursor(db, sql: Self.sitesWithoutHistorySQL(count: chunk.count),
+                                           arguments: StatementArguments(chunk))
+        while let host = try found.next() { left.remove(host) }
+      }
+      if !left.isEmpty {
+        let nullURLs = try String.fetchCursor(db, sql: Self.sitesWithoutHistoryNullFallbackSQL)
+        while let url = try nullURLs.next() {
           if let host = SuggestionSignal.host(of: URL(string: url)) { left.remove(host) }
           if left.isEmpty { break }
         }
@@ -266,6 +284,7 @@ public actor HistoryStore {
           current.visitCountScore += item.visitCountScore
           current.visitCount += item.visitCount
           current.lastVisitAt = max(current.lastVisitAt ?? .distantPast, item.lastVisitAt ?? .distantPast)
+          current.ensureHost()
           try current.update(db)
           itemIDs[oldID] = current.id
         } else {
@@ -331,36 +350,125 @@ public actor HistoryStore {
     try database.writer.write { db in try db.execute(sql: "UPDATE historyVisit SET synced = 0") }
   }
 
-  /// Another Mac's visits, counted like this Mac's (the item's score and count); one already here is skipped. Returns how
-  /// many went in.
+  /// Current row and latest visit of a history item touched by synced visits, re-fetched from SQLite when applied.
+  public struct SyncedItemChange: Sendable, Equatable {
+    public var item: HistoryItemRecord
+    public var latestVisit: HistoryIndexSnapshot.VisitOrder?
+    /// Highest `historyVisit.id` inserted for `item` by live sync (DB commit order, independent of `visitedAt`).
+    public var maxVisitID: Int64
+    public init(item: HistoryItemRecord, latestVisit: HistoryIndexSnapshot.VisitOrder?, maxVisitID: Int64) {
+      self.item = item; self.latestVisit = latestVisit; self.maxVisitID = maxVisitID
+    }
+  }
+
+  /// Outcome of `insertSyncedVisits`: how many visits went in, and each touched item's highest inserted visit ID.
+  public struct SyncedVisitsResult: Sendable, Equatable {
+    public var insertedCount: Int
+    public var itemMaxVisitIDs: [Int64: Int64]
+    public init(insertedCount: Int = 0, itemMaxVisitIDs: [Int64: Int64] = [:]) {
+      self.insertedCount = insertedCount; self.itemMaxVisitIDs = itemMaxVisitIDs
+    }
+  }
+
+  /// Another Mac's visits, counted like this Mac's (the item's score and count); one already here is skipped.
+  /// Returns how many went in and each touched item's highest inserted visit ID so `HistoryIndex` can re-fetch and
+  /// apply only the surviving items without reloading all of history.
   @discardableResult
-  public func insertSyncedVisits(_ visits: [SyncedVisit]) throws -> Int {
-    guard !visits.isEmpty else { return 0 }
+  public func insertSyncedVisits(_ visits: [SyncedVisit]) throws -> SyncedVisitsResult {
+    guard !visits.isEmpty else { return SyncedVisitsResult() }
     return try database.writer.write { db in
+      let hasUUID = try db.makeStatement(sql: "SELECT 1 FROM historyVisit WHERE uuid = ? LIMIT 1")
+      let sameVisitID = try db.makeStatement(sql: "SELECT id FROM historyVisit WHERE itemId = ? AND visitedAt = ? LIMIT 1")
+      let markSameSynced = try db.makeStatement(sql: "UPDATE historyVisit SET uuid = ?, synced = 1 WHERE id = ?")
+
+      var cachedItems: [String: HistoryItemRecord] = [:]
+      var dirtyURLs: [String] = []
+      var dirtySet: Set<String> = []
+      var itemMaxVisitIDs: [Int64: Int64] = [:]
       var inserted = 0
+
       for v in visits {
-        guard try HistoryVisitRecord.filter(Column("uuid") == v.uuid).fetchCount(db) == 0 else { continue }
+        if try Int.fetchOne(hasUUID, arguments: [v.uuid]) != nil { continue }
+
+        var item: HistoryItemRecord?
+        if let cached = cachedItems[v.url] {
+          item = cached
+        } else if let fetched = try HistoryItemRecord.filter(Column("url") == v.url).fetchOne(db) {
+          cachedItems[v.url] = fetched
+          item = fetched
+        }
+
         // The same visit here under another id (from before ids came from url and time): it takes the server's id, and
         // isn't sent again.
-        if let itemID = try Int64.fetchOne(db, sql: "SELECT id FROM historyItem WHERE url = ?", arguments: [v.url]),
-           let same = try HistoryVisitRecord.filter(Column("itemId") == itemID && Column("visitedAt") == v.time).fetchOne(db) {
-          try db.execute(sql: "UPDATE historyVisit SET uuid = ?, synced = 1 WHERE id = ?", arguments: [v.uuid, same.id])
+        if let itemID = item?.id,
+           let sameID = try Int64.fetchOne(sameVisitID, arguments: [itemID, v.time]) {
+          try markSameSynced.execute(arguments: [v.uuid, sameID])
           continue
         }
-        var item = try HistoryItemRecord.filter(Column("url") == v.url).fetchOne(db)
-          ?? HistoryItemRecord(id: nil, url: v.url, title: nil, overriddenTitle: nil, faviconURL: nil, visitCountScore: 0, visitCount: 0,
-                               lastVisitAt: nil)
-        if let title = v.title, !title.isEmpty, (item.lastVisitAt ?? .distantPast) <= v.time { item.title = title }
-        item.visitCountScore += AddToHistoryUseCase.visitScore
-        item.visitCount += 1
-        item.lastVisitAt = max(item.lastVisitAt ?? .distantPast, v.time)
-        try item.save(db)
-        var visit = HistoryVisitRecord(id: nil, itemId: item.id!, visitedAt: v.time, title: v.title, score: AddToHistoryUseCase.visitScore,
-                                       workspaceId: nil, tabId: nil, uuid: v.uuid, synced: true)
+
+        let isNew = item == nil
+        var record = item ?? HistoryItemRecord(id: nil, url: v.url, title: nil, overriddenTitle: nil, faviconURL: nil,
+                                               visitCountScore: 0, visitCount: 0, lastVisitAt: nil)
+        if let title = v.title, !title.isEmpty, (record.lastVisitAt ?? .distantPast) <= v.time { record.title = title }
+        record.visitCountScore += AddToHistoryUseCase.visitScore
+        record.visitCount += 1
+        record.lastVisitAt = max(record.lastVisitAt ?? .distantPast, v.time)
+        record.ensureHost()
+
+        if isNew {
+          try record.insert(db)
+        } else if dirtySet.insert(v.url).inserted {
+          dirtyURLs.append(v.url)
+        }
+        cachedItems[v.url] = record
+
+        var visit = HistoryVisitRecord(id: nil, itemId: record.id!, visitedAt: v.time, title: v.title,
+                                       score: AddToHistoryUseCase.visitScore, workspaceId: nil, tabId: nil,
+                                       uuid: v.uuid, synced: true)
         try visit.insert(db)
         inserted += 1
+
+        if let itemID = record.id, let visitID = visit.id {
+          itemMaxVisitIDs[itemID] = max(itemMaxVisitIDs[itemID] ?? visitID, visitID)
+        }
       }
-      return inserted
+
+      for url in dirtyURLs {
+        if let record = cachedItems[url] {
+          try record.update(db)
+        }
+      }
+
+      return SyncedVisitsResult(insertedCount: inserted, itemMaxVisitIDs: itemMaxVisitIDs)
+    }
+  }
+
+  /// Re-fetches the current rows and latest visits for `itemMaxVisitIDs` from SQLite. Items cleared or removed since
+  /// their synced visits were inserted are absent from SQLite and omitted so they can never resurrect in `HistoryIndex`.
+  public func syncedItemChanges(for itemMaxVisitIDs: [Int64: Int64]) throws -> [SyncedItemChange] {
+    guard !itemMaxVisitIDs.isEmpty else { return [] }
+    return try database.writer.read { db in
+      let ids = Array(itemMaxVisitIDs.keys)
+      var items: [HistoryItemRecord] = []
+      items.reserveCapacity(ids.count)
+      for start in stride(from: 0, to: ids.count, by: 500) {
+        let chunk = Array(ids[start..<min(start + 500, ids.count)])
+        items.append(contentsOf: try HistoryItemRecord.filter(chunk.contains(Column("id"))).fetchAll(db))
+      }
+      let latestVisitStmt = try db.makeStatement(sql: """
+        SELECT id, visitedAt FROM historyVisit WHERE itemId = ? ORDER BY visitedAt DESC, id DESC LIMIT 1
+        """)
+      return try items.compactMap { item in
+        guard let itemID = item.id, let maxVisitID = itemMaxVisitIDs[itemID] else { return nil }
+        let latest: HistoryIndexSnapshot.VisitOrder?
+        if let row = try Row.fetchOne(latestVisitStmt, arguments: [itemID]),
+           let visitID: Int64 = row[0], let visitedAt: Date = row[1] {
+          latest = HistoryIndexSnapshot.VisitOrder(visitedAt: visitedAt, id: visitID)
+        } else {
+          latest = nil
+        }
+        return SyncedItemChange(item: item, latestVisit: latest, maxVisitID: maxVisitID)
+      }
     }
   }
 

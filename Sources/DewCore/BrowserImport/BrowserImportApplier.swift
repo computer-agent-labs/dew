@@ -461,7 +461,10 @@ public struct BrowserImportApplier {
       try record.insert(db)
       insertedVisits += 1
     }
-    for item in items.values { try item.update(db) }
+    for var item in items.values {
+      item.ensureHost()
+      try item.update(db)
+    }
     return (items.count, insertedVisits)
   }
 

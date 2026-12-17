@@ -342,6 +342,32 @@ public struct HistoryItemRecord: Codable, Sendable, Equatable, FetchableRecord, 
   public var visitCountScore: Double
   public var visitCount: Int
   public var lastVisitAt: Date?
+  /// Normalized host (`normalizedHost(for:)`, `""` when the URL has none), indexed for host lookups.
+  public var host: String? = nil
+
+  public init(id: Int64?, url: String, title: String?, overriddenTitle: String?, faviconURL: String?,
+              visitCountScore: Double, visitCount: Int, lastVisitAt: Date?, host: String? = nil) {
+    self.id = id
+    self.url = url
+    self.title = title
+    self.overriddenTitle = overriddenTitle
+    self.faviconURL = faviconURL
+    self.visitCountScore = visitCountScore
+    self.visitCount = visitCount
+    self.lastVisitAt = lastVisitAt
+    self.host = host ?? Self.normalizedHost(for: url)
+  }
+
+  /// Normalized host for `historyItem.host`: lowercase, without "www.", punycode for IDNA, `""` when the URL has none.
+  public static func normalizedHost(for urlString: String) -> String {
+    SuggestionSignal.host(of: URL(string: urlString)) ?? ""
+  }
+
+  public mutating func ensureHost() {
+    if host == nil { host = Self.normalizedHost(for: url) }
+  }
+
+  public mutating func willInsert(_ db: Database) throws { ensureHost() }
 
   public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }

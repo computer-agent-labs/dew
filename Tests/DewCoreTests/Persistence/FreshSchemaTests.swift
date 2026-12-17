@@ -44,11 +44,20 @@ CREATE INDEX "divider_on_folderId" ON "divider"("folderId")
 index folder_on_workspaceId on folder
 CREATE INDEX "folder_on_workspaceId" ON "folder"("workspaceId")
 
+index historyItem_on_host on historyItem
+CREATE INDEX "historyItem_on_host" ON "historyItem"("host")
+
 index historyItem_on_lastVisitAt on historyItem
 CREATE INDEX "historyItem_on_lastVisitAt" ON "historyItem"("lastVisitAt")
 
+index historyItem_on_visitCountScore_id on historyItem
+CREATE INDEX "historyItem_on_visitCountScore_id" ON "historyItem"("visitCountScore" DESC, "id")
+
 index historyVisit_on_itemId on historyVisit
 CREATE INDEX "historyVisit_on_itemId" ON "historyVisit"("itemId")
+
+index historyVisit_on_itemId_visitedAt_id on historyVisit
+CREATE INDEX "historyVisit_on_itemId_visitedAt_id" ON "historyVisit"("itemId", "visitedAt", "id")
 
 index historyVisit_on_synced on historyVisit
 CREATE INDEX "historyVisit_on_synced" ON "historyVisit"("synced", "visitedAt")
@@ -105,7 +114,7 @@ table grdb_migrations on grdb_migrations
 CREATE TABLE grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)
 
 table historyItem on historyItem
-CREATE TABLE "historyItem" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "url" TEXT NOT NULL UNIQUE, "title" TEXT, "overriddenTitle" TEXT, "faviconURL" TEXT, "visitCountScore" DOUBLE NOT NULL DEFAULT 0, "visitCount" INTEGER NOT NULL DEFAULT 0, "lastVisitAt" DATETIME)
+CREATE TABLE "historyItem" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "url" TEXT NOT NULL UNIQUE, "title" TEXT, "overriddenTitle" TEXT, "faviconURL" TEXT, "visitCountScore" DOUBLE NOT NULL DEFAULT 0, "visitCount" INTEGER NOT NULL DEFAULT 0, "lastVisitAt" DATETIME, "host" TEXT)
 
 table historyItemFTS on historyItemFTS
 CREATE VIRTUAL TABLE "historyItemFTS" USING fts5(title, url, overriddenTitle, tokenize='''unicode61''', content='historyItem', content_rowid='id')

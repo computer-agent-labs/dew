@@ -142,7 +142,11 @@ extension AppState {
     }
     updateNotificationMuting()
     for window in allWindows { window.refreshDisplayedTabs(immediately: true) }
-    if summary.historyChanged { Task { await historyIndex.reload(from: history) } }
+    if summary.historyNeedsReload {
+      Task { await historyIndex.reload(from: history) }
+    } else if !summary.historySyncedItemIDs.isEmpty {
+      Task { await historyIndex.applySyncedItems(summary.historySyncedItemIDs, from: history) }
+    }
   }
 
   /// A switch another Mac changed: what changing it here does (`preferenceDidChange`), less what only the Mac where it

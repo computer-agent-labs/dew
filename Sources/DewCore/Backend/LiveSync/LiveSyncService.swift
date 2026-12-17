@@ -173,8 +173,12 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var doorbell: ConvexDoorbell?
   /// Visits waiting to go up (the next push sends them).
   @ObservationIgnored private var visitsPending = true
-  /// Visits or cleared ranges taken in since the last apply (the app refreshes history views).
-  @ObservationIgnored private var historyTaken = false
+  /// Visits or cleared ranges taken in since the last apply (the app updates or reloads history views).
+  @ObservationIgnored private var historyNeedsReload = false
+  @ObservationIgnored private var historySyncedItemIDs: [Int64: Int64] = [:]
+  /// Above this many distinct items in one apply, fall back to a single `HistoryIndex.reload(from:)` instead of
+  /// re-fetching and merging a large incremental batch.
+  static let maxIncrementalHistoryItems = 200
   /// This sync took in every row the server had (a pull reached the end): Shelves can meet the account's, and a bookmark
   /// row whose folder is on neither this Mac nor the server moves instead of waiting for it.
   @ObservationIgnored private var caughtUp = false
@@ -780,6 +784,7 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// History was cleared here (`since`: the start of what was cleared; nil: all of it): the other Macs clear it too.
   public func historyCleared(since: Date?) {
+    noteSyncedHistory(insertedCount: 0, itemMaxVisitIDs: [:], cleared: true)
     guard isActive, let ledger else { return }
     let key = LiveRecordKey(LiveSyncRecords.historyClear, UUID().uuidString)
     let fields: LiveFields = ["from": .number(since.map(\.timeIntervalSince1970) ?? 0), "until": .number(now().timeIntervalSince1970)]
@@ -2065,7 +2070,7 @@ public final class LiveSyncService: LiveSyncTap {
     let clears = rows.filter { $0.collection == LiveSyncRecords.historyClear && !$0.deleted && $0.device != config.deviceID }
     let kept = rows.filter { $0.collection != LiveSyncRecords.visit && $0.collection != LiveSyncRecords.syncKey }
     if let history {
-      let inserted = try await history.insertSyncedVisits(visits.compactMap(Self.visit))
+      let batch = try await history.insertSyncedVisits(visits.compactMap(Self.visit))
       // Another Mac's visits that came readable while this Mac seals: sent again, sealed. Only those: one that came
       // sealed is the other Mac's as it is (sent again, every visit a new Mac downloads would go back up).
       let readableVisits = visits.filter { readableVisitIDs.contains($0.id) }.map(\.id)
@@ -2079,7 +2084,7 @@ public final class LiveSyncService: LiveSyncTap {
         try await history.clearSyncedVisits(from: Date(timeIntervalSince1970: row.fields["from"]?.number ?? 0),
                                             until: Date(timeIntervalSince1970: until))
       }
-      if inserted > 0 || !clears.isEmpty { historyTaken = true }
+      noteSyncedHistory(insertedCount: batch.insertedCount, itemMaxVisitIDs: batch.itemMaxVisitIDs, cleared: !clears.isEmpty)
       if !clears.isEmpty { onHistoryCleared?() }
     }
     // This Mac's own keyboard settings came back as the account's: they met (its remaps, waiting, go up now). Its own
@@ -2108,6 +2113,35 @@ public final class LiveSyncService: LiveSyncTap {
     return row
   }
 
+  /// Buffers synced history changes until `applyUnapplied()`. Only item IDs and their highest inserted visit IDs are
+  /// kept; `HistoryIndex` re-fetches surviving rows from SQLite when applying so cleared or removed pages can't return.
+  func noteSyncedHistory(insertedCount: Int, itemMaxVisitIDs: [Int64: Int64], cleared: Bool) {
+    if cleared {
+      historyNeedsReload = true
+      historySyncedItemIDs.removeAll()
+    } else if insertedCount > 0, !historyNeedsReload {
+      for (id, maxVisitID) in itemMaxVisitIDs {
+        historySyncedItemIDs[id] = max(historySyncedItemIDs[id] ?? maxVisitID, maxVisitID)
+      }
+      if historySyncedItemIDs.count > Self.maxIncrementalHistoryItems {
+        historyNeedsReload = true
+        historySyncedItemIDs.removeAll()
+      }
+    }
+  }
+
+  /// Transfers buffered synced history state into `summary` and resets the buffer.
+  func drainSyncedHistory(into summary: inout LiveSyncApplySummary) {
+    if historyNeedsReload {
+      summary.historyNeedsReload = true
+      summary.historySyncedItemIDs = [:]
+    } else if !historySyncedItemIDs.isEmpty {
+      summary.historySyncedItemIDs = historySyncedItemIDs
+    }
+    historyNeedsReload = false
+    historySyncedItemIDs.removeAll()
+  }
+
   /// What was taken in and isn't applied yet goes to the model and the engine's cookies; what they can't take (a page
   /// of a workspace this Mac doesn't have, cookies of a profile it doesn't have yet) is tried again after the next sync.
   /// `earlier`: what this sync changed already, told to the app with the rest.
@@ -2120,8 +2154,7 @@ public final class LiveSyncService: LiveSyncTap {
     openLearned()
     reopenLearnedSiteSearch()
     var summary = earlier
-    summary.historyChanged = historyTaken
-    historyTaken = false
+    drainSyncedHistory(into: &summary)
     var plan = LiveSyncEngine.unappliedPlan(ledger.state)
     let cookiePlan = plan.only(LiveSyncRecords.cookies)
     plan.drop([LiveSyncRecords.cookies, LiveSyncRecords.historyClear])

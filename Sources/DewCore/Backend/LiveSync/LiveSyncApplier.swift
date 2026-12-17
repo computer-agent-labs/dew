@@ -15,8 +15,12 @@ public struct LiveSyncApplySummary: Sendable, Equatable {
   public var changedSwitches: Set<AppPreference> = []
   /// "Notifications from webpages" changed: Chromium's notifications default follows ("None" blocks).
   public var notificationSettingChanged = false
-  /// History visits came in or went (the history index reloads).
-  public var historyChanged = false
+  /// History was cleared or too many items arrived for incremental apply (the index reloads from the store).
+  public var historyNeedsReload = false
+  /// Touched `historyItem.id` -> highest inserted `historyVisit.id` when an incremental apply is enough.
+  public var historySyncedItemIDs: [Int64: Int64] = [:]
+  /// History visits came in or went (the history index updates or reloads).
+  public var historyChanged: Bool { historyNeedsReload || !historySyncedItemIDs.isEmpty }
   /// Workspaces whose record this Mac sends again as it has it (`BrowserLibrary.republish`): Quick, when another Mac
   /// changed or deleted it (its name, icon, profile and being there are Dew's), and a workspace a Mac on an earlier build
   /// sent as a quick one (it's an ordinary workspace).
