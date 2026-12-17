@@ -10,7 +10,7 @@ diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_
 +  // Dew (patch 0098): a non-activating panel, as the system's own floating
 +  // video is: a click, a drag or a key press in it leaves another app in
 +  // front. The style takes effect only on a real NSPanel, made at init.
-+  params->window_class = remote_cocoa::mojom::WindowClass::kFramelessPanel;
++  params->window_class = remote_cocoa::mojom::WindowClass::kDewFramelessPanel;
 +  params->style_mask =
 +      NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskNonactivatingPanel;
  }
@@ -21,10 +21,10 @@ diff --git a/components/remote_cocoa/app_shim/BUILD.gn b/components/remote_cocoa
      "mouse_capture_delegate.h",
      "native_widget_mac_frameless_nswindow.h",
      "native_widget_mac_frameless_nswindow.mm",
-+    "native_widget_mac_nspanel.mm",
++    "dew_native_widget_mac_nspanel.mm",
      "native_widget_mac_nswindow.h",
      "native_widget_mac_nswindow.mm",
-+    "native_widget_mac_nswindow_interface.inc",
++    "dew_native_widget_mac_nswindow_interface.inc",
      "native_widget_mac_nswindow_headless.h",
      "native_widget_mac_nswindow_headless.mm",
      "native_widget_mac_overlay_nswindow.h",
@@ -44,7 +44,7 @@ diff --git a/components/remote_cocoa/app_shim/bridged_content_view.mm b/componen
    // submenu's view for them to display correctly.
    auto* event_window =
 -      base::apple::ObjCCast<NativeWidgetMacNSWindow>(theEvent.window);
-+      remote_cocoa::AsNativeWidgetMacNSWindow(theEvent.window);
++      remote_cocoa::DewAsNativeWidgetMacNSWindow(theEvent.window);
    remote_cocoa::NativeWidgetNSWindowBridge* event_bridge =
        [event_window bridge];
    BridgedContentView* event_view =
@@ -56,9 +56,9 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_frameless_nswind
  @end
  
 +// Dew (patch 0098): the frameless window as a panel (see
-+// NativeWidgetMacNSPanel).
++// DewNativeWidgetMacNSPanel).
 +REMOTE_COCOA_APP_SHIM_EXPORT
-+@interface NativeWidgetMacFramelessNSPanel : NativeWidgetMacNSPanel
++@interface DewNativeWidgetMacFramelessNSPanel : DewNativeWidgetMacNSPanel
 +@end
 +
  #endif  // COMPONENTS_REMOTE_COCOA_APP_SHIM_NATIVE_WIDGET_MAC_FRAMELESS_NSWINDOW_H_
@@ -70,7 +70,7 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_frameless_nswind
  
  @end
 +
-+@implementation NativeWidgetMacFramelessNSPanel
++@implementation DewNativeWidgetMacFramelessNSPanel
 +
 ++ (Class)frameViewClassForStyleMask:(NSUInteger)windowStyle {
 +  if ([NativeWidgetMacFramelessNSWindowFrame class]) {
@@ -80,18 +80,18 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_frameless_nswind
 +}
 +
 +@end
-diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nspanel.mm b/components/remote_cocoa/app_shim/native_widget_mac_nspanel.mm
+diff --git a/components/remote_cocoa/app_shim/dew_native_widget_mac_nspanel.mm b/components/remote_cocoa/app_shim/dew_native_widget_mac_nspanel.mm
 new file mode 100644
 --- /dev/null
-+++ b/components/remote_cocoa/app_shim/native_widget_mac_nspanel.mm
++++ b/components/remote_cocoa/app_shim/dew_native_widget_mac_nspanel.mm
 @@ -0,0 +1,8 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// Dew (patch 0098): NativeWidgetMacNSPanel, NativeWidgetMacNSWindow's
++// Dew (patch 0098): DewNativeWidgetMacNSPanel, NativeWidgetMacNSWindow's
 +// implementation compiled on NSPanel (see native_widget_mac_nswindow.h).
-+#define NWM_CLASS NativeWidgetMacNSPanel
++#define DEW_NWM_CLASS DewNativeWidgetMacNSPanel
 +#include "components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm"
 diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.h b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.h
 --- a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.h
@@ -100,7 +100,7 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.h b/com
  // can only be accomplished by overriding methods.
  REMOTE_COCOA_APP_SHIM_EXPORT
  @interface NativeWidgetMacNSWindow : NSWindow <CommandDispatchingWindow>
-+#include "components/remote_cocoa/app_shim/native_widget_mac_nswindow_interface.inc"
++#include "components/remote_cocoa/app_shim/dew_native_widget_mac_nswindow_interface.inc"
 +@end
  
 -// Set a CommandDispatcherDelegate, i.e. to implement key event handling.
@@ -129,11 +129,11 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.h b/com
 -// independent of the activation of the owning app. This is a combination of two
 -// different properties:
 +// Dew (patch 0098): NativeWidgetMacNSWindow on NSPanel instead of NSWindow,
-+// built from the same implementation (native_widget_mac_nspanel.mm), for
++// built from the same implementation (dew_native_widget_mac_nspanel.mm), for
 +// windows that must be real panels: the non-activating style takes effect only
 +// on an NSPanel, and with it a click, a drag or a key press in the window
 +// leaves another app in front, as the system's own floating video does. Only
-+// the floating video window uses it (mojom::WindowClass::kFramelessPanel).
++// the floating video window uses it (mojom::WindowClass::kDewFramelessPanel).
  //
 -// - !NSWindow.canHide
 -// - The equivalent of NSWindowStyleMaskNonactivatingPanel being set, if that
@@ -199,11 +199,11 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.h b/com
 -@property(nonatomic, copy) void (^childWindowRemovedHandler)(NSWindow* child);
 +// It has every method and property of NativeWidgetMacNSWindow but isn't one,
 +// so code that may meet it reaches it through remote_cocoa::
-+// AsNativeWidgetMacNSWindow() (typed as NativeWidgetMacNSWindow*, which every
-+// message to it can use) rather than ObjCCast or isKindOfClass:.
++// DewAsNativeWidgetMacNSWindow() (typed as NativeWidgetMacNSWindow*, which
++// every message to it can use) rather than ObjCCast or isKindOfClass:.
 +REMOTE_COCOA_APP_SHIM_EXPORT
-+@interface NativeWidgetMacNSPanel : NSPanel <CommandDispatchingWindow>
-+#include "components/remote_cocoa/app_shim/native_widget_mac_nswindow_interface.inc"
++@interface DewNativeWidgetMacNSPanel : NSPanel <CommandDispatchingWindow>
++#include "components/remote_cocoa/app_shim/dew_native_widget_mac_nswindow_interface.inc"
 +@end
  
 -// Called whenever a child window of the receiver becomes or resigns key.
@@ -216,9 +216,9 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.h b/com
 -@property(nonatomic, weak)
 -    NSWindow<CommandDispatchingWindow>* commandDispatchParentOverride;
 +// The window as a NativeWidgetMacNSWindow when it is one or a
-+// NativeWidgetMacNSPanel, else nil.
-+REMOTE_COCOA_APP_SHIM_EXPORT NativeWidgetMacNSWindow* AsNativeWidgetMacNSWindow(
-+    id window);
++// DewNativeWidgetMacNSPanel, else nil.
++REMOTE_COCOA_APP_SHIM_EXPORT NativeWidgetMacNSWindow*
++DewAsNativeWidgetMacNSWindow(id window);
  
 -@end
 +}  // namespace remote_cocoa
@@ -231,12 +231,12 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/co
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
-+// Dew (patch 0098): native_widget_mac_nspanel.mm compiles this file a second
-+// time as NativeWidgetMacNSPanel, with NWM_CLASS defined; the classes and
-+// functions outside NWM_CLASS are compiled once, here.
-+#ifndef NWM_CLASS
-+#define NWM_CLASS NativeWidgetMacNSWindow
-+#define NWM_FIRST_PASS 1
++// Dew (patch 0098): dew_native_widget_mac_nspanel.mm compiles this file again
++// as DewNativeWidgetMacNSPanel, with DEW_NWM_CLASS defined; the classes and
++// functions outside DEW_NWM_CLASS are compiled once, here.
++#ifndef DEW_NWM_CLASS
++#define DEW_NWM_CLASS NativeWidgetMacNSWindow
++#define DEW_NWM_FIRST_PASS 1
 +#endif
 +
  #import "components/remote_cocoa/app_shim/native_widget_mac_nswindow.h"
@@ -247,7 +247,7 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/co
  @end
  
 -@interface NativeWidgetMacNSWindow () <NSKeyedArchiverDelegate>
-+@interface NWM_CLASS () <NSKeyedArchiverDelegate>
++@interface DEW_NWM_CLASS () <NSKeyedArchiverDelegate>
  - (ViewsNSWindowDelegate*)viewsNSWindowDelegate;
  - (BOOL)hasViewsMenuActive;
  - (id<NSAccessibility>)rootAccessibilityObject;
@@ -255,12 +255,12 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/co
  - (BOOL)_isTitleHidden;
  @end
  
-+#if defined(NWM_FIRST_PASS)
++#if defined(DEW_NWM_FIRST_PASS)
 +namespace remote_cocoa {
 +
-+NativeWidgetMacNSWindow* AsNativeWidgetMacNSWindow(id window) {
++NativeWidgetMacNSWindow* DewAsNativeWidgetMacNSWindow(id window) {
 +  if ([window isKindOfClass:[NativeWidgetMacNSWindow class]] ||
-+      [window isKindOfClass:[NativeWidgetMacNSPanel class]]) {
++      [window isKindOfClass:[DewNativeWidgetMacNSPanel class]]) {
 +    return (NativeWidgetMacNSWindow*)window;
 +  }
 +  return nil;
@@ -275,7 +275,7 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/co
  - (void)cr_mouseDownOnFrameView:(NSEvent*)event;
  @end
  
-+#if defined(NWM_FIRST_PASS)
++#if defined(DEW_NWM_FIRST_PASS)
  @implementation NSView (CRFrameViewAdditions)
  // If a mouseDown: falls through to the frame view, turn it into a window drag.
  - (void)cr_mouseDownOnFrameView:(NSEvent*)event {
@@ -284,9 +284,9 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/co
  @end
  
 -@implementation NativeWidgetMacNSWindow {
-+#endif  // defined(NWM_FIRST_PASS)
++#endif  // defined(DEW_NWM_FIRST_PASS)
 +
-+@implementation NWM_CLASS {
++@implementation DEW_NWM_CLASS {
   @private
    CommandDispatcher* __strong _commandDispatcher;
    DefaultCommandDispatcherDelegate* __strong _defaultCommandDispatcherDelegate;
@@ -295,7 +295,7 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/co
  - (void)notifyParentOfKeyChange {
    NativeWidgetMacNSWindow* parent =
 -      base::apple::ObjCCast<NativeWidgetMacNSWindow>(self.parentWindow);
-+      remote_cocoa::AsNativeWidgetMacNSWindow(self.parentWindow);
++      remote_cocoa::DewAsNativeWidgetMacNSWindow(self.parentWindow);
    if (parent.childWindowKeyChangedHandler) {
      parent.childWindowKeyChangedHandler(self);
    }
@@ -304,7 +304,7 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/co
    // `TUINSWindow` is added and removed by AppKit when caps lock is active.
    // See https://crbug.com/369970893 for more details.
 -  if (![childWin isKindOfClass:[NativeWidgetMacNSWindow class]]) {
-+  if (!remote_cocoa::AsNativeWidgetMacNSWindow(childWin)) {
++  if (!remote_cocoa::DewAsNativeWidgetMacNSWindow(childWin)) {
      [self maybeRemoveTreeFromOrderingGroups];
    }
    [super removeChildWindow:childWin];
@@ -313,7 +313,7 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/co
                      relativeTo:(NSInteger)otherWindowNumber {
    NativeWidgetMacNSWindow* parent =
 -      static_cast<NativeWidgetMacNSWindow*>([self parentWindow]);
-+      remote_cocoa::AsNativeWidgetMacNSWindow([self parentWindow]);
++      remote_cocoa::DewAsNativeWidgetMacNSWindow([self parentWindow]);
  
    // This is not a child window. No need to patch.
    if (!parent) {
@@ -322,21 +322,21 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/co
  - (BOOL)immersiveFullscreen {
    NativeWidgetMacNSWindow* rootWidgetWindow =
 -      base::apple::ObjCCast<NativeWidgetMacNSWindow>([self rootWindow]);
-+      remote_cocoa::AsNativeWidgetMacNSWindow([self rootWindow]);
++      remote_cocoa::DewAsNativeWidgetMacNSWindow([self rootWindow]);
    if (rootWidgetWindow &&
        (rootWidgetWindow.styleMask & NSWindowStyleMaskFullScreen) &&
        rootWidgetWindow.bridge &&
-diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow_interface.inc b/components/remote_cocoa/app_shim/native_widget_mac_nswindow_interface.inc
+diff --git a/components/remote_cocoa/app_shim/dew_native_widget_mac_nswindow_interface.inc b/components/remote_cocoa/app_shim/dew_native_widget_mac_nswindow_interface.inc
 new file mode 100644
 --- /dev/null
-+++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow_interface.inc
++++ b/components/remote_cocoa/app_shim/dew_native_widget_mac_nswindow_interface.inc
 @@ -0,0 +1,105 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +// Dew (patch 0098): the declarations NativeWidgetMacNSWindow and
-+// NativeWidgetMacNSPanel share, included in both @interface blocks of
++// DewNativeWidgetMacNSPanel share, included in both @interface blocks of
 +// native_widget_mac_nswindow.h.
 +
 +// Set a CommandDispatcherDelegate, i.e. to implement key event handling.
@@ -444,7 +444,7 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm 
      NSWindow* window) {
    if (NativeWidgetMacNSWindow* widget_window =
 -          base::apple::ObjCCast<NativeWidgetMacNSWindow>(window)) {
-+          remote_cocoa::AsNativeWidgetMacNSWindow(window)) {
++          remote_cocoa::DewAsNativeWidgetMacNSWindow(window)) {
      return GetFromId([widget_window bridgedNativeWidgetId]);
    }
    return nullptr;
@@ -452,9 +452,9 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm 
                        backing:NSBackingStoreBuffered
                          defer:NO];
        break;
-+    case mojom::WindowClass::kFramelessPanel: {
-+      NativeWidgetMacFramelessNSPanel* panel =
-+          [[NativeWidgetMacFramelessNSPanel alloc]
++    case mojom::WindowClass::kDewFramelessPanel: {
++      DewNativeWidgetMacFramelessNSPanel* panel =
++          [[DewNativeWidgetMacFramelessNSPanel alloc]
 +              initWithContentRect:ui::kWindowSizeDeterminedLater
 +                        styleMask:params->style_mask
 +                          backing:NSBackingStoreBuffered
@@ -474,7 +474,7 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm 
      // (intentionally) silently fail.
      NativeWidgetMacNSWindow* nwm_window =
 -        base::apple::ObjCCast<NativeWidgetMacNSWindow>(window);
-+        remote_cocoa::AsNativeWidgetMacNSWindow(window);
++        remote_cocoa::DewAsNativeWidgetMacNSWindow(window);
      [nwm_window setActivationIndependence:independence];
    }
  }
@@ -483,7 +483,7 @@ diff --git a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm 
    NSWindow* parent_window = parent_->ns_window();
    if (NativeWidgetMacNSWindow* parent_widget_window =
 -          base::apple::ObjCCast<NativeWidgetMacNSWindow>(parent_window)) {
-+          remote_cocoa::AsNativeWidgetMacNSWindow(parent_window)) {
++          remote_cocoa::DewAsNativeWidgetMacNSWindow(parent_window)) {
      parent_window = [parent_widget_window preferredSheetParent];
    }
    DCHECK(parent_window);
@@ -494,9 +494,9 @@ diff --git a/components/remote_cocoa/common/native_widget_ns_window.mojom b/comp
    kFrameless,
    // NativeWidgetMacOverlayNSWindow
    kOverlay,
-+  // NativeWidgetMacFramelessNSPanel (Dew, patch 0098): a real NSPanel, not a
++  // DewNativeWidgetMacFramelessNSPanel (Dew, patch 0098): a real NSPanel, not a
 +  // NativeWidgetMacNSWindow subclass.
-+  kFramelessPanel,
++  kDewFramelessPanel,
  };
  
  // Parameters used to described creation of an NSWindow.
@@ -508,7 +508,7 @@ diff --git a/ui/views/cocoa/native_widget_mac_ns_window_host.mm b/ui/views/cocoa
  
    if (NativeWidgetMacNSWindow* widget_window =
 -          base::apple::ObjCCast<NativeWidgetMacNSWindow>(window)) {
-+          remote_cocoa::AsNativeWidgetMacNSWindow(window)) {
++          remote_cocoa::DewAsNativeWidgetMacNSWindow(window)) {
      return GetFromId([widget_window bridgedNativeWidgetId]);
    }
  
@@ -517,7 +517,7 @@ diff --git a/ui/views/cocoa/native_widget_mac_ns_window_host.mm b/ui/views/cocoa
          remote_cocoa::OriginalHostingWindowFromFullScreenWindow(window);
      if (NativeWidgetMacNSWindow* widget_window =
 -            base::apple::ObjCCast<NativeWidgetMacNSWindow>(original)) {
-+            remote_cocoa::AsNativeWidgetMacNSWindow(original)) {
++            remote_cocoa::DewAsNativeWidgetMacNSWindow(original)) {
        return GetFromId([widget_window bridgedNativeWidgetId]);
      }
    }
@@ -529,7 +529,7 @@ diff --git a/ui/views/widget/native_widget_mac.mm b/ui/views/widget/native_widge
      // a subclass. GetNativeWidgetForNativeWindow() will later interrogate the
      // NSWindow delegate, but we can't trust that delegate to be a valid object.
 -    if (![window isKindOfClass:[NativeWidgetMacNSWindow class]]) {
-+    if (!remote_cocoa::AsNativeWidgetMacNSWindow(window)) {
++    if (!remote_cocoa::DewAsNativeWidgetMacNSWindow(window)) {
        continue;
      }
  

@@ -1119,7 +1119,7 @@ extension UISuites {
       await playPause("partly covered, play")
       // A float that is a non-activating panel (Chromium patch 0098) kept the keyboard for that click, with the other
       // app in front: the pointer off it hands the keyboard back, the other app stays in front and the video floats on.
-      if NSClassFromString("NativeWidgetMacFramelessNSPanel") != nil {
+      if NSClassFromString("DewNativeWidgetMacFramelessNSPanel") != nil {
         await FloatMouse.move(to: NSPoint(x: float().minX - 40, y: float().midY))
         await ctx.sleep(1.5)
         ctx.expect(!(pips.windows().first?.isKeyWindow ?? true), "the pointer off the float: it hands the keyboard back")
@@ -1701,7 +1701,7 @@ extension UISuites {
     // it, a corner drag sizes it, and once clicked the space bar and the arrows reach it.
     s.test("now playing: the floating video clicked, dragged, sized and typed into from another app leaves that app in front, and a first click on play / pause acts",
            timeout: 300, requires: web.union([.foreground])) { ctx in
-      guard NSClassFromString("NativeWidgetMacFramelessNSPanel") != nil else {
+      guard NSClassFromString("DewNativeWidgetMacFramelessNSPanel") != nil else {
         try ctx.skip("the engine's floating video isn't a non-activating panel (Chromium patch 0098)")
       }
       let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
@@ -1884,7 +1884,7 @@ extension UISuites {
       // resting there, so a press then drags the float instead (a fix of its own).
       await ctx.sleep(5.5)
       let w = try ctx.unwrap(float(), "the float")
-      let panel = NSClassFromString("NativeWidgetMacFramelessNSPanel") != nil
+      let panel = NSClassFromString("DewNativeWidgetMacFramelessNSPanel") != nil
       for other in [true, false] {
         let from = other ? "from another app" : "from Dew"
         var cover: E2EOtherAppWindow?

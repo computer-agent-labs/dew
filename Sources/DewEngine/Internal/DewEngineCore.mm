@@ -441,7 +441,7 @@ void InstallPictureInPictureCorners() {
     InstallPictureInPictureOverOtherAppsFullScreen(cls);
     // Chromium patch 0098: the floating video is a non-activating panel of its own class. AppKit gives a
     // non-activating panel the window tag for other apps' full-screen Spaces itself.
-    if (Class panel = NSClassFromString(@"NativeWidgetMacFramelessNSPanel")) {
+    if (Class panel = NSClassFromString(@"DewNativeWidgetMacFramelessNSPanel")) {
       InstallPictureInPictureCornersOn(panel);
       InstallPictureInPicturePanelFocus(panel);
     }
@@ -4622,7 +4622,7 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
 // Chromium Views windows still alive (any visibility): ghosts, Chrome-created browser windows, PiP, bubbles.
 static NSArray<NSWindow*>* DewChromiumWidgetWindows() {
   Class cls = NSClassFromString(@"NativeWidgetMacNSWindow");
-  Class panel = NSClassFromString(@"NativeWidgetMacNSPanel");  // Chromium patch 0098: the floating video
+  Class panel = NSClassFromString(@"DewNativeWidgetMacNSPanel");  // Chromium patch 0098: the floating video
   NSMutableArray* out = [NSMutableArray array];
   for (NSWindow* w in NSApp.windows) {
     // A destroyed widget's NSWindow can linger (autoreleased) without content; only live ones count.

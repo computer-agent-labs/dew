@@ -394,7 +394,7 @@ final class AutoPictureInPictureController {
   /// Chromium's floating video window (Picture in Picture), one of Dew's own windows.
   static func isFloat(_ window: NSWindow?) -> Bool {
     guard let window else { return false }
-    return window.level == .floating && NSStringFromClass(type(of: window)).hasPrefix("NativeWidgetMac")
+    return window.level == .floating && window.isChromiumWidgetWindow
   }
 
   private func cameToTheFront() {
@@ -903,5 +903,14 @@ final class PagesOutOfSight {
   func update(ids: Set<UUID>, waiting: Set<UUID>) {
     if self.ids != ids { self.ids = ids }
     if self.waiting != waiting { self.waiting = waiting }
+  }
+}
+
+extension NSWindow {
+  /// One of Chromium's views windows, by class name: `NativeWidgetMac…`, or the floating video's panel classes,
+  /// `DewNativeWidgetMac…` (Chromium patch 0098).
+  var isChromiumWidgetWindow: Bool {
+    let name = NSStringFromClass(type(of: self))
+    return name.hasPrefix("NativeWidgetMac") || name.hasPrefix("DewNativeWidgetMac")
   }
 }

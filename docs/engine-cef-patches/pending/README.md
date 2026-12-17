@@ -22,11 +22,15 @@ copy, and builds no official engine for the whole pending set, new patches inclu
 
 Waiting now:
 
-- `0098-pip-window-is-a-panel.patch`: the floating video window is a non-activating panel (`NativeWidgetMacNSPanel`, a
-  second compile of `NativeWidgetMacNSWindow`'s implementation on `NSPanel`; `NativeWidgetMacFramelessNSPanel`; window
-  class `kFramelessPanel`), as the system's own floating video is: a click, a drag or a key on it leaves the app in
-  front where it is. Casts to `NativeWidgetMacNSWindow` go through `remote_cocoa::AsNativeWidgetMacNSWindow()`, which
-  takes either. No export: the app finds the panel class by name and falls back to the window it has always had.
+- `0098-pip-window-is-a-panel.patch`: the floating video window is a non-activating panel (`DewNativeWidgetMacNSPanel`,
+  a second compile of `NativeWidgetMacNSWindow`'s implementation on `NSPanel`; `DewNativeWidgetMacFramelessNSPanel`;
+  window class `kDewFramelessPanel`), as the system's own floating video is: a click, a drag or a key on it leaves the
+  app in front where it is. Casts to `NativeWidgetMacNSWindow` go through
+  `remote_cocoa::DewAsNativeWidgetMacNSWindow()`, which takes either. Its two new files are `dew_…`
+  (`dew_native_widget_mac_nspanel.mm` and `dew_native_widget_mac_nswindow_interface.inc`, which both classes'
+  `@interface` include), and so are its macros (`DEW_NWM_CLASS`). No export: the app finds the panel class by name and
+  falls back to the window it has always had; Chromium's windows by name are `NativeWidgetMac…` or
+  `DewNativeWidgetMac…`.
 - `0100-pip-controls-stay-under-pointer.patch`: the floating video window's controls stay up under the pointer when the
   title's first 5 seconds end. Upstream hides them then (`OnInitialTitleTimerFired`) until a press on that window has
   counted as interaction, so on a page's first float a pointer resting on back to tab, close or minimize across that

@@ -2307,7 +2307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// or take a window from under Chromium, which closes its own as the engine shuts down.
   private static func leaveScreenForQuit() {
     for window in NSApp.windows where window.isVisible && !window.styleMask.contains(.fullScreen)
-      && !NSStringFromClass(type(of: window)).hasPrefix("NativeWidgetMac") {
+      && !window.isChromiumWidgetWindow {
       window.orderOut(nil)
     }
     letFloatingWindowsHideWithDew()
@@ -2317,7 +2317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Chromium's Picture in Picture windows stay on screen through ⌘H (`canHide = NO`, set as they're made): at quit they
   /// go with Dew's hide again, as Chromium's other windows do, until the engine closes them.
   static func letFloatingWindowsHideWithDew() {
-    for window in NSApp.windows where !window.canHide && NSStringFromClass(type(of: window)).hasPrefix("NativeWidgetMac") {
+    for window in NSApp.windows where !window.canHide && window.isChromiumWidgetWindow {
       window.canHide = true
     }
   }
