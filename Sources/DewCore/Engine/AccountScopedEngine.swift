@@ -50,6 +50,11 @@ public final class AccountScopedEngine: BrowserEngine {
     return wrapped.createBrowser(config)
   }
 
+  public func endRendererProcess(_ pid: Int32, startTime: UInt64) -> Bool {
+    guard !refuse() else { return false }
+    return wrapped.endRendererProcess(pid, startTime: startTime)
+  }
+
   public func setUserScripts(_ scripts: [UserScript]) {
     guard !refuse() else { return }
     wrapped.setUserScripts(scripts)
@@ -314,6 +319,15 @@ final class AccountScopedExtensions: ExtensionsController {
   func refresh() async {
     guard (try? open()) != nil else { return }
     await wrapped.refresh()
+  }
+
+  /// A script in the engine's hidden extensions page (Task Manager's names, developer mode's report): the account's own,
+  /// and an answer that comes after it closed is dropped.
+  func evaluateInManagementPage(_ script: String) async throws -> String? {
+    try open()
+    let answer = try await wrapped.evaluateInManagementPage(script)
+    try open()
+    return answer
   }
 
   func setEnabled(_ id: String, enabled: Bool) async throws {

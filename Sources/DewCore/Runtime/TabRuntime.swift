@@ -1500,6 +1500,12 @@ public final class TabRuntime {
     return free(tab, orClose: true)
   }
 
+  /// Pages the person unloaded by hand (Task Manager's Unload, `noteUnloadedByHand`): not loaded ahead
+  /// (`loadPageAfterClosing`) until they're shown again.
+  private var unloadedByHand: Set<UUID> = []
+
+  public func noteUnloadedByHand(_ ids: [UUID]) { unloadedByHand.formUnion(ids) }
+
   /// Declares which tabs are on screen. Visible browsers render; the rest are hidden (throttled).
   ///
   /// `hidingOthers: false` only shows `tabs` (a workspace switch's own turn): the pages on screen
@@ -1507,6 +1513,7 @@ public final class TabRuntime {
   /// commit, `AppState.syncEngineVisibility`) hides what's left behind. The full call sets every hidden page hidden again
   /// each time; this one costs only the pages it shows.
   public func setVisibleTabs(_ tabs: [BrowserTab], hidingOthers: Bool = true) {
+    if !unloadedByHand.isEmpty { unloadedByHand.subtract(tabs.map(\.id)) }
     guard hidingOthers else {
       showTabs(tabs)
       return
@@ -2436,7 +2443,8 @@ public final class TabRuntime {
     var wanted: [BrowserTab] = []
     guard let workspace = library.currentWorkspace else { return (ids, wanted) }
     for shown in [workspace.primaryTab, workspace.secondaryTab].compactMap({ $0 }) where visibleTabIDs.contains(shown.id) {
-      guard let after = actions.pageAfterClosing(shown), !visibleTabIDs.contains(after.id), !after.isFavorite else { continue }
+      guard let after = actions.pageAfterClosing(shown), !visibleTabIDs.contains(after.id), !after.isFavorite,
+            !unloadedByHand.contains(after.id) else { continue }
       ids.insert(after.id)
       // The page on screen loads first; its own end of load asks again.
       guard !shown.liveState.loadState.isLoading else { continue }

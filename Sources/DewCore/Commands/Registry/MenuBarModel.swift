@@ -220,6 +220,8 @@ public extension CommandEnvironment {
     ] + developer + [
       .init(title: "Window", items: [
         .init(id: "window", title: "Window", kind: .system("window")),
+        .separator("window.sep1"),
+        commandItem(.showTaskManager, "Task Manager"),
       ]),
       .init(title: "Help", items: [
         commandItem(.showHelp, "Dew Help"),

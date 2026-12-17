@@ -2077,6 +2077,8 @@ final class UISuites: E2ESuiteProvider {
       addEmptyWorkspaceNewPageTests(s)
       // Free (unload) on the shown page leaves no page shown, and nothing loads (UIUnloadByHandTests.swift)
       addUnloadByHandTests(s)
+      // Task Manager: each page's, extension's and Dew's own memory and CPU; Unload and End process (UITaskManagerTests.swift)
+      addTaskManagerTests(s)
       // Shelves: a click on empty space keeps a shelf's name (UIShelfNameTests.swift)
       addShelfNameTests(s)
       // Shelves: sideways scrolls over a card move the strip, a card's ⋯, the sheet's Export (UIShelvesModalTests.swift)

@@ -52,6 +52,16 @@ final class AppServices {
   @ObservationIgnored var commandSystem: CommandSystem?
   /// Extensions UX (`ExtensionsSystem`); the shell hosts its views.
   @ObservationIgnored var extensions: ExtensionsSystem?
+  /// Task Manager's list (`TaskManager`): the window, `dew tasks` and Dew Agent share one, so its CPU is since the last
+  /// list any of them took.
+  var taskManager: TaskManager {
+    if let made = madeTaskManager { return made }
+    let made = TaskManager(runtime: runtime, library: library) { [weak self] in self?.extensions?.controller }
+    made.favoriteShownPrivately = { [weak self] tab in self?.windows?.showsFavoriteInPrivateWorkspace(tab) ?? false }
+    madeTaskManager = made
+    return made
+  }
+  @ObservationIgnored private var madeTaskManager: TaskManager?
   /// Built-in password manager (`PasswordsSystem`): suggestions over pages, title-bar key button.
   @ObservationIgnored var passwords: PasswordsSystem?
   /// Dew's backend: account, cloud sync, Dew Agent (installed by `AppDelegate.installBackend`).

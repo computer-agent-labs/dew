@@ -136,6 +136,11 @@ final class AccountSwitchTests: XCTestCase {
     let scoped = AccountScopedEngine(engine)
     let id = try XCTUnwrap(real.installed.first?.id)
     let before = try XCTUnwrap(real.installed.first?.isEnabled)
+    // The hidden extensions page (Task Manager's names, developer mode's report) answers the open account.
+    real.managementPageAnswer = "[]"
+    let asked = try await scoped.extensions.evaluateInManagementPage("names")
+    XCTAssertEqual(asked, "[]")
+    XCTAssertEqual(real.managementPageScripts, ["names"])
     scoped.extensions.onChange = {}
     try await scoped.extensions.setEnabled(id, enabled: !before)
     XCTAssertEqual(real.installed.first?.isEnabled, !before, "while open: the account's own choice")
@@ -146,6 +151,11 @@ final class AccountSwitchTests: XCTestCase {
       try await scoped.extensions.setEnabled(id, enabled: before)
       XCTFail("the rest of the loop reached the next account's profile")
     } catch is AccountDataClosedError {}
+    do {
+      _ = try await scoped.extensions.evaluateInManagementPage("names")
+      XCTFail("the next account's extensions page answered the last account")
+    } catch is AccountDataClosedError {}
+    XCTAssertEqual(real.managementPageScripts, ["names"], "never asked once closed")
     XCTAssertEqual(real.installed.first?.isEnabled, !before, "unchanged")
     XCTAssertTrue(scoped.extensions.installed.isEmpty)
   }

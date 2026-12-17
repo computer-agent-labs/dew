@@ -443,8 +443,9 @@ public enum JSDialogKind: Sendable { case alert, confirm, prompt, beforeUnload }
 
 /// `BrowserHandleDelegate.browser(_:renderProcessTerminated:)` reasons that aren't crashes.
 public enum RenderTermination {
-  /// Dew ended a stuck page's renderer (its card's Reload, `UnresponsivePageRequest.terminate`): every page in that
-  /// renderer (pages of one site can share one) hears this, and none of them crashed.
+  /// Dew ended a stuck page's renderer (its card's Reload, `UnresponsivePageRequest.terminate`), or the person ended it
+  /// (Task Manager's End process, `BrowserEngine.endRendererProcess`): every page in that renderer (pages of one site can
+  /// share one) hears this, and none of them crashed.
   public static let endedStuck = "ended-stuck"
 }
 
@@ -876,6 +877,9 @@ public struct PageCapabilities: Sendable, Equatable {
   /// The renderer processes the page's frames run in (its main frame's and each out-of-process iframe's); empty when
   /// the engine doesn't tell (diagnostics: a freed page's processes are gone).
   func rendererProcessIDs() async -> [Int32]
+  /// The main frame's renderer process, when the engine knows it (nil before the page has answered, and once it's freed
+  /// or crashed): the one Task Manager's End process ends for the page.
+  var mainRendererProcessID: Int32? { get }
   func reload(ignoringCache: Bool)
   /// Loads a page that failed again, as Chrome's own error page retries: its error stays (`state.lastError`, so the
   /// error card, the page's pill and the top bar don't change) until a document commits or the next failure replaces
@@ -1717,6 +1721,11 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   /// e.g. "Chromium 158.0.8127.18 (CEF 158.0.3+g8c29be2+chromium-158.0.8127.18)".
   var versionDescription: String { get }
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle
+  /// Ends one of the engine's renderer processes now (Task Manager's End process): only a child process of this app, and
+  /// only the one that started at `startTime` (`ri_proc_start_abstime`: a pid used again since is another process).
+  /// Every page in it hears `RenderTermination.endedStuck`, as for a stuck page Dew ended, never a crash: shown, it
+  /// loads again at once; hidden, when it's next shown. False when it isn't one the engine may end, or is already gone.
+  func endRendererProcess(_ pid: Int32, startTime: UInt64) -> Bool
   /// Scripts injected into every browser created after the call (and into new documents of existing ones).
   func setUserScripts(_ scripts: [UserScript])
   func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult

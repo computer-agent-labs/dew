@@ -9,12 +9,14 @@ extension BrowserActions {
   /// back at its home address (`sendFavoriteHome`). The keyboard
   /// goes to the pane still showing a page. Every other unload (automatic suspension, closing, archiving, a profile move)
   /// leaves the selection as it is, so a workspace still goes back to the page used last.
-  public func unloadByHand(_ pages: [BrowserTab]) {
+  /// `sideGoes`: whether an attached side page is unloaded with its main page (Task Manager's: only one it named); one
+  /// that isn't still leaves Side with the pair.
+  public func unloadByHand(_ pages: [BrowserTab], sideGoes: (BrowserTab) -> Bool = { _ in true }) {
     var unloads: [BrowserTab] = []
     func add(_ page: BrowserTab) { if !unloads.contains(where: { $0 === page }) { unloads.append(page) } }
     for page in pages {
       add(page)
-      if let side = leavePanes(page) { add(side) }
+      if let side = leavePanes(page), sideGoes(side) { add(side) }
     }
     for page in unloads {
       fx.unload(page)

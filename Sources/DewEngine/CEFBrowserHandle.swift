@@ -226,6 +226,10 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
       core.rendererProcessIDs { pids in c.resume(returning: pids.map(\.int32Value)) }
     }
   }
+  var mainRendererProcessID: Int32? {
+    let pid = core.mainRendererProcessID
+    return pid > 1 ? Int32(pid) : nil
+  }
   func reload(ignoringCache: Bool) { core.reloadIgnoringCache(ignoringCache) }
   func watchAsLoginPopup(openedFrom openerURL: URL) { core.watchAsLoginPopup(openedFrom: openerURL) }
   func retryFailedLoad() { core.retryFailedLoad() }

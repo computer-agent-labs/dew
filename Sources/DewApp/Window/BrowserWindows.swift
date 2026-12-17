@@ -737,6 +737,11 @@ extension BrowserWindows: ActionEffects {
     app.activeFavorite = nil
     return workspace
   }
+  /// Whether a window shows favorite `tab` open in a private workspace (Task Manager keeps it from agents, as Dew Agent
+  /// is off on it there; `TabRuntime.dewAgentIsOff` sees only the active window's).
+  func showsFavoriteInPrivateWorkspace(_ tab: BrowserTab) -> Bool {
+    entries.contains { !$0.app.isClosed && $0.app.activeFavorite === tab && $0.app.currentWorkspace?.isPrivate == true }
+  }
   func workspaceProfileDidChange(_ workspace: Workspace) {
     // Another window showing it closes a favorite of its old profile's set.
     validateWindows()

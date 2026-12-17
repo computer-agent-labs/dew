@@ -929,6 +929,7 @@ extension AppState: CommandContext {
   }
   var activePageIsChromium: Bool { developerPage?.pageEngine == .chromium }
   func performDeveloperAction(_ action: DeveloperAction) { services.developer.perform(action, in: self) }
+  func showTaskManager() { TaskManagerWindow.show(app: self) }
   var developerSpeedFactor: Double { preferences.developerSpeedFactor }
   func setDeveloperSpeedFactor(_ factor: Double) {
     guard preferences.developerSpeedFactor != factor else { return }

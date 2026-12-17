@@ -88,6 +88,7 @@ public enum DewAgentAppTiers {
     .init(.showShelves, .show, .window, done: "Showed Shelves", coversChat: true),
     .init(.toggleDownloadsManager, .show, .window, done: "Showed downloads", coversChat: true),
     .init(.toggleExtensionsManager, .show, .window, done: "Showed extensions", coversChat: true),
+    .init(.showTaskManager, .show, .window, done: "Showed Task Manager"),
     // Tier 2: a card first.
     .init(.doneMainPage, .two, .page, done: "Marked as done:", verb: "Mark as done", kind: "close"),
     .init(.doneMainSubPages, .two, .page, done: "Closed the subpages of", verb: "Close them", kind: "close"),

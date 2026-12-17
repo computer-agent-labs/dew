@@ -155,6 +155,8 @@ extension AppDelegate {
       // Every window of this data: mini-windows, Picture in Picture, a page's full screen, then the browser windows.
       services.miniWindows.closeAll()
       PictureInPictureWindowController.closeAll()
+      // Task Manager lists this account's pages: it goes with them.
+      TaskManagerWindow.closeShown()
       for app in services.windows.open {
         app.closeHTMLFullscreenWindows()
         let window = services.windows.controller(of: app)?.window

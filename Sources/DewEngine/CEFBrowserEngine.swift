@@ -43,6 +43,8 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     return handle(for: native)
   }
 
+  func endRendererProcess(_ pid: Int32, startTime: UInt64) -> Bool { DewBrowser.endRendererProcess(pid, startTime: startTime) }
+
   /// Wrapper for an engine browser (created lazily for popups / adopted browsers).
   func handle(for native: DewBrowser) -> CEFBrowserHandle {
     if let h = handles[native.handleIdentifier] { return h }

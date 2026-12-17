@@ -11,6 +11,16 @@ public struct ProcessCensus: Sendable {
     public var footprintBytes: UInt64
     /// A renderer that runs an extension (`--extension-process`), counted apart from pages' renderers.
     public var isExtension = false
+    /// A renderer's id inside the engine (`--renderer-client-id`): what Chromium's own pages call its process (an
+    /// extension's views in `chrome.developerPrivate`), never the pid. Nil for other processes.
+    public var clientID: Int?
+    /// A utility process's service (`--utility-sub-type`, `network.mojom.NetworkService`); "" for others.
+    public var service = ""
+    /// Its executable's name (argv[0]'s last part): "" for the browser process.
+    public var name = ""
+    /// When it started, in mach ticks (`ri_proc_start_abstime`): with its pid, which process it is (a pid is used again
+    /// once its process has gone).
+    public var startTime: UInt64 = 0
     /// The kernel's lifetime counters (`rusage_info_v4`), for the flight recorder's rates (`HealthSampler`): user and
     /// system CPU time in mach ticks, billed energy (its own units), interrupt wakeups, disk bytes.
     public var cpuTicks: UInt64 = 0
@@ -18,6 +28,10 @@ public struct ProcessCensus: Sendable {
     public var wakeups: UInt64 = 0
     public var diskReadBytes: UInt64 = 0
     public var diskWrittenBytes: UInt64 = 0
+    /// For Energy Impact (`ProcessEnergy`): its CPU time by the QoS it ran at, in mach ticks, and its idle wakeups
+    /// (ones that woke the CPU from idle).
+    public var cpuByQoS = CPUByQoS()
+    public var idleWakeups: UInt64 = 0
     public init(pid: Int32, type: String, footprintBytes: UInt64) {
       self.pid = pid; self.type = type; self.footprintBytes = footprintBytes
     }
@@ -32,22 +46,43 @@ public struct ProcessCensus: Sendable {
     Dictionary(processes.filter { $0.type == "renderer" }.map { ($0.pid, $0.footprintBytes) }, uniquingKeysWith: { a, _ in a })
   }
 
-  /// Cached `(type, isExtension)` per live child `(pid, ri_proc_start_abstime)` so periodic 30 s census ticks avoid
+  /// What a child's arguments say of it (`arguments(of:)`): read once per process.
+  struct Metadata: Sendable, Equatable {
+    var type: String
+    var isExtension: Bool
+    var clientID: Int?
+    var service: String
+    var name: String
+
+    init(type: String = "", isExtension: Bool = false, clientID: Int? = nil, service: String = "", name: String = "") {
+      self.type = type; self.isExtension = isExtension; self.clientID = clientID; self.service = service; self.name = name
+    }
+
+    /// From a child's argv (argv[0] first).
+    init(arguments args: [String]) {
+      func value(_ key: String) -> String? { args.first { $0.hasPrefix(key) }.map { String($0.dropFirst(key.count)) } }
+      self.init(type: value("--type=") ?? "", isExtension: args.contains("--extension-process"),
+                clientID: value("--renderer-client-id=").flatMap { Int($0) }, service: value("--utility-sub-type=") ?? "",
+                name: args.first.map { ($0 as NSString).lastPathComponent } ?? "")
+    }
+  }
+
+  /// Cached `Metadata` per live child `(pid, ri_proc_start_abstime)` so periodic 30 s census ticks avoid
   /// re-running `sysctl(KERN_PROCARGS2)` for long-lived helper processes.
   private final class MetadataCache: @unchecked Sendable {
     private let lock = NSLock()
-    private var entries: [pid_t: (startTime: UInt64, type: String, isExtension: Bool)] = [:]
+    private var entries: [pid_t: (startTime: UInt64, metadata: Metadata)] = [:]
 
-    func lookup(pid: pid_t, startTime: UInt64) -> (type: String, isExtension: Bool)? {
+    func lookup(pid: pid_t, startTime: UInt64) -> Metadata? {
       lock.lock()
       defer { lock.unlock() }
       guard let entry = entries[pid], entry.startTime == startTime else { return nil }
-      return (entry.type, entry.isExtension)
+      return entry.metadata
     }
 
-    func store(pid: pid_t, startTime: UInt64, type: String, isExtension: Bool) {
+    func store(pid: pid_t, startTime: UInt64, metadata: Metadata) {
       lock.lock()
-      entries[pid] = (startTime, type, isExtension)
+      entries[pid] = (startTime, metadata)
       lock.unlock()
     }
 
@@ -71,30 +106,35 @@ public struct ProcessCensus: Sendable {
         ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
       }
       if rc == 0 {
-        let type: String
-        let isExtension: Bool
+        let metadata: Metadata
         if pid == root {
-          type = ""
-          isExtension = false
+          metadata = Metadata()
         } else if let cached = metadataCache.lookup(pid: pid, startTime: info.ri_proc_start_abstime) {
-          type = cached.type
-          isExtension = cached.isExtension
+          metadata = cached
         } else {
           let args = arguments(of: pid)
-          type = args.first { $0.hasPrefix("--type=") }.map { String($0.dropFirst(7)) } ?? ""
-          isExtension = args.contains("--extension-process")
+          metadata = Metadata(arguments: args)
           if !args.isEmpty, info.ri_proc_start_abstime != 0 {
-            metadataCache.store(pid: pid, startTime: info.ri_proc_start_abstime, type: type, isExtension: isExtension)
+            metadataCache.store(pid: pid, startTime: info.ri_proc_start_abstime, metadata: metadata)
           }
         }
-        var process = Process(pid: pid, type: type, footprintBytes: info.ri_phys_footprint)
-        process.isExtension = isExtension
+        var process = Process(pid: pid, type: metadata.type, footprintBytes: info.ri_phys_footprint)
+        process.isExtension = metadata.isExtension
+        process.clientID = metadata.clientID
+        process.service = metadata.service
+        process.name = metadata.name
+        process.startTime = info.ri_proc_start_abstime
         process.cpuTicks = info.ri_user_time &+ info.ri_system_time
         process.billedEnergy = info.ri_billed_energy
         // Interrupt wakeups alone: package idle wakeups (Intel) are those of them that woke the whole package.
         process.wakeups = info.ri_interrupt_wkups
         process.diskReadBytes = info.ri_diskio_bytesread
         process.diskWrittenBytes = info.ri_diskio_byteswritten
+        process.cpuByQoS = CPUByQoS(default: info.ri_cpu_time_qos_default, maintenance: info.ri_cpu_time_qos_maintenance,
+                                    background: info.ri_cpu_time_qos_background, utility: info.ri_cpu_time_qos_utility,
+                                    legacy: info.ri_cpu_time_qos_legacy, userInitiated: info.ri_cpu_time_qos_user_initiated,
+                                    userInteractive: info.ri_cpu_time_qos_user_interactive)
+        process.idleWakeups = info.ri_pkg_idle_wkups
         out.append(process)
       }
       queue.append(contentsOf: children(of: pid))

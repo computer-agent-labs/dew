@@ -278,6 +278,13 @@ NS_SWIFT_UI_ACTOR
 /// The renderer processes the page's frames live in (its main frame's and each out-of-process iframe's), each once.
 /// Frames that don't answer within half a second are left out; none when the browser has no page.
 - (void)rendererProcessIDsWithCompletion:(void (^)(NSArray<NSNumber*>* pids))completion;
+/// The main frame's renderer pid, tied to the main frame there is now; 0 until the page has told it (and once it's
+/// freed or crashed).
+@property(nonatomic, readonly) int mainRendererProcessID;
+/// Ends a renderer process now (Task Manager's End process): only a child process of this app, never this one, and only
+/// the one that started at `startTime` (`ri_proc_start_abstime`). The pages in it hear `ended-stuck`
+/// (`RenderTermination.endedStuck`), not a crash. NO when it isn't that child, or it couldn't be ended.
++ (BOOL)endRendererProcess:(int)pid startTime:(uint64_t)startTime NS_SWIFT_NAME(endRendererProcess(_:startTime:));
 - (void)reloadIgnoringCache:(BOOL)ignoringCache;
 /// Patch 0054's login pop-up rule for this page, opened by a click on `openerURL`'s page: a click or key in it while it
 /// shows another site gives that site storage access on the opener's site. The engine arms pop-up windows a click

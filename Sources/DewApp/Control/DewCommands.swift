@@ -128,6 +128,9 @@ final class DewCommands {
     /// A Dew Agent chat's `navigate`, `back` or `forward`: only on a page of this thread's
     /// folder, after any wait as before it (`refuseOtherThreadsPage`).
     var navigatesOnlyIn: UUID? = nil
+    /// A Dew Agent chat's own thread in Agents: Task Manager's list (`dew tasks`) names its folder's pages there, never
+    /// another thread's.
+    var chatThread: UUID? = nil
     var place: @MainActor @Sendable (UUID) -> Void
   }
 
@@ -814,6 +817,8 @@ extension DewCommands {
       return dew.notingErrorCard(page, loaded) ?? loaded
     },
     Command(name: "close", usage: "close [<page>…] [--in-place]", summary: "Marks pages done (the active one by default); dew run undoLastAction brings them back.") { dew, args in try await dew.close(args) },
+    Command(name: "tasks", usage: "tasks [--all] | unload <page>… | end <process id>…",
+            summary: "Task Manager: each loaded page's, extension's and Dew's own memory and CPU, heaviest first (--all for every one). unload frees pages (they load again when opened); end ends a page's or extension's process (its pages load again when shown).") { dew, args in try await dew.tasks(args) },
     Command(name: "commands", usage: "commands [<search>] [--all]",
             summary: "The command bar's commands: id, title, shortcut (--all: shortcut-only ones too).") { dew, args in try dew.listCommands(args) },
     Command(name: "run", usage: "run <command id or title> [--tab <page> | --workspace <ws>]", summary: "Runs a command, as picking it in the command bar does; on a named page or workspace (for the commands that take one) instead of what's in front.") { dew, args in try await dew.asAgentInput { try await dew.runCommand(args) } },

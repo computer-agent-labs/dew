@@ -319,6 +319,8 @@ public protocol CommandContext: AnyObject {
   var activePageRunsWithoutDew: Bool { get }
   var activePageIsChromium: Bool { get }
   func performDeveloperAction(_ action: DeveloperAction)
+  /// Task Manager's window: opened, or brought to the front.
+  func showTaskManager()
   /// Developer mode's Speed (`Preferences.developerSpeedFactor`), and setting it (a choice, or the Developer menu's
   /// slider).
   var developerSpeedFactor: Double { get }
@@ -677,6 +679,7 @@ public extension CommandContext {
   /// The page the tools act on is a Chromium page (the tools that read the engine need one).
   var activePageIsChromium: Bool { false }
   func performDeveloperAction(_ action: DeveloperAction) {}
+  func showTaskManager() {}
   /// Developer mode's Speed (`DeveloperSpeed`), Normal and slowing the whole clock elsewhere.
   var developerSpeedFactor: Double { 1 }
   func setDeveloperSpeedFactor(_ factor: Double) {}

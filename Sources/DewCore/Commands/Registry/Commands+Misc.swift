@@ -97,6 +97,12 @@ extension Commands {
         CommandRow(title: "Free active pages", icon: .symbol("bolt.fill"), category: .advanced, keywords: "clear RAM", priority: .low)
       }) { inv in inv.modals.present(.clearTabs, keyboardShortcut: inv.keyboardShortcut) },
 
+      // Each page's, extension's and Dew's own memory and CPU, in a window of its own (Chrome's Task Manager).
+      CommandDefinition(.showTaskManager, fixedRow: {
+        CommandRow(title: "Task Manager", icon: .symbol("memorychip"), category: .advanced,
+                   keywords: "memory cpu ram processes activity monitor resources slow unload end process kill", priority: .medium)
+      }) { inv in inv.context.showTaskManager() },
+
       CommandDefinition(.clearHistory, fixedRow: {
         CommandRow(title: "Clear history", icon: .symbol("trash.circle.fill"), category: .advanced, keywords: "reset", priority: .low)
       }) { inv in

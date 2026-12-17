@@ -2433,6 +2433,14 @@ final class TabRuntimeTests: XCTestCase {
     await settle()
     XCTAssertEqual(runtime.nextUpTabIDs, [c.id])
     XCTAssertNotNil(runtime.browser(for: c), "and now the page after it")
+
+    // Unloaded by hand (Task Manager's Unload): not loaded ahead again until it's shown.
+    TaskManager(runtime: runtime, library: library) { nil }.unload([c], actions: actions)
+    XCTAssertNil(runtime.browser(for: c))
+    runtime.setVisibleTabs([])
+    runtime.setVisibleTabs([b])
+    await settle()
+    XCTAssertNil(runtime.browser(for: c), "the person unloaded it: it stays so")
   }
 
   /// A page loaded ahead that isn't next any more (another page shown, the page on screen pinned) is freed again: at most
@@ -3534,6 +3542,206 @@ final class TabRuntimeTests: XCTestCase {
     let critical = await runtime.relieveMemoryPressure(.critical, census: census([1, 6, 7, 8, 9, 10]))
     XCTAssertEqual(critical.freed, [light.id, sharing.id])
     for tab in [visible, typed, audio] { XCTAssertNotNil(runtime.browser(for: tab), "kept: \(tab.url!)") }
+  }
+
+  // MARK: Task Manager
+
+  /// Task Manager's list: each loaded page with every renderer it uses (its main one first), a page with none listed
+  /// unmeasured, Dew's own processes a row each, heaviest first; a freed page isn't in it.
+  ///
+  /// End process ends only what it was listed for, checked again as it runs: a page's main renderer once the page has
+  /// said which it is (never a guess, which could be an embedded frame's), an extension's process; never Dew, its GPU,
+  /// its services or a spare renderer; not a process that started again under the same pid, nor a page's old renderer
+  /// after it moved to another. The pages in it hear what they hear for a stuck renderer Dew ended: no crash.
+  func testTaskManagerListsPagesAndDewsProcessesAndEndsOnlyWhatItListed() async {
+    var crashes = 0
+    runtime.onPageCrash = { _ in crashes += 1 }
+    let shown = openTab("https://shown.test/"), heavy = openTab("https://heavy.test/"), sharing = openTab("https://heavy.test/two")
+    let freed = openTab("https://freed.test/"), framed = openTab("https://framed.test/"), outside = openTab("https://outside.test/")
+    mock(shown).simulatedRendererPIDs = [10]
+    mock(heavy).simulatedRendererPIDs = [11, 12]  // its own and an iframe's
+    mock(sharing).simulatedRendererPIDs = [11]    // a page of the same site in the same renderer
+    mock(freed).simulatedRendererPIDs = [13]
+    mock(framed).simulatedRendererPIDs = [12, 15]  // hasn't said its main renderer: 12 is heavy's iframe's
+    mock(framed).mainRendererPIDKnown = false
+    mock(outside).simulatedRendererPIDs = []      // its processes aren't Dew's (WebKit's)
+    runtime.setVisibleTabs([shown])
+    XCTAssertTrue(runtime.freeHiddenPage(freed))
+    func process(_ pid: Int32, _ type: String, _ mb: UInt64, service: String = "", ext: Bool = false, started: UInt64? = nil) -> ProcessCensus.Process {
+      var p = ProcessCensus.Process(pid: pid, type: type, footprintBytes: mb << 20)
+      p.service = service
+      p.isExtension = ext
+      p.startTime = started ?? UInt64(pid) * 1_000
+      return p
+    }
+    final class Census: @unchecked Sendable { var now = ProcessCensus(processes: []) }
+    let census = Census()
+    census.now = ProcessCensus(processes: [
+      process(99_999, "", 400), process(1_000, "gpu-process", 150), process(1_001, "utility", 30, service: "network.mojom.NetworkService"),
+      process(10, "renderer", 100), process(11, "renderer", 300), process(12, "renderer", 50), process(13, "renderer", 5),
+      process(15, "renderer", 7), process(20, "renderer", 80, ext: true), process(30, "renderer", 20),
+    ])
+    let manager = TaskManager(runtime: runtime, library: library) { nil }
+    manager.census = { census.now }
+    manager.root = 99_999
+    let list = await manager.list()
+
+    XCTAssertEqual(list.rows.map(\.id), ["process:99999", "page:\(heavy.id)", "page:\(sharing.id)", "process:1000", "page:\(shown.id)",
+                                         "process:20", "page:\(framed.id)", "process:1001", "process:30", "process:13", "page:\(outside.id)"],
+                   "heaviest first; the freed page's renderer, still going, is no page's now; the unmeasured page last")
+    XCTAssertEqual(list.row("page:\(heavy.id)")?.pids, [11, 12])
+    XCTAssertEqual(list.row("page:\(heavy.id)")?.memoryBytes, 350 << 20)
+    XCTAssertEqual(list.row("page:\(heavy.id)")?.sharesProcessWith, 1)
+    XCTAssertEqual(list.row("page:\(shown.id)")?.isShown, true)
+    XCTAssertEqual(list.row("page:\(sharing.id)")?.isShown, false)
+    XCTAssertEqual(list.row("page:\(framed.id)")?.pids, [12, 15])
+    XCTAssertNil(list.row("page:\(framed.id)")?.endTarget, "its main renderer unknown: nothing to end, not its iframe's renderer")
+    XCTAssertEqual(list.row("page:\(outside.id)")?.measured, false)
+    XCTAssertNil(list.row("page:\(outside.id)")?.endTarget)
+    XCTAssertTrue(list.row("page:\(outside.id)")?.canUnload == true, "still unloadable")
+    XCTAssertEqual(list.rows.filter { $0.kind != .page }.map(\.label),
+                   ["Dew", "GPU", "Extension", "Utility: Network", "Spare page process", "Spare page process"])
+    for id in ["process:99999", "process:1000", "process:1001", "process:30", "process:13"] {
+      XCTAssertNil(list.row(id)?.endTarget, "\(id): Dew's own, never ended")
+    }
+    XCTAssertEqual(list.memoryBytes, 1_142 << 20, "each process once")
+    XCTAssertNil(list.cpu, "no rate before a second list")
+
+    // Ends only what's still as listed.
+    engine.endableProcesses = [20]
+    guard let heavyEnd = list.row("page:\(heavy.id)")?.endTarget, let extensionEnd = list.row("process:20")?.endTarget,
+          let shownEnd = list.row("page:\(shown.id)")?.endTarget else { return XCTFail("end targets") }
+    // The shown page's renderer started again under the same pid: another process.
+    census.now.processes[3].startTime += 1
+    var ended = await manager.end([shownEnd])
+    XCTAssertEqual(ended, [], "a pid used again isn't the process listed")
+    ended = await manager.end([heavyEnd, extensionEnd])
+    XCTAssertEqual(ended.map(\.pid), [11, 20])
+    XCTAssertEqual(engine.endedRendererProcesses, [11, 20])
+    XCTAssertEqual(crashes, 0, "the person ended it: no page crash counted")
+    for tab in [heavy, sharing] { XCTAssertNil(tab.liveState.trouble, "no crash card") }
+    XCTAssertEqual(mock(heavy).reloadCount + mock(sharing).reloadCount, 0, "hidden: they load again when shown")
+    runtime.setVisibleTabs([heavy])
+    XCTAssertEqual(mock(heavy).reloadCount, 1)
+
+    // A page that moved to another renderer since the list: its old one isn't its any more.
+    let shownNow = await manager.list().row("page:\(shown.id)")?.endTarget
+    mock(shown).simulatedRendererPIDs = [16]
+    guard let shownNow else { return XCTFail("the shown page's end target") }
+    ended = await manager.end([shownNow])
+    XCTAssertEqual(ended, [], "the page's renderer isn't that one now")
+    XCTAssertEqual(engine.endedRendererProcesses, [11, 20])
+
+    // A page that joined a process since a card named what's in it (here a frame of the extension's in a page): left alone.
+    mock(outside).simulatedRendererPIDs = [20]
+    ended = await manager.end([extensionEnd], onlyHolding: [20: []])
+    XCTAssertEqual(ended, [], "a page the card didn't name is in it now")
+    ended = await manager.end([extensionEnd], onlyHolding: [20: [outside.id]])
+    XCTAssertEqual(ended.map(\.pid), [20], "only the pages named in it")
+
+    // A favorite open in another window, whose workspace is private: private here too, whichever window is in front.
+    XCTAssertTrue(actions.makeFavorite(shown))
+    XCTAssertFalse(manager.isOffLimits(shown), "a favorite open in no private workspace")
+    manager.favoriteShownPrivately = { $0 === shown }
+    let favorite = await manager.list().row("page:\(shown.id)")
+    XCTAssertEqual(favorite?.isPrivate, true)
+    XCTAssertTrue(manager.isOffLimits(shown))
+
+    // A page the caller may not act on now (made private since): the process it's in is left alone, asked just before.
+    ended = await manager.end([extensionEnd], onlyHolding: [20: [outside.id]], refusing: { $0 === outside })
+    XCTAssertEqual(ended, [], "a page in it the caller may not act on now")
+    // A page in no list (a link's mini-window) is listed, not unloaded from here, and counts as a page in its process.
+    let mini = BrowserTab(url: URL(string: "https://mini.test/")!, title: "Mini")
+    let miniHandle = engine.createBrowser(BrowserConfig(initialURL: URL(string: "https://mini.test/")!)) as! MockBrowserHandle
+    runtime.attach(miniHandle, to: mini)
+    miniHandle.simulatedRendererPIDs = [20]
+    let listed = await manager.list().row("page:\(mini.id)")
+    XCTAssertEqual(listed?.title, "Mini")
+    XCTAssertEqual(listed?.canUnload, false, "its window holds it")
+    ended = await manager.end([extensionEnd], onlyHolding: [20: [outside.id]])
+    XCTAssertEqual(ended, [], "the mini-window's page wasn't seen in it")
+  }
+
+  /// Extension processes are named as Chromium's extensions page says, asked only when a process shows up it wasn't asked
+  /// about: a name stays while its process lives (its worker can go to sleep, and the page then lists no process for it),
+  /// and one it couldn't name (a worker still starting) is asked about a few times, then left unnamed.
+  func testTaskManagerNamesExtensionProcessesOnceAndKeepsTheNames() async {
+    let extensions = engine.mockExtensions
+    extensions.managementPageAnswer = #"[{"id":"reader","name":"Reader","processes":[9]}]"#
+    func renderer(_ pid: Int32, client: Int) -> ProcessCensus.Process {
+      var p = ProcessCensus.Process(pid: pid, type: "renderer", footprintBytes: 10 << 20)
+      p.isExtension = true
+      p.clientID = client
+      return p
+    }
+    final class State: @unchecked Sendable { var census = ProcessCensus(processes: []); var clock = Date(timeIntervalSince1970: 1_000) }
+    let state = State()
+    state.census = ProcessCensus(processes: [renderer(20, client: 9), renderer(21, client: 12)])
+    let manager = TaskManager(runtime: runtime, library: library) { extensions }
+    manager.census = { state.census }
+    manager.now = { state.clock }
+    var list = await manager.list()
+    XCTAssertEqual(list.row("extension:reader:20")?.label, "Extension: Reader")
+    XCTAssertEqual(list.row("process:21")?.label, "Extension", "not named: listed as an extension, not guessed")
+    XCTAssertEqual(extensions.managementPageScripts.count, 1)
+    // Its worker started since: named on the next ask.
+    extensions.managementPageAnswer = #"[{"id":"reader","name":"Reader","processes":[9]},{"id":"pass","name":"Pass","processes":[12]}]"#
+    state.clock += 60
+    list = await manager.list()
+    XCTAssertEqual(extensions.managementPageScripts.count, 2, "one not named is asked about again")
+    XCTAssertEqual(list.row("extension:pass:21")?.label, "Extension: Pass")
+    state.clock += 60
+    list = await manager.list()
+    XCTAssertEqual(extensions.managementPageScripts.count, 2, "nothing new: not asked again")
+    // Reader's worker asleep (no process listed for it), and a new process shows up that's never named.
+    extensions.managementPageAnswer = #"[{"id":"reader","name":"Reader","processes":[]}]"#
+    state.census.processes.append(renderer(22, client: 13))
+    list = await manager.list()
+    XCTAssertEqual(extensions.managementPageScripts.count, 3, "a new process: asked")
+    XCTAssertEqual(list.row("extension:reader:20")?.label, "Extension: Reader", "its name kept while its process lives")
+    for _ in 1..<TaskManager.namingAsks {
+      state.clock += 60
+      list = await manager.list()
+    }
+    XCTAssertEqual(extensions.managementPageScripts.count, 2 + TaskManager.namingAsks)
+    state.clock += 60
+    list = await manager.list()
+    XCTAssertEqual(extensions.managementPageScripts.count, 2 + TaskManager.namingAsks, "never named after a few asks: left so")
+    XCTAssertEqual(list.row("process:22")?.label, "Extension")
+  }
+
+  /// Task Manager's Unload: a hidden page as Dew's own unloading frees one, a shown main page with its side page beside it
+  /// (as the page menu's Free does, and named for a card first), never a page already asleep.
+  func testTaskManagerUnloadsWhatItSaysAndLeavesAPageAlreadyAsleep() {
+    let main = openTab("https://main.test/"), hidden = openTab("https://hidden.test/"), side = openTab("https://side.test/")
+    side.displayInSideView = true
+    side.attachedToID = main.id
+    ws.primaryTab = main
+    ws.secondaryTab = side
+    runtime.setVisibleTabs([main, side])
+    let manager = TaskManager(runtime: runtime, library: library) { nil }
+    XCTAssertEqual(manager.unloadPlan([hidden]).map(\.id), [hidden.id])
+    XCTAssertEqual(Set(manager.unloadPlan([main]).map(\.id)), [main.id, side.id], "the side page goes with its main page")
+    XCTAssertEqual(manager.unload([hidden], actions: actions).map(\.id), [hidden.id])
+    XCTAssertNil(runtime.browser(for: hidden), "freed")
+    XCTAssertEqual(manager.unloadPlan([hidden]), [], "asleep: nothing more to unload")
+    // A card that named the main page alone (its side page attached since): the side page stays loaded.
+    XCTAssertEqual(manager.unload([main], actions: actions, within: [main]).map(\.id), [main.id])
+    XCTAssertEqual(effects.unloaded.map(\.id), [main.id], "only what the card named")
+
+    // A side page asleep in place keeps its history: its main page's Unload leaves it so.
+    let main2 = openTab("https://main2.test/"), side2 = openTab("https://side2.test/")
+    side2.displayInSideView = true
+    side2.attachedToID = main2.id
+    ws.primaryTab = main2
+    ws.secondaryTab = side2
+    engine.canDiscardPages = true
+    runtime.setVisibleTabs([main2])
+    XCTAssertTrue(runtime.discard(side2))
+    XCTAssertEqual(manager.unloadPlan([main2]).map(\.id), [main2.id])
+    XCTAssertEqual(manager.unload([main2], actions: actions).map(\.id), [main2.id])
+    XCTAssertEqual(effects.unloaded.map(\.id), [main.id, main2.id], "the side page asleep in place isn't unloaded")
+    XCTAssertTrue(side2.liveState.isDiscarded)
   }
 
   func testMemoryPressureLeavesPagesHiddenMomentsAgoUnlessCritical() async {

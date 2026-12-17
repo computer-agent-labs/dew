@@ -42,6 +42,19 @@ public final class MockBrowserEngine: BrowserEngine {
     self.loadDuration = loadDuration
   }
 
+  /// The renderers `endRendererProcess` ended, in order.
+  public private(set) var endedRendererProcesses: [Int32] = []
+  /// Ends a renderer as the CEF engine does: every page whose main renderer it was hears `endedStuck`. False for a pid no
+  /// page reports (`simulatedRendererPIDs`), unless `endableProcesses` has it (an extension's).
+  public var endableProcesses: Set<Int32> = []
+  public func endRendererProcess(_ pid: Int32, startTime: UInt64) -> Bool {
+    let pages = browsers.values.filter { !$0.state.isDiscarded && !$0.state.isCrashed && $0.mainRendererProcessID == pid }
+    guard !pages.isEmpty || endableProcesses.contains(pid) else { return false }
+    endedRendererProcesses.append(pid)
+    for page in pages.sorted(by: { $0.id.rawValue < $1.id.rawValue }) { page.simulateCrash(reason: RenderTermination.endedStuck) }
+    return true
+  }
+
   public func createBrowser(_ config: BrowserConfig) -> any BrowserHandle {
     let handle = MockBrowserHandle(config: config, engine: self)
     browsers[handle.id] = handle
@@ -964,6 +977,12 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     if let gate = rendererProcessIDsGate { await gate() }
     return state.isDiscarded ? [] : simulatedRendererPIDs
   }
+  /// The first of `simulatedRendererPIDs`, as the page's main frame's; nil while `mainRendererPIDKnown` is off (a page
+  /// that hasn't said which yet).
+  public var mainRendererProcessID: Int32? {
+    state.isDiscarded || state.isCrashed || !mainRendererPIDKnown ? nil : simulatedRendererPIDs.first
+  }
+  public var mainRendererPIDKnown = true
 
   /// The page uses the camera, the microphone or shares the screen (or stops).
   public func simulateCapture(camera: Bool = false, microphone: Bool = false, screen: Bool = false) {
@@ -1438,6 +1457,15 @@ public final class MockExtensionsController: ExtensionsController {
   public var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)?
   public private(set) var openedActions: [String] = []
   public var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)?
+  /// What the hidden extensions page answers a script (`evaluateInManagementPage`; nil: it throws, as an engine without
+  /// one), and the scripts it was given.
+  public var managementPageAnswer: String?
+  public private(set) var managementPageScripts: [String] = []
+  public func evaluateInManagementPage(_ script: String) async throws -> String? {
+    managementPageScripts.append(script)
+    guard let managementPageAnswer else { throw DeveloperDiagnosticsUnavailable() }
+    return managementPageAnswer
+  }
   /// Number of `isolatedProfileExtensionsDidChange()` calls (tests).
   public private(set) var isolatedProfileExtensionsChangeCount = 0
   public func isolatedProfileExtensionsDidChange() { isolatedProfileExtensionsChangeCount += 1 }

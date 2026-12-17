@@ -26,6 +26,7 @@
 #include <libproc.h>
 #include <malloc/malloc.h>
 #include <signal.h>
+#include <sys/resource.h>
 #include <time.h>
 
 #import <objc/message.h>
@@ -8842,6 +8843,10 @@ static void DewNoteRendererEndedOnPurpose(int pid) {
   ended[@(pid)] = @(now);
 }
 
+static void DewForgetRendererEndedOnPurpose(int pid) {
+  [EndedOnPurpose() removeObjectForKey:@(pid)];
+}
+
 static BOOL DewRendererEndedOnPurpose(int pid) {
   NSNumber* at = EndedOnPurpose()[@(pid)];
   return at && DewUptime() - at.doubleValue <= 60;
@@ -9068,6 +9073,34 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   Log("browser %ld: ending its stuck renderer (pid %d)", (long)_handleIdentifier, pid);
   DewNoteRendererEndedOnPurpose(pid);
   kill(pid, SIGKILL);
+}
+
+// Task Manager's End process: a renderer ended by its pid, only a child process of this app and only the one the list
+// saw (its start time: a pid used again since is another process), noted first so every page in it hears `ended-stuck`
+// (not a crash), as for a stuck page's Reload. A kill that fails takes the note back.
++ (BOOL)endRendererProcess:(int)pid startTime:(uint64_t)startTime {
+  struct proc_bsdinfo info = {};
+  if (pid <= 1 || pid == getpid() ||
+      proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != (int)sizeof(info) || (int)info.pbi_ppid != getpid()) {
+    Log("task manager: process %d isn't one of Dew's: not ended", pid);
+    return NO;
+  }
+  struct rusage_info_v4 usage = {};
+  if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t*)&usage) != 0 || usage.ri_proc_start_abstime != startTime) {
+    Log("task manager: process %d isn't the one listed: not ended", pid);
+    return NO;
+  }
+  Log("task manager: ending renderer process %d", pid);
+  DewNoteRendererEndedOnPurpose(pid);
+  if (kill(pid, SIGKILL) == 0) {
+    return YES;
+  }
+  DewForgetRendererEndedOnPurpose(pid);
+  return NO;
+}
+
+- (int)mainRendererProcessID {
+  return [self currentMainRendererPID];
 }
 
 // The main frame's renderer pid, tied to that frame: a navigation into another renderer replaces the main frame (a

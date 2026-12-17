@@ -226,6 +226,7 @@ public extension BrowserHandle {
     return BrowserAddresses(url: state.url, document: state.documentURL, pending: state.pendingNavigationURL)
   }
   func rendererProcessIDs() async -> [Int32] { [] }
+  var mainRendererProcessID: Int32? { nil }
   @discardableResult
   func runScript(_ script: String, inFramesWhere match: @escaping (URL) -> Bool) -> Int { 0 }
   /// Every frame `runScript` reaches (the main frame among them), else the main frame alone.
@@ -268,6 +269,7 @@ public struct DeveloperDiagnosticsUnavailable: Error, CustomStringConvertible {
 
 public extension BrowserEngine {
   var nativePasskeyGateActive: Bool { false }
+  func endRendererProcess(_ pid: Int32, startTime: UInt64) -> Bool { false }
 }
 
 public extension ExtensionsController {
