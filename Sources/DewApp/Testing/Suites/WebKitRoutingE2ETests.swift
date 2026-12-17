@@ -25,7 +25,7 @@ import WebKit
 final class WebKitRoutingE2ESuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("webkit-routing", explicitOnly: true) { s in
-      s.summary = "Play protected video with WebKit: routing to a WebKit page, the funnel (WebKit → Chromium → the bar), the menu's exits, private stores, FairPlay, the matcher's speed and Chromium's page loads"
+      s.summary = "Play protected video with WebKit: routing to a WebKit page, the funnel (WebKit → Chromium → the bar), the menu's exits, private stores, FairPlay, Chromium's page loads"
       let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
       // The run's WebKit store goes with it (its id is this run's data folder's: nothing of it is anyone else's).
       s.tearDown = { _ in
@@ -1601,49 +1601,6 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await back("⌃⌘F")
       }
 
-      s.test("the matcher: p99 under 10 µs on 10,000 URLs, the shipped list and 500 more rules", timeout: 120, requires: [.realEngine]) { ctx in
-        var rules = DRMRouteList.rules
-        for i in 0..<500 {
-          rules.append(DRMRouteRule(host: "svc\(i).example\(i % 7).tv", match: .suffix, pathPrefix: i % 3 == 0 ? "/watch/" : nil, service: "S\(i)"))
-        }
-        let built = Date()
-        let big = DRMRouteMatcher(rules: rules)
-        ctx.metric("webkit_routing.matcher_build_ms", Date().timeIntervalSince(built) * 1000, unit: "ms")
-        var urls: [URL] = []
-        let long = String(repeating: "a", count: 60)
-        for i in 0..<10_000 {
-          switch i % 6 {
-          case 0: urls.append(URL(string: "https://www.netflix.com/watch/\(i)")!)
-          case 1: urls.append(URL(string: "https://www.amazon.de/dp/\(i)")!)
-          case 2: urls.append(URL(string: "https://notnetflix.com/\(i)")!)
-          case 3: urls.append(URL(string: "https://\(long).\(long).\(long).b.example\(i % 7).tv/watch/x\(i)")!)
-          case 4: urls.append(URL(string: "https://news.example.org/a/\(i)?q=1#f")!)
-          default: urls.append(URL(string: "https://svc\(i % 500).example\(i % 7).tv/watch/\(i)")!)
-          }
-        }
-        for (name, matcher) in [("shipped", DRMRouteMatcher.shipped), ("shipped+500", big)] {
-          var ns: [UInt64] = []
-          ns.reserveCapacity(urls.count)
-          var hits = 0
-          for _ in 0..<2 {  // the first round warms the caches
-            ns.removeAll(keepingCapacity: true)
-            hits = 0
-            for url in urls {
-              let t0 = DispatchTime.now().uptimeNanoseconds
-              if matcher.match(url) != nil { hits += 1 }
-              ns.append(DispatchTime.now().uptimeNanoseconds - t0)
-            }
-          }
-          ns.sort()
-          func p(_ q: Double) -> Double { Double(ns[min(ns.count - 1, Int(Double(ns.count) * q))]) / 1000 }
-          ctx.log("matcher \(name): \(urls.count) lookups, \(hits) hits, p50 \(p(0.5)) µs, p95 \(p(0.95)) µs, p99 \(p(0.99)) µs, max \(Double(ns.last!) / 1000) µs")
-          ctx.metric("webkit_routing.matcher_\(name)_p50_us", p(0.5), unit: "us")
-          ctx.metric("webkit_routing.matcher_\(name)_p95_us", p(0.95), unit: "us")
-          ctx.metric("webkit_routing.matcher_\(name)_p99_us", p(0.99), unit: "us")
-          ctx.expect(p(0.99) < 10, "\(name): p99 < 10 µs", "\(p(0.99)) µs")
-        }
-      }
-
       // In front: a click into a WebKit page in a window that isn't key focuses nothing (WKWebView takes no first mouse).
       // Keys on a WebKit page, as on a Chromium page (`UISuites` "shortcuts: single-key shortcuts vs typing"): the page
       // says when a field has its focus (`WebKitFocusScript`), and Dew's single keys then type.
@@ -2287,6 +2244,52 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(b.state.title, "DRM CSP: eval refused, done", "the page's policy refuses eval, so the wait didn't need it")
       }
 
+    }, E2ESuite("webkit-routing-perf", explicitOnly: true) { s in
+      // A timing bar, so its own suite: the hosts run a suite named for perf alone, never beside other runs or in
+      // background mode, whose costs would be the test's and not the matcher's.
+      s.summary = "The WebKit routing matcher's speed: p99 of a lookup on 10,000 URLs, against the shipped list and 500 more rules."
+      s.test("the matcher: p99 under 10 µs on 10,000 URLs, the shipped list and 500 more rules", timeout: 120, requires: [.realEngine]) { ctx in
+        var rules = DRMRouteList.rules
+        for i in 0..<500 {
+          rules.append(DRMRouteRule(host: "svc\(i).example\(i % 7).tv", match: .suffix, pathPrefix: i % 3 == 0 ? "/watch/" : nil, service: "S\(i)"))
+        }
+        let built = Date()
+        let big = DRMRouteMatcher(rules: rules)
+        ctx.metric("webkit_routing.matcher_build_ms", Date().timeIntervalSince(built) * 1000, unit: "ms")
+        var urls: [URL] = []
+        let long = String(repeating: "a", count: 60)
+        for i in 0..<10_000 {
+          switch i % 6 {
+          case 0: urls.append(URL(string: "https://www.netflix.com/watch/\(i)")!)
+          case 1: urls.append(URL(string: "https://www.amazon.de/dp/\(i)")!)
+          case 2: urls.append(URL(string: "https://notnetflix.com/\(i)")!)
+          case 3: urls.append(URL(string: "https://\(long).\(long).\(long).b.example\(i % 7).tv/watch/x\(i)")!)
+          case 4: urls.append(URL(string: "https://news.example.org/a/\(i)?q=1#f")!)
+          default: urls.append(URL(string: "https://svc\(i % 500).example\(i % 7).tv/watch/\(i)")!)
+          }
+        }
+        for (name, matcher) in [("shipped", DRMRouteMatcher.shipped), ("shipped+500", big)] {
+          var ns: [UInt64] = []
+          ns.reserveCapacity(urls.count)
+          var hits = 0
+          for _ in 0..<2 {  // the first round warms the caches
+            ns.removeAll(keepingCapacity: true)
+            hits = 0
+            for url in urls {
+              let t0 = DispatchTime.now().uptimeNanoseconds
+              if matcher.match(url) != nil { hits += 1 }
+              ns.append(DispatchTime.now().uptimeNanoseconds - t0)
+            }
+          }
+          ns.sort()
+          func p(_ q: Double) -> Double { Double(ns[min(ns.count - 1, Int(Double(ns.count) * q))]) / 1000 }
+          ctx.log("matcher \(name): \(urls.count) lookups, \(hits) hits, p50 \(p(0.5)) µs, p95 \(p(0.95)) µs, p99 \(p(0.99)) µs, max \(Double(ns.last!) / 1000) µs")
+          ctx.metric("webkit_routing.matcher_\(name)_p50_us", p(0.5), unit: "us")
+          ctx.metric("webkit_routing.matcher_\(name)_p95_us", p(0.95), unit: "us")
+          ctx.metric("webkit_routing.matcher_\(name)_p99_us", p(0.99), unit: "us")
+          ctx.expect(p(0.99) < 10, "\(name): p99 < 10 µs", "\(p(0.99)) µs")
+        }
+      }
     }]
   }
 
