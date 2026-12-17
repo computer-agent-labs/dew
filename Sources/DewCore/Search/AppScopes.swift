@@ -21,6 +21,29 @@ public struct AppPlace: Hashable, Sendable {
   }
 }
 
+/// Pre-lowercased tokens and UTF-8 haystack of an `AppPlace`, built once per scope entry so typing inside an App Scope
+/// skips per-keystroke lowercasing and tokenization.
+struct IndexedAppPlace: Sendable {
+  let place: AppPlace
+  let tokens: [Substring]
+  let haystackUTF8: [UInt8]
+
+  init(_ place: AppPlace) {
+    self.place = place
+    let lower = "\(place.name) \(place.detail ?? "")".lowercased()
+    self.tokens = SearchTokens(lower).tokens
+    self.haystackUTF8 = Array(lower.utf8)
+  }
+
+  /// True when every typed term prefixes some token of this place. Pure-ASCII terms prefilter with `memmem` on the
+  /// lowercased UTF-8 haystack (strict superset of Unicode canonical `hasPrefix` for ASCII letters/digits); non-ASCII
+  /// terms skip `memmem` so canonically equivalent NFC/NFD queries still match.
+  func matches(terms: [Substring], asciiTermsUTF8: [[UInt8]]) -> Bool {
+    for needle in asciiTermsUTF8 where !LazySearchRanking.contains(haystackUTF8, needle) { return false }
+    return terms.allSatisfy { term in tokens.contains { $0.hasPrefix(term) } }
+  }
+}
+
 /// Something to do in the app straight from the bar: "New message", "New issue".
 public struct AppAction: Hashable, Sendable {
   public var title: String

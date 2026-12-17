@@ -99,9 +99,10 @@ public enum LazySearchRanking {
     /// Opaque index back into the caller's visit list.
     public let payload: Int
     public init(url: URL, title: String, visitDate: Date, payload: Int = 0) {
-      self.url = url; self.title = title; self.visitDate = visitDate; self.lowercasedTitleUTF8 = Array(title.lowercased().utf8); self.payload = payload
+      let lowerTitle = title.lowercased()
+      self.url = url; self.title = title; self.visitDate = visitDate; self.lowercasedTitleUTF8 = Array(lowerTitle.utf8); self.payload = payload
       self.lowercasedAddressUTF8 = Array(url.absoluteString.lowercased().strip(prefix: "http://").strip(prefix: "https://").strip(prefix: "www.").utf8)
-      self.lookAlikeKey = "\(title.lowercased())\u{1}\((url.host() ?? "").lowercased().strip(prefix: "www."))"
+      self.lookAlikeKey = "\(lowerTitle)\u{1}\((url.host() ?? "").lowercased().strip(prefix: "www."))"
     }
 
     private init(_ other: HistoryVisitInput, payload: Int) {
@@ -154,45 +155,88 @@ public enum LazySearchRanking {
   public static func groupHistoryVisits(_ visits: [HistoryVisitInput], matching searchText: String, max: Int,
                                         calendar: Calendar = .current)
     -> (groups: [(Date, [HistoryVisitInput])], allFound: Bool, folded: [Int: [URL]]) {
+    let result = groupHistoryVisits(visits, matching: searchText, max: max, countTotal: false, calendar: calendar)
+    return (result.groups, result.allFound, result.folded)
+  }
+
+  /// Single-pass history grouping that can also count every matching deduplicated row past `max` (`totalCount`),
+  /// avoiding a second full scan of the visit list per keystroke. When `countTotal` is false, scanning stops after the
+  /// last shown day and `totalCount` equals the number of shown rows.
+  public static func groupHistoryVisits(_ visits: [HistoryVisitInput], matching searchText: String, max: Int,
+                                        countTotal: Bool, calendar: Calendar = .current)
+    -> (groups: [(Date, [HistoryVisitInput])], allFound: Bool, folded: [Int: [URL]], totalCount: Int) {
     let text = searchText.lowercased().trimmingCharacters(in: .whitespaces)
     let needle = Array(text.utf8)
     var count = 0
+    var totalCount = 0
     var groups: [(Date, [HistoryVisitInput])] = []
-    // The day's row (payload) of each address and look.
-    var rowOfURL: [URL: Int] = [:]
-    var rowOfLook: [String: Int] = [:]
+    // Seen URLs and look-alike rows on the current day (`shownRowOfLook` tracks only shown rows for `folded`).
+    var seenShownOrFoldedURLs = Set<URL>()
+    var shownRowOfLook: [String: Int] = [:]
+    // Unshown URLs and look-alikes counted past `max` on the current day (`countTotal` only).
+    var seenUnshownURLs = Set<URL>()
+    var seenUnshownLooks = Set<String>()
+    var currentDay: Date?
+    var foldingLastShownDay = true
     var folded: [Int: [URL]] = [:]
     var allFound = true
+    // Cached [dayStart, nextDayStart) interval avoids per-visit `calendar.startOfDay` across consecutive same-day
+    // visits, while handling DST (23h / 25h / midnight-shift days) and out-of-order inputs cleanly.
+    var cachedDayStart: Date?
+    var cachedDayEnd = Date.distantPast
+    @inline(__always) func startOfDay(for date: Date) -> Date {
+      if let start = cachedDayStart, date >= start, date < cachedDayEnd { return start }
+      if let interval = calendar.dateInterval(of: .day, for: date) {
+        cachedDayStart = interval.start
+        cachedDayEnd = interval.end
+        return interval.start
+      }
+      cachedDayStart = nil
+      return calendar.startOfDay(for: date)
+    }
     for visit in visits {
       if !visit.matches(needle) { continue }
-      let day = calendar.startOfDay(for: visit.visitDate)
+      let day = startOfDay(for: visit.visitDate)
       if count >= max {
         allFound = false
-        // Past the last row shown, that day's look-alikes of rows shown still fold into them (their Remove takes them).
-        guard day == groups.last?.0 else { break }
-        if rowOfURL[visit.url] == nil, let row = rowOfLook[visit.lookAlikeKey] {
-          rowOfURL[visit.url] = row
-          folded[row, default: []].append(visit.url)
+        if currentDay != day {
+          foldingLastShownDay = false
+          guard countTotal else { break }
+          currentDay = day
+          seenShownOrFoldedURLs.removeAll(keepingCapacity: true)
+          shownRowOfLook.removeAll(keepingCapacity: true)
+          seenUnshownURLs.removeAll(keepingCapacity: true)
+          seenUnshownLooks.removeAll(keepingCapacity: true)
         }
+        if foldingLastShownDay, !seenShownOrFoldedURLs.contains(visit.url), let row = shownRowOfLook[visit.lookAlikeKey] {
+          // Past the last row shown, that day's look-alikes of rows shown still fold into them (their Remove takes them).
+          seenShownOrFoldedURLs.insert(visit.url)
+          folded[row, default: []].append(visit.url)
+          continue
+        }
+        guard countTotal else { continue }
+        if seenShownOrFoldedURLs.contains(visit.url) || !seenUnshownURLs.insert(visit.url).inserted { continue }
+        if !seenUnshownLooks.insert(visit.lookAlikeKey).inserted { continue }
+        totalCount += 1
         continue
       }
-      if groups.last?.0 != day {
+      if currentDay != day {
+        currentDay = day
         groups.append((day, []))
-        rowOfURL.removeAll()
-        rowOfLook.removeAll()
+        seenShownOrFoldedURLs.removeAll(keepingCapacity: true)
+        shownRowOfLook.removeAll(keepingCapacity: true)
       }
-      if rowOfURL[visit.url] != nil { continue }
-      if let row = rowOfLook[visit.lookAlikeKey] {
-        rowOfURL[visit.url] = row
+      if !seenShownOrFoldedURLs.insert(visit.url).inserted { continue }
+      if let row = shownRowOfLook[visit.lookAlikeKey] {
         folded[row, default: []].append(visit.url)
         continue
       }
-      rowOfURL[visit.url] = visit.payload
-      rowOfLook[visit.lookAlikeKey] = visit.payload
+      shownRowOfLook[visit.lookAlikeKey] = visit.payload
       groups[groups.count - 1].1.append(visit)
       count += 1
+      totalCount += 1
     }
-    return (groups, allFound, folded)
+    return (groups, allFound, folded, totalCount)
   }
 
   /// Every page (by URL, newest visit first) whose visits match `searchText`: what History's "Remove all N results"

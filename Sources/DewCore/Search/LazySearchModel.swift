@@ -101,8 +101,9 @@ public final class LazySearchModel {
   /// field shows `searchText` then, even when no render saw the typed text in between (keys typed faster than a frame
   /// could leave "cla" in the field after Tab opened Agents).
   public private(set) var textRevision = 0
-  /// An app's places (`AppScopes.places`), read once a presentation: its history doesn't change while the bar is open.
-  @ObservationIgnored private var appPlacesCache: [String: [AppPlace]] = [:]
+  /// An app's places (`AppScopes.places`) and their lazily pre-tokenized search entries, read once a presentation: its
+  /// history doesn't change while the bar is open.
+  @ObservationIgnored private var appPlacesCache: [String: (places: [AppPlace], indexed: [IndexedAppPlace]?)] = [:]
   @ObservationIgnored private var visitedAppsCache: Set<String>?
   @ObservationIgnored private var actuallyVisitedAppCache: [String: Bool] = [:]
   /// Set when live history changes while the bar is open (e.g. a delayed SPA title just wrote to `HistoryIndex`).
@@ -187,7 +188,7 @@ public final class LazySearchModel {
   }
   /// The places in a web app you've been, most used first (its scope's rows).
   public func appPlaces(_ appID: String) -> [AppPlace] {
-    if let cached = appPlacesCache[appID] { return cached }
+    if let cached = appPlacesCache[appID] { return cached.places }
     let (tabs, favorites) = appTabsAndFavorites
     // Open ("· open"): in the favorite or a live page of this workspace, where a row can go (`appTarget`); pages elsewhere
     // still name places, as history does.
@@ -195,8 +196,17 @@ public final class LazySearchModel {
       self.reusesFavorite && self.isLive(tab) && (favorites.contains { $0.id == tab.id }
         || (self.reusesPages && tab.workspaceID == self.snapshot.currentWorkspaceID))
     }
-    appPlacesCache[appID] = places
+    appPlacesCache[appID] = (places: places, indexed: nil)
     return places
+  }
+
+  /// Pre-tokenized places for `appID`, built lazily on the first typed query and cached alongside `appPlaces(_:)`.
+  func indexedAppPlaces(_ appID: String) -> [IndexedAppPlace] {
+    if let indexed = appPlacesCache[appID]?.indexed { return indexed }
+    let places = appPlaces(appID)
+    let indexed = places.map(IndexedAppPlace.init)
+    appPlacesCache[appID] = (places: places, indexed: indexed)
+    return indexed
   }
   /// Pages removed from the results with ⌘⌫ while the bar is open (History removed them too; Undo brings them back).
   public private(set) var removedPageURLs: Set<URL> = []
@@ -1376,11 +1386,6 @@ public final class LazySearchModel {
   /// Counted in `recompute()`, not on every redraw.
   public private(set) var historyResultCount = 0
 
-  private func countHistoryResults() -> Int {
-    guard filterValue == .history, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return 0 }
-    return LazySearchRanking.groupHistoryVisits(visitInputs, matching: text, max: .max).groups.reduce(0) { $0 + $1.1.count }
-  }
-
   public func removeAllHistoryResults() { removeHistory(historyResultURLs, pages: historyResultCount) }
 
   /// The pages leave history at once (and the list); the context's toast offers Undo, which brings them back here too
@@ -1590,7 +1595,14 @@ public final class LazySearchModel {
 
   private func loadVisits() {
     guard visits == nil else { return }
-    setVisits(env.context.historyVisits().sorted { $0.visitDate > $1.visitDate })
+    let raw = env.context.historyVisits()
+    var isDescending = true
+    var index = 1
+    while index < raw.count {
+      if raw[index - 1].visitDate < raw[index].visitDate { isDescending = false; break }
+      index += 1
+    }
+    setVisits(isDescending ? raw : raw.sorted { $0.visitDate > $1.visitDate })
   }
 
   private func setVisits(_ list: [HistoryVisitEntry]) {
@@ -1691,8 +1703,7 @@ public final class LazySearchModel {
       highlightedIndex = 0
     }
     sections = built
-    let resultCount = countHistoryResults()
-    if historyResultCount != resultCount { historyResultCount = resultCount }
+    if filterValue != .history, historyResultCount != 0 { historyResultCount = 0 }
     var flat: [LazySearchOption] = []
     var titles: [String] = []
     for section in built {
@@ -1712,6 +1723,7 @@ public final class LazySearchModel {
   var visitInputList: [LazySearchRanking.HistoryVisitInput] { visitInputs }
   var visitList: [HistoryVisitEntry] { visits ?? [] }
   func setHistoryAllFound(_ value: Bool) { if allMatchingHistoryFound != value { allMatchingHistoryFound = value } }
+  func setHistoryResultCount(_ value: Int) { if historyResultCount != value { historyResultCount = value } }
   func setFoldedHistoryURLs(_ value: [URL: [URL]]) { foldedHistoryURLs = value }
 }
 

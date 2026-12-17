@@ -185,4 +185,75 @@ final class GroupHistoryVisitsTests: XCTestCase {
     XCTAssertEqual(groups.count, 2)
     XCTAssertEqual(groups[1].1.count, 2, "same URL on another day is listed again")
   }
+
+  func testSinglePassCountMatchesFullGroupingAcrossBoundaryAndFolding() {
+    let raw = [
+      // Day 0: shown rows, duplicate URL, look-alike of shown row, unshown row + its look-alike + its duplicate,
+      // plus a same-URL visit whose title changes to match a shown row's look-alike.
+      visit("Shared Docs", "https://docs.example/a"),
+      visit("Shared Docs", "https://docs.example/a"),
+      visit("Target Page", "https://target.example/1"),
+      visit("Unshown Alpha", "https://target.example/2"),
+      visit("Unshown Alpha", "https://target.example/3"),
+      visit("Unshown Alpha", "https://target.example/2"),
+      visit("Target Page", "https://target.example/2"),
+      visit("Target Page", "https://www.target.example/4"),
+      // Day -1: repeats same URLs/looks on a new day plus duplicates and look-alikes.
+      visit("Shared Docs", "https://docs.example/a", days: -1),
+      visit("Shared Docs", "https://www.docs.example/b", days: -1),
+      visit("Yesterday Only", "https://y.example/1", days: -1),
+      visit("Yesterday Only", "https://y.example/1", days: -1),
+      // Day -3: one more matching day.
+      visit("Old Page", "https://old.example/1", days: -3),
+    ]
+    let visits = raw.enumerated().map { LazySearchRanking.HistoryVisitInput(url: $1.url, title: $1.title, visitDate: $1.visitDate, payload: $0) }
+    for query in ["", "example", "target", "docs", "zzz"] {
+      let full = LazySearchRanking.groupHistoryVisits(visits, matching: query, max: .max)
+      let expectedTotal = full.groups.reduce(0) { $0 + $1.1.count }
+      for limit in [0, 1, 2, 3, 5, 100] {
+        let single = LazySearchRanking.groupHistoryVisits(visits, matching: query, max: limit, countTotal: true)
+        let bounded = LazySearchRanking.groupHistoryVisits(visits, matching: query, max: limit)
+        XCTAssertEqual(single.groups.map(\.0), bounded.groups.map(\.0), "day headers query=\(query) max=\(limit)")
+        XCTAssertEqual(single.groups.map { $0.1.map(\.payload) }, bounded.groups.map { $0.1.map(\.payload) }, "rows query=\(query) max=\(limit)")
+        XCTAssertEqual(single.allFound, bounded.allFound, "allFound query=\(query) max=\(limit)")
+        XCTAssertEqual(single.folded, bounded.folded, "folded query=\(query) max=\(limit)")
+        XCTAssertEqual(single.totalCount, expectedTotal, "totalCount query=\(query) max=\(limit)")
+      }
+    }
+  }
+
+  func testMonotonicDayBoundaryAcrossDSTAndOutOfOrderInputs() {
+    for tzID in ["America/New_York", "America/Havana"] {
+      var calendar = Calendar(identifier: .gregorian)
+      calendar.timeZone = TimeZone(identifier: tzID)!
+      // March 9–11 (spring-forward, 23h day) and Nov 2–4 (fall-back, 25h day) in 2024.
+      let probeDays = [(3, 9), (3, 10), (3, 11), (11, 2), (11, 3), (11, 4)]
+      var timestamps: [Date] = []
+      for (month, day) in probeDays {
+        let noon = calendar.date(from: DateComponents(year: 2024, month: month, day: day, hour: 12))!
+        let interval = calendar.dateInterval(of: .day, for: noon)!
+        timestamps.append(interval.start)
+        timestamps.append(interval.start.addingTimeInterval(3600))
+        timestamps.append(noon)
+        timestamps.append(interval.end.addingTimeInterval(-1))
+      }
+      // Verify both descending (production order) and interleaved out-of-order inputs.
+      let descending = timestamps.sorted(by: >)
+      let interleaved = descending.enumerated().filter { $0.offset.isMultiple(of: 2) }.map(\.element)
+        + descending.enumerated().filter { !$0.offset.isMultiple(of: 2) }.map(\.element)
+      for (label, dates) in [("descending", descending), ("interleaved", interleaved)] {
+        let visits = dates.enumerated().map { idx, date in
+          LazySearchRanking.HistoryVisitInput(url: URL(string: "https://dst.example/\(idx)")!, title: "Visit \(idx)", visitDate: date, payload: idx)
+        }
+        let result = LazySearchRanking.groupHistoryVisits(visits, matching: "visit", max: 5, countTotal: true, calendar: calendar)
+        XCTAssertEqual(result.totalCount, visits.count, "\(tzID) \(label)")
+        let full = LazySearchRanking.groupHistoryVisits(visits, matching: "visit", max: .max, countTotal: true, calendar: calendar)
+        for (day, groupVisits) in full.groups {
+          for v in groupVisits {
+            XCTAssertEqual(day, calendar.startOfDay(for: v.visitDate), "\(tzID) \(label) visit \(v.payload)")
+          }
+        }
+      }
+    }
+  }
 }

@@ -2508,6 +2508,45 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(model.flatOptions.isEmpty)
   }
 
+  func testHistoryResultCountCountsPastPageLimitAndResetsOnEmptyOrModeChange() {
+    // Anchor at local noon so subtracting up to 40 minutes stays inside the same calendar day in every timezone
+    // (1_800_000_000 is exact midnight in PST).
+    let base = Calendar.current.date(byAdding: .hour, value: 12,
+                                     to: Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_800_000_000)))!
+    // 115 unique matching pages across 3 days plus 5 look-alike duplicates on day 0 and 10 non-matching pages.
+    var visits: [HistoryVisitEntry] = []
+    for i in 0..<115 {
+      let dayOffset = Double(i / 40) * 86400
+      visits.append(HistoryVisitEntry(url: URL(string: "https://match-\(i).example/")!, title: "Report \(i)",
+                                      visitDate: base.addingTimeInterval(-dayOffset - Double(i % 40) * 60)))
+    }
+    for i in 0..<5 {
+      visits.append(HistoryVisitEntry(url: URL(string: "https://match-\(i).example/dup")!, title: "Report \(i)",
+                                      visitDate: base.addingTimeInterval(-Double(i) * 60 - 10)))
+    }
+    for i in 0..<10 {
+      visits.append(HistoryVisitEntry(url: URL(string: "https://other-\(i).example/")!, title: "Other \(i)",
+                                      visitDate: base.addingTimeInterval(-Double(i) * 30)))
+    }
+    context.visits = visits
+    let model = makeModel(LazySearchRequest(filter: .history))
+    XCTAssertEqual(model.historyResultCount, 0, "empty query reports 0")
+    XCTAssertFalse(model.allMatchingHistoryFound)
+
+    model.searchText = "report"
+    XCTAssertEqual(model.flatOptions.count, LazySearchModel.historyPageSize)
+    XCTAssertFalse(model.allMatchingHistoryFound)
+    XCTAssertEqual(model.historyResultCount, 115, "counts all deduplicated matching rows past page limit")
+
+    model.searchText = "   "
+    XCTAssertEqual(model.historyResultCount, 0, "whitespace query resets count to 0")
+
+    model.searchText = "report"
+    XCTAssertEqual(model.historyResultCount, 115)
+    model.filter = nil
+    XCTAssertEqual(model.historyResultCount, 0, "leaving History resets count to 0")
+  }
+
   func testHistoryItemsOfLiveTabsAreNotHistoryCandidates() {
     let tabID = UUID()
     let entry = HistoryEntry(url: URL(string: "https://example.com")!, lastVisitTitle: "Example", linkedTabIDs: [tabID])

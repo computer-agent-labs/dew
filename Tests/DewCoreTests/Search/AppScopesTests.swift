@@ -498,4 +498,74 @@ final class AppScopesTests: XCTestCase {
     XCTAssertEqual(behindModel.flatOptions.first?.title, "roadmap")
     XCTAssertEqual(behindModel.flatOptions.first?.url?.absoluteString, "https://app.slack.com/client/T01NORTH/C02ROAD")
   }
+
+  /// Cached `IndexedAppPlace` matches identically to `SearchTokens` across ASCII prefix, inside-word non-matches,
+  /// dropped `www`, NFC/NFD Unicode equivalence, Slack >12 App-vs-Channel ordering, and cache invalidation.
+  @MainActor func testIndexedAppPlaceParityUnicodeOrderingAndCacheInvalidation() {
+    let samplePlaces = [
+      AppPlace(kind: "Channel", name: "Cafe\u{0301} Lounge", url: URL(string: "https://app.slack.com/client/T1/C1")!, detail: "Northwind"),
+      AppPlace(kind: "Channel", name: "Caf\u{00E9} Design", url: URL(string: "https://app.slack.com/client/T1/C2")!, detail: "Northwind"),
+      AppPlace(kind: "Channel", name: "www-ops", url: URL(string: "https://app.slack.com/client/T1/C3")!, detail: "Northwind"),
+      AppPlace(kind: "Channel", name: "www", url: URL(string: "https://app.slack.com/client/T1/C4")!, detail: nil),
+      AppPlace(kind: "Channel", name: "\u{212A}elvin Metrics", url: URL(string: "https://app.slack.com/client/T1/C5")!, detail: "Eng"),
+      AppPlace(kind: "Channel", name: "foobar", url: URL(string: "https://app.slack.com/client/T1/C6")!, detail: "backend"),
+      AppPlace(kind: "Channel", name: "東京-roadmap", url: URL(string: "https://app.slack.com/client/T1/C7")!, detail: "Northwind"),
+    ]
+    let indexed = samplePlaces.map(IndexedAppPlace.init)
+    let queries = [
+      "caf\u{00E9}", "cafe\u{0301}", "north caf\u{00E9}", "north cafe\u{0301}",
+      "www", "ops", "bar", "foo", "kel", "kelvin eng", "東京 road", "back foo",
+    ]
+    for query in queries {
+      let terms = query.lowercased().split(omittingEmptySubsequences: true, whereSeparator: SearchTokens.isSeparator)
+      let asciiTermsUTF8: [[UInt8]] = terms.compactMap { term in
+        let utf8 = term.utf8
+        return utf8.allSatisfy { $0 < 0x80 } ? Array(utf8) : nil
+      }
+      for entry in indexed {
+        let referenceTokens = SearchTokens("\(entry.place.name) \(entry.place.detail ?? "")".lowercased()).tokens
+        let expected = terms.allSatisfy { term in referenceTokens.contains { $0.hasPrefix(term) } }
+        XCTAssertEqual(entry.matches(terms: terms, asciiTermsUTF8: asciiTermsUTF8), expected,
+                       "parity mismatch for place=\(entry.place.name) query=\(query)")
+      }
+    }
+    // NFC query matches NFD place and vice versa; inside-word "bar" does not match "foobar"; bare "www" is dropped.
+    func matchingNames(_ query: String) -> [String] {
+      let terms = query.lowercased().split(omittingEmptySubsequences: true, whereSeparator: SearchTokens.isSeparator)
+      let ascii = terms.compactMap { $0.utf8.allSatisfy { $0 < 0x80 } ? Array($0.utf8) : nil }
+      return indexed.filter { $0.matches(terms: terms, asciiTermsUTF8: ascii) }.map(\.place.name)
+    }
+    XCTAssertEqual(matchingNames("caf\u{00E9}"), ["Cafe\u{0301} Lounge", "Caf\u{00E9} Design"])
+    XCTAssertEqual(matchingNames("cafe\u{0301}"), ["Cafe\u{0301} Lounge", "Caf\u{00E9} Design"])
+    XCTAssertEqual(matchingNames("bar"), [])
+    XCTAssertEqual(matchingNames("www"), [])
+    XCTAssertEqual(matchingNames("kel"), ["\u{212A}elvin Metrics"])
+
+    // Slack >12 matches: Channels rank ahead of higher-scored App bots, capped at 12 total; refresh invalidates cache.
+    let context = PreviewCommandContext.sample()
+    for i in 1...15 {
+      context.history.append(entry("https://app.slack.com/client/T01NORTH/D\(String(format: "%02d", i))APP",
+                                   "AlphaBot\(i) (App) - Northwind - Slack", score: Double(2000 - i)))
+    }
+    for i in 1...4 {
+      context.history.append(entry("https://app.slack.com/client/T01NORTH/C\(String(format: "%02d", i))CH",
+                                   "alpha-ch-\(i) (Channel) - Northwind - Slack", score: Double(500 - i)))
+    }
+    let (_, model) = bar(context, "slack", "Slack")
+    model.searchText = "alpha"
+    let placeRows = model.flatOptions.filter(\.isAppPlace)
+    XCTAssertEqual(placeRows.count, 12)
+    XCTAssertEqual(placeRows.prefix(4).map(\.title), ["alpha-ch-1", "alpha-ch-2", "alpha-ch-3", "alpha-ch-4"])
+    XCTAssertEqual(placeRows.dropFirst(4).map(\.title), (1...8).map { "AlphaBot\($0)" })
+
+    // Adding 10 more higher-priority Channels and calling `refreshSnapshot()` invalidates the indexed cache.
+    for i in 5...14 {
+      context.history.append(entry("https://app.slack.com/client/T01NORTH/C\(String(format: "%02d", i))CH",
+                                   "alpha-ch-\(i) (Channel) - Northwind - Slack", score: Double(400 - i)))
+    }
+    model.refreshSnapshot()
+    let refreshedRows = model.flatOptions.filter(\.isAppPlace)
+    XCTAssertEqual(refreshedRows.count, 12)
+    XCTAssertEqual(refreshedRows.map(\.title), (1...12).map { "alpha-ch-\($0)" })
+  }
 }

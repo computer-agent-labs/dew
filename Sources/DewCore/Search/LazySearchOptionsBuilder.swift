@@ -640,7 +640,6 @@ struct LazySearchOptionsBuilder {
   /// open in a page here jumps to it (`openInApp`). "· open": open in the favorite or a page of the bar's workspace.
   private func appScopeSections(_ appID: String, name: String) -> [LazySearchSection] {
     let scope = AppScopes.scope(for: appID)
-    let places = model.appPlaces(appID)
     let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
     let terms = query.lowercased().split(omittingEmptySubsequences: true, whereSeparator: SearchTokens.isSeparator)
     func row(_ place: AppPlace) -> LazySearchOption {
@@ -650,28 +649,50 @@ struct LazySearchOptionsBuilder {
         id: "\(place.kind)|place:\(place.url.absoluteString)", action: .openInApp(url: place.url, appID: appID), title: place.name,
         subtitle: subtitle, icon: model.isPrivate ? .symbol("globe") : .favicon(page: place.url, fallback: "globe"), url: place.url)
     }
-    // Matching: every typed word starts a word of the place's name or where it is (not exact-only on earlier words, so
-    // "north general" matches "general" in "Northwind" or "North").
-    let matched = terms.isEmpty ? places : places.filter { place in
-      let tokens = SearchTokens("\(place.name) \(place.detail ?? "")".lowercased()).tokens
-      return terms.allSatisfy { term in tokens.contains { $0.hasPrefix(term) } }
-    }
     var sections: [LazySearchSection] = []
-    var kinds = scope.kinds
-    for kind in matched.map(\.kind) where !kinds.contains(kind) { kinds.append(kind) }
     if terms.isEmpty {
+      let places = model.appPlaces(appID)
       // Each kind's most used, a few of each, so a workspace with many channels still shows its DMs.
+      var kinds = scope.kinds
+      for place in places where !kinds.contains(place.kind) { kinds.append(place.kind) }
       for kind in kinds {
-        let rows = matched.filter { $0.kind == kind }.prefix(kind == kinds.first && kinds.count > 1 ? 4 : 5).map(row)
-        if !rows.isEmpty { sections.append(section(kind, rows)) }
+        let rows = places.lazy.filter { $0.kind == kind }
+          .prefix(kind == kinds.first && kinds.count > 1 ? 4 : 5).map(row)
+        if !rows.isEmpty { sections.append(section(kind, Array(rows))) }
       }
     } else {
+      let indexedPlaces = model.indexedAppPlaces(appID)
+      // Matching: every typed word starts a word of the place's name or where it is (not exact-only on earlier words, so
+      // "north general" matches "general" in "Northwind" or "North").
       // Best match first, whatever its kind: grouped by kind in the order of each kind's best.
       // In Slack, keep Channels/DMs/Workspaces ahead of App bots so a matching channel isn't beaten by an App DM.
-      let ranked = appID == "slack"
-        ? LazySearchRanking.stableSorted(matched) { ($0.kind == "App" ? 1 : 0) < ($1.kind == "App" ? 1 : 0) }
-        : matched
-      let ordered = Array(ranked.prefix(12))
+      let asciiTermsUTF8: [[UInt8]] = terms.compactMap { term in
+        let utf8 = term.utf8
+        guard utf8.allSatisfy({ $0 < 0x80 }) else { return nil }
+        return Array(utf8)
+      }
+      let limit = 12
+      var ordered: [AppPlace] = []
+      ordered.reserveCapacity(limit)
+      if appID == "slack" {
+        var appMatches: [AppPlace] = []
+        for entry in indexedPlaces where entry.matches(terms: terms, asciiTermsUTF8: asciiTermsUTF8) {
+          if entry.place.kind == "App" {
+            if appMatches.count < limit { appMatches.append(entry.place) }
+          } else {
+            ordered.append(entry.place)
+            if ordered.count == limit { break }
+          }
+        }
+        if ordered.count < limit, !appMatches.isEmpty {
+          ordered.append(contentsOf: appMatches.prefix(limit - ordered.count))
+        }
+      } else {
+        for entry in indexedPlaces where entry.matches(terms: terms, asciiTermsUTF8: asciiTermsUTF8) {
+          ordered.append(entry.place)
+          if ordered.count == limit { break }
+        }
+      }
       var order: [String] = []
       for place in ordered where !order.contains(place.kind) { order.append(place.kind) }
       for kind in order { sections.append(section(kind, ordered.filter { $0.kind == kind }.map(row))) }
@@ -1241,8 +1262,11 @@ struct LazySearchOptionsBuilder {
   }
 
   private func historySections() -> [LazySearchSection] {
-    let (groups, allFound, folded) = LazySearchRanking.groupHistoryVisits(model.visitInputList, matching: text, max: model.maxHistoryOptions)
+    let hasQuery = !text.trimmingCharacters(in: .whitespaces).isEmpty
+    let (groups, allFound, folded, totalCount) = LazySearchRanking.groupHistoryVisits(
+      model.visitInputList, matching: text, max: model.maxHistoryOptions, countTotal: hasQuery)
     model.setHistoryAllFound(allFound)
+    model.setHistoryResultCount(hasQuery ? totalCount : 0)
     let visits = model.visitList
     model.setFoldedHistoryURLs(Dictionary(folded.map { (visits[$0.key].url, $0.value) }, uniquingKeysWith: +))
     var sections = groups.map { day, inputs in
