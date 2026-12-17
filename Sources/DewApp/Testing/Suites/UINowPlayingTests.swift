@@ -2436,7 +2436,8 @@ private struct NowPlayingScene {
 /// The player card with a real site (explicit only: it needs the network and YouTube as it is that day): a YouTube video
 /// left playing gets the card, with the title YouTube tells the media session, and the card's pause and play reach
 /// the video. The page is muted at the Mac's side as soon as it exists (it still plays as far as the page knows), so
-/// nothing is heard on the Mac the test runs on. Skipped behind a consent or sign-in wall.
+/// nothing is heard on the Mac the test runs on. Skipped behind a consent or sign-in wall, or when YouTube refuses to
+/// play the video to the machine (its bot check).
 final class NowPlayingWebSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("now-playing-web", explicitOnly: true) { s in
@@ -2463,10 +2464,29 @@ final class NowPlayingWebSuites: E2ESuiteProvider {
           _ = try? await ctx.js(b, "(() => { const v = document.querySelector('video'); if (v && v.paused) v.play(); return true })()", userGesture: true)
         }
         if let host = wall() { try ctx.skip("YouTube shows a consent or sign-in wall here (\(host))") }
+        // The player's own state: whether YouTube lets it play (`playabilityStatus`), the error it shows in the player,
+        // and the video element's error and readiness.
+        @MainActor func player() async -> JSONValue? {
+          try? await ctx.js(b, "(() => { const p = (window.ytInitialPlayerResponse || {}).playabilityStatus || {}; const e = document.querySelector('.ytp-error'); "
+                            + "const v = document.querySelector('video'); return { status: String(p.status || ''), reason: String(p.reason || ''), "
+                            + "error: e && e.getClientRects().length ? e.innerText.trim().replace(/\\s+/g, ' ').slice(0, 160) : '', "
+                            + "mediaError: v && v.error ? v.error.code : 0, readyState: v ? v.readyState : -1 } })()", timeout: 5)
+        }
+        // YouTube refusing to play to this machine (its bot check says "Sign in to confirm you're not a bot"): not the card's.
+        func refusal(_ q: JSONValue?) -> String? {
+          let status = q?["status"].string ?? "", said = "\(q?["reason"].string ?? "") \(q?["error"].string ?? "")".trimmingCharacters(in: .whitespaces)
+          let lower = said.lowercased()
+          if lower.contains("not a bot") || lower.contains("unusual traffic") || (!status.isEmpty && status != "OK") {
+            return "\(status.isEmpty ? "its player" : status): \(said.isEmpty ? "no reason given" : said)"
+          }
+          return nil
+        }
         if tab.liveState.mediaSession?.isPlaying != true {
+          let state = await player()
+          if let refused = refusal(state) { try ctx.skip("YouTube refuses to play the video here (\(refused))") }
           // What the page is doing, for the report (a page that never loaded is the network's or YouTube's, not the card's).
           let page = (try? await ctx.js(b, "document.readyState + ' ' + location.host + ' videos:' + document.querySelectorAll('video').length", timeout: 5))?.description ?? "no answer in 5 s"
-          ctx.log("not playing yet: loading \(b.state.isLoading) progress \(b.state.progress) error \(String(describing: b.state.lastError?.code)) crashed \(b.state.isCrashed) discarded \(b.state.isDiscarded) title \"\(b.state.title)\" page: \(page)")
+          ctx.log("not playing yet: loading \(b.state.isLoading) progress \(b.state.progress) error \(String(describing: b.state.lastError?.code)) crashed \(b.state.isCrashed) discarded \(b.state.isDiscarded) title \"\(b.state.title)\" page: \(page) player: \(state?.brief() ?? "no answer in 5 s")")
         }
         try await ctx.waitUntil("the video plays, with a media session", timeout: 60) { tab.liveState.mediaSession?.isPlaying == true }
         ctx.expect(tab.liveState.isMuted, "muted on this Mac")
