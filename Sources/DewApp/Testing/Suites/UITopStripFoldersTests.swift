@@ -682,6 +682,143 @@ extension UISuites {
       t.app.sidebar.stripDropDown = nil
     }
 
+    // A dragged pill held still on the open drawer's edge, where the drawer would no longer be had the pill's slot on the
+    // strip closed: the pills would close up, the drawer hung from its folder's pill would move out from under the still
+    // pointer, and the drop would miss. On the drawer, the strip keeps the pill's room, undrawn, so nothing there moves.
+    s.test("sidebar at the top, drawer drags: a pill held still on the drawer's edge keeps the drawer under it and drops there",
+           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
+      let t = try await self.topStrip(ctx, tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", [])], folder: ["c", "d", "e"])
+      let (w, folder) = (t.w, t.folder)
+      let (a, b) = (try t.page("a"), try t.page("b"))
+      @MainActor func pill(_ id: UUID) -> NSRect? { E2EViewFrames.frame("strip.pill.\(id.uuidString)", in: w) }
+      @MainActor func inFolder() -> [UUID] { FolderLayout.pages(in: folder).map(\.id) }
+      @MainActor func drawer() -> NSRect? { E2EViewFrames.frame("strip.drawer", in: w) }
+      let f = try ctx.unwrap(pill(folder.id), "the folder's pill")
+      await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+      try await ctx.waitUntil("the drawer is open", timeout: 3) { drawer() != nil && inFolder().first.flatMap { pill($0) } != nil }
+      await ctx.sleep(0.3)
+
+      let aPill = try ctx.unwrap(pill(a.id), "a's pill")
+      let down = await E2EDragGesture.begin(at: NSPoint(x: aPill.minX + 20, y: aPill.midY), in: w)
+      await down.move(to: NSPoint(x: aPill.minX + 34, y: aPill.midY), duration: 0.1)
+      try await ctx.waitUntil("a is lifted", timeout: 3) { E2EViewFrames.frame("strip.dropSlot", in: w) != nil }
+      // The drawer's place, its folder's pill and a's room on the strip, before the pointer goes onto the drawer.
+      let open = try ctx.unwrap(drawer(), "the drawer with a's slot open")
+      let folderOpen = try ctx.unwrap(pill(folder.id), "the folder's pill with a's slot open")
+      let room = try ctx.unwrap(E2EViewFrames.frame("strip.dropSlot", in: w), "a's slot on the strip").width
+      let firstRow = try ctx.unwrap(inFolder().first.flatMap { pill($0) }, "the drawer's first row")
+      // Drawn: the slot, and every view it's in, not faded out (the anchor is a probe inside the slot, never faded itself).
+      @MainActor func stripSlotDrawn() -> Bool {
+        var view = E2EViewFrames.tagged("strip.dropSlot", in: w)?.view
+        if view == nil { return false }
+        while let v = view {
+          if v.alphaValue == 0 { return false }
+          view = v.superview
+        }
+        return true
+      }
+      // Down from the folder's pill into its drawer, on the pill's leading side: off the pill, its trailing half is the
+      // place after the folder, where the slot may go on the strip's last move and move the folder along.
+      let down1 = folderOpen.minX + folderOpen.width * 0.35
+      await down.move(to: NSPoint(x: down1, y: aPill.midY), duration: 0.2)
+      await down.move(to: NSPoint(x: down1, y: firstRow.midY), duration: 0.2)
+      try await ctx.waitUntil("a's slot in the drawer, none drawn on the strip", timeout: 3) {
+        E2EViewFrames.frame("strip.drawerSlot", in: w) != nil && !stripSlotDrawn()
+      }
+      await ctx.sleep(0.4)
+      let folderOnDrawer = try ctx.unwrap(pill(folder.id), "the folder's pill with the pointer on the drawer")
+      ctx.log("drawer \(NSStringFromRect(open)), its pill \(NSStringFromRect(folderOpen)) -> \(NSStringFromRect(folderOnDrawer)), a's room \(room)")
+      ctx.expect(abs(folderOnDrawer.minX - folderOpen.minX) < 2, "the folder's pill stays put with the pointer on the drawer",
+                 "\(folderOpen.minX) -> \(folderOnDrawer.minX)")
+      ctx.expect(E2EViewFrames.frame("strip.dropSlot", in: w).map { abs($0.width - room) < 2 } == true,
+                 "the strip keeps a's room", "\(E2EViewFrames.frame("strip.dropSlot", in: w).map(NSStringFromRect) ?? "none")")
+      // Closing a's room would slide the folder's pill, and the drawer with it, left by that much: its second place.
+      let closed = open.offsetBy(dx: -room, dy: 0)
+      // Back up onto the strip, at b's trailing edge: the slot shows there, before the folder's pill, and the drawer is
+      // where it was.
+      let bPill = try ctx.unwrap(pill(b.id), "b's pill")
+      await down.move(to: NSPoint(x: open.midX, y: bPill.midY), duration: 0.2)
+      await down.move(to: NSPoint(x: bPill.minX + bPill.width * 0.85, y: bPill.midY), duration: 0.3)
+      try await ctx.waitUntil("a's slot on the strip again", timeout: 3) { stripSlotDrawn() }
+      await ctx.sleep(0.3)
+      ctx.expect(drawer().map { abs($0.minX - open.minX) < 2 } == true, "the drawer back at its first place",
+                 "\(drawer().map(NSStringFromRect) ?? "none") against \(NSStringFromRect(open))")
+      // Where the drawer is at its first place and not at its second: the pointer goes there and stays.
+      let x = closed.minX < open.minX ? (closed.maxX + open.maxX) / 2 : (open.minX + closed.minX) / 2
+      let row = try ctx.unwrap(inFolder().first.flatMap { pill($0) }, "the drawer's first row")
+      let spot = NSPoint(x: x, y: row.midY)
+      await down.move(to: spot, duration: 0.2)
+      await ctx.sleep(0.3)
+      var targets: [String] = [], places: [String] = []
+      for _ in 0..<50 {
+        let target = StripPillDragProbe.target, place = drawer().map { "\(Int($0.minX))" } ?? "-"
+        if targets.last != target { targets.append(target) }
+        if places.last != place { places.append(place) }
+        await ctx.sleep(0.02)
+      }
+      ctx.log("held at \(NSStringFromPoint(spot)): targets \(targets), drawer at \(places)")
+      ctx.expect(targets.count == 1 && places.count == 1, "one target and one drawer place under the still pointer",
+                 "targets \(targets), drawer at \(places)")
+      ctx.expect(E2EViewFrames.frame("strip.drawerSlot", in: w) != nil, "the slot shows in the drawer")
+      await down.release()
+      try await ctx.waitUntil("a in the folder, first", timeout: 3) { inFolder().first == a.id }
+      t.app.sidebar.stripDropDown = nil
+    }
+
+    // With a folder's drawer open and the strip's + over the drawer's width (the folder last in a full row), a page
+    // carried onto + shows its slot where the page will be, drawn, as with no drawer: + is a place, not the way down to
+    // the drawer, where the strip keeps the room undrawn (`StripDrag.keepsStripRoom`).
+    s.test("sidebar at the top, drawer drags: with the drawer open, a page carried onto + over the drawer's width shows its slot where the page will be",
+           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
+      // Enough pages that the folder's pill is narrow, and + (past the drop areas a lift brings) within the drawer's reach.
+      let names = (1...18).map { "p\($0)" }
+      let t = try await self.topStrip(ctx, tree: names.map { ($0, []) } + [("c", []), ("d", [])], folder: ["c", "d"])
+      let (w, folder, workspace) = (t.w, t.folder, t.workspace)
+      let (p1, p2) = (try t.page("p1"), try t.page("p2"))
+      @MainActor func pill(_ id: UUID) -> NSRect? { E2EViewFrames.frame("strip.pill.\(id.uuidString)", in: w) }
+      @MainActor func drawer() -> NSRect? { E2EViewFrames.frame("strip.drawer", in: w) }
+      @MainActor func roots() -> [UUID] { workspace.primaryTabs.filter { $0.parent == nil }.map(\.id) }
+      // Drawn: the slot, and every view it's in, not faded out.
+      @MainActor func stripSlotDrawn() -> Bool {
+        var view = E2EViewFrames.tagged("strip.dropSlot", in: w)?.view
+        if view == nil { return false }
+        while let v = view {
+          if v.alphaValue == 0 { return false }
+          view = v.superview
+        }
+        return true
+      }
+      let f = try ctx.unwrap(pill(folder.id), "the folder's pill")
+      await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+      try await ctx.waitUntil("the drawer is open", timeout: 3) { drawer() != nil }
+      await ctx.sleep(0.3)
+      let from = try ctx.unwrap(pill(p1.id), "p1's pill")
+      let drag = await E2EDragGesture.begin(at: NSPoint(x: from.minX + 20, y: from.midY), in: w)
+      await drag.move(to: NSPoint(x: from.minX + 34, y: from.midY), duration: 0.1)
+      try await ctx.waitUntil("p1 is lifted", timeout: 3) { E2EViewFrames.frame("strip.dropSlot", in: w) != nil }
+      try await self.windowAtRest(ctx, "strip after lift", in: w)
+      let open = try ctx.unwrap(drawer(), "the drawer, p1 lifted")
+      // The row lays itself out again as the page crosses it: + is aimed at where it is, as a hand follows it.
+      var plus = try ctx.unwrap(E2EViewFrames.frame("strip.newPage", in: w), "the strip's +")
+      try ctx.require(plus.midX >= open.minX - StripDrag.drawerSlack && plus.midX <= open.maxX + StripDrag.drawerSlack,
+                      "+ over the drawer's width", "+ \(NSStringFromRect(plus)), drawer \(NSStringFromRect(open))")
+      for _ in 0..<4 where !StripFeedbackProbe.createLit {
+        plus = try ctx.unwrap(E2EViewFrames.frame("strip.newPage", in: w), "the strip's +")
+        await drag.move(to: NSPoint(x: plus.midX, y: plus.midY), duration: 0.3)
+        _ = await ctx.poll(timeout: 0.4) { StripFeedbackProbe.createLit }
+      }
+      try await ctx.waitUntil("+ lit under the carried page", timeout: 1) { StripFeedbackProbe.createLit }
+      try await ctx.waitUntil("p1's slot drawn first in Main, before p2", timeout: 3) {
+        guard stripSlotDrawn(), let slot = E2EViewFrames.frame("strip.dropSlot", in: w), let p2Now = pill(p2.id) else { return false }
+        return slot.maxX <= p2Now.minX + 1
+      }
+      ctx.expect(drawer().map { abs($0.minX - open.minX) < 2 } == true, "the drawer stays put with the pointer on +",
+                 "\(drawer().map(NSStringFromRect) ?? "none") against \(NSStringFromRect(open))")
+      await drag.release()
+      try await ctx.waitUntil("p1 is Main's first page", timeout: 3) { roots().first == p1.id }
+      t.app.sidebar.stripDropDown = nil
+    }
+
     // A pair's side half pulled out leaves its pill (the main page) where it is; with the row scrolled, a pill lands where
     // its slot shows among the pills in view.
     s.test("sidebar at the top, pairs and a scrolled row: a pair's side half leaves its pill where it is; with the row scrolled a pill lands where its slot shows",

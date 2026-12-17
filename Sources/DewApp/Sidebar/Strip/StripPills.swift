@@ -490,6 +490,17 @@ final class StripPills: NSView {
         let beside = row.entries.first { $0.id == (drag.slotBefore ?? drag.slotAfter) }
         if case .item(.side)? = beside?.kind { s.slotInSide = true }
         if kind == .drawer, case .side? = drawerItem { s.slotInSide = true }
+      } else if kind == .strip, drag.keepsStripRoom, !drag.createsAtMainStart, shown.slotShown {
+        // On the open drawer, or on the way to it with no place under the pointer: the slot keeps its room where it
+        // stood, undrawn, so no pill moves and the drawer stays under its folder's pill (`StripDrag.keepsStripRoom`).
+        // The strip's + is a place even over the drawer's width: its slot shows where the page will be (below).
+        s.slotShown = true
+        s.slotUndrawn = true
+        s.slotIndented = shown.slotIndented
+        s.slotBefore = shown.slotBefore
+        s.slotAfter = shown.slotAfter
+        s.slotInSide = shown.slotInSide
+        s.slotInPinned = shown.slotInPinned
       } else if kind == .strip, drag.isDragging, drag.createsAtMainStart, shown.slotShown {
         // The strip's + is the place (`StripSectionTarget.create`): a slot the row had stands where the page will be,
         // as the column's slot shows by its New Page row; a row that had none gets none (+ is lit either way). The row

@@ -92,6 +92,11 @@ final class StripDrag {
   private(set) var holdReady = false
   private(set) var pageDropOffer: StripPageDropOffer?
   private(set) var freezesPillSlot = false
+  /// The drag's pointer is on the open drawer (or within its slack), or between it and the strip: the strip keeps what's
+  /// dragged its room, undrawn, as it does while a folder's pill is lit, until the drop is decided or the pointer goes
+  /// elsewhere. Its slot closing there closed the pills up, the drawer hung from its folder's pill moved with it, out
+  /// from under a still pointer, and the target went round between the drawer and the strip beside the folder.
+  private(set) var keepsStripRoom = false
   private struct PageHold {
     var id: UUID
     var point: CGPoint
@@ -288,6 +293,22 @@ final class StripDrag {
     drawerAnchor = frame
   }
 
+  /// `pointer` is on `drawer` or within its slack, but not on the strip's side of it (2 pt there).
+  private func onDrawer(_ drawer: CGRect) -> Bool {
+    (atBottom ? pointer.y <= drawer.maxY + 2 : pointer.y >= drawer.minY - 2)
+      && drawer.insetBy(dx: -Self.drawerSlack, dy: -Self.drawerSlack).contains(pointer)
+  }
+
+  /// `pointer` is over the drawer's width (and its slack), on the strip or between it and `drawer`: on its way down to the
+  /// drawer or back, through the strip under and beside its pills and the band where neither has a place for it. (Where
+  /// the strip has a place, its slot moves there as usual: `StripPills` reads the strip's own slot first, and + before
+  /// the kept room.)
+  private func towardDrawer(_ drawer: CGRect) -> Bool {
+    guard pointer.x >= drawer.minX - Self.drawerSlack, pointer.x <= drawer.maxX + Self.drawerSlack else { return false }
+    return atBottom ? pointer.y >= drawer.maxY && pointer.y <= stripRect.maxY
+      : pointer.y >= stripRect.minY && pointer.y <= drawer.minY
+  }
+
   /// The coordinate space the strip's drag works in (the strip and its drawer).
   static let space = "strip.drag"
   /// How long a folder (or a page with subpages) is held under a dragged pill before its drawer opens.
@@ -297,6 +318,8 @@ final class StripDrag {
   static let intoPageDistance: CGFloat = 40
   /// Back within this of the strip (or onto its drawer), a pill the page drag took is the strip's again.
   static let backOnStripSlop: CGFloat = 8
+  /// How far around the open drawer a dragged pointer still tracks its rows.
+  static let drawerSlack: CGFloat = 8
 
   var isDragging: Bool { lifted != nil && !handedOff }
   /// Driven by `DragController` (title drag or docked rail favorite drag).
@@ -608,6 +631,10 @@ final class StripDrag {
       pickedUpAt = clock()
     }
     guard let session = carriedSession, let pickedUpAt else { return }
+    // On the open drawer, or on the way to it, the strip keeps what's dragged its room (`keepsStripRoom`), read with the
+    // slot this pass moves, so the row shows both at once.
+    let onOpenDrawer = app.stripDrawerItem != nil && drawerRect.map { onDrawer($0) || towardDrawer($0) } == true
+    if onOpenDrawer != keepsStripRoom { keepsStripRoom = onOpenDrawer }
     // Leaving the visible strip toward the page makes even a shallow return a fresh hit (2026-12-07).
     let placementBand = Self.placesIn(stripRect, pills: pillsRect)
     let towardPage = atBottom ? pointer.y < stripRect.minY : pointer.y > stripRect.maxY
@@ -662,8 +689,7 @@ final class StripDrag {
       if travel > Self.homeTravel || age >= DragController.pickUpHold || isEdgeScrolling { leftHome = true }
     }
     let open = app.stripDrawerItem
-    let inDrawer = !onPageOffer && open != nil && (drawerRect.map { (atBottom ? pointer.y <= $0.maxY + 2 : pointer.y >= $0.minY - 2)
-      && $0.insetBy(dx: -8, dy: -8).contains(pointer) } ?? false)
+    let inDrawer = !onPageOffer && open != nil && (drawerRect.map(onDrawer) ?? false)
     let inStrip = placementBand.contains(pointer)
     let inOriginalPill = lifted.homeFrame?.contains(pointer) == true
     let keepingPickup = !leftHome && !lifted.favorite
@@ -1591,6 +1617,7 @@ final class StripDrag {
     pageDropOffer = nil
     pageHold = nil
     freezesPillSlot = false
+    keepsStripRoom = false
     holdReady = false
     slotIndented = false
     slotDivider = nil
