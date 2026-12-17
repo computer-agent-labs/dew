@@ -709,8 +709,10 @@ final class PageCard: NSView {
     let peekInset = peek ? ShellGeometry.margin : 0
     let peekMotion = peekInset != self.peekInset ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : motion
     self.peekInset = peekInset
-    newPage?.place(inside.insetBy(dx: peekInset, dy: peekInset), cornerRadius: contentRadius, animation: peekMotion)
-    newPage?.searchTopInset = bandHeight
+    if let newPage, !newPage.isHidden {
+      newPage.place(inside.insetBy(dx: peekInset, dy: peekInset), cornerRadius: contentRadius, animation: peekMotion)
+      newPage.searchTopInset = bandHeight
+    }
     // Update `fill`'s border outset BEFORE `fill.place` (preserving Peek/resize springs), and update `outline` AFTER
     // `outline.place` so `sizeMotionEnds` is already armed before `restingHidden` schedules its hide delay.
     updateFillEdge()
@@ -1338,28 +1340,52 @@ final class PageCard: NSView {
       view.removeFromSuperview()
       incognitoPage = nil
     }
-    if wanted, newPage == nil {
-      let view = NewPage(app: app, swipeFrost: swipeFrost)
-      // Under Dew's own page when one shows (the backdrop is under it).
-      addSubview(view, positioned: .below, relativeTo: dewPageClip ?? cover)
-      newPage = view
-      view.place(CGRect(origin: .zero, size: bounds.size), cornerRadius: contentRadius, animation: nil)
-    } else if !wanted, let view = newPage {
-      view.removeFromSuperview()
-      newPage = nil
-    }
-    newPage?.frosted = page.backdrop == .frosted
     // The New Page's own search: an ordinary New Page only (not Dew's own pages or a hub's live chat); incognito's is
     // `IncognitoNewPage`'s, above.
     let searchTab = wanted && !dewPage && page.dewPage == nil && page.hubLiveChat == nil && page.tab?.isNewPage == true ? page.tab : nil
-    newPage?.searchTopInset = bandHeight
-    newPage?.showSearch(for: searchTab, inSide: pane == .side)
+    if wanted {
+      let wasHidden: Bool
+      let view: NewPage
+      if let existing = newPage {
+        view = existing
+        wasHidden = existing.isHidden
+        // Keep the backdrop below Dew's own page if `dewPageClip` was added while `newPage` was parked hidden.
+        if let dewPageClip,
+           let viewIndex = subviews.firstIndex(of: existing),
+           let clipIndex = subviews.firstIndex(of: dewPageClip),
+           viewIndex > clipIndex {
+          addSubview(existing, positioned: .below, relativeTo: dewPageClip)
+        }
+      } else {
+        let made = NewPage(app: app, swipeFrost: swipeFrost)
+        made.isHidden = true
+        // Under Dew's own page when one shows (the backdrop is under it).
+        addSubview(made, positioned: .below, relativeTo: dewPageClip ?? cover)
+        newPage = made
+        view = made
+        wasHidden = true
+      }
+      // Configure frosted, top inset and search glass BEFORE unhiding and placing so `appeared()` counts the right
+      // backdrop kind and `place()` draws with `glassFrost` ready on its initial layout.
+      view.frosted = page.backdrop == .frosted
+      view.searchTopInset = bandHeight
+      view.searchGlass = searchTab != nil
+      if wasHidden {
+        view.isHidden = false
+        view.place(CGRect(origin: .zero, size: bounds.size).insetBy(dx: peekInset, dy: peekInset), cornerRadius: contentRadius, animation: nil)
+      }
+      view.showSearch(for: searchTab, inSide: pane == .side)
+    } else if let view = newPage, !view.isHidden {
+      // Keep the warm NewPage + search host hidden with zero active observations for fast subsequent ⌘T opens.
+      view.showSearch(for: nil, inSide: pane == .side)
+      view.isHidden = true
+    }
     // The palette written ahead for a New Page (`updatePage`) that didn't come after all (another page took its place
     // before the root's layout): `showsWallpaper` goes back to what the counted backdrops say (off unless another shows),
     // as the New Page's leaving would have put it; the count itself stays as it was.
     if paletteAhead {
       paletteAhead = false
-      if newPage == nil {
+      if !wanted {
         app.palette.backdropAppeared()
         app.palette.backdropDisappeared()
       }
@@ -1500,7 +1526,7 @@ final class PageCard: NSView {
       // (`NewPage.appeared`, in the root's layout, after the flush), they waited for another turn: a second screen
       // update in Magic. The same writes as `appeared` makes, so it finds them made and writes nothing
       // more. Not for an incognito New Page (`IncognitoNewPage` writes none), as `showNewPage` decides.
-      if newPage == nil, incoming.backdrop != nil, !isHiddenOrHasHiddenAncestor {
+      if !showsNewPageBackdrop, incoming.backdrop != nil, !isHiddenOrHasHiddenAncestor {
         if NewPage.writePalette(app) { paletteAhead = true }
       }
       if InputLog.isOn { InputLog.note("card main defer \(incoming.tab?.id.uuidString.prefix(8) ?? "nil") to the root's layout") }
@@ -1513,7 +1539,7 @@ final class PageCard: NSView {
   /// this card is about to show a New Page backdrop, so every palette observer updates in flush #1 instead of forcing a
   /// second full-window flush and layout pass. Reverted automatically in `showNewPage` if no backdrop appears.
   func prepareNewPagePaletteAhead() {
-    guard newPage == nil, !paletteAhead, !isHiddenOrHasHiddenAncestor, awaitsPage else { return }
+    guard !showsNewPageBackdrop, !paletteAhead, !isHiddenOrHasHiddenAncestor, awaitsPage else { return }
     let incoming = readPageInputs()
     guard incoming.backdrop != nil else { return }
     if NewPage.writePalette(app) { paletteAhead = true }

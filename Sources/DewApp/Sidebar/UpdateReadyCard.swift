@@ -204,6 +204,22 @@ final class EmbossedCard: NSView {
   /// Over the frosted picture, and not in a private window (`overFrostedPicture && !palette.incognito`).
   private var frostedLook: Bool { overFrostedPicture && !shown.incognito }
 
+  /// Stops observing palette changes and drops the retained blurred frost image while the card's host is parked hidden.
+  func setParked(_ parked: Bool) {
+    if parked {
+      observation?.cancel()
+      observation = nil
+      frostImage.contents = nil
+      pageGlass?.frost = nil
+    } else if observation == nil {
+      sync(Shown(app.palette))
+      observation = StateObservation(value: { [weak self] in self.map { Shown($0.app.palette) } ?? Shown() }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.sync(Shown(self.app.palette))
+      })
+    }
+  }
+
   /// The glass comes or goes with the palette here, not in layout.
   private func sync(_ new: Shown) {
     shown = new

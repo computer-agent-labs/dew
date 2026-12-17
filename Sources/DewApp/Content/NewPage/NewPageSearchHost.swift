@@ -34,8 +34,10 @@ import DewCore
 final class NewPageSearchHost: NSView {
   private let app: AppState
   let inSide: Bool
-  /// The bar, once this page has had a session (nil: the field at rest, `restField`).
-  private(set) var search: LazySearch?
+  /// The bar kept warm across New Pages in this pane (`reopen`), closed while parked.
+  private var keptSearch: LazySearch?
+  /// The bar shown for this page (nil while at rest before any session, or while parked).
+  var search: LazySearch? { keptSearch?.isShown == true ? keptSearch : nil }
   private let spec = NewPageSearchLook.spec
   /// The field card's and the rows' card's frames as laid out (E2E: the captures log them).
   var cardFrames: (field: CGRect?, rows: CGRect?) { (fieldCard?.frame, rowsCard?.frame) }
@@ -84,6 +86,8 @@ final class NewPageSearchHost: NSView {
   var typingFrost: ((Bool, Animation?) -> Void)?
   /// The typing frost as last asked for.
   private var frostShown = false
+  /// The typing tint last solved while typing (kept across fade-out when clearing the field; skipped at rest).
+  private var lastTypingTint: (look: NewPageBackdrop.Look, dark: Bool, pending: Bool, tint: NewPageSearchContrast.Tint)?
   /// The band's height over the page: the search's room starts under it.
   var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
 
@@ -127,6 +131,11 @@ final class NewPageSearchHost: NSView {
     setAccessibilityIdentifier("newPageSearch")
     ViewAnchors.tag(self, "newPageSearch.host")
     Self.hosts.add(self)
+    startObservation()
+  }
+
+  private func startObservation() {
+    guard observation == nil else { return }
     observation = StateObservation(value: { [weak self] () -> Reads in
       var r = Reads()
       guard let self, let env = self.app.commandSystem?.env else { return r }
@@ -147,6 +156,11 @@ final class NewPageSearchHost: NSView {
     }, changed: { [weak self] _ in self?.sync() })
   }
 
+  private func stopObservation() {
+    observation?.cancel()
+    observation = nil
+  }
+
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
@@ -154,26 +168,51 @@ final class NewPageSearchHost: NSView {
 
   // MARK: The session
 
-  /// Shows the search for `tab` (the page card's page): another page drops the bar and its text, and the session of the
-  /// page that went with it (`pageLeft`).
+  /// Shows the search for `tab` (the page card's page): another page drops its words and parks the bar for reuse, and
+  /// the session of the page that went with it (`pageLeft`).
   func show(tab: BrowserTab) {
+    let hadOtherTab = tabID != nil && tabID != tab.id
     if tabID != tab.id {
-      dropSearch()
+      parkSearch()
       self.tab = tab
       tabID = tab.id
-      pageLeft()
+      if hadOtherTab { pageLeft() }
     }
+    fieldCard?.setParked(false)
+    isHidden = false
     sync()
+    startObservation()
   }
 
-  /// The page went (another page, the view taken out): nothing is kept, and its session goes.
+  /// The page left (another page, Dew's own page): hidden with its `StateObservation` stopped, keeping the host, field
+  /// card, well and closed `LazySearch` warm for the next New Page in this pane.
+  func park() {
+    let hadTab = tabID != nil
+    parkSearch()
+    setFrost(false, animation: nil)
+    lastTypingTint = nil
+    fieldCard?.setParked(true)
+    rowsCard?.removeFromSuperview()
+    rowsCard = nil
+    answerCard?.removeFromSuperview()
+    answerCard = nil
+    tab = nil
+    tabID = nil
+    stopObservation()
+    let wasHidden = isHidden
+    isHidden = true
+    if wasHidden, hadTab { pageLeft() }
+  }
+
+  /// The page went permanently (e.g. `IncognitoNewPage` removed): nothing is kept, and its session goes.
   func tearDown() {
     dropSearch()
     setFrost(false, animation: nil)
+    lastTypingTint = nil
+    fieldCard?.setParked(true)
     tab = nil
     tabID = nil
-    observation?.cancel()
-    observation = nil
+    stopObservation()
     pageLeft()
   }
 
@@ -197,13 +236,27 @@ final class NewPageSearchHost: NSView {
     }
   }
 
-  private func dropSearch() {
-    if let search {
-      search.setAside()
-      search.dismantle()
-      search.removeFromSuperview()
+  /// Closes the kept bar for reuse on the next New Page, clearing per-session overlays.
+  private func parkSearch() {
+    if let bar = keptSearch, bar.isShown {
+      bar.setAside()
+      bar.close()
     }
-    search = nil
+    clearSessionOverlays()
+  }
+
+  private func dropSearch() {
+    if let bar = keptSearch {
+      bar.setAside()
+      bar.close()
+      bar.dismantle()
+      bar.removeFromSuperview()
+    }
+    keptSearch = nil
+    clearSessionOverlays()
+  }
+
+  private func clearSessionOverlays() {
     sessionID = nil
     answer?.stop()
     answer?.removeFromSuperview()
@@ -216,6 +269,7 @@ final class NewPageSearchHost: NSView {
     sideTips.place(nil)
     typing = false
     laidOut = false
+    layOutAtOnce = false
   }
 
   /// The New Page's own session for this page, presented in this (the active) window.
@@ -274,11 +328,10 @@ final class NewPageSearchHost: NSView {
   private func attach(session id: UUID, request: LazySearchRequest, system: CommandSystem) {
     let model = system.lazySearchModel(modalID: id, request: request)
     sessionID = id
-    if let search {
-      if search.model === model { search.resume(sessionID: id) } else { search.reopen(model: model, sessionID: id) }
+    if let bar = keptSearch {
+      if bar.isShown, bar.model === model { bar.resume(sessionID: id) } else { bar.reopen(model: model, sessionID: id) }
     } else {
-      let bar = LazySearch(system: system, app: app, model: model, sessionID: id)
-      bar.embed(spec)
+      let bar = LazySearch(system: system, app: app, model: model, sessionID: id, embedded: spec)
       bar.onEmbeddedHeightChange = { [weak self] modeChanged in
         if modeChanged { self?.layOutAtOnce = true }
         self?.needsLayout = true
@@ -287,13 +340,14 @@ final class NewPageSearchHost: NSView {
       bar.setAccessibilityIdentifier("newPageSearch.bar")
       ViewAnchors.tag(bar, "newPageSearch.bar")
       addSubview(bar)
-      search = bar
+      keptSearch = bar
     }
     answer?.stop()
     answer?.removeFromSuperview()
     answer = nil
     // Its first commit is recorded as the floating bar's is (the first-commit and typing checks).
     CommandBarCommits.opened(session: id, layer: self)
+    observation?.resync()
     laidOut = false
     needsLayout = true
   }
@@ -353,16 +407,20 @@ final class NewPageSearchHost: NSView {
     guard env.isEmbeddedNewPageSearch(.lazySearch(request)) else { return nil }
     let inSide = request.modifiers?.contains(.side) == true
     let paneTab = inSide ? env.context.secondaryTabID : env.context.primaryTabID
-    for host in hosts.allObjects where host.inSide == inSide && host.window != nil && host.tabID == paneTab && host.tabID == request.newPageID {
+    for host in hosts.allObjects where host.inSide == inSide && host.window != nil && !host.isHiddenOrHasHiddenAncestor
+      && host.tabID == paneTab && host.tabID == request.newPageID {
       if let model = host.search?.model, !model.disabled, model.env === env { return model }
     }
     return nil
   }
 
   /// The key that opened the New Page's search lays it out now (`KeyboardMonitor.layOutCommandBar`): its field is in the
-  /// window and takes the keyboard before the next key is read.
+  /// window and takes the keyboard before the next key is read. Skips hosts already synced and laid out on open.
   static func layOutOpening(_ session: UUID) {
-    for host in hosts.allObjects where host.window != nil {
+    for host in hosts.allObjects where host.window != nil && !host.isHiddenOrHasHiddenAncestor {
+      let wants = host.wantedSession()?.id == session
+      if !wants, host.sessionID == nil { continue }
+      if wants, host.sessionID == session, host.laidOut, !host.needsLayout, host.search?.needsLayout != true { continue }
       host.sync()
       guard host.sessionID == session else { continue }
       host.layoutSubtreeIfNeeded()
@@ -610,15 +668,21 @@ final class NewPageSearchHost: NSView {
     let rest = picture.map { NewPageSearchContrast.tint(on: $0, background: opaque, dark: dark, pending: pending) }
       ?? NewPageSearchContrast.Tint(color: opaque, opacity: NewPageSearchContrast.start(dark: dark))
     // The typing frost's wash, the picture's own color, and the card's lifted tint over it, solved in dark over the
-    // picture under the cards only (their real frames in this pane).
+    // picture under the cards only (their real frames in this pane). At rest (`!frostShown`) `typingTint`'s layer has
+    // opacity 0, so skip solving it on open and keep the last solved tint while fading out.
     let wash = picture.map { NewPageSearchContrast.pictureWash(on: $0, dark: dark) }
-    let cards = [fieldCard, rowsCard, answerCard].compactMap { $0?.frame }.reduce(CGRect.null) { $0.union($1) }
-    let typed = picture.flatMap { look in
-      wash.map {
-        NewPageSearchContrast.typingTint(on: look, wash: $0, dark: dark, pending: pending, size: bounds.size,
-                                         cards: cards.isNull ? nil : cards)
-      }
-    } ?? rest
+    let typed: NewPageSearchContrast.Tint
+    if frostShown, let look = picture, let wash {
+      let cards = [fieldCard, rowsCard, answerCard].compactMap { $0?.frame }.reduce(CGRect.null) { $0.union($1) }
+      let solved = NewPageSearchContrast.typingTint(on: look, wash: wash, dark: dark, pending: pending, size: bounds.size,
+                                                    cards: cards.isNull ? nil : cards)
+      lastTypingTint = (look, dark, pending, solved)
+      typed = solved
+    } else if let last = lastTypingTint, let picture, last.look == picture, last.dark == dark, last.pending == pending {
+      typed = last.tint
+    } else {
+      typed = rest
+    }
     // color: the glass's tint, solved from the picture under it
     func color(_ t: NewPageSearchContrast.Tint, alpha: Double) -> NSColor { NSColor(red: t.color.r, green: t.color.g, blue: t.color.b, alpha: alpha) }
     // color: the typing frost's wash, the picture's own color

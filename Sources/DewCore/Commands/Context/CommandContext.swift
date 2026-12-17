@@ -24,6 +24,8 @@ public protocol CommandContext: AnyObject {
   var currentWorkspaceID: UUID? { get }
   /// Open tabs of all workspaces, in workspace order then tree order (excludes recently closed tabs).
   var tabs: [TabSummary] { get }
+  /// Open (non-archived) tabs with only the fields Lazy Search reads (default: `tabs`).
+  var searchTabs: [TabSummary] { get }
   /// Recently closed ("limbo") tabs that can still be undone, most recent first.
   var recentlyClosedTabs: [TabSummary] { get }
   func tab(_ id: UUID) -> TabSummary?
@@ -831,6 +833,7 @@ public extension CommandContext {
   /// The key mini-window's tab, else the main tab.
   var miniWindowOrPrimaryTabID: UUID? { miniWindowTabID ?? primaryTabID }
   var isSelectMode: Bool { !selectedTabIDs.isEmpty }
+  var searchTabs: [TabSummary] { tabs }
   func tabs(inWorkspace workspaceID: UUID) -> [TabSummary] { tabs.filter { $0.workspaceID == workspaceID } }
   func visiblePageIDs(inWorkspace workspaceID: UUID, side: Bool) -> [UUID] {
     tabs(inWorkspace: workspaceID).filter { $0.isInSideView == side }.map(\.id)

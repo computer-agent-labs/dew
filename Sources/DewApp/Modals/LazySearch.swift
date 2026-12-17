@@ -41,7 +41,8 @@ final class LazySearch: NSView {
   /// bounce.
   private let isWarmUp: Bool
   private let clip = SettingsPage.Flipped()  // top-down: its children are framed from the top
-  private let glass: PanelGlass
+  /// Panel glass for the floating bar; nil when initialized embedded inside a New Page (the host lays the glass).
+  private let glass: PanelGlass?
   private let outline = StillShapeLayer()
   private let headerIcon = StillLayer()
   private let field: NavigableField
@@ -105,7 +106,7 @@ final class LazySearch: NSView {
   private var haloID = 0
   /// Shown in a New Page's own search (`NewPageSearchHost`): no panel glass, outline or shadow of its own (the host
   /// lays the glass under it), its field height and type size, and its rows; nil in the modal layer.
-  private(set) var embedded: NewPageSearchLook.Spec?
+  let embedded: NewPageSearchLook.Spec?
   /// The rows' height the host leaves under (or over) the field: past it they scroll.
   var embeddedListRoom: CGFloat = 450 { didSet { if embeddedListRoom != oldValue { layOutList(historyMotion: nil); needsLayout = true } } }
   /// Room the host keeps between the field and the rows (`NewPageSearchLook.Spec.listGap`: down to the rows' card).
@@ -165,14 +166,19 @@ final class LazySearch: NSView {
   }
   private var lastChromeGeometry: ChromeGeometryKey?
 
-  init(system: CommandSystem, app: AppState, model: LazySearchModel, sessionID: UUID?, isWarmUp: Bool = false) {
+  init(system: CommandSystem, app: AppState, model: LazySearchModel, sessionID: UUID?, isWarmUp: Bool = false,
+       embedded: NewPageSearchLook.Spec? = nil) {
     self.system = system
     self.app = app
     self.model = model
     self.sessionID = sessionID
     self.isWarmUp = isWarmUp
-    glass = PanelGlass(app: app)
+    self.embedded = embedded
+    let inPanel = embedded == nil
+    glass = inPanel ? PanelGlass(app: app) : nil
     lastAlreadyHere = model.alreadyHereRequests
+    lastFocusRequests = model.fieldFocusRequests
+    lastCaretRequests = model.fieldCaretRequests
     lastLockGestures = model.env.keyboard.modifierLockGestureCount
     lastOpenInSide = model.openInSide
     lastOpenHere = model.openHere
@@ -180,22 +186,26 @@ final class LazySearch: NSView {
     lastModeEntries = model.modeEntryCount
     lastInSiteSearch = model.siteSearch != nil
     modifierChips = LazySearchModifiers.allCases.map { (modifier: $0, chip: FieldKeyChip(animatesHover: true)) }
-    field = NavigableField(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
+    field = NavigableField(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: nil, count: model.flatOptions.count,
+                                            isWarmUp: isWarmUp, embedded: embedded))
     super.init(frame: .zero)
     // A drawn icon's outline made after the rows drew (off the main thread): drawn again then (`CommandIcons.changed`).
     iconsWatch = CommandIconsWatch { [weak self] in
-      self?.drawnIconsRevision &+= 1
-      self?.update()
+      guard let self else { return }
+      self.drawnIconsRevision &+= 1
+      if self.isShown { self.update() }
     }
     wantsLayer = true
     clip.wantsLayer = true
     clip.layer?.masksToBounds = true
     clip.layer?.cornerCurve = .continuous
     addSubview(clip)
-    // Our glass in light mode too, no near-opaque fill under it.
-    glass.cornerRadius = 14
-    glass.rimInset = 1
-    clip.addSubview(glass)
+    // Our glass in light mode too, no near-opaque fill under it (only in panel mode).
+    if let glass {
+      glass.cornerRadius = 14
+      glass.rimInset = 1
+      clip.addSubview(glass)
+    }
     headerIcon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
     // Over the glass: AppKit keeps the clip's subviews' layers in their order and a sublayer of its own can end up under
     // them, where the card's glass hid the magnifier (and a mode's or site's icon) in every capture.
@@ -204,6 +214,7 @@ final class LazySearch: NSView {
     DewType.track(ghost, 18)
     ghost.lineBreakMode = .byClipping
     clip.addSubview(ghost)
+    if !inPanel { DewType.track(field.field, fieldFontSize) }
     clip.addSubview(field.field)
     // A click does what Tab does.
     tabChip.action = { [weak self] in _ = self?.model.handleTab() }
@@ -244,11 +255,12 @@ final class LazySearch: NSView {
     outline.fillColor = nil
     outline.lineWidth = 1
     outline.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    outline.isHidden = !inPanel
     layer?.addSublayer(outline)
-    // The overlay's faint resting shadow (white 0.1 at 3 %, r3, 1 down).
+    // The overlay's faint resting shadow (white 0.1 at 3 %, r3, 1 down); none when embedded in a New Page.
     // color: a shadow's black
     layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor
-    layer?.shadowOpacity = 0.03
+    layer?.shadowOpacity = inPanel ? 0.03 : 0
     layer?.shadowRadius = 3
     layer?.shadowOffset = Shadow.offset(down: 1, for: layer)
     syncModelParts()
@@ -309,6 +321,8 @@ final class LazySearch: NSView {
     removeHalo()
     setModePressed(false, animation: nil)
     field.leave()
+    setAsideSelection = nil
+    field.field.selectionOnFocus = nil
     followMoves(false)
     hideLeftovers()
     isHidden = true
@@ -316,6 +330,7 @@ final class LazySearch: NSView {
     // Its rows go now, hidden, not in the next opening's key (taking down an opening's hundred rows there cost the next
     // ⌘K's layout about 12 ms).
     clearList()
+    model.releaseClosedState()
   }
 
   /// The list's rows and group names, an opening's own, taken out.
@@ -388,7 +403,12 @@ final class LazySearch: NSView {
     lastHighlight = 0
     lastHistoryEdits = 0
     lastLeavesFinished = 0
+    lastFocusRequests = model.fieldFocusRequests
+    lastCaretRequests = model.fieldCaretRequests
     lastAlreadyHere = model.alreadyHereRequests
+    setAsideSelection = nil
+    field.field.selectionOnFocus = nil
+    answerHeights = [:]
     highlightByMouse = false
     pendingHeaderMotion = nil
     heightMotion = nil
@@ -504,23 +524,6 @@ final class LazySearch: NSView {
 
   // MARK: In a New Page
 
-  /// Shows the bar as a New Page's own search laid out by `spec` (`NewPageSearchHost`): the panel's glass, outline and
-  /// shadows go (the host lays the backing), the field takes its height and type size. Nil: the panel again.
-  func embed(_ spec: NewPageSearchLook.Spec?) {
-    guard spec != embedded else { return }
-    embedded = spec
-    let inPanel = spec == nil
-    glass.isHidden = !inPanel
-    outline.isHidden = !inPanel
-    layer?.shadowOpacity = inPanel ? 0.03 : 0
-    if !inPanel { drawsOwnShadow = false }
-    DewType.track(field.field, fieldFontSize)
-    if spec == nil { embeddedRowBackground = nil }
-    syncModelParts()
-    update()
-    needsLayout = true
-  }
-
   /// Another bar or a dialog came over the New Page: the field lets go of the keyboard and of the command bar's
   /// place, keeping its text and caret on screen, which come back with the page's search (`resume`).
   func setAside() {
@@ -572,7 +575,8 @@ final class LazySearch: NSView {
     var config = NavigableField.Config(
       isCommandBar: !isWarmUp, commandBarSession: sessionID, placeholder: model.placeholder,
       text: { model.searchText }, setText: { model.searchText = $0 }, fontSize: 18, fontWeight: .regular, insertionColor: insertion,
-      numberOfOptions: count, highlightedIndex: { model.highlightedIndex }, setHighlightedIndex: { model.highlightedIndex = $0 },
+      numberOfOptions: count, liveNumberOfOptions: { model.keyboardOptionCount },
+      highlightedIndex: { model.highlightedIndex }, setHighlightedIndex: { model.highlightedIndex = $0 },
       allowComplete: model.isGoToHighlighted, autoCompleteSuggestions: model.autoCompleteSuggestions,
       choose: { model.choose(at: $0) },
       replaceSearchText: ghost.completion.isEmpty ? nil : { model.acceptGhostCompletion() },
@@ -1661,20 +1665,24 @@ final class LazySearch: NSView {
       lastChromeGeometry = chromeKey
       LayerMotion.set(clip, frame: inPanel ? bounds.insetBy(dx: 1, dy: 1) : bounds, animation: cardMotion)
       clip.layer?.cornerRadius = inPanel ? 13 : 0
-      LayerMotion.set(glass, frame: CGRect(x: -1, y: -1, width: size.width, height: size.height), animation: cardMotion)
-      LayerMotion.set(outline, frame: bounds, animation: cardMotion)
-      LayerMotion.set(outline, path: Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5), animation: cardMotion)
-      outline.strokeColor = NSColor.line.cgColor(in: appearance)
-      let shadowPath = Shapes.continuous(bounds.insetBy(dx: 1, dy: 1), radius: 13)
-      if let layer, layer.shadowPath != shadowPath {
-        let from = layer.presentation()?.shadowPath ?? layer.shadowPath
-        layer.shadowPath = shadowPath
-        if let from, let cardMotion = cardMotion.flatMap({ AnimationPolicy.app.enabled ? $0 : nil }),
-           let move = cardMotion.caAnimation(keyPath: "shadowPath", in: layer) as? CABasicAnimation {
-          move.fromValue = from
-          move.toValue = shadowPath
-          LayerMotion.startsShown(move)
-          layer.add(move, forKey: "dew.shadowPath")
+      if inPanel {
+        if let glass {
+          LayerMotion.set(glass, frame: CGRect(x: -1, y: -1, width: size.width, height: size.height), animation: cardMotion)
+        }
+        LayerMotion.set(outline, frame: bounds, animation: cardMotion)
+        LayerMotion.set(outline, path: Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5), animation: cardMotion)
+        outline.strokeColor = NSColor.line.cgColor(in: appearance)
+        let shadowPath = Shapes.continuous(bounds.insetBy(dx: 1, dy: 1), radius: 13)
+        if let layer, layer.shadowPath != shadowPath {
+          let from = layer.presentation()?.shadowPath ?? layer.shadowPath
+          layer.shadowPath = shadowPath
+          if let from, let cardMotion = cardMotion.flatMap({ AnimationPolicy.app.enabled ? $0 : nil }),
+             let move = cardMotion.caAnimation(keyPath: "shadowPath", in: layer) as? CABasicAnimation {
+            move.fromValue = from
+            move.toValue = shadowPath
+            LayerMotion.startsShown(move)
+            layer.add(move, forKey: "dew.shadowPath")
+          }
         }
       }
     }
