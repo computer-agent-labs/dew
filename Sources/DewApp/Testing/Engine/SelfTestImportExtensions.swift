@@ -7,7 +7,7 @@ import DewEngine
 
 /// `importext` (network): what an import's extension installs rely on, against the real Chrome Web Store
 /// (`ImportExtensionInstaller`). Two real store extensions, uninstalled before and after:
-/// - an older copy's manifest (JSON Formatter 0.9.0, the same permissions) installs the store's current version, on;
+/// - an older copy's manifest (Google Translate 2.0.16, the same permissions) installs the store's current version, on;
 /// - a copy lacking the site access the current version asks for (uBO Lite without `host_permissions`) is refused;
 /// - the current manifest read from the store's package lists more (`ExtensionPermissionMessages`), and installs;
 /// - an id the store doesn't have: the package lookup says so;
@@ -23,13 +23,13 @@ extension SelfTestRunner {
     var requests: [any ExtensionInstallRequest] = []
     ext.onInstallRequest = { requests.append($0) }
     defer { ext.onInstallRequest = nil }
-    let jsonFormatter = "bcjindcccaagfpapjjmafapmmgkkhgoa"
+    let translate = "aapbdbdomjkkjkaonfhkkikfgjllcleb"
     let uBOL = "ddkjiahejlhfcafbddmgiahcphecmpfh"
     func manifest(_ file: String) async -> String {
       guard let (data, _) = try? await URLSession.shared.data(from: fixture("importext/\(file)")) else { return "" }
       return String(data: data, encoding: .utf8) ?? ""
     }
-    for id in [jsonFormatter, uBOL] where ext.installed.contains(where: { $0.id == id }) { try? await ext.uninstall(id) }
+    for id in [translate, uBOL] where ext.installed.contains(where: { $0.id == id }) { try? await ext.uninstall(id) }
     let activation = await ActivationWatch.start()
     var keyWindows: [String] = []
     let keyWatch = Task { @MainActor in
@@ -50,7 +50,7 @@ extension SelfTestRunner {
       return result
     }
 
-    _ = await install("older-copy", jsonFormatter, manifest: await manifest("jsonfmt-older.json"), name: "JSON Formatter", expect: true)
+    _ = await install("older-copy", translate, manifest: await manifest("translate-older.json"), name: "Google Translate", expect: true)
     let fewer = await manifest("ubol-fewer.json")
     let refused = await install("less-site-access", uBOL, manifest: fewer, name: "uBlock Origin Lite", expect: false)
     check("importext-refused-for-more", refused.contains("Manifest file is invalid"), refused)
@@ -86,7 +86,7 @@ extension SelfTestRunner {
     if let root = DewEngineBootstrap.engineRoot(engine) {
       let files = (FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
         .filter { ["Preferences", "Secure Preferences"].contains($0.lastPathComponent) && $0.pathComponents.count - root.pathComponents.count <= 3 }
-      for id in [jsonFormatter, uBOL] {
+      for id in [translate, uBOL] {
         var found: [String] = []
         for f in files {
           guard let data = try? Data(contentsOf: f), let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -98,20 +98,20 @@ extension SelfTestRunner {
         check("importext-store-install-\(id.prefix(6))", flags.contains("location=1") && flags.contains("from_webstore=1"), flags)
       }
     }
-    for id in [jsonFormatter, uBOL] where ext.installed.contains(where: { $0.id == id }) { try? await ext.uninstall(id) }
-    await accountClosesMidInstall(jsonFormatter: (jsonFormatter, await manifest("jsonfmt-older.json")), uBOL: (uBOL, current))
-    for id in [jsonFormatter, uBOL] where ext.installed.contains(where: { $0.id == id }) { try? await ext.uninstall(id) }
+    for id in [translate, uBOL] where ext.installed.contains(where: { $0.id == id }) { try? await ext.uninstall(id) }
+    await accountClosesMidInstall(translate: (translate, await manifest("translate-older.json")), uBOL: (uBOL, current))
+    for id in [translate, uBOL] where ext.installed.contains(where: { $0.id == id }) { try? await ext.uninstall(id) }
   }
 
   /// One install running, one queued behind it, and the account's profile closes (a switch, a sign-out): both answer
   /// "account closed" (they waited forever before), and the quiet-tab windows are gone with it.
-  private func accountClosesMidInstall(jsonFormatter: (id: String, manifest: String), uBOL: (id: String, manifest: String)) async {
+  private func accountClosesMidInstall(translate: (id: String, manifest: String), uBOL: (id: String, manifest: String)) async {
     let ext = engine.extensions
     guard let account = DewEngineBootstrap.accountProfile(engine) else {
       progress("importext account-closed: skipped, no account's profiles open (run with --account-data)")
       return
     }
-    let running = Task { await ext.installFromWebStore(jsonFormatter.id, manifest: jsonFormatter.manifest, name: "JSON Formatter") }
+    let running = Task { await ext.installFromWebStore(translate.id, manifest: translate.manifest, name: "Google Translate") }
     let queued = Task { await ext.installFromWebStore(uBOL.id, manifest: uBOL.manifest, name: "uBlock Origin Lite") }
     try? await Task.sleep(for: .milliseconds(400))
     let quietBefore = DewEngineBootstrap.hasQuietExtensionInstalls(engine)
