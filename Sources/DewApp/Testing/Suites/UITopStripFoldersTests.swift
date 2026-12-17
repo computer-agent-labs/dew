@@ -80,10 +80,10 @@ extension UISuites {
       var pillSamples = 0
       @MainActor func samplePills() {
         let pills = views(StripPill.self, in: strip)
-        let actual = pills.filter(\.hovering).map { $0.entry.id }
+        let actual = pills.filter(\.hovering).compactMap { $0.entry?.id }
         let live = w.mouseLocationOutsideOfEventStream
         let local = stripDocument.convert(live, from: nil)
-        let expected = pills.filter { $0.frame.contains(local) }.map { $0.entry.id }
+        let expected = pills.filter { $0.frame.contains(local) }.compactMap { $0.entry?.id }
         pillSamples += 1
         if actual != expected { wrongPills += 1 }
         ctx.log("pill sample \(pillSamples), live \(live), requested \(point), document \(local), actual \(actual.map { $0.uuidString.prefix(4) }), expected \(expected.map { $0.uuidString.prefix(4) })")
@@ -1031,7 +1031,7 @@ extension UISuites {
       let side = await E2EDragGesture.begin(at: NSPoint(x: eRow.maxX - 30, y: eRow.midY), in: w)
       await side.move(to: NSPoint(x: eRow.maxX - 30, y: eRow.midY + 12), duration: 0.1)
       try await ctx.waitUntil("the side half is lifted", timeout: 3) { E2EViewFrames.frame("strip.draggedPill", in: w) != nil }
-      let carriedSide = (E2EViewFrames.taggedView("strip.draggedPill", in: w)?.superview as? StripPill)?.entry.id
+      let carriedSide = (E2EViewFrames.taggedView("strip.draggedPill", in: w)?.superview as? StripPill)?.entry?.id
       ctx.expectEqual(carriedSide, g.id, "the right half carries the side page")
       ctx.expect(pill(e.id) != nil, "e's row stays in the drawer")
       let aPill = try ctx.unwrap(pill(a.id), "a's pill")

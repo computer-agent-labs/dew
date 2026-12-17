@@ -327,7 +327,7 @@ extension UISuites {
         app.sidebarPlacement = placement
         await ctx.sleep(0.8)
         @MainActor func pill(_ id: UUID) -> StripPill? {
-          UIScenarios.views(of: StripPill.self, in: content).first { $0.entry.id == id && $0.kind == .strip && !$0.isHiddenOrHasHiddenAncestor }
+          UIScenarios.views(of: StripPill.self, in: content).first { $0.entry?.id == id && $0.kind == .strip && !$0.isHiddenOrHasHiddenAncestor }
         }
         let (folderPill, pagePill) = (try ctx.unwrap(pill(folder.id), "the folder's pill"), try ctx.unwrap(pill(a.id), "a's pill"))
         /// A pill's title is cut short (its whole text needs more than its label has).

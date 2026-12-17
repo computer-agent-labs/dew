@@ -160,6 +160,20 @@ final class DropIn {
     glow.isHidden = true
   }
 
+  /// Recycled or switched to a non-folder: unregister its folder icon anchor and stop any glow.
+  func clear() {
+    item = nil
+    landings = nil
+    if let old = anchor.id {
+      FolderIconAnchors.unregister(anchor, id: old)
+      anchor.id = nil
+    }
+    glowOff?.cancel()
+    glowOff = nil
+    glow.removeAllAnimations()
+    glow.isHidden = true
+  }
+
   /// The row's landings (`FolderDropIn.landings`): one more plays the bounce on `bounce` and the glow in `pill`.
   func update(landings count: Int, bounce: CALayer, pill: CGPath, in bounds: CGRect, color: NSColor, appearance: NSAppearance) {
     defer { landings = count }

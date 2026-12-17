@@ -89,5 +89,112 @@ final class SidebarStripItemsTests: XCTestCase {
     XCTAssertEqual(SidebarStripItems.pillWidths(count: 3, selected: 0, room: 1000, cap: 150), [150, 150, 150],
                    "held after a close under the pointer: they don't grow")
     XCTAssertEqual(SidebarStripItems.pillWidths(count: 0, selected: nil, room: 500), [])
+
+    // `pillWidthPair` matches `pillWidths` across every sizing regime without array allocation.
+    for (count, hasSelected, room, cap) in [
+      (1, true, CGFloat(500), nil as CGFloat?),
+      (3, true, CGFloat(1000), CGFloat(150)),
+      (6, true, CGFloat(500), nil),
+      (6, false, CGFloat(500), nil),
+      (10, true, CGFloat(500), nil),
+      (40, true, CGFloat(500), nil),
+    ] {
+      let pair = SidebarStripItems.pillWidthPair(count: count, hasSelected: hasSelected, room: room, cap: cap)
+      let array = SidebarStripItems.pillWidths(count: count, selected: hasSelected ? 0 : nil, room: room, cap: cap)
+      XCTAssertEqual(pair.selected, array[0])
+      XCTAssertEqual(pair.even, count > 1 ? array[1] : array[0])
+    }
+  }
+
+  func testSideSubpagesGroupedInOrderAcrossManySideRoots() {
+    let s1 = tab("s1", side: true)
+    let s2 = tab("s2", side: true)
+    let s3 = tab("s3", side: true)
+    tab("s1a", parent: s1, side: true)
+    tab("s2a", parent: s2, side: true)
+    tab("s1b", parent: s1, side: true)
+    tab("s2b", parent: s2, side: true)
+    XCTAssertEqual(shown, ["side(s1: s1a s1b)", "side(s2: s2a s2b)", "side(s3)"])
+  }
+
+  func testViewportVisibleRangeMatchesLinearIntersectionWithOverscanAndLiftedSlots() {
+    XCTAssertEqual(SidebarStripViewport.visibleRange(in: [], visibleMin: 0, visibleMax: 500, overscan: 100), 0..<0)
+
+    // 100 pills of width 36 spaced 4 apart (pitch 40), with a zero-width lifted slot at index 10.
+    var spans: [SidebarStripViewport.Span] = []
+    var x: CGFloat = 0
+    for i in 0..<100 {
+      if i == 10 {
+        spans.append(SidebarStripViewport.Span(min: x, max: x))
+      } else {
+        spans.append(SidebarStripViewport.Span(min: x, max: x + 36))
+        x += 40
+      }
+    }
+
+    for (vMin, vMax, overscan) in [
+      (CGFloat(0), CGFloat(200), CGFloat(0)),
+      (CGFloat(350), CGFloat(550), CGFloat(80)),
+      (CGFloat(390), CGFloat(410), CGFloat(0)),
+      (CGFloat(3500), CGFloat(4000), CGFloat(320)),
+      (CGFloat(-500), CGFloat(-100), CGFloat(0)),
+      (CGFloat(5000), CGFloat(5500), CGFloat(100)),
+    ] {
+      let got = SidebarStripViewport.visibleRange(in: spans, visibleMin: vMin, visibleMax: vMax, overscan: overscan)
+      let lo = vMin - overscan
+      let hi = vMax + overscan
+      let expected = spans.indices.filter { spans[$0].max >= lo && spans[$0].min <= hi }
+      XCTAssertEqual(Array(got), expected, "range mismatch for [\(vMin), \(vMax)] overscan \(overscan)")
+    }
+  }
+
+  func testViewportRecyclableIDsAndPrewarmTarget() {
+    let ids = (0..<6).map { _ in UUID() }
+    let removed = UUID()
+    let indexByID = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
+    let mounted = ids + [removed]
+    let pinned: Set<UUID> = [ids[0]]
+
+    let recyclable = Set(SidebarStripViewport.recyclableIDs(mountedIDs: mounted, indexByID: indexByID,
+                                                            keepRange: 2..<5, pinned: pinned))
+    XCTAssertEqual(recyclable, Set([ids[1], ids[5], removed]),
+                   "keeps range 2..<5 and pinned id 0; recycles unpinned off-screen and removed ids")
+  }
+
+  func testSelectionPushTargetsOnlyAffectedEntriesAndSidePairHighlight() {
+    let a = tab("a")
+    let aSub = tab("a1", parent: a)
+    let b = tab("b")
+    let bSide = tab("bSide", side: true)
+    bSide.attachedToID = b.id
+    let c = tab("c")
+    let folder = PageFolder(name: "F")
+    ws.insertFolder(folder)
+    c.setMembership(FolderMembership(folderID: folder.id, dividerID: nil))
+    FolderLayout.normalize(ws)
+
+    let row = SidebarStripRow.strip(for: ws)
+    let entryByID = Dictionary(uniqueKeysWithValues: row.entries.map { ($0.id, $0) })
+    var pageToEntryID: [ObjectIdentifier: UUID] = [:]
+    for entry in row.entries {
+      for page in entry.pages { pageToEntryID[ObjectIdentifier(page)] = entry.id }
+    }
+
+    let selA = SidebarStripSelection(primaryTab: aSub)
+    XCTAssertEqual(selA.affectedEntryIDs(pageToEntryID: pageToEntryID) { entryByID[$0] != nil }, [a.id])
+    XCTAssertTrue(selA.pillState(for: entryByID[a.id]!, pageToEntryID: pageToEntryID).shownPage === aSub)
+    XCTAssertNil(selA.pillState(for: entryByID[b.id]!, pageToEntryID: pageToEntryID).shownPage)
+
+    let selFolder = SidebarStripSelection(primaryTab: c)
+    XCTAssertEqual(selFolder.affectedEntryIDs(pageToEntryID: pageToEntryID) { entryByID[$0] != nil }, [folder.id])
+    XCTAssertTrue(selFolder.pillState(for: entryByID[folder.id]!, pageToEntryID: pageToEntryID).shownPage === c)
+
+    let selSideLit = SidebarStripSelection(primaryTab: b, secondaryTab: bSide, splitShowsSide: true, focusedOnSecondary: true)
+    XCTAssertEqual(selSideLit.affectedEntryIDs(pageToEntryID: pageToEntryID) { entryByID[$0] != nil }, [b.id])
+    let bState = selSideLit.pillState(for: entryByID[b.id]!, pageToEntryID: pageToEntryID)
+    XCTAssertTrue(bState.shownPage === b)
+    XCTAssertTrue(bState.sideLit)
+    let selMainFocus = SidebarStripSelection(primaryTab: b, secondaryTab: bSide, splitShowsSide: true, focusedOnSecondary: false)
+    XCTAssertFalse(selMainFocus.pillState(for: entryByID[b.id]!, pageToEntryID: pageToEntryID).sideLit)
   }
 }

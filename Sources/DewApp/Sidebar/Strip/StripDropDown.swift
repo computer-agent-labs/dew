@@ -295,20 +295,58 @@ final class StripPagesList: NSView {
   private var observation: StateObservation?
   private var contentHeight: CGFloat = 0
   var sizeChanged: (() -> Void)?
-  /// Its page rows, as last made.
-  private var pageRows: [PageRow] = []
+  /// Pure layout plan computed in `rebuild(with:)`; only items intersecting the scroll viewport (+ overscan) and
+  /// pinned drag/hover rows are materialized as NSViews.
+  private struct PlanItem {
+    enum Kind {
+      case sectionTitle(String)
+      case page(tab: BrowserTab, indent: Int, pinned: Bool)
+      case folderHeader(folder: PageFolder, look: String)
+      case folderCard(folderID: UUID, children: [CardItem], childSpans: [SidebarStripViewport.Span])
+    }
+    var frame: CGRect
+    var kind: Kind
+  }
+  private struct CardItem {
+    enum Kind {
+      case divider(divider: PageDivider, look: String)
+      case page(tab: BrowserTab, indent: Int)
+      case empty
+    }
+    var frame: CGRect
+    var kind: Kind
+  }
+  private var plan: [PlanItem] = []
+  private var planSpans: [SidebarStripViewport.Span] = []
+  private var pagePlanIndex: [UUID: Int] = [:]
+  private var mountedRows: [UUID: PageRow] = [:]
+  private var rowPool: [PageRow] = []
+  private var mountedSectionLabels: [Int: Label] = [:]
+  private var mountedFolderHeaders: [UUID: (view: FolderHeader, look: String)] = [:]
+  private var mountedCards: [UUID: Card] = [:]
+  private var mountedDividers: [UUID: (view: DividerHeader, look: String)] = [:]
+  private var mountedEmptyLabels: [UUID: Label] = [:]
+  private var cachedSectionTitleHeight: CGFloat?
+  private var cachedEmptyLabelHeight: CGFloat?
+  /// Guards `hover`'s bounds-change callback from re-entering while `rebuild(with:)` or `layout()` updates `scroll`/`content`.
+  private var inLayout = false
+  private static let overscan: CGFloat = 240
+  private static let maxRowPoolSize = 40
   /// The row under the pointer, by its page, from one hit test for the list (`ScrollHover`, `.frontmost`): read again on
   /// each scroll and on a row's (or its dots') enter or exit. Scrolled, a row carried and still at its place goes where the
   /// rows are now.
   private lazy var hover: ScrollHover<UUID> = ScrollHover(scroll, pointer: .frontmost, scrolled: { [weak self] sync in
+    guard let self, !self.inLayout else { return }
+    self.updateVisibleItems()
     sync()
     // (A row carried and still at its place: where the row is now.)
-    if let self, let gesture = self.gesture, gesture.atPlace { self.moved(to: gesture.last) }
-    else if let self, self.gesture != nil { self.drag?.refreshAllPagesHome() }
+    if let gesture = self.gesture, gesture.atPlace { self.moved(to: gesture.last) }
+    else if self.gesture != nil { self.drag?.refreshAllPagesHome() }
   }, row: { [weak self] sample in
-    sample.row(in: self?.pageRows ?? [])?.mainPage.id
+    self.flatMap { sample.row(in: $0.mountedRows.values)?.mainPage.id }
   }, changed: { [weak self] old, new in
-    for row in self?.pageRows ?? [] where row.mainPage.id == old || row.mainPage.id == new { row.setHover(row.mainPage.id == new) }
+    if let old { self?.mountedRows[old]?.setHover(false) }
+    if let new { self?.mountedRows[new]?.setHover(true) }
   })
   /// The strip's drag and its space (`StripDropDown.drag`), and what the list does as a row is lifted out of it.
   weak var drag: StripDrag?
@@ -348,10 +386,18 @@ final class StripPagesList: NSView {
     addSubview(scroll)
     // Scrolled under a still pointer, no row hears an enter or exit: lit only the row under it (`hover`).
     _ = hover
-    observation = StateObservation(value: { [weak self] in self?.sections() ?? [] }, changed: { [weak self] _ in self?.rebuild() })
+    observation = StateObservation(value: { [weak self] in self?.sections() ?? [] }, first: { [weak self] initial in
+      self?.rebuild(with: initial)
+    }, onChange: { [weak self] new, _ in
+      self?.rebuild(with: new)
+    })
     // A new Text size: the rows made and measured again.
-    DewType.observe(self) { [weak self] in self?.rebuild() }
-    rebuild()
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      self.cachedSectionTitleHeight = nil
+      self.cachedEmptyLabelHeight = nil
+      self.rebuild(with: self.sections())
+    }
   }
 
   @available(*, unavailable)
@@ -459,16 +505,10 @@ final class StripPagesList: NSView {
   }
   private var gesture: Gesture?
 
-  /// The row showing `page` now.
+  /// The mounted row showing `page` now.
   private func row(of page: BrowserTab) -> PageRow? {
-    func find(_ view: NSView) -> PageRow? {
-      for sub in view.subviews {
-        if let row = sub as? PageRow, row.mainPage === page || row.sidePage === page { return row }
-        if let found = find(sub) { return found }
-      }
-      return nil
-    }
-    return find(content)
+    if let row = mountedRows[page.id] { return row }
+    return mountedRows.values.first { $0.sidePage === page }
   }
 
   private func lift(_ page: BrowserTab, start: CGPoint, at now: CGPoint) -> Bool {
@@ -582,6 +622,9 @@ final class StripPagesList: NSView {
     guard leaving, let card = row.superview as? Card else { return endExit(row, gesture) }
     guard !gesture.exiting else { return }
     gesture.exiting = true
+    // Keep every row on the dragged folder's card mounted while leaving it so scrolling mid-drag neither omits rows
+    // from reflow nor recycles a reflowed row before cancel/end.
+    updateVisibleItems()
     let others = carriedRows(gesture).filter { $0 !== row && $0.superview === card }
     let leavers: [PageRow] = [row] + others
     let step = row.homeFrame.height + 2
@@ -809,9 +852,10 @@ final class StripPagesList: NSView {
     return items.first { $0.id == id }.map { [Section(title: nil, item: $0)] } ?? []
   }
 
-  /// Its rows for what the workspace has now (made here, outside layout).
-  private func rebuild() {
-    // (A row carried from here is found again by its page among the new rows: `Gesture`.)
+  /// Recomputes the lightweight layout plan for what the workspace has now, materializing only rows in the visible
+  /// viewport plus overscan (outside layout).
+  private func rebuild(with sections: [Section]) {
+    // (A row carried from here is found again by its page among the mounted rows: `Gesture`.)
     defer {
       if let gesture, gesture.atPlace {
         rehome(gesture)
@@ -823,87 +867,141 @@ final class StripPagesList: NSView {
         if drag?.allPagesHome?.returned == true { setReturnedHomeLook(true) }
       }
     }
-    // (The rows closed up over a held row's place go with the old rows: `showExit` lays the new ones again.)
+    // (The rows closed up over a held row's place go with the old layout: `showExit` lays the new ones again.)
     gesture?.reflowed = []
     gesture?.vanished = []
     gesture?.exiting = false
-    for view in content.subviews { view.removeFromSuperview() }
-    pageRows = []
+    inLayout = true
+    defer { inLayout = false }
+    // Tear down mounted views from the previous structural plan (only the ~15 visible items are rebuilt fresh while
+    // `rowPool` serves O(1) reuse during scrolling), preserving fresh row identities across structural rebuilds.
+    for row in mountedRows.values { row.prepareForReuse() }
+    mountedRows.removeAll(keepingCapacity: true)
+    rowPool.removeAll(keepingCapacity: true)
+    for label in mountedSectionLabels.values { label.removeFromSuperview() }
+    mountedSectionLabels.removeAll(keepingCapacity: true)
+    for entry in mountedFolderHeaders.values { entry.view.removeFromSuperview() }
+    mountedFolderHeaders.removeAll(keepingCapacity: true)
+    for entry in mountedDividers.values { entry.view.removeFromSuperview() }
+    mountedDividers.removeAll(keepingCapacity: true)
+    for label in mountedEmptyLabels.values { label.removeFromSuperview() }
+    mountedEmptyLabels.removeAll(keepingCapacity: true)
+    for card in mountedCards.values { card.removeFromSuperview() }
+    mountedCards.removeAll(keepingCapacity: true)
+    let sectionTitleHeight: CGFloat = cachedSectionTitleHeight ?? {
+      let h = ceil(Self.label("Pinned", size: 11, weight: .semibold, color: .textSecondary).intrinsicContentSize.height)
+      cachedSectionTitleHeight = h
+      return h
+    }()
+    let emptyLabelHeight: CGFloat = cachedEmptyLabelHeight ?? {
+      let h = ceil(Self.label("No pages yet", size: 12, weight: .regular, color: .textSecondary).intrinsicContentSize.height)
+      cachedEmptyLabelHeight = h
+      return h
+    }()
     let width: CGFloat = 300
     let inner = width - 12
+    let subIndent = RowSize.subIndent
+    var newPlan: [PlanItem] = []
+    var newSpans: [SidebarStripViewport.Span] = []
+    var newPageIndex: [UUID: Int] = [:]
     var y: CGFloat = 6
     var first = true
     func gap() { if !first { y += 2 }; first = false }
-    for section in sections() {
+    func appendTop(_ frame: CGRect, _ kind: PlanItem.Kind) -> Int {
+      let idx = newPlan.count
+      newPlan.append(PlanItem(frame: frame, kind: kind))
+      newSpans.append(SidebarStripViewport.Span(min: frame.minY, max: frame.maxY))
+      return idx
+    }
+    func recordPage(_ tab: BrowserTab, at planIdx: Int) {
+      newPageIndex[tab.id] = planIdx
+      if !tab.displayInSideView, let side = tab.workspace?.attachedSide(of: tab) {
+        newPageIndex[side.id] = planIdx
+      }
+    }
+    for section in sections {
       if let title = section.title {
         gap()
-        let label = Self.label(title, size: 11, weight: .semibold, color: .textSecondary)
-        let h = ceil(label.intrinsicContentSize.height)
         y += 6
-        label.frame = CGRect(x: 6 + 10 - 2, y: y, width: inner - 20 + 4, height: h)
-        content.addSubview(label)
-        y += h
+        let frame = CGRect(x: 6 + 10 - 2, y: y, width: inner - 20 + 4, height: sectionTitleHeight)
+        _ = appendTop(frame, .sectionTitle(title))
+        y += sectionTitleHeight
       }
       switch section.item {
       case .pinned(let tab, let subs), .page(let tab, let subs), .side(let tab, let subs):
         var pinned = false
         if case .pinned = section.item { pinned = true }
         gap()
-        y = addRow(tab, indent: 0, pinned: pinned, x: 6, width: inner, y: y)
+        let rootFrame = CGRect(x: 6, y: y, width: inner, height: 32)
+        let rootIdx = appendTop(rootFrame, .page(tab: tab, indent: 0, pinned: pinned))
+        recordPage(tab, at: rootIdx)
+        y += 32
         for sub in subs {
           gap()
-          y = addRow(sub, indent: 1, pinned: false, x: 6, width: inner, y: y)
+          let subFrame = CGRect(x: 6 + subIndent, y: y, width: inner - subIndent, height: 32)
+          let subIdx = appendTop(subFrame, .page(tab: sub, indent: 1, pinned: false))
+          recordPage(sub, at: subIdx)
+          y += 32
         }
       case .folder(let folder, let members):
         gap()
-        let header = FolderHeader(app: app, icon: folder.icon, name: folder.displayName)
-        header.folder = folder
-        header.press = headingPress
-        header.frame = CGRect(x: 6, y: y, width: inner, height: 30)
-        content.addSubview(header)
+        let headerLook = "\(folder.displayName)\u{1}\(folder.icon ?? "")"
+        let headerFrame = CGRect(x: 6, y: y, width: inner, height: 30)
+        _ = appendTop(headerFrame, .folderHeader(folder: folder, look: headerLook))
         y += 30
         gap()
-        let card = Card(app: app)
         let cardX: CGFloat = 6 + 16
         let cardWidth = inner - 16
-        content.addSubview(card)
         let top = y
         var cy: CGFloat = 4
         var cardFirst = true
         func cardGap() { if !cardFirst { cy += 2 }; cardFirst = false }
+        var children: [CardItem] = []
+        var childSpans: [SidebarStripViewport.Span] = []
+        let cardIdx = newPlan.count
         // (A page's subpages one indent in on the card too, as outside it: drawn flush, a page let go as a subpage
         // showed level with its parent, 2026-12-07.)
         // Keep loose runs in their folder order around divider headings (2026-12-07).
         for member in members {
           if let divider = member.divider {
             cardGap()
-            let heading = DividerHeader(app: app, divider: divider)
-            heading.press = headingPress
-            heading.frame = CGRect(x: 4, y: cy, width: cardWidth - 8, height: 24)
-            card.addSubview(heading)
+            let frame = CGRect(x: 4, y: cy, width: cardWidth - 8, height: 24)
+            let look = "\(divider.name)\u{1}\(divider.icon ?? "")"
+            children.append(CardItem(frame: frame, kind: .divider(divider: divider, look: look)))
+            childSpans.append(SidebarStripViewport.Span(min: top + frame.minY, max: top + frame.maxY))
             cy += 24
           }
           for page in member.families.flatMap(\.tabs) {
             cardGap()
-            cy = addRow(page, indent: page.isSubTab ? 1 : 0, pinned: false, x: 4, width: cardWidth - 8, y: cy, in: card)
+            let indent = page.isSubTab ? 1 : 0
+            let inset = CGFloat(indent) * subIndent
+            let frame = CGRect(x: 4 + inset, y: cy, width: cardWidth - 8 - inset, height: 32)
+            children.append(CardItem(frame: frame, kind: .page(tab: page, indent: indent)))
+            childSpans.append(SidebarStripViewport.Span(min: top + frame.minY, max: top + frame.maxY))
+            recordPage(page, at: cardIdx)
+            cy += 32
           }
         }
         if members.allSatisfy({ $0.families.isEmpty }) {
           cardGap()
-          let empty = Self.label("No pages yet", size: 12, weight: .regular, color: .textSecondary)
-          let h = ceil(empty.intrinsicContentSize.height)
-          empty.frame = CGRect(x: 4 + 10 - 2, y: cy + 10, width: cardWidth - 28, height: h)
-          card.addSubview(empty)
-          cy += 10 + h + 10
+          let frame = CGRect(x: 4 + 10 - 2, y: cy + 10, width: cardWidth - 28, height: emptyLabelHeight)
+          children.append(CardItem(frame: frame, kind: .empty))
+          childSpans.append(SidebarStripViewport.Span(min: top + frame.minY, max: top + frame.maxY))
+          cy += 10 + emptyLabelHeight + 10
         }
         cy += 4
-        card.frame = CGRect(x: cardX, y: top, width: cardWidth, height: cy)
+        let cardFrame = CGRect(x: cardX, y: top, width: cardWidth, height: cy)
+        _ = appendTop(cardFrame, .folderCard(folderID: folder.id, children: children, childSpans: childSpans))
         y = top + cy
       }
     }
     y += 6
+    plan = newPlan
+    planSpans = newSpans
+    pagePlanIndex = newPageIndex
     contentHeight = y
     content.frame = CGRect(x: 0, y: 0, width: width, height: y)
+    updateVisibleItems()
     invalidateIntrinsicContentSize()
     needsLayout = true
     sizeChanged?()
@@ -911,27 +1009,198 @@ final class StripPagesList: NSView {
     hover.syncSoon()
   }
 
-  private func addRow(_ tab: BrowserTab, indent: Int, pinned: Bool, x: CGFloat, width: CGFloat, y: CGFloat, in host: NSView? = nil) -> CGFloat {
-    let row = PageRow(app: app, tab: tab, pinned: pinned) { [weak self] in self?.done() }
-    row.owner = self
-    // Made again for the hovered page: it keeps the hover.
-    if hover.current == tab.id { row.setHover(true) }
-    pageRows.append(row)
-    ViewAnchors.tag(row, "strip.allPages.row.\(tab.id.uuidString)")
-    // The column's indent at this Text size (`RowSize.subIndent`: 30 at Default, 32 at Largest), so a subpage's favicon
-    // is as far in from its parent's as in the column and its dots stand under the parent's favicon (a
-    // fixed 30 beside a fixed 15 pt favicon).
-    let inset = CGFloat(indent) * RowSize.subIndent
-    row.frame = CGRect(x: x + inset, y: y, width: width - inset, height: 32)
-    (host ?? content).addSubview(row)
-    // A subpage's dots in the slot before its row, as the column's (2026-12-07): the row's too, picked up and opened
-    // by them and lit under the pointer on them.
-    row.subpage = indent > 0
-    (host ?? content).addSubview(row.subDots)
-    row.subDots.row = row
-    row.subDots.pointer = { [weak row] in row?.readHover() }
-    row.layDots()
-    return y + 32
+  /// Mounts only the items covering the current scroll viewport plus overscan (and any pinned active-drag or hovered
+  /// rows), recycling off-screen `PageRow` views through `rowPool`.
+  ///
+  /// Known tradeoff: rows outside the overscan window are unmounted and absent from the VoiceOver accessibility tree
+  /// until scrolled near the viewport.
+  private func updateVisibleItems() {
+    let visible = scroll.bounds.height > 0
+      ? scroll.contentView.bounds
+      : CGRect(x: 0, y: 0, width: 300, height: min(480, contentHeight))
+    let range = SidebarStripViewport.visibleRange(in: planSpans, visibleMin: visible.minY, visibleMax: visible.maxY,
+                                                  overscan: Self.overscan)
+    var wantedPlanIndices = Set<Int>()
+    wantedPlanIndices.reserveCapacity(range.count + 4)
+    for i in range { wantedPlanIndices.insert(i) }
+    var pinnedPages = Set<UUID>()
+    if let id = press?.page.id { pinnedPages.insert(id) }
+    if let gesture {
+      pinnedPages.insert(gesture.page.id)
+      for c in gesture.companions { pinnedPages.insert(c.id) }
+    }
+    if let id = hover.current { pinnedPages.insert(id) }
+    for id in pinnedPages {
+      if let idx = pagePlanIndex[id] { wantedPlanIndices.insert(idx) }
+    }
+
+    var wantedSections = Set<Int>()
+    var wantedFolderHeaders = Set<UUID>()
+    var wantedCards = Set<UUID>()
+    var wantedDividers = Set<UUID>()
+    var wantedEmptyLabels = Set<UUID>()
+    var wantedRows = Set<UUID>()
+
+    let exitingCardID: UUID? = {
+      guard let gesture, gesture.exiting, let idx = pagePlanIndex[gesture.page.id],
+            case .folderCard(let folderID, _, _) = plan[idx].kind else { return nil }
+      return folderID
+    }()
+
+    func ensureRow(_ tab: BrowserTab, indent: Int, pinned: Bool, frame: CGRect, in host: NSView) {
+      wantedRows.insert(tab.id)
+      let isExitingHeld = gesture?.exiting == true && (gesture?.page.id == tab.id || gesture?.page.attachedToID == tab.id)
+      let isReflowed = gesture?.exiting == true && (gesture?.reflowed.contains { $0.view === mountedRows[tab.id] } ?? false)
+      if let existing = mountedRows[tab.id] {
+        if existing.superview !== host {
+          existing.subDots.removeFromSuperview()
+          existing.removeFromSuperview()
+          host.addSubview(existing)
+          host.addSubview(existing.subDots)
+        }
+        existing.subpage = indent > 0
+        if existing.mainPage !== tab {
+          existing.configure(tab: tab, pinned: pinned, indent: indent, hovering: hover.current == tab.id)
+        } else {
+          existing.setPinned(pinned)
+        }
+        if !isExitingHeld && !isReflowed {
+          existing.frame = frame
+          existing.layDots()
+        }
+        return
+      }
+      let row: PageRow
+      if let reused = rowPool.popLast() {
+        reused.configure(tab: tab, pinned: pinned, indent: indent, hovering: hover.current == tab.id)
+        row = reused
+      } else {
+        row = PageRow(app: app, tab: tab, pinned: pinned) { [weak self] in self?.done() }
+        row.owner = self
+        if hover.current == tab.id { row.setHover(true) }
+        ViewAnchors.tag(row, "strip.allPages.row.\(tab.id.uuidString)")
+        row.subpage = indent > 0
+        row.subDots.row = row
+        row.subDots.pointer = { [weak row] in row?.readHover() }
+      }
+      row.frame = frame
+      host.addSubview(row)
+      host.addSubview(row.subDots)
+      row.layDots()
+      mountedRows[tab.id] = row
+    }
+
+    for idx in wantedPlanIndices.sorted() {
+      let item = plan[idx]
+      switch item.kind {
+      case .sectionTitle(let text):
+        wantedSections.insert(idx)
+        let label = mountedSectionLabels[idx] ?? {
+          let made = Self.label(text, size: 11, weight: .semibold, color: .textSecondary)
+          content.addSubview(made)
+          mountedSectionLabels[idx] = made
+          return made
+        }()
+        if label.stringValue != text { label.stringValue = text }
+        label.frame = item.frame
+      case .page(let tab, let indent, let pinned):
+        ensureRow(tab, indent: indent, pinned: pinned, frame: item.frame, in: content)
+      case .folderHeader(let folder, let look):
+        wantedFolderHeaders.insert(folder.id)
+        if let existing = mountedFolderHeaders[folder.id], existing.look == look {
+          existing.view.folder = folder
+          existing.view.frame = item.frame
+        } else {
+          mountedFolderHeaders[folder.id]?.view.removeFromSuperview()
+          let header = FolderHeader(app: app, icon: folder.icon, name: folder.displayName)
+          header.folder = folder
+          header.press = headingPress
+          header.frame = item.frame
+          content.addSubview(header)
+          mountedFolderHeaders[folder.id] = (header, look)
+        }
+      case .folderCard(let folderID, let children, let childSpans):
+        wantedCards.insert(folderID)
+        let card = mountedCards[folderID] ?? {
+          let made = Card(app: app)
+          content.addSubview(made)
+          mountedCards[folderID] = made
+          return made
+        }()
+        card.frame = item.frame
+        let keepReflowed = exitingCardID == folderID
+        let wantedChildren: [Int]
+        if keepReflowed {
+          wantedChildren = Array(children.indices)
+        } else {
+          let childRange = SidebarStripViewport.visibleRange(in: childSpans, visibleMin: visible.minY,
+                                                             visibleMax: visible.maxY, overscan: Self.overscan)
+          var set = Set(childRange)
+          if !pinnedPages.isEmpty {
+            for (ci, child) in children.enumerated() {
+              if case .page(let tab, _) = child.kind {
+                let matchesMain = pinnedPages.contains(tab.id)
+                let matchesSide = !matchesMain && !tab.displayInSideView
+                  && (tab.workspace?.attachedSide(of: tab).map { pinnedPages.contains($0.id) } ?? false)
+                if matchesMain || matchesSide { set.insert(ci) }
+              }
+            }
+          }
+          wantedChildren = set.sorted()
+        }
+        for ci in wantedChildren {
+          let child = children[ci]
+          switch child.kind {
+          case .divider(let divider, let look):
+            wantedDividers.insert(divider.id)
+            if let existing = mountedDividers[divider.id], existing.look == look, existing.view.superview === card {
+              let reflowed = keepReflowed && (gesture?.reflowed.contains { $0.view === existing.view } ?? false)
+              if !reflowed { existing.view.frame = child.frame }
+            } else {
+              mountedDividers[divider.id]?.view.removeFromSuperview()
+              let heading = DividerHeader(app: app, divider: divider)
+              heading.press = headingPress
+              heading.frame = child.frame
+              card.addSubview(heading)
+              mountedDividers[divider.id] = (heading, look)
+            }
+          case .page(let tab, let indent):
+            ensureRow(tab, indent: indent, pinned: false, frame: child.frame, in: card)
+          case .empty:
+            wantedEmptyLabels.insert(folderID)
+            let empty = mountedEmptyLabels[folderID] ?? {
+              let made = Self.label("No pages yet", size: 12, weight: .regular, color: .textSecondary)
+              card.addSubview(made)
+              mountedEmptyLabels[folderID] = made
+              return made
+            }()
+            if empty.superview !== card {
+              empty.removeFromSuperview()
+              card.addSubview(empty)
+            }
+            empty.frame = child.frame
+          }
+        }
+      }
+    }
+
+    for (id, row) in mountedRows where !wantedRows.contains(id) {
+      if hover.current == id { hover.forget() }
+      mountedRows[id] = nil
+      row.prepareForReuse()
+      if rowPool.count < Self.maxRowPoolSize { rowPool.append(row) }
+    }
+    func prune<K: Hashable, V>(_ map: inout [K: V], keeping wanted: Set<K>, view: (V) -> NSView) {
+      for (key, value) in map where !wanted.contains(key) {
+        view(value).removeFromSuperview()
+        map[key] = nil
+      }
+    }
+    prune(&mountedSectionLabels, keeping: wantedSections) { $0 }
+    prune(&mountedFolderHeaders, keeping: wantedFolderHeaders) { $0.view }
+    prune(&mountedDividers, keeping: wantedDividers) { $0.view }
+    prune(&mountedEmptyLabels, keeping: wantedEmptyLabels) { $0 }
+    prune(&mountedCards, keeping: wantedCards) { $0 }
   }
 
   static func label(_ text: String, size: CGFloat, weight: NSFont.Weight, color: NSColor) -> Label {
@@ -947,8 +1216,11 @@ final class StripPagesList: NSView {
   override var fittingSize: NSSize { intrinsicContentSize }
 
   override func layout() {
+    inLayout = true
+    defer { inLayout = false }
     super.layout()
     scroll.frame = bounds
+    updateVisibleItems()
   }
 
   final class Flipped: NSView {
@@ -1183,8 +1455,8 @@ final class StripPagesList: NSView {
   /// (13 pt), a pin for a pinned page, 32 tall, r8: lit while it's shown, the hover tint hovered. A click goes to it.
   final class PageRow: NSView {
     private let app: AppState
-    private let tab: BrowserTab
-    private let pinned: Bool
+    private var tab: BrowserTab
+    private var pinned: Bool
     private let done: () -> Void
     private let fill = StillLayer()
     /// As the list's row and the drawer's (`TabRow`, `StripDrawerRow`): the shown or hovered row raised (the emboss and a
@@ -1303,6 +1575,11 @@ final class StripPagesList: NSView {
       setAccessibilityRole(.button)
       setAccessibilityLabel(tab.titleForTabRow)
       Pointer.button(self) { true }
+      observe()
+    }
+
+    private func observe() {
+      observation?.cancel()
       observation = StateObservation(read: { [weak self] in
         guard let self else { return }
         _ = self.tab.titleForTabRow
@@ -1315,6 +1592,64 @@ final class StripPagesList: NSView {
         _ = self.app.activeFavorite?.id
       }, changed: { [weak self] _ in self?.sync() })
       sync()
+    }
+
+    func setPinned(_ pinned: Bool) {
+      guard self.pinned != pinned else { return }
+      self.pinned = pinned
+      needsLayout = true
+    }
+
+    func configure(tab: BrowserTab, pinned: Bool, indent: Int, hovering: Bool) {
+      self.tab = tab
+      self.pinned = pinned
+      self.subpage = indent > 0
+      self.hovering = hovering
+      self.pressed = false
+      self.pressedSide = false
+      self.carriedLook = .none
+      self.laidFrame = nil
+      self.placeShift = 0
+      self.placeDrop = 0
+      self.placeGrow = 0
+      self.alphaValue = 1
+      self.subDots.alphaValue = 1
+      self.isHidden = false
+      self.favicon.tab = tab
+      ViewAnchors.tag(self, "strip.allPages.row.\(tab.id.uuidString)")
+      observe()
+    }
+
+    override func prepareForReuse() {
+      super.prepareForReuse()
+      observation?.cancel()
+      observation = nil
+      ViewAnchors.untag(self)
+      favicon.tab = nil
+      sideFavicon.tab = nil
+      side = nil
+      isShown = false
+      isActive = false
+      sideLit = false
+      subpage = false
+      hovering = false
+      pressed = false
+      pressedSide = false
+      activating = StripActivatingPress()
+      carriedLook = .none
+      laidFrame = nil
+      placeShift = 0
+      placeDrop = 0
+      placeGrow = 0
+      alphaValue = 1
+      title.stringValue = ""
+      sideTitle.stringValue = ""
+      layer?.removeAllAnimations()
+      subDots.layer?.removeAllAnimations()
+      subDots.alphaValue = 1
+      subDots.isHidden = true
+      subDots.removeFromSuperview()
+      removeFromSuperview()
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
