@@ -201,8 +201,6 @@ public final class PasswordsController {
   @ObservationIgnored private var failedReadAt: Date?
   /// Sites whose logins a store that answers by site is loading (`PasswordStore.loadLogins`).
   @ObservationIgnored var siteLoads: [String: Task<Void, Never>] = [:]
-  /// A submitted login's check against a store that answers by site, by tab (its logins and password come first).
-  @ObservationIgnored var saveChecks: [UUID: Task<Void, Never>] = [:]
   /// Logins the user declined to save in a tab ("Not now"): not offered again until the tab closes.
   @ObservationIgnored private var declined: [UUID: Set<String>] = [:]
   /// Each page's answer to a server's sign-in (HTTP Basic or Digest) until the server takes it (the page loads,
@@ -239,9 +237,9 @@ public final class PasswordsController {
   /// A person clicked a login field while the store needs connecting (`PasswordStore.needsConnecting`): connect it, and
   /// say whether it's connected now. The site's logins load after.
   @ObservationIgnored public var onConnectNeeded: (UUID) async -> Bool = { _ in false }
-  /// The logins' own source asks before it hands over a password (Apple's helper, where Touch ID can answer): a touch in
-  /// the list picks no login or code, so a fill asks once, there.
-  @ObservationIgnored public var sourceAsksToFill: () -> Bool = { false }
+  /// The login's own source asks before it hands over its password (Apple's helper, where Touch ID can answer): a touch
+  /// in the list doesn't pick it, so its fill asks once, there.
+  @ObservationIgnored public var sourceAsksToFill: (SavedCredential) -> Bool = { _ in false }
   /// How long a list shows before a touch may pick a row (a finger already on the sensor mustn't).
   @ObservationIgnored public var touchDelay: TimeInterval = 0.5
   /// Whether a list may open on the tab now: false while one of its page's cards is up (Dew's fill card, a passkey card,
@@ -462,11 +460,10 @@ public final class PasswordsController {
       }
       cancelHide(tabID)
       let previous = suggestions[tabID]
-      // No import row for a store that answers by site: Apple Passwords imports in the Passwords app.
       var suggestion = Suggestion(
         token: token, frameOrigin: frameOrigin, isMainFrame: isMainFrame, pageHost: pageHost, field: field, rect: rect,
         devicePixelRatio: dpr, frameOffset: isMainFrame ? .zero : offsets[tabID]?[token], credentials: credentials,
-        showsImportRow: !importedPasswords && !isCode && !store.answersBySite, selectedIndex: previous?.token == token && previous?.visible == true ? previous!.selectedIndex : 0,
+        showsImportRow: !importedPasswords && !isCode, selectedIndex: previous?.token == token && previous?.visible == true ? previous!.selectedIndex : 0,
         visible: true, seq: seq)
       suggestion.shownAt = previous?.token == token && previous?.visible == true ? previous!.shownAt : now()
       suggestion.byPerson = byPerson
@@ -559,27 +556,11 @@ public final class PasswordsController {
         username = recent.username
       }
       guard !username.isEmpty else { return true }
-      guard store.answersBySite else {
-        var pending = pendingSave(frameHost: frameHost, username: username, password: password)
-        pending?.overPlainHTTP = origin.scheme?.lowercased() == "http"
-        offerSave(tabID: tabID, pending)
-        return true
-      }
-      // Apple Passwords: the site's logins, and the password of any with this username, come from the helper first, so
-      // the ask is the same as Dew Keychain's (nothing when it's saved, Replace when it changed).
-      let overPlainHTTP = origin.scheme?.lowercased() == "http"
-      saveChecks[tabID] = Task { @MainActor [weak self] in
-        guard let self else { return }
-        defer { self.saveChecks[tabID] = nil }
-        _ = await self.store.loadLogins(forHost: frameHost)
-        let key = Self.usernameKey(username)
-        for credential in self.credentials(forPageHost: frameHost) where Self.usernameKey(credential.username) == key {
-          await self.store.loadPassword(host: credential.host, username: credential.username)
-        }
-        var pending = self.pendingSave(frameHost: frameHost, username: username, password: password)
-        pending?.overPlainHTTP = overPlainHTTP
-        self.offerSave(tabID: tabID, pending)
-      }
+      // Against what Dew keeps, Apple Passwords' logins included only where a fill left a copy: asking the helper for a
+      // password would ask the person for Touch ID.
+      var pending = pendingSave(frameHost: frameHost, username: username, password: password)
+      pending?.overPlainHTTP = origin.scheme?.lowercased() == "http"
+      offerSave(tabID: tabID, pending)
     }
     return true
   }
@@ -1175,8 +1156,8 @@ public final class PasswordsController {
     }
     var password: String?
     if includePassword {
-      await store.loadPassword(host: credential.host, username: credential.username)
-      guard let read = try? store.password(host: credential.host, username: credential.username) else { return AgentFill(.unavailable) }
+      // Dew's own copy: a sign-in of Dew Agent's never goes through a source that asks the person (Apple's helper).
+      guard let read = try? store.agentPassword(host: credential.host, username: credential.username) else { return AgentFill(.unavailable) }
       password = read
     }
     let payload = PasswordsPageScript.DispatchPayload.agentFill(origin: target.frameOrigin, pageOrigin: pageOrigin, token: target.token,
@@ -1291,14 +1272,16 @@ public final class PasswordsController {
     try store.upsert(host: host, username: username, password: password, label: label, overPlainHTTP: overPlainHTTP)
   }
 
-  /// The prompt's save for a store that answers by site (Apple Passwords): the prompt goes at once, and the save lands
-  /// when the helper answers. Throws what the helper said.
-  public func confirmSaveBySite(host: String, originalUsername: String, username: String, password: String) async throws {
+  /// The prompt's save for a store that answers by site (Apple Passwords connected): the prompt goes at once, and the
+  /// save lands when the store has it (`SiteSave`). Throws what the store said.
+  @discardableResult
+  public func confirmSaveBySite(host: String, originalUsername: String, username: String, password: String) async throws -> SiteSave {
     for (tabID, pending) in pendingSaves where pending.host == host && pending.username == originalUsername {
       pendingSaves[tabID] = nil
     }
-    try await store.saveBySite(host: host, username: username, password: password)
+    let result = try await store.saveBySite(host: host, username: username, password: password)
     storeDidChange()
+    return result
   }
 
   /// "Not now" / Cancel: forget the prompt and don't offer this login again in the tab.
@@ -1400,17 +1383,17 @@ public final class PasswordsController {
 
 extension PasswordsController: ListTouchPicking {
   /// A login, a one-time code, or a passkey of Dew's: rows a touch fills or signs in with. Not "Use a phone or security
-  /// key", More Passwords, the import row, Apple Passwords' passkeys (macOS asks for those itself), or a login or code
+  /// key", More Passwords, the import row, Apple Passwords' passkeys (macOS asks for those itself), or a login
   /// whose source asks for itself (`sourceAsksToFill`). Only in a list the person opened (`Suggestion.byPerson`).
   public func touchRow(tabID: UUID) -> ListTouchRow? {
     guard isActive, let suggestion = suggestions[tabID], suggestion.visible, suggestion.byPerson,
           suggestion.selectedIndex >= 0 else { return nil }
     let index = suggestion.selectedIndex
     if let passkey = suggestion.passkeys[safe: index] { return passkey.inDew ? .passkey(passkey.credentialID) : nil }
-    guard !sourceAsksToFill() else { return nil }
     let login = index - suggestion.firstCredentialRow
     guard login >= 0, let credential = suggestion.credentials[safe: login] else { return nil }
-    return suggestion.isCode ? .code(credential.id) : .login(credential.id)
+    if suggestion.isCode { return .code(credential.id) }
+    return sourceAsksToFill(credential) ? nil : .login(credential.id)
   }
 
   public func touchArmableAt(tabID: UUID) -> Date? {

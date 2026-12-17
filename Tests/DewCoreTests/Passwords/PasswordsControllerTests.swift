@@ -39,7 +39,7 @@ final class PasswordsControllerTests: XCTestCase {
 
   /// A store that answers by site (Apple Passwords): not connected yet (it pairs once each launch), only the person's
   /// click asks to connect it, and a Cancel loads nothing; the list opens once the site's logins come, on the field still
-  /// focused, with no import row (the Passwords app imports for itself), and a fill asks for the password first.
+  /// focused, and a fill asks for the password first.
   func testAStoreThatAnswersBySiteLoadsAsTheFieldShows() async throws {
     let store = BySiteStore(["github.com": [("octo", "hunter2")]])
     store.needsConnecting = true
@@ -80,7 +80,7 @@ final class PasswordsControllerTests: XCTestCase {
     await controller.siteLoads["github.com"]?.value
     XCTAssertEqual(asks, 2)
     XCTAssertEqual(controller.suggestions[tab]?.credentials.map(\.username), ["octo"], "opened on the field once they came")
-    XCTAssertEqual(controller.suggestions[tab]?.showsImportRow, false, "nothing imported yet, still no import row")
+    XCTAssertEqual(controller.suggestions[tab]?.showsImportRow, true, "Dew Keychain's import, as without it")
     XCTAssertEqual(store.loads, ["github.com", "github.com"])
     focus(controller)
     await controller.siteLoads["github.com"]?.value
@@ -92,13 +92,13 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(store.readied, [octo.id])
     XCTAssertTrue(scripts.last!.contains("hunter2"))
 
-    // A sign-in: the saved password is asked for before the ask, so the same one asks nothing and a new one asks Replace.
+    // A sign-in is checked against the copy the fill left, and no password is asked for (that would ask for Touch ID):
+    // the same one asks nothing, a new one asks Replace.
     send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"hunter2"}"#)
-    await controller.saveChecks[tab]?.value
     XCTAssertNil(controller.pendingSaves[tab], "already saved")
     send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"hunter3"}"#)
-    await controller.saveChecks[tab]?.value
     XCTAssertEqual(controller.pendingSaves[tab]?.isUpdate, true)
+    XCTAssertEqual(store.readied, [octo.id], "nothing readied for the check")
     try await controller.confirmSaveBySite(host: "github.com", originalUsername: "octo", username: "octo", password: "hunter3")
     XCTAssertEqual(store.savedBySite, ["github.com octo hunter3"])
     XCTAssertNil(controller.pendingSaves[tab])
@@ -183,13 +183,13 @@ final class PasswordsControllerTests: XCTestCase {
     }
     // The logins' source asks for itself (Apple's helper with Touch ID): no touch on a login, so a fill asks once; Dew's
     // passkey keeps its touch.
-    controller.sourceAsksToFill = { true }
+    controller.sourceAsksToFill = { _ in true }
     reopen()
     for (index, row) in [(0, ListTouchRow.passkey(Data([1]))), (2, nil), (3, nil)] as [(Int, ListTouchRow?)] {
       controller.highlight(tabID: tab, index: index)
       XCTAssertEqual(controller.touchRow(tabID: tab), row, "row \(index) while the source asks")
     }
-    controller.sourceAsksToFill = { false }
+    controller.sourceAsksToFill = { _ in false }
 
     // Armed on the first login, then the highlight moved to the second: the touch for the first picks nothing.
     controller.highlight(tabID: tab, index: 2)
@@ -1602,16 +1602,20 @@ private final class BySiteStore: PasswordStore, @unchecked Sendable {
   func credentials() throws -> [SavedCredential] {
     loaded.sorted().flatMap { host in (saved[host] ?? []).map { SavedCredential(host: host, username: $0.0) } }
   }
+  /// Dew's own copies: a fill from the source leaves one.
+  private var kept: [String: String] = [:]
   func password(host: String, username: String) throws -> String? {
     let id = SavedCredential(host: host, username: username).id
-    guard ready.remove(id) != nil else { return nil }
-    return saved[host]?.first { $0.0 == username }?.1
+    guard ready.remove(id) != nil else { return kept[id] }
+    kept[id] = saved[host]?.first { $0.0 == username }?.1
+    return kept[id]
   }
   private(set) var savedBySite: [String] = []
   func save(host: String, username: String, password: String, label: String) throws {}
   func delete(host: String, username: String) throws {}
-  func saveBySite(host: String, username: String, password: String) async throws {
+  func saveBySite(host: String, username: String, password: String) async throws -> SiteSave {
     savedBySite.append("\(host) \(username) \(password)")
+    return .saved
   }
   func loadLogins(forHost host: String) async -> Bool {
     loads.append(host)

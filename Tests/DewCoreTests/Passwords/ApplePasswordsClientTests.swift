@@ -117,6 +117,100 @@ final class ApplePasswordsClientTests: XCTestCase {
     XCTAssertFalse(store.canSave, "no ask for a save that would fail")
   }
 
+  /// Apple Passwords as part of Dew Keychain: one list, a fill from the Passwords app leaves a copy, a save goes to both
+  /// and says when the Passwords app didn't keep it, a login deleted there is kept and marked, and Dew Agent uses Dew's
+  /// own copies alone, never through the helper.
+  func testAppleAndDewKeychainAsOneStore() async throws {
+    let helper = FakeAppleHelper(code: "123456", logins: ["github.com": [["USR": "octo", "PWD": "hunter2"], ["USR": "amy", "PWD": "amy-1"]]])
+    let apple = ApplePasswordsStore(transport: helper)
+    let keychain = InMemoryPasswordStore([(SavedCredential(host: "github.com", username: "octo"), "old"),
+                                          (SavedCredential(host: "github.com", username: "mona"), "lisa")])
+    let connected = LockedBox(false)
+    let kept = LockedBox<Set<String>?>(nil)
+    let links = ApplePasswordsLinks()
+    links.onChange = { copied, _ in kept.value = copied }
+    let store = MergedPasswordStore(keychain: keychain, apple: apple, links: links, usesApple: { connected.value })
+    store.sleep = { _ in }
+    let octo = SavedCredential(host: "github.com", username: "octo"), amy = SavedCredential(host: "github.com", username: "amy")
+    let mona = SavedCredential(host: "github.com", username: "mona")
+
+    // Not connected: Dew Keychain alone, and a save is Dew Keychain's.
+    XCTAssertFalse(store.answersBySite)
+    XCTAssertEqual(try store.credentials().map(\.username), ["mona", "octo"])
+    let offline = try await store.saveBySite(host: "example.com", username: "x", password: "y")
+    XCTAssertEqual(offline, .saved)
+    XCTAssertEqual(try keychain.password(host: "example.com", username: "x"), "y")
+
+    connected.value = true
+    try await apple.client.requestCode()
+    await apple.connected(try await apple.client.verify(code: "123456"))
+    XCTAssertTrue(store.answersBySite)
+    _ = await store.loadLogins(forHost: "github.com")
+    XCTAssertEqual(try store.credentials().filter { $0.host == "github.com" }.map(\.username), ["amy", "mona", "octo"],
+                   "one list, a login in both once")
+
+    // Dew Agent: Dew Keychain's logins alone, nothing asked of the helper.
+    let asked = helper.requests
+    XCTAssertFalse(store.agentMayUse(amy), "only in Apple Passwords")
+    XCTAssertTrue(store.agentMayUse(mona))
+    XCTAssertEqual(try store.agentPassword(host: "github.com", username: "octo"), "old", "Dew's copy as it is")
+    XCTAssertNil(try store.agentPassword(host: "github.com", username: "amy"))
+    XCTAssertEqual(helper.requests, asked)
+
+    // A login in both fills from Apple Passwords, and Dew's copy comes up to date; one only Dew has fills from Dew,
+    // asking the helper nothing.
+    XCTAssertTrue(store.sourceAsksToFill(octo), "the helper asks")
+    XCTAssertFalse(store.sourceAsksToFill(mona))
+    await store.loadPassword(host: "github.com", username: "octo")
+    XCTAssertEqual(try store.password(host: "github.com", username: "octo"), "hunter2")
+    XCTAssertEqual(try keychain.password(host: "github.com", username: "octo"), "hunter2", "copied")
+    let beforeMona = helper.requests
+    await store.loadPassword(host: "github.com", username: "mona")
+    XCTAssertEqual(try store.password(host: "github.com", username: "mona"), "lisa")
+    XCTAssertEqual(helper.requests, beforeMona)
+    // Filled from Apple Passwords, a login only it had is Dew's too, and Dew Agent's.
+    await store.loadPassword(host: "github.com", username: "amy")
+    XCTAssertEqual(try store.password(host: "github.com", username: "amy"), "amy-1")
+    _ = try store.credentials()
+    XCTAssertTrue(store.agentMayUse(amy))
+    XCTAssertEqual(kept.value, [octo.id, amy.id], "kept for the next launch")
+
+    // Where the helper won't ask (Touch ID autofill off, or no Touch ID), Dew asks for itself.
+    helper.asksToFill = false
+    apple.freshFor = 0
+    _ = await store.loadLogins(forHost: "github.com")
+    XCTAssertFalse(store.sourceAsksToFill(octo))
+
+    // A save goes to both; a site the Passwords app keeps nothing for says so, and Dew Keychain keeps it all the same.
+    let both = try await store.saveBySite(host: "github.com", username: "lin", password: "lin-1")
+    XCTAssertEqual(both, .saved)
+    XCTAssertEqual(try keychain.password(host: "github.com", username: "lin"), "lin-1")
+    XCTAssertEqual(helper.logins["github.com"]?.count, 3)
+    helper.keepsNothingFor = ["127.0.0.1"]
+    let refused = try await store.saveBySite(host: "127.0.0.1", username: "lin", password: "lin-1")
+    XCTAssertEqual(refused, .savedInDewKeychainOnly)
+    XCTAssertEqual(try keychain.password(host: "127.0.0.1", username: "lin"), "lin-1")
+
+    // Deleted in the Passwords app: Dew's copy stays, marked, and Dew Agent stops using it; back again, unmarked.
+    helper.deleteLogin(host: "github.com", username: "octo")
+    let marked = await store.loadLogins(forHost: "github.com")
+    XCTAssertTrue(marked, "the list shows the mark")
+    XCTAssertTrue(store.isDeletedInPasswords(octo))
+    XCTAssertTrue(try store.credentials().contains(octo), "kept")
+    XCTAssertFalse(store.agentMayUse(octo))
+    XCTAssertNil(try store.agentPassword(host: "github.com", username: "octo"))
+    XCTAssertFalse(store.isDeletedInPasswords(mona), "never Apple's: nothing to mark")
+    helper.addLogin(host: "github.com", username: "octo", password: "hunter4")
+    _ = await store.loadLogins(forHost: "github.com")
+    XCTAssertFalse(store.isDeletedInPasswords(octo))
+    // Its Remove deletes Dew's copy, and the link with it.
+    helper.deleteLogin(host: "github.com", username: "amy")
+    _ = await store.loadLogins(forHost: "github.com")
+    try store.delete(host: "github.com", username: "amy")
+    XCTAssertFalse(links.copied.contains(amy.id))
+    XCTAssertFalse(store.isDeletedInPasswords(amy))
+  }
+
   /// Apple's helper keeps a pairing only while it runs: once another run answers (the helper quit and started again),
   /// or Dew quits it (another password manager chosen), the pairing is gone and Dew asks nothing of the new run.
   func testAPairingEndsWithTheHelpersRun() async throws {
@@ -280,6 +374,10 @@ final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendable {
   var replyTID: String?
   var replyKey: Data?
   var status: Int?
+  /// Its `RequiresUserAuthenticationToFill`: Touch ID ready and Touch ID autofill on.
+  var asksToFill = true
+  /// Sites whose saves it answers OK and keeps nothing for (as Apple's helper does for http://127.0.0.1).
+  var keepsNothingFor: Set<String> = []
   private(set) var sessionKey: Data?
   /// How many codes macOS would have shown.
   private(set) var offers = 0
@@ -298,6 +396,16 @@ final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendable {
     BBE117577A615D6C770988C0BAD946E208E24FA074E5AB3143DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF
     """, radix: 16)!
   private let g = BigUInt(5)
+
+  /// The person deleted the login in the Passwords app.
+  func deleteLogin(host: String, username: String) {
+    lock.withLock { logins[host]?.removeAll { $0["USR"] as? String == username } }
+  }
+
+  /// The person saved a login in the Passwords app.
+  func addLogin(host: String, username: String, password: String) {
+    lock.withLock { logins[host, default: []].append(["USR": username, "sites": [host], "PWD": password]) }
+  }
 
   init(code: String, logins: [String: [[String: Any]]] = [:]) {
     self.code = code
@@ -337,6 +445,7 @@ final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendable {
         // asks "Update Password?" then).
         let fields = request.compactMapValues { $0 as? String }
         saves.append(fields)
+        if keepsNothingFor.contains(fields["NURL"]!) { return try sealedReply(cmd: cmd, reply) }
         let host = fields["NURL"]!, entry: [String: Any] = ["USR": fields["NUSR"]!, "sites": [host], "PWD": fields["NPWD"]!]
         var site = logins[host] ?? []
         if let old = site.firstIndex(where: { $0["USR"] as? String == fields["NUSR"] }) {
@@ -349,6 +458,7 @@ final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendable {
       }
       let site = logins[request["URL"] as! String] ?? []
       if site.isEmpty { reply["STATUS"] = 3 }
+      if cmd == 4 { reply["RequiresUserAuthenticationToFill"] = asksToFill }
       for (i, entry) in site.enumerated() {
         var e = entry
         if cmd == 4 { e["PWD"] = nil }

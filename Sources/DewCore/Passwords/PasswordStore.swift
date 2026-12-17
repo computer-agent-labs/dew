@@ -79,7 +79,23 @@ public protocol PasswordStore: Sendable {
   /// Readies the login's password for the next `password(host:username:)`.
   func loadPassword(host: String, username: String) async
   /// Saves a login from a save prompt, for a store that answers by site: a new one, or a new password for a saved one.
-  func saveBySite(host: String, username: String, password: String) async throws
+  @discardableResult
+  func saveBySite(host: String, username: String, password: String) async throws -> SiteSave
+  /// Dew Agent may sign in with this login: false for one Dew doesn't keep itself (`MergedPasswordStore`).
+  func agentMayUse(_ credential: SavedCredential) -> Bool
+  /// The password Dew Agent signs in with: Dew's own copy, never one another store would ask the person for.
+  func agentPassword(host: String, username: String) throws -> String?
+  /// The login's own source asks the person before it hands its password over (Apple's helper, where Touch ID is on):
+  /// Dew asks nothing of its own for its fill.
+  func sourceAsksToFill(_ credential: SavedCredential) -> Bool
+}
+
+/// How a save from a save prompt went (`PasswordStore.saveBySite`).
+public enum SiteSave: Equatable, Sendable {
+  case saved
+  /// Kept in Dew Keychain, but the Passwords app didn't keep it (it didn't answer, its panel's Not Now, or a site it
+  /// won't keep logins for).
+  case savedInDewKeychainOnly
 }
 
 public extension PasswordStore {
@@ -88,9 +104,14 @@ public extension PasswordStore {
   var needsConnecting: Bool { false }
   func loadLogins(forHost host: String) async -> Bool { false }
   func loadPassword(host: String, username: String) async {}
-  func saveBySite(host: String, username: String, password: String) async throws {
+  @discardableResult
+  func saveBySite(host: String, username: String, password: String) async throws -> SiteSave {
     try upsert(host: host, username: username, password: password)
+    return .saved
   }
+  func agentMayUse(_ credential: SavedCredential) -> Bool { true }
+  func agentPassword(host: String, username: String) throws -> String? { try password(host: host, username: username) }
+  func sourceAsksToFill(_ credential: SavedCredential) -> Bool { false }
 
   /// Stores without one-time codes (the iOS app's own wrappers) keep none.
   func oneTimeCode(host: String, username: String) throws -> OneTimeCodeSeed? { nil }

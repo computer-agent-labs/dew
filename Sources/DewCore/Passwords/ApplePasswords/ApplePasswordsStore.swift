@@ -1,8 +1,8 @@
 import Foundation
 import Security
 
-/// Apple Passwords as Dew's password store, when it's the person's choice: logins come from the Passwords app through
-/// Apple's Passwords helper (`ApplePasswordsClient`), never from a copy of Dew's own.
+/// Apple Passwords, once the person connects it: logins come from the Passwords app through Apple's Passwords helper
+/// (`ApplePasswordsClient`). Dew fills and saves through `MergedPasswordStore`, which keeps it beside Dew Keychain.
 ///
 /// The helper answers by site, not with a full list, and over a pipe, so the controller asks ahead
 /// (`loadLogins(forHost:)` as a login field shows, `loadPassword` before a fill) and the synchronous reads then answer
@@ -44,6 +44,9 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
   public var now: @Sendable () -> Date = Date.init
   /// Called on any thread when `state` changes.
   public var onStateChange: (@Sendable (State) -> Void)?
+  /// Called on any thread with each site's logins as the helper answered them (their usernames, all of them).
+  public var onSiteAnswered: (@Sendable (String, [String]) -> Void)?
+  private var asksToFillValue = false
 
   /// `keeping`: how a pairing outlives Dew's quit (nil: it doesn't, as in a test run).
   public init(transport: any ApplePasswordsTransport = ApplePasswordsProcessTransport(),
@@ -208,7 +211,8 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
 
   /// A new login, or a new password for one: the helper tells which, so no saved password is read first (that read
   /// would ask for Touch ID).
-  public func saveBySite(host: String, username: String, password: String) async throws {
+  @discardableResult
+  public func saveBySite(host: String, username: String, password: String) async throws -> SiteSave {
     guard state != .notConnected else { throw ApplePasswordsClient.Failure.notPaired }
     do {
       try await client.save(host: host, username: username, password: password)
@@ -219,6 +223,7 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
         sites[host] = (usernames, now())
         readied[SavedCredential(host: host, username: username).id] = nil
       }
+      return .saved
     } catch {
       await failed(error)
       throw error
@@ -227,20 +232,44 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
 
   public func loadLogins(forHost host: String) async -> Bool {
     let fresh = lock.withLock { sites[host].map { now().timeIntervalSince($0.at) < freshFor } ?? false }
-    guard !fresh, state != .notConnected else { return false }
+    guard !fresh else { return false }
+    return await askLogins(forHost: host)?.changed ?? false
+  }
+
+  /// `host`'s logins as the helper has them now, however fresh the last answer (the check after a save); nil when it
+  /// doesn't answer.
+  public func checkLogins(forHost host: String) async -> [String]? {
+    await askLogins(forHost: host)?.usernames
+  }
+
+  private func askLogins(forHost host: String) async -> (usernames: [String], changed: Bool)? {
+    guard state != .notConnected else { return nil }
     do {
-      let usernames = try await client.logins(host: host).map(\.username)
+      let answer = try await client.siteLogins(host: host)
+      let usernames = answer.logins.map(\.username)
       set(.connected)
-      return lock.withLock {
+      let changed = lock.withLock {
+        asksToFillValue = answer.asksToFill
         let changed = sites[host]?.usernames != usernames
         sites[host] = (usernames, now())
         return changed
       }
+      onSiteAnswered?(host, usernames)
+      return (usernames, changed)
     } catch {
       await failed(error)
-      return false
+      return nil
     }
   }
+
+  /// Whether `credential` is one of the helper's, as last loaded for its site (`credentials()`).
+  public func has(_ credential: SavedCredential) -> Bool {
+    lock.withLock { sites[credential.host]?.usernames.contains(credential.username) == true }
+  }
+
+  /// The helper asks before it hands over a password, as its last answer said (`ApplePasswordsClient.SiteLogins`): Dew
+  /// asks nothing of its own for a fill from it then. False until it has answered.
+  public var asksToFill: Bool { lock.withLock { asksToFillValue } }
 
   public func loadPassword(host: String, username: String) async {
     guard state != .notConnected else { return }

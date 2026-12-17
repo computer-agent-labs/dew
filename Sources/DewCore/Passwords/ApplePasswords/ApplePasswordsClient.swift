@@ -164,10 +164,21 @@ public actor ApplePasswordsClient {
 
   // MARK: After pairing
 
+  /// A site's logins (no passwords), and whether the helper asks before it hands one over.
+  public struct SiteLogins: Equatable, Sendable {
+    public var logins: [Login]
+    /// The helper's `RequiresUserAuthenticationToFill`: Touch ID can answer and "Use Touch ID for autofilling passwords"
+    /// is on, so it asks before it hands over a password (`password(host:username:)`). False: it hands one over unasked.
+    public var asksToFill: Bool
+  }
+
   /// The logins saved for `host` (no passwords).
-  public func logins(host: String) async throws -> [Login] {
-    try Self.logins(await command(4, query: "CmdGetLoginNames4URL", url: host,
-                                  [("ACT", .int(5)), ("URL", .string(host))]))
+  public func logins(host: String) async throws -> [Login] { try await siteLogins(host: host).logins }
+
+  /// The logins saved for `host` (no passwords), and whether a fill of one asks.
+  public func siteLogins(host: String) async throws -> SiteLogins {
+    let reply = try await command(4, query: "CmdGetLoginNames4URL", url: host, [("ACT", .int(5)), ("URL", .string(host))])
+    return SiteLogins(logins: Self.logins(reply), asksToFill: (reply["RequiresUserAuthenticationToFill"] as? NSNumber)?.boolValue ?? false)
   }
 
   /// `username`'s login for `host`, with its password; nil when there's none.
