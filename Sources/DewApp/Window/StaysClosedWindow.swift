@@ -9,6 +9,10 @@ import AppKit
 /// desktop, never freed, sometimes in front of the real one, and Dew counted it as a window on screen (a Dock click
 /// brought nothing back).
 ///
+/// On macOS 26.6 that close stopped the entry where it was instead: the window went, but AppKit's transition kept
+/// holding it (never freed) and left the Dock hidden, even after Dew quit. So a close during the entry waits for its end
+/// (`closeAfterEntry`), hidden, and the window then closes from its full-screen Space as any full-screen window does.
+///
 /// Subclasses that override `canBecomeKey` or `canBecomeMain` answer false once `isClosed`.
 class StaysClosedWindow: NSWindow {
   override var canBecomeKey: Bool { !isClosed && super.canBecomeKey }
@@ -16,10 +20,63 @@ class StaysClosedWindow: NSWindow {
 
   private(set) var isClosed = false
   private var exitObserver: NSObjectProtocol?
+  /// The longest a close waits for the entry's end: an entry takes well under a second.
+  private static let entryWait: TimeInterval = 3
+  /// When an entry was announced (`willEnterFullScreen`) that hasn't ended yet (`didEnterFullScreen`, or an exit). One macOS
+  /// gives up (⌃⌘F again while the window leaves full screen) reaches only the delegate
+  /// (`windowDidFailToEnterFullScreen`), so this counts only within `entryWait` of it.
+  private var entryStarted: TimeInterval?
+  private var enteringFullScreen: Bool {
+    entryStarted.map { ProcessInfo.processInfo.systemUptime - $0 < Self.entryWait } ?? false
+  }
+  /// Closed while `enteringFullScreen`: the close is still to come.
+  private var closeAfterEntry = false
+
+  override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask, backing backingStoreType: NSWindow.BackingStoreType,
+                defer flag: Bool) {
+    super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
+    let center = NotificationCenter.default
+    center.addObserver(self, selector: #selector(fullScreenEntryStarted), name: NSWindow.willEnterFullScreenNotification, object: self)
+    for name in [NSWindow.didEnterFullScreenNotification, NSWindow.willExitFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+      center.addObserver(self, selector: #selector(fullScreenEntryEnded), name: name, object: self)
+    }
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  @objc private func fullScreenEntryStarted(_ notification: Notification) { entryStarted = ProcessInfo.processInfo.systemUptime }
+
+  @objc private func fullScreenEntryEnded(_ notification: Notification) {
+    entryStarted = nil
+    guard closeAfterEntry else { return }
+    // Once AppKit is done with the entry's end.
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated { self?.closeAfterEntryEnds() }
+    }
+  }
+
+  private func closeAfterEntryEnds() {
+    guard closeAfterEntry else { return }
+    closeAfterEntry = false
+    entryStarted = nil
+    close()
+  }
 
   override func close() {
     // Once: closed again (the account switch closes every window), it would add another observer, never removed.
     guard !isClosed else { return }
+    if enteringFullScreen {
+      guard !closeAfterEntry else { return }
+      // Nothing to see or click meanwhile. An entry macOS gives up announces no end: closed after a while all the same.
+      closeAfterEntry = true
+      alphaValue = 0
+      ignoresMouseEvents = true
+      let left = Self.entryWait - (ProcessInfo.processInfo.systemUptime - (entryStarted ?? 0))
+      DispatchQueue.main.asyncAfter(deadline: .now() + max(left, 0)) { [weak self] in
+        MainActor.assumeIsolated { self?.closeAfterEntryEnds() }
+      }
+      return
+    }
     let inFullScreen = styleMask.contains(.fullScreen)
     // Nothing to see while it leaves: it's closed.
     if inFullScreen { alphaValue = 0 }
