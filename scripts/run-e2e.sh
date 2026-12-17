@@ -581,6 +581,29 @@ run_app() {
       (( ours )) && kill -KILL "$left" 2>/dev/null
     done
   fi
+  # Second copies a test opened through LaunchServices (the intro suite's) aren't this launch's children, and their
+  # profiles aren't in it: a launch that ended before the test's clean-up (a timeout's kill) leaves them up, holding
+  # the screen for the next run. The app lists each copy's profile as it opens it; whatever still names one of those
+  # in --user-data-dir (the copy, its helpers) is ended here.
+  if [[ -s "$out/started-copies.txt" ]]; then
+    local copy_profile copy_pid copy_command p i
+    local -a copy_pids=()
+    while IFS= read -r copy_profile; do
+      [[ -n "$copy_profile" ]] || continue
+      while read -r copy_pid copy_command; do
+        for p in "${copy_profile#/private}" "/private${copy_profile#/private}"; do
+          [[ " $copy_command " == *" --user-data-dir=$p"[/\ ]* ]] && { copy_pids+=("$copy_pid"); break; }
+        done
+      done < <(ps -axww -o pid=,command=)
+    done < "$out/started-copies.txt"
+    copy_pids=(${(u)copy_pids})
+    if (( ${#copy_pids} )); then
+      log "ending ${#copy_pids} process(es) of second copies this launch opened and didn't end"
+      kill -TERM "${copy_pids[@]}" 2>/dev/null
+      for i in {1..30}; do kill -0 "${copy_pids[@]}" 2>/dev/null || break; sleep 0.1; done
+      kill -KILL "${copy_pids[@]}" 2>/dev/null
+    fi
+  fi
   # quit-logout / quit-event: the sender (osascript) writes the reply it got once it has it.
   if [[ -s "$out/quit-event-sent" ]]; then
     for i in {1..150}; do [[ -s "$out/quit-event-reply.json" ]] && break; sleep 0.1; done

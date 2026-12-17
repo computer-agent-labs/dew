@@ -255,6 +255,7 @@ enum IntroLaunch {
                       "--dew-api=http://127.0.0.1:9/mock-api",
                       "--intro", "--intro-watch=\(watch.path)", "--intro-watch-press=9", "--intro-watch-no-pictures",
                       "--system-notifications", "--chromium-dns"]
+    ctx.runner.startedCopy(profile: root.appendingPathComponent("profile"))
     try open.run()
     var openStatus: Int32?
     var startedAt: Double?, doneAt: Double?, restAt: Double?
@@ -791,6 +792,7 @@ enum IntroLaunch {
     if let keychainService, let at = steps.first(where: { $0.kind == .keychain })?.at {
       open.arguments?.append("--intro-watch-keychain=\(keychainService)@\(at)")
     }
+    ctx.runner.startedCopy(profile: root.appendingPathComponent("profile"))
     try open.run()
     open.waitUntilExit()
     let started = await ctx.poll(timeout: 40, interval: 0.1) { FileManager.default.fileExists(atPath: watch.appendingPathComponent("started.json").path) }

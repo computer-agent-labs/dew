@@ -375,6 +375,15 @@ final class E2ERunner {
                                    + environment.ghostKeyDetails, tags: ["ghost-key"]))
   }
 
+  /// Second copies of the app a test opens through LaunchServices (`open -n`), each by its own profile folder: a run
+  /// that ends before a test's clean-up (a timeout's kill) would leave them up, so scripts/run-e2e.sh ends any process
+  /// still naming one of these in --user-data-dir once the launch is over (started-copies.txt).
+  func startedCopy(profile: URL) {
+    let file = outputDirectory.appendingPathComponent("started-copies.txt")
+    let lines = ((try? String(contentsOf: file, encoding: .utf8)) ?? "") + profile.standardizedFileURL.path + "\n"
+    try? lines.write(to: file, atomically: true, encoding: .utf8)
+  }
+
   /// Intentional renderer crashes: reports named "Dew Helper (Renderer)…" whose crash time falls in a window are
   /// ignored by both scans (scripts/run-e2e.sh reads acknowledged-crash-windows.txt). Nothing is ever deleted.
   private(set) var rendererCrashWindows: [(Date, Date)] = []
