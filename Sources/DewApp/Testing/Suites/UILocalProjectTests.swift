@@ -221,9 +221,9 @@ extension UISuites {
       ctx.expect(abs(card.frame.height - closed) < 1, "the card is back to its height", "\(closed) → \(card.frame.height)")
     }
 
-    // In a narrower and narrower window the project button goes to its icon, then into the title's "…" overflow,
-    // and the title keeps its least: the page's title is never unreadable while the project button still shows. Its
-    // card still opens from the "…" it folded into.
+    // In a narrower and narrower window (three pinned extensions in the row) the project button goes to its icon, then
+    // into the title's "…" overflow, and the title keeps its least: the page's title is never unreadable while the
+    // project button still shows. Its card still opens from the "…" it folded into.
     s.test("local projects: in a narrow window the project button goes to its icon and then into the title's … before the title is squeezed",
            timeout: 120, requires: [.shellDriver, .realEngine, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -247,6 +247,16 @@ extension UISuites {
       _ = try await ctx.visibleControl("topbar.localProject", in: w, "project button")
       // A side page beside it (the main card narrower still as the window narrows).
       let workspace = try ctx.unwrap(tab.workspace, "workspace")
+      // Three pinned extensions in its row: inline, they keep the title no less room (the project button folds first).
+      let model = try ctx.unwrap(app.extensions?.model, "extensions")
+      let made = [try await ctx.probeExtension(),
+                  try await UISuites.madeExtension(ctx, name: "Reading List", symbol: "bookmark.fill", color: .systemOrange),
+                  try await UISuites.madeExtension(ctx, name: "Night Owl", symbol: "moon.fill", color: .systemPurple)]
+      for info in made {
+        try await ctx.waitUntil("Dew lists \(info.name)", timeout: 10) { model.installed.contains { $0.id == info.id } }
+        model.setPinned(info.id, in: workspace.id, pinned: true)
+      }
+      ctx.onCleanup { for info in made { model.setPinned(info.id, in: workspace.id, pinned: false) } }
       // Its page is served from this checkout (a git work tree too): the side page's pill has a project button of its own.
       let sidePage = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/a.html"), switchToTab: true,
                                                           displayInSideView: true), "side page")
@@ -317,9 +327,13 @@ extension UISuites {
       }
     }
 
-    // The panel's home opening in a window where the main page's row then has no room for its project button and Copy
-    // link (four pinned extensions, the sidebar docked): both fold into the row's "…" on the move. Closing it, the
-    // project button comes back out of the "…", not left clear (and still taking clicks) where it was.
+    // The panel's home opening beside a page whose row then has less room (four pinned extensions, each inline while the
+    // row has room for it; the sidebar docked): the row folds in design rule M14's order, the project button to its
+    // icon first, then the pinned extensions into the puzzle, and the project button into the row's "…" only once none
+    // of them is inline.
+    // Opened at the panel's kept 300 pt and then wider, until the project button folds; at that width, opening it again
+    // folds the project button into the "…" on the move, and closing it brings the button back out, not left clear (and
+    // still taking clicks) where it was.
     s.test("local projects: the panel's home opening folds the project button into the …, and closing it brings the button back",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -329,17 +343,26 @@ extension UISuites {
       let prefs = app.preferences
       let (wasOn, wasLayout, frame) = (prefs.localProjects, prefs.buttonLayout, w.frame)
       let (sidebarShown, sidebarFloating) = (app.layout.showLeftPanel, app.layout.leftPanelFloatingEnabled)
+      // The side panel's and the sidebar's widths as the person keeps them (`savedWidth`, `savedLeftPanelWidth`, kept while
+      // they're closed too): the test sets both, which the next test's would open at.
+      let (wasShowing, wasWidth, wasSidebarWidth) = (panel.isShowingOrOpening, panel.savedWidth, app.layout.savedLeftPanelWidth)
       ctx.onCleanup {
         app.setBoolPreference(.localProjects, wasOn)
         prefs.buttonLayout = wasLayout
-        if panel.isShowingOrOpening { panel.showing = false }
+        panel.width = wasWidth
+        if panel.isShowingOrOpening != wasShowing { panel.showing = wasShowing }
+        app.layout.leftPanelWidth = wasSidebarWidth
         app.setLeftPanel(showing: sidebarShown, floating: sidebarFloating)
         w.setFrame(frame, display: true)
       }
       app.setBoolPreference(.localProjects, true)
       prefs.buttonLayout = .standard
       app.setLeftPanel(showing: true, floating: false)
+      app.layout.leftPanelWidth = LayoutState.defaultLeftPanelWidth
+      // The panel's kept width: set while it's closed, it opens on its home at that width, and closes again.
+      panel.width = 300
       if panel.isShowingOrOpening { panel.showing = false }
+      try await ctx.waitUntil("the panel closed at its kept 300 pt", timeout: 5) { !panel.isShowingOrOpening && panel.savedWidth == 300 }
       let made = [try await ctx.probeExtension(),
                   try await UISuites.madeExtension(ctx, name: "Reading List", symbol: "bookmark.fill", color: .systemOrange),
                   try await UISuites.madeExtension(ctx, name: "Night Owl", symbol: "moon.fill", color: .systemPurple),
@@ -355,6 +378,10 @@ extension UISuites {
       _ = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["main"], "main page"))
       for info in made { model.setPinned(info.id, in: ws.id, pinned: true) }
       ctx.onCleanup { for info in made { model.setPinned(info.id, in: ws.id, pinned: false) } }
+      let pinned = model.pinnedExtensions(in: ws.id).map(\.id)
+      try ctx.require(pinned.count == made.count, "four pinned", "\(pinned)")
+      // The pinned extensions' icons in the row; the rest are in the puzzle's list.
+      @MainActor func inline() -> [String] { pinned.filter { E2EViewFrames.frame("extension.pinned.\(ids.ws).\($0)", in: w) != nil } }
       // The button itself (its anchor is a probe view inside it): shown, and not left clear.
       @MainActor func chip() -> NSView? {
         var view = UIAnchors.tagged("topbar.localProject", in: w)?.view
@@ -366,20 +393,75 @@ extension UISuites {
         return !chip.isHiddenOrHasHiddenAncestor && (chip.layer?.opacity ?? 1) > 0.99
       }
       @MainActor func chipState() -> String {
-        chip().map { "hidden \($0.isHiddenOrHasHiddenAncestor), opacity \($0.layer?.opacity ?? -1)" } ?? "not shown"
+        chip().map { "hidden \($0.isHiddenOrHasHiddenAncestor), opacity \($0.layer?.opacity ?? -1), \(Int($0.frame.width)) pt" } ?? "not shown"
       }
+      // At its icon: its label is its icon's alone, whatever room the row had to start with.
+      @MainActor func chipAtIcon() -> Bool { (chip() as? LocalProjectChip)?.label.map { $0 == $0.iconOnly } ?? false }
       try await ctx.waitUntil("the project button shows", timeout: 15) { chipShows() }
       await ctx.sleep(0.6)
+      ctx.log("home closed: \(inline().count) pinned inline, project button \(chipState())")
+      // What the row shows: the pinned extensions inline and the project button's width (nil: in the "…"). The row folds
+      // in design rule M14's order: while a pinned extension is inline, the project button shows, and once one has folded,
+      // it's at its icon.
+      @MainActor func row(_ when: String) -> (pins: Int, chip: CGFloat?) {
+        let pins = inline()
+        let state = "\(when): \(pins.count) pinned inline, project button \(chipState())"
+        ctx.log(state)
+        if !pins.isEmpty {
+          ctx.expect(chipShows(), "\(when): the project button stays out of the … while a pinned extension is inline", state)
+        }
+        if pins.count < pinned.count, chipShows() {
+          ctx.expect(chipAtIcon(),
+                     "\(when): the project button went to its icon before a pinned extension folded", state)
+        }
+        return (pins.count, chipShows() ? chip()?.frame.width : nil)
+      }
       app.toggleSidePage()
       try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
       await ctx.sleep(1.0)
-      ctx.log("home open: project button \(chipState())")
-      ctx.expect(!chipShows(), "the panel's home opening folds the project button into the …", chipState())
+      var last = row("home open at \(Int(panel.width)) pt")
+      // Wider until the project button folds: a narrower row never shows more than a wider one.
+      var foldedAt: CGFloat? = last.chip == nil ? panel.width : nil
+      for width in stride(from: panel.width + 20, through: panel.maxWidth, by: 20) where foldedAt == nil {
+        panel.width = width
+        await ctx.sleep(0.6)
+        let now = row("home at \(Int(panel.width)) pt")
+        ctx.expect(now.pins <= last.pins && (now.chip ?? 0) <= (last.chip ?? 0) + 0.5,
+                   "home at \(Int(panel.width)) pt: the narrower row shows no more than the wider one",
+                   "\(last.pins) pinned inline and \(last.chip.map { "\(Int($0)) pt" } ?? "folded"), then \(now.pins) and \(now.chip.map { "\(Int($0)) pt" } ?? "folded")")
+        last = now
+        if now.chip == nil { foldedAt = panel.width }
+      }
+      // Still shown at the panel's widest: the sidebar at its widest too.
+      if foldedAt == nil {
+        app.layout.leftPanelWidth = LayoutState.maxLeftPanelWidth
+        await ctx.sleep(0.6)
+        let now = row("home at \(Int(panel.width)) pt, the sidebar at its widest")
+        ctx.expect(now.pins <= last.pins && (now.chip ?? 0) <= (last.chip ?? 0) + 0.5,
+                   "the sidebar at its widest: the narrower row shows no more than the wider one")
+        last = now
+        if now.chip == nil { foldedAt = panel.width }
+      }
+      try ctx.require(foldedAt != nil, "the project button folds into the … by the panel's widest home",
+                      "\(last.pins) pinned inline, project button \(chipState())")
+      let width = try ctx.unwrap(foldedAt, "the width it folded at")
       app.toggleSidePage()
       try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
       await ctx.sleep(1.0)
-      ctx.log("home closed: project button \(chipState())")
       ctx.expect(chipShows(), "the panel's home closing brings the project button back out of the …", chipState())
+      // Opening it again, at that width (its kept one now): the project button folds into the "…" on the move.
+      app.toggleSidePage()
+      try await ctx.waitUntil("the panel's home opens again", timeout: 5) { panel.showing }
+      await ctx.sleep(1.0)
+      let opened = row("home opened again at \(Int(panel.width)) pt (folded at \(Int(width)))")
+      ctx.expect(opened.chip == nil && opened.pins == 0,
+                 "the panel's home opening folds the project button into the …, the pinned extensions already in the puzzle",
+                 "\(opened.pins) pinned inline, project button \(chipState())")
+      app.toggleSidePage()
+      try await ctx.waitUntil("the panel's home closes again", timeout: 5) { !panel.isShowingOrOpening }
+      await ctx.sleep(1.0)
+      ctx.log("home closed: project button \(chipState())")
+      ctx.expect(chipShows(), "closing it again brings the project button back out of the …", chipState())
     }
   }
 
