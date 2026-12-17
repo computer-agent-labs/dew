@@ -277,43 +277,131 @@ extension DewCommands {
 
   /// All of one `--bodies`' bodies together stop here: past it the rest go without.
   static let bodiesLimit = 50_000_000
+  /// Bounded CDP fan-out for `--bodies`: hides per-request IPC latency without saturating DevTools.
+  static let bodiesConcurrency = 20
 
   /// `--bodies`: what Chromium still has of each request's bodies (`Network.getResponseBody`, `getRequestPostData`), with
   /// secrets out, then each cut at `limit` bytes (redacted first: JSON cut short doesn't parse), up to
   /// `bodiesLimit` in all. `full`: that was reached.
   func networkBodies(_ entries: [DewNetworkEntry], logs: PageLogs, limit: Int) async throws -> (found: [String: DewNetworkBody], full: Bool) {
     guard let browser = logs.browser else { return ([:], false) }
-    var out: [String: DewNetworkBody] = [:]
-    var total = 0
-    // A redirect's hop ("id#n") and requests from before the watch have nothing left to ask for.
-    for entry in entries.suffix(300) where !entry.id.contains("#") && !entry.beforeWatching && entry.duration != nil {
-      try Task.checkCancellation()
-      guard total < Self.bodiesLimit else { return (out, true) }
-      var body = DewNetworkBody()
-      if entry.error == nil, let json = try? await browser.devToolsMethod("Network.getResponseBody", params: ["requestId": entry.id]),
-         let object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any], let text = object["body"] as? String {
-        let base64 = object["base64Encoded"] as? Bool ?? false
-        let shown = base64 ? text : DewRedaction.body(text, mimeType: entry.mimeType)
-        let cut = Self.cut(shown, limit: base64 ? limit * 4 / 3 : limit)
-        body.response = cut.text
-        body.responseIsBase64 = base64
-        body.truncated = cut.truncated
-      }
-      if entry.method != "GET", entry.method != "HEAD",
-         let json = try? await browser.devToolsMethod("Network.getRequestPostData", params: ["requestId": entry.id]),
-         let object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any], let text = object["postData"] as? String {
-        let type = entry.requestHeaders.first { $0.key.lowercased() == "content-type" }?.value
-        let cut = Self.cut(DewRedaction.body(text, mimeType: type), limit: limit)
-        body.request = cut.text
-        body.truncated = body.truncated || cut.truncated
-      }
-      total += (body.request?.utf8.count ?? 0) + (body.response?.utf8.count ?? 0)
-      if body.request != nil || body.response != nil { out[entry.id] = body }
+    return try await Self.networkBodies(entries, limit: limit) { method, params in
+      try await browser.devToolsMethod(method, params: params)
     }
-    return (out, false)
   }
 
-  static func cut(_ text: String, limit: Int) -> (text: String, truncated: Bool) {
+  static func networkBodies(
+    _ entries: [DewNetworkEntry],
+    limit: Int,
+    bodiesLimit: Int = DewCommands.bodiesLimit,
+    maxInFlight: Int = DewCommands.bodiesConcurrency,
+    devTools: @escaping @MainActor @Sendable (String, [String: any Sendable]) async throws -> String
+  ) async throws -> (found: [String: DewNetworkBody], full: Bool) {
+    // A redirect's hop ("id#n") and requests from before the watch have nothing left to ask for.
+    let candidates = entries.suffix(300).filter { !$0.id.contains("#") && !$0.beforeWatching && $0.duration != nil }
+    guard !candidates.isEmpty else { return ([:], false) }
+    try Task.checkCancellation()
+    guard bodiesLimit > 0 else { return ([:], true) }
+    let width = max(1, min(maxInFlight, candidates.count))
+
+    return try await withThrowingTaskGroup(of: (Int, DewNetworkBody).self) { group in
+      var nextEnqueue = 0
+      for _ in 0..<width {
+        let idx = nextEnqueue
+        let entry = candidates[idx]
+        nextEnqueue += 1
+        group.addTask {
+          (idx, await Self.fetchNetworkBody(entry, limit: limit, devTools: devTools))
+        }
+      }
+
+      var out: [String: DewNetworkBody] = [:]
+      var completed: [Int: DewNetworkBody] = [:]
+      var nextCommit = 0
+      var total = 0
+
+      while let (idx, body) = try await group.next() {
+        try Task.checkCancellation()
+        completed[idx] = body
+        while let ready = completed.removeValue(forKey: nextCommit) {
+          total += (ready.request?.utf8.count ?? 0) + (ready.response?.utf8.count ?? 0)
+          if ready.request != nil || ready.response != nil { out[candidates[nextCommit].id] = ready }
+          nextCommit += 1
+          if total >= bodiesLimit && nextCommit < candidates.count {
+            group.cancelAll()
+            return (out, true)
+          }
+        }
+        if total < bodiesLimit, nextEnqueue < candidates.count {
+          let idx = nextEnqueue
+          let entry = candidates[idx]
+          nextEnqueue += 1
+          group.addTask {
+            (idx, await Self.fetchNetworkBody(entry, limit: limit, devTools: devTools))
+          }
+        }
+      }
+      return (out, false)
+    }
+  }
+
+  nonisolated private static func fetchNetworkBody(
+    _ entry: DewNetworkEntry,
+    limit: Int,
+    devTools: @escaping @MainActor @Sendable (String, [String: any Sendable]) async throws -> String
+  ) async -> DewNetworkBody {
+    guard !Task.isCancelled else { return DewNetworkBody() }
+    let wantResponse = entry.error == nil
+    let wantRequest = entry.method != "GET" && entry.method != "HEAD"
+    guard wantResponse || wantRequest else { return DewNetworkBody() }
+    async let responseJSON: String? = wantResponse
+      ? (try? await devTools("Network.getResponseBody", ["requestId": entry.id]))
+      : nil
+    async let requestJSON: String? = wantRequest
+      ? (try? await devTools("Network.getRequestPostData", ["requestId": entry.id]))
+      : nil
+    let (resp, req) = await (responseJSON, requestJSON)
+    guard !Task.isCancelled, resp != nil || req != nil else { return DewNetworkBody() }
+    let requestContentType = entry.requestHeaders.first { $0.key.lowercased() == "content-type" }?.value
+    return decodeNetworkBody(
+      responseJSON: resp,
+      requestJSON: req,
+      mimeType: entry.mimeType,
+      requestContentType: requestContentType,
+      limit: limit
+    )
+  }
+
+  /// Parses CDP JSON replies, redacts secrets, and cuts to `limit` bytes off the main actor.
+  nonisolated static func decodeNetworkBody(
+    responseJSON: String?,
+    requestJSON: String?,
+    mimeType: String?,
+    requestContentType: String?,
+    limit: Int
+  ) -> DewNetworkBody {
+    var body = DewNetworkBody()
+    if let json = responseJSON,
+       let object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+       let text = object["body"] as? String {
+      let base64 = object["base64Encoded"] as? Bool ?? false
+      let shown = base64 ? text : DewRedaction.body(text, mimeType: mimeType)
+      let cut = Self.cut(shown, limit: base64 ? limit * 4 / 3 : limit)
+      body.response = cut.text
+      body.responseIsBase64 = base64
+      body.truncated = cut.truncated
+    }
+    if let json = requestJSON,
+       let object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+       let text = object["postData"] as? String {
+      let cut = Self.cut(DewRedaction.body(text, mimeType: requestContentType), limit: limit)
+      body.request = cut.text
+      body.truncated = body.truncated || cut.truncated
+    }
+    return body
+  }
+
+  nonisolated static func cut(_ text: String, limit: Int) -> (text: String, truncated: Bool) {
     guard text.utf8.count > limit else { return (text, false) }
     return (String(decoding: text.utf8.prefix(limit), as: UTF8.self), true)
   }

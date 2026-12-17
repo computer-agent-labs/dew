@@ -4,6 +4,13 @@
 import AppKit
 import DewCore
 
+@MainActor private final class FakeBodiesCDP {
+  var waiters: [(method: String, reqID: String, resume: CheckedContinuation<String, Error>)] = []
+  var activeByEntry: [String: Int] = [:]
+  var peakEntries = 0
+  var done = false
+}
+
 /// The `dew` command line tool, run as a user or an agent runs it: the binary inside the app, over
 /// the profile's socket, with the app in the background. Opens, reads and clicks in a fixture page, takes a window
 /// screenshot, changes a setting and a shortcut (both restored), then marks the page done; runs steps as a batch, and
@@ -101,10 +108,29 @@ extension UISuites {
       ctx.expectEqual(await dew("run", "toggleLeftPanel").status, 0, "the sidebar back as it was")
 
       // text= finds the thing, not what holds it, and a <progress> on the page doesn't throw.
-      _ = await dew("js", "document.body.insertAdjacentHTML('afterbegin', '<progress value=3 max=10 style=\"display:block\"></progress><div id=wrap style=\"height:300px\"><span id=lone>Only here</span></div>'); window.__hit = null; document.addEventListener('click', e => window.__hit = e.target.id, true); 1", "--tab", id)
+      _ = await dew("js", """
+        document.body.insertAdjacentHTML('afterbegin',
+          '<progress value=3 max=10 style="display:block"></progress>'
+          + '<div id=wrap style="height:300px"><span id=lone>Only here</span></div>'
+          + '<div id=sh style="display:inline-block"><span id=slotted slot="a">Shadow launch</span></div>'
+          + '<div style="display:contents"><span id=dc style="display:inline-block">Through contents</span></div>'
+          + '<div style="visibility:hidden"><span id=vis style="visibility:visible;display:inline-block">Peek through</span></div>'
+          + '<div id=brsplit style="display:inline-block">Line<br>break</div>'
+          + '<div id=hsplit style="display:inline-block">Split <span style="display:none">NO</span>word</div>');
+        document.getElementById('sh').attachShadow({ mode: 'open' }).innerHTML = '<div style="padding:2px"><slot name="a"></slot></div>';
+        window.__hit = null;
+        document.addEventListener('click', e => window.__hit = e.target.id, true);
+        1
+        """, "--tab", id)
       let textClick = await dew("click", "text=nly her", "--tab", id)
       ctx.expectEqual(textClick.status, 0, "dew click text=")
       ctx.expectEqual(await dew("js", "window.__hit", "--tab", id).json as? String, "lone", "it clicked the text, not its wrapper")
+      for (query, expected) in [("text=Shadow launch", "slotted"), ("text=Through contents", "dc"),
+                                ("text=Peek through", "vis"), ("text=Line break", "brsplit"), ("text=Split word", "hsplit")] {
+        let r = await dew("click", query, "--tab", id)
+        ctx.expectEqual(r.status, 0, "dew click \(query): \(r.stderr)")
+        ctx.expectEqual(await dew("js", "window.__hit", "--tab", id).json as? String, expected, "dew click \(query) hit \(expected)")
+      }
       _ = await dew("js", "location.href = '/nav/a.html'; 1", "--tab", id)
       _ = await dew("wait", "--tab", id, "--timeout", "10")
 
@@ -1164,6 +1190,54 @@ extension UISuites {
       let body = ((notFound?["response"] as? [String: Any])?["content"] as? [String: Any])?["text"] as? String
       ctx.expect(body?.contains("HTTP 404") == true, "--bodies: a response's body", body ?? "none")
       ctx.expect(!harText.contains("hunter2") && !harText.contains("secret-value") && !harText.contains("key-value"), "no secret anywhere in it")
+
+      // Pipelined networkBodies: concurrent in-flight CDP calls preserve exact order and bodiesLimit cut-off.
+      let fakeCDP = FakeBodiesCDP()
+      let mockEntries = (1...6).map { i in
+        DewNetworkEntry(id: "r\(i)", method: i == 2 ? "POST" : "GET", url: "https://example.test/\(i)",
+                        type: "Fetch", started: Date(), duration: 10)
+      }
+      let pipeTask = Task { @MainActor in
+        defer { fakeCDP.done = true }
+        return try await DewCommands.networkBodies(mockEntries, limit: 100, bodiesLimit: 35, maxInFlight: 3) { method, params in
+          let reqID = params["requestId"] as? String ?? ""
+          fakeCDP.activeByEntry[reqID, default: 0] += 1
+          fakeCDP.peakEntries = max(fakeCDP.peakEntries, fakeCDP.activeByEntry.count)
+          defer {
+            let remaining = (fakeCDP.activeByEntry[reqID] ?? 1) - 1
+            if remaining <= 0 { fakeCDP.activeByEntry.removeValue(forKey: reqID) }
+            else { fakeCDP.activeByEntry[reqID] = remaining }
+          }
+          return try await withCheckedThrowingContinuation { cont in
+            fakeCDP.waiters.append((method, reqID, cont))
+          }
+        }
+      }
+      defer {
+        pipeTask.cancel()
+        for item in fakeCDP.waiters { item.resume.resume(throwing: CancellationError()) }
+        fakeCDP.waiters.removeAll()
+      }
+      // Wait for initial wave (3 entries: r1 GET, r2 POST [2 calls], r3 GET = 4 CDP calls).
+      try await ctx.waitUntil("initial pipelined CDP wave starts", timeout: 5) { fakeCDP.waiters.count >= 4 }
+      // Resolve in reverse order (r3, then r2, then r1) so results arrive out of order.
+      let reply: (String, String) -> String = { method, reqID in
+        if method == "Network.getResponseBody" {
+          return #"{"body":"\#(String(repeating: "a", count: 10))-\#(reqID)","base64Encoded":false}"#
+        }
+        return #"{"postData":"token=secret&k=\#(reqID)"}"#
+      }
+      while !fakeCDP.done {
+        try await ctx.waitUntil("next CDP call or finish", timeout: 5) { !fakeCDP.waiters.isEmpty || fakeCDP.done }
+        let batch = fakeCDP.waiters.reversed()
+        fakeCDP.waiters.removeAll()
+        for item in batch { item.resume.resume(returning: reply(item.method, item.reqID)) }
+      }
+      let piped = try await pipeTask.value
+      ctx.expect(fakeCDP.peakEntries > 1 && fakeCDP.peakEntries <= 3, "networkBodies pipelines within maxInFlight", "peak=\(fakeCDP.peakEntries)")
+      ctx.expectEqual(piped.full, true, "networkBodies stops at bodiesLimit")
+      ctx.expectEqual(Set(piped.found.keys), Set(["r1", "r2"]), "networkBodies commits in exact entry order before bodiesLimit")
+      ctx.expectEqual(piped.found["r2"]?.request, "token=[redacted]&k=r2", "networkBodies redacts POST bodies off main actor")
 
       // Since the last look, and since the page loaded: the reload is marked, and the new messages are after it.
       let sinceLoad = try file(await dew("console", "--tab", id, "--since", "load"))

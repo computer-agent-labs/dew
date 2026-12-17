@@ -299,9 +299,70 @@ final class WebKitBrowserEngine: BrowserEngine {
     return true
   }
 
+  /// Bounded wave size for pipelined `WKHTTPCookieStore.setCookie` XPC calls.
+  static let cookieWriteWaveSize = 64
+
+  private struct CookieKey: Hashable {
+    let domain: String
+    let path: String
+    let name: String
+  }
+
+  /// Keeps the last cookie for each `(domain, path, name)` identity so pipelined writes never race on the same key
+  /// while preserving the exact final cookie jar state (including host-only vs domain cookies).
+  static func deduplicatedCookiesKeepingLast(_ cookies: [HTTPCookie]) -> [HTTPCookie] {
+    guard cookies.count > 1 else { return cookies }
+    var lastIndex: [CookieKey: Int] = Dictionary(minimumCapacity: cookies.count)
+    for (idx, cookie) in cookies.enumerated() {
+      let key = CookieKey(domain: cookie.domain.lowercased(), path: cookie.path, name: cookie.name)
+      lastIndex[key] = idx
+    }
+    guard lastIndex.count < cookies.count else { return cookies }
+    return cookies.enumerated().compactMap { idx, cookie in
+      let key = CookieKey(domain: cookie.domain.lowercased(), path: cookie.path, name: cookie.name)
+      return lastIndex[key] == idx ? cookie : nil
+    }
+  }
+
+  @MainActor
+  private final class CookieWriteBarrier {
+    var remaining: Int
+    init(_ count: Int) { remaining = count }
+  }
+
+  /// Pipelines distinct cookie writes in bounded concurrent waves on `@MainActor`, waiting for each wave to finish
+  /// before starting the next.
+  static func writeCookies(
+    _ cookies: [HTTPCookie],
+    waveSize: Int = cookieWriteWaveSize,
+    using write: @MainActor (HTTPCookie, @escaping @MainActor @Sendable () -> Void) -> Void
+  ) async {
+    let unique = deduplicatedCookiesKeepingLast(cookies)
+    guard !unique.isEmpty else { return }
+    let step = max(1, waveSize)
+    var start = 0
+    while start < unique.count {
+      let end = min(start + step, unique.count)
+      let wave = unique[start..<end]
+      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        let barrier = CookieWriteBarrier(wave.count)
+        for cookie in wave {
+          write(cookie) {
+            barrier.remaining -= 1
+            if barrier.remaining == 0 { continuation.resume() }
+          }
+        }
+      }
+      start = end
+    }
+  }
+
   func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int {
+    guard !cookies.isEmpty else { return 0 }
     let store = store(for: profile).httpCookieStore
-    for cookie in cookies { await store.setCookie(cookie) }
+    await Self.writeCookies(cookies) { cookie, done in
+      store.setCookie(cookie, completionHandler: done)
+    }
     return cookies.count
   }
 

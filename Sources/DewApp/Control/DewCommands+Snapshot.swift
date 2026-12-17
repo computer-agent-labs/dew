@@ -93,9 +93,19 @@ extension DewCommands {
     // Text drawn masked, as dots (-webkit-text-security, inherited: a PIN field, an account number shown as ••••): what
     // it says never leaves the page, as a value, a name or text.
     const maskedStyle = s => { const v = s.webkitTextSecurity || s.getPropertyValue('-webkit-text-security') || ''; return v !== '' && v !== 'none'; };
-    const masks = new Map(), drawnBoxes = new Map();
+    const masks = new Map(), subMasks = new Map(), drawnBoxes = new Map();
     const maskedStyleOf = el => el.ownerDocument.defaultView.getComputedStyle(el);
     const masked = el => { let m = masks.get(el); if (m === undefined) { m = maskedStyle(maskedStyleOf(el)); masks.set(el, m); } return m; };
+    const hasMaskedDescendant = el => {
+      let r = subMasks.get(el);
+      if (r !== undefined) return r;
+      r = false;
+      for (let c = el.firstElementChild; c; c = c.nextElementSibling) {
+        if ((c.tagName !== 'TEXTAREA' && masked(c)) || hasMaskedDescendant(c)) { r = true; break; }
+      }
+      subMasks.set(el, r);
+      return r;
+    };
     const drawn = el => {
       let d = drawnBoxes.get(el);
       if (d === undefined) { d = !el.checkVisibility || el.checkVisibility({ visibilityProperty: true }) || maskedStyleOf(el).display === 'contents'; drawnBoxes.set(el, d); }
@@ -104,12 +114,14 @@ extension DewCommands {
     // innerText, with masked text as ••••. Its text runs are looked at only as far as `limit` characters of what it shows
     // need (a name shows 80; a run innerText leaves out doesn't count), and whether a run is drawn only once one is
     // masked: most names have none.
-    const textOf = (el, limit = 400) => {
-      const text = el.innerText !== undefined ? el.innerText : el.textContent;
+    const textOf = (el, limit = 400, cached) => {
+      const text = cached !== undefined ? cached : (el.innerText !== undefined ? el.innerText : el.textContent);
       if (!text || !/\S/.test(text)) return text || '';
       if (masked(el)) return '••••';
+      if (el.childElementCount === 0) return text;
+      if (limit === Infinity && !hasMaskedDescendant(el)) return text;
       // innerText collapses white space: so does the comparison.
-      const shown = text.replace(/\s+/g, ' '), head = limit === Infinity ? '' : shown.slice(0, limit * 4);
+      const head = limit === Infinity ? '' : text.replace(/\s+/g, ' ').slice(0, limit * 4);
       const said = n => n.data.replace(/\s+/g, ' ').trim();
       const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       const runs = [];
@@ -123,7 +135,7 @@ extension DewCommands {
         // the rebuild below leaves out the runs that aren't drawn.
         hit = hit || m;
         runs.push([n, p, m]);
-        if (limit === Infinity || head.includes(said(n))) seen += said(n).length;
+        if (limit !== Infinity) { const s = said(n); if (head.includes(s)) seen += s.length; }
       }
       if (!hit) return text;
       const parts = [];

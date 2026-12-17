@@ -884,7 +884,6 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)sendShownStateToFrame:(CefRefPtr<CefFrame>)frame;
 @property(nonatomic) int scriptsVersionAtCreate;
 @property(nonatomic) int drmWatchVersionAtCreate;
-- (void)noteScriptsSyncedToFrame:(CefRefPtr<CefFrame>)frame version:(int)version;
 - (BOOL)needsScriptsSyncForFrame:(CefRefPtr<CefFrame>)frame version:(int)version;
 - (BOOL)needsDrmWatchSyncForVersion:(int)version;
 - (BOOL)needsShownSync;

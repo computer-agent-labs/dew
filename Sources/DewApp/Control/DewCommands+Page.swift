@@ -427,35 +427,120 @@ extension DewCommands {
     """
     (() => {
       const want = \(want);
-      const clickable = [...document.querySelectorAll('a, button, [role=button], [role=link], [role=tab], [role=menuitem], input[type=submit], input[type=button], label, summary, [onclick]')];
-      const everything = [...document.querySelectorAll('body *')];
+      const clickable = document.querySelectorAll('a, button, [role=button], [role=link], [role=tab], [role=menuitem], input[type=submit], input[type=button], label, summary, [onclick]');
       \(pageHelpers)
       // What it says, never what a field holds or what's drawn masked: text= can't be used to guess a secret. A field goes
       // by its label; a button by its value.
       const field = el => el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['button', 'submit', 'reset'].includes((el.type || '').toLowerCase()));
-      const label = el => String(el.getAttribute('aria-label')
-        || (field(el) ? (el.labels ? [...el.labels].map(l => labelText(l, el)).join(' ') : '')
-          : el.tagName === 'LABEL' && el.control ? labelText(el, el.control) : textOf(el, Infinity) || el.value || ''))
-        .replace(/\\s+/g, ' ').trim().toLowerCase();
-      const area = el => { const r = el.getBoundingClientRect(); return r.width * r.height; };
-      // Shown: drawn with a box, on the page, not see-through (by itself or a box round it).
-      const shown = el => shownBox(el) && getComputedStyle(el).visibility !== 'hidden';
+      const rawInner = new Map(), labels = new Map(), areas = new Map();
+      const textRaw = el => {
+        let t = rawInner.get(el);
+        if (t === undefined) { t = (el.innerText !== undefined ? el.innerText : el.textContent) || ''; rawInner.set(el, t); }
+        return t;
+      };
+      const label = el => {
+        let l = labels.get(el);
+        if (l !== undefined) return l;
+        l = String(el.getAttribute('aria-label')
+          || (field(el) ? (el.labels ? [...el.labels].map(l => labelText(l, el)).join(' ') : '')
+            : el.tagName === 'LABEL' && el.control ? labelText(el, el.control) : textOf(el, Infinity, rawInner.get(el)) || el.value || ''))
+          .replace(/\\s+/g, ' ').trim().toLowerCase();
+        labels.set(el, l);
+        return l;
+      };
+      // Shown: drawn with a box, on the page, not see-through (by itself or a box round it). Returns box area, or -1 if hidden.
+      const shownArea = el => {
+        let a = areas.get(el);
+        if (a !== undefined) return a;
+        const r = el.getBoundingClientRect();
+        a = sized(r) && onPage(el, r)
+          && (!el.checkVisibility || el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+          && styleOf(el).visibility !== 'hidden'
+          ? r.width * r.height : -1;
+        areas.set(el, a);
+        return a;
+      };
       // One that takes clicks before one only marked as off (`aria-disabled`, which may still answer a click) before one
-      // the browser disables (`:disabled`, or anything `inert`); then the smallest; then the first.
+      // the browser disables (`:disabled`, or anything `inert`); then the smallest; then the first in document order.
       const offControl = el => (el.tagName === 'LABEL' && el.control) || el.closest('button, input, select, textarea, option, optgroup');
       const off = el => {
         const c = offControl(el);
         if ((c && c.matches(':disabled')) || el.closest('[inert]')) return 2;
         return ((c || el).getAttribute('aria-disabled') === 'true' || el.closest('[aria-disabled="true"]')) ? 1 : 0;
       };
-      const smallest = (list, test) => list.filter(el => test(label(el)) && shown(el)).sort((a, b) => off(a) - off(b) || area(a) - area(b))[0];
+      const smallest = (list, test) => {
+        let best = null, bestOff = 3, bestArea = Infinity;
+        for (const el of list) {
+          if (!test(label(el))) continue;
+          const a = shownArea(el);
+          if (a < 0) continue;
+          const o = off(el);
+          if (o < bestOff || (o === bestOff && (a < bestArea || (a === bestArea && best && (best.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING))))) {
+            best = el; bestOff = o; bestArea = a;
+          }
+        }
+        return best;
+      };
       const exact = text => text === want, contains = text => text.includes(want);
+      const clickHit = smallest(clickable, exact) || smallest(clickable, contains);
+      if (clickHit) return clickHit;
+      // Deferred: only scan the rest of the page when no clickable control matched. Prune hidden subtrees and HTML
+      // branches whose innerText doesn't contain `want`, while still checking non-text label sources (aria-label,
+      // fields, native .value elements, SVGs/MathML) and special containers (shadow roots, masked, display:contents,
+      // visibility:hidden) so zero matches are missed.
+      let cachedEverything;
+      const everything = () => {
+        if (cachedEverything) return cachedEverything;
+        const body = document.body;
+        if (!body) return (cachedEverything = []);
+        if (!want || want.includes('•')) return (cachedEverything = [...body.querySelectorAll('*')]);
+        const found = new Set();
+        for (const el of body.querySelectorAll('[aria-label], input, textarea, select, option, li[value], data[value], meter, progress')) found.add(el);
+        for (const s of body.querySelectorAll('svg, math')) {
+          if (s.checkVisibility && !s.checkVisibility({ opacityProperty: true }) && styleOf(s).display !== 'contents') continue;
+          if (/\\S/.test(s.textContent || '')) {
+            found.add(s);
+            for (const d of s.querySelectorAll('*')) found.add(d);
+          }
+        }
+        const walk = parent => {
+          for (let el = parent.firstElementChild; el; el = el.nextElementSibling) {
+            if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true })) {
+              if (styleOf(el).display !== 'contents') continue;
+              walk(el);
+              continue;
+            }
+            if (el.innerText === undefined) continue;
+            const raw = textRaw(el);
+            const hasChild = el.firstElementChild !== null;
+            if (raw && raw.replace(/\\s+/g, ' ').toLowerCase().includes(want)) {
+              found.add(el);
+              if (hasChild) walk(el);
+            } else if (hasChild && (el.shadowRoot || masked(el) || styleOf(el).visibility === 'hidden')) {
+              walk(el);
+            }
+          }
+        };
+        const bodyCS = styleOf(body);
+        if (body.shadowRoot || masked(body) || bodyCS.visibility === 'hidden' || bodyCS.display === 'contents'
+          || textRaw(body).replace(/\\s+/g, ' ').toLowerCase().includes(want)) {
+          walk(body);
+        }
+        return (cachedEverything = [...found]);
+      };
       // An option shows only in its list: by its list, one the page hides left out; one that can be picked first.
-      const options = [...document.querySelectorAll('select option')].filter(o => o.text.replace(/\\s+/g, ' ').trim().toLowerCase() === want
-        && !o.hidden && getComputedStyle(o).display !== 'none' && shown(o.closest('select')));
-      const pickable = o => { const s = o.closest('select'); return o.matches(':disabled') || s.matches(':disabled') || s.closest('[inert]') ? 1 : 0; };
-      const option = options.sort((a, b) => pickable(a) - pickable(b))[0];
-      return smallest(clickable, exact) || smallest(clickable, contains) || smallest(everything, exact) || option || smallest(everything, contains);
+      const findOption = () => {
+        let best = null, bestPick = 2;
+        for (const o of document.querySelectorAll('select option')) {
+          if (o.hidden || o.text.replace(/\\s+/g, ' ').trim().toLowerCase() !== want) continue;
+          const s = o.closest('select');
+          if (!s || shownArea(s) < 0 || styleOf(o).display === 'none') continue;
+          const p = o.matches(':disabled') || s.matches(':disabled') || s.closest('[inert]') ? 1 : 0;
+          if (p < bestPick) { best = o; bestPick = p; if (p === 0) break; }
+        }
+        return best;
+      };
+      return smallest(everything(), exact) || findOption() || smallest(everything(), contains);
     })()
     """
   }

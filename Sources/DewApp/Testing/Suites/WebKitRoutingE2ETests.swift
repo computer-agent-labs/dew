@@ -10,6 +10,8 @@ import WebKit
 
 @MainActor private final class Pick { var ids: [String] = [], done = false }
 
+@MainActor private final class PendingCookieWrites { var callbacks: [@MainActor @Sendable () -> Void] = [] }
+
 /// WebKit routing (Settings › Advanced › Experimental "Play protected video with WebKit"; `WebKitRouting`) in the real
 /// app, against the fixture server: `scripts/run-e2e.sh webkit-routing` (explicit only). The fixture server's primary
 /// origin is added to the DRM list for each test (`DRMRouteMatcher.e2eHosts`, `host:port`), its alt origin isn't.
@@ -826,6 +828,39 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect((first["cookie"] as? String)?.contains("dewport=\(value)") == true, "the cookie came with the WebKit page's first HTTP request",
                    first["cookie"] as? String ?? "no Cookie header")
         ctx.expect((app.preferences.store.stringArray(forKey: WebKitRouting.portedKey) ?? []).contains(key), "once per service and profile")
+
+        // Pipelined cookie writes deduplicate by (domain, path, name) keeping last (host-only vs domain distinct) and
+        // run concurrently in bounded waves.
+        func makeCookie(_ domain: String, _ name: String, _ value: String) -> HTTPCookie {
+          HTTPCookie(properties: [.domain: domain, .path: "/", .name: name, .value: value])!
+        }
+        let sample = [
+          makeCookie(".example.test", "sid", "old"),
+          makeCookie("example.test", "sid", "host-only"),
+          makeCookie(".example.test", "sid", "new"),
+          makeCookie(".example.test", "pref", "1"),
+          makeCookie(".example.test", "theme", "dark"),
+        ]
+        let deduped = WebKitBrowserEngine.deduplicatedCookiesKeepingLast(sample)
+        ctx.expectEqual(deduped.count, 4, "deduplicated keeps host-only distinct and drops earlier duplicate")
+        ctx.expectEqual(deduped.first { $0.domain == ".example.test" && $0.name == "sid" }?.value, "new", "duplicate key keeps last value")
+        let pending = PendingCookieWrites()
+        var waveSizes: [Int] = []
+        let writeTask = Task { @MainActor in
+          await WebKitBrowserEngine.writeCookies(sample, waveSize: 2) { _, done in
+            pending.callbacks.append(done)
+          }
+        }
+        try await ctx.waitUntil("first cookie write wave", timeout: 5) { pending.callbacks.count == 2 }
+        waveSizes.append(pending.callbacks.count)
+        let firstWave = pending.callbacks; pending.callbacks.removeAll()
+        for done in firstWave { done() }
+        try await ctx.waitUntil("second cookie write wave", timeout: 5) { pending.callbacks.count == 2 }
+        waveSizes.append(pending.callbacks.count)
+        let secondWave = pending.callbacks; pending.callbacks.removeAll()
+        for done in secondWave { done() }
+        await writeTask.value
+        ctx.expectEqual(waveSizes, [2, 2], "writeCookies pipelines in bounded waves")
       }
 
       s.test("a private page's WebKit store is its own and non-persistent; a shared page's is the fixed persistent one", timeout: 90, requires: web) { ctx in

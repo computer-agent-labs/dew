@@ -21,6 +21,7 @@
 #import "DewScrollInput.h"
 #include "DewExtensionPromptMatch.h"
 #include "DewGhostFrame.h"
+#include "DewScriptsSync.h"
 #include "DewTopSampleBackoff.h"
 #include <dlfcn.h>
 #include <libproc.h>
@@ -1412,8 +1413,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   BOOL _foreignWindowIsPopup;
   void (^_foreignWindowKnownBlock)(void);
   int _scriptsVersionAtCreate;
-  int _scriptsSyncedVersion;
-  std::unordered_set<std::string> _scriptsSyncedProcesses;
+  dew::ScriptsSyncState _scriptsSync;
   int _drmWatchVersionAtCreate;
   BOOL _hasShownAtCreate;
   BOOL _shownChangedSinceCreate;
@@ -1674,7 +1674,6 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
     [_hostView addSubview:_container];
     _createdAtMs = NowMs();
     _scriptsVersionAtCreate = -1;
-    _scriptsSyncedVersion = -1;
     _drmWatchVersionAtCreate = -1;
     _devToolsTimeout = 20.0;
     _routedSessions = std::make_shared<RoutedDevToolsSessions>();
@@ -4271,43 +4270,9 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   _drmWatchVersionAtCreate = version;
 }
 
-// CEF 158 frame identifiers are `"<RenderProcessHostID_hex>-<LocalFrameToken>"` (`frame_util::MakeFrameIdentifier`).
-// Keying synced scripts by the monotonic renderer process ID prefix guarantees exact per-process delivery:
-// same-process subframes (including about:blank/srcdoc) skip redundant 105 KB copies, while every new OOPIF,
-// sandboxed iframe, or crashed/respawned renderer gets a new process ID and is always synced.
-static std::string ScriptsProcessKey(CefRefPtr<CefFrame> frame) {
-  if (!frame) {
-    return "";
-  }
-  const std::string fid = frame->GetIdentifier().ToString();
-  const size_t dash = fid.find('-');
-  if (dash == std::string::npos || dash == 0) {
-    return "";
-  }
-  return fid.substr(0, dash);
-}
-
-- (void)noteScriptsSyncedToFrame:(CefRefPtr<CefFrame>)frame version:(int)version {
-  if (_scriptsSyncedVersion != version) {
-    _scriptsSyncedVersion = version;
-    _scriptsSyncedProcesses.clear();
-  }
-  const std::string key = ScriptsProcessKey(frame);
-  if (!key.empty()) {
-    _scriptsSyncedProcesses.insert(key);
-  }
-}
-
 - (BOOL)needsScriptsSyncForFrame:(CefRefPtr<CefFrame>)frame version:(int)version {
-  if (!_foreignWindow && _scriptsVersionAtCreate >= 0 && _scriptsVersionAtCreate == version) {
-    return NO;  // every renderer for this browser already received this exact script list via OnBrowserCreated extra_info
-  }
-  const std::string key = ScriptsProcessKey(frame);
-  if (!key.empty() && _scriptsSyncedVersion == version && _scriptsSyncedProcesses.count(key) > 0) {
-    return NO;  // renderer process already received this exact script version
-  }
-  [self noteScriptsSyncedToFrame:frame version:version];
-  return YES;
+  const std::string fid = frame ? frame->GetIdentifier().ToString() : "";
+  return _scriptsSync.needsSync(fid, version, _scriptsVersionAtCreate, _foreignWindow) ? YES : NO;
 }
 
 - (BOOL)needsDrmWatchSyncForVersion:(int)version {
@@ -6797,6 +6762,8 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   // it too (stay, so what was waiting on it doesn't go), as Chrome's own dialogs are then. CEF doesn't reset the
   // dialog state on a renderer end, so this does.
   [self cancelPendingJSDialog];
+  // Clear per-process script sync tracking so a respawned renderer is re-synced even if Chromium reuses the host ID.
+  _scriptsSync.reset();
   if (_discarded) {
     // Freed in place: no document to lose (the renderer it shared with another page went); it loads again when shown.
     Log("browser %ld: renderer gone while freed in place (status %d): not a crash", (long)_handleIdentifier, status);

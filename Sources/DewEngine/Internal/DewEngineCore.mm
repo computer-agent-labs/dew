@@ -3623,24 +3623,35 @@ static BOOL UserScriptsEqual(NSArray<DewUserScript*>* a, NSArray<DewUserScript*>
   if (_browsers.count == 0) {
     return;
   }
-  CefRefPtr<CefListValue> list = [self userScriptList];
+  CefRefPtr<CefListValue> list = nullptr;
   for (DewBrowser* b in _browsers.allValues) {
     CefRefPtr<CefBrowser> cb = b.cefBrowser;
     if (!cb) {
       continue;
     }
-    std::vector<CefString> ids;
-    cb->GetFrameIdentifiers(ids);
-    for (const auto& fid : ids) {
-      CefRefPtr<CefFrame> f = cb->GetFrameByIdentifier(fid);
-      if (!f) {
-        continue;
+    auto sendIfNeeded = [&](CefRefPtr<CefFrame> f) {
+      if (!f || !f->IsValid()) {
+        return;
+      }
+      if (![b needsScriptsSyncForFrame:f version:_scriptsVersion]) {
+        return;
+      }
+      if (!list) {
+        list = [self userScriptList];
       }
       CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_SCRIPTS_UPDATE);
       msg->GetArgumentList()->SetInt(0, _scriptsVersion);
       msg->GetArgumentList()->SetList(1, list->Copy());
       f->SendProcessMessage(PID_RENDERER, msg);
-      [b noteScriptsSyncedToFrame:f version:_scriptsVersion];
+    };
+    // Send over the main frame first so its renderer process always receives the update on a live top-level frame;
+    // remaining frames send at most once per distinct renderer process (OOPIFs / sandboxed frames), avoiding
+    // redundant 105 KB copies to same-process subframes (including about:blank / srcdoc) that the helper discards.
+    sendIfNeeded(cb->GetMainFrame());
+    std::vector<CefString> ids;
+    cb->GetFrameIdentifiers(ids);
+    for (const auto& fid : ids) {
+      sendIfNeeded(cb->GetFrameByIdentifier(fid));
     }
   }
 }
