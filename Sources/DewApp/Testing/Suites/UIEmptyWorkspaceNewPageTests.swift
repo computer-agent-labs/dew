@@ -91,6 +91,98 @@ extension UISuites {
       }
     }
 
+    // With no page (an empty workspace), an address in the sidebar stays with the buttons the person laid out: Back,
+    // Forward and Reload dimmed, nothing to act on, and a click on the address starts a New Page. An address in the top
+    // bar goes with the page, as it did.
+    s.test("empty workspace: a sidebar address keeps its row and buttons with no page; a top bar address goes",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let start = try ctx.unwrap(app.currentWorkspace, "the current workspace")
+      let layout = E2ESidebarLayout(app.layout)
+      let savedAddress = app.preferences.addressBarInSidebar
+      ctx.onCleanup {
+        if env.modals.modal != nil { env.modals.dismiss() }
+        app.setBoolPreference(.addressBarInSidebar, savedAddress)
+        layout.restore(app.layout)
+        app.actions.goToWorkspace(start)
+      }
+      @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
+      @MainActor func enabled(_ id: String) -> Bool? { E2EViewFrames.tagged(id, in: w)?.view.isAccessibilityEnabled() }
+      // The sidebar's row is the top bar's pill, moved: its anchors keep their names, and lie in the sidebar.
+      @MainActor func inSidebar(_ id: String) -> Bool {
+        guard let f = frame(id), let sidebar = frame("sidebar") else { return false }
+        return sidebar.contains(CGPoint(x: f.midX, y: f.midY))
+      }
+      @MainActor func lazySearchOpen() -> Bool {
+        if case .lazySearch? = env.modals.modal { return true } else { return false }
+      }
+      // The page's address, shown or not (the pill the title's anchor is in).
+      @MainActor func pill() -> TitlePill? {
+        var view = E2EViewFrames.taggedView("topbar.titleArea", in: w)
+        while let v = view, !(v is TitlePill) { view = v.superview }
+        return view as? TitlePill
+      }
+      app.setLeftPanel(showing: true, floating: false)
+      app.setBoolPreference(.addressBarInSidebar, true)
+
+      // An empty workspace: named, its New Page given up.
+      let ws = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
+      ctx.onCleanup { if app.library.workspaces.contains(ws) { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) } }
+      await ctx.sleep(0.3)
+      app.actions.editWorkspace(ws, title: "Empty", icon: "🧹")
+      ws.liveState.editingAttribute = nil
+      try await ctx.waitUntil("named: its New Page", timeout: 3) { ws.tabs.count == 1 }
+      env.modals.dismiss()
+      app.actions.discardNewPage(try ctx.unwrap(ws.tabs.first, "its New Page"))
+      try await ctx.waitUntil("no page", timeout: 3) { ws.tabs.isEmpty && app.currentWorkspace === ws && !lazySearchOpen() }
+
+      // The default buttons: Back, Forward and Reload by the address (Copy link shows on its hover, with a page).
+      let reloadID = "topbar.button.arrow.clockwise"
+      let rowIDs = ["topbar.titleBar", "topbar.titleArea", "topbar.back", "topbar.forward", reloadID]
+      try await ctx.step("address in the sidebar: it stays, with Back, Forward and Reload dimmed") {
+        // Once the address has let go of the page (the window lays out on its next pass), not the row the page had.
+        try await ctx.waitUntil("the address with no page", timeout: 3) { pill().map { $0.tab == nil } == true }
+        try await ctx.waitUntil("the address, Back, Forward and Reload in the sidebar", timeout: 3) {
+          rowIDs.allSatisfy(inSidebar)
+        }
+        ctx.expect(enabled("topbar.back") == false && enabled("topbar.forward") == false, "Back and Forward dimmed")
+        ctx.expect(enabled(reloadID) == false, "Reload dimmed")
+        await ctx.sleep(0.5)
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "no-page-sidebar")
+      }
+      try await ctx.step("Back and Forward taken off the bar: none with no page either") {
+        let saved = app.preferences.buttonLayout
+        ctx.onCleanup { app.preferences.buttonLayout = saved }
+        var layout = saved
+        layout.remove(.builtIn(.backForward), from: try ctx.unwrap(saved.place(of: .backForward), "Back and Forward's place"))
+        app.preferences.buttonLayout = layout
+        try await ctx.waitUntil("no Back or Forward; the address and Reload stay", timeout: 3) {
+          frame("topbar.back") == nil && frame("topbar.forward") == nil && inSidebar("topbar.titleBar") && inSidebar(reloadID)
+        }
+        app.preferences.buttonLayout = saved
+        try await ctx.waitUntil("Back and Forward back", timeout: 3) { inSidebar("topbar.back") }
+      }
+      // Pressed as its click does (`editAddress`): the main window's pill takes no first click while the window isn't
+      // key, as in a background run.
+      try await ctx.step("pressing the address starts a New Page") {
+        let address = try ctx.unwrap(pill()?.subviews.first { $0 is PillTitleArea }, "the address")
+        ctx.expect(address.accessibilityPerformPress(), "pressed")
+        try await ctx.waitUntil("a New Page", timeout: 3) { ws.tabs.count == 1 && ws.tabs.first?.isFreshNewPage == true }
+        ctx.log("after the press: \(String(describing: env.modals.modal))")
+        if env.modals.modal != nil { env.modals.dismiss() }
+        app.actions.discardNewPage(try ctx.unwrap(ws.tabs.first, "the New Page"))
+        try await ctx.waitUntil("no page again", timeout: 3) { ws.tabs.isEmpty && env.modals.modal == nil }
+      }
+      app.setBoolPreference(.addressBarInSidebar, false)
+      try await ctx.step("address in the top bar: it goes with the page, as before") {
+        try await ctx.waitUntil("no address and no Back", timeout: 3) { frame("topbar.titleBar") == nil && frame("topbar.back") == nil }
+        await ctx.sleep(0.5)
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "no-page-topbar")
+      }
+    }
+
     // A new workspace's New Page opens its own search once named, its only page (nowhere to go back to). Under Modern,
     // Esc leaves that field as it leaves a page's (design rule M12): the New Page stays, the search closes and doesn't
     // come back by itself, the window holds the keys, and a single key ("c", the cheat sheet) is Dew's. ⌘T brings the
