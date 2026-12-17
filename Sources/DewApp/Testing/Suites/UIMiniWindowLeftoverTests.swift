@@ -84,7 +84,7 @@ extension UISuites {
 
     s.test("mini-window: closed from its \"Open in\" ⌄ list (a link from another app), it leaves no window behind",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
-      let (d, _) = try await ctx.shell()
+      let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
       let t = try await ctx.workspace(d, "Leftover target", tree: [("home", [])])
@@ -126,8 +126,22 @@ extension UISuites {
       await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: try ctx.unwrap(list, "workspace list"))
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: try ctx.unwrap(list, "workspace list"))
       try await ctx.waitUntil("\"Open in\": the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
+      try await ctx.waitUntil("\"Open in\" list: the list closed with it", timeout: 3) { list == nil || list?.isVisible == false }
+      // On a real Mac (macOS 27, and 26) the closed mini-window is freed at once, so it's checked as it is, with no moves.
+      // The moves are an allowance for virtual Macs: there it can stay alive, with nothing of Dew's holding it, until a
+      // mouse event reaches the app a moment after the list has closed. With the test's pointer standing still it was
+      // alive 15 s on, and moves sent right as the list closed didn't free it; one a few seconds later did, at once. So on
+      // a virtual Mac only, and only while it's still alive, the pointer keeps moving across the main window, as a
+      // person's does. A window Dew itself keeps stays alive however the pointer moves.
+      if onVirtualMac(), mini != nil {
+        var moves = 0
+        _ = await ctx.poll(timeout: 5, interval: 0.25) {
+          moves += 1
+          await E2EInput.move(to: NSPoint(x: w.frame.width * (0.6 - 0.02 * Double(moves % 5)), y: w.frame.height * 0.5), in: w)
+          return mini == nil
+        }
+      }
       await expectGone(ctx, "\"Open in\" list", { mini }, number)
-      ctx.expect(list == nil || list?.isVisible == false, "\"Open in\" list: the list closed with it")
       ctx.checkTree(d, "after \"Open in\" from the list")
     }
 
@@ -288,6 +302,13 @@ extension UISuites {
   guard let info = list.first(where: { ($0[kCGWindowNumber as String] as? Int) == number }) else { return "no such window" }
   return "\(info[kCGWindowBounds as String] ?? "?") alpha \(info[kCGWindowAlpha as String] ?? "?") on screen \(info[kCGWindowIsOnscreen as String] ?? "?")"
     + "; app windows \(NSApp.windows.filter(\.isVisible).map { "\(type(of: $0)) \($0.windowNumber)" })"
+}
+
+/// This Mac is a virtual machine (macOS's own `kern.hv_vmm_present`).
+private func onVirtualMac() -> Bool {
+  var present: Int32 = 0
+  var size = MemoryLayout<Int32>.size
+  return sysctlbyname("kern.hv_vmm_present", &present, &size, nil, 0) == 0 && present == 1
 }
 
 /// The closed mini-window (`closed`, held weakly) is released and the window server shows nothing of it.
