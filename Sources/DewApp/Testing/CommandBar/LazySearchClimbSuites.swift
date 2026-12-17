@@ -19,11 +19,25 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
       let ui: Set<E2ERequirement> = [.shellDriver, .commandDriver]
 
       s.test("lsclimb: switcher (capture)", timeout: 120, requires: ui) { ctx in
-        let (_, w, _) = try await ctx.commandTrackShell()
+        let (d, w, _) = try await ctx.commandTrackShell()
         let bar = try LazySearchClimbBar(ctx: ctx, window: w)
         let env = bar.system.env
         let appearance = NSApp.appearance
         ctx.onCleanup { env.recentPages.cancel(); NSApp.appearance = appearance }
+        @MainActor func ordered() -> [TabSummary] {
+          RecentPagesSwitcher.ordered(tabs: env.context.tabs, favorites: env.context.favoriteIDs.compactMap(env.context.tab),
+                                      workspaces: env.context.workspaces,
+                                      currentWorkspaceID: env.context.currentWorkspaceID, activeTabID: env.context.activeTabID)
+        }
+        // The switcher opens only with pages to switch between: a profile with fewer than two (a fresh one) gets two
+        // fixture pages, which the command track's cleanup closes.
+        if ordered().count < 2 {
+          for n in ["switch-a", "switch-b"] {
+            _ = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": n]), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil,
+                                     select: true)
+          }
+          try await ctx.waitUntil("two pages to switch between", timeout: 10) { ordered().count >= 2 }
+        }
         for (look, name) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
           NSApp.appearance = NSAppearance(named: look)
           env.modals.dismiss()
@@ -31,8 +45,8 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
           if let e = E2EInput.flagsChanged(.control, keyCode: 59, in: w) { E2EInput.dispatch(e) }
           if let e = E2EInput.keyEvent(.keyDown, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
           if let e = E2EInput.keyEvent(.keyUp, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
-          await ctx.sleep(0.3)
-          ctx.expect(env.recentPages.isVisible, "holding Control shows the switcher")
+          // Revealed `RecentPagesSwitcher.revealDelay` after it opens; posted events reach it on the queue's next turns.
+          try await ctx.waitUntil("holding Control shows the switcher", timeout: 2) { env.recentPages.isVisible }
           ctx.capture(w, "switcher-\(name)")
           if let e = E2EInput.keyEvent(.keyDown, key: .escape, modifiers: .control, in: w) { E2EInput.dispatch(e) }
           if let e = E2EInput.keyEvent(.keyUp, key: .escape, modifiers: .control, in: w) { E2EInput.dispatch(e) }
@@ -40,9 +54,7 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
           // Posted events: give the queue a moment before checking.
           await ctx.sleep(0.2)
           ctx.expect(!env.recentPages.isOpen, "Escape cancels before Control is released")
-          let order = RecentPagesSwitcher.ordered(tabs: env.context.tabs, favorites: env.context.favoriteIDs.compactMap(env.context.tab),
-            workspaces: env.context.workspaces,
-            currentWorkspaceID: env.context.currentWorkspaceID, activeTabID: env.context.activeTabID)
+          let order = ordered()
           let expected = order.count > 1 ? order[1].id : order.first?.id
           if let e = E2EInput.flagsChanged(.control, keyCode: 59, in: w) { E2EInput.dispatch(e) }
           if let e = E2EInput.keyEvent(.keyDown, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
