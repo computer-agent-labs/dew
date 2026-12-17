@@ -127,13 +127,6 @@ public enum ExtensionDefaults {
   }
 
   public static let builtIn = "dew"
-  /// Apple Passwords as the password manager: the Passwords app's logins through Apple's Passwords helper
-  /// (`ApplePasswordsStore`), no extension. Its pairing is this Mac's own, so another Mac doesn't take it from sync.
-  public static let applePasswords = "apple-passwords"
-
-  /// A choice that isn't an extension: Dew's own, none, or Apple Passwords. Nothing installs for it, and it never
-  /// waits for an install.
-  public static func isNotAnExtension(_ id: String) -> Bool { id == builtIn || id == off || id == applePasswords }
 
   /// Shaped like a Chrome Web Store id: 32 letters a to p. (An unpacked extension's id is shaped like one too: it comes
   /// from its folder's path, `ExtensionInfo.isUnpacked` tells them apart.)

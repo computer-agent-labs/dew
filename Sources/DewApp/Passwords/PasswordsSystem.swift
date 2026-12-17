@@ -32,7 +32,7 @@ final class PasswordsSystem {
   let applePasswords: ApplePasswordsStore
   /// This Mac is paired with Apple's helper (`applePasswords.state` isn't `.notConnected`), for Settings to follow.
   private(set) var applePasswordsPaired = false
-  /// Whether the controller's store answers from Apple Passwords: read off the main actor by `ChosenPasswordStore`.
+  /// Whether the controller's store answers from Apple Passwords: read off the main actor by `MergedPasswordStore`.
   private let choice: LockedFlag
   /// Addresses (`AutofillSystem`): the same gating, engine hooks and account scope. Set by the app after init.
   var autofill: AutofillSystem?
@@ -131,7 +131,7 @@ final class PasswordsSystem {
     self.passkeyStore = passkeyStore ?? (Self.usesTestStore ? InMemoryPasskeyStore() : KeychainPasskeyStore(configuration: keychain))
     let choice = LockedFlag()
     self.choice = choice
-    self.controller = PasswordsController(store: ChosenPasswordStore(keychain: store, apple: applePasswords, usesApple: { choice.value }),
+    self.controller = PasswordsController(store: MergedPasswordStore(keychain: store, apple: applePasswords, usesApple: { choice.value }),
                                           importedPasswords: settings.importedPasswords)
     commands.passwords = self
     choice.value = usesApplePasswords
@@ -143,7 +143,7 @@ final class PasswordsSystem {
     // A pairing a keeper kept from Dew's last run: no code this launch.
     if usesApplePasswords { Task { await applePasswords.attachToKeeper() } }
     controller.onConnectNeeded = { [weak self] _ in await self?.askToConnectAtField() ?? false }
-    controller.sourceAsksToFill = { [weak self] in self?.applePasswordsAsksToFill ?? false }
+    controller.sourceAsksToFill = { [weak self] _ in self?.applePasswordsAsksToFill ?? false }
     controller.runScript = { [weak self] tabID, script in
       guard let browser = self?.browserForTab(tabID) else { return }
       Task { @MainActor in _ = try? await browser.evaluateJavaScript(script) }
