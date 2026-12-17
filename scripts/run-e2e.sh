@@ -206,6 +206,10 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
     # UIDesktopNotificationTests.
     "ui/desktop: a click on a site's notification"*)
       PHASES=("$spec:1"); PHASE_EXTRA=("$spec" "--system-notifications") ;;
+    intro|intro/*)   # IntroLaunchSuites: each test watches a second copy play its whole intro, 20 s or more a test, so
+      # the launch's timeout gives each 30 s, not the 20 s other tests get (a hung one still ends it).
+      (( ${DEW_E2E_TIMEOUT_PER_TEST:-20} >= 30 )) || DEW_E2E_TIMEOUT_PER_TEST=30
+      PHASES=("$spec:1") ;;
     *) PHASES=("$spec:1") ;;
   esac
 }
