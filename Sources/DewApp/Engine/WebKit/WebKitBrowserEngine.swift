@@ -721,7 +721,7 @@ extension WebKitBrowserEngine {
     let owner = Self.extensionProfile(of: profile)
     let host = WebKitExtensionHost(profile: owner,
                                    identifier: Self.extensionStorageIdentifier(dataRoot: dataRoot, account: account, profileKey: key),
-                                   store: store(for: owner), cloneRoot: WebKitExtensionClone.root(dataRoot: dataRoot, profileKey: key))
+                                   store: store(for: owner), pool: processPool(for: owner), cloneRoot: WebKitExtensionClone.root(dataRoot: dataRoot, profileKey: key))
     extensionHostObjects[key] = host
     observeExtensionChanges()
     // Reading Chromium's list and the first sync: what the profile's first page waits for.

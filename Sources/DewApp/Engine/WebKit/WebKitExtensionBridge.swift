@@ -1843,7 +1843,7 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   }
 
   /// A JSON object (made from JSON, so immutable) passed to `encode`'s task.
-  private struct JSONBox: @unchecked Sendable { let value: [String: Any] }
+  struct JSONBox: @unchecked Sendable { let value: [String: Any] }
 
   private func dispatchAwaiting(_ standIn: StandIn, _ extensionID: String, _ token: String, _ event: [String: Any]) async -> [String: Any]? {
     guard let json = await Self.encode(event).value else { return nil }

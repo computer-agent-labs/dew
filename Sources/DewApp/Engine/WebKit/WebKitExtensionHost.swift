@@ -141,15 +141,24 @@ final class WebKitExtensionHost: NSObject {
   private func noteCopy(_ line: String) { Self.keep(line, in: &copyLog) }
 
   /// `identifier`: WebKit's storage for the clones (`WKWebExtensionController.Configuration`); `store`: the website data
-  /// their requests use (the profile's); `cloneRoot`: the clones' folder.
+  /// their requests use (the profile's); `pool`: the process pool of the profile's pages, which the clones' own web views
+  /// (the relays' backgrounds) share; `cloneRoot`: the clones' folder.
   /// `chrome-extension` as WebKit's scheme for extensions' pages: registered once, before any controller or context
   /// (WebKit reads it then).
   private static let registersChromeScheme: Void = { WKWebExtension.MatchPattern.registerCustomURLScheme("chrome-extension") }()
 
-  init(profile: ProfileKind, identifier: UUID, store: WKWebsiteDataStore, cloneRoot: URL) {
+  init(profile: ProfileKind, identifier: UUID, store: WKWebsiteDataStore, pool: WKProcessPool, cloneRoot: URL) {
     Self.registersChromeScheme
     let configuration = WKWebExtensionController.Configuration(identifier: identifier)
     configuration.defaultWebsiteDataStore = store
+    // WebKit makes each extension web view from a copy of this configuration. Left to itself it has no process pool yet,
+    // so each copy makes a pool of its own: every start of a relay's background then lists the Mac's installed fonts
+    // again (a pool keeps that list once made; from macOS 26 it's made on the main thread, some 60 ms) and reuses no
+    // process. The profile's own pool, whose pages made that list already, and the profile's store, as before.
+    let views = WKWebViewConfiguration()
+    views.processPool = pool
+    views.websiteDataStore = store
+    configuration.webViewConfiguration = views
     controller = WKWebExtensionController(configuration: configuration)
     self.profile = profile
     self.cloneRoot = cloneRoot
@@ -567,62 +576,19 @@ final class WebKitExtensionHost: NSObject {
       MainActor.assumeIsolated {
         guard let self else { return }
         guard self.relayReads[id] == read else { return self.noteRelay(Self.stamp() + "\(id) read: answered after its 15 s, dropped") }
-        defer { done(self) }
         if !ok { self.noteRelay(Self.stamp() + "\(id) read: failed") }
-        if ok, self.relayed[id] == json { self.noteRelay(Self.stamp() + "\(id) read: the same state") }
-        guard ok, let port = self.relays[id], !port.isDisconnected, self.relayed[id] != json,
-              var state = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
-              let entry = self.loaded[id] else { return }
-        self.relayed[id] = json
-        // Static rules Chromium's copy turned off: left out of the clone's ruleset files (a big ruleset is a big file,
-        // so off the main thread), then sent with the rest.
-        let disabled = ((state["disabledRules"] as? [String: [Int]]) ?? [:]).mapValues(Set.init)
-        let clone = entry.clone, original = entry.source.folder
-        // One at a time, in order: a ruleset rewritten for one state is read again with that state, never skipped.
-        let previous = self.relaySends
-        self.relaySends = Task { [weak self] in
-          await previous?.value
-          let (reload, rewriteError) = await Task.detached(priority: .userInitiated) { () -> ([String], String?) in
-            do {
-              return (try await WebKitExtensionClone.applyDisabledRules(disabled, clone: clone, original: original), nil)
-            } catch {
-              Self.log.error("static rules turned off in \(id, privacy: .public) not applied to its WebKit copy: \(String(describing: error), privacy: .public)")
-              return ([], String(describing: error))
-            }
+        // Compared and parsed off the main thread: a blocker's state can be megabytes (uBlock Origin Lite's session
+        // rules), and the main thread is Chromium's UI thread too. The read stays in flight until this ends, so states
+        // are still handled one at a time, in order.
+        let last = self.relayed[id]
+        Task { @MainActor [weak self] in
+          let parsed = await Task.detached(priority: .userInitiated) { () -> (same: Bool, state: WebKitExtensionBridge.JSONBox?) in
+            guard ok else { return (false, nil) }
+            if json == last { return (true, nil) }
+            return (false, ((try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]).map(WebKitExtensionBridge.JSONBox.init))
           }.value
-          guard let self, let port = self.relays[id], !port.isDisconnected else { return }
-          // A mended copy: its rulesets turned on again by a call (WebKit says they're on but compiled none after its store
-          // went: no list file, so new pages got none of its rules, static or dynamic), until an apply of it landed.
-          let reloadAll = self.reloadAfterMend.contains(id) ? (state["enabledRulesets"] as? [String] ?? []) : []
-          state["rulesetsToReload"] = Array(Set(reload + reloadAll)).sorted()
-          // Its answer says so (an error: the state goes again, its rewrite tried again), not that all applied.
-          if let rewriteError { state["rewriteError"] = rewriteError }
-          let hash = Self.dynamicHash(state)
-          // The relay leaves WebKit's dynamic rules as they are when they're this state's (the record says so) and nothing
-          // sent before is still unanswered: one that is can change them before this state runs (a pause still applying
-          // when its resume is sent, the record still the state from before the pause).
-          let record = (try? JSONSerialization.jsonObject(with: Data(contentsOf: clone.appending(path: Self.relayAppliedFileName)))) as? [String: Any]
-          if self.relaySentDynamic[id]?.isEmpty != false, record?["hash"] as? String == hash, record?["webkit"] as? String == Self.webKitVersion,
-             let ids = record?["ids"] as? [Int] {
-            state["dynamicApplied"] = ids
-          }
-          state["dynamicHash"] = hash
-          state["webkitTabIds"] = WebKitExtensionBridge.shared.standInTabIDs(of: self)
-          if self.firstInstalls.contains(id) { state["firstInstall"] = true }
-          if let waits = Self.testBusyWaits { state["busyWaits"] = waits }
-          if let fails = Self.testFailCalls { state["failCalls"] = fails }
-          state["seq"] = self.nextStateSeq
-          self.nextStateSeq += 1
-          self.notePause(id, state)
-          self.relaySentDynamic[id, default: []].append(hash)
-          // Until it applied, WebKit's rules are unknown: a load meanwhile (a relaunch mid-call) counts as compiling.
-          WebKitListReuse.clear(in: clone)
-          self.keepRelayLoaded(id)
-          self.noteRelay(Self.stamp() + "\(id) sent a state")
-          port.sendMessage(state) { [weak self] error in
-            if let error { MainActor.assumeIsolated { self?.noteRelay(Self.stamp() + "\(id) send failed: \(error)") } }
-          }
-          self.dropIfSilent(id, port)
+          guard let self else { return }
+          self.relayAnswer(id, read: read, json: json, same: parsed.same, state: parsed.state?.value, done: done)
         }
       }
     }
@@ -635,6 +601,67 @@ final class WebKitExtensionHost: NSObject {
     Task { [weak self] in
       try? await Task.sleep(for: .seconds(15))
       if let self { done(self) }
+    }
+  }
+
+  /// A state read's answer, parsed (`state`; nil when the read failed or the state didn't parse, `same` when it's the
+  /// state last sent): sent to the relay, its rulesets rewritten first. `done` ends the read.
+  private func relayAnswer(_ id: String, read: UUID, json: String, same: Bool, state parsed: [String: Any]?,
+                           done: @escaping @MainActor (WebKitExtensionHost) -> Void) {
+    guard relayReads[id] == read else { return noteRelay(Self.stamp() + "\(id) read: answered after its 15 s, dropped") }
+    defer { done(self) }
+    if same { noteRelay(Self.stamp() + "\(id) read: the same state") }
+    guard !same, let port = relays[id], !port.isDisconnected, var state = parsed, let entry = loaded[id] else { return }
+    _ = port
+    self.relayed[id] = json
+    // Static rules Chromium's copy turned off: left out of the clone's ruleset files (a big ruleset is a big file,
+    // so off the main thread), then sent with the rest.
+    let disabled = ((state["disabledRules"] as? [String: [Int]]) ?? [:]).mapValues(Set.init)
+    let clone = entry.clone, original = entry.source.folder
+    // One at a time, in order: a ruleset rewritten for one state is read again with that state, never skipped.
+    let previous = self.relaySends
+    self.relaySends = Task { [weak self] in
+      await previous?.value
+      let (reload, rewriteError) = await Task.detached(priority: .userInitiated) { () -> ([String], String?) in
+        do {
+          return (try await WebKitExtensionClone.applyDisabledRules(disabled, clone: clone, original: original), nil)
+        } catch {
+          Self.log.error("static rules turned off in \(id, privacy: .public) not applied to its WebKit copy: \(String(describing: error), privacy: .public)")
+          return ([], String(describing: error))
+        }
+      }.value
+      guard let self, let port = self.relays[id], !port.isDisconnected else { return }
+      // A mended copy: its rulesets turned on again by a call (WebKit says they're on but compiled none after its store
+      // went: no list file, so new pages got none of its rules, static or dynamic), until an apply of it landed.
+      let reloadAll = self.reloadAfterMend.contains(id) ? (state["enabledRulesets"] as? [String] ?? []) : []
+      state["rulesetsToReload"] = Array(Set(reload + reloadAll)).sorted()
+      // Its answer says so (an error: the state goes again, its rewrite tried again), not that all applied.
+      if let rewriteError { state["rewriteError"] = rewriteError }
+      let hash = Self.dynamicHash(state)
+      // The relay leaves WebKit's dynamic rules as they are when they're this state's (the record says so) and nothing
+      // sent before is still unanswered: one that is can change them before this state runs (a pause still applying
+      // when its resume is sent, the record still the state from before the pause).
+      let record = (try? JSONSerialization.jsonObject(with: Data(contentsOf: clone.appending(path: Self.relayAppliedFileName)))) as? [String: Any]
+      if self.relaySentDynamic[id]?.isEmpty != false, record?["hash"] as? String == hash, record?["webkit"] as? String == Self.webKitVersion,
+         let ids = record?["ids"] as? [Int] {
+        state["dynamicApplied"] = ids
+      }
+      state["dynamicHash"] = hash
+      state["webkitTabIds"] = WebKitExtensionBridge.shared.standInTabIDs(of: self)
+      if self.firstInstalls.contains(id) { state["firstInstall"] = true }
+      if let waits = Self.testBusyWaits { state["busyWaits"] = waits }
+      if let fails = Self.testFailCalls { state["failCalls"] = fails }
+      state["seq"] = self.nextStateSeq
+      self.nextStateSeq += 1
+      self.notePause(id, state)
+      self.relaySentDynamic[id, default: []].append(hash)
+      // Until it applied, WebKit's rules are unknown: a load meanwhile (a relaunch mid-call) counts as compiling.
+      WebKitListReuse.clear(in: clone)
+      self.noteRelay(Self.stamp() + "\(id) sent a state")
+      port.sendMessage(state) { [weak self] error in
+        if let error { MainActor.assumeIsolated { self?.noteRelay(Self.stamp() + "\(id) send failed: \(error)") } }
+      }
+      self.dropIfSilent(id, port)
     }
   }
 
@@ -750,7 +777,8 @@ final class WebKitExtensionHost: NSObject {
   private var relayWakeLater: [String: Task<Void, Never>] = [:]
 
   /// Extension `id`'s relay started, if it has one and it isn't connected: WebKit starts a background by itself only at
-  /// an install (a load of the same version again, as at every launch, waits for an event), and may stop an idle one.
+  /// an install (a load of the same version again, as at every launch, waits for an event), and stops one whose process
+  /// ended (an idle one too, but the relay's word every minute keeps it from that).
   /// Once in 10 s at most; the relay connects as it starts (`connectUsing`), and gets the state then.
   private func wakeRelay(_ id: String, attempt: Int = 1) {
     guard let context = loaded[id]?.context, WebKitExtensionClone.hasRelay(context.webExtension.manifest),
@@ -826,25 +854,6 @@ final class WebKitExtensionHost: NSObject {
   /// Each relay port offered, taken or refused, in order (a test's look).
   private(set) var relayConnects: [String] = []
   nonisolated static func stamp() -> String { String(format: "%.1f ", Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 10000)) }
-
-  /// Each relay's keep-alive while a state sent to it waits for its answer.
-  private var relayKeepAlive: [String: Task<Void, Never>] = [:]
-
-  /// Extension `id`'s relay kept loaded while a state sent to it isn't answered: WebKit unloads a background that no
-  /// event woke about 30 s after its last start (a native port doesn't count), and one apply can be several compiles of
-  /// tens of seconds. A start of a running background only restarts that count.
-  private func keepRelayLoaded(_ id: String) {
-    guard relayKeepAlive[id] == nil else { return }
-    relayKeepAlive[id] = Task { @MainActor [weak self] in
-      while true {
-        try? await Task.sleep(for: .seconds(20))
-        guard let self, !Task.isCancelled, let context = self.loaded[id]?.context, let port = self.relays[id], !port.isDisconnected,
-              self.relaySentDynamic[id]?.isEmpty == false else { break }
-        context.loadBackgroundContent { _ in }
-      }
-      self?.relayKeepAlive[id] = nil
-    }
-  }
 
   /// The extensions whose relay is connected now (a test's look).
   var connectedRelays: [String] { relays.filter { !$0.value.isDisconnected }.keys.sorted() }
@@ -1242,6 +1251,8 @@ extension WebKitExtensionHost: WKWebExtensionControllerDelegate {
       MainActor.assumeIsolated {
         if let port { self?.relayHeard.insert(ObjectIdentifier(port)) }
         guard let self, let answer = message as? [String: Any] else { return }
+        // Its word every minute, which keeps WebKit from unloading it (`relaySource`): nothing to do.
+        if answer["alive"] != nil { return }
         if let step = answer["progress"] as? String {
           self.noteRelay(Self.stamp() + "\(id) step \(step)")
           // Its word as it connects: no step of an apply.
@@ -1297,8 +1308,8 @@ extension WebKitExtensionHost: WKWebExtensionControllerDelegate {
         self.resuming[id] = nil
         self.sentAllows[id] = nil
         self.sentStates[id] = nil
-        // WebKit can stop a background it started on request while it still waits on a compile: started again while the
-        // extension is loaded (it finds what WebKit already has, and applies the rest).
+        // Its background gone (its process ended, or WebKit unloaded it): started again while the extension is loaded (it
+        // finds what WebKit already has, and applies the rest).
         Task { @MainActor [weak self] in
           try? await Task.sleep(for: .seconds(2))
           self?.wakeRelay(id)

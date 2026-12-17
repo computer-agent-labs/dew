@@ -595,6 +595,59 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(fetched, "blocked", "its dynamic rule reaches a new WebKit page")
       }
 
+      s.test("relay idle: a relay stays loaded through 5 idle minutes (no drop, no start, one process), in the pool and store of its profile's pages",
+             timeout: 600, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appending(path: "e2e-relay-idle-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        ctx.onCleanup { try? fm.removeItem(at: folder) }
+        try JSONSerialization.data(withJSONObject: ["manifest_version": 3, "name": "Dew relay idle probe", "version": "1.0",
+                                                    "permissions": ["declarativeNetRequest"], "host_permissions": ["<all_urls>"],
+                                                    "background": ["service_worker": "bg.js"]] as [String: Any])
+          .write(to: folder.appending(path: "manifest.json"))
+        try Data("chrome.runtime.onInstalled.addListener(() => {});".utf8).write(to: folder.appending(path: "bg.js"))
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "relay-idle"])
+        let pageView = try ctx.unwrap((page as? WebKitBrowserHandle)?.webView, "the WebKit page's view")
+        let host = try await Self.host(ctx, app)
+        let extensions = ctx.engine.extensions
+        let id = try await extensions.loadUnpacked(at: folder)
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        try await ctx.waitUntil("the probe in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
+        try await ctx.waitUntil("its relay connected", timeout: 60) { host.connectedRelays.contains(id) }
+        try await ctx.waitUntil("its first state answered", timeout: 120) { host.relayAnswerHistory[id]?.isEmpty == false }
+        let context = try ctx.unwrap(host.context(for: id), "its WebKit context")
+        let backgroundView = NSSelectorFromString("_backgroundWebView")
+        guard context.responds(to: backgroundView), let view = context.perform(backgroundView)?.takeUnretainedValue() as? WKWebView else {
+          try ctx.skip("this WebKit gives no look at an extension's background")
+        }
+        let process = { (view.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0 }
+        let processAtStart = process()
+        let lines = { host.relayConnects.filter { $0.contains(id) }.map { $0.replacingOccurrences(of: id, with: "") } }
+        let mark = lines().last
+        func since() -> [String] {
+          let all = lines()
+          guard let mark, let i = all.lastIndex(of: mark) else { return all }
+          return Array(all[(i + 1)...])
+        }
+        // Past WebKit's unload: a background that hasn't posted on its ports for 2 minutes goes at its next 30 s check.
+        await ctx.sleep(330)
+        let after = since()
+        let dropped = after.filter { $0.contains("disconnected") || $0.contains("let go") }
+        let started = after.filter { $0.contains("taken") }
+        ctx.log("RELAY-IDLE|process \(processAtStart) then \(process())|lines after the first answer: \(after.count)|" + after.suffix(8).joined(separator: " | "))
+        ctx.expect(processAtStart != 0, "its background has a process")
+        ctx.expect(dropped.isEmpty, "its relay's port stayed open (\(dropped.count) drops)")
+        ctx.expect(started.isEmpty, "no new relay port was taken (\(started.count))")
+        ctx.expectEqual(process(), processAtStart, "its background is the same process")
+        ctx.expect(view.configuration.processPool === pageView.configuration.processPool, "its background is in the pool of the profile's pages")
+        ctx.expect(view.configuration.websiteDataStore === pageView.configuration.websiteDataStore, "its background uses the profile's store")
+        ctx.expect(view.configuration.websiteDataStore.isPersistent, "its background's store is the profile's persistent one")
+      }
+
       s.test("relay port guard: an extension's frame on a WebKit page has no native messaging, and its own page without Dew's shim can't take the relay's port, neither while the relay holds it nor in the moments after it goes",
              timeout: 600, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
@@ -2864,8 +2917,8 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
           }
         }
         defer { for context in contexts { try? controller.unload(context) } }
-        // A's background kept loaded, as Dew keeps its relays (WebKit unloads one about 30 s after its last start, and a
-        // compile can take longer).
+        // A's background kept loaded (this probe posts nothing while a compile runs, and WebKit unloads a background that
+        // hasn't posted on its ports for 2 minutes).
         let contextA = contexts[1]
         let keepAlive = Task { @MainActor in
           while !Task.isCancelled {

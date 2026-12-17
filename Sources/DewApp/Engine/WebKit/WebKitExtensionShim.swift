@@ -980,6 +980,9 @@ enum WebKitExtensionShim {
     progress = (name) => { try { port.postMessage({ progress: name }); } catch (e) {} };
     // Said at once, in the turn it connects: Dew lets go only of a port that never says anything (not the relay's).
     progress('connected');
+    // A word every minute: WebKit unloads a background whose ports it hasn't posted on for 2 minutes (checked every 30 s),
+    // and Dew would start it again at once, a new process each time. Whether or not a state is being applied.
+    const alive = setInterval(() => { try { port.postMessage({ alive: true }); } catch (e) {} }, 60000);
     // Dew sends whole states: only the newest waiting one is applied (each apply can be a compile of tens of seconds,
     // and a burst of changes needs only its end). A state a newer one replaced is answered as such, not applied.
     let next = null;
@@ -1008,6 +1011,7 @@ enum WebKitExtensionShim {
       if (!busy) run();
     });
     port.onDisconnect.addListener(() => {
+      clearInterval(alive);
       setTimeout(connect, wait);
       wait = Math.min(wait * 2, 60000);
     });
