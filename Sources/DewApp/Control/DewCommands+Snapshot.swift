@@ -678,11 +678,15 @@ extension DewCommands {
       // below the skipped one, added at the end.
       if (pruned.size) {
         const rescued = new Set();
-        // Edges included: that's where fixed widgets sit.
+        // Edges included: that's where fixed widgets sit. Sampled over the page's own area, which leaves out scroll bars
+        // that always show (they take room from the page, so a widget pinned to the right edge sits left of one): the
+        // root's client box, the body's in quirks mode, the whole viewport when that reads 0.
+        const root = document.compatMode === 'BackCompat' ? document.body : document.documentElement;
+        const gw = Math.min(vw, (root && root.clientWidth) || vw), gh = Math.min(vh, (root && root.clientHeight) || vh);
         const at = [0.02, 0.2, 0.4, 0.6, 0.8, 0.98];
         for (const fx of at) for (const fy of at) {
           let below = null;
-          for (let p = document.elementFromPoint(fx * vw, fy * vh); p; p = p.parentElement) {
+          for (let p = document.elementFromPoint(fx * gw, fy * gh); p; p = p.parentElement) {
             if (pruned.has(p)) { if (below) rescued.add(below); break; }
             const b = p.getBoundingClientRect();
             if (b.right > 0 && b.bottom > 0 && b.left < vw && b.top < vh) below = p;

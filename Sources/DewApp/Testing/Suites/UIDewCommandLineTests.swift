@@ -890,6 +890,16 @@ extension UISuites {
       ctx.expect(slowClick.status == 0, "click --wait --settled --timeout on a 3.5 s load settles in what's left", slowClick.stderr)
       ctx.expect(Date().timeIntervalSince(started) < 7, "within the timeout", "\(Date().timeIntervalSince(started)) s")
       ctx.expectEqual(await dew("js", "document.title", "--tab", id).json as? String, "Slow settle", "on the page it led to")
+
+      // A scroll bar that always shows (a mouse attached, or "Show scroll bars: Always") takes room from the page: a
+      // fixed button in the corner, inside a box that's off screen, sits left of it and is still listed. The fixture
+      // styles its scroll bar, which takes room whatever the system setting.
+      _ = await dew("navigate", try ctx.fixture("/dew/snapshot-scrollbar.html").absoluteString, "--tab", id, "--wait", "--timeout", "15")
+      try await ctx.waitUntil("the scroll bar page is ready", timeout: 10) { await dew("js", "window.__ready === true", "--tab", id).json as? Bool == true }
+      let bar = await dew("js", "innerWidth - document.documentElement.clientWidth", "--tab", id).json as? Int ?? 0
+      try ctx.require(bar >= 30, "the page's scroll bar takes room from it", "\(bar) px")
+      let barred = ((await dew("snapshot", "--tab", id)).json as? [String: Any])?["items"] as? [[String: Any]] ?? []
+      ctx.expect(item("Help", in: barred) != nil, "a fixed button in the corner beside a scroll bar that always shows is listed", "\(barred)")
     }
 
     s.test("dew cli: snapshot lists the checkboxes and radios a page draws itself, names lists by their labels and icons by their tooltips, and clicks on those refs toggle them",

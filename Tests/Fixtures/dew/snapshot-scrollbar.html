@@ -1,0 +1,29 @@
+<!doctype html>
+<html data-fixture="dew.snapshot-scrollbar">
+<head>
+<meta charset="utf-8">
+<title>Dew snapshot scroll bar</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+/* A scroll bar that always shows and takes room from the page, as with a mouse attached or "Show scroll bars: Always":
+   a styled one does whatever the system setting is. Wide, so the widget below sits well left of the viewport's edge. */
+::-webkit-scrollbar { width: 40px; height: 40px; background: #eee; }
+::-webkit-scrollbar-thumb { background: #999; }
+#below { margin-top: 3000px; }
+#help { position: fixed; right: 8px; bottom: 8px; min-width: 0; width: 80px; margin: 0; padding: 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>Scroll bar fixture</h1>
+<p>A fixed button in the bottom-right corner, inside a box that's off screen.</p>
+</main>
+<div id="below"><button id="far" type="button">Far below</button>
+<button id="help" type="button">Help</button></div>
+<script>
+F.ready();
+</script>
+</body>
+</html>
