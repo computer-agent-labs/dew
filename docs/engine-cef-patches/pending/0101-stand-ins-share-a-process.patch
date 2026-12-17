@@ -107,7 +107,7 @@ index 2d52efb..4d3eabe 100644
    // Create a lock for a specific UrlInfo. This method can be called from both
    // the UI and IO threads. Locks created with the same parameters must always
 diff --git a/content/browser/renderer_host/navigation_request.cc b/content/browser/renderer_host/navigation_request.cc
-index 9144a31..1a59fcd 100644
+index 9144a31..92c1b3c 100644
 --- a/content/browser/renderer_host/navigation_request.cc
 +++ b/content/browser/renderer_host/navigation_request.cc
 @@ -88,6 +88,8 @@
@@ -132,7 +132,7 @@ index 9144a31..1a59fcd 100644
    // A privileged WebContents (see //chrome's PrivilegedWebContents) marks every
    // frame it hosts as privileged, keyed on its constant feature id. Derive this
    // from the WebContents' immutable creation-time marker (reached via the
-@@ -3032,6 +3040,24 @@ void NavigationRequest::BeginNavigationImpl() {
+@@ -3032,6 +3040,26 @@ void NavigationRequest::BeginNavigationImpl() {
           NavigationFastFetchManager::EligibilityReason::kEligible);
    }
  
@@ -140,8 +140,10 @@ index 9144a31..1a59fcd 100644
 +  // site, so a stand-in commits nothing but Dew's placeholder, which Dew's
 +  // interceptor serves for its main frame's http(s) navigations: no other
 +  // scheme (data:, blob:, about:, javascript:, file:, an extension's page) and
-+  // no frame of its own (the placeholder has none).
-+  if (embedder_isolation_info_.is_dew_stand_in() &&
++  // no frame of its own (the placeholder has none). Read from the stand-in's
++  // mark, which every navigation of it has: this navigation's isolation can be
++  // another mode's (a unique instance's or a PDF's are resolved first).
++  if (IsDewStandIn(WebContentsImpl::FromFrameTreeNode(frame_tree_node_)) &&
 +      (!frame_tree_node_->IsOutermostMainFrame() ||
 +       !common_params_->url.SchemeIsHTTPOrHTTPS())) {
 +    StartNavigation();
@@ -157,13 +159,13 @@ index 9144a31..1a59fcd 100644
    // Check Content Security Policy before the NavigationThrottles run. This
    // gives CSP a chance to modify requests that NavigationThrottles would
    // otherwise block. Similarly, the NavigationHandle is created afterwards, so
-@@ -3901,6 +3927,18 @@ void NavigationRequest::OnRequestRedirected(
+@@ -3901,6 +3929,18 @@ void NavigationRequest::OnRequestRedirected(
                perfetto::Flow::FromPointer(this));
    ScopedCrashKeys crash_keys(*this);
  
 +  // Dew (patch 0101): Dew's placeholder never redirects; a stand-in follows no
 +  // redirect (it would commit another response in the shared process).
-+  if (embedder_isolation_info_.is_dew_stand_in()) {
++  if (IsDewStandIn(WebContentsImpl::FromFrameTreeNode(frame_tree_node_))) {
 +    OnRequestFailedInternal(
 +        network::URLLoaderCompletionStatus(net::ERR_ABORTED),
 +        false /* skip_throttles */, std::nullopt /* error_page_content */,
