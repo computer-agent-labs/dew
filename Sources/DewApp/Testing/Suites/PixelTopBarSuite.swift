@@ -415,7 +415,9 @@ enum PixelTopBar {
       let app = sc.app
       let from = try ctx.unwrap(app.currentWorkspace, "current workspace")
       let ws = app.actions.createPrivateWorkspace()
+      // One name and emoji every run: a private workspace's are picked at random.
       ws.title = "Pixel private"
+      ws.icon = "🎨"
       ctx.onCleanup {
         app.actions.goToWorkspace(from)
         await sc.d.e2eDeleteWorkspace(id: ws.id.uuidString)

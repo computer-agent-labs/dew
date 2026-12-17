@@ -1201,6 +1201,11 @@ enum PixelShell {
       let r = try await rig(ctx)
       let wsID = try ctx.unwrap(r.app.createPrivateWorkspace(), "private workspace")
       ctx.onLateCleanup { [d = r.d] in await d.e2eDeleteWorkspace(id: wsID.uuidString) }
+      // One name and emoji every run: a private workspace's are picked at random.
+      if let made = r.app.library.workspaces.first(where: { $0.id == wsID }) {
+        made.title = "Pixel private"
+        made.icon = "🎨"
+      }
       try await ctx.waitUntil("the window shows it", timeout: 5) { r.app.showsIncognito }
       await ctx.sleep(1.2)
       await snap(r, "page-card", "incognito-new-page")
