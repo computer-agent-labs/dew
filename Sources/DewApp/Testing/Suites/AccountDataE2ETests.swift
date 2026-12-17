@@ -791,7 +791,12 @@ final class AccountDataSuites: E2ESuiteProvider {
         ctx.expect(!fm.fileExists(atPath: data.folder.appendingPathComponent("Chromium").path), "no Chromium inside the folder")
         let leftOver = (try? fm.contentsOfDirectory(atPath: root.appendingPathComponent("Left over").path)) ?? []
         ctx.expect(leftOver.isEmpty, "nothing put aside", leftOver.joined(separator: ", "))
-        let rootItems = Set((try? fm.contentsOfDirectory(atPath: root.path)) ?? [])
+        // An atomic save of one of the Mac's own items writes `<item>.sb-<random>` beside it and renames it over the item: one
+        // in flight (`dew-catalog.json` is saved while Dew runs) is that item's, not something left behind.
+        let rootItems = Set((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).filter { name in
+          guard let range = name.range(of: ".sb-") else { return true }
+          return !AccountDataFolders.machineItems.contains(String(name[..<range.lowerBound]))
+        }
         ctx.expect(rootItems.isSubset(of: AccountDataFolders.machineItems), "only the Mac's own in the root", rootItems.sorted().joined(separator: ", "))
 
         // In the engine: the cookies, local storage, extension and separate cookies of launch 1.
