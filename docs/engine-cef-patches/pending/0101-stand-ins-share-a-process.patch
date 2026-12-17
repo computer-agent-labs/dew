@@ -200,20 +200,24 @@ index d871778..b2fc354 100644
  #include "content/public/browser/disallow_activation_reason.h"
  #include "content/public/browser/document_ref.h"
  #include "content/public/browser/document_service_internal.h"
-@@ -465,6 +469,42 @@ class RenderFrameHostOrProxy {
+@@ -465,6 +469,46 @@ class RenderFrameHostOrProxy {
  
  namespace {
  
 +// Dew (patch 0101): what a stand-in's frames may ask the browser for, by name;
 +// every other interface is refused. Stand-ins share one process, so whatever a
 +// frame of one may bind, that process may use as any stand-in's site. A
-+// placeholder document needs only its frame's own hosts, and the extension
-+// bridge only the extension frame host; this list is what they ask for.
++// placeholder document needs only its frame's own hosts (blink's, and
++// content's for its load and same-document commits; what of content's would
++// reach outside the stand-in, new windows and URLs opened elsewhere, is
++// refused in CreateNewWindow and OpenURL), and the extension bridge only the
++// extension frame host; this list is what they ask for.
 +// Interfaces Chromium adds later stay refused until named here.
 +bool DewStandInMayBind(std::string_view name) {
 +  static constexpr auto kAllowed = base::MakeFixedFlatSet<std::string_view>({
 +      "blink.mojom.LocalFrameHost",
 +      "blink.mojom.LocalMainFrameHost",
++      "content.mojom.FrameHost",
 +      "extensions.mojom.LocalFrameHost",
 +  });
 +  return kAllowed.contains(name);
@@ -243,7 +247,7 @@ index d871778..b2fc354 100644
  // Maximum amount of time to wait for beforeunload/unload handlers to be
  // processed by the renderer process.
  constexpr base::TimeDelta kUnloadTimeout = base::Milliseconds(500);
-@@ -10487,6 +10527,17 @@ void RenderFrameHostImpl::BindBrowserInterfaceBrokerReceiver(
+@@ -10487,6 +10531,17 @@ void RenderFrameHostImpl::BindBrowserInterfaceBrokerReceiver(
    }
  
    CHECK(receiver.is_valid());
@@ -261,7 +265,18 @@ index d871778..b2fc354 100644
    if (frame_tree()->is_prerendering()) {
      CHECK(mojo_binder_policy_applier_)
          << "prerendering pages should have a policy applier";
-@@ -10714,6 +10765,12 @@ void RenderFrameHostImpl::GetAssociatedInterface(
+@@ -10548,6 +10603,10 @@ void RenderFrameHostImpl::UpdateState(const blink::PageState& state) {
+ }
+ 
+ void RenderFrameHostImpl::OpenURL(blink::mojom::OpenURLParamsPtr params) {
++  // Dew (patch 0101): a stand-in opens nothing elsewhere (DewStandInMayBind).
++  if (IsDewStandIn(WebContents::FromRenderFrameHost(this))) {
++    return;
++  }
+   // Verify and unpack the Mojo payload.
+   GURL validated_url;
+   scoped_refptr<network::SharedURLLoaderFactory> blob_url_loader_factory;
+@@ -10714,6 +10773,12 @@ void RenderFrameHostImpl::GetAssociatedInterface(
        !mojo_binder_policy_applier_->ApplyPolicyToAssociatedBinder(name)) {
      return;
    }
@@ -274,7 +289,19 @@ index d871778..b2fc354 100644
  
    mojo::ScopedInterfaceEndpointHandle handle = receiver.PassHandle();
    if (associated_registry_->TryBindInterface(name, &handle)) {
-@@ -13071,6 +13128,12 @@ void RenderFrameHostImpl::CommitNavigation(
+@@ -10825,6 +10890,11 @@ void RenderFrameHostImpl::CreateNewWindow(
+   CHECK_CURRENTLY_ON(BrowserThread::UI);
+   TRACE_EVENT2("navigation", "RenderFrameHostImpl::CreateNewWindow",
+                "render_frame_host", this, "url", params->target_url);
++  // Dew (patch 0101): a stand-in opens no window (DewStandInMayBind).
++  if (IsDewStandIn(WebContents::FromRenderFrameHost(this))) {
++    std::move(callback).Run(mojom::CreateNewWindowStatus::kBlocked, nullptr);
++    return;
++  }
+ 
+   // TODO(crbug.com/487768779): Move all `params` validation from this function
+   // into VerifyCreateNewWindowParams.
+@@ -13071,6 +13141,12 @@ void RenderFrameHostImpl::CommitNavigation(
    CHECK_EQ(this, navigation_request->GetRenderFrameHost());
    AssertBrowserContextShutdownHasntStarted();
  
@@ -287,7 +314,7 @@ index d871778..b2fc354 100644
    if (IsOutermostMainFrame() &&
        GetSiteInstance()
            ->GetWebExposedIsolationInfo()
-@@ -14595,6 +14658,14 @@ bool RenderFrameHostImpl::CreateNetworkServiceDefaultFactoryInternal(
+@@ -14595,6 +14671,14 @@ bool RenderFrameHostImpl::CreateNetworkServiceDefaultFactoryInternal(
      ukm::SourceIdObj ukm_source_id,
      mojo::PendingReceiver<network::mojom::URLLoaderFactory>
          default_factory_receiver) {
@@ -302,7 +329,7 @@ index d871778..b2fc354 100644
    CHECK(params->request_initiator_origin_lock.has_value());
    const url::Origin request_initiator =
        params->request_initiator_origin_lock.value();
-@@ -17749,6 +17820,9 @@ void RenderFrameHostImpl::SendCommitNavigation(
+@@ -17749,6 +17833,9 @@ void RenderFrameHostImpl::SendCommitNavigation(
    // up those interfaces for them.
    bool should_block_storage_access_for_pdf =
        GetSiteInstance()->GetSiteInfo().is_pdf();
