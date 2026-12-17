@@ -221,7 +221,7 @@ public final class BrowserActions {
 
   /// Esc on a New Page's command bar: the unused page goes as one left behind does, shown or not, and its pane goes back
   /// to what it showed before (`goToSubsequentTabAfterRemoving`). Not through `removeTab`, which keeps one made in a
-  /// pinned folder and puts up "It's pinned!". In Quick: with pages left, the window stays in
+  /// pinned folder and frees it. In Quick: with pages left, the window stays in
   /// Quick on the page it showed before the New Page (`pageBefore`); emptied, Quick closes back where the window came
   /// from (`leaveEmptiedQuick`, run by the prune, the one way back), and when Q (or the tile) was pressed in another
   /// window still showing that workspace, that window comes forward again (`returnFromQuick`). A window closed or moved
@@ -980,35 +980,16 @@ public final class BrowserActions {
   }
 
   /// True when it registered an Undo step (a batch stacks onto the one before only once it has one of its own).
-  /// `donePinned`: a pinned page goes as any page does, without "It's pinned" (a ✓ or a menu's Mark as done); its
-  /// Undo brings it back pinned, where it was. Not a favorite, which isn't marked as done.
+  /// A pinned page isn't closed: with `freesPinned` it's freed (`unloadByHand`, with its Undo when `canUndo`) and stays
+  /// pinned in its list, its unpinned subpages with it; without, nothing happens (an agent's or the app's own close).
+  /// `donePinned`: a pinned page goes as any page does (a ✓ or a menu's Mark as done); its Undo brings it back pinned,
+  /// where it was. Not a favorite, which isn't marked as done.
   @discardableResult
   public func removeTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false,
-                        showPinWarning: Bool = true, donePinned: Bool = false) -> Bool {
+                        freesPinned: Bool = true, donePinned: Bool = false) -> Bool {
     if tab.pinned, !(donePinned && !tab.isFavorite) {
-      guard showPinWarning else { return false }
-      let children = tab.childTabs.filter { !$0.liveState.pendingDeletion && !$0.pinned }
-      var buttons: [ConfirmationRequest.Button] = [
-        .init(title: "Unpin", style: .main) { [weak self] in
-          self?.togglePin(tab)
-          self?.fx.dismissModal()
-        }
-      ]
-      if !children.isEmpty {
-        let keys = shortcuts?.keycaps(for: tab.displayInSideView ? .doneSideSubPages : .doneMainSubPages) ?? []
-        buttons.append(.init(title: "Mark \(children.count) \(children.count == 1 ? "subpage" : "subpages") as done", style: .secondary,
-                             keyboardShortcut: keys) { [weak self] in
-          // One Undo for them all.
-          var batch = false
-          for child in children {
-            if self?.removingTab(child, userInitiated: true, stackUndo: batch) == true { batch = true }
-          }
-          self?.fx.dismissModal()
-        })
-      }
-      fx.present(confirmation: .init(title: "It's pinned", message: "Unpin it to mark it done.",
-                                     icon: "dew.pin.fill", buttons: buttons))
-      return false
+      guard freesPinned else { return false }
+      return unloadByHand([tab], undoable: canUndo, stackUndo: stackUndo)
     }
     // A thread's chat in Agents isn't closed: it's archived. No page went, so no Undo stacked.
     if markAgentThreadDone(chat: tab) { return false }

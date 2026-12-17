@@ -1537,7 +1537,7 @@ final class AppState {
 
   func open(_ url: URL, in tab: BrowserTab) { runtime.navigate(tab, to: url) }
 
-  /// A ✓, a middle click or a menu's "Mark as done": the pages go, pinned ones too, without "It's pinned" (Undo
+  /// A ✓, a middle click or a menu's "Mark as done": the pages go, pinned ones too, not freed as by their keys (Undo
   /// brings them back pinned), and Tips hear of one pointer Done however many pages it took (none when nothing
   /// went).
   func markDoneByPointer(_ tabs: [BrowserTab]) {

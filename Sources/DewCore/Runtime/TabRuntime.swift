@@ -5294,7 +5294,7 @@ public final class TabRuntime {
   /// opened it (the page the person started from), if that's still there.
   private func removeReturningToOpener(_ tab: BrowserTab, opener: BrowserTab?) {
     let wasShown = visibleTabIDs.contains(tab.id)
-    actions.removeTab(tab, userInitiated: false, canUndo: true, showPinWarning: false)
+    actions.removeTab(tab, userInitiated: false, canUndo: true, freesPinned: false)
     guard tab.liveState.pendingDeletion, wasShown, let opener, opener.workspace != nil, !opener.liveState.pendingDeletion else { return }
     actions.goToTab(opener)
   }

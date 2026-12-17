@@ -556,7 +556,7 @@ final class PinnedSectionTests: XCTestCase {
     actions.setPrimary(page, in: ws)
     actions.setPrimary(a, in: ws)
     XCTAssertNil(page.workspace)
-    XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's pinned\"")
+    XCTAssertTrue(effects.confirmations.isEmpty, "no question")
   }
 
   /// Esc on its command bar (`discardNewPage`): it goes, back to the page that was shown.
@@ -570,7 +570,7 @@ final class PinnedSectionTests: XCTestCase {
     actions.discardNewPage(page)
     XCTAssertNil(page.workspace)
     XCTAssertTrue(ws.primaryTab === b)
-    XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's pinned\"")
+    XCTAssertTrue(effects.confirmations.isEmpty, "no question")
   }
 
   /// Pin on a New Page does nothing, so giving it up or leaving it still takes it; a page with an address isn't touched.

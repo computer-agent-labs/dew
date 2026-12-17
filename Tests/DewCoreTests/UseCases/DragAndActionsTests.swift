@@ -1110,26 +1110,28 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order.count, 4, "and its undo of a's close finds it already back")
   }
 
-  func testPinnedTabAsksBeforeDone() {
+  /// A pinned page's close (⌘W, D, `dew close`, Lazy Search's ✕) frees it instead, with no question: it stays pinned in
+  /// its place, unloaded, its subpages with it; Undo puts it back in its pane. With `freesPinned` off nothing happens.
+  func testPinnedTabIsFreedNotClosed() {
     let a = tab("a"); a.pinned = true
-    actions.removeTab(a)
-    XCTAssertEqual(order, ["a"])
-    XCTAssertEqual(effects.confirmations.last?.title, "It's pinned")
-    effects.confirmations.last?.buttons.first?.action()
-    XCTAssertFalse(a.pinned)
-
-    // Its subpages marked as done from the question are one Undo.
-    let b = tab("b"); b.pinned = true
-    tab("b1", parent: b); tab("b2", parent: b)
-    actions.removeTab(b)
-    effects.confirmations.last?.buttons.first { $0.title == "Mark 2 subpages as done" }?.action()
-    XCTAssertEqual(order, ["a", "b"])
+    tab("a1", parent: a)
+    actions.goToTab(a)
+    XCTAssertTrue(actions.removeTab(a), "an Undo step")
+    XCTAssertEqual(order, ["a", "a1"], "it and its subpage stay")
+    XCTAssertTrue(effects.confirmations.isEmpty, "no question")
+    XCTAssertTrue(effects.unloaded.contains { $0 === a })
+    XCTAssertNil(ws.primaryTab)
     effects.performUndo()
-    XCTAssertEqual(order, ["a", "b", "b1", "b2"], "one Undo brings both back")
+    XCTAssertTrue(ws.primaryTab === a, "Undo: shown again")
+    XCTAssertTrue(a.pinned)
+
+    let b = tab("b"); b.pinned = true
+    XCTAssertFalse(actions.removeTab(b, freesPinned: false))
+    XCTAssertFalse(effects.unloaded.contains { $0 === b }, "an agent's or the app's own close leaves it")
   }
 
-  /// A ✓ or a menu's Mark as done on a pinned page (`donePinned`) marks it done without "It's pinned"; Undo brings it
-  /// back pinned, in its place.
+  /// A ✓ or a menu's Mark as done on a pinned page (`donePinned`) marks it done, not freed; Undo brings it back pinned,
+  /// in its place.
   func testPinnedTabDoneByPointerGoesWithoutAsking() {
     let a = tab("a"); a.pinned = true
     tab("a1", parent: a)
@@ -1137,7 +1139,6 @@ final class BrowserActionsTests: XCTestCase {
     tab("c")
     actions.removeTab(a, donePinned: true)
     XCTAssertEqual(order, ["b", "c"], "its subpage goes with it")
-    XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's pinned\"")
     effects.performUndo()
     XCTAssertEqual(order, ["a", "a1", "b", "c"])
     XCTAssertTrue(ws.tabs[1].parent === a, "a1 back under a")

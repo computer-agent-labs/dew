@@ -113,7 +113,7 @@ extension Commands {
         CommandRow(title: "Mark side page as done", subtitle: pageSubtitle(env, secondary: true), icon: .symbol("checkmark"),
                    disabled: noTarget(env, secondary: true), shiftOption: true, category: .pages, keywords: "close tab", priority: .critical)
       }) { inv in
-        inv.withSelectionTarget(.secondaryTab) { target in inv.env.markDone(target, source: inv.source, showPinWarningForSelection: true) }
+        inv.withSelectionTarget(.secondaryTab) { target in inv.env.markDone(target, source: inv.source) }
       },
 
       CommandDefinition(.summarizeSidePage, fixedRow: {
@@ -226,9 +226,11 @@ extension Commands {
 }
 
 public extension CommandEnvironment {
-  /// Mark pages as done (with the "It's pinned!" alert). A page with unsaved changes asks first ("Leave site?"), the
-  /// selection's in one question; an agent's or `dew`'s doesn't ask (`TabRuntime.askBeforeLeaving`).
-  func markDone(_ target: ModalTarget, source: ActionOrigin, showPinWarningForSelection: Bool = false) {
+  /// Mark pages as done. A pinned page isn't: it's freed (Free page, `CommandContext.freePages`), and stays pinned in its
+  /// list, unloaded; Undo puts it back where it was shown. Its ✓, a middle click or its menu's Mark as done close it. A
+  /// page with unsaved changes asks first ("Leave site?"), the selection's in one question; an agent's or `dew`'s
+  /// doesn't ask (`TabRuntime.askBeforeLeaving`).
+  func markDone(_ target: ModalTarget, source: ActionOrigin) {
     // Done on a page it keeps closes its mini-window at once, as its close light does: nothing is left, so nothing asks.
     if case .tab(let id) = target, keepsInMiniWindow(id) {
       context.closeMiniWindow(id)
@@ -240,63 +242,52 @@ public extension CommandEnvironment {
     case .tab(let id): ids = [id]
     }
     context.askBeforeClosing(ids) { [weak self] in
-      self?.markingDone(target, source: source, showPinWarningForSelection: showPinWarningForSelection)
+      self?.markingDone(target, source: source)
     }
   }
 
-  private func markingDone(_ target: ModalTarget, source: ActionOrigin, showPinWarningForSelection: Bool) {
+  private func markingDone(_ target: ModalTarget, source: ActionOrigin) {
     switch target {
     case .selection(let ids):
-      // One Undo for the pages it closed: the first that closes starts it (a pinned page spared first isn't that one).
+      // One Undo for the pages it closed and the pinned ones it freed: the first that closes starts it, the free (all of
+      // them at once, after the closes) joins it.
       let before = context.undoChangeCount
+      var pinned: [UUID] = []
       for id in ids {
-        markDone(tabID: id, source: source, stackUndo: context.undoChangeCount > before, showPinWarning: showPinWarningForSelection)
+        if freesInstead(id) { pinned.append(id); continue }
+        markDone(tabID: id, source: source, stackUndo: context.undoChangeCount > before)
       }
+      if !pinned.isEmpty { context.freePages(pinned, stackUndo: context.undoChangeCount > before) }
       context.selectedTabIDs = []
     case .tab(let id):
       // Kept meanwhile (pinned or made a favorite while "Leave site?" asked): as above.
       if keepsInMiniWindow(id) { return context.closeMiniWindow(id) }
-      markDone(tabID: id, source: source, stackUndo: false, showPinWarning: true)
+      markDone(tabID: id, source: source, stackUndo: false)
     }
   }
 
-  /// Done on a mini-window's favorite or pinned page isn't marked as done, nor asked about: its window closes as its
-  /// close light closes it (the page stays where it is, the person back where they were). Not for a selection: a
-  /// pinned page in it is spared, where it is. Nor a link's preview of a page that was already open where the link went
-  /// (a page put in Junk drawer by hand, perhaps): it isn't the link's to close.
+  /// Done on a mini-window's favorite or pinned page isn't marked as done, nor freed: its window closes as its close
+  /// light closes it (the page stays where it is, the person back where they were). Not for a selection: a pinned page
+  /// in it is freed, where it is. Nor a link's preview of a page that was already open where the link went (a page put in
+  /// Junk drawer by hand, perhaps): it isn't the link's to close.
   private func keepsInMiniWindow(_ id: UUID) -> Bool {
     guard let tab = context.tab(id), tab.isPoppedOut else { return false }
     return tab.isPinned || context.isFavorite(id) || context.previewsAlreadyOpenPage(id)
   }
 
-  func markDone(tabID: UUID, source: ActionOrigin, stackUndo: Bool, showPinWarning: Bool) {
-    guard let tab = context.tab(tabID) else { return }
+  /// A pinned page, not a favorite (which the app leaves): freed rather than marked as done.
+  private func freesInstead(_ id: UUID) -> Bool {
+    guard let tab = context.tab(id) else { return false }
+    return tab.isPinned && !context.isFavorite(id)
+  }
+
+  /// Marks one page as done, or frees it when it's pinned (`freesInstead`): its unpinned subpages stay (⌥D marks them
+  /// done).
+  func markDone(tabID: UUID, source: ActionOrigin, stackUndo: Bool) {
+    guard context.tab(tabID) != nil else { return }
+    if freesInstead(tabID) { return context.freePages([tabID], stackUndo: stackUndo) }
     // A favorite isn't marked as done: the app leaves it (pinned or not), and it stays pinned.
-    guard tab.isPinned, !context.isFavorite(tabID) else {
-      context.closeTab(tabID, source: source, stackUndo: stackUndo, userInitiated: true, canUndo: true)
-      return
-    }
-    guard showPinWarning else { return }
-    let children = tab.childIDs.compactMap(context.tab).filter { !$0.isPendingDeletion && !$0.isPinned }
-    var buttons = [ModalButton(title: "Unpin", style: .mainAction) { [weak self] in self?.context.setTabPinned([tabID], pinned: false) }]
-    if !children.isEmpty {
-      buttons.append(ModalButton(title: "Mark \(children.count) \("subpage".pluralize(count: children.count)) as done",
-                                 keyboardShortcuts: shortcuts.keycaps(for: tab.isInSideView ? .doneSideSubPages : .doneMainSubPages),
-                                 style: .secondaryAction) { [weak self] in
-        guard let self else { return }
-        self.modals.dismiss()
-        // One Undo for them all, as `closeSubpages`, once any asking first said Leave.
-        self.context.askBeforeClosing(children.map(\.id)) { [weak self] in
-          guard let self else { return }
-          let before = self.context.undoChangeCount
-          for child in children {
-            self.context.closeTab(child.id, source: source, stackUndo: self.context.undoChangeCount > before, userInitiated: true, canUndo: true)
-          }
-        }
-      })
-    }
-    modals.present(.sensitiveOperation(SensitiveOperation(title: "It's pinned", message: "Unpin it to mark it done.",
-                                                          icon: .symbol("dew.pin.fill"), buttons: buttons)))
+    context.closeTab(tabID, source: source, stackUndo: stackUndo, userInitiated: true, canUndo: true)
   }
 
   /// Close every non-pinned, non-pending child page.

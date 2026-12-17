@@ -397,7 +397,7 @@ extension AppState: CommandContext {
     }
   }
 
-  func freePages(_ tabIDs: [UUID]) { actions.unloadByHand(tabIDs.compactMap(findTab)) }
+  func freePages(_ tabIDs: [UUID], stackUndo: Bool) { actions.unloadByHand(tabIDs.compactMap(findTab), stackUndo: stackUndo) }
 
   func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool) {
     guard let tab = findTab(tabID), let ws = library.workspace(withID: workspaceID) else { return }

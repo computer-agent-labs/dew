@@ -737,6 +737,16 @@ extension BrowserWindows: ActionEffects {
     app.activeFavorite = nil
     return workspace
   }
+  /// Undo of that close: the window other than the active one showing `workspace`, with no favorite open, opens `tab`
+  /// again; its panes show it (and make its page) at once.
+  func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool {
+    guard let app = entries.first(where: {
+      $0.app !== active && !$0.app.isClosed && $0.app.currentWorkspace === workspace && $0.app.activeFavorite == nil
+    })?.app else { return false }
+    app.activeFavorite = tab
+    app.refreshDisplayedTabs(immediately: true)
+    return true
+  }
   /// Whether a window shows favorite `tab` open in a private workspace (Task Manager keeps it from agents, as Dew Agent
   /// is off on it there; `TabRuntime.dewAgentIsOff` sees only the active window's).
   func showsFavoriteInPrivateWorkspace(_ tab: BrowserTab) -> Bool {

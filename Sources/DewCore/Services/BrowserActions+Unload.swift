@@ -1,7 +1,8 @@
 import Foundation
 
 extension BrowserActions {
-  /// Free (unload), the person's own (a page's menu, a select-mode selection's, a favorite's): a page a pane shows leaves
+  /// Free (unload), the person's own (a page's menu, a select-mode selection's, a favorite's, Free page's keys, a pinned
+  /// page's Mark as done keys): a page a pane shows leaves
   /// it first, so nothing makes it again, and nothing takes its place. The pane shows what it shows with no page (the
   /// main pane the empty workspace's backdrop, Side its home); the page stays in its list, unloaded. The main page of a
   /// pair takes its attached side page with it, and the pair's split screen closes (`letGoOfAttached`); the open
@@ -11,33 +12,108 @@ extension BrowserActions {
   /// leaves the selection as it is, so a workspace still goes back to the page used last.
   /// `sideGoes`: whether an attached side page is unloaded with its main page (Task Manager's: only one it named); one
   /// that isn't still leaves Side with the pair.
-  public func unloadByHand(_ pages: [BrowserTab], sideGoes: (BrowserTab) -> Bool = { _ in true }) {
+  /// `undoable`: one Undo step puts the pages that left a pane back in it, loaded again (`putBack`); none when no pane
+  /// changed (pages freed from the list only stay unloaded). Not Task Manager's, which asked on its card. `stackUndo`
+  /// joins the step before (a selection's pages marked as done, with its pinned ones freed). True when it registered one.
+  @discardableResult
+  public func unloadByHand(_ pages: [BrowserTab], sideGoes: (BrowserTab) -> Bool = { _ in true }, undoable: Bool = true,
+                           stackUndo: Bool = false) -> Bool {
+    let keyboard = keyboardPage()
     var unloads: [BrowserTab] = []
+    var spots: [FreedSpot] = []
     func add(_ page: BrowserTab) { if !unloads.contains(where: { $0 === page }) { unloads.append(page) } }
     for page in pages {
       add(page)
-      if let side = leavePanes(page), sideGoes(side) { add(side) }
+      if let side = leavePanes(page, spots: &spots), sideGoes(side) { add(side) }
     }
     for page in unloads {
       fx.unload(page)
       sendFavoriteHome(page)
     }
+    guard undoable, !spots.isEmpty else { return false }
+    // The page that had the keyboard goes back last, so it has it again.
+    let ordered = spots.filter { $0.page !== keyboard } + spots.filter { $0.page === keyboard }
+    let one = unloads.count == 1
+    fx.registerUndo(title: one ? "Page freed" : "Pages freed", menuName: one ? "Free Page" : "Free Pages", stack: stackUndo,
+                    scope: .pages(unloads, in: spots.map(\.workspace)),
+                    undo: { [weak self] in self?.putBack(ordered) }, cleanup: nil)
+    return true
+  }
+
+  /// Where a page freed by hand was shown, for its Undo: the main pane (the attached side page follows it), Side, or the
+  /// open favorite, with the page under it and whether the window then in front had it open (else another window did).
+  struct FreedSpot {
+    enum Pane { case main, side, favorite(under: BrowserTab?, inFrontWindow: Bool) }
+    let page: BrowserTab
+    let workspace: Workspace
+    let pane: Pane
+  }
+
+  /// The page with the keyboard in the window in front: its open favorite, or its focused pane's page.
+  private func keyboardPage() -> BrowserTab? {
+    if let favorite = library.activeFavorite { return favorite }
+    guard let workspace = library.currentWorkspace else { return nil }
+    return workspace.liveState.focusedOn == .secondary ? workspace.secondaryTab : workspace.primaryTab
+  }
+
+  /// Undo of a Free by hand: each page back in the pane it left, which loads it again. One closed, moved to another
+  /// workspace or put away with its workspace (archived, deleted) since stays where it is: the steps that did that have
+  /// their own Undo. The window in front stays on its workspace: another workspace's page goes back in its own panes (the
+  /// window showing it shows it), as a favorite open in another window opens there again.
+  func putBack(_ spots: [FreedSpot]) {
+    for spot in spots {
+      let page = spot.page, workspace = spot.workspace
+      guard library.contains(workspace), workspace.archivedTimestamp == nil, !page.liveState.pendingDeletion else { continue }
+      let inFront = workspace === library.currentWorkspace
+      switch spot.pane {
+      case .favorite(let under, let inFrontWindow):
+        guard page.isFavorite, page.favoriteScope == workspace.favoriteScope else { continue }
+        // The page it was open over, back under it, as it was (its pair's Side was left as it is).
+        if workspace.primaryTab == nil, let under, under.workspace === workspace, !under.liveState.pendingDeletion,
+           !under.displayInSideView {
+          setPrimary(under, in: workspace, followsPair: false)
+        }
+        if inFrontWindow, inFront {
+          goToFavorite(page)
+        } else {
+          _ = fx.reopenFavoriteInOtherWindow(page, showing: workspace)
+        }
+      case .main:
+        guard page.workspace === workspace, !page.displayInSideView else { continue }
+        if inFront {
+          goToTab(page)
+        } else {
+          // `followPair` runs only for the window in front's workspace: its attached side page goes back by hand.
+          setPrimary(page, in: workspace)
+          if let side = workspace.attachedSide(of: page), !side.liveState.pendingDeletion { setSecondary(side, in: workspace) }
+        }
+      case .side:
+        guard page.workspace === workspace, page.displayInSideView else { continue }
+        // Back already with its main page, beside it.
+        if workspace.secondaryTab === page { continue }
+        if inFront { goToTab(page) } else { setSecondary(page, in: workspace) }
+      }
+    }
   }
 
   /// `page` stops being shown or selected in the window's workspace: returns the side page attached to it when it was
-  /// that workspace's main page (it goes too).
-  private func leavePanes(_ page: BrowserTab) -> BrowserTab? {
+  /// that workspace's main page (it goes too). Each pane it left goes in `spots`, for the Undo.
+  private func leavePanes(_ page: BrowserTab, spots: inout [FreedSpot]) -> BrowserTab? {
     if page.isFavorite {
       let workspace: Workspace
+      let inFrontWindow: Bool
       if library.activeFavorite === page, let current = library.currentWorkspace {
         library.activeFavorite = nil
         workspace = current
+        inFrontWindow = true
       } else if let shown = fx.closeFavoriteInOtherWindow(page) {
         // Open in another window (its right-click doesn't make it the active one): it closes onto no page there too.
         workspace = shown
+        inFrontWindow = false
       } else {
         return nil
       }
+      spots.append(FreedSpot(page: page, workspace: workspace, pane: .favorite(under: workspace.primaryTab, inFrontWindow: inFrontWindow)))
       if let under = workspace.primaryTab { workspace.liveState.unloadedMain = under }
       setPrimary(nil, in: workspace)
       settleKeyboard(in: workspace)
@@ -47,6 +123,7 @@ extension BrowserActions {
     var attached: BrowserTab?
     if workspace.primaryTab === page {
       attached = workspace.attachedSide(of: page)
+      spots.append(FreedSpot(page: page, workspace: workspace, pane: .main))
       workspace.liveState.unloadedMain = page
       setPrimary(nil, in: workspace)
       // Another window's workspace: `followPair` runs only for the active window's, so Side lets go of the pair's page
@@ -54,6 +131,7 @@ extension BrowserActions {
       if let attached, workspace.secondaryTab === attached { setSecondary(nil, in: workspace) }
     }
     if workspace.secondaryTab === page {
+      spots.append(FreedSpot(page: page, workspace: workspace, pane: .side))
       workspace.liveState.unloadedSide = page
       setSecondary(nil, in: workspace)
     }

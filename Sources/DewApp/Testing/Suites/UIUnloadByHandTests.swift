@@ -6,8 +6,9 @@ import DewCore
 
 /// Free (unload) by hand on the shown page (`BrowserActions.unloadByHand`, what the page menu's item and Free page's ⌃U
 /// call): its browser closes, the main pane shows the empty workspace's background, and nothing loads in its place, the workspace's last
-/// loaded page too. Nothing selected stays so through a switch away and back, and through ⌘T then Esc; a click on a row
-/// opens a page from there.
+/// loaded page too. Undo (⌘Z) puts it back, loaded. Nothing selected stays so through a switch away and back, and
+/// through ⌘T then Esc; a click on a row opens a page from there. ⌘W on a pinned page frees it the same way, with no
+/// question, and Undo puts it back.
 extension UISuites {
   func addUnloadByHandTests(_ s: E2ESuite) {
     s.test("unload by hand: the shown page unloads to no page, the last loaded one too, nothing loads back or on a switch, and a click opens a page from there",
@@ -39,6 +40,16 @@ extension UISuites {
       ctx.expect(app.palette.showsWallpaper, "the empty workspace's background shows")
       ctx.expect(E2EViewFrames.frame("content.newPageBackground", in: w) != nil, "the background view is in the window")
 
+      // ⌘Z: back in its pane, loaded again. Then freed again, for the steps below.
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      env.run(.undoLastAction, keyboardShortcut: true)
+      try await ctx.waitUntil("b back and loaded", timeout: 10) {
+        app.displayedPrimaryTab === b && runtime.browser(for: b) != nil
+      }
+      _ = try await ctx.readyBrowser(d, w, t["b"])
+      try await pressFreePage(ctx, app, w)
+      try await ctx.waitUntil("b freed again", timeout: 3) { runtime.browser(for: b) == nil && app.displayedPrimaryTab == nil }
+
       // Away and back: still nothing.
       _ = try await ctx.workspace(d, "Unload by hand, elsewhere", tree: [("o", [])])
       app.actions.goToWorkspace(ws)   // the app's own switch (the driver's selects a page in a workspace showing none)
@@ -54,6 +65,16 @@ extension UISuites {
       // A click on a row opens its page.
       await d.e2eSelectTab(id: t["a"])
       _ = try await ctx.readyBrowser(d, w, t["a"])
+
+      // ⌘W on it pinned: freed, not closed, with no question; it stays pinned in its place. ⌘Z shows it again.
+      app.actions.togglePin(a)
+      try ctx.require(a.pinned, "a is pinned")
+      env.run(.doneActivePage, keyboardShortcut: true)
+      try await ctx.waitUntil("a freed, no page shown", timeout: 3) { runtime.browser(for: a) == nil && app.displayedPrimaryTab == nil }
+      ctx.expect(app.modals.current == nil, "no question", "\(app.modals.current.map(\.id) ?? "")")
+      ctx.expect(a.workspace === ws && a.pinned && !a.liveState.pendingDeletion, "a stays, pinned")
+      env.run(.undoLastAction, keyboardShortcut: true)
+      try await ctx.waitUntil("a back and loaded", timeout: 10) { app.displayedPrimaryTab === a && runtime.browser(for: a) != nil }
     }
 
     s.test("unload by hand: the favorite open in a window that isn't the active one closes onto no page there and stays unloaded",
@@ -78,6 +99,14 @@ extension UISuites {
         }
         await ctx.sleep(0.02)
       }
+
+      // ⌘Z in the active window: the favorite opens again in the other window, loaded there; the active one keeps its page.
+      let env = try ctx.unwrap(first.commandSystem?.env, "command environment")
+      env.run(.undoLastAction, keyboardShortcut: true)
+      try await ctx.waitUntil("the favorite open and loaded there again", timeout: 10) {
+        second.activeFavorite === favorite && runtime.browser(for: favorite) != nil
+      }
+      ctx.expect(first.activeFavorite == nil && first.displayedPrimaryTab === setup.firstPage, "the active window as it was")
     }
   }
 }
@@ -274,6 +303,45 @@ final class UIUnloadByHandCaptures: E2ESuiteProvider {
         }
         await ctx.sleep(0.8)
         _ = ctx.capture(setup.w2, "unload-other-window-after")
+      }
+      s.test("pinned page: ⌘W before (the question it asked) and after (freed), and ⌘Z, light", timeout: 120,
+             requires: [.shellDriver, .fixtures, .captures]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        let previousScheme = app.preferences.colorScheme
+        ctx.onCleanup { app.preferences.colorScheme = previousScheme; app.updatePalette(); env.modals.dismiss() }
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        let content = try ctx.unwrap(w.contentView, "content view")
+        await E2EInput.move(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
+        let t = try await ctx.workspace(d, "Pinned ⌘W", tree: [("first", []), ("second", []), ("third", [])])
+        let second = try ctx.unwrap(UUID(uuidString: t["second"]).flatMap(app.findTab), "the second page")
+        app.actions.togglePin(second)
+        await d.e2eSelectTab(id: t["second"])
+        _ = try await ctx.readyBrowser(d, w, t["second"])
+
+        // Before: the question ⌘W asked on a pinned page until now, drawn as it was (it's gone from the app).
+        env.modals.present(.sensitiveOperation(SensitiveOperation(title: "It's pinned", message: "Unpin it to mark it done.",
+                                                                  icon: .symbol("dew.pin.fill"),
+                                                                  buttons: [ModalButton(title: "Unpin", style: .mainAction) {}])))
+        await ctx.sleep(0.8)
+        _ = ctx.capture(w, "pinned-cmdw-before-light")
+        env.modals.dismiss()
+        await ctx.sleep(0.4)
+
+        // After: ⌘W frees it. No page, the row still pinned and unloaded.
+        env.run(.doneActivePage, keyboardShortcut: true)
+        try await ctx.waitUntil("no page shown", timeout: 3) { app.runtime.browser(for: second) == nil && app.displayedPrimaryTab == nil }
+        await ctx.sleep(0.8)
+        _ = ctx.capture(w, "pinned-cmdw-after-light")
+
+        // ⌘Z: back, loaded.
+        env.run(.undoLastAction, keyboardShortcut: true)
+        _ = try await ctx.readyBrowser(d, w, t["second"])
+        await ctx.sleep(0.5)
+        _ = ctx.capture(w, "pinned-cmdw-undo-light")
       }
     }]
   }

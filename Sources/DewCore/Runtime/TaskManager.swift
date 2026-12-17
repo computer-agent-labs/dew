@@ -669,7 +669,7 @@ public final class TaskManager {
   /// fields, and loads again where it was when opened); a shown one or a favorite as the page menu's Free does (its pane
   /// lets go of it, an attached side page with it). None is loaded again ahead of time until it's shown. Only pages of
   /// `unloadPlan` go, and with `within` (what a card named), only those of it too: a side page attached since stays loaded.
-  /// The pages it unloaded.
+  /// No Undo: the person said yes on its card, and a hidden page freed in place keeps its history. The pages it unloaded.
   @discardableResult
   public func unload(_ tabs: [BrowserTab], actions: BrowserActions, within named: [BrowserTab]? = nil) -> [BrowserTab] {
     let plan = unloadPlan(tabs).filter { tab in named?.contains { $0 === tab } ?? true }
@@ -680,7 +680,7 @@ public final class TaskManager {
       byHand.append(tab)
     }
     // A side page asleep in place keeps its history: it leaves Side with its main page, and isn't unloaded.
-    if !byHand.isEmpty { actions.unloadByHand(byHand, sideGoes: planned) }
+    if !byHand.isEmpty { actions.unloadByHand(byHand, sideGoes: planned, undoable: false) }
     runtime.noteUnloadedByHand(plan.map(\.id))
     return plan
   }

@@ -123,6 +123,9 @@ public protocol ActionEffects: AnyObject {
   /// Free (unload) by hand on a favorite open in a window other than the active one (the active window's is the library's
   /// `activeFavorite`): that window closes it, and the workspace it shows is returned. Nil when no other window has it open.
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace?
+  /// Its Undo: the window other than the active one that shows `workspace`, with no favorite open, opens favorite `tab`
+  /// again. False when no window does.
+  func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool
   /// A workspace's Chromium profile changed (its profile, Incognito): its open pages move to the new profile
   /// (`TabRuntime.workspaceProfileDidChange`).
   func workspaceProfileDidChange(_ workspace: Workspace)
@@ -194,6 +197,7 @@ public extension ActionEffects {
   func dismissModal() {}
   func unload(_ tab: BrowserTab) {}
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? { nil }
+  func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool { false }
   func workspaceProfileDidChange(_ workspace: Workspace) {}
   func deleteProfileData(_ profile: ProfileKind) {}
   func offerLinkRuleMove(to workspace: Workspace) {}
@@ -231,6 +235,9 @@ final class UndoMutedEffects: ActionEffects {
   func dismissModal() { base.dismissModal() }
   func unload(_ tab: BrowserTab) { base.unload(tab) }
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? { base.closeFavoriteInOtherWindow(tab) }
+  func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool {
+    base.reopenFavoriteInOtherWindow(tab, showing: workspace)
+  }
   func workspaceProfileDidChange(_ workspace: Workspace) { base.workspaceProfileDidChange(workspace) }
   func deleteProfileData(_ profile: ProfileKind) { base.deleteProfileData(profile) }
   func offerLinkRuleMove(to workspace: Workspace) { base.offerLinkRuleMove(to: workspace) }
@@ -326,6 +333,11 @@ public final class RecordingEffects: ActionEffects {
   public func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? {
     guard let index = otherWindowsFavorites.firstIndex(where: { $0.favorite === tab }) else { return nil }
     return otherWindowsFavorites.remove(at: index).workspace
+  }
+  public func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool {
+    guard !otherWindowsFavorites.contains(where: { $0.workspace === workspace }) else { return false }
+    otherWindowsFavorites.append((tab, workspace))
+    return true
   }
   public func workspaceProfileDidChange(_ workspace: Workspace) { profileChanges.append(workspace) }
   public func deleteProfileData(_ profile: ProfileKind) { deletedProfileData.append(profile) }

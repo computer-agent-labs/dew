@@ -3,7 +3,7 @@ import XCTest
 
 /// Free (unload) by hand (`BrowserActions.unloadByHand`): a shown page leaves its pane, so nothing makes it again and
 /// no other page loads in its place; nothing selected stays that way across a switch, ⌘T and Esc, while ↓ / ↑ go on from
-/// the unloaded page's place.
+/// the unloaded page's place. One Undo puts the pages that left a pane back in it.
 @MainActor
 final class UnloadByHandTests: XCTestCase {
   private var library: BrowserLibrary!
@@ -36,10 +36,15 @@ final class UnloadByHandTests: XCTestCase {
     effects.unload(b)
     XCTAssertTrue(ws.primaryTab === b, "an unload that isn't by hand keeps it")
 
+    XCTAssertTrue(effects.undoStack.isEmpty, "no pane changed: no Undo")
     actions.unloadByHand([b])
     XCTAssertNil(ws.primaryTab)
     XCTAssertTrue(effects.unloaded.last === b)
     XCTAssertTrue(b.workspace === ws, "it stays in the list")
+    XCTAssertEqual(effects.performUndo(), "Page freed")
+    XCTAssertTrue(ws.primaryTab === b, "Undo: back in its pane")
+    XCTAssertFalse(actions.unloadByHand([b], undoable: false), "Task Manager's: no Undo")
+    XCTAssertTrue(effects.undoStack.isEmpty)
 
     let other = Fixture.workspace("O", in: library)
     actions.goToWorkspace(other)
@@ -86,6 +91,35 @@ final class UnloadByHandTests: XCTestCase {
     XCTAssertFalse(ws.secondaryTab === notes)
     XCTAssertTrue(effects.unloaded.contains { $0 === notes }, "its attached Side page unloads too")
     XCTAssertEqual(effects.splitScreenOpen, false)
+    effects.performUndo()
+    XCTAssertTrue(ws.primaryTab === docs, "Undo: the pair comes back together")
+    XCTAssertTrue(ws.secondaryTab === notes)
+    XCTAssertEqual(effects.splitScreenOpen, true)
+  }
+
+  /// Several pages freed at once are one Undo step: each goes back to the pane it left, the keys to the page that had
+  /// them. A page closed since stays closed.
+  func testUndoPutsASelectionBackInOneStepButNotAClosedPage() {
+    let a = page("a"), s = page("s", side: true), c = page("c")
+    actions.setPrimary(a, in: ws)
+    actions.setSecondary(s, in: ws)
+    effects.setSplitScreen(open: true)
+    ws.liveState.focusedOn = .secondary
+    actions.unloadByHand([a, s, c])
+    XCTAssertNil(ws.primaryTab)
+    XCTAssertNil(ws.secondaryTab)
+    XCTAssertEqual(effects.undoStack.map(\.title), ["Pages freed"])
+    effects.performUndo()
+    XCTAssertTrue(ws.primaryTab === a)
+    XCTAssertTrue(ws.secondaryTab === s)
+    XCTAssertEqual(ws.liveState.focusedOn, .secondary, "the keys back on Side")
+    XCTAssertTrue(effects.undoStack.isEmpty, "one step for them all")
+
+    actions.unloadByHand([a])
+    actions.removingTab(a, canUndo: false)
+    effects.performUndo()
+    XCTAssertNil(ws.primaryTab, "closed since: not back")
+    XCTAssertNil(a.workspace)
   }
 
   /// The open favorite closes onto nothing: the page under it isn't brought back.
@@ -98,6 +132,20 @@ final class UnloadByHandTests: XCTestCase {
     XCTAssertNil(library.activeFavorite)
     XCTAssertNil(ws.primaryTab)
     XCTAssertTrue(effects.unloaded.contains { $0 === favorite })
+    effects.performUndo()
+    XCTAssertTrue(library.activeFavorite === favorite, "Undo: open again")
+    XCTAssertTrue(ws.primaryTab === a, "over the page it was open over")
+
+    // Open in another window: Undo opens it there again, not in the window in front.
+    library.activeFavorite = nil
+    let other = Fixture.workspace("O", in: library)
+    effects.otherWindowsFavorites = [(favorite, other)]
+    actions.unloadByHand([favorite])
+    XCTAssertTrue(effects.otherWindowsFavorites.isEmpty)
+    effects.performUndo()
+    XCTAssertTrue(effects.otherWindowsFavorites.first?.favorite === favorite)
+    XCTAssertTrue(effects.otherWindowsFavorites.first?.workspace === other)
+    XCTAssertNil(library.activeFavorite)
   }
 
   /// ⌘T, then Esc, from nothing selected: nothing again, not the page used last. ↓ / ↑ go on from the unloaded page's

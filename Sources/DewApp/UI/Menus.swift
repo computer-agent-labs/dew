@@ -216,8 +216,8 @@ enum TabRowMenu {
       let threadItems = AppExtras.appChat?.threadMenuItems(threadID: thread.id, app: app) ?? []
       if !threadItems.isEmpty { items += threadItems + [.divider] }
     }
-    // One Undo for the pages it closes, started by the first that closes. Unlike the keyboard's Mark as done, pinned
-    // pages go too, without "It's pinned" (`markDoneByPointer`), so does a selected pinned subpage of a selected page
+    // One Undo for the pages it closes, started by the first that closes. Unlike the keyboard's Mark as done, which
+    // frees them, pinned pages go too (`markDoneByPointer`), so does a selected pinned subpage of a selected page
     // (its page lets it go rather than closing it). (TabRowMenuContent.markDone.)
     items.append(.button("Mark as done", systemImage: "checkmark") {
       // (Tips hear a page marked done by the pointer: `markDoneByPointer`.)

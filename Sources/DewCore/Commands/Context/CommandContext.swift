@@ -127,8 +127,8 @@ public protocol CommandContext: AnyObject {
   func editPinnedURL(_ tabID: UUID, urlString: String)
   func goBackToPinnedURL(_ tabIDs: [UUID])
   /// Free (unload) by hand, as the page's menu does (`BrowserActions.unloadByHand`): a page a pane shows leaves it empty,
-  /// and stays in the sidebar unloaded.
-  func freePages(_ tabIDs: [UUID])
+  /// and stays in the sidebar unloaded. One Undo step puts it back; `stackUndo` joins it to the step before.
+  func freePages(_ tabIDs: [UUID], stackUndo: Bool)
   func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool)
   /// ⌥K / ⌥J on these pages, in this order: one undo step, a run of them on the same pages too (`BrowserActions.movePages`).
   func movePages(_ tabIDs: [UUID], up: Bool)
@@ -833,4 +833,9 @@ public extension CommandContext {
     tabs(inWorkspace: workspaceID).filter { $0.isInSideView == side }.map(\.id)
   }
   func tabFlags(inWorkspace workspaceID: UUID) -> [TabFlags] { tabs(inWorkspace: workspaceID).map(TabFlags.init) }
+}
+
+public extension CommandContext {
+  /// Free (unload) by hand, its Undo a step of its own.
+  func freePages(_ tabIDs: [UUID]) { freePages(tabIDs, stackUndo: false) }
 }

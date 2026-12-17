@@ -401,7 +401,7 @@ final class TabRow: NSView {
       tip = { [unowned button, unowned self] in
         ToolTip(on: button, app: self.app, side: .trailing) { [weak self] in
           guard let self else { return [] }
-          // A pinned page's keys still ask first ("It's pinned"): its ✓ doesn't, so it shows none.
+          // A pinned page's keys free it instead: its ✓ marks it done, so it shows none.
           let keys = self.tab.displayInSideView ? self.app.keycaps(.doneSidePage) : self.app.keycaps(.doneMainPage)
           return [DewToolTip("Mark as done", shortcut: self.tab.pinned ? [] : keys)]
         }

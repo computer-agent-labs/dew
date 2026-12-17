@@ -107,7 +107,7 @@ enum StripRowDone {
     button.onHover = onHover
     let tip = ToolTip(on: button, app: app, side: .trailing) { [weak app] in
       guard let app, let tab = page() else { return [] }
-      // A pinned page's keys still ask first ("It's pinned"): its ✓ doesn't, so it shows none.
+      // A pinned page's keys free it instead: its ✓ marks it done, so it shows none.
       let keys = tab.displayInSideView ? app.keycaps(.doneSidePage) : app.keycaps(.doneMainPage)
       return [DewToolTip("Mark as done", shortcut: tab.pinned ? [] : keys)]
     }

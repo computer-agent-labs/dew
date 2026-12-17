@@ -18,7 +18,7 @@ extension UISuites {
            timeout: 180, requires: needs) { ctx in try await OrderCase.make(ctx).modalPanel() }
     s.test("\(name): keys typed as it opens reach its page once it can take them (each once and in order; posted and real keys; a page that never loads gets them after the wait; Escape typed then doesn't wait; an agent's keys to the main window reach that window's page)",
            timeout: 240, requires: needs) { ctx in try await OrderCase.make(ctx).keysReachPage() }
-    s.test("\(name): closing it gives the keyboard back to the app the link came from (the close light, ⌘W and its ✓, a page already open kept where it was), and for an open page picked in ⌥⌘N's bar; not a pinned page marked done, a command closing it, or a pop-out from a Dew window",
+    s.test("\(name): closing it gives the keyboard back to the app the link came from (the close light, ⌘W and its ✓, a page already open kept where it was), and for an open page picked in ⌥⌘N's bar; not a command closing it (a pinned one freed) or a pop-out from a Dew window",
            timeout: 180, requires: needs) { ctx in try await OrderCase.make(ctx).closeGoesBack() }
     s.test("\(name): a click on Dew's notification about its page's question brings that mini-window forward alone with the question's banner",
            timeout: 120, requires: needs) { ctx in try await OrderCase.make(ctx).notificationPage() }
@@ -569,15 +569,17 @@ extension UISuites {
     try await closeStaysInDew()
   }
 
-  /// Dew stays the app in front: a pinned page marked done (D) stays, asking to be unpinned; a command or script closing
-  /// a link's page (`dew tab close`) isn't the person leaving it; a pop-out from a Dew window, brought in front of Finder's,
+  /// Dew stays the app in front: a command or script closing a link's page (`dew tab close`) isn't the person leaving it,
+  /// and on a pinned page it frees the page (its window closes, the page stays pinned and unloaded); a pop-out from a
+  /// Dew window, brought in front of Finder's,
   /// closing leaves the keyboard to Dew's window behind it. An open page picked in ⌥⌘N's bar, though, goes back to Finder,
   /// as a link does.
   func closeStaysInDew() async throws {
     let popOut = "a pop-out from a Dew window", barPick = "an open page picked in ⌥⌘N's bar"
-    for label in ["a pinned page marked done", "a command closing it", popOut, barPick] {
+    let pinnedFreed = "a command closing a pinned page"
+    for label in [pinnedFreed, "a command closing it", popOut, barPick] {
       // The first after `closeGoesBack`: Finder is in front already, and macOS doesn't let Dew make itself active then.
-      try await finderInFront(label, activate: label != "a pinned page marked done")
+      try await finderInFront(label, activate: label != pinnedFreed)
       let opened: (NSWindow, BrowserTab)
       if label == popOut || label == barPick {
         let previewMode = app.library.linkPreviewMode
@@ -606,11 +608,12 @@ extension UISuites {
       await ctx.sleep(0.8)
       ctx.log("\(label) before: \(order().joined(separator: " > "))")
       switch label {
-      case "a pinned page marked done":
+      case pinnedFreed:
         // As a link reusing a pinned page shows it here (`pinTabs` refuses a link's page in Quick): the lock itself.
+        // Its keys close the mini-window as its close light does (`closeGoesBack`); a command frees it.
         tab.pinned = true
         try ctx.require(tab.pinned, "\(label): the page is pinned")
-        app.closeTab(tab.id, source: .keyboardShortcut, stackUndo: false, userInitiated: true, canUndo: true)
+        app.closeTab(tab.id, source: .commandLine, stackUndo: false, userInitiated: true, canUndo: true)
       case "a command closing it":
         app.closeTab(tab.id, source: .commandLine, stackUndo: false, userInitiated: true, canUndo: true)
       default:
@@ -625,9 +628,13 @@ extension UISuites {
       } else {
         ctx.expect(!left, "\(label): Dew stays the app in front", "front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none")")
       }
-      if label == "a pinned page marked done" {
-        ctx.expect(open && !tab.liveState.pendingDeletion, "\(label): the page and its mini-window stay")
-        while modals?.modal != nil { modals?.dismiss() }
+      if label == pinnedFreed {
+        ctx.expect(!open, "\(label): the mini-window closes")
+        ctx.expect(modals?.modal == nil, "\(label): no question")
+        ctx.expect(!tab.liveState.pendingDeletion && tab.pinned && app.library.allTabs.contains { $0 === tab },
+                   "\(label): the page stays, pinned")
+        let freed = await ctx.poll(timeout: 3) { self.app.runtime.browser(for: tab) == nil }
+        ctx.expect(freed, "\(label): the page is unloaded")
         tab.pinned = false
       } else {
         ctx.expect(!open, "\(label): the mini-window closes")
