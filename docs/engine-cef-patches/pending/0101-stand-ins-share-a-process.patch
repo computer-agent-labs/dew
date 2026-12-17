@@ -1,27 +1,3 @@
-diff --git a/content/browser/browser_interface_binders.cc b/content/browser/browser_interface_binders.cc
-index ce85357..13a5580 100644
---- a/content/browser/browser_interface_binders.cc
-+++ b/content/browser/browser_interface_binders.cc
-@@ -81,6 +81,7 @@
- #include "content/public/browser/browser_thread.h"
- #include "content/public/browser/content_browser_client.h"
- #include "content/public/browser/device_service.h"
-+#include "content/public/browser/dew_stand_in.h"
- #include "content/public/browser/global_routing_id.h"
- #include "content/public/browser/permission_controller.h"
- #include "content/public/browser/permission_descriptor_util.h"
-@@ -518,6 +519,11 @@ void BindQuotaManagerHost(
- void BindSharedWorkerConnector(
-     RenderFrameHost* host,
-     mojo::PendingReceiver<blink::mojom::SharedWorkerConnector> receiver) {
-+  // Dew (patch 0101): no shared workers from a stand-in's frames (see
-+  // RenderFrameHostImpl::BindRestrictedCookieManager).
-+  if (IsDewStandIn(WebContents::FromRenderFrameHost(host))) {
-+    return;
-+  }
-   SharedWorkerConnectorImpl::Create(host->GetGlobalId(), std::move(receiver));
- }
- 
 diff --git a/content/browser/embedder_isolation_info.cc b/content/browser/embedder_isolation_info.cc
 index e18ffe6..9da3baa 100644
 --- a/content/browser/embedder_isolation_info.cc
@@ -203,10 +179,20 @@ index 9144a31..92c1b3c 100644
        !IsAllowedByConnectionAllowlist(/*is_redirect=*/true,
                                        /*should_report=*/true)) {
 diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/browser/renderer_host/render_frame_host_impl.cc
-index d871778..dbb9515 100644
+index d871778..b2fc354 100644
 --- a/content/browser/renderer_host/render_frame_host_impl.cc
 +++ b/content/browser/renderer_host/render_frame_host_impl.cc
-@@ -205,6 +205,7 @@
+@@ -10,6 +10,9 @@
+ #include <memory>
+ #include <optional>
+ #include <string_view>
++
++#include "base/containers/fixed_flat_set.h"
++#include "mojo/public/cpp/bindings/remote.h"
+ #include <tuple>
+ #include <utility>
+ #include <variant>
+@@ -205,6 +208,7 @@
  #include "content/public/browser/context_menu_params.h"
  #include "content/public/browser/cookie_access_details.h"
  #include "content/public/browser/devtools_agent_host.h"
@@ -214,14 +200,100 @@ index d871778..dbb9515 100644
  #include "content/public/browser/disallow_activation_reason.h"
  #include "content/public/browser/document_ref.h"
  #include "content/public/browser/document_service_internal.h"
-@@ -14595,6 +14596,15 @@ bool RenderFrameHostImpl::CreateNetworkServiceDefaultFactoryInternal(
+@@ -465,6 +469,42 @@ class RenderFrameHostOrProxy {
+ 
+ namespace {
+ 
++// Dew (patch 0101): what a stand-in's frames may ask the browser for, by name;
++// every other interface is refused. Stand-ins share one process, so whatever a
++// frame of one may bind, that process may use as any stand-in's site. A
++// placeholder document needs only its frame's own hosts, and the extension
++// bridge only the extension frame host; this list is what they ask for.
++// Interfaces Chromium adds later stay refused until named here.
++bool DewStandInMayBind(std::string_view name) {
++  static constexpr auto kAllowed = base::MakeFixedFlatSet<std::string_view>({
++      "blink.mojom.LocalFrameHost",
++      "blink.mojom.LocalMainFrameHost",
++      "extensions.mojom.LocalFrameHost",
++  });
++  return kAllowed.contains(name);
++}
++
++// Stands between a stand-in frame's document and its frame's broker, passing
++// on only what DewStandInMayBind allows.
++class DewStandInBroker final : public blink::mojom::BrowserInterfaceBroker {
++ public:
++  explicit DewStandInBroker(
++      mojo::PendingRemote<blink::mojom::BrowserInterfaceBroker> broker)
++      : broker_(std::move(broker)) {}
++
++  void GetInterface(mojo::GenericPendingReceiver receiver) override {
++    const std::string name = receiver.interface_name().value_or("");
++    if (!DewStandInMayBind(name)) {
++      LOG(WARNING) << "Dew stand-in: refused " << name;
++      return;
++    }
++    broker_->GetInterface(std::move(receiver));
++  }
++
++ private:
++  mojo::Remote<blink::mojom::BrowserInterfaceBroker> broker_;
++};
++
+ // Maximum amount of time to wait for beforeunload/unload handlers to be
+ // processed by the renderer process.
+ constexpr base::TimeDelta kUnloadTimeout = base::Milliseconds(500);
+@@ -10487,6 +10527,17 @@ void RenderFrameHostImpl::BindBrowserInterfaceBrokerReceiver(
+   }
+ 
+   CHECK(receiver.is_valid());
++  // Dew (patch 0101): a stand-in's document reaches this frame's broker only
++  // through DewStandInBroker. Each new document sends a new receiver, so the
++  // mark, set before a stand-in's first placeholder, covers all of them.
++  if (IsDewStandIn(WebContents::FromRenderFrameHost(this))) {
++    mojo::PendingRemote<blink::mojom::BrowserInterfaceBroker> broker;
++    auto broker_receiver = broker.InitWithNewPipeAndPassReceiver();
++    mojo::MakeSelfOwnedReceiver(
++        std::make_unique<DewStandInBroker>(std::move(broker)),
++        std::move(receiver));
++    receiver = std::move(broker_receiver);
++  }
+   if (frame_tree()->is_prerendering()) {
+     CHECK(mojo_binder_policy_applier_)
+         << "prerendering pages should have a policy applier";
+@@ -10714,6 +10765,12 @@ void RenderFrameHostImpl::GetAssociatedInterface(
+       !mojo_binder_policy_applier_->ApplyPolicyToAssociatedBinder(name)) {
+     return;
+   }
++  // Dew (patch 0101): see DewStandInMayBind.
++  if (IsDewStandIn(WebContents::FromRenderFrameHost(this)) &&
++      !DewStandInMayBind(name)) {
++    LOG(WARNING) << "Dew stand-in: refused " << name;
++    return;
++  }
+ 
+   mojo::ScopedInterfaceEndpointHandle handle = receiver.PassHandle();
+   if (associated_registry_->TryBindInterface(name, &handle)) {
+@@ -13071,6 +13128,12 @@ void RenderFrameHostImpl::CommitNavigation(
+   CHECK_EQ(this, navigation_request->GetRenderFrameHost());
+   AssertBrowserContextShutdownHasntStarted();
+ 
++  // Dew (patch 0101): no service worker container for a stand-in's document,
++  // as for one that may not use service workers.
++  if (IsDewStandIn(WebContents::FromRenderFrameHost(this))) {
++    container_info = nullptr;
++  }
++
+   if (IsOutermostMainFrame() &&
+       GetSiteInstance()
+           ->GetWebExposedIsolationInfo()
+@@ -14595,6 +14658,14 @@ bool RenderFrameHostImpl::CreateNetworkServiceDefaultFactoryInternal(
      ukm::SourceIdObj ukm_source_id,
      mojo::PendingReceiver<network::mojom::URLLoaderFactory>
          default_factory_receiver) {
 +  // Dew (patch 0101): a stand-in's frames fetch nothing (its documents are the
-+  // embedder's, served at navigation). Stand-ins share one process, so a
-+  // factory here would let that process send any stand-in site's requests,
-+  // with its cookies.
++  // embedder's, served at navigation). Every loader a frame gets (its own, its
++  // isolated worlds', keepalive and prefetch) starts here.
 +  if (IsDewStandIn(WebContents::FromRenderFrameHost(this))) {
 +    mojo::FusePipes(std::move(default_factory_receiver),
 +                    network::NotImplementedURLLoaderFactory::Create());
@@ -230,77 +302,11 @@ index d871778..dbb9515 100644
    CHECK(params->request_initiator_origin_lock.has_value());
    const url::Origin request_initiator =
        params->request_initiator_origin_lock.value();
-@@ -15239,6 +15249,10 @@ void RenderFrameHostImpl::CreateCodeCacheHost(
- 
- void RenderFrameHostImpl::CreateDedicatedWorkerHostFactory(
-     mojo::PendingReceiver<blink::mojom::DedicatedWorkerHostFactory> receiver) {
-+  // Dew (patch 0101): not for a stand-in's frames (see BindRestrictedCookieManager).
-+  if (IsDewStandIn(WebContents::FromRenderFrameHost(this))) {
-+    return;
-+  }
-   if (GetSiteInstance()->IsPdf()) {
-     bad_message::ReceivedBadMessage(
-         GetProcess(),
-@@ -15376,6 +15390,10 @@ void RenderFrameHostImpl::BindCacheStorage(
- void RenderFrameHostImpl::BindCacheStorageInternal(
-     mojo::PendingReceiver<blink::mojom::CacheStorage> receiver,
-     const storage::BucketLocator& bucket_locator) {
-+  // Dew (patch 0101): not for a stand-in's frames (see BindRestrictedCookieManager).
-+  if (IsDewStandIn(WebContents::FromRenderFrameHost(this))) {
-+    return;
-+  }
-   mojo::PendingRemote<network::mojom::CrossOriginEmbedderPolicyReporter>
-       coep_reporter_remote;
-   if (coep_reporter_) {
-@@ -15420,6 +15438,12 @@ void RenderFrameHostImpl::BindRestrictedCookieManager(
-     // no-ops and reads would behave as if there are no cookies.
-     return;
-   }
-+  // Dew (patch 0101): nor for a stand-in's frames. Stand-ins share one
-+  // process, and each frame's cookie manager is its own site's: bound, that
-+  // process could read and write the cookies of every site with a stand-in.
-+  if (IsDewStandIn(WebContents::FromRenderFrameHost(this))) {
-+    return;
-+  }
- 
-   BindRestrictedCookieManagerWithOrigin(
-       std::move(receiver), GetIsolationInfoForSubresources(),
-@@ -15553,6 +15577,10 @@ void RenderFrameHostImpl::GetFontAccessManager(
- void RenderFrameHostImpl::GetFileSystemAccessManager(
-     mojo::PendingReceiver<blink::mojom::FileSystemAccessManager> receiver) {
-   CHECK_CURRENTLY_ON(BrowserThread::UI);
-+  // Dew (patch 0101): not for a stand-in's frames (see BindRestrictedCookieManager).
-+  if (IsDewStandIn(WebContents::FromRenderFrameHost(this))) {
-+    return;
-+  }
-   auto* manager = GetStoragePartition()->GetFileSystemAccessManager();
-   manager->BindReceiver(
-       FileSystemAccessManagerImpl::BindingContext(
-@@ -15570,11 +15598,19 @@ void RenderFrameHostImpl::CreateLockManager(
- 
- void RenderFrameHostImpl::CreateIDBFactory(
-     mojo::PendingReceiver<blink::mojom::IDBFactory> receiver) {
-+  // Dew (patch 0101): not for a stand-in's frames (see BindRestrictedCookieManager).
-+  if (IsDewStandIn(WebContents::FromRenderFrameHost(this))) {
-+    return;
-+  }
-   GetProcess()->BindIndexedDB(GetStorageKey(), *this, std::move(receiver));
- }
- 
- void RenderFrameHostImpl::CreateBucketManagerHost(
-     mojo::PendingReceiver<blink::mojom::BucketManagerHost> receiver) {
-+  // Dew (patch 0101): not for a stand-in's frames (see BindRestrictedCookieManager).
-+  if (IsDewStandIn(WebContents::FromRenderFrameHost(this))) {
-+    return;
-+  }
-   GetProcess()->BindBucketManagerHost(weak_ptr_factory_.GetWeakPtr(),
-                                       std::move(receiver));
- }
-@@ -17749,6 +17785,9 @@ void RenderFrameHostImpl::SendCommitNavigation(
+@@ -17749,6 +17820,9 @@ void RenderFrameHostImpl::SendCommitNavigation(
    // up those interfaces for them.
    bool should_block_storage_access_for_pdf =
        GetSiteInstance()->GetSiteInfo().is_pdf();
-+  // Dew (patch 0101): nor a stand-in's frames (see BindRestrictedCookieManager).
++  // Dew (patch 0101): nor a stand-in's frames (see DewStandInMayBind).
 +  should_block_storage_access_for_pdf |=
 +      IsDewStandIn(WebContents::FromRenderFrameHost(this));
  
