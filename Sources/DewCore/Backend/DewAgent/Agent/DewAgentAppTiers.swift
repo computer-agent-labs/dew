@@ -125,6 +125,10 @@ public enum DewAgentAppUndo: Codable, Equatable, Sendable {
   /// Back to its workspace, while it's still in the one Dew Agent moved it to.
   case movePage(UUID, from: UUID, to: UUID)
   case renameWorkspace(UUID, from: String, to: String)
+  /// Restore a workspace icon and optional custom image, while its icon is still the one Dew Agent gave it.
+  case workspaceIcon(UUID, from: String?, fromURL: String?, to: String?, toURL: String?)
+  /// Restore workspace profile and Incognito state, while both are still the values Dew Agent set.
+  case workspaceSettings(UUID, fromProfile: UUID?, fromPrivate: Bool, toProfile: UUID?, toPrivate: Bool)
   case unarchive(UUID)
   case archive(UUID)
   /// A workspace the step made, removed while it's still empty.
