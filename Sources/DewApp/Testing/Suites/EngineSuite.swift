@@ -471,6 +471,38 @@ final class EngineSuites: E2ESuiteProvider {
           ctx.expect(fresh.state.navigationPendingSince == nil, "not pending once committed")
           try await ctx.waitUntil("main content in", timeout: 10) { fresh.state.mainContentLoadedAt != nil }
         }
+        // A separate-cookies profile starts on its own (Chromium loads it from disk), and a page asked for meanwhile gets its
+        // browser once it has. Until then the page read as not loading at its address, so a wait for its load ended at once
+        // and a script sent then ran in the empty document the browser starts with (localStorage: "Access is denied").
+        try await ctx.step("a new browser's first page in a separate-cookies profile that's still starting reads as loading, then loads once") {
+          let profile = ProfileKind.isolated(id: "e2e-first-page-\(UUID().uuidString)")
+          ctx.onCleanup { await ctx.engine.deleteProfileData(profile) }
+          let url = f.url("/engine/basic.html", ["via": "starting-profile"])
+          let before = await f.hits(url.path)
+          let fresh = try await ctx.openBrowser(url, profile: profile, waitForLoad: false, foreground: false)
+          ctx.log("right after the ask: browser \(fresh.handle.id.rawValue > 0 ? "made" : "not made yet"), loading \(fresh.state.isLoading)")
+          ctx.expect(fresh.handle.id.rawValue < 0, "the profile is still starting: no browser yet")
+          ctx.expect(fresh.state.isLoading, "reads as loading while its profile starts")
+          try await ctx.waitForLoad(fresh, url: url)
+          let href = try? await ctx.js(fresh.handle, "location.href").string
+          ctx.expectEqual(href, url.absoluteString, "a script runs in the page, not in the empty document before it")
+          ctx.expectEqual(try? await ctx.js(fresh.handle, "(localStorage.setItem('first-page', '1'), localStorage.getItem('first-page'))").string,
+                          "1", "its storage opens")
+          await ctx.sleep(0.5)
+          let beforeDocument = fresh.probe.stateEvents.prefix { $0.state.documentURL?.path != url.path }
+          ctx.expect(!beforeDocument.contains { !$0.state.isLoading }, "never read as not loading before its document came",
+                     "\(beforeDocument.map { "\($0.state.isLoading ? "loading" : "not loading") \($0.state.url?.path ?? "nil")" })")
+          ctx.expectEqual(fresh.probe.mainDocumentStarts, 1, "one document")
+          ctx.expectEqual(await f.hits(url.path) - before, 1, "one request for the page: it loaded once")
+          ctx.expect(fresh.state.lastError == nil, "no error", "\(String(describing: fresh.state.lastError))")
+          // Closed before its browser is made (another profile still starting): it stops reading as loading.
+          let other = ProfileKind.isolated(id: "e2e-first-page-\(UUID().uuidString)")
+          ctx.onCleanup { await ctx.engine.deleteProfileData(other) }
+          let closed = try await ctx.openBrowser(url, profile: other, waitForLoad: false, foreground: false)
+          ctx.expect(closed.handle.id.rawValue < 0 && closed.state.isLoading, "a page closed while its profile starts: waiting for it, loading")
+          closed.handle.close(force: true)
+          try await ctx.waitUntil("not loading once closed", timeout: 5) { !closed.state.isLoading }
+        }
         try await ctx.step("a server that never answers, stopped: not pending any more") {
           br.handle.load(f.url("/hang"))
           try await ctx.waitUntil("pending", timeout: 5) { br.state.navigationPendingSince != nil }
