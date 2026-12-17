@@ -528,6 +528,52 @@ final class UpdatesTests: XCTestCase {
     XCTAssertNil(NightlyUpdates.feedURL(info: both, defaults: defaults))
   }
 
+  /// A fix got early reads the beta feed while it's out on Nightly only and this build is lower, without touching the
+  /// switch; then the feed is the person's own again. Following moves nothing; neither does a development build.
+  func testAFixGotEarlyReadsNightlyUntilThisBuildHasIt() {
+    let defaults = freshDefaults()
+    NightlyUpdates.set(false, defaults: defaults)
+    var info: [String: Any] = ["SUFeedURL": "https://updates.example/stable/appcast.xml",
+                               "DewBetaFeedURL": "https://updates.example/beta/appcast.xml", "CFBundleVersion": "190"]
+    var told = 0
+    let observer = NotificationCenter.default.addObserver(forName: NightlyUpdates.didChange, object: nil, queue: nil) { _ in told += 1 }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    func feed() -> String? { NightlyUpdates.feedURL(info: info, defaults: defaults, appleSilicon: true) }
+
+    let waiting = DewFix(token: "K7Q2M9XR4T", title: "Pages slow after sleep", state: .waiting)
+    FixWatches.update(account: "a", fixes: [with(waiting, .early)], currentBuild: 190, defaults: defaults)
+    XCTAssertNil(feed(), "not out yet: nothing to get")
+    var out = waiting
+    out.state = .nightly; out.build = 200; out.version = "0.0.160"; out.note = "Pages stay fast after waking from sleep"
+    FixWatches.update(account: "a", fixes: [with(out, .follow)], currentBuild: 190, defaults: defaults)
+    XCTAssertNil(feed(), "following waits for the usual updates")
+    FixWatches.update(account: "a", fixes: [with(out, .early)], currentBuild: 190, defaults: defaults)
+    XCTAssertEqual(feed(), "https://updates.example/beta/appcast.xml")
+    XCTAssertEqual(told, 1, "the updater is told once")
+    XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults), "the switch is the person's")
+    for local in ["0", nil] as [String?] {
+      XCTAssertNil(NightlyUpdates.feedURL(info: info.merging(["CFBundleVersion": local as Any]) { $1 }, defaults: defaults, appleSilicon: true),
+                   "a local build: none")
+    }
+
+    info["CFBundleVersion"] = "200"
+    XCTAssertNil(feed(), "this build has it: back to stable")
+    info["CFBundleVersion"] = "190"
+    var stable = out
+    stable.state = .stable
+    FixWatches.update(account: "a", fixes: [with(stable, .early)], currentBuild: 190, defaults: defaults)
+    XCTAssertNil(feed(), "stable has it: the usual feed brings it")
+    FixWatches.update(account: "a", fixes: [with(out, .early)], currentBuild: 190, defaults: defaults)
+    FixWatches.remove(account: "a", currentBuild: 190, defaults: defaults)
+    XCTAssertNil(feed(), "signed out: the account's follows leave this Mac")
+  }
+
+  private func with(_ fix: DewFix, _ mode: DewFix.Mode) -> DewFix {
+    var copy = fix
+    copy.mode = mode
+    return copy
+  }
+
   /// Each chip reads its own feeds: an Intel Mac Intel's (when the build has them), an Apple silicon Mac (an Intel copy
   /// under Rosetta too) `SUFeedURL` and `DewBetaFeedURL`.
   func testTheFeedFollowsTheChip() {

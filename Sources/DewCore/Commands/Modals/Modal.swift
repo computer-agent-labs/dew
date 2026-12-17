@@ -54,10 +54,12 @@ public struct ModalContent: Equatable {
   public var buttons: [ModalButton]
   /// A destructive confirm: its icon in `mildDanger` (design rule K8), its main button `.mildDanger`.
   public var destructive: Bool
+  /// The buttons share the row equally, in their order (design rule K3); off, each keeps its own width, as before.
+  public var equalButtons: Bool
   public init(title: String, icon: IconSpec? = nil, text: String?, horizontalFlipIcon: Bool = false, buttons: [ModalButton] = [],
-              destructive: Bool = false) {
+              destructive: Bool = false, equalButtons: Bool = false) {
     self.title = title; self.icon = icon; self.text = text; self.horizontalFlipIcon = horizontalFlipIcon; self.buttons = buttons
-    self.destructive = destructive
+    self.destructive = destructive; self.equalButtons = equalButtons
   }
   public static func == (lhs: Self, rhs: Self) -> Bool { lhs.title == rhs.title }
 }

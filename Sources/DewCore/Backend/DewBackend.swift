@@ -14,6 +14,8 @@ public final class DewBackend {
   public var ai: AIControls { dewAgentSettings.ai }
   /// The person's reports from Help (problems and ideas), and their notices.
   public let reports: ReportsStore
+  /// The fix links the account follows or gets early (`FixLinksStore`, kept app-wide where the update feed is read).
+  public let fixes: FixLinksStore
   /// The day's currency rates for Lazy Search's conversions, kept on the Mac (fetched signed out too).
   public let currencyRates: CurrencyRatesStore
   /// Cloud session sync (session dumps), attached by the app (it owns the session it syncs).
@@ -57,6 +59,8 @@ public final class DewBackend {
     reports = ReportsStore(api: api, token: { [weak account] in account?.isSignedIn == true ? account?.token : nil },
                            accountID: { [weak account] in account?.profile.map { $0.userID ?? $0.email.lowercased() } },
                            defaults: self.accountDefaults)
+    fixes = FixLinksStore(api: api, token: { [weak account] in account?.isSignedIn == true ? account?.token : nil },
+                          accountID: { [weak account] in account?.profile.map { $0.userID ?? $0.email.lowercased() } })
     currencyRates = CurrencyRatesStore(api: api, defaults: defaults, firstLook: 180)
     DewExtras.core?.backendMade(self)
   }

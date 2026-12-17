@@ -118,12 +118,12 @@ extension UISuites {
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       ctx.onCleanup {
         env.modals.dismiss()
-        ReportLinkWaiting.waiting = nil
+        OwnLinkWaiting.waiting = nil
       }
       ctx.expect(delegate.pendingURLs.isEmpty, "no link left waiting in the launch")
       let opened = { env.modals.modal == .reports(code: code) }
       try await ctx.waitUntil("the link waits for a sign-in, or opens its report", timeout: 15) {
-        ReportLinkWaiting.waiting?.code == code || opened()
+        OwnLinkWaiting.waiting?.link == .report(code: code) || opened()
       }
       if !opened() {
         try await E2EDew.resetMock(ctx)

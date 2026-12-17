@@ -352,7 +352,7 @@ targets:
           /usr/libexec/PlistBuddy -c "Delete :DewAppVariant" "$plist" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :DewAppVariant string appkit" "$plist"
       # Published builds (a build counter above 0) take `dew://` links from other apps, of which Dew answers only a
-      # report's Open in Dew button (`dew://report/<code>`, AppDelegate.open). Dev builds leave the scheme out, so a
+      # report's and a fix's Open in Dew buttons (`dew://report/<code>`, `dew://fix/<token>`, AppDelegate.open). Dev builds leave the scheme out, so a
       # developer's copies never take someone's link.
       - name: Dew link scheme
         basedOnDependencyAnalysis: false

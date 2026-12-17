@@ -140,6 +140,9 @@ final class PromptCard: NSView {
   /// Two buttons that share the row equally, the main one on the right (design rules K3, K8's opt-in row), rather than
   /// the leading card's row at their own widths (`ModalButtonRow`).
   private let shareRow: Bool
+  /// The buttons share the row equally, in their given order (design rule K3's dialog row: the fix sheet's Not now,
+  /// Follow, Get it early); off, a modal card's row keeps each button's own width (`ModalButtonRow`).
+  private let equalRow: Bool
 
   convenience init(app: AppState, title: String?, icon: String?, iconFlipped: Bool = false, text: String?, buttons: [Button], content: NSView? = nil,
                    contentSpacing: CGFloat? = nil, width: CGFloat = PromptCard.width, keysOnly: [Button] = [], identifier: String) {
@@ -153,10 +156,11 @@ final class PromptCard: NSView {
        titleKeysLabel: String? = nil, text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil,
        width: CGFloat = PromptCard.width,
        fillsWidth: Bool = false, buttonsSideBySide: Bool = false, buttonsShareRow: Bool = false, raisedButtons: Bool = false,
-       naturalWidthButtonRail: Bool = false, keysOnly: [Button] = [],
+       naturalWidthButtonRail: Bool = false, equalRow: Bool = false, keysOnly: [Button] = [],
        keyRowAlways: Bool = true,
        textTop: CGFloat = 18, titleGlyph: (words: String, icon: IconSpec)? = nil, identifier: String) {
     self.textTop = textTop
+    self.equalRow = equalRow
     self.app = app
     cardWidth = width
     widenedWidth = width
@@ -269,7 +273,11 @@ final class PromptCard: NSView {
     // A skinny card widens to hold its buttons' row (`ModalButtonRow`), or a shared row at one width: measured by
     // `idealWidth` there, as `naturalWidth` puts a button's title in a row's place (15 pt in) where a shared row centers it.
     if !fillsWidth, self.buttons.count >= 2 {
+      // An equal row: each as wide as the widest at its ideal width, 8 pt apart, as `rowFrames` lays it out (not
+      // `naturalWidth`, which puts a title in a row's place, 15 pt in).
+      let n = CGFloat(self.buttons.count)
       let row = shareRow ? (self.buttons.map(\.idealWidth).max() ?? 0) * 2 + 8
+        : equalRow ? (self.buttons.map(\.idealWidth).max() ?? 0) * n + 8 * (n - 1)
         : ModalButtonRow.rowWidth(self.buttons.map(\.naturalWidth), roles: specs.prefix(self.buttons.count).map(\.role),
                                   cancels: specs.prefix(self.buttons.count).map(\.isCancel))
       cardWidth = max(cardWidth, min(ModalButtonRow.widestRowCard, row + 40))
@@ -667,6 +675,15 @@ final class PromptCard: NSView {
   /// its width, or a row that doesn't fit; the buttons then go back to centering their titles).
   private func rowFrames(inner: CGFloat, y: CGFloat) -> [CGRect]? {
     guard (leading || naturalWidthButtonRail), !buttons.isEmpty else { return nil }
+    // An equal row of two or more: one width, each title centered, its padding down to `minimumInset` where the row is
+    // short of room (design rule K3). Short of that (a narrow card, a larger Text size) never the row's unequal widths:
+    // `buttonRow` puts them side by side at one width or stacks them. A lone button keeps its own width.
+    if equalRow, buttons.count >= 2 {
+      let share = (inner - CGFloat(buttons.count - 1) * 8) / CGFloat(buttons.count)
+      for button in buttons { button.inRow = false }
+      guard buttons.allSatisfy({ $0.minimumWidth <= share + 0.5 }) else { return nil }
+      return buttons.indices.map { CGRect(x: 20 + CGFloat($0) * (share + 8), y: y, width: share, height: ActionButton.height) }
+    }
     let frames = ModalButtonRow.frames(widths: buttons.map(\.naturalWidth), roles: specs.prefix(buttons.count).map(\.role),
                                        cancels: specs.prefix(buttons.count).map(\.isCancel), x: 20,
                                   inner: inner, y: y, height: ActionButton.height)

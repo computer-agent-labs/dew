@@ -197,10 +197,10 @@ extension AppDelegate {
     app.runtime.navigationInterceptor = { [weak self, weak app] url, tabID in
       // Billing's pages and plan links (`BackendExtras.intercepts`): a checkout come back, a plan's "Get started".
       if let app, AppExtras.backendWiring?.intercepts(url, tabID: tabID, in: app) == true { return true }
-      // A report's link: Your reports on it instead of the page. A page that only held the link closes.
-      if let app, app.handleReportLink(url) {
-        if let tabID, let tab = app.findTab(tabID), let apiBase = app.backend?.config.apiBase,
-           tab.url.map({ DewOwnLink.isOwn($0, apiBase: apiBase) }) ?? true {
+      // A report's or a fix's link: Your reports on it, or the fix's sheet, instead of the page. A page that only held the
+      // link closes.
+      if let app, app.handleOwnLink(url) {
+        if let tabID, let tab = app.findTab(tabID), tab.url.map({ DewOwnLink.isOwn($0, apiBase: app.backend?.config.apiBase) }) ?? true {
           Task { @MainActor in app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
         }
         return true
@@ -223,9 +223,18 @@ extension AppDelegate {
     app.runtime.profilePhoto = (isAvailable: { [weak backend] in backend?.account.isSignedIn == true },
                                 set: { [weak backend] url in Task { await backend?.setProfilePhoto(url) } })
     // Install before sync so returning accounts leave setup before any cloud-session prompt is presented.
+    // The account whose fix links this Mac keeps (`FixWatches`), for the sign-out.
+    var fixAccount: String?
     backend.account.onUserRefreshed = { [weak app, weak backend] user, afterSignIn in
       // The server's update channel, for a Mac where nobody chose Nightly updates themselves (app-wide, not per profile).
       if NightlyUpdates.isAvailable() { NightlyUpdates.applyServerChannel(user.updateChannel) }
+      // The fix links the account follows: a fix asked for early on another Mac is said once here.
+      if let backend {
+        fixAccount = backend.account.profile.map { $0.userID ?? $0.email.lowercased() }
+        for fix in backend.fixes.checkedIn(user) where NightlyUpdates.isAvailable() {
+          backend.toast?("Getting the fix early on this Mac too", fix.name, "wrench.and.screwdriver.fill", false)
+        }
+      }
       // Just signed in: that account's reports (and nothing from the one before).
       if afterSignIn, let backend { backend.reports.clear(); Task { await backend.reports.refresh() } }
       // Signed in, however: what asked for the account has its answer.
@@ -241,8 +250,10 @@ extension AppDelegate {
     }
     // Signed out (a session the server ended keeps this data open): no account, no switch.
     let signedOut = backend.account.onSignedOut
-    backend.account.onSignedOut = { [weak app] in
+    backend.account.onSignedOut = { [weak app, weak backend] in
       signedOut?()
+      if let account = fixAccount { backend?.fixes.signedOut(account: account) }
+      fixAccount = nil
       if let app { AppDelegate.showClassicSidebar(false, app: app) }
       if let app { AppDelegate.showDeveloperMode(false, app: app) }
     }

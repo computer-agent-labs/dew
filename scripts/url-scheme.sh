@@ -1,7 +1,7 @@
 #!/bin/bash
 # Adds the `dew` URL scheme to a built app's Info.plist, for published builds only (a build counter above 0). Other apps
-# can then open `dew://` addresses, of which Dew answers only the ones `DewOwnLink.fromOtherApps` lists (a report's
-# Open in Dew button: `dew://report/<code>`). Dev builds (counter 0) leave it out, so a developer's copies never take
+# can then open `dew://` addresses, of which Dew answers only the ones `DewOwnLink.fromOtherApps` lists (the Open in Dew
+# buttons of a report's page and a fix's: `dew://report/<code>`, `dew://fix/<token>`). Dev builds (counter 0) leave it out, so a developer's copies never take
 # someone's link. Run from the app target's post-build step with the Info.plist's path.
 #   CURRENT_PROJECT_VERSION=<build counter> scripts/url-scheme.sh <Info.plist>
 set -euo pipefail

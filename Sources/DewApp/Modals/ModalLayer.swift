@@ -926,7 +926,8 @@ enum CommandDialogs {
                               text: content.text, buttons: buttons(content.buttons, modals: env.modals), identifier: "modal.dialog")
       }
       return PromptCard(app: app, title: content.title, iconSpec: content.icon, iconColor: iconColor, iconFlipped: content.horizontalFlipIcon,
-                            text: content.text, buttons: buttons(content.buttons, modals: env.modals), keyRowAlways: false, identifier: "modal.dialog")
+                            text: content.text, buttons: buttons(content.buttons, modals: env.modals), equalRow: content.equalButtons,
+                            keyRowAlways: false, identifier: "modal.dialog")
     // Backend stubs: the screen's title and icon, why it isn't here, Got it!.
     case .moveLinkRules(let workspaceID):
       return MoveLinkRulesModal(app: app, env: env, workspaceID: workspaceID)

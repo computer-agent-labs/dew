@@ -7,7 +7,7 @@
 // `{"error": {"code", "message"}}` otherwise (401 `unauthorized` for a missing or unknown token).
 //
 // Areas (one module each, so changes don't collide): account.mjs (sign-in, /v1/me, app status), sync.mjs (live sync's records),
-// reports.mjs (problems and ideas from Help, with their threads), rates.mjs (the day's currency rates), google.mjs (the Google suggestion and S2 favicon endpoints the iOS app calls natively, at /mock-api/__google/…).
+// reports.mjs (problems and ideas from Help, with their threads), fixes.mjs (fix links: following a fix, getting it early), rates.mjs (the day's currency rates), google.mjs (the Google suggestion and S2 favicon endpoints the iOS app calls natively, at /mock-api/__google/…).
 // More areas come from the repository's Private/scripts/mock-dew when it's there (`optionalAreas`); without them, their
 // routes answer 404 like any unknown one.
 // presets.mjs builds deterministic desktop sessions for the iOS app's runs: `POST /__mock/records {email, preset:
@@ -29,6 +29,7 @@ import {createAccountRoutes} from './account.mjs';
 import {createSyncRoutes} from './sync.mjs';
 import {createGoogleRoutes, newGoogleState} from './google.mjs';
 import {createReportsRoutes} from './reports.mjs';
+import {createFixesRoutes} from './fixes.mjs';
 import {createRatesRoutes} from './rates.mjs';
 import {createAppRoutes} from './app.mjs';
 
@@ -88,14 +89,16 @@ export function createDewMock(helpers) {
       // `serverWithoutSetupFlag: true` on the user answers as a server from before the flag (neither key).
       if (u.serverWithoutSetupFlag) return view;
       const rows = u.live ? [...u.live.rows.values()] : [];
+      // `fixes`: the fix links the account follows (fixes.mjs).
       return {...view, setupFinished: !!u.setupFinished,
-              hasSyncedLibrary: rows.some((r) => r.collection === 'workspace' && r.deletedAt === undefined)};
+              hasSyncedLibrary: rows.some((r) => r.collection === 'workspace' && r.deletedAt === undefined),
+              fixes: ctx.fixesFor ? ctx.fixesFor(u) : []};
     },
   };
 
   // The minimum build first: with `refuse` it turns other areas' routes away.
   const areas = [createAppRoutes(ctx), createAccountRoutes(ctx), createSyncRoutes(ctx), ...optionalAreas.map((create) => create(ctx)),
-                 createGoogleRoutes(ctx), createReportsRoutes(ctx), createRatesRoutes(ctx)];
+                 createGoogleRoutes(ctx), createReportsRoutes(ctx), createFixesRoutes(ctx), createRatesRoutes(ctx)];
 
   async function control(req, res, path, q, body) {
     if (path === '/__mock/state') {
@@ -164,5 +167,6 @@ export function createDewMock(helpers) {
 
 function newState() {
   return {users: new Map(), magicLinks: new Map(),
-          counters: {}, google: newGoogleState(), reports: [], reportUploads: new Map(), reportFiles: new Map(), holdMeMs: 0, holdReportThreadMs: 0};
+          counters: {}, google: newGoogleState(), reports: [], reportUploads: new Map(), reportFiles: new Map(), fixes: [], holdMeMs: 0,
+          holdReportThreadMs: 0};
 }

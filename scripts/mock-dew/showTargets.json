@@ -80,6 +80,12 @@
       "place" : "Settings › General › Lazy Search"
     },
     {
+      "description" : "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps.",
+      "id" : "preferences.find.followed-fixes",
+      "name" : "Fixes you follow",
+      "place" : "Settings › General › Updates"
+    },
+    {
       "description" : "A section in the Settings window's list (General, Websites, Shortcuts, AI…).",
       "id" : "preferences.category.Appearance",
       "name" : "Appearance",

@@ -6,8 +6,9 @@ import DewCore
 /// Got it (⏎) closes it; Earlier updates shows the releases before it in the same card, with Done (⏎) and Back (esc).
 /// Its buttons sit as every modal's do (`ModalButtonRow`): Earlier updates  Got it, Back  Done, against the right.
 /// What it holds is `WhatsNewCard` (`WhatsNewHistory.card(afterUpdateFrom:…)`, `menuCard`). It opens with what the person
-/// reported that the update fixed ("Fixed what you reported", "Added what you suggested": `DewFixedReports`), from their
-/// reports (looked at again as it shows). Notes are inline markdown (`code`, **bold**, *italic*). The notes area is one
+/// reported that the update fixed and the fix links they followed ("Fixed for you": `DewFixedReports.forYou`,
+/// `FixWatches.arrived`), and the ideas it added ("Added what you suggested"), from their reports (looked at again as it
+/// shows). Notes are inline markdown (`code`, **bold**, *italic*). The notes area is one
 /// fixed height in both views, the update and Earlier updates (`notesHeight`: a heading over three two-line notes), so the
 /// card never changes size; each scrolls when longer and fades at the top (16 pt) and bottom (32 pt) while there is more
 /// to scroll (0.15 s ease out).
@@ -216,10 +217,11 @@ enum WhatsNew {
       subtitle.isHidden = subtitleText == nil
       // The latest list: fixed reports, then the releases (with the "Also" label when both show).
       let fixed = DewFixedReports.shown(reports?.reports ?? [], after: card.fixesAfter, currentBuild: card.fixesThrough)
+      let forYou = fixed.forYou(followed: FixWatches.arrived(after: card.fixesAfter, currentBuild: card.fixesThrough))
       var groups: [NSView] = []
-      if !fixed.problems.isEmpty {
-        groups.append(Lines(heading: "Fixed what you reported", headingFont: DewType.font(13, weight: .semibold), headingInk: inks.ink,
-                            notes: fixed.problems.map(\.fixedLine), marker: .check(checkInk), inks: inks, dark: look.dark, markdown: false,
+      if !forYou.isEmpty {
+        groups.append(Lines(heading: "Fixed for you", headingFont: DewType.font(13, weight: .semibold), headingInk: inks.ink,
+                            notes: forYou, marker: .check(checkInk), inks: inks, dark: look.dark, markdown: false,
                             id: "whatsNew.fixed"))
       }
       if !fixed.ideas.isEmpty {
@@ -229,7 +231,7 @@ enum WhatsNew {
       }
       var releaseRows: [NSView] = []
       if !card.releases.isEmpty {
-        if !fixed.isEmpty { releaseRows.append(TextBlock(card.alsoLabel, font: DewType.font(13, weight: .semibold), ink: inks.secondary, bottom: 6)) }
+        if !groups.isEmpty { releaseRows.append(TextBlock(card.alsoLabel, font: DewType.font(13, weight: .semibold), ink: inks.secondary, bottom: 6)) }
         releaseRows += releaseGroups(card.releases, headings: card.releasesNeedHeadings)
       }
       // Sections end 16 pt down (`fixedSection`'s bottom padding); the releases' groups are 16 pt apart.

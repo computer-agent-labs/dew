@@ -658,6 +658,7 @@ public enum DewSettings {
     "preferences.find.reset-buttons": "Dew Agent's buttons tool resets them",
     "preferences.find.reset-icons": "Dew Agent's buttons tool resets them",
     "preferences.find.always-show-tab-bar": "the strip's show and hide is the sidebar's: the Toggle Sidebar command does it",
+    "preferences.find.followed-fixes": "a list of the fixes the person follows, each followed from its link's sheet",
     // Lists, not a switch or a choice: each its own decision (Site Search's keywords are `site-search`, a list setting).
     "preferences.waypoints": "a list of rules, on its own page",
     "preferences.find.never-translate": "a list the translator's Don't show for… adds to",

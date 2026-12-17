@@ -101,6 +101,7 @@ export function createReportsRoutes(ctx) {
     fixedInBuild: t.fixedInBuild ?? null, fixedInVersion: t.fixedInVersion ?? null, fixedNote: t.fixedNote ?? null, createdAt: t.createdAt, updatedAt: t.updatedForPersonAt,
     unread: t.updatedForPersonAt > t.personSeenAt, app: t.app, mac: t.mac,
     attachments: t.attachments.map(({kind, name, bytes, reply}) => ({kind, name, bytes, ...(reply ? {reply: true} : {})})),
+    fix: ctx.fixForReport ? ctx.fixForReport(t.code) : null,
   });
   const messages = (t) => t.messages.filter((m) => m.visibility === 'person').map(({author, text, at, show, files}) => ({author, text, at, ...(show?.length ? {show} : {}), ...(files?.length ? {files} : {})}));
   // Only reports still `received` count toward the account's 500 MB and 100 MB, as the server's `heldByReceived`.
