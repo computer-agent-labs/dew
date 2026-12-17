@@ -994,6 +994,12 @@ final class UIRightPanelPerfSuites: E2ESuiteProvider {
     [E2ESuite("uiperf-right-panel", explicitOnly: true) { s in
       s.summary = "⌘→ opening and closing the right panel, 10 times each: first moving frame, late frames, main-thread CPU (comparisons)."
       UISuites().addRightPanelPerfTests(s)
+    },
+    // The same with four pinned extensions in a 1040 pt window: each open folds pins into the Extensions button (and
+    // buttons into the "…"), and each close brings them back.
+    E2ESuite("uiperf-right-panel-pins", explicitOnly: true) { s in
+      s.summary = "⌘→ as uiperf-right-panel, with four pinned extensions folding as the row narrows (comparisons)."
+      UISuites().addRightPanelPerfTests(s, pins: true)
     }]
   }
 }
@@ -1009,8 +1015,9 @@ private final class Samples {
 }
 
 extension UISuites {
-  func addRightPanelPerfTests(_ s: E2ESuite) {
-    s.test("right panel perf: cmd-right opening and closing, 10 times each with a side page and the glass side view", timeout: 420,
+  func addRightPanelPerfTests(_ s: E2ESuite, pins: Bool = false) {
+    s.test(pins ? "right panel perf: cmd-right opening and closing, 10 times each with a side page and the glass side view, four pinned extensions folding"
+                : "right panel perf: cmd-right opening and closing, 10 times each with a side page and the glass side view", timeout: 480,
            requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
       let recording = !ctx.runner.options.inProcessGPU
       if recording ? !E2EWindowStream.isAvailable : !E2ECapture.isAvailable {
@@ -1032,6 +1039,29 @@ extension UISuites {
                                       urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
       try await ctx.clickRow(d, w, t["m"])
       try await ctx.waitUntil("main page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
+      if pins {
+        let model = try ctx.unwrap(app.extensions?.model, "extensions")
+        let wsID = try ctx.unwrap(UUID(uuidString: t.ws), "workspace id")
+        let made = [try await ctx.probeExtension(),
+                    try await Self.madeExtension(ctx, name: "Reading List", symbol: "bookmark.fill", color: .systemOrange),
+                    try await Self.madeExtension(ctx, name: "Night Owl", symbol: "moon.fill", color: .systemPurple),
+                    try await Self.madeExtension(ctx, name: "Clip Notes", symbol: "paperclip", color: .systemGreen)]
+        for info in made {
+          try await ctx.waitUntil("Dew lists \(info.name)", timeout: 10) { model.installed.contains { $0.id == info.id } }
+          model.setPinned(info.id, in: wsID, pinned: true)
+        }
+        let (frame, layout) = (w.frame, app.preferences.buttonLayout)
+        ctx.onCleanup {
+          for info in made { model.setPinned(info.id, in: wsID, pinned: false) }
+          app.preferences.buttonLayout = layout
+          w.setFrame(frame, display: true)
+        }
+        app.preferences.buttonLayout = .standard
+        w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 1040, height: frame.height), display: true)
+        await ctx.sleep(0.8)
+        let shown = made.filter { UIAnchors.visibleFrame("extension.pinned.\(t.ws).\($0.id)", in: w) != nil }.count
+        ctx.log("pins: \(shown) of \(made.count) pinned shown with the panel closed")
+      }
       let main = try ctx.unwrap(d.e2eBrowser(tabID: t["m"]), "main browser")
       let sideTab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["s"] }, "side page")
       await ctx.sleep(1.2)
