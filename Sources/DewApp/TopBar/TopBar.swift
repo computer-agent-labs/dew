@@ -2067,8 +2067,10 @@ final class TopBar: NSView, WindowMoveHolding {
       let start = mainStart
       let end = mainEnd
       mainPill.externalHostsOverflow = moveMainOverflowToSide
-      mainPill.ink = mainInk
-      Self.look(mainPill, mainLook)
+      // In the sidebar it sits on the frame, not the page's band: the sidebar's ink and appearance. With the band's, a
+      // light page's band gave it dark ink on a dark frame (Magic's on a dark Mac, the Dark theme).
+      mainPill.ink = mainPill.inSidebar ? nil : mainInk
+      Self.look(mainPill, mainPill.inSidebar ? nil : mainLook)
       let rowStart = showsLeft ? leftWidth : cardLeft
       // To its card's right edge: the edge that wipes a handed-off cluster as a side card opens, and reveals the one coming
       // back as it closes. Nothing of the row is laid out past the right-hand buttons' start.
