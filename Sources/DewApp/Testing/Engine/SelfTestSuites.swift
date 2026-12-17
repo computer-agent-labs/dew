@@ -2441,10 +2441,11 @@ extension SelfTestRunner {
         // media keeper, and the watch reaches them afterwards ("dew.drmwatch", at frame attach or when it's turned on).
         // Web Audio and EME must still work: the full observer wrapped over the keeper called it back without end
         // (Cloudflare Turnstile failed with 600010 in Dashlane's security-check tab, 27 Nov). The probes wait for the
-        // watch to reach the page (its requestMediaKeySystemAccess wrapper goes in).
-        _ = await eval(u, "(() => { window.__dewRmksa = navigator.requestMediaKeySystemAccess; return 1; })()")
+        // watch to reach the page: its createMediaKeys wrapper goes in. (Its requestMediaKeySystemAccess one doesn't with
+        // the engine's native Blink hook, which reports those outcomes itself.)
+        _ = await eval(u, "(() => { window.__dewCmk = window.MediaKeySystemAccess && MediaKeySystemAccess.prototype.createMediaKeys; return 1; })()")
         harness.engine.setProtectedPlaybackWatch(true)
-        let watched = await evalWait(u, "typeof window.__dewRmksa === 'function' && navigator.requestMediaKeySystemAccess !== window.__dewRmksa", equals: "true", timeout: 4)
+        let watched = await evalWait(u, "typeof window.__dewCmk === 'function' && MediaKeySystemAccess.prototype.createMediaKeys !== window.__dewCmk", equals: "true", timeout: 4)
         let webAudio = await eval(u, "(async () => { try { const ac = new OfflineAudioContext(1, 441, 44100); const o = ac.createOscillator(); o.connect(ac.destination); o.start(0); await ac.startRendering(); return 'ok'; } catch (e) { return String(e); } })()")
         let eme = await eval(u, "(async () => { try { const a = await navigator.requestMediaKeySystemAccess('org.w3.clearkey', [{ initDataTypes: ['webm'], videoCapabilities: [{ contentType: 'video/webm; codecs=\"vp8\"' }] }]); const keys = await a.createMediaKeys(); keys.createSession(); return 'ok'; } catch (e) { return String(e); } })()")
         harness.engine.setProtectedPlaybackWatch(false)
