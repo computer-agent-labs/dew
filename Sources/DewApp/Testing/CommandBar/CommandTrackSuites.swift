@@ -1081,10 +1081,12 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let releasedBefore = released()
         var privateWorkspace: Workspace?
         var privatePage: (any BrowserHandle)?
+        var privateTab: BrowserTab?
         try await ctx.step("a private page asked about first: a panel there, the extension not allowed yet") {
           privateWorkspace = app.actions.createPrivateWorkspace()
           let ws = try ctx.unwrap(privateWorkspace, "private workspace")
           let tab = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture("/nav/a.html"), switchToTab: false), "private page")
+          privateTab = tab
           app.runtime.ensureBrowser(for: tab)
           privatePage = try ctx.unwrap(app.runtime.browser(for: tab), "private page browser")
           let handle = try ctx.unwrap(privatePage, "private page")
@@ -1117,6 +1119,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let first = try ctx.unwrap(panels.shown, "default panel")
 
           app.actions.goToWorkspace(ws)
+          // Made without being selected, the page isn't shown by the switch (a workspace with nothing selected keeps
+          // nothing): select it, as a click on its row would.
+          app.actions.goToTab(try ctx.unwrap(privateTab, "private page"))
           try await ctx.waitUntil("the private page in front", timeout: 10) { extensions.activeBrowser() === handle }
           try await ctx.waitUntil("the default panel doesn't follow onto it (not allowed there)", timeout: 10) { panels.shown == nil }
           // Making the new panel allows the extension there first: the old one once showed on the private page meanwhile.
