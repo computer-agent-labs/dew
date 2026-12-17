@@ -1076,11 +1076,12 @@ public extension BrowserHandle {
   @discardableResult func usePasskeyFromAnotherDevice() -> Bool { (self as? any PasskeyAutofillHandle)?.usePasskeyFromAnotherDeviceNow() ?? false }
 }
 
-/// Asking a page before Dew leaves it (Chromium patch 0087): before Dew closes the page, moves it to other cookies or
-/// ends it otherwise, the page's beforeunload handlers run without closing it, and a page that asks the person ("Leave
+/// Asking a page before Dew leaves it (Chromium patch 0087; WebKit's close attempt): before Dew closes the page, moves it to
+/// other cookies or ends it otherwise, the page's beforeunload handlers run without closing it, and a page that asks the person ("Leave
 /// site?") sends its `.beforeUnload` JS dialog (`isReload` false) before `done` has the answer.
 public extension BrowserHandle {
-  /// The page has a beforeunload handler, so it could ask. False when it has none, and on an engine that can't ask.
+  /// The page has a beforeunload handler, so it could ask. False when it has none, and on an engine that can't ask. A
+  /// WebKit page can't tell: true once the person clicked or typed in it (only then can it ask).
   var mayAskBeforeLeaving: Bool { (self as? any BeforeUnloadAskingHandle)?.hasBeforeUnloadHandlerNow ?? false }
   /// Runs the page's beforeunload handlers without closing it. `done` gets the answer once: true to leave (also when the
   /// page went away first), false to stay. False, and no `done`, when the engine can't ask this page now.
@@ -1089,7 +1090,7 @@ public extension BrowserHandle {
   }
 }
 
-/// An engine browser that can ask a page before Dew leaves it (the CEF one with patch 0087).
+/// An engine browser that can ask a page before Dew leaves it (the CEF one with patch 0087, the WebKit one).
 @MainActor public protocol BeforeUnloadAskingHandle: AnyObject {
   var hasBeforeUnloadHandlerNow: Bool { get }
   func askBeforeUnloadNow(_ done: @escaping @MainActor (Bool) -> Void) -> Bool

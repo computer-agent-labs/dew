@@ -50,7 +50,7 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   struct StateEvent { var time: UInt64; var fields: BrowserState.Fields; var state: BrowserState }
   struct OpenRequest { var url: URL?; var disposition: OpenDisposition; var features: PopupFeatures; var userGesture: Bool }
   struct Child { var handle: any BrowserHandle; var disposition: OpenDisposition; var features: PopupFeatures }
-  struct Dialog { var kind: JSDialogKind; var message: String; var defaultPrompt: String; var origin: URL? }
+  struct Dialog { var kind: JSDialogKind; var message: String; var defaultPrompt: String; var origin: URL?; var isReload = false }
   struct KeyRecord { var keyCode: UInt16; var characters: String; var modifiers: NSEvent.ModifierFlags; var type: NSEvent.EventType; var isPreDispatch: Bool }
 
   let name: String
@@ -201,7 +201,8 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   }
   func browserBecameResponsive(_ browser: any BrowserHandle) { responsiveReports += 1 }
   func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool {
-    let d = Dialog(kind: request.kind, message: request.message, defaultPrompt: request.defaultPrompt, origin: request.origin)
+    let d = Dialog(kind: request.kind, message: request.message, defaultPrompt: request.defaultPrompt, origin: request.origin,
+                   isReload: request.isReload)
     dialogs.append(d)
     if holdsDialogs {
       heldDialogs.append(request)

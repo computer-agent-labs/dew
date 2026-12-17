@@ -2,12 +2,12 @@ import Foundation
 
 extension TabRuntime {
   /// Before the person's action leaves `tabs` (closes them, opens them again in other cookies): a loaded page with
-  /// unsaved changes asks first, as in Chrome ("Leave site?", its beforeunload, Chromium patch 0087). Pages without a
-  /// handler, unloaded pages, WebKit pages and jobs' pages never ask, so `go` runs at once for nearly every action.
-  /// Otherwise the pages run their handlers without closing; those that ask make one question (`TabRuntimeHost
-  /// .ask(leaving:)`), and `go` runs after Leave, never after Stay. Actions of one kind in the same turn share the question
-  /// (`LeavingPages`). An action on a page already being asked for an earlier one does nothing: the question up answers
-  /// it.
+  /// unsaved changes asks first, as in Chrome ("Leave site?", its beforeunload, Chromium patch 0087; on a WebKit page,
+  /// WebKit's close attempt). Pages without a handler, unloaded pages and jobs' pages never ask, so `go` runs at once for
+  /// nearly every action. Otherwise the pages run their handlers without closing; those that ask make one question
+  /// (`TabRuntimeHost.ask(leaving:)`), and `go` runs after Leave, never after Stay. Actions of one kind in the same turn
+  /// share the question (`LeavingPages`). An action on a page already being asked for an earlier one does nothing: the
+  /// question up answers it.
   public func askBeforeLeaving(_ tabs: [BrowserTab], _ action: LeaveAction, go: @escaping @MainActor () -> Void) {
     // An agent's action (Dew Agent's, or `dew run`, `dew ui`, `dew press`) goes ahead: nobody is there to answer, and
     // the person didn't ask for it.

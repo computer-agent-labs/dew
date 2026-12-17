@@ -63,6 +63,14 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   private var editableFrames: Set<String> = []
   /// Each frame that has said what its focus is (its document's key): where `runFocusScript` reaches a field in a frame.
   private var focusFrames: [String: WKFrameInfo] = [:]
+  /// The person clicked or typed in the page's document (`userInteracted`): only then does its beforeunload ask, as a
+  /// Chromium page's (WebKit's own rule also counts Dew's scripts, which run with a user gesture). A new document starts
+  /// over.
+  private var personInteracted = false
+  /// The main-frame navigation the page's beforeunload asks for is a reload ("Reload this page?").
+  private var leavingForReload = false
+  /// Dew's ask before leaving the page (`askBeforeUnloadNow`) while WebKit's close attempt runs: who hears its answer.
+  private var leaveAsk: (@MainActor (Bool) -> Void)?
 
   init(id: BrowserID, profile: ProfileKind, configuration: WKWebViewConfiguration, engine: WebKitBrowserEngine) {
     self.id = id
@@ -191,6 +199,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     }
     // A load of Dew's own: never the redirect of one still under way (WebKit asks for both as `.other`).
     provisional = false
+    leavingForReload = false
     pendingHistoryItem = nil
     webView.load(URLRequest(url: url))
   }
@@ -198,17 +207,20 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   // only noted, for a warning their load may end on (`pendingHistoryItem`).
   func goBack() {
     if certificateWarningURL != nil { goFromWarning(-1); return }
+    leavingForReload = false
     pendingHistoryItem = webView.backForwardList.backItem
     webView.goBack()
   }
   func goForward() {
     if certificateWarningURL != nil { goFromWarning(1); return }
+    leavingForReload = false
     pendingHistoryItem = webView.backForwardList.forwardItem
     webView.goForward()
   }
   func goToHistoryOffset(_ offset: Int) {
     if certificateWarningURL != nil { goFromWarning(offset); return }
     guard let item = webView.backForwardList.item(at: offset) else { return }
+    leavingForReload = false
     pendingHistoryItem = item
     webView.go(to: item)
   }
@@ -244,6 +256,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     // Over a certificate warning: its load again (the page under it isn't the one shown).
     if let url = certificateWarningURL { repeatWarningLoad(url, item: warningHistoryItem); return }
     pendingHistoryItem = webView.backForwardList.currentItem  // a failing reload's warning stands for this entry
+    leavingForReload = true
     if ignoringCache { webView.reloadFromOrigin() } else { webView.reload() }
   }
   func retryFailedLoad() {
@@ -439,6 +452,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     view.removeFromSuperview()
     engine?.pageClosed(self)
     delegate?.browserDidClose(self)
+    // Asked before leaving and gone first: it leaves.
+    answerLeaveAsk(true)
   }
 
   // MARK: Notifications (`WebKitNotifications`)
@@ -611,8 +626,11 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   }
   private static let committedURLSelector = NSSelectorFromString("_committedURL")
 
-  /// A click or key press on the page (`DewWebView`): it may start one more download.
-  fileprivate func userInteracted() { downloadLimit.userInteracted() }
+  /// A click or key press on the page (`DewWebView`): it may start one more download, and its beforeunload may ask.
+  fileprivate func userInteracted() {
+    downloadLimit.userInteracted()
+    personInteracted = true
+  }
 
   /// Whether a download the page started may go on, asking Dew's question where Chrome's limit would. The site's kept
   /// answer (Remember for this site) is the engine's, for this run.
@@ -812,6 +830,8 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     if Self.isSideButtonLink(navigationAction) { return .cancel }
     if navigationAction.targetFrame?.isMainFrame == true {
       failedLoadRetry.decided(url)  // another address than the try's: the try is over (it may never have started)
+      // The page's beforeunload runs after this decision, for this navigation.
+      leavingForReload = navigationAction.navigationType == .reload
       switch navigationAction.navigationType {
       case .backForward where pendingHistoryItem?.url != url:
         // One Dew didn't start (a swipe, the page's own history.back()): the entry it goes to.
@@ -974,6 +994,8 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     editableFrames.removeAll()
     focusFrames.removeAll()
     s.isEditableFocused = false
+    personInteracted = false
+    leavingForReload = false
     // A new document starts unmuted (as a Chromium page's filter script does); the app sends the mute again.
     notificationsMuted = false
     notificationQuestions.removeAll { $0.isAnswered }
@@ -1024,6 +1046,13 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    // A question about leaving it goes with its document: the page left by itself.
+    answerLeaveAsk(true)
+    for dialog in dialogs where dialog.kind == .beforeUnload {
+      dialog.onEngineCancel?()
+      dialog.respond(accept: true, text: nil)
+    }
+    personInteracted = false
     var s = state
     s.isCrashed = true
     s.isLoading = false
@@ -1032,6 +1061,50 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     s.isEditableFocused = false
     set(s, [.crash, .loading, .focus])
     delegate?.browser(self, renderProcessTerminated: "crashed")
+  }
+}
+
+// MARK: Asking before leaving
+
+/// Before Dew closes the page or opens it again in other cookies (`TabRuntime.askBeforeLeaving`), the page's beforeunload
+/// handlers run without closing it: WebKit's close attempt (`_tryClose`, private, as a Safari tab's close), whose
+/// question comes as the page's beforeunload panel and whose leave comes as `webViewDidClose`; the page closes only if
+/// Dew's action closes it. WebKit doesn't say whether a page has a handler, so a page the person clicked or typed in is
+/// asked (one without a handler answers at once), and one they haven't never is (it can't ask). WebKit gives a page that
+/// doesn't answer its close attempt within a moment up for leaving, without asking.
+extension WebKitBrowserHandle: BeforeUnloadAskingHandle {
+  private static let tryCloseSelector = NSSelectorFromString("_tryClose")
+  private static let canTryClose = WKWebView.instancesRespond(to: tryCloseSelector)
+
+  var hasBeforeUnloadHandlerNow: Bool { !closed && personInteracted && Self.canTryClose }
+
+  func askBeforeUnloadNow(_ done: @escaping @MainActor (Bool) -> Void) -> Bool {
+    // One attempt at a time: the last one's answer is still on its way back. Nor while the page's own question is up:
+    // its process waits for that answer, so WebKit's attempt would time out and give the page up unasked. Asked again
+    // shortly (`mayAskBeforeLeaving` stays true), as a Chromium page still running its beforeunload is.
+    guard hasBeforeUnloadHandlerNow, leaveAsk == nil, !dialogs.contains(where: { $0.kind == .beforeUnload && !$0.isAnswered }),
+          let imp = webView.method(for: Self.tryCloseSelector) else { return false }
+    leaveAsk = done
+    typealias TryClose = @convention(c) (AnyObject, Selector) -> Bool
+    // True: nothing in the page to run (WebKit would close it at once).
+    if unsafeBitCast(imp, to: TryClose.self)(webView, Self.tryCloseSelector) { answerLeaveAsk(true) }
+    return true
+  }
+
+  /// Dew's ask has its answer, once.
+  func answerLeaveAsk(_ leave: Bool) {
+    guard let done = leaveAsk else { return }
+    leaveAsk = nil
+    done(leave)
+  }
+
+  /// Stay, for Dew's ask: the page's own answer reaches WebKit after the panel's. Dew hears Stay once the page has had a
+  /// round trip, so another close attempt never starts before it's back (WebKit would lose that attempt's answer).
+  fileprivate func stayed() {
+    guard leaveAsk != nil else { return }
+    webView.evaluateJavaScript("0", in: nil, in: WebKitPageScripts.world) { [weak self] _ in
+      MainActor.assumeIsolated { self?.answerLeaveAsk(false) }
+    }
   }
 }
 
@@ -1077,7 +1150,12 @@ extension WebKitBrowserHandle: WKUIDelegate {
     return child.webView
   }
 
-  func webViewDidClose(_ webView: WKWebView) { delegate?.browserDidRequestClose(self) }
+  /// The page's `window.close()`; or, while Dew asks before leaving it (`askBeforeUnloadNow`), WebKit's close attempt
+  /// ending in leave: Dew's action goes ahead, and the page closes only if the action closes it.
+  func webViewDidClose(_ webView: WKWebView) {
+    if leaveAsk != nil { answerLeaveAsk(true); return }
+    delegate?.browserDidRequestClose(self)
+  }
 
   func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
     _ = await dialog(.alert, message: message, frame: frame)
@@ -1095,16 +1173,36 @@ extension WebKitBrowserHandle: WKUIDelegate {
 
   /// Dew's dialog for the page's alert / confirm / prompt; without one (the delegate declines), the page's call is
   /// answered as dismissed.
-  private func dialog(_ kind: JSDialogKind, message: String, defaultText: String = "", frame: WKFrameInfo) async -> (accept: Bool, text: String?) {
+  private func dialog(_ kind: JSDialogKind, message: String, defaultText: String = "", isReload: Bool = false,
+                      frame: WKFrameInfo) async -> (accept: Bool, text: String?) {
     let answer = await withCheckedContinuation { continuation in
       let request = WebKitJSDialog(kind: kind, origin: Self.url(of: frame.securityOrigin), message: message, defaultPrompt: defaultText,
-                                   continuation: continuation)
+                                   isReload: isReload, continuation: continuation)
       guard !closed else { request.respond(accept: false, text: nil); return }
       dialogs.append(request)
       if delegate?.browser(self, requestsJSDialog: request) != true { request.respond(accept: kind == .alert, text: nil) }
     }
     dialogs.removeAll { $0.isAnswered }
     return answer
+  }
+
+  /// The page's beforeunload asks (WebKit's private UI-delegate call, `WKUIDelegatePrivate`; without it WebKit never
+  /// asks): Dew's question, as a Chromium page's. For Dew's own ask (`askBeforeUnloadNow`) it's held for the action's one
+  /// question (`isReload` false); for the page's own reload or navigation it shows over the page. Asked without the
+  /// person's click or key on the document, it leaves, as in Chrome.
+  @objc(_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:)
+  func webKitRunBeforeUnloadPanel(_ webView: WKWebView, message: String, frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+    guard !closed, personInteracted else { completionHandler(true); return }
+    let forDew = leaveAsk != nil
+    // One question per navigation (WebKit shows no second): a later one, such as a frame's own, isn't this reload's.
+    let isReload = !forDew && leavingForReload
+    if !forDew { leavingForReload = false }
+    Task { @MainActor in
+      let leave = await self.dialog(.beforeUnload, message: message, isReload: isReload, frame: frame).accept
+      completionHandler(leave)
+      // Leave: WebKit's close attempt goes on (`webViewDidClose`). Stay ends it with no word back to Dew.
+      if forDew, !leave { self.stayed() }
+    }
   }
 
   /// A site's `Notification.requestPermission()` (WebKit's private UI-delegate call; WebKit asks only with a user
@@ -1284,12 +1382,14 @@ final class WebKitJSDialog: JSDialogRequest {
   let origin: URL?
   let message: String
   let defaultPrompt: String
+  let isReload: Bool
   var onEngineCancel: (@MainActor () -> Void)?
   private var continuation: CheckedContinuation<(accept: Bool, text: String?), Never>?
 
-  init(kind: JSDialogKind, origin: URL?, message: String, defaultPrompt: String,
+  init(kind: JSDialogKind, origin: URL?, message: String, defaultPrompt: String, isReload: Bool = false,
        continuation: CheckedContinuation<(accept: Bool, text: String?), Never>) {
-    self.kind = kind; self.origin = origin; self.message = message; self.defaultPrompt = defaultPrompt; self.continuation = continuation
+    self.kind = kind; self.origin = origin; self.message = message; self.defaultPrompt = defaultPrompt; self.isReload = isReload
+    self.continuation = continuation
   }
 
   var isAnswered: Bool { continuation == nil }

@@ -8,66 +8,208 @@ import DewEngine
 /// A page with unsaved changes asks before it's left, as in Chrome ("Leave site?", its beforeunload): over the page for
 /// its own reload or navigation, and for Dew's own actions (Done, a move to other cookies) one question for the pages
 /// that ask (Chromium patch 0087). Stay leaves everything as it was. The fixture's page arms its handler on a click.
+/// The "(WebKit)" tests do the same on a WebKit page (the fixture's site listed for WebKit, `WebKitRoutingE2ESuites
+/// .setUp`): WebKit's own question is Dew's card, and Dew's actions ask through WebKit's close attempt.
 extension UISuites {
   func addLeavePageTests(_ s: E2ESuite) {
-    s.test("leave page: a reload of a page with unsaved changes asks over the page; Stay keeps it, Reload reloads",
-           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
-      let (d, w) = try await ctx.shell()
-      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    for webKit in [false, true] {
+      let engine = webKit ? " (WebKit)" : "", shots = webKit ? "leave-page-webkit" : "leave-page"
+      // A WebKit page takes the person's click only in a key window (Dew's own scripts don't count): in front.
+      let web: Set<E2ERequirement> = webKit ? [.shellDriver, .foreground, .fixtures, .realEngine] : [.shellDriver, .fixtures, .realEngine]
+      s.test("leave page: a reload of a page with unsaved changes asks over the page; Stay keeps it, Reload reloads\(engine)",
+             requires: web) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        Self.lightForCaptures(ctx)
+        if webKit { _ = try await WebKitRoutingE2ESuites.setUp(ctx, on: true) }
+        let t = try await ctx.workspace(d, "Leave page reload", tree: [("docs", [])], urls: [try ctx.fixture("/dialogs/", ["n": "docs"])])
+        let page = try await Self.shown(ctx, app, d, w, t["docs"], webKit: webKit)
+        let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: t["docs"]), "its id")), "the page")
+        ctx.onCleanup { app.cards.dismissAllInWindow() }
+        try await Self.arm(ctx, page, in: w)
+        let questions = PageCards.presenter(for: tab.id)
+        @MainActor func asked() -> (any JSDialogRequest)? {
+          if case .jsDialog(let request, _)? = questions.current, request.kind == .beforeUnload { return request }
+          return nil
+        }
+
+        try await ctx.step("asked over the page; Stay keeps it as it was") {
+          app.runtime.reload(tab)
+          try await ctx.waitUntil("its question shows over the page", timeout: 6) { asked() != nil }
+          ctx.expect(asked()?.isReload == true, "asked for a reload")
+          ctx.expect(app.modals.all.isEmpty, "nothing in the window's own list")
+          await ctx.sleep(0.4)   // the fade-in
+          ctx.capture(w, "\(shots)-reload-card")
+          try await Self.press("Stay", in: w, ctx)
+          try await ctx.waitUntil("answered", timeout: 3) { asked() == nil }
+          await ctx.sleep(0.5)
+          try await ctx.waitForJS(page, "window.__result.beforeunloadArmed === true", timeout: 3)
+        }
+
+        try await ctx.step("Reload reloads it") {
+          app.runtime.reload(tab)
+          try await ctx.waitUntil("asked again", timeout: 6) { asked() != nil }
+          try await Self.press("Reload", in: w, ctx)
+          try await ctx.waitForJS(page, "window.__ready === true && !(window.__result && window.__result.beforeunloadArmed)", timeout: 10)
+        }
+      }
+
+      s.test("leave page: in a mini-window, a reload of a page with unsaved changes asks over its page there\(engine)",
+             requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+        let (d, _) = try await ctx.shell()
+        Self.lightForCaptures(ctx)
+        if webKit { _ = try await WebKitRoutingE2ESuites.setUp(ctx, on: true) }
+        let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/dialogs/index.html")
+        ctx.guardWindow = mini
+        let page = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
+        ctx.expectEqual(page.pageEngine, webKit ? .webkit : .chromium, "the page's engine")
+        try await ctx.waitForJS(page, "window.__ready === true", timeout: 15)
+        if webKit { try await ctx.waitUntil("the WebKit page shows", timeout: 15) { !page.state.awaitsFirstDraw } }
+        try await Self.arm(ctx, page, in: mini)
+        let questions = PageCards.presenter(for: tab.id)
+        app.runtime.reload(tab)
+        try await ctx.waitUntil("its question shows in the mini-window", timeout: 6) {
+          if case .jsDialog(let request, _)? = questions.current { return request.kind == .beforeUnload }
+          return false
+        }
+        ctx.expect(app.modals.all.isEmpty, "nothing is asked in the main window")
+        await ctx.sleep(0.4)
+        ctx.capture(mini, "\(shots)-mini-window-card")
+        try await Self.press("Stay", in: mini, ctx)
+        try await ctx.waitUntil("answered", timeout: 3) { questions.current == nil }
+      }
+    }
+
+    s.test("leave page: on a WebKit page, another address asks Leave this page? over it; Stay keeps it, Leave goes; untouched, nothing asks",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
       Self.lightForCaptures(ctx)
-      let t = try await ctx.workspace(d, "Leave page reload", tree: [("docs", [])], urls: [try ctx.fixture("/dialogs/", ["n": "docs"])])
-      try await ctx.clickRow(d, w, t["docs"])
-      let page = try await ctx.readyBrowser(d, w, t["docs"])
+      let t = try await ctx.workspace(d, "Leave page WebKit", tree: [("docs", [])], urls: [try ctx.fixture("/dialogs/", ["n": "docs"])])
+      let page = try await Self.shown(ctx, app, d, w, t["docs"], webKit: true)
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: t["docs"]), "its id")), "the page")
       ctx.onCleanup { app.cards.dismissAllInWindow() }
-      try await Self.arm(ctx, page)
       let questions = PageCards.presenter(for: tab.id)
       @MainActor func asked() -> (any JSDialogRequest)? {
         if case .jsDialog(let request, _)? = questions.current, request.kind == .beforeUnload { return request }
         return nil
       }
+      let other = try ctx.fixture("/nav/a.html")
 
-      try await ctx.step("asked over the page; Stay keeps it as it was") {
+      try await ctx.step("armed by a script of Dew's, before the person's click: its reload asks nothing, as in Chrome") {
+        _ = try await ctx.js(page, "(document.getElementById('beforeunload').click(), true)", userGesture: true)
+        try await ctx.waitForJS(page, "window.__result.beforeunloadArmed === true", timeout: 5)
         app.runtime.reload(tab)
+        var seen = false
+        let reloaded = "window.__ready === true && !(window.__result && window.__result.beforeunloadArmed)"
+        for _ in 0..<100 {
+          if asked() != nil { seen = true; break }
+          if (try? await ctx.js(page, reloaded))?.bool == true { break }
+          await ctx.sleep(0.1)
+        }
+        ctx.expect(!seen, "nothing asked")
+        try await ctx.waitForJS(page, reloaded, timeout: 10)
+        try await ctx.waitUntil("the WebKit page shows", timeout: 15) { !page.state.awaitsFirstDraw }
+      }
+
+      try await ctx.step("asked over the page; Stay keeps it where it is") {
+        try await Self.arm(ctx, page, in: w)
+        app.runtime.navigate(tab, to: other)
         try await ctx.waitUntil("its question shows over the page", timeout: 6) { asked() != nil }
-        ctx.expect(asked()?.isReload == true, "asked for a reload")
+        ctx.expect(asked()?.isReload == false, "asked for leaving, not a reload")
         ctx.expect(app.modals.all.isEmpty, "nothing in the window's own list")
         await ctx.sleep(0.4)   // the fade-in
-        ctx.capture(w, "leave-page-reload-card")
+        ctx.capture(w, "leave-page-webkit-leave-card")
         try await Self.press("Stay", in: w, ctx)
         try await ctx.waitUntil("answered", timeout: 3) { asked() == nil }
         await ctx.sleep(0.5)
         try await ctx.waitForJS(page, "window.__result.beforeunloadArmed === true", timeout: 3)
       }
 
-      try await ctx.step("Reload reloads it") {
-        app.runtime.reload(tab)
+      try await ctx.step("Leave goes") {
+        app.runtime.navigate(tab, to: other)
         try await ctx.waitUntil("asked again", timeout: 6) { asked() != nil }
-        try await Self.press("Reload", in: w, ctx)
-        try await ctx.waitForJS(page, "window.__ready === true && !(window.__result && window.__result.beforeunloadArmed)", timeout: 10)
+        try await Self.press("Leave", in: w, ctx)
+        try await ctx.waitUntil("it went", timeout: 10) { page.state.url?.path == other.path && !page.state.isLoading }
       }
     }
 
-    s.test("leave page: in a mini-window, a reload of a page with unsaved changes asks over its page there",
+    s.test("leave page: Done on a WebKit page with unsaved changes asks over the page; Stay keeps it; others close at once; Close closes it",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
-      let (d, _) = try await ctx.shell()
+      let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
       Self.lightForCaptures(ctx)
-      let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/dialogs/index.html")
-      ctx.guardWindow = mini
-      let page = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
-      try await ctx.waitForJS(page, "window.__ready === true", timeout: 15)
-      try await Self.arm(ctx, page)
-      let questions = PageCards.presenter(for: tab.id)
-      app.runtime.reload(tab)
-      try await ctx.waitUntil("its question shows in the mini-window", timeout: 6) {
-        if case .jsDialog(let request, _)? = questions.current { return request.kind == .beforeUnload }
+      let t = try await ctx.workspace(d, "Leave page WebKit done", tree: [("docs", []), ("clicked", []), ("untouched", [])],
+                                      urls: [try ctx.fixture("/dialogs/", ["n": "docs"]), try ctx.fixture("/dialogs/", ["n": "clicked"]),
+                                             try ctx.fixture("/dialogs/", ["n": "untouched"])])
+      @MainActor func tab(_ name: String) throws -> BrowserTab {
+        try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: t[name]), "its id")), name)
+      }
+      // A handler armed by a script of Dew's on a page the person never clicked; a click (while it shows) on a page with
+      // none; the person's click arming the last.
+      let untouched = try await Self.shown(ctx, app, d, w, t["untouched"], webKit: true)
+      _ = try await ctx.js(untouched, "(document.getElementById('beforeunload').click(), true)", userGesture: true)
+      try await ctx.waitForJS(untouched, "window.__result.beforeunloadArmed === true", timeout: 5)
+      let clicked = try await Self.shown(ctx, app, d, w, t["clicked"], webKit: true)
+      try await clickInPage(ctx, clicked, w, point: "({x: 5, y: 5})")
+      try await ctx.waitUntil("a clicked WebKit page may ask", timeout: 3) { clicked.mayAskBeforeLeaving }
+      let page = try await Self.shown(ctx, app, d, w, t["docs"], webKit: true)
+      let docs = try tab("docs")
+      try await Self.arm(ctx, page, in: w)
+      ctx.onCleanup { app.cards.dismissAllInWindow() }
+      let questions = PageCards.presenter(for: docs.id)
+      @MainActor func asked() -> ConfirmationRequest? {
+        if case .confirmation(let request)? = questions.current, request.title == "Close this page?" { return request }
+        return nil
+      }
+      @MainActor func ownQuestion() -> Bool {
+        if case .jsDialog(let request, _)? = questions.current, request.kind == .beforeUnload { return true }
         return false
       }
-      ctx.expect(app.modals.all.isEmpty, "nothing is asked in the main window")
-      await ctx.sleep(0.4)
-      ctx.capture(mini, "leave-page-mini-window-card")
-      try await Self.press("Stay", in: mini, ctx)
-      try await ctx.waitUntil("answered", timeout: 3) { questions.current == nil }
+      @MainActor func anyQuestion() -> Bool { asked() != nil || app.modals.current != nil }
+
+      try await ctx.step("asked over the page; Stay keeps it, and right after Stay it asks again") {
+        app.markDoneByPointer([docs])
+        try await ctx.waitUntil("its question shows over the page", timeout: 8) { asked() != nil }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "leave-page-webkit-done-card")
+        try await Self.press("Stay", in: w, ctx)
+        try await ctx.waitUntil("answered", timeout: 3) { asked() == nil }
+        ctx.expect(!docs.liveState.pendingDeletion && docs.workspace != nil, "it stays")
+        // At once: WebKit's answer to the last attempt may still be on its way.
+        app.markDoneByPointer([docs])
+        try await ctx.waitUntil("asked again", timeout: 8) { asked() != nil }
+        try await Self.press("Stay", in: w, ctx)
+        try await ctx.waitUntil("answered", timeout: 3) { asked() == nil }
+        ctx.expect(!docs.liveState.pendingDeletion && docs.workspace != nil, "it stays")
+        try await ctx.waitForJS(page, "window.__result.beforeunloadArmed === true", timeout: 3)
+      }
+
+      try await ctx.step("Done while the page's own question shows: it stays, and asks once that one is answered") {
+        app.runtime.navigate(docs, to: try ctx.fixture("/nav/a.html"))
+        try await ctx.waitUntil("its own question shows", timeout: 6) { ownQuestion() }
+        app.markDoneByPointer([docs])
+        await ctx.sleep(0.5)   // well past WebKit's close attempt's limit
+        ctx.expect(!docs.liveState.pendingDeletion && docs.workspace != nil, "it stays under its own question")
+        try await Self.press("Stay", in: w, ctx)
+        try await ctx.waitUntil("Done's question shows", timeout: 2) { asked() != nil }
+        try await Self.press("Stay", in: w, ctx)
+        try await ctx.waitUntil("answered", timeout: 3) { asked() == nil }
+        ctx.expect(!docs.liveState.pendingDeletion && docs.workspace != nil, "it stays")
+        try await ctx.waitForJS(page, "window.__result.beforeunloadArmed === true", timeout: 3)
+      }
+
+      try await ctx.step("pages with nothing to ask close at once: one never clicked, one clicked without a handler") {
+        let others = [try tab("untouched"), try tab("clicked")]
+        app.markDoneByPointer(others)
+        try await ctx.waitUntil("closed", timeout: 5) { others.allSatisfy(\.liveState.pendingDeletion) }
+        ctx.expect(!anyQuestion(), "nothing asked")
+      }
+
+      try await ctx.step("Close closes it") {
+        app.markDoneByPointer([docs])
+        try await ctx.waitUntil("asked again", timeout: 8) { asked() != nil }
+        try await Self.press("Close", in: w, ctx)
+        try await ctx.waitUntil("closed", timeout: 5) { docs.liveState.pendingDeletion }
+      }
     }
 
     s.test("leave page: Done on several pages with unsaved changes asks once, in the window; Stay keeps them, Close closes them",
@@ -81,7 +223,7 @@ extension UISuites {
       var tabs: [BrowserTab] = []
       for name in ["docs", "mail"] {
         try await ctx.clickRow(d, w, t[name])
-        try await Self.arm(ctx, try await ctx.readyBrowser(d, w, t[name]))
+        try await Self.arm(ctx, try await ctx.readyBrowser(d, w, t[name]), in: w)
         tabs.append(try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: t[name]), "its id")), name))
       }
       let plain = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: t["plain"]), "its id")), "plain")
@@ -129,49 +271,53 @@ extension UISuites {
       }
     }
 
-    s.test("leave page: moving a page with unsaved changes to a workspace on another profile asks over the page; Stay keeps it",
-           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
-      let (d, w) = try await ctx.shell()
-      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      Self.lightForCaptures(ctx)
-      let target = try await ctx.workspace(d, "Leave page client", tree: [("there", [])])
-      let targetWS = try ctx.unwrap(app.library.workspace(withID: try ctx.unwrap(UUID(uuidString: target.ws), "its id")), "target")
-      let profile = app.actions.createProfile(name: "Client E2E")
-      ctx.onLateCleanup { app.actions.deleteProfile(profile.id) }
-      app.actions.setProfile(profile.id, for: targetWS)
-      let t = try await ctx.workspace(d, "Leave page move", tree: [("docs", [])], urls: [try ctx.fixture("/dialogs/", ["n": "docs"])])
-      try await ctx.clickRow(d, w, t["docs"])
-      let page = try await ctx.readyBrowser(d, w, t["docs"])
-      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: t["docs"]), "its id")), "the page")
-      let source = try ctx.unwrap(tab.workspace, "its workspace")
-      try await Self.arm(ctx, page)
-      try await Self.needsPatch(ctx, app, tab)
-      ctx.onCleanup { app.cards.dismissAllInWindow() }
-      let questions = PageCards.presenter(for: tab.id)
-      @MainActor func asked() -> ConfirmationRequest? {
-        if case .confirmation(let request)? = questions.current, request.title == "Move this page?" { return request }
-        return nil
-      }
-      // As the page menu's Move to does.
-      let move = { app.actions.askBeforeMoving([tab], to: targetWS) { app.actions.moveTab(tab, to: targetWS) } }
+    for webKit in [false, true] {
+      let engine = webKit ? " (WebKit)" : "", shots = webKit ? "leave-page-webkit" : "leave-page"
+      let web: Set<E2ERequirement> = webKit ? [.shellDriver, .foreground, .fixtures, .realEngine] : [.shellDriver, .fixtures, .realEngine]
+      s.test("leave page: moving a page with unsaved changes to a workspace on another profile asks over the page; Stay keeps it\(engine)",
+             requires: web) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        Self.lightForCaptures(ctx)
+        let target = try await ctx.workspace(d, "Leave page client", tree: [("there", [])])
+        let targetWS = try ctx.unwrap(app.library.workspace(withID: try ctx.unwrap(UUID(uuidString: target.ws), "its id")), "target")
+        let profile = app.actions.createProfile(name: "Client E2E")
+        ctx.onLateCleanup { app.actions.deleteProfile(profile.id) }
+        app.actions.setProfile(profile.id, for: targetWS)
+        if webKit { _ = try await WebKitRoutingE2ESuites.setUp(ctx, on: true) }
+        let t = try await ctx.workspace(d, "Leave page move", tree: [("docs", [])], urls: [try ctx.fixture("/dialogs/", ["n": "docs"])])
+        let page = try await Self.shown(ctx, app, d, w, t["docs"], webKit: webKit)
+        let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: t["docs"]), "its id")), "the page")
+        let source = try ctx.unwrap(tab.workspace, "its workspace")
+        try await Self.arm(ctx, page, in: w)
+        try await Self.needsPatch(ctx, app, tab)
+        ctx.onCleanup { app.cards.dismissAllInWindow() }
+        let questions = PageCards.presenter(for: tab.id)
+        @MainActor func asked() -> ConfirmationRequest? {
+          if case .confirmation(let request)? = questions.current, request.title == "Move this page?" { return request }
+          return nil
+        }
+        // As the page menu's Move to does.
+        let move = { app.actions.askBeforeMoving([tab], to: targetWS) { app.actions.moveTab(tab, to: targetWS) } }
 
-      try await ctx.step("asked over the page; Stay keeps it where it is") {
-        move()
-        try await ctx.waitUntil("its question shows over the page", timeout: 8) { asked() != nil }
-        ctx.expect(asked()?.message.contains("Client E2E") == true, "it says where it opens again", asked()?.message ?? "")
-        await ctx.sleep(0.4)
-        ctx.capture(w, "leave-page-move-card")
-        try await Self.press("Stay", in: w, ctx)
-        try await ctx.waitUntil("answered", timeout: 3) { asked() == nil }
-        ctx.expect(tab.workspace === source, "it stays in its workspace")
-        try await ctx.waitForJS(page, "window.__result.beforeunloadArmed === true", timeout: 3)
-      }
+        try await ctx.step("asked over the page; Stay keeps it where it is") {
+          move()
+          try await ctx.waitUntil("its question shows over the page", timeout: 8) { asked() != nil }
+          ctx.expect(asked()?.message.contains("Client E2E") == true, "it says where it opens again", asked()?.message ?? "")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "\(shots)-move-card")
+          try await Self.press("Stay", in: w, ctx)
+          try await ctx.waitUntil("answered", timeout: 3) { asked() == nil }
+          ctx.expect(tab.workspace === source, "it stays in its workspace")
+          try await ctx.waitForJS(page, "window.__result.beforeunloadArmed === true", timeout: 3)
+        }
 
-      try await ctx.step("Move moves it") {
-        move()
-        try await ctx.waitUntil("asked again", timeout: 8) { asked() != nil }
-        try await Self.press("Move", in: w, ctx)
-        try await ctx.waitUntil("moved", timeout: 5) { tab.workspace === targetWS }
+        try await ctx.step("Move moves it") {
+          move()
+          try await ctx.waitUntil("asked again", timeout: 8) { asked() != nil }
+          try await Self.press("Move", in: w, ctx)
+          try await ctx.waitUntil("moved", timeout: 5) { tab.workspace === targetWS }
+        }
       }
     }
   }
@@ -231,10 +377,24 @@ extension UISuites {
     ctx.onCleanup { NSApp.appearance = before }
   }
 
-  /// The fixture page gets its beforeunload handler on the person's click (Chromium asks only after one).
-  private static func arm(_ ctx: E2EContext, _ page: any BrowserHandle) async throws {
-    _ = try await ctx.js(page, "(document.getElementById('beforeunload').click(), true)", userGesture: true)
+  /// The fixture page gets its beforeunload handler on the person's click (Chromium asks only after one). A WebKit
+  /// page's is a real click in `window`, which must be key (WebKit passes a click on a window that isn't to nothing):
+  /// Dew counts only the person's there (WebKit counts its scripts too).
+  private static func arm(_ ctx: E2EContext, _ page: any BrowserHandle, in window: NSWindow) async throws {
+    if page.pageEngine == .webkit {
+      try await clickInPage(ctx, page, window, "document.getElementById('beforeunload')")
+    } else {
+      _ = try await ctx.js(page, "(document.getElementById('beforeunload').click(), true)", userGesture: true)
+    }
     try await ctx.waitForJS(page, "window.__result.beforeunloadArmed === true", timeout: 5)
+  }
+
+  /// The page `id` shown and its fixture ready; on WebKit (`webKit`: the site listed), drawn, so it takes clicks.
+  private static func shown(_ ctx: E2EContext, _ app: AppState, _ d: any E2EShellDriving, _ w: NSWindow, _ id: String,
+                            webKit: Bool) async throws -> any BrowserHandle {
+    if webKit { return try await WebKitRoutingE2ESuites.shown(ctx, app, d, w, id) }
+    try await ctx.clickRow(d, w, id)
+    return try await ctx.readyBrowser(d, w, id)
   }
 
   /// Dew's own actions ask only on an engine with patch 0087.

@@ -1145,6 +1145,56 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitUntil("no handler: nothing to ask", timeout: 3) { !br.handle.mayAskBeforeLeaving }
       }
 
+      // In front: a WebKit page takes a click only in a key window.
+      s.test("dialogs: a WebKit page asks only after the person's click; its reload's question says so; asked before leaving without closing",
+             requires: web.union([.foreground])) { ctx in
+        let br = try await WebKitPromptsE2ESuites.webKitPage(ctx, "/dialogs/")
+        // Armed by a script of Dew's, which WebKit counts as an interaction (not Chrome): nothing asks.
+        _ = try await ctx.js(br.handle, "(document.getElementById('beforeunload').click(), true)", userGesture: true)
+        try await ctx.waitForJS(br.handle, "window.__result.beforeunloadArmed === true", timeout: 5)
+        ctx.expect(!br.handle.mayAskBeforeLeaving, "no click of the person's yet: nothing to ask")
+        ctx.expect(!br.handle.askBeforeLeaving { _ in }, "not asked")
+        br.handle.reload(ignoringCache: false)
+        try await ctx.waitForJS(br.handle, "window.__ready === true && !(window.__result && window.__result.beforeunloadArmed)", timeout: 10)
+        ctx.expect(br.probe.dialogs.isEmpty, "its reload asked nothing", "\(br.probe.dialogs.map { "\($0.kind)" })")
+
+        try await ctx.click("#beforeunload", in: br)
+        try await ctx.waitForJS(br.handle, "window.__result.beforeunloadArmed === true", timeout: 5)
+        ctx.expect(br.handle.mayAskBeforeLeaving, "clicked: it may ask")
+        for leave in [false, true] {
+          br.probe.dialogResponse = { _ in (leave, nil) }
+          let asked = br.probe.dialogs.count
+          let answers = Count()
+          ctx.expect(br.handle.askBeforeLeaving { answers.n += $0 ? 10 : 1 }, "asked")
+          try await ctx.waitUntil("answered \(leave ? "Leave" : "Stay")", timeout: 8) { answers.n != 0 }
+          ctx.expectEqual(answers.n, leave ? 10 : 1, "its answer is the page's question's")
+          ctx.expectEqual(br.probe.dialogs.dropFirst(asked).map { "\($0.kind) reload=\($0.isReload)" }, ["beforeUnload reload=false"], "the page asked once")
+          ctx.expectEqual(br.probe.closed, 0, "the page stays open either way")
+          try await ctx.waitForJS(br.handle, "document.readyState === 'complete' && window.__result.beforeunloadArmed === true", timeout: 3)
+        }
+
+        // Its own reload and another address ask over it, and say which; Stay keeps it.
+        br.probe.dialogResponse = { _ in (false, nil) }
+        var asked = br.probe.dialogs.count
+        br.handle.reload(ignoringCache: false)
+        try await ctx.waitUntil("its reload asked", timeout: 8) { br.probe.dialogs.count > asked }
+        ctx.expectEqual(br.probe.dialogs.last.map { "\($0.kind) reload=\($0.isReload)" }, "beforeUnload reload=true", "asked for a reload")
+        asked = br.probe.dialogs.count
+        br.handle.load(try ctx.fixture("/nav/a.html"))
+        try await ctx.waitUntil("another address asked", timeout: 8) { br.probe.dialogs.count > asked }
+        ctx.expectEqual(br.probe.dialogs.last.map { "\($0.kind) reload=\($0.isReload)" }, "beforeUnload reload=false", "asked for leaving")
+        await ctx.sleep(0.5)
+        try await ctx.waitForJS(br.handle, "window.__result.beforeunloadArmed === true", timeout: 3)
+
+        // A close the app makes asks nothing (it asked first, or doesn't ask).
+        asked = br.probe.dialogs.count
+        br.probe.holdsDialogs = true
+        br.handle.close(force: false)
+        try await ctx.waitUntil("closed at once", timeout: 8) { br.probe.closed == 1 }
+        await ctx.sleep(0.3)
+        ctx.expectEqual(br.probe.dialogs.count, asked, "nothing asked")
+      }
+
       s.test("dialogs: a dialog still up when its page goes to another site, or closes, is answered cancel and taken down", requires: web) { ctx in
         let cancels = Count()
         let br = try await ctx.openBrowser(try ctx.fixture("/dialogs/"))
