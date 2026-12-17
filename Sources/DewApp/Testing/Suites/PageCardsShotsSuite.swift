@@ -369,7 +369,7 @@ final class PageCardsShotsSuites: E2ESuiteProvider {
     enum Question: String { case location = "locate", notifications = "notify" }
 
     /// The page asks for its location (or to send notifications). Chromium blocks a site's permission for a while after
-    /// its third dismissal: the scenes take turns, location in the odd ones and notifications in the even ones.
+    /// its third dismissal: the scenes' questions are taken down uncounted (`dismissAll`).
     func ask(_ tab: BrowserTab, _ question: Question) async throws {
       _ = try await ctx.js(try browser(tab), "(document.getElementById('\(question.rawValue)').click(), 1)", userGesture: true)
       try await ctx.waitUntil("the \(question) question shows", timeout: 6) { self.cardIDs().contains { $0.hasPrefix("perm.") } }
@@ -407,12 +407,21 @@ final class PageCardsShotsSuites: E2ESuiteProvider {
       try? await Task.sleep(for: .milliseconds(500))
     }
 
-    /// Every list's cards (`ModalCards.allPresenters`), centered and at the top right: a pop-up closed, the rest answered
-    /// as a click beside, so a scene starts with none left from the one before.
+    /// Every list's cards (`ModalCards.allPresenters`), centered and at the top right: a pop-up closed, a site's question
+    /// taken down as Dew's own uncounted no, the rest answered as a click beside, so a scene starts with none left from
+    /// the one before. Counted, the scenes' "not now"s to the fixtures' site would have Chromium stop it asking after
+    /// the third (its embargo), and a later scene's question would never show, whichever scenes ran before it.
     static func dismissAll(_ app: AppState) {
       for presenter in ModalCards.allPresenters(app) {
         while let modal = presenter.all.last {
-          if case .popup(let handle, _) = modal { app.runtime.closePopup(handle); presenter.dismissPopup(browserID: handle.id) } else { presenter.dismissNewest() }
+          if case .popup(let handle, _) = modal {
+            app.runtime.closePopup(handle); presenter.dismissPopup(browserID: handle.id)
+          } else if case .permission(let request, _) = modal {
+            presenter.remove(id: modal.id)
+            request.dismissUnseen()
+          } else {
+            presenter.dismissNewest()
+          }
         }
       }
     }
