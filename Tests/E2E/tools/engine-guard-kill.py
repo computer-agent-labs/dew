@@ -14,6 +14,7 @@ Writes `<out>/results.json` in the runner's format. Exit 0 pass, 1 a check faile
 Python 3.9 (the Macs' /usr/bin/python3); never prints other processes' arguments.
 """
 import argparse
+import ctypes
 import datetime
 import json
 import os
@@ -47,6 +48,68 @@ def app_processes(app, paths):
         elif any(parts[1].startswith(r + '/Contents/') for r in roots):
             helpers.append(int(parts[0]))
     return main, helpers
+
+
+class ProcessTable:
+    """The app's main process for this profile, found from the kernel's process table (libproc and sysctl) in a few
+    milliseconds, so the watcher can look between its marker checks: `ps` reads every process's arguments in a process of
+    its own, which takes long enough on a loaded Mac for the app to get past its engine's start meanwhile. None when
+    libproc can't be loaded: then `app_processes` (ps) answers."""
+    CTL_KERN, KERN_ARGMAX, KERN_PROCARGS2, PATH_MAX = 1, 8, 49, 4096
+
+    def __init__(self, app, paths):
+        self.roots = tuple(r + '/Contents/MacOS/' for r in {str(app.absolute()), str(app.resolve())})
+        self.paths = paths
+        self.lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+        self.lib.proc_listallpids.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+        self.lib.sysctl.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_void_p,
+                                    ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+        argmax, size = ctypes.c_int(0), ctypes.c_size_t(ctypes.sizeof(ctypes.c_int))
+        mib = (ctypes.c_int * 2)(self.CTL_KERN, self.KERN_ARGMAX)
+        if self.lib.sysctl(mib, 2, ctypes.byref(argmax), ctypes.byref(size), None, 0) != 0 or argmax.value <= 0:
+            raise OSError(ctypes.get_errno(), 'sysctl KERN_ARGMAX')
+        self.argmax = argmax.value
+        self.checked = set()   # pids of the app's executable already found on another profile
+
+    def pids(self):
+        n = self.lib.proc_listallpids(None, 0)
+        buf = (ctypes.c_int * (n + 64))()
+        n = self.lib.proc_listallpids(buf, ctypes.sizeof(buf))
+        return [buf[i] for i in range(max(n, 0)) if buf[i] > 0]
+
+    def path(self, pid):
+        buf = ctypes.create_string_buffer(self.PATH_MAX)
+        n = self.lib.proc_pidpath(pid, buf, self.PATH_MAX)
+        return buf.raw[:n].decode('utf-8', 'replace') if n > 0 else None
+
+    def command(self, pid):
+        """Its arguments joined by spaces, as `ps -o command=` shows them (None if they can't be read)."""
+        buf = ctypes.create_string_buffer(self.argmax)
+        size = ctypes.c_size_t(self.argmax)
+        mib = (ctypes.c_int * 3)(self.CTL_KERN, self.KERN_PROCARGS2, pid)
+        if self.lib.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0 or size.value < 4:
+            return None
+        raw = buf.raw[:size.value]
+        argc = int.from_bytes(raw[:4], sys.byteorder)
+        # argc, the executable's path, NUL padding, then argv.
+        rest = raw[4:].split(b'\0', 1)[1] if b'\0' in raw[4:] else b''
+        rest = rest.lstrip(b'\0')
+        return ' '.join(a.decode('utf-8', 'replace') for a in rest.split(b'\0')[:argc])
+
+    def main_pid(self):
+        for pid in self.pids():
+            if pid in self.checked:
+                continue
+            path = self.path(pid)
+            if not path or not path.startswith(self.roots):
+                continue
+            command = self.command(pid)
+            if command is not None and in_profile(command, self.paths):
+                return pid
+            if command is not None:
+                self.checked.add(pid)
+        return None
 
 
 def alive(pid):
@@ -108,26 +171,38 @@ def main():
         return finish(r, args, note)
     (args.out / 'kill-armed').write_text('armed\n')   # the script opens the app now
 
-    # The marker is watched from before the app opens: once the app's process is known (found long before its engine
-    # starts, it loads the framework for the guard first) every millisecond, before that between `ps` calls. The moment
-    # it appears (renamed into place whole) the app is SIGKILLed: no clean exit, no CefShutdown.
+    # The marker is watched from before the app opens, every millisecond. The app's process is looked up between those
+    # checks from the kernel's process table (`ProcessTable`, a few ms; found long before its engine starts, it loads
+    # the framework for the guard first), never with `ps`, whose slowness on a loaded Mac once let the app reach its E2E
+    # runner before the kill. The moment the marker appears (renamed into place whole) the app is SIGKILLed: no clean
+    # exit, no CefShutdown.
+    try:
+        table = ProcessTable(args.app, paths)
+    except (OSError, AttributeError) as e:
+        table = None
+        note('no process table (%s): looking the app up with ps' % e)
+
+    def find_pid():
+        if table is not None:
+            return table.main_pid()
+        main_pids, _ = app_processes(args.app, paths)
+        return main_pids[0] if main_pids else None
+
     t0 = time.monotonic()
     pid, appeared = None, None
     while time.monotonic() - t0 < 60 and (pid is None or alive(pid)):
         if marker.exists():
             appeared = time.monotonic()
             if pid is None:
-                main_pids, _ = app_processes(args.app, paths)
-                pid = main_pids[0] if main_pids else None
+                pid = find_pid()
             if pid is not None:
                 kill([pid])
             break
         if pid is None:
-            main_pids, _ = app_processes(args.app, paths)
-            pid = main_pids[0] if main_pids else None
+            pid = find_pid()
             if pid is not None:
                 note('app pid %d' % pid)
-        time.sleep(0.001 if pid is not None else 0.02)
+        time.sleep(0.001)
     if pid is None:
         r.check('the app starts (its process for this profile)', False, 'no process after 60 s')
         return finish(r, args, note)
