@@ -5521,7 +5521,7 @@ extension SelfTestRunner {
   /// - An answer that doesn't come in time (here a 0.01 s deadline): the install answers "timed out", once, and the next
   ///   extension job runs (the one below); the engine's late answer is ignored.
   /// - One still downloading when the app quits: its profile goes with Chrome's shutdown under the install, and the
-  ///   run's shutdown report (no crash, CefShutdown's time) is the check. JSON Formatter, asked with its own name only.
+  ///   run's shutdown report (no crash, CefShutdown's time) is the check. Google Translate, asked with its own name only.
   func suiteQuitMidInstall() async {
     let ext = engine.extensions
     let uBOL = "ddkjiahejlhfcafbddmgiahcphecmpfh"
@@ -5534,13 +5534,13 @@ extension SelfTestRunner {
       check("quitinstall-deadline", !timed.installed && timed.result.contains("timed out"),
             "\(timed.result) in \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
     }
-    let id = "bcjindcccaagfpapjjmafapmmgkkhgoa"
+    let id = "aapbdbdomjkkjkaonfhkkikfgjllcleb"
     guard !ext.installed.contains(where: { $0.id == id }) else {
-      return envBlocked("quitinstall-started", "JSON Formatter is installed already")
+      return envBlocked("quitinstall-started", "Google Translate is installed already")
     }
-    let manifest = #"{"name": "JSON Formatter", "manifest_version": 3, "version": "0.0.0"}"#
-    Task { @MainActor in _ = await ext.installFromWebStore(id, manifest: manifest, name: "JSON Formatter") }
-    // Quits as soon as the engine has started it (its log line), while the CRX is on its way (about 0.3 s in all).
+    let manifest = #"{"name": "Google Translate", "manifest_version": 3, "version": "0.0.0"}"#
+    Task { @MainActor in _ = await ext.installFromWebStore(id, manifest: manifest, name: "Google Translate") }
+    // Quits as soon as the engine has started it (its log line), while the CRX is on its way.
     let logURL = harness.options.dataDirectory.appendingPathComponent("Chromium/dew-engine.log")
     let started = await waitUntil(15) {
       ((try? String(contentsOf: logURL, encoding: .utf8)) ?? "").contains("installing \(id) from the Web Store into")

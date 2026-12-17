@@ -19,8 +19,8 @@ extension UISuites {
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let extensions = try ctx.unwrap(app.commandSystem?.extensions, "extensions system")
       let engine = app.engine
-      // JSON Formatter: small, MV3, from the Web Store, and does nothing on the fixture pages.
-      let id = "bcjindcccaagfpapjjmafapmmgkkhgoa"
+      // Google Translate: MV3, from the Web Store, does nothing on the fixture pages, and its install opens no page of its own.
+      let id = "aapbdbdomjkkjkaonfhkkikfgjllcleb"
       if extensions.model.info(id) != nil { try ctx.skip("the test extension is installed already") }
       let tag = Int.random(in: 1000...9999)
       let team = app.actions.createProfile(name: "E2E Ext Team \(tag)")
