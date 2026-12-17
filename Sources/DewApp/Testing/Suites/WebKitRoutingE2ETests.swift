@@ -228,6 +228,21 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(after < 1.0, "the old page went soon after it showed", String(format: "%.2f s", after))
         ctx.expect(sinceSwitch + after < 3.0, "released by the new page's draw once shown, not the 3 s backstop",
                    String(format: "%.2f s after the switch", sinceSwitch + after))
+
+        // A page switched while hidden and closed before it ever showed goes with its tab: its paint check, which waits
+        // for it to show, doesn't keep it.
+        let other = try ctx.unwrap(UUID(uuidString: otherID).flatMap { app.library.tab(withID: $0) }, "other tab")
+        try await ctx.waitUntil("the other page is hidden", timeout: 5) { !app.runtime.visibleTabIDs.contains(other.id) }
+        let o = try ctx.unwrap(app.runtime.browser(for: other), "the other page")
+        let closing = try ctx.fixture("/drm/plain.html", ["n": "hidden-close"])
+        _ = try await o.evaluateJavaScript("setTimeout(() => { location.href = \(Self.quoted(closing.absoluteString)); }, 0); 1")
+        try await ctx.waitUntil("its listed address commits in a WebKit page while hidden", timeout: 15) {
+          (app.runtime.browser(for: other) as? WebKitBrowserHandle)?.state.documentURL != nil
+        }
+        weak var closed = app.runtime.browser(for: other) as? WebKitBrowserHandle
+        ctx.expect(closed?.paintChecks.isEmpty == true, "hidden, its paint check waits for it to show")
+        app.closeTab(other.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
+        try await ctx.waitUntil("the closed WebKit page goes", timeout: 5) { closed == nil }
       }
 
       s.test("an engine switch in a minimized window: back before the 3 s backstop, the old page goes as soon as the new one drew", timeout: 90, requires: web) { ctx in

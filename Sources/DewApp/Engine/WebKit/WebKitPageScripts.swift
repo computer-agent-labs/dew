@@ -42,10 +42,18 @@ enum WebKitPageScripts {
      WKUserScript(source: WebKitFocusScript.source(handler: focusHandler), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)]
   }
 
-  /// Resolves after two animation frames (the page drew once), or after 1.5 s.
+  /// Resolves after two animation frames (the page drew once), or after 1.5 s of the page showing with none. A hidden
+  /// page (its tab in the background, its window minimized) waits to show first: it draws no frames meanwhile, so a
+  /// give-up timer armed while hidden would come due while it's hidden, or the moment it showed, before its frames, and
+  /// answer that it didn't draw. A page closed while hidden never answers: its caller mustn't hold it for the answer. Until it shows, the page it replaces stays up to its backstop
+  /// (`TabRuntime.engineSwitchCoverLimit`); a document that goes before then ends the wait with an error.
   static let twoFrames = """
-  return await new Promise(r => { const t = setTimeout(() => r(false), 1500); \
-  requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(true); })); });
+  return await new Promise(r => { \
+  const frames = () => { const t = setTimeout(() => r(false), 1500); \
+  requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(true); })); }; \
+  if (!document.hidden) return frames(); \
+  const shown = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', shown); frames(); }; \
+  document.addEventListener('visibilitychange', shown); });
   """
 
   /// Picture in Picture in or out (`WebKitBrowserHandle.togglePictureInPicture`), the way a Chromium page's toggle does

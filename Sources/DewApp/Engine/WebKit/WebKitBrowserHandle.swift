@@ -596,29 +596,28 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     guard !painted else { return }
     commits &+= 1
     let document = commits
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-      let started = Date()
-      let drew: Bool
-      do {
-        // `false` is the script's 1.5 s timeout: no frame drew, so it isn't a draw.
-        let result = try await self.webView.callAsyncJavaScript(WebKitPageScripts.twoFrames, arguments: [:], in: nil, contentWorld: WebKitPageScripts.world)
-        drew = (result as? Bool) == true
-      } catch {
-        drew = false
-      }
-      guard !self.closed else { return }
-      self.paintChecks = Array((self.paintChecks + [(drew, Int(Date().timeIntervalSince(started) * 1000))]).suffix(8))
-      self.webView.alphaValue = 1
-      self.paintAnswered = true
-      self.revealIfUncovered()
-      guard drew, document == self.commits else { return }
-      self.painted = true
-      guard self.state.awaitsFirstDraw else { return }
-      var s = self.state
-      s.awaitsFirstDraw = false
-      self.set(s, .content)
+    let started = Date()
+    // The completion form, not `await`: the call doesn't hold the page while the script waits, which for a page that
+    // hasn't shown yet lasts until it shows. A page closed before then goes, and WebKit fails the call.
+    webView.callAsyncJavaScript(WebKitPageScripts.twoFrames, arguments: [:], in: nil, in: WebKitPageScripts.world) { [weak self] result in
+      // `false` is the script's 1.5 s timeout: no frame drew, so it isn't a draw.
+      let drew = ((try? result.get()) as? Bool) == true
+      self?.paintCheckAnswered(drew: drew, document: document, started: started)
     }
+  }
+
+  private func paintCheckAnswered(drew: Bool, document: Int, started: Date) {
+    guard !closed else { return }
+    paintChecks = Array((paintChecks + [(drew, Int(Date().timeIntervalSince(started) * 1000))]).suffix(8))
+    webView.alphaValue = 1
+    paintAnswered = true
+    revealIfUncovered()
+    guard drew, document == commits else { return }
+    painted = true
+    guard state.awaitsFirstDraw else { return }
+    var s = state
+    s.awaitsFirstDraw = false
+    set(s, .content)
   }
 
   /// The page takes clicks, keys and accessibility only once it really shows: its paint check answered and the page an
