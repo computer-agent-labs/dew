@@ -4,7 +4,7 @@
 import AppKit
 import DewCore
 
-@MainActor private final class Transitions { var inFlight = 0 }
+@MainActor private final class Transitions { var inFlight = 0; var events: [String] = []; var since: TimeInterval = 0 }
 
 @MainActor private final class EnterTransitions { var inFlight = 0; var willEnter = 0; var didEnter = 0 }
 
@@ -31,10 +31,13 @@ extension UISuites {
       let transitions = Transitions()
       let center = NotificationCenter.default
       var tokens: [NSObjectProtocol] = []
-      for (name, delta) in [(NSWindow.willEnterFullScreenNotification, 1), (NSWindow.didEnterFullScreenNotification, -1),
-                            (NSWindow.willExitFullScreenNotification, 1), (NSWindow.didExitFullScreenNotification, -1)] {
+      for (name, delta, label) in [(NSWindow.willEnterFullScreenNotification, 1, "willEnter"), (NSWindow.didEnterFullScreenNotification, -1, "didEnter"),
+                                   (NSWindow.willExitFullScreenNotification, 1, "willExit"), (NSWindow.didExitFullScreenNotification, -1, "didExit")] {
         tokens.append(center.addObserver(forName: name, object: w, queue: .main) { _ in
-          MainActor.assumeIsolated { transitions.inFlight = max(0, transitions.inFlight + delta) }
+          MainActor.assumeIsolated {
+            transitions.inFlight = max(0, transitions.inFlight + delta)
+            transitions.events.append("\(label) \(Int((ProcessInfo.processInfo.systemUptime - transitions.since) * 1000))")
+          }
         })
       }
       ctx.onCleanup {
@@ -54,13 +57,17 @@ extension UISuites {
         try await ctx.waitUntil("round \(round): in full screen", timeout: 6) { w.styleMask.contains(.fullScreen) && transitions.inFlight == 0 }
         await ctx.sleep(0.6)
         // Out, and again 250 ms into the animation.
+        transitions.events = []
+        transitions.since = ProcessInfo.processInfo.systemUptime
         await E2EInput.press("f", modifiers: [.control, .command], in: w)
         await ctx.sleep(0.25)
         await E2EInput.press("f", modifiers: [.control, .command], in: w)
         await settle()
         let fs = w.styleMask.contains(.fullScreen)
         let systemStoplights = w.standardWindowButton(.closeButton).map { !$0.isHidden } ?? false
-        ctx.log("round \(round): window full screen \(fs), app \(app.isFullScreen), system stoplights shown \(systemStoplights)")
+        // In what order a given-up entry's announcement comes against the exit's end: a close waits for the entry's end
+        // only within its first seconds (`StaysClosedWindow.entryWait`), whichever it is.
+        ctx.log("round \(round): window full screen \(fs), app \(app.isFullScreen), system stoplights shown \(systemStoplights); ms since out: \(transitions.events.joined(separator: ", "))")
         if app.isFullScreen != fs || systemStoplights != fs {
           mismatches.append("round \(round): window \(fs), app \(app.isFullScreen), system stoplights \(systemStoplights)")
         }
@@ -326,10 +333,16 @@ extension UISuites {
       @MainActor func closedOnScreen() -> [NSWindow] {
         NSApp.windows.filter { win in win is MainWindow && win.isVisible && !windows.open.contains { $0.window === win } }
       }
+      // macOS 26.6 stopped the entry where the close came and kept the Dock hidden, even after Dew quit: the specs after
+      // ran without it. Put back as it was should it stay hidden.
+      let dockAtStart = E2EDock.shown()
       ctx.onCleanup {
         for other in windows.open where other !== first { other.window?.close() }
         for ghost in closedOnScreen() { ghost.orderOut(nil) }   // without the guard, so the specs after aren't hit
         try? await ctx.env.ensureForeground(w)
+        if dockAtStart, !E2EDock.shown(), await E2EDock.restartIfHiddenAgainstItsSetting() {
+          ctx.log("the Dock stayed hidden: restarted it, shown again \(await ctx.poll(timeout: 5) { E2EDock.shown() })")
+        }
       }
       // Held weakly past the close: a closed one must be freed, not only kept off screen.
       weak var closed: NSWindow?
@@ -343,7 +356,8 @@ extension UISuites {
         try await ctx.env.ensureForeground(w2)
         let entry = Entry()
         let center = NotificationCenter.default
-        let tokens = [
+        let start = CACurrentMediaTime()
+        var tokens = [
           center.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: w2, queue: .main) { _ in
             MainActor.assumeIsolated { entry.started = true }
           },
@@ -351,7 +365,15 @@ extension UISuites {
             MainActor.assumeIsolated { entry.ended = true }
           },
         ]
-        defer { tokens.forEach(center.removeObserver) }
+        // What AppKit's transition did, for a failure's log.
+        for name in [NSWindow.willEnterFullScreenNotification, NSWindow.didEnterFullScreenNotification, NSWindow.willExitFullScreenNotification,
+                     NSWindow.didExitFullScreenNotification, NSWindow.willCloseNotification] {
+          tokens.append(center.addObserver(forName: name, object: w2, queue: .main) { _ in
+            MainActor.assumeIsolated { ctx.log("\(name.rawValue) at \(Int((CACurrentMediaTime() - start) * 1000)) ms") }
+          })
+        }
+        let observers = tokens
+        ctx.onCleanup { observers.forEach(center.removeObserver) }
         w2.toggleFullScreen(nil)
         try await ctx.waitUntil("it starts going into full screen", timeout: 8) { entry.started }
         await ctx.sleep(0.05)
@@ -378,6 +400,9 @@ extension UISuites {
           + "\(CFGetRetainCount(window)), its controller \(closedController == nil ? "freed" : "still held")"
       }
       ctx.expect(freed, "the closed browser window is freed", held ?? "")
+      if dockAtStart {
+        ctx.expect(await ctx.poll(timeout: 5) { E2EDock.shown() }, "the Dock shows again, as before the full screen")
+      }
     }
 
     // Typing in the mini-window while it leaves full screen is the user going on with it, not choosing
@@ -1069,4 +1094,33 @@ extension UISuites {
   private weak var window: NSWindow?
   init(_ window: NSWindow) { self.window = window }
   @objc func bring(_ sender: Any?) { window?.makeKeyAndOrderFront(nil) }
+}
+
+/// The Dock on the main display, as the window server shows it: hidden while it auto-hides (its setting, or a full
+/// screen's), shown otherwise.
+@MainActor private enum E2EDock {
+  static func shown() -> Bool {
+    guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return false }
+    let main = CGDisplayBounds(CGMainDisplayID())
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    return windows.contains { info in
+      guard (info[kCGWindowOwnerPID as String] as? pid_t) == dock.processIdentifier,
+            (info[kCGWindowLayer as String] as? Int) == Int(CGWindowLevelForKey(.dockWindow)),
+            let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+            let rect = CGRect(dictionaryRepresentation: bounds) else { return false }
+      return rect.intersects(main)
+    }
+  }
+
+  /// The Dock left hidden while its own setting says to show it: restarted, it comes back as that setting says.
+  /// False when the setting hides it (nothing to put back).
+  static func restartIfHiddenAgainstItsSetting() async -> Bool {
+    guard CFPreferencesCopyAppValue("autohide" as CFString, "com.apple.dock" as CFString) as? Bool != true else { return false }
+    let killall = Process()
+    killall.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+    killall.arguments = ["Dock"]
+    guard (try? killall.run()) != nil else { return false }
+    while killall.isRunning { try? await Task.sleep(for: .milliseconds(50)) }
+    return true
+  }
 }
