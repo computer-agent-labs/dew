@@ -48,13 +48,32 @@ extension UISuites {
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       ctx.onCleanup { env.modals.dismiss() }
 
-      // Settings over the page, opened with the page's hidden pointer showing: the arrow over its empty middle, the hand
-      // on its tabs, the page's own pointer once it's gone.
+      /// A part of Settings with nothing to click, over the page: its tab list's empty end, below the last tab, on the list's
+      /// card (in a short window it can end there, and below it is the panel's edge or the backdrop, not Settings' empty
+      /// part). The page's middle can fall on one of its rows, which show the hand, depending on the screen's size.
+      @MainActor func settingsEmpty() async throws -> NSPoint {
+        let last = try await ctx.visibleControl("preferences.category.Advanced", in: w, "Settings' last tab")
+        let p = NSPoint(x: last.midX, y: last.minY - last.height)
+        var card: NSRect?
+        func walk(_ v: NSView) {
+          if card == nil, v is EmbossedCard, v.superview is PreferencesView { card = v.convert(v.bounds, to: nil) }
+          v.subviews.forEach(walk)
+        }
+        (w.contentView?.superview ?? w.contentView).map(walk)
+        let list = try ctx.unwrap(card, "Settings' list card")
+        try ctx.require(list.insetBy(dx: 2, dy: 2).contains(p), "Settings' empty end is on its list's card", "\(p) on \(list)")
+        try ctx.require(page().contains(p), "Settings' empty end is over the page")
+        return p
+      }
+
+      // Settings over the page, opened with the page's hidden pointer showing: the arrow where it has nothing to click,
+      // the hand on its tabs, the page's own pointer once it's gone.
       await expectPointer(at: center, "the page", "invisible", "the page hides its pointer")
       env.modals.present(.accountPreferences(.general))
       try await ctx.waitUntil("Settings shows", timeout: 5) { app.isAnyModalShowing }
       await ctx.sleep(0.8)
-      await expectPointer(at: center, "Settings' middle", "arrow", "Settings' empty middle shows the arrow")
+      let empty = try await settingsEmpty()
+      await expectPointer(at: empty, "Settings' empty part", "arrow", "Settings' empty part shows the arrow")
       await expectPointer(at: NSPoint(x: center.x, y: page().minY + page().height * 0.3), "Settings, lower", "arrow", "and lower down")
       let tab = try await ctx.visibleControl("preferences.category.Advanced", in: w, "Settings' Advanced tab")
       await expectPointer(at: NSPoint(x: tab.midX, y: tab.midY), "a Settings tab", "hand", "its tabs show the hand")
@@ -80,7 +99,8 @@ extension UISuites {
       env.modals.present(.accountPreferences(.general))
       try await ctx.waitUntil("Settings shows again", timeout: 5) { app.isAnyModalShowing }
       await ctx.sleep(0.8)
-      await expectPointer(at: center, "Settings, before the navigation", "arrow", "Settings shows the arrow before the navigation")
+      let emptyAgain = try await settingsEmpty()
+      await expectPointer(at: emptyAgain, "Settings, before the navigation", "arrow", "Settings shows the arrow before the navigation")
       let pageViewBefore = Self.renderWidgetView(in: browser.view)
       var other = try ctx.unwrap(URLComponents(url: try ctx.fixture("/cursor/hover.html", ["site": "2"]), resolvingAgainstBaseURL: false),
                                  "fixture address")
@@ -90,7 +110,8 @@ extension UISuites {
       _ = try await ctx.waitForJS(browser, "location.hostname === '\(otherHost)' && window.__ready === true", timeout: 15)
       await ctx.sleep(0.5)
       ctx.log("the navigation gave the page a new page view: \(Self.renderWidgetView(in: browser.view) !== pageViewBefore)")
-      await expectPointer(at: center, "Settings over the navigated page", "arrow", "Settings over the navigated page shows the arrow")
+      let emptyNavigated = try await settingsEmpty()
+      await expectPointer(at: emptyNavigated, "Settings over the navigated page", "arrow", "Settings over the navigated page shows the arrow")
       env.modals.dismiss()
       try await ctx.waitUntil("Settings goes after the navigation", timeout: 5) { !app.isAnyModalShowing }
       await ctx.sleep(0.5)
