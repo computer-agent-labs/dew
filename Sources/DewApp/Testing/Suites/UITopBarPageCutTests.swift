@@ -71,7 +71,7 @@ extension UISuites {
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
       await d.e2eSelectWorkspace(id: ids.ws)
       _ = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["main"], "main page"))
-      // Four pinned: three show in the main page's row, the fourth in the puzzle's menu.
+      // Four pinned: all four show in the main page's row while it has room.
       let made = [try await ctx.probeExtension(),
                   try await Self.madeExtension(ctx, name: "Reading List", symbol: "bookmark.fill", color: .systemOrange),
                   try await Self.madeExtension(ctx, name: "Night Owl", symbol: "moon.fill", color: .systemPurple),

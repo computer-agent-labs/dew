@@ -29,9 +29,10 @@ public struct ExtensionTitleRowLayout: Equatable, Sendable {
 }
 
 /// The workspace's extensions at the trailing edge of the main page's controls (`ExtensionPillCluster`):
-/// `[ghost] [pinned (up to 3, newest leftmost, oldest nearest puzzle)] [puzzle]`. The persistent puzzle sits at the
-/// trailing end whenever extensions are installed and does not consume one of the 3 pinned slots; unpinned and folded
-/// popups anchor to the puzzle so opening them never shifts the bar.
+/// `[ghost] [pinned (newest leftmost, oldest nearest puzzle)] [puzzle]`. Every pin the row has room for is an icon
+/// (`maxInline`, the row's call); the rest fold into the puzzle's list. The persistent puzzle sits at the trailing end
+/// whenever extensions are installed and is no pin's place; unpinned and folded popups anchor to the puzzle so opening
+/// them never shifts the bar.
 public struct ExtensionPillLayout: Equatable, Sendable {
   /// Shown as icons, right to left from the trailing puzzle: the first pinned sits nearest the puzzle so pinning or
   /// folding newest-first at the outer left edge never shifts surviving pins.
@@ -45,15 +46,13 @@ public struct ExtensionPillLayout: Equatable, Sendable {
   /// A just-installed extension's grayed icon, which the "New extension!" popover points at: leftmost, so it moves nothing.
   public var ghost: String?
 
-  public static let maxPlaces = 3
-
   /// Slots the cluster makes room for: inline pinned icons, the trailing puzzle (when shown), temporary (if any), and ghost.
   public var places: Int { inline.count + (showPuzzle ? 1 : 0) + (temporary == nil ? 0 : 1) + (ghost == nil ? 0 : 1) }
 
-  public init(pinned: [String], open: String?, newlyInstalled: String?, maxInline: Int = Self.maxPlaces, hasInstalled: Bool? = nil) {
+  public init(pinned: [String], open: String?, newlyInstalled: String?, maxInline: Int = .max, hasInstalled: Bool? = nil) {
     let show = hasInstalled ?? (!pinned.isEmpty || open != nil || newlyInstalled != nil)
     showPuzzle = show
-    let limit = max(0, min(maxInline, Self.maxPlaces))
+    let limit = max(0, maxInline)
     inline = Array(pinned.prefix(limit))
     hidden = Array(pinned.dropFirst(limit))
     temporary = show ? nil : open.flatMap { pinned.contains($0) ? nil : $0 }

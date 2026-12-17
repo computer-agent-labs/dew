@@ -1106,7 +1106,7 @@ final class TitlePill: NSView {
   }
 
   /// The first way that fits the pill's width, the most first (`ViewThatFits` over `ButtonFold.variants`).
-  private func chosenStep(_ s: Shown, width: CGFloat, maxInlinePins: Int = ExtensionPillLayout.maxPlaces,
+  private func chosenStep(_ s: Shown, width: CGFloat, maxInlinePins: Int = .max,
                           showBack: Bool = true, showForward: Bool = true, showLeadingReload: Bool? = nil,
                           suppressExtensions: Bool = false, forceOverflow: Bool = false,
                           suppressOverflow: Bool = false, suppressSituational: Bool = false,
@@ -1605,7 +1605,6 @@ final class TitlePill: NSView {
     let gap = Metrics.topBarPlateGap
     let hasReloadInBar = s.titleBarItems.contains(.builtIn(.reload))
     let reloadDefaultLeading = Self.isReloadLeading(s.titleBarItems)
-    var maxInlinePins = ExtensionPillLayout.maxPlaces
     let separate = inSidebar
     var showBack = s.hasBackForward && !separate
     var showForward = s.hasBackForward && !separate
@@ -1625,6 +1624,10 @@ final class TitlePill: NSView {
 
     let hasExt = s.extensionPlaces > 0
     let wsID = s.extensionWorkspace
+    // Every pin to start with, never more than the row could hold side by side; step 2 folds them one at a time.
+    let pinned = hasExt ? wsID.flatMap { app.extensions?.model.pinnedExtensions(in: $0).count } ?? 0 : 0
+    let pinPitch = ExtensionPillCluster.placeWidth + ExtensionPillCluster.gap
+    var maxInlinePins = min(pinned, Int(max(0, bounds.width) / pinPitch))
     func extPlaces(pins: Int) -> Int {
       guard hasExt, let wsID, let ext = app.extensions else { return 0 }
       return ext.pillLayout(in: wsID, maxInline: pins).places
@@ -1665,9 +1668,10 @@ final class TitlePill: NSView {
     let pinTitleFloor = min(ButtonFit.titleMinimum, max(64, actualTitleW))
     // Keep Back, Forward and Reload together on normal split panes: let long titles truncate to 64 pt (or natural width if shorter)
     // before ever folding Forward or Reload into "…".
-    let navFoldFloor = max(32, min(64, actualTitleW))
+    func foldFloor(_ width: CGFloat) -> CGFloat { max(32, min(64, width)) }
+    let navFoldFloor = foldFloor(actualTitleW)
 
-    // Step 2: fold pinned extensions newest-first (3 -> 2 -> 1 -> 0) before shrinking title below pinTitleFloor.
+    // Step 2: fold pinned extensions newest-first, one at a time, before shrinking title below pinTitleFloor.
     while !separate && maxInlinePins > 0 && !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
                                          trailReloadOff: false, forceMore: false, hideAddr: false, hideSit: false,
                                          minTitle: pinTitleFloor).fits {
@@ -1882,8 +1886,14 @@ final class TitlePill: NSView {
     if let cluster = extensionCluster {
       cluster.ink = ink
       if separate {
-        // Reserve Copy even before hover, so the pinned extensions never shuffle under the pointer.
-        let room = max(0, right - left - plate - 2 * gap - navFoldFloor)
+        // Reserve Copy even before hover, so the pinned extensions never shuffle under the pointer. A pin folds before
+        // the address goes under the least Back and Forward keep the title (`foldFloor`: 64 pt, or its own width when
+        // shorter), measured on the address this row draws (as at rest, so the pins don't shuffle under the pointer
+        // either), never the page's title, which the sidebar doesn't show. At rest the address also has Copy's place.
+        let addressW = (s.crumb.map { Breadcrumb.fixedWidth(icon: $0.icon) + 5 } ?? 0)
+          + 19 + urlTitle(s.url, hovering: false, scale: scale).1
+        let addressFloor = foldFloor(addressW)
+        let room = max(0, right - left - plate - 2 * gap - addressFloor)
         while maxInlinePins > 0 && ExtensionPillCluster.width(places: extPlaces(pins: maxInlinePins)) > room {
           maxInlinePins -= 1
         }

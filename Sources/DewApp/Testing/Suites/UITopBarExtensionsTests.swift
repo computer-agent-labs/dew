@@ -5,11 +5,11 @@ import AppKit
 import DewCore
 
 /// The workspace's pinned extensions in the main page's title pill, between reload and Copy link, and
-/// Ask Dew just left of Lazy Search. Three places at most: a 4th pin turns the first pinned place into a puzzle whose
-/// dropdown holds the 3rd and 4th, and nothing else moves.
+/// Ask Dew just left of Lazy Search. Every pin the row has room for is an icon, newest leftmost; a row too narrow folds
+/// the newest into the trailing puzzle's list one at a time.
 extension UISuites {
   func addTopBarExtensionsTests(_ s: E2ESuite) {
-    s.test("topbar extensions: pinned ones sit before Copy link; a 4th pin makes the third place a puzzle and moves nothing",
+    s.test("topbar extensions: pinned ones sit before Copy link; a 4th and 5th pin show as icons leftmost and move none of the others",
            requires: [.shellDriver, .fixtures, .foreground, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -85,7 +85,7 @@ extension UISuites {
                  "\(slots) title \(title)")
       await captureBoth("3")
 
-      // A 4th: all three inline icons and the trailing puzzle stay exactly where they were; the 4th lives in the puzzle menu.
+      // A 4th: the three icons and the trailing puzzle stay exactly where they were; the 4th is an icon too, leftmost.
       model.setPinned(made[3].id, in: wsID, pinned: true)
       let four = model.pinnedExtensions(in: wsID).map(\.id)
       ctx.expect(Array(four.prefix(3)) == three, "the 4th pinned goes last", "\(four)")
@@ -95,17 +95,21 @@ extension UISuites {
         ctx.expect(abs(now.minX - slots[k].minX) < 0.5, "pinned \(k + 1) didn't move", "\(now) vs \(slots[k])")
       }
       ctx.expect(frame(puzzleID).map { abs($0.minX - puzzle.minX) < 0.5 } ?? false, "the puzzle stayed put")
-      ctx.expect(icon(four[3]) == nil, "the 4th has no icon of its own in the bar")
-      ctx.expect(abs((frame("topbar.button.link")?.minX ?? 0) - link.minX) < 0.5, "Copy link didn't move")
+      let fourth = try ctx.unwrap(icon(four[3]), "the 4th's icon in the bar")
+      ctx.expect(fourth.maxX <= slots[2].minX + 0.5 && abs(fourth.midY - slots[2].midY) < 2, "the 4th leftmost of the pins",
+                 "\(fourth) vs \(slots[2])")
+      ctx.expect((frame("topbar.button.link")?.maxX ?? .infinity) <= fourth.minX + 0.5, "Copy link before the 4th")
       await captureBoth("4")
 
-      // A 5th: still three inline icons plus the puzzle, nothing moves.
+      // A 5th: an icon too, leftmost; the others and the puzzle stay put.
       model.setPinned(made[4].id, in: wsID, pinned: true)
       let five = model.pinnedExtensions(in: wsID).map(\.id)
       ctx.expect(Array(five.prefix(4)) == four, "the 5th pinned goes last", "\(five)")
       await ctx.sleep(0.6)
       ctx.expect(frame(puzzleID).map { abs($0.minX - puzzle.minX) < 0.5 } ?? false, "the puzzle stays put with a 5th")
-      ctx.expect(abs((frame("topbar.button.link")?.minX ?? 0) - link.minX) < 0.5, "Copy link stays put with a 5th")
+      let fifth = try ctx.unwrap(icon(five[4]), "the 5th's icon in the bar")
+      ctx.expect(fifth.maxX <= fourth.minX + 0.5 && icon(five[3]).map { abs($0.minX - fourth.minX) < 0.5 } == true,
+                 "the 5th leftmost, the 4th where it was", "\(fifth) vs \(fourth)")
 
       // The puzzle's popover: compact icon-tile grid (ExtensionSettingsTile) for all active extensions + '+' tile.
       @MainActor func openDropdown() async throws {
@@ -149,6 +153,159 @@ extension UISuites {
       ctx.expect(frame(puzzleID) != nil, "persistent puzzle stays visible after unpinning")
       let thirdNow = try ctx.unwrap(icon(four[2]), "the 3rd's icon")
       ctx.expect(abs(thirdNow.minX - slots[2].minX) < 0.5, "the 3rd stayed in its place", "\(thirdNow) vs \(slots[2])")
+    }
+
+    s.test("topbar extensions: five pinned all show while their row has room, on one page and in split screen's focused row; narrowing folds them one at a time, and with the address in the sidebar only once its title is at its least",
+           timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.extensions, "extensions")
+      let model = system.model
+      let panel = app.rightPanel
+      let savedLayout = app.preferences.buttonLayout
+      let savedFrame = w.frame
+      // The side's width as it was: the sweep below leaves it at its least, which a later open would start from.
+      let savedSideWidth = panel.savedWidth
+      let (sidebarFloating, sidebarShown) = (app.layout.leftPanelFloatingEnabled, app.layout.showLeftPanel)
+      ctx.onCleanup {
+        if panel.isShowingOrOpening {
+          panel.width = savedSideWidth
+          app.toggleSplitScreen()
+        }
+        app.setLeftPanel(showing: sidebarShown, floating: sidebarFloating)
+        app.preferences.buttonLayout = savedLayout
+        w.setFrame(savedFrame, display: true)
+      }
+      app.preferences.buttonLayout = .standard
+      app.setLeftPanel(showing: true, floating: false)
+      let ids = try await ctx.workspace(d, "Many pins", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      _ = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["a"], "the page"))
+      let made = [try await ctx.probeExtension(),
+                  try await Self.madeExtension(ctx, name: "Reading List", symbol: "bookmark.fill", color: .systemOrange),
+                  try await Self.madeExtension(ctx, name: "Password Keeper", symbol: "key.fill", color: .systemBlue),
+                  try await Self.madeExtension(ctx, name: "Night Owl", symbol: "moon.fill", color: .systemPurple),
+                  try await Self.madeExtension(ctx, name: "Clip Notes", symbol: "paperclip", color: .systemGreen)]
+      for info in made {
+        try await ctx.waitUntil("Dew lists \(info.name)", timeout: 10) { model.installed.contains { $0.id == info.id } }
+        model.setPinned(info.id, in: workspace.id, pinned: true)
+      }
+      ctx.onCleanup { for info in made { model.setPinned(info.id, in: workspace.id, pinned: false) } }
+      let pins = model.pinnedExtensions(in: workspace.id).map(\.id)
+      try ctx.require(pins.count == made.count, "all pinned", "\(pins)")
+      @MainActor func shownPins() -> [String] { pins.filter { E2EViewFrames.frame("extension.pinned.\(ids.ws).\($0)", in: w) != nil } }
+      let puzzleID = "extension.overflow.\(ids.ws)"
+      await E2EInput.hover(to: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
+
+      // One page in a wide window: all five, the oldest nearest the puzzle.
+      let screen = w.screen?.visibleFrame ?? savedFrame
+      let wide = min(max(savedFrame.width, 1400), screen.width)
+      w.setFrame(NSRect(x: min(savedFrame.minX, screen.maxX - wide), y: savedFrame.minY, width: wide, height: savedFrame.height), display: true)
+      try await ctx.waitUntil("every pin shows on the page's row", timeout: 5) {
+        shownPins().count == pins.count && E2EViewFrames.frame(puzzleID, in: w) != nil
+      }
+      await ctx.sleep(0.8)
+      ctx.capture(w, "pins-five-one-page")
+      let pitch = ExtensionPillCluster.placeWidth + ExtensionPillCluster.gap
+
+      // The address in the sidebar: its row folds a pin before the address it draws (the host at rest) goes under the
+      // least Back and Forward keep the title (64 pt, or its own width when shorter), and no sooner. This page's title is
+      // shorter than its address, so a floor taken from the title would show a pin the address has no room for. At the
+      // sidebar's own width, then a narrower one that folds some.
+      let pageURL = try ctx.fixture("/nav/a.html")
+      let tabID = try ctx.unwrap(ids["a"], "the page")
+      let medium = DewType.font(13, weight: .medium)
+      @MainActor func wordsWidth(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: medium]).width) }
+      let host = AddressHost.text(try ctx.unwrap(URLComponents(url: pageURL, resolvingAgainstBaseURL: false), "the address"))
+      let addressOwn = 19 + wordsWidth(host)
+      @MainActor func foldFloor(_ width: CGFloat) -> CGFloat { max(32, min(64, width)) }
+      let addressFloor = foldFloor(addressOwn)
+      let pageTitle = try ctx.unwrap(UUID(uuidString: tabID).flatMap { app.library.tab(withID: $0)?.drawnTitle }, "the page's title")
+      try ctx.require(foldFloor(19 + wordsWidth(pageTitle)) < addressFloor - 5, "the page's title is shorter than its address",
+                      "title \(Int(19 + wordsWidth(pageTitle))) pt, address \(Int(addressOwn)) pt")
+      // What the row keeps beside the address in the title's area: Copy link's place (reserved, shown on hover, so the
+      // address has it too at rest) and the address's inset.
+      let besideAddress = Metrics.topBarButtonMaxWidth + 2 * Metrics.topBarPlateGap + Metrics.appMargin + Metrics.topBarPlateGap
+      let sidebarLayout = E2ESidebarLayout(app.layout)
+      let savedAddress = app.preferences.addressBarInSidebar
+      ctx.onCleanup {
+        app.setBoolPreference(.addressBarInSidebar, savedAddress)
+        sidebarLayout.restore(app.layout)
+      }
+      app.setBoolPreference(.addressBarInSidebar, true)
+      try await ctx.waitUntil("the address in the sidebar", timeout: 5) {
+        guard let f = E2EViewFrames.frame("topbar.titleBar", in: w), let bar = E2EViewFrames.frame("sidebar", in: w) else { return false }
+        return bar.contains(CGPoint(x: f.midX, y: f.midY))
+      }
+      var sidebarPinCounts: [Int] = []
+      for sidebarWidth in [app.layout.leftPanelWidth, 250] {
+        app.layout.leftPanelWidth = sidebarWidth
+        await ctx.sleep(0.8)
+        let shown = shownPins()
+        let area = try ctx.unwrap(E2EViewFrames.frame("topbar.titleArea", in: w)?.width, "the sidebar's title area")
+        let drawn = try ctx.unwrap(E2EViewFrames.frame("topbar.title.\(tabID)", in: w)?.width, "the sidebar's address")
+        sidebarPinCounts.append(shown.count)
+        ctx.log("sidebar \(Int(sidebarWidth)) pt: \(shown.count) of \(pins.count) pins, address drawn \(Int(drawn)) of \(Int(addressOwn)) pt, title area \(Int(area)) pt")
+        ctx.expect(shown == Array(pins.prefix(shown.count)), "sidebar \(Int(sidebarWidth)) pt: the newest fold first", "\(shown)")
+        ctx.expect(drawn >= addressFloor - 1, "sidebar \(Int(sidebarWidth)) pt: the address is drawn at least its least",
+                   "address \(Int(drawn)) pt, least \(Int(addressFloor)) pt")
+        // Its room with Copy link shown (on hover): never under its least for the pins that show (a few points for the
+        // row's gaps).
+        if shown.count > 0 {
+          ctx.expect(area - besideAddress >= addressFloor - 5,
+                     "sidebar \(Int(sidebarWidth)) pt: \(shown.count) shown with the address at its least or more",
+                     "room \(Int(area - besideAddress)) pt, least \(Int(addressFloor)) pt")
+        }
+        if shown.count < pins.count {
+          ctx.expect(area < addressFloor + besideAddress + pitch,
+                     "sidebar \(Int(sidebarWidth)) pt: \(pins.count - shown.count) folded only once the address had no room for another",
+                     "title area \(Int(area)) pt")
+        }
+        ctx.capture(w, "pins-sidebar-address-\(Int(sidebarWidth))")
+      }
+      ctx.expect(sidebarPinCounts.last.map { $0 < pins.count } == true, "a narrower sidebar folds some", "\(sidebarPinCounts)")
+      app.setBoolPreference(.addressBarInSidebar, false)
+      sidebarLayout.restore(app.layout)
+
+      // Split screen, the side page focused: its row has the pins. At its widest all five show; narrowed step by step,
+      // they fold newest first, one at a time, never while the title still has a pin's room beyond its least, down to
+      // none at the narrowest.
+      let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                      displayInSideView: true), "side page")
+      try await ctx.waitUntil("the side page shows", timeout: 10) {
+        panel.showing && d.e2eBrowser(tabID: side.id.uuidString).map { !$0.state.isLoading && $0.state.url != nil } == true
+      }
+      workspace.liveState.focusedOn = .secondary
+      panel.width = panel.maxWidth
+      try await ctx.waitUntil("every pin shows on the focused side row", timeout: 5) {
+        shownPins().count == pins.count && E2EViewFrames.frame("topbar.side.titleArea", in: w) != nil
+      }
+      await ctx.sleep(0.8)
+      ctx.capture(w, "pins-five-split-side")
+      var seen: [Int] = []
+      var last = pins.count
+      for sideWidth in stride(from: panel.maxWidth, through: RightPanelState.minWidth, by: -8) {
+        panel.width = sideWidth
+        await ctx.sleep(0.3)
+        let shown = shownPins()
+        if shown.count != seen.last {
+          seen.append(shown.count)
+          if shown.count == pins.count - 2 { ctx.capture(w, "pins-two-folded-split-side") }
+        }
+        ctx.expect(last - shown.count <= 1, "side \(Int(sideWidth)) pt: one pin folds at a time", "\(shown.count) after \(last)")
+        ctx.expect(shown == Array(pins.prefix(shown.count)), "side \(Int(sideWidth)) pt: the newest fold first", "\(shown)")
+        if shown.count < pins.count, shown.count > 0, let room = E2EViewFrames.frame("topbar.side.titleArea", in: w)?.width {
+          // The title keeps its least (`ButtonFit.titleMinimum` at most, plus its padding and Focus's mark) before a pin
+          // folds: more than one pin's room past that is room a folded pin fits in.
+          ctx.expect(room < ButtonFit.titleMinimum + 32 + pitch,
+                     "side \(Int(sideWidth)) pt: \(pins.count - shown.count) folded only once the title had no room for another",
+                     "title room \(Int(room)) pt")
+        }
+        last = shown.count
+      }
+      ctx.log("pins shown as the side row narrowed: \(seen)")
+      ctx.expect(seen.first == pins.count && seen.last == 0, "from every pin down to none at the narrowest", "\(seen)")
     }
 
     // A switch between two workspaces that pin the same extensions: the icons, the puzzle and its dropdown are the front

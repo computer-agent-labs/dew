@@ -205,16 +205,17 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(ExtensionTitleRowLayout.make(rowWidth: 100, pinnedCount: 0), .init(showsMenu: false, inlineCount: 0, overflowCount: 0))
   }
 
-  func testTitlePillKeepsThreePlacesAndAPuzzleForTheRest() {
-    // Up to 3 pinned icons sit inline before the persistent trailing puzzle; the puzzle does not consume a pin slot.
-    let three = ExtensionPillLayout(pinned: ["a", "b", "c"], open: nil, newlyInstalled: nil, hasInstalled: true)
-    XCTAssertEqual([three.inline, three.hidden], [["a", "b", "c"], []])
-    XCTAssertTrue(three.showPuzzle)
-    XCTAssertEqual(three.places, 4)
-    let four = ExtensionPillLayout(pinned: ["a", "b", "c", "d"], open: nil, newlyInstalled: nil, hasInstalled: true)
-    XCTAssertEqual([four.inline, four.hidden], [["a", "b", "c"], ["d"]])
-    XCTAssertEqual(four.places, 4, "3 inline pins plus persistent trailing puzzle")
-    // Narrowing folds newest pins into hidden (3 -> 2 -> 1 -> 0) while preserving oldest pin order.
+  func testTitlePillShowsEveryPinItHasRoomForAndAPuzzleForTheRest() {
+    // Every pinned icon sits inline before the persistent trailing puzzle while the row has room; the puzzle is no pin's
+    // place. No count of its own caps them: five pinned, five icons.
+    let five = ExtensionPillLayout(pinned: ["a", "b", "c", "d", "e"], open: nil, newlyInstalled: nil, hasInstalled: true)
+    XCTAssertEqual([five.inline, five.hidden], [["a", "b", "c", "d", "e"], []])
+    XCTAssertTrue(five.showPuzzle)
+    XCTAssertEqual(five.places, 6, "5 inline pins plus persistent trailing puzzle")
+    // Narrowing folds newest pins into hidden one at a time while preserving oldest pin order.
+    let four = ExtensionPillLayout(pinned: ["a", "b", "c", "d", "e"], open: nil, newlyInstalled: nil, maxInline: 4, hasInstalled: true)
+    XCTAssertEqual([four.inline, four.hidden], [["a", "b", "c", "d"], ["e"]])
+    XCTAssertEqual(four.places, 5)
     let narrow = ExtensionPillLayout(pinned: ["a", "b", "c", "d"], open: nil, newlyInstalled: nil, maxInline: 1, hasInstalled: true)
     XCTAssertEqual([narrow.inline, narrow.hidden], [["a"], ["b", "c", "d"]])
     XCTAssertEqual(narrow.places, 2)

@@ -3,7 +3,7 @@ import AppKit
 import DewCore
 
 /// The workspace's extensions at the trailing edge of the main page's controls (`ExtensionPillCluster`):
-/// `[ghost] [pinned (up to 3, newest leftmost, oldest nearest puzzle)] [puzzle]`, each a uniform 28 × 28 pt plate with
+/// `[ghost] [pinned (newest leftmost, oldest nearest puzzle)] [puzzle]`, each a uniform 28 × 28 pt plate with
 /// 4 pt gaps (`32 pt` pitch). The persistent puzzle sits at the trailing end whenever extensions are installed and never
 /// consumes a pin slot. Icons coming and going fade on the change's curve; without one, at once.
 @MainActor
@@ -29,12 +29,12 @@ final class ExtensionPillCluster: NSView {
       puzzle?.ink = ink
     }
   }
-  /// Maximum inline pinned icons allowed by current toolbar width (`0...3`), folding newest-first into the puzzle.
-  private var _maxInlinePins: Int = ExtensionPillLayout.maxPlaces
+  /// Maximum inline pinned icons allowed by current toolbar width, folding newest-first into the puzzle.
+  private var _maxInlinePins: Int = .max
   var maxInlinePins: Int {
     get { _maxInlinePins }
     set {
-      let clamped = max(0, min(newValue, ExtensionPillLayout.maxPlaces))
+      let clamped = max(0, newValue)
       guard clamped != _maxInlinePins else { return }
       _maxInlinePins = clamped
       sync()
