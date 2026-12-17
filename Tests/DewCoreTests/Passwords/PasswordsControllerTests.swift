@@ -99,9 +99,32 @@ final class PasswordsControllerTests: XCTestCase {
     send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"hunter3"}"#)
     XCTAssertEqual(controller.pendingSaves[tab]?.isUpdate, true)
     XCTAssertEqual(store.readied, [octo.id], "nothing readied for the check")
-    try await controller.confirmSaveBySite(host: "github.com", originalUsername: "octo", username: "octo", password: "hunter3")
-    XCTAssertEqual(store.savedBySite, ["github.com octo hunter3"])
+    try controller.confirmSave(tabID: tab, username: "octo", password: "hunter3")
+    XCTAssertEqual(store.promptSaved, ["github.com octo hunter3"], "Dew's prompt saves to Dew Keychain")
     XCTAssertNil(controller.pendingSaves[tab])
+
+    // Saving through the source's own panel (Apple Passwords connected): no prompt of Dew's. Its Not Now holds for the
+    // tab, as Dew's "Not now" does; when the source can't take the login, Dew's own prompt asks after all.
+    var prompts: [String] = [], saved = 0
+    controller.onPendingSave = { _, pending in prompts.append(pending.username) }
+    controller.onSavedThroughPanel = { saved += 1 }
+    store.savesThroughPanel = true
+    store.panel = .notSaved
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"hunter4"}"#)
+    XCTAssertNil(controller.pendingSaves[tab], "no prompt of Dew's")
+    await controller.lastPanelSave?.value
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"hunter4"}"#)
+    await controller.lastPanelSave?.value
+    XCTAssertEqual(store.panelSaved, ["github.com octo hunter4"], "Not Now: not sent again from this tab")
+    store.panel = .saved
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"amy","password":"amy-1"}"#)
+    await controller.lastPanelSave?.value
+    XCTAssertEqual(saved, 1)
+    store.panel = nil
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"lin","password":"lin-1"}"#)
+    await controller.lastPanelSave?.value
+    XCTAssertEqual(prompts, ["lin"], "only where the source couldn't take it")
+    XCTAssertEqual(controller.pendingSaves[tab]?.username, "lin")
   }
 
   func testSuggestionsForTheSiteAndKeyboard() throws {
@@ -1610,13 +1633,20 @@ private final class BySiteStore: PasswordStore, @unchecked Sendable {
     kept[id] = saved[host]?.first { $0.0 == username }?.1
     return kept[id]
   }
-  private(set) var savedBySite: [String] = []
-  func save(host: String, username: String, password: String, label: String) throws {}
-  func delete(host: String, username: String) throws {}
-  func saveBySite(host: String, username: String, password: String) async throws -> SiteSave {
-    savedBySite.append("\(host) \(username) \(password)")
-    return .saved
+  private(set) var promptSaved: [String] = []
+  var savesThroughPanel = false
+  /// What the panel answers; nil: the source can't take the login.
+  var panel: PanelSave? = .saved
+  private(set) var panelSaved: [String] = []
+  func saveThroughPanel(host: String, username: String, password: String) async throws -> PanelSave {
+    guard let panel else { throw PasswordStoreError.noAccount }
+    panelSaved.append("\(host) \(username) \(password)")
+    return panel
   }
+  func save(host: String, username: String, password: String, label: String) throws {
+    promptSaved.append("\(host) \(username) \(password)")
+  }
+  func delete(host: String, username: String) throws {}
   func loadLogins(forHost host: String) async -> Bool {
     loads.append(host)
     return !needsConnecting && loaded.insert(host).inserted

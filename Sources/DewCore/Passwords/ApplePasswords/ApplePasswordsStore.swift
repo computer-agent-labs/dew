@@ -44,8 +44,8 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
   public var now: @Sendable () -> Date = Date.init
   /// Called on any thread when `state` changes.
   public var onStateChange: (@Sendable (State) -> Void)?
-  /// Called on any thread with each site's logins as the helper answered them (their usernames, all of them).
-  public var onSiteAnswered: (@Sendable (String, [String]) -> Void)?
+  /// Called on any thread with each site's logins as the helper answered them (all of them, no passwords).
+  public var onSiteAnswered: (@Sendable (String, [ApplePasswordsClient.Login]) -> Void)?
   private var asksToFillValue = false
 
   /// `keeping`: how a pairing outlives Dew's quit (nil: it doesn't, as in a test run).
@@ -211,8 +211,7 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
 
   /// A new login, or a new password for one: the helper tells which, so no saved password is read first (that read
   /// would ask for Touch ID).
-  @discardableResult
-  public func saveBySite(host: String, username: String, password: String) async throws -> SiteSave {
+  public func saveBySite(host: String, username: String, password: String) async throws {
     guard state != .notConnected else { throw ApplePasswordsClient.Failure.notPaired }
     do {
       try await client.save(host: host, username: username, password: password)
@@ -223,7 +222,6 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
         sites[host] = (usernames, now())
         readied[SavedCredential(host: host, username: username).id] = nil
       }
-      return .saved
     } catch {
       await failed(error)
       throw error
@@ -236,13 +234,21 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
     return await askLogins(forHost: host)?.changed ?? false
   }
 
-  /// `host`'s logins as the helper has them now, however fresh the last answer (the check after a save); nil when it
-  /// doesn't answer.
-  public func checkLogins(forHost host: String) async -> [String]? {
-    await askLogins(forHost: host)?.usernames
+  /// `host` as the helper has it now: when each login last changed, and whether the person chose Never for it (the
+  /// checks around a save through its panel); nil when it doesn't answer.
+  public func checkSite(forHost host: String) async -> SiteCheck? {
+    guard let answer = await askLogins(forHost: host)?.answer else { return nil }
+    return SiteCheck(modified: Dictionary(answer.logins.map { ($0.username, $0.modified) }, uniquingKeysWith: { a, _ in a }),
+                     neverSaves: answer.neverSaves)
   }
 
-  private func askLogins(forHost host: String) async -> (usernames: [String], changed: Bool)? {
+  /// A site's logins by username, each with when it last changed (nil: the helper didn't say).
+  public struct SiteCheck: Equatable, Sendable {
+    public var modified: [String: String?]
+    public var neverSaves: Bool
+  }
+
+  private func askLogins(forHost host: String) async -> (answer: ApplePasswordsClient.SiteLogins, changed: Bool)? {
     guard state != .notConnected else { return nil }
     do {
       let answer = try await client.siteLogins(host: host)
@@ -254,8 +260,8 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
         sites[host] = (usernames, now())
         return changed
       }
-      onSiteAnswered?(host, usernames)
-      return (usernames, changed)
+      onSiteAnswered?(host, answer.logins)
+      return (answer, changed)
     } catch {
       await failed(error)
       return nil

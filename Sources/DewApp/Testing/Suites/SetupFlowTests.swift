@@ -172,6 +172,10 @@ extension DewAccountSuites {
       let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
       try await E2EDew.signIn(ctx, email: "setup-arc@example.com", name: "Setup Tester")
       let restore = SetupRestore(app: app)
+      // As on a Mac whose Passwords helper accepts Dew: Your passwords has Apple Passwords' Connect under AutoFill.
+      let savedOffered = PasswordsSystem.applePasswordsOffered
+      PasswordsSystem.applePasswordsOffered = { true }
+      ctx.onCleanup { PasswordsSystem.applePasswordsOffered = savedOffered }
       // A new profile's keyboard (`SetupRestore` puts the run's back): Browse in peace starts it on Classic. As a dev
       // copy starts it: Search from anywhere off, still untouched (`startSearchFromAnyApp`).
       var newKeyboard = CommandSettings()
@@ -293,10 +297,15 @@ extension DewAccountSuites {
       let savedLocator = extensions.appLocator
       extensions.appLocator = { $0 == "com.1password.1password" ? URL(fileURLWithPath: "/Applications/1Password.app") : nil }
       ctx.onCleanup { extensions.appLocator = savedLocator }
-      // Apple Passwords as on a Mac whose Passwords helper accepts Dew: second, under its line.
-      let savedOffered = ExtensionsSystem.applePasswordsOffered
-      ExtensionsSystem.applePasswordsOffered = { true }
-      ctx.onCleanup { ExtensionsSystem.applePasswordsOffered = savedOffered }
+      ctx.expect(E2EViewFrames.frame("setup.basics.applePasswords", in: w) != nil, "Apple Passwords' Connect under AutoFill")
+      @MainActor func row(_ id: String, in view: NSView?) -> SetupSettingRow? {
+        guard let view else { return nil }
+        if let row = view as? SetupSettingRow, row.focusKey == id { return row }
+        return view.subviews.lazy.compactMap { row(id, in: $0) }.first
+      }
+      let appleRow = try ctx.unwrap(row("setup.basics.applePasswords", in: w.contentView), "Apple Passwords' row")
+      ctx.expect(appleRow.shownValue == "Connect", "its value shows: Connect", appleRow.shownValue ?? "none")
+      ctx.capture(w, "setup-apple-passwords-row")
       try await Self.click("setup.basics.passwords", "Passwords", in: w, ctx)
       try await ctx.waitUntil("the password managers open in Dew's glass", timeout: 3) { windowShowing("setup.passwordsMenu") != nil }
       await ctx.sleep(0.35)

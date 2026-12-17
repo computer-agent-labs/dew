@@ -23,8 +23,6 @@ final class PasswordsPage: NSView {
   /// "Ask for your Mac password" was in the group (`PasswordsSystem.offersUnlockChoice`): a lid opened or closed while
   /// Settings was away rebuilds it.
   private var listedFillUnlock = false
-  /// The Passwords tab as shown: Apple Passwords' row (`applePasswordsPage`), or Dew Keychain's list.
-  private var showsApplePasswords = false
   private var tabs: [AutofillTab] = []
   private var section: AutofillSection
   private var content: NSView?
@@ -111,7 +109,6 @@ final class PasswordsPage: NSView {
   private func managerGroup() -> Settings.Group? {
     guard let provider = env.extensions as? any ExtensionDefaultsProviding else { return nil }
     listedIDs = provider.passwordManagerChoices.map(\.id)
-    _ = provider.currentPasswordManager  // the Passwords tab follows the choice (`showGroup`)
     var rows = [Settings.defaultPicker(.passwordManager, provider: provider)]
     // Where Touch ID can't answer, how long one Mac password keeps Dew Keychain open.
     listedFillUnlock = system?.offersUnlockChoice == true
@@ -127,6 +124,9 @@ final class PasswordsPage: NSView {
                                               }))
       ask.frameID = "preferences.passwords.fillUnlock"
       rows.append(ask)
+    }
+    if let system, system.isBuiltInDefault, system.offersApplePasswords {
+      rows += Self.applePasswordsRows(app: app, system: system)
     }
     // Cards and addresses are Dew's whichever password manager fills logins; this turns them off (an extension that
     // fills them too would otherwise show its own menu beside Dew's).
@@ -157,7 +157,6 @@ final class PasswordsPage: NSView {
       group = view
     }
     shownShape = shape
-    if (system?.usesApplePasswords == true) != showsApplePasswords { showSection() }
     needsLayout = true
   }
 
@@ -173,7 +172,6 @@ final class PasswordsPage: NSView {
     let view: NSView
     if let system {
       switch section {
-      case .passwords where system.usesApplePasswords: view = Self.applePasswordsPage(app: app, system: system)
       case .passwords: view = PasswordManager(app: app, system: system)
       case .addresses where system.autofill != nil: view = AddressManager(app: app, system: system.autofill!)
       case .cards where system.autofill != nil: view = CardManager(app: app, system: system.autofill!)
@@ -185,40 +183,45 @@ final class PasswordsPage: NSView {
     } else {
       view = SettingsPage(app: app, id: nil) { [Settings.Group(title: nil, footer: nil, rows: [Settings.Row(title: "The password manager isn't in this build.")])] }
     }
-    showsApplePasswords = system?.usesApplePasswords == true
     column.addSubview(view)
     content = view
     needsLayout = true
   }
 
-  /// With Apple Passwords chosen, the Passwords tab's one row in place of the list: Apple's helper answers by site, so
-  /// the full list, and editing it, stay in the Passwords app. Disconnect ends the pairing; Dew Keychain fills again.
-  /// With no pairing (none yet: the helper keeps one only while it runs), the row offers Connect instead. Under it,
-  /// whether the pairing outlives Dew's quit ("Stay connected", `ApplePasswordsStore.stayConnected`).
-  private static func applePasswordsPage(app: AppState, system: PasswordsSystem) -> NSView {
-    SettingsPage(app: app, id: nil) { [weak system, weak app] in
-      var stay = Settings.Row(title: "Stay connected after you quit Dew",
-                              subtitle: "Until you log out or restart, with no new code each time Dew opens.",
-                              control: .toggle(id: "applePasswords.stayConnected", disabled: false, disabledValue: false,
-                                               get: { app?.preferences.passwordsStayConnected ?? true },
-                                               set: { app?.setBoolPreference(.passwordsStayConnected, $0) }))
-      stay.frameID = "preferences.passwords.applePasswordsStayConnected"
-      guard system?.applePasswordsPaired != false else {
-        var row = Settings.Row(title: "Apple Passwords isn't connected",
-                               control: .button(title: "Connect", prominent: true, id: "applePasswords.connect") {
-                                 system?.connectApplePasswords {}
-                               })
-        row.frameID = "preferences.passwords.applePasswords"
-        return [Settings.Group(title: nil, footer: nil, rows: [row, stay])]
-      }
-      var row = Settings.Row(title: "Your logins are in the Passwords app",
-                             control: .button(title: "Open Passwords", prominent: false, id: "applePasswords.open") {
-                               PasswordsSystem.openPasswordsApp()
-                             })
-      row.sideButton = .init(title: "Disconnect", id: "applePasswords.disconnect") { system?.disconnectApplePasswords() }
+  /// Apple Passwords, above Dew Keychain's list where this Mac's helper accepts Dew, its title alone (design rule W4):
+  /// Connect (with the code macOS shows); connected, "Connected" before Disconnect, and whether the pairing outlives
+  /// Dew's quit ("Stay connected", `ApplePasswordsStore.stayConnected`). Set to connect but not paired since Dew opened
+  /// (the helper keeps a pairing only while it runs, and no keeper held it): Reconnect, beside Disconnect.
+  private static func applePasswordsRows(app: AppState, system: PasswordsSystem) -> [Settings.Row] {
+    let connect: () -> Void = { [weak system] in system?.connectApplePasswords {} }
+    let disconnect: () -> Void = { [weak system] in system?.disconnectApplePasswords() }
+    guard system.usesApplePasswords else {
+      var row = Settings.Row(title: "Apple Passwords",
+                             control: .button(title: "Connect", prominent: false, id: "applePasswords.connect", action: connect))
       row.frameID = "preferences.passwords.applePasswords"
-      return [Settings.Group(title: nil, footer: nil, rows: [row, stay])]
+      return [row]
     }
+    var row: Settings.Row
+    if system.applePasswordsPaired {
+      row = Settings.Row(title: "Apple Passwords",
+                         control: .button(title: "Disconnect", prominent: false, id: "applePasswords.disconnect", action: disconnect))
+      row.buttonValue = "Connected"
+      row.buttonValueID = "preferences.applePasswords.state"
+    } else {
+      // Not paired: Reconnect is the one next step, and Stay connected waits until it's connected again.
+      row = Settings.Row(title: "Apple Passwords",
+                         control: .button(title: "Reconnect", prominent: true, id: "applePasswords.connect", action: connect))
+      row.sideButton = .init(title: "Disconnect", id: "applePasswords.disconnect", action: disconnect)
+      row.frameID = "preferences.passwords.applePasswords"
+      return [row]
+    }
+    row.frameID = "preferences.passwords.applePasswords"
+    var stay = Settings.Row(title: "Stay connected after you quit Dew",
+                            control: .toggle(id: "applePasswords.stayConnected", disabled: false, disabledValue: false,
+                                             get: { [weak app] in app?.preferences.passwordsStayConnected ?? true },
+                                             set: { [weak app] in app?.setBoolPreference(.passwordsStayConnected, $0) }))
+    stay.frameID = "preferences.passwords.applePasswordsStayConnected"
+    return [row, stay]
   }
 
   override func layout() {
@@ -551,8 +554,10 @@ final class PasswordManager: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// Dew Keychain's logins: Apple Passwords' are listed in the Passwords app, and here once a fill copied one.
   private var all: [SavedCredential] {
-    system.controller.allCredentials().sorted { ($0.prettyHostWithLabel, $0.username) < ($1.prettyHostWithLabel, $1.username) }
+    system.controller.allCredentials().filter { !system.isOnlyInPasswords($0) }
+      .sorted { ($0.prettyHostWithLabel, $0.username) < ($1.prettyHostWithLabel, $1.username) }
   }
 
   private var visible: [SavedCredential] {
@@ -621,7 +626,8 @@ final class PasswordManager: NSView {
     empty.isHidden = !shown.isEmpty
     empty.stringValue = all.isEmpty ? "No saved passwords yet. Sign in to websites, or import passwords from another browser." : "No matches"
     rows = shown.map { credential in
-      CredentialRow(credential: credential, isSelected: selection == credential && !creating, accent: colors.accent,
+      CredentialRow(credential: credential, deletedInPasswords: system.isDeletedInPasswords(credential),
+                    isSelected: selection == credential && !creating, accent: colors.accent,
                         imageCache: imageCache) { [weak self] in self?.pick(credential) }
     }
     let crossed: () -> Void = { [weak self] in self?.hover.sync() }
@@ -1046,6 +1052,7 @@ final class CredentialRow: NSView {
   // No first mouse: the click that makes the window key doesn't select it (the first-click spec's tap areas). Its words
   // are its own: a label says yes to that click and hands it on.
   override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+  static let deletedInPasswords = "Deleted in Apple Passwords"
   private let credential: SavedCredential
   private let isSelected: Bool
   private let action: () -> Void
@@ -1062,7 +1069,9 @@ final class CredentialRow: NSView {
   /// The row's key in the list's hover.
   var listKey: PasswordManager.ListKey { .login(credential.id) }
 
-  init(credential: SavedCredential, isSelected: Bool, accent: NSColor, imageCache: CommandImageCache?, action: @escaping () -> Void) {
+  /// `deletedInPasswords`: a copy of an Apple Passwords login the Passwords app no longer has, marked on its second line.
+  init(credential: SavedCredential, deletedInPasswords: Bool = false, isSelected: Bool, accent: NSColor, imageCache: CommandImageCache?,
+       action: @escaping () -> Void) {
     self.credential = credential
     self.isSelected = isSelected
     self.action = action
@@ -1079,7 +1088,7 @@ final class CredentialRow: NSView {
     site.lineBreakMode = .byTruncatingTail
     addSubview(site)
     DewType.track(user, 11)
-    user.stringValue = credential.username
+    user.stringValue = deletedInPasswords ? "\(credential.username) · \(Self.deletedInPasswords)" : credential.username
     user.lineBreakMode = .byTruncatingTail
     addSubview(user)
     setAccessibilityRole(.button)
@@ -1376,6 +1385,11 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     }
     for b in buttons { b.removeFromSuperview() }
     buttons = []
+    // Dew's copy of a login the Passwords app no longer has: kept until the person removes it here.
+    if !editing, let original, system.isDeletedInPasswords(original) {
+      buttons.append(button(deleteIntention ? "Remove permanently" : "Remove", color: .mildDanger) { [weak self] in self?.delete() })
+      ViewAnchors.tag(buttons[buttons.count - 1], "passwords.detail.removeDeleted")
+    }
     if editing {
       if original != nil {
         buttons.append(button(deleteIntention ? "Delete permanently" : "Delete", color: .mildDanger) { [weak self] in self?.delete() })

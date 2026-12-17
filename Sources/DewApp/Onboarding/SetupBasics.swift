@@ -131,8 +131,8 @@ final class SetupWideTile: SetupButton {
 
 /// A setting across the column (`SetupSettingRow`): its icon in a 24 pt box, its name (13.5 pt semibold), over a line
 /// (11.5 pt gray, one line) when it has one, then a switch, or the picked value (13 pt gray, one line) 8 pt before a
-/// chevron in a faint circle when a click opens its choices; 12 pt in, 11 apart, 48 tall, on a choice's card. The whole
-/// row flips the switch or opens them.
+/// chevron in a faint circle when a click opens its choices, or at the end with no chevron (Apple Passwords' Connect);
+/// 12 pt in, 11 apart, 48 tall, on a choice's card. The whole row flips the switch or opens them.
 @MainActor
 final class SetupSettingRow: SetupButton {
   struct State: Equatable {
@@ -201,6 +201,9 @@ final class SetupSettingRow: SetupButton {
     needsLayout = true
   }
 
+  /// The value as it shows (nil when it doesn't): E2E.
+  var shownValue: String? { valueLabel.isHidden ? nil : valueLabel.stringValue }
+
   override func height(width: CGFloat) -> CGFloat { SetupMetrics.settingRowHeight }
 
   override func layout() {
@@ -221,15 +224,16 @@ final class SetupSettingRow: SetupButton {
     }
     let x: CGFloat = 12 + 24 + 11
     let titleWidth = SetupText.size(titleLabel).width
-    // The picked value, 8 pt before the chevron, giving way to the name.
-    let hasValue = chevron != nil && !(state.value ?? "").isEmpty
+    // The value, 8 pt before the chevron (or at the end without one), giving way to the name.
+    let hasValue = toggleSwitch == nil && !(state.value ?? "").isEmpty
     valueLabel.isHidden = !hasValue
     if hasValue {
       valueLabel.textColor = .secondaryLabelColor
       let vs = SetupText.size(valueLabel)
-      let width = min(vs.width, max(0, trailing - 8 - 6 - 11 - x - titleWidth))
-      SetupText.place(valueLabel, x: trailing - 8 - width, y: (bounds.height - vs.height) / 2, width: width)
-      trailing -= 8 + width
+      let gap: CGFloat = chevron == nil ? 0 : 8
+      let width = min(vs.width, max(0, trailing - gap - 6 - 11 - x - titleWidth))
+      SetupText.place(valueLabel, x: trailing - gap - width, y: (bounds.height - vs.height) / 2, width: width)
+      trailing -= gap + width
     }
     let room = max(0, trailing - 6 - 11 - x)
     titleLabel.textColor = .labelColor

@@ -78,9 +78,16 @@ public protocol PasswordStore: Sendable {
   func loadLogins(forHost host: String) async -> Bool
   /// Readies the login's password for the next `password(host:username:)`.
   func loadPassword(host: String, username: String) async
-  /// Saves a login from a save prompt, for a store that answers by site: a new one, or a new password for a saved one.
-  @discardableResult
-  func saveBySite(host: String, username: String, password: String) async throws -> SiteSave
+  /// Saves a login the person saved or changed in Dew itself (Dew's own save prompt, a login Dew Agent noticed, an edit
+  /// in Settings): as `upsert`, and a store with another password app in it remembers that app didn't take it
+  /// (`MergedPasswordStore`). An import isn't one: it uses `upsert`.
+  func saveFromDew(host: String, username: String, password: String, label: String, overPlainHTTP: Bool) throws
+  /// True while a login the person signs in with goes to another password app whose own panel asks (Apple Passwords
+  /// connected): Dew shows no "Save password?" of its own, and sends it with `saveThroughPanel`.
+  var savesThroughPanel: Bool { get }
+  /// Sends a login the person signed in with to that password app, whose panel asks (Save, Update or Not Now), and keeps
+  /// Dew's own copy only once it went through. Throws when the app can't take it now: Dew asks with its own prompt.
+  func saveThroughPanel(host: String, username: String, password: String) async throws -> PanelSave
   /// Dew Agent may sign in with this login: false for one Dew doesn't keep itself (`MergedPasswordStore`).
   func agentMayUse(_ credential: SavedCredential) -> Bool
   /// The password Dew Agent signs in with: Dew's own copy, never one another store would ask the person for.
@@ -90,12 +97,14 @@ public protocol PasswordStore: Sendable {
   func sourceAsksToFill(_ credential: SavedCredential) -> Bool
 }
 
-/// How a save from a save prompt went (`PasswordStore.saveBySite`).
-public enum SiteSave: Equatable, Sendable {
+/// How a save through another password app's panel went (`PasswordStore.saveThroughPanel`).
+public enum PanelSave: Equatable, Sendable {
+  /// Saved there (its panel's Save or Update), and kept in Dew Keychain too.
   case saved
-  /// Kept in Dew Keychain, but the Passwords app didn't keep it (it didn't answer, its panel's Not Now, or a site it
-  /// won't keep logins for).
-  case savedInDewKeychainOnly
+  /// Not saved anywhere: its panel's Not Now, the panel closed, or a site it keeps no logins for.
+  case notSaved
+  /// The person chose Never for the site there: nothing was sent.
+  case neverForSite
 }
 
 public extension PasswordStore {
@@ -104,10 +113,12 @@ public extension PasswordStore {
   var needsConnecting: Bool { false }
   func loadLogins(forHost host: String) async -> Bool { false }
   func loadPassword(host: String, username: String) async {}
-  @discardableResult
-  func saveBySite(host: String, username: String, password: String) async throws -> SiteSave {
-    try upsert(host: host, username: username, password: password)
-    return .saved
+  func saveFromDew(host: String, username: String, password: String, label: String, overPlainHTTP: Bool) throws {
+    try upsert(host: host, username: username, password: password, label: label, overPlainHTTP: overPlainHTTP)
+  }
+  var savesThroughPanel: Bool { false }
+  func saveThroughPanel(host: String, username: String, password: String) async throws -> PanelSave {
+    throw PasswordStoreError.keychain(errSecUnimplemented)
   }
   func agentMayUse(_ credential: SavedCredential) -> Bool { true }
   func agentPassword(host: String, username: String) throws -> String? { try password(host: host, username: username) }
@@ -138,8 +149,8 @@ public extension PasswordStore {
     guard let normalized = SiteMatching.normalizedHost(host) else { throw PasswordStoreError.invalidHost }
     guard !username.isEmpty else { throw PasswordStoreError.missingUsername }
     guard !password.isEmpty else { throw PasswordStoreError.missingPassword }
-    try save(host: normalized, username: username, password: password, label: label,
-             overPlainHTTP: original.map { $0.host == normalized && $0.overPlainHTTP } ?? false)
+    try saveFromDew(host: normalized, username: username, password: password, label: label,
+                    overPlainHTTP: original.map { $0.host == normalized && $0.overPlainHTTP } ?? false)
     if let original, original.host != normalized || original.username != username {
       if let seed = try oneTimeCode(host: original.host, username: original.username) {
         try saveOneTimeCode(seed, host: normalized, username: username)

@@ -57,19 +57,20 @@ public actor ApplePasswordsClient {
     public var username: String
     public var sites: [String]
     public var password: String?
+    /// When it last changed, as the helper writes it (its `ModDate`, else its `CDate`); nil when it gives neither.
+    public var modified: String?
 
-    public init(username: String, sites: [String], password: String? = nil) {
+    public init(username: String, sites: [String], password: String? = nil, modified: String? = nil) {
       self.username = username
       self.sites = sites
       self.password = password
+      self.modified = modified
     }
   }
 
-  /// What `cmd 14` says the helper can do. Only the keys Dew reads.
-  public struct Capabilities: Sendable {
-    public var canFillOneTimeCodes: Bool
-    public var macOSVersion: OperatingSystemVersion?
-  }
+  /// The entry the helper lists for a site the person chose Never for (Safari's "Never for This Website"): no login,
+  /// and no save is offered there. Its spaces are no-break spaces.
+  public static let neverSavedEntry = "Passwords\u{a0}not\u{a0}saved"
 
   /// The name the helper is told the browser has (the code panel names the browser from its own process, not this).
   static let browserName = "Dew"
@@ -95,17 +96,6 @@ public actor ApplePasswordsClient {
   }
 
   // MARK: Before pairing
-
-  public func capabilities() async throws -> Capabilities {
-    let reply = try await object(transport.send(json(["cmd": 14]), replies: [14]))
-    let payload = reply["payload"] as? [String: Any] ?? reply
-    let os = payload["operatingSystem"] as? [String: Any]
-    let version = (os?["majorVersion"] as? NSNumber).map {
-      OperatingSystemVersion(majorVersion: $0.intValue, minorVersion: (os?["minorVersion"] as? NSNumber)?.intValue ?? 0,
-                             patchVersion: 0)
-    }
-    return Capabilities(canFillOneTimeCodes: (payload["canFillOneTimeCodes"] as? Bool) ?? false, macOSVersion: version)
-  }
 
   /// Starts pairing: macOS shows its panel with a 6-digit code ("Enable Password AutoFill for "Dew"").
   public func requestCode() async throws {
@@ -170,15 +160,15 @@ public actor ApplePasswordsClient {
     /// The helper's `RequiresUserAuthenticationToFill`: Touch ID can answer and "Use Touch ID for autofilling passwords"
     /// is on, so it asks before it hands over a password (`password(host:username:)`). False: it hands one over unasked.
     public var asksToFill: Bool
+    /// The person chose Never for the site (`neverSavedEntry`): Dew sends no save there.
+    public var neverSaves = false
   }
-
-  /// The logins saved for `host` (no passwords).
-  public func logins(host: String) async throws -> [Login] { try await siteLogins(host: host).logins }
 
   /// The logins saved for `host` (no passwords), and whether a fill of one asks.
   public func siteLogins(host: String) async throws -> SiteLogins {
     let reply = try await command(4, query: "CmdGetLoginNames4URL", url: host, [("ACT", .int(5)), ("URL", .string(host))])
-    return SiteLogins(logins: Self.logins(reply), asksToFill: (reply["RequiresUserAuthenticationToFill"] as? NSNumber)?.boolValue ?? false)
+    return SiteLogins(logins: Self.logins(reply), asksToFill: (reply["RequiresUserAuthenticationToFill"] as? NSNumber)?.boolValue ?? false,
+                      neverSaves: Self.entries(reply).contains { $0["USR"] as? String == Self.neverSavedEntry })
   }
 
   /// `username`'s login for `host`, with its password; nil when there's none.
@@ -261,9 +251,8 @@ public actor ApplePasswordsClient {
     return try object(pake)
   }
 
-  /// Logins from a reply: an `Entries` list, or `Entry_0`, `Entry_1`… in number order. Entries without a username are
-  /// skipped.
-  static func logins(_ reply: [String: Any]) -> [Login] {
+  /// A reply's entries: an `Entries` list, or `Entry_0`, `Entry_1`… in number order.
+  static func entries(_ reply: [String: Any]) -> [[String: Any]] {
     let entries: [Any]
     if let list = reply["Entries"] as? [Any] {
       entries = list
@@ -273,10 +262,16 @@ public actor ApplePasswordsClient {
         return (n, value)
       }.sorted { $0.0 < $1.0 }.map(\.1)
     }
-    return entries.compactMap { entry in
-      guard let entry = entry as? [String: Any], let username = entry["USR"] as? String else { return nil }
+    return entries.compactMap { $0 as? [String: Any] }
+  }
+
+  /// Logins from a reply. Entries without a username are skipped, and so is a site's Never (`neverSavedEntry`).
+  static func logins(_ reply: [String: Any]) -> [Login] {
+    entries(reply).compactMap { entry in
+      guard let username = entry["USR"] as? String, username != neverSavedEntry else { return nil }
       let sites = (entry["sites"] as? [Any])?.compactMap { $0 as? String } ?? (entry["sites"] as? String).map { [$0] } ?? []
-      return Login(username: username, sites: sites, password: entry["PWD"] as? String)
+      let modified = (entry["ModDate"] ?? entry["CDate"]).map { String(describing: $0) }
+      return Login(username: username, sites: sites, password: entry["PWD"] as? String, modified: modified)
     }
   }
 

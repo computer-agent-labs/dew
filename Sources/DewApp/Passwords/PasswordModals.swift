@@ -43,8 +43,7 @@ enum SavePasswordModal {
   static func card(app: AppState, system: PasswordsSystem?, host: String, username: String, password: String, editing: Bool) -> NSView {
     let verb = editing ? "Replace" : "Save"
     return PromptCard(app: app, title: "\(verb) password?", iconSpec: .symbol("key.fill"),
-                          text: "Would you like to \(editing ? "replace the saved password" : "save this password") for \(host)"
-                            + (system?.usesApplePasswords == true ? " in Apple Passwords?" : "?"),
+                          text: "Would you like to \(editing ? "replace the saved password" : "save this password") for \(host)?",
                           buttons: [
                             PromptCard.Button(title: "\(verb) password", role: .mainAction) { [weak system] in
                               system?.confirmSave(host: host, originalUsername: username, username: username, password: password)
