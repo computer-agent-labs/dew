@@ -182,9 +182,10 @@ diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/b
 index d871778..b2fc354 100644
 --- a/content/browser/renderer_host/render_frame_host_impl.cc
 +++ b/content/browser/renderer_host/render_frame_host_impl.cc
-@@ -10,6 +10,9 @@
+@@ -10,6 +10,10 @@
  #include <memory>
  #include <optional>
++#include <set>
  #include <string_view>
 +
 +#include "base/containers/fixed_flat_set.h"
@@ -192,7 +193,7 @@ index d871778..b2fc354 100644
  #include <tuple>
  #include <utility>
  #include <variant>
-@@ -205,6 +208,7 @@
+@@ -205,6 +209,7 @@
  #include "content/public/browser/context_menu_params.h"
  #include "content/public/browser/cookie_access_details.h"
  #include "content/public/browser/devtools_agent_host.h"
@@ -200,20 +201,78 @@ index d871778..b2fc354 100644
  #include "content/public/browser/disallow_activation_reason.h"
  #include "content/public/browser/document_ref.h"
  #include "content/public/browser/document_service_internal.h"
-@@ -464,7 +468,59 @@ namespace {
+@@ -254,6 +259,7 @@
+ #include "mojo/public/cpp/bindings/urgent_message_scope.h"
+ #include "mojo/public/cpp/system/data_pipe.h"
+ #include "net/base/isolation_info.h"
++#include "net/base/net_errors.h"
+ #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
+ #include "net/base/schemeful_site.h"
+ #include "net/cert/cert_status_flags.h"
+@@ -272,6 +278,7 @@
+ #include "services/network/public/cpp/is_potentially_trustworthy.h"
+ #include "services/network/public/cpp/network_service_buildflags.h"
+ #include "services/network/public/cpp/not_implemented_url_loader_factory.h"
++#include "services/network/public/cpp/url_loader_completion_status.h"
+ #include "services/network/public/cpp/permissions_policy/permissions_policy.h"
+ #include "services/network/public/cpp/permissions_policy/permissions_policy_declaration.h"
+ #include "services/network/public/cpp/resource_request.h"
+@@ -464,7 +471,103 @@ namespace {
  };
  
  namespace {
 +
++// Dew (patch 0101): a stand-in's refusal in the log, once per process and
++// what was refused (each placeholder load asks for the same things again).
++void DewStandInLogRefused(int process_id, std::string_view what) {
++  DCHECK_CURRENTLY_ON(BrowserThread::UI);
++  static base::NoDestructor<std::set<std::pair<int, std::string>>> logged;
++  if (logged->emplace(process_id, std::string(what)).second) {
++    LOG(WARNING) << "Dew stand-in: refused " << what;
++  }
++}
++
++// Dew (patch 0101): a stand-in's frames' loader factory. Each request fails
++// as refused, by its scheme in the log (once per process), and reaches
++// nothing.
++class DewStandInLoaderFactory : public network::mojom::URLLoaderFactory {
++ public:
++  explicit DewStandInLoaderFactory(int process_id) : process_id_(process_id) {}
++
++  void CreateLoaderAndStart(
++      mojo::PendingReceiver<network::mojom::URLLoader> loader,
++      int32_t request_id,
++      uint32_t options,
++      const network::ResourceRequest& request,
++      mojo::PendingRemote<network::mojom::URLLoaderClient> client,
++      const net::MutableNetworkTrafficAnnotationTag& annotation) override {
++    DewStandInLogRefused(
++        process_id_, base::StrCat({"a request (", request.url.scheme(), ")"}));
++    network::URLLoaderCompletionStatus status(net::ERR_ACCESS_DENIED);
++    mojo::Remote<network::mojom::URLLoaderClient>(std::move(client))
++        ->OnComplete(status);
++  }
++  void Clone(mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver)
++      override {
++    mojo::MakeSelfOwnedReceiver(
++        std::make_unique<DewStandInLoaderFactory>(process_id_),
++        std::move(receiver));
++  }
++
++ private:
++  const int process_id_;
++};
+ 
 +// Dew (patch 0101): what a stand-in's frame asks of the browser that would
 +// reach outside it (a download, a dialog, fullscreen, a protocol handler, a
-+// menu or drag, history, focus, its window): refused, by name in the log. A
-+// stand-in stands for a page in another engine, which does these itself.
++// menu or drag, history, focus, its window): refused, by name in the log
++// (once per process). A stand-in stands for a page in another engine, which
++// does these itself.
 +bool DewStandInRefuses(RenderFrameHostImpl* frame, const char* what) {
 +  if (!IsDewStandIn(WebContents::FromRenderFrameHost(frame))) {
 +    return false;
 +  }
-+  LOG(WARNING) << "Dew stand-in: refused " << what;
++  DewStandInLogRefused(frame->GetProcess()->GetDeprecatedID(), what);
 +  return true;
 +}
 +
@@ -240,27 +299,29 @@ index d871778..b2fc354 100644
 +// on only what DewStandInMayBind allows.
 +class DewStandInBroker final : public blink::mojom::BrowserInterfaceBroker {
 + public:
-+  explicit DewStandInBroker(
++  DewStandInBroker(
++      int process_id,
 +      mojo::PendingRemote<blink::mojom::BrowserInterfaceBroker> broker)
-+      : broker_(std::move(broker)) {}
++      : process_id_(process_id), broker_(std::move(broker)) {}
 +
 +  void GetInterface(mojo::GenericPendingReceiver receiver) override {
 +    const std::string name = receiver.interface_name().value_or("");
 +    if (!DewStandInMayBind(name)) {
-+      LOG(WARNING) << "Dew stand-in: refused " << name;
++      DewStandInLogRefused(process_id_, name);
 +      return;
 +    }
 +    broker_->GetInterface(std::move(receiver));
 +  }
- 
++
 + private:
++  const int process_id_;
 +  mojo::Remote<blink::mojom::BrowserInterfaceBroker> broker_;
 +};
 +
  // Maximum amount of time to wait for beforeunload/unload handlers to be
  // processed by the renderer process.
  constexpr base::TimeDelta kUnloadTimeout = base::Milliseconds(500);
-@@ -6532,6 +6588,9 @@ void RenderFrameHostImpl::DidCallFocus() {
+@@ -6532,6 +6635,9 @@ void RenderFrameHostImpl::DidCallFocus() {
  }
  
  void RenderFrameHostImpl::DidCallFocus() {
@@ -270,7 +331,7 @@ index d871778..b2fc354 100644
    // This should not occur for prerenders but may occur for pages in
    // the BackForwardCache depending on timing.
    if (!IsActive()) {
-@@ -7592,6 +7651,10 @@ void RenderFrameHostImpl::RunModalAlertDialog(
+@@ -7592,6 +7698,10 @@ void RenderFrameHostImpl::RunModalAlertDialog(
      const std::u16string& alert_message,
      bool disable_third_party_subframe_suppresion,
      RunModalAlertDialogCallback response_callback) {
@@ -281,7 +342,7 @@ index d871778..b2fc354 100644
    auto dialog_closed_callback = base::BindOnce(
        [](RunModalAlertDialogCallback response_callback, bool success,
           const std::u16string& response) {
-@@ -7610,6 +7673,10 @@ void RenderFrameHostImpl::RunModalConfirmDialog(
+@@ -7610,6 +7720,10 @@ void RenderFrameHostImpl::RunModalConfirmDialog(
      const std::u16string& alert_message,
      bool disable_third_party_subframe_suppresion,
      RunModalConfirmDialogCallback response_callback) {
@@ -292,7 +353,7 @@ index d871778..b2fc354 100644
    auto dialog_closed_callback = base::BindOnce(
        [](RunModalConfirmDialogCallback response_callback, bool success,
           const std::u16string& response) {
-@@ -7629,6 +7696,10 @@ void RenderFrameHostImpl::RunModalPromptDialog(
+@@ -7629,6 +7743,10 @@ void RenderFrameHostImpl::RunModalPromptDialog(
      const std::u16string& default_value,
      bool disable_third_party_subframe_suppresion,
      RunModalPromptDialogCallback response_callback) {
@@ -303,7 +364,7 @@ index d871778..b2fc354 100644
    RunJavaScriptDialog(
        alert_message, default_value, JAVASCRIPT_DIALOG_TYPE_PROMPT,
        disable_third_party_subframe_suppresion, std::move(response_callback));
-@@ -7672,6 +7743,10 @@ void RenderFrameHostImpl::RunBeforeUnloadConfirm(
+@@ -7672,6 +7790,10 @@ void RenderFrameHostImpl::RunBeforeUnloadConfirm(
  void RenderFrameHostImpl::RunBeforeUnloadConfirm(
      bool is_reload,
      RunBeforeUnloadConfirmCallback ipc_response_callback) {
@@ -314,7 +375,7 @@ index d871778..b2fc354 100644
    TRACE_EVENT1("navigation", "RenderFrameHostImpl::OnRunBeforeUnloadConfirm",
                 "render_frame_host", this);
  
-@@ -7875,10 +7950,16 @@ void RenderFrameHostImpl::FocusPage() {
+@@ -7875,10 +7997,16 @@ void RenderFrameHostImpl::FocusPage() {
  }
  
  void RenderFrameHostImpl::FocusPage() {
@@ -331,7 +392,7 @@ index d871778..b2fc354 100644
    // TODO(crbug.com/40188381): Consider moving this to PageImpl.
    CHECK(is_main_frame());
  
-@@ -7927,6 +8008,9 @@ void RenderFrameHostImpl::RequestClose() {
+@@ -7927,6 +8055,9 @@ void RenderFrameHostImpl::RequestClose() {
  }
  
  void RenderFrameHostImpl::RequestClose() {
@@ -341,7 +402,7 @@ index d871778..b2fc354 100644
    // The renderer already ensures that this can only be called on an outermost
    // main frame - see DOMWindow::Close().  Terminate the renderer if this is
    // not the case.
-@@ -8129,6 +8213,10 @@ void RenderFrameHostImpl::SetWindowRect(const gfx::Rec
+@@ -8129,6 +8260,10 @@ void RenderFrameHostImpl::SetWindowRect(const gfx::Rec
  
  void RenderFrameHostImpl::SetWindowRect(const gfx::Rect& bounds,
                                          SetWindowRectCallback callback) {
@@ -352,7 +413,7 @@ index d871778..b2fc354 100644
    // Prerendering pages should not reach this code.
    if (lifecycle_state_ == LifecycleStateImpl::kPrerendering) {
      local_main_frame_host_receiver_.ReportBadMessage(
-@@ -8155,6 +8243,10 @@ void RenderFrameHostImpl::MoveWindowTo(const gfx::Poin
+@@ -8155,6 +8290,10 @@ void RenderFrameHostImpl::MoveWindowTo(const gfx::Poin
  
  void RenderFrameHostImpl::MoveWindowTo(const gfx::Point& origin,
                                         MoveWindowToCallback callback) {
@@ -363,7 +424,7 @@ index d871778..b2fc354 100644
    if (!base::FeatureList::IsEnabled(blink::features::kMoveResizeWindowToIPCs)) {
      local_main_frame_host_receiver_.ReportBadMessage(
          "MoveWindowTo received while kMoveResizeWindowToIPCs is disabled.");
-@@ -8171,6 +8263,10 @@ void RenderFrameHostImpl::ResizeWindowTo(const gfx::Si
+@@ -8171,6 +8310,10 @@ void RenderFrameHostImpl::ResizeWindowTo(const gfx::Si
  
  void RenderFrameHostImpl::ResizeWindowTo(const gfx::Size& size,
                                           ResizeWindowToCallback callback) {
@@ -374,7 +435,7 @@ index d871778..b2fc354 100644
    if (!base::FeatureList::IsEnabled(blink::features::kMoveResizeWindowToIPCs)) {
      local_main_frame_host_receiver_.ReportBadMessage(
          "ResizeWindowTo received while kMoveResizeWindowToIPCs is disabled.");
-@@ -8210,6 +8306,9 @@ void RenderFrameHostImpl::DownloadURL(
+@@ -8210,6 +8353,9 @@ void RenderFrameHostImpl::DownloadURL(
  
  void RenderFrameHostImpl::DownloadURL(
      blink::mojom::DownloadURLParamsPtr blink_parameters) {
@@ -384,7 +445,7 @@ index d871778..b2fc354 100644
    // TODO(crbug.com/40180431): We should defer the download until the
    // prerendering page is activated, and it will comply with the prerendering
    // spec.
-@@ -8303,6 +8402,9 @@ void RenderFrameHostImpl::ShowCaptionSettings() {
+@@ -8303,6 +8449,9 @@ void RenderFrameHostImpl::ShowCaptionSettings() {
  }
  
  void RenderFrameHostImpl::ShowCaptionSettings() {
@@ -394,7 +455,7 @@ index d871778..b2fc354 100644
    // Showing caption settings is a user-visible action, so it should not happen
    // for a frame that is prerendering or in the BFCache.
    if (IsInactiveAndDisallowActivation(
-@@ -9018,6 +9120,9 @@ void RenderFrameHostImpl::Maximize() {
+@@ -9018,6 +9167,9 @@ void RenderFrameHostImpl::Maximize() {
  }
  
  void RenderFrameHostImpl::Maximize() {
@@ -404,7 +465,7 @@ index d871778..b2fc354 100644
    if (!CanUseWindowingControls("window.maximize")) {
      return;
    }
-@@ -9025,6 +9130,9 @@ void RenderFrameHostImpl::Minimize() {
+@@ -9025,6 +9177,9 @@ void RenderFrameHostImpl::Minimize() {
  }
  
  void RenderFrameHostImpl::Minimize() {
@@ -414,7 +475,7 @@ index d871778..b2fc354 100644
    if (!CanUseWindowingControls("window.minimize")) {
      return;
    }
-@@ -9032,6 +9140,9 @@ void RenderFrameHostImpl::Restore() {
+@@ -9032,6 +9187,9 @@ void RenderFrameHostImpl::Restore() {
  }
  
  void RenderFrameHostImpl::Restore() {
@@ -424,7 +485,7 @@ index d871778..b2fc354 100644
    if (!CanUseWindowingControls("window.restore")) {
      return;
    }
-@@ -9039,6 +9150,9 @@ void RenderFrameHostImpl::SetResizable(bool resizable)
+@@ -9039,6 +9197,9 @@ void RenderFrameHostImpl::SetResizable(bool resizable)
  }
  
  void RenderFrameHostImpl::SetResizable(bool resizable) {
@@ -434,7 +495,7 @@ index d871778..b2fc354 100644
    if (!CanUseWindowingControls("window.setResizable")) {
      return;
    }
-@@ -9074,12 +9188,18 @@ void RenderFrameHostImpl::RegisterProtocolHandler(cons
+@@ -9074,12 +9235,18 @@ void RenderFrameHostImpl::RegisterProtocolHandler(cons
  void RenderFrameHostImpl::RegisterProtocolHandler(const std::string& scheme,
                                                    const GURL& url,
                                                    bool user_gesture) {
@@ -453,7 +514,7 @@ index d871778..b2fc354 100644
    delegate_->UnregisterProtocolHandler(this, scheme, url, user_gesture);
  }
  
-@@ -9295,6 +9415,9 @@ void RenderFrameHostImpl::GoToEntryAtOffset(
+@@ -9295,6 +9462,9 @@ void RenderFrameHostImpl::GoToEntryAtOffset(
      base::TimeTicks actual_navigation_start,
      std::optional<blink::scheduler::TaskAttributionId>
          soft_navigation_heuristics_task_id) {
@@ -463,7 +524,7 @@ index d871778..b2fc354 100644
    OPTIONAL_TRACE_EVENT2("content", "RenderFrameHostImpl::GoToEntryAtOffset",
                          "render_frame_host", this, "offset", offset);
  
-@@ -9333,6 +9456,9 @@ void RenderFrameHostImpl::NavigateToNavigationApiKey(
+@@ -9333,6 +9503,9 @@ void RenderFrameHostImpl::NavigateToNavigationApiKey(
      bool has_user_gesture,
      base::TimeTicks actual_navigation_start,
      std::optional<blink::scheduler::TaskAttributionId> task_id) {
@@ -473,7 +534,7 @@ index d871778..b2fc354 100644
    // Non-user initiated navigations coming from the renderer should be ignored
    // if there is an ongoing browser-initiated navigation.
    // See https://crbug.com/879965.
-@@ -9735,6 +9861,10 @@ void RenderFrameHostImpl::EnterFullscreen(
+@@ -9735,6 +9908,10 @@ void RenderFrameHostImpl::EnterFullscreen(
  void RenderFrameHostImpl::EnterFullscreen(
      blink::mojom::FullscreenOptionsPtr options,
      EnterFullscreenCallback callback) {
@@ -484,7 +545,7 @@ index d871778..b2fc354 100644
    const bool had_fullscreen_token = fullscreen_request_token_.IsActive();
  
    // Validate the is_xr_overlay flag against browser-authoritative state.
-@@ -10227,6 +10357,9 @@ void RenderFrameHostImpl::ShowPopupMenu(
+@@ -10227,6 +10404,9 @@ void RenderFrameHostImpl::ShowPopupMenu(
      std::vector<blink::mojom::MenuItemPtr> menu_items,
      bool right_aligned,
      bool allow_multiple_selection) {
@@ -494,7 +555,7 @@ index d871778..b2fc354 100644
  #if BUILDFLAG(USE_EXTERNAL_POPUP_MENU)
    auto send_did_cancel =
        [](mojo::PendingRemote<blink::mojom::PopupMenuClient> popup_client) {
-@@ -10281,6 +10414,9 @@ void RenderFrameHostImpl::ShowContextMenu(
+@@ -10281,6 +10461,9 @@ void RenderFrameHostImpl::ShowContextMenu(
      mojo::PendingAssociatedRemote<blink::mojom::ContextMenuClient>
          context_menu_client,
      const blink::UntrustworthyContextMenuParams& params) {
@@ -504,7 +565,7 @@ index d871778..b2fc354 100644
    if (IsInactiveAndDisallowActivation(
            DisallowActivationReasonId::kShowContextMenu)) {
      return;
-@@ -10487,6 +10623,17 @@ void RenderFrameHostImpl::BindBrowserInterfaceBrokerRe
+@@ -10487,6 +10670,18 @@ void RenderFrameHostImpl::BindBrowserInterfaceBrokerRe
    }
  
    CHECK(receiver.is_valid());
@@ -515,14 +576,15 @@ index d871778..b2fc354 100644
 +    mojo::PendingRemote<blink::mojom::BrowserInterfaceBroker> broker;
 +    auto broker_receiver = broker.InitWithNewPipeAndPassReceiver();
 +    mojo::MakeSelfOwnedReceiver(
-+        std::make_unique<DewStandInBroker>(std::move(broker)),
++        std::make_unique<DewStandInBroker>(GetProcess()->GetDeprecatedID(),
++                                           std::move(broker)),
 +        std::move(receiver));
 +    receiver = std::move(broker_receiver);
 +  }
    if (frame_tree()->is_prerendering()) {
      CHECK(mojo_binder_policy_applier_)
          << "prerendering pages should have a policy applier";
-@@ -10548,6 +10695,10 @@ void RenderFrameHostImpl::OpenURL(blink::mojom::OpenUR
+@@ -10548,6 +10743,10 @@ void RenderFrameHostImpl::OpenURL(blink::mojom::OpenUR
  }
  
  void RenderFrameHostImpl::OpenURL(blink::mojom::OpenURLParamsPtr params) {
@@ -533,20 +595,20 @@ index d871778..b2fc354 100644
    // Verify and unpack the Mojo payload.
    GURL validated_url;
    scoped_refptr<network::SharedURLLoaderFactory> blob_url_loader_factory;
-@@ -10714,6 +10865,12 @@ void RenderFrameHostImpl::GetAssociatedInterface(
+@@ -10712,6 +10911,12 @@ void RenderFrameHostImpl::GetAssociatedInterface(
+   // Perform Mojo capability control if `mojo_binder_policy_applier_` exists.
+   if (mojo_binder_policy_applier_ &&
        !mojo_binder_policy_applier_->ApplyPolicyToAssociatedBinder(name)) {
-     return;
-   }
++    return;
++  }
 +  // Dew (patch 0101): see DewStandInMayBind.
 +  if (IsDewStandIn(WebContents::FromRenderFrameHost(this)) &&
 +      !DewStandInMayBind(name)) {
-+    LOG(WARNING) << "Dew stand-in: refused " << name;
-+    return;
-+  }
++    DewStandInLogRefused(GetProcess()->GetDeprecatedID(), name);
+     return;
+   }
  
-   mojo::ScopedInterfaceEndpointHandle handle = receiver.PassHandle();
-   if (associated_registry_->TryBindInterface(name, &handle)) {
-@@ -10825,6 +10982,11 @@ void RenderFrameHostImpl::CreateNewWindow(
+@@ -10825,6 +11030,11 @@ void RenderFrameHostImpl::CreateNewWindow(
    CHECK_CURRENTLY_ON(BrowserThread::UI);
    TRACE_EVENT2("navigation", "RenderFrameHostImpl::CreateNewWindow",
                 "render_frame_host", this, "url", params->target_url);
@@ -558,7 +620,7 @@ index d871778..b2fc354 100644
  
    // TODO(crbug.com/487768779): Move all `params` validation from this function
    // into VerifyCreateNewWindowParams.
-@@ -11194,6 +11356,9 @@ void RenderFrameHostImpl::StartDragging(
+@@ -11194,6 +11404,9 @@ void RenderFrameHostImpl::StartDragging(
      const gfx::Vector2d& cursor_offset_in_dip,
      const gfx::Rect& drag_obj_rect_in_dip,
      blink::mojom::DragEventSourceInfoPtr event_info) {
@@ -568,7 +630,7 @@ index d871778..b2fc354 100644
    if (IsInactiveAndDisallowActivation(
            DisallowActivationReasonId::kStartDragging)) {
      // Don't process dragging from inactive documents.
-@@ -11541,6 +11706,9 @@ void RenderFrameHostImpl::CreateNewPopupWidget(
+@@ -11541,6 +11754,9 @@ void RenderFrameHostImpl::CreateNewPopupWidget(
          blink_popup_widget_host,
      mojo::PendingAssociatedReceiver<blink::mojom::WidgetHost> blink_widget_host,
      mojo::PendingAssociatedRemote<blink::mojom::Widget> blink_widget) {
@@ -578,20 +640,20 @@ index d871778..b2fc354 100644
    // Do not open popups in an inactive document.
    if (!IsActive()) {
      // Sending this message requires user activation, which is impossible
-@@ -13080,6 +13248,12 @@ void RenderFrameHostImpl::CommitNavigation(
-   CHECK(navigation_request);
+@@ -13081,6 +13297,12 @@ void RenderFrameHostImpl::CommitNavigation(
    CHECK_EQ(this, navigation_request->GetRenderFrameHost());
    AssertBrowserContextShutdownHasntStarted();
-+
+ 
 +  // Dew (patch 0101): no service worker container for a stand-in's document,
 +  // as for one that may not use service workers.
 +  if (IsDewStandIn(WebContents::FromRenderFrameHost(this))) {
 +    container_info = nullptr;
 +  }
- 
++
    if (IsOutermostMainFrame() &&
        GetSiteInstance()
-@@ -14606,6 +14780,14 @@ bool RenderFrameHostImpl::CreateNetworkServiceDefaultF
+           ->GetWebExposedIsolationInfo()
+@@ -14606,6 +14828,15 @@ bool RenderFrameHostImpl::CreateNetworkServiceDefaultF
      ukm::SourceIdObj ukm_source_id,
      mojo::PendingReceiver<network::mojom::URLLoaderFactory>
          default_factory_receiver) {
@@ -599,14 +661,15 @@ index d871778..b2fc354 100644
 +  // embedder's, served at navigation). Every loader a frame gets (its own, its
 +  // isolated worlds', keepalive and prefetch) starts here.
 +  if (IsDewStandIn(WebContents::FromRenderFrameHost(this))) {
-+    mojo::FusePipes(std::move(default_factory_receiver),
-+                    network::NotImplementedURLLoaderFactory::Create());
++    mojo::MakeSelfOwnedReceiver(std::make_unique<DewStandInLoaderFactory>(
++                                    GetProcess()->GetDeprecatedID()),
++                                std::move(default_factory_receiver));
 +    return false;
 +  }
    CHECK(params->request_initiator_origin_lock.has_value());
    const url::Origin request_initiator =
        params->request_initiator_origin_lock.value();
-@@ -17760,6 +17942,9 @@ void RenderFrameHostImpl::SendCommitNavigation(
+@@ -17760,6 +17991,9 @@ void RenderFrameHostImpl::SendCommitNavigation(
    // up those interfaces for them.
    bool should_block_storage_access_for_pdf =
        GetSiteInstance()->GetSiteInfo().is_pdf();
