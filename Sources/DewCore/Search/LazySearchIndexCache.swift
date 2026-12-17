@@ -34,6 +34,11 @@ public final class LazySearchIndexCache {
     return ids
   }
 
+  /// The most recently ranked autocomplete domains, if prewarmed (O(1) reuse for empty embedded openings).
+  var lastRankedDomains: (domains: [String], domainSet: Set<String>)? {
+    domainCache.map { ($0.domains, $0.domainSet) }
+  }
+
   /// Ranked autocomplete domains, their set, and their matching catalog app IDs, hitting in O(1) when the history array
   /// identity and hour are unchanged.
   func rankedDomainsWithSet(_ entries: [HistoryEntry], now: Date) -> (domains: [String], domainSet: Set<String>, domainAppIDs: Set<String>) {

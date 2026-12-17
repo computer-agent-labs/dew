@@ -289,12 +289,6 @@ final class NewPage: NSView {
     guard !standIn else { return }
     setAccessibilityIdentifier("content.newPageBackground")
     ViewAnchors.tag(self, "content.newPageBackground")
-    observation = StateObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.app.palette.setting
-      _ = self.app.palette.systemIsDark
-      _ = self.app.palette.customTheme
-    }, changed: { [weak self] _ in self?.refresh() })
   }
 
   @available(*, unavailable)
@@ -371,11 +365,29 @@ final class NewPage: NSView {
     dayChange = NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.refresh() }
     }
+    if observation == nil {
+      observation = StateObservation(read: { [weak self] in
+        guard let self else { return }
+        _ = self.app.palette.setting
+        _ = self.app.palette.systemIsDark
+        _ = self.app.palette.customTheme
+      }, changed: { [weak self] _ in self?.refresh() })
+    }
     needsLayout = true
   }
 
   private func disappeared() {
     stopDayChange()
+    observation?.cancel()
+    observation = nil
+    frostJob = nil
+    frostPending = false
+    waitingForSwipeFrost = false
+    glassFrost = nil
+    drawn = nil
+    if !drawsWithRenderBox { gradient.contents = nil }
+    picture.contents = nil
+    typingBlur.contents = nil
     guard !standIn else { return }
     // `NewPageBackgroundView.onDisappear`'s `backdropDisappeared`: off only when no other backdrop still shows.
     app.palette.backdropDisappeared(frosted: countedFrosted)
@@ -437,7 +449,7 @@ final class NewPage: NSView {
       // color: the frost's veil, its recipe's opacity (`NewPageBackdrop.Frost`)
       veil.backgroundColor = (dark ? NSColor.black : NSColor.white).withAlphaComponent(Self.frostVeilOpacity(dark: dark)).cgColor
     }
-    if let searchHost { searchHost.frame = bounds }
+    if let searchHost, !searchHost.isHidden { searchHost.frame = bounds }
     layOutTypingFrost(size: bounds.size)
   }
 
@@ -777,30 +789,35 @@ final class NewPage: NSView {
     }
   }
 
-  /// The New Page's own search over this page (`NewPageSearchHost`), for `tab` in its pane; nil takes it away (another
-  /// page, Dew's own page).
+  /// The New Page's own search over this page (`NewPageSearchHost`), for `tab` in its pane; nil parks it hidden so the
+  /// host, field glass and closed `LazySearch` stay warm for the next New Page in this pane.
   func showSearch(for tab: BrowserTab?, inSide: Bool) {
     guard let tab else {
-      searchHost?.tearDown()
-      searchHost?.removeFromSuperview()
-      searchHost = nil
+      searchHost?.park()
       setTypingFrost(false, animation: nil)
       searchGlass = false
       return
     }
-    let host = searchHost ?? {
-      let host = NewPageSearchHost(app: app, inSide: inSide)
-      host.topInset = searchTopInset
-      host.glass = { [weak self] on in self?.searchGlass = on }
-      host.glassFrost = { [weak self] in self?.glassFrost }
-      host.backdropLook = { [weak self] in self?.look }
-      host.frostPending = { [weak self] in self?.frostPending ?? false }
-      host.typingFrost = { [weak self] on, animation in self?.setTypingFrost(on, animation: animation) }
-      onFrostPendingChange = { [weak host] _ in host?.needsLayout = true }
-      addSubview(host)
-      searchHost = host
-      return host
-    }()
+    searchGlass = true
+    let host: NewPageSearchHost
+    if let existing = searchHost, existing.inSide == inSide {
+      host = existing
+    } else {
+      searchHost?.tearDown()
+      searchHost?.removeFromSuperview()
+      let made = NewPageSearchHost(app: app, inSide: inSide)
+      made.topInset = searchTopInset
+      made.glass = { [weak self] on in self?.searchGlass = on }
+      made.glassFrost = { [weak self] in self?.glassFrost }
+      made.backdropLook = { [weak self] in self?.look }
+      made.frostPending = { [weak self] in self?.frostPending ?? false }
+      made.typingFrost = { [weak self] on, animation in self?.setTypingFrost(on, animation: animation) }
+      onFrostPendingChange = { [weak made] _ in made?.needsLayout = true }
+      addSubview(made)
+      searchHost = made
+      host = made
+    }
+    host.topInset = searchTopInset
     host.frame = bounds
     host.show(tab: tab)
   }

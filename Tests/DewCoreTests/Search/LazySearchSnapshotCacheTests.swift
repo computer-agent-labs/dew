@@ -303,6 +303,78 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     XCTAssertNotNil(model.snapshotIndexesMs)
   }
 
+  /// An embedded New Page search opening empty renders 0 rows while empty, so full snapshot capture (tabs, commands,
+  /// history, suggestions) waits until typing, entering a mode, choosing, or post-commit `makeSnapshotIndexes()`.
+  func testEmbeddedEmptyNewPageSearchDefersFullSnapshotUntilNeeded() {
+    makeLargeState()
+    let newPage = TabSummary(workspaceID: context.workspaces[0].id, title: "New Page", url: URL(string: "dew://newpage"), isFreshNewPage: true)
+    context.tabs.append(newPage)
+    context.primaryTabID = newPage.id
+    let was = LazySearchSnapshot.buildsTabIndexesLater
+    defer { LazySearchSnapshot.buildsTabIndexesLater = was }
+    LazySearchSnapshot.buildsTabIndexesLater = true
+
+    let request = LazySearchRequest(createLastTab: true, newPageID: newPage.id)
+    let deferred = LazySearchModel(env: env, request: request)
+    XCTAssertTrue(deferred.snapshotDeferred, "empty embedded New Page search defers full capture")
+    XCTAssertTrue(deferred.snapshot.tabs.isEmpty, "tabs aren't summarized on open")
+    XCTAssertTrue(deferred.snapshot.commands.isEmpty, "commands aren't mapped on open")
+    XCTAssertTrue(deferred.flatOptions.isEmpty, "no empty-bar rows built while embedded & empty")
+    XCTAssertEqual(deferred.keyboardOptionCount, 1, "Enter remains active while embedded snapshot is deferred")
+    XCTAssertEqual(deferred.tabTarget?.mode, .filter(.command), "Tab still offers Commands chip")
+    XCTAssertEqual(deferred.modifierChips, [.side], "Side Page chip stays offered")
+
+    // Typing materializes the full snapshot and produces the exact same options as a non-deferred opening.
+    LazySearchSnapshot.buildsTabIndexesLater = false
+    let eager = LazySearchModel(env: env, request: request)
+    eager.searchText = "page"
+    LazySearchSnapshot.buildsTabIndexesLater = true
+    deferred.searchText = "page"
+    XCTAssertFalse(deferred.snapshotDeferred)
+    XCTAssertEqual(deferred.keyboardOptionCount, deferred.flatOptions.count)
+    XCTAssertEqual(deferred.flatOptions.map { "\($0.id)|\($0.title)" },
+                   eager.flatOptions.map { "\($0.id)|\($0.title)" },
+                   "typing after deferred capture produces identical rows")
+
+    // Closing a kept bar releases snapshot and cached results while preserving `wasLeftEmpty`.
+    deferred.searchText = "missing quarterly report"
+    XCTAssertTrue(deferred.wasLeftEmpty)
+    deferred.releaseClosedState()
+    XCTAssertTrue(deferred.snapshot.tabs.isEmpty)
+    XCTAssertTrue(deferred.snapshot.history.isEmpty)
+    XCTAssertTrue(deferred.flatOptions.isEmpty)
+    XCTAssertTrue(deferred.sections.isEmpty)
+    XCTAssertTrue(deferred.wasLeftEmpty, "wasLeftEmpty survives releaseClosedState")
+
+    // Pressing Tab enters Commands and materializes the full command list.
+    let forTab = LazySearchModel(env: env, request: request)
+    XCTAssertTrue(forTab.snapshotDeferred)
+    XCTAssertTrue(forTab.handleTab())
+    XCTAssertFalse(forTab.snapshotDeferred)
+    XCTAssertEqual(forTab.filter, .command)
+    XCTAssertFalse(forTab.snapshot.commands.isEmpty)
+    XCTAssertFalse(forTab.flatOptions.isEmpty)
+
+    // Post-commit `makeSnapshotIndexes()` materializes full snapshot + tab indexes without blocking open.
+    let postCommit = LazySearchModel(env: env, request: request)
+    XCTAssertTrue(postCommit.snapshotDeferred)
+    postCommit.makeSnapshotIndexes()
+    XCTAssertFalse(postCommit.snapshotDeferred)
+    XCTAssertTrue(postCommit.snapshot.tabIndexesMade)
+    XCTAssertFalse(postCommit.snapshot.tabs.isEmpty)
+    XCTAssertFalse(postCommit.snapshot.commands.isEmpty)
+    XCTAssertEqual(postCommit.keyboardOptionCount, 1, "Enter remains active after post-commit warm while still empty")
+    XCTAssertEqual(postCommit.tabTarget?.mode, .filter(.command), "Tab still offers Commands after post-commit warm")
+    postCommit.choose(at: 0)
+    XCTAssertTrue(postCommit.performedAny, "choosing row 0 after post-commit warm materializes and runs it")
+
+    // Walkthrough pages step hides empty-bar rows, so keyboardOptionCount stays 0.
+    context.chrome.walkthroughOnPagesStep = true
+    defer { context.chrome.walkthroughOnPagesStep = false }
+    let walkthrough = LazySearchModel(env: env, request: request)
+    XCTAssertEqual(walkthrough.keyboardOptionCount, 0)
+  }
+
   // MARK: Command rows
 
   func testCommandRowTokensAreReusedOnlyForUnchangedText() {

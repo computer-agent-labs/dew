@@ -952,6 +952,7 @@ public final class TabRuntime {
     }
     if adoptedSpare, !startsHidden {
       handle.setVisible(true)
+      knownHiddenTabIDs.remove(tab.id)
       handle.setNotificationsMuted(WebNotificationFilter.isMuted(preferences.notificationSetting, inCurrentWorkspace: true))
     }
     if alreadyPreloaded {
@@ -1239,6 +1240,7 @@ public final class TabRuntime {
     lastActivatedHandle = nil
     handle.delegate = delegateProxy
     browsers[tab.id] = handle
+    knownHiddenTabIDs.remove(tab.id)
     tabIDByBrowser[handle.id] = tab.id
     if tab.workspace == nil { pendingTabs[tab.id] = tab }
     if tab.lastAccessed == nil { openedAt[tab.id] = Date() }
@@ -1320,6 +1322,7 @@ public final class TabRuntime {
     unload(tab)
     guard wasVisible, let handle = ensureBrowser(for: tab) else { return }
     handle.setVisible(true)
+    knownHiddenTabIDs.remove(tab.id)
     visibleTabIDs.insert(tab.id)
     extractFaviconAccentIfNeeded(for: tab)
   }
@@ -1381,6 +1384,7 @@ public final class TabRuntime {
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
     pendingTabs[tab.id] = nil
     visibleTabIDs.remove(tab.id)
+    knownHiddenTabIDs.remove(tab.id)
     handle.view.removeFromSuperview()
     if afterCommit, closesBrowsersAfterCommit {
       closeAfterCommit(handle, wasVisible: wasVisible, wasInPictureInPicture: wasInPictureInPicture)
@@ -1569,12 +1573,15 @@ public final class TabRuntime {
 
   public func noteUnloadedByHand(_ ids: [UUID]) { unloadedByHand.formUnion(ids) }
 
+  /// Live browsers already told `setVisible(false)`: skipped on later `setVisibleTabs` calls until shown again.
+  /// Freshly attached browsers start outside this set so they are still hidden on their first `setVisibleTabs` call.
+  private var knownHiddenTabIDs: Set<UUID> = []
+
   /// Declares which tabs are on screen. Visible browsers render; the rest are hidden (throttled).
   ///
   /// `hidingOthers: false` only shows `tabs` (a workspace switch's own turn): the pages on screen
   /// before stay shown and counted on screen, and hidden ones aren't touched, until the full call (after the window's
-  /// commit, `AppState.syncEngineVisibility`) hides what's left behind. The full call sets every hidden page hidden again
-  /// each time; this one costs only the pages it shows.
+  /// commit, `AppState.syncEngineVisibility`) hides what's left behind.
   public func setVisibleTabs(_ tabs: [BrowserTab], hidingOthers: Bool = true) {
     if !unloadedByHand.isEmpty { unloadedByHand.subtract(tabs.map(\.id)) }
     guard hidingOthers else {
@@ -1585,9 +1592,19 @@ public final class TabRuntime {
     let now = Date()
     for (id, handle) in browsers {
       let visible = ids.contains(id)
-      if !visible, visibleTabIDs.contains(id) { noteLeft(id, handle, at: now) }
-      if visible != visibleTabIDs.contains(id) || !visible { handle.setVisible(visible) }
-      if visible { hiddenSince[id] = nil } else if hiddenSince[id] == nil { hiddenSince[id] = now }
+      let wasVisible = visibleTabIDs.contains(id)
+      if !visible, wasVisible { noteLeft(id, handle, at: now) }
+      if visible {
+        if !wasVisible { handle.setVisible(true) }
+        knownHiddenTabIDs.remove(id)
+        hiddenSince[id] = nil
+      } else {
+        if wasVisible || !knownHiddenTabIDs.contains(id) {
+          handle.setVisible(false)
+          knownHiddenTabIDs.insert(id)
+        }
+        if hiddenSince[id] == nil { hiddenSince[id] = now }
+      }
     }
     for tab in tabs { applyPendingSiteZoomIfNeeded(to: tab) }
     let changed = ids != visibleTabIDs
@@ -1623,6 +1640,7 @@ public final class TabRuntime {
       guard let handle = browsers[id] else { continue }
       noteLeft(id, handle, at: now)
       handle.setVisible(false)
+      knownHiddenTabIDs.insert(id)
       hiddenSince[id] = now
       visibleTabIDs.remove(id)
       hid = true
@@ -1645,6 +1663,7 @@ public final class TabRuntime {
     var added = false
     for tab in tabs where !visibleTabIDs.contains(tab.id) {
       browsers[tab.id]?.setVisible(true)
+      knownHiddenTabIDs.remove(tab.id)
       hiddenSince[tab.id] = nil
       visibleTabIDs.insert(tab.id)
       added = true
@@ -1666,6 +1685,7 @@ public final class TabRuntime {
       reloadCrashed(tab, followed: endedWhileHidden.remove(tab.id) == nil)
       guard let handle = browsers[tab.id] else { continue }
       handle.setVisible(true)
+      knownHiddenTabIDs.remove(tab.id)
       visibleTabIDs.insert(tab.id)
     }
   }
@@ -1713,6 +1733,7 @@ public final class TabRuntime {
     guard let handle = ensureBrowser(for: tab) else { return }
     handle.setVisible(true)
     applyPendingSiteZoomIfNeeded(to: tab)
+    knownHiddenTabIDs.remove(tab.id)
     shownAt[tab.id] = Date()
     if notesAccess { actions.noteAccessed(tab, settlesWalk: false) }
     guard lastActivatedHandle !== (handle as AnyObject) else { return }
@@ -3522,6 +3543,7 @@ public final class TabRuntime {
     let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: old.profile, startsHidden: !wasVisible,
                                                     engine: pageEngine))
     browsers.removeValue(forKey: tab.id)
+    knownHiddenTabIDs.remove(tab.id)
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
     old.delegate = nil
     old.setAudioMuted(true)
@@ -4722,6 +4744,7 @@ public final class TabRuntime {
     guard let id = tabIDByBrowser.removeValue(forKey: registered) else { return }
     if browsers[id]?.id == browser.id {
       browsers[id] = nil
+      knownHiddenTabIDs.remove(id)
       if let tab = findTab(id) { setPlayingVideo(false, of: tab) } else if playingVideoTabIDs.remove(id) != nil { noteShownVideo() }
       // Its Picture in Picture went with it: one left listed would stop automatic Picture in Picture for good.
       if let tab = findTab(id) { setInPictureInPicture(false, of: tab) } else { pictureInPictureTabIDs.remove(id) }
@@ -5698,6 +5721,7 @@ public final class TabRuntime {
     signedInPages[registeredID(of: browser)] = before
     if wasVisible {
       browser.setVisible(true)
+      knownHiddenTabIDs.remove(source.id)
       visibleTabIDs.insert(source.id)
     }
     return true

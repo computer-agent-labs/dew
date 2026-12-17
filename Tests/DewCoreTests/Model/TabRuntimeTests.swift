@@ -1646,7 +1646,37 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(mock(new).isVisible)
     XCTAssertFalse(mock(other).isVisible)
     XCTAssertEqual(runtime.visibleTabIDs, [new.id])
-    XCTAssertGreaterThan(mock(other).setVisibleCalls, otherCalls, "the full call sets every hidden page hidden, as before")
+    XCTAssertEqual(mock(other).setVisibleCalls, otherCalls, "an already-hidden page isn't set hidden again")
+  }
+
+  func testSetVisibleTabsHidesFreshAndReShownBrowsersWithoutRetouchingAlreadyHiddenOnes() {
+    let shown = openTab("https://a.com")
+    let freshVisible = openTab("https://b.com")
+    let alreadyHidden = openTab("https://c.com")
+    XCTAssertTrue(mock(freshVisible).isVisible, "freshly created browser starts visible")
+    XCTAssertTrue(mock(alreadyHidden).isVisible)
+
+    // First full call hides both fresh browsers that aren't in the visible list.
+    runtime.setVisibleTabs([shown])
+    XCTAssertTrue(mock(shown).isVisible)
+    XCTAssertFalse(mock(freshVisible).isVisible, "fresh visible browser is hidden on first setVisibleTabs")
+    XCTAssertFalse(mock(alreadyHidden).isVisible)
+    let hiddenCalls = mock(alreadyHidden).setVisibleCalls
+
+    // Switching to another page or empty list must NOT call setVisible(false) again on already-hidden browsers.
+    let fourth = openTab("https://d.com")
+    runtime.setVisibleTabs([fourth])
+    XCTAssertFalse(mock(shown).isVisible)
+    XCTAssertEqual(mock(alreadyHidden).setVisibleCalls, hiddenCalls, "already-hidden browser isn't re-hidden")
+    XCTAssertEqual(mock(freshVisible).setVisibleCalls, 1, "previously hidden browser stays untouched")
+
+    // Re-showing via activate() clears known-hidden state so the next setVisibleTabs hides it again.
+    runtime.activate(alreadyHidden)
+    XCTAssertTrue(mock(alreadyHidden).isVisible)
+    let afterActivateCalls = mock(alreadyHidden).setVisibleCalls
+    runtime.setVisibleTabs([fourth])
+    XCTAssertFalse(mock(alreadyHidden).isVisible, "browser shown via activate() is hidden again by setVisibleTabs")
+    XCTAssertEqual(mock(alreadyHidden).setVisibleCalls, afterActivateCalls + 1)
   }
 
   /// The page a pane leaves in a switch's turn goes hidden in that turn (`hideNow`), ahead of the full call; switched

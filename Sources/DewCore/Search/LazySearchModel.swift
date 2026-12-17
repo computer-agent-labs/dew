@@ -21,6 +21,12 @@ public final class LazySearchModel {
   /// Delay before asking for search suggestions (a newer keystroke cancels the request).
   @ObservationIgnored public var suggestionsDebounce: TimeInterval = 0.08
   @ObservationIgnored public private(set) var snapshot: LazySearchSnapshot
+  /// True while an embedded New Page search opened empty and deferred full snapshot capture (tabs, commands, history,
+  /// folders, shelves, agents, suggestions) until the user types, enters a mode, chooses, or `makeSnapshotIndexes()` runs.
+  @ObservationIgnored public private(set) var snapshotDeferred = false
+  /// True when `makeSnapshotIndexes()` materialized the full snapshot while the embedded bar was still empty, so
+  /// `flatOptions` hasn't been populated with `emptyBarSections()` yet (materialized on `choose(at:)` if needed).
+  @ObservationIgnored private var emptyBarNeedsFullRecompute = false
   @ObservationIgnored private var visits: [HistoryVisitEntry]?
   /// `undoChangeCount` right after the last page closed from the list (`closePage`): unchanged at the next close, nothing
   /// else was registered or undone in between, and the two are one Undo.
@@ -157,7 +163,7 @@ public final class LazySearchModel {
     guard snapshot.historyBehind || usesLiveAppHistory else { return (snapshot.tabs, snapshot.favorites) }
     let liveTabs = LazySearchSnapshot.excludingPrivate(
       workspaces: env.context.workspaces, currentWorkspaceID: env.context.currentWorkspaceID,
-      tabs: env.context.tabs, recentlyClosedTabs: []
+      tabs: env.context.searchTabs, recentlyClosedTabs: []
     ).tabs
     let liveFavorites = env.context.favoriteIDs.compactMap { env.context.tab($0) }
     return (liveTabs, liveFavorites)
@@ -270,10 +276,24 @@ public final class LazySearchModel {
               suggestionsClient: any SearchSuggestionsFetching = NoSuggestionsClient(), snapshot: LazySearchSnapshot? = nil) {
     self.env = env
     self.suggestionsClient = suggestionsClient
-    // An opening: the pages' search indexes after the card's first frame (`makeSnapshotIndexes`), or at the first read.
+    // An opening: an embedded empty New Page search renders 0 rows while empty, so full snapshot capture waits for the
+    // first keystroke/mode/choice or the post-commit pass (`makeSnapshotIndexes`); other openings capture now and build
+    // page search indexes after the card's first frame (`tabIndexesLater`), or at the first read.
+    let deferSnapshot = snapshot == nil
+      && LazySearchSnapshot.buildsTabIndexesLater
+      && env.isNewPageSearchSession(.lazySearch(request))
+      && (request.text ?? "").isEmpty
+      && request.filter == nil
     let captureStarted = DispatchTime.now().uptimeNanoseconds
-    self.snapshot = snapshot ?? LazySearchSnapshot.capture(env, tabIndexesLater: LazySearchSnapshot.buildsTabIndexesLater,
-                                                           indexedHistoryOnly: LazySearchSnapshot.opensOnIndexedHistory)
+    if let snapshot {
+      self.snapshot = snapshot
+    } else if deferSnapshot {
+      self.snapshot = LazySearchSnapshot.captureEmptyEmbedded(env)
+      self.snapshotDeferred = true
+    } else {
+      self.snapshot = LazySearchSnapshot.capture(env, tabIndexesLater: LazySearchSnapshot.buildsTabIndexesLater,
+                                                 indexedHistoryOnly: LazySearchSnapshot.opensOnIndexedHistory)
+    }
     snapshotMs = Double(DispatchTime.now().uptimeNanoseconds - captureStarted) / 1e6
     self.text = request.text ?? ""
     self.textNotTypedByPerson = !(request.text ?? "").isEmpty
@@ -311,7 +331,10 @@ public final class LazySearchModel {
       // Another list: its first row, as entering a mode does (⌫ out of Commands kept the row the highlight was on, and
       // Enter ran what was there on the empty bar).
       highlightedIndex = 0
-      if newValue != nil { clearSearchSuggestions() }
+      if newValue != nil {
+        if snapshotDeferred { materializeFullSnapshot() }
+        clearSearchSuggestions()
+      }
       if newValue == .history { loadVisits() } else if isPickingHistory { cancelHistoryPicks() }
       recompute()
       requestKeptPages()
@@ -342,6 +365,7 @@ public final class LazySearchModel {
     highlightedIndex = 0
     tabHeldDestination = nil
     showAllOmniboxResults = false
+    if snapshotDeferred, !newValue.isEmpty { materializeFullSnapshot() }
     // "/ " lists only commands; what follows filters them.
     if filterValue == nil, omniboxExtension == nil, siteSearch == nil, newValue.hasPrefix("/ ") {
       clearSearchSuggestions()
@@ -412,7 +436,10 @@ public final class LazySearchModel {
     guard ext?.id != omniboxExtension?.id else { return }
     omniboxExtension = ext
     omniboxResult = OmniboxResult()
-    if ext != nil { clearSearchSuggestions() }
+    if ext != nil {
+      if snapshotDeferred { materializeFullSnapshot() }
+      clearSearchSuggestions()
+    }
     recompute()
   }
 
@@ -437,12 +464,39 @@ public final class LazySearchModel {
   }
 
   /// Works out the snapshot's page indexes now, if no read did yet (`LazySearchSnapshot.makeTabIndexes`): right after the
-  /// card's first frame, so a key typed then doesn't wait for them.
+  /// card's first frame, so a key typed then doesn't wait for them. For an embedded empty New Page search that deferred
+  /// full snapshot capture, captures the full snapshot and its page indexes here after the first commit.
   public func makeSnapshotIndexes() {
+    if snapshotDeferred {
+      materializeFullSnapshot(tabIndexesLater: false)
+      if !hasSomethingInField && omniboxExtension == nil { emptyBarNeedsFullRecompute = true }
+      return
+    }
     guard !snapshot.tabIndexesMade else { return }
     let started = DispatchTime.now().uptimeNanoseconds
     snapshot.makeTabIndexes()
     snapshotIndexesMs = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6
+  }
+
+  /// Captures the full snapshot for an embedded New Page search that opened empty with `captureEmptyEmbedded`.
+  private func materializeFullSnapshot(tabIndexesLater: Bool = LazySearchSnapshot.buildsTabIndexesLater) {
+    guard snapshotDeferred else { return }
+    snapshotDeferred = false
+    let started = DispatchTime.now().uptimeNanoseconds
+    let full = LazySearchSnapshot.capture(env, tabIndexesLater: tabIndexesLater,
+                                          indexedHistoryOnly: LazySearchSnapshot.opensOnIndexedHistory)
+    snapshot = full
+    appPlacesCache = [:]
+    visitedAppsCache = nil
+    actuallyVisitedAppCache = [:]
+    learnedSiteSearchesCache = nil
+    siteIndexCache = nil
+    siteSearchByHost = [:]
+    modeSiteSearchesCache = nil
+    if !tabIndexesLater {
+      snapshotIndexesMs = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6
+    }
+    if full.historyBehind { Task { @MainActor [env] in await LazySearchSnapshot.prewarm(env) } }
   }
 
   /// Main-thread time of the snapshot in `init` (an opening's own turn), and of `makeSnapshotIndexes` when it had them to
@@ -454,6 +508,8 @@ public final class LazySearchModel {
   public func refreshSnapshot() {
     let previousEngine = snapshot.searchEngine
     let wasPrivate = isPrivate
+    snapshotDeferred = false
+    emptyBarNeedsFullRecompute = false
     snapshot = LazySearchSnapshot.capture(env)
     if snapshot.searchEngine != previousEngine || isPrivate != wasPrivate { clearSearchSuggestions() }
     appPlacesCache = [:]
@@ -514,6 +570,53 @@ public final class LazySearchModel {
 
   public var selectedOption: LazySearchOption? { flatOptions[safe: highlightedIndex] }
   public func sectionTitle(ofOptionAt index: Int) -> String { flatSectionTitles[safe: index] ?? "" }
+
+  /// Live option count for keyboard navigation and submission (`NavigableField`), so typing ahead of a UI render or
+  /// pressing Enter while an embedded empty New Page snapshot is deferred never drops the key.
+  public var keyboardOptionCount: Int {
+    if !flatOptions.isEmpty { return flatOptions.count }
+    return (snapshotDeferred || emptyBarNeedsFullRecompute) && !snapshot.walkthroughOnPagesStep ? 1 : 0
+  }
+
+  /// Cancels pending async tasks and releases snapshot and cached result state when a kept `LazySearch` view closes.
+  /// Preserves `text` and `performedAny` so `wasLeftEmpty` still reflects the closed presentation.
+  public func releaseClosedState() {
+    suggestionsTask?.cancel()
+    suggestionsTask = nil
+    omniboxTask?.cancel()
+    omniboxTask = nil
+    keptTask?.cancel()
+    keptTask = nil
+    answerRefresh?.cancel()
+    answerRefresh = nil
+    snapshotDeferred = false
+    emptyBarNeedsFullRecompute = false
+    snapshot = LazySearchSnapshot(domains: [])
+    visits = nil
+    visitInputs = []
+    keptHits = []
+    sections = []
+    flatOptions = []
+    flatSectionTitles = []
+    searchSuggestions = []
+    omniboxResult = OmniboxResult()
+    answerAboveBar = nil
+    appPlacesCache = [:]
+    visitedAppsCache = nil
+    actuallyVisitedAppCache = [:]
+    learnedSiteSearchesCache = nil
+    siteIndexCache = nil
+    siteSearchByHost = [:]
+    modeSiteSearchesCache = nil
+    settingsCache = nil
+    localAnswerCache = nil
+    pickedFoldedURLs = [:]
+    foldedHistoryURLs = [:]
+    leavingHistoryURLs = []
+    slidOutHistoryURLs = []
+    gapClosedHistoryURLs = []
+    historyRowOps = [:]
+  }
 
   /// The modifiers held, less any held down since the bar opened: ⇧ still down from ⌘⇧K (or ⌥ from a shortcut with ⌥)
   /// doesn't turn on Side Page (or Here). Let go and pressed again, it does. A bar that asks for Side Page opens with it
@@ -867,6 +970,11 @@ public final class LazySearchModel {
   /// ⏎ / click: re-runs the builder only when an unmonitored input changed since the last rebuild, then performs the
   /// row at `min(index, count − 1)`.
   public func choose(at index: Int) {
+    if snapshotDeferred || emptyBarNeedsFullRecompute {
+      materializeFullSnapshot()
+      emptyBarNeedsFullRecompute = false
+      recompute()
+    }
     // The row picked, by its id: the rebuild can move rows (one gone, one come). Moved, it's followed. Gone (a variant
     // under ⇧ has its own id), the row at its place, but never Ask Dew taking the place of another row: ⏎ would send
     // the text to Dew Agent.
@@ -1678,6 +1786,24 @@ public final class LazySearchModel {
     computeCount += 1
     // Here, before the view draws the new rows: a new row's hover can come in the same update as they do.
     restingPointer.rest()
+    if snapshotDeferred {
+      if hasSomethingInField || omniboxExtension != nil {
+        materializeFullSnapshot()
+      } else {
+        sections = []
+        flatOptions = []
+        flatSectionTitles = []
+        if answerAboveBar != nil { answerAboveBar = nil }
+        if historyResultCount != 0 { historyResultCount = 0 }
+        lastRecomputedSettings = env.settings.settings
+        lastRecomputedMinute = Int(env.now().timeIntervalSince1970 / 60)
+        lastRecomputedOpenInSide = openInSide
+        lastRecomputedKeepsPageText = keepsPageText
+        onHighlightOrOptionsChanged?()
+        return
+      }
+    }
+    emptyBarNeedsFullRecompute = false
     let current = flatOptions[safe: highlightedIndex]?.id
     let keep = keepingHighlight ? current : nil
     let keptSuggestion = keepingHighlight && flatOptions[safe: highlightedIndex]?.isSearchSuggestion == true
@@ -1803,10 +1929,14 @@ extension LazySearchModel {
     if let mode = keyword, !Self.isListedSite(mode), !Self.isAppMode(mode) { return keywordTarget(mode) }
     if let option = selectedOption, let mode = tabMode(for: option) { return (highlightedIndex, mode) }
     // The empty bar: Commands, not an agent listed above it (an agent's row takes Tab only when highlighted).
-    if text.trimmingCharacters(in: .whitespaces).isEmpty, filterValue == nil, siteSearch == nil, omniboxExtension == nil,
-       let index = flatOptions.firstIndex(where: { if case .enterMode = $0.action { return true }; return false }),
-       case .enterMode(let mode) = flatOptions[index].action {
-      return (index, mode)
+    if text.trimmingCharacters(in: .whitespaces).isEmpty, filterValue == nil, siteSearch == nil, omniboxExtension == nil {
+      if let index = flatOptions.firstIndex(where: { if case .enterMode = $0.action { return true }; return false }),
+         case .enterMode(let mode) = flatOptions[index].action {
+        return (index, mode)
+      }
+      if snapshotDeferred || emptyBarNeedsFullRecompute, !snapshot.walkthroughOnPagesStep {
+        return (0, .filter(.command))
+      }
     }
     // A keyword of the shipped list ("ebay", "nyt"): only when Tab has nothing to complete, so a word that's also a
     // site's keyword never takes completing an address away.
@@ -2006,6 +2136,7 @@ extension LazySearchModel {
 
   /// Switches into a mode, the field emptied for what's searched there.
   public func enterMode(_ mode: LazySearchMode) {
+    if snapshotDeferred { materializeFullSnapshot() }
     highlightedIndex = 0
     modeEntryCount += 1
     switch mode {

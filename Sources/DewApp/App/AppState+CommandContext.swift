@@ -74,6 +74,54 @@ extension AppState: CommandContext {
     return out
   }
 
+  /// Open (non-archived) tabs for Lazy Search: skips archived workspaces, skips private workspaces when a normal
+  /// workspace is current, and skips `TabSummary` fields Lazy Search never reads (`childIDs`, `canPin`, `canKeepLoaded`,
+  /// `canGoBackToPinnedURL`, `pageName`, camera/mic) as well as `runtime.browser` lookups on unloaded tabs.
+  var searchTabs: [TabSummary] {
+    let includePrivate = currentWorkspace?.isPrivate == true
+    var total = 0
+    for ws in library.workspaces where includePrivate || !ws.isPrivate { total += ws.tabs.count }
+    var out: [TabSummary] = []
+    out.reserveCapacity(total)
+    for ws in library.workspaces where includePrivate || !ws.isPrivate {
+      let wsID = ws.id
+      let wsIsPrivate = ws.isPrivate
+      for tab in ws.tabs {
+        let live = tab.liveState
+        let hasBrowser = live.hasBrowser
+        let isPrivate = wsIsPrivate || tab.isPrivatePage || (hasBrowser && runtime.browser(for: tab)?.profile.isIncognito == true)
+        if !includePrivate, isPrivate { continue }
+        var s = TabSummary(
+          id: tab.id,
+          workspaceID: live.pendingDeletion ? nil : wsID,
+          title: tab.title ?? "",
+          overriddenTitle: tab.overriddenTitle,
+          url: tab.url,
+          faviconURL: tab.faviconURL,
+          isInSideView: tab.displayInSideView,
+          parentID: nil,
+          childIDs: [],
+          isPinned: tab.pinned,
+          pinnedURL: tab.pinnedURL,
+          canGoBackToPinnedURL: false,
+          isPlayingAudio: live.isAudible,
+          isAudioMuted: live.isMuted,
+          lastAccessed: tab.lastAccessed,
+          isFreshNewPage: tab.isFreshNewPage,
+          isPendingDeletion: live.pendingDeletion,
+          timeDeleted: live.timeDeleted,
+          isPoppedOut: live.miniWindowID != nil,
+          historyEntryID: nil,
+          isPrivate: isPrivate,
+          privateWorkspaceID: tab.privateWorkspaceID
+        )
+        s.isLoaded = hasBrowser
+        out.append(s)
+      }
+    }
+    return out
+  }
+
   var recentlyClosedTabs: [TabSummary] {
     actions.recentlyClosed.filter { $0.liveState.pendingDeletion && $0.workspace?.tabs.contains($0) != true }.map(summary(of:))
   }
