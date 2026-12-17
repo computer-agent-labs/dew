@@ -128,4 +128,25 @@ final class LazySearchLocalAnswerTests: XCTestCase {
       XCTAssertNil(answer(text), text)
     }
   }
+
+  func testNormalizedNumbersParity() {
+    let us = Locale(identifier: "en_US")
+    let de = Locale(identifier: "de_DE")
+    // Non-numeric queries hit the digit fast path and return verbatim.
+    for text in ["github", "how many ounces in a cup", "time in tokyo", "hello, world", ""] {
+      XCTAssertEqual(LazySearchLocalAnswer.normalizedNumbers(text, locale: us), text, "US non-numeric: \(text)")
+      XCTAssertEqual(LazySearchLocalAnswer.normalizedNumbers(text, locale: de), text, "DE non-numeric: \(text)")
+    }
+    // US grouping and ambiguous marks.
+    XCTAssertEqual(LazySearchLocalAnswer.normalizedNumbers("1,200 + 34", locale: us), "1200 + 34")
+    XCTAssertEqual(LazySearchLocalAnswer.normalizedNumbers("1,234,567.89", locale: us), "1234567.89")
+    XCTAssertEqual(LazySearchLocalAnswer.normalizedNumbers("2+2", locale: us), "2+2")
+    XCTAssertNil(LazySearchLocalAnswer.normalizedNumbers("1,5+2", locale: us))
+    XCTAssertNil(LazySearchLocalAnswer.normalizedNumbers("1,23", locale: us))
+    // German grouping and decimal comma.
+    XCTAssertEqual(LazySearchLocalAnswer.normalizedNumbers("1,5+2", locale: de), "1.5+2")
+    XCTAssertEqual(LazySearchLocalAnswer.normalizedNumbers("1.200,5 + 1", locale: de), "1200.5 + 1")
+    XCTAssertEqual(LazySearchLocalAnswer.normalizedNumbers("1.000.000", locale: de), "1000000")
+    XCTAssertNil(LazySearchLocalAnswer.normalizedNumbers("1.5+2", locale: de))
+  }
 }

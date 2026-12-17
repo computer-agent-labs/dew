@@ -122,20 +122,42 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
     return formatter.string(from: NSNumber(value: value)) ?? String(value)
   }
 
+  private static let dotBetweenDigits = try! NSRegularExpression(pattern: "[0-9]\\.[0-9]")
+  private static let arithmeticAllowed = CharacterSet(charactersIn: "0123456789.+-*/×÷^%() ")
+  private static let arithmeticBinaryOp = try! NSRegularExpression(pattern: #"[0-9.)%]\s*[-+*/×÷^]\s*[-+(]*\s*[0-9.(]"#)
+  private static let spacedDigits = try! NSRegularExpression(pattern: #"[0-9]\s+[0-9]"#)
+  private static let groupingRegexLock = NSLock()
+  private nonisolated(unsafe) static var groupingRegexes: [String: (strip: NSRegularExpression, reject: NSRegularExpression)] = [:]
+
+  private static func groupingRegex(for grouping: String) -> (strip: NSRegularExpression, reject: NSRegularExpression)? {
+    groupingRegexLock.lock()
+    defer { groupingRegexLock.unlock() }
+    if let cached = groupingRegexes[grouping] { return cached }
+    let mark = NSRegularExpression.escapedPattern(for: grouping)
+    guard let strip = try? NSRegularExpression(pattern: "(?<=[0-9])\(mark)(?=[0-9]{3}(?![0-9]))"),
+          let reject = try? NSRegularExpression(pattern: "[0-9]\(mark)[0-9]") else { return nil }
+    let pair = (strip, reject)
+    groupingRegexes[grouping] = pair
+    return pair
+  }
+
   /// `q` with the region's grouping marks taken out of numbers and its decimal mark made a ".", or nil when a mark is
   /// ambiguous ("1,5" in the US, "1.5" in Germany: neither a group of three nor the decimal mark).
   static func normalizedNumbers(_ q: String, locale: Locale) -> String? {
+    guard q.utf8.contains(where: { $0 >= 48 && $0 <= 57 }) else { return q }
     let decimal = locale.decimalSeparator ?? ".", grouping = locale.groupingSeparator ?? ","
     var s = q
-    if !grouping.isEmpty, grouping != decimal, !grouping.allSatisfy(\.isWhitespace) {
-      let mark = NSRegularExpression.escapedPattern(for: grouping)
+    if !grouping.isEmpty, grouping != decimal, !grouping.allSatisfy(\.isWhitespace), s.contains(grouping),
+       let regex = groupingRegex(for: grouping) {
       // A grouping mark between a digit and exactly three digits.
-      s = s.replacingOccurrences(of: "(?<=[0-9])\(mark)(?=[0-9]{3}(?![0-9]))", with: "", options: .regularExpression)
-      if s.range(of: "[0-9]\(mark)[0-9]", options: .regularExpression) != nil { return nil }
+      let range = NSRange(s.startIndex..<s.endIndex, in: s)
+      s = regex.strip.stringByReplacingMatches(in: s, range: range, withTemplate: "")
+      let afterRange = NSRange(s.startIndex..<s.endIndex, in: s)
+      if regex.reject.firstMatch(in: s, range: afterRange) != nil { return nil }
     }
     if decimal != "." {
-      if s.range(of: "[0-9]\\.[0-9]", options: .regularExpression) != nil { return nil }   // "." isn't a decimal mark here
-      s = s.replacingOccurrences(of: decimal, with: ".")
+      if s.contains("."), dotBetweenDigits.firstMatch(in: s, range: NSRange(s.startIndex..<s.endIndex, in: s)) != nil { return nil }
+      if s.contains(decimal) { s = s.replacingOccurrences(of: decimal, with: ".") }
     }
     return s
   }
@@ -154,12 +176,11 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
   /// A sum: two numbers with an operator between them (+ − × ÷ * / ^), brackets, and "%" after a number (a hundredth;
   /// "200 + 10%" is 220, as Calculator has it). `original` is the text before its numbers were normalized.
   static func arithmetic(_ q: String, original: String, locale: Locale) -> LazySearchLocalAnswer? {
-    let allowed = CharacterSet(charactersIn: "0123456789.+-*/×÷^%() ")
-    guard q.unicodeScalars.allSatisfy(allowed.contains),
+    guard q.unicodeScalars.allSatisfy(Self.arithmeticAllowed.contains),
           // Two numbers with a binary operator between them: not "15%", "2026", "-3".
-          q.range(of: #"[0-9.)%]\s*[-+*/×÷^]\s*[-+(]*\s*[0-9.(]"#, options: .regularExpression) != nil,
+          Self.arithmeticBinaryOp.firstMatch(in: q, range: NSRange(q.startIndex..<q.endIndex, in: q)) != nil,
           // Not a phone number: "+44 20 7946 0958", "415 555 1234", "555-1234", "1-800-555-1234".
-          !q.hasPrefix("+"), original.range(of: #"[0-9]\s+[0-9]"#, options: .regularExpression) == nil,
+          !q.hasPrefix("+"), Self.spacedDigits.firstMatch(in: original, range: NSRange(original.startIndex..<original.endIndex, in: original)) == nil,
           !q.allSatisfy({ $0.isNumber || $0 == "-" }),
           // A date or a fraction someone searches: "1/2", "11/10/2026".
           !q.allSatisfy({ $0.isNumber || $0 == "/" }),

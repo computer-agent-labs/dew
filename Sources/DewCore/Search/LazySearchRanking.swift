@@ -52,6 +52,8 @@ public enum LazySearchRanking {
     public let hostTokens: SearchTokens
     /// Lowercased title and site as UTF-8, for the inside-a-word match (`memmem`, not a Swift substring search per word).
     public let textUTF8: [UInt8]
+    /// Sound ASCII character presence bitmask over `textUTF8` (`a-z` bits 0..25, `0-9` bits 26..35) to reject non-matches before `memmem`.
+    public let charMask: UInt64
     /// Precomputed search-results-page check (`LazySearchScoring.isSearchResultsPage`) so keystroke scoring does zero URL parsing.
     public let isSearchResultsPage: Bool
     /// Opaque payload for mapping results back (tab / history entry ids).
@@ -65,6 +67,7 @@ public enum LazySearchRanking {
       self.titleTokens = tokens.title
       self.hostTokens = tokens.host
       self.textUTF8 = tokens.text
+      self.charMask = tokens.charMask
       self.isSearchResultsPage = tokens.isSearchResultsPage
       self.key = key
     }
@@ -75,15 +78,34 @@ public enum LazySearchRanking {
     public let title: SearchTokens
     public let host: SearchTokens
     public let text: [UInt8]
+    public let charMask: UInt64
     public let isSearchResultsPage: Bool
     public init(title: String, url: URL?) {
       let lowerTitle = title.lowercased()
       let host = url?.host?.strip(prefix: "www.").lowercased() ?? ""
       self.title = SearchTokens(lowerTitle)
       self.host = SearchTokens(host)
-      self.text = Array("\(lowerTitle) \(host)".utf8)
+      let text = Array("\(lowerTitle) \(host)".utf8)
+      self.text = text
+      self.charMask = LazySearchRanking.asciiCharMask(text)
       self.isSearchResultsPage = url.map(LazySearchScoring.isSearchResultsPage) ?? false
     }
+  }
+
+  /// Sound ASCII character presence bitmask (`a-z` -> bits 0..25, `0-9` -> bits 26..35) over prepared lowercased UTF-8.
+  /// Non-ASCII and separator bytes contribute 0 bits, so `(haystackMask & needleMask) == needleMask` is a strictly sound
+  /// superset check with zero false negatives for Unicode, diacritics, or mixed scripts.
+  @inline(__always)
+  public static func asciiCharMask(_ utf8: [UInt8]) -> UInt64 {
+    var mask: UInt64 = 0
+    for byte in utf8 {
+      if byte >= 97 && byte <= 122 {
+        mask |= 1 &<< UInt64(byte - 97)
+      } else if byte >= 48 && byte <= 57 {
+        mask |= 1 &<< UInt64(byte - 48 + 26)
+      }
+    }
+    return mask
   }
 
   public struct HistoryVisitInput: Sendable, Hashable {

@@ -34,6 +34,14 @@ final class LazySearchRaisedRow: NSView {
   }
   private var shown: Shown
   private var observation: StateObservation?
+  private struct LayoutKey: Equatable {
+    var bounds: CGRect
+    var appearance: NSAppearance.Name
+    var scale: CGFloat
+    var shown: Shown
+    var backgroundOverride: NSColor?
+  }
+  private var lastLayoutKey: LayoutKey?
   /// On a New Page's own search: the glass's tint (`LazySearch.embeddedRowBackground`). The key is then that glass one
   /// level up, never a plate: the tint again over the card's glass at `NewPageSearchContrast.raisedStep` (dark lifted
   /// 10 levels), so the picture still shows through it, with the emboss and the key's bottom as everywhere (design rule
@@ -107,6 +115,9 @@ final class LazySearchRaisedRow: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let scale = window?.backingScaleFactor ?? 2
+    let key = LayoutKey(bounds: bounds, appearance: appearance.name, scale: scale, shown: shown, backgroundOverride: backgroundOverride)
+    guard key != lastLayoutKey else { return }
+    lastLayoutKey = key
     let radius = min(Self.cornerRadius, bounds.height / 2)
     glass.isHidden = backgroundOverride != nil
     var face = Self.face(background: shown.background, incognito: shown.incognito, dark: dark)

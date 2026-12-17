@@ -45,11 +45,6 @@ final class LazySearchAnswerAboveBar: NSView {
     var accent: NSColor = .accentMain
     var isMagic = false
     var isPrivate = false
-    var revision = 0
-
-    static func == (a: Shown, b: Shown) -> Bool {
-      a.option == b.option && a.creditOpen == b.creditOpen && a.accent == b.accent && a.isMagic == b.isMagic && a.isPrivate == b.isPrivate
-    }
   }
   private var shown = Shown()
   /// The row's height as last prepared (`prepare(width:)`).
@@ -97,8 +92,7 @@ final class LazySearchAnswerAboveBar: NSView {
     shown = read()
     observation = StateObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
-      var next = self.read()
-      next.revision = self.shown.revision &+ 1
+      let next = self.read()
       // The answer gone: what was shown is forgotten, so nothing waits to be said, the same answer coming back is said
       // again, and the next one shows unhighlighted.
       if next.option == nil { self.forgetShown() }
@@ -179,7 +173,7 @@ final class LazySearchAnswerAboveBar: NSView {
     // The row 2 pt down and 4 pt short of the end (in the clip's coordinates, 1 pt in).
     row.frame = CGRect(x: -1, y: -1 + 2, width: max(0, size.width - 4), height: rowHeight)
     var context = LazySearch.RowContext()
-    context.revision = shown.revision
+    context.logoChoice = DewImage.logoChoice
     context.isPrivate = shown.isPrivate
     context.accent = shown.accent
     context.isMagic = shown.isMagic

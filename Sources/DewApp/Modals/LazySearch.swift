@@ -60,6 +60,11 @@ final class LazySearch: NSView {
   private let scroll = NSScrollView()
   private let list = ListView()
   private var rows: [String: Row] = [:]
+  /// Detached/hidden pool of reusable `Row` views kept inside `list` so keystrokes don't allocate/destroy AppKit views.
+  private var rowPool: [Row] = []
+  private static let maxRowPool = 24
+  /// Single persistent raised-glass highlight shared by standard, passage, and in-list answer rows.
+  private var raisedRow: LazySearchRaisedRow?
   private var historyRows: [String: HistoryRow] = [:]
   private var passageRows: [String: PassageRow] = [:]
   private var answerRows: [String: AnswerRow] = [:]
@@ -117,6 +122,7 @@ final class LazySearch: NSView {
   var embeddedRowBackground: NSColor? {
     didSet {
       guard embeddedRowBackground != oldValue else { return }
+      raisedRow?.backgroundOverride = embeddedRowBackground
       for raised in Self.raisedRows(in: self) { raised.backgroundOverride = embeddedRowBackground }
     }
   }
@@ -138,6 +144,26 @@ final class LazySearch: NSView {
 
   /// Draws the rows again when a drawn icon's outline is made (`CommandIcons.changed`).
   private var iconsWatch: CommandIconsWatch?
+  /// Bumped only when `CommandIconsWatch` notifies that a drawn symbol outline finished rendering.
+  private var drawnIconsRevision = 0
+  private struct HeaderIconKey: Equatable {
+    var spec: IconSpec?
+    var imageID: ObjectIdentifier?
+    var foundNothing: Bool
+    var isPrivate: Bool
+    var drawnIconsRevision: Int
+    var logoChoice: String
+    var appearance: NSAppearance.Name
+    var scale: CGFloat
+    var textScale: CGFloat
+  }
+  private var headerIconMemo = DrawMemo<HeaderIconKey, (drawn: Shown.Drawn, spec: IconSpec)?>()
+  private struct ChromeGeometryKey: Equatable {
+    var bounds: CGRect
+    var inPanel: Bool
+    var appearance: NSAppearance.Name
+  }
+  private var lastChromeGeometry: ChromeGeometryKey?
 
   init(system: CommandSystem, app: AppState, model: LazySearchModel, sessionID: UUID?, isWarmUp: Bool = false) {
     self.system = system
@@ -157,7 +183,10 @@ final class LazySearch: NSView {
     field = NavigableField(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
     super.init(frame: .zero)
     // A drawn icon's outline made after the rows drew (off the main thread): drawn again then (`CommandIcons.changed`).
-    iconsWatch = CommandIconsWatch { [weak self] in self?.update() }
+    iconsWatch = CommandIconsWatch { [weak self] in
+      self?.drawnIconsRevision &+= 1
+      self?.update()
+    }
     wantsLayer = true
     clip.wantsLayer = true
     clip.layer?.masksToBounds = true
@@ -206,6 +235,7 @@ final class LazySearch: NSView {
     scroll.hasVerticalScroller = false
     scroll.hasHorizontalScroller = false
     scroll.verticalScrollElasticity = .allowed
+    list.wantsLayer = true
     scroll.documentView = list
     // Its rows have views only in view (`realizeRows`): a scroll makes the ones coming into view, and reads the row
     // under the pointer again (`hover`).
@@ -290,11 +320,12 @@ final class LazySearch: NSView {
 
   /// The list's rows and group names, an opening's own, taken out.
   private func clearList() {
-    for row in rows.values { row.removeFromSuperview() }
+    for row in rows.values { recycleRow(row) }
     for row in historyRows.values { row.removeFromSuperview() }
     for row in passageRows.values { row.removeFromSuperview() }
     for row in answerRows.values { row.removeFromSuperview() }
     for header in headers.values { header.removeFromSuperview() }
+    raisedRow?.isHidden = true
     rows = [:]
     historyRows = [:]
     passageRows = [:]
@@ -305,6 +336,30 @@ final class LazySearch: NSView {
     listIsLazy = false
     // Its rows are gone: none is hovered (no row is left to draw).
     hover.forget()
+  }
+
+  private func dequeueRow() -> Row {
+    if let reused = rowPool.popLast() {
+      reused.isHidden = false
+      return reused
+    }
+    let row = Row(owner: self)
+    list.addSubview(row)
+    return row
+  }
+
+  private func recycleRow(_ row: Row) {
+    row.prepareForReuse()
+    if rowPool.count < Self.maxRowPool {
+      rowPool.append(row)
+    } else {
+      row.removeFromSuperview()
+    }
+  }
+
+  private static func raisedKeyFrame(for rowFrame: CGRect) -> CGRect {
+    CGRect(x: rowFrame.minX + LazySearchRow.keyInset, y: rowFrame.minY,
+           width: max(0, rowFrame.width - 2 * LazySearchRow.keyInset), height: rowFrame.height)
   }
 
   /// The kept card opened again, for a new presentation with its new model (`ModalLayer`): it opens as a new card
@@ -523,6 +578,7 @@ final class LazySearch: NSView {
       replaceSearchText: ghost.completion.isEmpty ? nil : { model.acceptGhostCompletion() },
       onEmptyDelete: { model.stepBack() },
       onSuggestionChange: { model.setAutocompleteSuggestion($0) },
+      setTextAndSuggestion: { model.setSearchText($0, autocompleteSuggestion: $1) },
       cancel: { model.env.modals.clickOut(keyboardShortcut: true) },
       onCommandDelete: { model.removeHighlightedHistory() },
       // ⌘C with nothing selected copies the answer over the bar (only the answer shown: none while the tour's line has
@@ -667,9 +723,12 @@ final class LazySearch: NSView {
 
   /// The model's state a row draws from, as plain values (its actions still go to the model, through the bar).
   struct RowContext {
-    /// Bumped by every `takeShown()`: a row's glyphs drawn from the image cache are kept for the same revision
-    /// (`DrawMemo`), so the rows' relayout for a new width (from `layout()`) reads nothing from the cache.
-    var revision = 0
+    /// Bumped only when `CommandIconsWatch` reports a newly rendered drawn-symbol outline.
+    var drawnIconsRevision = 0
+    /// Current Dew mark choice (`DewImage.logoChoice`), included in icon memo keys so logo changes redraw immediately.
+    var logoChoice = ""
+    /// True when the bar is embedded in a New Page (affects secondary ink on subtitle icons).
+    var isEmbedded = false
     var isPrivate = false
     var useSecondaryAction = false
     var picking = false
@@ -692,6 +751,36 @@ final class LazySearch: NSView {
       guard case .historyVisit(let url) = option.action else { return false }
       return slidOut.contains(url)
     }
+
+    @MainActor
+    func iconKey(_ glyph: IconSpec, tint: IconTint? = nil, imageURL: URL?, cache: CommandImageCache, wantsAccent: Bool,
+                 isEmbedded: Bool = false, appearance: NSAppearance, scale: CGFloat) -> IconMemoKey {
+      let imageID = imageURL.flatMap { cache.image(for: $0, wantsAccent: wantsAccent, offline: isPrivate) }.map(ObjectIdentifier.init)
+      let foundNothing = imageURL.map { cache.foundNothing(for: $0) } ?? false
+      return IconMemoKey(glyph: glyph, tint: tint, imageID: imageID, foundNothing: foundNothing, isMagic: wantsAccent,
+                         isPrivate: isPrivate, isEmbedded: isEmbedded, drawnIconsRevision: drawnIconsRevision,
+                         logoChoice: logoChoice, appearance: appearance.name, scale: scale, textScale: DewType.scale)
+    }
+  }
+
+  struct IconMemoKey: Equatable {
+    var glyph: IconSpec
+    var tint: IconTint?
+    var imageID: ObjectIdentifier?
+    var foundNothing: Bool
+    var isMagic: Bool
+    var isPrivate: Bool
+    var isEmbedded: Bool
+    var drawnIconsRevision: Int
+    var logoChoice: String
+    var appearance: NSAppearance.Name
+    var scale: CGFloat
+    var textScale: CGFloat
+  }
+
+  struct PlateMemoKey: Equatable {
+    var accent: NSColor
+    var appearance: NSAppearance.Name
   }
 
   private var shown = Shown()
@@ -713,14 +802,12 @@ final class LazySearch: NSView {
     return children
   }
 
-  /// One thing a row drew from the image cache, kept while its key (the context's revision and what it drew) holds.
-  struct DrawMemo<Value> {
-    private var key: [AnyHashable]?
+  /// One thing a row (or the header) drew from the image cache, kept while its typed key holds.
+  struct DrawMemo<Key: Equatable, Value> {
+    private var key: Key?
     private var value: [Value] = []
 
-    mutating func get(_ key: [AnyHashable], _ make: () -> Value) -> Value {
-      // Drawn again at another Text size (a glyph's size follows it, `DewType.icon`).
-      let key = key + [DewType.scale]
+    mutating func get(_ key: Key, _ make: () -> Value) -> Value {
       if key == self.key, let kept = value.first { return kept }
       let made = make()
       self.key = key
@@ -736,16 +823,29 @@ final class LazySearch: NSView {
     s.hereTint = palette?.accentHereModifier ?? Swatch.raspberry
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
+    let logoChoice = DewImage.logoChoice
     // A mode's chip carries its icon: the field keeps the plain magnifier then.
     let headerSpec = showsModeChip ? nil : model.headerIcon
-    let headerDrawn = headerSpec.flatMap { icon in
-      IconGlyph.draw(icon, Self.headerPageIconStyle(),
-                         cache: system.imageCache, offline: model.isPrivate, appearance: appearance, scale: scale)
-    }
-    if let drawn = headerDrawn ?? IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .textPrimary, fontSize: 20, weight: .medium, size: 20, height: 20),
-                                                     cache: nil, offline: false, appearance: appearance, scale: scale) {
-      s.headerIcon = Shown.Drawn(glyph: drawn, safari: headerSpec == .symbol("safari"))
-      s.headerIconSpec = headerDrawn != nil ? headerSpec : .symbol("magnifyingglass")
+    let headerURL = headerSpec?.imageURL
+    let headerImageID = headerURL.flatMap { system.imageCache.image(for: $0, offline: model.isPrivate) }.map(ObjectIdentifier.init)
+    let headerNothing = headerURL.map { system.imageCache.foundNothing(for: $0) } ?? false
+    let headerKey = HeaderIconKey(spec: headerSpec, imageID: headerImageID, foundNothing: headerNothing, isPrivate: model.isPrivate,
+                                  drawnIconsRevision: drawnIconsRevision, logoChoice: logoChoice, appearance: appearance.name,
+                                  scale: scale, textScale: DewType.scale)
+    if let resolved = headerIconMemo.get(headerKey, {
+      let headerDrawn = headerSpec.flatMap { icon in
+        IconGlyph.draw(icon, Self.headerPageIconStyle(),
+                       cache: system.imageCache, offline: model.isPrivate, appearance: appearance, scale: scale)
+      }
+      if let drawn = headerDrawn ?? IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .textPrimary, fontSize: 20, weight: .medium, size: 20, height: 20),
+                                                   cache: nil, offline: false, appearance: appearance, scale: scale) {
+        return (Shown.Drawn(glyph: drawn, safari: headerSpec == .symbol("safari")),
+                headerDrawn != nil ? (headerSpec ?? .symbol("magnifyingglass")) : .symbol("magnifyingglass"))
+      }
+      return nil
+    }) {
+      s.headerIcon = resolved.drawn
+      s.headerIconSpec = resolved.spec
     }
     s.picking = model.isPickingHistory
     s.pickCount = model.historyPicks.count
@@ -774,7 +874,9 @@ final class LazySearch: NSView {
     s.openCredit = model.openCredit
     s.typing = !model.searchText.isEmpty || model.filter != nil || model.siteSearch != nil || model.omniboxExtension != nil
     var row = RowContext()
-    row.revision = shown.row.revision &+ 1
+    row.drawnIconsRevision = drawnIconsRevision
+    row.logoChoice = logoChoice
+    row.isEmbedded = embedded != nil
     row.isPrivate = model.isPrivate
     row.useSecondaryAction = model.useSecondaryAction
     row.picking = s.picking
@@ -1412,7 +1514,18 @@ final class LazySearch: NSView {
     func inView(_ frame: CGRect) -> Bool { frame.maxY >= range.lowerBound && frame.minY <= range.upperBound }
     let actionText = shown.actionText
     let context = shown.row
+    // Recycle standard rows leaving view first so newly visible places reuse them immediately without allocating.
+    var wantedStandardIDs = Set<String>()
+    for place in places where place.kind == .standard && place.option != nil && inView(place.frame) {
+      wantedStandardIDs.insert(place.id)
+    }
+    for (id, row) in rows where !wantedStandardIDs.contains(id) {
+      rows[id] = nil
+      recycleRow(row)
+    }
     var seenRows = Set<String>(), seenHeaders = Set<String>()
+    var highlightedFrame: CGRect?
+    var highlightedIsHistory = false
     for place in places {
       switch place.kind {
       case .header:
@@ -1439,14 +1552,17 @@ final class LazySearch: NSView {
       case .answer:
         guard let option = place.option, let row = answerRows[place.id] else { continue }
         seenRows.insert(place.id)
-        guard showing else { continue }
         let isHighlighted = place.index == highlighted
+        if isHighlighted { highlightedFrame = Self.raisedKeyFrame(for: place.frame) }
+        guard showing else { continue }
         row.frame = place.frame
         row.show(option, index: place.index, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "", context: context,
                  cache: system.imageCache, appearance: appearance, scale: scale)
       case .passage:
         guard let option = place.option, inView(place.frame) else { continue }
         seenRows.insert(place.id)
+        let isHighlighted = place.index == highlighted
+        if isHighlighted { highlightedFrame = Self.raisedKeyFrame(for: place.frame) }
         let existing = passageRows[place.id]
         guard showing || existing == nil else { continue }
         let row = existing ?? {
@@ -1455,7 +1571,6 @@ final class LazySearch: NSView {
           passageRows[place.id] = row
           return row
         }()
-        let isHighlighted = place.index == highlighted
         row.frame = place.frame
         row.show(option, index: place.index, highlighted: isHighlighted, highlightColor: isHighlighted ? shown.highlightTint : .clear,
                  actionText: isHighlighted ? actionText : "", context: context, cache: system.imageCache, appearance: appearance,
@@ -1465,6 +1580,8 @@ final class LazySearch: NSView {
         let existing = historyRows[place.id]
         guard inView(place.frame) || (motion != nil && existing.map { inView($0.frame) } == true) else { continue }
         seenRows.insert(place.id)
+        let isHighlighted = place.index == highlighted
+        if isHighlighted { highlightedIsHistory = true }
         guard showing || existing == nil else { continue }
         let row = existing ?? {
           let row = HistoryRow(owner: self)
@@ -1472,30 +1589,35 @@ final class LazySearch: NSView {
           historyRows[place.id] = row
           return row
         }()
-        let isHighlighted = place.index == highlighted
         LayerMotion.set(row, frame: place.frame, animation: existing == nil ? nil : motion)
         row.show(option, index: place.index, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "", context: context,
                  cache: system.imageCache, appearance: appearance, scale: scale, slideMotion: existing == nil ? nil : motion)
       case .standard:
         guard let option = place.option, inView(place.frame) else { continue }
         seenRows.insert(place.id)
+        let isHighlighted = place.index == highlighted
+        if isHighlighted { highlightedFrame = Self.raisedKeyFrame(for: place.frame) }
         let existing = rows[place.id]
         guard showing || existing == nil else { continue }
         let row = existing ?? {
-          let row = Row(owner: self)
+          let row = dequeueRow()
           // Made again under the pointer: it keeps the hover (`hover`), drawn as it's shown here.
           row.setRowHovered(hover.current == place.id)
-          list.addSubview(row)
           rows[place.id] = row
           return row
         }()
-        let isHighlighted = place.index == highlighted
         row.frame = place.frame
         row.show(option, index: place.index, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "",
                  label: place.label, context: context, cache: system.imageCache, appearance: appearance, scale: scale)
       }
     }
-    for (id, row) in rows where !seenRows.contains(id) { row.removeFromSuperview(); rows[id] = nil }
+    if let frame = highlightedFrame, !highlightedIsHistory {
+      let wasNil = raisedRow == nil
+      LazySearchRaisedRow.place(&raisedRow, in: list, app: app, frame: frame, on: true)
+      if wasNil { raisedRow?.backgroundOverride = embeddedRowBackground }
+    } else {
+      raisedRow?.isHidden = true
+    }
     for (id, row) in historyRows where !seenRows.contains(id) { row.removeFromSuperview(); historyRows[id] = nil }
     for (id, row) in passageRows where !seenRows.contains(id) { row.removeFromSuperview(); passageRows[id] = nil }
     for (id, header) in headers where !seenHeaders.contains(id) { header.removeFromSuperview(); headers[id] = nil }
@@ -1534,22 +1656,26 @@ final class LazySearch: NSView {
     // `panelOverlay`: clipped 1 pt in (r13), the 1 pt outline on its edge 0.5 pt in.
     // A New Page's own search: no panel, the clip is the bar's own box (the host lays the glass under it).
     let inPanel = embedded == nil
-    LayerMotion.set(clip, frame: inPanel ? bounds.insetBy(dx: 1, dy: 1) : bounds, animation: cardMotion)
-    clip.layer?.cornerRadius = inPanel ? 13 : 0
-    LayerMotion.set(glass, frame: CGRect(x: -1, y: -1, width: size.width, height: size.height), animation: cardMotion)
-    LayerMotion.set(outline, frame: bounds, animation: cardMotion)
-    LayerMotion.set(outline, path: Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5), animation: cardMotion)
-    outline.strokeColor = NSColor.line.cgColor(in: appearance)
-    let shadowPath = Shapes.continuous(bounds.insetBy(dx: 1, dy: 1), radius: 13)
-    if let layer, layer.shadowPath != shadowPath {
-      let from = layer.presentation()?.shadowPath ?? layer.shadowPath
-      layer.shadowPath = shadowPath
-      if let from, let cardMotion = cardMotion.flatMap({ AnimationPolicy.app.enabled ? $0 : nil }),
-         let move = cardMotion.caAnimation(keyPath: "shadowPath", in: layer) as? CABasicAnimation {
-        move.fromValue = from
-        move.toValue = shadowPath
-        LayerMotion.startsShown(move)
-        layer.add(move, forKey: "dew.shadowPath")
+    let chromeKey = ChromeGeometryKey(bounds: bounds, inPanel: inPanel, appearance: appearance.name)
+    if cardMotion != nil || chromeKey != lastChromeGeometry {
+      lastChromeGeometry = chromeKey
+      LayerMotion.set(clip, frame: inPanel ? bounds.insetBy(dx: 1, dy: 1) : bounds, animation: cardMotion)
+      clip.layer?.cornerRadius = inPanel ? 13 : 0
+      LayerMotion.set(glass, frame: CGRect(x: -1, y: -1, width: size.width, height: size.height), animation: cardMotion)
+      LayerMotion.set(outline, frame: bounds, animation: cardMotion)
+      LayerMotion.set(outline, path: Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5), animation: cardMotion)
+      outline.strokeColor = NSColor.line.cgColor(in: appearance)
+      let shadowPath = Shapes.continuous(bounds.insetBy(dx: 1, dy: 1), radius: 13)
+      if let layer, layer.shadowPath != shadowPath {
+        let from = layer.presentation()?.shadowPath ?? layer.shadowPath
+        layer.shadowPath = shadowPath
+        if let from, let cardMotion = cardMotion.flatMap({ AnimationPolicy.app.enabled ? $0 : nil }),
+           let move = cardMotion.caAnimation(keyPath: "shadowPath", in: layer) as? CABasicAnimation {
+          move.fromValue = from
+          move.toValue = shadowPath
+          LayerMotion.startsShown(move)
+          layer.add(move, forKey: "dew.shadowPath")
+        }
       }
     }
     // Incognito's banner on the card's top, then the header, in the clip's coordinates (1 pt in).
@@ -1704,6 +1830,18 @@ final class LazySearch: NSView {
 
   final class ListView: NSView {
     override var isFlipped: Bool { true }
+
+    /// Pooled `Row` views remain hidden in `subviews` and are reused in arbitrary order across keystrokes, so present
+    /// only visible children in top-to-bottom order for VoiceOver and AX tree parity.
+    override func accessibilityChildren() -> [Any]? {
+      let ordered = subviews
+        .filter { !$0.isHidden }
+        .sorted { a, b in
+          if a.frame.minY != b.frame.minY { return a.frame.minY < b.frame.minY }
+          return a.frame.minX < b.frame.minX
+        }
+      return NSAccessibility.unignoredChildren(from: ordered)
+    }
   }
 
   /// A command bar row (`LazySearchRow`): 45 pt, the glyph in its 20 × 17 box (a near-black favicon on a light plate in
@@ -1719,12 +1857,11 @@ final class LazySearch: NSView {
     private weak var owner: LazySearch?
     private var option: LazySearchOption?
     private var index = 0
-    /// The highlight (`LazySearchHighlight`), made the first time the row is highlighted.
-    private var raised: LazySearchRaisedRow?
     private let plate = StillLayer()
     private let icon = StillLayer()
     private let rim = StillShapeLayer()
     private let title = Label(labelWithString: "")
+    private var titleWasAttributed = false
     private let subtitle = Label(labelWithString: "")
     private let kind = Label(labelWithString: "")
     private let right = Label(labelWithString: "")
@@ -1735,10 +1872,10 @@ final class LazySearch: NSView {
     private var duplicateHint: RowDuplicateHint?
     private var removeButton: PageRemoveButton?
     private let shelfChip = RowShelfChip()
-    /// The glyph, the dark favicon plate and the subtitle's icon, drawn once per revision.
-    private var iconMemo = DrawMemo<IconGlyph.Drawn?>()
-    private var plateMemo = DrawMemo<Bool>()
-    private var subtitleIconMemo = DrawMemo<IconGlyph.Drawn?>()
+    /// The glyph, the dark favicon plate and the subtitle's icon, kept across keystrokes until their cache/appearance key changes.
+    private var iconMemo = DrawMemo<IconMemoKey, IconGlyph.Drawn?>()
+    private var plateMemo = DrawMemo<PlateMemoKey, Bool>()
+    private var subtitleIconMemo = DrawMemo<IconMemoKey, IconGlyph.Drawn?>()
     /// The chips VoiceOver reads (they're layers): the shelf chip, one element "On <path>" (`ShelfPathChip`'s `.accessibilityElement(children: .ignore)`), with their frames as
     /// last shown. The elements are made when VoiceOver asks (`accessibilityChildren`), never while typing.
     private var chipItems: [ChipItem] = [] { didSet { if chipItems != oldValue { chipElements = nil } } }
@@ -1788,6 +1925,25 @@ final class LazySearch: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// Resets transient per-option state when parked in `LazySearch.rowPool` (keeping `iconMemo`/`plateMemo` warm).
+    override func prepareForReuse() {
+      super.prepareForReuse()
+      isHidden = true
+      option = nil
+      index = 0
+      rowHovered = false
+      removeButton?.isHidden = true
+      removeButton?.action = nil
+      duplicateHint?.isHidden = true
+      duplicateHint?.action = nil
+      chipItems = []
+      chipElements = nil
+      axIcon = nil
+      axChevron = nil
+      iconElement = nil
+      chevronElement = nil
+    }
+
     /// A search suggestion's title: when it starts with what was typed, the typed prefix stays regular secondary ink
     /// and the completed suffix is semibold primary ink; a spelling fix or non-prefix suggestion is semibold primary
     /// throughout.
@@ -1817,9 +1973,6 @@ final class LazySearch: NSView {
       self.index = index
       let width = bounds.width, height = bounds.height
       let secondarySelected = highlighted && option.secondaryAction != nil && context.useSecondaryAction
-      // The highlight: the raised glass key (`LazySearchHighlight`, no modifier tint).
-      LazySearchRaisedRow.place(&raised, in: self, app: owner?.app, frame: LazySearchRow.keyFrame(width: width, height: height),
-                                    on: highlighted)
       // The glyph: the secondary action's while it's chosen.
       let glyph = secondarySelected ? option.secondaryAction.flatMap { context.secondary[$0]?.icon } ?? option.icon : option.icon
       let tint: NSColor? = switch option.iconTint {
@@ -1830,7 +1983,10 @@ final class LazySearch: NSView {
       // The glyph's 20 pt box (17 tall for an icon-like one), grown with Text size as icons are (`DewType.icon`).
       let box = LazySearchRow.iconBox, boxHeight = LazySearchRow.iconBoxHeight(iconLike: glyph.isIconLike)
       let iconBox = CGRect(x: x, y: (height - boxHeight) / 2, width: box, height: boxHeight)
-      if let drawn = iconMemo.get([context.revision, glyph, option.iconTint, appearance.name, scale], {
+      let imageURL = glyph.imageURL
+      let iconKey = context.iconKey(glyph, tint: option.iconTint, imageURL: imageURL, cache: cache, wantsAccent: context.isMagic,
+                                    appearance: appearance, scale: scale)
+      if let drawn = iconMemo.get(iconKey, {
         IconGlyph.draw(glyph, LazySearchRow.iconStyle(iconLike: glyph.isIconLike, color: tint, wantsAccent: context.isMagic),
                            cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
       }) {
@@ -1849,9 +2005,14 @@ final class LazySearch: NSView {
       // agent's logo tile with a hairline round it (`AgentLogoRim`), both centered on the icon.
       let tile = CGRect(x: iconBox.midX - box / 2, y: iconBox.midY - box / 2, width: box, height: box)
       plate.frame = tile
-      plate.isHidden = !plateMemo.get([context.revision, glyph, appearance.name], {
-        LazySearchRow.wantsPlate(glyph, cache: cache, appearance: appearance)
-      })
+      // color: a favicon's own color
+      if ColorMath.isDark(appearance), let accent = imageURL.flatMap({ cache.accentColor(for: $0, offline: true) }) {
+        plate.isHidden = !plateMemo.get(PlateMemoKey(accent: accent, appearance: appearance.name), {
+          LazySearchRow.isDarkAccent(accent, in: appearance)
+        })
+      } else {
+        plate.isHidden = true
+      }
       if case .asset(let name) = glyph, name.hasPrefix("agent-") {
         rim.isHidden = false
         rim.frame = tile
@@ -1977,9 +2138,15 @@ final class LazySearch: NSView {
       // The title and the subtitle in what's left (labels carry 2 pt of their own each side).
       if option.isSearchSuggestion, !option.disabled {
         title.attributedStringValue = Self.suggestionTitle(option.title, typed: context.searchText, secondaryInk: barSecondaryInk)
+        titleWasAttributed = true
       } else {
-        DewType.track(title, 13)
-        title.stringValue = option.title
+        if titleWasAttributed {
+          title.font = DewType.font(13)
+          titleWasAttributed = false
+          title.stringValue = option.title
+        } else if title.stringValue != option.title {
+          title.stringValue = option.title
+        }
         title.textColor = option.disabled ? NSColor.textDisabled : .textPrimary
       }
       let ts = title.intrinsicContentSize
@@ -2001,7 +2168,8 @@ final class LazySearch: NSView {
         var iconRoom: CGFloat = 0
         subtitleIcon.isHidden = true
         if let spec = option.subtitleIcon,
-           let drawn = subtitleIconMemo.get([context.revision, spec, appearance.name, scale], {
+           let drawn = subtitleIconMemo.get(context.iconKey(spec, imageURL: spec.imageURL, cache: cache, wantsAccent: false,
+                                                            isEmbedded: context.isEmbedded, appearance: appearance, scale: scale), {
              IconGlyph.draw(spec, .init(color: barSecondaryInk, fontSize: DewType.icon(12), size: DewType.icon(16), height: DewType.icon(16)),
                                 cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
            }) {
@@ -2040,6 +2208,7 @@ final class LazySearch: NSView {
     /// The glyph first, then the labels and buttons (views) with the shelf chip after the text, Enter's
     /// chevron after its verb: the row's order.
     override func accessibilityChildren() -> [Any]? {
+      guard !isHidden else { return [] }
       var children = super.accessibilityChildren() ?? []
       if !chipItems.isEmpty {
         let elements = chipElements ?? chipItems.map { item in
@@ -2095,9 +2264,15 @@ final class LazySearch: NSView {
     // card's `moved`); after that, moving on a row leaves the highlight where it is. The card reads the row under the
     // pointer (`pointerCrossed`): an enter or exit can come late or out of order as the list scrolls.
     // Pointer action: none — highlights the row
-    override func mouseEntered(with event: NSEvent) { owner?.pointerCrossed(at: event.locationInWindow, entered: true) }
+    override func mouseEntered(with event: NSEvent) {
+      guard !isHidden else { return }
+      owner?.pointerCrossed(at: event.locationInWindow, entered: true)
+    }
     // Pointer action: none — highlights the row
-    override func mouseExited(with event: NSEvent) { owner?.pointerCrossed(at: event.locationInWindow, entered: false) }
+    override func mouseExited(with event: NSEvent) {
+      guard !isHidden else { return }
+      owner?.pointerCrossed(at: event.locationInWindow, entered: false)
+    }
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       if window == nil { rowHovered = false }
@@ -2261,12 +2436,9 @@ final class LazySearch: NSView {
     private weak var owner: LazySearch?
     private var option: LazySearchOption?
     private var index = 0
-    /// The highlight (`LazySearchHighlight()`: Lazy Search's raised key, as every other row of it; the action keeps its
-    /// accent), made the first time the row is highlighted.
-    private var raised: LazySearchRaisedRow?
     private let icon = StillLayer()
-    /// The glyph, drawn from the image cache once per revision (`DrawMemo`).
-    private var iconMemo = DrawMemo<IconGlyph.Drawn?>()
+    /// The glyph, drawn from the image cache once per cache/appearance key (`DrawMemo`).
+    private var iconMemo = DrawMemo<IconMemoKey, IconGlyph.Drawn?>()
     private let title = Label(labelWithString: "")
     private let site = Label(labelWithString: "")
     private let passage = Label(labelWithString: "")
@@ -2324,12 +2496,11 @@ final class LazySearch: NSView {
       self.option = option
       self.index = index
       let width = bounds.width, height = bounds.height
-      LazySearchRaisedRow.place(&raised, in: self, app: owner?.app, frame: CGRect(x: 8, y: 0, width: width - 16, height: height),
-                                    on: highlighted)
       var x: CGFloat = 8 + 16
       let glyph = option.icon
       let boxHeight: CGFloat = glyph.isIconLike ? 17 : 20
-      if let drawn = iconMemo.get([context.revision, glyph, appearance.name, scale], {
+      if let drawn = iconMemo.get(context.iconKey(glyph, imageURL: glyph.imageURL, cache: cache, wantsAccent: context.isMagic,
+                                                  appearance: appearance, scale: scale), {
         IconGlyph.draw(glyph, .init(color: nil, fontSize: 16, size: 20, height: boxHeight, imageCornerRadius: 3, templateRendering: true,
                                         wantsAccent: context.isMagic),
                            cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
@@ -2467,11 +2638,11 @@ extension LazySearch {
     private var index = 0
     /// What the raised key reads its palette from (the list's, or the bar's over it).
     private let app: AppState?
-    /// The highlight (`LazySearchHighlight(tint: nil)`), made the first time the row is highlighted.
+    /// The highlight (`LazySearchHighlight(tint: nil)`), used only when hosted outside the list (`aboveBar`).
     private var raised: LazySearchRaisedRow?
     private let icon = StillLayer()
-    /// The glyph, drawn from the image cache once per revision (`DrawMemo`).
-    private var iconMemo = DrawMemo<IconGlyph.Drawn?>()
+    /// The glyph, drawn from the image cache once per cache/appearance key (`DrawMemo`).
+    private var iconMemo = DrawMemo<IconMemoKey, IconGlyph.Drawn?>()
     private let question = Label(labelWithString: "")
     private let answer = Label(labelWithString: "")
     private let action = Label(labelWithString: "")
@@ -2596,13 +2767,16 @@ extension LazySearch {
       self.option = option
       self.index = index
       let width = bounds.width, height = lineHeight, top = lineY
-      LazySearchRaisedRow.place(&raised, in: self, app: app, frame: CGRect(x: 8, y: 0, width: width - 16, height: bounds.height),
-                                    on: highlighted)
+      if aboveBar != nil {
+        LazySearchRaisedRow.place(&raised, in: self, app: app, frame: CGRect(x: 8, y: 0, width: width - 16, height: bounds.height),
+                                  on: highlighted)
+      }
       // The glyph (`CommandRowIcon`, no tint).
       let x: CGFloat = 8 + 16
       let glyph = option.icon
       let boxHeight: CGFloat = glyph.isIconLike ? 17 : 20
-      if let drawn = iconMemo.get([context.revision, glyph, appearance.name, scale], {
+      if let drawn = iconMemo.get(context.iconKey(glyph, imageURL: glyph.imageURL, cache: cache, wantsAccent: context.isMagic,
+                                                  appearance: appearance, scale: scale), {
         IconGlyph.draw(glyph, .init(color: nil, fontSize: 16, size: 20, height: boxHeight, imageCornerRadius: 3, templateRendering: true,
                                         wantsAccent: context.isMagic),
                            cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
@@ -3176,8 +3350,8 @@ extension LazySearch {
     private let picked = StillLayer()
     private let content = NSView()
     private let icon = StillLayer()
-    /// The glyph, drawn from the image cache once per revision (`DrawMemo`).
-    private var iconMemo = DrawMemo<IconGlyph.Drawn?>()
+    /// The glyph, drawn from the image cache once per cache/appearance key (`DrawMemo`).
+    private var iconMemo = DrawMemo<IconMemoKey, IconGlyph.Drawn?>()
     /// The pick box (a button of its own), and its glyph.
     private let pickBox = PickBox()
     private var box: CALayer { pickBox.glyph }
@@ -3263,7 +3437,8 @@ extension LazySearch {
       } else {
         pickBox.isHidden = true
         let isIconLike = option.icon.isIconLike
-        if let drawn = iconMemo.get([context.revision, option.icon, appearance.name, scale], {
+        if let drawn = iconMemo.get(context.iconKey(option.icon, imageURL: option.icon.imageURL, cache: cache, wantsAccent: context.isMagic,
+                                                    appearance: appearance, scale: scale), {
           IconGlyph.draw(option.icon, .init(color: nil, fontSize: 16, size: 20, height: isIconLike ? 17 : 20, imageCornerRadius: 3,
                                                 templateRendering: true, wantsAccent: context.isMagic),
                              cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
@@ -3645,7 +3820,12 @@ enum LazySearchRow {
   @MainActor static func wantsPlate(_ glyph: IconSpec, cache: CommandImageCache?, appearance: NSAppearance) -> Bool {
     ColorMath.isDark(appearance)
       // color: a favicon's own color
-      && glyph.imageURL.flatMap { cache?.accentColor(for: $0, offline: true) }.map { luminance($0, in: appearance) < 0.08 } == true
+      && glyph.imageURL.flatMap { cache?.accentColor(for: $0, offline: true) }.map { isDarkAccent($0, in: appearance) } == true
+  }
+
+  /// Whether `color` is near-black (relative luminance under 0.08) in `appearance`.
+  @MainActor static func isDarkAccent(_ color: NSColor, in appearance: NSAppearance) -> Bool {
+    luminance(color, in: appearance) < 0.08
   }
 
   /// sRGB relative luminance (0 black – 1 white), as `DarkFaviconPlate` reads it.

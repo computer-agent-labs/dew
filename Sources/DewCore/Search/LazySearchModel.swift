@@ -345,6 +345,7 @@ public final class LazySearchModel {
     // "/ " lists only commands; what follows filters them.
     if filterValue == nil, omniboxExtension == nil, siteSearch == nil, newValue.hasPrefix("/ ") {
       clearSearchSuggestions()
+      currentAutocompleteSuggestion = nil
       filterValue = .command
       text = String(newValue.dropFirst(2))
       textRevision += 1
@@ -354,6 +355,7 @@ public final class LazySearchModel {
     // "{keyword} " switches into that extension's omnibox (not in private browsing: the extension would get the text).
     if omniboxExtension == nil, !isPrivate,
        let ext = snapshot.extensions.first(where: { $0.omniboxKeyword.map { newValue == "\($0) " } ?? false }) {
+      currentAutocompleteSuggestion = nil
       setOmniboxExtension(ext)
       text = ""
       textRevision += 1
@@ -384,6 +386,19 @@ public final class LazySearchModel {
     searchSuggestions = searchSuggestions.filter { raw in
       let item = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       return item != lowered && item.hasPrefix(lowered)
+    }
+  }
+
+  /// Updates the typed text and the field's inline completion in one pass so typing runs a single `recompute()`.
+  public func setSearchText(_ newValue: String, autocompleteSuggestion suggestion: String?) {
+    let textChanged = newValue != text
+    let suggestionChanged = suggestion != currentAutocompleteSuggestion
+    guard textChanged || suggestionChanged else { return }
+    currentAutocompleteSuggestion = suggestion
+    if textChanged {
+      setSearchText(newValue)
+    } else {
+      recompute()
     }
   }
 

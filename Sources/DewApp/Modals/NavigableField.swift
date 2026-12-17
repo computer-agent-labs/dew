@@ -34,6 +34,8 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
     var replaceSearchText: (() -> Void)?
     var onEmptyDelete: (() -> Void)?
     var onSuggestionChange: ((String?) -> Void)?
+    /// Combined text + autocomplete update so callers with both can trigger a single recompute per keystroke.
+    var setTextAndSuggestion: ((String, String?) -> Void)?
     var cancel: () -> Void
     var onCommandDelete: (() -> Bool)?
     /// ⌘Z while nothing is typed and the field has nothing of its own to undo (`onUndoWhenEmpty`).
@@ -60,8 +62,15 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
   private var lastActionIsInsert = false
   private var freezeAutoComplete = false
   private var currentPrefix: String
+  private var deferSuggestionNotification = false
+  private var lastNotifiedSuggestion: String?
   private var currentSuggestion: String? {
-    didSet { if oldValue != currentSuggestion { parent.onSuggestionChange?(currentSuggestion) } }
+    didSet {
+      if !deferSuggestionNotification, currentSuggestion != lastNotifiedSuggestion {
+        lastNotifiedSuggestion = currentSuggestion
+        parent.onSuggestionChange?(currentSuggestion)
+      }
+    }
   }
   private var allSuggestions: [String]
   private var candidateSuggestions: [String]
@@ -125,7 +134,10 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
   /// presentation's completion is dropped without telling the new model (it has none).
   func startOver(_ config: Config) {
     parent.onSuggestionChange = nil
+    parent.setTextAndSuggestion = nil
     currentSuggestion = nil
+    lastNotifiedSuggestion = nil
+    deferSuggestionNotification = false
     parent = config
     let text = config.text()
     lastEditedText = text
@@ -231,6 +243,9 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
     if clearAutocomplete, showsCompletion {
       field.stringValue = currentPrefix
     }
+    let wasDeferred = deferSuggestionNotification
+    deferSuggestionNotification = true
+    defer { deferSuggestionNotification = wasDeferred }
     currentSuggestion = nil
     currentPrefix = ""
     if lastActionIsInsert { lastEditedText = "" }
@@ -254,6 +269,8 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
   }
 
   private func textUpdated() {
+    let wasDeferred = deferSuggestionNotification
+    deferSuggestionNotification = true
     // Typed up to the completion's last letter (the key replaced its selected remainder with that letter): it's all typed
     // now, nothing of it completed. Read as the completion still, the last letter wasn't the bar's text ("notion.s"
     // searched while the field showed "notion.so"), and the suggestions for that older text, a moment later, took the
@@ -263,8 +280,21 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
     }
     defer {
       let newText = field.stringValue == currentSuggestion ? currentPrefix : field.stringValue
-      if newText != parent.text() {
-        parent.setText(newText)
+      let textChanged = newText != parent.text()
+      let suggestionChanged = currentSuggestion != lastNotifiedSuggestion
+      if let setBoth = parent.setTextAndSuggestion {
+        if textChanged || suggestionChanged {
+          lastNotifiedSuggestion = currentSuggestion
+          setBoth(newText, currentSuggestion)
+        }
+      } else {
+        if suggestionChanged {
+          lastNotifiedSuggestion = currentSuggestion
+          parent.onSuggestionChange?(currentSuggestion)
+        }
+        if textChanged { parent.setText(newText) }
+      }
+      if textChanged {
         // The model rewrote what was typed ("/ " lists the commands and empties the field; an extension's keyword and a
         // space switch to it): show that now. A render may never see the change.
         let kept = parent.text()
@@ -273,8 +303,17 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
           currentPrefix = kept
           currentSuggestion = nil
           lastRenderedText = kept
+          if lastNotifiedSuggestion != nil {
+            lastNotifiedSuggestion = nil
+            if let setBoth = parent.setTextAndSuggestion {
+              setBoth(kept, nil)
+            } else {
+              parent.onSuggestionChange?(nil)
+            }
+          }
         }
       }
+      deferSuggestionNotification = wasDeferred
       // What's typed, less a completion shown after it: a key typed over the completion's selected remainder is typing,
       // not deleting, though the field gets shorter ("notion.so" with "so" selected, then "c").
       let typed = field.stringValue == currentSuggestion ? currentPrefix : field.stringValue
@@ -313,7 +352,12 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
   /// and the caret goes to its end. False when the field shows none.
   private func acceptCompletion() -> Bool {
     guard let suggestion = currentSuggestion, field.stringValue == suggestion, currentPrefix != suggestion else { return false }
-    parent.setText(suggestion)
+    if let setBoth = parent.setTextAndSuggestion {
+      lastNotifiedSuggestion = nil
+      setBoth(suggestion, nil)
+    } else {
+      parent.setText(suggestion)
+    }
     resetAndUpdateText(clearAutocomplete: false)
     return true
   }

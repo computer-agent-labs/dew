@@ -40,7 +40,7 @@ final class CommandSystem {
   ///   - userDataDirectory: settings persist to `<dir>/commands.json` (isolated per `--user-data-dir`).
   ///   - networkSuggestions: fetch the search engine's own suggestions (disabled for tests/snapshots).
   init(context: any CommandContext, userDataDirectory: URL, networkSuggestions: Bool = true) {
-    let translator = SystemKeyTranslator()
+    let translator = SystemKeyTranslator(cachesCurrentLayout: true)
     let env = CommandEnvironment(context: context,
                                  settingsPersistence: JSONFileSettingsPersistence(url: userDataDirectory.appendingPathComponent("commands.json")),
                                  keyboardLayoutID: translator.currentLayoutID)

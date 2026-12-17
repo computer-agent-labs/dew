@@ -130,21 +130,37 @@ enum IconGlyph {
                  scale: scale)
   }
 
+  private struct PlaceholderKey: Hashable {
+    var size: CGFloat
+    var height: CGFloat
+    var color: RGBA
+    var appearance: NSAppearance.Name
+    var scale: CGFloat
+  }
+  private static var placeholderCache: [PlaceholderKey: Drawn] = [:]
+
   /// `FaviconPlaceholder(size:)` in the box: `app.fill` stretched to `size` square in Background 3, centered.
   private static func placeholder(_ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     let side = style.size
     let pixels = Int((side * scale).rounded())
+    guard pixels > 0 else { return nil }
     let placeholderPalette = style.palette
     // color: no theme here: an icon style without an owner palette is rendered in the neutral fallback
     let placeholderColor = placeholderPalette?.levels.background3Glass ?? .background3Glass // color: no theme here: an icon style can lack its owner palette
-    guard pixels > 0, let symbol = SymbolImages.image("app.fill", pointSize: side, color: placeholderColor, appearance: appearance, scale: scale),
+    let key = PlaceholderKey(size: side, height: style.height, color: placeholderColor.rgba(for: appearance),
+                             appearance: appearance.name, scale: scale)
+    if let cached = placeholderCache[key] { return cached }
+    guard let symbol = SymbolImages.image("app.fill", pointSize: side, color: placeholderColor, appearance: appearance, scale: scale),
           let space = CGColorSpace(name: CGColorSpace.sRGB),
           let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
     context.interpolationQuality = .high
     context.draw(symbol.image, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
     guard let image = context.makeImage() else { return nil }
-    return Drawn(image: image, frame: CGRect(x: 0, y: (style.height - side) / 2, width: side, height: side), scale: scale)
+    let drawn = Drawn(image: image, frame: CGRect(x: 0, y: (style.height - side) / 2, width: side, height: side), scale: scale)
+    if placeholderCache.count >= 64 { placeholderCache.removeAll(keepingCapacity: true) }
+    placeholderCache[key] = drawn
+    return drawn
   }
 
   private static func text(_ name: String, _ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {

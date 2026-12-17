@@ -256,4 +256,55 @@ final class GroupHistoryVisitsTests: XCTestCase {
       }
     }
   }
+
+  /// `charMask` prefilter and single-term compact skip produce identical `pageMatch` results to brute-force `memmem`
+  /// across ASCII, digits, Unicode scripts, diacritics, multi-word, compact, and address-prefix queries.
+  func testCharMaskPrefilterParityWithBruteForce() {
+    let candidates = [
+      LazySearchRanking.SearchCandidate(url: URL(string: "https://github.com/apple/swift"), title: "GitHub – Swift", visitCountScore: 10, hasOverriddenTitle: false, isInCurrentWorkspace: false, isOpenTab: false, key: "h0"),
+      LazySearchRanking.SearchCandidate(url: URL(string: "https://cafe.example.fr/menu"), title: "Café München Naïve", visitCountScore: 5, hasOverriddenTitle: false, isInCurrentWorkspace: false, isOpenTab: false, key: "h1"),
+      LazySearchRanking.SearchCandidate(url: URL(string: "https://jp.example.org/news"), title: "東京ニュース 2026", visitCountScore: 5, hasOverriddenTitle: false, isInCurrentWorkspace: false, isOpenTab: false, key: "h2"),
+      LazySearchRanking.SearchCandidate(url: URL(string: "https://ru.example.org/docs"), title: "Привет мир café", visitCountScore: 5, hasOverriddenTitle: false, isInCurrentWorkspace: false, isOpenTab: false, key: "h3"),
+      LazySearchRanking.SearchCandidate(url: URL(string: "https://notes.example.net/Guide/Intro"), title: "Overview", visitCountScore: 5, hasOverriddenTitle: false, isInCurrentWorkspace: false, isOpenTab: false, key: "h4"),
+    ]
+    let queries = [
+      "git", "github", "git hub", "hub", "swift", "2026", "caf", "café", "münchen", "naïve",
+      "東京", "ニュース 2026", "привет", "привет café", "notes.example.net/Guide/", "zzz",
+    ]
+    for query in queries {
+      let terms = LazySearchRanking.topHitTerms(query)
+      let compact = terms.joined()
+      let compactUTF8 = Array(compact.utf8)
+      let termsUTF8 = terms.map { Array($0.utf8) }
+      let queryMask = LazySearchRanking.asciiCharMask(compactUTF8)
+      let address = LazySearchScoring.AddressPrefix(query)
+      for candidate in candidates {
+        // Soundness invariant: whenever brute-force `memmem` would accept, `charMask` MUST accept.
+        let memmemAccepts = !termsUTF8.isEmpty && (
+          termsUTF8.allSatisfy { LazySearchRanking.contains(candidate.textUTF8, $0) }
+            || LazySearchRanking.contains(candidate.textUTF8, compactUTF8)
+        )
+        if memmemAccepts {
+          XCTAssertEqual(candidate.charMask & queryMask, queryMask,
+                         "charMask must never false-negative for query='\(query)' on title='\(candidate.title)'")
+        }
+        // Full `pageMatch` parity between explicit queryMask and unmasked zero-mask fallback.
+        let fast = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8,
+                                               termsUTF8: termsUTF8, queryMask: queryMask, address: address)
+        let unmasked = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8,
+                                                   termsUTF8: termsUTF8, queryMask: 0, address: address)
+        XCTAssertEqual(fast, unmasked, "pageMatch mismatch for query='\(query)' on title='\(candidate.title)'")
+      }
+    }
+    // Verify precomputed `WorkspaceSummary.titleTokens` matches `workspaceScore(title:query:)` and updates on title mutation.
+    var ws = WorkspaceSummary(title: "Design Systems")
+    for q in ["des", "sy", "systems", "design sys", "ign", "zzz"] {
+      let query = LazySearchScoring.Query(q)
+      XCTAssertEqual(LazySearchScoring.workspaceScore(lowercasedTitle: ws.lowercasedTitle, titleTokens: ws.titleTokens, query: query),
+                     LazySearchScoring.workspaceScore(title: ws.title, query: q), q)
+    }
+    ws.title = "Engineering Notes"
+    XCTAssertEqual(LazySearchScoring.workspaceScore(lowercasedTitle: ws.lowercasedTitle, titleTokens: ws.titleTokens, query: LazySearchScoring.Query("notes")),
+                   LazySearchScoring.workspaceScore(title: ws.title, query: "notes"))
+  }
 }

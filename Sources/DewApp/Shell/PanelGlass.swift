@@ -44,6 +44,17 @@ final class PanelGlass: NSView {
   /// The palette's background and incognito, read in its observation: `layout()` reads only these.
   private var background: NSColor
   private var incognito: Bool
+  private struct RimKey: Equatable {
+    var bounds: CGRect
+    var rimInset: CGFloat
+    var cornerRadius: CGFloat
+    var scale: CGFloat
+    var dark: Bool
+    var showsRim: Bool
+    var background: NSColor
+    var fillColor: NSColor?
+  }
+  private var lastRimKey: RimKey?
 
   /// A color equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
   override func viewDidChangeEffectiveAppearance() {
@@ -178,10 +189,16 @@ final class PanelGlass: NSView {
     fill.alphaValue = 1
     darkRim.isHidden = !showsRim
     lightRim.isHidden = !showsRim
+    let scale = window?.backingScaleFactor ?? 2
+    let rimKey = RimKey(bounds: bounds, rimInset: rimInset, cornerRadius: cornerRadius, scale: scale, dark: dark, showsRim: showsRim,
+                        background: background, fillColor: fillColor)
+    guard rimKey != lastRimKey else { return }
+    lastRimKey = rimKey
+    guard showsRim else { return }
     // The lines inside the shape, each edge's where the reference lands on screen (`Self.rimBands`).
     let outer = bounds.insetBy(dx: rimInset, dy: rimInset)
     let radius = max(0, cornerRadius - rimInset)
-    let bands = Self.rimBands(scale: window?.backingScaleFactor ?? 2)
+    let bands = Self.rimBands(scale: scale)
     // Narrower or shorter than its rim, as before it's sized: `outer` is the null rect, whose paths aren't finite, so no
     // rim until it has room (the bands clamp at zero once `outer` is a real rect).
     guard !outer.isNull else {

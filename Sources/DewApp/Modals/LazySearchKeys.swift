@@ -900,6 +900,7 @@ extension LazySearch {
     override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
     // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override var isHidden: Bool { didSet { if isHidden, hovering { hovering = false; needsLayout = true } } }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
     // Pointer action: none — a button

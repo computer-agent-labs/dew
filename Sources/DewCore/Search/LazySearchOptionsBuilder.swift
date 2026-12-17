@@ -60,13 +60,14 @@ struct LazySearchOptionsBuilder {
       let score = LazySearchScoring.goToScore(typedIsAddress: isAddress, domainRank: rank)
       scored.append(Scored(score: max(score, 1), kind: .goTo, option: goToOption(goTo)))
     }
+    let query = LazySearchScoring.Query(text)
     let pages = walkthroughPages ? [] : scoredPages()
     do {
-      scored += scoredCommands().map { Scored(score: $0.score, kind: .command, option: commandOption($0.command, section: "Commands")) }
+      scored += scoredCommands(query: query).map { Scored(score: $0.score, kind: .command, option: commandOption($0.command, section: "Commands")) }
     }
     if !walkthroughPages {
       for workspace in snapshot.visibleWorkspaces {
-        let score = LazySearchScoring.workspaceScore(title: workspace.title, query: text)
+        let score = LazySearchScoring.workspaceScore(lowercasedTitle: workspace.lowercasedTitle, titleTokens: workspace.titleTokens, query: query)
         if score > 0 { scored.append(Scored(score: score, kind: .workspace, option: workspaceOption(workspace, section: "Workspaces"))) }
       }
     }
@@ -313,6 +314,7 @@ struct LazySearchOptionsBuilder {
     let compact = terms.joined()
     let compactUTF8 = Array(compact.utf8)
     let termsUTF8 = terms.map { Array($0.utf8) }
+    let queryMask = LazySearchRanking.asciiCharMask(compactUTF8)
     // A site's path typed or Tab-completed ("notes.example.net/Guide/"): its pages still match by their address.
     let address = LazySearchScoring.AddressPrefix(text)
     var found: [(key: String, score: Int, precise: Bool)] = []
@@ -321,7 +323,7 @@ struct LazySearchOptionsBuilder {
     var bySite = Set<String>()
     for candidate in snapshot.tabCandidates {
       let match = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8,
-                                              address: address)
+                                              queryMask: queryMask, address: address)
       // As a search box's autofill does, from the first letters, so an early match is at the top already: its site from
       // 2 letters, its title's words from 3 (each typed word starting one).
       // A workspace, agent or command named alike still comes first (`typedSections`).
@@ -339,7 +341,7 @@ struct LazySearchOptionsBuilder {
     let openTabByKey = snapshot.openTabByKey
     for (index, candidate) in snapshot.shelf.candidates.enumerated() where openTabByKey[snapshot.shelf.candidateKeys[index]] == nil {
       let match = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8,
-                                              allowInside: index < 3000, address: address)
+                                              queryMask: queryMask, allowInside: index < 3000, address: address)
       guard match != .none else { continue }
       found.append((candidate.key, LazySearchScoring.pageScore(candidate, match: match), LazySearchScoring.isPrecise(candidate, terms: terms)))
       fromShelves += 1
@@ -352,7 +354,7 @@ struct LazySearchOptionsBuilder {
     let saved = snapshot.shelf.pathByKey
     for (index, candidate) in snapshot.historyCandidates.enumerated() {
       let match = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8,
-                                              allowInside: index < 3000, address: address)
+                                              queryMask: queryMask, allowInside: index < 3000, address: address)
       guard match != .none else { continue }
       var score = LazySearchScoring.pageScore(candidate, match: match)
       // A visited page on Shelves takes the saved lift here too: its history row outscores its Shelves row (which has
@@ -413,9 +415,8 @@ struct LazySearchOptionsBuilder {
     return Array(out.filter { $0.hit.tab != nil || !openTitles.contains(normalized($0.hit.title)) }.prefix(12))
   }
 
-  private func scoredCommands() -> [(command: LazySearchSnapshot.CommandRowSnapshot, score: Int)] {
-    let query = LazySearchScoring.Query(text)
-    return snapshot.commands.compactMap { command in
+  private func scoredCommands(query: LazySearchScoring.Query) -> [(command: LazySearchSnapshot.CommandRowSnapshot, score: Int)] {
+    snapshot.commands.compactMap { command in
       // A command that can't run here isn't offered while typing (a dimmed "Pin page as favorite" reads as broken); ⌘K's
       // full list still shows it.
       guard !command.row.disabled else { return nil }

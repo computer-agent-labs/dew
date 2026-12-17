@@ -278,6 +278,8 @@ public final class KeyboardLayoutCharacters {
 @MainActor
 public final class SystemKeyTranslator: KeyTranslating {
   private let pinnedLayoutID: String?
+  private let cachesCurrentLayout: Bool
+  private var cachedLayoutID: String??
   private var layouts: [String: KeyboardLayoutCharacters] = [:]
   /// macOS's keys for ⌘ shortcuts no key prints, by layout id (`prepareCommandKeys`). Kept across invalidations: a
   /// layout id's keys don't change.
@@ -292,21 +294,33 @@ public final class SystemKeyTranslator: KeyTranslating {
     var asked: Set<String> = []
   }
 
-  public init(layoutID: String? = nil) {
+  public init(layoutID: String? = nil, cachesCurrentLayout: Bool = false) {
     pinnedLayoutID = layoutID
+    self.cachesCurrentLayout = cachesCurrentLayout
   }
 
   public var currentLayoutID: String? {
     if let pinnedLayoutID { return pinnedLayoutID }
-    guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { return nil }
-    return Self.sourceID(source)
+    if cachesCurrentLayout, let cachedLayoutID { return cachedLayoutID }
+    let id = liveLayoutID
+    if cachesCurrentLayout { cachedLayoutID = .some(id) }
+    return id
+  }
+
+  /// Queries TIS directly for the live keyboard layout id without invalidating cached translations (used on app
+  /// activation / observer setup to check whether a layout switch happened while inactive).
+  public func liveCurrentLayoutID() -> String? {
+    pinnedLayoutID ?? liveLayoutID
   }
 
   /// Drop cached translations (keyboard input source changed: a custom layout may have been reinstalled). macOS's keys
   /// (`commandKeys`) stay: asking AppKit costs 25–40 ms a layout, and this runs on every input source change, so
   /// dropping them would ask again on each switch back; AppKit gives a layout id the same keys each time. (A custom
   /// layout reinstalled under the same id with other keys keeps its old answers until Dew restarts.)
-  public func invalidate() { layouts = [:] }
+  public func invalidate() {
+    layouts = [:]
+    cachedLayoutID = nil
+  }
 
   public func shortcutCharacters(forKeyCode keyCode: UInt16, command: Bool) -> ShortcutKeyCharacters {
     current?.shortcutCharacters(forKeyCode: keyCode, command: command)

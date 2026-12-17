@@ -158,7 +158,18 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
 
 public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var id: UUID
-  public var title: String
+  public var title: String {
+    didSet {
+      if title != oldValue {
+        let lower = title.lowercased()
+        lowercasedTitle = lower
+        titleTokens = SearchTokens(lower)
+      }
+    }
+  }
+  /// Lowercased `title` and its precomputed `SearchTokens`, cached once on the summary so Lazy Search keystrokes don't retokenize workspaces.
+  public private(set) var lowercasedTitle: String
+  public private(set) var titleTokens: SearchTokens
   /// Emoji, SF symbol name or `x.circle.fill` letter icon (`IconView` rules).
   public var icon: String
   /// Uploaded icon image, if any.
@@ -229,6 +240,9 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
               tabCount: Int = 0, lastAccessed: Date? = nil, profileID: UUID? = nil, isQuick: Bool = false, isAgents: Bool = false,
               glyph: String? = nil) {
     self.id = id; self.title = title; self.icon = icon; self.iconURL = iconURL; self.isSpecial = isSpecial; self.isPrivate = isPrivate
+    let lower = title.lowercased()
+    self.lowercasedTitle = lower
+    self.titleTokens = SearchTokens(lower)
     self.hasOwnProfile = hasOwnProfile
     self.profileID = profileID
     self.isQuick = isQuick

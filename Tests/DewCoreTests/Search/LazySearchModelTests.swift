@@ -2455,6 +2455,36 @@ final class LazySearchModelTests: XCTestCase {
                    "changing openInSide via toggleLock(.side) must rebuild before performing")
   }
 
+  /// Updating both search text and autocomplete suggestion in one call (`NavigableField` typing) runs a single `recompute()`.
+  func testSetSearchTextWithAutocompleteBatchesIntoSingleRecompute() {
+    let model = makeModel()
+    let c0 = model.computeCount
+
+    model.setSearchText("git", autocompleteSuggestion: "github.com")
+    XCTAssertEqual(model.computeCount, c0 + 1, "text + autocomplete transition should run one recompute")
+    XCTAssertEqual(model.searchText, "git")
+    XCTAssertEqual(model.currentAutocompleteSuggestion, "github.com")
+    XCTAssertEqual(model.flatOptions.first?.title, "github.com")
+
+    model.setSearchText("git", autocompleteSuggestion: "github.com")
+    XCTAssertEqual(model.computeCount, c0 + 1, "identical text + autocomplete should not recompute")
+
+    model.setSearchText("git", autocompleteSuggestion: nil)
+    XCTAssertEqual(model.computeCount, c0 + 2, "autocomplete-only change should run one recompute")
+    XCTAssertNil(model.currentAutocompleteSuggestion)
+
+    model.setSearchText("gitx", autocompleteSuggestion: "gitx.dev")
+    XCTAssertEqual(model.computeCount, c0 + 3, "simultaneous text + suggestion change should run one recompute")
+    XCTAssertEqual(model.searchText, "gitx")
+    XCTAssertEqual(model.currentAutocompleteSuggestion, "gitx.dev")
+
+    model.setSearchText("/ ", autocompleteSuggestion: "something.com")
+    XCTAssertEqual(model.computeCount, c0 + 4, "command-mode rewrite should run one recompute")
+    XCTAssertEqual(model.filter, .command)
+    XCTAssertEqual(model.searchText, "")
+    XCTAssertNil(model.currentAutocompleteSuggestion)
+  }
+
   func testHistoryPicksRangeAndRemove() {
     let model = historyModel()
     XCTAssertFalse(model.isPickingHistory)

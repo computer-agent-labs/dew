@@ -572,7 +572,14 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertEqual(try code("com.apple.keylayout.German", Shortcut("z", [.command, .control])), USKeyLayout.keyCode(for: "y"), "QWERTZ Z")
     XCTAssertNil(try code("com.apple.keylayout.German", Shortcut("[", [.command, .option])), "no key types [ without ⌥ there")
     // The app's translator follows the active layout (this Mac's), the US table without one.
-    XCTAssertNotNil(SystemKeyTranslator().keyCode(for: optionCommandN))
+    let uncached = SystemKeyTranslator()
+    let cached = SystemKeyTranslator(cachesCurrentLayout: true)
+    XCTAssertNotNil(uncached.keyCode(for: optionCommandN))
+    XCTAssertEqual(cached.currentLayoutID, uncached.currentLayoutID)
+    XCTAssertEqual(cached.liveCurrentLayoutID(), uncached.currentLayoutID)
+    XCTAssertEqual(cached.keyCode(for: optionCommandN), uncached.keyCode(for: optionCommandN))
+    cached.invalidate()
+    XCTAssertEqual(cached.currentLayoutID, uncached.currentLayoutID)
   }
 
   // MARK: Input-source keys

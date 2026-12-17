@@ -224,8 +224,9 @@ final class KeyboardMonitor {
       MainActor.assumeIsolated { self?.keyboardLayoutChanged() }
     })
     // The input source changed anywhere, also while another app was in front (the notification above comes only from
-    // Dew's own text input). Each key checks again too (`followKeyboardLayout`). Register asynchronously so cold launch
-    // avoids synchronous `distnoted` XPC before frame 0; guard with `installGeneration` against rapid uninstall/install.
+    // Dew's own text input). Register asynchronously so cold launch avoids synchronous `distnoted` XPC before frame 0;
+    // guard with `installGeneration` against rapid uninstall/install, and check once after registering in case the
+    // layout changed before the observer attached.
     installGeneration &+= 1
     let gen = installGeneration
     DispatchQueue.main.async { [weak self] in
@@ -235,8 +236,12 @@ final class KeyboardMonitor {
           forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main) { [weak self] _ in
           MainActor.assumeIsolated { self?.keyboardLayoutChanged() }
         })
+        self.refreshKeyboardLayoutIfChanged()
       }
     }
+    observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.refreshKeyboardLayoutIfChanged() }
+    })
     observers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.pipeline.env.recentPages.cancel() }
     })
@@ -445,7 +450,6 @@ final class KeyboardMonitor {
     let started = ProcessInfo.processInfo.systemUptime, modalBefore = pipeline.env.modals.modalID
     observedKeyDowns += 1
     noteHandled(event)
-    followKeyboardLayout()
     let window = event.window ?? NSApp.keyWindow
     let snapshot = resolver.snapshot(for: window)
     let outerKey = handlingKey
@@ -810,12 +814,12 @@ final class KeyboardMonitor {
     pipeline.env.shortcuts.setKeyboardLayout(pipeline.translator.currentLayoutID)
   }
 
-  /// The layout table follows the input source even if no notification said it changed (a key-down is the moment it
-  /// matters; the id lookup is one TIS call).
-  private func followKeyboardLayout() {
+  /// Refreshes the cached keyboard layout if the live TIS input source changed while inactive or before the distributed
+  /// observer attached (never called per keystroke).
+  private func refreshKeyboardLayoutIfChanged() {
     guard followsKeyboardLayout else { return }
-    let id = pipeline.translator.currentLayoutID
-    if id != pipeline.env.shortcuts.layoutID { pipeline.env.shortcuts.setKeyboardLayout(id) }
+    let id = translator?.liveCurrentLayoutID() ?? pipeline.translator.currentLayoutID
+    if id != pipeline.env.shortcuts.layoutID || id != pipeline.translator.currentLayoutID { keyboardLayoutChanged() }
   }
 
   /// Engine path: `BrowserHandleDelegate.browser(_:handleKeyEvent:isPreDispatch:)`. Pre-dispatch events were already

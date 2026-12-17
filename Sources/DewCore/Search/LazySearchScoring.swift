@@ -96,21 +96,23 @@ public enum LazySearchScoring {
   }
 
   public static func pageMatch(_ candidate: LazySearchRanking.SearchCandidate, terms: [Substring], compact: String,
-                               compactUTF8: [UInt8], termsUTF8: [[UInt8]], allowInside: Bool = true,
+                               compactUTF8: [UInt8], termsUTF8: [[UInt8]], queryMask: UInt64? = nil, allowInside: Bool = true,
                                address: AddressPrefix? = nil) -> PageMatch {
     let match = titleOrSiteMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8,
-                                 allowInside: allowInside)
+                                 queryMask: queryMask ?? LazySearchRanking.asciiCharMask(compactUTF8), allowInside: allowInside)
     if match == .none, let address, address.matches(candidate) { return .address }
     return match
   }
 
   private static func titleOrSiteMatch(_ candidate: LazySearchRanking.SearchCandidate, terms: [Substring], compact: String,
-                                       compactUTF8: [UInt8], termsUTF8: [[UInt8]], allowInside: Bool) -> PageMatch {
+                                       compactUTF8: [UInt8], termsUTF8: [[UInt8]], queryMask: UInt64, allowInside: Bool) -> PageMatch {
     guard !terms.isEmpty else { return .none }
-    // Every way to match needs each typed word (or all of them run together) somewhere in the title or site: a byte
-    // search rules most pages out before any word is compared (else a rare word scans 21,000 pages word by word).
+    // Every way to match needs each typed word (or all of them run together) somewhere in the title or site: a sound
+    // ASCII bitmask rules out most pages in a few cycles before `memmem` runs (and a single word skips the duplicate compact check).
+    guard (candidate.charMask & queryMask) == queryMask else { return .none }
     let text = candidate.textUTF8
-    guard termsUTF8.allSatisfy({ LazySearchRanking.contains(text, $0) }) || LazySearchRanking.contains(text, compactUTF8) else {
+    let matchedAllTerms = termsUTF8.allSatisfy { LazySearchRanking.contains(text, $0) }
+    guard matchedAllTerms || (termsUTF8.count > 1 && LazySearchRanking.contains(text, compactUTF8)) else {
       return .none
     }
     // A past search ("pink bean bag – Google Search") isn't the site, so typing "goo" doesn't list every Google search
@@ -121,7 +123,7 @@ public enum LazySearchScoring {
       return .words
     }
     // Inside a word: at least 3 letters, so one or two letters don't match half the history.
-    if allowInside, compactUTF8.count >= 3, LazySearchRanking.contains(candidate.textUTF8, compactUTF8) {
+    if allowInside, compactUTF8.count >= 3, (termsUTF8.count == 1 && matchedAllTerms) || LazySearchRanking.contains(text, compactUTF8) {
       return .inside
     }
     return .none
@@ -209,15 +211,18 @@ public enum LazySearchScoring {
   // MARK: Workspaces
 
   public static func workspaceScore(title: String, query: String) -> Int {
-    let typed = query.lowercased().trimmingCharacters(in: .whitespaces)
-    let name = title.lowercased()
+    let lower = title.lowercased()
+    return workspaceScore(lowercasedTitle: lower, titleTokens: SearchTokens(lower), query: Query(query))
+  }
+
+  public static func workspaceScore(lowercasedTitle name: String, titleTokens: SearchTokens, query: Query) -> Int {
+    let typed = query.typed
     guard !typed.isEmpty, !name.isEmpty else { return 0 }
     // A workspace is named by the person: typed by name, it beats a command named alike ("sig" → Signals, not Sign in).
     if typed.count >= 2, name.hasPrefix(typed) { return typed.count >= 3 ? 905 : 760 }
-    let words = SearchTokens(name).tokens
-    let terms = typed.split(omittingEmptySubsequences: true, whereSeparator: SearchTokens.isSeparator)
-    if !terms.isEmpty, SearchTokens(name).matches(terms) { return 700 }
-    if typed.count >= 3, words.contains(where: { $0.contains(typed) }) { return 420 }
+    let terms = query.terms
+    if !terms.isEmpty, titleTokens.matches(terms) { return 700 }
+    if typed.count >= 3, titleTokens.tokens.contains(where: { $0.contains(typed) }) { return 420 }
     return 0
   }
 
