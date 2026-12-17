@@ -157,9 +157,16 @@ extension UISuites {
           await ctx.sleep(0.18)
           // The closed hand for the whole of the drag, as the column's drags hold it.
           ctx.expect(StripFeedbackProbe.closedHand, "\(placement), floating \(floating): the closed hand while it's carried")
-          let targetFrame = try ctx.unwrap(pill(second), "second pill's live frame")
-          let target = NSPoint(x: targetFrame.maxX - 4, y: targetFrame.midY)
+          var targetFrame = try ctx.unwrap(pill(second), "second pill's live frame")
+          var target = NSPoint(x: targetFrame.maxX - 4, y: targetFrame.midY)
           await move(nudge, to: target)
+          // The lifted pill's place closes as it goes, moving the next one along: aim at where it is now.
+          for _ in 0..<3 {
+            targetFrame = try ctx.unwrap(pill(second), "second pill's live frame")
+            let now = NSPoint(x: targetFrame.maxX - 4, y: targetFrame.midY)
+            await move(target, to: now)
+            target = now
+          }
           await ctx.sleep(0.08)
           ctx.log("\(placement) floating \(floating): start \(NSStringFromPoint(start)), target \(NSStringFromPoint(target)) in \(NSStringFromRect(targetFrame)), second now \(pill(second).map(NSStringFromRect) ?? "none"), slot \(E2EViewFrames.frame("strip.dropSlot", in: w).map(NSStringFromRect) ?? "none"), trace \(StripPillDragProbe.trace.suffix(4))")
           post(.leftMouseUp, target)
