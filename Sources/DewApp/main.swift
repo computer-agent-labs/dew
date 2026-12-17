@@ -62,7 +62,10 @@ final class DewApplication: DewEngineApplication {
         AgentInput.handling(byAgent: AgentInput.inCommand || WindowInput.isAgents(event)) {
           if interceptsEvent?(event) == true { return }
           if NewWorkspaceClickCancel.drops(event) { return }
-          (event.window as? MainWindow)?.endMotionCursorHold()
+          if let window = event.window as? MainWindow {
+            window.endMotionCursorHold()
+            window.notePointerMoved()
+          }
           if ShellPerfCounters.enabled { ShellPerfCounters.events[eventType.rawValue, default: 0] += 1 }
           super.sendEvent(event)
         }

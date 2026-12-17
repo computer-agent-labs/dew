@@ -256,6 +256,7 @@ final class MainWindow: StaysClosedWindow {
         guard let main = window as? MainWindow else { return false }
         if main.holdsDragRegions {
           main.dragRegionsStale = true
+          main.flushDragRegionsUnderPointer()
           return true
         }
         guard !MainWindow.dragRegionsSyncAtRest else { return false }
@@ -320,7 +321,9 @@ final class MainWindow: StaysClosedWindow {
       MainActor.assumeIsolated {
         guard let self else { return }
         self.dragRegionFlush = nil
-        if !self.holdsDragRegions { self.flushDragRegions() }
+        let pointerDue = self.pointerFlushDue
+        self.pointerFlushDue = false
+        if !self.holdsDragRegions || (pointerDue && NSEvent.pressedMouseButtons == 0) { self.flushDragRegions() }
       }
     }
     guard let observer else {
@@ -340,9 +343,60 @@ final class MainWindow: StaysClosedWindow {
   }
 
   private func flushDragRegions() {
+    pointerFlushDue = false
     guard dragRegionsStale else { return }
     dragRegionsStale = false
+    if holdsDragRegions { pointerFlushedAt = CACurrentMediaTime() }
     Self.timedDragRegionReset(self)
+  }
+
+  /// A motion's held drag regions are rebuilt anyway while the pointer is over the title band (when a layout asks for
+  /// them there, or the pointer comes into the band after one did), after the turn's commit and at most every
+  /// `pointerFlushInterval`: the mouse-down rebuild comes too late there, as the window server (macOS 26 and 27)
+  /// decides to drag the window from a press before the app sees it. A press there during a motion (the sidebar moving
+  /// to the top, say) met the regions from before it, and a pill that had moved onto what was empty strip dragged the
+  /// window with it, unmovable or not. Elsewhere the regions stay held until the shell settles. A press within
+  /// `pointerFlushInterval` of a layout change mid-motion can still meet the regions from before that change. Never
+  /// with a button down: the press rebuilt them already, and the window server may be dragging the window from it. The
+  /// Workspaces sheet's hold isn't a motion's: its regions stay held until it goes.
+  /// `--drag-regions-pointer-hold` keeps them held under the pointer too (the measuring arm, `uiperf-strip-motion`).
+  private func flushDragRegionsUnderPointer() {
+    guard !Self.dragRegionsPointerHold, isShellMoving, !dragRegionHoldReleased, !sheetHoldsDragRegions, !pointerFlushDue,
+          NSEvent.pressedMouseButtons == 0, pointerInTitleBand else { return }
+    let wait = pointerFlushedAt + Self.pointerFlushInterval - CACurrentMediaTime()
+    guard wait <= 0 else {
+      guard !pointerFlushTimed else { return }
+      pointerFlushTimed = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          self.pointerFlushTimed = false
+          if self.holdsDragRegions, self.dragRegionsStale { self.flushDragRegionsUnderPointer() }
+        }
+      }
+      return
+    }
+    pointerFlushDue = true
+    scheduleDragRegionFlush()
+  }
+
+  /// The pointer moved: regions a layout left stale while it was elsewhere are rebuilt once it's over the band.
+  func notePointerMoved() {
+    if dragRegionsStale { flushDragRegionsUnderPointer() }
+  }
+
+  private static let pointerFlushInterval: CFTimeInterval = 0.1
+  private static let dragRegionsPointerHold = ProcessInfo.processInfo.arguments.contains("--drag-regions-pointer-hold")
+  private var pointerFlushedAt: CFTimeInterval = 0
+  private var pointerFlushDue = false
+  private var pointerFlushTimed = false
+
+  /// The pointer is over the window's top band, the title bar's or the top strip's, where a press can move the window.
+  private var pointerInTitleBand: Bool {
+    guard let content = contentView?.frame else { return false }
+    let point = mouseLocationOutsideOfEventStream
+    let band = max(content.maxY - contentLayoutRect.maxY, ShellGeometry.stripHeight)
+    return content.contains(point) && point.y >= content.maxY - band
   }
 
   static let motionHoldTail: TimeInterval = 0.25

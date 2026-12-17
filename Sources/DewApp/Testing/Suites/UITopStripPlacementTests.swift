@@ -892,7 +892,7 @@ extension UISuites {
           ctx.onCleanup {
             app.colorScheme = scheme
             app.dragController.onDragEventProcessed = nil
-            if PixelScreen.wantsTwoX { w.setFrame(frame, display: true) }
+            if PixelScreen.wantsTwoX || w.frame != frame { w.setFrame(frame, display: true) }
           }
           app.actions.removeFolder(t.folder)
           app.sidebarPlacement = placement
@@ -909,6 +909,8 @@ extension UISuites {
           let start = r.at(try r.pill(source.id))
           let screen = RealMouse.screen(start, in: w)
           await RealMouse.move(to: screen)
+          // Pressed during the sidebar's motion to the top or bottom: the pill takes the drag, not the window.
+          let origin = w.frame.origin
           RealMouse.press(.leftMouseDown, screen)
           var mouse = screen
           var isDown = true
@@ -970,6 +972,7 @@ extension UISuites {
           RealMouse.post(.leftMouseUp, mouse)
           isDown = false
           try await ctx.waitUntil("one release ends the drag", timeout: 3) { drag.lifted == nil && !app.sidebar.isDragging }
+          ctx.expectEqual(NSStringFromPoint(w.frame.origin), NSStringFromPoint(origin), "the window stays put")
           var expectedMain = before.main.filter { $0 != source.id }
           var expectedSide = before.side.filter { $0 != source.id }
           switch target {
