@@ -44,13 +44,7 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
   }
 
   @MainActor private static func record(_ window: NSWindow, maxFrames: Int, within limit: TimeInterval) async throws -> E2EWindowStream {
-    let listed = Listed()
-    try bounded(await withTimeout(limit) { listed.content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) },
-                "ScreenCaptureKit's window list", limit)
-    guard let content = listed.content,
-          let scWindow = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
-      throw E2EFailure(description: "window \(window.windowNumber) not in ScreenCaptureKit's list")
-    }
+    let scWindow = try await ownWindow(window, within: limit)
     let filter = SCContentFilter(desktopIndependentWindow: scWindow)
     let config = SCStreamConfiguration()
     // The window's own frame as the window server has it, at its pixels: one point of the window is `scale` pixels.
@@ -95,6 +89,26 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
   }
 
   @MainActor private final class Listed { var content: SCShareableContent? }
+
+  /// `window` in ScreenCaptureKit's list of what this process may record of its own, without the Screen Recording
+  /// consent: a list of every app's windows makes macOS 15 and later ask, now and then and for each new place the app
+  /// runs from, to let the app "bypass the system private window picker", an alert that takes the keyboard from the
+  /// tests after it. Only when the window isn't in that list does it come from the whole list, as before.
+  @MainActor static func ownWindow(_ window: NSWindow, within limit: TimeInterval) async throws -> SCWindow {
+    let id = CGWindowID(window.windowNumber)
+    let own = Listed()
+    if case .finished = await withTimeout(limit, { own.content = try await SCShareableContent.currentProcess }),
+       let scWindow = own.content?.windows.first(where: { $0.windowID == id }) {
+      return scWindow
+    }
+    let listed = Listed()
+    try bounded(await withTimeout(limit) { listed.content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) },
+                "ScreenCaptureKit's window list", limit)
+    guard let scWindow = listed.content?.windows.first(where: { $0.windowID == id }) else {
+      throw E2EFailure(description: "window \(window.windowNumber) not in ScreenCaptureKit's list")
+    }
+    return scWindow
+  }
 
   /// `outcome`'s error, or a failure naming `what` when it ran past `limit`.
   private static func bounded(_ outcome: E2EOutcome, _ what: String, _ limit: TimeInterval) throws {

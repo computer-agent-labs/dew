@@ -88,8 +88,7 @@ final class SwitchP3Suites: E2ESuiteProvider {
 
   /// `window` as the window server has it, through ScreenCaptureKit in Display P3.
   @MainActor static func screenCaptureP3(_ window: NSWindow) async throws -> CGImage? {
-    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-    guard let scWindow = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else { return nil }
+    guard let scWindow = try? await E2EWindowStream.ownWindow(window, within: 10) else { return nil }
     let config = SCStreamConfiguration()
     config.width = Int(scWindow.frame.width * window.backingScaleFactor)
     config.height = Int(scWindow.frame.height * window.backingScaleFactor)
