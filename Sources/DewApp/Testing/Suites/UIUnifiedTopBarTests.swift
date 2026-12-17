@@ -82,6 +82,85 @@ extension UISuites {
       }
     }
 
+    // The address in the sidebar sits on the frame, not the page's band: its words and buttons take the window's
+    // appearance. A page opened with the address already there gave it the band's (Magic on a dark Mac, a light page:
+    // dark ink on the dark sidebar). Moved to the top bar it takes the band's, and back in the sidebar the window's again.
+    s.test("unified top bar: with the address in the sidebar, the address takes the sidebar's appearance, not the page band's",
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let previous = app.preferences.colorScheme
+      let savedAddress = app.preferences.addressBarInSidebar
+      let savedAppAppearance = NSApp.appearance
+      let layout = E2ESidebarLayout(app.layout)
+      ctx.onCleanup {
+        app.setBoolPreference(.addressBarInSidebar, savedAddress)
+        layout.restore(app.layout)
+        NSApp.appearance = savedAppAppearance
+        app.preferences.colorScheme = previous
+        app.updatePalette()
+      }
+      // A dark Mac (the app's appearance, which Magic follows), Magic, the address in the docked sidebar.
+      NSApp.appearance = NSAppearance(named: .darkAqua)
+      app.preferences.colorScheme = .magic
+      app.updatePalette()
+      app.setLeftPanel(showing: true, floating: false)
+      app.setBoolPreference(.addressBarInSidebar, true)
+      try await ctx.waitUntil("the window is dark", timeout: 4) { ColorMath.isDark(w.effectiveAppearance) }
+      await ctx.sleep(1)
+      let ids = try await ctx.workspace(d, "Sidebar address ink", tree: [("t", [])], urls: [try ctx.fixture("/theme/cream.html")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      _ = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      @MainActor func pill() -> TitlePill? {
+        var view = E2EViewFrames.taggedView("topbar.titleArea", in: w)
+        while let v = view, !(v is TitlePill) { view = v.superview }
+        return view as? TitlePill
+      }
+      @MainActor func pillIsDark() -> Bool? { pill().map { ColorMath.isDark($0.effectiveAppearance) } }
+      @MainActor func inSidebar() -> Bool {
+        guard let f = E2EViewFrames.frame("topbar.titleArea", in: w), let sidebar = E2EViewFrames.frame("sidebar", in: w) else { return false }
+        return sidebar.contains(CGPoint(x: f.midX, y: f.midY))
+      }
+      try await ctx.waitUntil("the page's band is light", timeout: 8) { tab.liveState.toolbarAppearance?.prefersLightScheme == true }
+      try await ctx.waitUntil("the address is in the sidebar", timeout: 4) { inSidebar() }
+      // Held a moment: what gave it the band's look was a later layout pass of the top bar.
+      await ctx.sleep(1.5)
+      ctx.expect(pillIsDark() == true, "in the sidebar, the address is dark like the window, not light like the page's band",
+                 "pill dark: \(String(describing: pillIsDark()))")
+      ctx.expect(pill()?.ink == nil, "in the sidebar, the address has no band ink")
+      app.setBoolPreference(.addressBarInSidebar, false)
+      try await ctx.waitUntil("in the top bar, the address takes the light band's appearance", timeout: 4) {
+        !inSidebar() && pillIsDark() == false
+      }
+      app.setBoolPreference(.addressBarInSidebar, true)
+      try await ctx.waitUntil("back in the sidebar, the address is dark again", timeout: 4) {
+        inSidebar() && pillIsDark() == true && pill()?.ink == nil
+      }
+
+      // Split screen: the sidebar shows the focused page's address (its own pill), on the frame as well.
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      ctx.onCleanup { if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() } }
+      let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/theme/cream.html"), switchToTab: true,
+                                                       displayInSideView: true), "side page")
+      @MainActor func splitAddress() -> TitlePill? {
+        var view = E2EViewFrames.taggedView("sidebar.address.titleBar", in: w)
+        while let v = view, !(v is TitlePill) { view = v.superview }
+        return view as? TitlePill
+      }
+      try await ctx.waitUntil("split screen: the side page shows and loads", timeout: 10) {
+        guard let browser = d.e2eBrowser(tabID: side.id.uuidString) else { return false }
+        return app.rightPanel.showing && !browser.state.isLoading && browser.state.url != nil
+      }
+      try await ctx.waitUntil("split screen: the sidebar shows the focused page's address", timeout: 4) { splitAddress() != nil }
+      await ctx.sleep(1.5)
+      let split = try ctx.unwrap(splitAddress(), "the sidebar's address in split screen")
+      ctx.expect(ColorMath.isDark(split.effectiveAppearance), "split screen: the sidebar's address is dark like the window",
+                 split.effectiveAppearance.name.rawValue)
+      ctx.expect(split.ink == nil, "split screen: the sidebar's address has no band ink")
+    }
+
     // Slack's header is a gradient over a white page without a theme color: the band carries the gradient, not the
     // white.
     s.test("unified top bar: a gradient header carries on across the band, end to end, in every theme",
