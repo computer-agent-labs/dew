@@ -66,8 +66,9 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     let handle: any BrowserHandle
     let profile: ProfileKind
     var browserID: Int { handle.id.rawValue }
-    var ready = false
-    var pendingPlaceholder: (URL, String)?
+    /// Whether Chromium has marked it a stand-in, and the placeholder that waits for that (`StandInPlaceholderGate`).
+    var gate = StandInPlaceholderGate<(url: URL, title: String)>()
+    var ready: Bool { gate.marked }
     /// The tab id extensions see for it (once ready).
     var tabID = -1
     var frames: [String: Frame] = [:]
@@ -197,22 +198,20 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       }
       guard let self, let standIn else { return }
       guard standIn.browserID > 0, DewExtensionBridge.setStandIn(true, browser: standIn.browserID) else {
+        _ = standIn.gate.markEnded(succeeded: false)
         let waiting = standIn.waiting
         standIn.waiting = []
         for call in waiting { call.fail() }
         return
       }
-      standIn.ready = true
+      let pending = standIn.gate.markEnded(succeeded: true)
       standIn.tabID = DewExtensionBridge.tabID(ofBrowser: standIn.browserID)
       // Its page is the one in front (it was shown before its stand-in was made): the stand-in takes its place for
       // extensions as the current window's active tab.
       if let page = standIn.page, PageActivation.last === page { standIn.handle.activateForExtensions() }
       self.trace(standIn, "ready")
       // The page's document committed before its stand-in was made: its placeholder now, before any of its calls.
-      if let (url, title) = standIn.pendingPlaceholder {
-        standIn.pendingPlaceholder = nil
-        self.placeholder(standIn, url, title)
-      }
+      if let pending { self.placeholder(standIn, pending.url, pending.title) }
       let waiting = standIn.waiting
       standIn.waiting = []
       for call in waiting { call.run() }
@@ -370,10 +369,8 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   /// The page's new document (`didCommit`; never a same-document navigation): the stand-in loads its placeholder, then
   /// the new document's held messages go.
   private func placeholder(_ standIn: StandIn, _ url: URL, _ title: String) {
-    guard standIn.ready else {
-      standIn.pendingPlaceholder = (url, title)
-      return
-    }
+    // Only once Chromium has marked it: a document it committed before the mark would run extensions' content scripts.
+    guard standIn.gate.request((url, title)) != nil else { return }
     let served = (url.scheme == "http" || url.scheme == "https")
       && DewExtensionBridge.loadPlaceholder(inBrowser: standIn.browserID, url: url, title: title)
     standIn.unserved = !served

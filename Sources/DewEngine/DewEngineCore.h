@@ -743,7 +743,7 @@ NS_SWIFT_UI_ACTOR
 + (BOOL)canAccessInBrowser:(NSInteger)browserIdentifier extension:(NSString*)extensionID url:(NSURL*)url;
 /// A subframe of the stand-in's page as the extension's content scripts there name it (`event` "committed",
 /// "domContentLoaded", "completed" or "removed", `frameId`, `parentFrameId`, `url`, `documentId`, `parentDocumentId`, as
-/// JSON): the extension's webNavigation sees it. NO on an engine without it.
+/// JSON): the extension's webNavigation sees it. NO when Chromium didn't take it.
 + (BOOL)reportFrameInBrowser:(NSInteger)browserIdentifier extension:(NSString*)extensionID event:(NSString*)json;
 /// The stand-in's tab id as extensions see it, or -1.
 + (NSInteger)tabIDOfBrowser:(NSInteger)browserIdentifier;

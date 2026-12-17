@@ -2360,6 +2360,108 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
     return drew ? ("ok", nil) : ("no: empty", newPageInFront(d, before: before))
   }
 
+  /// The rules of an extension's (its enabled rulesets, as Chromium has them, and its dynamic and session rules) whose
+  /// conditions meet each request (`u` its address, `t` its initiator type) from a page of `page`, read in its popup: a
+  /// matcher for urlFilter, regexFilter, domains and types. JSON: per request its host, type and matching rules (source,
+  /// id, action, a redirect's `extensionPath`).
+  @MainActor static func rulesMeeting(_ ctx: E2EContext, _ system: ExtensionsSystem, _ id: String, page: String,
+                                      requests list: [[String: String]]) async -> String {
+    let requests = (try? JSONSerialization.data(withJSONObject: list.map { ["u": $0["u"] ?? "", "t": $0["t"] ?? ""] })).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    let literal = { (text: String) in (try? String(data: JSONSerialization.data(withJSONObject: [text]), encoding: .utf8)).map { String($0.dropFirst().dropLast()) } ?? "\"\"" }
+    // The page's site, for first- and third-party: its last two labels (enough for the pages these tests visit).
+    let pageLiteral = literal(page), siteLiteral = literal(page.split(separator: ".").suffix(2).joined(separator: "."))
+    return await runInPopup(ctx, system, id, """
+          const dnr = chrome.declarativeNetRequest, page = \(pageLiteral), site = \(siteLiteral);
+          const uf = (p, cs) => { let s = p, start = '', end = '';
+            if (s.startsWith('||')) { start = '^[a-z][a-z0-9+.-]*:\\\\/\\\\/([^/?#]*\\\\.)?'; s = s.slice(2); } else if (s.startsWith('|')) { start = '^'; s = s.slice(1); }
+            if (s.endsWith('|')) { end = '$'; s = s.slice(0, -1); }
+            const body = [...s].map((c) => c === '*' ? '.*' : c === '^' ? '(?:[^a-zA-Z0-9_.%-]|$)' : c.replace(/[.+?${}()|[\\]\\\\\\/]/g, '\\\\$&')).join('');
+            return new RegExp(start + body + end, cs ? '' : 'i'); };
+          const under = (h, list) => (list || []).some((d) => h === d || h.endsWith('.' + d));
+          const typeOf = { script: 'script', img: 'image', image: 'image', css: 'stylesheet', link: 'stylesheet', iframe: 'sub_frame', frame: 'sub_frame',
+            xmlhttprequest: 'xmlhttprequest', fetch: 'xmlhttprequest', beacon: 'ping', video: 'media', audio: 'media' };
+          const meets = (rule, u, h, t) => { const c = rule.condition || {};
+            const type = typeOf[t] || 'other';
+            if (c.resourceTypes && !c.resourceTypes.includes(type)) return false;
+            if (!c.resourceTypes && type === 'main_frame') return false;
+            if ((c.excludedResourceTypes || []).includes(type)) return false;
+            if (c.requestDomains && !under(h, c.requestDomains)) return false;
+            if (under(h, c.excludedRequestDomains)) return false;
+            if (c.initiatorDomains && !under(page, c.initiatorDomains)) return false;
+            if (under(page, c.excludedInitiatorDomains)) return false;
+            if (c.domainType === 'firstParty' && !(h === site || h.endsWith('.' + site))) return false;
+            if (c.domainType === 'thirdParty' && (h === site || h.endsWith('.' + site))) return false;
+            try { if (c.regexFilter && !new RegExp(c.regexFilter, c.isUrlFilterCaseSensitive ? '' : 'i').test(u)) return false; } catch (e) { return false; }
+            if (c.urlFilter && !uf(c.urlFilter, c.isUrlFilterCaseSensitive).test(u)) return false;
+            return true; };
+          const sources = [];
+          const enabled = new Set(await dnr.getEnabledRulesets());
+          for (const r of (chrome.runtime.getManifest().declarative_net_request || {}).rule_resources || []) {
+            if (!enabled.has(r.id)) continue;
+            try { sources.push({ src: r.id, path: r.path, rules: await (await fetch(chrome.runtime.getURL(r.path))).json() }); } catch (e) { sources.push({ src: r.id, path: r.path, rules: [], error: String(e) }); }
+          }
+          sources.push({ src: 'dynamic', rules: await dnr.getDynamicRules() }, { src: 'session', rules: await dnr.getSessionRules() });
+          const requests = \(requests);
+          return JSON.stringify(requests.map((q) => { const h = new URL(q.u).host;
+            return { h, t: q.t, matches: sources.flatMap((s) => s.rules.filter((rule) => meets(rule, q.u, h, q.t)).map((rule) => ({
+              src: s.src, path: s.path, id: rule.id, action: rule.action.type, priority: rule.priority || 1, regex: rule.condition.regexFilter, url: rule.condition.urlFilter,
+              keys: Object.keys(rule.condition).sort().join('+'), types: (rule.condition.resourceTypes || []).join('+'),
+              redirectPath: (rule.action.redirect || {}).extensionPath }))) }; }));
+      """)
+  }
+
+  /// The ad networks' requests `page` loaded (its resource entries under their hosts): address, host and type. On WebKit,
+  /// not one WebKit says the list of extension `id` blocked or redirected: WebKit lists an entry for a script its list
+  /// blocked, with nothing over the network, and its own list-action word (`host.listActions`, recorded while a test has
+  /// `recordsListActions` on from before the page loads) says which. A redirect's word names the address it went to (the
+  /// extension's resource), not the request's: an entry one of the extension's own redirect rules meets counts as
+  /// redirected when WebKit said its list redirected a request to that rule's resource, each such word for one entry.
+  /// Every other entry counts.
+  @available(macOS 15.4, *)
+  @MainActor static func adsLoaded(_ ctx: E2EContext, _ page: any BrowserHandle, host: WebKitExtensionHost?, id: String) async -> [[String: String]] {
+    let text = (try? await ctx.js(page, """
+      JSON.stringify(performance.getEntriesByType('resource')
+        .filter((e) => { try { return /doubleclick|googlesyndication|amazon-adsystem|criteo|rubiconproject|pubmatic|adnxs/.test(new URL(e.name).host); } catch (x) { return false; } })
+        .map((e) => ({ u: e.name, h: new URL(e.name).host, t: e.initiatorType })))
+      """))?.string ?? "[]"
+    let entries = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [[String: String]] ?? []
+    guard page.pageEngine == .webkit, let host else { return entries }
+    let ours = host.listActions.filter { $0.list.contains(id) }
+    let stopped = Set(ours.filter { !Set($0.did).isDisjoint(with: ["blockedLoad", "redirected"]) }.map(\.url.absoluteString))
+    let left = entries.filter { !stopped.contains($0["u"] ?? "") }
+    // WebKit's redirects to the extension's own resources: the path each went to, one entry apiece.
+    var redirects = ours.filter { $0.did.contains("redirected") && !["http", "https"].contains($0.url.scheme ?? "") }.map(\.url.path)
+    guard !left.isEmpty, !redirects.isEmpty, let system = (NSApp.delegate as? AppDelegate)?.appState?.extensions,
+          let pageHost = page.state.url?.host() else { return left }
+    let ruleText = await rulesMeeting(ctx, system, id, page: pageHost, requests: left)
+    let matched = (try? JSONSerialization.jsonObject(with: Data(ruleText.utf8))) as? [[String: Any]] ?? []
+    guard matched.count == left.count else {
+      ctx.log("ADS-REDIRECT|the extension's rules unread: \(ruleText.prefix(200))")
+      return left
+    }
+    var counted: [[String: String]] = []
+    var checks: [String] = []
+    for (entry, rules) in zip(left, matched) {
+      let paths = Set((rules["matches"] as? [[String: Any]] ?? []).filter { $0["action"] as? String == "redirect" }
+        .compactMap { $0["redirectPath"] as? String }
+        .map { (path: String) -> String in let bare = String(path.split(separator: "?", maxSplits: 1).first ?? ""); return bare.hasPrefix("/") ? bare : "/" + bare })
+      if let n = redirects.firstIndex(where: { paths.contains($0) }) {
+        checks.append("\(entry["h"] ?? "?") \(entry["t"] ?? "?"): redirected to \(redirects[n])")
+        redirects.remove(at: n)
+        continue
+      }
+      // A redirect rule of its meets the entry, and WebKit redirected a request, but not to that rule's resource.
+      if !paths.isEmpty, !redirects.isEmpty {
+        ctx.expect(false, "a redirect WebKit reported for the extension went to the resource of the redirect rule that meets the request",
+                   "\(entry["h"] ?? "?") \(entry["t"] ?? "?"): its rules' resources \(paths.sorted()), WebKit's redirects left \(redirects)")
+      }
+      checks.append("\(entry["h"] ?? "?") \(entry["t"] ?? "?"): counted (redirect rules \(paths.count))")
+      counted.append(entry)
+    }
+    ctx.log("ADS-REDIRECT|\(checks.joined(separator: " // "))|WebKit's redirects unused \(redirects.count)")
+    return counted
+  }
+
   /// The feature's outcome on a Chromium page, then on a WebKit page (what was blocked, dark or light, formatted or plain),
   /// or "-" for none. The WebKit page is given up to a minute to reach Chromium's outcome (a blocker's lists can come in
   /// after its first run).
@@ -2384,18 +2486,20 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
           // a blocker's stand-in script for an ad network (its redirect rules) loads there, and reads as an ad that
           // loaded.
           func adRequests() async throws -> Int {
+            guard #available(macOS 15.4, *) else { return -1 }
             // The page stays in its engine: on WebKit's list for the WebKit check, off every list for Chromium's.
             let listed = DRMRouteMatcher.e2eHosts
             DRMRouteMatcher.e2eHosts = alt ? [] : listed.union(["www.timeanddate.com"])
             defer { DRMRouteMatcher.e2eHosts = listed }
+            // WebKit's word on what the extension's list did to each request, from before the page loads.
+            let host = alt ? nil : try? await WebKitExtensionsE2ESuites.host(ctx, app)
+            host?.recordsListActions = true
+            defer { host?.recordsListActions = false }
             let (_, page) = try await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "matrix-ads"], alt: alt)
             page.load(try ctx.unwrap(URL(string: "https://www.timeanddate.com/"), "a public page with ads"))
             await ctx.sleep(15)
             ctx.expectEqual(page.pageEngine, alt ? .chromium : .webkit, "the ad page stayed in its engine")
-            let count = try await ctx.js(page, """
-              performance.getEntriesByType('resource').filter(e => { try { return /doubleclick|googlesyndication|amazon-adsystem|criteo|rubiconproject|pubmatic|adnxs/.test(new URL(e.name).host); } catch (x) { return false; } }).length
-              """)
-            return Int(count.double ?? -1)
+            return await Self.adsLoaded(ctx, page, host: host, id: entry.id).count
           }
           var count = try await adRequests()
           let started = Date()

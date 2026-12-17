@@ -24,12 +24,11 @@ struct BridgeExports {
   bool (*canAccess)(int, const char*, const char*) = nullptr;
   bool (*tabCallDone)(int, const char*, int) = nullptr;
   bool (*state)(int, const char*, void*, DoneFn) = nullptr;
-  // Optional (an engine from before them has neither): a page's subframes, and a stand-in's tab id.
   bool (*frame)(int, const char*, const char*) = nullptr;
   int (*tabID)(int) = nullptr;
   bool complete() const {
     return setHandler && setStandIn && open && post && close && pending && storage && injectDone && captureDone && placeholder &&
-           canAccess && tabCallDone && state;
+           canAccess && tabCallDone && state && frame && tabID;
   }
 };
 
@@ -68,23 +67,12 @@ const BridgeExports& Exports() {
 void (^g_handler)(NSDictionary*) = nil;
 
 // Events come from a sequence of the engine's own, in order (a message or a storage change can be megabytes): each is
-// parsed there and handed to the main thread, in the order it came, with its size ("bytes"). An engine from before
-// calls on the main thread (Chrome's UI thread), which handles it there.
+// parsed there and handed to the main thread, in the order it came, with its size ("bytes").
 void Event(const char* json) {
   if (!json) {
     return;
   }
   NSData* data = [NSData dataWithBytes:json length:strlen(json)];
-  if (NSThread.isMainThread) {
-    if (!g_handler) {
-      return;
-    }
-    NSDictionary* event = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-    if ([event isKindOfClass:[NSDictionary class]]) {
-      g_handler(event);
-    }
-    return;
-  }
   NSDictionary* parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
   if (![parsed isKindOfClass:[NSDictionary class]]) {
     return;
@@ -99,14 +87,10 @@ void Event(const char* json) {
 }
 
 // An answer comes on the events' sequence, so it reaches the main thread in its place among them (a storage change before
-// the answer to the call that made it); on the main thread from an engine from before.
+// the answer to the call that made it).
 void Done(void* context, int ok, const char* json) {
   void (^completion)(BOOL, NSString*) = (__bridge_transfer void (^)(BOOL, NSString*))context;
   NSString* text = json ? ([NSString stringWithUTF8String:json] ?: @"null") : @"null";
-  if (NSThread.isMainThread) {
-    completion(ok != 0, text);
-    return;
-  }
   dispatch_async(dispatch_get_main_queue(), ^{
     completion(ok != 0, text);
   });
@@ -201,12 +185,12 @@ void Done(void* context, int ok, const char* json) {
 }
 
 + (BOOL)reportFrameInBrowser:(NSInteger)browserIdentifier extension:(NSString*)extensionID event:(NSString*)json {
-  return Exports().complete() && Exports().frame && json.UTF8String &&
+  return Exports().complete() && json.UTF8String &&
          Exports().frame((int)browserIdentifier, extensionID.UTF8String, json.UTF8String);
 }
 
 + (NSInteger)tabIDOfBrowser:(NSInteger)browserIdentifier {
-  return Exports().complete() && Exports().tabID ? Exports().tabID((int)browserIdentifier) : -1;
+  return Exports().complete() ? Exports().tabID((int)browserIdentifier) : -1;
 }
 
 + (BOOL)answerCapture:(NSInteger)request dataURL:(NSString*)dataURL error:(NSString*)error {
