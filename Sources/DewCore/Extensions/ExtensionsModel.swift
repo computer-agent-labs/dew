@@ -85,6 +85,46 @@ public final class ExtensionsModel {
       return info
     }
   }
+
+  /// Which extensions' cached toolbar action state (`setIcon`, badge, title) must be invalidated when the engine
+  /// reports an installed-list change.
+  public enum ActionStateResetScope: Equatable, Sendable {
+    case none
+    case specific(Set<String>)
+    case all
+  }
+
+  /// Decides which extensions' action state may have been reset by Chrome without an `OnExtensionActionUpdated` event.
+  /// When specific extensions were added, removed, toggled, or updated, only those (plus any unpacked extensions, which
+  /// can reload in place alongside another change) are reset so unrelated global extensions keep their cached state.
+  /// When the engine reports a change with zero `ExtensionInfo` differences (e.g. a packed extension reloaded in place
+  /// via `allowExtensionInIncognito:` or `chrome.runtime.reload()`), every extension's action state resets.
+  public nonisolated static func actionStateReset(previous: [ExtensionInfo], incoming: [ExtensionInfo],
+                                                  isListed: Bool) -> ActionStateResetScope {
+    func normalize(_ infos: [ExtensionInfo]) -> [String: ExtensionInfo] {
+      Dictionary(infos.map { info in
+        var copy = info
+        copy.name = ExtensionDefaults.displayName(id: info.id, installedName: info.name)
+        return (copy.id, copy)
+      }, uniquingKeysWith: { _, last in last })
+    }
+    let previousByID = normalize(previous)
+    let incomingByID = normalize(incoming)
+    var diffIDs: Set<String> = []
+    for (id, info) in incomingByID where previousByID[id] != info {
+      diffIDs.insert(id)
+    }
+    for id in previousByID.keys where incomingByID[id] == nil {
+      diffIDs.insert(id)
+    }
+    if diffIDs.isEmpty {
+      return isListed && !incomingByID.isEmpty ? .all : .none
+    }
+    for (id, info) in incomingByID where info.isUnpacked {
+      diffIDs.insert(id)
+    }
+    return .specific(diffIDs)
+  }
   public private(set) var settings: ExtensionSettings { didSet { revision &+= 1 } }
   /// Extension just installed through Dew: drives the "New extension!" pin popover.
   public var newlyInstalledID: String?
@@ -197,8 +237,11 @@ public final class ExtensionsModel {
 
   /// Re-reads `controller.installed` (call from `controller.onChange`).
   public func reloadInstalled() {
-    installed = Self.withDisplayNames(controller.installed)
-    isInstalledListCurrent = controller.isInstalledListCurrent
+    let updated = Self.withDisplayNames(controller.installed)
+    if updated != installed { installed = updated }
+    if isInstalledListCurrent != controller.isInstalledListCurrent {
+      isInstalledListCurrent = controller.isInstalledListCurrent
+    }
     var changed = false
     var withdrawn: [String] = []
     for info in installed where !settings.knownIDs.contains(info.id) {
@@ -1084,13 +1127,31 @@ public final class ExtensionsModel {
     defer { releaseChromeSync(sync) }
     let wanted = chromeEnabledIDs(for: workspace)
     // An extension Chrome turned off for new permissions is never turned on here (only acceptNewPermissions does).
-    for info in installed where info.isEnabled != wanted.contains(info.id) && !(info.needsPermissionApproval && !info.isEnabled) {
+    let changes = installed.compactMap { info -> (id: String, enabled: Bool)? in
+      let shouldEnable = wanted.contains(info.id)
+      guard info.isEnabled != shouldEnable, !(info.needsPermissionApproval && !info.isEnabled) else { return nil }
+      return (info.id, shouldEnable)
+    }
+    var changedAny = false
+    for (index, change) in changes.enumerated() {
       // Passed over by the watchdog: the rest of this plan is an old workspace's, and the next sync has the list now.
       // (The call in flight when it fired can still land late; stopping it would need canceling Chrome's calls.)
       guard chromeSyncHolder == sync else { return }
-      try? await controller.setEnabled(info.id, enabled: wanted.contains(info.id))
+      let isLast = index == changes.count - 1
+      do {
+        try await controller.setEnabled(change.id, enabled: change.enabled, refresh: isLast)
+        changedAny = true
+      } catch {
+        // If the last call failed after earlier deferred calls succeeded, still refresh once so Chrome's state lands.
+        if isLast, changedAny, chromeSyncHolder == sync {
+          await controller.refresh()
+        }
+      }
     }
-    installed = Self.withDisplayNames(controller.installed)
+    if chromeSyncHolder == sync {
+      let updated = Self.withDisplayNames(controller.installed)
+      if updated != installed { installed = updated }
+    }
   }
 
   /// Ends `sync`'s turn (once: finishing after its watchdog let the next one run does nothing).

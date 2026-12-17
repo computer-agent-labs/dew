@@ -357,6 +357,11 @@ final class AccountScopedExtensions: ExtensionsController {
     try await wrapped.setEnabled(id, enabled: enabled)
   }
 
+  func setEnabled(_ id: String, enabled: Bool, refresh: Bool) async throws {
+    try open()
+    try await wrapped.setEnabled(id, enabled: enabled, refresh: refresh)
+  }
+
   func acceptNewPermissions(_ id: String, version: String?) async throws {
     try open()
     try await wrapped.acceptNewPermissions(id, version: version)

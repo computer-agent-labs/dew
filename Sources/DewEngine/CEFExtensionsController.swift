@@ -7,6 +7,7 @@ final class CEFExtensionsController: ExtensionsController {
   private weak var engine: CEFBrowserEngine?
   private(set) var installed: [ExtensionInfo] = []
   private(set) var isInstalledListCurrent = false
+  private var coreDidChangeCount = 0
   var onChange: (@MainActor () -> Void)?
   var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)?
   var onActionChange: (@MainActor (_ extensionID: String, _ browser: BrowserID?) -> Void)?
@@ -31,6 +32,7 @@ final class CEFExtensionsController: ExtensionsController {
 
   func coreDidChange() {
     guard let core = engine?.core else { return }
+    coreDidChangeCount &+= 1
     installed = core.installedExtensions.map(Self.info)
     isInstalledListCurrent = core.installedExtensionsListed
     onChange?()
@@ -225,12 +227,18 @@ final class CEFExtensionsController: ExtensionsController {
 
   func refresh() async {
     guard let core = engine?.core else { return }
+    let beforeWatch = core.hasPendingWatchEvent()
     await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in core.refreshExtensions { c.resume() } }
     let before = installed
     installed = core.installedExtensions.map(Self.info)
+    isInstalledListCurrent = core.installedExtensionsListed
     // A change Chrome's state events didn't bring (they can arrive before Chrome's listing has it, e.g. an update's new
-    // permissions): the app hears it too.
-    if installed != before { onChange?() }
+    // permissions): the app hears it too. Also fire onChange if we swallowed a pending watch event (e.g. an in-place
+    // reload where ExtensionInfo didn't change) so the model still triggers an action-state reset.
+    if installed != before || beforeWatch {
+      onChange?()
+      scheduleIsolatedSync()
+    }
   }
 
   func evaluateInManagementPage(_ script: String) async throws -> String? {
@@ -267,11 +275,21 @@ final class CEFExtensionsController: ExtensionsController {
   struct ExtensionManagementError: Error, CustomStringConvertible { let message: String; var description: String { message } }
 
   func setEnabled(_ id: String, enabled: Bool) async throws {
+    try await setEnabled(id, enabled: enabled, refresh: true)
+  }
+
+  func setEnabled(_ id: String, enabled: Bool, refresh shouldRefresh: Bool) async throws {
     guard let core = engine?.core else { throw EngineError.failed("engine gone") }
-    let error: String? = await withCheckedContinuation { c in core.setExtension(id, enabled: enabled) { c.resume(returning: $0) } }
+    let beforeCount = coreDidChangeCount
+    let error: String? = await withCheckedContinuation { c in
+      core.setExtension(id, enabled: enabled, refresh: shouldRefresh) { c.resume(returning: $0) }
+    }
     if let error { throw EngineError.failed(error) }
-    await refresh()
-    onChange?()
+    // `core.setExtension(..., refresh: true)` already refreshed and delivered `coreDidChange()` before completing;
+    // only refresh here as a fallback if the delegate callback did not run.
+    if shouldRefresh, coreDidChangeCount == beforeCount {
+      await refresh()
+    }
   }
 
   func acceptNewPermissions(_ id: String, version: String?) async throws {

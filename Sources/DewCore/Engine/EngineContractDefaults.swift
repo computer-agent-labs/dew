@@ -114,6 +114,7 @@ public extension ExtensionPromptRequest {
 public extension ExtensionsController {
   /// Whatever version it is now (self-tests and scenarios, where no prompt showed a version).
   func acceptNewPermissions(_ id: String) async throws { try await acceptNewPermissions(id, version: nil) }
+  func setEnabled(_ id: String, enabled: Bool, refresh: Bool) async throws { try await setEnabled(id, enabled: enabled) }
   var isInstalledListCurrent: Bool { true }
   func actionShortcuts(for tab: any BrowserHandle) -> [ExtensionActionShortcut] { [] }
   var keyBindingsRevision: Int { 0 }

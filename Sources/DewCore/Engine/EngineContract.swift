@@ -1527,6 +1527,10 @@ public struct ExtensionProcess: Sendable, Equatable {
   var onChange: (@MainActor () -> Void)? { get set }
   func refresh() async
   func setEnabled(_ id: String, enabled: Bool) async throws
+  /// Same as `setEnabled(_:enabled:)`, with `refresh: false` skipping the post-operation list refresh and `onChange`
+  /// notification during a multi-extension batch (the caller passes `refresh: true` on the final item or calls
+  /// `refresh()` afterwards).
+  func setEnabled(_ id: String, enabled: Bool, refresh: Bool) async throws
   /// Grants what an extension's update asks for (`ExtensionInfo.newPermissions`) and turns it on in Chrome: the user
   /// answered Dew's prompt. `version`: the version whose permissions the prompt showed; refused (throws) when the
   /// extension is another version by then (an update came in under the prompt), so it never gets what the user didn't

@@ -305,6 +305,90 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertFalse(model.settings.globalActiveIDs.contains(onePassword))
   }
 
+  /// Switching workspaces when multiple extensions toggle refreshes once at the end of the batch rather than once per
+  /// extension; a no-op switch triggers no refresh or revision bump; a failure on the final item still refreshes for
+  /// earlier deferred toggles.
+  func testWorkspaceSyncCoalescesRefreshesAcrossMultipleExtensions() async {
+    let batch = BatchRecordingExtensionsController()
+    let model = ExtensionsModel(controller: batch, persistence: InMemoryExtensionSettingsPersistence())
+    var onChangeCount = 0
+    batch.onChange = { onChangeCount += 1 }
+    // ubol is on in Home only; grammar is on in Work only (currently disabled in Chrome).
+    model.move(ubol, to: .workspace(home), from: home)
+    model.move(grammar, to: .workspace(work), from: work)
+
+    // Switching to Work toggles two extensions: ubol off (refresh: false), then grammar on (refresh: true).
+    await model.syncChromeEnabledState(for: work)
+    XCTAssertEqual(batch.setEnabledCalls.count, 2)
+    XCTAssertEqual(batch.setEnabledCalls.map(\.refresh), [false, true], "only the last toggle triggers a refresh")
+    XCTAssertEqual(onChangeCount, 1, "one coalesced onChange for the batch")
+    XCTAssertEqual(Set(batch.installed.filter(\.isEnabled).map(\.id)), [onePassword, grammar])
+
+    // Switching to another workspace with the same active set does zero work and keeps revision steady.
+    let revisionBeforeNoOp = model.revision
+    batch.resetLog()
+    onChangeCount = 0
+    await model.syncChromeEnabledState(for: work)
+    XCTAssertTrue(batch.setEnabledCalls.isEmpty)
+    XCTAssertEqual(batch.refreshCount, 0)
+    XCTAssertEqual(onChangeCount, 0)
+    XCTAssertEqual(model.revision, revisionBeforeNoOp, "no-op sync does not bump revision")
+
+    // If the final call in a multi-extension batch fails after an earlier deferred call succeeded, refresh() runs once.
+    // Order in installed: [onePassword, ubol, grammar], so switching to Home runs ubol on (deferred), then grammar off (last).
+    batch.resetLog()
+    onChangeCount = 0
+    batch.failID = grammar
+    await model.syncChromeEnabledState(for: home)
+    XCTAssertEqual(batch.setEnabledCalls.count, 2)
+    XCTAssertEqual(batch.setEnabledCalls.map(\.refresh), [false, true])
+    XCTAssertEqual(batch.refreshCount, 1, "fallback refresh runs when the final call throws after an earlier change")
+    XCTAssertEqual(onChangeCount, 1, "fallback refresh delivers the coalesced change notification")
+    XCTAssertTrue(batch.installed.first { $0.id == ubol }!.isEnabled)
+  }
+
+  /// Selective action-state reset keeps unchanged packed extensions' cached badges/icons across workspace switches,
+  /// while a no-difference notification from the engine (packed `chrome.runtime.reload()` or `allowExtensionInIncognito:`)
+  /// resets all action state even when an unpacked extension is also installed.
+  func testActionStateResetHandlesWorkspaceTogglesAndPackedInPlaceReloads() {
+    let packed = controller.installed.filter { !$0.isUnpacked }
+    let mixed = controller.installed
+
+    // Toggling one packed extension resets only that extension (unchanged global packed extensions keep their cache).
+    var toggled = packed
+    toggled[1].isEnabled = false
+    XCTAssertEqual(ExtensionsModel.actionStateReset(previous: packed, incoming: toggled, isListed: true),
+                   .specific([ubol]))
+
+    // With an unpacked extension present alongside a toggle, both the toggled extension and unpacked extension reset,
+    // while unchanged packed extensions stay untouched.
+    var toggledMixed = mixed
+    toggledMixed[1].isEnabled = false
+    XCTAssertEqual(ExtensionsModel.actionStateReset(previous: mixed, incoming: toggledMixed, isListed: true),
+                   .specific([ubol, grammar]))
+
+    // No ExtensionInfo diff (e.g. allowExtensionInIncognito: or chrome.runtime.reload() on a packed extension): resets
+    // all action state, both when only packed extensions exist and when an unpacked extension is also installed.
+    XCTAssertEqual(ExtensionsModel.actionStateReset(previous: packed, incoming: packed, isListed: true), .all)
+    XCTAssertEqual(ExtensionsModel.actionStateReset(previous: mixed, incoming: mixed, isListed: true), .all)
+
+    // Catalog display-name normalization matches model.installed (display name) against raw controller.installed.
+    let namedPrevious = ExtensionsModel.withDisplayNames(packed)
+    XCTAssertEqual(ExtensionsModel.actionStateReset(previous: namedPrevious, incoming: packed, isListed: true), .all)
+
+    // Version update and uninstall reset only the affected extension.
+    var updated = packed
+    updated[0].version = "9.0.0"
+    XCTAssertEqual(ExtensionsModel.actionStateReset(previous: packed, incoming: updated, isListed: true),
+                   .specific([onePassword]))
+    XCTAssertEqual(ExtensionsModel.actionStateReset(previous: packed, incoming: [packed[0]], isListed: true),
+                   .specific([ubol]))
+
+    // Before first listing or with no extensions installed: nothing to reset.
+    XCTAssertEqual(ExtensionsModel.actionStateReset(previous: [], incoming: [], isListed: false), .none)
+    XCTAssertEqual(ExtensionsModel.actionStateReset(previous: [], incoming: [], isListed: true), .none)
+  }
+
   func testAnExtensionWaitingForNewPermissionsStaysOffUntilAccepted() async throws {
     // An update asked for more: Chrome turned it off. Dew keeps its scope (it's still where the user put it) but never
     // tries to turn it on, which would open Chrome's own re-enable dialog.
@@ -935,6 +1019,59 @@ private final class SlowExtensionsController: ExtensionsController {
     try? await Task.sleep(nanoseconds: calls == 1 ? firstCallDelay : 60_000_000)
     try await mock.setEnabled(id, enabled: enabled)
   }
+  func acceptNewPermissions(_ id: String, version: String?) async throws { try await mock.acceptNewPermissions(id, version: version) }
+  func uninstall(_ id: String) async throws { try await mock.uninstall(id) }
+  func loadUnpacked(at url: URL) async throws -> String { try await mock.loadUnpacked(at: url) }
+  func actionState(_ id: String, for tab: any BrowserHandle) -> ExtensionActionState? { mock.actionState(id, for: tab) }
+  func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)? {
+    try await mock.openAction(id, for: tab, presentation: presentation)
+  }
+}
+
+/// Records `setEnabled(_:enabled:refresh:)` and `refresh()` calls to verify batch coalescing.
+@MainActor
+private final class BatchRecordingExtensionsController: ExtensionsController {
+  struct Call: Equatable {
+    var id: String
+    var enabled: Bool
+    var refresh: Bool
+  }
+  struct SyntheticFailure: Error {}
+  let mock = MockExtensionsController()
+  var installed: [ExtensionInfo] { mock.installed }
+  var onChange: (@MainActor () -> Void)? {
+    get { mock.onChange }
+    set { mock.onChange = newValue }
+  }
+  var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)? {
+    get { mock.onInstallRequest }
+    set { mock.onInstallRequest = newValue }
+  }
+  var webStoreURL: URL { mock.webStoreURL }
+  var failID: String?
+  private(set) var setEnabledCalls: [Call] = []
+  private(set) var refreshCount = 0
+
+  func resetLog() {
+    setEnabledCalls = []
+    refreshCount = 0
+  }
+
+  func refresh() async {
+    refreshCount += 1
+    await mock.refresh()
+  }
+
+  func setEnabled(_ id: String, enabled: Bool) async throws {
+    try await setEnabled(id, enabled: enabled, refresh: true)
+  }
+
+  func setEnabled(_ id: String, enabled: Bool, refresh: Bool) async throws {
+    setEnabledCalls.append(Call(id: id, enabled: enabled, refresh: refresh))
+    if id == failID { throw SyntheticFailure() }
+    try await mock.setEnabled(id, enabled: enabled, refresh: refresh)
+  }
+
   func acceptNewPermissions(_ id: String, version: String?) async throws { try await mock.acceptNewPermissions(id, version: version) }
   func uninstall(_ id: String) async throws { try await mock.uninstall(id) }
   func loadUnpacked(at url: URL) async throws -> String { try await mock.loadUnpacked(at: url) }

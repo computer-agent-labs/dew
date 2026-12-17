@@ -16,6 +16,7 @@
 
 #include <dlfcn.h>
 
+#include "DewExtensionCache.h"
 #include "DewExtensionPromptMatch.h"
 #include "DewNativeExtensionManager.h"
 
@@ -25,7 +26,7 @@ static NSArray<DewExtensionInfo*>* g_extensions = @[];
 static NSMutableDictionary<NSString*, NSDictionary*>* g_manifests = nil;  // id -> manifest
 static NSMutableDictionary<NSString*, NSString*>* g_paths = nil;          // id -> directory
 static NSMutableDictionary<NSString*, NSString*>* g_locations = nil;      // id -> developerPrivate location
-static NSMutableDictionary<NSString*, id>* g_actionDefaultIcons = nil;    // id -> NSData or NSNull (cached default_icon PNG)
+static extcache::ExtensionManifestCache g_extensionCache;                 // id -> cached manifest, icon PNG, action default_icon PNG
 static BOOL g_listValid = NO;                                             // last listing succeeded
 // The ids the last listing gave, while listings succeed in a row (nil after a failed one or an account switch): an id
 // gone from the next is an extension uninstalled from the shared profile.
@@ -59,6 +60,7 @@ static extmanager::TemporaryPageHolds g_temporaryHolds;
 // The open account's generation (bumped by every account switch) and the serial of the shared lists applied for it.
 static uint64_t g_accountGeneration = 1;
 static uint64_t g_listSerial = 0;
+static extmanager::WatchRefreshTracker g_watchTracker;
 
 namespace dew {
 uint64_t ExtensionAccountGeneration() {
@@ -273,12 +275,17 @@ static void NoteProfileMayHaveExtensions(DewEngineCore* engine) {
     if (![method isEqualToString:@"Runtime.bindingCalled"] || ![params containsString:@"__dewExtChanged"]) {
       return;
     }
+    g_watchTracker.NoteWatchEvent();
     if (scheduled) {
       return;  // coalesce bursts (an install fires several state changes)
     }
     scheduled = YES;
+    const uint64_t generation = g_accountGeneration;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
       scheduled = NO;
+      if (generation != g_accountGeneration || !g_watchTracker.HasPendingWatchEvent()) {
+        return;
+      }
       [weakSelf refreshExtensionsWithCompletion:^{
         DewEngineCore* s = weakSelf;
         [s.delegate engineExtensionsDidChange:s];
@@ -415,6 +422,10 @@ static BOOL ProfileMayHaveExtensions(DewEngineCore* engine) {
   }];
 }
 
+- (BOOL)hasPendingWatchEvent {
+  return g_watchTracker.HasPendingWatchEvent();
+}
+
 // MARK: Listing
 
 - (BOOL)installedExtensionsListed {
@@ -432,6 +443,7 @@ static BOOL ProfileMayHaveExtensions(DewEngineCore* engine) {
 - (void)forgetExtensionsOfProfiles {
   // Replies asked for this account's profiles are dropped from now on (ListReplyIsCurrent).
   g_accountGeneration++;
+  g_watchTracker.Reset();
   g_temporaryHolds.Reset();
   NativeExtensionUnwatch(g_nativeWatch);
   g_nativeWatch = 0;
@@ -446,7 +458,7 @@ static BOOL ProfileMayHaveExtensions(DewEngineCore* engine) {
   g_manifests = nil;
   g_paths = nil;
   g_locations = nil;
-  g_actionDefaultIcons = nil;
+  g_extensionCache.Clear();
   g_incognito = nil;
   g_incognitoUpdating = NO;
   g_listValid = NO;
@@ -474,51 +486,6 @@ static BOOL ProfileMayHaveExtensions(DewEngineCore* engine) {
     }
   }
   return nil;
-}
-
-static NSString* LargestIconPath(id icons) {
-  if ([icons isKindOfClass:NSString.class]) {
-    return icons;
-  }
-  if (![icons isKindOfClass:NSDictionary.class]) {
-    return nil;
-  }
-  NSString* best = nil;
-  int bestSize = -1;
-  for (NSString* k in icons) {
-    int size = k.intValue;
-    if (size > bestSize && [icons[k] isKindOfClass:NSString.class]) {
-      bestSize = size;
-      best = icons[k];
-    }
-  }
-  return best;
-}
-
-static NSDictionary* ActionDict(NSDictionary* manifest) {
-  for (NSString* key in @[ @"action", @"browser_action", @"page_action" ]) {
-    if ([manifest[key] isKindOfClass:NSDictionary.class]) {
-      return manifest[key];
-    }
-  }
-  return nil;
-}
-
-static NSData* ReadPNG(NSString* dir, NSString* rel) {
-  if (!dir || !rel.length) {
-    return nil;
-  }
-  NSString* path = [dir stringByAppendingPathComponent:[rel hasPrefix:@"/"] ? [rel substringFromIndex:1] : rel];
-  NSData* data = [NSData dataWithContentsOfFile:path];
-  if (!data) {
-    return nil;
-  }
-  // Normalize to PNG (icons may be any image format Chrome accepts).
-  NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:data];
-  if (!rep) {
-    return nil;
-  }
-  return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] ?: data;
 }
 
 // MARK: Native manager (patch 0086)
@@ -553,12 +520,20 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
       return;
     }
     // Ready carries no change (the list asked with the watch waited for it too); every change after it refreshes.
-    if (!extmanager::WatchEventRefreshes(event) || scheduled) {
+    if (!extmanager::WatchEventRefreshes(event)) {
+      return;
+    }
+    g_watchTracker.NoteWatchEvent();
+    if (scheduled) {
       return;
     }
     scheduled = YES;
+    const uint64_t generation = g_accountGeneration;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
       scheduled = NO;
+      if (generation != g_accountGeneration || !g_watchTracker.HasPendingWatchEvent()) {
+        return;
+      }
       [weakSelf refreshExtensionsWithCompletion:^{
         DewEngineCore* s = weakSelf;
         [s.delegate engineExtensionsDidChange:s];
@@ -584,6 +559,7 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
       return;
     }
     [s ensureNativeExtensionWatch:path];
+    const uint64_t watchSerialAtStart = g_watchTracker.BeginRefresh();
     NativeExtensionList(path, ^(NSArray<NSDictionary*>* items, NSString* error) {
       DewEngineCore* s2 = weakSelf;
       if (!s2 || !extmanager::ListReplyIsCurrent(generation, g_accountGeneration, path, [s2 sharedProfilePath])) {
@@ -598,6 +574,7 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
       }
       g_listValid = YES;
       g_listSerial++;
+      g_watchTracker.RefreshApplied(watchSerialAtStart);
       [s2 applyExtensionItems:items];
       // A workspace removal waiting in the engine for an extension that's in the shared profile again is canceled.
       NSMutableSet<NSString*>* ids = [NSMutableSet set];
@@ -610,11 +587,19 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
   }];
 }
 
-/// A patch 0086 operation on the shared profile's `identifier`, then the list refreshed and the delegate told, as the
-/// hidden page's calls did. `completion` gets the status and the error (nil on success).
+/// A patch 0086 operation on the shared profile's `identifier`, then (when `refresh` is YES) the list refreshed and the
+/// delegate told, as the hidden page's calls did. `completion` gets the status and the error (nil on success).
 - (void)runNativeOperation:(int)operation
                  extension:(NSString*)identifier
                    version:(nullable NSString*)version
+                completion:(void (^)(int status, NSString* _Nullable error))completion {
+  [self runNativeOperation:operation extension:identifier version:version refresh:YES completion:completion];
+}
+
+- (void)runNativeOperation:(int)operation
+                 extension:(NSString*)identifier
+                   version:(nullable NSString*)version
+                   refresh:(BOOL)refresh
                 completion:(void (^)(int status, NSString* _Nullable error))completion {
   __weak DewEngineCore* weakSelf = self;
   void (^done)(int, NSString*) = [completion copy];
@@ -629,6 +614,10 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
       DewEngineCore* s1 = weakSelf;
       if (!s1 || !extmanager::ListReplyIsCurrent(generation, g_accountGeneration, path, [s1 sharedProfilePath])) {
         done(extmanager::kOperationCancelled, extmanager::OperationError(extmanager::kOperationCancelled, nil));
+        return;
+      }
+      if (!refresh) {
+        done(status, extmanager::OperationError(status, error));
         return;
       }
       [s1 refreshExtensionsWithCompletion:^{
@@ -708,6 +697,7 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
          "(i.homePage && i.homePage.url) || '', perms, added, known: !!access[i.id], apis: (access[i.id] || {}).apis || [], hosts: "
          "(access[i.id] || {}).hosts || [], incognito: i.incognitoAccess ? (i.incognitoAccess.isEnabled "
          "? (i.incognitoAccess.isActive ? 1 : 0) : -1) : -1}); } return out; })()";
+    const uint64_t watchSerialAtStart = g_watchTracker.BeginRefresh();
     [page evaluateJavaScript:kScript
                  userGesture:NO
                   completion:^(NSString* json, NSString* error) {
@@ -726,6 +716,7 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
                     g_listValid = [items isKindOfClass:NSArray.class];
                     if (g_listValid) {
                       g_listSerial++;
+                      g_watchTracker.RefreshApplied(watchSerialAtStart);
                     }
                     [s applyExtensionItems:g_listValid ? items : @[]];
                     completion(g_listValid);
@@ -807,7 +798,7 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     g_paths = [NSMutableDictionary dictionary];
     g_locations = [NSMutableDictionary dictionary];
   }
-  g_actionDefaultIcons = [NSMutableDictionary dictionary];
+  NSString* profileDir = self.profileDirectory;
   NSMutableArray* list = [NSMutableArray array];
   for (NSDictionary* i in items) {
     NSString* identifier = i[@"id"];
@@ -820,12 +811,13 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     info.version = i[@"version"] ?: @"";
     info.extensionDescription = i[@"description"] ?: @"";
     info.enabled = [i[@"state"] isEqualToString:@"ENABLED"];
-    info.unpacked = [i[@"location"] isEqualToString:@"UNPACKED"];
+    NSString* location = [i[@"location"] isKindOfClass:NSString.class] ? i[@"location"] : @"";
+    info.unpacked = [location isEqualToString:@"UNPACKED"];
     if (!g_incognito) {
       g_incognito = [NSMutableDictionary dictionary];
     }
     g_incognito[identifier] = [i[@"incognito"] isKindOfClass:NSNumber.class] ? i[@"incognito"] : @(-1);
-    g_locations[identifier] = [i[@"location"] isKindOfClass:NSString.class] ? i[@"location"] : @"";
+    g_locations[identifier] = location;
     info.permissions = [i[@"perms"] isKindOfClass:NSArray.class] ? i[@"perms"] : @[];
     info.apiPermissions = [i[@"apis"] isKindOfClass:NSArray.class] ? i[@"apis"] : @[];
     info.hostPermissions = [i[@"hosts"] isKindOfClass:NSArray.class] ? i[@"hosts"] : @[];
@@ -845,34 +837,35 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     info.optionsURL = options.length ? [NSURL URLWithString:options] : nil;
     NSString* home = i[@"home"];
     info.homepageURL = home.length ? [NSURL URLWithString:home] : nil;
-    NSString* dir = [self directoryForExtension:identifier version:info.version path:i[@"path"]];
-    NSDictionary* manifest = nil;
-    if (dir) {
-      NSData* data = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"manifest.json"]];
-      manifest = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingFragmentsAllowed error:nil] : nil;
-      g_paths[identifier] = dir;
+    NSString* rawPath = [i[@"path"] isKindOfClass:NSString.class] ? i[@"path"] : @"";
+    const bool checkDiskStamps = info.unpacked || [location isEqualToString:@"COMMAND_LINE"];
+    extcache::LookupResult cached = g_extensionCache.LookupOrLoad(
+        identifier, profileDir, info.version, rawPath, checkDiskStamps, ^NSString* {
+          return [self directoryForExtension:identifier version:info.version path:rawPath];
+        });
+    if (cached.dir.length) {
+      g_paths[identifier] = cached.dir;
+    } else {
+      [g_paths removeObjectForKey:identifier];
     }
-    if ([manifest isKindOfClass:NSDictionary.class]) {
-      g_manifests[identifier] = manifest;
+    if (cached.manifest) {
+      g_manifests[identifier] = cached.manifest;
       // Its content scripts' pages reach it too (a page of its own can message them, `tabs.sendMessage`, with no
       // permission): their matches count with its host permissions.
-      NSMutableArray<NSString*>* hosts = [info.hostPermissions mutableCopy];
-      id scripts = manifest[@"content_scripts"];
-      for (id script in [scripts isKindOfClass:NSArray.class] ? scripts : @[]) {
-        id matches = [script isKindOfClass:NSDictionary.class] ? script[@"matches"] : nil;
-        for (id match in [matches isKindOfClass:NSArray.class] ? matches : @[]) {
-          if ([match isKindOfClass:NSString.class] && ![hosts containsObject:match]) {
+      if (cached.contentScriptMatches.count) {
+        NSMutableArray<NSString*>* hosts = [info.hostPermissions mutableCopy];
+        for (NSString* match in cached.contentScriptMatches) {
+          if (![hosts containsObject:match]) {
             [hosts addObject:match];
           }
         }
+        info.hostPermissions = hosts;
       }
-      info.hostPermissions = hosts;
-      NSDictionary* action = ActionDict(manifest);
-      NSString* popup = [action[@"default_popup"] isKindOfClass:NSString.class] ? action[@"default_popup"] : nil;
-      info.hasPopup = popup.length > 0;
-      info.popupPath = popup.length ? popup : nil;
-      info.iconPNG = ReadPNG(dir, LargestIconPath(manifest[@"icons"])) ?: ReadPNG(dir, LargestIconPath(action[@"default_icon"]));
+      info.hasPopup = cached.hasPopup;
+      info.popupPath = cached.popupPath;
+      info.iconPNG = cached.iconPNG;
     } else {
+      [g_manifests removeObjectForKey:identifier];
       info.hasPopup = NO;
       // Its content scripts can't be read: what it reaches is unknown.
       info.permissionsKnown = NO;
@@ -884,6 +877,24 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
   }];
   g_extensions = list;
   NSSet<NSString*>* listed = [NSSet setWithArray:[list valueForKey:@"identifier"]];
+  g_extensionCache.PruneNotIn(listed);
+  for (NSMutableDictionary* map in @[ g_manifests, g_paths, g_locations, g_incognito ?: @{} ]) {
+    if (![map isKindOfClass:NSMutableDictionary.class]) {
+      continue;
+    }
+    NSMutableArray* stale = nil;
+    for (NSString* key in map) {
+      if (![listed containsObject:key]) {
+        if (!stale) {
+          stale = [NSMutableArray array];
+        }
+        [stale addObject:key];
+      }
+    }
+    if (stale.count) {
+      [map removeObjectsForKeys:stale];
+    }
+  }
   if (g_listValid && g_listedIDs) {
     for (NSString* gone in g_listedIDs) {
       if (![listed containsObject:gone]) {
@@ -918,7 +929,14 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
 // MARK: Enable / disable / uninstall / load unpacked
 
 - (void)runManagement:(NSString*)script completion:(void (^)(NSString*))completion {
-  [self runManagement:script acceptingPrompt:nil extension:nil completion:completion];
+  [self runManagement:script acceptingPrompt:nil extension:nil refresh:YES completion:completion];
+}
+
+- (void)runManagement:(NSString*)script
+      acceptingPrompt:(NSString*)promptKind
+            extension:(NSString*)identifier
+           completion:(void (^)(NSString*))completion {
+  [self runManagement:script acceptingPrompt:promptKind extension:identifier refresh:YES completion:completion];
 }
 
 /// `promptKind`: Chrome confirms this call (patch 0032's kind: "reenable", "uninstall") and Dew already decided yes for
@@ -926,6 +944,7 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
 - (void)runManagement:(NSString*)script
       acceptingPrompt:(NSString*)promptKind
             extension:(NSString*)identifier
+              refresh:(BOOL)refresh
            completion:(void (^)(NSString*))completion {
   __weak DewEngineCore* weakSelf = self;
   const BOOL acceptDialog = promptKind != nil;
@@ -943,6 +962,10 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
                   completion:^(NSString* json, NSString* error) {
                     if (acceptDialog) {
                       [page setGhostOnScreenForDialogs:NO];
+                    }
+                    if (!refresh) {
+                      completion(error);
+                      return;
                     }
                     [weakSelf refreshExtensionsWithCompletion:^{
                       DewEngineCore* s = weakSelf;
@@ -965,6 +988,13 @@ static NSString* JSString(NSString* s) {
 
 
 - (void)setExtension:(NSString*)identifier enabled:(BOOL)enabled completion:(void (^)(NSString*))completion {
+  [self setExtension:identifier enabled:enabled refresh:YES completion:completion];
+}
+
+- (void)setExtension:(NSString*)identifier
+             enabled:(BOOL)enabled
+             refresh:(BOOL)refresh
+          completion:(void (^)(NSString*))completion {
   // Enabling an extension Chrome disabled for new permissions opens Chrome's re-enable dialog, which the user never
   // answers in Dew (the management page is never on screen: the call would wait, and the dialog show the next time the
   // page's ghost is ordered in for another dialog). Only the user's answer turns it on (acceptNewPermissionsOfExtension:).
@@ -980,6 +1010,7 @@ static NSString* JSString(NSString* s) {
     [self runNativeOperation:enabled ? extmanager::kEnable : extmanager::kDisable
                    extension:identifier
                      version:nil
+                     refresh:refresh
                   completion:^(int status, NSString* error) {
                     DewEngineCore* s = weakSelf;
                     if (status != extmanager::kOperationNeedsPage || !s) {
@@ -989,6 +1020,9 @@ static NSString* JSString(NSString* s) {
                     // A supervised profile's approval flow: chrome://extensions' own call.
                     const uint64_t hold = [s holdTemporaryManagementPage];
                     [s runManagement:script
+                     acceptingPrompt:nil
+                           extension:nil
+                             refresh:refresh
                           completion:^(NSString* pageError) {
                             [weakSelf releaseTemporaryManagementPage:hold];
                             done(pageError);
@@ -996,7 +1030,7 @@ static NSString* JSString(NSString* s) {
                   }];
     return;
   }
-  [self runManagement:script completion:completion];
+  [self runManagement:script acceptingPrompt:nil extension:nil refresh:refresh completion:completion];
 }
 
 /// The hidden page's accept: chrome.management.setEnabled on an extension that escalated its permissions shows Chrome's
@@ -1499,7 +1533,7 @@ static NSColor* _Nullable ColorFromARGB(uint32_t argb) {
 - (DewExtensionActionState*)actionStateForExtension:(NSString*)identifier tab:(DewBrowser*)tab {
   DewExtensionInfo* info = [self extensionWithIdentifier:identifier];
   NSDictionary* manifest = g_manifests[identifier];
-  NSDictionary* action = ActionDict(manifest);
+  NSDictionary* action = extcache::ActionDict(manifest);
   if (!info || !action) {
     return nil;
   }
@@ -1534,16 +1568,8 @@ static NSColor* _Nullable ColorFromARGB(uint32_t argb) {
                   (__bridge void*)state);
   }
   if (!state.iconIsDynamic) {
-    if (!g_actionDefaultIcons) {
-      g_actionDefaultIcons = [NSMutableDictionary dictionary];
-    }
-    id cached = g_actionDefaultIcons[identifier];
-    if (!cached) {
-      NSData* iconData = ReadPNG(g_paths[identifier], LargestIconPath(action[@"default_icon"]));
-      cached = iconData ?: NSNull.null;
-      g_actionDefaultIcons[identifier] = cached;
-    }
-    state.iconPNG = (cached != NSNull.null ? (NSData*)cached : nil) ?: info.iconPNG;
+    NSData* iconData = g_extensionCache.ActionDefaultIcon(identifier);
+    state.iconPNG = iconData ?: info.iconPNG;
   }
   return state;
 }

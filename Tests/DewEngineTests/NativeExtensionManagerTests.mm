@@ -207,4 +207,32 @@ static void RecordCancel(uint64_t job) {
   XCTAssertNotNil(OperationError(kOperationNotStarted, nil));
 }
 
+- (void)testWatchRefreshTrackerSuppressesDuplicatePostOperationRefresh {
+  WatchRefreshTracker tracker;
+  XCTAssertFalse(tracker.HasPendingWatchEvent());
+
+  // Dew's own toggle emits a watch event before its post-operation refresh starts: once applied, the 250 ms watch
+  // timer has nothing left to refresh.
+  tracker.NoteWatchEvent();
+  XCTAssertTrue(tracker.HasPendingWatchEvent());
+  const uint64_t s1 = tracker.BeginRefresh();
+  tracker.RefreshApplied(s1);
+  XCTAssertFalse(tracker.HasPendingWatchEvent(), @"already covered by the applied refresh");
+
+  // A new external change (e.g. chrome.runtime.reload()) arriving while a refresh is in flight stays pending.
+  tracker.NoteWatchEvent();
+  const uint64_t s2 = tracker.BeginRefresh();
+  tracker.NoteWatchEvent();
+  tracker.RefreshApplied(s2);
+  XCTAssertTrue(tracker.HasPendingWatchEvent(), @"event after BeginRefresh still triggers its watch refresh");
+
+  // A failed refresh never calls RefreshApplied, so the timer still runs.
+  (void)tracker.BeginRefresh();
+  XCTAssertTrue(tracker.HasPendingWatchEvent());
+
+  // Account switch drops earlier watch events.
+  tracker.Reset();
+  XCTAssertFalse(tracker.HasPendingWatchEvent());
+}
+
 @end

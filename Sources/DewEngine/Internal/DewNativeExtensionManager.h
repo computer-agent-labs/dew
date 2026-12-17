@@ -290,6 +290,26 @@ inline bool RemovalStillWanted(uint64_t generationAtStart, uint64_t generationNo
   return generationAtStart == generationNow && !inSharedListNow;
 }
 
+// Suppresses redundant 250 ms watch-timer refreshes when a Dew-initiated refresh has already applied every watch event
+// emitted before that refresh started. A watch event arriving after a refresh starts (such as an external
+// `chrome.runtime.reload()` or a reload from `dew://extensions`) keeps a higher serial and still refreshes.
+class WatchRefreshTracker {
+ public:
+  void NoteWatchEvent() { watchSerial_++; }
+  uint64_t BeginRefresh() const { return watchSerial_; }
+  void RefreshApplied(uint64_t startedAt) {
+    if (startedAt > refreshedSerial_) {
+      refreshedSerial_ = startedAt;
+    }
+  }
+  bool HasPendingWatchEvent() const { return watchSerial_ > refreshedSerial_; }
+  void Reset() { refreshedSerial_ = watchSerial_; }
+
+ private:
+  uint64_t watchSerial_ = 0;
+  uint64_t refreshedSerial_ = 0;
+};
+
 }  // namespace dew::extmanager
 
 NS_ASSUME_NONNULL_END

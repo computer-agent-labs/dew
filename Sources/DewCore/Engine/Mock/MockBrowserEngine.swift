@@ -1521,13 +1521,27 @@ public final class MockExtensionsController: ExtensionsController {
     return rep.representation(using: .png, properties: [:])
   }
 
-  public func refresh() async {}
+  private var pendingChangeNotification = false
+  public func refresh() async {
+    if pendingChangeNotification {
+      pendingChangeNotification = false
+      onChange?()
+    }
+  }
   public func setEnabled(_ id: String, enabled: Bool) async throws {
+    try await setEnabled(id, enabled: enabled, refresh: true)
+  }
+  public func setEnabled(_ id: String, enabled: Bool, refresh: Bool) async throws {
     guard let i = installed.firstIndex(where: { $0.id == id }) else { return }
     // As Chrome: an extension waiting for its new permissions stays off until they're accepted.
     if enabled, installed[i].needsPermissionApproval { throw MockExtensionError.needsPermissionApproval }
     installed[i].isEnabled = enabled
-    onChange?()
+    if refresh {
+      pendingChangeNotification = false
+      onChange?()
+    } else {
+      pendingChangeNotification = true
+    }
   }
   public enum MockExtensionError: Error { case needsPermissionApproval, versionChanged }
   /// Ids whose new permissions were accepted (tests).

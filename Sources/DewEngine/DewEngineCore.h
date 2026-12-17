@@ -451,8 +451,13 @@ NS_SWIFT_UI_ACTOR
 - (nullable NSString*)passwordSavingControllerForProfile:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
 /// Starts the (lazy) extension management page and publishes the installed list (engineExtensionsDidChange).
 - (void)warmUpExtensions;
+- (BOOL)hasPendingWatchEvent;
 - (void)refreshExtensionsWithCompletion:(void (^)(void))completion;
 - (void)setExtension:(NSString*)identifier enabled:(BOOL)enabled completion:(void (^)(NSString* _Nullable error))completion;
+- (void)setExtension:(NSString*)identifier
+             enabled:(BOOL)enabled
+             refresh:(BOOL)refresh
+          completion:(void (^)(NSString* _Nullable error))completion;
 - (void)uninstallExtension:(NSString*)identifier completion:(void (^)(NSString* _Nullable error))completion;
 /// Turns an extension Chrome disabled for new permissions (`needsPermissionApproval`) back on, granting them: Chrome's
 /// own re-enable path, its confirmation answered by the engine (the user answered Dew's prompt). `setExtension:enabled:`

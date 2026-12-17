@@ -70,8 +70,9 @@ final class ExtensionsSystem {
   @ObservationIgnored private var popupUnderPrompt: String?
   @ObservationIgnored private let iconDirectory: URL
   @ObservationIgnored private let iconIOQueue = DispatchQueue(label: "DewApp.ExtensionsSystem.iconIO", qos: .utility)
-  @ObservationIgnored private let iconWriteGeneration = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+  @ObservationIgnored private let iconFileGenerations = OSAllocatedUnfairLock<[String: UInt64]>(initialState: [:])
   @ObservationIgnored private var icons: [String: NSImage] = [:]
+  @ObservationIgnored private var iconDataByID: [String: Data] = [:]
   @ObservationIgnored private var popupDelegate: ExtensionPopupDelegate?
   /// The latest popup being created (an older one finishing later is dropped).
   @ObservationIgnored private var pendingOpen: UUID?
@@ -328,10 +329,9 @@ final class ExtensionsSystem {
   /// overflow menus (Chrome reports every installed extension on every main-frame navigation).
   @ObservationIgnored private(set) var actionRevisions: [ActionRevisionKey: Int] = [:]
   @ObservationIgnored private var actionBuckets: [String: ActionRevisionBucket] = [:]
-  /// Bumped when the installed list changes (an extension enabled, disabled, reloaded, updated: Chrome starts it from its
-  /// manifest again without reporting a change, Dew's workspace switches included).
-  private(set) var actionEpoch = 0
-  @ObservationIgnored private var actionEpochRaw = 0
+  /// Incremented on full action-state resets (e.g. an in-place extension reload where `ExtensionInfo` did not change);
+  /// selective resets bump per-extension `actionRevisions` and `actionBuckets` so unchanged buttons keep their cache.
+  @ObservationIgnored private(set) var actionEpoch = 0
   @ObservationIgnored private var actionCache: [ActionCacheKey: ActionAppearance?] = [:]
   struct ActionRevisionKey: Hashable {
     var id: String
@@ -342,7 +342,6 @@ final class ExtensionsSystem {
     var browser: BrowserID
     var pageRevision: Int
     var defaultRevision: Int
-    var epoch: Int
   }
 
   private func actionBucket(for id: String) -> ActionRevisionBucket {
@@ -370,10 +369,29 @@ final class ExtensionsSystem {
     }
   }
 
+  /// Full action-state reset when the engine reports a change with no `ExtensionInfo` diff (such as a packed extension
+  /// reloaded in place by `allowExtensionInIncognito:` or `chrome.runtime.reload()`).
   private func actionStateMayHaveReset() {
-    actionEpochRaw += 1
-    actionEpoch = actionEpochRaw
+    actionEpoch += 1
+    let ids = Set(model.installed.map(\.id)).union(actionBuckets.keys)
+    for id in ids {
+      actionRevisions[ActionRevisionKey(id: id, browser: nil), default: 0] += 1
+      actionBuckets[id]?.revision &+= 1
+    }
     actionCache.removeAll()
+  }
+
+  /// Invalidates cached action state only for extensions whose installed state changed (or unpacked extensions, which
+  /// Chrome can reload in place without changing manifest fields).
+  private func resetActionState(for ids: Set<String>) {
+    guard !ids.isEmpty else { return }
+    for id in ids {
+      actionRevisions[ActionRevisionKey(id: id, browser: nil), default: 0] += 1
+      actionBuckets[id]?.revision &+= 1
+    }
+    if !actionCache.isEmpty {
+      actionCache = actionCache.filter { !ids.contains($0.key.id) }
+    }
   }
 
   /// The action state `id`'s button shows in `workspaceID`'s title row (that workspace's shown page); nil without a page,
@@ -383,19 +401,15 @@ final class ExtensionsSystem {
   func actionAppearance(_ id: String, in workspaceID: UUID?, observe: Bool = true) -> ActionAppearance? {
     // Read before anything can return: a button that found no page yet (its browser not made yet after a tab switch)
     // must still draw again at the next change (the new page's first navigation reports every extension).
-    let epoch: Int
     if observe {
-      epoch = actionEpoch
       _ = actionBucket(for: id).revision
-    } else {
-      epoch = actionEpochRaw
     }
     guard controller.reportsActionChanges, let workspaceID,
           let browser = rowBrowser.map({ $0(workspaceID) }) ?? (workspaceID == currentWorkspaceID ? activeBrowser() : nil)
     else { return nil }
     let key = ActionCacheKey(id: id, browser: browser.id,
                              pageRevision: actionRevisions[ActionRevisionKey(id: id, browser: browser.id)] ?? 0,
-                             defaultRevision: actionRevisions[ActionRevisionKey(id: id, browser: nil)] ?? 0, epoch: epoch)
+                             defaultRevision: actionRevisions[ActionRevisionKey(id: id, browser: nil)] ?? 0)
     if let cached = actionCache[key] { return cached }
     let appearance = controller.actionState(id, for: browser).map { state in
       ActionAppearance(title: state.title, icon: state.iconIsDynamic ? state.iconPNG.flatMap(NSImage.init(data:)) : nil,
@@ -429,7 +443,7 @@ final class ExtensionsSystem {
 
   /// An uninstalled extension's saved icons (its own and its install prompt's) go with it.
   func removeIconFiles(_ id: String) {
-    iconWriteGeneration.withLock { $0 &+= 1 }
+    iconFileGenerations.withLock { $0[id, default: 0] &+= 1 }
     let dir = iconDirectory
     iconIOQueue.sync {
       for name in ["\(id).png", "pending-\(id).png"] {
@@ -437,29 +451,44 @@ final class ExtensionsSystem {
       }
     }
     icons[id] = nil
+    iconDataByID[id] = nil
   }
 
   private func writeIcons() {
-    icons = [:]
-    let gen = iconWriteGeneration.withLock {
-      $0 &+= 1
-      return $0
+    let installedIDs = Set(model.installed.map(\.id))
+    for id in icons.keys where !installedIDs.contains(id) { icons[id] = nil }
+    for id in iconDataByID.keys where !installedIDs.contains(id) { iconDataByID[id] = nil }
+    var dirty: [(String, Data)] = []
+    for info in model.installed {
+      guard let data = info.iconPNG else {
+        icons[info.id] = nil
+        iconDataByID[info.id] = nil
+        continue
+      }
+      if iconDataByID[info.id] == data { continue }
+      icons[info.id] = nil
+      iconDataByID[info.id] = data
+      dirty.append((info.id, data))
     }
-    let pairs: [(String, Data)] = model.installed.compactMap { info in
-      guard let data = info.iconPNG else { return nil }
-      return (info.id, data)
+    guard !dirty.isEmpty else { return }
+    let snapshot = dirty
+    let changed: [(id: String, data: Data, generation: UInt64)] = iconFileGenerations.withLock { generations in
+      snapshot.map { id, data in
+        let gen = generations[id, default: 0] &+ 1
+        generations[id] = gen
+        return (id, data, gen)
+      }
     }
-    guard !pairs.isEmpty else { return }
     let dir = iconDirectory
-    let genBox = iconWriteGeneration
+    let genBox = iconFileGenerations
     iconIOQueue.async {
       let fm = FileManager.default
       try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-      for (id, data) in pairs {
-        guard genBox.withLock({ $0 }) == gen else { return }
-        let url = dir.appendingPathComponent("\(id).png")
-        if let existing = try? Data(contentsOf: url), existing == data { continue }
-        try? data.write(to: url, options: .atomic)
+      for item in changed {
+        guard genBox.withLock({ $0[item.id, default: 0] }) == item.generation else { continue }
+        let url = dir.appendingPathComponent("\(item.id).png")
+        if let existing = try? Data(contentsOf: url), existing == item.data { continue }
+        try? item.data.write(to: url, options: .atomic)
       }
     }
   }
@@ -467,7 +496,13 @@ final class ExtensionsSystem {
   func installedDidChange() {
     let previousNew = model.newlyInstalledID
     let arrivals = model.sigmaOSArrivals
-    actionStateMayHaveReset()
+    let resetScope = ExtensionsModel.actionStateReset(previous: model.installed, incoming: controller.installed,
+                                                      isListed: controller.isInstalledListCurrent)
+    switch resetScope {
+    case .none: break
+    case .specific(let ids): resetActionState(for: ids)
+    case .all: actionStateMayHaveReset()
+    }
     model.reloadInstalled()
     // A SigmaOS import's extension came in and took SigmaOS's places: Chrome's enable state follows them.
     if model.sigmaOSArrivals != arrivals { Task { await model.syncChromeEnabledState(for: currentWorkspaceID) } }
