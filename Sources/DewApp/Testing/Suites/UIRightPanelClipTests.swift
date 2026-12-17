@@ -907,8 +907,10 @@ extension UISuites {
       let p = try ctx.unwrap(peek(), "peek")
       try await ctx.waitUntil("its page loads", timeout: 10) { p.state.url?.path == "/theme/green.html" && !p.state.isLoading }
       await ctx.sleep(1.0)
-      // Through the pages' bands (160 pt), under the Peek's buttons (they end 8 + 4 × 36 + 3 × 8 pt below its top).
-      let row = w.frame.height - main.view.convert(main.view.bounds, to: nil).maxY + 150
+      // Through the pages' bands (160 pt), under the Peek's buttons (they end 8 + 4 × 36 + 3 × 8 pt below its top, which
+      // is the card's, 46 pt above the page's: 130 pt into the page). 25 pt above the band's bottom, out of where the
+      // main card's own blur mixes its red with the white under the band (lighter, it reads as red seen through two blurs).
+      let row = w.frame.height - main.view.convert(main.view.bounds, to: nil).maxY + 135
       @MainActor func still() async -> RightPanelFrames.BlurRow? {
         guard let stream = try? await E2EWindowStream.start(w, maxFrames: 30) else { return nil }
         await ctx.sleep(0.2)
