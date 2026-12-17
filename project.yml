@@ -102,13 +102,19 @@ settings:
   configs:
     Debug:
       SWIFT_OPTIMIZATION_LEVEL: -Onone
+    # Optimized builds compile whole-module, as the released app does. A test build can compile every target but
+    # DewCore per file instead, several times faster to build, by passing DEW_APP_SWIFT_MODE=singlefile on the
+    # xcodebuild command line. DewCore always stays whole-module (its target, below): the app calls into it everywhere,
+    # and built that way the app measured as fast as the whole-module build.
     Release:
       SWIFT_OPTIMIZATION_LEVEL: -O
-      SWIFT_COMPILATION_MODE: wholemodule
+      SWIFT_COMPILATION_MODE: $(DEW_APP_SWIFT_MODE)
+      DEW_APP_SWIFT_MODE: wholemodule
       DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
     ReleaseE2E:
       SWIFT_OPTIMIZATION_LEVEL: -O
-      SWIFT_COMPILATION_MODE: wholemodule
+      SWIFT_COMPILATION_MODE: $(DEW_APP_SWIFT_MODE)
+      DEW_APP_SWIFT_MODE: wholemodule
       DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
 
 packages:
@@ -182,6 +188,11 @@ targets:
         STRIP_STYLE: non-global  # keeps what Dew and DewEngine link
         DEFINES_MODULE: YES
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION) $(DEW_E2E_CONDITION)
+      configs:
+        Release:
+          SWIFT_COMPILATION_MODE: wholemodule
+        ReleaseE2E:
+          SWIFT_COMPILATION_MODE: wholemodule
 
   DewEngine:
     type: framework
