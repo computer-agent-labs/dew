@@ -174,6 +174,222 @@ final class HindsightStoreTests: XCTestCase {
     XCTAssertEqual(site.map(\.url.host), ["docs.bread.example"], "a site is its registrable domain")
   }
 
+  /// Top-K search queries (partial, multi-word AND, and any-word OR) must match a naive full join on ordering,
+  /// deduplication, filters, and tie-breaking by `capturedAt DESC` even when timestamps are non-monotonic or many rows
+  /// share an identical bm25 score at the cutoff boundary.
+  func testSearchOrderingAndTieBreakingMatchesFullScan() async throws {
+    let database = try HindsightDatabase.inMemory()
+    let store = try HindsightStore(database: database)
+    // Unrelated filler pages so `tiedword` has a realistic positive IDF (otherwise 28/30 docs match and bm25 is ~0).
+    for i in 0..<80 {
+      try await store.keep(page("https://filler.example/p/\(i)", "Filler \(i)", "unrelated archive note \(i)", at: TimeInterval(i) * 60), calendar: calendar)
+    }
+    // 25 identical-length pages that all tie on bm25 for "tiedword", with non-monotonic timestamps (oldest rowid has
+    // a newer timestamp than some higher rowids) and three sites.
+    let offsets: [TimeInterval] = [
+      10, 5, 14, 7, 18, 6, 20, 9, 16, 4,
+      23, 8, 12, 7.5, 22, 4.5, 17, 11, 15, 8.5,
+      25, 6.5, 19, 9.5, 13,
+    ]
+    for (i, offset) in offsets.enumerated() {
+      let site = ["alpha.example", "beta.example", "gamma.example"][i % 3]
+      let unique = "marker\(String(format: "%02d", i))"
+      let body = "tiedword hydration sourdough flour dough water \(unique)"
+      try await store.keep(page("https://\(site)/tied/\(i)", "Common Title", body, at: offset * day), calendar: calendar)
+    }
+    // 3 strictly better pages for "tiedword" (in title and repeated in body), with earlier timestamps than the newest
+    // tied rows, so bm25 must put them first and the remaining slots must be the newest tied rows by capturedAt DESC.
+    for i in 0..<3 {
+      let body = "tiedword tiedword tiedword hydration sourdough \(i)"
+      try await store.keep(page("https://alpha.example/best/\(i)", "Tiedword Guide", body, at: TimeInterval(i + 1) * day), calendar: calendar)
+    }
+    // Two versions of the same URL on different days: dedup keeps one hit per address.
+    try await store.keep(page("https://beta.example/dup", "Hydration Notes", "hydration water flour v1", at: 10.25 * day), calendar: calendar)
+    try await store.keep(page("https://beta.example/dup", "Hydration Notes", "hydration water flour dough v2", at: 30 * day), calendar: calendar)
+
+    // Compare raw SQL rows from the optimized statement against a direct join reference for each query shape.
+    struct RowKey: Equatable { let id: Int64; let capturedAt: Date; let rank: Double }
+    func fetch(_ sql: String, _ arguments: StatementArguments) async throws -> [RowKey] {
+      try await database.writer.read { db in
+        try Row.fetchAll(db, sql: sql, arguments: arguments).map {
+          RowKey(id: $0["id"], capturedAt: $0["capturedAt"], rank: $0["rank"])
+        }
+      }
+    }
+    func naiveSQL(_ search: HindsightSearch, anyWord: Bool) -> (String, StatementArguments) {
+      let query = HindsightWords.query(search.text)
+      var filters: [String] = []
+      var args: [any DatabaseValueConvertible] = []
+      var sql: String
+      if anyWord {
+        sql = """
+          SELECT c.id, c.capturedAt, bm25(captureWords, 4.0, 1.0) AS rank
+          FROM captureWords JOIN capture c ON c.id = captureWords.rowid WHERE captureWords MATCH ?
+          """
+        args.append(HindsightStore.anyWordTerms(query).joined(separator: " OR "))
+      } else {
+        let terms = query.phrases.map { HindsightStore.term($0.joined(separator: " ")) } + query.words.map(HindsightStore.term)
+        let partialSQL: (String, [any DatabaseValueConvertible])? = query.partial.map { word in
+          if word.count <= HindsightWords.prefixMaximum {
+            return ("(c.id IN (SELECT rowid FROM capturePrefixes WHERE capturePrefixes MATCH ?) OR c.id IN (SELECT rowid FROM captureWords WHERE captureWords MATCH ?))",
+                    [HindsightStore.term(word), HindsightStore.term(word)])
+          }
+          return ("c.id IN (SELECT rowid FROM captureWords WHERE captureWords MATCH ?)", [HindsightStore.term(word) + "*"])
+        }
+        if terms.isEmpty, let partialSQL {
+          sql = "SELECT c.id, c.capturedAt, 0.0 AS rank FROM capture c WHERE " + partialSQL.0
+          args += partialSQL.1
+        } else {
+          sql = """
+            SELECT c.id, c.capturedAt, bm25(captureWords, 4.0, 1.0) AS rank
+            FROM captureWords JOIN capture c ON c.id = captureWords.rowid WHERE captureWords MATCH ?
+            """
+          args.append(terms.joined(separator: " AND "))
+          if let partialSQL { filters.append(partialSQL.0); args += partialSQL.1 }
+        }
+      }
+      if let from = search.from { filters.append("c.capturedAt >= ?"); args.append(from) }
+      if let until = search.until { filters.append("c.capturedAt <= ?"); args.append(until) }
+      if !search.sites.isEmpty {
+        filters.append("c.site IN (\(search.sites.map { _ in "?" }.joined(separator: ",")))")
+        args += search.sites.map { $0.lowercased() }
+      }
+      if !filters.isEmpty { sql += " AND " + filters.joined(separator: " AND ") }
+      sql += " ORDER BY rank, c.capturedAt DESC LIMIT ?"
+      args.append(search.limit * 4)
+      return (sql, StatementArguments(args))
+    }
+
+    let from = start.addingTimeInterval(8 * day)
+    let until = start.addingTimeInterval(22 * day)
+    let cases: [HindsightSearch] = [
+      HindsightSearch("hydr", limit: 2),
+      HindsightSearch("hydr", from: from, until: until, sites: ["alpha.example", "beta.example"], limit: 2),
+      HindsightSearch("hydrati", limit: 2),
+      HindsightSearch("hydrati", from: from, until: until, sites: ["beta.example"], limit: 2),
+      HindsightSearch("zzzz", limit: 2),
+      HindsightSearch("tiedword ", limit: 2),  // 3 better + 25 tied, limit*4 = 8 crosses the tie boundary
+      HindsightSearch("tiedword ", from: from, until: until, sites: ["alpha.example", "gamma.example"], limit: 2),
+      HindsightSearch("water hydr", limit: 2),
+      HindsightSearch("water hydrati", limit: 2),
+      HindsightSearch("water dough ", limit: 2),
+      HindsightSearch("water dough ", limit: 20),  // fewer matching rows than limit*4
+      HindsightSearch("tiedword nonexistent ", limit: 2, anyWord: true),
+      HindsightSearch("tiedword nonexistent ", from: from, until: until, sites: ["alpha.example", "beta.example"], limit: 2, anyWord: true),
+    ]
+    for search in cases {
+      let query = HindsightWords.query(search.text)
+      let optimized = try XCTUnwrap(HindsightStore.primarySearchQuery(search, query: query))
+      let (refSQL, refArgs) = naiveSQL(search, anyWord: false)
+      let got = try await fetch(optimized.sql, optimized.arguments)
+      let expected = try await fetch(refSQL, refArgs)
+      XCTAssertEqual(got, expected, "primary mismatch for \(search.text) sites=\(search.sites)")
+
+      if let fallback = HindsightStore.anyWordSearchQuery(search, query: query) {
+        let (anyRefSQL, anyRefArgs) = naiveSQL(search, anyWord: true)
+        let gotAny = try await fetch(fallback.sql, fallback.arguments)
+        let expectedAny = try await fetch(anyRefSQL, anyRefArgs)
+        XCTAssertEqual(gotAny, expectedAny, "anyWord mismatch for \(search.text) sites=\(search.sites)")
+      }
+    }
+
+    // End-to-end search check on the tie boundary and dedup.
+    let now = start.addingTimeInterval(35 * day)
+    let partialHits = try await store.search(HindsightSearch("hydr", limit: 3), now: now)
+    XCTAssertEqual(partialHits.map(\.url.absoluteString), [
+      "https://beta.example/dup",
+      "https://gamma.example/tied/20",
+      "https://beta.example/tied/10",
+    ], "partial search returns newest captures first, deduplicated by address")
+
+    let tiedHits = try await store.search(HindsightSearch("tiedword ", limit: 5), now: now)
+    XCTAssertEqual(tiedHits.count, 5)
+    XCTAssertEqual(Set(tiedHits.prefix(3).map(\.url.path)), ["/best/0", "/best/1", "/best/2"],
+                   "strictly higher bm25 hits come before tied rows")
+    XCTAssertEqual(tiedHits.dropFirst(3).map(\.url.path), ["/tied/20", "/tied/10"],
+                   "tied rows break ties by capturedAt DESC")
+
+    let anyHits = try await store.search(HindsightSearch("tiedword nonexistent ", limit: 5, anyWord: true), now: now)
+    XCTAssertEqual(anyHits.count, 5)
+    XCTAssertTrue(anyHits.allSatisfy { !$0.matchesAllWords })
+    XCTAssertEqual(Set(anyHits.prefix(3).map(\.url.path)), ["/best/0", "/best/1", "/best/2"])
+  }
+
+  /// Deterministic query-plan and bytecode guard: `capture.content` must never be read inside an FTS5 scan loop,
+  /// `capture` must never be table-scanned or probed per-rowid into FTS5 (`=M`), and `capture` rows are fetched only
+  /// by primary key after selecting the top-K rowids.
+  func testSearchQueryPlansDeferContentReadUntilTopK() async throws {
+    let database = try HindsightDatabase.inMemory()
+    let store = try HindsightStore(database: database)
+    try await store.keep(page("https://bread.example/1", "Bread", bread), calendar: calendar)
+    try await store.keep(page("https://travel.example/2", "Lisbon", hotel, at: day), calendar: calendar)
+
+    let from = start
+    let until = start.addingTimeInterval(10 * day)
+    let searches: [(String, HindsightSearch, Bool)] = [
+      ("partial short", HindsightSearch("hydr", limit: 3), false),
+      ("partial short + filters", HindsightSearch("hydr", from: from, until: until, sites: ["bread.example"], limit: 3), false),
+      ("partial long", HindsightSearch("hydrati", limit: 3), false),
+      ("partial long + filters", HindsightSearch("hydrati", from: from, until: until, sites: ["bread.example"], limit: 3), false),
+      ("ranked AND", HindsightSearch("water dough ", limit: 3), false),
+      ("ranked AND + short partial", HindsightSearch("water hydr", limit: 3), false),
+      ("ranked AND + long partial", HindsightSearch("water hydrati", limit: 3), false),
+      ("ranked AND + filters", HindsightSearch("water dough ", from: from, until: until, sites: ["bread.example"], limit: 3), false),
+      ("anyWord OR + filters", HindsightSearch("water dough rooftop ", from: from, until: until, sites: ["bread.example"], limit: 3, anyWord: true), true),
+    ]
+
+    try await database.writer.read { db in
+      let captureRootPage = try XCTUnwrap(Int.fetchOne(db, sql: "SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = 'capture'"))
+      let contentColumn = try XCTUnwrap(
+        Row.fetchAll(db, sql: "PRAGMA table_info(capture)").first { ($0["name"] as String?) == "content" }?["cid"] as Int?
+      )
+
+      for (label, search, useAnyWord) in searches {
+        let query = HindsightWords.query(search.text)
+        let statement = try XCTUnwrap(
+          useAnyWord
+            ? HindsightStore.anyWordSearchQuery(search, query: query)
+            : HindsightStore.primarySearchQuery(search, query: query),
+          label
+        )
+        let plan = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + statement.sql, arguments: statement.arguments)
+          .compactMap { $0["detail"] as String? }
+
+        XCTAssertFalse(plan.contains { $0.contains("=M") }, "\(label): FTS5 rowid pushdown in plan: \(plan)")
+        let nonCoveringScans = plan.filter { ($0.contains("SCAN c ") || $0.contains("SCAN capture ")) && !$0.contains("USING COVERING INDEX") }
+        XCTAssertTrue(nonCoveringScans.isEmpty, "\(label): non-covering scan on capture: \(plan)")
+        XCTAssertTrue(plan.contains { $0.contains("SEARCH c USING INTEGER PRIMARY KEY") }, "\(label): expected PK lookup on top rows: \(plan)")
+
+        let vm = try Row.fetchAll(db, sql: "EXPLAIN " + statement.sql, arguments: statement.arguments)
+        let captureCursors = Set(vm.compactMap { row -> Int? in
+          (row["opcode"] as String?) == "OpenRead" && (row["p2"] as Int?) == captureRootPage ? (row["p1"] as Int?) : nil
+        })
+        XCTAssertFalse(captureCursors.isEmpty, "\(label): expected capture cursor")
+
+        // Collect all FTS5 VFilter..VNext address ranges and ensure `capture.content` is never read inside them.
+        var ftsRanges: [ClosedRange<Int>] = []
+        for (index, row) in vm.enumerated() where (row["opcode"] as String?) == "VFilter" {
+          let cursor: Int = row["p1"]
+          let startAddr: Int = row["addr"]
+          if let endRow = vm[(index + 1)...].first(where: { ($0["opcode"] as String?) == "VNext" && ($0["p1"] as Int?) == cursor }) {
+            ftsRanges.append(startAddr...(endRow["addr"] as Int))
+          }
+        }
+        for row in vm {
+          let opcode: String = row["opcode"]
+          let p1: Int = row["p1"]
+          if ["Rewind", "Last", "Next", "Prev"].contains(opcode) {
+            XCTAssertFalse(captureCursors.contains(p1), "\(label): table scan opcode \(opcode) on capture cursor \(p1)")
+          }
+          if opcode == "Column", captureCursors.contains(p1), (row["p2"] as Int?) == contentColumn {
+            let addr: Int = row["addr"]
+            XCTAssertFalse(ftsRanges.contains { $0.contains(addr) }, "\(label): read capture.content inside FTS5 loop at addr \(addr)")
+          }
+        }
+      }
+    }
+  }
+
   func testForgetsPagesSitesRangesAndEverything() async throws {
     let store = try makeStore()
     try await store.keep(page("https://a.example/1", "1", bread), calendar: calendar)

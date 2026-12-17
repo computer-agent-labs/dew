@@ -434,51 +434,19 @@ public actor HindsightStore {
 
   // MARK: Searching
 
+  /// A prepared search SQL statement and its bound arguments.
+  struct SearchQuery {
+    let sql: String
+    let arguments: StatementArguments
+  }
+
   /// Pages whose title or text has every word of the search (phrases in order, the last word as typed), best first:
   /// bm25 with the title counting more, nudged toward what was read lately. One result per address, its latest match.
   public func search(_ search: HindsightSearch, now: Date = Date()) throws -> [HindsightHit] {
     let query = HindsightWords.query(search.text)
-    guard !query.isEmpty, search.limit > 0 else { return [] }
-    var terms: [String] = query.phrases.map { Self.term($0.joined(separator: " ")) }
-    terms += query.words.map(Self.term)
-    var filters: [String] = []
-    var arguments: [any DatabaseValueConvertible] = []
-    // The word being typed: a short beginning from the beginnings' table (or the word itself), a longer one as an
-    // FTS5 prefix of the words (few words share it, so the range is short).
-    var partial: (sql: String, arguments: [any DatabaseValueConvertible])?
-    if let word = query.partial {
-      if word.count <= HindsightWords.prefixMaximum {
-        partial = ("""
-          (c.id IN (SELECT rowid FROM capturePrefixes WHERE capturePrefixes MATCH ?)
-           OR c.id IN (SELECT rowid FROM captureWords WHERE captureWords MATCH ?))
-          """, [Self.term(word), Self.term(word)])
-      } else {
-        partial = ("c.id IN (SELECT rowid FROM captureWords WHERE captureWords MATCH ?)", [Self.term(word) + "*"])
-      }
-    }
-    var sql: String
-    if terms.isEmpty, let partial {
-      // Only a word being typed: the pages with a word starting so, latest first.
-      sql = "SELECT c.id, c.uuid, c.url, c.capturedAt, c.flags, c.content, 0.0 AS rank FROM capture c WHERE " + partial.sql
-      arguments += partial.arguments
-    } else {
-      sql = """
-        SELECT c.id, c.uuid, c.url, c.capturedAt, c.flags, c.content, bm25(captureWords, 4.0, 1.0) AS rank
-        FROM captureWords JOIN capture c ON c.id = captureWords.rowid WHERE captureWords MATCH ?
-        """
-      arguments.append(terms.joined(separator: " AND "))
-      if let partial {
-        filters.append(partial.sql)
-        arguments += partial.arguments
-      }
-    }
-    let (rangeFilters, rangeArguments) = Self.rangeFilters(search)
-    filters += rangeFilters
-    arguments += rangeArguments
-    if !filters.isEmpty { sql += " AND " + filters.joined(separator: " AND ") }
-    sql += " ORDER BY rank, c.capturedAt DESC LIMIT ?"
-    arguments.append(search.limit * 4)
-    let rows = try database.writer.read { db in try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments)) }
+    guard let primary = Self.primarySearchQuery(search, query: query) else { return [] }
+    let partialOnly = query.phrases.isEmpty && query.words.isEmpty
+    let rows = try database.writer.read { db in try Row.fetchAll(db, sql: primary.sql, arguments: primary.arguments) }
 
     var seen = Set<String>()
     // Each page's text, by version: the passages are made for the pages returned only, not every one looked at.
@@ -504,21 +472,10 @@ public actor HindsightStore {
       return scored
     }
     let strict = scored(rows, allWords: true)
-    var found = terms.isEmpty ? strict.map(\.hit) : strict.sorted { $0.score > $1.score }.map(\.hit)
+    var found = partialOnly ? strict.map(\.hit) : strict.sorted { $0.score > $1.score }.map(\.hit)
     // Too few with every word: the pages with any of the words that say something, after them.
-    let anyTerms = Self.anyWordTerms(query)
-    if search.anyWord, found.count < search.limit, words.count >= 2, !anyTerms.isEmpty {
-      var anySQL = """
-        SELECT c.id, c.uuid, c.url, c.capturedAt, c.flags, c.content, bm25(captureWords, 4.0, 1.0) AS rank
-        FROM captureWords JOIN capture c ON c.id = captureWords.rowid WHERE captureWords MATCH ?
-        """
-      var anyArguments: [any DatabaseValueConvertible] = [anyTerms.joined(separator: " OR ")]
-      let (rangeFilters, rangeArguments) = Self.rangeFilters(search)
-      if !rangeFilters.isEmpty { anySQL += " AND " + rangeFilters.joined(separator: " AND ") }
-      anyArguments += rangeArguments
-      anySQL += " ORDER BY rank, c.capturedAt DESC LIMIT ?"
-      anyArguments.append(search.limit * 4)
-      let anyRows = try database.writer.read { db in try Row.fetchAll(db, sql: anySQL, arguments: StatementArguments(anyArguments)) }
+    if found.count < search.limit, let fallback = Self.anyWordSearchQuery(search, query: query) {
+      let anyRows = try database.writer.read { db in try Row.fetchAll(db, sql: fallback.sql, arguments: fallback.arguments) }
       found += scored(anyRows, allWords: false).sorted { $0.score > $1.score }.map(\.hit)
     }
     return found.prefix(search.limit).map { hit in
@@ -528,16 +485,165 @@ public actor HindsightStore {
     }
   }
 
-  /// A search's time range and sites, as filters on `capture c`.
-  private static func rangeFilters(_ search: HindsightSearch) -> ([String], [any DatabaseValueConvertible]) {
-    var filters: [String] = []
+  /// The primary SQL query for `search`: picks the top `limit * 4` rowids using only FTS5 and covering indexes
+  /// (`capture_on_capturedAt`, `capture_on_site`), and reads `capture` (and its compressed `content`) only for those
+  /// winning rows.
+  static func primarySearchQuery(_ search: HindsightSearch, query: HindsightWords.Query) -> SearchQuery? {
+    guard !query.isEmpty, search.limit > 0 else { return nil }
+    var terms: [String] = query.phrases.map { term($0.joined(separator: " ")) }
+    terms += query.words.map(term)
+    let limit = search.limit * 4
+    if terms.isEmpty, let word = query.partial {
+      return partialSearchQuery(word: word, search: search, limit: limit)
+    }
+    return rankedSearchQuery(match: terms.joined(separator: " AND "), partialWord: query.partial, search: search, limit: limit)
+  }
+
+  /// The any-word fallback SQL query for `search`, when applicable.
+  static func anyWordSearchQuery(_ search: HindsightSearch, query: HindsightWords.Query) -> SearchQuery? {
+    let anyTerms = anyWordTerms(query)
+    guard search.anyWord, search.limit > 0, query.allWords.count >= 2, !anyTerms.isEmpty else { return nil }
+    return rankedSearchQuery(match: anyTerms.joined(separator: " OR "), partialWord: nil, search: search, limit: search.limit * 4)
+  }
+
+  /// Only a word being typed: matching rowids from the FTS5 index(es), narrowed by site via `capture_on_site`, then
+  /// walked newest-first on `capture_on_capturedAt` (covering) up to `limit` before reading `capture.content`.
+  private static func partialSearchQuery(word: String, search: HindsightSearch, limit: Int) -> SearchQuery {
     var arguments: [any DatabaseValueConvertible] = []
-    if let from = search.from { filters.append("c.capturedAt >= ?"); arguments.append(from) }
-    if let until = search.until { filters.append("c.capturedAt <= ?"); arguments.append(until) }
-    if !search.sites.isEmpty {
-      filters.append("c.site IN (\(search.sites.map { _ in "?" }.joined(separator: ",")))")
+    // Short beginnings come from the beginnings' table (or the word itself); longer ones as an FTS5 prefix of the words.
+    let ftsSQL: String
+    if word.count <= HindsightWords.prefixMaximum {
+      ftsSQL = """
+        SELECT rowid AS id FROM capturePrefixes WHERE capturePrefixes MATCH ?
+        UNION
+        SELECT rowid AS id FROM captureWords WHERE captureWords MATCH ?
+        """
+      arguments += [term(word), term(word)]
+    } else {
+      ftsSQL = "SELECT rowid AS id FROM captureWords WHERE captureWords MATCH ?"
+      arguments.append(term(word) + "*")
+    }
+    let matchedSQL: String
+    if search.sites.isEmpty {
+      matchedSQL = ftsSQL
+    } else {
+      let marks = search.sites.map { _ in "?" }.joined(separator: ",")
+      // Unary `+` keeps SQLite from pushing `rowid = ?` into FTS5 as one lookup per site row.
+      if word.count <= HindsightWords.prefixMaximum {
+        matchedSQL = "SELECT id FROM (\(ftsSQL)) WHERE +id IN (SELECT id FROM capture WHERE site IN (\(marks)))"
+      } else {
+        matchedSQL = "\(ftsSQL) AND +captureWords.rowid IN (SELECT id FROM capture WHERE site IN (\(marks)))"
+      }
       arguments += search.sites.map { $0.lowercased() }
     }
+    let (dateFilters, dateArguments) = dateFilters(search, qualifier: "c.")
+    let dateClause = dateFilters.isEmpty ? "" : " AND " + dateFilters.joined(separator: " AND ")
+    arguments += dateArguments
+    arguments.append(limit)
+    // `LIMIT 0` when `matched` is empty skips opening `capture_on_capturedAt` altogether.
+    let sql = """
+      WITH matched(id) AS MATERIALIZED (
+        \(matchedSQL)
+      ),
+      top(id) AS (
+        SELECT c.id
+        FROM capture c INDEXED BY capture_on_capturedAt
+        WHERE c.id IN (SELECT id FROM matched)\(dateClause)
+        ORDER BY c.capturedAt DESC
+        LIMIT CASE WHEN EXISTS (SELECT 1 FROM matched) THEN ? ELSE 0 END
+      )
+      SELECT c.id, c.uuid, c.url, c.capturedAt, c.flags, c.content, 0.0 AS rank
+      FROM top CROSS JOIN capture c ON c.id = top.id
+      ORDER BY c.capturedAt DESC
+      """
+    return SearchQuery(sql: sql, arguments: StatementArguments(arguments))
+  }
+
+  /// Ranked FTS5 search (`bm25` ascending, ties broken by `capturedAt DESC`, capped at `limit`). Filters run on FTS5
+  /// and covering indexes only; `bounds` finds the `limit`-th rank cutoff so `capture` rows (and `content`) are read
+  /// only for the final `limit` winners, breaking any boundary ties via `capture_on_capturedAt`.
+  private static func rankedSearchQuery(
+    match: String,
+    partialWord: String?,
+    search: HindsightSearch,
+    limit: Int
+  ) -> SearchQuery {
+    var filters: [String] = []
+    var arguments: [any DatabaseValueConvertible] = [match]
+    // Unary `+` on `captureWords.rowid` prevents SQLite from turning `IN (...)` into per-rowid FTS5 re-probes.
+    if let word = partialWord {
+      if word.count <= HindsightWords.prefixMaximum {
+        filters.append("""
+          (+captureWords.rowid IN (SELECT rowid FROM capturePrefixes WHERE capturePrefixes MATCH ?)
+           OR +captureWords.rowid IN (SELECT rowid FROM captureWords WHERE captureWords MATCH ?))
+          """)
+        arguments += [term(word), term(word)]
+      } else {
+        filters.append("+captureWords.rowid IN (SELECT rowid FROM captureWords WHERE captureWords MATCH ?)")
+        arguments.append(term(word) + "*")
+      }
+    }
+    let (hitsDateFilters, hitsDateArguments) = dateFilters(search, qualifier: "")
+    if !hitsDateFilters.isEmpty {
+      filters.append("+captureWords.rowid IN (SELECT id FROM capture WHERE \(hitsDateFilters.joined(separator: " AND ")))")
+      arguments += hitsDateArguments
+    }
+    if !search.sites.isEmpty {
+      let marks = search.sites.map { _ in "?" }.joined(separator: ",")
+      filters.append("+captureWords.rowid IN (SELECT id FROM capture WHERE site IN (\(marks)))")
+      arguments += search.sites.map { $0.lowercased() }
+    }
+    let filterClause = filters.isEmpty ? "" : " AND " + filters.joined(separator: " AND ")
+
+    let (tiedDateFilters, tiedDateArguments) = dateFilters(search, qualifier: "c.")
+    let tiedDateClause = tiedDateFilters.isEmpty ? "" : " AND " + tiedDateFilters.joined(separator: " AND ")
+
+    arguments.append(limit - 1)
+    arguments.append(limit)
+    arguments += tiedDateArguments
+    arguments.append(limit)
+
+    let sql = """
+      WITH hits(id, rank) AS MATERIALIZED (
+        SELECT captureWords.rowid, bm25(captureWords, 4.0, 1.0)
+        FROM captureWords
+        WHERE captureWords MATCH ?\(filterClause)
+      ),
+      cutoff(r) AS MATERIALIZED (
+        SELECT rank FROM hits ORDER BY rank LIMIT 1 OFFSET ?
+      ),
+      bounds(r, below, overflow) AS MATERIALIZED (
+        SELECT c.r, SUM(h.rank < c.r), SUM(h.rank <= c.r) > ?
+        FROM cutoff c JOIN hits h
+      ),
+      tied(id, rank) AS (
+        SELECT c.id, (SELECT r FROM bounds)
+        FROM capture c INDEXED BY capture_on_capturedAt
+        WHERE c.id IN (SELECT id FROM hits WHERE rank = (SELECT r FROM bounds))\(tiedDateClause)
+        ORDER BY c.capturedAt DESC
+        LIMIT CASE WHEN (SELECT overflow FROM bounds) = 1 THEN ? - (SELECT below FROM bounds) ELSE 0 END
+      ),
+      top(id, rank) AS (
+        SELECT h.id, h.rank FROM hits h, bounds b
+        WHERE b.r IS NULL
+           OR (b.overflow = 0 AND h.rank <= b.r)
+           OR (b.overflow = 1 AND h.rank < b.r)
+        UNION ALL
+        SELECT id, rank FROM tied
+      )
+      SELECT c.id, c.uuid, c.url, c.capturedAt, c.flags, c.content, top.rank
+      FROM top CROSS JOIN capture c ON c.id = top.id
+      ORDER BY top.rank, c.capturedAt DESC
+      """
+    return SearchQuery(sql: sql, arguments: StatementArguments(arguments))
+  }
+
+  /// A search's time bounds, as SQL predicates with `qualifier` (e.g. `"c."` or `""`).
+  private static func dateFilters(_ search: HindsightSearch, qualifier: String) -> ([String], [any DatabaseValueConvertible]) {
+    var filters: [String] = []
+    var arguments: [any DatabaseValueConvertible] = []
+    if let from = search.from { filters.append("\(qualifier)capturedAt >= ?"); arguments.append(from) }
+    if let until = search.until { filters.append("\(qualifier)capturedAt <= ?"); arguments.append(until) }
     return (filters, arguments)
   }
 
