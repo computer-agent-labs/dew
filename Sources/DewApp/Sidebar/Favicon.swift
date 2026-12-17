@@ -73,8 +73,6 @@ final class Favicon: NSView {
   /// the picture and its gray.
   private(set) var saturation: CGFloat = 1
   private var saturationMotion: Animation?
-  /// The last picture saturated, so a layout pass with nothing new runs no Core Image.
-  private var saturatedCache: (key: String, source: AnyObject?, saturation: CGFloat, result: CGImage?)?
 
   /// In the title pill (an image there): its menu, the pill's context menu. Elsewhere it's no element (a row's favicon
   /// is part of the row's button).
@@ -299,52 +297,12 @@ final class Favicon: NSView {
     LayerMotion.replace(imageLayer, "contents", to: contents, animation: motion)
   }
 
-  /// `source` (or `make()`'s picture) at `saturation`, as SwiftUI's `.saturation` shows it: from the cache when it's the
-  /// same picture and saturation.
+  /// `source` (or `make()`'s picture) at `saturation`, as SwiftUI's `.saturation` shows it: shared across favicons and
+  /// recycled rows via `FaviconSaturationCache`.
   private func saturated(_ source: NSImage?, key: String, scale: CGFloat, make: (() -> CGImage?)? = nil) -> CGImage? {
-    if let cache = saturatedCache, cache.key == key, cache.source === source, cache.saturation == saturation { return cache.result }
-    var picture: CGImage?
     if let source {
-      var rect = CGRect(x: 0, y: 0, width: size * scale, height: size * scale)
-      // The representation the image draws for the slot, at its own pixels: the layer scales it to the slot (a
-      // 16-pixel globe drawn down to 15 pixels on the CPU first was up to 14 levels off).
-      if let rep = source.bestRepresentation(for: rect, context: nil, hints: nil) as? NSBitmapImageRep, let own = rep.cgImage {
-        picture = own
-      } else {
-        picture = source.cgImage(forProposedRect: &rect, context: nil, hints: nil)
-      }
-    } else {
-      picture = make?()
+      return FaviconSaturationCache.shared.saturated(source, slotPixels: size * scale, saturation: saturation)
     }
-    let result = picture.flatMap { Self.saturate($0, by: saturation) }
-    saturatedCache = (key, source, saturation, result)
-    return result
-  }
-
-  /// SwiftUI's `.saturation(amount)`, on the CPU (no Core Image at launch: its setup was most of the first layout's
-  /// card shadow), at the picture's own pixels: each pixel mixed with its gray (Rec. 709 luma) by `amount` on its
-  /// sRGB-encoded values, clamped. Not in linear light: measured, linear
-  /// light was up to 50 levels off the reference capture on a colorful icon, the encoded values 1.
-  private static func saturate(_ picture: CGImage, by amount: CGFloat) -> CGImage? {
-    let width = picture.width, height = picture.height
-    guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-    var pixels = [UInt8](repeating: 0, count: width * height * 4)
-    return pixels.withUnsafeMutableBytes { bytes -> CGImage? in
-      guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-      context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
-      let s = Float(amount)
-      let p = bytes.bindMemory(to: UInt8.self)
-      for i in stride(from: 0, to: width * height * 4, by: 4) {
-        let a = Float(p[i + 3]) / 255
-        guard a > 0 else { continue }
-        let r = min(1, Float(p[i]) / 255 / a), g = min(1, Float(p[i + 1]) / 255 / a), b = min(1, Float(p[i + 2]) / 255 / a)
-        let luma = 0.2125 * r + 0.7154 * g + 0.0721 * b
-        p[i] = UInt8((max(0, min(1, luma + s * (r - luma))) * a * 255).rounded())
-        p[i + 1] = UInt8((max(0, min(1, luma + s * (g - luma))) * a * 255).rounded())
-        p[i + 2] = UInt8((max(0, min(1, luma + s * (b - luma))) * a * 255).rounded())
-      }
-      return context.makeImage()
-    }
+    return FaviconSaturationCache.shared.saturated(key: key, scale: scale, saturation: saturation) { make?() }
   }
 }

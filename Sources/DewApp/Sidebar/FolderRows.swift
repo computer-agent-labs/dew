@@ -834,10 +834,10 @@ final class FolderIcon: NSView {
 @MainActor
 final class CardSlice: NSView {
   private let shape = StillShapeLayer()
-  /// The carve, baked: the outline's blur drawn once into a picture (no Core Image filter on a card at
-  /// rest), drawn again only when the slice's size, its edges, light or dark, or the screen's scale change.
+  /// The carve, baked as a horizontally 9-sliced picture (`CardCarveSlice`): shared across cards of the same shape,
+  /// appearance, and scale so live resizing and folder opens only move `carve.frame` without re-blurring.
   private let carve = StillLayer()
-  private var carveKey: CarveKey?
+  private var carveShown: CarveShown?
   private let light = StillGradientLayer()
   private let lightMask = StillShapeLayer()
   private let box = StillShapeLayer()
@@ -857,7 +857,8 @@ final class CardSlice: NSView {
     wantsLayer = true
     for l in [shape, carve, light, lightMask, box] as [CALayer] {
       l.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(),
-                   "colors": NSNull(), "hidden": NSNull(), "contents": NSNull()]
+                   "colors": NSNull(), "hidden": NSNull(), "contents": NSNull(), "contentsCenter": NSNull(),
+                   "contentsScale": NSNull()]
     }
     layer?.addSublayer(shape)
     layer?.addSublayer(carve)
@@ -919,20 +920,26 @@ final class CardSlice: NSView {
       box.fillColor = colors.accent.opacity(dark ? 0.04 : 0.05).cgColor(in: appearance)
     }
     guard edges.tinted else { return }
-    // The carve: the shape's outline, 3 pt, its open ends run 8 pt past the row, blurred, nudged, inside the shape only.
+    // The carve: the shape's outline, 3 pt, its open ends run 8 pt past the row, blurred, nudged, inside the shape only,
+    // fetched from the shared bounded 9-slice cache (`CardCarveSlice`).
     let open: CGFloat = -8
-    let outlineRect = CGRect(x: rect.minX, y: rect.minY + (edges.top ? 0 : open), width: rect.width,
-                             height: rect.height - (edges.top ? 0 : open) - (edges.bottom ? 0 : open))
-    carve.frame = bounds
     let scale = window?.backingScaleFactor ?? 2
-    let key = CarveKey(size: bounds.size, top: edges.top, bottom: edges.bottom, outerTop: outerTop, outerBottom: outerBottom,
-                       dark: dark, scale: scale)
-    if key != carveKey {
-      carveKey = key
-      carve.contents = Self.bakeCarve(size: bounds.size, scale: scale,
-                                      outline: Self.path(outlineRect, top: edges.top ? r : 0, bottom: edges.bottom ? r : 0),
-                                      clip: path, ink: NSColor.black.withAlphaComponent(dark ? 0.55 : 0.13).cgColor)
-      carve.contentsScale = scale
+    let shown = CarveShown(size: bounds.size, lead: lead, top: edges.top, bottom: edges.bottom, outerTop: outerTop,
+                           outerBottom: outerBottom, cornerRadius: r, dark: dark, scale: scale)
+    if shown != carveShown {
+      carveShown = shown
+      if let slice = CardCarveSlice.shared.slice(bounds: bounds.size, lead: lead, outerTop: outerTop,
+                                                 outerBottom: outerBottom, top: edges.top, bottom: edges.bottom,
+                                                 cornerRadius: r, dark: dark, scale: scale,
+                                                 blurContext: Self.carveBlurContext) {
+        if carve.contents as AnyObject? !== slice.image { carve.contents = slice.image }
+        if carve.contentsScale != scale { carve.contentsScale = scale }
+        if carve.contentsCenter != slice.center { carve.contentsCenter = slice.center }
+        if carve.frame != slice.frame { carve.frame = slice.frame }
+      } else {
+        carve.contents = nil
+        carve.frame = bounds
+      }
     }
     // The bottom light: a 0.75 pt line inside the card's bottom edge, from clear at the card's middle to white at its bottom.
     light.frame = rect
@@ -946,83 +953,28 @@ final class CardSlice: NSView {
                                top: edges.top ? r - 0.375 : 0, bottom: r - 0.375)
   }
 
-  private struct CarveKey: Equatable {
+  private struct CarveShown: Equatable {
     var size: CGSize
+    var lead: CGFloat
     var top: Bool
     var bottom: Bool
     var outerTop: CGFloat
     var outerBottom: CGFloat
+    var cornerRadius: CGFloat
     var dark: Bool
     var scale: CGFloat
   }
 
-  /// The carve as one picture, in the slice's own top-down points: the outline stroked 3 pt, blurred (`.blur(radius:
-  /// 1.6)`: Core Image's Gaussian with the radius as its sigma, see CardShadow), moved (`.offset(x: 0.6, y: 1.1)`, on
-  /// whole pixels: 1 right and 1 down at 1x), then cut to the card's shape (`.mask(shape)`, not moved). Pixel sweep, 20
-  /// Nov 2026: a Core Graphics shadow blur of twice the radius at the exact offset drew the carve wider and a level
-  /// light along the card's top and left edges.
+  /// The carve as one picture, in the slice's own top-down points (`CardCarveSlice.bake`).
   static func bakeCarve(size: CGSize, scale: CGFloat, outline: CGPath, clip: CGPath, ink: CGColor) -> CGImage? {
-    let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
-    guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-    func context() -> CGContext? {
-      guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-      // Points, y down (the slice's own coordinates), the picture's first row at its top.
-      c.scaleBy(x: scale, y: scale)
-      c.translateBy(x: 0, y: size.height)
-      c.scaleBy(x: 1, y: -1)
-      return c
-    }
-    // The stroke, moved by the whole-pixel offset (a blur doesn't care whether it moves before or after).
-    guard let sharp = context() else { return nil }
-    sharp.translateBy(x: (0.6 * scale).rounded() / scale, y: (1.1 * scale).rounded() / scale)
-    sharp.addPath(outline)
-    sharp.setLineWidth(3)
-    sharp.setStrokeColor(ink)
-    sharp.strokePath()
-    guard let stroke = sharp.makeImage() else { return nil }
-    let extent = CGRect(x: 0, y: 0, width: w, height: h)
-    let blurred = CIImage(cgImage: stroke).applyingGaussianBlur(sigma: Double(1.6 * scale))
-    guard let soft = carveBlurContext.createCGImage(blurred.cropped(to: extent), from: extent), let out = context() else { return nil }
-    out.addPath(clip)
-    out.clip()
-    // Back to the picture's own pixels (rows top-down, as `makeImage` gave them) to draw the blur unscaled.
-    out.translateBy(x: 0, y: size.height)
-    out.scaleBy(x: 1 / scale, y: -1 / scale)
-    out.draw(soft, in: extent)
-    return out.makeImage()
+    CardCarveSlice.bake(size: size, scale: scale, outline: outline, clip: clip, ink: ink, blurContext: carveBlurContext)
   }
 
   private static var carveBlurContext: CIContext { CarveBlurContext.shared }
 
-  /// A rect with continuous corners only at the top or the bottom, as `UnevenRoundedRectangle(style: .continuous)`: each
-  /// corner as `Shapes.continuous` draws it (it reaches 1.52866 × its radius along each edge), a radius too big for
-  /// the rect reduced so the corners fit. Pixel sweep, 20 Nov 2026: circular arcs made the card's corners rounder.
+  /// A rect with continuous corners only at the top or the bottom (`CardCarveSlice.path`).
   static func path(_ rect: CGRect, top: CGFloat, bottom: CGFloat) -> CGPath {
-    let path = CGMutablePath()
-    guard rect.width > 0, rect.height > 0 else { return path }
-    let k: CGFloat = 1.52866483
-    let both = top > 0 && bottom > 0
-    let limit = min(rect.width / 2, both ? rect.height / 2 : rect.height) / k
-    let t = max(0, min(top, limit)), b = max(0, min(bottom, limit))
-    let (minX, minY, maxX, maxY) = (rect.minX, rect.minY, rect.maxX, rect.maxY)
-    func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
-    // One corner at `c`, from along `u` (the edge we arrive on, unit vector away from the corner) to along `v`.
-    func corner(_ c: CGPoint, _ u: CGVector, _ v: CGVector, _ r: CGFloat) {
-      func q(_ a: CGFloat, _ bb: CGFloat) -> CGPoint { p(c.x + (u.dx * a + v.dx * bb) * r, c.y + (u.dy * a + v.dy * bb) * r) }
-      guard r > 0 else { path.addLine(to: c); return }
-      path.addLine(to: q(k, 0))
-      path.addCurve(to: q(0.63149606, 0.07491100), control1: q(1.08849323, 0), control2: q(0.86840689, 0))
-      path.addCurve(to: q(0.07491100, 0.63149606), control1: q(0.37282392, 0.16906933), control2: q(0.16906933, 0.37282392))
-      path.addCurve(to: q(0, k), control1: q(0, 0.86840689), control2: q(0, 1.08849323))
-    }
-    path.move(to: p(maxX, (minY + maxY) / 2))
-    corner(p(maxX, maxY), CGVector(dx: 0, dy: -1), CGVector(dx: -1, dy: 0), b)
-    corner(p(minX, maxY), CGVector(dx: 1, dy: 0), CGVector(dx: 0, dy: -1), b)
-    corner(p(minX, minY), CGVector(dx: 0, dy: 1), CGVector(dx: 1, dy: 0), t)
-    corner(p(maxX, minY), CGVector(dx: -1, dy: 0), CGVector(dx: 0, dy: 1), t)
-    path.closeSubpath()
-    return path
+    CardCarveSlice.path(rect, top: top, bottom: bottom)
   }
 }
 
