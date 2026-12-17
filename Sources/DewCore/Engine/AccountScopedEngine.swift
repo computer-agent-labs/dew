@@ -70,6 +70,17 @@ public final class AccountScopedEngine: BrowserEngine {
     return await wrapped.requiresSecureConnections(host: host, profile: profile)
   }
 
+  public func httpAllowed(host: String, profile: ProfileKind) -> Bool? {
+    guard !refuse() else { return nil }
+    return wrapped.httpAllowed(host: host, profile: profile)
+  }
+
+  @discardableResult
+  public func allowHttp(host: String, profile: ProfileKind) -> Bool {
+    guard !refuse() else { return false }
+    return wrapped.allowHttp(host: host, profile: profile)
+  }
+
   public func clearCookies(profile: ProfileKind) async -> Bool {
     guard !refuse() else { return false }
     return await wrapped.clearCookies(profile: profile)

@@ -291,6 +291,40 @@ bool FedCmEnabled() {
   return FedCmInEmbedderSupported() && !getenv("DEW_ENGINE_NO_FEDCM");
 }
 
+// Chromium patch 0103 (HTTPS-First asks the embedder): both its page exports. The profile ones
+// (dew_https_first_allow_v1, dew_https_first_allowed_v1) are WebKit pages' (DewEngineCoreExtras.mm).
+bool HttpsFirstAsksEmbedderSupported() {
+  static const bool supported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dew::EngineExport(handle, "set_https_first_hook_v1") &&
+           dew::EngineExport(handle, "https_first_proceed_v1");
+  }();
+  return supported;
+}
+
+namespace {
+// HTTPS-First is turning `url` (http) away in the page `browserID`, before its load error: the page notes it, so that
+// error is Dew's warning for an insecure site (`DewBrowser.failedHttpsFirst`).
+void HttpsFirstBlocked(int browserID, const char* url, int reason) {
+  DewBrowser* browser = [[DewEngineCore current] browserForCefIdentifier:browserID];
+  NSURL* address = url ? [NSURL URLWithString:@(url)] : nil;
+  if (browser && address) {
+    [browser onHttpsFirstBlocked:address reason:reason];
+  }
+}
+}  // namespace
+
+void InstallHttpsFirstHook() {
+  void* handle = FrameworkHandle();
+  auto set = handle ? (void (*)(void (*)(int, const char*, int)))dew::EngineExport(handle, "set_https_first_hook_v1")
+                    : nullptr;
+  if (!set || !HttpsFirstAsksEmbedderSupported()) {
+    dew::Log("engine: no HTTPS-First hook (no patch 0103): Chromium's own warning is off, its block shows Dew's error card");
+    return;
+  }
+  set(&HttpsFirstBlocked);
+}
+
 // Patch 0055: whether FedCM is opening its IdP pop-up right now (inside FedCmModalDialogView::ShowPopupWindow's
 // OpenURLFromTab, which calls CefRequestHandler::OnOpenURLFromTab on the UI thread). False without the patch.
 bool FedCmPopupOpening() {

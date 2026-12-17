@@ -301,6 +301,15 @@ NS_SWIFT_UI_ACTOR
                   profile:(DewProfileKind)kind
                 profileID:(nullable NSString*)profileID
                completion:(void (^)(BOOL active))completion;
+/// The engine has Chromium patch 0103: HTTPS-First asks Dew instead of showing Chrome's dialog, and a page's
+/// warning for an insecure site is Dew's (`DewBrowser.failedHttpsFirst`).
++ (BOOL)httpsFirstAsksEmbedderSupported;
+/// Chromium patch 0103: whether `host`'s http is let through in the profile (a page's Continue to site, Chrome's list):
+/// 1 yes, 0 no, -1 when the engine can't say (a private profile, one not loaded, an engine without 0103).
+- (NSInteger)httpAllowedForHost:(NSString*)host profile:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
+/// Chromium patch 0103: lets `host`'s http through in the profile, as a page's Continue to site does (15 days). NO when
+/// the engine can't (a private profile, one not loaded, an engine without 0103).
+- (BOOL)allowHttpForHost:(NSString*)host profile:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
 - (void)clearCookiesForProfile:(DewProfileKind)kind
                      profileID:(nullable NSString*)profileID
                     completion:(void (^)(BOOL cleared))completion;

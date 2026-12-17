@@ -83,6 +83,21 @@ public final class MockBrowserEngine: BrowserEngine {
     return secureOnlyHosts[profile]?.contains(host) == true
   }
 
+  /// Hosts whose http is let through, by profile (`allowHttp`); a private profile's are never kept, as Chromium has no
+  /// list for a WebKit page's private profile.
+  public var httpAllowedHosts: [ProfileKind: Set<String>] = [:]
+
+  public func httpAllowed(host: String, profile: ProfileKind) -> Bool? {
+    profile.isIncognito ? nil : httpAllowedHosts[profile]?.contains(host) == true
+  }
+
+  @discardableResult
+  public func allowHttp(host: String, profile: ProfileKind) -> Bool {
+    guard !profile.isIncognito else { return false }
+    httpAllowedHosts[profile, default: []].insert(host)
+    return true
+  }
+
   public func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
     clearedProfiles.append(profile)
     cookieStores[profile] = nil
@@ -817,9 +832,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   public func simulateWindowClose() { delegate?.browserDidRequestClose(self) }
   /// The main-frame load of `url` failed with `code` (a certificate warning's deny, `ERR_CERT_*`).
   /// `stillLoading`: the error comes while the failed load still loads, as Chromium's does (it commits its error page,
-  /// then stops loading).
-  public func simulateLoadError(code: Int, url: URL, stillLoading: Bool = false) {
-    state.lastError = LoadError(code: code, description: MockPage.errorName(code), failedURL: url)
+  /// then stops loading). `httpsFirst`: the engine turned an http address away (the insecure-site warning).
+  public func simulateLoadError(code: Int, url: URL, stillLoading: Bool = false, httpsFirst: Bool = false) {
+    state.lastError = LoadError(code: code, description: MockPage.errorName(code), failedURL: url, httpsFirst: httpsFirst)
     state.loadFailureCount += 1
     state.isLoading = stillLoading
     notify([.loading, .content])

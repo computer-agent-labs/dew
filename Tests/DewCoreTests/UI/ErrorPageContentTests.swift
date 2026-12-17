@@ -158,6 +158,27 @@ final class ErrorPageContentTests: XCTestCase {
         XCTAssertEqual(loading.waysOut.map(\.command), [back, "dew wait"], "loading again: wait, no second accept")
       }
     }
+    // A site with no secure connection whose http address the engine turned away (HTTPS-First): the warning for it, with
+    // Go back (Edit Link with none) and Continue to site, whatever the code (Chromium's -20, a WebKit page's own).
+    for canGoBack in [true, false] {
+      let insecure = try XCTUnwrap(ErrorPageContent.make(code: -20, url: URL(string: "http://www.example.com/a")!,
+                                                         canGoBack: canGoBack, seed: 1, httpsFirst: true))
+      XCTAssertEqual(insecure.icon, "✋")
+      XCTAssertEqual(insecure.title, "This site isn't secure")
+      XCTAssertEqual(insecure.text, "www.example.com doesn't support a secure connection, so others on your network could see or change what you send.")
+      XCTAssertEqual(insecure.action, canGoBack ? .backToSafety : .editURL)
+      XCTAssertEqual(insecure.proceed, .continueToSite)
+      XCTAssertEqual(insecure.proceed?.rawValue, "Continue to site")
+      // An agent goes back; Continue to site lets the site's http through for days, so it's the person's alone.
+      let warning = AgentErrorCard(error: LoadError(code: -20, description: "ERR_BLOCKED_BY_CLIENT",
+                                                    failedURL: URL(string: "http://www.example.com/a")!, httpsFirst: true))
+      let read = warning.readout(canGoBack: canGoBack, noWayPast: false)
+      XCTAssertEqual(read.title, insecure.title)
+      XCTAssertEqual(read.waysOut.map(\.command), [canGoBack ? "dew back" : "dew navigate <url>", nil])
+      XCTAssertEqual(read.waysOut.last?.button, "Continue to site")
+      XCTAssertTrue(warning.refusal.contains("dew back"), warning.refusal)
+    }
+    XCTAssertEqual(try XCTUnwrap(page(-20)).title, "Something is going on…", "any other block keeps the usual card")
     let other = try XCTUnwrap(ErrorPageContent.make(code: -107, url: nil, canGoBack: false, seed: 1, noWayPast: true))
     XCTAssertEqual(other.action, .reload, "only a certificate error's card changes")
     XCTAssertNil(other.proceed)

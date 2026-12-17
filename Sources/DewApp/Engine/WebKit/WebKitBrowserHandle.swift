@@ -267,6 +267,11 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     if state.lastError != nil { failedLoadRetry.trying(url) }
     load(url)
   }
+  func continueToInsecureSite(_ url: URL) {
+    guard state.lastError?.httpsFirst == true, let host = url.host(), let decisions = engine?.siteDecisions else { return }
+    decisions.allowHttp(host: host, profile: profile)
+    if let warning = certificateWarningURL { repeatWarningLoad(warning, item: warningHistoryItem) } else { load(url) }
+  }
   func stopLoading() { webView.stopLoading() }
 
   // MARK: Showing
@@ -690,6 +695,9 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
 
   private var pendingIsPost = false
 
+  /// The http address of the main-frame load being tried over https first (`tryHttpsFirst`), until it commits or fails.
+  private var httpsUpgrade: URL?
+
   /// The address of the certificate warning shown, while it shows (Chrome's committed interstitial): the load never
   /// committed, so the page that was there is still under it. The address bar says the warning's address, Back leaves the
   /// warning for that page (`leaveCertificateWarning`), reload asks for the address again, and nothing is forward.
@@ -779,6 +787,37 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     refresh([.url, .title, .navigation])
   }
 
+  /// How the https try (`tryHttpsFirst`) of the failed load ended, at the http address it was for: the insecure-site
+  /// warning (`warns`) for any failure but one that says nothing about the site (`HttpsFirst.warns`), else that failure's
+  /// own card. Nil for a cancel, or a failure that isn't that try's.
+  private func httpsTryFailure(_ error: Error) -> (http: URL, warns: Bool, error: LoadError)? {
+    guard let upgrade = httpsUpgrade else { return nil }
+    httpsUpgrade = nil
+    let failing = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
+    if let failing, failing.scheme?.lowercased() != "https" || failing.host()?.lowercased() != upgrade.host()?.lowercased() {
+      return nil
+    }
+    guard let failure = Self.loadError(error, url: upgrade, isPost: false) else { return nil }
+    return (upgrade, HttpsFirst.warns(afterFailure: failure.code), failure)
+  }
+
+  /// WebKit's https try of the http address the try is for (`httpsUpgrade`), which it asks about again.
+  private func isHttpsTry(_ url: URL) -> Bool {
+    guard url.scheme?.lowercased() == "https", let upgrade = httpsUpgrade else { return false }
+    return upgrade.host()?.lowercased() == url.host()?.lowercased()
+  }
+
+  /// The insecure-site warning, at the http address, as a certificate warning shows (the load never committed, so the
+  /// page that was there stays under it): `LoadError.httpsFirst`, with Chromium's code for its block.
+  private func showInsecureSiteWarning(_ url: URL, item: WKBackForwardListItem?) {
+    let blocked = LoadError(code: -20, description: "ERR_BLOCKED_BY_CLIENT", failedURL: url, httpsFirst: true)
+    failed(URLError(.cancelled, userInfo: [NSURLErrorFailingURLErrorKey: url]), keepsWarning: true, as: blocked)
+    certificateWarningURL = url
+    warningHistoryItem = item
+    coverPageUnderWarning()
+    refresh([.url, .title, .navigation])
+  }
+
   /// Back over a certificate warning: it goes (with a load of its address still under way), and the page that was
   /// there shows as it was.
   private func leaveCertificateWarning() {
@@ -797,7 +836,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   }
 
   /// `keepsWarning`: a certificate warning shows again (`showCertificateWarning`): the page under it stays covered.
-  private func failed(_ error: Error, keepsWarning: Bool = false) {
+  /// `blocked`: the error to show instead of `error`'s (the insecure-site warning's).
+  private func failed(_ error: Error, keepsWarning: Bool = false, as blocked: LoadError? = nil) {
     provisional = false
     failedLoadRetry.ended()
     pendingHistoryItem = nil
@@ -811,7 +851,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     s.isLoading = webView.isLoading
     s.navigationPendingSince = nil
     s.pendingNavigationURL = nil
-    if let loadError = Self.loadError(error, url: url, isPost: pendingIsPost) {
+    if let loadError = blocked ?? Self.loadError(error, url: url, isPost: pendingIsPost) {
       s.lastError = loadError
       s.loadFailureCount += 1
       set(s, [.loading, .content])
@@ -825,11 +865,43 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
 // MARK: Navigation delegate
 
 extension WebKitBrowserHandle: WKNavigationDelegate {
-  func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+  func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+               preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
+    let policy = await decidePolicy(for: navigationAction)
+    if policy == .allow, navigationAction.targetFrame?.isMainFrame ?? true, let url = navigationAction.request.url {
+      tryHttpsFirst(url, method: navigationAction.request.httpMethod ?? "GET", preferences: preferences)
+    }
+    return (policy, preferences)
+  }
+
+  /// HTTPS-First, as on a Chromium page (`HttpsFirst`): an http address is tried over https first, and a site whose https
+  /// address fails is the warning for an insecure site (`httpsTryFailure`). Not for a host the person let through
+  /// (Continue to site, on either engine's page: `WebKitSiteDecisions.httpAllowed`), whose visit keeps it for its full
+  /// time again, as Chromium does. WebKit asks again for the https address it tries: that try keeps the policy. macOS
+  /// 15.2 and later (`preferredHTTPSNavigationPolicy`); before, http loads as asked.
+  private func tryHttpsFirst(_ url: URL, method: String, preferences: WKWebpagePreferences) {
+    guard #available(macOS 15.2, *) else { return }
+    if isHttpsTry(url) {
+      preferences.preferredHTTPSNavigationPolicy = .errorOnFailure
+      return
+    }
+    httpsUpgrade = nil
+    guard HttpsFirst.upgrades(url, method: method), let host = url.host(), let decisions = engine?.siteDecisions else { return }
+    if decisions.httpAllowed(host: host, profile: profile) {
+      decisions.allowHttp(host: host, profile: profile)
+      return
+    }
+    preferences.preferredHTTPSNavigationPolicy = .errorOnFailure
+    httpsUpgrade = url
+  }
+
+  private func decidePolicy(for navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
     guard let url = navigationAction.request.url, let delegate else { return .allow }
     if Self.isSideButtonLink(navigationAction) { return .cancel }
     if navigationAction.targetFrame?.isMainFrame == true {
-      failedLoadRetry.decided(url)  // another address than the try's: the try is over (it may never have started)
+      // Another address than the try's: the try is over (it may never have started). WebKit's https try of the try's
+      // own http address isn't another.
+      if !isHttpsTry(url) { failedLoadRetry.decided(url) }
       // The page's beforeunload runs after this decision, for this navigation.
       leavingForReload = navigationAction.navigationType == .reload
       switch navigationAction.navigationType {
@@ -974,6 +1046,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     certificateWarningURL = nil
     warningHistoryItem = nil
     pendingHistoryItem = nil
+    httpsUpgrade = nil
     failedLoadRetry.ended()
     uncoverPageUnderWarning()
     s.url = webView.url
@@ -1017,6 +1090,12 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    if let tried = httpsTryFailure(error) {
+      // A failure that says nothing about the site (offline, a name that doesn't resolve) is its own card, at the http
+      // address the person asked for: its Try Again and the retry when the network is back try https first again.
+      if tried.warns { showInsecureSiteWarning(tried.http, item: pendingHistoryItem) } else { failed(error, as: tried.error) }
+      return
+    }
     let url = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? state.pendingNavigationURL
     // A certificate error asks first (as a Chromium page's): no shows the warning at its address.
     let item = pendingHistoryItem

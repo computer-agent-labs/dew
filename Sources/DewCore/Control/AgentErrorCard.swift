@@ -8,7 +8,8 @@ import Foundation
 /// (`text`, `html`, `snapshot`, `elements`), every one that would run something in it or send it input is refused
 /// (`refusal`), and a page screenshot draws the card. Its buttons are commands: Try Again is `dew reload`, Go Back
 /// `dew back`, Edit Link `dew navigate`; a certificate warning is answered with `dew dialog` (accept: Continue anyway;
-/// dismiss: Go back).
+/// dismiss: Go back). An insecure site's warning (`LoadError.httpsFirst`) goes back with `dew back`; its Continue to site
+/// is the person's.
 public struct AgentErrorCard: Equatable, Sendable {
   public let error: LoadError
   /// A navigation away from the card has started and its page hasn't committed yet. On WebKit the site from before the
@@ -59,11 +60,12 @@ public struct AgentErrorCard: Equatable, Sendable {
       return "the page shows a certificate warning for \(host), so nothing was done: answer it with dew dialog "
         + "(dismiss is Go back, accept is Continue anyway)"
     }
-    let content = ErrorPageContent.make(code: error.code, url: url, canGoBack: true, seed: Self.seed)
+    let content = ErrorPageContent.make(code: error.code, url: url, canGoBack: true, seed: Self.seed,
+                                        httpsFirst: error.httpsFirst)
     let title = content.map { " (\($0.title))" } ?? ""
     let way: String
     switch content?.action {
-    case .goBack?: way = "dew back goes back (dew navigate <url> with nowhere to go back to)"
+    case .goBack?, .backToSafety?: way = "dew back goes back (dew navigate <url> with nowhere to go back to)"
     case .editURL?: way = "dew navigate <url> loads another address"
     default: way = "dew reload tries again"
     }
@@ -112,8 +114,9 @@ public struct AgentErrorCard: Equatable, Sendable {
     let offersGame = extras.offersGame && extras.local == nil && RaccoonGame.offered(code: error.code)
     let game = offersGame && RaccoonGame.replacesTryAgain(error)
     let content = ErrorPageContent.make(code: error.code, url: url, canGoBack: canGoBack, seed: Self.seed, noWayPast: noWayPast,
-                                        clock: ServerClock.shared.skew(), reloadsByItself: game)
+                                        clock: ServerClock.shared.skew(), reloadsByItself: game, httpsFirst: error.httpsFirst)
     if isCertificate { return certificateReadout(content, noWayPast: noWayPast, personOnly: personOnly) }
+    if error.httpsFirst { return insecureSiteReadout(content, extras: extras) }
     let local = extras.local
     let title = local?.title ?? content?.title ?? "Something is going on…"
     let text = local?.text ?? content?.text ?? ""
@@ -156,6 +159,29 @@ public struct AgentErrorCard: Equatable, Sendable {
     return Readout(kind: .page, icon: local != nil ? "💤" : content?.icon ?? "🧐", title: title, text: text, host: host, url: url,
                    error: error.description, code: error.code, noWayPast: false, waysOut: ways,
                    logsReadable: extras.logsReadable && !refusesLogs, raccoon: offersGame)
+  }
+
+  /// An insecure site's warning: Go back (`dew back`) or Edit Link; Continue to site lets the site's http through for
+  /// days, so it's the person's alone.
+  private func insecureSiteReadout(_ content: ErrorPageContent?, extras: Extras) -> Readout {
+    var ways: [Readout.WayOut] = []
+    if loading {
+      ways.append(.init(button: "Wait", command: "dew wait", note: "Continue to site or a reload is loading \(host) again"))
+    }
+    switch content?.action {
+    case .editURL?:
+      ways.append(.init(button: ErrorPageContent.Action.editURL.rawValue, command: "dew navigate <url>",
+                        note: "there's no page to go back to"))
+    default:
+      ways.append(.init(button: ErrorPageContent.Action.backToSafety.rawValue, command: "dew back", note: nil))
+    }
+    if !loading {
+      ways.append(.init(button: ErrorPageContent.Action.continueToSite.rawValue, command: nil, note: "only the person can, in Dew"))
+    }
+    return Readout(kind: .page, icon: content?.icon ?? "✋", title: content?.title ?? "This site isn't secure",
+                   text: content?.text ?? ErrorPageContent.insecureSiteDescription(host: url?.host()), host: host, url: url,
+                   error: error.description, code: error.code, noWayPast: false, waysOut: ways,
+                   logsReadable: extras.logsReadable && !refusesLogs)
   }
 
   private func certificateReadout(_ content: ErrorPageContent?, noWayPast: Bool, personOnly: Bool) -> Readout {

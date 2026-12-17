@@ -554,8 +554,8 @@ final class WebKitRoutingTests: XCTestCase {
 
   /// A WebKit page whose load failed (Dew's error card in place of the page; WebKit leaves its document at about:blank):
   /// the card offers Chromium, and the exit loads the failed address there, saved for the site. A Chromium page's card, a
-  /// card with the switch off, and a card for no internet, a host that doesn't resolve or a certificate warning don't
-  /// offer it.
+  /// card with the switch off, and a card for no internet, a host that doesn't resolve, a certificate warning or the
+  /// insecure-site warning don't offer it.
   func testAFailedWebKitPageOpensItsFailedAddressInChromium() async {
     let tab = await openTab("https://www.netflix.com/watch/1")
     XCTAssertEqual(page(tab).pageEngine, .webkit)
@@ -575,6 +575,10 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(page(tab).state.lastError?.failedURL, failed)
     page(tab).simulateAddressChange(to: URL(string: "about:blank")!)
     XCTAssertTrue(runtime.webKitRouting.offersChromium(onErrorOf: tab))
+    // The insecure-site warning: Chromium warns the same.
+    page(tab).simulateLoadError(code: -20, url: URL(string: "http://http-only.example/")!, httpsFirst: true)
+    XCTAssertFalse(runtime.webKitRouting.offersChromium(onErrorOf: tab), "the insecure-site warning: no Chromium on the card")
+    page(tab).simulateLoadError(code: -2, url: failed)
     runtime.preferences.playProtectedVideoWithWebKit = false
     XCTAssertFalse(runtime.webKitRouting.offersChromium(onErrorOf: tab), "off: no exit on the card")
     runtime.preferences.playProtectedVideoWithWebKit = true

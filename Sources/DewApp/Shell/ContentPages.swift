@@ -28,6 +28,10 @@ import DewCore
 /// secure connections (HSTS, `certificateErrorHasNoWayPast`) it has Go back only and the line saying why. Its buttons
 /// follow the page's history (`canGoBack` is read again when it changes: Chromium says it after the error).
 ///
+/// A site with no secure connection, whose http address the engine turned away (`LoadError.httpsFirst`), is the
+/// warning for it in the same form: Go back (Edit Link with nowhere to go) and, quieter, Continue to site
+/// (`TabRuntime.continueToInsecureSite`), never Chromium's own dialog or page.
+///
 /// Over a Peek's or pop-up's page (`popup`) it acts on that page: Go back goes back in it or, with nowhere to go,
 /// closes it (`TabRuntime.leaveCertificateWarning`), so it always says Go back; the card offers neither the game nor
 /// Chromium there.
@@ -235,12 +239,13 @@ final class ErrorPage: NSView {
     if let popup {
       return ErrorPageContent.make(code: error.code, url: error.failedURL, canGoBack: true, seed: seed,
                                    noWayPast: app.runtime.certificateErrorHasNoWayPast(popup, url: error.failedURL),
-                                   clock: ServerClock.shared.skew())
+                                   clock: ServerClock.shared.skew(), httpsFirst: error.httpsFirst)
     }
     let url = error.failedURL ?? tab.url
     return ErrorPageContent.make(code: error.code, url: url, canGoBack: app.runtime.canGoBack(tab), seed: seed,
                                  noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: url),
-                                 clock: ServerClock.shared.skew(), reloadsByItself: RaccoonGame.replacesTryAgain(error))
+                                 clock: ServerClock.shared.skew(), reloadsByItself: RaccoonGame.replacesTryAgain(error),
+                                 httpsFirst: error.httpsFirst)
   }
 
   /// A refused local page's card: the project it names.
@@ -452,13 +457,18 @@ final class ErrorPage: NSView {
   private func perform(_ action: ErrorPageContent.Action) {
     if let popup {
       // A Peek's or pop-up's warning: on that page.
-      if action == .continueAnyway { app.runtime.continuePastCertificate(popup, url: error.failedURL) } else { app.runtime.leaveCertificateWarning(popup) }
+      switch action {
+      case .continueAnyway: app.runtime.continuePastCertificate(popup, url: error.failedURL)
+      case .continueToSite: app.runtime.continueToInsecureSite(popup, url: error.failedURL)
+      default: app.runtime.leaveCertificateWarning(popup)
+      }
       return
     }
     switch action {
     // Try Again loads the address that failed, not the page left under the card.
     case .reload: app.runtime.tryAgain(tab)
     case .continueAnyway: app.runtime.continuePastCertificate(tab, url: error.failedURL ?? tab.url)
+    case .continueToSite: app.runtime.continueToInsecureSite(tab, url: error.failedURL ?? tab.url)
     case .editURL: app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
     case .goBack, .backToSafety: app.runtime.goBack(tab)
     }

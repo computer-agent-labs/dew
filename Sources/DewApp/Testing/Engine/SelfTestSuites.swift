@@ -1053,6 +1053,13 @@ extension SelfTestRunner {
             !features.contains("CertificateTransparencyAskBeforeEnabling"),
           "enable-features=\(DewEngineBootstrap.chromiumSwitch("enable-features") ?? "")")
 
+    // HTTPS-First never shows Chrome's own "Continue to site / Go back" dialog (a window of Chrome's, outside Dew's): with
+    // patch 0103 the block asks Dew, which shows its own warning; without it, the dialog is off and the block is Dew's
+    // error card.
+    let httpsFirstAsksDew = DewEngineCore.httpsFirstAsksEmbedderSupported()
+    check("https-first-dialog-dews", httpsFirstAsksDew != features.contains("HttpsFirstDialogUi"),
+          "patch 0103=\(httpsFirstAsksDew) disable-features=\(disabled)")
+
     let t = await openTab(fixture("chromium-ui.html"))
     // Speech recognition isn't in pages (it sends the microphone to Google's speech service); speech synthesis stays.
     let speech = await eval(t.handle, "[typeof webkitSpeechRecognition, typeof SpeechRecognition, typeof speechSynthesis].join(',')") ?? "nil"

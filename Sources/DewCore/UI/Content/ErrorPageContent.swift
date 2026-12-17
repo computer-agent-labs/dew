@@ -16,6 +16,10 @@ public struct ErrorPageContent: Equatable, Sendable {
     case goBack = "Go Back"
     /// A certificate warning's Back (Chrome's "Back to safety"): the page the person was on.
     case backToSafety = "Go back"
+    /// The warning for a site with no secure connection: its http address loads, and the engine lets the host's http
+    /// through from then on (`TabRuntime.continueToInsecureSite`, Chrome's Continue to site).
+    // Design exception W5: three words, the warning's button as approved (2026-12-17), naming where it goes.
+    case continueToSite = "Continue to site"
   }
 
   /// Emoji shown above the title.
@@ -23,7 +27,7 @@ public struct ErrorPageContent: Equatable, Sendable {
   public var title: String
   public var text: String
   public var action: Action
-  /// A quieter second button under it: a certificate warning's Continue anyway.
+  /// A quieter second button under it: a certificate warning's Continue anyway, an insecure site's Continue to site.
   public var proceed: Action?
 
   public init(icon: String, title: String, text: String, action: Action, proceed: Action? = nil) {
@@ -86,8 +90,15 @@ public struct ErrorPageContent: Equatable, Sendable {
   /// line saying why. `clock`: which way the Mac's clock is off (`ServerClock.skew()`); a certificate's date error then
   /// says the clock is the cause. `reloadsByItself`: no internet, and the card retries the page by itself and offers the
   /// game in Try Again's place (`RaccoonGame.replacesTryAgain`): its text says the page comes back by itself.
+  /// `httpsFirst` (`LoadError.httpsFirst`): the site has no secure connection, and the engine turned its http address
+  /// away: the warning for it, with Go back (Edit Link with nowhere to go) and Continue to site, whatever the code.
   public static func make(code: Int, url: URL?, canGoBack: Bool, seed: UInt64, noWayPast: Bool = false,
-                          clock: ServerClock.Skew? = nil, reloadsByItself: Bool = false) -> ErrorPageContent? {
+                          clock: ServerClock.Skew? = nil, reloadsByItself: Bool = false,
+                          httpsFirst: Bool = false) -> ErrorPageContent? {
+    if httpsFirst {
+      return .init(icon: "✋", title: "This site isn't secure", text: insecureSiteDescription(host: url?.host()),
+                   action: canGoBack ? .backToSafety : .editURL, proceed: .continueToSite)
+    }
     guard code != NetError.aborted else { return nil }
     var random = SeededRandom(seed: seed)
     let confused = confusedIcons[random.index(confusedIcons.count)]
@@ -151,6 +162,12 @@ public struct ErrorPageContent: Equatable, Sendable {
       return .init(icon: confused, title: "Something is going on…",
                    text: "If it means anything to you, the error code is \(code).", action: .reload)
     }
+  }
+
+  /// The warning's text for a site with no secure connection (`httpsFirst`).
+  public static func insecureSiteDescription(host: String?) -> String {
+    let named = host.flatMap { $0.isEmpty ? nil : $0 } ?? "This site"
+    return "\(named) doesn't support a secure connection, so others on your network could see or change what you send."
   }
 
   /// A certificate warning's text. `noWayPast` (a host that only allows secure connections, HSTS): the short reason

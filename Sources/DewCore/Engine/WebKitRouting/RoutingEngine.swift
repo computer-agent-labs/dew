@@ -80,6 +80,11 @@ public final class RoutingEngine: BrowserEngine {
     await primary.requiresSecureConnections(host: host, profile: profile)
   }
 
+  public func httpAllowed(host: String, profile: ProfileKind) -> Bool? { primary.httpAllowed(host: host, profile: profile) }
+
+  @discardableResult
+  public func allowHttp(host: String, profile: ProfileKind) -> Bool { primary.allowHttp(host: host, profile: profile) }
+
   public func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
     let generation = accountGeneration
     let primaryResult = await primary.clearWebsiteData(profile: profile)

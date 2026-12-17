@@ -613,6 +613,35 @@ NSString* WebOrigin(NSString* address) {
   }
 }
 
++ (BOOL)httpsFirstAsksEmbedderSupported {
+  return dew::HttpsFirstAsksEmbedderSupported();
+}
+
+// The loaded profile's path for patch 0103's profile exports: empty for a private profile (its list is the page's own) or
+// one not loaded.
+- (std::string)httpsFirstProfilePath:(DewProfileKind)kind profileID:(NSString*)profileID {
+  CefRefPtr<CefRequestContext> context =
+      kind == DewProfileKindIncognito ? nullptr : [self existingRequestContextForKind:kind profileID:profileID];
+  return context ? context->GetCachePath().ToString() : std::string();
+}
+
+- (NSInteger)httpAllowedForHost:(NSString*)host profile:(DewProfileKind)kind profileID:(NSString*)profileID {
+  static const auto allowed =
+      reinterpret_cast<int (*)(const char*, const char*)>(dew::EngineExport(FrameworkImage(), "https_first_allowed_v1"));
+  const std::string path = [self httpsFirstProfilePath:kind profileID:profileID];
+  if (!allowed || path.empty() || host.length == 0) {
+    return -1;
+  }
+  return allowed(path.c_str(), host.lowercaseString.UTF8String);
+}
+
+- (BOOL)allowHttpForHost:(NSString*)host profile:(DewProfileKind)kind profileID:(NSString*)profileID {
+  static const auto allow =
+      reinterpret_cast<bool (*)(const char*, const char*)>(dew::EngineExport(FrameworkImage(), "https_first_allow_v1"));
+  const std::string path = [self httpsFirstProfilePath:kind profileID:profileID];
+  return allow && !path.empty() && host.length > 0 && allow(path.c_str(), host.lowercaseString.UTF8String);
+}
+
 // Await the selected profile, holding its context even if the account changes.
 - (void)withWebsiteDataProfile:(DewProfileKind)kind
                      profileID:(NSString*)profileID

@@ -211,6 +211,9 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, copy, nullable) NSURL* failedURL;
 /// The failed request was sent with POST (a form): loading it again would send the form again.
 @property(nonatomic, readonly) BOOL failedLoadWasPost;
+/// The error is HTTPS-First's: the site has no secure connection and Chromium turned its http address away (Chromium
+/// patch 0103 says so before the error). Shown as Dew's warning for it.
+@property(nonatomic, readonly) BOOL failedHttpsFirst;
 /// Main-frame load failures so far (`onLoadError`, never ERR_ABORTED).
 @property(nonatomic, readonly) NSInteger loadFailureCount;
 /// When the main frame's current document reached DOMContentLoaded (its HTML is parsed: the main content is in), at the
@@ -294,6 +297,9 @@ NS_SWIFT_UI_ACTOR
 /// Loads the failed page again with its error kept until a document commits or the next failure replaces it (Chrome's
 /// error page retry). Nothing without an error.
 - (void)retryFailedLoad;
+/// The insecure-site warning's Continue to site (`failedHttpsFirst`): Chromium's own (patch 0103) lets http through for
+/// `url`'s host in the page's profile and loads it again. Nothing when the page no longer shows that warning.
+- (void)continueToInsecureSite:(NSURL*)url NS_SWIFT_NAME(continueToInsecureSite(_:));
 - (void)stopLoading;
 
 /// While `window`'s shell slides (sidebar, focus mode, split screen, side panel), its pages' hidden ghost windows keep

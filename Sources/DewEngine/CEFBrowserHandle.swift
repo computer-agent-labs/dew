@@ -115,9 +115,9 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.isDiscarded = core.isDiscarded
     if core.errorCode != 0 {
       s.lastError = LoadError(code: core.errorCode, description: core.errorDescription ?? "", failedURL: core.failedURL,
-                              isPost: core.failedLoadWasPost)
+                              isPost: core.failedLoadWasPost, httpsFirst: core.failedHttpsFirst)
       // A certificate warning is at the address wanted, as Chrome commits its interstitial there: CEF reports no address
-      // for an error page, so the old page's would stay in the bar.
+      // for an error page, so the old page's would stay in the bar. An insecure site's warning too.
       if showsCertificateWarning, let failed = core.failedURL {
         s.url = failed
         s.title = failed.host() ?? ""  // its host, not Chromium's "Privacy error" (as a WebKit page's warning)
@@ -233,6 +233,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func reload(ignoringCache: Bool) { core.reloadIgnoringCache(ignoringCache) }
   func watchAsLoginPopup(openedFrom openerURL: URL) { core.watchAsLoginPopup(openedFrom: openerURL) }
   func retryFailedLoad() { core.retryFailedLoad() }
+  func continueToInsecureSite(_ url: URL) { core.continueToInsecureSite(url) }
   func stopLoading() { core.stopLoading() }
 
   // MARK: Visibility / focus
@@ -654,8 +655,11 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     delegate?.browserDidUpdateState(self, changed: changed)
   }
 
-  /// The page shows a certificate warning (its load failed on the server's certificate).
-  private var showsCertificateWarning: Bool { ErrorPageContent.NetError.certErrors.contains(core.errorCode) }
+  /// The page shows a certificate warning (its load failed on the server's certificate), or an insecure site's
+  /// (`failedHttpsFirst`): both at the failed address.
+  private var showsCertificateWarning: Bool {
+    ErrorPageContent.NetError.certErrors.contains(core.errorCode) || core.failedHttpsFirst
+  }
   private var seenLoadFailures = 0
 
   func browser(_ browser: DewBrowser, didUpdateFavicon image: NSImage?) {

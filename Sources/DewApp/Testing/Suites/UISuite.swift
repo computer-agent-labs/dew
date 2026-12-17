@@ -2276,6 +2276,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The error card goes when Chromium's own retry loads the page (UIErrorCardTests.swift)
       addErrorCardTests(s)
 
+      // MARK: An http-only site loads with no Chrome dialog over it (UIHttpOnlySiteTests.swift)
+      addHttpOnlySiteTests(s)
+
       // MARK: A slow page says so, the pill is full once the main content is in, the error card retries (UISlowPageTests.swift)
       addSlowPageTests(s)
 

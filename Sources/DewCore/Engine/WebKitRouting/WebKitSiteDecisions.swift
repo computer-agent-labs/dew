@@ -13,6 +13,9 @@ import Foundation
 ///   Chrome's one-time grants do.
 /// - A certificate error the person continued past ("Continue anyway"): that host's certificate, for this run, per
 ///   profile, as Chrome keeps such a decision for the session.
+/// - An insecure site the person continued to ("Continue to site"): its host's http, on Chromium's list for a persistent
+///   profile (shared with Chromium pages, 15 days), in memory for a private page's profile (gone with it) or one
+///   Chromium can't answer for.
 @MainActor
 public final class WebKitSiteDecisions {
   /// Chromium's settings, nil in a run without Chromium (tests): persistent profiles' answers are then kept here too.
@@ -20,6 +23,7 @@ public final class WebKitSiteDecisions {
   private var kept: [ProfileKind: [Key: ContentSettingValue]] = [:]
   private var once: [ProfileKind: Set<Key>] = [:]
   private var certificates: [ProfileKind: [String: Set<Data>]] = [:]
+  private var httpHosts: [ProfileKind: Set<String>] = [:]
 
   private struct Key: Hashable {
     var kind: ContentSettingKind
@@ -53,6 +57,23 @@ public final class WebKitSiteDecisions {
   }
 
   private func storesHere(_ profile: ProfileKind) -> Bool { profile.isIncognito || shared == nil }
+
+  /// Whether the person let `host`'s http through in `profile` (an insecure site's Continue to site, on either engine's
+  /// page).
+  public func httpAllowed(host: String, profile: ProfileKind) -> Bool {
+    let host = host.lowercased()
+    if httpHosts[profile]?.contains(host) == true { return true }
+    guard !storesHere(profile) else { return false }
+    return shared?.httpAllowed(host: host, profile: profile) ?? false
+  }
+
+  /// An insecure site's Continue to site: `host`'s http goes through in `profile` from now on (`httpAllowed`). Also a
+  /// visit to a host already let through, which keeps it for its full time again, as Chromium does at each visit.
+  public func allowHttp(host: String, profile: ProfileKind) {
+    let host = host.lowercased()
+    if !storesHere(profile), shared?.allowHttp(host: host, profile: profile) == true { return }
+    httpHosts[profile, default: []].insert(host)
+  }
 
   /// The workspace's profile a private profile is off the record of.
   private static func parent(of profile: ProfileKind) -> ProfileKind? {
@@ -125,6 +146,7 @@ public final class WebKitSiteDecisions {
     kept[profile] = nil
     once[profile] = nil
     certificates[profile] = nil
+    httpHosts[profile] = nil
   }
 
   // MARK: Prompts' answers

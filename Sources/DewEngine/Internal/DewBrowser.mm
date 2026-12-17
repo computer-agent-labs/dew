@@ -1564,6 +1564,10 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   NSInteger _errorCode;
   NSString* _errorDescription;
   NSURL* _failedURL;
+  /// The http address HTTPS-First just turned away (Chromium patch 0103's hook, before its load error), until that
+  /// error comes; and whether the error now shown is that one (`failedHttpsFirst`).
+  NSURL* _httpsFirstBlockedURL;
+  BOOL _failedHttpsFirst;
   /// The main frame's document of the moment for the main-content signal: bumped at every main-frame commit, failure
   /// and renderer exit, so a renderer's reply about an earlier document (DEW_MSG_CONTENT) is dropped.
   NSUInteger _contentGeneration;
@@ -5801,8 +5805,9 @@ static NSString* DewOriginStringForFrame(CefRefPtr<CefFrame> frame) {
   DewPumpNoteFastLoadBurst();  // a navigation starts: fast burst + busy bound (DewPumpBound.h)
   // A certificate warning stays through its reload (Dew's warning, at its address), until a document commits or the next
   // failure replaces it, as `retryFailedLoad` keeps an error card: cleared, Chromium's error page would show meanwhile
-  // with the old page's address.
-  if (!(_errorCode <= -200 && _errorCode >= -299)) {
+  // with the old page's address. An insecure site's warning (`failedHttpsFirst`) stays the same way: the reload tries
+  // the site's secure address again.
+  if (!(_errorCode <= -200 && _errorCode >= -299) && !_failedHttpsFirst) {
     [self clearError];
   }
   [self endDiscard];
@@ -6090,6 +6095,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   if (_errorCode != 0) {
     _errorCode = 0;
     _failedLoadWasPost = NO;
+    _failedHttpsFirst = NO;
     _errorDescription = nil;
     _failedURL = nil;
     [self notify:DewStateFieldLoading];
@@ -6701,8 +6707,32 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   _errorDescription = desc;
   _failedURL = url;
   _failedLoadWasPost = _lastNavigationIsPost;  // the last main-frame navigation is the one that failed
+  // HTTPS-First's block says so first (patch 0103); its load error is ERR_BLOCKED_BY_CLIENT at the same address.
+  _failedHttpsFirst = code == -20 && _httpsFirstBlockedURL && [url isEqual:_httpsFirstBlockedURL];
+  _httpsFirstBlockedURL = nil;
   ++_loadFailureCount;
   [self notify:DewStateFieldLoading | [self resetMainContent]];
+}
+
+- (void)onHttpsFirstBlocked:(NSURL*)url reason:(int)reason {
+  Log("browser %ld: HTTPS-First turned %s away (reason %d)", (long)_handleIdentifier,
+      LogAddress(IsOffTheRecord(self, _cefBrowser), ToStd(url.absoluteString)).c_str(), reason);
+  _httpsFirstBlockedURL = url;
+}
+
+- (BOOL)failedHttpsFirst {
+  return _errorCode != 0 && _failedHttpsFirst;
+}
+
+- (void)continueToInsecureSite:(NSURL*)url {
+  static const auto proceed = reinterpret_cast<bool (*)(int, const char*)>(EngineExport("https_first_proceed_v1"));
+  if (!proceed || !_cefBrowser || !self.failedHttpsFirst || url.absoluteString.length == 0) {
+    return;
+  }
+  Log("browser %ld: continue to an insecure site", (long)_handleIdentifier);
+  if (!proceed(_cefBrowser->GetIdentifier(), url.absoluteString.UTF8String)) {
+    Log("browser %ld: the engine didn't continue (the page moved on)", (long)_handleIdentifier);
+  }
 }
 
 - (void)onMainFrameNavigationCancelled {

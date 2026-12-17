@@ -811,7 +811,13 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // itself, which a Dew profile never has, so Chromium opens its add-account pop-up through the page's
     // OpenURLFromTab; Dew opens that address as its own page (Client::OnOpenURLFromTab), Chromium gets no pop-up back,
     // and its account chooser's CHECK(add_account_popup_) crashed the app. Off, the viewer shows no such button.
+    // HttpsFirstDialogUi, on an engine without Chromium patch 0103 only: HTTPS-First's "Continue to site / Go back"
+    // dialog, which Chrome shows over a site whose http address it turned away (no secure connection). Chrome's tab
+    // dialogs belong to its own window for the page, never to Dew's, so it showed in a window of its own. With 0103 Dew
+    // has HTTPS-First's hook and shows its own warning instead (`InstallHttpsFirstHook`); without it, the block is Dew's
+    // usual error card.
     const bool fedcmInEmbedder = dew::FedCmEnabled();
+    const bool httpsFirstAsksDew = dew::HttpsFirstAsksEmbedderSupported();
     Log("engine: FedCM %s", fedcmInEmbedder ? "on (patch 0055)" : "off (no patch 0055 in this framework, or DEW_ENGINE_NO_FEDCM)");
     std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic,ApiGlicPrivate," +
                            dew::FedCmDisabledFeatures(fedcmInEmbedder) + ","
@@ -822,7 +828,8 @@ class App : public CefApp, public CefBrowserProcessHandler {
                            "ReadAnythingReadAloud,Compose,TabOrganization,TabGroupsSaveV2,"
                            "TabGroupSyncServiceDesktopMigration,PlusAddressesEnabled,"
                            "AutofillPredictionImprovements,SegmentationPlatformUkmEngine,"
-                           "OptimizationGuideOnDeviceModel,PdfSaveToDrive,NetworkTimeServiceQuerying";
+                           "OptimizationGuideOnDeviceModel,PdfSaveToDrive,NetworkTimeServiceQuerying" +
+                           std::string(httpsFirstAsksDew ? "" : ",HttpsFirstDialogUi");
     // Non-official Chromium builds (e.g. the proprietary-codec CEF build) apply the field-trial testing
     // config by default, which breaks helper launches (GPU process error 1003). Harmless on stock CEF.
     command_line->AppendSwitch("disable-field-trial-config");
@@ -1367,6 +1374,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
     LaunchMark("engine.contextInitialized");
     Log("OnContextInitialized");
     context_initialized_ = true;
+    dew::InstallHttpsFirstHook();
     [[DewEngineCore current] globalContextDidInitialize];
     if (settings_.browserPipe) {
       BrowserPipe::Get()->Start();

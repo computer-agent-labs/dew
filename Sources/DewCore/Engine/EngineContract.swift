@@ -106,8 +106,13 @@ public struct LoadError: Hashable, Sendable {
   /// The failed request was a form sent with POST: loading it again would send the form again (`ErrorAutoRetry` never
   /// does).
   public var isPost: Bool
-  public init(code: Int, description: String, failedURL: URL?, isPost: Bool = false) {
+  /// The engine turned the site's http address away because the site doesn't support a secure connection (HTTPS-First:
+  /// its https address failed). Shown as Dew's warning for it, whose Continue to site lets http through for the host
+  /// (`TabRuntime.continueToInsecureSite`). `failedURL` is the http address.
+  public var httpsFirst: Bool
+  public init(code: Int, description: String, failedURL: URL?, isPost: Bool = false, httpsFirst: Bool = false) {
     self.code = code; self.description = description; self.failedURL = failedURL; self.isPost = isPost
+    self.httpsFirst = httpsFirst
   }
 }
 
@@ -885,6 +890,10 @@ public struct PageCapabilities: Sendable, Equatable {
   /// error card, the page's pill and the top bar don't change) until a document commits or the next failure replaces
   /// it. Nothing when the page has no error (`ErrorAutoRetry`).
   func retryFailedLoad()
+  /// The insecure-site warning's Continue to site (`LoadError.httpsFirst`): the engine lets http through for `url`'s
+  /// host in the page's profile (Chrome's list: 15 days; a private page's until private pages close), and `url` loads
+  /// over http. Nothing when the page no longer shows that warning.
+  func continueToInsecureSite(_ url: URL)
   func stopLoading()
 
   /// Visible pages render at full rate; hidden ones report `document.hidden` and are throttled.
@@ -1760,6 +1769,14 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   /// for there; a private profile, or one the engine hasn't loaded, gets the preload list only). False when the engine
   /// can't say.
   func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool
+  /// Whether `host`'s http is let through in `profile` (an insecure site's Continue to site on either engine's page, kept
+  /// by the engine: Chrome's list, 15 days). Nil when the engine can't say (a private profile, one it hasn't loaded, an
+  /// engine without the list).
+  func httpAllowed(host: String, profile: ProfileKind) -> Bool?
+  /// Lets `host`'s http through in `profile` as a page's Continue to site does (`httpAllowed`). False when the engine
+  /// can't keep it.
+  @discardableResult
+  func allowHttp(host: String, profile: ProfileKind) -> Bool
   /// Clears the profile's cookie jar, including cookies of sites with no open page, and flushes the change to disk.
   func clearCookies(profile: ProfileKind) async -> Bool
   /// Import cookies (SigmaOS / other browsers) into a profile.

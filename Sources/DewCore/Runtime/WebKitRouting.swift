@@ -146,7 +146,8 @@ public final class WebKitRouting {
   /// warning either: Chromium shows the same warning, and refuses outright on an HSTS host.
   public func offersChromium(onErrorOf tab: BrowserTab) -> Bool {
     guard isOn, let browser = runtime.browser(for: tab), browser.pageEngine == .webkit, let error = browser.state.lastError,
-          !Self.notOfferedOn.contains(error.code), !ErrorPageContent.NetError.certErrors.contains(error.code) else {
+          !Self.notOfferedOn.contains(error.code), !ErrorPageContent.NetError.certErrors.contains(error.code),
+          !error.httpsFirst else {
       return false
     }
     return pageAddress(tab, browser: browser) != nil

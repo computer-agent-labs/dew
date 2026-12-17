@@ -112,6 +112,24 @@ final class WebKitSiteDecisionsTests: XCTestCase {
     XCTAssertFalse(decisions.allowsCertificate(cert, host: "self-signed.test", profile: privatePage), "another profile")
   }
 
+  /// An insecure site's Continue to site on a WebKit page goes on Chromium's list for a persistent profile, so the
+  /// profile's Chromium pages don't ask again either, and the reverse; a private page's stays here and goes with it.
+  func testContinuingToAnInsecureSiteIsChromiumsListOrAPrivatePagesOwn() {
+    XCTAssertFalse(decisions.httpAllowed(host: "http.example.com", profile: .shared))
+    decisions.allowHttp(host: "HTTP.example.com", profile: .shared)
+    XCTAssertEqual(chromium.httpAllowedHosts[.shared], ["http.example.com"], "Chromium's list")
+    XCTAssertTrue(decisions.httpAllowed(host: "http.example.com", profile: .shared))
+    XCTAssertFalse(decisions.httpAllowed(host: "http.example.com", profile: .isolated(id: "w")), "another profile")
+    chromium.allowHttp(host: "chromium.example.com", profile: .isolated(id: "w"))
+    XCTAssertTrue(decisions.httpAllowed(host: "chromium.example.com", profile: .isolated(id: "w")), "a Chromium page's Continue")
+
+    decisions.allowHttp(host: "http.example.com", profile: privatePage)
+    XCTAssertTrue(decisions.httpAllowed(host: "http.example.com", profile: privatePage))
+    XCTAssertNil(chromium.httpAllowedHosts[privatePage], "nothing written to Chromium for a private page")
+    decisions.forget(privatePage)
+    XCTAssertFalse(decisions.httpAllowed(host: "http.example.com", profile: privatePage), "gone with its pages")
+  }
+
   func testOriginsKeyBySchemeHostAndPort() {
     XCTAssertEqual(WebKitSiteDecisions.origin(of: URL(string: "HTTPS://TV.Example.com:443/a?b"))?.absoluteString, "https://tv.example.com")
     XCTAssertEqual(WebKitSiteDecisions.origin(of: URL(string: "http://127.0.0.1:8123/x"))?.absoluteString, "http://127.0.0.1:8123")

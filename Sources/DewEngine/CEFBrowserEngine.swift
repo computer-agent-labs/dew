@@ -141,6 +141,21 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     }
   }
 
+  func httpAllowed(host: String, profile: ProfileKind) -> Bool? {
+    let (kind, id) = Self.coreProfile(profile)
+    switch core.httpAllowed(forHost: host, profile: kind, profileID: id) {
+    case 1: return true
+    case 0: return false
+    default: return nil
+    }
+  }
+
+  @discardableResult
+  func allowHttp(host: String, profile: ProfileKind) -> Bool {
+    let (kind, id) = Self.coreProfile(profile)
+    return core.allowHttp(forHost: host, profile: kind, profileID: id)
+  }
+
   func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool {
     let (kind, id) = Self.coreProfile(profile)
     return await withCheckedContinuation { c in

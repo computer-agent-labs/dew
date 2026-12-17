@@ -644,6 +644,19 @@ public final class TabRuntime {
     continuePastCertificate(browser, url: url)
   }
 
+  /// The insecure-site warning's Continue to site (`LoadError.httpsFirst`): the engine lets the host's http through, as
+  /// Chrome's Continue to site does, and the address loads. Only for the warning the page shows.
+  public func continueToInsecureSite(_ browser: any BrowserHandle, url: URL?) {
+    guard let error = browser.state.lastError, error.httpsFirst, let failed = error.failedURL,
+          url.map({ $0.host() == failed.host() }) ?? true else { return }
+    browser.continueToInsecureSite(failed)
+  }
+
+  public func continueToInsecureSite(_ tab: BrowserTab, url: URL?) {
+    guard let browser = browsers[tab.id] else { return }
+    continueToInsecureSite(browser, url: url)
+  }
+
   /// `browser`'s certificate warning for `url` has no way past (its host only allows secure connections).
   public func certificateErrorHasNoWayPast(_ browser: any BrowserHandle, url: URL?) -> Bool {
     guard let host = url?.host() else { return false }
