@@ -49,6 +49,14 @@ Waiting now:
   `failQuietly`). Two new files under `cef/libcef/browser/chrome/extensions/` and their `cef/BUILD.gn` lines, after
   0086's; no Chromium file is edited. On an engine without it, Task Manager lists extension processes unnamed and
   can't load a stopped one again.
+- `0103-https-first-asks-embedder.patch`: HTTPS-First asks the embedder instead of showing Chrome's own "Continue to
+  site / Go back" dialog, which is a window of Chrome's for the page, never the embedder's. Where the navigation
+  throttle turns an http address away (the https try failed, or Back to an address that did), it calls the hook set
+  with `dew_set_https_first_hook_v1` (browser id, http URL, fallback reason) before its `ERR_BLOCKED_BY_CLIENT`, and
+  the tab helper shows no dialog while a hook is set. `dew_https_first_proceed_v1` is the dialog's Continue (the host
+  on the page's allowlist, its flags cleared, a reload); `dew_https_first_allow_v1` and `dew_https_first_allowed_v1`
+  read and write the same per-profile list by profile path, for the embedder's other pages. Without the exports the
+  app turns `HttpsFirstDialogUi` off, so the block is its plain error card.
 
 `0026-COVERAGE.md` stays here, which code links to.
 

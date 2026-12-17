@@ -1,0 +1,269 @@
+diff --git a/chrome/browser/ssl/https_upgrades_navigation_throttle.cc b/chrome/browser/ssl/https_upgrades_navigation_throttle.cc
+--- a/chrome/browser/ssl/https_upgrades_navigation_throttle.cc
++++ b/chrome/browser/ssl/https_upgrades_navigation_throttle.cc
+@@ -136,6 +136,16 @@
+       // Mark this as a fallback HTTP navigation and trigger the interstitial.
+       tab_helper->set_is_navigation_fallback(true);
+ 
++      // Dew (patch 0103): the embedder shows its own warning over the blank
++      // page; Chrome shows neither its dialog nor its interstitial.
++      if (DewHttpsFirstHooked()) {
++        DewHttpsFirstBlocked(
++            contents, handle->GetURL(),
++            tab_helper->get_failed_upgrade_reason(handle->GetURL()));
++        return {content::NavigationThrottle::CANCEL, net::ERR_BLOCKED_BY_CLIENT,
++                kBlankPageHtml};
++      }
++
+       if (base::FeatureList::IsEnabled(
+               security_interstitials::features::kHttpsFirstDialogUi)) {
+         // New dialog UI.
+@@ -216,6 +226,15 @@
+     security_interstitials::https_only_mode::RecordInterstitialReason(
+         interstitial_state_);
+ 
++    // Dew (patch 0103): the embedder shows its own warning over the blank
++    // page; Chrome shows neither its dialog nor its interstitial.
++    if (DewHttpsFirstHooked()) {
++      DewHttpsFirstBlocked(contents, handle->GetURL(),
++                           tab_helper->fallback_reason());
++      return {content::NavigationThrottle::CANCEL, net::ERR_BLOCKED_BY_CLIENT,
++              kBlankPageHtml};
++    }
++
+     if (base::FeatureList::IsEnabled(
+             security_interstitials::features::kHttpsFirstDialogUi)) {
+       // New dialog UI.
+diff --git a/chrome/browser/ssl/https_only_mode_tab_helper.cc b/chrome/browser/ssl/https_only_mode_tab_helper.cc
+--- a/chrome/browser/ssl/https_only_mode_tab_helper.cc
++++ b/chrome/browser/ssl/https_only_mode_tab_helper.cc
+@@ -5,12 +5,21 @@
+ #include "chrome/browser/ssl/https_only_mode_tab_helper.h"
+ 
+ #include "base/feature_list.h"
++#include "base/files/file_path.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/ssl/ask_before_http_dialog_controller.h"
++#include "components/security_interstitials/content/stateful_ssl_host_state_delegate.h"
+ #include "components/security_interstitials/core/features.h"
+ #include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/navigation_entry.h"
+ #include "content/public/browser/navigation_handle.h"
+ #include "content/public/browser/reload_type.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/storage_partition.h"
+ #include "content/public/browser/web_contents.h"
+ #include "url/gurl.h"
+ 
+@@ -69,7 +78,9 @@
+   // If dialog UI is enabled and this was a navigation cancelled by the
+   // throttle when we would interstitial the navigation, then trigger the
+   // dialog UI.
+-  if (base::FeatureList::IsEnabled(
++  // Dew (patch 0103): no dialog while the embedder shows its own warning.
++  if (!DewHttpsFirstHooked() &&
++      base::FeatureList::IsEnabled(
+           security_interstitials::features::kHttpsFirstDialogUi) &&
+       is_navigation_fallback_ &&
+       !navigation_handle->GetURL().SchemeIsCryptographic()) {
+@@ -101,3 +112,102 @@
+       content::WebContentsUserData<HttpsOnlyModeTabHelper>(*web_contents) {}
+ 
+ WEB_CONTENTS_USER_DATA_KEY_IMPL(HttpsOnlyModeTabHelper);
++
++// Dew (patch 0103): HTTPS-First asks the embedder (https_only_mode_tab_helper.h).
++namespace {
++
++DewHttpsFirstBlockedHook g_dew_https_first_hook = nullptr;
++
++// The loaded profile at |profile_path|, or null. UI thread.
++Profile* DewHttpsFirstProfile(const char* profile_path) {
++  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI) ||
++      !g_browser_process || !profile_path || !*profile_path) {
++    return nullptr;
++  }
++  ProfileManager* manager = g_browser_process->profile_manager();
++  Profile* profile =
++      manager ? manager->GetProfileByPath(base::FilePath(profile_path))
++              : nullptr;
++  return profile && !profile->ShutdownStarted() ? profile : nullptr;
++}
++
++StatefulSSLHostStateDelegate* DewHttpsFirstState(Profile* profile) {
++  return profile ? static_cast<StatefulSSLHostStateDelegate*>(
++                       profile->GetSSLHostStateDelegate())
++                 : nullptr;
++}
++
++}  // namespace
++
++void DewSetHttpsFirstBlockedHook(DewHttpsFirstBlockedHook hook) {
++  g_dew_https_first_hook = hook;
++}
++
++bool DewHttpsFirstHooked() {
++  return g_dew_https_first_hook != nullptr;
++}
++
++void DewHttpsFirstBlocked(
++    content::WebContents* contents,
++    const GURL& url,
++    security_interstitials::https_only_mode::FallbackReason reason) {
++  if (g_dew_https_first_hook) {
++    g_dew_https_first_hook(contents, url, static_cast<int>(reason));
++  }
++}
++
++// AskBeforeHttpDialogController::OnContinueButtonClicked's
++// HttpsFirstModeProceedLogic, for the page itself.
++bool DewHttpsFirstProceed(content::WebContents* contents, const GURL& url) {
++  if (!contents || !url.is_valid() || url.SchemeIsCryptographic() ||
++      contents->GetLastCommittedURL() != url) {
++    return false;
++  }
++  StatefulSSLHostStateDelegate* state = DewHttpsFirstState(
++      Profile::FromBrowserContext(contents->GetBrowserContext()));
++  if (state) {
++    contents->SetAlwaysSendSubresourceNotifications();
++    state->AllowHttpForHost(
++        url.GetHost(), contents->GetPrimaryMainFrame()->GetStoragePartition());
++  }
++  auto* tab_helper = HttpsOnlyModeTabHelper::FromWebContents(contents);
++  if (tab_helper) {
++    tab_helper->set_is_navigation_upgraded(false);
++    tab_helper->set_is_navigation_fallback(false);
++  }
++  contents->GetController().Reload(content::ReloadType::NORMAL, false);
++  // The failed https navigation stays as a forward entry otherwise.
++  contents->GetController().PruneForwardEntries();
++  return true;
++}
++
++// For the embedder's other pages (its own engine), on the list Chrome's pages
++// use: http allowed for |host| in the loaded profile at |profile_path|, as its
++// pages' "Continue to site" does (the profile's default storage partition, 15
++// days). UI thread; false for a profile that isn't loaded.
++extern "C" __attribute__((visibility("default"))) bool
++dew_https_first_allow_v1(const char* profile_path, const char* host) {
++  Profile* profile = DewHttpsFirstProfile(profile_path);
++  StatefulSSLHostStateDelegate* state = DewHttpsFirstState(profile);
++  if (!state || !host || !*host) {
++    return false;
++  }
++  state->AllowHttpForHost(host, profile->GetDefaultStoragePartition());
++  return true;
++}
++
++// 1 when http is allowed for |host| in the loaded profile at |profile_path|
++// (dew_https_first_allow_v1, or a Chrome page's "Continue to site"), 0 when
++// not, -1 for a profile that isn't loaded. UI thread.
++extern "C" __attribute__((visibility("default"))) int
++dew_https_first_allowed_v1(const char* profile_path, const char* host) {
++  Profile* profile = DewHttpsFirstProfile(profile_path);
++  StatefulSSLHostStateDelegate* state = DewHttpsFirstState(profile);
++  if (!state || !host || !*host) {
++    return -1;
++  }
++  return state->IsHttpAllowedForHost(host,
++                                     profile->GetDefaultStoragePartition())
++             ? 1
++             : 0;
++}
+diff --git a/chrome/browser/ssl/https_only_mode_tab_helper.h b/chrome/browser/ssl/https_only_mode_tab_helper.h
+--- a/chrome/browser/ssl/https_only_mode_tab_helper.h
++++ b/chrome/browser/ssl/https_only_mode_tab_helper.h
+@@ -134,4 +134,26 @@
+   WEB_CONTENTS_USER_DATA_KEY_DECL();
+ };
+ 
++// Dew (patch 0103): HTTPS-First asks the embedder. While a hook is set, a
++// navigation HTTPS-First blocks (an upgrade that failed and fell back to http,
++// or back/forward to one) calls it before the navigation is cancelled, with
++// the http URL and the FallbackReason, and Chrome shows neither its
++// Ask-before-HTTP dialog nor its interstitial: the page commits blank with
++// ERR_BLOCKED_BY_CLIENT, for the embedder's own warning. UI thread. The
++// embedder's exports are in cef/libcef/browser/browser_host_base.cc.
++using DewHttpsFirstBlockedHook = void (*)(content::WebContents* contents,
++                                          const GURL& url,
++                                          int fallback_reason);
++void DewSetHttpsFirstBlockedHook(DewHttpsFirstBlockedHook hook);
++bool DewHttpsFirstHooked();
++void DewHttpsFirstBlocked(
++    content::WebContents* contents,
++    const GURL& url,
++    security_interstitials::https_only_mode::FallbackReason reason);
++// Chrome's own "Continue to site" for the page |contents| shows, blocked at
++// |url|: http allowed for its host in the page's storage partition (15 days;
++// an off-the-record profile's until it goes), then the page reloads. False,
++// doing nothing, when the page no longer shows |url|.
++bool DewHttpsFirstProceed(content::WebContents* contents, const GURL& url);
++
+ #endif  // CHROME_BROWSER_SSL_HTTPS_ONLY_MODE_TAB_HELPER_H_
+diff --git a/cef/libcef/browser/browser_host_base.cc b/cef/libcef/browser/browser_host_base.cc
+--- a/cef/libcef/browser/browser_host_base.cc
++++ b/cef/libcef/browser/browser_host_base.cc
+@@ -1942,4 +1942,60 @@
+                     [](void* context, int browser_id, DewBeforeUnloadDone done,
+                        bool leave) { done(context, browser_id, leave); },
+                     context, browser_id, done));
++}
++
++// Dew (patch 0103): HTTPS-First asks the app before it blocks a page, and shows
++// none of Chrome's own warnings while the app has a hook (the declarations are
++// in chrome/browser/ssl/https_only_mode_tab_helper.h). The app looks these up
++// with dlsym (UI thread only).
++using DewHttpsFirstAppHook = void (*)(int browser_id,
++                                      const char* url,
++                                      int fallback_reason);
++using DewHttpsFirstBlockedHook = void (*)(content::WebContents* contents,
++                                          const GURL& url,
++                                          int fallback_reason);
++// Defined in chrome/browser/ssl/https_only_mode_tab_helper.cc.
++void DewSetHttpsFirstBlockedHook(DewHttpsFirstBlockedHook hook);
++bool DewHttpsFirstProceed(content::WebContents* contents, const GURL& url);
++
++namespace {
++
++DewHttpsFirstAppHook g_dew_https_first_app_hook = nullptr;
++
++void DewHttpsFirstBlockedForApp(content::WebContents* contents,
++                                const GURL& url,
++                                int fallback_reason) {
++  auto browser = CefBrowserHostBase::GetBrowserForContents(contents);
++  if (g_dew_https_first_app_hook && browser) {
++    g_dew_https_first_app_hook(browser->GetIdentifier(), url.spec().c_str(),
++                               fallback_reason);
++  }
++}
++
++}  // namespace
++
++// |hook| runs, on the UI thread, when HTTPS-First blocks the http URL |url| in
++// the page |browser_id| (a failed upgrade, or back/forward to one), before the
++// page's load error (ERR_BLOCKED_BY_CLIENT on a blank page), with Chromium's
++// security_interstitials::https_only_mode::FallbackReason. While it's set, Chrome
++// shows neither its Ask-before-HTTP dialog nor its interstitial. Null takes it
++// away.
++extern "C" __attribute__((visibility("default"))) void
++dew_set_https_first_hook_v1(DewHttpsFirstAppHook hook) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return;
++  }
++  g_dew_https_first_app_hook = hook;
++  DewSetHttpsFirstBlockedHook(hook ? &DewHttpsFirstBlockedForApp : nullptr);
+ }
++
++// Chrome's own "Continue to site" for the page |browser_id|, blocked at |url|:
++// http allowed for its host in the page's profile (15 days; a private page's
++// until its profile goes), then the page reloads. False for an unknown browser
++// or a page no longer showing |url|.
++extern "C" __attribute__((visibility("default"))) bool
++dew_https_first_proceed_v1(int browser_id, const char* url) {
++  content::WebContents* contents =
++      browser_id > 0 ? DewPageContents(browser_id) : nullptr;
++  return contents && url && DewHttpsFirstProceed(contents, GURL(url));
++}
