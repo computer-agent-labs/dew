@@ -1897,6 +1897,96 @@ extension SelfTestRunner {
           "profile=\(controller()) controllers=\(ext.passwordSavingControllers.sorted()) saving=\(saving())")
   }
 
+  /// Chromium patch 0102 (Task Manager's names and restarts): every extension renderer is named by the engine itself
+  /// (Chrome's ProcessMap), a built-in one too, with the profile whose copy it is. The reload finds the shared profile
+  /// and a loaded workspace profile by the folder Dew made each with, and leaves a running copy alone. And a stopped one
+  /// (the process behind its offscreen document ended, as End process does) is loaded again and runs. ENV on an engine
+  /// without the patch.
+  func extensionProcessesChecks(_ probeID: String) async {
+    let ext = engine.extensions
+    guard ext.extensionProcesses() != nil else {
+      envBlocked("extension-processes-named", "this engine has no patch 0102 (dew_extension_processes_v1)")
+      return
+    }
+    // The probe's worker watches tabs: a page loading wakes it.
+    let page = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(page.handle)
+    var processes: [ExtensionProcess] = []
+    var renderers: [ProcessCensus.Process] = []
+    var unnamed: [ProcessCensus.Process] = []
+    let deadline = Date().addingTimeInterval(10)
+    repeat {
+      processes = ext.extensionProcesses() ?? []
+      renderers = ProcessCensus.current().processes.filter(\.isExtension)
+      let named = Set(processes.filter { !$0.name.isEmpty }.map(\.clientID))
+      unnamed = renderers.filter { r in r.clientID.map { !named.contains($0) } ?? true }
+      if unnamed.isEmpty && processes.contains(where: { $0.extensionID == probeID }) { break }
+      try? await Task.sleep(for: .milliseconds(250))
+    } while Date() < deadline
+    let probe = processes.first { $0.extensionID == probeID }
+    let probeRunning = probe.map { p in renderers.contains { $0.clientID == p.clientID && $0.pid == p.pid } } ?? false
+    check("extension-processes-named",
+          probe?.name == "Dew E2E Probe" && probe?.profile == .shared && probeRunning && unnamed.isEmpty,
+          "probe=\(probe.map { "\($0.name) client \($0.clientID) pid \($0.pid) \($0.profile)" } ?? "none") " +
+            "renderers=\(renderers.count) unnamed=\(unnamed.map(\.pid)) builtIn=\(processes.filter(\.isComponent).map(\.name))")
+    harness.closeTab(page)
+
+    // The engine's raw answer (0 not stopped, not -1 no such profile): the folders match Chrome's profiles.
+    let workspace = "selftest-extension-processes"
+    let wsPage = harness.newTab(url: fixture("basic.html?extension-processes"), profile: .isolated(id: workspace))
+    _ = await waitLoaded(wsPage.handle)
+    let shared = DewEngineBootstrap.reloadStoppedExtension(engine, probeID, profileID: nil)
+    let inWorkspace = DewEngineBootstrap.reloadStoppedExtension(engine, probeID, profileID: workspace)
+    let unloaded = DewEngineBootstrap.reloadStoppedExtension(engine, probeID, profileID: workspace + "-never-loaded")
+    check("extension-reload-finds-each-profile", shared == 0 && inWorkspace == 0 && unloaded == -1,
+          "shared=\(shared.map(String.init) ?? "nil") workspace=\(inWorkspace.map(String.init) ?? "nil") " +
+            "unloaded=\(unloaded.map(String.init) ?? "nil")")
+    harness.closeTab(wsPage)
+
+    // A stopped extension: the process behind its offscreen document ends, Chrome marks it terminated, and the reload
+    // starts it again: enabled, its document back in a new process.
+    let url = EngineHarness.fixturesRoot(harness.options).deletingLastPathComponent().appendingPathComponent("extension/offscreen")
+    var loaded: String?
+    do { loaded = try await ext.loadUnpacked(at: url) } catch { notes.append("offscreen loadUnpacked: \(error)") }
+    guard let id = loaded else {
+      check("extension-reload-starts-a-stopped-one", false, "fixture not loaded")
+      return
+    }
+    func running() -> (ExtensionProcess, ProcessCensus.Process)? {
+      guard let p = (ext.extensionProcesses() ?? []).first(where: { $0.extensionID == id }),
+            let c = ProcessCensus.current().processes.first(where: { $0.clientID == p.clientID && $0.pid == p.pid }) else { return nil }
+      return (p, c)
+    }
+    var first: (ExtensionProcess, ProcessCensus.Process)?
+    _ = await waitUntil(10, interval: 0.2) { first = running(); return first != nil }
+    guard let first else {
+      check("extension-reload-starts-a-stopped-one", false, "no process for its offscreen document")
+      try? await ext.uninstall(id)
+      return
+    }
+    let (before, census) = first
+    let runningAnswer = DewEngineBootstrap.reloadStoppedExtension(engine, id, profileID: nil)
+    let ended = engine.endRendererProcess(census.pid, startTime: census.startTime)
+    // Chrome marks it terminated in a task after the process goes: until then the answer is 0.
+    var answer: Int?
+    _ = await waitUntil(5, interval: 0.05) {
+      answer = DewEngineBootstrap.reloadStoppedExtension(engine, id, profileID: nil)
+      return answer != 0
+    }
+    var after: (ExtensionProcess, ProcessCensus.Process)?
+    let back = await waitUntil(10, interval: 0.2) {
+      after = running()
+      return after.map { $0.0.clientID != before.clientID } ?? false
+    }
+    await ext.refresh()
+    let enabled = ext.installed.first { $0.id == id }?.isEnabled ?? false
+    check("extension-reload-starts-a-stopped-one",
+          runningAnswer == 0 && ended && answer == 1 && back && enabled && after?.0.name == "Dew E2E Offscreen",
+          "running=\(runningAnswer.map(String.init) ?? "nil") ended=\(ended) answer=\(answer.map(String.init) ?? "nil") " +
+            "back=\(back) client \(before.clientID)→\(after.map { String($0.0.clientID) } ?? "none") enabled=\(enabled)")
+    try? await ext.uninstall(id)
+  }
+
   /// An extension's `chrome.debugger` session (patch 0075): reported as it attaches, with the extension and its page,
   /// whatever the silent switch; ended from Dew as Chrome's own Cancel (the extension hears "canceled_by_user") and its
   /// end reported; an attach Dew refuses fails in the extension; one let through again is reported again; the page's
@@ -2117,6 +2207,7 @@ extension SelfTestRunner {
     await passwordSavingControllerChecks()
     await extensionDebuggerChecks()
     guard let probeID else { return }
+    await extensionProcessesChecks(probeID)
 
     // dew://extensions is Chromium's extension management page: loaded as chrome://extensions, reported as Dew's.
     let manager = harness.newTab(url: URL(string: "dew://extensions/?id=\(probeID)")!)

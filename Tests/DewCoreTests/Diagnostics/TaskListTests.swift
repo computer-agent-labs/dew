@@ -3,14 +3,12 @@ import XCTest
 
 /// Task Manager's list from a census: which extension a process is, a process's own words, and CPU between two lists.
 final class TaskListTests: XCTestCase {
-  /// An extension is named by the engine ids of the processes its views run in (`--renderer-client-id`, as Chromium's
-  /// extensions page gives them), never by guessing, one row a process; an extension process no enabled extension names
-  /// is still listed and can end, and an extension with no process running isn't a row.
+  /// An extension is named by the engine ids of the processes it runs in (`--renderer-client-id`, as the engine gives
+  /// them), never by guessing, one row a process; an extension process no extension names is still listed and can end,
+  /// and an extension with no process running isn't a row.
   func testAnExtensionIsNamedByTheEngineIdsOfItsProcesses() {
-    let extensions = TaskManager.parseExtensionProcesses(
-      #"[{"id":"reader","name":"Reader","processes":[7,9]},{"id":"idle","name":"Idle","processes":[]},{"name":"no id"}]"#)
-    XCTAssertEqual(extensions, [TaskList.Extension(id: "reader", name: "Reader", clientIDs: [7, 9]),
-                                TaskList.Extension(id: "idle", name: "Idle", clientIDs: [])])
+    let extensions = [TaskList.Extension(id: "reader", name: "Reader", clientIDs: [7, 9]),
+                      TaskList.Extension(id: "idle", name: "Idle", clientIDs: [])]
     func renderer(_ pid: Int32, client: Int, mb: UInt64) -> ProcessCensus.Process {
       var p = ProcessCensus.Process(pid: pid, type: "renderer", footprintBytes: mb << 20)
       p.isExtension = true

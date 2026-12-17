@@ -136,11 +136,15 @@ final class AccountSwitchTests: XCTestCase {
     let scoped = AccountScopedEngine(engine)
     let id = try XCTUnwrap(real.installed.first?.id)
     let before = try XCTUnwrap(real.installed.first?.isEnabled)
-    // The hidden extensions page (Task Manager's names, developer mode's report) answers the open account.
+    // The hidden extensions page (developer mode's report) and the engine's extension processes (Task Manager's names
+    // and restarts) answer the open account.
     real.managementPageAnswer = "[]"
     let asked = try await scoped.extensions.evaluateInManagementPage("names")
     XCTAssertEqual(asked, "[]")
     XCTAssertEqual(real.managementPageScripts, ["names"])
+    real.processes = [ExtensionProcess(clientID: 9, extensionID: id, name: "Reader")]
+    real.stopped = [.shared: [id]]
+    XCTAssertEqual(scoped.extensions.extensionProcesses()?.map(\.clientID), [9])
     scoped.extensions.onChange = {}
     try await scoped.extensions.setEnabled(id, enabled: !before)
     XCTAssertEqual(real.installed.first?.isEnabled, !before, "while open: the account's own choice")
@@ -156,6 +160,10 @@ final class AccountSwitchTests: XCTestCase {
       XCTFail("the next account's extensions page answered the last account")
     } catch is AccountDataClosedError {}
     XCTAssertEqual(real.managementPageScripts, ["names"], "never asked once closed")
+    XCTAssertNil(scoped.extensions.extensionProcesses(), "the last account's processes aren't named once closed")
+    let reloaded = await scoped.extensions.reloadIfStopped(id, profile: .shared)
+    XCTAssertFalse(reloaded)
+    XCTAssertTrue(real.reloads.isEmpty, "nothing reloaded in the next account's profile")
     XCTAssertEqual(real.installed.first?.isEnabled, !before, "unchanged")
     XCTAssertTrue(scoped.extensions.installed.isEmpty)
   }

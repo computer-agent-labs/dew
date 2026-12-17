@@ -33,6 +33,19 @@ Waiting now:
   moment pressed the window's caption and dragged the float instead. One line in `video_overlay_window_views.cc`, no
   export: on the release engine the old behaviour stays.
 
+- `0102-extension-processes-for-embedder.patch`: Task Manager names every extension process, and loads a stopped copy
+  again, from the engine itself, with no chrome://extensions page in any profile. `dew_extension_processes_v1(context,
+  done)` walks the live renderers (`RenderProcessHost::AllHostsIterator()`) and asks the extension `ProcessMap` of each
+  one's own BrowserContext which extension it runs (`GetExtensionIdForProcess`), as Chrome's own task manager does: one
+  JSON item a process with its id (`--renderer-client-id`), pid, profile folder (the original profile's for an
+  off-the-record process), off-the-record flag, extension id, name and whether it's a component extension (built into
+  the engine, which `developerPrivate.getExtensionsInfo` never lists). Hosted apps are left out.
+  `dew_extension_reload_stopped_v1(profile_path, id)` reloads an extension the profile's `ExtensionRegistry` has
+  terminated, with `ExtensionRegistrar::ReloadExtensionWithQuietFailure` (developerPrivate's `reload` with
+  `failQuietly`). Two new files under `cef/libcef/browser/chrome/extensions/` and their `cef/BUILD.gn` lines, after
+  0086's; no Chromium file is edited. On an engine without it, Task Manager lists extension processes unnamed and
+  can't load a stopped one again.
+
 `0026-COVERAGE.md` stays here, which code links to.
 
 On 2026-12-14: 0089 (an extension can't move a Dew page's tab out of its window or put a tab into it: `tabs.move`,

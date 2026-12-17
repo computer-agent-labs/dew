@@ -233,19 +233,35 @@ final class CEFExtensionsController: ExtensionsController {
     if installed != before { onChange?() }
   }
 
-  func evaluateInManagementPage(_ script: String, profile: ProfileKind) async throws -> String? {
+  func evaluateInManagementPage(_ script: String) async throws -> String? {
     guard let core = engine?.core else { throw DeveloperDiagnosticsUnavailable() }
-    let isolatedID: String?
-    switch profile {
-    case .shared: isolatedID = nil
-    case .isolated(let id): isolatedID = id
-    case .incognito: throw DeveloperDiagnosticsUnavailable()  // a private page's extensions are its parent profile's
-    }
     let (json, error) = await withCheckedContinuation { (c: CheckedContinuation<(String?, String?), Never>) in
-      core.evaluate(inExtensionManagement: script, ofIsolatedProfile: isolatedID) { j, e in c.resume(returning: (j, e)) }
+      core.evaluate(inExtensionManagement: script) { j, e in c.resume(returning: (j, e)) }
     }
     if let error { throw ExtensionManagementError(message: error) }
     return json
+  }
+
+  func extensionProcesses() -> [ExtensionProcess]? {
+    guard let items = engine?.core.extensionProcesses() else { return nil }
+    return items.compactMap { d in
+      guard let client = (d["clientID"] as? NSNumber)?.intValue, let id = d["extensionID"] as? String,
+            let profileID = d["profileID"] as? String else { return nil }
+      return ExtensionProcess(clientID: client, pid: (d["pid"] as? NSNumber)?.int32Value ?? 0, extensionID: id,
+                              name: d["name"] as? String ?? "", isComponent: (d["component"] as? NSNumber)?.boolValue ?? false,
+                              profile: profileID.isEmpty ? .shared : .isolated(id: profileID))
+    }
+  }
+
+  func reloadIfStopped(_ id: String, profile: ProfileKind) async -> Bool {
+    guard let core = engine?.core else { return false }
+    let isolatedID: String?
+    switch profile {
+    case .shared: isolatedID = nil
+    case .isolated(let profileID): isolatedID = profileID
+    case .incognito(_, let parent): isolatedID = parent  // a private page's copy is its parent profile's
+    }
+    return core.reloadStoppedExtension(id, inIsolatedProfile: isolatedID) == 1
   }
 
   struct ExtensionManagementError: Error, CustomStringConvertible { let message: String; var description: String { message } }

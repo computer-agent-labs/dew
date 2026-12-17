@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Dew E2E Offscreen",
+  "version": "1.0",
+  "description": "Keeps an offscreen document open, as extensions that play audio or parse pages in the background do. When the process behind that document ends, Chrome marks the extension stopped (terminated) until it's loaded again.",
+  "permissions": ["offscreen"],
+  "background": { "service_worker": "background.js" }
+}

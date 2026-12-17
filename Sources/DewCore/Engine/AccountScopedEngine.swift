@@ -321,13 +321,24 @@ final class AccountScopedExtensions: ExtensionsController {
     await wrapped.refresh()
   }
 
-  /// A script in the engine's hidden extensions page (Task Manager's names, developer mode's report): the account's own,
-  /// and an answer that comes after it closed is dropped.
-  func evaluateInManagementPage(_ script: String, profile: ProfileKind) async throws -> String? {
+  /// A script in the engine's hidden extensions page (developer mode's report): the account's own, and an answer that
+  /// comes after it closed is dropped.
+  func evaluateInManagementPage(_ script: String) async throws -> String? {
     try open()
-    let answer = try await wrapped.evaluateInManagementPage(script, profile: profile)
+    let answer = try await wrapped.evaluateInManagementPage(script)
     try open()
     return answer
+  }
+
+  /// Task Manager's extension processes: the account's own profiles' while it's open, none after.
+  func extensionProcesses() -> [ExtensionProcess]? {
+    guard (try? open()) != nil else { return nil }
+    return wrapped.extensionProcesses()
+  }
+
+  func reloadIfStopped(_ id: String, profile: ProfileKind) async -> Bool {
+    guard (try? open()) != nil else { return false }
+    return await wrapped.reloadIfStopped(id, profile: profile)
   }
 
   func setEnabled(_ id: String, enabled: Bool) async throws {

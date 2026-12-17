@@ -1458,27 +1458,24 @@ public final class MockExtensionsController: ExtensionsController {
   public private(set) var openedActions: [String] = []
   public var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)?
   /// What the hidden extensions page answers a script (`evaluateInManagementPage`; nil: it throws, as an engine without
-  /// one), and the scripts it was given. A workspace profile's page answers `isolatedManagementPageAnswers[id]` (none:
-  /// it throws); `managementPageAsks` says which profile each script went to.
+  /// one), and the scripts it was given.
   public var managementPageAnswer: String?
-  public var isolatedManagementPageAnswers: [String: String] = [:]
   public private(set) var managementPageScripts: [String] = []
-  public private(set) var managementPageAsks: [(profile: ProfileKind, script: String)] = []
-  /// Awaited before a workspace profile's page answers (tests: an ask waiting behind a sync).
-  public var isolatedAnswerHold: (@MainActor () async -> Void)?
-  public func evaluateInManagementPage(_ script: String, profile: ProfileKind) async throws -> String? {
-    managementPageAsks.append((profile, script))
-    switch profile {
-    case .shared:
-      managementPageScripts.append(script)
-      guard let managementPageAnswer else { throw DeveloperDiagnosticsUnavailable() }
-      return managementPageAnswer
-    case .isolated(let id):
-      if let isolatedAnswerHold { await isolatedAnswerHold() }
-      guard let answer = isolatedManagementPageAnswers[id] else { throw DeveloperDiagnosticsUnavailable() }
-      return answer
-    case .incognito: throw DeveloperDiagnosticsUnavailable()
-    }
+  public func evaluateInManagementPage(_ script: String) async throws -> String? {
+    managementPageScripts.append(script)
+    guard let managementPageAnswer else { throw DeveloperDiagnosticsUnavailable() }
+    return managementPageAnswer
+  }
+  /// What the engine says each extension process is (`extensionProcesses`; nil: an engine that can't tell).
+  public var processes: [ExtensionProcess]?
+  public func extensionProcesses() -> [ExtensionProcess]? { processes }
+  /// The extensions Chrome has stopped, by profile: `reloadIfStopped` loads one again (and `reloads` says so).
+  public var stopped: [ProfileKind: Set<String>] = [:]
+  public private(set) var reloads: [(id: String, profile: ProfileKind)] = []
+  public func reloadIfStopped(_ id: String, profile: ProfileKind) async -> Bool {
+    guard stopped[profile]?.remove(id) != nil else { return false }
+    reloads.append((id, profile))
+    return true
   }
   /// Number of `isolatedProfileExtensionsDidChange()` calls (tests).
   public private(set) var isolatedProfileExtensionsChangeCount = 0

@@ -69,7 +69,15 @@ extension UISuites {
       if !ProcessInfo.processInfo.arguments.contains("--in-process-gpu") {
         ctx.expect(list.rows.contains { $0.kind == .gpu }, "the GPU's process")
       }
-      ctx.expect(list.rows.contains { $0.label == "Extension: Dew E2E Probe" && $0.endTarget != nil }, "the test extension, by its name, can end")
+      // Extension processes are named by the engine itself (Chromium patch 0102), never through a page: an engine without
+      // it leaves them unnamed, and the steps about named extensions can't run.
+      let controller = try ctx.unwrap(app.services.extensions?.controller, "extensions")
+      let namesExtensions = controller.extensionProcesses() != nil
+      if namesExtensions {
+        ctx.expect(list.rows.contains { $0.label == "Extension: Dew E2E Probe" && $0.endTarget != nil }, "the test extension, by its name, can end")
+      } else {
+        ctx.log("this engine doesn't name extension processes (no Chromium patch 0102): extension rows stay unnamed")
+      }
       ctx.expectEqual(manager.rows.count, list.rows.count, "every row shown")
       ctx.metric("task_manager.rows", Double(list.rows.count), unit: "count")
       ctx.metric("task_manager.memory_mb", Double(list.memoryBytes) / 1_048_576, unit: "MB")
@@ -115,6 +123,21 @@ extension UISuites {
       manager.select([rowID(unload)])
       await capture("picked")
 
+      try await ctx.step("Every extension process is named, built-in ones too, and no extensions page opens for it") {
+        guard namesExtensions else { return }
+        let pagesBefore = DewEngineBootstrap.extensionsPageCount(app.engine)
+        let named = try await waitForList("each extension process named") { list in
+          list.rows.filter { $0.kind == .extensionProcess }.allSatisfy { $0.extensionID != nil }
+        }
+        let builtIn = (controller.extensionProcesses() ?? []).filter(\.isComponent)
+        ctx.log("built-in extensions running: \(Set(builtIn.map(\.name)).sorted())")
+        for p in builtIn where named.rows.contains(where: { $0.pids.contains(p.pid) }) {
+          ctx.expect(named.rows.contains { $0.extensionID == p.extensionID && $0.label == "Extension: \(p.name)" },
+                     "the built-in \(p.name) is named")
+        }
+        ctx.expectEqual(DewEngineBootstrap.extensionsPageCount(app.engine), pagesBefore, "no hidden page opened to name them")
+      }
+
       try await ctx.step("Unload: the page stays in its list, unloaded (asleep in place, or its browser gone)") {
         manager.select([rowID(unload)])
         manager.unloadPicked()
@@ -148,21 +171,22 @@ extension UISuites {
         }
       }
       try await ctx.step("End process on the test extension: its process goes, and the extension isn't left stopped") {
+        guard namesExtensions else { return }
         let row = try ctx.unwrap(manager.list?.rows.first { $0.label == "Extension: Dew E2E Probe" }, "its row")
         let pid = try ctx.unwrap(row.endablePID, "its process")
         let id = try ctx.unwrap(row.extensionID, "its id")
         manager.select([row.id])
         manager.endPicked()
         try await ctx.waitUntil("its process gone", timeout: 5) { !ClosedWindowMemory.isRunning(pid) }
-        let controller = try ctx.unwrap(app.services.extensions?.controller, "extensions")
-        let script = "chrome.developerPrivate.getExtensionInfo(\(String(reflecting: id))).then(i => i.state)"
-        var state = ""
+        // Chrome's list, as the engine gives it (no page): enabled, not stopped.
+        var enabled = false
         for _ in 0..<20 {
-          state = (try? await controller.evaluateInManagementPage(script)) ?? ""
-          if state.contains("ENABLED") { break }
+          await controller.refresh()
+          enabled = controller.installed.first { $0.id == id }?.isEnabled == true
+          if enabled { break }
           await ctx.sleep(0.5)
         }
-        ctx.expect(state.contains("ENABLED"), "enabled, not stopped", state)
+        ctx.expect(enabled, "enabled, not stopped")
       }
       try await ctx.step("dew tasks: the list, and unload by a page's id") {
         let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -175,20 +199,13 @@ extension UISuites {
         try await ctx.waitUntil("unloaded", timeout: 5) { runtime.browser(for: end) == nil || end.liveState.isDiscarded }
       }
       try await ctx.step("A workspace with its own sign-ins: its copy of the test extension is named too, and End process loads it again there") {
+        guard namesExtensions else { try ctx.skip("this engine doesn't name extension processes (needs Chromium patch 0102)") }
         let team = app.actions.createProfile(name: "E2E Tasks Team")
-        let taskManager = app.services.taskManager
-        ctx.onCleanup {
-          taskManager.asksWorkspaceProfiles = true
-          app.actions.deleteProfile(team.id)
-        }
+        ctx.onCleanup { app.actions.deleteProfile(team.id) }
         let page = try await ctx.workspace(d, "Task Manager Team", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
         ctx.onCleanup { await d.e2eDeleteWorkspace(id: page.ws) }
         let ws = try ctx.unwrap(UUID(uuidString: page.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
         let tab = try ctx.unwrap(UUID(uuidString: page["a"]).flatMap { app.library.tab(withID: $0) }, "its page")
-        // As main named them (the shared profile's page alone), for the before capture.
-        taskManager.asksWorkspaceProfiles = false
-        let earlier = try await waitForList("the list now") { _ in true }
-        let known = Set(earlier.rows.filter { $0.kind == .extensionProcess }.flatMap(\.pids))
         try await ctx.clickRow(d, w, page["a"])
         app.actions.setProfile(team.id, for: ws)
         try await ctx.waitUntil("its page in the team profile, loaded", timeout: 60, poll: 0.1) {
@@ -202,13 +219,8 @@ extension UISuites {
         func teamCopy(_ list: TaskList) -> TaskList.Row? {
           list.rows.first { $0.extensionID == probe && $0.extensionProfile == team.engineProfile }
         }
-        // Its worker wakes for the page's tab events: an extension process neither named nor the shared copy's.
-        let before = try await waitForList("the team copy's process, unnamed", timeout: 30) { list in
-          list.rows.contains { $0.kind == .extensionProcess && $0.extensionID == nil && !known.contains($0.pids.first ?? 0) }
-        }
-        ctx.expect(teamCopy(before) == nil, "asking the shared page alone leaves the team copy unnamed")
-        await capture("profile-before")
-        taskManager.asksWorkspaceProfiles = true
+        // Its worker wakes for the page's tab events: a process of the team profile's own copy, named by the engine.
+        let pagesBefore = DewEngineBootstrap.extensionsPageCount(app.engine)
         let named = try await waitForList("the team copy named", timeout: 30) { teamCopy($0) != nil }
         let row = try ctx.unwrap(teamCopy(named), "the team copy's row")
         ctx.expectEqual(row.label, "Extension: Dew E2E Probe", "named as the shared copy is")
@@ -255,15 +267,16 @@ extension UISuites {
         try await ctx.waitUntil("its process gone", timeout: 5) { !ClosedWindowMemory.isRunning(pid) }
         await ctx.sleep(1)
         ctx.expect(ClosedWindowMemory.isRunning(sharedPID), "the shared copy's process still runs")
-        let controller = try ctx.unwrap(app.services.extensions?.controller, "extensions")
-        let script = "chrome.developerPrivate.getExtensionInfo(\(String(reflecting: probe))).then(i => i.state)"
-        var state = ""
+        // The team profile's own list, as the engine gives it (no page): enabled, not stopped.
+        var enabled = false
         for _ in 0..<20 {
-          state = (try? await controller.evaluateInManagementPage(script, profile: team.engineProfile)) ?? ""
-          if state.contains("ENABLED") { break }
+          enabled = await DewEngineBootstrap.isolatedProfileExtensions(app.engine, profileID: team.id.uuidString)?
+            .contains { $0.id == probe && $0.isEnabled } == true
+          if enabled { break }
           await ctx.sleep(0.5)
         }
-        ctx.expect(state.contains("ENABLED"), "the team copy is enabled, not stopped", state)
+        ctx.expect(enabled, "the team copy is enabled, not stopped")
+        ctx.expectEqual(DewEngineBootstrap.extensionsPageCount(app.engine), pagesBefore, "no hidden page opened to name or restart it")
       }
       ctx.expectEqual(crashes, 0, "no page crash counted")
     }

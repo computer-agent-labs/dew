@@ -605,6 +605,10 @@ void DewForgetProfileExtensionStates(void);
 - (NSString*)resolvedRoot;
 /// The shared profile's folder (the open account's, else Chromium's global `Default`).
 - (NSString*)sharedProfilePath;
+/// An isolated profile's folder name under `resolvedRoot`: the open account's own (`<account>.Isolated-…`) with account data.
+- (NSString*)isolatedProfileFolderName:(NSString*)profileID;
+/// With account data, between a switch's two halves: no account's profiles are open.
+- (BOOL)noAccountOpen;
 /// Where the engine keeps its own files about the open account's profiles (the media answers, deleted isolated
 /// profiles): its shared profile's folder, else the root; nil with account data while none is open (a switch).
 - (nullable NSString*)accountFilesPath;

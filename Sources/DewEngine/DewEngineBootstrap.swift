@@ -379,6 +379,19 @@ public enum DewEngineBootstrap {
     return e.core.allBrowsers().filter { !$0.isInternal && !$0.isClosed }.count
   }
 
+  /// Tests: the engine's hidden chrome://extensions pages open now, any profile's. Nil when the engine isn't CEF.
+  @MainActor public static func extensionsPageCount(_ engine: any BrowserEngine) -> Int? {
+    guard let e = engine.underlying as? CEFBrowserEngine else { return nil }
+    return e.core.allBrowsers().filter { $0.isInternal && !$0.isClosed && $0.url?.absoluteString.hasPrefix("chrome://extensions") == true }.count
+  }
+
+  /// Test helper: the engine's raw answer to loading `extensionID` again if stopped (patch 0102), in the shared profile
+  /// (nil) or a workspace profile: 1 started, 0 not stopped, -1 no such loaded profile, -2 the engine can't.
+  @MainActor public static func reloadStoppedExtension(_ engine: any BrowserEngine, _ extensionID: String, profileID: String?) -> Int? {
+    guard let e = engine.underlying as? CEFBrowserEngine else { return nil }
+    return e.core.reloadStoppedExtension(extensionID, inIsolatedProfile: profileID)
+  }
+
   /// Test helper: runs `script` with a user gesture in the first page whose host is `host`; returns its result.
   @MainActor public static func evaluateInPage(_ engine: any BrowserEngine, host: String, script: String) async -> String? {
     guard let e = engine.underlying as? CEFBrowserEngine,

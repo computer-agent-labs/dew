@@ -1,0 +1,202 @@
+diff --git a/cef/BUILD.gn b/cef/BUILD.gn
+--- a/cef/BUILD.gn
++++ b/cef/BUILD.gn
+@@ -621,6 +621,8 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/extensions/dew_side_panel.h",
+     "libcef/browser/chrome/extensions/dew_extension_manager.cc",
+     "libcef/browser/chrome/extensions/dew_extension_manager.h",
++    "libcef/browser/chrome/extensions/dew_extension_processes.cc",
++    "libcef/browser/chrome/extensions/dew_extension_processes.h",
+     "libcef/browser/chrome/views/browser_platform_delegate_chrome_child_window.cc",
+     "libcef/browser/chrome/views/browser_platform_delegate_chrome_child_window.h",
+     "libcef/browser/chrome/views/browser_platform_delegate_chrome_views.cc",
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_processes.cc b/cef/libcef/browser/chrome/extensions/dew_extension_processes.cc
+new file mode 100644
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_processes.cc
+@@ -0,0 +1,121 @@
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++// Dew: extension processes and stopped-copy reloads for the app's Task
++// Manager (patch 0102). See the header.
++
++#include "cef/libcef/browser/chrome/extensions/dew_extension_processes.h"
++
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/files/file_path.h"
++#include "base/json/json_writer.h"
++#include "base/process/process.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/lifetime/browser_shutdown.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "components/crx_file/id_util.h"
++#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/render_process_host.h"
++#include "extensions/browser/extension_registrar.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/browser/process_map.h"
++#include "extensions/common/extension.h"
++#include "extensions/common/extension_id.h"
++#include "extensions/common/manifest.h"
++
++namespace {
++
++using content::BrowserThread;
++using extensions::Extension;
++using extensions::ExtensionRegistry;
++
++bool ShuttingDown() {
++  return !g_browser_process || g_browser_process->IsShuttingDown() ||
++         browser_shutdown::HasShutdownStarted();
++}
++
++}  // namespace
++
++extern "C" {
++
++void dew_extension_processes_v1(void* context,
++                                dew_extension_processes_done_v1 done) {
++  if (!done) {
++    return;
++  }
++  base::ListValue list;
++  if (BrowserThread::CurrentlyOn(BrowserThread::UI) && !ShuttingDown()) {
++    for (auto it = content::RenderProcessHost::AllHostsIterator();
++         !it.IsAtEnd(); it.Advance()) {
++      content::RenderProcessHost* host = it.GetCurrentValue();
++      if (!host || !host->IsInitializedAndNotDead()) {
++        continue;
++      }
++      Profile* profile = Profile::FromBrowserContext(host->GetBrowserContext());
++      if (!profile || profile->ShutdownStarted()) {
++        continue;
++      }
++      // The map is shared with the profile's off-the-record twin, so the
++      // profile is the host's own, never the map's.
++      extensions::ProcessMap* map = extensions::ProcessMap::Get(profile);
++      std::optional<extensions::ExtensionId> id =
++          map ? map->GetExtensionIdForProcess(host->GetID()) : std::nullopt;
++      if (!id) {
++        continue;
++      }
++      const Extension* extension =
++          ExtensionRegistry::Get(profile)->GetExtensionById(
++              *id, ExtensionRegistry::EVERYTHING);
++      if (extension && extension->is_hosted_app()) {
++        continue;  // a web site's process, not an extension's
++      }
++      Profile* original = profile->GetOriginalProfile();
++      const base::Process& process = host->GetProcess();
++      base::DictValue item;
++      item.Set("process", host->GetDeprecatedID());
++      item.Set("pid", process.IsValid() ? static_cast<int>(process.Pid()) : 0);
++      item.Set("profile", (original ? original : profile)->GetPath().value());
++      item.Set("offTheRecord", profile->IsOffTheRecord());
++      item.Set("id", *id);
++      item.Set("name", extension ? extension->name() : std::string());
++      item.Set("component",
++               extension && extensions::Manifest::IsComponentLocation(
++                                extension->location()));
++      list.Append(std::move(item));
++    }
++  }
++  const std::string json = base::WriteJson(list).value_or("[]");
++  done(context, json.c_str());
++}
++
++int dew_extension_reload_stopped_v1(const char* profile_path,
++                                    const char* extension_id) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) || !profile_path ||
++      !*profile_path || ShuttingDown()) {
++    return DEW_EXTENSION_RELOAD_NO_PROFILE;
++  }
++  ProfileManager* manager = g_browser_process->profile_manager();
++  Profile* profile =
++      manager ? manager->GetProfileByPath(base::FilePath(profile_path))
++              : nullptr;
++  if (!profile || !profile->IsRegularProfile() || profile->ShutdownStarted()) {
++    return DEW_EXTENSION_RELOAD_NO_PROFILE;
++  }
++  if (!extension_id || !crx_file::id_util::IdIsValid(extension_id)) {
++    return DEW_EXTENSION_RELOAD_NOT_STOPPED;
++  }
++  const std::string id(extension_id);
++  if (!ExtensionRegistry::Get(profile)->terminated_extensions().Contains(id)) {
++    return DEW_EXTENSION_RELOAD_NOT_STOPPED;
++  }
++  extensions::ExtensionRegistrar::Get(profile)->ReloadExtensionWithQuietFailure(
++      id);
++  return DEW_EXTENSION_RELOAD_STARTED;
++}
++
++}  // extern "C"
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_processes.h b/cef/libcef/browser/chrome/extensions/dew_extension_processes.h
+new file mode 100644
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_processes.h
+@@ -0,0 +1,59 @@
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++// Dew: which extension each renderer process runs, and in which profile, for
++// the app's Task Manager (patch 0102). Chrome's own task manager asks the
++// extension ProcessMap of a process's BrowserContext; these exports read the
++// same map, so the app never opens a profile's chrome://extensions page to
++// match processes to extensions (developerPrivate's views), and component
++// extensions, which that page never lists, are named too. A stopped copy
++// (Chrome marks an extension with a background page terminated when its
++// process dies) is reloaded as the crash notice's Reload and developerPrivate's
++// reload do. The app looks them up with dlsym (UI thread only); without
++// `dew_extension_processes_v1` its Task Manager leaves extension processes
++// unnamed.
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_PROCESSES_H_
++#define CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_PROCESSES_H_
++
++extern "C" {
++
++// |json|: a JSON array, one object per live renderer process the extension
++// ProcessMap of its own BrowserContext gives an extension (hosted apps left
++// out):
++//   process       the RenderProcessHost's id (the renderer's
++//                 --renderer-client-id),
++//   pid           its OS process id, 0 while it has none,
++//   profile       the folder of its profile, the original one's for an
++//                 off-the-record process,
++//   offTheRecord  true when the process runs in an off-the-record profile,
++//   id            the extension's id,
++//   name          its name, localized, "" when the registry no longer has it,
++//   component     true for a component extension (built into the engine).
++// Called synchronously, exactly once, before this returns; "[]" while Chrome
++// shuts down. UI thread only.
++typedef void (*dew_extension_processes_done_v1)(void* context,
++                                                const char* json);
++
++__attribute__((visibility("default"))) void dew_extension_processes_v1(
++    void* context,
++    dew_extension_processes_done_v1 done);
++
++// Results of dew_extension_reload_stopped_v1.
++enum {
++  DEW_EXTENSION_RELOAD_NO_PROFILE = -1,  // no such loaded regular profile
++  DEW_EXTENSION_RELOAD_NOT_STOPPED = 0,  // not terminated: nothing done
++  DEW_EXTENSION_RELOAD_STARTED = 1,      // terminated: its reload started
++};
++
++// Reloads |extension_id| in the loaded regular profile at |profile_path| when
++// Chrome has it terminated (ExtensionRegistry's terminated set), quietly, as
++// developerPrivate.reload(id, {failQuietly: true}) does. Synchronous; the
++// reload itself completes on Chrome's own schedule. UI thread only.
++__attribute__((visibility("default"))) int dew_extension_reload_stopped_v1(
++    const char* profile_path,
++    const char* extension_id);
++
++}  // extern "C"
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_PROCESSES_H_

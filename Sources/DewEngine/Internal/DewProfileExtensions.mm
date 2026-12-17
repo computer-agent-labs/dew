@@ -102,8 +102,7 @@ static void EnqueueJob(void (^job)(void (^done)(void))) {
   RunNextJob();
 }
 
-// Jobs a caller waits on, not finished yet (installs into the shared profile, `installWebStoreExtensionInSharedProfile:`;
-// scripts in a workspace profile's page, `evaluateInExtensionManagement:ofIsolatedProfile:`): each one's failure, called
+// Installs into the shared profile (`installWebStoreExtensionInSharedProfile:`) not finished yet: each one's failure, called
 // when the account's profile closes under it (its job dropped, or cut off mid-way), so its caller doesn't wait forever.
 static NSMutableDictionary<NSNumber*, void (^)(void)>* g_pendingInstallFailures;
 static NSInteger g_nextPendingInstall;
@@ -1303,84 +1302,6 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
       [weakSelf waitShared:identifier deadline:deadlineMs completion:completion];
     });
   }];
-}
-
-
-// MARK: Scripts in a workspace profile's page
-
-- (void)evaluateInExtensionManagement:(NSString*)script
-                    ofIsolatedProfile:(nullable NSString*)profileID
-                           completion:(void (^)(NSString* _Nullable json, NSString* _Nullable error))completion {
-  if (!profileID.length) {
-    [self evaluateInExtensionManagement:script completion:completion];
-    return;
-  }
-  __weak DewEngineCore* weakSelf = self;
-  void (^completionCopy)(NSString*, NSString*) = [completion copy];
-  NSString* scriptCopy = [script copy];
-  const uint64_t generation = ExtensionAccountGeneration();
-  // Called once: by the job, or with "account closed" when the account's profile closes first.
-  NSNumber* token = @(++g_nextPendingInstall);
-  __block BOOL answered = NO;
-  void (^finish)(NSString*, NSString*) = ^(NSString* json, NSString* error) {
-    if (answered) {
-      return;
-    }
-    answered = YES;
-    [g_pendingInstallFailures removeObjectForKey:token];
-    completionCopy(json, error);
-  };
-  if (!g_pendingInstallFailures) {
-    g_pendingInstallFailures = [NSMutableDictionary dictionary];
-  }
-  g_pendingInstallFailures[token] = ^{
-    finish(nil, @"the account changed");
-  };
-  // A job, so a sync of this profile (which closes the page when it ends) never has the page at the same time.
-  EnqueueJob(^(void (^done)(void)) {
-    DewEngineCore* s = weakSelf;
-    if (!s || s.isQuitting || s.isShutDown || generation != ExtensionAccountGeneration()) {
-      finish(nil, @"extension management unavailable");
-      done();
-      return;
-    }
-    DewProfileExtState* st = StateFor(DewProfileKindIsolated, profileID);
-    const BOOL wasOpen = st.manager && !st.manager.isClosed;
-    [s withIsolatedManager:profileID
-                     block:^(DewBrowser* page) {
-                       if (!page) {
-                         finish(nil, @"management page not ready");
-                         done();
-                         return;
-                       }
-                       [page evaluateJavaScript:scriptCopy
-                                    userGesture:YES
-                                     completion:^(NSString* json, NSString* error) {
-                                       if (generation != ExtensionAccountGeneration()) {
-                                         finish(nil, @"the account changed");
-                                         return;  // the job queue was reset with the account
-                                       }
-                                       // A page this ask opened (~55-80 MB) closes a while after, as a job, unless
-                                       // another took it over (a sync ends by closing it, a later ask reopens it).
-                                       if (!wasOpen) {
-                                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                                           if (generation != ExtensionAccountGeneration()) {
-                                             return;
-                                           }
-                                           EnqueueJob(^(void (^closed)(void)) {
-                                             DewProfileExtState* now = StateFor(DewProfileKindIsolated, profileID);
-                                             if (generation == ExtensionAccountGeneration() && now.manager == page) {
-                                               [weakSelf closeInternalPagesForKind:DewProfileKindIsolated profileID:profileID];
-                                             }
-                                             closed();
-                                           });
-                                         });
-                                       }
-                                       finish(json, error);
-                                       done();
-                                     }];
-                     }];
-  });
 }
 
 @end

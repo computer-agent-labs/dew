@@ -500,12 +500,18 @@ NS_SWIFT_UI_ACTOR
 /// completion has the JSON value, or an error.
 - (void)evaluateInExtensionManagement:(NSString*)script
                            completion:(void (^)(NSString* _Nullable json, NSString* _Nullable error))completion;
-/// As `evaluateInExtensionManagement:completion:`, in an isolated profile's own chrome://extensions page (its extension
-/// copies; nil: the shared profile's). The page is asked between the profile's extension jobs (a sync never has it at the
-/// same time), and one this ask opened closes a while after. An answer from before an account switch is an error.
-- (void)evaluateInExtensionManagement:(NSString*)script
-                    ofIsolatedProfile:(nullable NSString*)profileID
-                           completion:(void (^)(NSString* _Nullable json, NSString* _Nullable error))completion;
+/// Task Manager: each live renderer process the engine runs an extension in (Chromium patch 0102: Chrome's ProcessMap,
+/// as its own task manager reads it), component extensions included. Each item has `clientID` (the renderer's
+/// `--renderer-client-id`), `pid`, `extensionID`, `name`, `component` (built into the engine) and `profileID` ("" for
+/// the shared profile, else the workspace profile whose copy it is; a private page's copy is its parent profile's).
+/// Nil when the engine can't tell (no patch 0102, no account open). Opens no page. Main thread.
+- (nullable NSArray<NSDictionary<NSString*, id>*>*)extensionProcesses;
+/// Loads `identifier` again in the shared profile (nil) or the loaded workspace profile `profileID` when Chrome has it
+/// stopped (terminated: a process behind its background page or offscreen document ended), as Chrome's crash notice's
+/// Reload does. The engine's answer: 1 started, 0 not stopped, -1 no such loaded profile (a workspace profile that isn't
+/// loaded isn't asked, nor loaded for it), -2 the engine can't (no patch 0102, no account open, quitting). Synchronous;
+/// main thread.
+- (NSInteger)reloadStoppedExtension:(NSString*)identifier inIsolatedProfile:(nullable NSString*)profileID;
 
 /// Tests: an import's install still has its quiet-tab window open (`installWebStoreExtension:…`).
 @property(nonatomic, readonly) BOOL testHasQuietExtensionInstalls;

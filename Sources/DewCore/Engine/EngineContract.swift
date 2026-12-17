@@ -1479,12 +1479,36 @@ public struct ExtensionDebuggerSession: Hashable, Sendable {
   }
 }
 
+/// A renderer process the engine runs an extension in, as Chrome's own task manager knows it (Task Manager).
+public struct ExtensionProcess: Sendable, Equatable {
+  /// The engine's id for the process (`ProcessCensus.Process.clientID`, the renderer's `--renderer-client-id`).
+  public var clientID: Int
+  public var pid: Int32
+  public var extensionID: String
+  /// Its name; "" when the engine no longer has the extension (uninstalled while its process ends).
+  public var name: String
+  /// Built into the engine (a component extension): never in the extension lists, nothing to manage.
+  public var isComponent: Bool
+  /// The profile whose copy it is: the shared one, or a workspace profile with copies of its own. A private page's copy
+  /// is its parent profile's.
+  public var profile: ProfileKind
+  public init(clientID: Int, pid: Int32 = 0, extensionID: String, name: String, isComponent: Bool = false,
+              profile: ProfileKind = .shared) {
+    self.clientID = clientID; self.pid = pid; self.extensionID = extensionID; self.name = name
+    self.isComponent = isComponent; self.profile = profile
+  }
+}
+
 @MainActor public protocol ExtensionsController: AnyObject {
-  /// Developer mode's extension diagnostics (`DeveloperExtensionReport`), Task Manager's names: runs `script` in the
-  /// engine's extension management page of `profile` (Chrome's chrome://extensions, with `chrome.developerPrivate`),
-  /// awaiting a promise; its JSON value. `.shared` is the shared profile's page; `.isolated` a workspace profile's own,
-  /// whose extension copies run apart (`evaluateInManagementPage(_:)` is the shared one's).
-  func evaluateInManagementPage(_ script: String, profile: ProfileKind) async throws -> String?
+  /// Developer mode's extension diagnostics (`DeveloperExtensionReport`): runs `script` in the engine's extension
+  /// management page (Chrome's chrome://extensions, with `chrome.developerPrivate`), awaiting a promise; its JSON value.
+  func evaluateInManagementPage(_ script: String) async throws -> String?
+  /// Task Manager: each renderer process the engine runs an extension in now, built-in ones included, with the profile
+  /// whose copy it is. Asked of the engine itself, with no page; nil when the engine can't tell.
+  func extensionProcesses() -> [ExtensionProcess]?
+  /// Loads `id` again in `profile` when Chrome has it stopped (End process on its background page's process: Chrome
+  /// marks it terminated rather than start it again), as Chrome's crash notice's Reload does. True when it started.
+  func reloadIfStopped(_ id: String, profile: ProfileKind) async -> Bool
   /// Installed extensions for the shared profile.
   var installed: [ExtensionInfo] { get }
   /// Whether `installed` is Chrome's list: false until the first listing after launch, and after a failed one (then

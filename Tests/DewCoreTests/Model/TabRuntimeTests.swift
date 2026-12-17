@@ -3662,65 +3662,20 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(ended, [], "the mini-window's page wasn't seen in it")
   }
 
-  /// Extension processes are named as Chromium's extensions page says, asked only when a process shows up it wasn't asked
-  /// about: a name stays while its process lives (its worker can go to sleep, and the page then lists no process for it),
-  /// and one it couldn't name (a worker still starting) is asked about a few times, then left unnamed.
-  func testTaskManagerNamesExtensionProcessesOnceAndKeepsTheNames() async {
+  /// Extension processes are named as the engine says (Chrome's ProcessMap), each with the profile whose copy it is:
+  /// built-in extensions too, a workspace with its own sign-ins' copies as theirs, and no page is ever asked. One the
+  /// engine has no name for, and every one on an engine that can't tell, stays a plain extension process. End process on
+  /// a copy loads it again in its own profile when Chromium stopped it, through the engine.
+  func testTaskManagerNamesExtensionProcessesAsTheEngineSays() async {
     let extensions = engine.mockExtensions
-    extensions.managementPageAnswer = #"[{"id":"reader","name":"Reader","processes":[9]}]"#
-    func renderer(_ pid: Int32, client: Int) -> ProcessCensus.Process {
-      var p = ProcessCensus.Process(pid: pid, type: "renderer", footprintBytes: 10 << 20)
-      p.isExtension = true
-      p.clientID = client
-      return p
-    }
-    final class State: @unchecked Sendable { var census = ProcessCensus(processes: []); var clock = Date(timeIntervalSince1970: 1_000) }
-    let state = State()
-    state.census = ProcessCensus(processes: [renderer(20, client: 9), renderer(21, client: 12)])
-    let manager = TaskManager(runtime: runtime, library: library) { extensions }
-    manager.census = { state.census }
-    manager.now = { state.clock }
-    var list = await manager.list()
-    XCTAssertEqual(list.row("extension:reader:20")?.label, "Extension: Reader")
-    XCTAssertEqual(list.row("process:21")?.label, "Extension", "not named: listed as an extension, not guessed")
-    XCTAssertEqual(extensions.managementPageScripts.count, 1)
-    // Its worker started since: named on the next ask.
-    extensions.managementPageAnswer = #"[{"id":"reader","name":"Reader","processes":[9]},{"id":"pass","name":"Pass","processes":[12]}]"#
-    state.clock += 60
-    list = await manager.list()
-    XCTAssertEqual(extensions.managementPageScripts.count, 2, "one not named is asked about again")
-    XCTAssertEqual(list.row("extension:pass:21")?.label, "Extension: Pass")
-    state.clock += 60
-    list = await manager.list()
-    XCTAssertEqual(extensions.managementPageScripts.count, 2, "nothing new: not asked again")
-    // Reader's worker asleep (no process listed for it), and a new process shows up that's never named.
-    extensions.managementPageAnswer = #"[{"id":"reader","name":"Reader","processes":[]}]"#
-    state.census.processes.append(renderer(22, client: 13))
-    list = await manager.list()
-    XCTAssertEqual(extensions.managementPageScripts.count, 3, "a new process: asked")
-    XCTAssertEqual(list.row("extension:reader:20")?.label, "Extension: Reader", "its name kept while its process lives")
-    for _ in 1..<TaskManager.namingAsks {
-      state.clock += 60
-      list = await manager.list()
-    }
-    XCTAssertEqual(extensions.managementPageScripts.count, 2 + TaskManager.namingAsks)
-    state.clock += 60
-    list = await manager.list()
-    XCTAssertEqual(extensions.managementPageScripts.count, 2 + TaskManager.namingAsks, "never named after a few asks: left so")
-    XCTAssertEqual(list.row("process:22")?.label, "Extension")
-  }
-
-  /// A workspace with its own sign-ins runs its own copy of every extension, which only its profile's extensions page
-  /// lists: a process the shared page doesn't name is asked about there (for each profile a loaded page runs in), after
-  /// the shared page and only while some are unnamed, the few-asks cap counting a round once. Its copy's row says which
-  /// profile it is, and End process loads a stopped copy again through that profile's page.
-  func testTaskManagerNamesAWorkspaceProfilesOwnExtensionCopies() async {
-    let extensions = engine.mockExtensions
-    extensions.managementPageAnswer = #"[{"id":"reader","name":"Reader","processes":[9]}]"#
-    extensions.isolatedManagementPageAnswers["work"] = #"[{"id":"reader","name":"Reader","processes":[12]}]"#
-    let page = BrowserTab(url: URL(string: "https://work.test/")!, title: "Work")
-    let handle = engine.createBrowser(BrowserConfig(initialURL: page.url, profile: .isolated(id: "work"))) as! MockBrowserHandle
-    runtime.attach(handle, to: page)
+    let work = ProfileKind.isolated(id: "work")
+    extensions.processes = [
+      ExtensionProcess(clientID: 9, pid: 20, extensionID: "reader", name: "Reader"),
+      ExtensionProcess(clientID: 12, pid: 21, extensionID: "reader", name: "Reader", profile: work),
+      ExtensionProcess(clientID: 13, pid: 22, extensionID: "gemini", name: "Gemini in Chrome", isComponent: true),
+      ExtensionProcess(clientID: 14, pid: 23, extensionID: "gone", name: ""),
+      ExtensionProcess(clientID: 99, pid: 99, extensionID: "ended", name: "Ended"),
+    ]
     func renderer(_ pid: Int32, client: Int) -> ProcessCensus.Process {
       var p = ProcessCensus.Process(pid: pid, type: "renderer", footprintBytes: 10 << 20)
       p.isExtension = true
@@ -3728,70 +3683,35 @@ final class TabRuntimeTests: XCTestCase {
       p.startTime = UInt64(pid)
       return p
     }
-    final class State: @unchecked Sendable { var census = ProcessCensus(processes: []); var clock = Date(timeIntervalSince1970: 1_000) }
-    let state = State()
-    state.census = ProcessCensus(processes: [renderer(20, client: 9), renderer(21, client: 12)])
+    let census = ProcessCensus(processes: [renderer(20, client: 9), renderer(21, client: 12), renderer(22, client: 13),
+                                           renderer(23, client: 14)])
     let manager = TaskManager(runtime: runtime, library: library) { extensions }
-    manager.census = { state.census }
-    manager.now = { state.clock }
+    manager.census = { census }
     var list = await manager.list()
-    XCTAssertEqual(extensions.managementPageAsks.map(\.profile), [.shared, .isolated(id: "work")], "the shared page first")
     XCTAssertEqual(list.row("extension:reader:20")?.extensionProfile, .shared)
     XCTAssertEqual(list.row("extension:reader:21")?.label, "Extension: Reader", "the workspace profile's copy is named")
-    XCTAssertEqual(list.row("extension:reader:21")?.extensionProfile, .isolated(id: "work"))
+    XCTAssertEqual(list.row("extension:reader:21")?.extensionProfile, work)
+    XCTAssertEqual(list.row("extension:gemini:22")?.label, "Extension: Gemini in Chrome", "a built-in one is named")
+    XCTAssertEqual(list.row("process:23")?.label, "Extension", "no name from the engine: not guessed")
+    XCTAssertNil(list.rows.first { $0.extensionID == "ended" }, "a process gone isn't listed")
+    XCTAssertEqual(extensions.managementPageScripts, [], "no extensions page asked")
 
-    // One the shared page names: the workspace's page isn't asked.
-    extensions.managementPageAnswer = #"[{"id":"reader","name":"Reader","processes":[9]},{"id":"pass","name":"Pass","processes":[14]}]"#
-    state.census.processes.append(renderer(23, client: 14))
-    state.clock += 60
-    list = await manager.list()
-    XCTAssertEqual(extensions.managementPageAsks.count, 3)
-    XCTAssertEqual(list.row("extension:pass:23")?.extensionProfile, .shared)
-
-    // One neither names: each round asks both, up to the few asks, then never again.
-    state.census.processes.append(renderer(22, client: 13))
-    for _ in 0..<TaskManager.namingAsks + 1 {
-      state.clock += 60
-      list = await manager.list()
-    }
-    XCTAssertEqual(extensions.managementPageAsks.count, 3 + 2 * TaskManager.namingAsks)
-    XCTAssertEqual(list.row("process:22")?.label, "Extension")
-
-    // End process on the workspace's copy: a stopped one is loaded again by its own profile's page.
+    // End process on the workspace's copy: Chromium stopped it, so it's loaded again there; the shared copy, still
+    // running, isn't touched.
     engine.endableProcesses = [21]
     manager.restartDelays = [.zero]
+    extensions.stopped = [work: ["reader"]]
     guard let target = list.row("extension:reader:21")?.endTarget else { return XCTFail("the copy's end target") }
-    let asked = extensions.managementPageAsks.count
     let ended = await manager.end([target])
     XCTAssertEqual(ended.map(\.pid), [21])
-    for _ in 0..<1_000 where extensions.managementPageAsks.count == asked { await Task.yield() }
-    XCTAssertEqual(extensions.managementPageAsks.dropFirst(asked).map(\.profile), [.isolated(id: "work")])
-    XCTAssertEqual(extensions.managementPageAsks.last?.script, TaskManager.restartScript(["reader"]))
+    for _ in 0..<1_000 where extensions.reloads.isEmpty { await Task.yield() }
+    XCTAssertEqual(extensions.reloads.map(\.id), ["reader"])
+    XCTAssertEqual(extensions.reloads.map(\.profile), [work], "in its own profile")
 
-    // A workspace ask waiting behind a long extension job (a sync): the list doesn't wait for it, no round starts beside
-    // it while the shared page is still asked, and the list after it answers names the copy.
-    final class Hold: @unchecked Sendable { var release: CheckedContinuation<Void, Never>? }
-    let hold = Hold()
-    extensions.isolatedAnswerHold = { await withCheckedContinuation { hold.release = $0 } }
-    extensions.isolatedManagementPageAnswers["work"] = #"[{"id":"reader","name":"Reader","processes":[12]},{"id":"notes","name":"Notes","processes":[16]}]"#
-    manager.workspaceNamingWait = .zero
-    state.census.processes.append(renderer(25, client: 16))
-    state.clock += 60
+    // An engine that can't tell: every extension process is listed, none named.
+    extensions.processes = nil
     list = await manager.list()
-    XCTAssertNil(list.row("extension:notes:25"), "the list didn't wait for the held ask")
-    for _ in 0..<1_000 where hold.release == nil { await Task.yield() }
-    func workspaceAsks() -> Int { extensions.managementPageAsks.filter { $0.profile != .shared }.count }
-    let held = workspaceAsks()
-    extensions.managementPageAnswer = #"[{"id":"reader","name":"Reader","processes":[9]},{"id":"clip","name":"Clip","processes":[17]}]"#
-    state.census.processes.append(renderer(26, client: 17))
-    state.clock += 60
-    list = await manager.list()
-    XCTAssertEqual(workspaceAsks(), held, "no round beside the held one")
-    XCTAssertEqual(list.row("extension:clip:26")?.extensionProfile, .shared, "the shared page is still asked meanwhile")
-    hold.release?.resume()
-    await manager.workspaceNamingSettled()
-    list = await manager.list()
-    XCTAssertEqual(list.row("extension:notes:25")?.extensionProfile, .isolated(id: "work"), "named once it answered")
+    XCTAssertEqual(list.rows.filter { $0.kind == .extensionProcess }.map(\.label), Array(repeating: "Extension", count: 4))
   }
 
   /// Task Manager's Unload: a hidden page as Dew's own unloading frees one, a shown main page with its side page beside it
