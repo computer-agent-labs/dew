@@ -991,7 +991,8 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           try await Self.startUnclicked(ctx, o, "deny-2.txt")
           try await ctx.waitUntil("the question", timeout: 10) { Self.downloadQuestions(app, other).count == 1 }
           _ = try Self.answerDownloadQuestion(ctx, app, other, decision: .deny, remember: false)
-          await E2EInput.click(at: Self.emptyPoint(in: o.view), in: w)   // a click doesn't undo the answer
+          // A click doesn't undo the answer: the page records it, so the check below never passes on a click that didn't land.
+          try await Self.clickSeen(ctx, o, w, "a click on the page") { Self.emptyPoint(in: o.view) }
           try await Self.startUnclicked(ctx, o, "deny-3.txt")
           await ctx.sleep(2)
           ctx.expect(Self.downloadQuestions(app, other).isEmpty, "not asked again")
@@ -1006,7 +1007,8 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.step("a second download nobody clicked for asks Download multiple files: Not now asks again next time; Always allow lets the page's next ones go") {
           let (allowTab, a) = try await Self.openDownloadsPage(ctx, app, d, w, "allow")
           let page = try ctx.unwrap(a.state.url, "the page's address")
-          await E2EInput.click(at: Self.emptyPoint(in: a.view), in: w)   // a person's click on the page: one more may go
+          // A person's click on the page, which the page records: one more may go.
+          try await Self.clickSeen(ctx, a, w, "a click on the page") { Self.emptyPoint(in: a.view) }
           try Self.expectSaved(ctx, try await Self.download(ctx, app, "auto-1.txt") { try await Self.startUnclicked(ctx, a, "auto-1.txt") },
                                as: "auto-1.txt", in: folder, from: a, page: page)
           let before = Set(app.downloads.entries.map(\.id))
@@ -1786,8 +1788,9 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           k.state.canGoBack && !k.state.isLoading && k.state.url?.query() == nil
         }
         let second = try ctx.unwrap(k.state.url, "second url")
-        // The page has the keyboard and no field has its focus.
-        await E2EInput.click(at: try await ctx.windowPoint(for: "#plain", handle: k), in: w)
+        // The page has the keyboard and no field has its focus. The page records the click, so the checks below that
+        // Delete changes nothing never pass on a click that didn't land.
+        try await Self.clickSeen(ctx, k, w, "the click on plain text", on: "#plain") { try await ctx.windowPoint(for: "#plain", handle: k) }
         try await ctx.waitUntil("the page has the keyboard", timeout: 4) { (w.firstResponder as? NSView)?.isDescendant(of: k.view) == true }
         ctx.expect(!k.state.isEditableFocused, "no field is focused")
         await E2EInput.press(.delete, in: w)
@@ -2626,6 +2629,40 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
   @MainActor static func js(_ b: any BrowserHandle, _ expression: String) async throws -> Any? {
     guard let raw = try await b.evaluateJavaScript(expression) else { return nil }
     return try JSONSerialization.jsonObject(with: Data(raw.utf8), options: .fragmentsAllowed)
+  }
+
+  /// A left click at `point` that the page itself saw: a one-shot capture-phase listener in the page records the click's
+  /// mousedown or click (on `selector`'s element or inside it; anywhere in the page with nil), and a click it didn't see
+  /// is posted once more. A posted click can be lost before the page (the text input system can take one right after
+  /// typing), and a check that a click changes nothing, or blurs a field, would then pass or fail on a click that never
+  /// came: still unseen after the second, the test fails.
+  @MainActor static func clickSeen(_ ctx: E2EContext, _ b: any BrowserHandle, _ w: NSWindow, _ what: String, on selector: String? = nil,
+                                   at point: @MainActor () async throws -> NSPoint) async throws {
+    _ = try await ctx.js(b, """
+      (() => { window.__dewTestSeen = null; const want = \(selector.map { quoted($0) } ?? "null");
+        const record = e => {
+          const t = e.target;
+          if (want && !(t && t.closest && t.closest(want))) return;
+          window.__dewTestSeen = e.type + ' on ' + ((t && (t.id || t.localName)) || '?');
+          window.removeEventListener('mousedown', record, true); window.removeEventListener('click', record, true);
+        };
+        window.addEventListener('mousedown', record, true); window.addEventListener('click', record, true); return true })()
+      """)
+    for attempt in 0..<2 {
+      await E2EInput.click(at: try await point(), in: w)
+      var seen: String?
+      _ = await ctx.poll(timeout: 1.5, interval: 0.03) {
+        seen = (try? await ctx.js(b, "window.__dewTestSeen"))?.string
+        return seen != nil
+      }
+      if let seen {
+        ctx.log("\(what): the page saw \(seen)\(attempt > 0 ? " (after a second click)" : "")")
+        return
+      }
+      ctx.runner.lostClicks += 1
+      ctx.log("\(what): the page saw no click (window key \(w.isKeyWindow), app active \(NSApp.isActive))\(attempt == 0 ? ": clicking once more" : "")")
+    }
+    try ctx.fail("\(what) didn't reach the page")
   }
 
   /// A point in an empty part of `view` (its lower right), in window coordinates: no text, link or image under it.
