@@ -124,54 +124,8 @@ final class Pointer: NSResponder {
     guard event.trackingArea == nil, let left = event.window else { return }
     let leftNumber = left.windowNumber
     // After AppKit's arrow: the event is sent to its window once the monitor returns.
-    DispatchQueue.main.async { MainActor.assumeIsolated { setAgainOrHold(leaving: leftNumber) } }
+    DispatchQueue.main.async { MainActor.assumeIsolated { setAgain(leaving: leftNumber) } }
   }
-
-  /// While the shell moves (sidebar, Focus, split screen, side panel), the pages' engine windows slide under a still
-  /// pointer and send an exit each time one leaves it, a few a toggle and some twenty a Focus one, each asking the window
-  /// server which window is under the pointer (`windowNumber(at:)`, milliseconds on the main thread while the motion's
-  /// frames are due). They wait as the window's cursor rects do (`MainWindow.holdCursorRects`): the last one is
-  /// answered once, when that hold ends (the motion settled, or the pointer moved or clicked), so the cursor is right
-  /// then. Only the key window's motion holds them, as `setAgain` sets the cursor only there: another window's motion
-  /// (one still settling after ⌘`) ends with its own events, not the key window's, and would leave the arrow over a
-  /// button the pointer moved onto until it settled.
-  private static func setAgainOrHold(leaving leftNumber: Int) {
-    if (NSApp.keyWindow as? MainWindow)?.holdsCursorForMotion == true {
-      heldExit = leftNumber
-      return
-    }
-    setAgain(leaving: leftNumber)
-  }
-
-  private static var heldExit: Int?
-
-  /// A window's motion hold ended: an exit held through it sets the cursor again now, or when the press ends if a
-  /// click ended the hold (its mouse-down, where `setAgain` leaves the cursor to the press).
-  static func motionHoldEnded() {
-    guard let leftNumber = heldExit else { return }
-    heldExit = nil
-    guard NSEvent.pressedMouseButtons != 0 else {
-      setAgain(leaving: leftNumber)
-      return
-    }
-    if let pressMonitor { NSEvent.removeMonitor(pressMonitor) }
-    // Pointer action: none — the pointer's look (an exit held through a motion, answered as the click that ended it
-    // lets go)
-    pressMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .rightMouseUp, .otherMouseUp]) { event in
-      // After the release reaches its window, with no button down; held again if the click started another motion.
-      DispatchQueue.main.async {
-        MainActor.assumeIsolated {
-          guard let monitor = pressMonitor else { return }
-          NSEvent.removeMonitor(monitor)
-          pressMonitor = nil
-          setAgainOrHold(leaving: leftNumber)
-        }
-      }
-      return event
-    }
-  }
-
-  private static var pressMonitor: Any?
 
   /// Sets the cursor again from the view under the pointer, in the window it's over, unless that's the window it left
   /// (that window's own enter and cursor update follow its exit). Only in the key window, as AppKit's own cursor rects

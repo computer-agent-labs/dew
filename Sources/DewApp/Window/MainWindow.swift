@@ -423,12 +423,7 @@ final class MainWindow: StaysClosedWindow {
     motionHoldTimer = nil
     motionHoldUntil = 0
     setCursorRectsHold(.motion, false)
-    Pointer.motionHoldEnded()
   }
-
-  /// The cursor waits for the motion (`holdCursorRects`): its rects, and the cursor set again after another window's
-  /// exit (`Pointer`).
-  var holdsCursorForMotion: Bool { motionHoldTimer != nil }
 
   private var motionHoldUntil: CFTimeInterval = 0
   private var motionHoldTimer: Timer?
