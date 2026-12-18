@@ -26,9 +26,11 @@ extension UISuites {
       _ = try await ctx.readyBrowser(d, w, t["b"])
 
       // A page not shown: it unloads, and the shown page stays.
+      app.setLeftPanel(showing: false, floating: false)
       app.actions.unloadByHand([a])
       try await ctx.waitUntil("a unloaded", timeout: 3) { runtime.browser(for: a) == nil }
       ctx.expect(ws.primaryTab === b && app.displayedPrimaryTab === b, "b is still shown")
+      ctx.expect(!app.layout.showLeftPanel, "unloading an unshown page leaves the sidebar closed")
 
       // The shown page, the workspace's last loaded one: with ⌃U (Free page), as the window's keyboard gets it.
       try await pressFreePage(ctx, app, w)
@@ -36,6 +38,7 @@ extension UISuites {
         runtime.browser(for: b) == nil && app.displayedPrimaryTab == nil
       }
       ctx.expect(b.workspace === ws, "b stays in the list")
+      ctx.expect(app.layout.showLeftPanel, "unloading the shown page opens the hidden sidebar")
       try await expectNoPageLoads(ctx, app, ws, for: 1.2, "after the unload")
       ctx.expect(app.palette.showsWallpaper, "the empty workspace's background shows")
       ctx.expect(E2EViewFrames.frame("content.newPageBackground", in: w) != nil, "the background view is in the window")
@@ -77,6 +80,35 @@ extension UISuites {
       try await ctx.waitUntil("a back and loaded", timeout: 10) { app.displayedPrimaryTab === a && runtime.browser(for: a) != nil }
     }
 
+    s.test("unload by hand: a hidden selected Side page still lets the sidebar open",
+           timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Unload by hand, hidden Side", tree: [("main", []), ("side", [])])
+      let main = try ctx.unwrap(UUID(uuidString: t["main"]).flatMap(app.findTab), "main page")
+      let side = try ctx.unwrap(UUID(uuidString: t["side"]).flatMap(app.findTab), "side page")
+      let workspace = try ctx.unwrap(main.workspace, "the workspace")
+      await d.e2eSelectTab(id: t["main"])
+      _ = try await ctx.readyBrowser(d, w, t["main"])
+      await d.e2eSelectTab(id: t["side"])
+      _ = try await ctx.readyBrowser(d, w, t["side"])
+
+      side.displayInSideView = true
+      app.actions.setPrimary(main, in: workspace)
+      app.actions.setSecondary(side, in: workspace)
+      app.effects.setSplitScreen(open: true)
+      try await ctx.waitUntil("the Side page shows", timeout: 6) { app.splitScreenShowsSideTab && app.displayedSecondaryTab === side }
+      app.effects.setSplitScreen(open: false)
+      app.setLeftPanel(showing: false, floating: false)
+      try await ctx.waitUntil("the split screen closes", timeout: 3) { !app.splitScreenShowsSideTab }
+
+      app.actions.unloadByHand([main])
+      try await ctx.waitUntil("main unloads while Side is hidden", timeout: 3) {
+        app.runtime.browser(for: main) == nil && workspace.primaryTab == nil && workspace.secondaryTab === side
+      }
+      ctx.expect(app.layout.showLeftPanel, "unloading the shown main page opens the hidden sidebar")
+    }
+
     s.test("unload by hand: the favorite open in a window that isn't the active one closes onto no page there and stays unloaded",
            timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -86,11 +118,13 @@ extension UISuites {
       let runtime = first.runtime
 
       // Its menu's Free (unload), from a right-click there: the first window stays the active one.
+      second.setLeftPanel(showing: false, floating: true)
       first.actions.unloadByHand([favorite])
       try await ctx.waitUntil("the favorite unloaded, no page shown there", timeout: 3) {
         runtime.browser(for: favorite) == nil && second.activeFavorite == nil && second.displayedPrimaryTab == nil
       }
       ctx.expect(setup.workspace.primaryTab == nil, "the page under it isn't brought back")
+      ctx.expect(second.layout.showLeftPanel, "unloading the favorite opens its window's hidden sidebar")
       ctx.expect(first.displayedPrimaryTab === setup.firstPage, "the active window still shows its page")
       let end = Date().addingTimeInterval(1.2)
       while Date() < end {

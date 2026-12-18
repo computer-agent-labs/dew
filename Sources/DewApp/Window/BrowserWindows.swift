@@ -735,6 +735,9 @@ extension BrowserWindows: ActionEffects {
     (displaying?.effects ?? effects(for: tab)).unload(tab)
   }
   func closePeekQuietly(of tab: BrowserTab) { activeEffects.closePeekQuietly(of: tab) }
+  func showSidebarAfterUnload(in workspace: Workspace) {
+    effects(showing: workspace).showSidebarAfterUnload(in: workspace)
+  }
   /// The window other than the active one with `tab` open closes it; the action leaves its workspace on no page
   /// (`BrowserActions.unloadByHand`), and the unload that follows refreshes its panes.
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? {

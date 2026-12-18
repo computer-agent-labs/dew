@@ -34,6 +34,11 @@ extension BrowserActions {
       fx.unload(page)
       sendFavoriteHome(page)
     }
+    var sidebarWorkspaces: [Workspace] = []
+    for spot in spots where !sidebarWorkspaces.contains(where: { $0 === spot.workspace }) {
+      sidebarWorkspaces.append(spot.workspace)
+    }
+    for workspace in sidebarWorkspaces { fx.showSidebarAfterUnload(in: workspace) }
     guard undoable, !spots.isEmpty else { return false }
     // The page that had the keyboard goes back last, so it has it again.
     let ordered = spots.filter { $0.page !== keyboard } + spots.filter { $0.page === keyboard }

@@ -123,6 +123,9 @@ public protocol ActionEffects: AnyObject {
   /// Free (unload) by hand: the page's Peek, drawn or waiting with it, closes first, with no toast or Undo (nothing is
   /// left to show it over), before its pane lets the page go.
   func closePeekQuietly(of tab: BrowserTab)
+  /// The person unloaded a page that was selected in `workspace`. If that leaves the window with no selected page,
+  /// reveal its sidebar so the page list remains visible.
+  func showSidebarAfterUnload(in workspace: Workspace)
   /// Free (unload) by hand on a favorite open in a window other than the active one (the active window's is the library's
   /// `activeFavorite`): that window closes it, and the workspace it shows is returned. Nil when no other window has it open.
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace?
@@ -200,6 +203,7 @@ public extension ActionEffects {
   func dismissModal() {}
   func unload(_ tab: BrowserTab) {}
   func closePeekQuietly(of tab: BrowserTab) {}
+  func showSidebarAfterUnload(in workspace: Workspace) {}
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? { nil }
   func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool { false }
   func workspaceProfileDidChange(_ workspace: Workspace) {}
@@ -239,6 +243,7 @@ final class UndoMutedEffects: ActionEffects {
   func dismissModal() { base.dismissModal() }
   func unload(_ tab: BrowserTab) { base.unload(tab) }
   func closePeekQuietly(of tab: BrowserTab) { base.closePeekQuietly(of: tab) }
+  func showSidebarAfterUnload(in workspace: Workspace) { base.showSidebarAfterUnload(in: workspace) }
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? { base.closeFavoriteInOtherWindow(tab) }
   func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool {
     base.reopenFavoriteInOtherWindow(tab, showing: workspace)

@@ -632,6 +632,12 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // A closed page (marked done before its unload): its browser closes after the window's commit.
     app.runtime.unload(tab, afterCommit: tab.liveState.pendingDeletion)
   }
+  func showSidebarAfterUnload(in workspace: Workspace) {
+    guard app.currentWorkspace === workspace, workspace.primaryTab == nil,
+          !(workspace.secondaryTab.map { app.panesWouldShow($0) } ?? false),
+          app.activeFavorite == nil, !app.layout.showLeftPanel else { return }
+    withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+  }
 
   /// The group move's offer: how many links the profile's other workspaces have, with "Choose…"
   /// (`MoveLinkRulesModalView`); it stays until answered or closed. Nothing moves by itself.
