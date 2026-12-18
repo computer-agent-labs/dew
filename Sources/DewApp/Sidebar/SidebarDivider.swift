@@ -70,6 +70,7 @@ final class SidebarDivider: NSView {
             return
           }
         }
+        self.warmForResize()
       }
       self.setShowPill(on, animation: .easeIn(duration: on ? 0.2 : 0.1))
     }
@@ -246,6 +247,13 @@ final class SidebarDivider: NSView {
     hoverIntent.setHovering(true)
   }
 
+  /// A resize may follow (the pill shows, or a press): the folder cards' carve is drawn at each new width, so the
+  /// pictures' context is made now, off the main thread, if it was let go. Only once folder cards have shown, and not
+  /// on a pass over the divider (the pill waits for the dwell): each warm keeps Core Image's memory another minute.
+  private func warmForResize() {
+    if CardSlice.drewCarves { PictureContext.warm() }
+  }
+
   /// `onContinuousHover`'s `.ended`: the pill fades out over 0.1 s (it stays while dragging).
   private func hoverEnded() {
     hoverIntent.setHovering(false)
@@ -300,6 +308,7 @@ final class SidebarDivider: NSView {
       return
     }
     dragStart = (app.layout.savedLeftPanelWidth, event.locationInWindow.x)
+    warmForResize()
     // The local drag gesture's first change: the pill under the press.
     pointerY = localY(event)
     placePill()

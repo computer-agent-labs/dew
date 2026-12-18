@@ -332,8 +332,9 @@ final class OnboardingSystem {
 
   /// The page changed: what it needs.
   func pageDidAppear() {
-    // Ready before the browser first shows its folders, off the main thread (`CarveBlurContext`).
-    CarveBlurContext.warm()
+    // The pictures' Core Image context, ready before the browser first shows its folders: made in the window's growth to
+    // the browser, it held the first sidebar layout 70-100 ms. Each page keeps it made.
+    PictureContext.warm()
     cachedLaunchState = nil
     LaunchPrefetch.clearOnboardingState()
     if !model.completed {

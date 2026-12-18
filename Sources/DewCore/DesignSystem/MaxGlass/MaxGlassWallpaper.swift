@@ -1395,9 +1395,10 @@ public enum MaxGlassWallpaper {
     return ctx.makeImage()
   }
 
-  /// A Core Image renderer for `space`. Uses the CPU software renderer so one-shot wallpaper glazes never load Core
-  /// Image's ~153 MiB Metal shader archives or leave permanent Metal/AGX driver allocations resident in the browser
-  /// process; half-float steps stay pinned (`MaxGlassSpatial.cubeSpan`).
+  /// A Core Image renderer for `space`, software and half-float (the steps `MaxGlassSpatial.cubeSpan` was fitted
+  /// with). The software renderer doesn't keep Core Image off Metal: on macOS 26 and 27 it still makes a Metal context,
+  /// and the memory Core Image sets up for the process (~155 MB on macOS 27) stays while it lives. What keeps that out of Dew's memory is
+  /// letting the context go once no glaze for its color space is queued (`renderers`).
   nonisolated static func makeContext(for space: CGColorSpace) -> CIContext {
     CIContext(options: [.workingColorSpace: space, .outputColorSpace: space, .cacheIntermediates: false,
                         .workingFormat: CIFormat.RGBAh, .useSoftwareRenderer: true])

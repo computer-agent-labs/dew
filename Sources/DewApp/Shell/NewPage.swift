@@ -189,13 +189,16 @@ final class NewPage: NSView {
   /// The frosted picture's contexts (`frostedPicture`), one per window color space, each working in that space's own
   /// encoded values, not Core Image's default linear light: Core Animation's blur mixes the encoded values of the
   /// window's backing, so a light cloud spreads less into a dark sky. Blurred in linear light, a dark picture came out
-  /// about 3-4 levels lighter all over (3.9M px a capture).
-  private static var frostContexts: [String: CIContext] = [:]
+  /// about 3-4 levels lighter all over (3.9M px a capture). Each is let go once no frost was blurred for a moment
+  /// (`IdleShared`).
+  private static var frostContexts: [String: IdleShared<CIContext>] = [:]
 
-  private static func frostContext(_ space: CGColorSpace) -> CIContext {
+  static func frostContext(_ space: CGColorSpace) -> IdleShared<CIContext> {
     let key = space.name.map { $0 as String } ?? "\(space)"
     if let known = frostContexts[key] { return known }
-    let context = CIContext(options: [.workingColorSpace: space, .outputColorSpace: space])
+    let context = IdleShared(releaseAfter: IdleShared<CIContext>.pictureIdleRelease) {
+      CIContext(options: [.workingColorSpace: space, .outputColorSpace: space])
+    }
     frostContexts[key] = context
     return context
   }
@@ -474,7 +477,8 @@ final class NewPage: NSView {
       swipeFrost.request(self, art: art, box: box, scale: scale, space: window)
       return nil
     }
-    guard let image = Self.renderFrost(art, box: box, scale: scale, space: window, context: Self.frostContext(window)) else { return nil }
+    guard let image = Self.frostContext(window).use({ Self.renderFrost(art, box: box, scale: scale, space: window, context: $0) })
+    else { return nil }
     Self.storeFrost(image, art: art, box: box, scale: scale, space: window)
     return image
   }
@@ -507,7 +511,7 @@ final class NewPage: NSView {
 
   /// `art` blurred as the frost draws it: pure, so it runs off the main thread too with its own `context`, never
   /// the shared `frostContexts` (that table is the main actor's).
-  nonisolated private static func renderFrost(_ art: CGImage, box: CGSize, scale: CGFloat, space window: CGColorSpace,
+  nonisolated static func renderFrost(_ art: CGImage, box: CGSize, scale: CGFloat, space window: CGColorSpace,
                                               context ciContext: CIContext) -> CGImage? {
     let work = max(0.5, scale / 4)
     let width = Int((box.width * work).rounded(.up)), height = Int((box.height * work).rounded(.up))
