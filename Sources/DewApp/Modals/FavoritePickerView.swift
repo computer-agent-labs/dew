@@ -50,8 +50,9 @@ final class FavoritePickerView: NSView {
   private var observation: StateObservation?
   /// The accent, apart from what builds the tiles (`recolour`).
   private var accentObservation: StateObservation?
-  /// What `layout()` shows, as `rebuild()` last read it: the sections, the places left, the accent.
-  private var shownSections: [FavoritePickerSection] = []
+  /// What `layout()` shows, as `rebuild()` last read it: the sections, the places left, the accent. Read by a capture
+  /// that waits for its tiles' icons.
+  private(set) var shownSections: [FavoritePickerSection] = []
   private var accent: NSColor = .accentMain
 
   static let width: CGFloat = 740

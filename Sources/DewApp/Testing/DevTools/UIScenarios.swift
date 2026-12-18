@@ -243,6 +243,24 @@ enum UIScenarios {
     }
   }
 
+  /// Waits (up to 5 s) until no tile the favorite picker shows is still loading its icon, the network's included: a tile
+  /// whose icon came in late drew the globe in one run's capture and the site's icon in another's.
+  @MainActor
+  static func waitForPickerIcons(window: NSWindow) async {
+    func picker(in view: NSView) -> FavoritePickerView? {
+      (view as? FavoritePickerView) ?? view.subviews.lazy.compactMap(picker(in:)).first
+    }
+    guard let found = ([window] + NSApp.windows).lazy.compactMap({ $0.contentView.flatMap(picker(in:)) }).first else { return }
+    for _ in 0..<50 {
+      let loading = found.shownSections.flatMap(\.choices).contains {
+        FaviconLoader.shared.rowIcon(engineImage: nil, faviconURL: $0.faviconURL, pageURL: $0.url, isPrivate: false) == .loading
+      }
+      if !loading { break }
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+    try? await Task.sleep(for: .milliseconds(200))   // the tiles redraw
+  }
+
   /// An incognito workspace gets its name and emoji at random (`RandomWorkspaceNames`), so two runs' captures of one
   /// would differ by them: one a scenario made, still on its random pair, takes the name and emoji the shell and top bar
   /// captures give theirs. One the scenario named itself (Research, Kept) keeps its own.
@@ -2541,7 +2559,8 @@ enum UIScenarios {
         app.commandSystem?.env.modals.present(.favoritePicker)
         try? await Task.sleep(for: .milliseconds(500))
         if self == .appletpickertyped { await UIScenarios.typeIntoFocusedField("lin", window: window) }
-        try? await Task.sleep(for: .milliseconds(800))  // favicons
+        try? await Task.sleep(for: .milliseconds(800))
+        await UIScenarios.waitForPickerIcons(window: window)
       case .appletdrop, .appletdropthree, .appletdropone, .appletdropempty:
         // A page dragged over the favorites (not released): the outline around the whole set lights up as the drop target
         // (with one, the "+"'s place kept empty inside it); with none, the drop area that comes in with the drag.
