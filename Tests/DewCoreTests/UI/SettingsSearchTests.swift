@@ -79,6 +79,7 @@ final class SettingsSearchTests: XCTestCase {
     let switches: Set<String> = ["Animations", "Always show the top bar", "Website name in the top bar",
                                  "Tips and shortcut hints",
                                  "Show a link's address on hover", "Peek links from favorites", "Peek links from pinned pages",
+                                 "Keep Peek open when switching pages",
                                  "Unload unused pages", "Fade icons of unloaded pages", "Nightly updates",
                                  "Fit pages that are slightly too wide", "Automatic Picture in Picture", "Remember Side Page per workspace", "Page previews", "Suggestions", "Ask before quitting",
                                  "Blur behind Lazy Search", "One shortcut enters and leaves Focus mode", "Fewer hints",

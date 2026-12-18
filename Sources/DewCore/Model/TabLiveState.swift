@@ -240,6 +240,10 @@ public final class TabLiveState {
   public var miniWindowClickedURL: URL?
   /// A page-initiated popup presented modally for this (source) tab (window.open with features).
   public var popupBrowserID: BrowserID?
+  /// The Peek open over this page, drawn or waiting with it while the window shows another page: its address and icon,
+  /// shown in the corner of the page's icon in the sidebar while it waits (`PeekBadge`). Set as it opens, kept up as it goes on, nil
+  /// once it's no longer a Peek (`TabRuntime.updatePeekFace`). In memory only.
+  public var peekFace: PeekFace?
   /// The sizes extensions' popup windows shown over this page asked for (`chrome.windows.create` / `update` width and
   /// height), by browser: their cards take them (`TabRuntime.popupContentSize(of:)`).
   public var popupContentSizes: [BrowserID: CGSize] = [:]
@@ -394,5 +398,22 @@ struct SideTrip {
   struct Pin {
     weak var tab: BrowserTab?
     var url: URL?
+  }
+}
+
+/// What a page's Peek shows of itself in the sidebar (`TabLiveState.peekFace`): its browser (by the id it was registered
+/// under), its page's address, its icon's address and the icon the engine gave it.
+public struct PeekFace: Equatable {
+  public let browserID: BrowserID
+  public var url: URL?
+  public var faviconURL: URL?
+  public var image: NSImage?
+
+  public init(browserID: BrowserID, url: URL?, faviconURL: URL?, image: NSImage?) {
+    self.browserID = browserID; self.url = url; self.faviconURL = faviconURL; self.image = image
+  }
+
+  public static func == (a: PeekFace, b: PeekFace) -> Bool {
+    a.browserID == b.browserID && a.url == b.url && a.faviconURL == b.faviconURL && a.image === b.image
   }
 }

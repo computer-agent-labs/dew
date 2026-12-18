@@ -602,7 +602,8 @@ final class MiniWindowRoot: NSView {
     // The handle, not its id: a Peek made after its card shows changes id once Chromium makes its browser.
     if peekView?.handle !== peek.handle {
       peekView?.removeFromSuperview()
-      let view = Peek(app: app, handle: peek.handle, sourceTabID: peek.sourceID, presenter: modals)
+      let view = Peek(app: app, handle: peek.handle, sourceTabID: peek.sourceID, presenter: modals,
+                      restored: PeekParking.takeRestored(peek.handle))
       view.inMiniWindow = true
       // All under the question layer: hidden while the Peek or a pop-up over it is on top, over them with a question.
       if peekBlur == nil {

@@ -26,9 +26,13 @@ extension UISuites {
       tab.pinnedURL = tab.url
       let mode = system.env.shortcuts.mappingMode
       let pinnedOn = app.preferences.peekPinnedPageLinks
+      // Keep Peek open off: going to another page closes a Peek, with Undo (its on side: "peek stays with its page").
+      let keepOn = app.preferences.keepPeekOpen
+      app.preferences.keepPeekOpen = false
       ctx.onCleanup {
         system.env.setMappingMode(mode)
         app.preferences.peekPinnedPageLinks = pinnedOn
+        app.preferences.keepPeekOpen = keepOn
         tab.pinned = false
         if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
       }
@@ -306,6 +310,281 @@ extension UISuites {
       try await ctx.waitUntil("the split opens again", timeout: 4) { app.displayedSecondaryTab?.id.uuidString == sidePage }
       await ctx.sleep(0.5)
       ctx.expect(peek() == nil, "nor later, when the side page shows")
+    }
+
+    s.test("peek stays with its page: Keep Peek open on, a real click on another page's row, ⌃Tab or another workspace parks it as it is (no toast, its row badged) and going back shows the same page at once with the keyboard; a click on the page behind or on empty sidebar space still closes it with Undo; an alert it raises while away waits and shows over it on return; turned off while away, it still comes back, then closes on the next switch",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Peek stays", tree: [("page", []), ("other", [])])
+      let away = try await ctx.workspace(d, "Peek away", tree: [("there", [])])
+      let (page, other) = (t["page"], t["other"])
+      let tab = try ctx.unwrap(UUID(uuidString: page).flatMap { app.library.tab(withID: $0) }, "page")
+      await d.e2eSelectWorkspace(id: t.ws)
+      try await ctx.clickRow(d, w, page)
+      let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
+      try await ctx.loadFixture(b, "/popup/links.html")
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      let keepOn = app.preferences.keepPeekOpen, pinnedOn = app.preferences.peekPinnedPageLinks
+      app.preferences.keepPeekOpen = true
+      app.preferences.peekPinnedPageLinks = true
+      ctx.onCleanup {
+        app.preferences.keepPeekOpen = keepOn
+        app.preferences.peekPinnedPageLinks = pinnedOn
+        PeekParking.drop(tab.id, app: app)
+        if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
+        tab.pinned = false
+      }
+      @MainActor func peek() -> (any BrowserHandle)? {
+        guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
+        return handle
+      }
+      @MainActor func open(_ step: String) async throws -> any BrowserHandle {
+        try await ctx.waitUntil("\(step): the page is whole", timeout: 3) { b.view.superview?.layer?.mask == nil }
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: w)
+        try await ctx.waitUntil("\(step): Peek shows", timeout: 6) { peek() != nil }
+        let p = try ctx.unwrap(peek(), "peek")
+        try await ctx.waitUntil("\(step): its page loads", timeout: 10) { p.state.url?.path == "/popup/child.html" && !p.state.isLoading }
+        return p
+      }
+      @MainActor func noClosedToast() -> Bool { !app.toasts.visibleToasts.contains { $0.title == "Peek closed" } }
+      /// Its page's row shows the Peek's badge.
+      @MainActor func badged() -> Bool {
+        func shows(_ v: NSView) -> Bool {
+          if let badge = v as? PeekBadge, badge.tab === tab, !badge.isHiddenOrHasHiddenAncestor { return true }
+          return v.subviews.contains(where: shows)
+        }
+        return (w.contentView?.superview ?? w.contentView).map(shows) ?? false
+      }
+      @MainActor func parkedAway(_ p: any BrowserHandle, _ step: String) async throws {
+        try await ctx.waitUntil("\(step): parked with its page", timeout: 4) { peek() == nil && PeekParking.isParked(tab.id) }
+        ctx.expect(noClosedToast(), "\(step): no “Peek closed”: nothing closed")
+        ctx.expect(app.runtime.livePeek(of: tab) === p, "\(step): the same Peek lives on")
+        ctx.expect(tab.liveState.peekFace != nil, "\(step): its page's row shows it")
+        try await ctx.waitUntil("\(step): its badge on its page's row", timeout: 3) { badged() }
+      }
+      @MainActor func back(_ p: any BrowserHandle, _ step: String) async throws {
+        try await ctx.waitUntil("\(step): the same Peek is back over its page", timeout: 4) { peek() === p && ctx.isDisplayed(d, w, page) }
+        ctx.expect(!PeekParking.isParked(tab.id), "\(step): nothing left parked")
+        try await ctx.waitUntil("\(step): no badge while it's over its page", timeout: 3) { !badged() }
+        let kept = try await p.evaluateJavaScript("String(window.__kept)", userGesture: false)
+        ctx.expect("\(kept ?? "")".contains("42"), "\(step): its page as it was left, not loaded again", "\(String(describing: kept))")
+        try await ctx.waitUntil("\(step): the Peek has the keyboard", timeout: 3) {
+          app.browserHandle(containing: w.firstResponder ?? w).map { $0 === p } == true
+        }
+      }
+
+      // 1. A real click on another page's row goes through the Peek: the window goes there, the Peek waits with its page.
+      let p = try await open("open")
+      ctx.expect(!badged(), "open over its page: no badge, it's in sight")
+      _ = try await p.evaluateJavaScript("window.__kept = 42", userGesture: false)
+      try await ctx.clickRow(d, w, other)
+      try await ctx.waitUntil("a row click: the other page shows", timeout: 4) { ctx.isDisplayed(d, w, other) }
+      try await parkedAway(p, "a row click")
+      try await ctx.clickRow(d, w, page)
+      try await back(p, "its row clicked")
+
+      // 2. ⌃Tab away and back.
+      await E2EInput.press(.tab, modifiers: .control, in: w)
+      try await ctx.waitUntil("⌃Tab: another page shows", timeout: 4) { d.e2eActiveTabID() != page }
+      try await parkedAway(p, "⌃Tab")
+      try await ctx.clickRow(d, w, page)
+      try await back(p, "back after ⌃Tab")
+
+      // 3. Another workspace and back.
+      await d.e2eSelectWorkspace(id: away.ws)
+      try await ctx.waitUntil("another workspace shows", timeout: 4) { d.e2eCurrentWorkspaceID() == away.ws }
+      try await parkedAway(p, "another workspace")
+      await d.e2eSelectWorkspace(id: t.ws)
+      try await back(p, "its workspace again")
+
+      // 4. An alert the Peek raises while it waits: it waits with it, named in the needs-you list, and shows over it on
+      //    its return.
+      try await ctx.clickRow(d, w, other)
+      try await parkedAway(p, "before its alert")
+      _ = try await p.evaluateJavaScript("setTimeout(() => alert('kept'), 50); 1", userGesture: false)
+      try await ctx.waitUntil("its alert waits with it", timeout: 4) {
+        PeekParking.list(for: tab.id)?.all.contains { if case .jsDialog = $0 { return true } else { return false } } == true
+      }
+      ctx.expect(PageCards.unseenQuestions().contains { $0.tabID == tab.id }, "the needs-you list names its page")
+      ctx.expect(app.modals.current == nil, "nothing over the page shown")
+      try await ctx.clickRow(d, w, page)
+      try await ctx.waitUntil("back: the alert over the Peek", timeout: 4) {
+        if case .jsDialog? = app.modals.current { return ModalCards.underQuestion(in: app.modals, app: app)?.peek.handle === p }
+        return false
+      }
+      try await ctx.waitUntil("back: the alert's button shows", timeout: 6) { E2EViewFrames.frame("promptModal.button.Got it!", in: w) != nil }
+      let gotIt = try ctx.unwrap(E2EViewFrames.frame("promptModal.button.Got it!", in: w), "the alert's button")
+      await E2EInput.click(at: NSPoint(x: gotIt.midX, y: gotIt.midY), in: w)
+      try await ctx.waitUntil("the alert answered: the Peek on top", timeout: 3) { peek() === p }
+
+      // 5. A click on the page behind it still closes it, with Undo; so does one on the top bar.
+      let card = p.view.convert(p.view.bounds, to: nil)
+      await E2EInput.click(at: NSPoint(x: card.minX - 14, y: card.midY), in: w)
+      try await ctx.waitUntil("a click on the page behind: closed", timeout: 3) { peek() == nil && app.cards.top == nil }
+      ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Peek closed" && $0.action?.title == "Undo" }, "“Peek closed” with Undo")
+      ctx.expect(!PeekParking.isParked(tab.id) && tab.liveState.peekFace == nil, "nothing left of it on its row")
+      let again = try await open("again")
+      // Empty sidebar space well below the rows: no way to another page there.
+      let lastRow = try ctx.unwrap(await ctx.rowFrame(d, other), "the last row")
+      await E2EInput.click(at: NSPoint(x: lastRow.midX, y: lastRow.minY - 160), in: w)
+      try await ctx.waitUntil("a click on empty sidebar space: closed", timeout: 3) { peek() == nil && app.runtime.livePeek(of: tab) == nil }
+      ctx.expect(again.view.window == nil, "its card went")
+
+      // 6. Turned off while it waits: it still comes back as it was, and closes, with Undo, the next time the window
+      //    leaves its page.
+      app.toasts.clearAll()   // the last close's "Peek closed"
+      let late = try await open("before the switch goes off")
+      _ = try await late.evaluateJavaScript("window.__kept = 42", userGesture: false)
+      try await ctx.clickRow(d, w, other)
+      try await parkedAway(late, "before the switch goes off")
+      app.preferences.keepPeekOpen = false
+      await ctx.sleep(0.3)
+      ctx.expect(PeekParking.isParked(tab.id), "turned off: the waiting Peek stays")
+      try await ctx.clickRow(d, w, page)
+      try await back(late, "turned off, back on its page")
+      await E2EInput.press(.tab, modifiers: .control, in: w)
+      try await ctx.waitUntil("turned off: ⌃Tab closes it", timeout: 4) { peek() == nil && app.runtime.livePeek(of: tab) == nil }
+      ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Peek closed" && $0.action?.title == "Undo" }, "turned off: “Peek closed” with Undo")
+    }
+
+    s.test("peek badge shots: a kept Peek on its page's row and on a favorite's tile, the Peek over its page, and its switch in Settings, light and dark, for review (DEW_E2E_PIXEL_2X=1 shoots at 2x)",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try await PixelScreen.moveToTwoX(w, ctx)
+      let savedFrame = w.frame
+      if let screen = w.screen {
+        let v = PixelScreen.area(screen)
+        let size = NSSize(width: min(1120, v.width - 16), height: min(700, v.height - 16))
+        w.setFrame(NSRect(x: v.minX + 8, y: v.maxY - size.height - 8, width: size.width, height: size.height), display: true)
+      }
+      let t = try await ctx.workspace(d, "Badge", tree: [("mail", []), ("calendar", []), ("music", []), ("inbox", []), ("roadmap", []),
+                                                         ("notes", []), ("weather", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      workspace.title = "Work"
+      @MainActor func tab(_ name: String) throws -> BrowserTab {
+        try ctx.unwrap(UUID(uuidString: t[name]).flatMap { app.library.tab(withID: $0) }, name)
+      }
+      let keepOn = app.preferences.keepPeekOpen, pinnedOn = app.preferences.peekPinnedPageLinks, scheme = app.colorScheme
+      app.preferences.keepPeekOpen = true
+      app.preferences.peekPinnedPageLinks = true
+      let inbox = try tab("inbox"), mail = try tab("mail")
+      ctx.onCleanup {
+        app.preferences.keepPeekOpen = keepOn
+        app.preferences.peekPinnedPageLinks = pinnedOn
+        app.colorScheme = scheme
+        mail.liveState.peekFace = nil
+        PeekBadge.shownForShots.remove(mail.id)
+        PeekParking.drop(inbox.id, app: app)
+        if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
+        inbox.pinned = false
+        w.setFrame(savedFrame, display: true)
+      }
+      /// A letter on a colored squircle, as a site's icon.
+      func icon(_ letter: String, _ color: String) -> String {
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='\(color)'/>"
+          + "<text x='16' y='23' font-size='19' text-anchor='middle' fill='white' font-family='Helvetica' font-weight='bold'>\(letter)</text></svg>"
+      }
+      /// The page's title and icon, and its heading and lines in place of the test page's own (`keepsPage`: above them, its
+      /// links still there to click), so the shots read as real pages.
+      @MainActor func dress(_ b: any BrowserHandle, _ title: String, _ letter: String, _ color: String, _ body: String,
+                            keepsPage: Bool = false) async throws {
+        let lines = (0..<6).map { i in "<div style='height:12px;border-radius:6px;background:#eceef1;margin:0 48px 16px;width:\(78 - i * 9)%'></div>" }.joined()
+        let js = """
+          (() => { document.title = \(ctx.jsString(title));
+            document.querySelectorAll('link[rel~=icon]').forEach(e => e.remove());
+            const l = document.createElement('link'); l.rel = 'icon'; l.href = 'data:image/svg+xml,' + encodeURIComponent(\(ctx.jsString(icon(letter, color))));
+            document.head.appendChild(l);
+            const h = '<h1 style="font:700 30px -apple-system;margin:44px 48px 10px;color:#111">' + \(ctx.jsString(title)) + '</h1><p style="font:17px/1.5 -apple-system;margin:0 48px 32px;color:#555;max-width:620px">' + \(ctx.jsString(body)) + '</p>' + \(ctx.jsString(lines));
+            document.documentElement.style.background = '#fff';
+            document.body.style.cssText = 'margin:0;background:#fff';
+            if (\(keepsPage ? "true" : "false")) { const d = document.createElement('div'); d.innerHTML = h; document.body.prepend(d); } else { document.body.innerHTML = h; }
+            return 1; })()
+          """
+        _ = try await b.evaluateJavaScript(js, userGesture: false)
+      }
+      @MainActor func open(_ name: String, _ title: String, _ letter: String, _ color: String, _ body: String) async throws -> any BrowserHandle {
+        try await ctx.clickRow(d, w, t[name])
+        let b = try await ctx.readyBrowser(d, w, t[name], fixtureReady: false)
+        try await dress(b, title, letter, color, body)
+        let page = try tab(name)
+        try await ctx.waitUntil("\(name): its title", timeout: 6) { page.titleForTabRow == title }
+        _ = await ctx.poll(timeout: 4, interval: 0.1) { page.liveState.faviconImage != nil }
+        return b
+      }
+      // Three pages that become favorites (once another page shows: the one shown would open as its favorite), then the
+      // pages.
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let favoritesBefore = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { Self.removeFavorites(app, except: favoritesBefore) }
+      for (name, title, letter, color) in [("mail", "Mail", "M", "#2563eb"), ("calendar", "Calendar", "C", "#dc2626"), ("music", "Music", "♪", "#db2777")] {
+        _ = try await open(name, title, letter, color, "")
+      }
+      for (name, title, letter, color, body) in [
+        ("roadmap", "Q1 roadmap", "D", "#16a34a", "Ship the new sidebar, then sync for teams. Owners and dates are in the table below."),
+        ("notes", "Standup notes", "N", "#7c3aed", "Monday: the Peek work is in review. Tuesday: captures for the design pass."),
+        ("weather", "San Francisco weather", "W", "#ea580c", "Fog in the morning, clearing by noon. High of 61°F."),
+      ] { _ = try await open(name, title, letter, color, body) }
+      for name in ["mail", "calendar", "music"] where app.actions.favoritePlacesLeft >= 1 {
+        let favorite = try tab(name)
+        ctx.expect(app.actions.makeFavorite(favorite), "\(name): a favorite")
+      }
+      await d.e2eSelectWorkspace(id: t.ws)
+      try await ctx.waitUntil("back in the workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == t.ws }
+      // Inbox: a pinned page whose link opens in a Peek.
+      try await ctx.clickRow(d, w, t["inbox"])
+      let b = try await ctx.readyBrowser(d, w, t["inbox"], fixtureReady: false)
+      try await ctx.loadFixture(b, "/popup/links.html")
+      inbox.pinned = true
+      inbox.pinnedURL = inbox.url
+      let inboxLine = "Your trip to Tokyo is confirmed. Flight details are in the email from Air Travel."
+      try await dress(b, "Inbox", "A", "#0ea5e9", inboxLine, keepsPage: true)
+      try await ctx.waitUntil("inbox: its title", timeout: 6) { inbox.titleForTabRow == "Inbox" }
+      _ = await ctx.poll(timeout: 4, interval: 0.1) { inbox.liveState.faviconImage != nil }
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: w)
+      @MainActor func peek() -> (any BrowserHandle)? {
+        guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
+        return handle
+      }
+      try await ctx.waitUntil("the Peek shows", timeout: 6) { peek() != nil }
+      let p = try ctx.unwrap(peek(), "peek")
+      try await ctx.waitUntil("its page loads", timeout: 10) { p.state.url?.path == "/popup/child.html" && !p.state.isLoading }
+      try await dress(p, "Your trip to Tokyo", "T", "#f59e0b", "Flight AT 837, San Francisco to Tokyo. Departs 11:05 AM, seat 32A.")
+      try await dress(b, "Inbox", "A", "#0ea5e9", inboxLine)   // its link clicked: the test page's links go too
+      try await ctx.waitUntil("the Peek's icon on its face", timeout: 6) { inbox.liveState.peekFace?.image != nil }
+      await ctx.sleep(0.6)
+      @MainActor func shoot(_ name: String) async {
+        for (look, label) in [(ColorSchemeSetting.light, "light"), (.dark, "dark")] {
+          app.colorScheme = look
+          await ctx.sleep(1.0)
+          ctx.capture(w, "badge-\(name)-\(label)")
+        }
+        app.colorScheme = scheme
+        await ctx.sleep(0.5)
+      }
+      await shoot("peek-open")
+      // Away to another page: the Peek waits, its page's row shows it. The Mail favorite with a Peek too (the same face, a
+      // look only: its badge reads the face as a row's does, shown as a waiting one's).
+      try await ctx.clickRow(d, w, t["roadmap"])
+      try await ctx.waitUntil("parked with its page", timeout: 4) { peek() == nil && PeekParking.isParked(inbox.id) }
+      PeekBadge.shownForShots.insert(mail.id)
+      mail.liveState.peekFace = inbox.liveState.peekFace
+      await ctx.sleep(0.6)
+      await shoot("kept")
+      // Its switch in Settings › Pages & Links.
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      env.modals.present(.accountPreferences(.pagesAndLinks))
+      _ = try await ctx.visibleControl("preferences.toggle.Keep Peek open when switching pages", in: w, "the switch",
+                                       scrollingIn: "preferences.pagesAndLinks.list")
+      // A little further, so its line and the group's end show too.
+      if let list = E2EViewFrames.frame("preferences.pagesAndLinks.list", in: w) {
+        E2EInput.scroll(dy: -160, at: NSPoint(x: list.midX, y: list.midY), in: w)
+      }
+      await ctx.sleep(0.6)
+      await shoot("setting")
+      env.modals.dismiss()
     }
 
     s.test("peek open: a plain click to another site shows its card before Chromium makes its browser (DEW_PEEK_OPEN_OLD=1: made first), its page loads in it where it opened, and Undo brings it back the same way",

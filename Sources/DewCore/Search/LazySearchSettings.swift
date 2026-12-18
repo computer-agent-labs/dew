@@ -35,6 +35,7 @@ public enum LazySearchSettings {
     "third-party-cookies": "cookie cookies tracking block",
     "peek-favorite-links": "peek favorites favorite applet",
     "peek-pinned-page-links": "peek pinned locked",
+    "keep-peek-open": "peek keep open stay switch tab badge",
     "link-preview": "mini-window miniwindow preview links other apps external",
     "local-projects": "localhost dev server project folder port",
     "local-projects-keep-servers": "localhost dev server npm run dev start stop quit",

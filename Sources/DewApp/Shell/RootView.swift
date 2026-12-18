@@ -31,6 +31,9 @@ final class RootView: NSView {
   /// The sidebar as a strip across the top (`SidebarPlacement.top`), in the column's place while it's there: the column's
   /// sidebar is out of the window meanwhile, as today's isn't built (`updateSidebarKind`).
   private var strip: SidebarStrip?
+  /// Where the window's ways to other pages are, the strip or the sidebar, when it's in the window: under a Peek alone on
+  /// top they take clicks through it (`PeekSwitch`).
+  var peekSwitchArea: NSView? { strip ?? (sidebar.superview === self ? sidebar : nil) }
   /// Split screen: the side page's card, or the side view on its panel glass (SidePaneCard).
   private let sideCard: PageCard
   private let sidePanel: PanelGlass

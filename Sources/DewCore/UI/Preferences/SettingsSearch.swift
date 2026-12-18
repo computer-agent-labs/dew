@@ -104,6 +104,7 @@ public enum SettingsSearch {
     "preview-links": Extra(group: "Hover and peek", keywords: "url status bar"),
     "peek-favorite-links": Extra(group: "Hover and peek", subtitle: "Other sites open over the favorite. ⌘-click opens a page.", keywords: "favorite applet"),
     "peek-pinned-page-links": Extra(group: "Hover and peek", subtitle: "Other sites open over the pinned page. ⌘-click opens a page.", keywords: "locked page"),
+    "keep-peek-open": Extra(group: "Hover and peek", subtitle: "Come back to the page to pick up where you left off.", keywords: "switch tab stay"),
     "pinned-pages-first": Extra(group: "Experimental", keywords: "pinned tabs locked pages",
                                 revealedBy: "settings.classic-sidebar"),
     // Websites

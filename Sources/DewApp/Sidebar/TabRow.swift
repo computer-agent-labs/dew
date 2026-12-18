@@ -225,6 +225,7 @@ final class TabRow: NSView {
     self.drawOnly = drawOnly
     favicon = Favicon(app: app)
     super.init(frame: .zero)
+    favicon.showsPeekBadge = true
     if !drawOnly {
       ToolTipLane.mark(self)  // `TabRow`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
       pointer = Pointer(on: self)
@@ -3163,7 +3164,7 @@ final class TabRow: NSView {
     // A hub chat named with its agent ("Claude Code, Fix login").
     let name = shown.hubChat.map { AgentHub.rowLabel(tab.drawnRowTitle, agentName: $0.agentName) } ?? title.stringValue
     return [name, count.map { $0.isHidden ? "" : $0.stringValue } ?? "", nudge.map { $0.isHidden ? "" : $0.stringValue } ?? "",
-            shown.ownProfile.map { "in \($0.name)" } ?? ""]
+            shown.ownProfile.map { "in \($0.name)" } ?? "", PeekBadge.spokenName(of: tab) ?? ""]
       .filter { !$0.isEmpty }.joined(separator: ", ")
   }
   override func accessibilityChildren() -> [Any]? {

@@ -512,7 +512,12 @@ final class BrowserWindows {
       closing = app
       services.actions.windowDidLeave(workspace)
       closing = nil
-      if library.workspaces.contains(workspace) { services.runtime.releasePagesOfClosedWindow(showing: workspace) }
+      if library.workspaces.contains(workspace) {
+        // Its pages' Peeks waiting with them close (no Undo), as the one it drew did: they'd keep the pages loaded for
+        // good (a page with a pop-up stays loaded, `SuspensionPolicy`).
+        for tab in workspace.tabs { PeekParking.drop(tab.id, app: app) }
+        services.runtime.releasePagesOfClosedWindow(showing: workspace)
+      }
     }
     saveWindows()
   }
@@ -729,6 +734,7 @@ extension BrowserWindows: ActionEffects {
     let displaying = entries.first { !$0.app.isClosed && $0.app.displayedPrimaryTab === tab }?.app
     (displaying?.effects ?? effects(for: tab)).unload(tab)
   }
+  func closePeekQuietly(of tab: BrowserTab) { activeEffects.closePeekQuietly(of: tab) }
   /// The window other than the active one with `tab` open closes it; the action leaves its workspace on no page
   /// (`BrowserActions.unloadByHand`), and the unload that follows refreshes its panes.
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? {
@@ -802,6 +808,13 @@ extension BrowserWindows: TabRuntimeHost {
   func peekWentFullScreen(_ popup: any BrowserHandle) {
     guard let source = services.runtime.popupSource(of: popup) else { return }
     effects(for: source).peekWentFullScreen(popup, from: source)
+  }
+
+  /// The window showing `tab` (its open favorite, or its workspace) brings back the Peek waiting with it
+  /// (`AppState.reconcileParkedPeek`).
+  func paneTookKeyboard(_ tab: BrowserTab) {
+    let app = entries.first { $0.app.activeFavorite === tab }?.app ?? tab.workspace.flatMap(window(showing:))
+    app?.reconcileParkedPeek()
   }
 
   func popupDidClose(_ popup: any BrowserHandle) {

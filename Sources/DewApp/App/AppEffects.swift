@@ -605,6 +605,19 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   func present(confirmation: ConfirmationRequest) { app.modals.present(.confirmation(confirmation)) }
   func dismissModal() { app.modals.dismiss() }
+  func closePeekQuietly(of tab: BrowserTab) {
+    PeekParking.drop(tab.id, app: app)
+    guard let peek = app.runtime.livePeek(of: tab) else { return }
+    // Drawn in a browser window (a favorite's may be another's) or its mini-window: its card and what's over it go, the
+    // questions answered as a click beside them is.
+    let lists = app.allWindows.map(\.modals) + [miniWindows.modals(for: tab.id)].compactMap { $0 }
+    for list in lists {
+      for modal in PeekParking.takeGroup(of: peek, from: list, app: app) where !modal.isPopup { ModalPresenter.answerDefault(modal) }
+    }
+    app.runtime.closePopup(peek)
+    for window in app.allWindows { window.updateMouseShield() }
+  }
+
   func unload(_ tab: BrowserTab) {
     miniWindows.close(tabID: tab.id)
     // Taken from its pane just before (Free (unload) by hand, `BrowserActions.unloadByHand`): the pane lets go of it
@@ -1014,9 +1027,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// Where a Peek opened from `source` shows: over the window showing it (a mini-window's, when popped out), as Peek
-  /// blurs that window's page cards.
+  /// blurs that window's page cards; while it waits with its page (`PeekParking`), in its parked list, where what it asks
+  /// waits with it.
   func peekModals(for source: BrowserTab) -> ModalPresenter {
-    miniWindows.modals(for: source.id) ?? app.modals
+    miniWindows.modals(for: source.id) ?? PeekParking.list(for: source.id) ?? app.modals
   }
 
   /// A question `browser` asked for `tab`: in its page's list (`modals(for:)`), or, asked by a Peek or a pop-up over one
@@ -1048,19 +1062,16 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // it would squeeze the small card, and its Dock side menu would change every page's side. Cleared when the page
     // becomes a page (`TabRuntime.moveSignInPage`, `adoptPopup`).
     if !app.runtime.isPeek(popup) { popup.keepDevToolsInOwnWindow(true) }
-    popupList(for: popup, source: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
+    let list = popupList(for: popup, source: source)
+    list.present(.popup(popup, sourceTabID: source.id), for: source.id)
+    // Over a Peek waiting with its page: it waits there too, not drawn.
+    if list === PeekParking.list(for: source.id) { popup.setVisible(false) }
   }
 
   /// The list `popup` shows in for `source`: a Peek's, and what shows over a Peek (an extension's window, a pop-up its
   /// page opened: `TabRuntime.isOverPeek`), go in the Peek's; any other pop-up in its page's.
   private func popupList(for popup: any BrowserHandle, source: BrowserTab) -> ModalPresenter {
     app.runtime.isPeek(popup) || app.runtime.isOverPeek(popup) ? peekModals(for: source) : modals(for: source)
-  }
-
-  /// `popup` is the Peek its list for `source` draws now, on top or under a card over it (`ModalCards.drawnPeek(in:app:)`,
-  /// the main window's and a mini-window's alike): shown again, it would go over that card.
-  func peekIsDrawn(_ popup: any BrowserHandle, for source: BrowserTab) -> Bool {
-    app.runtime.isPeek(popup) && ModalCards.drawnPeek(in: peekModals(for: source), app: app)?.handle === popup
   }
 
   /// `popup` is the card on top of the list it shows in for `source`: nothing to move.
@@ -1073,6 +1084,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// (`ModalPresenter.withdrawPopup`).
   func withdrawPopup(_ popup: any BrowserHandle) -> [ModalPresenter.Modal] {
     app.modals.withdrawPopup(popup) + miniWindows.withdrawPopup(popup) + PageCards.withdrawPopup(popup)
+      + PeekParking.allPresenters.flatMap { $0.withdrawPopup(popup) }
   }
 
   /// An extension's popup window shown for `source` now (`TabRuntimeHost.movePopup`), its questions (`carrying`, and
@@ -1105,7 +1117,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       window.refreshDisplayedTabs(immediately: true)
       window.updateMouseShield()
     }
-    if modals !== app.modals {
+    if miniWindows.modals(for: source.id) === modals {
       foldBackMiniWindow(of: source.id, source: source, then: keep(in:))
     } else {
       keep(in: app)
@@ -1157,6 +1169,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.modals.dismissPopup(popup)
     miniWindows.dismissPopup(popup)
     PageCards.popupDidClose(popup)
+    PeekParking.popupDidClose(popup, app: app)
     app.updateMouseShield()
   }
 

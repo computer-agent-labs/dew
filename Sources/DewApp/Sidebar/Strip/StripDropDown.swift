@@ -1274,6 +1274,8 @@ final class StripPagesList: NSView {
       title = StripPagesList.label(tab.titleForTabRow, size: 13, weight: .regular, color: .labelColor)
       sideTitle = StripPagesList.label("", size: 13, weight: .regular, color: .labelColor)
       super.init(frame: .zero)
+      favicon.showsPeekBadge = true
+      sideFavicon.showsPeekBadge = true
       wantsLayer = true
       fill.cornerRadius = Metrics.tabRowCornerRadius
       fill.cornerCurve = .continuous

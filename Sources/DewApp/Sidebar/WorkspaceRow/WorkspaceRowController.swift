@@ -875,12 +875,15 @@ final class WorkspaceRowController {
       let height = window.contentView?.bounds.height ?? 0
       let p = CGPoint(x: event.locationInWindow.x, y: height - event.locationInWindow.y)
       recognizer.reset()
-      if openMenus > 0 || app.layout.showingExtensionPopover || app.isAnyModalShowing {
+      // A Peek alone on top lets the sidebar's swipes through (`AppState.peekLetsSidebarThrough`): a workspace swiped to
+      // parks it, as a click on the workspace's tile does.
+      let underModal = app.isAnyModalShowing && !app.peekLetsSidebarThrough
+      if openMenus > 0 || app.layout.showingExtensionPopover || underModal {
         scrollRoute = .other
       } else if occludes(p), stripDrop != nil || !app.layout.showingLeftPanelPopover {
         scrollRoute = .row
       } else if app.sidebar.frameInWindow?.contains(p) == true, app.layout.showLeftPanel, !app.sidebar.isDragging,
-                !app.isAnyModalShowing, !app.layout.showingLeftPanelPopover, openMenus == 0, state.suppressions.isEmpty {
+                !underModal, !app.layout.showingLeftPanelPopover, openMenus == 0, state.suppressions.isEmpty {
         scrollRoute = .sidebar
       } else {
         scrollRoute = .other

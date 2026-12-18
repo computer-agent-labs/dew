@@ -488,6 +488,12 @@
       "place" : "Settings › Pages & Links › Hover and peek"
     },
     {
+      "description" : "Keep Peek open when switching pages, in Settings › Pages & Links.",
+      "id" : "settings.keep-peek-open",
+      "name" : "Keep Peek open when switching pages",
+      "place" : "Settings › Pages & Links › Hover and peek"
+    },
+    {
       "description" : "Show the project behind local pages, in Settings › Pages & Links.",
       "id" : "settings.local-projects",
       "name" : "Show the project behind local pages",

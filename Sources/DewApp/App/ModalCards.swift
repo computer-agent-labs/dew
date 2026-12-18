@@ -163,7 +163,8 @@ struct ModalCards {
   var shownPageLists: [ModalPresenter] { shownPages.compactMap(PageCards.existingPresenter(for:)) }
 
   /// Every browser window's list, each followed by its shown pages', then each mini-window's and its page's, then every
-  /// other page's (hidden pages, their cards waiting): everything `dew` and the tests can see.
+  /// other page's (hidden pages, their cards waiting), then the Peeks waiting with their pages (`PeekParking`):
+  /// everything `dew` and the tests can see.
   static func allPresenters(_ app: AppState, windows: [AppState]? = nil) -> [ModalPresenter] {
     var lists: [ModalPresenter] = []
     for window in windows ?? app.allWindows { lists += [window.modals] + window.cards.shownPageLists }
@@ -171,7 +172,7 @@ struct ModalCards {
       lists += [app.effects.miniWindows.modals(for: tab.id), PageCards.existingPresenter(for: tab.id)].compactMap { $0 }
     }
     for list in PageCards.allPresenters where !lists.contains(where: { $0 === list }) { lists.append(list) }
-    return lists
+    return lists + PeekParking.allPresenters
   }
 
   /// Every card held for this browser window, centered and at the top right, then its shown pages' (what `dew` and the

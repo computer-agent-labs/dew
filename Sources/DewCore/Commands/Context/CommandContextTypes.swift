@@ -437,6 +437,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   /// Preferences › External links: links favorites and pinned pages open as new pages show in Peek.
   case peekFavoriteLinks
   case peekPinnedPageLinks
+  /// Settings › Pages & Links "Keep Peek open when switching pages" (`PeekParking`).
+  case keepPeekOpen
   /// Settings › Pages and Links "Show the project behind local pages" (`LocalProjects`).
   case localProjects
   /// Settings › Pages and Links "Keep dev servers running when Dew quits" (`DevServers`).

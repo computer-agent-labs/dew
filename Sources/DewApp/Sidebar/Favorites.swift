@@ -389,6 +389,8 @@ final class Favorites: NSView {
     private var tracking: NSTrackingArea?
     private var toolTip2: ToolTip?
     private let badge = NumberBadge()
+    /// A Peek waiting with its page, on the tile's top-right corner (its number takes the bottom right).
+    private let peekBadge = PeekBadge()
     /// ⌥ held: the number ⌥ and it takes (1…6).
     var number: Int?
     /// The pointer came onto the tile (true) or left it: its set shows the page's card.
@@ -430,6 +432,9 @@ final class Favorites: NSView {
       favicon.size = FaviconLoader.favoriteTileIconSize
       favicon.cornerRadius = 3.8
       addSubview(favicon)
+      peekBadge.tab = tab
+      peekBadge.spot = .tile
+      addSubview(peekBadge)
       addSubview(badge)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
@@ -449,6 +454,10 @@ final class Favorites: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+    /// Its page's title, and the Peek open over it ("Peek open: example.com").
+    override func accessibilityLabel() -> String? {
+      ([tab.titleForTabRow] + [PeekBadge.spokenName(of: tab)].compactMap { $0 }).joined(separator: ", ")
+    }
 
     override func layout() {
       super.layout()
@@ -471,6 +480,8 @@ final class Favorites: NSView {
       emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
       let icon = FaviconLoader.favoriteTileIconSize
       favicon.frame = CGRect(x: (bounds.width - icon) / 2, y: (bounds.height - icon) / 2, width: icon, height: icon)
+      // On the tile's own top-right corner, across its edge, as on a page row's icon.
+      peekBadge.place(onCornerOf: bounds)
       badge.isHidden = number == nil
       if let number {
         badge.show(number, inCornerOf: bounds)

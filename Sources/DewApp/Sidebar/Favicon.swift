@@ -13,7 +13,32 @@ final class Favicon: NSView {
   /// Enabled to an assistive app (`NSView`'s own answer reads as dimmed); it's never disabled.
   override func isAccessibilityEnabled() -> Bool { true }
   private let app: AppState
-  var tab: BrowserTab? { didSet { if tab !== oldValue { observe() } } }
+  var tab: BrowserTab? {
+    didSet {
+      guard tab !== oldValue else { return }
+      peekBadge?.tab = tab
+      observe()
+    }
+  }
+  /// A page's row: a Peek waiting with its page shows on its icon's corner (`PeekBadge`).
+  var showsPeekBadge = false {
+    didSet {
+      guard showsPeekBadge != oldValue else { return }
+      if showsPeekBadge {
+        let badge = PeekBadge()
+        badge.tab = tab
+        addSubview(badge)
+        peekBadge = badge
+      } else {
+        peekBadge?.removeFromSuperview()
+        peekBadge = nil
+      }
+      needsLayout = true
+    }
+  }
+  private var peekBadge: PeekBadge?
+  /// The Peek badge on the icon's bottom-right corner instead (`PeekBadge.place(onCornerOf:bottom:)`).
+  var peekBadgeAtBottom = false { didSet { if peekBadgeAtBottom != oldValue { needsLayout = true } } }
   /// In a page row of the list: that page's fields as the list's feed last took them, once per display frame at most
   /// (`RowShownFields`), read instead of the page's own. Nil elsewhere and with `DEW_ROW_UPDATES_EACH=1`: it reads its
   /// page.
@@ -240,6 +265,7 @@ final class Favicon: NSView {
       if plate.backgroundColor != plateColor { plate.backgroundColor = plateColor }
     }
     if plate.isHidden != (plateColor == nil) { plate.isHidden = plateColor == nil }
+    peekBadge?.place(onCornerOf: box, bottom: peekBadgeAtBottom)
   }
 
   private func placeImage(_ frame: CGRect, cornerRadius: CGFloat, opacity: Float, gravity: CALayerContentsGravity) {

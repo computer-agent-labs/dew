@@ -364,6 +364,10 @@ final class AppState {
     modals.onStackChange = { [weak self] in
       guard let self else { return }
       self.peekQuestionKeyboard.listChanged(self.modals, app: self, window: self.window)
+      // The card that kept a waiting Peek from showing went: it shows now, on the next turn (`reconcileParkedPeek`).
+      if self.modals.current == nil, PeekParking.count > 0 {
+        Task { @MainActor [weak self] in self?.reconcileParkedPeek() }
+      }
     }
 
     rightPanel.windowWidthProvider = { [weak self] in self?.windowWidth }
@@ -734,6 +738,8 @@ final class AppState {
       if primaryChanged { self.displayedPrimaryTab = primary }
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
       self.bringBackReturningPeek(activated: activated)
+      // A Peek waiting with the page this window now shows in its focused pane shows again (`PeekParking`).
+      self.reconcileParkedPeek()
       // The Peek going gives the keyboard back to the page it was opened from: the page gone to takes it, as it does
       // without a Peek, when it's a pane's page already (a new main page takes it with the switch). Next turn, once the
       // Peek's card has gone.
@@ -743,6 +749,8 @@ final class AppState {
         if let pane {
           Task { @MainActor [weak self] in
             guard let self, (pane == .secondary ? self.displayedSecondaryTab : self.displayedPrimaryTab)?.id == activated else { return }
+            // The page gone to has its Peek back (`reconcileParkedPeek`): the Peek's own focus wins.
+            guard self.cards.windowPeek?.sourceID != activated else { return }
             self.setKeyboardFocus(pane)
           }
         }
@@ -813,6 +821,9 @@ final class AppState {
   /// `activated`), the main page changed (⌘T's New Page), or the Peek's page gone from the panes. Not the split opening
   /// or closing around the same pages (nothing gone to), nor a Peek whose page only comes into a pane now (Undo brought
   /// it back: it wasn't over it yet). A mini-window's Peek isn't this window's (nothing switches under it).
+  ///
+  /// With Keep Peek open on (the default), it isn't closed: it waits with its page, as it is, and shows again when the
+  /// window is back on that page (`PeekParking`, `reconcileParkedPeek`), with no toast.
   @discardableResult
   private func closePeekIfWindowMovedOn(left: Set<UUID>, primaryChanged: Bool, activated: UUID?) -> Bool {
     guard let peek = cards.windowPeek else { return false }
@@ -821,6 +832,10 @@ final class AppState {
     guard wasShown, left.contains(source) || primaryChanged || (activated != nil && activated != source) else { return false }
     // Its page closed: its Peek goes with it, with no Undo (`PageCards.pageClosed`).
     guard library.tab(withID: source)?.liveState.pendingDeletion != true else { return false }
+    if preferences.keepPeekOpen {
+      parkWindowPeek(peek)
+      return true
+    }
     modals.dismissPopup(browserID: peek.handle.id)
     runtime.closePeek(peek.handle) { [weak self] toast in self?.effects.present(toast: toast) }
     updateMouseShield()
@@ -1292,7 +1307,15 @@ final class AppState {
 
   /// A modal covers the sidebar, so its rows don't hover: a command modal or one of the window's own (a page's cards
   /// cover only its page).
-  var isSidebarUnderModal: Bool { isCommandModalShowing || cards.coversWindow }
+  var isSidebarUnderModal: Bool { isCommandModalShowing || (cards.coversWindow && !peekLetsSidebarThrough) }
+
+  /// A Peek alone on top of this window's list, with Keep Peek open on: the sidebar's ways to another page (its rows,
+  /// favorites, workspaces) take clicks through it and stay live under it, and going there parks it (`PeekSwitchTarget`).
+  /// A question or pop-up over it covers the sidebar as before.
+  var peekLetsSidebarThrough: Bool {
+    guard preferences.keepPeekOpen, !isCommandModalShowing, case .popup(let handle, _)? = modals.current else { return false }
+    return runtime.isPeek(handle)
+  }
 
   /// After a switch the page becomes first responder at once, in the switch's turn (as Chromium's `BrowserView` restores
   /// the new tab's focus in `OnActiveTabChanged`), unless the user is typing in our chrome (rename field, command bar) or
@@ -1450,7 +1473,7 @@ final class AppState {
       }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
          .showUrlInTitleBar, .addressBarInSidebar, .stoplightIsland, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
-         .peekPinnedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers, .continueAgentsAfterRestarts,
+         .peekPinnedPageLinks, .keepPeekOpen, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers, .continueAgentsAfterRestarts,
          .agentsFullAccess, .askBeforeKeepingLoaded:
       break
     case .automaticPictureInPicture:

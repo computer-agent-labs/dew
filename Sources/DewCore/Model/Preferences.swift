@@ -332,6 +332,9 @@ public final class Preferences {
   /// a favorite or a pinned page opens as a new page shows in Peek over it instead (`TabRuntime.opensInPeek`).
   public var peekFavoriteLinks: Bool { didSet { defaults.set(peekFavoriteLinks, forKey: Keys.peekFavoriteLinks) } }
   public var peekPinnedPageLinks: Bool { didSet { defaults.set(peekPinnedPageLinks, forKey: Keys.peekPinnedPageLinks) } }
+  /// Settings › Pages & Links "Keep Peek open when switching pages" (default on): a Peek whose window goes to another page
+  /// waits with its page, its browser kept, and shows again when the page does (`PeekParking`); off, it closes with Undo.
+  public var keepPeekOpen: Bool { didSet { defaults.set(keepPeekOpen, forKey: Keys.keepPeekOpen) } }
   /// Settings › Pages and Links "Show the project behind local pages": on a page served from
   /// this Mac, Dew reads which process and folder serve it. On by default; off, nothing is read and what was kept goes.
   public var localProjects: Bool { didSet { defaults.set(localProjects, forKey: Keys.localProjects) } }
@@ -495,6 +498,7 @@ public final class Preferences {
     perPageProfiles = defaults.object(forKey: Keys.perPageProfiles) as? Bool ?? false
     peekFavoriteLinks = defaults.object(forKey: Keys.peekFavoriteLinks) as? Bool ?? true
     peekPinnedPageLinks = defaults.object(forKey: Keys.peekPinnedPageLinks) as? Bool ?? true
+    keepPeekOpen = defaults.object(forKey: Keys.keepPeekOpen) as? Bool ?? true
     localProjects = defaults.object(forKey: Keys.localProjects) as? Bool ?? true
     localProjectsKeepServers = defaults.object(forKey: Keys.localProjectsKeepServers) as? Bool ?? false
     allowCommandLineControl = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool ?? false
@@ -553,6 +557,7 @@ public final class Preferences {
     case .perPageProfiles: return perPageProfiles
     case .peekFavoriteLinks: return peekFavoriteLinks
     case .peekPinnedPageLinks: return peekPinnedPageLinks
+    case .keepPeekOpen: return keepPeekOpen
     case .localProjects: return localProjects
     case .localProjectsKeepServers: return localProjectsKeepServers
     case .allowCommandLineControl: return allowCommandLineControl
@@ -594,6 +599,7 @@ public final class Preferences {
     case .perPageProfiles: perPageProfiles = value
     case .peekFavoriteLinks: peekFavoriteLinks = value
     case .peekPinnedPageLinks: peekPinnedPageLinks = value
+    case .keepPeekOpen: keepPeekOpen = value
     case .localProjects: localProjects = value
     case .localProjectsKeepServers: localProjectsKeepServers = value
     case .allowCommandLineControl: allowCommandLineControl = value
@@ -684,6 +690,7 @@ public final class Preferences {
     public static let perPageProfiles = "perPageProfiles"
     public static let peekFavoriteLinks = "peekFavoriteLinks"
     public static let peekPinnedPageLinks = "peekPinnedPageLinks"
+    public static let keepPeekOpen = "keepPeekOpen"
     public static let localProjects = "localProjects"
     public static let localProjectsKeepServers = "localProjectsKeepServers"
     public static let allowCommandLineControl = DewWire.commandLineControlKey

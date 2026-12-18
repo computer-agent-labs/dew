@@ -1596,6 +1596,7 @@ final class StripFavoriteTile: NSView {
     self.tab = tab
     favicon = Favicon(app: app)
     super.init(frame: CGRect(origin: .zero, size: Self.size))
+    favicon.showsPeekBadge = true
     wantsLayer = true
     fill.cornerRadius = Metrics.tabRowCornerRadius
     fill.cornerCurve = .continuous

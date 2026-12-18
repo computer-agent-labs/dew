@@ -212,6 +212,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     self.drawOnly = drawOnly
     favicon = Favicon(app: app)
     super.init(frame: .zero)
+    favicon.showsPeekBadge = true
     wantsLayer = true
     favicon.observes = observes
     favicon.wantsLayer = true
@@ -580,16 +581,22 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     if let workspace = main.workspace, workspace.primaryTab === main, workspace.secondaryTab === side,
        app.rightPanel.sideViewType == .sideWebView, app.rightPanel.showing {
       if workspace.liveState.focusedOn != .secondary {
+        // The Peek over the main page waits with it; one waiting with the side page comes back (`clickTabRow`).
+        app.peekFollowsFocus(to: side)
         workspace.liveState.focusedOn = .secondary
         app.syncEngineVisibility()
+        app.reconcileParkedPeek()
         // A side page given the keys for the first time: the engine hands them straight back to the main page's in this
         // same turn. Once more on the next turn keeps them.
         if workspace.liveState.focusedOn != .secondary {
           DispatchQueue.main.async {
             guard workspace.primaryTab === main, workspace.secondaryTab === side,
                   workspace.liveState.focusedOn != .secondary else { return }
+            // The hand-back brought the main page's Peek back over it (`paneTookKeyboard`): it waits with it again.
+            app.peekFollowsFocus(to: side)
             workspace.liveState.focusedOn = .secondary
             app.syncEngineVisibility()
+            app.reconcileParkedPeek()
           }
         }
       }
@@ -768,7 +775,9 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
 
   // MARK: Accessibility (`accessibilityLabel("Side page: …")`, its press the click)
 
-  override func accessibilityLabel() -> String? { "Side page: \(side.titleForTabRow)" }
+  override func accessibilityLabel() -> String? {
+    (["Side page: \(side.titleForTabRow)"] + [PeekBadge.spokenName(of: side)].compactMap { $0 }).joined(separator: ", ")
+  }
   override func accessibilityChildren() -> [Any]? {
     (super.accessibilityChildren() ?? []).filter { child in
       !([title, nudge, favicon] as [NSView?]).compactMap { $0 }.contains { AccessibilityFixes.stands(child, for: $0) }

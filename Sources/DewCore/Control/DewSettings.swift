@@ -206,6 +206,7 @@ public enum DewSettings {
           keywords: "fedcm one tap google sign in with"),
     .bool("peek-favorite-links", section: "Pages & Links", title: "Peek links from favorites", .peekFavoriteLinks),
     .bool("peek-pinned-page-links", section: "Pages & Links", title: "Peek links from pinned pages", .peekPinnedPageLinks),
+    .bool("keep-peek-open", section: "Pages & Links", title: "Keep Peek open when switching pages", .keepPeekOpen),
     .bool("local-projects", section: "Pages & Links", title: "Show the project behind local pages", .localProjects,
           keywords: "localhost dev server folder project port"),
     .bool("local-projects-keep-servers", section: "Pages & Links", title: "Keep dev servers running when Dew quits",
@@ -635,7 +636,7 @@ public enum DewSettings {
   public static let helpCardKeys: Set<String> = [
     "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "address-bar-in-sidebar", "stoplight-island", "sidebar-spacing", "text-size", "url-in-title-bar",
     "reduce-hints", "tips", "page-previews", "suggestions", "pinned-pages-first", "downloads-folder", "nightly-updates",
-    "preview-links", "peek-favorite-links", "peek-pinned-page-links", "link-preview", "new-page-position", "workspace-switch-landing", "fit-wide-pages", "auto-picture-in-picture", "remember-side-page-per-workspace",
+    "preview-links", "peek-favorite-links", "peek-pinned-page-links", "keep-peek-open", "link-preview", "new-page-position", "workspace-switch-landing", "fit-wide-pages", "auto-picture-in-picture", "remember-side-page-per-workspace",
     "search-engine", "translation-language",
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier", "same-key-for-focus-mode",
     "quit-protection", "expert-mode", "blur-behind-search",

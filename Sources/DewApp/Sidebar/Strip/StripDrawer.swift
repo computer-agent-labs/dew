@@ -776,6 +776,8 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     favicon = Favicon(app: app)
     sideFavicon = Favicon(app: app)
     super.init(frame: .zero)
+    favicon.showsPeekBadge = true
+    sideFavicon.showsPeekBadge = true
     wantsLayer = true
     fill.cornerRadius = Metrics.tabRowCornerRadius
     fill.cornerCurve = .continuous

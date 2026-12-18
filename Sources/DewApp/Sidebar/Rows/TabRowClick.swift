@@ -21,10 +21,11 @@ extension AppState {
       return
     }
     guard let workspace = tab.workspace else { return }
-    if let popup = runtime.popupHandle(for: tab) {
+    // A page's Peek comes back with the page (`reconcileParkedPeek`, once the switch parked the one over the page left):
+    // the switch below, as for any page.
+    if let popup = runtime.popupHandle(for: tab), !runtime.isPeek(popup) {
       actions.goToTab(tab)
-      // A Peek already drawn, under a pop-up of its page's (or an extension's window) over it, stays under it.
-      if !effects.peekIsDrawn(popup, for: tab) { effects.presentPopup(popup, for: tab) }
+      effects.presentPopup(popup, for: tab)
       return
     }
     // Agents: a thread's chat opens in the middle, one of its pages beside it.
@@ -42,8 +43,10 @@ extension AppState {
           rightPanel.toggleShowing()
           refreshDisplayedTabs()
         } else {
+          peekFollowsFocus(to: tab)
           workspace.liveState.focusedOn = .secondary
           syncEngineVisibility()
+          reconcileParkedPeek()
         }
         return
       }
@@ -52,8 +55,10 @@ extension AppState {
       return
     }
     if tab.isPrimary && inPlace && !favoriteOpen {
+      peekFollowsFocus(to: tab)
       workspace.liveState.focusedOn = .primary
       syncEngineVisibility()
+      reconcileParkedPeek()
       return
     }
     actions.goToTab(tab)

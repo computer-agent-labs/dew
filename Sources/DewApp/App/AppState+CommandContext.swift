@@ -648,17 +648,21 @@ extension AppState: CommandContext {
     case .primary:
       if let tab = mainPaneTab, focusGame(of: tab, area: .primary, in: ws) { return true }
       guard let tab = mainPaneTab, let browser = runtime.browser(for: tab) else { return false }
+      peekFollowsFocus(to: tab)
       ws.liveState.focusedOn = .primary
       runtime.activate(tab)
       pendingKeyboardFocus = (.primary, Date().addingTimeInterval(0.5))
       if !runtime.defersFocus(of: tab, explicit: true, in: window) { browser.focusContent() }
+      reconcileParkedPeek()
     case .secondary:
       if let tab = ws.secondaryTab, splitScreenShowsSideTab, focusGame(of: tab, area: .secondary, in: ws) { return true }
       guard let tab = ws.secondaryTab, splitScreenShowsSideTab, let browser = runtime.browser(for: tab) else { return false }
+      peekFollowsFocus(to: tab)
       ws.liveState.focusedOn = .secondary
       runtime.activate(tab)
       pendingKeyboardFocus = (.secondary, Date().addingTimeInterval(0.5))
       if !runtime.defersFocus(of: tab, explicit: true, in: window) { browser.focusContent() }
+      reconcileParkedPeek()
     case .app:
       pendingKeyboardFocus = nil
       ws.liveState.focusedOn = .app

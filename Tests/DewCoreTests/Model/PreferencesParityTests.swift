@@ -87,6 +87,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.playProtectedVideoWithWebKit, "WebKit routing is on by default")
     XCTAssertTrue(prefs.peekFavoriteLinks, "Peek is on by default")
     XCTAssertTrue(prefs.peekPinnedPageLinks)
+    XCTAssertTrue(prefs.keepPeekOpen, "a Peek stays with its page by default")
     XCTAssertTrue(prefs.localProjects, "local pages' projects are on until turned off")
     XCTAssertFalse(prefs.localProjectsKeepServers, "dev servers Dew started stop when it quits")
     XCTAssertFalse(prefs.allowCommandLineControl, "the dew command line tool is off until turned on")
@@ -143,7 +144,7 @@ final class PreferencesParityTests: XCTestCase {
       .playProtectedVideoWithWebKit: K.playProtectedVideoWithWebKit,
       .perPageProfiles: K.perPageProfiles,
       .stoplightIsland: K.stoplightIsland,
-      .peekFavoriteLinks: K.peekFavoriteLinks, .peekPinnedPageLinks: K.peekPinnedPageLinks, .localProjects: K.localProjects,
+      .peekFavoriteLinks: K.peekFavoriteLinks, .peekPinnedPageLinks: K.peekPinnedPageLinks, .keepPeekOpen: K.keepPeekOpen, .localProjects: K.localProjects,
       .localProjectsKeepServers: K.localProjectsKeepServers,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
       .developerMode: K.developerMode, .continueAgentsAfterRestarts: K.continueAgentsAfterRestarts,

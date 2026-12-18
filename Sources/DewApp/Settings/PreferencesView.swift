@@ -1430,6 +1430,8 @@ enum GeneralPreferences {
                            control: pref(.peekFavoriteLinks)),
           Settings.Row(title: "Peek links from pinned pages", subtitle: "Other sites open over the pinned page. ⌘-click opens a page.",
                            control: pref(.peekPinnedPageLinks)),
+          Settings.Row(title: "Keep Peek open when switching pages", subtitle: "Come back to the page to pick up where you left off.",
+                           control: pref(.keepPeekOpen)),
         ]),
         Settings.Group(title: "Pages", footer: nil, rows: pages),
         // On localhost pages, which folder serves them.

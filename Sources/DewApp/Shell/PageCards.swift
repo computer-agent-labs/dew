@@ -113,10 +113,12 @@ enum PageCards {
   /// needs-you card names the page and what it asks (`NeedsYou`'s `.waitingPage`), Go to it only; it's answered on the
   /// page's own card. It goes once the page shows (`pageShown`), or the question is answered or ends (a reload, the page
   /// closed). Newest last. A site asking only to send notifications isn't one (`onlyAsksToNotify`): it just waits there.
+  /// What a Peek waiting with its page asks counts too (`PeekParking.unseenQuestions`): Go to shows the page, and the
+  /// Peek comes back with it, the question on top.
   static func unseenQuestions() -> [(tabID: UUID, modal: ModalPresenter.Modal)] {
     store.askedUnseen.flatMap { tabID, ids in
       (presenters[tabID]?.all ?? []).filter { ids.contains($0.id) }.map { (tabID, $0) }
-    }
+    } + PeekParking.unseenQuestions()
   }
 
   /// `tabID`'s list changed: what it holds still of its unseen questions stays; a site's question that came up while the
@@ -310,6 +312,8 @@ enum PageCards {
   /// questions are answered as a click beside them does, and its list goes. Nothing would show the page again to bring
   /// its pop-up back.
   static func pageClosed(_ tab: BrowserTab, app: AppState) {
+    // Its Peek waiting with it (`PeekParking`) goes too, what was over it answered as a click beside it.
+    PeekParking.drop(tab.id, app: app)
     if let popup = app.runtime.popupHandle(for: tab) {
       app.runtime.closePopup(popup)
       app.services.windows?.popupDidClose(popup)
@@ -391,7 +395,11 @@ final class PageCardsLayerView: NSView {
     guard let app, let tabID, let workspace = app.currentWorkspace, app.displayedSecondaryTab != nil else { return }
     let pane: FocusedPane? = app.displayedSecondaryTab?.id == tabID ? .secondary : app.displayedPrimaryTab?.id == tabID ? .primary : nil
     guard let pane else { return }
-    if workspace.liveState.focusedOn != pane { workspace.liveState.focusedOn = pane }
+    if workspace.liveState.focusedOn != pane {
+      workspace.liveState.focusedOn = pane
+      // A Peek waiting with the page comes back over it.
+      app.reconcileParkedPeek()
+    }
     // Its card takes the keys now: its first field gets the keyboard, as when the card came up in the focused pane (not
     // when the keyboard is in the card already). Also when the pane was focused by the click before this ran.
     focusCardField()
@@ -684,13 +692,17 @@ extension AppState {
       // A setup's live chat is drawn over the main pane's page (`hubSetupShown`).
       let pane: FocusedPane? = chat.live || DewPage.agentThreadID(displayedPrimaryTab?.url) == threadID ? .primary
         : DewPage.agentThreadID(displayedSecondaryTab?.url) == threadID ? .secondary : nil
-      if let pane, workspace.liveState.focusedOn != pane { workspace.liveState.focusedOn = pane }
+      if let pane, workspace.liveState.focusedOn != pane {
+        workspace.liveState.focusedOn = pane
+        reconcileParkedPeek()
+      }
       return
     }
     guard let layer = PageCardsLayerView.containing(view), let tabID = layer.tabID else { return }
     let pane: FocusedPane? = displayedSecondaryTab?.id == tabID ? .secondary : displayedPrimaryTab?.id == tabID ? .primary : nil
     guard let pane, workspace.liveState.focusedOn != pane else { return }
     workspace.liveState.focusedOn = pane
+    reconcileParkedPeek()
   }
 }
 

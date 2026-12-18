@@ -255,6 +255,7 @@ final class StripFavoritesDrawer: NSView {
       self.tab = tab
       favicon = Favicon(app: app)
       super.init(frame: .zero)
+      favicon.showsPeekBadge = true
       wantsLayer = true
       fill.cornerRadius = Metrics.tabRowCornerRadius
       fill.cornerCurve = .continuous

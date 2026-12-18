@@ -288,3 +288,9 @@ final class SidebarRecentWorkspaceButton: NSView {
     if app.sidebar.dropFrames.recentWorkspace == registered { app.sidebar.dropFrames.recentWorkspace = nil }
   }
 }
+
+/// A way back to the last workspace goes through a Peek (`PeekSwitchTarget`); with none, it keeps its place disabled
+/// and a click on it stays a click beside the Peek.
+extension SidebarRecentWorkspaceButton: PeekSwitchTarget {
+  func switchesPage(at point: NSPoint) -> Bool { app.recentWorkspace != nil }
+}

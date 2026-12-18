@@ -172,7 +172,7 @@ class ShellModalLayer: NSView {
     func showPeek(_ handle: any BrowserHandle, _ sourceID: UUID) {
       guard peek?.handle !== handle else { return }
       peek?.removeFromSuperview()
-      let view = Peek(app: app, handle: handle, sourceTabID: sourceID, presenter: app.modals)
+      let view = Peek(app: app, handle: handle, sourceTabID: sourceID, presenter: app.modals, restored: PeekParking.takeRestored(handle))
       if let above = popupsUnder ?? stub { addSubview(view, positioned: .below, relativeTo: above) } else { addSubview(view) }
       peek = view
     }
@@ -229,8 +229,18 @@ class ShellModalLayer: NSView {
   /// under it.
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard app.modals.current != nil else { return nil }
+    if passesToSidebar(point) { return nil }
     let hit = super.hitTest(point)
     return hit === self ? nil : hit
+  }
+
+  /// A Peek alone on top with Keep Peek open on (`AppState.peekLetsSidebarThrough`): a click on a way to another page in
+  /// the sidebar or the strip goes there (`PeekSwitch`), and the switch parks the Peek; the wheel scrolls the sidebar
+  /// anywhere over it. Every other click beside the Peek still closes it.
+  private func passesToSidebar(_ point: NSPoint) -> Bool {
+    guard app.peekLetsSidebarThrough, let area = (superview as? RootView)?.peekSwitchArea, area.superview === superview else { return false }
+    if NSApp.currentEvent?.type == .scrollWheel { return !area.isHidden && area.frame.contains(point) }
+    return PeekSwitch.passes(point, through: area)
   }
 
   /// The shell's geometry, on the shell's motion: under an open Peek its blur and card move with the page cards (the
@@ -426,8 +436,10 @@ final class PeekBlur: NSView {
   private var moveMask: CALayer?
   private var moveGeneration = 0
 
-  init(cornerRadius: CGFloat) {
+  /// `atOnce`: a brought-back Peek's (`PeekParking.blurShowsAtOnce`): in place at once, not shrinking onto the card.
+  init(cornerRadius: CGFloat, atOnce: Bool = PeekParking.blurShowsAtOnce) {
     self.cornerRadius = cornerRadius
+    shrunk = atOnce
     super.init(frame: .zero)
     wantsLayer = true
     blur.material = .fullScreenUI
@@ -552,6 +564,9 @@ final class Peek: NSView {
   private let page = BrowserContainerView()
   private let buttons: PeekButtons
   private var opened = false
+  /// Brought back over its page (`init(restored:)`): its first placing is its end state.
+  private let restored: Bool
+  private var placedOnce = false
   /// ⌘F over the Peek's page: the find bar over its top, inside the card's rounded shape, sliding in and out from the
   /// top on easeInOut 0.2 (`FindBar(peek:find:).transition(.move(edge: .top))`).
   private let findClip = FindClip()
@@ -601,7 +616,10 @@ final class Peek: NSView {
   static let slitWidthShare: CGFloat = 0.94
   static let slitHeight: CGFloat = 2
 
-  init(app: AppState, handle: any BrowserHandle, sourceTabID: UUID, presenter: ModalPresenter) {
+  /// `restored`: a Peek brought back over its page (`PeekParking`): its card shows at once where it is, with no slit
+  /// opening and no buttons sliding in; one opened (or brought back by Undo) opens as before.
+  init(app: AppState, handle: any BrowserHandle, sourceTabID: UUID, presenter: ModalPresenter, restored: Bool = false) {
+    self.restored = restored
     self.app = app
     self.handle = handle
     self.sourceTabID = sourceTabID
@@ -809,18 +827,28 @@ final class Peek: NSView {
     let slit = CGRect(x: card.midX - card.width * Self.slitWidthShare / 2, y: card.midY - Self.slitHeight / 2,
                       width: card.width * Self.slitWidthShare, height: Self.slitHeight)
     let open = AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction))
-    let opening = !opened
+    let opening = !opened && !restored
     if !opened {
       opened = true
-      ground.frame = slit
-      wideGround.frame = slit
       outline.frame = bounds
-      outline.path = Shapes.continuous(slit.insetBy(dx: 0.5, dy: 0.5), radius: min(cornerRadius, 1))
-      if open != nil, card.width > 0, card.height > 0, let layer = page.layer { Self.openLikeAnEye(layer, size: card.size, cornerRadius: cornerRadius) }
-      buttons.slideIn()
+      if restored {
+        // Back as it was left: in place at once.
+        ground.frame = card
+        wideGround.frame = card
+        outline.path = Shapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: cornerRadius - 0.5)
+        buttons.layer?.opacity = 1
+      } else {
+        ground.frame = slit
+        wideGround.frame = slit
+        outline.path = Shapes.continuous(slit.insetBy(dx: 0.5, dy: 0.5), radius: min(cornerRadius, 1))
+        if open != nil, card.width > 0, card.height > 0, let layer = page.layer { Self.openLikeAnEye(layer, size: card.size, cornerRadius: cornerRadius) }
+        buttons.slideIn()
+      }
     }
     // Its opening (from the slit) and a change with no motion keep the Peek's spring; a move with the cards takes theirs.
-    let groundMotion = opening ? open : (move ?? open)
+    // Brought back, its first placing has none.
+    let groundMotion = opening ? open : (move ?? (restored && !placedOnce ? nil : open))
+    placedOnce = true
     LayerMotion.set(ground, frame: card, animation: groundMotion)
     LayerMotion.set(wideGround, frame: card, animation: groundMotion)
     ground.shadowPath = Shapes.continuous(CGRect(origin: .zero, size: card.size), radius: cornerRadius)

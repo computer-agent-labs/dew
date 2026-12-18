@@ -222,6 +222,8 @@ final class WebKitRoutingTests: XCTestCase {
     let peek = try XCTUnwrap(host.shown.last, "a Peek shows")
     XCTAssertTrue(runtime.isPeek(peek))
     XCTAssertEqual(peek.pageEngine, .webkit, "a Peek of a listed site: WebKit")
+    // Closed first: a page has one Peek at a time (`TabRuntime.livePeek`).
+    runtime.closePopup(peek)
     let opened5 = await open("https://example.com/p", .newWindow)
     XCTAssertNil(opened5)
     XCTAssertEqual(host.shown.last?.pageEngine, .chromium, "a Peek of an ordinary site: Chromium")

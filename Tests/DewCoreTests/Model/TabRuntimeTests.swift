@@ -1019,10 +1019,68 @@ final class TabRuntimeTests: XCTestCase {
     await nextTurn()
     XCTAssertEqual(ws.tabs.count, 1, "no page added")
     XCTAssertEqual(host.popups.count, 1)
-    let peek = try XCTUnwrap(runtime.popupHandle(for: source))
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source) as? MockBrowserHandle)
     XCTAssertTrue(runtime.isPeek(peek))
     XCTAssertTrue(host.popups[0].1 === source)
     XCTAssertTrue(ws.primaryTab === source, "the locked page stays")
+    // Its page's row shows the Peek in its icon's corner: its address, then its icon as the engine gives it.
+    XCTAssertEqual(source.liveState.peekFace?.browserID, peek.id)
+    peek.load(URL(string: "https://figma.test/file")!)
+    await nextTurn()
+    XCTAssertEqual(source.liveState.peekFace?.url?.host(), "figma.test")
+    XCTAssertNotNil(source.liveState.peekFace?.image, "the engine's icon")
+    // A link in it to another site: the last site's icon goes with its document, the new one's comes with its load.
+    engine.holdsLoads = true
+    peek.load(URL(string: "https://other.test/")!)
+    XCTAssertEqual(source.liveState.peekFace?.url?.host(), "other.test")
+    XCTAssertNil(source.liveState.peekFace?.image, "a new document drops the last one's icon")
+    engine.holdsLoads = false
+    // Another page's Peek is its own; closed, the row stops showing it.
+    let other = pinnedTab("https://notes.test")
+    XCTAssertNil(other.liveState.peekFace)
+    runtime.closePeek(peek)
+    XCTAssertNil(source.liveState.peekFace, "closed: no longer on its row")
+  }
+
+  /// A page has one Peek at a time (`TabRuntime.livePeek`): another link the page would peek meanwhile (a pinned page's
+  /// script opening one) opens as a page, so the Peek there (and what was typed in it, waiting with its page while the
+  /// window shows another) stays.
+  func testAPagesSecondPeekOpensAsAPageWhileOneIsOpen() async throws {
+    let source = pinnedTab("https://roadmap.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let first = try XCTUnwrap(runtime.livePeek(of: source))
+    mock(source).simulateWindowOpen(url: URL(string: "https://docs.test/spec")!, disposition: .newForegroundTab)
+    await nextTurn()
+    XCTAssertTrue(runtime.livePeek(of: source) === first, "the open Peek stays")
+    XCTAssertTrue(runtime.popupHandle(for: source) === first, "its page still links to it")
+    XCTAssertEqual(ws.tabs.count, 2, "the second link opened as a page")
+    // A site's own pop-up from the page meanwhile is its page's, and leaves the link to the Peek.
+    mock(source).simulateWindowOpen(url: URL(string: "https://accounts.test")!, disposition: .newPopup,
+                                    features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await nextTurn()
+    XCTAssertTrue(runtime.popupHandle(for: source) === first, "a pop-up doesn't take the Peek's place")
+    XCTAssertEqual(source.liveState.peekFace?.browserID, first.id)
+  }
+
+  /// A Peek left waiting with its page doesn't keep the page loaded for good, as a site's own pop-up does: past its wait
+  /// the page is freed like any other, and its Peek is closed with it.
+  func testAPageWithAWaitingPeekIsStillFreedOnceIdle() async throws {
+    let source = pinnedTab("https://roadmap.test")
+    let shown = openTab("https://shown.test/")
+    mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
+    await nextTurn()
+    XCTAssertNotNil(runtime.livePeek(of: source))
+    let popup = openTab("https://mail.test/")
+    mock(popup).simulateWindowOpen(url: URL(string: "https://accounts.test")!, disposition: .newPopup,
+                                   features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await nextTurn()
+    for page in [source, popup] { page.lastAccessed = Date(timeIntervalSince1970: 1) }
+    runtime.setVisibleTabs([shown])
+    runtime.runSuspensionPass()
+    XCTAssertTrue(source.liveState.isDiscarded || runtime.browser(for: source) == nil, "its Peek doesn't keep it")
+    XCTAssertNotNil(runtime.browser(for: popup), "a site's pop-up still keeps its page")
+    XCTAssertFalse(popup.liveState.isDiscarded)
   }
 
   func testAPeeksFullScreenGoesToTheHostAfterTheEnginesReportAndNoOtherPagesDoes() async throws {

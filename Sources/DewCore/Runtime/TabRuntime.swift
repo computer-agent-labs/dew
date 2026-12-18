@@ -96,9 +96,13 @@ public protocol TabRuntimeHost: AnyObject {
   /// Dew is quitting or opening another account's data: a question the engine takes down then (its pages closing) drops
   /// its action rather than running it.
   var isEnding: Bool { get }
+  /// A click into `tab`'s page gave its pane of a split the keyboard (`focusedOn` changed): a Peek waiting with it
+  /// comes back over it.
+  func paneTookKeyboard(_ tab: BrowserTab)
 }
 
 public extension TabRuntimeHost {
+  func paneTookKeyboard(_ tab: BrowserTab) {}
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {}
   func extensionWindowDidOpen() {}
   func peekWentFullScreen(_ popup: any BrowserHandle) {}
@@ -1485,8 +1489,11 @@ public final class TabRuntime {
   /// can (`discard`), else, when `orClose`, by closing its browser (it reopens at its URL only). True when freed.
   @discardableResult
   private func free(_ tab: BrowserTab, orClose: Bool) -> Bool {
-    if discard(tab) { return true }
+    // A Peek left waiting with it (`hasPopup` doesn't count one) closes with it, quietly: nothing would show it again.
+    func closeItsPeek() { if livePeek(of: tab) != nil { actions.fx.closePeekQuietly(of: tab) } }
+    if discard(tab) { closeItsPeek(); return true }
     guard orClose else { return false }
+    closeItsPeek()
     unload(tab)
     comebacks.freed(tab, inPlace: false)
     return true
@@ -1929,11 +1936,19 @@ public final class TabRuntime {
   /// `popup` is a Peek: a link shown over its page (a popup that closes with Undo and can be kept as a page).
   public func isPeek(_ popup: any BrowserHandle) -> Bool { peeks.contains(registeredID(of: popup)) }
 
+  /// The Peek open over `source`, drawn or waiting with it (`PeekParking`): a page has one at a time. Another link it
+  /// would show in Peek meanwhile opens as a page, as with Peek off, and an Undo of an earlier one does nothing: the
+  /// Peek there, and what was typed in it, stays.
+  public func livePeek(of source: BrowserTab) -> (any BrowserHandle)? {
+    peeks.first { popups[$0] == source.id }.flatMap { popupHandles[$0] }
+  }
+
   /// The Peek's visible state (nil once it isn't a Peek).
   public func peekFind(for popup: any BrowserHandle) -> PeekFindState? { peekFinds[registeredID(of: popup)] }
 
   /// `id` is no longer a Peek: its find ends (a kept or sent-on page starts without the bar or its highlights).
   private func forgetPeek(_ id: BrowserID, browser: any BrowserHandle) {
+    forgetPeekFace(id)
     guard peeks.remove(id) != nil else { return }
     if peekFinds.removeValue(forKey: id)?.isFinding == true { browser.stopFinding(clearSelection: true) }
     peekWent(id)
@@ -1971,7 +1986,7 @@ public final class TabRuntime {
   /// purpose. Not from a popup. A mini-window's page Peeks too, in its mini-window; its other new
   /// pages ask "Open subpage?" there.
   private func opensInPeek(_ disposition: OpenDisposition, from browser: any BrowserHandle, source: BrowserTab) -> Bool {
-    guard tab(for: browser) === source, !source.liveState.pendingDeletion else { return false }
+    guard tab(for: browser) === source, !source.liveState.pendingDeletion, livePeek(of: source) == nil else { return false }
     // Pointer action: link-peek
     let modifiers = linkClickModifiers().intersection([.command, .option, .shift, .control])
     switch disposition {
@@ -1992,7 +2007,7 @@ public final class TabRuntime {
   /// `/url?q=…`, `out.reddit.com`) peeks when the redirect leaves the site: the page hasn't left yet, so it's compared
   /// with the page as shown.
   private func peeksLinkClick(_ request: NavigationRequest, in browser: any BrowserHandle, source: BrowserTab) -> Bool {
-    guard request.userGesture, request.transition == "link", !source.liveState.pendingDeletion,
+    guard request.userGesture, request.transition == "link", !source.liveState.pendingDeletion, livePeek(of: source) == nil,
           source.isFavorite ? preferences.peekFavoriteLinks : source.pinned && preferences.peekPinnedPageLinks,
           // Pointer action: link-peek
           linkClickModifiers().intersection([.command, .option, .shift, .control]).isEmpty,
@@ -2016,8 +2031,29 @@ public final class TabRuntime {
     child.delegate = delegateProxy
     child.setAutomaticPageWidthFit(preferences.automaticPageWidthFit)
     source.liveState.popupBrowserID = child.id
+    source.liveState.peekFace = PeekFace(browserID: child.id, url: child.state.url, faviconURL: child.state.faviconURL, image: nil)
     if source.workspace?.isPrivate != true { Analytics.capture(.peekOpened) }
     host?.presentPopup(child, for: source)
+  }
+
+  /// The Peek `browser`'s page as its page's row shows it (`TabLiveState.peekFace`): its address and icon now. `image`:
+  /// the icon the engine just gave (`faviconChanged`); a new document drops the last one (`newDocument`) until its own comes.
+  fileprivate func updatePeekFace(_ browser: any BrowserHandle, image: NSImage?? = nil, newDocument: Bool = false) {
+    let id = registeredID(of: browser)
+    guard peeks.contains(id), let source = popups[id].flatMap(findTab), let face = source.liveState.peekFace, face.browserID == id else { return }
+    var next = face
+    next.url = browser.state.url
+    next.faviconURL = browser.state.faviconURL
+    if newDocument { next.image = nil }
+    if let image { next.image = image }
+    if next != face { source.liveState.peekFace = next }
+  }
+
+  /// `id` is no longer a Peek: its page's row stops showing it, unless another one is shown there by now.
+  private func forgetPeekFace(_ id: BrowserID) {
+    for tab in [popups[id].flatMap(findTab)].compactMap({ $0 }) where tab.liveState.peekFace?.browserID == id {
+      tab.liveState.peekFace = nil
+    }
   }
 
   /// Closes the Peek `popup` (✓, D / ⌘W, Esc, a click beside it; the host dismisses its card). Undo shows its page in
@@ -2040,12 +2076,14 @@ public final class TabRuntime {
     // Peek again over its page (nothing if that page went).
     actions.fx.registerUndo(title: BrowserActions.peekClosedTitle, menuName: "Close Peek", stack: false, scope: .pages([source]),
                             undo: { [weak self, weak source] in
-      guard let self, let source, !source.liveState.pendingDeletion, source.workspace != nil || source.isFavorite else { return }
+      // A Peek open over it since (`livePeek`): it stays; this one isn't brought back over it.
+      guard let self, let source, !source.liveState.pendingDeletion, source.workspace != nil || source.isFavorite,
+            self.livePeek(of: source) == nil else { return }
       // In a mini-window it never moved on (nothing switches under it): reopened there, as a Peek closed in place.
       guard movedOn, source.liveState.miniWindowID == nil else { return self.showInPeek(url, over: source, signIn: signIn) }
       self.actions.goToTab(source, userInitiated: false)
       self.host?.reopenPeek(over: source) { [weak self, weak source] in
-        guard let self, let source else { return }
+        guard let self, let source, self.livePeek(of: source) == nil else { return }
         self.showInPeek(url, over: source, signIn: signIn)
       }
     }, cleanup: nil)
@@ -2238,7 +2276,8 @@ public final class TabRuntime {
                                isCapturingMedia: tab.liveState.sharedBy != nil
                                  || (browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false),
                                notificationsAlwaysAllowed: library.pagePreference(for: tab.url, isPrivate: isPrivate(tab))?.notifications == .always,
-                               hasPopup: tab.liveState.popupBrowserID != nil,
+                               // A Peek left waiting with it (`PeekParking`) doesn't keep it: it closes when the page is freed (`free`).
+                               hasPopup: tab.liveState.popupBrowserID.map { !peeks.contains($0) } ?? false,
                                hasHistory: tab.liveState.canGoBack || tab.liveState.canGoForward,
                                keepsHistoryWhenFreed: keepsHistoryWhenFreeing,
                                isInPictureInPicture: tab.liveState.isInPictureInPicture,
@@ -3983,6 +4022,7 @@ public final class TabRuntime {
   // MARK: Delegate handling
 
   fileprivate func stateChanged(_ browser: any BrowserHandle, _ changed: BrowserState.Fields) {
+    if changed.contains(.url) || changed.contains(.favicon) { updatePeekFace(browser) }
     if let spare = spareBrowser, spare.handle === browser {
       let state = browser.state
       if state.lastError != nil || state.isCrashed {
@@ -4084,6 +4124,8 @@ public final class TabRuntime {
   }
 
   fileprivate func faviconChanged(_ browser: any BrowserHandle, _ image: NSImage?) {
+    // A Peek's: its page's row shows it in its corner.
+    updatePeekFace(browser, image: .some(image))
     guard let tab = tab(for: browser) else { return }
     if tab.liveState.faviconImage !== image { tab.liveState.faviconImage = image }
     faviconAccentImageID[tab.id] = nil
@@ -4217,7 +4259,9 @@ public final class TabRuntime {
       if let peek = peek(openedFrom: browser) {
         peekPopups[child.id] = (peek, nextPeekPopupOrder)
         nextPeekPopupOrder += 1
-      } else {
+      } else if livePeek(of: source) == nil {
+        // A page with a Peek keeps its link to it (its row brings it back, its close closes it); this pop-up is its
+        // page's own card (`PageCards`).
         source.liveState.popupBrowserID = child.id
       }
       followSignIn(child, openedBy: source, isPopup: true)
@@ -4309,7 +4353,8 @@ public final class TabRuntime {
 
   /// `openLinkInNewPage`'s page, opened.
   private func openLink(_ url: URL, disposition: OpenDisposition, from source: BrowserTab, peek: Bool, clicked: Bool) {
-    if peek {
+    // Asked a turn ago: a Peek that opened over the page meanwhile stays, and this link opens as a page.
+    if peek, livePeek(of: source) == nil {
       showInPeek(url, over: source, pageEngine: webKitRouting.engine(forPageOpening: url, from: source))
       if clicked, disposition == .newWindow || disposition == .newBackgroundTab { actions.hints.signal(.peekOpened) }
       return
@@ -4946,6 +4991,9 @@ public final class TabRuntime {
   /// or a pop-up the Peek's page opened.
   public func isOverPeek(_ popup: any BrowserHandle) -> Bool { peekUnder(popup) != nil }
 
+  /// The Peek `popup` shows over (`isOverPeek`), while it's still one: it goes where that Peek goes (parked with it).
+  public func peek(under popup: any BrowserHandle) -> (any BrowserHandle)? { peekUnder(popup).flatMap { popupHandles[$0] } }
+
   /// `popup` is a popup window an extension opened (`chrome.windows.create({type: 'popup'})`), shown as a card: not a
   /// sign-in pop-up the engine made for a page.
   public func isExtensionWindow(_ popup: any BrowserHandle) -> Bool {
@@ -4997,13 +5045,18 @@ public final class TabRuntime {
     guard focused, let tab = tab(for: browser) else { return }
     if tab === library.activeFavorite {
       // The open favorite is the main pane's page.
-      library.currentWorkspace?.liveState.focusedOn = .primary
+      guard let ws = library.currentWorkspace, ws.liveState.focusedOn != .primary else { return }
+      ws.liveState.focusedOn = .primary
+      host?.paneTookKeyboard(tab)
       return
     }
     // A page in a mini-window is in neither of the main window's panes: its focus (a click into it, a pop-up popped out
     // there taking the keyboard in its own mini-window) leaves the pane the main window's keyboard goes to.
     guard let ws = tab.workspace, tab.liveState.miniWindowID == nil else { return }
-    ws.liveState.focusedOn = tab.displayInSideView ? .secondary : .primary
+    let pane: FocusedPane = tab.displayInSideView ? .secondary : .primary
+    guard ws.liveState.focusedOn != pane else { return }
+    ws.liveState.focusedOn = pane
+    host?.paneTookKeyboard(tab)
   }
 
   // MARK: Pages Chrome opens by itself, held
@@ -5499,6 +5552,8 @@ public final class TabRuntime {
     }
     func browserDidStartMainDocument(_ browser: any BrowserHandle) {
       runtime?.errorCardMainDocumentStarted(browser)
+      // A Peek's new document: the last one's icon goes from its page's row until this one's comes.
+      runtime?.updatePeekFace(browser, newDocument: true)
       let id = runtime?.registeredID(of: browser) ?? browser.id
       runtime?.launcherPages.remove(id)
       runtime?.leavingPages.remove(id)
@@ -5741,6 +5796,7 @@ extension TabLiveState {
   /// the page's sign-in popup isn't the page's own).
   func forgetPopup(_ id: BrowserID) {
     if popupBrowserID == id { popupBrowserID = nil }
+    if peekFace?.browserID == id { peekFace = nil }
     popupContentSizes[id] = nil
     popupRequestedWidths[id] = nil
   }

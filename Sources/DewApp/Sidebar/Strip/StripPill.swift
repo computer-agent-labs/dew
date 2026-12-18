@@ -141,6 +141,8 @@ final class StripPill: NSView, NSTextFieldDelegate {
     favicon = Favicon(app: app)
     sideFavicon = Favicon(app: app)
     super.init(frame: .zero)
+    favicon.showsPeekBadge = true
+    sideFavicon.showsPeekBadge = true
     wantsLayer = true
     fill.cornerRadius = Metrics.tabRowCornerRadius
     fill.cornerCurve = .continuous
@@ -621,6 +623,8 @@ final class StripPill: NSView, NSTextFieldDelegate {
       trailing = rect.minX - 4
     }
     pin.isHidden = !(l.pinnedPage || l.pinnedIcon && iconOnly)
+    // Its pin takes the top-right corner: a Peek's badge goes on the icon's bottom right.
+    favicon.peekBadgeAtBottom = !pin.isHidden && iconOnly
     if !pin.isHidden, iconOnly {
       // The pinned icon pill's mark: a 7 pt pin tucked into its top-right corner, clear of the 15 pt favicon's middle.
       Self.showSymbol("dew.pin.fill", size: 7, weight: .semibold, color: .secondaryLabelColor,
@@ -831,4 +835,10 @@ enum StripPillSymbols {
     layer.frame = CGRect(origin: rendered.origin(centeredIn: box, scale: scale), size: rendered.size)
     rendered.apply(to: layer)
   }
+}
+
+/// Under a Peek alone on top, a pill opens its page through it, but its close button stays a click beside the Peek (it
+/// closes the Peek, never the page).
+extension StripPill: PeekSwitchTarget {
+  func switchesPage(at point: NSPoint) -> Bool { closeButton.isHidden || !closeButton.frame.contains(point) }
 }

@@ -128,6 +128,7 @@ extension UIAnchors {
     "preview-links": SettingPlace("Show a link's address on hover", .pagesAndLinks),
     "peek-favorite-links": SettingPlace("Peek links from favorites", .pagesAndLinks),
     "peek-pinned-page-links": SettingPlace("Peek links from pinned pages", .pagesAndLinks),
+    "keep-peek-open": SettingPlace("Keep Peek open when switching pages", .pagesAndLinks),
     "local-projects": SettingPlace("Show the project behind local pages", .pagesAndLinks),
     "local-projects-keep-servers": SettingPlace("Keep dev servers running when Dew quits", .pagesAndLinks),
     "pinned-pages-first": SettingPlace("Keep pinned pages on top", .advanced, shownWhen: "with \(Preferences.classicSidebarTitle()) on"),
