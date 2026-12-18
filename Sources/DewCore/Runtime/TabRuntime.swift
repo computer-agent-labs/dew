@@ -682,6 +682,19 @@ public final class TabRuntime {
     return (error.code, shown?.host == error.failedURL?.host() ? shown?.chain ?? [] : [])
   }
 
+  /// A security warning's way past (`proceed`: Send anyway, Continue to site) or a lookalike's Open <site>, the
+  /// engine's own (`LoadError.securityWarning`). Only for the warning the page shows at `url`.
+  public func answerSecurityWarning(_ browser: any BrowserHandle, url: URL?, proceed: Bool) {
+    guard let error = browser.state.lastError, let warning = error.securityWarning, let failed = error.failedURL,
+          url.map({ $0 == failed }) ?? true, proceed || warning.suggestedURL != nil else { return }
+    browser.answerSecurityWarning(failed, proceed: proceed)
+  }
+
+  public func answerSecurityWarning(_ tab: BrowserTab, url: URL?, proceed: Bool) {
+    guard let browser = browsers[tab.id] else { return }
+    answerSecurityWarning(browser, url: url, proceed: proceed)
+  }
+
   /// `browser`'s certificate warning for `url` has no way past (its host only allows secure connections).
   public func certificateErrorHasNoWayPast(_ browser: any BrowserHandle, url: URL?) -> Bool {
     guard let host = url?.host() else { return false }

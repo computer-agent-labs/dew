@@ -1576,6 +1576,15 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   /// error comes; and whether the error now shown is that one (`failedHttpsFirst`).
   NSURL* _httpsFirstBlockedURL;
   BOOL _failedHttpsFirst;
+  /// The address a security warning just turned away (Chromium patch 0104's hook, before its load error), with the
+  /// warning, until that error comes; then the warning now shown (`failedSecurityWarning`) and what it names.
+  NSURL* _securityWarningPendingURL;
+  DewSecurityWarning _securityWarningPending;
+  NSURL* _securityWarningPendingWarnedURL;
+  NSURL* _securityWarningPendingSuggestedURL;
+  DewSecurityWarning _failedSecurityWarning;
+  NSURL* _securityWarningWarnedURL;
+  NSURL* _securityWarningSuggestedURL;
   /// The main frame's document of the moment for the main-content signal: bumped at every main-frame commit, failure
   /// and renderer exit, so a renderer's reply about an earlier document (DEW_MSG_CONTENT) is dropped.
   NSUInteger _contentGeneration;
@@ -5819,8 +5828,10 @@ static NSString* DewOriginStringForFrame(CefRefPtr<CefFrame> frame) {
   // A certificate warning stays through its reload (Dew's warning, at its address), until a document commits or the next
   // failure replaces it, as `retryFailedLoad` keeps an error card: cleared, Chromium's error page would show meanwhile
   // with the old page's address. An insecure site's warning (`failedHttpsFirst`) stays the same way: the reload tries
-  // the site's secure address again.
-  if (!(_errorCode <= -200 && _errorCode >= -299) && !_failedHttpsFirst) {
+  // the site's secure address again; and a security warning's (`failedSecurityWarning`): Chromium turns the reload into
+  // its address again, and warns again.
+  if (!(_errorCode <= -200 && _errorCode >= -299) && !_failedHttpsFirst &&
+      _failedSecurityWarning == DewSecurityWarningNone) {
     [self clearError];
   }
   [self endDiscard];
@@ -6109,6 +6120,9 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
     _errorCode = 0;
     _failedLoadWasPost = NO;
     _failedHttpsFirst = NO;
+    _failedSecurityWarning = DewSecurityWarningNone;
+    _securityWarningWarnedURL = nil;
+    _securityWarningSuggestedURL = nil;
     _errorDescription = nil;
     _failedURL = nil;
     [self notify:DewStateFieldLoading];
@@ -6728,6 +6742,16 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   // HTTPS-First's block says so first (patch 0103); its load error is ERR_BLOCKED_BY_CLIENT at the same address.
   _failedHttpsFirst = code == -20 && _httpsFirstBlockedURL && [url isEqual:_httpsFirstBlockedURL];
   _httpsFirstBlockedURL = nil;
+  // A security warning says so first too (patch 0104), with ERR_BLOCKED_BY_CLIENT at the same address.
+  const BOOL warned = code == -20 && _securityWarningPendingURL &&
+                      [url.absoluteString isEqualToString:_securityWarningPendingURL.absoluteString];
+  _failedSecurityWarning = warned ? _securityWarningPending : DewSecurityWarningNone;
+  _securityWarningWarnedURL = warned ? _securityWarningPendingWarnedURL : nil;
+  _securityWarningSuggestedURL = warned ? _securityWarningPendingSuggestedURL : nil;
+  _securityWarningPendingURL = nil;
+  _securityWarningPending = DewSecurityWarningNone;
+  _securityWarningPendingWarnedURL = nil;
+  _securityWarningPendingSuggestedURL = nil;
   ++_loadFailureCount;
   [self notify:DewStateFieldLoading | [self resetMainContent]];
 }
@@ -6740,6 +6764,45 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
 
 - (BOOL)failedHttpsFirst {
   return _errorCode != 0 && _failedHttpsFirst;
+}
+
+- (void)onSecurityWarning:(DewSecurityWarning)warning
+                      url:(NSURL*)url
+                warnedURL:(NSURL*)warnedURL
+             suggestedURL:(NSURL*)suggestedURL {
+  Log("browser %ld: Chromium's security warning %ld turned %s away", (long)_handleIdentifier, (long)warning,
+      LogAddress(IsOffTheRecord(self, _cefBrowser), ToStd(url.absoluteString)).c_str());
+  _securityWarningPendingURL = url;
+  _securityWarningPending = warning;
+  _securityWarningPendingWarnedURL = warnedURL ?: url;
+  _securityWarningPendingSuggestedURL = suggestedURL;
+}
+
+- (DewSecurityWarning)failedSecurityWarning {
+  return _errorCode != 0 ? _failedSecurityWarning : DewSecurityWarningNone;
+}
+
+- (NSURL*)securityWarningWarnedURL {
+  return self.failedSecurityWarning != DewSecurityWarningNone ? _securityWarningWarnedURL : nil;
+}
+
+- (NSURL*)securityWarningSuggestedURL {
+  return self.failedSecurityWarning != DewSecurityWarningNone ? _securityWarningSuggestedURL : nil;
+}
+
+- (void)answerSecurityWarning:(NSURL*)url proceed:(BOOL)proceed {
+  static const auto command =
+      reinterpret_cast<bool (*)(int, const char*, int)>(EngineExport("security_warning_command_v1"));
+  if (!command || !_cefBrowser || self.failedSecurityWarning == DewSecurityWarningNone ||
+      url.absoluteString.length == 0) {
+    return;
+  }
+  Log("browser %ld: security warning %ld answered %s", (long)_handleIdentifier, (long)_failedSecurityWarning,
+      proceed ? "proceed" : "open the suggested site");
+  // Chromium's SecurityInterstitialCommand: CMD_PROCEED 1, CMD_DONT_PROCEED 0.
+  if (!command(_cefBrowser->GetIdentifier(), url.absoluteString.UTF8String, proceed ? 1 : 0)) {
+    Log("browser %ld: the engine didn't answer the warning (the page moved on)", (long)_handleIdentifier);
+  }
 }
 
 - (void)continueToInsecureSite:(NSURL*)url {

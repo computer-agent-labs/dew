@@ -304,6 +304,9 @@ NS_SWIFT_UI_ACTOR
 /// The engine has Chromium patch 0103: HTTPS-First asks Dew instead of showing Chrome's dialog, and a page's
 /// warning for an insecure site is Dew's (`DewBrowser.failedHttpsFirst`).
 + (BOOL)httpsFirstAsksEmbedderSupported;
+/// The engine has Chromium patch 0104: an insecure form's and a lookalike site's warnings are Dew's
+/// (`DewBrowser.failedSecurityWarning`), and Chrome shows no safety tip bubble.
++ (BOOL)securityWarningsAskEmbedderSupported;
 /// Chromium patch 0103: whether `host`'s http is let through in the profile (a page's Continue to site, Chrome's list):
 /// 1 yes, 0 no, -1 when the engine can't say (a private profile, one not loaded, an engine without 0103).
 - (NSInteger)httpAllowedForHost:(NSString*)host profile:(DewProfileKind)kind profileID:(nullable NSString*)profileID;

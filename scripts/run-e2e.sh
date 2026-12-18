@@ -166,6 +166,10 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
     sidebar-stuck-relaunch)
       PHASES=("sidebar-stuck-relaunch-seed:1" "sidebar-stuck-relaunch-1:0" "sidebar-stuck-relaunch-2:0" "sidebar-stuck-relaunch-3:0") ;;
     webkit-store-relaunch) PHASES=("webkit-store-write:1" "webkit-store-delete:0") ;;   # WebKitStoreRelaunchE2ESuites
+    security-warnings-lookalike)   # SecurityWarningE2ESuites: the lookalike names to the fixture server (Chromium skips
+      # the rules list's first and last items, which carry the quotes that keep its spaces in one argument)
+      PHASES=("security-warning-lookalike-seed:1" "security-warning-lookalike-check:0")
+      PHASE_EXTRA=(security-warning-lookalike-check "--host-resolver-rules='x,MAP google.com 127.0.0.1,MAP google.com.dew-warm-up.net 127.0.0.1,MAP google.com.dew-lookalike.net 127.0.0.1,MAP xn--ggle-0nda.com 127.0.0.1,MAP xn--dwtest-3of.com 127.0.0.1,y'") ;;
     app-icon-relaunch) PHASES=("app-icon-pick:1" "app-icon-kept:0") ;;   # AppIconE2ESuites
     app-icon-relaunch-accounts)   # the same with account data, as for its users
       PHASES=("app-icon-pick:1" "app-icon-kept:0")

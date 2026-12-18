@@ -30,7 +30,11 @@ extension DewCommands {
     }
     var seen = Set<UUID>()
     return tabs.filter { seen.insert($0.id).inserted }.flatMap { tab in
-      var found = app.runtime.popupCertificateWarnings(over: tab).map { CertificateWarning(tab: tab, popup: $0.popup, error: $0.error) }
+      // A Peek's or pop-up's certificate warning, as the page's below: its insecure-site or other security warning
+      // (`httpsFirst`, `securityWarning`) shows over it the same way, but its way past is the person's (`dew back`).
+      var found = app.runtime.popupCertificateWarnings(over: tab)
+        .filter { ErrorPageContent.NetError.certErrors.contains($0.error.code) }
+        .map { CertificateWarning(tab: tab, popup: $0.popup, error: $0.error) }
       if let error = tab.liveState.loadState.error, ErrorPageContent.NetError.certErrors.contains(error.code) {
         found.append(CertificateWarning(tab: tab, popup: nil, error: error))
       }

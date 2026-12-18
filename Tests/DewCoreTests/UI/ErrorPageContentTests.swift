@@ -178,6 +178,57 @@ final class ErrorPageContentTests: XCTestCase {
       XCTAssertEqual(read.waysOut.last?.button, "Continue to site")
       XCTAssertTrue(warning.refusal.contains("dew back"), warning.refusal)
     }
+    // The engine's security warnings (its -20 with `securityWarning`): Dew's warning for each, never the -20 card. The way
+    // past is the person's alone; an agent goes back, or opens the site a lookalike looks like.
+    let form = URL(string: "http://insecure.example/submit")!
+    let lookalike = URL(string: "http://google.com.evil.example/")!
+    let rows: [(warning: SecurityWarning, failed: URL, canGoBack: Bool, title: String, text: String, action: ErrorPageContent.Action,
+                actionTitle: String, proceed: ErrorPageContent.Action, agent: [String?])] = [
+      (SecurityWarning(kind: .insecureForm, warnedURL: form), form, true, "This form isn't secure",
+       "This form sends what you enter to insecure.example without a secure connection, so others on your network could see it.",
+       .backToSafety, "Go back", .sendAnyway, ["dew back", nil]),
+      (SecurityWarning(kind: .insecureForm, warnedURL: form), form, false, "This form isn't secure",
+       "This form sends what you enter to insecure.example without a secure connection, so others on your network could see it.",
+       .editURL, "Edit Link", .sendAnyway, ["dew navigate <url>", nil]),
+      (SecurityWarning(kind: .lookalike, warnedURL: lookalike, suggestedURL: URL(string: "https://www.google.com/")!), lookalike, true,
+       "This isn't google.com", "google.com.evil.example only looks like google.com. Sites like this are often made to trick people.",
+       .openSuggestedSite, "Open google.com", .continueToSite, ["dew navigate https://www.google.com/", nil]),
+      // A redirect: the warning names the lookalike it started at, not where the load failed.
+      (SecurityWarning(kind: .lookalike, warnedURL: lookalike, suggestedURL: URL(string: "https://google.com/")!),
+       URL(string: "https://landing.example/")!, true,
+       "This isn't google.com", "google.com.evil.example only looks like google.com. Sites like this are often made to trick people.",
+       .openSuggestedSite, "Open google.com", .continueToSite, ["dew navigate https://google.com/", nil]),
+      (SecurityWarning(kind: .lookalike, warnedURL: URL(string: "http://xn--ggle-0nda.com/")!), URL(string: "http://xn--ggle-0nda.com/")!,
+       false, "This site may be fake",
+       "xn--ggle-0nda.com uses letters that look like others, so it could be pretending to be a site you know.",
+       .editURL, "Edit Link", .continueToSite, ["dew navigate <url>", nil]),
+    ]
+    for row in rows {
+      let label = "\(row.warning.kind) \(row.failed) back \(row.canGoBack)"
+      let card = try XCTUnwrap(ErrorPageContent.make(code: -20, url: row.failed, canGoBack: row.canGoBack, seed: 1,
+                                                     securityWarning: row.warning), label)
+      XCTAssertEqual(card.icon, "✋", label)
+      XCTAssertEqual(card.title, row.title, label)
+      XCTAssertEqual(card.text, row.text, label)
+      XCTAssertEqual(card.action, row.action, label)
+      XCTAssertEqual(card.actionTitle, row.actionTitle, label)
+      XCTAssertEqual(card.proceed, row.proceed, label)
+      let agent = AgentErrorCard(error: LoadError(code: -20, description: "ERR_BLOCKED_BY_CLIENT", failedURL: row.failed,
+                                                  securityWarning: row.warning))
+      let read = agent.readout(canGoBack: row.canGoBack, noWayPast: false)
+      XCTAssertEqual(read.title, row.title, label)
+      XCTAssertEqual(read.waysOut.map(\.command), row.agent, label)
+      XCTAssertEqual(read.waysOut.map(\.button), [row.actionTitle, row.proceed.rawValue], label)
+      let loading = AgentErrorCard(error: agent.error, loading: true)
+      let wait = try XCTUnwrap(loading.readout(canGoBack: row.canGoBack, noWayPast: false).waysOut.first, label)
+      XCTAssertEqual(wait.command, "dew wait", "\(label): loading again is waited for, not given again")
+      if row.action == .openSuggestedSite {
+        // Open google.com loads google.com, not the lookalike again.
+        let both = "Continue to site or a reload is loading \(row.failed.host() ?? "") again, or Open google.com is loading google.com"
+        XCTAssertEqual(wait.note, both, label)
+        XCTAssertTrue(loading.refusal.contains(both), "\(label): \(loading.refusal)")
+      }
+    }
     XCTAssertEqual(try XCTUnwrap(page(-20)).title, "Something is going on…", "any other block keeps the usual card")
     let other = try XCTUnwrap(ErrorPageContent.make(code: -107, url: nil, canGoBack: false, seed: 1, noWayPast: true))
     XCTAssertEqual(other.action, .reload, "only a certificate error's card changes")

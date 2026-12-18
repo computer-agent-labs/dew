@@ -325,6 +325,13 @@ bool FedCmEnabled();
 bool HttpsFirstAsksEmbedderSupported();
 // Registers the hook (no-op without the patch). After CefInitialize, on the UI thread.
 void InstallHttpsFirstHook();
+// Chromium patch 0104 (docs/engine-cef-patches/pending/0104-security-warnings-ask-embedder.patch): a form on a secure
+// page sent to an insecure address, and a lookalike site, tell Dew before their load error, and Chrome shows neither
+// its own warning page nor its safety tip bubble while Dew has its hook; Dew shows its warning, whose buttons are
+// Chrome's own. Without the patch, they stay Dew's usual error card.
+bool SecurityWarningsAskEmbedderSupported();
+// Registers the hook (no-op without the patch). After CefInitialize, on the UI thread.
+void InstallSecurityWarningHook();
 bool FedCmPopupOpening();
 // Chromium patch 0059 (docs/engine-cef-patches/0059-fedcm-bubble-in-narrow-pages.patch, after 0055): FedCM's
 // bubble shows whole in a page narrower than it instead of hiding.
@@ -870,6 +877,12 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onLoadError:(int)code text:(NSString*)text url:(NSURL* _Nullable)url;
 /// Chromium patch 0103: HTTPS-First is turning `url` (http) away; its load error comes next.
 - (void)onHttpsFirstBlocked:(NSURL*)url reason:(int)reason;
+/// Chromium patch 0104: Chrome is turning `url` away with a security warning (`DewSecurityWarning`) about `warnedURL`,
+/// suggesting `suggestedURL` instead (nil when none); its load error comes next.
+- (void)onSecurityWarning:(DewSecurityWarning)warning
+                      url:(NSURL*)url
+                warnedURL:(NSURL* _Nullable)warnedURL
+             suggestedURL:(NSURL* _Nullable)suggestedURL;
 - (void)onMainFrameNavigationAborted:(NSURL* _Nullable)url;
 - (void)onMainFrameNavigationCancelled;
 - (void)onRenderProcessTerminated:(int)status;

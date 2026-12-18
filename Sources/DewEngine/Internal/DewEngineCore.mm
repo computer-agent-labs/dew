@@ -1375,6 +1375,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
     Log("OnContextInitialized");
     context_initialized_ = true;
     dew::InstallHttpsFirstHook();
+    dew::InstallSecurityWarningHook();
     [[DewEngineCore current] globalContextDidInitialize];
     if (settings_.browserPipe) {
       BrowserPipe::Get()->Start();

@@ -17,9 +17,16 @@ public struct ErrorPageContent: Equatable, Sendable {
     /// A certificate warning's Back (Chrome's "Back to safety"): the page the person was on.
     case backToSafety = "Go back"
     /// The warning for a site with no secure connection: its http address loads, and the engine lets the host's http
-    /// through from then on (`TabRuntime.continueToInsecureSite`, Chrome's Continue to site).
-    // Design exception W5: three words, the warning's button as approved (2026-12-17), naming where it goes.
+    /// through from then on (`TabRuntime.continueToInsecureSite`, Chrome's Continue to site). A lookalike site's warning
+    /// too: the site loads, let through until Dew quits (`TabRuntime.answerSecurityWarning`, Chrome's proceed).
+    // Design exception W5: three words, the warnings' button as approved (2026-12-17, the lookalike's 2026-12-18), naming
+    // where it goes.
     case continueToSite = "Continue to site"
+    /// An insecure form's warning: the form is sent, this once (`TabRuntime.answerSecurityWarning`, Chrome's proceed).
+    case sendAnyway = "Send anyway"
+    /// A lookalike site's warning: the site it looks like opens in its place (Chrome's own). Its title names the site
+    /// (`ErrorPageContent.actionTitle`).
+    case openSuggestedSite = "Open"
   }
 
   /// Emoji shown above the title.
@@ -27,14 +34,18 @@ public struct ErrorPageContent: Equatable, Sendable {
   public var title: String
   public var text: String
   public var action: Action
+  /// The button's title: the action's, but for Open, which names its site ("Open google.com").
+  public var actionTitle: String
   /// A quieter second button under it: a certificate warning's Continue anyway, an insecure site's Continue to site.
   public var proceed: Action?
 
-  public init(icon: String, title: String, text: String, action: Action, proceed: Action? = nil) {
+  public init(icon: String, title: String, text: String, action: Action, actionTitle: String? = nil,
+              proceed: Action? = nil) {
     self.icon = icon
     self.title = title
     self.text = text
     self.action = action
+    self.actionTitle = actionTitle ?? action.rawValue
     self.proceed = proceed
   }
 
@@ -92,9 +103,14 @@ public struct ErrorPageContent: Equatable, Sendable {
   /// game in Try Again's place (`RaccoonGame.replacesTryAgain`): its text says the page comes back by itself.
   /// `httpsFirst` (`LoadError.httpsFirst`): the site has no secure connection, and the engine turned its http address
   /// away: the warning for it, with Go back (Edit Link with nowhere to go) and Continue to site, whatever the code.
+  /// `securityWarning` (`LoadError.securityWarning`): the engine turned the address away with one of its security
+  /// warnings: Dew's warning for it, whatever the code (`securityWarning(_:url:canGoBack:)`).
   public static func make(code: Int, url: URL?, canGoBack: Bool, seed: UInt64, noWayPast: Bool = false,
                           clock: ServerClock.Skew? = nil, reloadsByItself: Bool = false,
-                          httpsFirst: Bool = false) -> ErrorPageContent? {
+                          httpsFirst: Bool = false, securityWarning: SecurityWarning? = nil) -> ErrorPageContent? {
+    if let securityWarning {
+      return Self.securityWarning(securityWarning, url: url, canGoBack: canGoBack)
+    }
     if httpsFirst {
       return .init(icon: "✋", title: "This site isn't secure", text: insecureSiteDescription(host: url?.host()),
                    action: canGoBack ? .backToSafety : .editURL, proceed: .continueToSite)
@@ -162,6 +178,39 @@ public struct ErrorPageContent: Equatable, Sendable {
       return .init(icon: confused, title: "Something is going on…",
                    text: "If it means anything to you, the error code is \(code).", action: .reload)
     }
+  }
+
+  /// The warning for one of the engine's security warnings, at the failed address `url`:
+  /// - an insecure form (sent from a secure page to an http address): Go back (Edit Link with nowhere to go) and Send
+  ///   anyway;
+  /// - a lookalike site with a site it looks like: Open that site, and Continue to site;
+  /// - a lookalike site with none (its letters look like others'): Go back (Edit Link) and Continue to site.
+  public static func securityWarning(_ warning: SecurityWarning, url: URL?, canGoBack: Bool) -> ErrorPageContent {
+    let back: Action = canGoBack ? .backToSafety : .editURL
+    switch warning.kind {
+    case .insecureForm:
+      let host = (warning.warnedURL ?? url)?.host().flatMap { $0.isEmpty ? nil : $0 } ?? "a site"
+      return .init(icon: "✋", title: "This form isn't secure",
+                   text: "This form sends what you enter to \(host) without a secure connection, so others on your "
+                     + "network could see it.",
+                   action: back, proceed: .sendAnyway)
+    case .lookalike:
+      let host = (warning.warnedURL ?? url)?.host().flatMap { $0.isEmpty ? nil : $0 } ?? "This site"
+      if let site = suggestedSiteName(warning.suggestedURL) {
+        return .init(icon: "✋", title: "This isn't \(site)",
+                     text: "\(host) only looks like \(site). Sites like this are often made to trick people.",
+                     action: .openSuggestedSite, actionTitle: "Open \(site)", proceed: .continueToSite)
+      }
+      return .init(icon: "✋", title: "This site may be fake",
+                   text: "\(host) uses letters that look like others, so it could be pretending to be a site you know.",
+                   action: back, proceed: .continueToSite)
+    }
+  }
+
+  /// The site a lookalike's warning names: its suggested address's host, without `www.`; nil without one.
+  static func suggestedSiteName(_ url: URL?) -> String? {
+    guard let host = url?.host(), !host.isEmpty else { return nil }
+    return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
   }
 
   /// The warning's text for a site with no secure connection (`httpsFirst`).

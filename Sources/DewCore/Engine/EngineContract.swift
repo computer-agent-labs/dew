@@ -111,9 +111,34 @@ public struct LoadError: Hashable, Sendable {
   /// its https address failed). Shown as Dew's warning for it, whose Continue to site lets http through for the host
   /// (`TabRuntime.continueToInsecureSite`). `failedURL` is the http address.
   public var httpsFirst: Bool
-  public init(code: Int, description: String, failedURL: URL?, isPost: Bool = false, httpsFirst: Bool = false) {
+  /// The engine turned the address away with one of its security warnings (an insecure form, a lookalike site). Shown
+  /// as Dew's warning for it, whose buttons are the engine's own (`TabRuntime.answerSecurityWarning`).
+  public var securityWarning: SecurityWarning?
+  public init(code: Int, description: String, failedURL: URL?, isPost: Bool = false, httpsFirst: Bool = false,
+              securityWarning: SecurityWarning? = nil) {
     self.code = code; self.description = description; self.failedURL = failedURL; self.isPost = isPost
-    self.httpsFirst = httpsFirst
+    self.httpsFirst = httpsFirst; self.securityWarning = securityWarning
+  }
+}
+
+/// One of the engine's security warnings a load failed on (`LoadError.securityWarning`).
+public struct SecurityWarning: Hashable, Sendable {
+  public enum Kind: Int, Hashable, Sendable {
+    /// A form on a secure page sent to an insecure (http) address: the failed address is where it was going. Its way
+    /// past sends it, once: the next one asks again.
+    case insecureForm = 1
+    /// A site whose address looks like another's. Its way past lets the site through until Dew quits (private pages:
+    /// until they close).
+    case lookalike = 2
+  }
+  public var kind: Kind
+  /// The address the warning is about (a lookalike's can be an earlier one in the load's redirects than the failed
+  /// address).
+  public var warnedURL: URL?
+  /// The site the engine suggests instead (a lookalike's), nil when none.
+  public var suggestedURL: URL?
+  public init(kind: Kind, warnedURL: URL?, suggestedURL: URL? = nil) {
+    self.kind = kind; self.warnedURL = warnedURL; self.suggestedURL = suggestedURL
   }
 }
 
@@ -908,6 +933,10 @@ public struct PageCapabilities: Sendable, Equatable {
   /// host in the page's profile (Chrome's list: 15 days; a private page's until private pages close), and `url` loads
   /// over http. Nothing when the page no longer shows that warning.
   func continueToInsecureSite(_ url: URL)
+  /// A security warning's buttons (`LoadError.securityWarning`), the engine's own, for the warning shown at `url` (the
+  /// failed address): `proceed` sends the form, or lets the lookalike site through and loads it; otherwise the
+  /// lookalike's suggested site opens in its place. Nothing when the page no longer shows that warning.
+  func answerSecurityWarning(_ url: URL, proceed: Bool)
   func stopLoading()
 
   /// Visible pages render at full rate; hidden ones report `document.hidden` and are throttled.

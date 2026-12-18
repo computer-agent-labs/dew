@@ -10,6 +10,16 @@ NS_ASSUME_NONNULL_BEGIN
 /// Limit total clipping between Chromium's viewport and the visible card during a divider drag.
 static const CGFloat DewDividerMaxOverhang = 10;
 
+/// A security warning Chromium turned a page's address away with (patch 0104), shown as Dew's warning for it. The values
+/// are the patch's.
+typedef NS_ENUM(NSInteger, DewSecurityWarning) {
+  DewSecurityWarningNone = 0,
+  /// A form on a secure page sent to an insecure (http) address.
+  DewSecurityWarningInsecureForm = 1,
+  /// A site whose address looks like another's (`suggestedURL`'s, when Chromium has one).
+  DewSecurityWarningLookalike = 2,
+};
+
 typedef NS_ENUM(NSInteger, DewPageWidthFitReading) {
   DewPageWidthFitReadingUnavailable,
   DewPageWidthFitReadingLocked,
@@ -214,6 +224,12 @@ NS_SWIFT_UI_ACTOR
 /// The error is HTTPS-First's: the site has no secure connection and Chromium turned its http address away (Chromium
 /// patch 0103 says so before the error). Shown as Dew's warning for it.
 @property(nonatomic, readonly) BOOL failedHttpsFirst;
+/// The error is one of Chromium's security warnings (patch 0104 says so before the error), None when it isn't. Shown as
+/// Dew's warning for it, about `securityWarningWarnedURL` (the address the warning names, which a redirect can make
+/// other than `failedURL`), with the site Chromium suggests instead (`securityWarningSuggestedURL`, a lookalike's).
+@property(nonatomic, readonly) DewSecurityWarning failedSecurityWarning;
+@property(nonatomic, readonly, copy, nullable) NSURL* securityWarningWarnedURL;
+@property(nonatomic, readonly, copy, nullable) NSURL* securityWarningSuggestedURL;
 /// Main-frame load failures so far (`onLoadError`, never ERR_ABORTED).
 @property(nonatomic, readonly) NSInteger loadFailureCount;
 /// When the main frame's current document reached DOMContentLoaded (its HTML is parsed: the main content is in), at the
@@ -306,6 +322,10 @@ NS_SWIFT_UI_ACTOR
 /// The insecure-site warning's Continue to site (`failedHttpsFirst`): Chromium's own (patch 0103) lets http through for
 /// `url`'s host in the page's profile and loads it again. Nothing when the page no longer shows that warning.
 - (void)continueToInsecureSite:(NSURL*)url NS_SWIFT_NAME(continueToInsecureSite(_:));
+/// A security warning's (`failedSecurityWarning`) buttons, Chromium's own (patch 0104) for the warning shown at `url`
+/// (the failed address): `proceed` sends the form, or lets the lookalike site through until the profile goes and loads
+/// it; otherwise the lookalike's suggested site opens in its place. Nothing when the page no longer shows that warning.
+- (void)answerSecurityWarning:(NSURL*)url proceed:(BOOL)proceed NS_SWIFT_NAME(answerSecurityWarning(_:proceed:));
 - (void)stopLoading;
 
 /// While `window`'s shell slides (sidebar, focus mode, split screen, side panel), its pages' hidden ghost windows keep

@@ -30,7 +30,10 @@ import DewCore
 ///
 /// A site with no secure connection, whose http address the engine turned away (`LoadError.httpsFirst`), is the
 /// warning for it in the same form: Go back (Edit Link with nowhere to go) and, quieter, Continue to site
-/// (`TabRuntime.continueToInsecureSite`), never Chromium's own dialog or page.
+/// (`TabRuntime.continueToInsecureSite`), never Chromium's own dialog or page. So are the engine's other security
+/// warnings (`LoadError.securityWarning`, `ErrorPageContent.securityWarning`): a form sent from a secure page to an
+/// insecure address (Go back, and Send anyway) and a lookalike site (Open the site it looks like, or Go back without one,
+/// and Continue to site), whose buttons are Chromium's own (`TabRuntime.answerSecurityWarning`).
 ///
 /// Over a Peek's or pop-up's page (`popup`) it acts on that page: Go back goes back in it or, with nowhere to go,
 /// closes it (`TabRuntime.leaveCertificateWarning`), so it always says Go back; the card offers neither the game nor
@@ -114,7 +117,7 @@ final class ErrorPage: NSView {
     // The project's folder in the person's terminal (with its command to paste there), in place of the card's action.
     let terminal = local?.folder == nil ? nil
       : ProjectApps.preferred(ProjectApps.terminals, key: ProjectApps.terminalKey, defaults: app.services.machineDefaults)?.name ?? "Terminal"
-    button = ContentNavigationButton(app: app, title: terminal.map { "Open in \($0)" } ?? content?.action.rawValue ?? "",
+    button = ContentNavigationButton(app: app, title: terminal.map { "Open in \($0)" } ?? content?.actionTitle ?? "",
                                          style: Self.mainStyle(tab: tab, popup: popup))
     background = app.palette.background
     super.init(frame: .zero)
@@ -241,13 +244,14 @@ final class ErrorPage: NSView {
     if let popup {
       return ErrorPageContent.make(code: error.code, url: error.failedURL, canGoBack: true, seed: seed,
                                    noWayPast: app.runtime.certificateErrorHasNoWayPast(popup, url: error.failedURL),
-                                   clock: ServerClock.shared.skew(), httpsFirst: error.httpsFirst)
+                                   clock: ServerClock.shared.skew(), httpsFirst: error.httpsFirst,
+                                   securityWarning: error.securityWarning)
     }
     let url = error.failedURL ?? tab.url
     return ErrorPageContent.make(code: error.code, url: url, canGoBack: app.runtime.canGoBack(tab), seed: seed,
                                  noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: url),
                                  clock: ServerClock.shared.skew(), reloadsByItself: RaccoonGame.replacesTryAgain(error),
-                                 httpsFirst: error.httpsFirst)
+                                 httpsFirst: error.httpsFirst, securityWarning: error.securityWarning)
   }
 
   /// A refused local page's card: the project it names.
@@ -264,11 +268,11 @@ final class ErrorPage: NSView {
   private func contentChanged() {
     let next = local.map { Self.content($0) } ?? Self.content(app: app, tab: tab, error: error, popup: popup, seed: seed)
     guard next != content else { return }
-    let mainChanged = next?.action != content?.action
+    let mainChanged = next?.action != content?.action || next?.actionTitle != content?.actionTitle
     content = next
     if mainChanged {
       button.removeFromSuperview()
-      button = ContentNavigationButton(app: app, title: content?.action.rawValue ?? "", style: Self.mainStyle(tab: tab, popup: popup))
+      button = ContentNavigationButton(app: app, title: content?.actionTitle ?? "", style: Self.mainStyle(tab: tab, popup: popup))
       column.addSubview(button)
       wireButton()
     }
@@ -461,6 +465,9 @@ final class ErrorPage: NSView {
       // A Peek's or pop-up's warning: on that page.
       switch action {
       case .continueAnyway: app.runtime.continuePastCertificate(popup, url: error.failedURL)
+      case .continueToSite where error.securityWarning != nil, .sendAnyway:
+        app.runtime.answerSecurityWarning(popup, url: error.failedURL, proceed: true)
+      case .openSuggestedSite: app.runtime.answerSecurityWarning(popup, url: error.failedURL, proceed: false)
       case .continueToSite: app.runtime.continueToInsecureSite(popup, url: error.failedURL)
       default: app.runtime.leaveCertificateWarning(popup)
       }
@@ -470,6 +477,9 @@ final class ErrorPage: NSView {
     // Try Again loads the address that failed, not the page left under the card.
     case .reload: app.runtime.tryAgain(tab)
     case .continueAnyway: app.runtime.continuePastCertificate(tab, url: error.failedURL ?? tab.url)
+    case .continueToSite where error.securityWarning != nil, .sendAnyway:
+      app.runtime.answerSecurityWarning(tab, url: error.failedURL, proceed: true)
+    case .openSuggestedSite: app.runtime.answerSecurityWarning(tab, url: error.failedURL, proceed: false)
     case .continueToSite: app.runtime.continueToInsecureSite(tab, url: error.failedURL ?? tab.url)
     case .editURL: app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
     case .goBack, .backToSafety: app.runtime.goBack(tab)

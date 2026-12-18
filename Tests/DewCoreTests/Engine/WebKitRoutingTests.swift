@@ -344,6 +344,25 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(runtime.popupCertificateWarnings(over: tab).count, 1, "over its page (an agent's click there asks for the site)")
     XCTAssertEqual(ask(site).answers, [true], "the page's pass wasn't used up by the pop-up")
     XCTAssertNil(runtime.popupCertificateWarning(for: p), "a page has no pop-up warning: its error card is the warning")
+
+    // An engine security warning's buttons are the engine's, for the warning the page shows only.
+    let form = URL(string: "http://insecure.example/submit")!
+    p.simulateLoadError(code: -20, url: form, securityWarning: SecurityWarning(kind: .insecureForm, warnedURL: form))
+    runtime.answerSecurityWarning(tab, url: URL(string: "http://other.example/")!, proceed: true)
+    runtime.answerSecurityWarning(tab, url: form, proceed: false)
+    runtime.answerSecurityWarning(tab, url: form, proceed: true)
+    XCTAssertEqual(p.securityWarningAnswers, ["proceed \(form)"], "another address: nothing; no suggested site: no Open")
+    let lookalike = URL(string: "http://google.com.evil.example/")!
+    p.simulateLoadError(code: -20, url: lookalike, securityWarning: SecurityWarning(
+      kind: .lookalike, warnedURL: lookalike, suggestedURL: URL(string: "https://google.com/")!))
+    runtime.answerSecurityWarning(tab, url: lookalike, proceed: false)
+    XCTAssertEqual(p.securityWarningAnswers.last, "open suggested \(lookalike)")
+    p.simulateLoadError(code: -20, url: lookalike)
+    runtime.answerSecurityWarning(tab, url: lookalike, proceed: true)
+    XCTAssertEqual(p.securityWarningAnswers.count, 2, "a -20 that isn't a security warning: nothing")
+    popup.simulateLoadError(code: -20, url: form, securityWarning: SecurityWarning(kind: .insecureForm, warnedURL: form))
+    XCTAssertEqual(runtime.popupCertificateWarning(for: popup)?.error?.securityWarning?.kind, .insecureForm,
+                   "a pop-up's security warning shows over its card")
   }
 
   /// What agents meet on a page, Peek or pop-up with Dew's error card or a certificate warning (`errorCard(shownBy:)`):

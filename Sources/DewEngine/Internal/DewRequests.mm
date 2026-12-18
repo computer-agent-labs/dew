@@ -325,6 +325,45 @@ void InstallHttpsFirstHook() {
   set(&HttpsFirstBlocked);
 }
 
+// Chromium patch 0104 (security warnings ask the embedder): both its exports.
+bool SecurityWarningsAskEmbedderSupported() {
+  static const bool supported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dew::EngineExport(handle, "set_security_warning_hook_v1") &&
+           dew::EngineExport(handle, "security_warning_command_v1");
+  }();
+  return supported;
+}
+
+namespace {
+// Chrome is turning `url` away in the page `browserID` with a security warning (1 an insecure form, 2 a lookalike
+// site), before its load error: the page notes it, so that error is Dew's warning (`DewBrowser.failedSecurityWarning`).
+void SecurityWarningShown(int browserID, int warning, const char* url, const char* warnedURL,
+                          const char* suggestedURL) {
+  DewBrowser* browser = [[DewEngineCore current] browserForCefIdentifier:browserID];
+  NSURL* address = url ? [NSURL URLWithString:@(url)] : nil;
+  if (!browser || !address || (warning != DewSecurityWarningInsecureForm && warning != DewSecurityWarningLookalike)) {
+    return;
+  }
+  NSURL* warned = warnedURL && *warnedURL ? [NSURL URLWithString:@(warnedURL)] : nil;
+  NSURL* suggested = suggestedURL && *suggestedURL ? [NSURL URLWithString:@(suggestedURL)] : nil;
+  [browser onSecurityWarning:(DewSecurityWarning)warning url:address warnedURL:warned suggestedURL:suggested];
+}
+}  // namespace
+
+void InstallSecurityWarningHook() {
+  void* handle = FrameworkHandle();
+  auto set = handle ? (void (*)(void (*)(int, int, const char*, const char*, const char*)))dew::EngineExport(
+                          handle, "set_security_warning_hook_v1")
+                    : nullptr;
+  if (!set || !SecurityWarningsAskEmbedderSupported()) {
+    dew::Log("engine: no security warning hook (no patch 0104): an insecure form's or a lookalike site's warning is "
+             "Dew's error card");
+    return;
+  }
+  set(&SecurityWarningShown);
+}
+
 // Patch 0055: whether FedCM is opening its IdP pop-up right now (inside FedCmModalDialogView::ShowPopupWindow's
 // OpenURLFromTab, which calls CefRequestHandler::OnOpenURLFromTab on the UI thread). False without the patch.
 bool FedCmPopupOpening() {

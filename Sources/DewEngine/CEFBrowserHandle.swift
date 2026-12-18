@@ -115,7 +115,8 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.isDiscarded = core.isDiscarded
     if core.errorCode != 0 {
       s.lastError = LoadError(code: core.errorCode, description: core.errorDescription ?? "", failedURL: core.failedURL,
-                              isPost: core.failedLoadWasPost, httpsFirst: core.failedHttpsFirst)
+                              isPost: core.failedLoadWasPost, httpsFirst: core.failedHttpsFirst,
+                              securityWarning: Self.securityWarning(core))
       // A certificate warning is at the address wanted, as Chrome commits its interstitial there: CEF reports no address
       // for an error page, so the old page's would stay in the bar. An insecure site's warning too.
       if showsCertificateWarning, let failed = core.failedURL {
@@ -235,6 +236,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func watchAsLoginPopup(openedFrom openerURL: URL) { core.watchAsLoginPopup(openedFrom: openerURL) }
   func retryFailedLoad() { core.retryFailedLoad() }
   func continueToInsecureSite(_ url: URL) { core.continueToInsecureSite(url) }
+  func answerSecurityWarning(_ url: URL, proceed: Bool) { core.answerSecurityWarning(url, proceed: proceed) }
   func stopLoading() { core.stopLoading() }
 
   // MARK: Visibility / focus
@@ -664,10 +666,23 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
                           certificates: c.certificates)
   }
 
-  /// The page shows a certificate warning (its load failed on the server's certificate), or an insecure site's
-  /// (`failedHttpsFirst`): both at the failed address.
+  /// The page shows a certificate warning (its load failed on the server's certificate), an insecure site's
+  /// (`failedHttpsFirst`) or another security warning (`failedSecurityWarning`): all at the failed address.
   private var showsCertificateWarning: Bool {
     ErrorPageContent.NetError.certErrors.contains(core.errorCode) || core.failedHttpsFirst
+      || core.failedSecurityWarning != .none
+  }
+
+  /// The security warning the page's load failed on (Chromium patch 0104), nil for any other error.
+  private static func securityWarning(_ core: DewBrowser) -> SecurityWarning? {
+    let kind: SecurityWarning.Kind
+    switch core.failedSecurityWarning {
+    case .insecureForm: kind = .insecureForm
+    case .lookalike: kind = .lookalike
+    default: return nil
+    }
+    return SecurityWarning(kind: kind, warnedURL: core.securityWarningWarnedURL ?? core.failedURL,
+                           suggestedURL: core.securityWarningSuggestedURL)
   }
   private var seenLoadFailures = 0
 

@@ -9,7 +9,8 @@ import Foundation
 /// (`refusal`), and a page screenshot draws the card. Its buttons are commands: Try Again is `dew reload`, Go Back
 /// `dew back`, Edit Link `dew navigate`; a certificate warning is answered with `dew dialog` (accept: Continue anyway;
 /// dismiss: Go back). An insecure site's warning (`LoadError.httpsFirst`) goes back with `dew back`; its Continue to site
-/// is the person's.
+/// is the person's. So are an insecure form's Send anyway and a lookalike site's Continue to site
+/// (`LoadError.securityWarning`); a lookalike's Open <site> is `dew navigate` to that site.
 public struct AgentErrorCard: Equatable, Sendable {
   public let error: LoadError
   /// A navigation away from the card has started and its page hasn't committed yet. On WebKit the site from before the
@@ -52,6 +53,11 @@ public struct AgentErrorCard: Equatable, Sendable {
         + "dew wait, then try again"
     }
     if loading {
+      if !isCertificate, let opening = opensSuggestedSite(ErrorPageContent.make(
+        code: error.code, url: url, canGoBack: true, seed: Self.seed, securityWarning: error.securityWarning)) {
+        return "the page shows \(name) for \(host) and is loading (Continue to site or a reload is loading \(host) again, "
+          + "or \(opening)), so nothing was done: dew wait, then try again"
+      }
       return "the page shows \(name) for \(host) and is loading it again "
         + "(\(isCertificate ? "Continue anyway or a reload" : "Try Again, a reload or the card's own retry")), so "
         + "nothing was done: dew wait, then try again"
@@ -61,12 +67,14 @@ public struct AgentErrorCard: Equatable, Sendable {
         + "(dismiss is Go back, accept is Continue anyway)"
     }
     let content = ErrorPageContent.make(code: error.code, url: url, canGoBack: true, seed: Self.seed,
-                                        httpsFirst: error.httpsFirst)
+                                        httpsFirst: error.httpsFirst, securityWarning: error.securityWarning)
     let title = content.map { " (\($0.title))" } ?? ""
     let way: String
     switch content?.action {
     case .goBack?, .backToSafety?: way = "dew back goes back (dew navigate <url> with nowhere to go back to)"
     case .editURL?: way = "dew navigate <url> loads another address"
+    case .openSuggestedSite?:
+      way = "dew navigate \(error.securityWarning?.suggestedURL?.absoluteString ?? "<url>") opens the site it looks like"
     default: way = "dew reload tries again"
     }
     return "the page shows Dew's error card for \(host)\(title), so nothing was done: \(way)"
@@ -114,9 +122,10 @@ public struct AgentErrorCard: Equatable, Sendable {
     let offersGame = extras.offersGame && extras.local == nil && RaccoonGame.offered(code: error.code)
     let game = offersGame && RaccoonGame.replacesTryAgain(error)
     let content = ErrorPageContent.make(code: error.code, url: url, canGoBack: canGoBack, seed: Self.seed, noWayPast: noWayPast,
-                                        clock: ServerClock.shared.skew(), reloadsByItself: game, httpsFirst: error.httpsFirst)
+                                        clock: ServerClock.shared.skew(), reloadsByItself: game, httpsFirst: error.httpsFirst,
+                                        securityWarning: error.securityWarning)
     if isCertificate { return certificateReadout(content, noWayPast: noWayPast, personOnly: personOnly) }
-    if error.httpsFirst { return insecureSiteReadout(content, extras: extras) }
+    if error.httpsFirst || error.securityWarning != nil { return insecureSiteReadout(content, extras: extras) }
     let local = extras.local
     let title = local?.title ?? content?.title ?? "Something is going on…"
     let text = local?.text ?? content?.text ?? ""
@@ -161,14 +170,27 @@ public struct AgentErrorCard: Equatable, Sendable {
                    logsReadable: extras.logsReadable && !refusesLogs, raccoon: offersGame)
   }
 
+  /// A lookalike's Open <site> loads the site it looks like, not the lookalike again: what a load under its card may be.
+  private func opensSuggestedSite(_ content: ErrorPageContent?) -> String? {
+    guard let content, content.action == .openSuggestedSite,
+          let site = ErrorPageContent.suggestedSiteName(error.securityWarning?.suggestedURL) else { return nil }
+    return "\(content.actionTitle) is loading \(site)"
+  }
+
   /// An insecure site's warning: Go back (`dew back`) or Edit Link; Continue to site lets the site's http through for
-  /// days, so it's the person's alone.
+  /// days, so it's the person's alone. The engine's other security warnings the same way: an insecure form's Send
+  /// anyway and a lookalike's Continue to site are the person's, and a lookalike's Open <site> is `dew navigate`.
   private func insecureSiteReadout(_ content: ErrorPageContent?, extras: Extras) -> Readout {
     var ways: [Readout.WayOut] = []
+    let proceed = content?.proceed ?? .continueToSite
     if loading {
-      ways.append(.init(button: "Wait", command: "dew wait", note: "Continue to site or a reload is loading \(host) again"))
+      let again = "\(proceed.rawValue) or a reload is loading \(host) again"
+      ways.append(.init(button: "Wait", command: "dew wait", note: opensSuggestedSite(content).map { "\(again), or \($0)" } ?? again))
     }
     switch content?.action {
+    case .openSuggestedSite?:
+      ways.append(.init(button: content?.actionTitle ?? ErrorPageContent.Action.openSuggestedSite.rawValue,
+                        command: "dew navigate \(error.securityWarning?.suggestedURL?.absoluteString ?? "<url>")", note: nil))
     case .editURL?:
       ways.append(.init(button: ErrorPageContent.Action.editURL.rawValue, command: "dew navigate <url>",
                         note: "there's no page to go back to"))
@@ -176,7 +198,7 @@ public struct AgentErrorCard: Equatable, Sendable {
       ways.append(.init(button: ErrorPageContent.Action.backToSafety.rawValue, command: "dew back", note: nil))
     }
     if !loading {
-      ways.append(.init(button: ErrorPageContent.Action.continueToSite.rawValue, command: nil, note: "only the person can, in Dew"))
+      ways.append(.init(button: proceed.rawValue, command: nil, note: "only the person can, in Dew"))
     }
     return Readout(kind: .page, icon: content?.icon ?? "✋", title: content?.title ?? "This site isn't secure",
                    text: content?.text ?? ErrorPageContent.insecureSiteDescription(host: url?.host()), host: host, url: url,

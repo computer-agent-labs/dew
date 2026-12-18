@@ -494,6 +494,11 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     reloadCount += 1
     if let url = history[safe: index]?.url { startLoad(url) }
   }
+  /// `answerSecurityWarning` calls: the failed address and the answer, as the engine got them.
+  public private(set) var securityWarningAnswers: [String] = []
+  public func answerSecurityWarning(_ url: URL, proceed: Bool) {
+    securityWarningAnswers.append("\(proceed ? "proceed" : "open suggested") \(url.absoluteString)")
+  }
   /// `retryFailedLoad` calls (`ErrorAutoRetry`).
   public private(set) var retryCount = 0
   public func retryFailedLoad() {
@@ -833,8 +838,11 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   /// The main-frame load of `url` failed with `code` (a certificate warning's deny, `ERR_CERT_*`).
   /// `stillLoading`: the error comes while the failed load still loads, as Chromium's does (it commits its error page,
   /// then stops loading). `httpsFirst`: the engine turned an http address away (the insecure-site warning).
-  public func simulateLoadError(code: Int, url: URL, stillLoading: Bool = false, httpsFirst: Bool = false) {
-    state.lastError = LoadError(code: code, description: MockPage.errorName(code), failedURL: url, httpsFirst: httpsFirst)
+  /// `securityWarning`: one of the engine's security warnings turned it away.
+  public func simulateLoadError(code: Int, url: URL, stillLoading: Bool = false, httpsFirst: Bool = false,
+                                securityWarning: SecurityWarning? = nil) {
+    state.lastError = LoadError(code: code, description: MockPage.errorName(code), failedURL: url, httpsFirst: httpsFirst,
+                                securityWarning: securityWarning)
     state.loadFailureCount += 1
     state.isLoading = stillLoading
     notify([.loading, .content])
