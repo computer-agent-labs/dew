@@ -674,9 +674,9 @@ public struct SidebarStripRow {
       }
       return .gap(last.0.gapAfter)
     }
+    // Between two pills, however far apart (a label or a cell between them): the nearer pill's side. Inside the row
+    // there's no point of no place, or a slow pass along it went from a place to nothing and back to the same place.
     let nearest = movable.min { distance(x, $0.1) < distance(x, $1.1) }!
-    if let viewport, distance(x, nearest.1) > Self.sideReach,
-       !(nearest.1.contains(viewport.lowerBound) || nearest.1.contains(viewport.upperBound)) { return nil }
     return .gap(x < nearest.1.lowerBound ? nearest.0.gapBefore : nearest.0.gapAfter)
   }
 

@@ -1058,6 +1058,13 @@ final class StripPills: NSView {
       if id == Self.slotID {
         // Main's first place: the Pinned section's end first, so the slot shows on the side of the line it lands on.
         if !shown.slotInPinned, lastPinned { placeLine() }
+        // Side's first place: Side's label first, for the same reason. Before it, the slot stood where Main's end does,
+        // and the two places showed one slot that didn't move.
+        if shown.slotInSide, labelFrame == nil, let start = shown.sideStart, entries.indices.contains(start),
+           shown.slotBefore == entries[start].id {
+          placeMainCell()
+          labelFrame = advanceFlag(sideLabel)
+        }
         slotFrame = CGRect(x: advance(shown.liftedWidth), y: 2, width: shown.liftedWidth, height: 30)
         continue
       }
@@ -1065,7 +1072,7 @@ final class StripPills: NSView {
       let entryInPinned = inPinned(e)
       if !entryInPinned, lastPinned { placeLine() }
       lastPinned = entryInPinned
-      if let start = shown.sideStart, entries.indices.contains(start), entries[start].id == id {
+      if labelFrame == nil, let start = shown.sideStart, entries.indices.contains(start), entries[start].id == id {
         placeMainCell()
         labelFrame = advanceFlag(sideLabel)
       }
