@@ -1113,12 +1113,24 @@ extension UISuites {
       let other = try picture("Workspaces.png", width: 1200, height: 800, hue: 0.08)
       draft.add([.file(blank), .file(other)])
       try await ctx.waitUntil("the two files ready", timeout: 10) { draft.items.count == 2 && draft.preparing == 0 }
-      let pasteboard = NSPasteboard(name: NSPasteboard.Name("dew-e2e-report-media-\(UUID().uuidString.prefix(6))"))
-      ctx.onCleanup { pasteboard.releaseGlobally() }
+      // A picture alone on the clipboard (a screenshot's copy): nothing a plain-text view reads itself.
+      let pasteboard = NSPasteboard.general
       pasteboard.clearContents()
       pasteboard.setData(try Data(contentsOf: try picture("clip.png", width: 640, height: 400, hue: 0.33)), forType: .png)
       ctx.expect(ReportMediaDraft.accepts(pasteboard), "a picture on the clipboard is taken")
-      draft.add(pasteboard)
+      // Pasted into the report's text as ⌘V does: Paste is on for picture data alone (a plain-text view turns it on only
+      // for words, links and file names), and takes it. While a report is on its way its pictures are locked, and Paste
+      // is off.
+      @MainActor func reportText() -> ReportSheet.PictureTakingTextView? {
+        func all(_ view: NSView?) -> [NSView] { guard let view else { return [] }; return [view] + view.subviews.flatMap(all) }
+        func windows(_ window: NSWindow) -> [NSWindow] { [window] + (window.childWindows ?? []).flatMap(windows) }
+        return windows(w).flatMap { all($0.contentView) }.lazy.compactMap { $0 as? ReportSheet.PictureTakingTextView }.first
+      }
+      let text = try ctx.unwrap(reportText(), "the report's text")
+      draft.locked = true
+      ctx.expect(!E2EInput.menuPaste(into: text), "Paste is off while the pictures are locked")
+      draft.locked = false
+      ctx.expect(E2EInput.menuPaste(into: text), "Paste is on for a picture alone")
       try await ctx.waitUntil("three chips", timeout: 10) { draft.items.count == 3 && draft.preparing == 0 }
       ctx.expectEqual(draft.items.map(\.name), ["Sidebar blank.png", "Workspaces.png", "Pasted picture.png"], "names as they go")
       ctx.expect(draft.items.allSatisfy { $0.thumbnail != nil && $0.file.path.hasPrefix(DewReportMediaPrep.root.path) },

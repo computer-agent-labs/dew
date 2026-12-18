@@ -128,6 +128,7 @@ final class ReportSheet: NSView {
       self.media.add(pasteboard)
       return true
     }
+    editor.takesPictures = { [weak self] in self?.media.locked == false }
     for view in [editor, mediaStrip!, sent, tooMuchLabel, errorLabel, signInNote, send!, signIn!, cancel!] as [NSView] { body.addSubview(view) }
     dropOutline = ReportDropOutline(host: self, app: app)
     dropOutline.draft = media
@@ -597,6 +598,10 @@ final class ReportSheet: NSView {
       get { textView.pastePictures }
       set { textView.pastePictures = newValue }
     }
+    var takesPictures: () -> Bool {
+      get { textView.takesPictures }
+      set { textView.takesPictures = newValue }
+    }
     var dropTarget: NSView? {
       get { textView.dropTarget }
       set { textView.dropTarget = newValue }
@@ -684,9 +689,22 @@ final class ReportSheet: NSView {
     weak var dropTarget: NSView?
     private var forwarding = false
 
+    /// Whether the sheet takes pictures and files now: not while they're locked (a report on its way).
+    var takesPictures: () -> Bool = { true }
+
     override func paste(_ sender: Any?) {
       if pastePictures?(.general) == true { return }
       super.paste(sender)
+    }
+
+    /// Paste is on for pictures and files the sheet takes too: a plain-text view turns it on only for what it reads itself
+    /// (words, links, file names), so a screenshot or a copied image alone would leave Paste off and ⌘V would never reach
+    /// `paste`.
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+      if item.action == #selector(paste(_:)), isEditable, pastePictures != nil, takesPictures(), ReportMediaDraft.accepts(.general) {
+        return true
+      }
+      return super.validateUserInterfaceItem(item)
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
