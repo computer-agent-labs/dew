@@ -188,6 +188,10 @@ final class TitlePill: NSView {
   private(set) var laidMins: (left: CGFloat, right: CGFloat)?
   /// The project button's width in that layout (in `laidMins.right`; 0 folded or without one).
   private(set) var laidProjectWidth: CGFloat = 0
+  /// Under E2E, what its last layout showed (design rule M14 folds it away one way): Back, Forward and leading Reload,
+  /// its buttons (not the "…" or a space), each pinned extension inline (by place), the puzzle, the tags, the address
+  /// and Summarize, and the project button (its icon, and its label when whole). A narrower row never shows one more.
+  private(set) var laidShown: Set<String> = []
   /// How the project button shows when the side card's row decides it (`SidebarRowFold`: folded, it's in the row's "…");
   /// nil: whole, or as the main row's pill picks (`TitlePill.project`).
   var projectFold: ProjectFold? {
@@ -1929,6 +1933,19 @@ final class TitlePill: NSView {
                                suppressTrailingReload: suppressTrailingReload, suppressCopyLink: suppressCopyLink)
     laidFold = fold
     laidProject = step.project
+    if UIAnchors.underE2E {
+      var shownNow = Set(buttons.filter { !$0.isSpace && ![.extensions, .overflow, .project].contains($0) }.map { "\($0)" })
+      let named: [(String, Bool)] = [
+        ("back", s.hasBackForward && showBack), ("forward", s.hasBackForward && showForward), ("leading reload", showLeadingReload),
+        ("puzzle", hasExt && !foldsExtensions), ("incognito", s.isPrivate && !hideIdentity),
+        ("profile", s.ownProfile != nil && !hideIdentity), ("address", !hideAddress), ("summary", s.showsSummary && !hideAddress),
+        ("project icon", s.project != nil && step.project != .folded), ("project label", s.project != nil && step.project == .whole),
+      ]
+      for (name, on) in named where on { shownNow.insert(name) }
+      let pins = hostsExtensions && !foldsExtensions && extensionCluster != nil ? maxInlinePins : 0
+      for place in 0..<max(0, pins) { shownNow.insert("pin \(place)") }
+      laidShown = shownNow
+    }
     if !showsOwnButtons {
       overflowList?.extraRows = extraOverflowRows
       overflowList?.items = fold?.folded ?? []

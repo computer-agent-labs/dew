@@ -308,6 +308,143 @@ extension UISuites {
       ctx.expect(seen.first == pins.count && seen.last == 0, "from every pin down to none at the narrowest", "\(seen)")
     }
 
+    // Split screen with five pinned extensions on local pages (each row has a project button): as the divider moves in
+    // 2 pt steps, nothing the narrowing row folded comes back and nothing the widening row shows folds, with either page
+    // focused (design rule M14: nothing unfolds as a row narrows). The side row has the top bar's buttons after it until
+    // they fold into its "…". Then the pages private, down to a row narrow enough to fold Back: nothing comes back there
+    // either.
+    s.test("topbar extensions: in split screen with five pinned, a narrowing row brings nothing back and a widening one folds nothing, either page focused, and on a private page too",
+           timeout: 480, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let model = try ctx.unwrap(app.extensions, "extensions").model
+      let panel = app.rightPanel
+      let savedLayout = app.preferences.buttonLayout
+      let savedFrame = w.frame
+      let savedSideWidth = panel.savedWidth
+      let (sidebarFloating, sidebarShown) = (app.layout.leftPanelFloatingEnabled, app.layout.showLeftPanel)
+      ctx.onCleanup {
+        if panel.isShowingOrOpening {
+          panel.width = savedSideWidth
+          app.toggleSplitScreen()
+        }
+        app.setLeftPanel(showing: sidebarShown, floating: sidebarFloating)
+        app.preferences.buttonLayout = savedLayout
+        w.setFrame(savedFrame, display: true)
+      }
+      app.preferences.buttonLayout = .standard
+      app.setLeftPanel(showing: true, floating: false)
+      let ids = try await ctx.workspace(d, "Split pins", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      _ = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["a"], "the page"))
+      let made = [try await ctx.probeExtension(),
+                  try await Self.madeExtension(ctx, name: "Reading List", symbol: "bookmark.fill", color: .systemOrange),
+                  try await Self.madeExtension(ctx, name: "Password Keeper", symbol: "key.fill", color: .systemBlue),
+                  try await Self.madeExtension(ctx, name: "Night Owl", symbol: "moon.fill", color: .systemPurple),
+                  try await Self.madeExtension(ctx, name: "Clip Notes", symbol: "paperclip", color: .systemGreen)]
+      for info in made {
+        try await ctx.waitUntil("Dew lists \(info.name)", timeout: 10) { model.installed.contains { $0.id == info.id } }
+        model.setPinned(info.id, in: workspace.id, pinned: true)
+      }
+      ctx.onCleanup { for info in made { model.setPinned(info.id, in: workspace.id, pinned: false) } }
+      // The pointer off the rows: Copy link shows on hover.
+      await E2EInput.hover(to: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
+      let screen = w.screen?.visibleFrame ?? savedFrame
+      let wide = min(max(savedFrame.width, 1400), screen.width)
+      w.setFrame(NSRect(x: min(savedFrame.minX, screen.maxX - wide), y: savedFrame.minY, width: wide, height: savedFrame.height), display: true)
+      let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                      displayInSideView: true), "side page")
+      try await ctx.waitUntil("the side page shows", timeout: 10) {
+        panel.showing && d.e2eBrowser(tabID: side.id.uuidString).map { !$0.state.isLoading && $0.state.url != nil } == true
+      }
+      @MainActor func pill(_ id: String) -> TitlePill? {
+        var view = UIAnchors.taggedView(id, in: w)
+        while let v = view, !(v is TitlePill) { view = v.superview }
+        return view as? TitlePill
+      }
+      // What a row shows (`TitlePill.laidShown`), with the top bar's buttons after it until they fold into its "…" (they
+      // fold in one order: by how many are left).
+      @MainActor func shows(_ id: String) -> Set<String>? {
+        pill(id).map { pill in pill.laidShown.union((0..<max(0, 12 - pill.barFolded.count)).map { "the bar's \($0)" }) }
+      }
+      // Each width in turn (`set`), the `narrowing` row ("side" or "main") narrowing and the other widening or kept: nothing
+      // the narrowing one folded comes back, and nothing the other shows folds. A capture at each of `shots`
+      // (`split-<shot>-<width>`).
+      @MainActor func sweep(_ name: String, _ widths: [CGFloat], narrowing: String, set: (CGFloat) -> Void, shot: String? = nil,
+                            at shots: Set<Int> = []) async throws -> (side: [Int], main: [Int]) {
+        var seen: (side: [Int], main: [Int]) = ([], [])
+        var last: (side: Set<String>, main: Set<String>)?
+        for width in widths {
+          set(width)
+          await ctx.sleep(0.15)
+          let now = (side: try ctx.unwrap(shows("topbar.side.titleBar"), "the side row"),
+                     main: try ctx.unwrap(shows("topbar.titleBar"), "the main row"))
+          if let shot, shots.contains(Int(width)) { ctx.capture(w, "split-\(shot)-\(Int(width))") }
+          if seen.side.last != now.side.count { seen.side.append(now.side.count) }
+          if seen.main.last != now.main.count { seen.main.append(now.main.count) }
+          if let last {
+            let (narrower, other) = narrowing == "side" ? (("side", last.side, now.side), ("main", last.main, now.main))
+              : (("main", last.main, now.main), ("side", last.side, now.side))
+            let back = narrower.2.subtracting(narrower.1)
+            ctx.expect(back.isEmpty, "\(name) at \(Int(width)) pt: the narrowing \(narrower.0) row brings nothing back",
+                       "\(back.sorted()) came back")
+            let gone = other.1.subtracting(other.2)
+            ctx.expect(gone.isEmpty, "\(name) at \(Int(width)) pt: the \(other.0) row folds nothing", "\(gone.sorted()) folded")
+          }
+          last = now
+        }
+        ctx.log("\(name): the side row showed \(seen.side), the main row \(seen.main)")
+        return seen
+      }
+      // The divider in 2 pt steps: going down the side row narrows and the main row widens, going up the other way.
+      let (widest, narrowest) = (panel.maxWidth, RightPanelState.minWidth)
+      let down = Array(stride(from: widest, through: narrowest, by: -2))
+      for focus in [FocusedPane.secondary, .primary] {
+        let tag = focus == .secondary ? "the side page focused" : "the main page focused"
+        let shot = focus == .secondary ? "side-focused" : "main-focused"
+        workspace.liveState.focusedOn = focus
+        panel.width = widest
+        await ctx.sleep(0.8)
+        let narrowing = try await sweep("\(tag), the side row narrowing", down, narrowing: "side", set: { panel.width = $0 },
+                                        shot: shot, at: focus == .secondary ? [214, 212] : [])
+        ctx.expect((narrowing.side.first ?? 0) > (narrowing.side.last ?? 0), "\(tag): the side row folds as it narrows", "\(narrowing.side)")
+        _ = try await sweep("\(tag), the side row widening", Array(down.reversed()), narrowing: "main", set: { panel.width = $0 },
+                            shot: shot, at: focus == .secondary ? [600, 602] : [384, 386])
+      }
+      // Private: the side row with the tag down to its narrowest; then, in the narrowest window, the main row (the focused
+      // one, with the pins) narrowing as the sidebar and then the side widen, until Back has folded: it stays in the "…"
+      // with the tag kept.
+      app.actions.editWorkspace(workspace, isPrivate: true, userInitiated: false)
+      ctx.onCleanup { app.actions.editWorkspace(workspace, isPrivate: false, userInitiated: false) }
+      workspace.liveState.focusedOn = .secondary
+      panel.width = widest
+      try await ctx.waitUntil("the side page is private, its row with the Incognito tag", timeout: 10) {
+        app.runtime.isPrivate(side) && shows("topbar.side.titleBar")?.contains("incognito") == true
+      }
+      await ctx.sleep(0.8)
+      _ = try await sweep("a private page, the side row narrowing", down, narrowing: "side", set: { panel.width = $0 })
+      let sidebarLayout = E2ESidebarLayout(app.layout)
+      ctx.onCleanup { sidebarLayout.restore(app.layout) }
+      workspace.liveState.focusedOn = .primary
+      panel.width = narrowest
+      app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
+      w.setFrame(NSRect(x: savedFrame.minX, y: savedFrame.minY, width: Metrics.windowMinSize.width, height: savedFrame.height), display: true)
+      await ctx.sleep(0.8)
+      _ = try await sweep("a private page, the main row narrowing as the sidebar widens",
+                          Array(stride(from: LayoutState.minLeftPanelWidth, through: LayoutState.maxLeftPanelWidth, by: 2)),
+                          narrowing: "main", set: { app.layout.leftPanelWidth = $0 })
+      _ = try await sweep("a private page, the main row narrowing as the side widens",
+                          Array(stride(from: narrowest, through: panel.maxWidth, by: 2)), narrowing: "main", set: { panel.width = $0 })
+      let narrowestMain = try ctx.unwrap(shows("topbar.titleBar"), "the main row")
+      ctx.log("a private main row at its narrowest (window \(Int(w.frame.width)) pt, sidebar \(Int(app.layout.leftPanelWidth)) pt, "
+              + "side \(Int(panel.width)) pt, row \(Int(E2EViewFrames.frame("topbar.titleBar", in: w)?.width ?? -1)) pt): "
+              + "\(narrowestMain.filter { !$0.hasPrefix("the bar's") }.sorted())")
+      ctx.capture(w, "split-private-narrowest")
+      ctx.expect(!narrowestMain.contains("back"), "the narrowest private row folded Back (and, from the sweep, kept it folded)",
+                 "\(narrowestMain.sorted())")
+    }
+
     // A switch between two workspaces that pin the same extensions: the icons, the puzzle and its dropdown are the front
     // workspace's (their popups hang from them, their badges unpin there), never the one switched away from.
     s.test("topbar extensions: two workspaces pinning the same ones; after a switch the icons and the puzzle act on the one in front",
