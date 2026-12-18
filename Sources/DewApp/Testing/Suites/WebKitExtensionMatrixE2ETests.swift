@@ -203,12 +203,40 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
           // Its first rules come with a site pause (uBO Lite sets its dynamic and session rules then).
           let hostname = try ctx.unwrap(front.state.url?.host(), "the page's host")
           let literal = (try? String(data: JSONSerialization.data(withJSONObject: [hostname]), encoding: .utf8)).map { String($0.dropFirst().dropLast()) } ?? "\"\""
+          /// What the page's own request to an ad host meets: "goes" only when it reached the network (as in the held-pause
+          /// test: uBO Lite's stand-in or block both read "blocked").
+          @MainActor func meets(_ page: any BrowserHandle) async -> String {
+            (try? await ctx.js(page, """
+              (async () => { const u = 'https://pagead2.googlesyndication.com/pagead/gen_204?dew=' + Math.random();
+                try { await fetch(u, { mode: 'no-cors', cache: 'no-store' }); } catch (e) { return 'blocked'; }
+                await new Promise((r) => setTimeout(r, 200));
+                return performance.getEntriesByName(u).length ? 'goes' : 'blocked'; })()
+              """))?.string ?? "no answer"
+          }
+          _ = await Self.poll(600) { !host.loadCompiling.contains(id) }
+          let beforePause = await meets(front)
           let started = Date()
           let set = await Self.runInPopup(ctx, system, id, "return JSON.stringify(await chrome.runtime.sendMessage({ what: 'setFilteringMode', hostname: \(literal), level: 0 }));")
+          let pausedAtOnce = await Self.poll(3) { await meets(front) == "goes" }
+          let pausedIn = Date().timeIntervalSince(started)
+          var compileSeconds = 0.0, compileSeen: Date?
           let landed = await WebKitExtensionMatrixE2ESuites.poll(120) {
-            (host.relayAnswerHistory[id] ?? []).dropFirst(answersBefore).contains { ($0["report"] as? [String: Any])?["superseded"] as? Bool != true && $0["applied"] != nil }
+            if host.compiling.contains(id) { compileSeen = compileSeen ?? Date() } else if let seen = compileSeen { compileSeconds += Date().timeIntervalSince(seen); compileSeen = nil }
+            return (host.relayAnswerHistory[id] ?? []).dropFirst(answersBefore).contains { ($0["report"] as? [String: Any])?["superseded"] as? Bool != true && $0["applied"] != nil }
           }
+          if let seen = compileSeen { compileSeconds += Date().timeIntervalSince(seen) }
           let took = Date().timeIntervalSince(started)
+          _ = await Self.poll(60) { !host.compiling.contains(id) }
+          let resumeAnswers = host.relayAnswerHistory[id]?.count ?? 0
+          let resumeStarted = Date()
+          _ = await Self.runInPopup(ctx, system, id, "return JSON.stringify(await chrome.runtime.sendMessage({ what: 'setFilteringMode', hostname: \(literal), level: 2 }));")
+          let resumedAtOnce = await Self.poll(3) { await meets(front) == "blocked" }
+          let resumedIn = Date().timeIntervalSince(resumeStarted)
+          _ = await Self.poll(120) { (host.relayAnswerHistory[id]?.count ?? 0) > resumeAnswers && !host.compiling.contains(id) }
+          ctx.log("UBOL-FIRST-PAGE|\(count) pages|before the pause \(beforePause)|paused: goes \(pausedAtOnce) in \(String(format: "%.2f", pausedIn)) s|resumed: blocked \(resumedAtOnce) in \(String(format: "%.2f", resumedIn)) s")
+          ctx.expectEqual(beforePause, "blocked", "\(count) pages: before the pause, uBO Lite blocks on the page")
+          ctx.expect(pausedAtOnce, "\(count) pages: the pause reaches the open page at once (held, not after its apply's compile)", String(format: "%.2f s", pausedIn))
+          ctx.expect(resumedAtOnce, "\(count) pages: the resume blocks on the open page again at once", String(format: "%.2f s", resumedIn))
           let answer = (host.relayAnswerHistory[id] ?? []).dropFirst(answersBefore).first { ($0["report"] as? [String: Any])?["superseded"] as? Bool != true }
           let report = answer?["report"] as? [String: Any] ?? [:]
           let calls = (report["ruleCalls"] as? NSNumber)?.intValue ?? -1, refusedCalls = (report["refusedCalls"] as? NSNumber)?.intValue ?? -1
@@ -242,10 +270,18 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
           // uBO Lite sets its dynamic and session rules at its install or, when its worker starts later, only with the
           // pause: then the pause's apply is the first with them, and asks (and has the refused calls WebKit's checks
           // don't cover, such as a redirect to a non-HTTP address).
+          // Its session rules (most of its regexes) count: an install's apply with its dynamic rules alone leaves them new
+          // to the pause's.
           let history = host.relayAnswerHistory[id] ?? []
           let rulesBefore = history.count >= answersBefore && history[min(answersAtInstall, answersBefore)..<answersBefore].contains { (a: [String: Any]) -> Bool in
-            (a["report"] as? [String: Any])?["regexAsks"] != nil }
+            guard let r = a["report"] as? [String: Any], r["regexAsks"] != nil else { return false }
+            return number(r, "sessionRules") > 0 }
           ctx.log("UBOL-FIRST-RULES|\(count) pages|rules already in an apply before the pause: \(rulesBefore)")
+          if !rulesBefore {
+            // A late-starting uBO Lite: what its first pause costs, the compile that brings its session rules in.
+            ctx.log("UBOL-LATE-RULES|\(count) pages|the pause's apply first with its session rules: landed after \(String(format: "%.1f", took)) s, "
+                    + "WebKit compiling \(String(format: "%.1f", compileSeconds)) s, rule calls \(calls), refused \(refusedCalls), regex check \(checkMs) ms, asked \(pauseAsks)")
+          }
           if rulesBefore {
             ctx.expectEqual(pauseAsks, 0, "\(count) pages: the pause's apply asked WebKit about no regex (its answers were kept from the install's)")
           }
