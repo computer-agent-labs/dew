@@ -165,6 +165,52 @@ extension StripDrag {
     return (carriedSession ?? externalSession ?? lifted.dragged.session())?.selectedTabs ?? []
   }
 
+  /// Where a release would go, as the strip shows it: the slot's place (an idle slot's room is no place), the page or
+  /// folder held, or the target lit. A new one ticks (`SidebarStrip`), and `track` holds it against a wobble at an edge.
+  struct Place: Equatable {
+    var row: RowKind?
+    var slotBefore: UUID?
+    var slotAfter: UUID?
+    var slotIndented = false
+    var slotDivider: UUID?
+    var slotAfterDivider = false
+    var heldPage: UUID?
+    var pageChoice: StripPageDropChoice?
+    var heldFolder: UUID?
+    var slotFolder: UUID?
+    var pin = false
+    var favorites = false
+    var sideCell = false
+    var mainCell = false
+    var mainCreate = false
+
+    /// Not a held page or folder, nor the Subpage chooser: those keep their own timing and halves.
+    var holdsAtEdges: Bool { heldPage == nil && pageChoice == nil && heldFolder == nil }
+  }
+
+  var place: Place {
+    var at = Place()
+    // An idle slot's room is no place: nothing of where it stood (its depth or divider included) counts.
+    if !slotIdle {
+      at.row = slotRow
+      at.slotBefore = slotBefore
+      at.slotAfter = slotAfter
+      at.slotIndented = slotIndented
+      at.slotDivider = slotDivider
+      at.slotAfterDivider = slotAfterDivider
+    }
+    at.heldPage = pageDropOffer?.pageID ?? heldPage?.id
+    at.pageChoice = pageDropOffer?.selected
+    at.heldFolder = heldFolder?.id
+    at.slotFolder = slotFolder?.id
+    at.pin = overPin
+    at.favorites = overFavorites
+    at.sideCell = overSideCell
+    at.mainCell = overMainCell
+    at.mainCreate = overMainCreate
+    return at
+  }
+
   /// The page whose pill or row is held lit: let go, a folder of the two (the session's `attachTarget`, which the
   /// target names only once the hold has settled).
   var heldPage: BrowserTab? {
