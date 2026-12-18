@@ -88,6 +88,11 @@ final class StripDrawer: NSView {
   private var layoutMotion: Animation?
   /// Called when its height for its rows changes (the strip lays it out again).
   var heightChanged: (() -> Void)?
+  /// The pointer left the drawer's reach (`StripPills.releaseHeldWidthOnceOff`).
+  var pointerLeft: (() -> Void)?
+  /// The pointer is on the panel or in the gap between it and the strip's row (`reachArea`): the pills it hangs from
+  /// keep their width (`StripPills.heldWidth`).
+  private(set) var pointerInReach = false
 
   /// What the list lays out from (read in its observation).
   private struct Shown: Equatable {
@@ -344,6 +349,7 @@ final class StripDrawer: NSView {
     // The pointer's area follows the panel: AppKit can ask for it before this pass gives the panel its new size (rows
     // come or go), and a smaller panel's old area reaches past it (where the pointer would still count as on the drawer).
     if let panelArea, panelArea.rect != panel { updateTrackingAreas() }
+    else if let reachArea, reachArea.rect != reach { updateTrackingAreas() }
     background.frame = clip.bounds
     panelShadow.frame = bounds
     panelShadow.show([CardShadow.Card(rect: panel, cornerRadius: 14, coverRadius: 14)], animation: nil)
@@ -505,10 +511,20 @@ final class StripDrawer: NSView {
   // MARK: The pointer on it (the page under it gets no moves: `AppState.updateMouseShield`)
 
   private var panelArea: NSTrackingArea?
+  /// The panel and its margin (the view's bounds, up into its pill's side), and 40 pt beside the panel: a pointer going
+  /// down from the strip to the panel crosses a few points that are neither (between the strip's edge and the panel's
+  /// top), often aslant, past the panel's side.
+  private var reachArea: NSTrackingArea?
+  private var reach: CGRect { bounds.insetBy(dx: -24, dy: 0) }
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let panelArea { removeTrackingArea(panelArea) }
+    if let reachArea { removeTrackingArea(reachArea) }
+    // Pointer action: none — the pills it hangs from keep their width while the pointer is on its way to it or on it
+    let reachArea = NSTrackingArea(rect: reach, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+    addTrackingArea(reachArea)
+    self.reachArea = reachArea
     // Pointer action: none — the page under the drawer gets no hover while the pointer is on it; the title row's hover
     let area = NSTrackingArea(rect: clip.frame, options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeAlways], owner: self)
     addTrackingArea(area)
@@ -517,6 +533,7 @@ final class StripDrawer: NSView {
 
   // Pointer action: none — the page under the drawer gets no hover while the pointer is on it; the title row's hover
   override func mouseEntered(with event: NSEvent) {
+    if let reachArea, event.trackingArea === reachArea { pointerInReach = true; return }
     pointerOn(true)
     hoverTitle(at: event)
     hover.sync(at: event.locationInWindow)
@@ -533,6 +550,11 @@ final class StripDrawer: NSView {
   }
   // Pointer action: none — the page under the drawer gets no hover while the pointer is on it; the title row's hover
   override func mouseExited(with event: NSEvent) {
+    if let reachArea, event.trackingArea === reachArea {
+      pointerInReach = false
+      pointerLeft?()
+      return
+    }
     pointerOn(false)
     titleHovered = false
     hover.sync(at: event.locationInWindow)
@@ -598,6 +620,8 @@ final class StripDrawer: NSView {
   func forget() {
     edgeScroller.stop()
     pointerOn(false)
+    pointerInReach = false
+    pointerLeft?()
     titleHovered = false
     for row in rows.values { row.gone() }
     drag.drawerFrames = [:]

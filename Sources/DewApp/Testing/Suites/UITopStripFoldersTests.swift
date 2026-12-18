@@ -413,13 +413,36 @@ extension UISuites {
         return drawer.contains(NSPoint(x: p.midX, y: p.midY))
       }
       let cPill = try ctx.unwrap(pill(c.id), "c's pill")
-      await E2EInput.click(at: NSPoint(x: cPill.midX, y: cPill.midY), in: w)
+      let drawerBefore = try ctx.unwrap(E2EViewFrames.frame("strip.drawer", in: w), "the drawer")
+      // Down from where the drop left the pointer onto c's row, as a hand moves (at most 3 pt a step): through the
+      // strip's bottom and the few points between it and the drawer's top, which a jump straight onto the row skips.
+      // Held pills keep their width all the way, so the drawer stays where it hangs.
+      let from = file.position, to = NSPoint(x: cPill.midX, y: cPill.midY)
+      ctx.log("coming down from \(NSStringFromPoint(from)) to \(NSStringFromPoint(to)), the drawer \(E2EViewFrames.frame("strip.drawer", in: w).map(NSStringFromRect) ?? "none")")
+      let steps = max(1, Int((hypot(to.x - from.x, to.y - from.y) / 3).rounded(.up)))
+      for i in 1...steps {
+        let f = CGFloat(i) / CGFloat(steps)
+        await E2EInput.hover(to: NSPoint(x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f), in: w)
+        await ctx.sleep(1.0 / 120)
+      }
+      await ctx.sleep(0.2)
+      ctx.expectEqual(pill(c.id).map(NSStringFromRect), NSStringFromRect(cPill), "c's row stays under the pointer coming down")
+      ctx.expectEqual(E2EViewFrames.frame("strip.drawer", in: w), drawerBefore, "the drawer stays put as the pointer goes into it")
+      await E2EInput.click(at: to, in: w)
       try await ctx.waitUntil("c is shown", timeout: 5) { workspace.primaryTab === c }
       if E2EViewFrames.tagged("strip.drawer", in: w) != nil {
         try await self.taggedAtRest(ctx, "strip.drawer", in: w)
       }
       ctx.expect(app.sidebar.stripDropDown == folder.id && E2EViewFrames.frame("strip.drawer", in: w) != nil,
                  "the drawer is still open after a page picked in it")
+      // Off the drawer onto the page: the held pills take the room d left, and the drawer follows its pill.
+      let heldFolder = try ctx.unwrap(pill(folder.id), "the folder's pill")
+      await E2EInput.move(to: NSPoint(x: drawerBefore.maxX + 80, y: drawerBefore.midY), in: w)
+      try await ctx.waitUntil("off the drawer, the pills take the room", timeout: 3) {
+        guard let f = pill(folder.id), let drawer = E2EViewFrames.frame("strip.drawer", in: w) else { return false }
+        return f.width > heldFolder.width + 4 && abs(drawer.minX - f.minX) <= 1
+      }
+      ctx.capture(w, "drawer-pointer-off")
       let ePill = try ctx.unwrap(pill(e.id), "e's pill")
       await E2EInput.click(at: NSPoint(x: ePill.midX, y: ePill.midY), in: w)
       try await ctx.waitUntil("e is shown", timeout: 5) { workspace.primaryTab === e }

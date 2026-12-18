@@ -72,6 +72,13 @@ final class SidebarStrip: NSView {
     addSubview(drawerClip, positioned: .below, relativeTo: panel)
     drawer.space = row
     drawer.heightChanged = { [weak self] in self?.placeDrawer() }
+    drawer.pointerLeft = { [weak self] in self?.row.pills.releaseHeldWidthOnceOff() }
+    panel.pointerLeft = { [weak self] in self?.row.pills.releaseHeldWidthOnceOff() }
+    // With a drawer open, the pills keep a held width while the pointer is on their stretch of the strip or within the
+    // drawer's reach.
+    row.pills.keepsHeldWidth = { [weak self] in
+      self.map { !$0.drawerClip.isHidden && ($0.drawer.pointerInReach || $0.pointerOnPillsSpan) } ?? false
+    }
     // Under the strip's panel, as a folder's drawer.
     favoritesDrawer.isHidden = true
     addSubview(favoritesDrawer, positioned: .below, relativeTo: panel)
@@ -503,13 +510,44 @@ final class SidebarStrip: NSView {
     drawer.layoutSubtreeIfNeeded()
   }
 
+  /// The pointer is on the strip, above or below the pills or between them (their stretch of it, not the chip or the
+  /// buttons): the way down from a pill to the drawer hanging from it. The strip is the panel: the row's own bounds
+  /// reach past it.
+  private var pointerOnPillsSpan: Bool {
+    guard let window else { return false }
+    let strip = panel.convert(panel.bounds, to: nil)
+    let pills = row.pills.convert(row.pills.bounds, to: nil)
+    return strip.intersection(CGRect(x: pills.minX, y: strip.minY, width: pills.width, height: strip.height))
+      .contains(window.mouseLocationOutsideOfEventStream)
+  }
+
   /// How far past the drawer's own margin its shadow (`CardShadow.floatingSidebar`) reaches.
   private static let drawerShadowRoom: CGFloat = 24
 
   /// The panel: no accessibility elements while it waits above the window (`.accessibilityHidden(!shown)`).
   final class Panel: NSView {
     var shown = false
+    /// The pointer left the strip (`StripPills.releaseHeldWidthOnceOff`).
+    var pointerLeft: (() -> Void)?
+    private var leaveArea: NSTrackingArea?
     override var isFlipped: Bool { true }
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let leaveArea { removeTrackingArea(leaveArea) }
+      // Pointer action: none — pills held after a close take the room once the pointer is off the strip and the drawer
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      leaveArea = area
+    }
+    // Its own area only, and not passed up: the views it's in take an exit as the pointer leaving them.
+    // Pointer action: none — pills held after a close take the room once the pointer is off the strip and the drawer
+    override func mouseExited(with event: NSEvent) {
+      if event.trackingArea === leaveArea { pointerLeft?() } else { super.mouseExited(with: event) }
+    }
+    // Pointer action: none — pills held after a close take the room once the pointer is off the strip and the drawer
+    override func mouseEntered(with event: NSEvent) {
+      if event.trackingArea !== leaveArea { super.mouseEntered(with: event) }
+    }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { SidebarStrip.dropTarget(of: self)?.draggingEntered(sender) ?? [] }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { SidebarStrip.dropTarget(of: self)?.draggingUpdated(sender) ?? [] }
     // Pointer action: sidebar-drop

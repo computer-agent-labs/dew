@@ -123,6 +123,9 @@ final class StripPills: NSView {
   /// (`SidebarStripItems.pillWidths`' `cap`), so the next one's ✕ comes under the pointer; they take the room once it
   /// leaves the row. Nil: no hold.
   private var heldWidth: CGFloat?
+  /// Off the row, the pointer is still on its way to the open drawer or on it: on the strip, or within the drawer's reach
+  /// (the strip sets it). The held width stays.
+  var keepsHeldWidth: (() -> Bool)?
   private var pointerInside = false
   private var hoverArea: NSTrackingArea?
   /// The pills (not pinned) and the others' width, as last laid out.
@@ -912,12 +915,24 @@ final class StripPills: NSView {
     pointerInside = false
     // None stays lit once the pointer is off the row (a pill that moved under it may have missed its own exit).
     resetHover()
+    releaseHeldWidthOnceOff()
+  }
+
+  /// The pointer left the row, the strip or the open drawer's reach (its panel and the margin round it): held pills take
+  /// the room once it's on none of them (`keepsHeldWidth`). The drawer hangs from its pill and its rows are reached
+  /// through the row and the strip's edge, often aslant: let go on the way down, the pills widened and the drawer slid out
+  /// from under the pointer, the row it was going for somewhere else. Read on the next turn, so the row's exit and the
+  /// drawer's enter (whichever came first) are both in.
+  func releaseHeldWidthOnceOff() {
     guard heldWidth != nil else { return }
-    heldWidth = nil
-    layoutMotion = AnimationPolicy.app(.fastSnap)
-    needsLayout = true
-    layoutSubtreeIfNeeded()
-    layoutMotion = nil
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.heldWidth != nil, !self.pointerInside, self.keepsHeldWidth?() != true else { return }
+      self.heldWidth = nil
+      self.layoutMotion = AnimationPolicy.app(.fastSnap)
+      self.needsLayout = true
+      self.layoutSubtreeIfNeeded()
+      self.layoutMotion = nil
+    }
   }
 
   override func layout() {
