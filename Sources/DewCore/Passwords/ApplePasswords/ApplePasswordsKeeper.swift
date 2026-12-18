@@ -5,15 +5,15 @@ import Security
 
 /// Apple Passwords stays connected after Dew quits ("Stay connected", on by default). Apple's helper keeps a pairing only
 /// while it runs, and it runs only as long as something holds its pipes. So once Dew pairs, Dew hands the helper's pipes
-/// and the pairing to a keeper: Dew's own executable started again as `Dew --ap-keeper`, a plain process with no window,
-/// no Dock tile and nothing Launch Services counts as Dew. Dew itself starts the helper and stays its parent, because
-/// macOS names the browser in its code panel after the helper's parent. From then on Dew reaches the helper through the
-/// keeper (`ApplePasswordsKeeperLink`), and a Dew opened later finds the keeper and goes on with the same pairing, with
-/// no code.
+/// and the pairing to a keeper: `Dew Passwords`, a small executable in Dew's bundle (`ApplePasswordsKeeperProcess`), a
+/// plain process with no window and no Dock tile, listed under its own name, so a Dew that quit doesn't look as if it's
+/// still running. Dew itself starts the helper and stays its parent, because macOS names the browser in its code panel
+/// after the helper's parent. From then on Dew reaches the helper through the keeper (`ApplePasswordsKeeperLink`), and a
+/// Dew opened later finds the keeper and goes on with the same pairing, with no code.
 ///
 /// The keeper passes each message to the helper as it came and never reads it: only Dew and the helper have the key. It
-/// takes the pairing only from Dew and answers only Dew: a process signed as the keeper is (`ApplePasswordsKeeperSigning`).
-/// It ends, and the helper with it,
+/// takes the pairing only from the Dew it serves and answers only that Dew (`ApplePasswordsKeeperSigning`). It ends, and
+/// the helper with it,
 /// when the helper stops answering (Dew pairs again, never guesses), when Dew tells it to (another password manager
 /// chosen, Disconnect), when it's told not to stay and Dew quits, when a Dew that speaks another version of this
 /// exchange asks (after an update), when another keeper takes its socket, and at logout or restart.
@@ -255,12 +255,15 @@ public final class ApplePasswordsKeeper: @unchecked Sendable {
   }
 }
 
-/// Who Dew and its keeper take each other for: Dew itself, checked both ways on the socket against the other process as
-/// it runs (its audit token), by macOS's kernel, never by the file on disk, which an update replaces under a running
-/// keeper. The same app from the same team (a new build of it too, after an update), or for a build signed with no team
-/// (ad hoc, as on test machines) the very same code; and where this side has the browser passkey entitlement (release
-/// Dew does), the other has it too. Anything unsigned, another team's or another app's is refused: it gets no pairing
-/// from a keeper, and Dew asks nothing of it (a stand-in on the socket's path learns no site and hands Dew no login).
+/// Who Dew and its keeper take each other for, checked both ways on the socket against the other process as it runs (its
+/// audit token), by macOS's kernel, never by the file on disk, which an update replaces under a running keeper. The
+/// keeper is signed as Dew's identifier and `.passwords` (`com.dewbrowser.macos.passwords`; a test copy's keeper carries
+/// the test copy's), by Dew's team. The keeper takes only its Dew: Dew's identifier and team (a new build of it too, after
+/// an update), with the browser passkey entitlement where the Dew that started it had it; with no team (ad hoc, as on
+/// test machines), only the very code that started it. Dew takes only its keeper: Dew's identifier and `.passwords` by
+/// Dew's team; with no team, the very code of the keeper in Dew's own bundle. Anything unsigned, another team's or
+/// another app's is refused, and so is a Dew calling Dew or a keeper calling a keeper: a caller gets no pairing from a
+/// keeper, and Dew asks nothing of it (a stand-in on the socket's path learns no site and hands Dew no login).
 public struct ApplePasswordsKeeperSigning: Equatable, Sendable {
   /// The entitlement macOS's helper looks for in a browser.
   static let passkeyEntitlement = "com.apple.developer.web-browser.public-key-credential"
@@ -278,6 +281,9 @@ public struct ApplePasswordsKeeperSigning: Equatable, Sendable {
     self.cdhash = cdhash
     self.passkeyBrowser = passkeyBrowser
   }
+
+  /// What a keeper is signed as, after its Dew's identifier.
+  public static let keeperSuffix = ".passwords"
 
   /// Whether `other` is what this describes: the same identifier, and the same team (with no team, the same code); with
   /// the passkey entitlement where this has it. `requirement` asks the same of a running process.
@@ -305,6 +311,21 @@ public struct ApplePasswordsKeeperSigning: Equatable, Sendable {
       SigningIdentifier(identifier)
       CodeDirectoryHash(cdhash)
     }
+  }
+
+  /// The keeper of the Dew signed as this, what Dew takes for it: with no team, only the code `cdhash` (the keeper in
+  /// Dew's bundle). It never has the passkey entitlement, so none is asked of it.
+  public func keeper(cdhash: Data?) -> Self {
+    Self(identifier: identifier.map { $0 + Self.keeperSuffix }, teamID: teamID, cdhash: cdhash, passkeyBrowser: false)
+  }
+
+  /// The Dew that the keeper signed as this serves, what the keeper takes: Dew's identifier and this team; with no team,
+  /// only the code `cdhash` (the Dew that started it), and the passkey entitlement where that Dew had it. nil when this
+  /// isn't signed as a keeper.
+  public func dewServed(cdhash: Data?, passkeyBrowser: Bool) -> Self? {
+    guard let identifier, identifier.hasSuffix(Self.keeperSuffix), identifier.count > Self.keeperSuffix.count else { return nil }
+    return Self(identifier: String(identifier.dropLast(Self.keeperSuffix.count)), teamID: teamID, cdhash: cdhash,
+                passkeyBrowser: passkeyBrowser)
   }
 
   /// This process's own signature; nil when it has none macOS can check. Read from its file, and taken only if this
@@ -336,9 +357,15 @@ public struct ApplePasswordsKeeperSigning: Equatable, Sendable {
     return task.satisfies(expected.requirement) && (hasPasskeyEntitlement(task) || !expected.passkeyBrowser)
   }
 
-  /// Whether the process at the other end of `fd` is Dew, as this process is.
-  public static func isDew(_ fd: Int32) -> Bool {
-    peer(of: fd, isSignedAs: own())
+  /// The code hash of the executable at `url` as signed on disk (the keeper in Dew's own bundle, which an ad hoc Dew
+  /// takes only as that very code); nil when it isn't signed.
+  public static func cdhash(ofCodeAt url: URL) -> Data? {
+    var code: SecStaticCode?
+    guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { return nil }
+    var info: CFDictionary?
+    guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+          let info = info as? [String: Any] else { return nil }
+    return info[kSecCodeInfoUnique as String] as? Data
   }
 
   private static func hasPasskeyEntitlement(_ task: SecTask) -> Bool {
@@ -389,10 +416,9 @@ public final class ApplePasswordsKeeperLink: ApplePasswordsTransport, @unchecked
   }
 
   /// The keeper at `socketPath`, if one is there and answers: its pairing, and whether it should stay after Dew quits.
-  /// nil: none, it isn't Dew, it refused this caller, or it speaks another version (it ends: Dew pairs anew).
-  /// `trusts` checks the keeper before Dew says anything to it.
-  public static func attach(socketPath: String, stay: Bool,
-                            trusts: (Int32) -> Bool = { ApplePasswordsKeeperSigning.isDew($0) }) -> ApplePasswordsKeeperLink? {
+  /// nil: none, it isn't Dew's keeper, it refused this caller, or it speaks another version (it ends: Dew pairs anew).
+  /// `trusts` checks the keeper before Dew says anything to it (`ApplePasswordsKeeperSigning.keeper`).
+  public static func attach(socketPath: String, stay: Bool, trusts: (Int32) -> Bool) -> ApplePasswordsKeeperLink? {
     guard ApplePasswordsKeeperWire.isPrivateFolder(socketPath),
           let fd = ApplePasswordsKeeperWire.connect(socketPath) else { return nil }
     ApplePasswordsKeeperWire.setTimeout(fd, seconds: 5)

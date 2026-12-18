@@ -83,6 +83,16 @@ if [[ -f "$PRODUCTS/dew" ]]; then
   ditto "$PRODUCTS/dew" "$APP/Contents/Helpers/dew"
   codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/Helpers/dew" >/dev/null
 fi
+# Apple Passwords' keeper (`ApplePasswordsKeeperProcess`), in Contents/Helpers under its own name, the one Activity
+# Monitor shows. Signed as the app's identifier and `.passwords`: Dew and its keeper check each other by it
+# (`ApplePasswordsKeeperSigning`), and a test copy's keeper is apart from the person's Dew's.
+if [[ -f "$PRODUCTS/Dew Passwords" ]]; then
+  mkdir -p "$APP/Contents/Helpers"
+  ditto "$PRODUCTS/Dew Passwords" "$APP/Contents/Helpers/Dew Passwords"
+  APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
+  codesign --force --sign "$IDENTITY" --timestamp=none --identifier "$APP_ID.passwords" \
+    "$APP/Contents/Helpers/Dew Passwords" >/dev/null
+fi
 # The SigmaOS passwords helper, in Contents/Library, copied in UNTOUCHED. It is signed by SigmaOS, timestamped, and kept
 # prebuilt in Private/ (docs/public-repo.md), so never re-sign it and never --deep over it (the final app sign below is
 # not --deep, by design). The prebuilt app is checked against its source first, so a stale or tampered helper fails the
