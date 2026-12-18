@@ -132,10 +132,10 @@ enum KeyAskText {
 enum KeyRequestNotification {
   static func identifier(_ id: String) -> String { "dew.key-request.\(id)" }
 
-  /// Requests already notified, and when: once a request, at most 3 an hour (a server making up requests can't fill
-  /// the notification center). Read by E2E.
-  @MainActor private(set) static var posted: [String: Date] = [:]
-  static let anHour = 3
+  /// Requests already notified (`LiveKeyRequests.Notifications`: once a request, at most 3 an hour).
+  @MainActor private static var notifications = LiveKeyRequests.Notifications()
+  /// Read by E2E.
+  @MainActor static func wasPosted(_ approval: LiveKeyRequests.Approval) -> Bool { notifications.wasPosted(approval) }
   /// Whether macOS may be asked to let Dew notify, when it never was, and the Dock icon bounce when it can't: not on dev
   /// and test launches (`BackendWiring`). Asked, as an agent's question asks: the request is the person's own other
   /// device, and with Dew in the background, while they're at that device, this is all that reaches them.
@@ -144,15 +144,10 @@ enum KeyRequestNotification {
   /// ends or is answered first.
   @MainActor private static var bounces: [String: Int] = [:]
 
-  /// `stillOpen`: asked again when macOS answers about notifications (the request may be settled by then).
-  /// In the background means another app in front (`MiniWindowRegistry.inFront`), not `NSApp.isActive`: that reads true
-  /// while a non-activating panel of Dew's (the floating video, ⌥⌘N's bar) has the keyboard over another app.
+  /// Only when its card can't show (`NeedsYou.notifies`: Dew in the background, or in front with no window that can
+  /// show it). `stillOpen`: asked again when macOS answers about notifications (the request may be settled by then).
   @MainActor static func post(_ approval: LiveKeyRequests.Approval, stillOpen: @escaping @MainActor @Sendable () -> Bool) {
-    guard Bundle.main.bundleIdentifier != nil, !MiniWindowRegistry.inFront, approval.answeredOn == nil else { return }
-    let now = Date()
-    posted = posted.filter { now.timeIntervalSince($0.value) < 3600 }
-    guard posted[approval.id] == nil, posted.count < anHour else { return }
-    posted[approval.id] = now
+    guard Bundle.main.bundleIdentifier != nil, approval.answeredOn == nil, notifications.mayPost(approval, now: Date()) else { return }
     let id = identifier(approval.id)
     let title = "\(approval.name) wants to sync your encrypted data"
     let mayAsk = mayAskMacOS

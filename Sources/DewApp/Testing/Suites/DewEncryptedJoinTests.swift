@@ -108,11 +108,16 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
         // 2. A new Mac asks: the card shows the digits it shows.
         let asker = SyncJoin.Asker()
         let answer = try await ask(asker, as: "e2e-new-mac", shot: "encrypted-join-ask")
-        // With Dew in the background (a background run), the request goes to a notification too, from the app's own
-        // watch (`NeedsYou`), not a window's.
-        if !NSApp.isActive {
-          ctx.expect(KeyRequestNotification.posted["e2e-new-mac"] != nil, "the request was put to a notification")
+        // The request goes to a notification exactly when its card can't show (`NeedsYou.notifies`), from the app's own
+        // watch, not a window's. A background run counts as Dew in front with a window for the card, so it isn't
+        // notified there.
+        let shown = try ctx.unwrap(app.keyRequestShown, "the request")
+        let needsYou = app.services.needsYou
+        try await ctx.waitUntil("the request's notification decided", timeout: 5, poll: 0.1) {
+          needsYou.gateLog.contains { $0.id == NeedsYou.keyRequestID(shown) }
         }
+        let gate = needsYou.gateLog.last { $0.id == NeedsYou.keyRequestID(shown) }
+        ctx.expectEqual(KeyRequestNotification.wasPosted(shown), gate?.posts, "notified exactly when its card can't show")
         try await push("e2e-new-mac", set("e2e-new-mac", ["pub": asker.pub, "nonce": asker.nonce]))
         try await ctx.waitUntil("the card's digits", timeout: 30, poll: 0.3) {
           await live.syncNow()

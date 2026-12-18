@@ -451,7 +451,8 @@ final class NeedsYou {
     let shown = keyRequestShown
     guard shown != lastKeyRequest else { return }
     lastKeyRequest = shown
-    if let shown, shown.stage == .asking {
+    // Notified when its card can't show: Dew in the background, or in front with no window that can show it.
+    if let shown, shown.stage == .asking, notifies(Self.keyRequestID(shown)) {
       KeyRequestNotification.post(shown) { [weak self] in self?.keyRequestShown.map { $0.id == shown.id && $0.stage == .asking } ?? false }
     }
     KeyRequestNotification.remove(except: services?.liveSync?.keyRequests.approvals ?? [])

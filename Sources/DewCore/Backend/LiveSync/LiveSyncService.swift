@@ -325,6 +325,8 @@ public final class LiveSyncService: LiveSyncTap {
     keyRequests.defaults = sync?.defaults
     // Requests this Mac answered before it relaunched can't be finished here any more: they go.
     keyRequests.dropAnswersFromBefore()
+    // Other devices' requests pulled before it relaunched: the server sends each once.
+    keyRequests.restoreOpenRequests()
     Task { [weak self] in
       guard let self else { return }
       var loaded = (state: LiveSyncState(), fresh: true)
@@ -1135,6 +1137,7 @@ public final class LiveSyncService: LiveSyncTap {
           historyKey = nil
         }
         keyRequests.reset()
+        keyRequests.forgetOpenRequests()
         mirrorKeys()
         // This Mac's history goes up again into the new epoch (sealed, once it can: `holdsSealed`).
         try? await history?.markAllUnsynced()
